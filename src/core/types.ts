@@ -394,6 +394,8 @@ export interface SiteLevels {
    * 無ければ今まで通り、敷地は設計 GL で平ら
    */
   terrain?: SiteTerrain;
+  /** 担当者が「平ら」を選んだ（地形を読み込んでも、現況の地形を自動で入れない） */
+  terrainDismissed?: boolean;
   /** 出典: 手入力／国土地理院の標高タイルからの推定 */
   source?: 'manual' | 'dem';
   /** 出典のメモ（推定に使ったデータ・精度） */

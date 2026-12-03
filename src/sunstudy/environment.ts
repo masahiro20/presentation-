@@ -20,6 +20,7 @@ import { clearGroup } from './scene';
 import { analysisNeighbors, emit, hiddenNeighbors, study, viewOnlyNeighbors, visibleNeighbors } from './state';
 import { buildTerrainMesh, fetchHeightGrid, fetchHorizonProfile, flatGrid, minHeightInRing, sampleHeight } from './terrain';
 import { enToWorld, frameToLocal } from './types';
+import { PlacedModel } from './importModel';
 import type { Neighbor } from './types';
 
 /** 地形・航空写真・周辺建物の取得半径 (m) */
@@ -157,6 +158,8 @@ export function groundY(e: number, n: number): number {
 export function groundYWorld(x: number, z: number): number {
   return groundY(x, -z);
 }
+// 計画の建物の土台（坂の下側で建物が浮かないように）は、この地形の高さで作る
+PlacedModel.groundAt = groundYWorld;
 
 /** 敷地ポリゴン（ワールド XZ）。無ければ null */
 export function sitePolygonWorld(): THREE.Vector2[] | null {
@@ -234,7 +237,7 @@ export function buildNeighborGhosts(list: Neighbor[], opts: { material?: THREE.M
   const viewIds = new Set(list.filter((n) => n.hidden && n.hideMode === 'view').map((n) => n.id));
   const group = buildNeighborMeshes(
     list.map((n) => ({ ...n, hidden: false })),
-    { groundY: neighborGroundY, aerial: null, ...neighborPlacement() },
+    { groundY: neighborGroundY, aerial: null, ...neighborPlacement(), skirts: false },
   );
   group.name = 'neighbor-ghosts';
   const shared = !!opts.material;
@@ -271,7 +274,7 @@ export function shadowOnlyMaterial(): THREE.MeshBasicMaterial {
 export function buildNeighborShadowCasters(list: Neighbor[], opts: { groundY?: (e: number, n: number) => number; material?: THREE.Material } = {}): THREE.Group {
   const group = buildNeighborMeshes(
     list.map((n) => ({ ...n, hidden: false })),
-    { groundY: opts.groundY ?? neighborGroundY, aerial: null, ...neighborPlacement() },
+    { groundY: opts.groundY ?? neighborGroundY, aerial: null, ...neighborPlacement(), skirts: false },
   );
   group.name = 'neighbor-shadow-only';
   const mat = opts.material ?? shadowOnlyMaterial();
@@ -307,6 +310,8 @@ export function rebuildEnvironment(scene: StudyScene, footprintEN: { e: number; 
   const terrain = buildTerrainMesh(g, ge, { aerial: study.show.aerial ? study.aerial : null });
   terrain.visible = study.show.terrain || study.show.aerial;
   scene.groups.terrain.add(terrain);
+  // 地形が変わったので、計画の建物の土台を作り直す
+  PlacedModel.refreshSkirts();
   const list = neighborsForScene(footprintEN);
   for (const n of list) n.baseElev = minHeightInRing(g, n.ring);
   const meshes = buildNeighborMeshes(list, { groundY: neighborGroundY, aerial: study.aerial, ...neighborPlacement() });

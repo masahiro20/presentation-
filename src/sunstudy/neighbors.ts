@@ -24,6 +24,7 @@ import { plateauNotes, plateauProgressText, plateauToNeighbor, reachHeight } fro
 import { estimateBoxRoof } from './boxRoof';
 import { specMesh, specTop } from '../sun/plateau';
 import { frameToLocal } from './types';
+import { skirtMesh } from '../sun/foundationSkirt';
 import type { AerialImage, HeightGrid, LatLon, Neighbor, NeighborSource, PlateauEnvInfo } from './types';
 
 export interface FetchNeighborsResult {
@@ -540,7 +541,7 @@ export const PLANNED_ROOF_COLOR = PLANNED_COLORS.roof;
  */
 export function buildNeighborMeshes(
   list: Neighbor[],
-  opts: { groundY: (e: number, n: number) => number; aerial?: AerialImage | null; pin?: LatLon | null; grid?: HeightGrid | null; groundElev?: number | null },
+  opts: { groundY: (e: number, n: number) => number; aerial?: AerialImage | null; pin?: LatLon | null; grid?: HeightGrid | null; groundElev?: number | null; skirts?: boolean },
 ): THREE.Group {
   const group = new THREE.Group();
   group.name = 'neighbors';
@@ -555,6 +556,15 @@ export function buildNeighborMeshes(
   const wallMats: Partial<Record<Neighbor['heightKind'], THREE.MeshStandardMaterial>> = {};
   const wallMat = (kind: Neighbor['heightKind']) => (wallMats[kind] ??= new THREE.MeshStandardMaterial({ color: WALL_COLOR[kind] ?? WALL_COLOR.measured, roughness: 0.9 }));
   let plannedMats: THREE.MeshStandardMaterial[] | null = null;
+  // 坂の土地: 建物の底より地面が低い所に土台（基礎・擁壁）を下ろす（建物だけが宙に浮いて見えないように）
+  const groundW = (x: number, z: number) => opts.groundY(x, -z);
+  const addSkirt = (ring: { e: number; n: number }[], bottomY: number, id: string) => {
+    if (opts.skirts === false || ring.length < 3 || !Number.isFinite(bottomY)) return;
+    const sk = skirtMesh(ring.map((p) => ({ x: p.e, z: -p.n })), bottomY, groundW);
+    if (!sk) return;
+    sk.userData.skirtOf = id;
+    group.add(sk);
+  };
 
   for (const nb of list as NeighborEx[]) {
     if (nb.hidden) continue;
@@ -575,6 +585,7 @@ export function buildNeighborMeshes(
       mesh.name = nb.label ?? '想定の家';
       mesh.userData = { neighbor: true, neighborId: nb.id, heightKind: nb.heightKind, matKey: 'neighbor', planned: true };
       group.add(mesh);
+      addSkirt(plannedFootprint(p), g0, nb.id);
       continue;
     }
     if (nb.mesh && nb.plateau) {
@@ -587,6 +598,11 @@ export function buildNeighborMeshes(
       const roofUV = useAerial && aerial ? { west: aerial.west, east: aerial.east, south: aerial.south, north: aerial.north, toEN: (x: number, zl: number) => ({ e: x + off.e, n: -zl + off.n }) } : null;
       const geo = buildPlateauGeometry(nb.mesh, { heightScale, sinkBottom: 0.3, roofUV });
       geo.translate(off.e, baseY, -off.n);
+      // 標高の格子の外（遠くの建物）は地面の高さが分からないので、土台は作らない
+      const g = opts.grid;
+      const ce = nb.ring.reduce((a, p) => a + p.e, 0) / Math.max(1, nb.ring.length);
+      const cn = nb.ring.reduce((a, p) => a + p.n, 0) / Math.max(1, nb.ring.length);
+      if (!g || g.source === 'flat' || (ce >= g.west && ce <= g.east && cn >= g.south && cn <= g.north)) addSkirt(nb.ring, baseY - 0.3, nb.id);
       const mesh = new THREE.Mesh(geo, [useAerial && roofAerial ? roofAerial : roofPlain, wallMat(nb.heightKind)]);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
@@ -611,6 +627,7 @@ export function buildNeighborMeshes(
         const roofUV = useAerial && aerial ? { west: aerial.west, east: aerial.east, south: aerial.south, north: aerial.north, toEN: (x: number, zl: number) => ({ e: x, n: -zl }) } : null;
         const geo = buildPlateauGeometry(rm, { sinkBottom: 0.3, roofUV });
         geo.translate(0, g0 + 0.3, 0);
+        addSkirt(ring, g0, nb.id);
         const mesh = new THREE.Mesh(geo, [useAerial && roofAerial ? roofAerial : roofPlain, wallMat(nb.heightKind)]);
         mesh.castShadow = true;
         mesh.receiveShadow = true;
@@ -642,6 +659,7 @@ export function buildNeighborMeshes(
     const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
     geo.rotateX(-Math.PI / 2);
     geo.translate(0, minG, 0);
+    addSkirt(ring, minG, nb.id);
     const useAerial = !!roofAerial && !nb.far;
     if (useAerial && aerial) {
       // 屋根面（上向き）の UV を航空写真の座標に（x = e, z = -n）

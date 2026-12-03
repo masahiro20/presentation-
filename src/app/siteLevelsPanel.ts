@@ -59,7 +59,7 @@ export function siteLevelsPanel(model: BuildingModel, opts: SiteLevelsPanelOptio
       delete lv.note;
     } else if (!lv.source) lv.source = 'manual';
     // 全部 0 で処理の選択も既定なら、設定なしに戻す
-    const allZero = !hasLevels(lv) && !lv.retaining && !lv.approach && !lv.parkingAtRoad;
+    const allZero = !hasLevels(lv) && !lv.retaining && !lv.approach && !lv.parkingAtRoad && !lv.terrainDismissed;
     if (allZero) delete model.siteLevels;
     opts.onChange();
     render();
@@ -166,7 +166,7 @@ export function siteLevelsPanel(model: BuildingModel, opts: SiteLevelsPanelOptio
           '標高データから推定（国土地理院）',
         ),
       );
-    if (hasLevels(lv) || model.siteLevels) btns.push(h('button', { class: 'btn sm ghost', onclick: () => { delete model.siteLevels; opts.onChange(); render(); toast('高低差なし（平ら）に戻しました', 'ok'); } }, '高低差なしに戻す'));
+    if (hasLevels(lv) || model.siteLevels) btns.push(h('button', { class: 'btn sm ghost', onclick: () => { model.siteLevels = { terrainDismissed: true }; opts.onChange(); render(); toast('高低差なし（平ら）に戻しました', 'ok'); } }, '高低差なしに戻す'));
     if (btns.length) parts.push(h('div', { class: 'btn-row', style: 'margin-top:8px' }, ...btns));
     if (!opts.estimate && opts.estimateHint) parts.push(h('p', { class: 'hint', style: 'margin:4px 0 0' }, opts.estimateHint));
     parts.push(h('p', { class: 'hint', style: 'margin:4px 0 0' }, 'パースでは道路・縁石・隣家をこの高さに置き、境界に擁壁、玄関に階段（スロープ）が付きます。日照では周辺建物の足元をこの高さにします（高い隣地の家は影が長く伸びます）。敷地の中が坂・段なら「傾斜・段あり」で地面の形も入れられます（地面・擁壁も日当たりの計算に入ります）。'));

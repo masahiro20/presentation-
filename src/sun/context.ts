@@ -22,11 +22,11 @@ import type { SiteCloud } from './pointcloud/place';
 import { buildPlateauGeometry, fetchPlateauBuildings, normalizeSpec, specMesh, specTop, type RoofSpec, type PlateauBuilding, type PlateauDatasetInfo, type PlateauFetchResult, type PlateauProgress } from './plateau';
 import { estimateBoxRoof } from '../sunstudy/boxRoof';
 import { hasLevels, levelAtSide, roadSideOf, sideOfOutward } from '../core/siteLevels';
+import { skirtMesh } from './foundationSkirt';
 import { buildTerrainMesh, fetchHeightGrid, fetchHorizonProfile, minHeightInRing, sampleHeight, type HorizonProfile } from '../sunstudy/terrain';
 import type { HeightGrid } from '../sunstudy/types';
 import {
   FAR_NEIGHBOR_RADIUS_M,
-  SITE_LEVELS_PRIORITY_M,
   TERRAIN_AERIAL_RADIUS_M,
   TERRAIN_RADIUS_M,
   cropGrid,
@@ -687,7 +687,21 @@ export class SunContext {
    * 傾斜地（敷地の中の地形）の地面の高さ（東・北 → GL からの m）。外構が groundAt を持つときだけ（平らな敷地は undefined）
    */
   siteHeightEN(): ((e: number, n: number) => number) | undefined {
-    const ga = this.viewer.state?.site?.groundAt;
+    const st = this.viewer.state;
+    let ga = st?.site?.groundAt;
+    // 道路・隣地の高さだけを入れた敷地（敷地の中は平ら）: 敷地の四角の外は、その辺の路面・隣地の地盤の高さ
+    if (!ga && st && hasLevels(st.model.siteLevels)) {
+      const lv = st.model.siteLevels;
+      const { min, max } = st.site;
+      const road = roadSideOf(st.model) ?? sideOfOutward(st.site.roadDir.x, st.site.roadDir.z);
+      ga = (x: number, z: number) => {
+        const dx = Math.max(min.x - x, 0, x - max.x);
+        const dz = Math.max(min.y - z, 0, z - max.y);
+        if (dx === 0 && dz === 0) return 0;
+        const side = dx >= dz ? (x < min.x ? 'left' : 'right') : z < min.y ? 'top' : 'bottom';
+        return levelAtSide(lv, side, side === road);
+      };
+    }
     if (!ga) return undefined;
     return (e, n) => {
       const w = this.toWorld(e, n);
@@ -1371,7 +1385,7 @@ export class SunContext {
     const r2 = (v: number) => Math.round(v * 100) / 100;
     for (const o of this.neighborsG.children) {
       const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh || mesh.userData.shadowOnly || mesh.userData.ghost || !mesh.visible) continue;
+      if (!mesh.isMesh || mesh.userData.shadowOnly || mesh.userData.ghost || mesh.userData.foundationSkirt || !mesh.visible) continue;
       const geo = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry;
       const pos = geo.getAttribute('position');
       if (!pos || pos.count > 6000) continue; // 極端に細かい形は省く（データ量）
@@ -1567,8 +1581,10 @@ export class SunContext {
     }
     const t = this.terrainActive ? this.terrain! : null;
     if (!t) return fromLevels ?? 0;
-    // 敷地のすぐまわり（SITE_LEVELS_PRIORITY_M）は利用者が入れた（または標高から推定した）高低差の設定が勝つ。その先は地形の足元の最低標高
-    if (fromLevels != null && distanceOutsideConvex(c, t.flatRing) < SITE_LEVELS_PRIORITY_M) return fromLevels;
+    // 地形を出しているときは、見えている地面（標高。敷地のまわりは敷地の地形に合わせてならしたもの）の足元の最低点に置く。
+    // 以前は敷地のすぐまわり（30 m）だけ高低差の設定を優先していたため、見えている地面と足元がずれて、建物が浮いたり埋まったりしていた
+    // （地面の高さの設定は、ならしの側で地形に入っている）
+    if (fromLevels != null && !ga && distanceOutsideConvex(c, t.flatRing) < 3) return fromLevels;
     const h = minHeightInRing(t.flat, b.ring);
     return Number.isFinite(h) ? Math.round((h - t.stats.groundElev) * 100) / 100 : (fromLevels ?? 0);
   }
@@ -1883,6 +1899,16 @@ export class SunContext {
     const origin = this.neighborsOrigin ?? siteLatLon(this.state.site);
     const manualMat = new THREE.MeshStandardMaterial({ color: '#d9c7a8', roughness: 0.9 });
     let plannedMats: THREE.Material[] | null = null;
+    // 坂の土地: 建物の底より地面が低い所に土台（基礎・擁壁）を下ろす（建物だけが宙に浮いて見えないように）
+    const groundFn = this.terrainActive ? (x: number, z: number) => this.terrainYWorld(x, z) : (st.site?.groundAt ?? null);
+    const addSkirt = (b: NeighborBuilding, baseY: number, key: string) => {
+      if (!groundFn || b.ring.length < 3) return;
+      const ring = b.ring.map((p) => this.toWorld(p.e, p.n));
+      const sk = skirtMesh(ring.map((p) => ({ x: p.x, z: p.z })), baseY, groundFn);
+      if (!sk) return;
+      sk.userData.skirtOf = key;
+      this.neighborsG.add(sk);
+    };
     for (const b of this.state.neighbors) {
       if (!this.isActive(b)) continue;
       const key = this.keyOf(b);
@@ -1965,6 +1991,7 @@ export class SunContext {
         mesh.userData.baseMaterial = plannedMats;
         mesh.userData.matKey = undefined;
         this.neighborsG.add(mesh);
+        addSkirt(b, baseY, key);
         continue;
       }
       if (ai && !shaped) {
@@ -1993,6 +2020,7 @@ export class SunContext {
       mesh.userData.baseMaterial = base;
       mesh.userData.matKey = undefined;
       this.neighborsG.add(mesh);
+      addSkirt(b, baseY, key);
     }
     // 選択色・薄い表示の見え方を当て直す（今の一覧に無いキーの選択は消す）
     const present = new Set(this.state.neighbors.map((b) => this.keyOf(b)));

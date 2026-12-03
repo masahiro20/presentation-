@@ -23,6 +23,7 @@ import { convexHull } from '../sun/align';
 import { localToEN, plateOutline, sectionOutline } from './alignment';
 import type { EN, ImportedModel, LengthUnit, ModelFormat, ModelObjectInfo, ModelPlacement, UpAxis } from './types';
 import { UNIT_METERS } from './types';
+import { skirtMesh } from '../sun/foundationSkirt';
 
 export const ACCEPT_EXT = ['3ds', 'obj', 'stl', 'glb', 'gltf', 'fbx'];
 
@@ -610,7 +611,19 @@ export function normalizeOffset(model: ImportedModel, inner: THREE.Matrix4, fall
 
 /** 配置済みの建物。pivot をシーンの building グループに入れる */
 export class PlacedModel {
+  /**
+   * 地形の高さ（ワールド x・z → y）。日照の周辺環境（environment.ts）が地形を読み込むと入れる。
+   * 坂の土地で、建物の底より地面が低い所に土台（基礎・擁壁）を下ろすのに使う
+   */
+  static groundAt: ((x: number, z: number) => number) | null = null;
+  private static live = new Set<PlacedModel>();
+  /** 地形が変わったとき、置いてある建物の土台を作り直す */
+  static refreshSkirts(): void {
+    for (const p of PlacedModel.live) p.updateSkirt();
+  }
   readonly pivot = new THREE.Group();
+  /** 建物の足元の土台（pivot の子。applyTransform のたびに作り直す） */
+  private skirt: THREE.Mesh | null = null;
   /** 正規化したモデル（pivot の子） */
   object: THREE.Group | null = null;
   /** 正規化後の大きさ (m): x=幅(東西・回転前), y=高さ, z=奥行(南北・回転前) */
@@ -631,8 +644,28 @@ export class PlacedModel {
     public placement: ModelPlacement,
   ) {
     this.pivot.name = 'building';
+    PlacedModel.live.add(this);
     this.rebuild();
     this.applyTransform();
+  }
+
+  /** 土台を今の位置・高さ・地形で作り直す（地面が底より低い所だけ。平らなら作らない） */
+  updateSkirt(): void {
+    if (this.skirt) {
+      this.skirt.removeFromParent();
+      this.skirt.geometry.dispose();
+      this.skirt = null;
+    }
+    const g = PlacedModel.groundAt;
+    if (!g || this.localBox.isEmpty()) return;
+    this.pivot.updateMatrixWorld(true);
+    const ring = this.footprintWorld().map((v) => ({ x: v.x, z: v.y }));
+    const bottom = new THREE.Vector3(0, this.localBox.min.y, 0).applyMatrix4(this.pivot.matrixWorld).y;
+    const sk = skirtMesh(ring, bottom, g);
+    if (!sk) return;
+    sk.geometry.applyMatrix4(this.pivot.matrixWorld.clone().invert());
+    this.skirt = sk;
+    this.pivot.add(sk);
   }
 
   /** 単位・上方向・鏡像・表示が変わったとき: raw から作り直す（元のマテリアル色は保持） */
@@ -681,6 +714,7 @@ export class PlacedModel {
     this.pivot.position.set(p.offsetE, p.baseY, -p.offsetN);
     this.pivot.rotation.set(0, (-p.headingDeg * Math.PI) / 180, 0);
     this.pivot.updateMatrixWorld(true);
+    this.updateSkirt();
   }
 
   /** 寸法 (m): w=東西（回転前）, d=南北（回転前）, h=高さ */
@@ -820,7 +854,8 @@ export class PlacedModel {
   /** ワールド bbox（配置後） */
   worldBox(): THREE.Box3 {
     this.pivot.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(this.pivot, true);
+    // 建物だけ（足元の土台は含めない: 建物の中心・底面の高さ・影の範囲がずれないように）
+    const box = new THREE.Box3().setFromObject(this.object ?? this.pivot, true);
     if (box.isEmpty()) box.setFromCenterAndSize(this.pivot.getWorldPosition(new THREE.Vector3()), new THREE.Vector3());
     return box;
   }
@@ -838,6 +873,7 @@ export class PlacedModel {
   }
 
   dispose(): void {
+    PlacedModel.live.delete(this);
     this.clearObject();
     this.pivot.removeFromParent();
   }

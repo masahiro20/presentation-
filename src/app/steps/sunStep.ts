@@ -7,7 +7,8 @@ import type { Step, StepCtx } from '../app';
 import { SunContext, isAbortError, keysInRect, ringArea, ringCentroid, supersededError, type LoadNeighborsResult, type NeighborSourceChoice, type PlannedBuilding, HIDE_MODES, HIDE_MODE_NAME, HIDE_MODE_SHORT, HIDE_REASONS, HIDE_REASON_LABEL, hideReasonText, type HideMode, type HideReason, type HideRecord } from '../../sun/context';
 import { geocode, siteLatLon, PRECISION_LABEL, parseDegrees, parseLatLonFields, formatDeg, formatDms, DEFAULT_SITE, coordAddress, isCoordAddress, type NeighborBuilding } from '../../sun/geo';
 import { siteLevelsPanel } from '../siteLevelsPanel';
-import { estimateSiteLevelsFromDem, estimateSiteTerrainFromDem } from '../siteLevelsDem';
+import { estimateSiteLevelsFromDem, estimateSiteTerrainFromDem, terrainFromGrid } from '../siteLevelsDem';
+import { terrainRelief, terrainSummary } from '../../core/siteTerrain';
 import { commitTerrain, terrainCtx } from '../siteTerrainPanel';
 import { hasLevels, levelsSummary } from '../../core/siteLevels';
 import { sunPosition, sunDirectionWorld, localDate, sunriseSunset, formatHM, keyDates } from '../../sun/solar';
@@ -1373,6 +1374,8 @@ export const sunStep: Step = {
       renderTerrainNote('地形（標高）を取得しています…');
       try {
         const r = await sc.loadTerrain({ signal: ac.signal, onProgress: (m) => renderTerrainNote(m) });
+        // 敷地の中に目立つ高低差があれば、現況の地形として自動で入れる（平らな台にしない）
+        autoExistingTerrain();
         invalidateResults();
         apply(true);
         // 地形の読み込み結果は右の「周辺環境」の欄に出る（お知らせは出さない: 建設地を決めるたびに長い文が重なっていた）
@@ -1384,6 +1387,43 @@ export const sunStep: Step = {
         if (terrainCurrent === ac) terrainCurrent = null;
         renderTerrainNote();
       }
+    };
+    /** 「敷地と道路の高低差」の折りたたみ（地形を自動で入れたら作り直す） */
+    const levelsHolder: { el: HTMLElement | null; make: (() => HTMLElement) | null } = { el: null, make: null };
+    /**
+     * 地形（国土地理院の標高）を読み込んだあと、敷地の中にも 50 cm 以上の高低差があれば、それを「現況の地形」として敷地に入れる。
+     * 今までは敷地のまわりを設計 GL で平らにならしていたので、坂の住宅地でも敷地だけが平らな台になり、まわりとの境に土が見えなかった。
+     * 担当者が地形・高低差を手で入れている／「平ら」を選んだ敷地には入れない
+     */
+    const autoExistingTerrain = () => {
+      autoTerrainImpl();
+      // 右の「敷地と道路の高低差」を作り直す（傾斜・段ありの表示に）
+      const el = levelsHolder.el;
+      if (el?.parentNode && levelsHolder.make && state.model?.siteLevels?.terrain) {
+        const n = levelsHolder.make();
+        el.replaceWith(n);
+        levelsHolder.el = n;
+      }
+    };
+    const autoTerrainImpl = () => {
+      const model = state.model;
+      const grid = sc.terrain?.grid;
+      if (!model || !grid || !sc.state.showTerrain) return;
+      const lv = model.siteLevels;
+      if (lv?.terrain?.points.length || lv?.terrainDismissed) return;
+      if (lv && hasLevels(lv) && lv.source !== 'dem') return;
+      const c = terrainCtx(model);
+      if (!c) return;
+      const t = terrainFromGrid(model, grid, (x, y) => sc.fromWorld(new THREE.Vector3(x / 1000, 0, y / 1000)));
+      if (!t || terrainRelief(t, c.ext) < 500) return;
+      model.siteLevels = { ...(lv ?? {}), terrain: t, source: 'dem', note: '国土地理院の標高（5 m 程度の格子）から自動で入れた現況の地形です。擁壁の段・細かな起伏は入っていないので、測量・現地で直してください' };
+      commitTerrain(model, c);
+      emit('model');
+      v.rebuildLandscape(model);
+      sc.reflattenTerrain();
+      sc.buildNeighbors();
+      const lines = terrainSummary(t, c.ext, c.roadSide);
+      toast(`敷地の現況の高低差を地形から入れました（${lines[0].replace('敷地の高さ: ', '')}）。「敷地と道路の高低差」で直せます`, 'ok', 9000);
     };
     /** 地形を出す設定で、まだ読み込んでいなければ読み込む（周辺建物を取る前に: 足元の高さ・遠くまで取るかの判断に使う） */
     const ensureTerrain = async () => {
@@ -3013,7 +3053,7 @@ export const sunStep: Step = {
           h('button', { class: 'btn sm ghost', onclick: () => { sc.clearNeighbors(); invalidateResults(); apply(true); } }, '周辺建物をすべて消す'),
         ),
       ),
-      levelsFold(),
+      (levelsHolder.make = levelsFold, levelsHolder.el = levelsFold()),
     );
     // 3DS のパネルは解析の後に畳んで置く（使う人だけ開く）
     extPanel.section.querySelector('h4')?.remove();

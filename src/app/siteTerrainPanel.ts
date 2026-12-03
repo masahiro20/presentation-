@@ -210,6 +210,8 @@ export function siteTerrainPanel(model: BuildingModel, opts: SiteTerrainPanelOpt
           delete model.siteLevels.terrain;
           delete model.siteLevels.roadMm;
           delete model.siteLevels.neighborMm;
+          // 「平ら」を選んだ敷地には、地形を読み込んでも現況の地形を自動で入れない
+          model.siteLevels.terrainDismissed = true;
           opts.onChange();
           render();
           toast('敷地の中は平ら（設計 GL）に戻しました', 'ok');
@@ -217,6 +219,7 @@ export function siteTerrainPanel(model: BuildingModel, opts: SiteTerrainPanelOpt
         h('button', { class: `btn sm${t ? ' primary' : ''}`, onclick: () => {
           if (model.siteLevels?.terrain) return;
           const lv2 = (model.siteLevels ??= {});
+          delete lv2.terrainDismissed;
           lv2.terrain = initialTerrain(model, c);
           quick = { front: lv2.terrain.glMm, back: lv2.terrain.glMm + 2000, depth: 0, kind: 'stone' };
           lv2.source = 'manual';

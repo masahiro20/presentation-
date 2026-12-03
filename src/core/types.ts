@@ -389,10 +389,55 @@ export interface SiteLevels {
   approach?: ApproachKind;
   /** 駐車スペースを道路の高さに下げる（敷地が道路より高いとき。車は道路からそのまま入れる） */
   parkingAtRoad?: boolean;
+  /**
+   * 敷地の中の地形（傾斜・段）。あれば、敷地の地面を高さの点と段で作り、roadMm・neighborMm はここから作り直す（syncLevelsFromTerrain）。
+   * 無ければ今まで通り、敷地は設計 GL で平ら
+   */
+  terrain?: SiteTerrain;
   /** 出典: 手入力／国土地理院の標高タイルからの推定 */
   source?: 'manual' | 'dem';
   /** 出典のメモ（推定に使ったデータ・精度） */
   note?: string;
+}
+
+/** 地面の高さの点（図面座標 mm、高さは基準からの mm） */
+export interface TerrainPoint {
+  x: number;
+  y: number;
+  mm: number;
+  /** 測量図の点の名前・「左上の角」など */
+  label?: string;
+}
+
+/** 敷地の中の段（擁壁・石積み・法面）。a→b の線を両方に延ばした線で敷地を区切る */
+export interface TerrainStep {
+  a: Vec2;
+  b: Vec2;
+  /** 省略 = RC 擁壁 */
+  kind?: RetainingKind;
+}
+
+/**
+ * 敷地の中の地形。高さはすべて同じ基準（ふつうは前面道路の路面 = ±0）からの mm。
+ * 3D・日照では設計 GL を y = 0 に置くので、地面の高さは「基準からの高さ − glMm」になる
+ */
+export interface SiteTerrain {
+  /** 高さの点（敷地の角・測量図の点）。三角形でつなぎ、外は外周の辺の高さを延ばす */
+  points: TerrainPoint[];
+  /** 段（擁壁・法面） */
+  steps?: TerrainStep[];
+  /** 設計 GL（建物の地盤）の高さ */
+  glMm: number;
+  /** 道路の路面: 辺ごとに両端の高さ [左または上の端, 右または下の端]（側道の坂）。無い辺は基準と同じ（0） */
+  roads?: Partial<Record<PlanSide, [number, number]>>;
+  /** 隣地の地盤と、敷地の縁の地面との差（＋は隣地が高い）。無い辺は地続き */
+  neighborStepMm?: Partial<Record<PlanSide, number>>;
+  /** 建物のまわりを設計 GL で平らにする幅 (mm)。省略 = 1000 */
+  padMm?: number;
+  /** 道路の高さに下げた駐車場に屋根を掛ける（掘り込み車庫。屋根の上は敷地の高さ） */
+  garageRoof?: boolean;
+  /** 高さの基準の説明（省略 = 前面道路の路面） */
+  datum?: string;
 }
 
 export interface SiteData {

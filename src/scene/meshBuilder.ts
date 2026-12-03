@@ -604,6 +604,44 @@ export class MeshBuilder {
     return this.buckets.size === 0;
   }
 
+  /** その材料キーの形を全部捨てる */
+  drop(key: string) {
+    this.buckets.delete(key);
+  }
+
+  /** あるキーの形があるか */
+  has(key: string): boolean {
+    return (this.buckets.get(key)?.pos.length ?? 0) > 0;
+  }
+
+  /**
+   * 頂点ごとに高さを足す（傾斜地の地面に載せる: 塀・植栽・舗装）。skip が true のキーは動かさない。
+   * 法線はそのまま（地面の傾きは小さい前提）
+   */
+  offsetY(dy: (x: number, z: number) => number, skip?: (key: string) => boolean) {
+    for (const [k, b] of this.buckets) {
+      if (skip?.(k)) continue;
+      const pos = b.pos;
+      for (let i = 0; i < pos.length; i += 3) pos[i + 1] += dy(pos[i], pos[i + 2]);
+    }
+  }
+
+  /** 別の MeshBuilder の形を足す（材料キーごと） */
+  merge(o: MeshBuilder) {
+    for (const [k, b] of o.buckets) {
+      const d = this.bucket(k);
+      for (const v of b.pos) d.pos.push(v);
+      for (const v of b.nor) d.nor.push(v);
+      for (const v of b.uv) d.uv.push(v);
+    }
+  }
+
+  /** 全部の頂点を同じだけ上下させる */
+  shiftY(dy: number) {
+    if (!dy) return;
+    for (const b of this.buckets.values()) for (let i = 1; i < b.pos.length; i += 3) b.pos[i] += dy;
+  }
+
   /** 今の頂点数の印（restore で、この後に足した形を取り消す） */
   mark(): Map<string, number> {
     const m = new Map<string, number>();

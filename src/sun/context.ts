@@ -34,7 +34,7 @@ import {
   farNeighborRelevant,
   farNeighborsNote,
   flattenGrid,
-  groundElevOfRing,
+  glElevOfRing,
   grownRing,
   terrainDisclosureLine,
   terrainStatsOf,
@@ -683,6 +683,31 @@ export class SunContext {
     return !!this.terrain && this.state.showTerrain;
   }
 
+  /**
+   * 傾斜地（敷地の中の地形）の地面の高さ（東・北 → GL からの m）。外構が groundAt を持つときだけ（平らな敷地は undefined）
+   */
+  siteHeightEN(): ((e: number, n: number) => number) | undefined {
+    const ga = this.viewer.state?.site?.groundAt;
+    if (!ga) return undefined;
+    return (e, n) => {
+      const w = this.toWorld(e, n);
+      return ga(w.x, w.z);
+    };
+  }
+
+  /** 地理院の地形のならしを、今の敷地（形・地形）に合わせ直す（敷地の高低差を変えたとき） */
+  reflattenTerrain() {
+    const t = this.terrain;
+    if (!t) return;
+    const flatRing = this.flatRing();
+    const siteH = this.siteHeightEN();
+    const groundElev = glElevOfRing(t.grid, flatRing, siteH);
+    t.flat = flattenGrid(t.grid, flatRing, groundElev, undefined, siteH);
+    t.stats = terrainStatsOf(t.grid, groundElev, TERRAIN_RADIUS_M);
+    t.flatRing = flatRing;
+    this.rebuildTerrain();
+  }
+
   /** 平らにならす範囲（敷地。無ければ建物の外形）を 1.5 m 広げた輪郭（東・北） */
   flatRing(): EN[] {
     const ring = this.targetRing();
@@ -701,8 +726,9 @@ export class SunContext {
     // タイル単位の格子を航空写真の範囲（±TERRAIN_AERIAL_RADIUS_M）に切り、端に裾を付ける（端が宙に浮いて見えない）
     const grid = cropGrid(raw, TERRAIN_AERIAL_RADIUS_M, 25);
     const flatRing = this.flatRing();
-    const groundElev = groundElevOfRing(grid, flatRing);
-    const flat = flattenGrid(grid, flatRing, groundElev);
+    const siteH = this.siteHeightEN();
+    const groundElev = glElevOfRing(grid, flatRing, siteH);
+    const flat = flattenGrid(grid, flatRing, groundElev, undefined, siteH);
     const stats = terrainStatsOf(grid, groundElev, TERRAIN_RADIUS_M);
     this.terrain = { grid, flat, stats, horizon: null, origin: { lat, lon }, flatRing };
     this.state.terrainLoaded = true;
@@ -828,12 +854,7 @@ export class SunContext {
     const p = this.terrainPlaced;
     if (mesh && p && (Math.abs(p.north - north) > 0.01 || Math.abs(p.cx - c.x) > 0.01 || Math.abs(p.cz - c.z) > 0.01)) {
       // 平らにする範囲を今の敷地に合わせ直す
-      const flatRing = this.flatRing();
-      const groundElev = groundElevOfRing(t.grid, flatRing);
-      t.flat = flattenGrid(t.grid, flatRing, groundElev);
-      t.stats = terrainStatsOf(t.grid, groundElev, TERRAIN_RADIUS_M);
-      t.flatRing = flatRing;
-      this.rebuildTerrain();
+      this.reflattenTerrain();
       return;
     }
     if (!mesh) {
@@ -1528,7 +1549,16 @@ export class SunContext {
     const lv = st.model.siteLevels;
     const c = ringCentroid(b.ring);
     let fromLevels: number | null = null;
-    if (hasLevels(lv)) {
+    const ga = st.site?.groundAt;
+    if (ga) {
+      // 傾斜地: 建物の足跡でいちばん低い地面（坂の上の家は高く、下の家は低い）
+      let lo = Infinity;
+      for (const p of [...b.ring, c]) {
+        const w = this.toWorld(p.e, p.n);
+        lo = Math.min(lo, ga(w.x, w.z));
+      }
+      if (Number.isFinite(lo)) fromLevels = Math.round(lo * 100) / 100;
+    } else if (hasLevels(lv)) {
       const w = this.toWorld(c.e, c.n);
       const bc = st.meta.bbox.getCenter(new THREE.Vector3());
       const side = sideOfOutward(w.x - bc.x, w.z - bc.z);

@@ -435,6 +435,12 @@ function dropScreen(ctx: StepCtx) {
         h('button', { class: 'lp-btn', onclick: pick, title: '保存したプロジェクト（.madori.json）や DXF も開けます' }, '保存した案件を開く'),
         h('button', { class: 'lp-btn', onclick: () => sample('sample_house_A3.pdf') }, 'サンプルで試す'),
       ),
+      // 日照シミュレーションだけ（平面図が無くても: 住所と、3D データか建物の箱で日当たり・日影を検討する）。2026-12-03 に戻した
+      h(
+        'div',
+        { class: 'lp-subacts' },
+        h('a', { class: 'lp-btn', href: './sun.html', title: '平面図が無くても、住所と 3D データ（または建物の箱）で日当たり・日影図を作れます' }, '日照シミュレーションだけ作る'),
+      ),
     ),
     h(
       'footer',

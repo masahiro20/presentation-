@@ -12,6 +12,8 @@ import { buildExteriorObject, exteriorFootprint } from './exteriorItems';
 import { PLAN_SIDES, levelAtSide, sideOfOutward, stepCount } from '../core/siteLevels';
 import { subtractIntervals } from '../core/geometry';
 import { buildTown, type Town } from './town';
+import { buildTerrainLandscape, type Rect } from './terrainLandscape';
+import { parkingAtRoadOf } from '../core/siteTerrain';
 
 export interface SiteInfo {
   /** 敷地の範囲（ワールド） */
@@ -26,6 +28,8 @@ export interface SiteInfo {
   fences?: SiteFence[];
   /** 庭木（平面の位置と樹冠の半径）。外観のカットは、すぐ手前に木が来る位置を避ける */
   trees?: { x: number; z: number; r: number }[];
+  /** 傾斜地の地面の高さ（GL = 0）。平らな敷地では無い */
+  groundAt?: (x: number, z: number) => number;
 }
 
 /** 塀の 1 区間（平面の両端と、天端の高さ） */
@@ -93,7 +97,7 @@ export function planExteriorOf(model: BuildingModel): PlanExterior | undefined {
  * 玄関アプローチに階段（またはスロープ）、駐車場を道路の高さに下げる。擁壁・階段は walls（影を落とす）に入れる。
  * opts.town = false で想定の街並みを作らない（平面図に外構だけ要るとき）。opts.light は軽い表示（街並みを減らす）
  */
-export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteData?: SiteData, planExt?: PlanExterior, levels?: SiteLevels, opts: { light?: boolean; town?: boolean } = {}): { mb: MeshBuilder; walls: MeshBuilder; site: SiteInfo; trees: MeshBuilder; plan: LandscapePlan; town: Town } {
+export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteData?: SiteData, planExt?: PlanExterior, levels?: SiteLevels, opts: { light?: boolean; town?: boolean } = {}): { mb: MeshBuilder; walls: MeshBuilder; site: SiteInfo; trees: MeshBuilder; plan: LandscapePlan; town: Town; terrain: boolean } {
   const mb = new MeshBuilder();
   const walls = new MeshBuilder();
   const trees = new MeshBuilder();
@@ -106,6 +110,13 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
   let road = pr ? SIDE_WORLD[pr.side].clone() : ent ? ent.outward.clone() : V(0, 0, 1);
   if (Math.abs(road.x) > Math.abs(road.z)) road = V(Math.sign(road.x), 0, 0);
   else road = V(0, 0, Math.sign(road.z) || 1);
+  // 敷地の中の地形（傾斜・段）があれば、まず平らな外構として配置を決め、最後に地面・道路・擁壁を地形で作り直して載せる
+  const terrain = levels?.terrain?.points.length ? levels.terrain : null;
+  const levelsIn = levels;
+  if (terrain) levels = { retaining: levels!.retaining, approach: levels!.approach };
+  /** GL にならす庭（デッキ・芝。地形のあるとき宅盤に含める） */
+  const glRects: Rect[] = [];
+  const rectOfPts = (pts: THREE.Vector3[]): Rect => ({ x0: Math.min(...pts.map((q) => q.x)), z0: Math.min(...pts.map((q) => q.z)), x1: Math.max(...pts.map((q) => q.x)), z1: Math.max(...pts.map((q) => q.z)) });
   // 敷地の高低差（設計 GL = 0）。道路側の辺は路面、ほかの辺は隣地の地盤の高さ (m)
   const roadSide = sideOfOutward(road.x, road.z);
   const roadY = levelAtSide(levels, roadSide, true);
@@ -347,7 +358,7 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
     }
   }
   // 敷地の地面（道路の高さに下げた駐車場は穴）
-  mb.polygon('l.ground', poly && poly.length >= 3 ? poly : [V(min.x, gy, min.y), V(min.x, gy, max.y), V(max.x, gy, max.y), V(max.x, gy, min.y)], V(0, 1, 0), V(1, 0, 0), V(0, 0, 1), groundHoles);
+  if (!terrain) mb.polygon('l.ground', poly && poly.length >= 3 ? poly : [V(min.x, gy, min.y), V(min.x, gy, max.y), V(max.x, gy, max.y), V(max.x, gy, min.y)], V(0, 1, 0), V(1, 0, 0), V(0, 0, 1), groundHoles);
 
   function shrub(p: THREE.Vector3, s: number) {
     if (!spotOk(p, s * 0.5)) return;
@@ -686,6 +697,7 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
         const top = fy - 0.03;
         mb.box('l.deck', at((u0 + u1) / 2, 0.02 + deckD / 2, 0), uAx, u1 - u0, top, deckD - 0.02);
         plan.paving.push({ key: 'l.deck', pts: rect(0.02, deckD, u0, u1, 0) });
+        glRects.push(rectOfPts(rect(0.02, deckD, u0, u1, 0)));
         // 芝と株立ち: デッキの先に奥行 3.2m。敷地の際まで 5.5m 以内なら際（0.4m 手前）まで芝にする（塀の手前に半端な砂利の帯を残さない）
         const lawnRest = room - deckD - 0.4;
         const lawnD = lawnRest <= 5.5 ? lawnRest : 3.2;
@@ -698,6 +710,7 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
             const inSite = lawn.every((q) => q.x >= min.x - 0.01 && q.x <= max.x + 0.01 && q.z >= min.y - 0.01 && q.z <= max.y + 0.01);
             const pl = inSite ? lawn : rect(deckD, deckD + lawnD, u0, u1, 0.02);
             mb.polygon('l.lawn', pl, V(0, 1, 0), V(1, 0, 0), V(0, 0, 1));
+            glRects.push(rectOfPts(pl));
             // 株立ち（窓の幅の 1/4 と 3/4 の所。2 本目は幅 4m 以上のとき）と低木
             const span = u1 - u0;
             const t1 = at(u0 + span * 0.24, deckD + Math.min(1.3, lawnD * 0.5), 0);
@@ -772,6 +785,53 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
     else plan.items.push({ kind: it.kind, x: p.x, z: p.z, rot: it.rot, w: fp.w, d: fp.d });
   }
 
+  // 傾斜地: 平らに配置した外構を地形に載せ、地面・道路・擁壁を作り直す
+  let tl: ReturnType<typeof buildTerrainLandscape> | null = null;
+  if (terrain && levelsIn) {
+    for (const k of ['l.ground', 'l.far', 'l.road', 'l.curb', 'l.approach']) mb.drop(k);
+    const ext = poly && poly.length >= 3
+      ? { minX: Math.min(...poly.map((q) => q.x)) * 1000, minY: Math.min(...poly.map((q) => q.z)) * 1000, maxX: Math.max(...poly.map((q) => q.x)) * 1000, maxY: Math.max(...poly.map((q) => q.z)) * 1000 }
+      : { minX: min.x * 1000, minY: min.y * 1000, maxX: max.x * 1000, maxY: max.y * 1000 };
+    const roadWidths: Partial<Record<PlanSide, number>> = {};
+    for (const sd of roadSides) roadWidths[sd] = sd === roadSide ? roadW : clampW(siteData?.roads.find((r) => r.side === sd)?.widthMm, roadW);
+    const approachRect = ent ? rectOfPts([toWorld(entAlong - 0.65, frontEdge, 0), toWorld(entAlong + 0.65, siteEdge, 0)]) : null;
+    const parkingRect = rectOfPts([toWorld(parkA[0], depthA - 0.3, 0), toWorld(parkA[1], depthB, 0)]);
+    const terrainMb = new MeshBuilder();
+    tl = buildTerrainLandscape(
+      {
+        terrain,
+        retain: levelsIn.retaining ?? 'rc',
+        approachKind: levelsIn.approach ?? 'steps',
+        parkingAtRoad: parkingAtRoadOf(levelsIn, ext, roadSide),
+        ext,
+        min,
+        max,
+        poly: poly && poly.length >= 3 ? poly : null,
+        bbox: b,
+        roadSide,
+        roadSides,
+        roadWidths,
+        approach: approachRect,
+        parking: parkingRect,
+        glRects,
+      },
+      terrainMb,
+      walls,
+    );
+    const H = tl.height;
+    mb.offsetY(H);
+    trees.offsetY(H);
+    mb.merge(terrainMb);
+    for (const f of fences) {
+      const dy = H((f.a.x + f.b.x) / 2, (f.a.z + f.b.z) / 2);
+      f.a.y += dy;
+      f.b.y += dy;
+      f.top += dy;
+    }
+    parking.center.y = tl.parkingY;
+    roadCenter.y = tl.roadY;
+  }
+
   // 想定の街並み（両隣・裏・道路の向かいに、住宅地らしい区画を並べる。town.ts）
   const sgnR = road.x + road.z;
   const sideA0: PlanSide = road.x !== 0 ? 'top' : 'left';
@@ -795,13 +855,28 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
     roadBack: sideRoadW(sideBack),
     light: opts.light,
   });
+  // 傾斜地: 街並みを外の地面に載せる（区画の地面・道は頂点ごと、家は区画の中心の高さに）
+  if (tl) {
+    const outer = tl.outer;
+    for (const lot of town.lots) {
+      lot.flat.offsetY(outer);
+      // 家・塀は区画のいちばん低い角の高さに（宙に浮かせない。坂の上の側は少し埋まる）
+      const bx = lot.box;
+      const dy = Math.min(outer(bx.min.x, bx.min.z), outer(bx.max.x, bx.min.z), outer(bx.min.x, bx.max.z), outer(bx.max.x, bx.max.z));
+      lot.mb.shiftY(dy);
+      lot.box.translate(V(0, dy, 0));
+      lot.solid?.translate(V(0, dy, 0));
+    }
+    town.roads.offsetY(outer);
+  }
 
   return {
     mb,
     walls,
     trees,
     town,
-    site: { min, max, roadDir: road, roadCenter, parking, fences, trees: plan.trees },
+    terrain: !!tl,
+    site: { min, max, roadDir: road, roadCenter, parking, fences, trees: plan.trees, ...(tl ? { groundAt: tl.height } : {}) },
     plan,
   };
 }

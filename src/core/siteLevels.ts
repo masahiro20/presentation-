@@ -35,6 +35,7 @@ export function levelAtSide(levels: SiteLevels | undefined, side: PlanSide, isRo
 /** 高低差の設定があるか（どれかの辺が 5 cm 以上） */
 export function hasLevels(levels?: SiteLevels): boolean {
   if (!levels) return false;
+  if (levels.terrain?.points.length) return true;
   if (Math.abs(levels.roadMm ?? 0) >= 50) return true;
   return Object.values(levels.neighborMm ?? {}).some((v) => Math.abs(v ?? 0) >= 50);
 }

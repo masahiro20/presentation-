@@ -110,10 +110,36 @@ export function groundElevOfRing(g: HeightGrid, ring: EN[]): number {
 }
 
 /**
+ * 傾斜地の設計 GL の標高: 標高データの敷地の中央値（≒ 自然の地面の平均）から、入れた地形の平均（GL からの差）を引く。
+ * 地形が無ければ中央値そのもの
+ */
+export function glElevOfRing(g: HeightGrid, ring: EN[], siteHeight?: (e: number, n: number) => number): number {
+  const med = groundElevOfRing(g, ring);
+  if (!siteHeight || ring.length < 3) return med;
+  let sum = 0;
+  let cnt = 0;
+  let ce = 0;
+  let cn = 0;
+  for (const p of ring) {
+    ce += p.e / ring.length;
+    cn += p.n / ring.length;
+  }
+  for (const p of ring)
+    for (const t of [0.15, 0.5, 0.85]) {
+      const v = siteHeight(p.e + (ce - p.e) * t, p.n + (cn - p.n) * t);
+      if (Number.isFinite(v)) {
+        sum += v;
+        cnt++;
+      }
+    }
+  return cnt ? med - sum / cnt : med;
+}
+
+/**
  * 敷地のまわりを平らにならした格子（新しい配列。元の格子は変えない）。
  * flatRing の中は groundElev、縁から blendM の幅で本当の標高へなだらか（smoothstep）につなぐ。無効値（NaN）はそのまま
  */
-export function flattenGrid(g: HeightGrid, flatRing: EN[], groundElev: number, blendM = TERRAIN_FLAT_BLEND_M): HeightGrid {
+export function flattenGrid(g: HeightGrid, flatRing: EN[], groundElev: number, blendM = TERRAIN_FLAT_BLEND_M, siteHeight?: (e: number, n: number) => number): HeightGrid {
   const values = new Float32Array(g.values);
   const out: HeightGrid = { ...g, values };
   if (flatRing.length < 3 || !(g.nx >= 1 && g.ny >= 1)) return out;
@@ -147,7 +173,9 @@ export function flattenGrid(g: HeightGrid, flatRing: EN[], groundElev: number, b
       if (d >= blend) continue;
       const t = d / blend;
       const s = t * t * (3 - 2 * t);
-      values[k] = ge + (h - ge) * s;
+      // 傾斜地（敷地の中の地形）: 平らな GL ではなく、入れた地形の高さにならす（敷地の外は縁の高さを延ばしたもの）
+      const target = siteHeight ? ge + siteHeight(e, n) : ge;
+      values[k] = target + (h - target) * s;
     }
   }
   return out;

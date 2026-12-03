@@ -402,8 +402,10 @@ export function exteriorShots(meta: BuildingMeta, site: SiteInfo, roof: RoofInfo
     const fromDir = placed.fd;
     const dir = placed.dir; // 建物の中心へ向かう方向（カメラの位置を決める）
     const dist = placed.d;
-    const ey = placed.eye;
-    const pos = center.clone().addScaledVector(dir, -dist).setY(ey);
+    // 傾斜地: 目の高さは、カメラの立つ地面（道路・庭）から 1.5 m（道路から見上げる・庭から見下ろす）
+    const pos0 = center.clone().addScaledVector(dir, -dist);
+    const ey = placed.eye + (site.groundAt ? site.groundAt(pos0.x, pos0.z) : 0);
+    const pos = pos0.setY(ey);
     // 寄ったときは、建物が収まる画角へ広げる（余白は少し詰める）
     const fov = dist < placed.dist - 0.01 ? Math.min(maxFov, Math.max(vfov, fitFov(pts, pos, dir, aspect, fovMargin, true))) : vfov;
     // 視線は、建物の見かけの左右の真ん中へ振る（左右の余白をそろえる）

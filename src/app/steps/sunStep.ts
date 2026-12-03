@@ -7,7 +7,8 @@ import type { Step, StepCtx } from '../app';
 import { SunContext, isAbortError, keysInRect, ringArea, ringCentroid, supersededError, type LoadNeighborsResult, type NeighborSourceChoice, type PlannedBuilding, HIDE_MODES, HIDE_MODE_NAME, HIDE_MODE_SHORT, HIDE_REASONS, HIDE_REASON_LABEL, hideReasonText, type HideMode, type HideReason, type HideRecord } from '../../sun/context';
 import { geocode, siteLatLon, PRECISION_LABEL, parseDegrees, parseLatLonFields, formatDeg, formatDms, DEFAULT_SITE, coordAddress, isCoordAddress, type NeighborBuilding } from '../../sun/geo';
 import { siteLevelsPanel } from '../siteLevelsPanel';
-import { estimateSiteLevelsFromDem } from '../siteLevelsDem';
+import { estimateSiteLevelsFromDem, estimateSiteTerrainFromDem } from '../siteLevelsDem';
+import { commitTerrain, terrainCtx } from '../siteTerrainPanel';
 import { hasLevels, levelsSummary } from '../../core/siteLevels';
 import { sunPosition, sunDirectionWorld, localDate, sunriseSunset, formatHM, keyDates } from '../../sun/solar';
 import { analyzeRooms, buildOccluder, disposeOccluder, groundSunHours, heatmapMesh, shadowDiagram, sunSamplesForDay, SHADOW_REGULATION_PRESETS, SHADOW_REGION_HOURS, shadowRegulationPreset, type ShadowDiagramOptions, type ShadowDiagramSummary, type SunDay } from '../../sun/analysis';
@@ -2886,6 +2887,8 @@ export const sunStep: Step = {
       const afterLevels = () => {
         emit('model');
         v.rebuildLandscape(state.model!);
+        // 地理院の地形のならしを、入れた地形（傾斜地）に合わせ直す
+        sc.reflattenTerrain();
         sc.buildNeighbors();
         invalidateResults();
         apply(true);
@@ -2897,6 +2900,26 @@ export const sunStep: Step = {
         h('p', { class: 'hint', style: 'margin:0 0 4px' }, '道路や隣地と敷地の地面の高さが違うとき。パースは擁壁・玄関の階段・道路の高さの駐車場に、日照は周辺建物の足元の高さ（高い隣地の家は影が長い）に反映します。'),
         siteLevelsPanel(m, {
           onChange: afterLevels,
+          lat: siteLatLon(state.site).lat,
+          estimateTerrain: siteKnown
+            ? async () => {
+                const model = state.model!;
+                const t = await estimateSiteTerrainFromDem(model, (p) => sc.fromWorld(p), siteLatLon(state.site));
+                const c = terrainCtx(model);
+                if (!t || !c) {
+                  toast('標高データから傾斜の下地を作れませんでした（建物の外形が読めていません）', 'error', 6000);
+                  return false;
+                }
+                const lv = (model.siteLevels ??= {});
+                lv.terrain = t;
+                lv.source = 'dem';
+                lv.note = '国土地理院の標高（5 m 程度の格子）から作った下地。擁壁の段・細かな起伏は入っていないので、測量・現地で直してください';
+                commitTerrain(model, c);
+                afterLevels();
+                toast(`標高から傾斜の下地を作りました（高さの点 ${t.points.length} 個・建物の地盤 ${(t.glMm / 1000).toFixed(2)} m）`, 'ok', 8000);
+                return true;
+              }
+            : undefined,
           estimateHint: siteKnown ? undefined : '住所を決める（上の建設地）と、国土地理院の標高データから高低差を推定できます。',
           estimate: siteKnown
             ? async () => {

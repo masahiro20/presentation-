@@ -26,6 +26,9 @@ import { analyzeRooms } from '../../sun/analysis';
 import { externalController, externalSampleY, setExternalMounted } from '../externalBuilding';
 import { sunHighlights, sunTimelineSvg, type SeasonResult } from '../../sun/report';
 import { siteLatLon, documentAddress, siteAddressFromInput } from '../../sun/geo';
+import { terrainSectionSvg } from '../../core/terrainSection';
+import { terrainSummary } from '../../core/siteTerrain';
+import { terrainCtx } from '../siteTerrainPanel';
 import { keyDates, sunPosition, sunDirectionWorld, localDate } from '../../sun/solar';
 import { activeSunContext } from './sunStep';
 import { NO_NEIGHBORS_DISCLOSURE, collectDisclosure, disclosureLines, excludedTableRows, plannedLine, type SunDisclosure } from '../sunDisclosure';
@@ -335,7 +338,10 @@ export function buildDeckAll(opts: { disclosure?: SunDisclosure | null } = {}): 
   if (state.wishes?.trim()) chapters.push({ en: 'Wishes', ja: 'ご要望との照合' });
   if (state.elevations.length) chapters.push({ en: 'Drawings', ja: '図面' });
   if (state.deckFunding) chapters.push({ en: 'Budget', ja: '資金計画' });
-  if (state.sun.seasons.length || state.sun.images.length) chapters.push({ en: 'Sunlight', ja: '光と日当たり' });
+  // 傾斜地の断面（道路 → 奥。擁壁・地盤・建物・冬至の日差し）
+  const tctx = model.siteLevels?.terrain?.points.length ? terrainCtx(model) : null;
+  const terrainSec = tctx ? terrainSectionSvg(model, tctx.ext, tctx.roadSide, { lat: siteLatLon(state.site).lat, roadWidthMm: model.site?.roads.find((r) => r.side === tctx.roadSide)?.widthMm, width: 560, height: 420 }) : null;
+  if (state.sun.seasons.length || state.sun.images.length || terrainSec) chapters.push({ en: 'Sunlight', ja: '光と日当たり' });
   const no = (en: string) => chapters.findIndex((c) => c.en === en) + 1;
 
   const office = state.company || 'ホームランディック一級建築士事務所';
@@ -589,6 +595,26 @@ export function buildDeckAll(opts: { disclosure?: SunDisclosure | null } = {}): 
     const order = ['south', 'east', 'north', 'west'];
     const els = [...state.elevations].sort((a, b) => order.indexOf(a.dir) - order.indexOf(b.dir));
     add('elevations', '立面図', slide('drawing elev-grid', h('div', { style: 'min-height:0;overflow:hidden' }, head(n, 'Elevation', '立面図'), h('p', null, '東西南北の 4 面です。屋根のかたち・窓の並び・高さの関係をご覧ください。')), h('div', { class: 'elev4' }, ...els.map((e) => h('div', { class: 'svgbox', html: e.svg })))));
+  }
+  // 敷地の高低差（断面）: 坂・擁壁と建物の高さの関係、冬至の正午の日差しが 1 階の窓まで届くか
+  if (terrainSec && tctx) {
+    const t = model.siteLevels!.terrain!;
+    const lines = terrainSummary(t, tctx.ext, tctx.roadSide).filter((l) => !l.startsWith('段:'));
+    add(
+      'terrain',
+      '敷地の高低差（断面）',
+      slide(
+        'sun',
+        h(
+          'div',
+          { style: 'min-height:0;overflow:hidden' },
+          head(no('Sunlight'), 'Site Section', '敷地の高低差'),
+          h('p', null, '道路から奥へ、建物の中心を通る断面です。坂・擁壁と建物の高さの関係、冬至の正午の日差しの角度を示しています（高さは前面道路の路面を ±0）。'),
+          ...lines.map((l) => h('p', { style: 'font-size:1.15cqw;color:var(--ink-2);margin:.3cqw 0' }, l)),
+        ),
+        h('div', { class: 'svgfit', html: terrainSec }),
+      ),
+    );
   }
   // 光と日当たり
   if (state.sun.seasons.length || state.sun.images.length) {

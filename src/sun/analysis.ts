@@ -244,6 +244,10 @@ export function buildOccluder(viewer: Viewer, opts: { context?: boolean; trees?:
       const terrain = (viewer.groups as Partial<Record<'terrain', THREE.Object3D>>).terrain;
       if (terrain) parts.push({ root: terrain, kind: 'terrain' });
     }
+    // 敷地の地形（傾斜地の地面・擁壁。外構が userData.siteRelief を付ける）: 坂の上の地面・擁壁の影
+    if (opts.context !== false && hasSiteRelief(viewer.groups.landscape)) {
+      parts.push({ root: viewer.groups.landscape, kind: 'site' });
+    }
     if (opts.trees) {
       parts.push({ root: viewer.groups.landscape, kind: 'tree' });
       filters.set(viewer.groups.landscape, (m) => (m.userData.matKey ?? '').startsWith('l.leaf') || m.userData.matKey === 'l.trunk');
@@ -251,9 +255,21 @@ export function buildOccluder(viewer: Viewer, opts: { context?: boolean; trees?:
   }
   // root ごとに別のフィルタ（焼き込み中の part で引く）。地形のグループは context の子なので、context の走査では
   // userData.neighbor の無い地形は入らず、地形の part の走査でだけ入る（二重に焼き込まない）
-  const filter = filters.size ? (m: THREE.Mesh, part: OccluderPart) => filters.get(part.root)?.(m) ?? true : undefined;
+  // 外構のグループは、地形（kind 'site'）と木（kind 'tree'）の 2 回走査することがあるので、part の種別で分ける
+  const filter = filters.size || parts.some((p) => p.kind === 'site')
+    ? (m: THREE.Mesh, part: OccluderPart) => (part.kind === 'site' ? !!m.userData.siteRelief : (filters.get(part.root)?.(m) ?? true))
+    : undefined;
   // 既存の挙動: 各メッシュ自身の visible だけを見る（グループの表示切替は影響しない）
   return buildOccluderFrom(parts, filter, { ancestors: false, opaqueGlass: opts.opaqueGlass });
+}
+
+/** 外構に傾斜地の地形（userData.siteRelief のメッシュ）があるか */
+function hasSiteRelief(root: THREE.Object3D | undefined): boolean {
+  let found = false;
+  root?.traverse((o) => {
+    if (!found && (o as THREE.Mesh).isMesh && o.userData.siteRelief) found = true;
+  });
+  return found;
 }
 
 const _ray = new THREE.Ray();

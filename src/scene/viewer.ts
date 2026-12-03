@@ -1382,7 +1382,22 @@ export class Viewer {
     const landG = land.mb.build(resolve, { name: 'landscape', castShadow: false });
     this.groups.landscape.add(landG);
     // 擁壁・階段（敷地の高低差）は影を落とす
-    if (!land.walls.isEmpty()) this.groups.landscape.add(land.walls.build(resolve, { name: 'walls', castShadow: true }));
+    const wallsG = land.walls.isEmpty() ? null : land.walls.build(resolve, { name: 'walls', castShadow: true });
+    if (wallsG) this.groups.landscape.add(wallsG);
+    // 傾斜地（敷地の中の地形）: 地面と擁壁は日照の解析の遮蔽物（坂の上の地面・擁壁の影）。地面も影を落とす
+    if (land.terrain) {
+      const mark = (o: THREE.Object3D) => o.traverse((c) => {
+        if ((c as THREE.Mesh).isMesh) c.userData.siteRelief = true;
+      });
+      if (wallsG) mark(wallsG);
+      landG.traverse((c) => {
+        const m = c as THREE.Mesh;
+        if (m.isMesh && m.userData.matKey === 'l.ground') {
+          m.userData.siteRelief = true;
+          m.castShadow = true;
+        }
+      });
+    }
     this.groups.landscape.add(land.trees.build(resolve, { name: 'trees' }));
     // 想定の街並み: 区画ごとに 1 つのまとまり（家・塀・生垣・木・車＋区画の地面）。カメラの前に入る区画は丸ごと隠す
     this.town = [];

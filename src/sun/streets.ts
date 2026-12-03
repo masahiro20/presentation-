@@ -237,6 +237,8 @@ export interface BuildStreetsOptions {
   radius?: number;
   /** 乱数の種（木の向き・大きさ） */
   seed?: number;
+  /** 緑地の面を描かない（地形の上では、平らな面が坂を突き抜けるので航空写真に任せる。林の木は植える） */
+  skipGreenFill?: boolean;
 }
 
 export interface StreetsBuild {
@@ -277,14 +279,19 @@ function flatPolygon(mb: MeshBuilder, key: string, ring: EN[], y: number, toWorl
   mb.polygon(key, pts, new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1));
 }
 
-/** 折れ線の帯（路面・白線・歩道）。角は円板で埋める */
+/**
+ * 折れ線の帯（路面・白線・歩道）。角は円板で埋める。y は点の高さ（地形の高さ）に足す浮かせ量。
+ * 以前は点の高さを y で上書きしていたので、坂でも道路が平らな板のまま地面を突き抜けていた
+ */
 function ribbon(mb: MeshBuilder, key: string, pts: THREE.Vector3[], width: number, y: number, offset = 0) {
   const hw = width / 2;
   const up = new THREE.Vector3(0, 1, 0);
   const segs: { a: THREE.Vector3; b: THREE.Vector3; nrm: THREE.Vector3 }[] = [];
   for (let i = 0; i + 1 < pts.length; i++) {
-    const a = pts[i].clone().setY(y);
-    const b = pts[i + 1].clone().setY(y);
+    const a = pts[i].clone();
+    a.y += y;
+    const b = pts[i + 1].clone();
+    b.y += y;
     const d = b.clone().sub(a);
     const L = d.length();
     if (L < 0.05) continue;
@@ -307,7 +314,7 @@ function ribbon(mb: MeshBuilder, key: string, pts: THREE.Vector3[], width: numbe
       const disc: THREE.Vector3[] = [];
       for (let k = 0; k < n; k++) {
         const a = (k / n) * Math.PI * 2;
-        disc.push(new THREE.Vector3(c.x + Math.cos(a) * hw, y, c.z + Math.sin(a) * hw));
+        disc.push(new THREE.Vector3(c.x + Math.cos(a) * hw, c.y, c.z + Math.sin(a) * hw));
       }
       mb.polygon(key, disc, up, new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1));
     }
@@ -327,7 +334,7 @@ export function buildStreets(data: StreetData, opts: BuildStreetsOptions): Stree
     const c = g.ring.reduce((s, p) => ({ e: s.e + p.e / g.ring.length, n: s.n + p.n / g.ring.length }), { e: 0, n: 0 });
     if (Math.hypot(c.e, c.n) > R * 1.5) continue;
     if (exclude(opts.toWorld(c.e, c.n))) continue;
-    flatPolygon(mb, 'l.far', g.ring, 0.012, opts.toWorld);
+    if (!opts.skipGreenFill) flatPolygon(mb, 'l.far', g.ring, 0.012, opts.toWorld);
     counts.greens++;
     if (g.wooded) {
       // 林: 7m 格子に揺らして木を散らす（多すぎないように上限）
@@ -351,7 +358,8 @@ export function buildStreets(data: StreetData, opts: BuildStreetsOptions): Stree
   }
   // 道路
   for (const r of data.roads) {
-    const pts = r.pts.filter((p) => Math.hypot(p.e, p.n) <= R * 1.3).map((p) => opts.toWorld(p.e, p.n));
+    // 3 m おきに点を足してから地形の高さを取る（坂道が地形に沿う。OSM の点は数十 m おきのことがある）
+    const pts = densify(r.pts.filter((p) => Math.hypot(p.e, p.n) <= R * 1.3), 3).map((p) => opts.toWorld(p.e, p.n));
     if (pts.length < 2) continue;
     const key = r.kind === 'path' ? 'l.block' : 'l.road';
     ribbon(mb, key, pts, r.width, r.kind === 'path' ? 0.022 : 0.02);
@@ -377,6 +385,19 @@ export function buildStreets(data: StreetData, opts: BuildStreetsOptions): Stree
     counts.trees++;
   }
   return { mb, leaves, counts };
+}
+
+/** 折れ線の点の間を step (m) 以下に分ける */
+export function densify(pts: EN[], step: number): EN[] {
+  if (pts.length < 2) return pts.slice();
+  const out: EN[] = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1];
+    const b = pts[i];
+    const n = Math.max(1, Math.ceil(Math.hypot(b.e - a.e, b.n - a.n) / step));
+    for (let k = 1; k <= n; k++) out.push({ e: a.e + ((b.e - a.e) * k) / n, n: a.n + ((b.n - a.n) * k) / n });
+  }
+  return out;
 }
 
 function pointInRing(p: EN, ring: EN[]): boolean {

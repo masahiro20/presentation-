@@ -835,7 +835,7 @@ describe('開示・文言', () => {
 });
 
 describe('箱形の建物（国土地理院・OSM）の推定の屋根（既定 ON）', () => {
-  it('住宅らしい足元の国土地理院の建物は寄棟になり、高さは棟（屋根の最高点）。注記に「推定の屋根」。高さを直すと推定の屋根は外れる', async () => {
+  it('住宅らしい足元の国土地理院の建物は寄棟になり、高さは棟（屋根の最高点）。注記に「推定の屋根」。高さを直すと推定の屋根のままその高さに伸縮する', async () => {
     const sc = new SunContext(fakeViewer(), { ...SITE });
     const r = await sc.loadNeighbors('gsi');
     const g = sc.state.neighbors.find((b) => b.source === 'gsi' && b.ring.length >= 4)!;
@@ -844,9 +844,11 @@ describe('箱形の建物（国土地理院・OSM）の推定の屋根（既定 
     expect(sc.heightOf(g)).toBeGreaterThan(6.8);
     expect(sc.heightOf(g)).toBe(g.roofSpec!.ridge);
     expect(r.notes.some((t) => /推定した屋根/.test(t))).toBe(true);
-    // 高さを数値で直したら、その高さの箱に戻る
+    // 高さを数値で直したら、推定の屋根の形のまま、その高さ（棟）に伸縮する（2026-12-03: 以前は屋根が外れて箱になっていた）
     sc.edits.heights.set(sc.keyOf(g), 9);
-    expect(sc.estimatedRoofOf(g)).toBeNull();
+    expect(sc.estimatedRoofOf(g)?.kind).toBe('hip');
+    expect(sc.estimatedRoofOf(g)?.ridge).toBe(9);
+    expect(sc.estimatedRoofOf(g)!.eave).toBeLessThan(9);
     expect(sc.heightOf(g)).toBe(9);
     // 「推定の屋根」を切ると元の推定の高さ
     sc.edits.heights.delete(sc.keyOf(g));

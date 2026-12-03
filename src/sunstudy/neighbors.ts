@@ -25,6 +25,7 @@ import { estimateBoxRoof } from './boxRoof';
 import { specMesh, specTop } from '../sun/plateau';
 import { frameToLocal } from './types';
 import { skirtMesh } from '../sun/foundationSkirt';
+import { facadeMaterial, setFacadeBase } from '../sun/shareContext';
 import type { AerialImage, HeightGrid, LatLon, Neighbor, NeighborSource, PlateauEnvInfo } from './types';
 
 export interface FetchNeighborsResult {
@@ -554,7 +555,13 @@ export function buildNeighborMeshes(
   const roofPlain = new THREE.MeshStandardMaterial({ color: '#8d8f93', roughness: 0.8 });
   const roofAerial = tex ? new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85 }) : null;
   const wallMats: Partial<Record<Neighbor['heightKind'], THREE.MeshStandardMaterial>> = {};
-  const wallMat = (kind: Neighbor['heightKind']) => (wallMats[kind] ??= new THREE.MeshStandardMaterial({ color: WALL_COLOR[kind] ?? WALL_COLOR.measured, roughness: 0.9 }));
+  // 外壁: 高さの出どころの色に、階ごとの窓の模様（本体の日照と同じ。のっぺりした箱に見えないように）
+  const wallMat = (kind: Neighbor['heightKind']) => (wallMats[kind] ??= facadeMaterial(WALL_COLOR[kind] ?? WALL_COLOR.measured));
+  // 現況写真から取った色の外壁・屋根
+  const photoWall = new Map<string, THREE.MeshStandardMaterial>();
+  const photoRoof = new Map<string, THREE.MeshStandardMaterial>();
+  const wallOf = (nb: Neighbor) => (nb.wallColor ? (photoWall.get(nb.wallColor) ?? photoWall.set(nb.wallColor, facadeMaterial(nb.wallColor)).get(nb.wallColor)!) : wallMat(nb.heightKind));
+  const roofOf = (nb: Neighbor, fallback: THREE.Material) => (nb.roofColor ? (photoRoof.get(nb.roofColor) ?? photoRoof.set(nb.roofColor, new THREE.MeshStandardMaterial({ color: nb.roofColor, roughness: 0.8 })).get(nb.roofColor)!) : fallback);
   let plannedMats: THREE.MeshStandardMaterial[] | null = null;
   // 坂の土地: 建物の底より地面が低い所に土台（基礎・擁壁）を下ろす（建物だけが宙に浮いて見えないように）
   const groundW = (x: number, z: number) => opts.groundY(x, -z);
@@ -598,12 +605,13 @@ export function buildNeighborMeshes(
       const roofUV = useAerial && aerial ? { west: aerial.west, east: aerial.east, south: aerial.south, north: aerial.north, toEN: (x: number, zl: number) => ({ e: x + off.e, n: -zl + off.n }) } : null;
       const geo = buildPlateauGeometry(nb.mesh, { heightScale, sinkBottom: 0.3, roofUV });
       geo.translate(off.e, baseY, -off.n);
+      setFacadeBase(geo, baseY - 0.3);
       // 標高の格子の外（遠くの建物）は地面の高さが分からないので、土台は作らない
       const g = opts.grid;
       const ce = nb.ring.reduce((a, p) => a + p.e, 0) / Math.max(1, nb.ring.length);
       const cn = nb.ring.reduce((a, p) => a + p.n, 0) / Math.max(1, nb.ring.length);
       if (!g || g.source === 'flat' || (ce >= g.west && ce <= g.east && cn >= g.south && cn <= g.north)) addSkirt(nb.ring, baseY - 0.3, nb.id);
-      const mesh = new THREE.Mesh(geo, [useAerial && roofAerial ? roofAerial : roofPlain, wallMat(nb.heightKind)]);
+      const mesh = new THREE.Mesh(geo, [roofOf(nb, useAerial && roofAerial ? roofAerial : roofPlain), wallOf(nb)]);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       mesh.name = nb.label ?? '周辺建物';
@@ -627,8 +635,9 @@ export function buildNeighborMeshes(
         const roofUV = useAerial && aerial ? { west: aerial.west, east: aerial.east, south: aerial.south, north: aerial.north, toEN: (x: number, zl: number) => ({ e: x, n: -zl }) } : null;
         const geo = buildPlateauGeometry(rm, { sinkBottom: 0.3, roofUV });
         geo.translate(0, g0 + 0.3, 0);
+        setFacadeBase(geo, g0);
         addSkirt(ring, g0, nb.id);
-        const mesh = new THREE.Mesh(geo, [useAerial && roofAerial ? roofAerial : roofPlain, wallMat(nb.heightKind)]);
+        const mesh = new THREE.Mesh(geo, [roofOf(nb, useAerial && roofAerial ? roofAerial : roofPlain), wallOf(nb)]);
         mesh.castShadow = true;
         mesh.receiveShadow = true;
         mesh.name = nb.label ?? '周辺建物';
@@ -659,6 +668,8 @@ export function buildNeighborMeshes(
     const geo = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false });
     geo.rotateX(-Math.PI / 2);
     geo.translate(0, minG, 0);
+    // 推定の高さは坂の高い側の地面から: 窓の段は高い側の地面から数える
+    setFacadeBase(geo, nb.heightKind === 'estimated' ? maxG : minG);
     addSkirt(ring, minG, nb.id);
     const useAerial = !!roofAerial && !nb.far;
     if (useAerial && aerial) {
@@ -675,7 +686,7 @@ export function buildNeighborMeshes(
       uv.needsUpdate = true;
     }
     // ExtrudeGeometry のグループ: 0 = 上下面, 1 = 側面
-    const mesh = new THREE.Mesh(geo, [useAerial && roofAerial ? roofAerial : roofPlain, wallMat(nb.heightKind)]);
+    const mesh = new THREE.Mesh(geo, [roofOf(nb, useAerial && roofAerial ? roofAerial : roofPlain), wallOf(nb)]);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.name = nb.label ?? '周辺建物';

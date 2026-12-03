@@ -4,7 +4,7 @@
  */
 import { HEIGHT_ESTIMATE_NOTE } from './heightEstimate';
 import { sampleRoofColor, type PixelGrid } from './roofColor';
-import { facadeMaterial, ROOF_COLORS, WALL_COLORS, type ShareContext, type ShareNeighbor, type ShareStreet } from './shareContext';
+import { facadeMaterial, setFacadeBase, ROOF_COLORS, WALL_COLORS, type ShareContext, type ShareNeighbor, type ShareStreet } from './shareContext';
 import { SunDiagram } from './sunDiagram';
 import { buildStreets, fetchGsiRoads, fetchOsmStreets, parseOsmStreets, type StreetData } from './streets';
 import * as THREE from 'three';
@@ -23,6 +23,7 @@ import { buildPlateauGeometry, fetchPlateauBuildings, normalizeSpec, specMesh, s
 import { estimateBoxRoof } from '../sunstudy/boxRoof';
 import { hasLevels, levelAtSide, roadSideOf, sideOfOutward } from '../core/siteLevels';
 import { skirtMesh } from './foundationSkirt';
+import { scaleRoofSpec } from './plateau/roofSpec';
 import { buildTerrainMesh, fetchHeightGrid, fetchHorizonProfile, minHeightInRing, sampleHeight, type HorizonProfile } from '../sunstudy/terrain';
 import type { HeightGrid } from '../sunstudy/types';
 import {
@@ -37,6 +38,7 @@ import {
   glElevOfRing,
   grownRing,
   terrainDisclosureLine,
+  hasRelief,
   terrainStatsOf,
   wantsFarNeighbors,
   type TerrainStats,
@@ -397,10 +399,12 @@ export interface NeighborEdits {
   confirmed: Set<string>;
   /** 利用者が「戻す」で戻した建物。新築の家に重なっていても、取り直しのたびに自動で隠し直さない */
   keepVisible: Set<string>;
+  /** 現況写真から取った外壁・屋根の色（#rrggbb） */
+  colors?: Map<string, { wall?: string; roof?: string }>;
 }
 
 export function emptyEdits(): NeighborEdits {
-  return { hidden: new Set(), hideInfo: new Map(), heights: new Map(), footprints: new Map(), roofs: new Map(), confirmed: new Set(), keepVisible: new Set() };
+  return { hidden: new Set(), hideInfo: new Map(), heights: new Map(), footprints: new Map(), roofs: new Map(), confirmed: new Set(), keepVisible: new Set(), colors: new Map() };
 }
 
 /** 自動で隠した建物の理由の補足（一覧に「敷地内の既存建物（新築の家に重なるため自動）」と出る） */
@@ -445,7 +449,7 @@ export function hideRecordOf(edits: NeighborEdits, key: string): HideRecord | nu
 
 /** 記録の付いたキー（隠した・高さを直した） */
 function editedKeys(edits: NeighborEdits): Set<string> {
-  return new Set([...edits.hidden, ...edits.heights.keys(), ...edits.roofs.keys(), ...edits.confirmed]);
+  return new Set([...edits.hidden, ...edits.heights.keys(), ...edits.roofs.keys(), ...edits.confirmed, ...(edits.colors?.keys() ?? [])]);
 }
 
 /**
@@ -486,12 +490,15 @@ export function reapplyEdits(list: NeighborBuilding[], keyOf: (b: NeighborBuildi
       const roof = edits.roofs.get(from);
       if (roof && !edits.roofs.has(to)) edits.roofs.set(to, roof);
       if (edits.confirmed.has(from)) edits.confirmed.add(to);
+      const col = edits.colors?.get(from);
+      if (col && !edits.colors!.has(to)) edits.colors!.set(to, { ...col });
     }
     edits.hidden.delete(from);
     edits.hideInfo.delete(from);
     edits.heights.delete(from);
     edits.roofs.delete(from);
     edits.confirmed.delete(from);
+    edits.colors?.delete(from);
     edits.footprints.delete(from);
   }
   let n = 0;
@@ -957,7 +964,7 @@ export class SunContext {
       return rings.some((r) => pointInRing(en, r));
     };
     // 地形があれば路面・木の足元を地形の高さに（丘の上の道路が地面の中に埋まらないように）
-    const built = buildStreets(data, { toWorld: (e, n, y) => this.toWorld(e, n, (y ?? 0) + this.terrainY(e, n)), exclude, radius: NEIGHBOR_RADIUS_M + 30 });
+    const built = buildStreets(data, { toWorld: (e, n, y) => this.toWorld(e, n, (y ?? 0) + this.terrainY(e, n)), exclude, radius: NEIGHBOR_RADIUS_M + 30, skipGreenFill: this.terrainActive && hasRelief(this.terrain!.stats) });
     const resolve = (k: string) => this.viewer.registry.get(k);
     const ground = built.mb.build(resolve, { name: 'streets-ground', castShadow: true, receiveShadow: true });
     // 路面・緑地は影を落とさない（木の幹・縁石だけ）
@@ -1054,7 +1061,10 @@ export class SunContext {
   estimatedRoofOf(b: NeighborBuilding): RoofSpec | null {
     if (!this.roofEstimate || !b.roofSpec || b.planned || b.plateau) return null;
     const key = this.keyOf(b);
-    if (this.edits.roofs.has(key) || this.edits.heights.has(key)) return null;
+    if (this.edits.roofs.has(key)) return null;
+    // 高さを手で直した建物も、推定の屋根の形はそのまま高さに合わせて伸縮する（以前は屋根が消えて平らな箱になっていた）
+    const h = this.edits.heights.get(key);
+    if (h != null) return b.roofSpec.ridge > 0.1 ? scaleRoofSpec(b.roofSpec, h) : null;
     return b.roofSpec;
   }
 
@@ -1332,6 +1342,24 @@ export class SunContext {
   }
 
   /** 建物の高さを直す（null で元のデータの高さに戻す）。取り直しの後も同じ建物に当て直す */
+  /** 現況写真から取った外壁・屋根の色を付ける（null で外す）。外形を覚えておき、取り直しても同じ建物に当て直す */
+  setColors(key: string, colors: { wall?: string; roof?: string } | null) {
+    const b = this.findByKey(key);
+    const m = (this.edits.colors ??= new Map());
+    if (!colors || (!colors.wall && !colors.roof)) m.delete(key);
+    else {
+      m.set(key, { ...colors });
+      const fp = b ? this.footprintOf(b) : null;
+      if (fp) this.edits.footprints.set(key, fp);
+    }
+    this.buildNeighbors();
+  }
+
+  /** 現況写真から取った色（無ければ null） */
+  colorsOf(key: string): { wall?: string; roof?: string } | null {
+    return this.edits.colors?.get(key) ?? null;
+  }
+
   setHeight(key: string, height: number | null) {
     const b = this.findByKey(key);
     if (height == null) {
@@ -1876,6 +1904,8 @@ export class SunContext {
       }
     }
     const photoRoofs = new Map<string, THREE.MeshStandardMaterial>();
+    const photoWalls = new Map<string, THREE.MeshStandardMaterial>();
+    const photoRoofCols = new Map<string, THREE.MeshStandardMaterial>();
     const roofMatOf = (b: NeighborBuilding, seq: number): THREE.MeshStandardMaterial => {
       const hex = ai?.px ? sampleRoofColor(ai.px, ai, b.ring) : null;
       if (!hex) return roofMats[(seq * 7 + 3) % roofMats.length];
@@ -1948,6 +1978,7 @@ export class SunContext {
         geo.rotateX(-Math.PI / 2);
         if (baseY) geo.translate(0, baseY, 0);
       }
+      setFacadeBase(geo, baseY);
       if (b.hidden) {
         const mode = this.hideModeOf(b) ?? LEGACY_HIDE_RECORD.mode;
         if (mode === 'view') {
@@ -2010,7 +2041,11 @@ export class SunContext {
         uv.needsUpdate = true;
       }
       // グループ: 0 = 屋根（ExtrudeGeometry は上下面、PLATEAU の実形状は上向きの面）, 1 = 壁（側面）
-      const base = [roofMatOf(b, wallSeq), b.source === 'manual' ? manualMat : wallMats[wallSeq++ % wallMats.length]];
+      // 現況写真から取った色があれば、その色の外壁（窓の模様つき）・屋根に
+      const col = this.edits.colors?.get(key);
+      const wallM = col?.wall ? (photoWalls.get(col.wall) ?? photoWalls.set(col.wall, facadeMaterial(col.wall)).get(col.wall)!) : null;
+      const roofM = col?.roof ? (photoRoofCols.get(col.roof) ?? photoRoofCols.set(col.roof, new THREE.MeshStandardMaterial({ color: col.roof, roughness: 0.8 })).get(col.roof)!) : null;
+      const base = [roofM ?? roofMatOf(b, wallSeq), wallM ?? (b.source === 'manual' ? manualMat : wallMats[wallSeq++ % wallMats.length])];
       const mesh = new THREE.Mesh(geo, base);
       mesh.castShadow = true;
       mesh.receiveShadow = true;

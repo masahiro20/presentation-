@@ -1,4 +1,5 @@
 /** 日照シミュレーション（3D データ読み込み版）の状態 */
+import { scaleRoofSpec } from '../sun/plateau/roofSpec';
 import { normalizeSpec } from '../sun/plateau';
 import { applyUserRoof } from './roofOverride';
 import { PLANNED_DEFAULT_LABEL, clampHouse, plannedFootprint, syncPlannedHouse, type PlannedHouse } from '../sun/plannedHouse';
@@ -164,9 +165,13 @@ export function effectiveNeighbors(): Neighbor[] {
         : n.hideMode === undefined && n.hideReason === undefined && n.hideNote === undefined;
       if (clean) return n;
     }
+    // 高さを直した建物: 推定の屋根（箱形の住宅にかぶせた屋根）も、その高さに合わせて縦に伸縮する（屋根の形の高さのまま描いていたので、直した高さが 3D・影に出なかった）
+    const hOver = !o?.roof && o?.height != null ? o.height : null;
+    const roofSpec = hOver != null && n.roofSpec && n.roofSpec.ridge > 0.1 ? scaleRoofSpec(n.roofSpec, hOver) : n.roofSpec;
     const e: Neighbor = o
       ? {
           ...n,
+          ...(roofSpec !== n.roofSpec ? { roofSpec } : {}),
           height: o.roof ? n.height : (o.height ?? n.height),
           hidden: o.hidden ?? n.hidden,
           hideMode: o.hideMode ?? n.hideMode,
@@ -174,6 +179,8 @@ export function effectiveNeighbors(): Neighbor[] {
           hideNote: o.hideNote ?? n.hideNote,
           heightKind: o.height != null && !o.roof ? ('manual' as const) : n.heightKind,
           ...(o.confirmed ? { confirmed: true } : {}),
+          ...(o.wallColor ? { wallColor: o.wallColor } : {}),
+          ...(o.roofColor ? { roofColor: o.roofColor } : {}),
         }
       : { ...n };
     if (e.hidden) {
@@ -462,4 +469,17 @@ export function setPlannedEnabled(on: boolean): boolean {
   study.plannedEnabled = on;
   emit('neighbors');
   return true;
+}
+
+
+/** 現況写真から取った外壁・屋根の色を付ける（null で外す）。'neighbors' を発火 */
+export function setNeighborColors(id: string, c: { wall?: string; roof?: string } | null): void {
+  const cur = { ...(study.neighborOverrides[id] ?? {}) };
+  delete cur.wallColor;
+  delete cur.roofColor;
+  if (c?.wall) cur.wallColor = c.wall;
+  if (c?.roof) cur.roofColor = c.roof;
+  if (Object.keys(cur).length) study.neighborOverrides[id] = cur;
+  else delete study.neighborOverrides[id];
+  emit('neighbors');
 }

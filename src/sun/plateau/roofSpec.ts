@@ -258,3 +258,9 @@ export function meshFromSpec(ring: EN[], rect: RectLike | null, spec: RoofSpec):
   if (spec.kind === 'shed') return shedMesh(rect, spec.eave, spec.ridge, spec.highSide ?? 'N');
   return hipMesh(rect, spec.eave, spec.ridge);
 }
+
+/** 屋根の仕様を最高高さ h に合わせて縦に伸縮する（軒・棟・パラペットを同じ比で。高さを手で直したとき、推定の屋根の形を保つ） */
+export function scaleRoofSpec<T extends { eave: number; ridge: number; parapet?: number }>(spec: T, h: number): T {
+  const f = h / spec.ridge;
+  return { ...spec, eave: Math.round(spec.eave * f * 100) / 100, ridge: Math.round(h * 100) / 100, ...(spec.parapet != null ? { parapet: Math.round(spec.parapet * f * 100) / 100 } : {}) };
+}

@@ -7,6 +7,8 @@ import type { Step, StepCtx } from '../app';
 import { SunContext, isAbortError, keysInRect, ringArea, ringCentroid, supersededError, type LoadNeighborsResult, type NeighborSourceChoice, type PlannedBuilding, HIDE_MODES, HIDE_MODE_NAME, HIDE_MODE_SHORT, HIDE_REASONS, HIDE_REASON_LABEL, hideReasonText, type HideMode, type HideReason, type HideRecord } from '../../sun/context';
 import { geocode, siteLatLon, PRECISION_LABEL, parseDegrees, parseLatLonFields, formatDeg, formatDms, DEFAULT_SITE, coordAddress, isCoordAddress, type NeighborBuilding } from '../../sun/geo';
 import { siteLevelsPanel } from '../siteLevelsPanel';
+import { placeFloating } from '../floatPanel';
+import { choosePhoto, pickColorsFromPhoto } from '../photoColorPicker';
 import { estimateSiteLevelsFromDem, estimateSiteTerrainFromDem, terrainFromGrid } from '../siteLevelsDem';
 import { terrainRelief, terrainSummary } from '../../core/siteTerrain';
 import { commitTerrain, terrainCtx } from '../siteTerrainPanel';
@@ -1863,9 +1865,6 @@ export const sunStep: Step = {
       if (!b) return;
       popKey = key;
       syncHighlight();
-      const s = ctx.stage.getBoundingClientRect();
-      const left = Math.max(8, Math.min(s.width - 330, cx - s.left + 12));
-      const top = Math.max(8, Math.min(s.height - ((b.plateau && b.mesh) || b.ring.length >= 3 ? 640 : 340), cy - s.top + 12));
       const cur = sc.heightOf(b);
       const overridden = sc.edits.heights.has(key);
       // 屋根・階高の編集欄（PLATEAU の建物は mesh・高さを、箱形の建物は推定の屋根を入力値で作り直す）
@@ -1908,7 +1907,7 @@ export const sunStep: Step = {
       });
       pop = h(
         'div',
-        { class: 'pop sunnb-pop', style: `left:${left}px;top:${top}px` },
+        { class: 'pop sunnb-pop' },
         h('div', { class: 'sunnb-pop-head' }, h('h5', null, neighborTitle(b)), h('button', { class: 'icon-btn', title: '閉じる', onclick: closePop }, '×')),
         h('div', { class: 'hint' }, neighborSourceLine(b)),
         h('div', { class: 'hint' }, `${neighborWhere(b)}・建築面積 約 ${Math.round(ringArea(b.ring))} m²${b.plateau?.storeys ? `・${b.plateau.storeys} 階` : ''}${b.plateau?.address ? `・${b.plateau.address}` : ''}`),
@@ -1942,6 +1941,32 @@ export const sunStep: Step = {
             : null,
         ),
         roofEd ? roofEd.el : null,
+        // 現況写真から外壁・屋根の色を取る（のっぺりした推定の色ではなく、実際の家の色に）
+        h(
+          'div',
+          { class: 'row' },
+          h(
+            'button',
+            {
+              class: 'btn sm',
+              title: '現地で撮ったこの建物の写真を開き、外壁（と屋根）をタップすると、その色で描きます（影・解析は変わりません）',
+              onclick: async () => {
+                const file = await choosePhoto();
+                if (!file) return;
+                await pickColorsFromPhoto(file, neighborTitle(b), (c) => {
+                  closePop();
+                  sc.setColors(key, c);
+                  afterEdit();
+                  toast('現況写真の色にしました', 'ok');
+                });
+              },
+            },
+            '📷 現況写真から色を取る',
+          ),
+          sc.colorsOf(key)
+            ? h('span', { style: 'display:inline-flex;gap:4px;align-items:center' }, ...(['wall', 'roof'] as const).filter((k) => sc.colorsOf(key)?.[k]).map((k) => h('span', { title: k === 'wall' ? '外壁' : '屋根', style: `display:inline-block;width:16px;height:14px;border-radius:3px;border:1px solid #ccc;background:${sc.colorsOf(key)![k]}` })), h('button', { class: 'btn sm ghost', onclick: () => { closePop(); sc.setColors(key, null); afterEdit(); } }, '色を外す'))
+            : null,
+        ),
         overridden
           ? h(
               'div',
@@ -1980,7 +2005,10 @@ export const sunStep: Step = {
           ),
         ),
       );
-      ctx.stage.appendChild(pop);
+      // 画面の中・下の時刻のバーより上に収め、見出しをつかんで動かせるように（以前は下に出て、適用などのボタンがバーの裏に隠れていた）
+      placeFloating(pop, ctx.stage, cx, cy, { bottomBar: bar });
+      hIn.focus();
+      hIn.select();
     };
     const setHideMode = (on: boolean) => {
       if (on === hideMode) return;
@@ -2378,6 +2406,7 @@ export const sunStep: Step = {
       plFill = fill;
       fill();
       ctx.stage.appendChild(plPop);
+      placeFloating(plPop, ctx.stage, pos.x, pos.y, { bottomBar: bar });
     };
 
     // ---- 選んだ想定の家のドラッグ（地面の上で動かす。押した所から 3 px 動かしたら移動、それまではクリック）

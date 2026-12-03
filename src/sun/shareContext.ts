@@ -47,9 +47,12 @@ export interface ShareContext {
 export function facadeMaterial(color: string): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ color, roughness: 0.88 });
   m.onBeforeCompile = (sh) => {
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vFacadeWp;').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvFacadeWp = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+    // facadeBase: 建物の足元の高さ（頂点の属性。無ければ 0 = GL）。窓の段を建物ごとの足元からそろえる（坂の上・下の家でも 1 階の窓が地面の上に来る）
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vFacadeWp;\nattribute float facadeBase;\nvarying float vFacadeBase;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvFacadeWp = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvFacadeBase = facadeBase;');
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vFacadeWp;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vFacadeWp;\nvarying float vFacadeBase;')
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.3, facadeWin);')
       .replace(
         '#include <color_fragment>',
@@ -61,7 +64,7 @@ export function facadeMaterial(color: string): THREE.MeshStandardMaterial {
             bool xFace = abs(fn.x) > abs(fn.z);
             float along = xFace ? vFacadeWp.z : vFacadeWp.x;
             float side = xFace ? sign(fn.x) * 3.0 : sign(fn.z) * 7.0;
-            float h = vFacadeWp.y - 0.45;
+            float h = vFacadeWp.y - vFacadeBase - 0.45;
             float fl = floor(h / 2.9);
             float fy = fract(h / 2.9);
             float bay = floor(along / 1.82);
@@ -86,8 +89,15 @@ export function facadeMaterial(color: string): THREE.MeshStandardMaterial {
         }`,
       );
   };
-  m.customProgramCacheKey = () => 'facade2';
+  m.customProgramCacheKey = () => 'facade3';
   return m;
+}
+
+/** 外壁の窓の段をそろえる足元の高さを、形の頂点に入れる（facadeMaterial が使う） */
+export function setFacadeBase(geo: THREE.BufferGeometry, baseY: number): void {
+  const n = geo.getAttribute('position')?.count ?? 0;
+  if (!n) return;
+  geo.setAttribute('facadeBase', new THREE.Float32BufferAttribute(new Float32Array(n).fill(baseY), 1));
 }
 
 /** 周辺建物の外壁の色: 主役（計画建物）を引き立てる淡い色。白・ベージュ・グレージュ・明るいグレーに、少し濃いベージュ・グレーを混ぜてばらつかせる（どの家も白いと模型に見える） */

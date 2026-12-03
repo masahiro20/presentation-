@@ -10,6 +10,8 @@
  * ワールド: X=東, Z=南(-Z=北), Y=上。原点 = ピン、Y=0 = ピン位置の地盤高。太陽方向は sunDirectionWorld(az, elev, 0)。時刻は JST。
  * 建物の 3D データが無くても（土地だけでも）使える。
  */
+import { placeFloating } from '../../app/floatPanel';
+import { choosePhoto, pickColorsFromPhoto } from '../../app/photoColorPicker';
 import * as THREE from 'three';
 import { clear, download, field, h, modal, progressModal, section, segmented, svgToDataUrl, svgToPng, toast, fold } from '../../app/dom';
 import { formatHM, keyDates, localDate, sunDirectionWorld, sunPosition, sunriseSunset, trueSolarToLocal } from '../../sun/solar';
@@ -30,7 +32,7 @@ import type { CameraView } from '../scene';
 import type { StudyStep } from '../shell';
 import { createRoofEditor } from '../../app/roofEditor';
 import { ACCURACY_LABEL, accuracyOf, rankShadowCasters } from '../keyNeighbors';
-import { analysisNeighbors, emit, excludedNeighbors, getHideDefaults, on, setHideDefaults, setNeighborConfirmed, setNeighborRoof, setNeighborsHidden, study, uid, viewOnlyNeighbors, visibleNeighbors } from '../state';
+import { analysisNeighbors, emit, excludedNeighbors, getHideDefaults, on, setHideDefaults, setNeighborConfirmed, setNeighborRoof, setNeighborColors, setNeighborsHidden, study, uid, viewOnlyNeighbors, visibleNeighbors } from '../state';
 import { SunPath } from '../sunpath';
 import { DEM_LABEL, horizonElevation } from '../terrain';
 import { NEIGHBOR_SOURCE_LABEL, bearingName, worldToEN } from '../types';
@@ -634,7 +636,9 @@ export const simStep: StudyStep = {
         n.height = height;
         n.heightKind = 'manual';
       } else {
-        const cur = study.neighborOverrides[id] ?? {};
+        // 手で直した屋根があっても、高さを入れたら高さを優先する（屋根の仕様の高さのままで、入れた高さが無視されていた）
+        const { roof: _roof, ...cur } = study.neighborOverrides[id] ?? {};
+        void _roof;
         study.neighborOverrides[id] = { ...cur, height: Math.round(height * 10) / 10 };
       }
       emit('neighbors');
@@ -667,9 +671,6 @@ export const simStep: StudyStep = {
       const hIn = num(eff.height, 1, 300, 0.1);
       // 隠し方・理由（「非表示にする」で使う。選んだものは次に隠すときの既定）
       const popOpts = hideOptionsControl({ remember: true, compact: true });
-      const r = stage.getBoundingClientRect();
-      const left = Math.max(8, Math.min(r.width - 300, e.clientX - r.left + 10));
-      const top = Math.max(8, Math.min(r.height - ((eff.plateau && eff.mesh) || eff.ring.length >= 3 ? 620 : 250), e.clientY - r.top + 10));
       // PLATEAU の建物: 出典（年度・LOD・箱形／屋根形状）、実測の最高高さ／モデルの高さ、所在、PLATEAU 地盤 T.P.／地形 T.P.、建物 ID の行（plateauInfoLines）。
       // 属性の無い PLATEAU の建物（旧形式の保存データ）は従来どおり出典の 1 行
       const info = plateauInfoLines(eff);
@@ -692,7 +693,7 @@ export const simStep: StudyStep = {
       const presets: [string, number][] = mh ? [[mh.label, mh.value], ...PRESETS] : PRESETS;
       pop = h(
         'div',
-        { class: `pop${info.length ? ' plateau-pop' : ''}`, style: `left:${left}px;top:${top}px;max-height:calc(100% - 16px);overflow:auto` },
+        { class: `pop${info.length ? ' plateau-pop' : ''}` },
         h('h5', null, eff.label ?? '周辺建物', kindTag(eff.heightKind)),
         h('div', { class: 'hint' }, whereOf(eff)),
         info.length
@@ -701,6 +702,29 @@ export const simStep: StudyStep = {
         h('div', { class: 'row' }, stretch ? '高さ（形状を縦に伸縮）' : '高さ', hIn, 'm'),
         h('div', { class: 'row', style: 'flex-wrap:wrap' }, ...presets.map(([l, v]) => h('button', { class: `btn sm${mh && l === mh.label ? ' measured-preset' : ''}`, title: mh && l === mh.label ? 'PLATEAU の実測の最高高さ（bldg:measuredHeight）。LOD1 の形状の天端は点群の中央値で、最高高さより低めです' : undefined, onclick: () => (hIn.value = String(v)) }, l))),
         roofEd ? roofEd.el : null,
+        // 現況写真から外壁・屋根の色を取る（実際の家の色に）
+        h(
+          'div',
+          { class: 'row' },
+          h(
+            'button',
+            {
+              class: 'btn sm',
+              title: '現地で撮ったこの建物の写真を開き、外壁（と屋根）をタップすると、その色で描きます（影・解析は変わりません）',
+              onclick: async () => {
+                const file = await choosePhoto();
+                if (!file) return;
+                await pickColorsFromPhoto(file, eff.label ?? '周辺建物', (c) => {
+                  closePop();
+                  setNeighborColors(n.id, c);
+                  toast('現況写真の色にしました', 'ok');
+                });
+              },
+            },
+            '📷 現況写真から色を取る',
+          ),
+          eff.wallColor || eff.roofColor ? h('button', { class: 'btn sm ghost', onclick: () => { closePop(); setNeighborColors(n.id, null); } }, '色を外す') : null,
+        ),
         popOpts.el,
         h(
           'div',
@@ -746,7 +770,10 @@ export const simStep: StudyStep = {
           h('button', { class: 'btn sm ghost', onclick: closePop }, '閉じる'),
         ),
       );
-      stage.appendChild(pop);
+      // 画面の中・下の時刻のバーより上に収め、見出しをつかんで動かせるように（以前は下に出て、適用などのボタンがバーの裏に隠れていた）
+      placeFloating(pop, stage, e.clientX, e.clientY, { bottomBar: bar });
+      hIn.focus();
+      hIn.select();
     };
     disposers.push(closePop);
 

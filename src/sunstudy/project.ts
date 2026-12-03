@@ -220,6 +220,10 @@ export function sanitizeNeighborOverrides(v: unknown): Record<string, NeighborOv
     const next: NeighborOverride = {};
     if (isFiniteNum(o.height) && o.height > 0) next.height = o.height;
     if (o.confirmed === true) next.confirmed = true;
+    // 現況写真から取った色（#rrggbb だけ受け取る）
+    const isHex = (x: unknown): x is string => typeof x === 'string' && /^#[0-9a-f]{6}$/i.test(x);
+    if (isHex(o.wallColor)) next.wallColor = o.wallColor.toLowerCase();
+    if (isHex(o.roofColor)) next.roofColor = o.roofColor.toLowerCase();
     const roof = sanitizeUserRoof(o.roof);
     if (roof) next.roof = roof;
     if (typeof o.hidden === 'boolean') next.hidden = o.hidden;

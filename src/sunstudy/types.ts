@@ -208,6 +208,9 @@ export interface Neighbor {
   /** 高さの根拠: 実測（PLATEAU・OSM の height）/ 推定（建物種類・階数）/ 手入力 */
   /** 高さを現地で測って確定した建物（上書き neighborOverrides[id].confirmed。手動の隣家は本体に持つ） */
   confirmed?: boolean;
+  /** 現況写真から取った外壁・屋根の色（#rrggbb。上書きから入る） */
+  wallColor?: string;
+  roofColor?: string;
   heightKind: 'measured' | 'estimated' | 'manual';
   label?: string;
   /** 足元の地盤高（T.P. m）。地形から決める */
@@ -282,6 +285,9 @@ export interface NeighborOverride {
   confirmed?: boolean;
   /** 利用者が直した屋根（形・軒高・棟高・向き・階数・階高）。PLATEAU の建物は mesh・高さ・属性を、箱形の建物は roofSpec・高さをこの仕様で作り直す */
   roof?: NonNullable<PlateauAttrs['roofEstimate']>;
+  /** 現況写真から取った外壁・屋根の色（#rrggbb） */
+  wallColor?: string;
+  roofColor?: string;
   hidden?: boolean;
   hideMode?: NeighborHideMode;
   hideReason?: NeighborHideReason;

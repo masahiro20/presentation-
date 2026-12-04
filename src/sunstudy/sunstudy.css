@@ -60,6 +60,15 @@
 @media (pointer: coarse) { .stage-note .keys { display: none; } }
 
 /* ドロップ画面（建物のステップ） */
+/* 3D データの読み込み画面（2026-12-03: 本体の表紙を作り直したときに、ここで使っていた .drop・.drop-card・.dropzone の見た目が消えていた。日照だけの画面の側に置く） */
+.drop { position: absolute; inset: 0; display: grid; place-items: center; overflow: auto; padding: 24px; box-sizing: border-box; }
+.drop-card { width: min(760px, 92%); background: #fff; border-radius: 18px; box-shadow: var(--shadow); padding: 34px; text-align: center; box-sizing: border-box; }
+.drop-card h1 { margin: 0 0 8px; font-size: 24px; letter-spacing: 0.04em; }
+.drop-card p { color: var(--ink2); line-height: 1.8; margin: 0 0 18px; font-size: 14px; }
+.dropzone { border: 2px dashed #d5cdbf; border-radius: 14px; padding: 30px 20px; background: #fcfbf8; transition: all 0.15s; }
+.dropzone.hover { border-color: var(--accent); background: var(--accent-soft); }
+.dropzone .big { font-size: 36px; }
+.dropzone p { margin: 8px 0 14px; }
 .drop.light { background: radial-gradient(1200px 600px at 30% 20%, #fbf8f3, #ece7df); }
 .drop-card .sub { color: var(--ink3); font-size: 12px; margin-top: 8px; }
 

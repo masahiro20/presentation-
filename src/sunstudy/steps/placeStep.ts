@@ -499,7 +499,7 @@ export const placeStep: StudyStep = {
     toolbar.append(layerSeg, ...makePolyButtons(), locateBtn);
 
     // ---- サイド ----
-    side.append(h('h2', null, '建設地を指定'), h('p', { class: 'lead' }, '住所で探すか、地図（航空写真）をクリックしてピンを置きます。ピンが 3D の原点になります。'));
+    side.append(h('h2', null, '建設地を指定'), h('p', { class: 'lead' }, '座標（緯度, 経度）を貼るか、住所で探すか、地図（航空写真）をクリックしてピンを置きます。ピンが 3D の原点になります。'));
 
     // 住所で探す
     const q = h('input', { type: 'text', placeholder: '例: 愛知県小牧市小牧4-213（番地まで。Google マップの URL や緯度,経度でも可）', autocomplete: 'off' });
@@ -573,8 +573,7 @@ export const placeStep: StudyStep = {
         void search();
       }
     });
-    side.appendChild(
-      section(
+    const addrSection = section(
         '住所で探す',
         h('div', { class: 'btn-row', style: 'margin:0' }, h('div', { class: 'field', style: 'flex:1;margin:0' }, q), searchBtn),
         h(
@@ -585,11 +584,12 @@ export const placeStep: StudyStep = {
           h('span', { class: 'hint' }, 'Google Cloud で「Geocoding API」を有効にしたキーを貼ると、住居表示の無い地域や新しい番地も特定できます。キーはこのパソコンにだけ保存されます'),
         ),
         results,
-      ),
-    );
+      );
+    side.appendChild(addrSection);
 
     // 座標で指定（緯度・経度）: 住所の無い分譲地・造成地など、座標が分かっているときに直接ピンを置く。
-    // 欄は編集中でなければいつも今のピンの座標（10 進）を示し、下に度分秒とコピー。住所検索の欄より後ろに置く（自動テストは最初の text 入力を住所欄とみなす）
+    // 欄は編集中でなければいつも今のピンの座標（10 進）を示し、下に度分秒とコピー。
+    // 2026-12-03: 座標でピンポイントに置くことが多いので、住所検索より前（いちばん上）にいつも開いて置く
     // Google マップの座標（右クリック → 座標をクリックでコピーされる「35.21058, 136.93831」）を 1 欄にそのまま貼る
     const coordIn = h('input', { type: 'text', class: 'coord-latlon', placeholder: '例: 35.21058, 136.93831（Google マップの座標をそのまま貼り付け）', autocomplete: 'off' });
     const dmsOut = h('span', { class: 'coord-dms' });
@@ -630,15 +630,15 @@ export const placeStep: StudyStep = {
     });
     // 貼り付けたら、読める座標ならそのままピンを置く
     coordIn.addEventListener('paste', () => setTimeout(() => readCoordInput(coordIn.value, '') && applyCoords(), 0));
-    side.appendChild(
-      fold(
+    side.insertBefore(
+      section(
         '座標で指定（緯度・経度）',
-        { meta: '住所が無い分譲地など' },
-        h('p', { class: 'hint', style: 'margin:0 0 4px' }, 'Google マップで建設地を右クリックし、いちばん上の座標をクリックするとコピーされます。それを貼り付けるだけでピンが置かれます。URL や度分秒でも読めます。'),
         field('緯度, 経度', coordIn),
+        h('div', { class: 'btn-row', style: 'margin:6px 0 0' }, h('button', { class: 'btn primary', onclick: applyCoords }, 'この座標にピンを置く')),
         h('div', { class: 'coord-row' }, dmsOut, copyBtn),
-        h('div', { class: 'btn-row', style: 'margin:6px 0 0' }, h('button', { class: 'btn', onclick: applyCoords }, 'この座標にピンを置く')),
+        h('p', { class: 'hint', style: 'margin:4px 0 0' }, 'Google マップで建設地を右クリックし、いちばん上の座標をクリックするとコピーされます。貼り付けるだけでピンが置かれます（URL・度分秒でも可）。'),
       ),
+      addrSection,
     );
 
     // 敷地（任意）

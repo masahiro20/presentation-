@@ -227,3 +227,10 @@ details.nb-hidden summary .meta { color: var(--ink3); font-size: 11.5px; margin-
 .gl-step .btn { min-width: 44px; }
 details.gl-help, details.model-notes, details.env-notes { margin: 6px 0; }
 .nudge-side .segmented button { white-space: nowrap; padding: 6px 9px; }
+
+/* 配置の道具の帯（建物を置く: 3D の上の下寄りに、回す・動かす・視点を 1 か所に） */
+.place-tools { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: center; max-width: calc(100% - 140px); white-space: nowrap; background: rgba(255,255,255,0.96); border-radius: 12px; box-shadow: var(--shadow); padding: 6px 10px; pointer-events: auto; }
+.place-tools .pt-label { font-size: 12px; color: var(--ink2); margin: 0 2px 0 4px; }
+.place-tools .pt-head { min-width: 52px; text-align: center; font-size: 13px; }
+.place-tools .pt-sep { width: 1px; height: 22px; background: #ddd; margin: 0 6px; }
+.place-tools select { font-size: 12px; padding: 2px 4px; }

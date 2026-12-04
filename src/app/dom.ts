@@ -139,7 +139,7 @@ export function progressModal(title: string, cancellable = true, finishLabel?: s
   };
 }
 
-export function modal(title: string, content: Node, actions: { label: string; primary?: boolean; onClick?: () => void }[] = [{ label: '閉じる' }], wide = false) {
+export function modal(title: string, content: Node, actions: { label: string; primary?: boolean; onClick?: () => void | boolean | Promise<void> }[] = [{ label: '閉じる' }], wide = false) {
   const back = h('div', { class: 'modal-back' });
   const close = () => back.remove();
   const box = h(
@@ -156,7 +156,8 @@ export function modal(title: string, content: Node, actions: { label: string; pr
           {
             class: `btn ${a.primary ? 'primary' : 'ghost'}`,
             onclick: () => {
-              a.onClick?.();
+              // false を返したら閉じない（入力の不足を知らせて、やり直してもらうとき）
+              if (a.onClick?.() === false) return;
               close();
             },
           },

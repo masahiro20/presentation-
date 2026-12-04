@@ -14,6 +14,7 @@ import { RETAINING_LABEL, type BuildingModel, type PlanSide, type RetainingKind,
 import { PLAN_SIDES, planSideCompass, roadSideOf, siteExtentsMm } from '../core/siteLevels';
 import { DEFAULT_PAD_MM, parkingAtRoadOf, buildingBox, evalTerrain, glCandidates, presetSlope, presetTerrace, siteCorners, siteDepth, syncLevelsFromTerrain, terrainSummary, type Extents } from '../core/siteTerrain';
 import { terrainSectionSvg } from '../core/terrainSection';
+import { openSurveyImport } from './surveyImportDialog';
 
 export interface SiteTerrainPanelOptions {
   onChange: () => void;
@@ -264,6 +265,33 @@ export function siteTerrainPanel(model: BuildingModel, opts: SiteTerrainPanelOpt
           tt.steps = r.steps;
           sel = null;
         }) }, '雛壇にする'),
+      ),
+    );
+    // 現況図（測量図）の高さの点を取り込む
+    box.append(
+      h(
+        'div',
+        { class: 'btn-row', style: 'margin-top:6px' },
+        h(
+          'button',
+          {
+            class: 'btn sm',
+            title: '現況測量図の PDF（または画像）から高さの数字を拾い、敷地の角 2 つで位置を合わせて、高さの点にします',
+            onclick: () =>
+              openSurveyImport(model, c, (pts, note) =>
+                edit((tt, lv) => {
+                  tt.points = pts;
+                  tt.steps = [];
+                  tt.roads = { ...(tt.roads ?? {}), [c.roadSide]: [0, 0] };
+                  tt.glMm = glCandidates(tt, model, c.ext, c.roadSide).average;
+                  lv.note = note;
+                  sel = null;
+                  toast(`${note}。建物の地盤は平均 ${signed(tt.glMm)} にしました（下の候補で直せます）`, 'ok', 8000);
+                }),
+              ),
+          },
+          '📐 現況図から高さの点を取り込む',
+        ),
       ),
     );
     // ---- 敷地図と点の一覧 ----

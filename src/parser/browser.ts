@@ -2,6 +2,7 @@
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
 import { parseFloorPlanPdf, readElevationPdf, readElevationSheet, type ParseOptions } from './index';
+import { extractPageVectors } from './pdfExtract';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -124,4 +125,72 @@ export async function renderPdfPageJpeg(data: Uint8Array, pageIndex = 0, maxSide
   } finally {
     await doc.destroy();
   }
+}
+
+/**
+ * PDF の 1 ページを画像（canvas）に描き、ページの文字とその位置（canvas の画素）を返す（現況図の取り込み用）。
+ * maxPx = 長辺の画素数の上限
+ */
+export async function renderPdfPageWithTexts(data: Uint8Array, pageNo = 1, maxPx = 2000): Promise<{ canvas: HTMLCanvasElement; texts: { str: string; x: number; y: number }[]; marks: { x: number; y: number }[]; markDist: number; numPages: number }> {
+  const base = assetBase();
+  const doc = await pdfjs.getDocument({ data, cMapUrl: `${base}pdfjs/cmaps/`, cMapPacked: true, standardFontDataUrl: `${base}pdfjs/standard_fonts/`, useSystemFonts: false } as Parameters<typeof pdfjs.getDocument>[0]).promise;
+  const page = await doc.getPage(Math.max(1, Math.min(doc.numPages, pageNo)));
+  const v1 = page.getViewport({ scale: 1 });
+  const scale = Math.min(4, maxPx / Math.max(v1.width, v1.height));
+  const viewport = page.getViewport({ scale });
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(viewport.width);
+  canvas.height = Math.round(viewport.height);
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: ctx, viewport, canvas } as Parameters<typeof page.render>[0]).promise;
+  const tc = await page.getTextContent();
+  const texts: { str: string; x: number; y: number }[] = [];
+  for (const it of tc.items as { str?: string; transform?: number[]; width?: number }[]) {
+    if (!it.str || !it.transform) continue;
+    const t = pdfjs.Util.transform(viewport.transform, it.transform) as number[];
+    const fh = Math.hypot(t[2], t[3]);
+    const w = (it.width ?? 0) * scale;
+    // 文字の向き（回った文字も中心を取る）
+    const ux = t[0] / (Math.hypot(t[0], t[1]) || 1);
+    const uy = t[1] / (Math.hypot(t[0], t[1]) || 1);
+    texts.push({ str: it.str, x: t[4] + ux * (w / 2), y: t[5] + uy * (w / 2) - fh / 2 });
+  }
+  // 測量の点の印（小さな丸・黒丸・小さな塗り）: 高さの文字を吸い付ける先（canvas の画素）
+  const marks: { x: number; y: number }[] = [];
+  // 文字の中心は、図形と同じ読み方（pdfExtract）のものを使う（取れなければ getTextContent から求めたもの）
+  let vecTexts: { str: string; x: number; y: number }[] = [];
+  try {
+    const vec = await extractPageVectors(page as never, (pdfjs as unknown as { OPS: Record<string, number> }).OPS);
+    vecTexts = vec.texts.map((t) => ({ str: t.str, x: t.cx * scale, y: t.cy * scale }));
+    const small = 7; // pt（紙の上で約 2.5 mm 以下）
+    for (const f of vec.fills) {
+      const xs = f.polygon.map((p) => p.x);
+      const ys = f.polygon.map((p) => p.y);
+      const w = Math.max(...xs) - Math.min(...xs);
+      const hh = Math.max(...ys) - Math.min(...ys);
+      if (w > 0.3 && hh > 0.3 && w <= small && hh <= small) marks.push({ x: ((Math.max(...xs) + Math.min(...xs)) / 2) * scale, y: ((Math.max(...ys) + Math.min(...ys)) / 2) * scale });
+    }
+    for (const c of vec.curves) {
+      const xs = [c.p0.x, c.p1.x, c.p2.x, c.p3.x];
+      const ys = [c.p0.y, c.p1.y, c.p2.y, c.p3.y];
+      const w = Math.max(...xs) - Math.min(...xs);
+      const hh = Math.max(...ys) - Math.min(...ys);
+      if (w <= small && hh <= small && (w > 0.3 || hh > 0.3)) marks.push({ x: ((Math.max(...xs) + Math.min(...xs)) / 2) * scale, y: ((Math.max(...ys) + Math.min(...ys)) / 2) * scale });
+    }
+  } catch {
+    // 図形を読めない PDF は吸い付けない
+  }
+  // 丸を 4 本の曲線で描いた印は、同じ所に何個も出るのでまとめる（中心が 1.5 pt 以内）
+  const merged: { x: number; y: number; n: number }[] = [];
+  for (const m of marks) {
+    const q = merged.find((o) => Math.hypot(o.x / o.n - m.x, o.y / o.n - m.y) < 4 * scale);
+    if (q) {
+      q.x += m.x;
+      q.y += m.y;
+      q.n++;
+    } else merged.push({ x: m.x, y: m.y, n: 1 });
+  }
+  return { canvas, texts: vecTexts.length ? vecTexts : texts, marks: merged.map((o) => ({ x: o.x / o.n, y: o.y / o.n })), markDist: 24 * scale, numPages: doc.numPages };
 }

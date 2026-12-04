@@ -9,6 +9,7 @@ import { geocode, siteLatLon, PRECISION_LABEL, parseDegrees, parseLatLonFields, 
 import { siteLevelsPanel } from '../siteLevelsPanel';
 import { placeFloating } from '../floatPanel';
 import { choosePhoto, pickColorsFromPhoto } from '../photoColorPicker';
+import { photoMatchPanel } from '../photoMatch';
 import { estimateSiteLevelsFromDem, estimateSiteTerrainFromDem, terrainFromGrid } from '../siteLevelsDem';
 import { terrainRelief, terrainSummary } from '../../core/siteTerrain';
 import { commitTerrain, terrainCtx } from '../siteTerrainPanel';
@@ -1216,7 +1217,123 @@ export const sunStep: Step = {
       v.flyTo({ pos: c.clone().add(new THREE.Vector3(0.01, R * 4.2, 0.02)), target: c.clone(), fov: 40 });
       toast('建物の位置を合わせました（細かいずれは「建物をドラッグで動かす」か下の微調整で）', 'ok');
     };
+    // ---- 回転のつまみ（建物のまわりのオレンジの輪。つまみか輪をドラッグして回す。Shift で 15° ずつ） ----
+    // 以前は ↺ ↻ のボタン 1 回ごとに 1° 回すだけで、合わせ込むのに何十回も押す必要があった。
+    // このツールでは建物は図面のまま動かず、航空写真・方位のほうが回る。ドラッグ中は周辺（sc.group）と視点を一緒に回して、
+    // 画面の上では写真が止まって建物が回るように見せ、離したときに方位（northAngleDeg）に確定する
+    const gizmo = new THREE.Group();
+    gizmo.name = 'rotate-gizmo';
+    gizmo.visible = false;
+    const gzMat = new THREE.MeshBasicMaterial({ color: '#e5531f', transparent: true, opacity: 0.55, depthTest: false });
+    const gzKnobMat = new THREE.MeshBasicMaterial({ color: '#e5531f', depthTest: false });
+    const gzR = Math.hypot(size.x, size.z) / 2 + 1.5;
+    const gzRing = new THREE.Mesh(new THREE.TorusGeometry(gzR, Math.max(0.12, gzR * 0.012), 8, 120).rotateX(Math.PI / 2), gzMat);
+    const gzKnob = new THREE.Mesh(new THREE.SphereGeometry(Math.max(0.5, gzR * 0.07), 20, 14), gzKnobMat);
+    for (const m of [gzRing, gzKnob]) m.renderOrder = 20;
+    gizmo.add(gzRing, gzKnob);
+    gizmo.position.set(c.x, v.state!.meta.bbox.min.y + 0.15, c.z);
+    // つまみは画面の上での「建物の北」。向き 0 で図面の上（-z）
+    gzKnob.position.set(0, 0, -gzR);
+    v.scene.add(gizmo);
+    const gzPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -gizmo.position.y);
+    let gzDrag: { id: number; cam: THREE.Camera; a0: number; deg: number; pos0: THREE.Vector3; tgt0: THREE.Vector3 } | null = null;
+    const gzNdc = (e: PointerEvent) => {
+      const r = canvasEl.getBoundingClientRect();
+      return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    };
+    const gzAngle = (e: PointerEvent, cam: THREE.Camera): number | null => {
+      const rc = new THREE.Raycaster();
+      rc.setFromCamera(gzNdc(e), cam);
+      const p = rc.ray.intersectPlane(gzPlane, new THREE.Vector3());
+      return p ? Math.atan2(p.z - gizmo.position.z, p.x - gizmo.position.x) : null;
+    };
+    const gzHit = (e: PointerEvent) => {
+      if (!gizmo.visible) return false;
+      const rc = new THREE.Raycaster();
+      rc.setFromCamera(gzNdc(e), v.camera);
+      if (rc.intersectObject(gzKnob, false).length) return true;
+      const p = rc.ray.intersectPlane(gzPlane, new THREE.Vector3());
+      if (!p) return false;
+      const d = Math.hypot(p.x - gizmo.position.x, p.z - gizmo.position.z);
+      return Math.abs(d - gzR) < Math.max(0.5, gzR * 0.07);
+    };
+    /** 周辺と視点を、建物の中心のまわりに rad（上から見て反時計回りが +）回して見せる */
+    const gzPreview = (deg: number) => {
+      if (!gzDrag) return;
+      const rad = (deg * Math.PI) / 180;
+      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rad);
+      const cc = new THREE.Vector3(c.x, 0, c.z);
+      sc.group.quaternion.copy(q);
+      sc.group.position.copy(cc.clone().sub(cc.clone().applyQuaternion(q)));
+      v.camera.position.copy(gzDrag.pos0.clone().sub(cc).applyQuaternion(q).add(cc));
+      v.controls.target.copy(gzDrag.tgt0.clone().sub(cc).applyQuaternion(q).add(cc));
+      v.camera.lookAt(v.controls.target);
+      // つまみ・輪は建物と一緒に止めておく（視点が回るので、画面では建物と一緒に回って見える）
+      v.invalidate();
+    };
+    const gzDown = (e: PointerEvent) => {
+      if (e.button !== 0 || placing || !gzHit(e)) return;
+      const a0 = gzAngle(e, v.camera);
+      if (a0 == null) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      v.controls.enabled = false;
+      gzDrag = { id: e.pointerId, cam: v.camera.clone(), a0, deg: 0, pos0: v.camera.position.clone(), tgt0: v.controls.target.clone() };
+      canvasEl.style.cursor = 'grabbing';
+      try {
+        canvasEl.setPointerCapture(e.pointerId);
+      } catch {
+        /* 古い環境 */
+      }
+    };
+    const gzMove = (e: PointerEvent) => {
+      if (!gzDrag) {
+        if (gizmo.visible && !placing && !dragStart) canvasEl.style.cursor = gzHit(e) ? 'grab' : dragging ? 'grab' : '';
+        return;
+      }
+      if (e.pointerId !== gzDrag.id) return;
+      const a = gzAngle(e, gzDrag.cam);
+      if (a == null) return;
+      // ドラッグの始めの視点で角度を測る（視点も回すので、今の視点で測ると回り続けてしまう）。atan2(z, x) が増える = 上から見て時計回り
+      let d = ((a - gzDrag.a0) * 180) / Math.PI;
+      d = ((((d + 180) % 360) + 360) % 360) - 180;
+      d = e.shiftKey ? Math.round(d / 15) * 15 : Math.round(d * 2) / 2;
+      gzDrag.deg = d;
+      // 建物を時計回りに d ＝ 写真・方位を反時計回りに d
+      gzPreview(d);
+      e.stopImmediatePropagation();
+    };
+    const gzUp = (e: PointerEvent) => {
+      if (!gzDrag || e.pointerId !== gzDrag.id) return;
+      const d = gzDrag.deg;
+      gzDrag = null;
+      try {
+        canvasEl.releasePointerCapture(e.pointerId);
+      } catch {
+        /* 既に解放 */
+      }
+      sc.group.quaternion.identity();
+      sc.group.position.set(0, 0, 0);
+      v.controls.enabled = true;
+      v.controls.update();
+      canvasEl.style.cursor = dragging ? 'grab' : '';
+      e.stopImmediatePropagation();
+      if (Math.abs(d) < 0.25) {
+        v.invalidate();
+        return;
+      }
+      // 建物を時計回りに d ＝ 写真・方位を反時計回りに d（rotate の + は写真を時計回り）
+      rotate(-d);
+      toast(`建物を写真に対して ${Math.abs(d).toFixed(1)}° ${d > 0 ? '時計回り' : '反時計回り'}に回しました（Shift を押しながらで 15° ずつ）`, 'ok');
+    };
+    const setGizmo = (on: boolean) => {
+      gizmo.visible = on;
+      v.invalidate();
+    };
     cleanupPlace?.();
+    canvasEl.addEventListener('pointerdown', gzDown, true);
+    canvasEl.addEventListener('pointermove', gzMove, true);
+    canvasEl.addEventListener('pointerup', gzUp, true);
     canvasEl.addEventListener('pointerdown', onPlaceDown, true);
     canvasEl.addEventListener('pointerup', onPlaceUp, true);
     canvasEl.addEventListener('pointerdown', onDragDown, true);
@@ -1228,6 +1345,12 @@ export const sunStep: Step = {
       canvasEl.removeEventListener('pointerdown', onDragDown, true);
       canvasEl.removeEventListener('pointermove', onDragMove, true);
       canvasEl.removeEventListener('pointerup', onDragUp, true);
+      canvasEl.removeEventListener('pointerdown', gzDown, true);
+      canvasEl.removeEventListener('pointermove', gzMove, true);
+      canvasEl.removeEventListener('pointerup', gzUp, true);
+      gizmo.removeFromParent();
+      gzRing.geometry.dispose();
+      gzKnob.geometry.dispose();
       setDragging(false);
       canvasEl.style.cursor = '';
     };
@@ -1280,8 +1403,17 @@ export const sunStep: Step = {
         locEl,
         h(
           'details',
-          { class: 'sub-fold' },
-          h('summary', null, '位置・向きを合わせる（航空写真・2 点合わせ・微調整）'),
+          {
+            class: 'sub-fold',
+            ontoggle: (e: Event) => {
+              // 開いている間は、建物をつかんで動かせて、オレンジの輪で回せる（ボタンを押してから、の手間をなくす）
+              const open = (e.currentTarget as HTMLDetailsElement).open;
+              setDragging(open);
+              setGizmo(open);
+            },
+          },
+          h('summary', null, '位置・向きを合わせる（建物をつかんで動かす・オレンジの輪で回す）'),
+          h('p', { class: 'hint', style: 'margin:4px 0 6px' }, 'この欄を開いている間は、3D の建物をつかんでドラッグで動かせます。建物のまわりのオレンジの輪（つまみ）をドラッグすると回せます（Shift を押しながらで 15° ずつ）。'),
           placeBtn,
           dragBtn,
           ...twoPointBlock(extPanel),
@@ -3083,6 +3215,8 @@ export const sunStep: Step = {
         ),
       ),
       (levelsHolder.make = levelsFold, levelsHolder.el = levelsFold()),
+      // 現況写真の撮った位置・向きを 3D に置き、同じ画角の 3D に重ねる・並べる
+      fold('現況写真と 3D を並べる', { open: false, cls: 'sun-main' }, photoMatchPanel({ v, sc, stage: ctx.stage, bottomBar: bar, pin: () => siteLatLon(state.site), ndcAt })),
     );
     // 3DS のパネルは解析の後に畳んで置く（使う人だけ開く）
     extPanel.section.querySelector('h4')?.remove();

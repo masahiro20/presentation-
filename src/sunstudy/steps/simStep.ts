@@ -34,6 +34,8 @@ import { createRoofEditor } from '../../app/roofEditor';
 import { ACCURACY_LABEL, accuracyOf, rankShadowCasters } from '../keyNeighbors';
 import { analysisNeighbors, emit, excludedNeighbors, getHideDefaults, on, setHideDefaults, setNeighborConfirmed, setNeighborRoof, setNeighborColors, setNeighborsHidden, study, uid, viewOnlyNeighbors, visibleNeighbors } from '../state';
 import { SunPath } from '../sunpath';
+import { earthMode, earthStatus, onEarthStatus, pinGroundEllipH, setEarthMode, setEarthSite, type EarthMode } from '../earth';
+import type { EarthStatus } from '../../sun/googleEarth';
 import { DEM_LABEL, horizonElevation } from '../terrain';
 import { NEIGHBOR_SOURCE_LABEL, bearingName, worldToEN } from '../types';
 import type { Neighbor, NeighborSource } from '../types';
@@ -584,6 +586,90 @@ export const simStep: StudyStep = {
     const siteFold = fold('建設地と建物', { meta: f.address }, siteBox);
     side.appendChild(siteFold);
 
+    // ---- 周辺の見た目: Google 実写 3D（Google Earth の街並み）／PLATEAU の写真付き 3D ----
+    /** 押しつぶす範囲: 敷地の輪郭、無ければ計画の家の外形を 2 m 広げた範囲 */
+    const earthSitePoly = (): { e: number; n: number }[] | null => {
+      const site = sitePolygonEN();
+      if (site) return site;
+      const fp = buildingFootprintEN();
+      if (!fp || fp.length < 3) return null;
+      const cx = fp.reduce((a, p) => a + p.e, 0) / fp.length;
+      const cn = fp.reduce((a, p) => a + p.n, 0) / fp.length;
+      return fp.map((p) => {
+        const d = Math.hypot(p.e - cx, p.n - cn) || 1;
+        return { e: p.e + ((p.e - cx) / d) * 2, n: p.n + ((p.n - cn) / d) * 2 };
+      });
+    };
+    const storedKey = () => {
+      try {
+        return (localStorage.getItem('googleMapsKey') ?? '').trim();
+      } catch {
+        return '';
+      }
+    };
+    const earthBlock = () => {
+      const status = h('p', { class: 'hint', style: 'margin:4px 0 0' });
+      const keyIn = h('input', { type: 'password', placeholder: 'Google Maps API キー（Map Tiles API を有効にしたもの）', autocomplete: 'off', value: storedKey(), style: 'width:100%' }) as HTMLInputElement;
+      const keyRow = h('div', { class: 'field', style: 'margin:4px 0 0;display:none' }, keyIn);
+      const sel = h(
+        'select',
+        null,
+        h('option', { value: 'off' }, '標準（周辺建物の形・航空写真）'),
+        h('option', { value: 'google' }, 'Google 実写 3D（Google Earth の街並み・要 API キー）'),
+        h('option', { value: 'plateau' }, 'PLATEAU 写真付き 3D（無料・一部の市区）'),
+      ) as HTMLSelectElement;
+      sel.value = earthMode(scene);
+      const show = (st: EarthStatus) => {
+        status.style.color = st.kind === 'error' ? '#b3402a' : '';
+        status.textContent =
+          st.kind === 'checking'
+            ? '確認しています…'
+            : st.kind === 'loading'
+              ? '実写 3D を読み込み中…（敷地の周りから順に細かくなります）'
+              : st.kind === 'ready'
+                ? '表示中。計画の家の影は写真の地面・お隣に重ねて描きます。日照時間・日影図の数値は、これまでどおり周辺建物の形で計算します'
+                : st.kind === 'error'
+                  ? st.message
+                  : '';
+        if (st.kind === 'error') sel.value = earthMode(scene);
+        keyRow.style.display = sel.value === 'google' || (st.kind === 'error' && /キー|API/.test(st.message)) ? '' : 'none';
+      };
+      const run = async () => {
+        const mode = sel.value as EarthMode;
+        if (mode === 'google') {
+          keyRow.style.display = '';
+          if (!keyIn.value.trim()) {
+            show({ kind: 'error', message: 'Google の API キーを入れてください（Google Cloud で「Map Tiles API」を有効にしたキー。このパソコンのブラウザにだけ保存します）' });
+            keyIn.focus();
+            return;
+          }
+          try {
+            localStorage.setItem('googleMapsKey', keyIn.value.trim());
+          } catch {
+            /* 保存できない環境 */
+          }
+        }
+        // 実写を出す間は、航空写真の板は要らない（実写の地面と重なる）。周辺建物の箱は影を受ける面として残す
+        const ground = pinGroundEllipH(f.groundElev, study.neighbors.map((n) => n.plateau));
+        await setEarthMode(scene, mode, { lat: f.lat, lon: f.lon, key: keyIn.value.trim(), sitePoly: earthSitePoly(), ground });
+        show(earthStatus(scene));
+      };
+      sel.addEventListener('change', () => void run());
+      keyIn.addEventListener('change', () => {
+        if (sel.value === 'google') void run();
+      });
+      disposers.push(onEarthStatus(scene, show));
+      show(earthStatus(scene));
+      return h(
+        'div',
+        { style: 'margin-top:10px' },
+        field('周辺の見た目', sel),
+        keyRow,
+        status,
+        h('details', { class: 'hint-fold' }, h('summary', { class: 'hint', style: 'cursor:pointer' }, '周辺の見た目について'), h('p', { class: 'hint' }, '「Google 実写 3D」は Google Earth と同じ写真測量の街並みで、家・樹木・塀・地形まで写真のとおりに出ます。Google Cloud で「Map Tiles API」を有効にした API キーが要ります（無料枠を超えると課金）。「PLATEAU 写真付き 3D」は国の 3D 都市モデルで、キーは要りませんが、写真付きの建物があるのは一部の市区です。どちらも見た目の再現用で、利用規約により保存・書き出しはできません。日照時間・日影図の数値は、周辺建物（PLATEAU・国土地理院）の形で計算します。')),
+      );
+    };
+
     // ---- サイド 2: 表示 ----
     type ShowKey = keyof typeof study.show;
     const showCheck = (key: ShowKey, label: string, extra?: () => void) =>
@@ -624,6 +710,7 @@ export const simStep: StudyStep = {
           ' 推定の屋根をつける',
         ),
         h('div', { class: 'btn-row' }, h('button', { class: 'btn sm', title: '地形・航空写真・周辺建物を国土地理院・PLATEAU から再取得します。手動で追加した隣家・高さの修正・隠した建物は残ります', onclick: () => void loadEnv() }, '🔄 周辺建物を取り直す')),
+        earthBlock(),
       ),
     );
 
@@ -1695,6 +1782,7 @@ export const simStep: StudyStep = {
         R = Math.max(22, buildingExtent() * 1.6);
         bh = currentPlaced()?.dimensions().h ?? 0;
         rebuildEnv();
+        setEarthSite(scene, earthSitePoly());
         buildPath();
         scene.fitShadow(center, Math.max(45, buildingExtent() * 1.5));
         renderSite();

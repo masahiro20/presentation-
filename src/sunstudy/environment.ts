@@ -21,6 +21,7 @@ import { analysisNeighbors, emit, hiddenNeighbors, study, viewOnlyNeighbors, vis
 import { buildTerrainMesh, fetchHeightGrid, fetchHorizonProfile, flatGrid, minHeightInRing, sampleHeight } from './terrain';
 import { enToWorld, frameToLocal } from './types';
 import { PlacedModel } from './importModel';
+import { applyEarthLook } from './earth';
 import type { Neighbor } from './types';
 
 /** 地形・航空写真・周辺建物の取得半径 (m) */
@@ -348,5 +349,7 @@ export function rebuildEnvironment(scene: StudyScene, footprintEN: { e: number; 
     scene.groups.site.add(line);
   }
   scene.groups.site.visible = study.show.site;
+  // 実写 3D を出している間は、作り直した地形・周辺建物も「影だけ描く面」に
+  applyEarthLook(scene);
   scene.invalidate();
 }

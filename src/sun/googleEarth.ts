@@ -114,7 +114,7 @@ export class GoogleEarthLayer {
   /**
    * 読み込みを始める。sitePoly = 敷地（または計画する家の外形を少し広げたもの）の東・北 (m)。その中の既存の建物は地面に押しつぶす
    */
-  async start(key: string, frame: EarthFrame, sitePoly: { e: number; n: number }[] | null, opts: { url?: string; urls?: string[]; source?: EarthSource; groundEllipH?: number } = {}) {
+  async start(key: string, frame: EarthFrame, sitePoly: { e: number; n: number }[] | null, opts: { url?: string; urls?: string[]; source?: EarthSource; groundEllipH?: number; groundGuess?: number } = {}) {
     this.stop();
     this.setStatus({ kind: 'checking' });
     // opts.urls: Google 以外の 3D Tiles（地球中心の座標のもの。PLATEAU のテクスチャ付き LOD2 など）を同じ経路で敷く
@@ -137,6 +137,10 @@ export class GoogleEarthLayer {
     if (opts.groundEllipH != null && Number.isFinite(opts.groundEllipH)) {
       this.groundY = opts.groundEllipH;
       this.groundFixed = true;
+    } else if (opts.groundGuess != null && Number.isFinite(opts.groundGuess)) {
+      // 目安の高さ（標高 + 日本のジオイド高の目安）から始めて、タイルが届いたら測り直す。
+      // 楕円体高 0 のまま始めると、カメラが街並みの下にいて、どのタイルも視野に入らず読み込みが始まらない
+      this.groundY = opts.groundGuess;
     }
     this.computeBaseMatrix();
     this.applyMatrix();
@@ -161,12 +165,18 @@ export class GoogleEarthLayer {
     else this.extraFlatten.push(fl);
     // 住宅の日照には敷地の周り数百 m が見えれば十分。細かさは画面上の誤差 12px まで（推奨設定の 20 より細かく）
     tiles.errorTarget = 12;
+    // 写真の質感つきのタイルは 1 つが重い（PLATEAU の写真は圧縮されていない）。既定の 0.4 GB では、区の全体を覆う粗いタイルで
+    // いっぱいになり、敷地の周りの細かいタイルを断り続けて、粗い塊のまま止まっていた → 上限を広げ、兄弟のタイルは先読みしない
+    tiles.lruCache.minBytesSize = 0.6 * 2 ** 30;
+    tiles.lruCache.maxBytesSize = 1.0 * 2 ** 30;
+    tiles.loadSiblings = false;
     tiles.addEventListener('load-model', ({ scene }: { scene: THREE.Object3D }) => {
       scene.traverse((o) => {
         const m = o as THREE.Mesh;
         if (!m.isMesh) return;
         m.castShadow = this.castShadow;
-        m.receiveShadow = false;
+        // Google の写真は照明を持たない面（写真の明暗のまま）なので影を受けない。PLATEAU は照明を受ける面なので、計画の家の影も受ける
+        m.receiveShadow = this.source === 'plateau' && !(m.material as THREE.Material & { isMeshBasicMaterial?: boolean })?.isMeshBasicMaterial;
         m.userData.googleEarth = true;
         // 霧で遠くを溶かす（ビューアの霧に合わせる）。写真は照明を持つので明るさはそのまま（MeshBasicMaterial）
         const mat = m.material as THREE.Material & { fog?: boolean };

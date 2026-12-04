@@ -76,6 +76,8 @@ export class StudyShell {
   get scene(): StudyScene {
     if (!this._scene) {
       this._scene = new StudyScene(this.viewerHost);
+      // 検証用（本体の __viewer と同じ）: 自動の画面テストからシーンを見る
+      (globalThis as { __studyScene?: StudyScene }).__studyScene = this._scene;
       this.buildNavBar(this._scene);
     }
     return this._scene;

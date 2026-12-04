@@ -70,6 +70,8 @@ export class StudyScene {
   userData: Record<string, unknown> = {};
   /** 描画後に呼ばれる（E2E・撮影用） */
   onAfterRender?: () => void;
+  /** 毎コマ呼ぶ（実写 3D のタイル選び）。true を返したら描き直す */
+  readonly frameHooks = new Set<() => boolean>();
   contextLost = false;
 
   /** 影の範囲（fitShadow で設定） */
@@ -282,6 +284,13 @@ export class StudyScene {
     if (this.clampPending) {
       this.clampPending = false;
       this.clampCameraAboveGround();
+    }
+    for (const fn of this.frameHooks) {
+      try {
+        if (fn()) this.dirty = true;
+      } catch (e) {
+        console.warn(e);
+      }
     }
     // 操作中（直近 0.2 秒以内にカメラが動いた）は後処理なし・低めの解像度で軽く描き、止まったら高品質で1枚描く
     const moving = now - this.lastMove < 200;

@@ -1,5 +1,5 @@
 # 03-neighbors-from-photos
 
-Status: ready-for-agent
+Status: in-progress（その 1: 日照だけ（sun.html）にも「周辺の見た目」= Google 実写 3D／PLATEAU 写真付き 3D を入れた。写真の家をタップして形を決めるのは次）
 
 写真に写った家をタップして、屋根の形（切妻・寄棟・片流れ・陸屋根）・階数・外壁と屋根の色を決める。Google Earth（キーがあるとき）を下敷きにして高さ・形を合わせる。写真が無い家は航空写真から屋根の形と色。

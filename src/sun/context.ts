@@ -1148,6 +1148,32 @@ export class SunContext {
     return ranked.map((r) => ({ b: r.n.b, hours: r.hours })).sort((x, y) => Number(this.isConfirmed(x.b)) - Number(this.isConfirmed(y.b)) || y.hours - x.hours);
   }
 
+  /**
+   * 実写 3D（Google・PLATEAU 写真付き）で消す建物: 隠した自動取得の建物（敷地内の既存建物として自動で隠したものを含む）の足元の輪郭と、
+   * 足元の地面の高さ（地形を表示していなくても、取得してあれば地形の高さ。実写の地面は地形に沿っているので）
+   */
+  /** 実写 3D で囲んで消した範囲（東・北 m。周辺建物のデータに無い建物を消す）。この画面を開いている間だけ覚える */
+  earthDrawn: { e: number; n: number }[][] = [];
+
+  earthEraseList(): { ring: { e: number; n: number }[]; y: number }[] {
+    const t = this.terrain;
+    const ground = (ring: { e: number; n: number }[]) => {
+      if (!t) return 0;
+      let lo = Infinity;
+      for (const p of ring) {
+        const h = sampleHeight(t.flat, p.e, p.n);
+        if (h === h && h < lo) lo = h;
+      }
+      return Number.isFinite(lo) ? lo - t.stats.groundElev : 0;
+    };
+    return [
+      ...this.hiddenList()
+        .filter((b) => b.source !== 'manual' && !b.planned && b.ring.length >= 3)
+        .map((b) => ({ ring: b.ring, y: ground(b.ring) })),
+      ...this.earthDrawn.filter((r) => r.length >= 3).map((r) => ({ ring: r, y: ground(r) })),
+    ];
+  }
+
   /** 隠した建物（今の一覧の中）。mode を渡すとその隠し方の建物だけ */
   hiddenList(mode?: HideMode): NeighborBuilding[] {
     return this.state.neighbors.filter((b) => b.hidden && this.isActive(b) && (!mode || this.hideModeOf(b) === mode));
@@ -1540,13 +1566,27 @@ export class SunContext {
    * 隠した建物は薄く表示している間だけ拾う。メッシュに当たらなければ、地面（y = 0）の点を含む外形で拾う
    */
   pickNeighbor(ndc: THREE.Vector2, blockers: THREE.Object3D[] = []): { key: string; hidden: boolean } | null {
-    if (!this.state.showNeighbors) return null;
+    // 実写 3D を出している間は周辺建物の箱を隠しているので、実写の面に当たった点を含む建物の外形で拾う（写真の建物をクリックして隠せるように）
+    const earth = this.viewer.userData.googleEarth as { active?: boolean; group?: THREE.Object3D } | undefined;
+    const earthOn = !this.state.showNeighbors && !!earth?.active && !!earth.group;
+    if (!this.state.showNeighbors && !earthOn) return null;
     const rc = new THREE.Raycaster();
     rc.setFromCamera(ndc, this.viewer.camera);
     const shown = (o: THREE.Object3D) => {
       for (let p: THREE.Object3D | null = o; p; p = p.parent) if (!p.visible) return false;
       return true;
     };
+    if (earthOn) {
+      const eh = rc.intersectObject(earth!.group!, true)[0];
+      const bh = blockers.length ? rc.intersectObjects(blockers, true).find((x) => (x.object as THREE.Mesh).isMesh && shown(x.object)) : undefined;
+      if (bh && (!eh || bh.distance < eh.distance)) return null;
+      const p = eh?.point ?? rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
+      if (!p) return null;
+      // 隠した建物も拾う（実写からは消えているので、消えた所をクリックして戻せるように）
+      const items = this.state.neighbors.filter((b) => this.isActive(b) && !b.planned).map((b) => ({ key: this.keyOf(b), ring: b.ring, hidden: !!b.hidden }));
+      const key = pickRingAt(items, this.fromWorld(p));
+      return key ? { key, hidden: !!items.find((x) => x.key === key)?.hidden } : null;
+    }
     const hits = rc.intersectObjects([this.neighborsG, this.ghostsG, ...blockers], true);
     // 影だけのメッシュ（表示だけ隠した建物）は画面に見えないので拾わない（薄い表示のほうで拾う）
     const hit = hits.find((x) => (x.object as THREE.Mesh).isMesh && !x.object.userData.shadowOnly && shown(x.object));

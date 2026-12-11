@@ -24,6 +24,8 @@ export interface StudyState {
   frame: GeoFrame | null;
   /** 敷地の輪郭（任意。地図上で描く） */
   sitePolygon: LatLon[];
+  /** 実写 3D（Google・PLATEAU 写真付き）で、囲んで消した範囲（周辺建物のデータに無い建物を消す）。緯度経度の多角形 */
+  earthErase: LatLon[][];
   /** 地形 */
   grid: HeightGrid | null;
   aerial: AerialImage | null;
@@ -74,6 +76,7 @@ export const study: StudyState = {
   company: '',
   frame: null,
   sitePolygon: [],
+  earthErase: [],
   grid: null,
   aerial: null,
   horizon: null,

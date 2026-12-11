@@ -30,6 +30,7 @@ import { DEFAULT_PLANNED_PRESET, PITCH_MAX_SUN, PLANNED_DEFAULT_LABEL, PLANNED_L
 import type { EN } from '../../sun/align';
 import type { PlanSide } from '../../core/types';
 import { GoogleEarthLayer, type EarthFrame, type EarthStatus } from '../../sun/googleEarth';
+import { eraseDrawActive, ringAreaEN, startEraseDraw } from '../../sun/earthEraseDraw';
 import { loadPlateauIndex, muniCodesAround } from '../../sun/plateau';
 import { createPointCloudBlock } from './sunPointCloud';
 import { getGoogleKey, googleKeyPanel, onGoogleKeyChange } from '../googleKey';
@@ -621,6 +622,8 @@ export const sunStep: Step = {
         const o = sc.toWorld(0, 0);
         const { lat, lon } = siteLatLon(state.site);
         ge.setFrame({ lat, lon, origin: o, east: sc.toWorld(1, 0).sub(o).normalize(), north: sc.toWorld(0, 1).sub(o).normalize() });
+        // 隠した建物（敷地内の既存建物を含む）は実写からも消す（足元を押しつぶす）
+        ge.setErase(sc.earthEraseList());
       }
       const d = sunDay();
       const sp = sunPosition(localDate(ui.year, ui.month, ui.day, ui.hour), d.lat, d.lon);
@@ -1715,6 +1718,60 @@ export const sunStep: Step = {
       ].map(([x, z]) => sc.fromWorld(new THREE.Vector3(x, 0, z)));
     };
     const earthStatusEl = h('p', { class: 'hint earth-status', style: 'margin:4px 0 0' });
+    // ---- 写真の建物を囲んで消す（周辺建物のデータに無い建物: 新しい家・物置・カーポートなど） ----
+    let stopDraw: (() => void) | null = null;
+    const drawBtn = h('button', { class: 'btn sm', style: 'margin-top:6px' }, '✏️ 写真の建物を囲んで消す') as HTMLButtonElement;
+    const drawHint = h('p', { class: 'hint', style: 'margin:4px 0 0;display:none' }, '消したい建物の角を順にクリック（真上から見ると足元どおりに囲めます）。最初の角をクリック・ダブルクリック・Enter で消します。Backspace で 1 つ戻す、Esc でやめる');
+    const eraseList = h('div');
+    const renderEraseList = () => {
+      clear(eraseList);
+      if (!sc.earthDrawn.length) return;
+      eraseList.append(
+        h('p', { class: 'hint', style: 'margin:6px 0 2px' }, `囲んで消した範囲 ${sc.earthDrawn.length} か所`),
+        ...sc.earthDrawn.map((r, i) =>
+          h(
+            'div',
+            { class: 'earth-erase-row' },
+            h('span', null, `範囲 ${i + 1}（約 ${Math.round(ringAreaEN(r))} ㎡）`),
+            h('button', { class: 'lnk', onclick: () => { sc.earthDrawn.splice(i, 1); earth.setErase(sc.earthEraseList()); renderEraseList(); } }, '戻す'),
+          ),
+        ),
+        sc.earthDrawn.length > 1 ? h('button', { class: 'lnk', onclick: () => { sc.earthDrawn = []; earth.setErase(sc.earthEraseList()); renderEraseList(); } }, 'すべて戻す') : '',
+      );
+    };
+    const setDrawing = (on: boolean) => {
+      drawBtn.classList.toggle('primary', on);
+      drawBtn.textContent = on ? '囲むのをやめる（Esc）' : '✏️ 写真の建物を囲んで消す';
+      drawHint.style.display = on ? '' : 'none';
+    };
+    drawBtn.addEventListener('click', () => {
+      if (stopDraw) {
+        stopDraw();
+        return;
+      }
+      setDrawing(true);
+      stopDraw = startEraseDraw({
+        canvas: v.renderer.domElement,
+        camera: () => v.camera,
+        overlay: v.groups.context,
+        targets: () => (earth.active ? [earth.group] : []),
+        toEN: (p) => sc.fromWorld(p),
+        toWorld: (e, n, y) => sc.toWorld(e, n, y),
+        invalidate: () => v.invalidate(),
+        onDone: (ring) => {
+          sc.earthDrawn.push(ring);
+          earth.setErase(sc.earthEraseList());
+          renderEraseList();
+          toast(`囲んだ範囲を写真から消しました（約 ${Math.round(ringAreaEN(ring))} ㎡）。一覧の「戻す」で元に戻せます`, 'ok', 5000);
+        },
+        onEnd: () => {
+          stopDraw = null;
+          setDrawing(false);
+        },
+      });
+    });
+    renderEraseList();
+    const eraseBox = h('div', { style: 'display:none' }, drawBtn, drawHint, eraseList);
     const earthAttr = h('div', { class: 'earth-attr', style: 'display:none' });
     ctx.stage.append(earthAttr);
     const showEarthStatus = (s: EarthStatus) => {
@@ -1726,11 +1783,13 @@ export const sunStep: Step = {
             : s.kind === 'loading'
               ? `${earth.source === 'plateau' ? 'PLATEAU' : 'Google'} の 3D を読み込み中…（敷地の周りから順に細かくなります）`
               : s.kind === 'ready'
-                ? '表示中: 敷地の中の既存の建物は地面に押しつぶしています。周りの建物は太陽の位置どおりに影を落とします'
+                ? '表示中: 敷地の中の既存の建物と、隠した周辺建物は写真から消しています（写真の建物をクリック →「隠す」）。周りの建物は太陽の位置どおりに影を落とします'
                 : s.kind === 'error'
                   ? s.message
                   : '';
       earthStatusEl.style.color = s.kind === 'error' ? '#b3402a' : '';
+      eraseBox.style.display = s.kind === 'ready' || s.kind === 'loading' ? '' : 'none';
+      if (s.kind !== 'ready' && s.kind !== 'loading') stopDraw?.();
       if (s.kind === 'error' && /キー|API/.test(s.message)) {
         earthStatusEl.append(' ', h('button', { class: 'lnk', onclick: openKeyFold }, 'API キーの欄を開く'));
         // キーがまだ無いときは、そのまま欄を開いて入れてもらう
@@ -1798,6 +1857,7 @@ export const sunStep: Step = {
           .map((b) => b.plateau!.baseEllipH!)
           .sort((a, b) => a - b);
         const groundEllipH = urls && bases.length ? bases[Math.floor(bases.length / 2)] : undefined;
+        earth.setErase(sc.earthEraseList());
         await earth.start(key, earthFrame(), earthSitePoly(), { urls, source: urls ? 'plateau' : 'google', groundEllipH });
         if (earth.status.kind === 'error') {
           // 片付け（stop で表示が消える）のあとに、直し方の分かる理由を出し直す
@@ -1833,11 +1893,13 @@ export const sunStep: Step = {
       field('周辺の見た目', earthSel),
       h('label', { class: 'check', style: 'font-size:12px' }, earthShadow, '実写の建物・樹木の影を落とす'),
       earthStatusEl,
-      h('details', { class: 'hint-fold' }, h('summary', null, '周辺の見た目について'), h('p', { class: 'hint' }, '「Google 実写 3D」は Google Earth と同じ写真測量の街並みで、城・タワー・アリーナなどのランドマークや樹木・地形まで再現します。「Google の API キー」の欄にキーが必要です（利用規約により保存・書き出しはできません）。見た目の再現用で、日照時間・日影の数値は、これまでどおり周辺建物（PLATEAU・国土地理院）の形で計算します。')),
+      eraseBox,
+      h('details', { class: 'hint-fold' }, h('summary', null, '周辺の見た目について'), h('p', { class: 'hint' }, '「Google 実写 3D」は Google Earth と同じ写真測量の街並みで、城・タワー・アリーナなどのランドマークや樹木・地形まで再現します。「Google の API キー」の欄にキーが必要です（利用規約により保存・書き出しはできません）。見た目の再現用で、日照時間・日影の数値は、これまでどおり周辺建物（PLATEAU・国土地理院）の形で計算します。'), h('p', { class: 'hint' }, '写真の建物を消すしくみ: 写真は建物と地面がひと続きの面なので、建物を 1 棟だけ抜き出すことはできません。消す建物の足元の範囲を地面の高さまで押しつぶして消します（屋根の写真が地面に平らに残ります）。敷地の中の既存の建物は自動で、周辺の建物は「隠す」と同時に消え、「戻す」で元に戻ります。データに無い建物は「写真の建物を囲んで消す」で消せます。')),
     );
     if (v.userData.googleEarthOn && !earth.active) void setEarth(earthMode);
     else if (earth.active) earth.setFrame(earthFrame());
     cleanupEarth = () => {
+      stopDraw?.();
       v.frameHooks.delete(earthHook);
       earth.stop();
       earthAttr.remove();
@@ -2227,7 +2289,7 @@ export const sunStep: Step = {
     let nbDown: { x: number; y: number; busy: boolean } | null = null;
     let rect: { x0: number; y0: number; x1: number; y1: number; pointerId: number; controls: boolean } | null = null;
     /** 敷地をクリック・2 点合わせの待ち受け中（そのクリックは建物の選択・案内に使わない） */
-    const otherModeArmed = () => placing || !!extPanel?.twoPointArmed();
+    const otherModeArmed = () => placing || !!extPanel?.twoPointArmed() || eraseDrawActive();
     const ndcAt = (x: number, y: number) => {
       const r = canvasEl.getBoundingClientRect();
       return new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
@@ -2886,6 +2948,10 @@ export const sunStep: Step = {
     };
     const onNbDown = (e: PointerEvent) => {
       if (e.button !== 0) return;
+      if (eraseDrawActive()) {
+        nbDown = null;
+        return;
+      }
       nbDown = { x: e.clientX, y: e.clientY, busy: otherModeArmed() };
       // 選んだ想定の家の上で押したら、動かしたときにドラッグで移動（視点は動かさない）
       if (startDrag(e)) return;

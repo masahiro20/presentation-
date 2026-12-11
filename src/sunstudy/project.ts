@@ -443,6 +443,7 @@ function buildProject(notes: string[]): ProjectJson {
         return out;
       }),
     plannedEnabled: study.plannedEnabled,
+    earthErase: study.earthErase.map((r) => r.filter(isLatLon).map((q) => ({ lat: q.lat, lon: q.lon }))).filter((r) => r.length >= 3),
     roofEstimate: study.roofEstimate,
     neighborOverrides: Object.fromEntries(Object.entries(study.neighborOverrides).map(([id, o]) => [id, { ...o }])),
     points: JSON.parse(JSON.stringify(study.points)) as ProjectJson['points'],
@@ -526,6 +527,7 @@ export async function applyProject(p: ProjectJson): Promise<void> {
   const manual: Neighbor[] = Array.isArray(p.manualNeighbors) ? p.manualNeighbors.filter((n) => n && Array.isArray(n.ring)).map(sanitizePlateauAttrs).map(sanitizeNeighborHide).map(sanitizePlannedNeighbor) : [];
   // 想定の家を影・解析に含めるか（無い古いデータは含める）
   study.plannedEnabled = p.plannedEnabled !== false;
+  study.earthErase = Array.isArray(p.earthErase) ? p.earthErase.map(cleanPolygon).filter((r) => r.length >= 3) : [];
   study.roofEstimate = p.roofEstimate !== false;
   let auto: Neighbor[] = [];
   study.grid = null;

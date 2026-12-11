@@ -9,10 +9,12 @@
  *   PLATEAU の写真付き 3D は照明を受ける面で、地面が無い（建物だけ）: 建物の面がそのまま影を受け、地形（航空写真）はそのまま残し、
  *   周辺建物の箱は描かない。
  * - 敷地の中の既存の建物・樹木は、敷地の輪郭（無ければ計画の家の外形 + 2 m）の範囲で地面に押しつぶす。
+ * - 周辺建物を隠したとき（建物を選んで隠す・ポップアップ）と、敷地の中・計画の家に重なるため外した既存の建物は、
+ *   実写の側でも足元の輪郭の範囲を押しつぶして消す（setEarthErase。環境を作り直すたびに渡す）。
  * - 画面の左下に Google のロゴ（文字）と著作権表記を出す（利用規約）。
  */
 import * as THREE from 'three';
-import { GoogleEarthLayer, type EarthFrame, type EarthStatus } from '../sun/googleEarth';
+import { GoogleEarthLayer, type EarthErase, type EarthFrame, type EarthStatus } from '../sun/googleEarth';
 import { loadPlateauIndex, muniCodesAround } from '../sun/plateau';
 import type { StudyScene } from './scene';
 
@@ -30,6 +32,7 @@ interface EarthCtl {
 }
 
 const KEY = 'earthCtl';
+const ERASE_KEY = 'earthErase';
 
 function ctl(scene: StudyScene): EarthCtl {
   let c = scene.userData[KEY] as EarthCtl | undefined;
@@ -64,6 +67,12 @@ function ctl(scene: StudyScene): EarthCtl {
 
 export function earthMode(scene: StudyScene): EarthMode {
   return (scene.userData[KEY] as EarthCtl | undefined)?.mode ?? 'off';
+}
+
+/** 実写のタイルの入れ物（囲んで消す道具で、写真の面に角を当てる）。出していなければ空 */
+export function earthTargets(scene: StudyScene): THREE.Object3D[] {
+  const c = scene.userData?.[KEY] as EarthCtl | undefined;
+  return c?.layer.active ? [c.layer.group] : [];
 }
 
 export function earthStatus(scene: StudyScene): EarthStatus {
@@ -106,6 +115,7 @@ export async function setEarthMode(
   const c = ctl(scene);
   c.layer.stop();
   c.mode = mode;
+  c.layer.setErase((scene.userData[ERASE_KEY] as EarthErase[] | undefined) ?? []);
   if (mode !== 'off') {
     let urls: string[] | undefined;
     // 検証用: window.__earthTilesetUrl があれば Google の代わりにその 3D Tiles を敷く
@@ -143,6 +153,16 @@ export async function setEarthMode(
 export function setEarthSite(scene: StudyScene, sitePoly: { e: number; n: number }[] | null): void {
   const c = scene.userData[KEY] as EarthCtl | undefined;
   if (c?.layer.active && sitePoly && sitePoly.length >= 3) c.layer.setSite(sitePoly);
+}
+
+/**
+ * 実写 3D で消す建物（隠した周辺建物・敷地の既存の建物）。実写を出していないときも覚えておき、出したときに押しつぶす
+ */
+export function setEarthErase(scene: StudyScene, list: EarthErase[]): void {
+  if (!scene.userData) return;
+  scene.userData[ERASE_KEY] = list;
+  const c = scene.userData[KEY] as EarthCtl | undefined;
+  c?.layer.setErase(list);
 }
 
 /**

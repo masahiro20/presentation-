@@ -236,3 +236,6 @@ details.gl-help, details.model-notes, details.env-notes { margin: 6px 0; }
 .place-tools select { font-size: 12px; padding: 2px 4px; }
 /* 実写 3D の帰属（Google のロゴ・著作権）: 3D の左下 */
 .earth-attr { position: absolute; right: 70px; bottom: 168px; text-align: right; z-index: 3; font: 500 11px/1.4 Roboto, Arial, sans-serif; color: #fff; text-shadow: 0 0 3px rgba(0, 0, 0, 0.7); pointer-events: none; max-width: 60%; }
+
+/* 実写 3D: 囲んで消した範囲の一覧 */
+.earth-erase-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; padding: 2px 0; }

@@ -20,7 +20,7 @@ import { recordProgram } from '../../video/recorder';
 import { SHADOW_REGULATION_PRESETS, shadowRegulationPreset } from '../../sun/shadowRegulation';
 import { facadeSunHours, groundHeatmapMesh, groundSunHoursStudy, measureMarker, measurePointHours, shadowDiagramStudy, studyDates } from '../analysis';
 import { buildingCenter, buildingExclusionEN, buildingExtent, buildingFootprintEN, currentPlaced, ensurePlaced } from '../building';
-import { analysisNeighborsForScene, groundYWorld, loadEnvironment, rebuildEnvironment, siteExcludedCount, sitePolygonEN, sitePolygonWorld } from '../environment';
+import { analysisNeighborsForScene, groundYWorld, loadEnvironment, rebuildEnvironment, refreshEarthErase, siteExcludedCount, sitePolygonEN, sitePolygonWorld } from '../environment';
 import { makeManualNeighbor } from '../neighbors';
 import { downloadProject } from '../project';
 import { diagramHours, presetForRegion } from '../diagramOptions';
@@ -34,10 +34,11 @@ import { createRoofEditor } from '../../app/roofEditor';
 import { ACCURACY_LABEL, accuracyOf, rankShadowCasters } from '../keyNeighbors';
 import { analysisNeighbors, emit, excludedNeighbors, getHideDefaults, on, setHideDefaults, setNeighborConfirmed, setNeighborRoof, setNeighborColors, setNeighborsHidden, study, uid, viewOnlyNeighbors, visibleNeighbors } from '../state';
 import { SunPath } from '../sunpath';
-import { earthMode, earthStatus, onEarthStatus, pinGroundEllipH, setEarthMode, setEarthSite, type EarthMode } from '../earth';
+import { earthMode, earthStatus, earthTargets, onEarthStatus, pinGroundEllipH, setEarthMode, setEarthSite, type EarthMode } from '../earth';
+import { eraseDrawActive, ringAreaEN, startEraseDraw } from '../../sun/earthEraseDraw';
 import type { EarthStatus } from '../../sun/googleEarth';
 import { DEM_LABEL, horizonElevation } from '../terrain';
-import { NEIGHBOR_SOURCE_LABEL, bearingName, worldToEN } from '../types';
+import { NEIGHBOR_SOURCE_LABEL, bearingName, enToWorld, frameFromLocal, frameToLocal, worldToEN } from '../types';
 import type { Neighbor, NeighborSource } from '../types';
 import { createNeighborHide, hideOptionsControl, hideToastText } from './neighborHide';
 import { createPlannedEdit } from './plannedEdit';
@@ -609,6 +610,95 @@ export const simStep: StudyStep = {
     };
     const earthBlock = () => {
       const status = h('p', { class: 'hint', style: 'margin:4px 0 0' });
+      // ---- 写真の建物を囲んで消す（周辺建物のデータに無い建物: 新しい家・物置・カーポートなど） ----
+      let stopDraw: (() => void) | null = null;
+      const drawBtn = h('button', { class: 'btn sm', style: 'margin-top:6px' }, '✏️ 写真の建物を囲んで消す') as HTMLButtonElement;
+      const drawHint = h('p', { class: 'hint', style: 'margin:4px 0 0;display:none' }, '消したい建物の角を順にクリック（真上から見ると足元どおりに囲めます）。最初の角をクリック・ダブルクリック・Enter で消します。Backspace で 1 つ戻す、Esc でやめる');
+      const eraseList = h('div');
+      const renderEraseList = () => {
+        clear(eraseList);
+        const fr = study.frame;
+        if (!fr || !study.earthErase.length) return;
+        const rows = study.earthErase.map((r, i) =>
+          h(
+            'div',
+            { class: 'earth-erase-row' },
+            h('span', null, `範囲 ${i + 1}（約 ${Math.round(ringAreaEN(r.map((p) => frameToLocal(fr, p))))} ㎡）`),
+            h(
+              'button',
+              {
+                class: 'lnk',
+                onclick: () => {
+                  study.earthErase.splice(i, 1);
+                  refreshEarthErase(scene);
+                  renderEraseList();
+                },
+              },
+              '戻す',
+            ),
+          ),
+        );
+        eraseList.append(
+          h('p', { class: 'hint', style: 'margin:6px 0 2px' }, `囲んで消した範囲 ${study.earthErase.length} か所`),
+          ...rows,
+          study.earthErase.length > 1
+            ? h(
+                'button',
+                {
+                  class: 'lnk',
+                  onclick: () => {
+                    study.earthErase = [];
+                    refreshEarthErase(scene);
+                    renderEraseList();
+                  },
+                },
+                'すべて戻す',
+              )
+            : '',
+        );
+      };
+      const setDrawing = (on: boolean) => {
+        drawBtn.classList.toggle('primary', on);
+        drawBtn.textContent = on ? '囲むのをやめる（Esc）' : '✏️ 写真の建物を囲んで消す';
+        drawHint.style.display = on ? '' : 'none';
+      };
+      drawBtn.addEventListener('click', () => {
+        if (stopDraw) {
+          stopDraw();
+          return;
+        }
+        const fr = study.frame;
+        if (!fr) return;
+        setDrawing(true);
+        stopDraw = startEraseDraw({
+          canvas: scene.renderer.domElement,
+          camera: () => scene.camera,
+          overlay: scene.groups.select,
+          targets: () => earthTargets(scene),
+          toEN: (p) => worldToEN(p),
+          toWorld: (e, n, y) => enToWorld(e, n, y),
+          invalidate: () => scene.invalidate(),
+          onDone: (ring) => {
+            study.earthErase.push(ring.map((p) => frameFromLocal(fr, p.e, p.n)));
+            refreshEarthErase(scene);
+            renderEraseList();
+            toast(`囲んだ範囲を写真から消しました（約 ${Math.round(ringAreaEN(ring))} ㎡）。一覧の「戻す」で元に戻せます`, 'ok', 5000);
+          },
+          onEnd: () => {
+            stopDraw = null;
+            setDrawing(false);
+          },
+        });
+      });
+      disposers.push(() => stopDraw?.());
+      renderEraseList();
+      const eraseBox = h(
+        'div',
+        { style: 'display:none' },
+        drawBtn,
+        drawHint,
+        eraseList,
+      );
       const keyIn = h('input', { type: 'password', placeholder: 'Google Maps API キー（Map Tiles API を有効にしたもの）', autocomplete: 'off', value: storedKey(), style: 'width:100%' }) as HTMLInputElement;
       const keyRow = h('div', { class: 'field', style: 'margin:4px 0 0;display:none' }, keyIn);
       const sel = h(
@@ -627,11 +717,13 @@ export const simStep: StudyStep = {
             : st.kind === 'loading'
               ? '実写 3D を読み込み中…（敷地の周りから順に細かくなります）'
               : st.kind === 'ready'
-                ? '表示中。計画の家の影は写真の地面・お隣に重ねて描きます。日照時間・日影図の数値は、これまでどおり周辺建物の形で計算します'
+                ? '表示中。計画の家の影は写真の地面・お隣に重ねて描きます。敷地の既存の建物と、隠した周辺建物は写真からも消します（建物をクリック →「隠す」）。日照時間・日影図の数値は、これまでどおり周辺建物の形で計算します'
                 : st.kind === 'error'
                   ? st.message
                   : '';
         if (st.kind === 'error') sel.value = earthMode(scene);
+        eraseBox.style.display = st.kind === 'ready' || st.kind === 'loading' ? '' : 'none';
+        if (st.kind !== 'ready' && st.kind !== 'loading') stopDraw?.();
         keyRow.style.display = sel.value === 'google' || (st.kind === 'error' && /キー|API/.test(st.message)) ? '' : 'none';
       };
       const run = async () => {
@@ -666,7 +758,8 @@ export const simStep: StudyStep = {
         field('周辺の見た目', sel),
         keyRow,
         status,
-        h('details', { class: 'hint-fold' }, h('summary', { class: 'hint', style: 'cursor:pointer' }, '周辺の見た目について'), h('p', { class: 'hint' }, '「Google 実写 3D」は Google Earth と同じ写真測量の街並みで、家・樹木・塀・地形まで写真のとおりに出ます。Google Cloud で「Map Tiles API」を有効にした API キーが要ります（無料枠を超えると課金）。「PLATEAU 写真付き 3D」は国の 3D 都市モデルで、キーは要りませんが、写真付きの建物があるのは一部の市区です。どちらも見た目の再現用で、利用規約により保存・書き出しはできません。日照時間・日影図の数値は、周辺建物（PLATEAU・国土地理院）の形で計算します。')),
+        eraseBox,
+        h('details', { class: 'hint-fold' }, h('summary', { class: 'hint', style: 'cursor:pointer' }, '周辺の見た目について'), h('p', { class: 'hint' }, '「Google 実写 3D」は Google Earth と同じ写真測量の街並みで、家・樹木・塀・地形まで写真のとおりに出ます。Google Cloud で「Map Tiles API」を有効にした API キーが要ります（無料枠を超えると課金）。「PLATEAU 写真付き 3D」は国の 3D 都市モデルで、キーは要りませんが、写真付きの建物があるのは一部の市区です。どちらも見た目の再現用で、利用規約により保存・書き出しはできません。日照時間・日影図の数値は、周辺建物（PLATEAU・国土地理院）の形で計算します。'), h('p', { class: 'hint' }, '写真の建物を消すしくみ: 写真は建物と地面がひと続きの面なので、建物を 1 棟だけ抜き出すことはできません。消す建物の足元の範囲を地面の高さまで押しつぶして消します（Google は屋根の写真が地面に平らに残ります。PLATEAU は地面の下に沈めます）。敷地の中の既存の建物は自動で、周辺の建物は「隠す」と同時に消え、「戻す」で元に戻ります。データに無い建物は「写真の建物を囲んで消す」で消せます。')),
       );
     };
 
@@ -1057,6 +1150,11 @@ export const simStep: StudyStep = {
       openPop(n, e);
     };
     const onDown = (e: PointerEvent) => {
+      // 実写の建物を囲んで消している間は、そちらでクリックを扱う
+      if (eraseDrawActive()) {
+        down = null;
+        return;
+      }
       // 建物を選んで隠すモード中はそちらで扱う（Shift＋ドラッグの範囲選択は回転に渡さない）
       if (hide.onPointerDown(e)) {
         down = null;
@@ -1071,6 +1169,10 @@ export const simStep: StudyStep = {
       down = { x: e.clientX, y: e.clientY, t: performance.now() };
     };
     const onUp = (e: PointerEvent) => {
+      if (eraseDrawActive()) {
+        down = null;
+        return;
+      }
       if (hide.onPointerUp(e)) {
         down = null;
         return;

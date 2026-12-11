@@ -1470,3 +1470,6 @@ body.text-lg aside, body.text-lg .pe-panel, body.text-lg .furn-tool, body.text-l
 .pano-canvas { width: 100%; aspect-ratio: 16 / 9; display: block; background: #222; cursor: grab; border-radius: 4px; touch-action: none; }
 .pano-canvas:active { cursor: grabbing; }
 .pano-tabs { flex-wrap: wrap; margin-top: 0; }
+
+/* 実写 3D: 囲んで消した範囲の一覧 */
+.earth-erase-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; padding: 2px 0; }

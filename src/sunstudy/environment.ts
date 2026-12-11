@@ -17,11 +17,12 @@ import { buildNeighborMeshes, excludeMostlyInside, excludeOverlapping, fetchNeig
 import { rekeyOverridesByFootprint } from './plateauNeighbors';
 import type { StudyScene } from './scene';
 import { clearGroup } from './scene';
-import { analysisNeighbors, emit, hiddenNeighbors, study, viewOnlyNeighbors, visibleNeighbors } from './state';
+import { analysisNeighbors, effectiveNeighbors, emit, hiddenNeighbors, study, viewOnlyNeighbors, visibleNeighbors } from './state';
 import { buildTerrainMesh, fetchHeightGrid, fetchHorizonProfile, flatGrid, minHeightInRing, sampleHeight } from './terrain';
 import { enToWorld, frameToLocal } from './types';
+import type { EarthErase } from '../sun/googleEarth';
 import { PlacedModel } from './importModel';
-import { applyEarthLook } from './earth';
+import { applyEarthLook, setEarthErase } from './earth';
 import type { Neighbor } from './types';
 
 /** 地形・航空写真・周辺建物の取得半径 (m) */
@@ -298,6 +299,26 @@ export function ghostMaterial(color = '#c9d1da', opacity = 0.25): THREE.MeshBasi
 }
 
 /** state からシーンの地形・周辺建物・敷地を作り直す */
+/** 最後に作り直したときの、実写 3D から消す周辺建物（隠した建物・敷地の既存の建物） */
+let lastAutoErase: EarthErase[] = [];
+
+/** 実写 3D から消す範囲（周辺建物 + 囲んで消した範囲）を渡し直す。囲んで消した範囲を足した・戻したときにも呼ぶ */
+export function refreshEarthErase(scene: StudyScene): void {
+  const f = study.frame;
+  const g = study.grid;
+  const ge = f?.groundElev ?? 0;
+  const drawn: EarthErase[] = f
+    ? study.earthErase
+        .filter((r) => r.length >= 3)
+        .map((r) => {
+          const ring = r.map((p) => frameToLocal(f, p));
+          const h = g ? minHeightInRing(g, ring) : NaN;
+          return { ring, y: Number.isFinite(h) ? h - ge : 0 };
+        })
+    : [];
+  setEarthErase(scene, [...lastAutoErase, ...drawn]);
+}
+
 export function rebuildEnvironment(scene: StudyScene, footprintEN: { e: number; n: number }[] | null) {
   const f = study.frame;
   clearGroup(scene.groups.terrain);
@@ -349,6 +370,15 @@ export function rebuildEnvironment(scene: StudyScene, footprintEN: { e: number; 
     scene.groups.site.add(line);
   }
   scene.groups.site.visible = study.show.site;
+  // 実写 3D で消す建物: 3D に描かない自動取得の建物（隠した建物・敷地の中や計画の家に重なるため外した既存の建物）。
+  // 実写は 1 枚続きの写真の面なので、足元の輪郭の範囲を押しつぶして消す
+  const drawn = new Set(list.map((n) => n.id));
+  const erase = effectiveNeighbors().filter((n) => n.source !== 'manual' && !n.planned && !drawn.has(n.id) && n.ring.length >= 3);
+  lastAutoErase = erase.map((n) => {
+    const h = minHeightInRing(g, n.ring);
+    return { ring: n.ring, y: Number.isFinite(h) ? h - ge : 0 };
+  });
+  refreshEarthErase(scene);
   // 実写 3D を出している間は、作り直した地形・周辺建物も「影だけ描く面」に
   applyEarthLook(scene);
   scene.invalidate();

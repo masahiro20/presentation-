@@ -6,6 +6,7 @@
  * - 座標: タイルは地球中心の座標（ECEF）。敷地のピン（緯度・経度）での東・北・上の座標系に直し、日照ステップの東・北 → ワールド
  *   （SunContext.toWorld と同じ: 建物の中心が原点、東・北は真北の角度で回す）へ置く。地面の高さは敷地の周りの路面を下向きに探って 0 に合わせる。
  * - 敷地: 計画する家と重なる既存の建物・樹木は、敷地の範囲を地面の高さに押しつぶして消す（TileFlatteningPlugin）。
+ *   周辺建物を隠したとき・敷地の既存の建物も、足元の輪郭の範囲を同じように押しつぶして 1 棟ずつ消す（setErase）。
  * - 影: 実写の建物・樹木は影を落とす（太陽の位置どおり）。実写の面は写真の明暗を持つので、影は受けない（二重に暗くならないように）。
  * - 表示の決まり: Google のロゴと、表示中のタイルの著作権表記を画面に出す（GoogleCloudAuthPlugin の getAttributions）。
  *   タイルを保存・書き出し・解析用の形状に変換することは利用規約で認められていないので、ここでは表示と影だけに使う。
@@ -64,6 +65,27 @@ export function googleErrorText(status: number, detail: string): string {
 
 /** 敷地を押しつぶすときの余白 (m)。境界の塀・植栽の取り残しを減らす */
 const SITE_MARGIN = 0.6;
+/** 1 棟ずつ消すときの余白 (m)。輪郭は壁の線なので、軒・庇の出の分だけ広げる（Google）。PLATEAU は屋根も輪郭の中なので小さく */
+const ERASE_MARGIN = 0.8;
+const ERASE_MARGIN_PLATEAU = 0.25;
+
+/** 消す建物: 足元の輪郭（東・北 m）と、足元の地面の高さ（ワールド y。無ければ 0） */
+export interface EarthErase {
+  ring: { e: number; n: number }[];
+  y?: number;
+}
+
+/** 輪郭を重心から外へ d (m) 広げる */
+function growRing(poly: { e: number; n: number }[], d: number): { e: number; n: number }[] {
+  const cx = poly.reduce((s, p) => s + p.e, 0) / poly.length;
+  const cy = poly.reduce((s, p) => s + p.n, 0) / poly.length;
+  return poly.map((p) => {
+    const dx = p.e - cx;
+    const dy = p.n - cy;
+    const l = Math.hypot(dx, dy) || 1;
+    return { e: p.e + (dx / l) * d, n: p.n + (dy / l) * d };
+  });
+}
 /** 読み込む範囲の半径 (m)。これより遠いタイルは粗いまま（地平線まで細かく読むと重い） */
 const DETAIL_RADIUS = 260;
 
@@ -80,7 +102,6 @@ export class GoogleEarthLayer {
   source: EarthSource = 'google';
   private auth: GoogleCloudAuthPlugin | null = null;
   private flatten: TileFlatteningPlugin | null = null;
-  private shape: THREE.Mesh | null = null;
   private frame: EarthFrame | null = null;
   /** ECEF → ワールド（地面合わせ前） */
   private baseMatrix = new THREE.Matrix4();
@@ -144,7 +165,8 @@ export class GoogleEarthLayer {
     }
     this.computeBaseMatrix();
     this.applyMatrix();
-    if (sitePoly && sitePoly.length >= 3) this.setSite(sitePoly);
+    if (sitePoly && sitePoly.length >= 3) this.shapePoly = sitePoly;
+    this.rebuildShapes();
     this.setStatus({ kind: 'loading', tiles: 0 });
   }
 
@@ -197,7 +219,6 @@ export class GoogleEarthLayer {
   }
 
   private extraFlatten: TileFlatteningPlugin[] = [];
-  private extraShapes: THREE.Mesh[] = [];
 
   private get allTiles(): TilesRenderer[] {
     return this.tiles ? [this.tiles, ...this.extra] : [];
@@ -218,7 +239,7 @@ export class GoogleEarthLayer {
     this.computeBaseMatrix();
     this.applyMatrix();
     if (latLonMoved) this.fitGround();
-    if (this.shapePoly) this.setSite(this.shapePoly);
+    this.rebuildShapes();
     this.onChange?.();
   }
 
@@ -289,53 +310,77 @@ export class GoogleEarthLayer {
     this.groundY += ground;
     this.groundFixed = this.groundFits >= 3 || Math.abs(ground) < 0.3;
     this.applyMatrix();
-    if (this.shapePoly) this.setSite(this.shapePoly);
+    this.rebuildShapes();
   }
 
   private shapePoly: { e: number; n: number }[] | null = null;
+  /** 消す建物（周辺建物を隠したとき・敷地の既存の建物）。止めても覚えておき、次に読み込んだときにも押しつぶす */
+  private erase: EarthErase[] = [];
+  /** 押しつぶしの形（プラグインごと）。作り直すたびに全部外して付け直す */
+  private shapes: { fl: TileFlatteningPlugin; mesh: THREE.Mesh }[] = [];
+  private shapeGeos: THREE.BufferGeometry[] = [];
+  private readonly shapeMat = new THREE.MeshBasicMaterial();
 
   /** 敷地の範囲（東・北 m）の既存の建物・樹木を地面の高さに押しつぶす */
   setSite(poly: { e: number; n: number }[]) {
     this.shapePoly = poly;
+    this.rebuildShapes();
+  }
+
+  /**
+   * 1 棟ずつ消す: 足元の輪郭（東・北 m）の範囲を押しつぶす。y = その建物の足元の地面の高さ（ワールド y。無ければ 0）。
+   * Google の実写は建物と地面がひと続きの写真の面なので、建物だけを外すことはできず、足元の範囲を地面の高さにならす（屋根の写真が地面に残る）。
+   * PLATEAU は建物だけ（地面なし）なので、地面の下に沈めて見えなくする
+   */
+  setErase(list: EarthErase[]) {
+    const next = list.filter((r) => r.ring.length >= 3);
+    const sig = (l: EarthErase[]) => l.map((r) => `${r.y ?? 0}:${r.ring.map((p) => `${p.e.toFixed(2)},${p.n.toFixed(2)}`).join(';')}`).join('|');
+    if (sig(next) === sig(this.erase)) return;
+    this.erase = next;
+    this.rebuildShapes();
+    this.onChange?.();
+  }
+
+  get eraseCount(): number {
+    return this.erase.length;
+  }
+
+  private rebuildShapes() {
+    for (const s of this.shapes) s.fl.deleteShape(s.mesh);
+    this.shapes = [];
+    for (const g of this.shapeGeos) g.dispose();
+    this.shapeGeos = [];
     if (!this.tiles || !this.flatten || !this.frame) return;
-    if (this.shape) {
-      this.flatten.deleteShape(this.shape);
-      this.shape.geometry.dispose();
-      this.shape = null;
-    }
-    this.extraFlatten.forEach((fl, i) => this.extraShapes[i] && fl.deleteShape(this.extraShapes[i]));
-    this.extraShapes = [];
-    // 外形を少し広げた多角形（重心から外へ）
-    const cx = poly.reduce((s, p) => s + p.e, 0) / poly.length;
-    const cy = poly.reduce((s, p) => s + p.n, 0) / poly.length;
-    const grown = poly.map((p) => {
-      const dx = p.e - cx;
-      const dy = p.n - cy;
-      const d = Math.hypot(dx, dy) || 1;
-      return { e: p.e + (dx / d) * SITE_MARGIN, n: p.n + (dy / d) * SITE_MARGIN };
-    });
     const f = this.frame;
-    // ワールド（地面 y=0）の多角形 → タイルの座標（ECEF）
+    // PLATEAU は地面が無いので、地面（地形の写真）の下に沈めて消す。Google は地面もひと続きなので地面の高さにならす
+    const off = this.source === 'plateau' ? -4 : 0.02;
+    const items: { ring: { e: number; n: number }[]; y: number }[] = [];
+    if (this.shapePoly && this.shapePoly.length >= 3) items.push({ ring: growRing(this.shapePoly, SITE_MARGIN), y: 0 });
+    for (const r of this.erase) items.push({ ring: growRing(r.ring, this.source === 'plateau' ? ERASE_MARGIN_PLATEAU : ERASE_MARGIN), y: r.y ?? 0 });
+    if (!items.length) return;
+    // ワールドの多角形 → タイルの座標（ECEF）
     const inv = this.group.matrix.clone().invert();
-    const shape = new THREE.Shape(grown.map((p) => new THREE.Vector2(p.e, p.n)));
-    const geo = new THREE.ShapeGeometry(shape);
-    const pos = geo.attributes.position as THREE.BufferAttribute;
-    for (let i = 0; i < pos.count; i++) {
-      const w = f.origin.clone().addScaledVector(f.east, pos.getX(i)).addScaledVector(f.north, pos.getY(i)).setY(0.02);
-      w.applyMatrix4(inv);
-      pos.setXYZ(i, w.x, w.y, w.z);
-    }
-    pos.needsUpdate = true;
-    geo.computeBoundingSphere();
-    this.shape = new THREE.Mesh(geo, new THREE.MeshBasicMaterial());
-    // 押しつぶす向き = 敷地での「上」（ECEF の単位ベクトル）
-    const up = new THREE.Vector3(0, 1, 0).transformDirection(inv).normalize();
-    // 型定義は古い署名（threshold: number）だが、実装は options オブジェクトを受ける
-    (this.flatten.addShape as unknown as (m: THREE.Mesh, d: THREE.Vector3, o: { threshold: number }) => void)(this.shape, up, { threshold: Infinity });
-    for (const fl of this.extraFlatten) {
-      const m = new THREE.Mesh(geo, this.shape.material);
-      (fl.addShape as unknown as (m: THREE.Mesh, d: THREE.Vector3, o: { threshold: number }) => void)(m, up, { threshold: Infinity });
-      this.extraShapes.push(m);
+    // 押しつぶす向き = 敷地での「下」（ECEF の単位ベクトル）。プラグインは頂点から direction の向きに形を探し、当たった（形より上にある）頂点を形の面に寄せる。
+    // 以前は「上」を渡していたため、形より下の頂点だけが動き、敷地の既存の建物が消えていなかった
+    const down = new THREE.Vector3(0, -1, 0).transformDirection(inv).normalize();
+    const plugins = [this.flatten, ...this.extraFlatten];
+    for (const it of items) {
+      const geo = new THREE.ShapeGeometry(new THREE.Shape(it.ring.map((p) => new THREE.Vector2(p.e, p.n))));
+      const pos = geo.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) {
+        const w = f.origin.clone().addScaledVector(f.east, pos.getX(i)).addScaledVector(f.north, pos.getY(i)).setY(it.y + off);
+        w.applyMatrix4(inv);
+        pos.setXYZ(i, w.x, w.y, w.z);
+      }
+      pos.needsUpdate = true;
+      geo.computeBoundingSphere();
+      this.shapeGeos.push(geo);
+      for (const fl of plugins) {
+        const mesh = new THREE.Mesh(geo, this.shapeMat);
+        // 型定義は古い署名（threshold: number）だが、実装は options オブジェクトを受ける
+        (fl.addShape as unknown as (m: THREE.Mesh, d: THREE.Vector3, o: { threshold: number }) => void)(mesh, down, { threshold: Infinity });
+        this.shapes.push({ fl, mesh });
+      }
     }
   }
 
@@ -401,14 +446,14 @@ export class GoogleEarthLayer {
     }
     this.extra = [];
     this.extraFlatten = [];
-    this.extraShapes = [];
+    this.shapes = [];
+    for (const g of this.shapeGeos) g.dispose();
+    this.shapeGeos = [];
     this.draco?.dispose();
     this.draco = null;
     this.tiles = null;
     this.auth = null;
     this.flatten = null;
-    this.shape?.geometry.dispose();
-    this.shape = null;
     this.groundY = 0;
     this.groundFixed = false;
     this.groundFits = 0;

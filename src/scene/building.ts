@@ -7,6 +7,7 @@ import { postInWall, postSpan } from '../core/posts';
 import { DOMA_DROP_MM, isDomaRoom, isExteriorWorks, isSeparateGarage, roomFloorOffsetMm, type BuildingModel, type Floor, type Opening, type Room, type Stair, type StairBuild, type StairLook, type StairRail, type StairStringer, type Vec2, type VoidGuard, type Wall } from '../core/types';
 import { pointInPolygon, isHoleLoop, bboxOf, mergeIntervals, subtractIntervals } from '../core/geometry';
 import { isOpenSkyBalcony } from '../core/balcony';
+import { openCourtyards, splitWallAtCourt } from '../core/courtyard';
 import { isRectilinear, polygonToRects, rectsMinus, offsetPolygon, type Rect } from '../core/rects';
 import { MeshBuilder, SCALLOP, topClip, type ClipPlane, V } from './meshBuilder';
 import { stairLayout, effectiveStepCount, stairFootprint } from '../core/stairs';
@@ -560,7 +561,8 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
   // 壁の中の柱（短い壁として読んだ □ の記号）は外す。建具の無い開口の端に掛かる柱は、壁を柱の先まで延ばして面を揃える
   const arcFloors = model.floors.map((f) => absorbStubWalls(withSmoothArcWalls(f)));
   if (arcFloors.some((f, i) => f !== model.floors[i])) model = { ...model, floors: arcFloors };
-  model = trimInteriorEnds(alignUpperWalls(model));
+  // 中庭は空に開く: 中庭の真上の「部屋ではない区画」を外し、外形から切り取る（床・天井・屋根がまとめて無くなる。core/courtyard.ts）
+  model = openCourtyards(trimInteriorEnds(alignUpperWalls(model)));
   const mb = new MeshBuilder();
   const meta: BuildingMeta = { bbox: new THREE.Box3(), rooms: [], wallTop: [], outlines: [], topY: 0, doorLeaves: [], doors: [], sashes: [], downlights: [] };
   const ext = opts.exterior;
@@ -632,7 +634,9 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       pieces.push(
         ...splitAtVoid(f, w0, ops0)
           .flatMap((p) => splitAtBalcony(f, p.w, p.ops))
-          .flatMap((p) => splitAtAccentRoom(f, p.w, p.ops)),
+          .flatMap((p) => splitAtAccentRoom(f, p.w, p.ops))
+          // 中庭（空に開いた範囲）に面する区間は外壁として立てる
+          .flatMap((p) => splitWallAtCourt(f, p.w, p.ops)),
       );
     }
     const accentSides = accentFacesOf(f, pieces, (opts.accentHints ?? []).filter((h) => h.level === f.level));

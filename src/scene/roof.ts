@@ -9,6 +9,7 @@ import type { BuildingModel, RoofHigh, RoofKind, RoofPatch, Vec2 } from '../core
 import { insideLoops } from '../core/geometry';
 import { maximalRectCoverMask, type Rect } from '../core/rects';
 import { cellIndex, floorGrid, gridOfLoops, manualLoopsOf, maskComponents, patchFor, patchLoop, roofLoops, type RoofGrid } from '../core/roofGrid';
+import { openCourtyards } from '../core/courtyard';
 import { MeshBuilder, type ClipPlane, V } from './meshBuilder';
 import { MM, wallTopOf } from './building';
 import type { ExteriorStyle, RoofType } from '../styles/presets';
@@ -112,6 +113,8 @@ export interface RoofInfo {
 }
 
 export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverride?: RoofType, pitchOverride?: number, clip: ClipPlane | null = null): { mb: MeshBuilder; info: RoofInfo } {
+  // 中庭の真上には屋根を掛けない（外形から中庭の柱を切り取る。core/courtyard.ts）
+  model = openCourtyards(model);
   seq = 0;
   const mb = new MeshBuilder();
   // 輪切り（模型）: 切断面より上の屋根は作らない（下屋など低い屋根は残る）
@@ -362,6 +365,7 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
  * 屋根の塊の一覧（3D の「屋根」の道具用）。buildRoofs と同じ分け方で、塊ごとの実際の掛け方・向きと手直しを返す
  */
 export function roofMasses(model: BuildingModel, style: ExteriorStyle, typeOverride?: RoofType): RoofMass[] {
+  model = openCourtyards(model);
   const type = typeOverride ?? style.roof.type;
   const floors = model.floors;
   const na = (model.northAngleDeg * Math.PI) / 180;

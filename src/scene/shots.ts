@@ -8,6 +8,7 @@ import type { BuildingModel, Room } from '../core/types';
 import { isHabitable, ROOM_TYPE_LABEL } from '../core/types';
 import { largestInnerRect } from '../core/rects';
 import { pointInPolygon } from '../core/geometry';
+import { openCourtyards } from '../core/courtyard';
 import { sunDirectionWorld } from '../sun/solar';
 import type { BuildingMeta } from './building';
 import type { SiteFence, SiteInfo } from './landscape';
@@ -1045,6 +1046,8 @@ function lightPhrase(st: FrameStats): string {
 }
 
 export function interiorShots(model: BuildingModel, meta: BuildingMeta, occupancy: Map<string, Footprint[]>, aspect = 16 / 9, rayIn?: RayFn): Shot[] {
+  // 中庭の真上の「部屋ではない区画」は部屋に数えない（空中に視点を置いた内観パースを作らない。core/courtyard.ts）
+  model = openCourtyards(model);
   const ctx = makeShotCtx(model, meta, occupancy, aspect, rayIn);
   const dbgFlag = (globalThis as unknown as { __shotDebugOn?: boolean | number }).__shotDebugOn;
   const dbgOn = !!dbgFlag;

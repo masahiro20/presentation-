@@ -6,7 +6,7 @@ import { buildBuilding, stairVoidsFor } from '../src/scene/building';
 import { verticalClip } from '../src/scene/meshBuilder';
 import { sectionShots } from '../src/scene/shots';
 import { stairFootprint } from '../src/core/stairs';
-import { planStairs } from '../src/core/stairPlan';
+import { planStairs, stairOverRooms, wallsUnderStair } from '../src/core/stairPlan';
 import { exteriorById } from '../src/styles/presets';
 import type { BuildingModel, Floor, Stair, Vec2, Wall } from '../src/core/types';
 
@@ -89,6 +89,109 @@ describe('段が納まらない読み取りで、成り立つ形が決められ�
   });
 });
 
+describe('ロフト・屋上へ昇る固定階段（最上階の「昇る階段」。真下は部屋）', () => {
+  // 主階段（西の壁沿い。上下でそろう）＋ 2 階の東の部屋からロフトへ昇る階段。1 階の真下は LDK
+  const m = () => model([stair('F1-S1', 75, 1000, 985, 4185)], [stair('F2-S1', 75, 1000, 985, 4185, { goesUp: false, entry: 'n' }), stair('F2-S2', 6000, 1000, 6910, 4185)]);
+  const under = { x: [5.9, 7.0] as [number, number], y: [0.52, 3.3] as [number, number], z: [0.9, 4.3] as [number, number] };
+
+  it('1 階の部屋の中に階段を立てない・2 階の床に穴をあけない', () => {
+    const mm = m();
+    expect(stairVoidsFor(mm, mm.floors[1])).toEqual(stairFootprint(mm.floors[0].stairs[0]));
+    const n = census(mm, under);
+    expect(of(n, 'int.stairs')).toBe(0);
+    expect(of(n, 'f.metal')).toBe(0);
+  });
+
+  it('以前の動き（根拠なしで下から立てる）では、LDK の中に階段が立ち、2 階の床に穴があいていた', () => {
+    const g = globalThis as { __NO_STAIR_FLIP_EVIDENCE?: boolean };
+    g.__NO_STAIR_FLIP_EVIDENCE = true;
+    try {
+      const mm = m();
+      expect(stairVoidsFor(mm, mm.floors[1])).toHaveLength(2);
+      expect(of(census(mm, under), 'int.stairs')).toBeGreaterThan(100);
+    } finally {
+      delete g.__NO_STAIR_FLIP_EVIDENCE;
+    }
+  });
+});
+
+describe('階段の下の部屋の下がり天井', () => {
+  // 1 列しか読めなかった折り返し階段（南の列。昇り口は東）を、階段の区画（L 字。外接 1,820 角）いっぱいに直して立てる。
+  // 上がり切る手前の高い段が、北東の角のトイレの上を渡る
+  const m = (): BuildingModel => {
+    // トイレの西の壁（x = 1,440）は、階段の北の列を横切って立つ。真ん中の壁（y = 985）は、2 つの列の間
+    const base = model([stair('F1-S1', 75, 985, 1895, 1895, { kind: 'u', entry: 'e' })], [], [wall('tw', { x: 1440, y: 75 }, { x: 1440, y: 985 }, false), wall('mid', { x: 75, y: 985 }, { x: 3260, y: 985 }, false)]);
+    const stairsRoom = { id: 's1', name: '階段', type: 'stairs' as const, polygon: [{ x: 75, y: 75 }, { x: 1440, y: 75 }, { x: 1440, y: 985 }, { x: 1895, y: 985 }, { x: 1895, y: 1895 }, { x: 75, y: 1895 }], labelPos: { x: 700, y: 1400 }, area: 2.9 };
+    const toilet = { id: 't1', name: 'トイレ', type: 'toilet' as const, polygon: rect(1440, 75, 3260, 985), labelPos: { x: 2300, y: 500 }, area: 1.66 };
+    base.floors[0].rooms = [stairsRoom, toilet];
+    return base;
+  };
+  // トイレの角（階段の範囲と重なる所）の、頭の上（床から 1.5m〜天井の下 5cm）
+  const corner = { x: [1.44, 1.9] as [number, number], y: [0.5 + 1.5, 0.5 + 2.35] as [number, number], z: [0.075, 0.985] as [number, number] };
+  const ceilingIn = (flags: Record<string, boolean> = {}) => {
+    const g = globalThis as unknown as Record<string, boolean | undefined>;
+    for (const k of Object.keys(flags)) g[k] = flags[k];
+    try {
+      return of(census(m(), corner), 'int.ceiling');
+    } finally {
+      for (const k of Object.keys(flags)) delete g[k];
+    }
+  };
+
+  it('直した階段は、トイレの角の上を高い段だけが渡る', () => {
+    const p = planStairs(m()).stairs[0];
+    expect(p.reshaped).toBe(true);
+    expect([p.stair.minX, p.stair.minY, p.stair.maxX, p.stair.maxY]).toEqual([75, 75, 1895, 1895]);
+  });
+
+  it('トイレの中は、階段の下に天井の板を張ってふさぐ（見上げて踏板・上の階が見えない）', () => {
+    expect(ceilingIn()).toBeGreaterThan(0);
+  });
+
+  it('以前は、トイレの天井に階段の形の穴があいたままだった', () => {
+    expect(ceilingIn({ __NO_STAIR_SOFFIT: true })).toBe(0);
+  });
+
+  /** トイレの西の壁（階段の列を横切る壁）の、いちばん高い所（m） */
+  const wallTopY = (flags: Record<string, boolean> = {}) => {
+    const g = globalThis as unknown as Record<string, boolean | undefined>;
+    for (const k of Object.keys(flags)) g[k] = flags[k];
+    try {
+      const { mb } = buildBuilding(m(), { exterior: style });
+      const grp = mb.build(() => new THREE.MeshBasicMaterial());
+      let top = -Infinity;
+      for (const mesh of grp.children as THREE.Mesh[]) {
+        if (!mesh.name.startsWith('int.wall')) continue;
+        const pos = mesh.geometry.getAttribute('position');
+        // 壁の南の端（真ん中の壁に当たる所）の頂点。北の端には、下がり天井の立ち上がりの板も来るので見ない
+        for (let i = 0; i < pos.count; i++) if (Math.abs(pos.getX(i) - 1.44) < 0.08 && pos.getZ(i) > 0.85 && pos.getZ(i) < 1.0) top = Math.max(top, pos.getY(i));
+      }
+      return top;
+    } finally {
+      for (const k of Object.keys(flags)) delete g[k];
+    }
+  };
+
+  it('階段の列を横切るトイレの壁は、段の下で止める（踏板を突き抜けて列をふさがない）。下がり天井と同じ高さ', () => {
+    const mm = m();
+    const p = planStairs(mm).stairs[0];
+    const tops = wallsUnderStair(p, mm.floors[0], 2900);
+    expect([...tops.keys()].map((w) => w.id)).toEqual(['tw']);
+    const top = tops.get(mm.floors[0].walls.find((w) => w.id === 'tw')!)!;
+    // 頭の上（1.9m 以上）の段の下。天井（2,400）より低い
+    expect(top).toBeGreaterThan(1500);
+    expect(top).toBeLessThan(2400);
+    expect(wallTopY()).toBeCloseTo(0.5 + top / 1000, 2);
+    const over = stairOverRooms(p, mm.floors[0], 2900);
+    expect(over).toHaveLength(1);
+    expect(over[0].lowMm - p.riser - 100).toBeCloseTo(top, 0);
+  });
+
+  it('以前は、その壁が天井まで立っていた', () => {
+    expect(wallTopY({ __NO_STAIR_SOFFIT: true })).toBeGreaterThan(0.5 + 2.39);
+  });
+});
+
 describe('断面・輪切りの切り口', () => {
   // 折り返し階段（1,820 × 2,730。南から昇り、北で折り返す）。昇り口の列は木の箱
   const m = () => model([stair('F1-S1', 75, 1000, 1895, 3730, { kind: 'u', entry: 's' })], [stair('F2-S1', 75, 1000, 1895, 3730, { kind: 'u', entry: 's', goesUp: false })]);
@@ -168,6 +271,50 @@ describe('壁に沿う側のささら桁', () => {
   it('以前は、踏板の小口の位置（壁の芯）に置いていて、壁の中に埋まっていた', () => {
     const xs = metalX({ __NO_STAIR_STRINGER_INSET: true });
     expect(Math.min(...xs)).toBeLessThan(0.075);
+  });
+});
+
+describe('両側が壁の階段の、壁付けの手すりと間接照明', () => {
+  // 西の外壁（室内の面 x = 75）と、東の間仕切り（芯 x = 910・厚 150 → 階段の側の面 x = 835）にはさまれた直階段（範囲は壁の芯 x 0〜910）
+  const m = () =>
+    model([stair('F1-S1', 0, 1000, 910, 4185)], [stair('F2-S1', 0, 1000, 910, 4185, { goesUp: false, entry: 'n' })], [wall('p1', { x: 910, y: 1000 }, { x: 910, y: 4185 }, false)]);
+  const xsOf = (key: string, flags: Record<string, boolean> = {}) => {
+    const g = globalThis as unknown as Record<string, boolean | undefined>;
+    for (const k of Object.keys(flags)) g[k] = flags[k];
+    try {
+      const { mb } = buildBuilding(m(), { exterior: style });
+      const grp = mb.build(() => new THREE.MeshBasicMaterial());
+      const xs: number[] = [];
+      for (const mesh of grp.children as THREE.Mesh[]) {
+        if (mesh.name !== key && !mesh.name.startsWith(key + '@')) continue;
+        const pos = mesh.geometry.getAttribute('position');
+        for (let i = 0; i < pos.count; i++) if (pos.getZ(i) > 1.0 && pos.getZ(i) < 4.2 && pos.getY(i) > 0.6 && pos.getY(i) < 4.6 && pos.getX(i) < 1.0) xs.push(pos.getX(i));
+      }
+      return xs;
+    } finally {
+      for (const k of Object.keys(flags)) delete g[k];
+    }
+  };
+
+  it('手すり・受け金物・桁（鉄）は、どれも 2 枚の壁の面の間にある（壁の中に埋まらない）', () => {
+    const xs = xsOf('f.metal');
+    expect(xs.length).toBeGreaterThan(0);
+    expect(Math.min(...xs)).toBeGreaterThanOrEqual(0.075 - 1e-6);
+    expect(Math.max(...xs)).toBeLessThanOrEqual(0.835 + 1e-6);
+  });
+
+  it('間接照明の光の線も、壁の面の室内側にある', () => {
+    const xs = xsOf('f.cove');
+    expect(xs.length).toBeGreaterThan(0);
+    expect(Math.min(...xs)).toBeGreaterThanOrEqual(0.075 - 1e-6);
+    expect(Math.max(...xs)).toBeLessThanOrEqual(0.835 + 1e-6);
+  });
+
+  it('以前は、壁の芯の位置から測っていて、壁の中に埋まっていた', () => {
+    const metal = xsOf('f.metal', { __NO_STAIR_STRINGER_INSET: true });
+    expect(Math.min(...metal) < 0.075 || Math.max(...metal) > 0.835).toBe(true);
+    const cove = xsOf('f.cove', { __NO_STAIR_STRINGER_INSET: true });
+    expect(cove.length === 0 || Math.min(...cove) < 0.075 || Math.max(...cove) > 0.835).toBe(true);
   });
 });
 

@@ -2,16 +2,17 @@
 // （合成データ。図面の読み取りは書き換えず、どう決めたかを社内向けの知らせに出す）
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { lowerStairFromUpper, planStairs, stairDims, stairFeasible } from '../src/core/stairPlan';
+import { lowerStairFromUpper, planStairs, stairDims, stairFeasible, stairOverRooms, wallsUnderStair } from '../src/core/stairPlan';
 import { buildCheck } from '../src/core/buildCheck';
 import { autoFixModel } from '../src/core/autoFix';
 import { stairFootprint, stairLayout } from '../src/core/stairs';
 import { MeshBuilder, verticalClip } from '../src/scene/meshBuilder';
-import type { BuildingModel, Floor, Room, Stair } from '../src/core/types';
+import type { BuildingModel, Floor, Room, Stair, Wall } from '../src/core/types';
 
 const stair = (id: string, x0: number, y0: number, x1: number, y1: number, o: Partial<Stair> = {}): Stair => ({ id, minX: x0, minY: y0, maxX: x1, maxY: y1, kind: 'straight', entry: 's', goesUp: true, ...o }) as Stair;
+const ROOM_NAME: Record<string, string> = { stairs: '階段', void: '吹抜', ldk: 'LDK', storage: '納戸', toilet: 'トイレ', hall: 'ホール' };
 const room = (id: string, type: string, x0: number, y0: number, x1: number, y1: number): Room =>
-  ({ id, name: type === 'stairs' ? '階段' : '洋室', type, polygon: [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }], area: ((x1 - x0) * (y1 - y0)) / 1e6, labelPos: { x: (x0 + x1) / 2, y: (y0 + y1) / 2 } }) as Room;
+  ({ id, name: ROOM_NAME[type] ?? '洋室', type, polygon: [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }], area: ((x1 - x0) * (y1 - y0)) / 1e6, labelPos: { x: (x0 + x1) / 2, y: (y0 + y1) / 2 } }) as Room;
 const floor = (level: number, o: Partial<Floor> = {}): Floor => ({ level, elevation: 500 + (level - 1) * 2900, height: 2900, ceilingHeight: 2400, walls: [], openings: [], rooms: [], stairs: [], outline: [], ...o }) as Floor;
 const model = (...floors: Floor[]): BuildingModel => ({ name: 't', floors, northAngleDeg: 0, report: {} }) as unknown as BuildingModel;
 const RISE = 2900;
@@ -59,7 +60,7 @@ describe('上の階の図にしか無い階段', () => {
     expect(plan.notes.map((n) => n.code)).toEqual(['from-upper']);
   });
 
-  it('最上階の「昇る階段」（上の階が無い）は、下の階から上がってくる階段として立てる', () => {
+  it('最上階の「昇る階段」（上の階が無い）は、その階へ届く階段がほかに無ければ、下の階から上がってくる階段として立てる', () => {
     const m = model(floor(1), floor(2, { stairs: [stair('F2-S1', 0, 0, 1820, 2730, { kind: 'u', entry: 's', goesUp: true })] }));
     const plan = planStairs(m);
     expect(plan.stairs).toHaveLength(1);
@@ -85,13 +86,89 @@ describe('上の階の図にしか無い階段', () => {
   });
 });
 
-describe('最下階の「降りる階段」', () => {
-  it('下の階が無いので、昇る階段として立てる', () => {
+describe('行き先の階の無い階段を読み替えるのは、根拠があるときだけ', () => {
+  // 主階段（西。上下でそろう）のある 2 階建て
+  const main1 = stair('F1-S1', 0, 0, 910, 3185);
+  const main2 = stair('F2-S1', 0, 0, 910, 3185, { goesUp: false, entry: 'n' });
+  const mainRooms = (lv: number) => [room(`S${lv}`, 'stairs', 0, 0, 910, 3185)];
+  const withFlag = <T>(flag: string, fn: () => T): T => {
+    const g = globalThis as unknown as Record<string, boolean | undefined>;
+    g[flag] = true;
+    try {
+      return fn();
+    } finally {
+      delete g[flag];
+    }
+  };
+
+  it('ロフト・屋上へ昇る固定階段（最上階の「昇る階段」。真下は部屋）は、下の階に立てない。知らせる', () => {
+    // 2 階の子ども室からロフトへ昇る階段。1 階の真下は LDK で、階段の区画は無い
+    const mk = () =>
+      model(
+        floor(1, { stairs: [main1], rooms: [...mainRooms(1), room('L', 'ldk', 910, 0, 8000, 6000)] }),
+        floor(2, { stairs: [main2, stair('F2-S2', 6000, 1000, 6910, 4185)], rooms: [...mainRooms(2), room('K', 'kids', 4000, 0, 8000, 6000)] }),
+      );
+    const plan = planStairs(mk());
+    expect(plan.stairs.map((p) => p.source.id)).toEqual(['F1-S1']);
+    expect(plan.notes.map((n) => `${n.code}:${n.stairId}:${n.sourceLevel}`)).toEqual(['not-built:F2-S2:2']);
+    expect(plan.notes[0].title).toMatch(/2階の「昇る階段」: 3D には立てていません/);
+    expect(plan.notes[0].reason).toMatch(/ロフト・屋上へ昇る階段なら、このままで構いません/);
+    const i = buildCheck(mk()).find((x) => x.kind === '3d-stair-not-built')!;
+    expect(i).toMatchObject({ severity: 'confirm', level: 2, target: { id: 'F2-S2' } });
+    // 以前の動き（根拠なしで下から立てる）: 1 階の LDK の中に 2 本目が立っていた
+    const old = withFlag('__NO_STAIR_FLIP_EVIDENCE', () => planStairs(mk()));
+    expect(old.stairs.map((p) => p.source.id)).toEqual(['F1-S1', 'F2-S2']);
+  });
+
+  it('真下が階段の区画なら、下の階から上がってくる階段として立てる（主階段がほかにあっても）', () => {
+    const m = model(
+      floor(1, { stairs: [main1], rooms: [...mainRooms(1), room('S1b', 'stairs', 6000, 1000, 6910, 4185)] }),
+      floor(2, { stairs: [main2, stair('F2-S2', 6000, 1000, 6910, 4185)], rooms: mainRooms(2) }),
+    );
+    const plan = planStairs(m);
+    expect(plan.stairs.map((p) => `${p.level}:${p.source.id}`)).toEqual(['1:F1-S1', '1:F2-S2']);
+    expect(plan.notes.map((n) => n.code)).toEqual(['from-upper']);
+  });
+
+  it('ほかに階段が無く、候補が 2 本あるときは、範囲の広い 1 本だけを立てる', () => {
+    const m = model(floor(1), floor(2, { stairs: [stair('F2-S1', 0, 0, 910, 3185), stair('F2-S2', 6000, 1000, 6700, 3000)] }));
+    const plan = planStairs(m);
+    expect(plan.stairs.map((p) => p.source.id)).toEqual(['F2-S1']);
+    expect(plan.notes.map((n) => `${n.code}:${n.stairId}`).sort()).toEqual(['from-upper:F2-S1', 'not-built:F2-S2']);
+  });
+
+  it('最下階の「降りる階段」: ほかに階段が無ければ、昇る階段として立てる', () => {
     const m = model(floor(1, { stairs: [stair('F1-S1', 0, 0, 910, 3185, { goesUp: false })] }), floor(2));
     const plan = planStairs(m);
     expect(plan.stairs).toHaveLength(1);
     expect(plan.stairs[0].stair.goesUp).toBe(true);
     expect(plan.notes.map((n) => n.code)).toEqual(['direction']);
+  });
+
+  it('最下階の「降りる階段」: 主階段がほかにあり、真上に階段・区画が無ければ立てない（床下・半地下へ降りる階段のことがある）', () => {
+    const down = stair('F1-S2', 6000, 1000, 6910, 4185, { goesUp: false });
+    const m = model(floor(1, { stairs: [main1, down], rooms: mainRooms(1) }), floor(2, { stairs: [main2], rooms: [...mainRooms(2), room('B', 'bedroom', 4000, 0, 8000, 6000)] }));
+    const plan = planStairs(m);
+    expect(plan.stairs.map((p) => p.source.id)).toEqual(['F1-S1']);
+    expect(plan.notes.map((n) => `${n.code}:${n.stairId}:${n.sourceLevel}`)).toEqual(['not-built:F1-S2:1']);
+    expect(plan.notes[0].title).toMatch(/1階の「降りる階段」: 3D には立てていません/);
+    // 真上が吹抜（階段の開口）なら、昇る階段として立てる
+    const m2 = model(floor(1, { stairs: [main1, down], rooms: mainRooms(1) }), floor(2, { stairs: [main2], rooms: [...mainRooms(2), room('V', 'void', 6000, 1000, 6910, 4185)] }));
+    const plan2 = planStairs(m2);
+    expect(plan2.stairs.map((p) => p.source.id)).toEqual(['F1-S1', 'F1-S2']);
+    expect(plan2.notes.map((n) => n.code)).toEqual(['direction']);
+  });
+
+  it('「3D に階段を立てていません」は、要確認の先頭に並ぶ（取り込み画面は先頭の数件だけを出す）', () => {
+    // 主階段は幅 700（1 階の要確認が出る）。立てていない階段は 2 階
+    const m = model(
+      floor(1, { stairs: [stair('F1-S1', 0, 0, 700, 3185)], rooms: [room('L', 'ldk', 910, 0, 8000, 6000)] }),
+      floor(2, { stairs: [stair('F2-S1', 0, 0, 700, 3185, { goesUp: false, entry: 'n' }), stair('F2-S2', 6000, 1000, 6910, 4185)] }),
+    );
+    const confirms = buildCheck(m).filter((i) => i.severity === 'confirm');
+    expect(confirms.length).toBeGreaterThan(1);
+    expect(confirms.some((i) => i.level === 1)).toBe(true);
+    expect(confirms[0].kind).toBe('3d-stair-not-built');
   });
 });
 
@@ -185,6 +262,28 @@ describe('段が納まらない読み取り（踏面 150 未満のはしご）',
       const inToilet = (q.minX + q.maxX) / 2 > 1365 && (q.minY + q.maxY) / 2 < 910;
       if (inToilet) expect(q.i * p.riser).toBeGreaterThanOrEqual(1900);
     }
+    // 高い段が上を渡るトイレの角（3D は、そこに下がり天井を張る）
+    const over = stairOverRooms(p, m.floors[0], 2580);
+    expect(over).toHaveLength(1);
+    expect(over[0].room.id).toBe('R2');
+    expect(over[0].rect).toEqual({ minX: 1365, minY: 0, maxX: 1820, maxY: 910 });
+    expect(over[0].lowMm).toBeGreaterThanOrEqual(1900);
+  });
+
+  it('読み取りどおりに立てた階段・LDK の上を渡る段には、下がり天井を張らない', () => {
+    const crossing = { id: 'W1', a: { x: 455, y: 100 }, b: { x: 455, y: 900 }, thickness: 130, exterior: false } as Wall;
+    const asRead = model(floor(1, { stairs: [stair('F1-S1', 0, 0, 1820, 2730, { kind: 'u', entry: 's' })], rooms: [room('T', 'toilet', 0, 0, 1820, 910)], walls: [crossing] }), floor(2));
+    const p1 = planStairs(asRead).stairs[0];
+    expect(p1.reshaped).toBe(false);
+    expect(stairOverRooms(p1, asRead.floors[0], RISE)).toEqual([]);
+    // 読み取りどおりの階段は、範囲の中の壁も読み取りどおり（止めない）
+    expect(wallsUnderStair(p1, asRead.floors[0], RISE).size).toBe(0);
+    // 直した階段の高い段が LDK の角の上を渡る（見せる階段）
+    const stairsRoom = { ...room('R1', 'stairs', 0, 0, 1820, 1820), polygon: [{ x: 0, y: 0 }, { x: 1365, y: 0 }, { x: 1365, y: 910 }, { x: 1820, y: 910 }, { x: 1820, y: 1820 }, { x: 0, y: 1820 }] } as Room;
+    const overLdk = model(floor(1, { stairs: [stair('F1-S1', 0, 910, 1820, 1820, { kind: 'u', entry: 'e' })], rooms: [stairsRoom, room('L', 'ldk', 1365, 0, 3185, 910)] }), floor(2, { elevation: 500 + 2580 }));
+    const p2 = planStairs(overLdk).stairs[0];
+    expect(p2.reshaped).toBe(true);
+    expect(stairOverRooms(p2, overLdk.floors[0], 2580)).toEqual([]);
   });
 
   it('直した形の低い段・踊り場が隣の部屋に入り込むときは、その形を採らない', () => {
@@ -218,6 +317,141 @@ describe('段が納まらない読み取り（踏面 150 未満のはしご）',
     expect(p.stair.maxY).toBe(3185);
     expect(p.stair.minY).toBeLessThan(500);
     expect(p.tread).toBeGreaterThanOrEqual(180);
+  });
+
+  it('折り返し階段を奥へ伸ばす: 踏面は 段数 − 2 枚を 2 列に（図面の描き方）。14 段 = 6 枚 ＋ 踊り場 ＋ 6 枚', () => {
+    // 2 列の段（6 枚 × 227.5 = 1,365）だけが読めた折り返し階段。踊り場は、その先（東）の階段室の中
+    const mk = () =>
+      model(
+        floor(1, { stairs: [stair('F1-S1', 0, 0, 1365, 1820, { kind: 'u', entry: 'w', steps: 14, treadPitch: 227.5 })], rooms: [room('R1', 'stairs', 0, 0, 3185, 1820)] }),
+        floor(2, { rooms: [room('R2', 'stairs', 0, 0, 1365, 1820), room('V', 'void', 1365, 0, 3185, 1820)] }),
+      );
+    expect(stairFeasible(mk().floors[0].stairs[0], RISE)).toBe(false);
+    const plan = planStairs(mk());
+    const p = plan.stairs[0];
+    expect(p.reshaped).toBe(true);
+    expect(p.stair.kind).toBe('u');
+    expect(p.stair.entry).toBe('w');
+    // 踊り場 910 ＋ 踏面 6 枚 × 227.5 = 2,275
+    expect(rectOf(p.stair)).toEqual([0, 0, 2275, 1820]);
+    expect(p.steps).toBe(14);
+    expect(p.tread).toBeGreaterThanOrEqual(180);
+    // 段の列は、読めていた範囲（x 0〜1,365）の中。その先が踊り場
+    const pieces = stairLayout(p.stair, p.steps).pieces;
+    for (const q of pieces.filter((x) => x.kind === 'tread')) expect(q.maxX).toBeLessThanOrEqual(1365.5);
+    expect(pieces.find((x) => x.kind === 'landing')).toMatchObject({ minX: 1365, maxX: 2275 });
+    expect(plan.notes.map((n) => n.code)).toEqual(['reshaped']);
+    expect(plan.notes[0].reason).not.toMatch(/広げた先は/);
+    // 以前の数え方（段数 − 1 枚を 2 列に）は、踏面 1 枚ぶん長い
+    const g = globalThis as { __NO_STAIR_EXTEND_DRAWN?: boolean };
+    g.__NO_STAIR_EXTEND_DRAWN = true;
+    try {
+      expect(planStairs(mk()).stairs[0].stair.maxX).toBe(2502.5);
+    } finally {
+      delete g.__NO_STAIR_EXTEND_DRAWN;
+    }
+  });
+
+  it('広げた先が上の階の部屋（居室・収納）のとき: 成り立たない読みは、ほかに形が無ければ立てて、部屋の名前を知らせる', () => {
+    const m = model(
+      floor(1, { stairs: [stair('F1-S1', 0, 0, 1365, 1820, { kind: 'u', entry: 'w', steps: 14, treadPitch: 227.5 })], rooms: [room('R1', 'stairs', 0, 0, 3185, 1820)] }),
+      floor(2, { rooms: [room('R2', 'stairs', 0, 0, 1365, 1820), room('V', 'void', 1365, 0, 3185, 910), room('N', 'storage', 1365, 910, 3185, 1820)] }),
+    );
+    const plan = planStairs(m);
+    expect(rectOf(plan.stairs[0].stair)).toEqual([0, 0, 2275, 1820]);
+    expect(plan.notes.map((n) => n.code)).toEqual(['reshaped']);
+    expect(plan.notes[0].reason).toMatch(/広げた先は、2階の図では「納戸」と読めています。3D では、そこの床に階段の開口があいています/);
+  });
+
+  it('広げた先が上の階の部屋のとき: 成り立っている読み（急なだけ）は、その形に直さない', () => {
+    // 910 × 2,200 の直階段（13 段・踏面 169）。1 階の階段の区画は北へ 800 長いが、2 階のそこは洋室
+    const mk = (upper: Room) =>
+      model(floor(1, { stairs: [stair('F1-S1', 0, 0, 910, 2200, { entry: 's' })], rooms: [room('R1', 'stairs', 0, -800, 910, 2200)] }), floor(2, { rooms: [room('R2', 'stairs', 0, 0, 910, 2200), upper] }));
+    const d0 = stairDims(mk(room('B', 'bedroom', 0, -3000, 3000, 0)).floors[0].stairs[0], RISE);
+    expect(d0.tread).toBeGreaterThanOrEqual(150);
+    expect(d0.tread).toBeLessThan(180);
+    const blocked = planStairs(mk(room('B', 'bedroom', 0, -3000, 3000, 0)));
+    expect(blocked.stairs[0].reshaped).toBe(false);
+    expect(rectOf(blocked.stairs[0].stair)).toEqual([0, 0, 910, 2200]);
+    expect(blocked.notes).toEqual([]);
+    // 上の階のそこが吹抜（階段の開口）なら、区画まで伸ばす
+    const open = planStairs(mk(room('V', 'void', 0, -800, 910, 0)));
+    expect(open.stairs[0].reshaped).toBe(true);
+    expect(rectOf(open.stairs[0].stair)).toEqual([0, -800, 910, 2200]);
+    // 切り替え: 上の階の部屋を見ない（以前の動き）
+    const g = globalThis as { __NO_STAIR_UPPER_ROOM_CHECK?: boolean };
+    g.__NO_STAIR_UPPER_ROOM_CHECK = true;
+    try {
+      expect(planStairs(mk(room('B', 'bedroom', 0, -3000, 3000, 0))).stairs[0].reshaped).toBe(true);
+    } finally {
+      delete g.__NO_STAIR_UPPER_ROOM_CHECK;
+    }
+  });
+
+  it('上の階の図だけに読めた「上がり切る列」から、下の階の階段の区画いっぱいの折り返し階段を立てる（昇り口・曲がる向き・上がり切る位置）', () => {
+    // 2 階の図: 南の列（y 910〜1,820）を、西の降り口から東へ降りていく直階段 1.5m。1 階は階段が読めておらず、階段の区画は 2,500 × 1,820
+    const m = model(floor(1, { rooms: [room('R1', 'stairs', 0, 0, 2500, 1820)] }), floor(2, { stairs: [stair('F2-S1', 0, 910, 1500, 1820, { goesUp: false, entry: 'w' })], rooms: [room('R2', 'stairs', 0, 0, 2500, 1820)] }));
+    const plan = planStairs(m);
+    expect(plan.stairs).toHaveLength(1);
+    const p = plan.stairs[0];
+    expect(p).toMatchObject({ level: 1, sourceLevel: 2, reshaped: true });
+    expect(p.stair).toMatchObject({ kind: 'u', entry: 'w', turn: 'right', goesUp: true });
+    expect(rectOf(p.stair)).toEqual([0, 0, 2500, 1820]);
+    expect(p.tread).toBeGreaterThanOrEqual(180);
+    const pieces = stairLayout(p.stair, p.steps).pieces;
+    // 昇り口: 西の辺の、読めていなかった列（北）
+    const first = pieces.find((q) => q.i === 1)!;
+    expect((first.minX + first.maxX) / 2).toBeLessThan(400);
+    expect((first.minY + first.maxY) / 2).toBeLessThan(910);
+    // 上がり切る所: 読めていた列（南）の、2 階の降り口（西）の端
+    const t = topTread(p.stair);
+    expect(t.y).toBeGreaterThan(910);
+    expect(t.x).toBeLessThan(400);
+    expect(plan.notes.map((n) => n.code).sort()).toEqual(['from-upper', 'reshaped']);
+  });
+
+  it('下の階の読みが浅い踏面（210 未満）で、上の階の図の「降りる階段」がそれを含む広い範囲なら、上の階の図の形で立てる', () => {
+    // 1 階の図: 1,820 角の折り返し（13 段・踏面 182）。2 階の図: 2,730 × 1,820 のコの字（3 方回り。西の列を南から昇り、東の列を南へ降りて着く）
+    const lower = stair('F1-S1', 910, 0, 2730, 1820, { kind: 'u', entry: 'n' });
+    const upper = stair('F2-S1', 0, 0, 2730, 1820, { kind: 'uOpen', entry: 's', turn: 'right', goesUp: false, midRun: 910, treadPitch: 227.5 });
+    const mk = () => model(floor(1, { stairs: [lower], rooms: [room('R1', 'stairs', 910, 0, 2730, 1820), room('L', 'ldk', -3000, 0, 910, 5000)] }), floor(2, { stairs: [upper], rooms: [room('R2', 'stairs', 0, 0, 2730, 1820)] }));
+    const d0 = stairDims(lower, RISE);
+    expect(d0.tread).toBeGreaterThanOrEqual(180);
+    expect(d0.tread).toBeLessThan(210);
+    const plan = planStairs(mk());
+    const p = plan.stairs[0];
+    expect(p.reshaped).toBe(true);
+    expect(p.stair).toMatchObject({ kind: 'uOpen', entry: 's', turn: 'right', goesUp: true });
+    expect(rectOf(p.stair)).toEqual([0, 0, 2730, 1820]);
+    expect(p.tread).toBeGreaterThan(d0.tread + 15);
+    // 昇り始めの列は LDK の側（西）。リビング階段なので、LDK に入っていてよい
+    const first = stairLayout(p.stair, p.steps).pieces.find((q) => q.i === 1)!;
+    expect((first.minX + first.maxX) / 2).toBeLessThan(910);
+    expect(plan.notes.map((n) => n.code)).toEqual(['reshaped']);
+    expect(plan.notes[0].reason).toMatch(/2階の図の階段（コの字階段・2,730×1,820。下の階の読みを含む広い範囲）の形で/);
+    // 昇り始めが閉じた小部屋（トイレ）に入るなら、読み取りのまま
+    const toilet = model(floor(1, { stairs: [lower], rooms: [room('R1', 'stairs', 910, 0, 2730, 1820), room('T', 'toilet', 0, 0, 910, 1820)] }), floor(2, { stairs: [upper] }));
+    expect(planStairs(toilet).stairs[0].reshaped).toBe(false);
+    // 切り替え: 以前の動き（下の階の読みのまま）
+    const g = globalThis as { __NO_STAIR_UPPER_DRAWING?: boolean };
+    g.__NO_STAIR_UPPER_DRAWING = true;
+    try {
+      const old = planStairs(mk());
+      expect(old.stairs[0].reshaped).toBe(false);
+      expect(old.notes).toEqual([]);
+    } finally {
+      delete g.__NO_STAIR_UPPER_DRAWING;
+    }
+  });
+
+  it('上下で読みが同じ階段・踏面 210 以上の階段は、上の階の図に合わせ直さない', () => {
+    // 踏面 182 でも、上の階の図が同じ範囲なら、そのまま
+    const same = model(floor(1, { stairs: [stair('F1-S1', 0, 0, 1820, 1820, { kind: 'u', entry: 'n' })] }), floor(2, { stairs: [stair('F2-S1', 0, 0, 1820, 1820, { kind: 'u', entry: 'n', goesUp: false })] }));
+    expect(planStairs(same).stairs[0].reshaped).toBe(false);
+    // 踏面 210 以上の読みは、上の階の図が広くても、そのまま（どちらが正しいかは決められない）
+    const ok = model(floor(1, { stairs: [stair('F1-S1', 0, 0, 910, 3185)] }), floor(2, { stairs: [stair('F2-S1', 0, 0, 1820, 3185, { kind: 'u', entry: 'n', goesUp: false })] }));
+    expect(stairDims(ok.floors[0].stairs[0], RISE).tread).toBeGreaterThanOrEqual(210);
+    expect(planStairs(ok).stairs[0].reshaped).toBe(false);
   });
 
   it('上の階の「降りる階段」の範囲が成り立つなら、その範囲で立てる', () => {

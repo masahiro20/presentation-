@@ -13,7 +13,7 @@ import { fenceTopM, groundOutdoorWall, raiseTopForWindows } from '../core/garden
 import { isRectilinear, polygonToRects, rectsMinus, offsetPolygon, type Rect } from '../core/rects';
 import { MeshBuilder, SCALLOP, topClip, type ClipPlane, V } from './meshBuilder';
 import { stairLayout, effectiveStepCount, stairFootprint } from '../core/stairs';
-import { planStairs, type StairPlan } from '../core/stairPlan';
+import { planStairs, stairOverRooms, wallsUnderStair, type PlannedStair, type StairPlan } from '../core/stairPlan';
 import { isArcChord, sameArc, withSmoothArcWalls } from '../core/arcWalls';
 import { polygonMinusPolygons } from '../core/polyMinus';
 import { absorbStubWalls } from '../core/stubWalls';
@@ -336,6 +336,25 @@ function exactPieces(polyMm: Vec2[], exact: ExactVoids | undefined): Vec2[][] | 
 }
 
 /**
+ * 立てた階段の列を横切る、階段の下の部屋の間仕切りを止める高さ（その階の床から mm。core/stairPlan の wallsUnderStair）。
+ * buildBuilding の初めに、その回のモデルの壁で作り直す（`__NO_STAIR_SOFFIT` で空）
+ */
+let underStairWallTop = new Map<Wall, number>();
+function underStairWallTops(model: BuildingModel): Map<Wall, number> {
+  const out = new Map<Wall, number>();
+  if ((globalThis as { __NO_STAIR_SOFFIT?: boolean }).__NO_STAIR_SOFFIT) return out;
+  for (const p of stairPlanOf(model).stairs) {
+    const i = model.floors.findIndex((f) => f.level === p.level);
+    const lo = model.floors[i];
+    const up = model.floors[i + 1];
+    if (!lo || !up) continue;
+    // 戸・窓のある壁は止めない（開口の上が欠ける）
+    for (const [w, top] of wallsUnderStair(p, lo, up.elevation - lo.elevation)) if (!lo.openings.some((o) => o.wallId === w.id)) out.set(w, Math.min(top, out.get(w) ?? Infinity));
+  }
+  return out;
+}
+
+/**
  * 3D で立てる階段の計画（core/stairPlan.ts）。毎回モデルから求める: モデルは方眼の編集でその場で書き換わるので、覚えておくと古い形で立つ
  * （階段は 1 棟に数本で、求めるのは軽い）
  */
@@ -578,6 +597,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
   if (arcFloors.some((f, i) => f !== model.floors[i])) model = { ...model, floors: arcFloors };
   // 中庭は空に開く: 中庭の真上の「部屋ではない区画」を外し、外形から切り取る（床・天井・屋根がまとめて無くなる。core/courtyard.ts）
   model = openCourtyards(trimInteriorEnds(alignUpperWalls(model)));
+  underStairWallTop = underStairWallTops(model);
   const mb = new MeshBuilder();
   const meta: BuildingMeta = { bbox: new THREE.Box3(), rooms: [], wallTop: [], outlines: [], topY: 0, doorLeaves: [], doors: [], sashes: [], downlights: [] };
   const ext = opts.exterior;
@@ -776,8 +796,10 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
     // ---- 階段 ----
     // モデルの階段は、上下の組がそろっていなくても、ある情報から 1 本の階段として立てる（core/stairPlan。上の階にしか無い降りる階段・
     // 行き先の階の無い「昇る階段」も）。踏面の取れない読み取りは、成り立つ形に直した形で立つ
-    for (const s of upper ? stairPlanOf(model).stairs.filter((p) => p.level === f.level).map((p) => p.stair) : []) {
+    for (const planned of upper ? stairPlanOf(model).stairs.filter((p) => p.level === f.level) : []) {
+      const s = planned.stair;
       buildStairs(mb, s, fl, upper!.elevation * MM, f, opts.stairBuild, { glow: spec.indirectLighting, stringer: opts.stairStringer });
+      buildStairSoffits(mb, planned, f, fl, upper!.elevation * MM);
       // 階段の下の床の下敷き（コの字の 3 方回り）: 階段の範囲に、まわりの部屋の床材を 1 枚（床の面より 3mm 下）。
       // 吹抜を囲む腰壁の二重線を壁の升目として読んだ図面は、階段の下の区画とまわりの部屋の間に床の無い帯が残り、黒い筋に見えていた（林様邸）。
       // 下の階から同じ位置に階段が上がってくる（床に穴がある）階には敷かない
@@ -1290,6 +1312,7 @@ function jointTop(f: Floor, w: Wall, fl: number, spec: BuilderSpec): number | nu
   const guard = voidGuardOfWall(f, w, spec);
   if (guard === 'steel' || guard === 'iron' || guard === 'glass') return null;
   if (w.topMm != null) return fl + Math.max(300, w.topMm) * MM;
+  if (underStairWallTop.has(w)) return fl + underStairWallTop.get(w)! * MM;
   if (guard === 'half') return fl + 1.1;
   if (guard === 'halfGlass') return fl + 0.9;
   return undefined;
@@ -2001,7 +2024,8 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
   // 中庭・庭の壁の窓: 手すり壁（床 +1.1 m）・塀の扱いでも、窓の上までは壁にする（窓だけ低い壁の上に浮かせない）
   const wallTopAuto = groundOut && (parapet || fence) ? raiseTopForWindows(wallTopAuto0, fl, ops, top) : wallTopAuto0;
   // 天端の指定（3D の「窓・戸」の道具で壁をクリック）: 袖壁・腰壁・パラペットの立ち上げ。床から 300mm 以上
-  const wallTop = w.topMm != null ? fl + Math.max(300, w.topMm) * MM : wallTopAuto;
+  // 立てた階段の列を横切る、階段の下の部屋の間仕切りは、段の下で止める（天井まで立てると、踏板を突き抜けて列をふさぐ）
+  const wallTop = w.topMm != null ? fl + Math.max(300, w.topMm) * MM : underStairWallTop.has(w) ? Math.min(wallTopAuto, fl + underStairWallTop.get(w)! * MM) : wallTopAuto;
   // 室内の腰壁・袖壁の天端は壁と同じ仕上げ（塗り回し）。以前は白い板の色で、グレーの壁の家では天端だけ白く浮いていた
   const topKey = w.exterior || facesOutdoor ? 'ext.wallTop' : 'int.wall';
   if (guard === 'halfGlass') voidGlassOnTop(mb, A, B, fl + 0.9);
@@ -2880,6 +2904,39 @@ const treadKeyOf = (look: StairLook | undefined): string => (look?.tread && look
 const frosted0 = (o: Opening): boolean => o.windowStyle === 'small';
 
 const frameKeyOf = (look: StairLook | undefined): string => (look?.frame === 'white' ? 'f.steelWhite' : 'f.metal');
+
+/**
+ * 階段の下の下がり天井: 成り立つ形に直して立てた階段の高い段が、隣の部屋（階段の下のトイレ・収納の角）の上を渡る所。
+ * 上の階の床と、その部屋の天井には階段の形の開口があくので、そのままだと、部屋の中から見上げて踏板・桁・上の階が見える。
+ * その部屋の中だけ、階段の下（そこを渡るいちばん低い段の、1 段と 100 下 = 桁の下端より下）に天井の板を張り、部屋の天井までの立ち上がりを壁の仕上げでふさぐ
+ * （階段の下の部屋は、天井を階段なりに下げて納めるのがふつう）。立ち上がりは、階段の外まわりの辺だけ（階段の続く側は、昇る人が通るのであけておく）。
+ * 読み取りどおりに立てた階段には何も足さない（`__NO_STAIR_SOFFIT` で足さない）
+ */
+function buildStairSoffits(mb: MeshBuilder, p: PlannedStair, f: Floor, y0: number, y1: number) {
+  if ((globalThis as { __NO_STAIR_SOFFIT?: boolean }).__NO_STAIR_SOFFIT) return;
+  const covers = stairOverRooms(p, f, (y1 - y0) / MM);
+  if (!covers.length) return;
+  /** 桁は、踏板の線から 1 段ぶんほど下まで出る */
+  const riser = (y1 - y0) / Math.max(1, p.steps);
+  const foot = stairFootprint(p.stair);
+  const inFoot = (x: number, y: number) => foot.some((r) => x > r.minX && x < r.maxX && y > r.minY && y < r.maxY);
+  for (const c of covers) {
+    const ceil = y0 + roomCeilingMm(f, c.room) * MM;
+    // 人の頭より低くはしない（低い段が隣の部屋に入る形は、計画の側で採っていない）
+    const y = Math.min(ceil, Math.max(y0 + 1.5, y0 + c.lowMm * MM - riser - 0.1));
+    const r = c.rect;
+    mb.aabb(MAIN_CEILING_ROOMS.has(c.room.type) ? 'int.ceilingMain' : 'int.ceiling', V(r.minX * MM, y - 0.012, r.minY * MM), V(r.maxX * MM, y, r.maxY * MM));
+    if (ceil - y < 0.02) continue;
+    const mx = (r.minX + r.maxX) / 2;
+    const my = (r.minY + r.maxY) / 2;
+    const T = 0.012;
+    // 立ち上がり: 辺のすぐ外が階段の範囲でない辺（= 階段の外まわり）
+    if (!inFoot(r.minX - 30, my)) mb.aabb('int.wall', V(r.minX * MM, y, r.minY * MM), V(r.minX * MM + T, ceil, r.maxY * MM));
+    if (!inFoot(r.maxX + 30, my)) mb.aabb('int.wall', V(r.maxX * MM - T, y, r.minY * MM), V(r.maxX * MM, ceil, r.maxY * MM));
+    if (!inFoot(mx, r.minY - 30)) mb.aabb('int.wall', V(r.minX * MM, y, r.minY * MM), V(r.maxX * MM, ceil, r.minY * MM + T));
+    if (!inFoot(mx, r.maxY + 30)) mb.aabb('int.wall', V(r.minX * MM, y, r.maxY * MM - T), V(r.maxX * MM, ceil, r.maxY * MM));
+  }
+}
 
 /**
  * 階段（直・折り返し・コの字・かね折れ）。

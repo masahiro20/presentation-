@@ -405,7 +405,7 @@ function checkWallOverlap(f: Floor, out: BuildIssue[]) {
  *  - 3d-stair-from-upper: 下の階に階段が読めていないので、上の階の図の階段から立てた
  *  - 3d-stair-direction: 昇り・降りの読みが、階の並びと合わないので、向きを読み替えて立てた
  *  - 3d-stair-reshaped: 読み取った範囲では段が納まらないので、相手の階の図・階段の区画から成り立つ形に直して立てた
- *  - 3d-stair-not-built: 成り立つ形が決められず、3D に階段を立てていない
+ *  - 3d-stair-not-built: 3D に階段を立てていない（成り立つ形が決められない／行き先の階が無く、どの階をつなぐ階段か決められない）
  * 種類の名前を「stair-」で始めない: 階段の読み取りの自動修正（core/autoFix.ts・stairDiagnosis.ts）と、読み取りの点検の数字は、読み取りそのものの警告だけを数える
  */
 function checkStairPlan(model: BuildingModel, out: BuildIssue[]) {
@@ -441,7 +441,9 @@ export function buildCheck(model: BuildingModel): BuildIssue[] {
   checkStairPlan(model, out);
   checkElevationAgreement(model, out);
   const order: Record<BuildSeverity, number> = { critical: 0, confirm: 1, note: 2 };
-  return basementIssueWords(model, out.sort((a, b) => order[a.severity] - order[b.severity] || a.level - b.level || b.confidence - a.confidence));
+  // 「3D に階段を立てていません」は、同じ重さの中で先頭に（社内の取り込み画面は先頭の数件だけを出すので、警告の多い家で隠れないように）
+  const first = (i: BuildIssue) => (i.kind === '3d-stair-not-built' ? 0 : 1);
+  return basementIssueWords(model, out.sort((a, b) => order[a.severity] - order[b.severity] || first(a) - first(b) || a.level - b.level || b.confidence - a.confidence));
 }
 
 export function summarizeBuildIssues(issues: BuildIssue[]): { critical: number; confirm: number; note: number; byKind: Record<string, number> } {

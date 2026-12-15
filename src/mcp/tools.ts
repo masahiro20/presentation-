@@ -16,6 +16,7 @@ import { woodCheck } from '../parser/woodCheck';
 import { countedFloor } from '../core/courtyard';
 import { REPAIR_STAGE_LABEL } from '../core/repair';
 import { repairLeftOf, repairsOf } from '../core/repairLog';
+import { areaMismatchLines, areaSourceLabel, floorAreaSummary } from '../core/floorArea';
 import { floorPlanSvg } from '../drawings/plan';
 import { modelToDxf } from '../drawings/dxf';
 import { takeoff, AREA_FIELDS } from '../estimate/areas';
@@ -138,9 +139,12 @@ function furnitureOf(model: BuildingModel, f: Floor): FurnitureItem[] {
 
 /** エージェントが一度に把握できる要約（寸法は mm、面積は ㎡） */
 export function summarizeModel(model: BuildingModel, modelId?: string) {
+  // 床面積: 図面の面積表の値（読めていれば）、無ければ形から数えた値（吹抜・屋外は入れない）。延床 = 各階の合計（core/floorArea.ts）
+  const fa = floorAreaSummary(model);
   const floors = model.floors.map((f) => {
-    // 中庭の真上の、空に開いた区画（床も屋根も無い）は床面積に入れない（3D・見積と同じ判定）。部屋の一覧は直す道具が id で指すので元のまま
-    const livable = countedFloor(model, f).rooms.filter((r) => !LIVABLE_EXCLUDE.has(r.type)).reduce((s, r) => s + r.area, 0);
+    // 中庭の真上の、空に開いた区画（床も屋根も無い）は床面積に入れない（3D・見積と同じ判定。floorAreaSummary も同じ）。部屋の一覧は直す道具が id で指すので元のまま
+    const row = fa.floors.find((r) => r.level === f.level);
+    const livable = row?.area ?? countedFloor(model, f).rooms.filter((r) => !LIVABLE_EXCLUDE.has(r.type)).reduce((s, r) => s + r.area, 0);
     const openings: Record<string, number> = {};
     for (const o of f.openings) openings[o.kind] = (openings[o.kind] ?? 0) + 1;
     const xs = f.outline.flat().map((p) => p.x);
@@ -148,7 +152,13 @@ export function summarizeModel(model: BuildingModel, modelId?: string) {
     return {
       level: f.level,
       floor_area_m2: r2(livable),
-      floor_area_tsubo: r1(livable / 3.30579),
+      floor_area_tsubo: row ? row.tsubo : r1(livable / 3.30579),
+      // area_table = 図面の面積表の値／area_table_edited = 面積表の値に読み込み後の変更分を足した値／counted = 形から数えた値
+      floor_area_source: row?.source === 'table' ? 'area_table' : row?.source === 'table-edited' ? 'area_table_edited' : 'counted',
+      floor_area_counted_m2: row ? r2(row.counted) : r2(livable),
+      ...(row && row.garage > 0.05 ? { garage_m2: r2(row.garage), garage_in_floor_area: row.garageIncluded } : {}),
+      ...(row && row.voids > 0.05 ? { void_m2: r2(row.voids) } : {}),
+      ...(row && row.outdoor > 0.05 ? { outdoor_m2: r2(row.outdoor) } : {}),
       bbox_mm: xs.length ? { w: Math.round(Math.max(...xs) - Math.min(...xs)), d: Math.round(Math.max(...ys) - Math.min(...ys)) } : null,
       rooms: f.rooms.map((r) => ({
         id: r.id,
@@ -171,7 +181,10 @@ export function summarizeModel(model: BuildingModel, modelId?: string) {
     ...(modelId ? { model_id: modelId } : {}),
     name: model.name,
     floors,
-    total_floor_area_m2: r2(floors.reduce((s, f) => s + f.floor_area_m2, 0)),
+    total_floor_area_m2: fa.total,
+    total_floor_area_tsubo: fa.totalTsubo,
+    floor_area_note: `${areaSourceLabel(fa)}${fa.garageIncluded > 0.5 ? `。延床に車庫 ${fa.garageIncluded.toFixed(2)}㎡ を含む` : fa.garageExcluded > 0.5 ? `。車庫 ${fa.garageExcluded.toFixed(2)}㎡ は延床に含まない` : ''}`,
+    ...(fa.mismatch ? { floor_area_check: areaMismatchLines(fa).map((m) => m.text) } : {}),
     module: model.module ? { size_mm: model.module.size, grid_mm: model.module.grid, fit: r2(model.module.fit), snapped: model.module.snapped, source: model.module.source } : null,
     north_angle_deg: model.northAngleDeg,
     north_detected: model.report.northDetected ?? null,

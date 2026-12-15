@@ -166,12 +166,17 @@ function areaSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetInfo, 
     }
     // 見出し（階の床面積の式）
     const terms = [`外形 ${f2(fb.outline)}`, ...fb.excluded.map((e) => `− ${EXCLUDE_LABEL[e.kind]} ${f2(e.area)}`)];
-    s += label(parts.vb.x + parts.vb.w / 2, parts.vb.y + 560, [`${f.level}階 床面積 ${f2(fb.floorArea)} ㎡`, `＝ ${terms.join(' ')}`], 340, '#1d1d1d');
+    // 面積表の値を使う階は、その値を見出しに。形から数えた式は検算として添える
+    s += label(parts.vb.x + parts.vb.w / 2, parts.vb.y + 560, fb.tableArea != null ? [`${f.level}階 床面積 ${f2(fb.tableArea)} ㎡（図面の面積表の値）`, `形から数えると ${f2(fb.floorArea)} ㎡ ＝ ${terms.join(' ')}`] : [`${f.level}階 床面積 ${f2(fb.floorArea)} ㎡`, `＝ ${terms.join(' ')}`], 340, '#1d1d1d');
     panels.push({ inner: s, vb: parts.vb });
   }
   // 右の表: 床面積 → 延床 → 施工面積の足し算、建築面積
   const rows: string[][] = [];
-  for (const fb of ab.floors) rows.push([`${fb.level}階 床面積`, `${f2(fb.floorArea)} ㎡`, [`外形 ${f2(fb.outline)}`, ...fb.excluded.map((e) => `− ${EXCLUDE_LABEL[e.kind]} ${f2(e.area)}`)].join(' '), ovNote(bo.overrides, fb.level === 1 ? 'floor1' : fb.level === 2 ? 'floor2' : 'floor3', fb.floorArea)]);
+  for (const fb of ab.floors) {
+    const terms = [`外形 ${f2(fb.outline)}`, ...fb.excluded.map((e) => `− ${EXCLUDE_LABEL[e.kind]} ${f2(e.area)}`)].join(' ');
+    const used = fb.tableArea ?? fb.floorArea;
+    rows.push([`${fb.level}階 床面積`, `${f2(used)} ㎡`, fb.tableArea != null ? `図面の面積表の値（形から数えると ${f2(fb.floorArea)}）` : terms, ovNote(bo.overrides, fb.level === 1 ? 'floor1' : fb.level === 2 ? 'floor2' : 'floor3', used)]);
+  }
   rows.push(['延床面積', `${f2(a.totalArea)} ㎡`, `${f2(a.totalTsubo)} 坪`, '']);
   const porchRooms = ab.floors.reduce((s, fb) => s + fb.porch.reduce((t, r) => t + r.area, 0), 0);
   rows.push(['＋ ポーチ', `${f2(porchRooms)} ㎡`, porchRooms > 0 ? 'ポーチの区画' : 'ポーチの区画なし', '']);

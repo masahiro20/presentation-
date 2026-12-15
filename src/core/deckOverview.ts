@@ -27,8 +27,10 @@ export interface OverviewInput {
   address: string | null;
   /** 建築面積 ㎡（1 階の区画。吹抜・バルコニーを除く） */
   buildArea: number;
-  /** 階ごとの床面積 ㎡（1 階から順。吹抜・バルコニー・ポーチ・ガレージ・外構を除く） */
+  /** 階ごとの床面積 ㎡（1 階から順。図面の面積表の値、無ければ形から数えた値。吹抜・バルコニー・ポーチ・外構を除く） */
   floorAreas: number[];
+  /** 延床に入っている車庫 ㎡（面積表の無い図面で、家の中に組み込まれた車庫があるとき。延床面積の下に「うち車庫」の行を出す） */
+  garageIncluded?: number;
   /** 構造（既定: ＳＥ構法） */
   structure?: string;
   /** 主要用途（既定: 住宅） */
@@ -52,6 +54,8 @@ export function buildOverviewRows(i: OverviewInput): [string, string][] {
     ['建築面積', m2Tsubo(i.buildArea)],
     ['延床面積', m2Tsubo(total)],
   ];
+  // 面積表の無い図面で、延床に家の中の車庫が入っているとき: すぐ下の行に「うち車庫」を出す（1 行に詰めると字が小さくなる）
+  if (i.garageIncluded && i.garageIncluded > 0.5) rows.push(['うち車庫', m2(i.garageIncluded)]);
   if (floors.length >= 2) floors.forEach((a, k) => rows.push([`${k + 1}階床面積`, m2(a)]));
   rows.push(['構造', i.structure ?? 'ＳＥ構法'], ['規模', `${Math.max(1, floors.length)}階建て`], ['主要用途', i.use ?? '住宅']);
   return rows;

@@ -9,8 +9,8 @@ import { floorName } from '../core/basement';
 import { woodCheck } from '../parser/woodCheck';
 import { parseWishes, checkWishes, WISH_STATUS_LABEL } from '../core/wishes';
 import { planSummary, diffPlans, yenMan } from '../core/planDiff';
-import { excludedFromFloorArea, ROOM_TYPE_LABEL } from '../core/types';
-import { countedModel } from '../core/courtyard';
+import { ROOM_TYPE_LABEL } from '../core/types';
+import { areaMismatchLines, areaSourceLabel, floorAreaSummary } from '../core/floorArea';
 import { FINISH_CATEGORIES, selectedProduct } from '../coordinate/catalog';
 import { itemOf, STATUS_LABEL, isFixed } from '../coordinate/decisions';
 import { estimateSummary } from './steps/estimateStep';
@@ -128,12 +128,16 @@ export function openDesignReview() {
   const info = issues.filter((i) => i.severity === 'info');
   const wishes = wishRows();
   const changes = changesNow();
-  // 中庭の真上の、空に開いた区画（床も屋根も無い）は延床・部屋の数に入れない（見積・清書の平面図と同じ）
-  const floors = countedModel(model).floors.map((f) => {
-    const area = f.rooms.filter((r) => !excludedFromFloorArea(r.type)).reduce((s, r) => s + r.area, 0);
+  // 延床・階の床面積: 図面の面積表の値（読めていれば）。延床 = 各階の合計。
+  // 面積表が無いときは形から数える（中庭の真上の、空に開いた区画は入れない。見積・清書の平面図と同じ）
+  const fa = floorAreaSummary(model);
+  const floors = model.floors.map((f) => {
+    const area = fa.floors.find((r) => r.level === f.level)?.area ?? 0;
     return { level: f.level, area, rooms: f.rooms.filter((r) => r.area > 1.5 && r.type !== 'void').length, stairs: f.stairs.length, windows: f.openings.filter((o) => o.kind === 'window').length };
   });
-  const total = floors.reduce((s, f) => s + f.area, 0);
+  const total = fa.total;
+  const areaNote = `${areaSourceLabel(fa)}${fa.garageIncluded > 0.5 ? `・うち車庫 ${fa.garageIncluded.toFixed(2)} ㎡` : fa.garageExcluded > 0.5 ? `・車庫 ${fa.garageExcluded.toFixed(2)} ㎡ は含まず` : ''}`;
+  const areaDiff = areaMismatchLines(fa);
   const rep = model.report;
   let sm: ReturnType<typeof estimateSummary> = null;
   try {
@@ -149,7 +153,7 @@ export function openDesignReview() {
     <p class="sub">${esc(state.name)}　${esc(state.customer)}　／　${today()}　／　図面: ${esc(state.pdfName ?? '')}　／　設計: ${esc(state.designer ?? '')}</p>
     <h2>1. 概要</h2>
     <table>
-      <tr><th>階数・延床</th><td>${floors.length} 階建て　延床 ${total.toFixed(2)} ㎡（${(total / 3.30579).toFixed(2)} 坪）　${floors.map((f) => `${floorName(f.level)} ${f.area.toFixed(2)} ㎡`).join('／')}</td></tr>
+      <tr><th>階数・延床</th><td>${floors.length} 階建て　延床 ${total.toFixed(2)} ㎡（${fa.totalTsubo.toFixed(2)} 坪）　${floors.map((f) => `${floorName(f.level)} ${f.area.toFixed(2)} ㎡`).join('／')}　［${esc(areaNote)}］${areaDiff.map((d) => `<br>※ ${esc(d.text)}`).join('')}</td></tr>
       ${roomsList}
       <tr><th>階段・窓</th><td>${floors.map((f) => `${floorName(f.level)} 階段 ${f.stairs}・窓 ${f.windows}`).join('／')}</td></tr>
       <tr><th>方位・敷地</th><td>真北 ${model.northAngleDeg.toFixed(0)}°（${rep.northDetected ? '図面の方位記号から' : '図面の上を北として扱い'}）　${model.site?.roads?.length ? `接道 ${model.site.roads.map((r) => r.side).join('・')}` : '接道 未設定'}${model.site?.areaM2 ? `　敷地 ${model.site.areaM2.toFixed(1)} ㎡` : ''}</td></tr>

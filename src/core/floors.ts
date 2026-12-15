@@ -22,15 +22,19 @@ export function removeFloor(model: BuildingModel, level: number): boolean {
   if (level >= 1 && model.heights?.storyHeights && model.heights.storyHeights.length >= level) {
     model.heights = { ...model.heights, storyHeights: model.heights.storyHeights.filter((_, i) => i !== level - 1) };
   }
-  if (model.report?.areaTable) {
+  // 面積表: 階の番号を詰める。延床・建築面積・施工床面積（階の番号でない行）は、階を消した家には当てはまらないので持ち越さない
+  const shiftTable = (t: Record<number, number>) => {
     const at: Record<number, number> = {};
-    for (const [k, v] of Object.entries(model.report.areaTable)) {
+    for (const [k, v] of Object.entries(t)) {
+      if (!/^\d+$/.test(k)) continue;
       const lv = Number(k);
       if (lv === level) continue;
       at[shift(lv)] = v;
     }
-    model.report.areaTable = at;
-  }
+    return at;
+  };
+  if (model.report?.areaTable) model.report.areaTable = shiftTable(model.report.areaTable);
+  if (model.report?.areaCountAtRead) model.report.areaCountAtRead = shiftTable(model.report.areaCountAtRead);
   // 床の高さを下の階から積み直す（消した階の分だけ上の階が下がる）
   const sorted = model.floors.slice().sort((a, b) => a.level - b.level);
   for (let i = 1; i < sorted.length; i++) sorted[i].elevation = sorted[i - 1].elevation + sorted[i - 1].height;
@@ -51,5 +55,16 @@ export function renumberFloors(model: BuildingModel): boolean {
   if (model.roofPatches) model.roofPatches = model.roofPatches.map((p) => ({ ...p, level: to(p.level) }));
   if (model.canopies) model.canopies = model.canopies.map((c) => ({ ...c, level: to(c.level) }));
   if (model.furniture) model.furniture = model.furniture.map((f) => ({ ...f, level: to(f.level) }));
+  // 面積表・読み込んだときに数えた床面積も、階の番号に付いていく（階の番号でない行 = 延床・建築面積などはそのまま。無い階の行は持ち越さない）
+  const remap = <T extends Record<number, number>>(t: T): T => {
+    const at: Record<string, number> = {};
+    for (const [k, v] of Object.entries(t)) {
+      if (!/^\d+$/.test(k)) at[k] = v;
+      else if (map.has(Number(k))) at[String(map.get(Number(k)))] = v;
+    }
+    return at as unknown as T;
+  };
+  if (model.report?.areaTable) model.report.areaTable = remap(model.report.areaTable);
+  if (model.report?.areaCountAtRead) model.report.areaCountAtRead = remap(model.report.areaCountAtRead);
   return true;
 }

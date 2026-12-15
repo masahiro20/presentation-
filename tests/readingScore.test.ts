@@ -29,20 +29,24 @@ function model(): BuildingModel {
   const stairs = room('階段', 'stairs', rect(4000, 4000, 6000, 5800));
   const walls1: Wall[] = [wall('n', o1[0], o1[1], true), wall('e', o1[1], o1[2], true), wall('s', o1[2], o1[3], true), wall('w', o1[3], o1[0], true), wall('i1', { x: 0, y: 4000 }, { x: 8000, y: 4000 }, false), wall('i2', { x: 4000, y: 4000 }, { x: 4000, y: 7600 }, false), wall('i3', { x: 6000, y: 4000 }, { x: 6000, y: 7600 }, false)];
   const ops1: Opening[] = [op('w1', 's', 'window', 1000, 1690), op('w2', 'n', 'window', 2000, 1690), op('d1', 'i1', 'sliding', 4500, 1600), op('d2', 'i1', 'door', 1000, 780), op('d3', 'i2', 'door', 2000, 780), op('d4', 'i3', 'door', 2000, 780), op('e1', 's', 'entrance', 6500, 900)];
-  const f1: Floor = { level: 1, elevation: 500, height: 2900, ceilingHeight: 2400, outline: [o1], rooms: [ldk, b1, hall, ent, stairs], walls: walls1, openings: ops1, stairs: [{ id: 'st1', minX: 4000, minY: 4000, maxX: 6000, maxY: 5800, goesUp: true, kind: 'straight', entry: 's', steps: 14 }] };
+  const f1: Floor = { level: 1, elevation: 500, height: 2900, ceilingHeight: 2400, outline: [o1], rooms: [ldk, b1, hall, ent, stairs], walls: walls1, openings: ops1, stairs: [{ id: 'st1', minX: 4000, minY: 4000, maxX: 6000, maxY: 5800, goesUp: true, kind: 'u', entry: 's' }] };
+  // 2 階は洋室 2 室（8m × 4m）と、階段を昇り切った先のホール（階段室の上と、その南。1 階のホールの真上）
   const o2 = rect(0, 0, 8000, 4000);
+  const outline2: Vec2[] = [{ x: 0, y: 0 }, { x: 8000, y: 0 }, { x: 8000, y: 4000 }, { x: 6000, y: 4000 }, { x: 6000, y: 7600 }, { x: 4000, y: 7600 }, { x: 4000, y: 4000 }, { x: 0, y: 4000 }];
+  const stairs2 = room('階段', 'stairs', rect(4000, 4000, 6000, 5800));
+  const hall2 = room('ホール', 'hall', rect(4000, 5800, 6000, 7600));
   const a2 = room('洋室1', 'bedroom', rect(0, 0, 4000, 4000), { labeledTatami: 9.9 });
   const b2 = room('洋室2', 'bedroom', rect(4000, 0, 8000, 4000), { labeledTatami: 9.9 });
   const walls2: Wall[] = [wall('n2', o2[0], o2[1], true), wall('e2', o2[1], o2[2], true), wall('s2', o2[2], o2[3], true), wall('w2', o2[3], o2[0], true), wall('i21', { x: 4000, y: 0 }, { x: 4000, y: 4000 }, false)];
   const ops2: Opening[] = [op('w21', 's2', 'window', 1000, 1690), op('w22', 's2', 'window', 5000, 1690), op('d21', 'i21', 'door', 1000, 780), op('d22', 'n2', 'open', 3000, 1600)];
-  const f2: Floor = { level: 2, elevation: 3400, height: 2900, ceilingHeight: 2400, outline: [o2], rooms: [a2, b2], walls: walls2, openings: ops2, stairs: [{ id: 'st2', minX: 4000, minY: 4000, maxX: 6000, maxY: 5800, goesUp: false, kind: 'straight', entry: 's', steps: 14 }] };
-  return { name: 't', floors: [f1, f2], northAngleDeg: 0, report: { pages: 1, scaleDenominator: 100, mmPerPt: 0.3528, scaleSource: 'text', wallThicknesses: [], warnings: [], timingsMs: {}, areaTable: { 1: 60.8, 2: 32.0 } } };
+  const f2: Floor = { level: 2, elevation: 3400, height: 2900, ceilingHeight: 2400, outline: [outline2], rooms: [a2, b2, stairs2, hall2], walls: walls2, openings: ops2, stairs: [{ id: 'st2', minX: 4000, minY: 4000, maxX: 6000, maxY: 5800, goesUp: false, kind: 'u', entry: 's' }] };
+  return { name: 't', floors: [f1, f2], northAngleDeg: 0, report: { pages: 1, scaleDenominator: 100, mmPerPt: 0.3528, scaleSource: 'text', wallThicknesses: [], warnings: [], timingsMs: {}, areaTable: { 1: 60.8, 2: 39.2 } } };
 }
 
 describe('readingScore', () => {
   it('下の階のビルトインガレージは、上の階が載る広さに数える（1 階が車庫＋玄関の家で「2 階の方が広い」と減点しない）', () => {
     const m = model();
-    // 1 階の LDK（32 ㎡）を車庫に変える → 床面積は 60.8 → 28.8 ㎡、2 階は 32 ㎡
+    // 1 階の LDK（32 ㎡）を車庫に変える → 床面積は 60.8 → 28.8 ㎡、2 階は 39.2 ㎡
     m.floors[0].rooms[0] = { ...m.floors[0].rooms[0], name: '車庫', type: 'garage', labeledTatami: undefined };
     delete m.report.areaTable;
     const rs = readingScore(m);
@@ -113,11 +117,11 @@ describe('readingScore', () => {
   });
   it('面積表と階の面積が食い違えば点を失う（3% まで満点・8% まで半分）', () => {
     const m = model();
-    m.report.areaTable = { 1: 60.8, 2: 36.0 }; // 2 階 32.0 に対して 11% の差
+    m.report.areaTable = { 1: 60.8, 2: 44.1 }; // 2 階 39.2 に対して 11% の差
     const rs = readingScore(m);
     expect(rs.parts.find((p) => p.id === 'areaTable')!.got).toBe(7.5);
     expect(rs.fixes.some((f) => /2階の床面積/.test(f.title))).toBe(true);
-    m.report.areaTable = { 1: 60.8, 2: 33.5 }; // 4.5% の差
+    m.report.areaTable = { 1: 60.8, 2: 41.04 }; // 4.5% の差
     expect(readingScore(m).parts.find((p) => p.id === 'areaTable')!.got).toBe(11.3);
     delete m.report.areaTable;
     expect(readingScore(m).parts.find((p) => p.id === 'areaTable')!.got).toBe(10);
@@ -144,7 +148,7 @@ describe('readingScore', () => {
   it('面積表でも上の階が広い家（ガレージの上に LDK）は上下階の点を失わない', () => {
     const m = model();
     m.floors[1].rooms.push(room('LDK', 'ldk', rect(0, 4000, 8000, 9000)));
-    m.report.areaTable = { 1: 60.8, 2: 72.0 };
+    m.report.areaTable = { 1: 60.8, 2: 79.2 };
     const rs = readingScore(m);
     expect(rs.parts.find((p) => p.id === 'floors')!.got).toBe(15);
   });

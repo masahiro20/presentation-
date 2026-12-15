@@ -9,7 +9,7 @@
  */
 import type { Vec2 } from '../core/types';
 import type { BBox } from '../core/geometry';
-import type { Grid } from './raster';
+import { erodeMask, type Grid } from './raster';
 
 export interface StairCarve {
   /** 階段の区画のラベル（新しい番号） */
@@ -289,4 +289,81 @@ export function stairPartsInOtherRegions(grid: Grid, labels: Int32Array, own: Se
       mouthLen: a.mouth.size * res,
     }))
     .sort((p, q) => q.cells.length - p.cells.length);
+}
+
+/**
+ * 区画 l を、戸口ほどの狭い口（くびれ）で分ける: front の側の升を新しいラベルにして返す。分けないときは null。
+ *
+ * 階段の昇り口の前の床は通路。その床が収納の名前の区画に入っているのは、収納と通路の間の壁・戸（R の角の壁など）が読めず、
+ * 狭い口でひと続きになったもの（提案図（2 世帯の家）の 1 階: 階段の前の廊下が「土間収納」とひと続きで、「昇り口が土間収納に向いています」と出ていた）。
+ * 区画を口の幅の半分だけ痩せさせると、くびれで 2 つ以上のかたまりに切れる。front のあるかたまりと、keep（区画の名前の位置）のある
+ * かたまりが別なら、升を近いほうのかたまりへ振り分けて分ける。壁は足さない（ラベルだけを書き換える）。
+ *  - neck: これより狭い口をくびれとみなす（mm。既定 700 = 戸 1 枚の幅より狭い）
+ *  - minM2: 分けた両方がこれより広いこと（㎡。既定 1.0）
+ */
+export function splitRegionAtNeck(grid: Grid, labels: Int32Array, sizes: number[], l: number, front: Vec2, keep: Vec2[], opts: { neck?: number; minM2?: number } = {}): number | null {
+  const { w, h, res } = grid;
+  const k = Math.max(1, Math.floor((opts.neck ?? 700) / 2 / res));
+  const minCells = ((opts.minM2 ?? 1.0) * 1e6) / (res * res);
+  const mask = new Uint8Array(w * h);
+  let total = 0;
+  for (let i = 0; i < mask.length; i++)
+    if (labels[i] === l) {
+      mask[i] = 1;
+      total++;
+    }
+  if (total < minCells * 2) return null;
+  const er = erodeMask(mask, w, h, k);
+  // 痩せさせた区画のかたまり（4 近傍）
+  const comp = new Int32Array(w * h);
+  let n = 0;
+  const stack: number[] = [];
+  for (let i = 0; i < er.length; i++) {
+    if (!er[i] || !mask[i] || comp[i]) continue;
+    comp[i] = ++n;
+    stack.push(i);
+    while (stack.length) {
+      const c = stack.pop()!;
+      const x = c % w;
+      for (const d of [x > 0 ? c - 1 : -1, x < w - 1 ? c + 1 : -1, c - w, c + w]) {
+        if (d < 0 || d >= er.length || !er[d] || !mask[d] || comp[d]) continue;
+        comp[d] = n;
+        stack.push(d);
+      }
+    }
+  }
+  if (n < 2) return null;
+  // 升を、近いほうのかたまりへ（区画の中だけを伝って）
+  const owner = Int32Array.from(comp);
+  let frontier: number[] = [];
+  for (let i = 0; i < owner.length; i++) if (owner[i]) frontier.push(i);
+  while (frontier.length) {
+    const nextF: number[] = [];
+    for (const c of frontier) {
+      const x = c % w;
+      for (const d of [x > 0 ? c - 1 : -1, x < w - 1 ? c + 1 : -1, c - w, c + w]) {
+        if (d < 0 || d >= mask.length || !mask[d] || owner[d]) continue;
+        owner[d] = owner[c];
+        nextF.push(d);
+      }
+    }
+    frontier = nextF;
+  }
+  const ownerAt = (p: Vec2): number => {
+    const [x, y] = grid.cellOf(p);
+    return x < 0 || y < 0 || x >= w || y >= h ? 0 : owner[y * w + x];
+  };
+  const cf = ownerAt(front);
+  if (!cf) return null;
+  const kept = keep.map(ownerAt).filter((c) => c > 0);
+  // 名前の位置が区画の中に無い（どちらの側か分からない）・front と同じ側 → 分けない
+  if (!kept.length || kept.includes(cf)) return null;
+  let take = 0;
+  for (let i = 0; i < owner.length; i++) if (owner[i] === cf) take++;
+  if (take < minCells || total - take < minCells) return null;
+  const nl = sizes.length;
+  sizes.push(take);
+  sizes[l] = (sizes[l] ?? total) - take;
+  for (let i = 0; i < owner.length; i++) if (owner[i] === cf) labels[i] = nl;
+  return nl;
 }

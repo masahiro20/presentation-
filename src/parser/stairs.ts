@@ -807,8 +807,8 @@ export function stairEntryFromArrow(r: { minX: number; minY: number; maxX: numbe
  * 階段の中の矢印（歩行線）の始点 = 昇り始めの位置。矢じり（短い 2 本の線）の付いた軸から、つながる軸をたどった反対の端。
  * 読めなければ null
  */
-export function stairArrowTail(r: { minX: number; minY: number; maxX: number; maxY: number }, segs: Seg[], opts: { axisOnly?: boolean; pad?: number } = {}): Vec2 | null {
-  const pad = opts.pad ?? 160;
+function stairArrowTail(r: { minX: number; minY: number; maxX: number; maxY: number }, segs: Seg[]): Vec2 | null {
+  const pad = 160;
   const inside = (p: Vec2) => p.x >= r.minX - pad && p.x <= r.maxX + pad && p.y >= r.minY - pad && p.y <= r.maxY + pad;
   const W = r.maxX - r.minX;
   const H = r.maxY - r.minY;
@@ -817,8 +817,7 @@ export function stairArrowTail(r: { minX: number; minY: number; maxX: number; ma
   const inner = segs.filter((q) => !q.dashed && inside(q.a) && inside(q.b));
   // 軸: 階段の短辺の 6 割以上の長さの線（踏面線は短く多数、軸は少数）
   // 軸: 階段の短辺の 35% 以上（折り返しの最後の軸は短い）。踏面線も入るが、端に矢じりが無ければ使われない
-  // axisOnly: 軸は縦か横の線だけ（歩行線は列に沿って走る）。回り段の斜めの線は、端に段の線が 45° で集まるので、矢じりの付いた軸に見える
-  const axes = inner.filter((q) => L(q) >= Math.max(450, Math.min(W, H) * 0.35) && (!opts.axisOnly || Math.min(Math.abs(q.b.x - q.a.x), Math.abs(q.b.y - q.a.y)) < 3));
+  const axes = inner.filter((q) => L(q) >= Math.max(450, Math.min(W, H) * 0.35));
   // 矢じり: 長さ 60〜420、軸の端に接し、軸と 15〜75° をなす線
   const heads = inner.filter((q) => L(q) >= 60 && L(q) <= 420);
   const headAt = (ax: Seg, end: Vec2): number => {

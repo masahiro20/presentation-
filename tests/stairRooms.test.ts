@@ -1,6 +1,6 @@
 // 階段の区画を分ける: LDK・ホール・パントリーと一続きに読めた階段を、升目のラベルの上で別の区画にする
 import { describe, expect, it } from 'vitest';
-import { absorbStairRing, carveStairRegion, stairPartsInOtherRegions } from '../src/parser/stairRooms';
+import { absorbStairRing, carveStairRegion, splitRegionAtNeck, stairPartsInOtherRegions } from '../src/parser/stairRooms';
 import { Grid, WALL } from '../src/parser/raster';
 
 const RES = 20;
@@ -452,5 +452,53 @@ describe('階段の範囲の中にある、ほかの区画の部分', () => {
 
   it('階段の区画そのもの（own）と壁は数えない', () => {
     expect(stairPartsInOtherRegions(g, labels, new Set([stair, entrance]), box, 's')).toHaveLength(0);
+  });
+});
+
+describe('区画を、戸口より狭い口（くびれ）で分ける（splitRegionAtNeck）', () => {
+  // 外周 6,000 × 4,000。x = 3,000 の壁で左右に仕切り、壁の途中に幅 gap のすき間（壁の読み落とし）
+  const twoRooms = (gap: number) =>
+    makeGrid(6000, 4000, [
+      [0, 0, 6000, 0],
+      [6000, 0, 6000, 4000],
+      [6000, 4000, 0, 4000],
+      [0, 4000, 0, 0],
+      [3000, 0, 3000, 2000 - gap / 2 - 60],
+      [3000, 2000 + gap / 2 + 60, 3000, 4000],
+    ]);
+
+  it('幅 500 のすき間でつながった 2 つの部屋: 名前のある側を残し、反対の側を新しい区画にする', () => {
+    const g = twoRooms(500);
+    const { labels, sizes } = g.labelComponents();
+    const l = labelAt(g, labels, 1500, 2000);
+    expect(labelAt(g, labels, 4500, 2000)).toBe(l); // すき間でひと続き
+    const before = sizes[l];
+    const nl = splitRegionAtNeck(g, labels, sizes, l, { x: 1500, y: 2000 }, [{ x: 4500, y: 2000 }]);
+    expect(nl).not.toBeNull();
+    expect(labelAt(g, labels, 1500, 2000)).toBe(nl);
+    expect(labelAt(g, labels, 500, 3500)).toBe(nl);
+    expect(labelAt(g, labels, 4500, 2000)).toBe(l);
+    // 升の数は変わらない（壁は足さない）。ほぼ半分ずつ
+    expect(sizes[l] + sizes[nl!]).toBe(before);
+    expect(m2(sizes[nl!])).toBeGreaterThan(9.5);
+    expect(m2(sizes[l])).toBeGreaterThan(9.5);
+  });
+
+  it('戸 1 枚より広い口（900）でつながっているなら、1 つの部屋。分けない', () => {
+    const g = twoRooms(900);
+    const { labels, sizes } = g.labelComponents();
+    const l = labelAt(g, labels, 1500, 2000);
+    expect(splitRegionAtNeck(g, labels, sizes, l, { x: 1500, y: 2000 }, [{ x: 4500, y: 2000 }])).toBeNull();
+    expect(labelAt(g, labels, 4500, 2000)).toBe(l);
+  });
+
+  it('名前が口の前と同じ側にある・名前の位置が区画の外・分けた片方が狭すぎるときは分けない', () => {
+    const g = twoRooms(500);
+    const { labels, sizes } = g.labelComponents();
+    const l = labelAt(g, labels, 1500, 2000);
+    expect(splitRegionAtNeck(g, labels, sizes, l, { x: 1500, y: 2000 }, [{ x: 1000, y: 1000 }])).toBeNull();
+    expect(splitRegionAtNeck(g, labels, sizes, l, { x: 1500, y: 2000 }, [{ x: 9000, y: 9000 }])).toBeNull();
+    expect(splitRegionAtNeck(g, labels, sizes, l, { x: 1500, y: 2000 }, [{ x: 4500, y: 2000 }], { minM2: 12 })).toBeNull();
+    expect(labelAt(g, labels, 1500, 2000)).toBe(l);
   });
 });

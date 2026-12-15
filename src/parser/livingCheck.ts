@@ -13,6 +13,7 @@
 import { OUTDOOR_TYPES, type BuildingModel, type Floor, type Opening, type Room, type RoomType, type Vec2, type Wall } from '../core/types';
 import { pointInPolygon } from '../core/geometry';
 import { roomGraph } from '../core/circulation';
+import { stairMouthBlock } from '../core/stairCheck';
 import type { WoodIssue, WoodMark } from './woodCheck';
 
 const len = (w: { a: Vec2; b: Vec2 }) => Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
@@ -159,47 +160,16 @@ function stairIssues(model: BuildingModel): WoodIssue[] {
   const out: WoodIssue[] = [];
   for (const f of model.floors) {
     for (const st of f.stairs) {
-      const dir = st.entry === 'n' ? { x: 0, y: -1 } : st.entry === 's' ? { x: 0, y: 1 } : st.entry === 'e' ? { x: 1, y: 0 } : { x: -1, y: 0 };
-      const horizEdge = st.entry === 'n' || st.entry === 's';
-      const W = horizEdge ? st.maxX - st.minX : st.maxY - st.minY;
-      /** 口の辺の上の点（s = 辺の始点からの距離） */
-      const edgeAt = (s: number): Vec2 => (horizEdge ? { x: st.minX + s, y: st.entry === 'n' ? st.minY : st.maxY } : { x: st.entry === 'e' ? st.maxX : st.minX, y: st.minY + s });
-      /** その位置から出た先: null = 通れる、文字 = ふさいでいるもの */
-      const stateAt = (s: number, tolT: number): string | null => {
-        const edge = edgeAt(s);
-        const p = { x: edge.x + dir.x * 400, y: edge.y + dir.y * 400 };
-        const from = { x: edge.x - dir.x * 30, y: edge.y - dir.y * 30 };
-        // 口の前に壁があるか（辺から 400 先までを横切る壁。その壁に戸・開口があれば通れる）
-        const blocked = f.walls.some((w) => {
-          if (!segCross(from, p, w.a, w.b)) return false;
-          const L = len(w) || 1;
-          const t = ((edge.x - w.a.x) * (w.b.x - w.a.x) + (edge.y - w.a.y) * (w.b.y - w.a.y)) / L;
-          return !f.openings.some((o) => o.wallId === w.id && o.kind !== 'window' && t >= o.t0 - tolT && t <= o.t1 + tolT);
-        });
-        if (blocked) return '壁';
-        const r = roomAt(f, p);
-        if (!r) return '外';
-        if (['closet', 'storage', 'toilet', 'bath', 'shed'].includes(r.type)) return r.name;
-        return null;
-      };
-      // 辺の真ん中が通れるなら問題なし（戸のそばは少し広めに見る）
-      const what = stateAt(W / 2, 300);
+      // 口の向き先の見方は、階段の成立の確認（core/stairCheck）と同じ
+      const what = stairMouthBlock(f, st);
       if (!what) continue;
-      // 真ん中がふさがっていても、辺の端から 100mm 内側を 100mm ごとに見て、通れる所が 6 点（50cm）以上続けば口は開いている
-      let run = 0;
-      let best = 0;
-      for (let s = 100; s <= W - 100 + 1e-6; s += 100) {
-        if (stateAt(s, 50) == null) best = Math.max(best, ++run);
-        else run = 0;
-      }
-      if (best >= 6) continue;
       const mouth = st.goesUp ? '昇り口' : '降り口';
       out.push({
         id: `live-stair-${f.level}-${st.id}`,
         level: f.level,
         severity: 'warn',
         title: `${f.level}階 階段: ${mouth}（${SIDE_LABEL[st.entry]}）が${what}に向いています`,
-        detail: '階段は人の通る所（ホール・廊下・LDK）から上がります。図面の矢印（UP・DN）の読み違いで向きが逆になっているか、階段の範囲が隣の区画まで広がっています。方眼の「階段」ツールで昇り口の辺と範囲を直せます',
+        detail: '階段は人の通る所（ホール・廊下・LDK）から上がります。図面の矢印（UP・DN）の読み違いで向きが逆になっているか、階段の範囲が隣の区画まで広がっているか、階段の前の床（ホール）が隣の部屋とひと続きの区画に読めています。方眼の「階段」ツールで昇り口の辺と範囲を、「部屋」で区切りを直せます',
         marks: [{ level: f.level, rects: [{ minX: st.minX, minY: st.minY, maxX: st.maxX, maxY: st.maxY }], label: `${mouth}が${what}` }],
       });
     }

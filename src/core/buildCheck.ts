@@ -24,7 +24,7 @@ import type { BuildingModel, Floor, Opening, Stair, Vec2, Wall } from './types';
 import { pointInPolygon } from './geometry';
 import { basementIssueWords } from './basement';
 import { effectiveStair, effectiveStepCount, lFlightWidth, stairFrame, stairTreadDepth, wrapFlights } from './stairs';
-import { stairCheck } from './stairCheck';
+import { stairCheck, stairRangeGap, stairReach } from './stairCheck';
 
 export type BuildSeverity = 'critical' | 'confirm' | 'note';
 export type BuildBasisType = 'law' | 'geometry' | 'structure' | 'practice' | 'ergonomics';
@@ -247,12 +247,13 @@ function flightWidthOf(s0: Stair): number {
   return lFlightWidth(s, Ls, Lt);
 }
 
+/**
+ * 上下階の同じ階段の重なり（IoU）。範囲は、折り返した先の列が昇り口の側へ伸びる分（overrun）を含めて比べる（core/stairCheck の stairReach）。
+ * 以前は階段室の矩形どうしで比べていて、先の列がホールの上を渡る階段（下の階 1 間角・上の階の図は 910 長い）に
+ * 「範囲が合いません（重なり 67%）」が出ていた（読みは図面どおり）
+ */
 function rectIoU(a: Stair, b: Stair): number {
-  const ix = Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX));
-  const iy = Math.max(0, Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY));
-  const inter = ix * iy;
-  const ua = (a.maxX - a.minX) * (a.maxY - a.minY) + (b.maxX - b.minX) * (b.maxY - b.minY) - inter;
-  return ua > 0 ? inter / ua : 0;
+  return stairRangeGap(a, b).iou;
 }
 
 function checkStairs(model: BuildingModel, f: Floor, out: BuildIssue[]) {
@@ -294,8 +295,8 @@ function checkStairs(model: BuildingModel, f: Floor, out: BuildIssue[]) {
     const iou = mate ? rectIoU(s, mate) : 0;
     if (!mate || iou < 0.15)
       out.push({ ...base, id: `bc-${s.id}-nomate`, kind: 'stair-not-connected', severity: 'confirm', title: `${f.level}階 階段: 上の階の同じ位置に、階段がありません`, reason: mate ? `上の階の階段との重なりが ${Math.round(iou * 100)}% しかありません。` : `${upper.level} 階に階段が読めていません。`, basis: { type: 'geometry', ref: REF.geometry }, confidence: 0.6, advice: '上の階の階段の読み落としか、上下階の重ね位置のずれです。方眼の「上下階」で確かめてください。', values: { overlap: round(iou, 2) } });
-    else if (!mate.goesUp && iou < 0.75)
-      out.push({ ...base, id: `bc-${s.id}-range`, kind: 'stair-range-mismatch', severity: 'confirm', title: `${f.level}階 階段: 上の階の「降りる階段」と範囲が合いません（重なり ${Math.round(iou * 100)}%）`, reason: `${f.level}階は ${mm(s.maxX - s.minX)} × ${mm(s.maxY - s.minY)}、${upper.level}階は ${mm(mate.maxX - mate.minX)} × ${mm(mate.maxY - mate.minY)} と読めています。同じ階段なら同じ範囲になります。`, basis: { type: 'geometry', ref: REF.geometry }, confidence: 0.55, advice: 'どちらかの階で、階段の範囲（踊り場・昇り始めの段）の読み取りが違います。図面と見比べてください。', values: { overlap: round(iou, 2) } });
+    else if (!mate.goesUp && stairRangeGap(s, mate).mismatch)
+      out.push({ ...base, id: `bc-${s.id}-range`, kind: 'stair-range-mismatch', severity: 'confirm', title: `${f.level}階 階段: 上の階の「降りる階段」と範囲が合いません（重なり ${Math.round(iou * 100)}%）`, reason: `${f.level}階は ${mm(stairReach(s).maxX - stairReach(s).minX)} × ${mm(stairReach(s).maxY - stairReach(s).minY)}、${upper.level}階は ${mm(mate.maxX - mate.minX)} × ${mm(mate.maxY - mate.minY)} と読めています。同じ階段なら同じ範囲になります。`, basis: { type: 'geometry', ref: REF.geometry }, confidence: 0.55, advice: 'どちらかの階で、階段の範囲（踊り場・昇り始めの段）の読み取りが違います。図面と見比べてください。', values: { overlap: round(iou, 2) } });
     // 頭上: 階段の真上（上の階）に床（部屋）があると、昇る途中で頭が当たる
     let total = 0;
     let covered = 0;
@@ -326,7 +327,8 @@ function checkStairs(model: BuildingModel, f: Floor, out: BuildIssue[]) {
  */
 function checkStairPairs(model: BuildingModel, out: BuildIssue[]) {
   for (const x of stairCheck(model)) {
-    if (x.severity !== 'critical' || x.kind === 'no-mate') continue;
+    // 寸法（踏面・蹴上・幅）は、上の checkStairs が条文つきで出している（重ねない）
+    if (x.severity !== 'critical' || x.kind === 'no-mate' || x.kind === 'dimension') continue;
     // 範囲の食い違いは、checkStairs がもう出していれば重ねない（降りる階段どうしの組）。中間の階の昇る階段との食い違いはここで出す
     if (x.kind === 'range-mismatch' && out.some((o) => o.id === `bc-${x.stairId}-range`)) continue;
     const at = { x: (x.rect.minX + x.rect.maxX) / 2, y: (x.rect.minY + x.rect.maxY) / 2 };
@@ -338,7 +340,10 @@ function checkStairPairs(model: BuildingModel, out: BuildIssue[]) {
       target: x.stairId ? { type: 'stair', id: x.stairId, label: `${x.level}階の階段` } : { type: 'floor', id: `F${x.level}`, label: `${x.level}階` },
       at: x.rect.maxX > x.rect.minX ? at : null,
       title: x.title,
-      reason: '上下階の階段は同じ 1 本の階段なので、下の階の昇る階段と上の階の降りる階段は、位置・形・昇り口がそろうはずです。',
+      reason:
+        x.kind === 'mouth-blocked' || x.kind === 'first-step' || x.kind === 'arrival'
+          ? '階段は、人の通る床（ホール・廊下・LDK）から昇り始め、昇り切った先も上の階の床につながります。'
+          : '上下階の階段は同じ 1 本の階段なので、下の階の昇る階段と上の階の降りる階段は、位置・形・昇り口がそろうはずです。',
       basis: { type: 'geometry', ref: REF.geometry },
       confidence: 0.7,
       advice: x.detail,

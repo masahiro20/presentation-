@@ -23,6 +23,11 @@ interface Prism {
   pad: number;
   /** この立体が効かない場所（軒の出ない辺の前など） */
   skip?: (x: number, z: number) => boolean;
+  /** 平面の範囲（pad を含む）。遠い立体を早く飛ばすのに使う */
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
 }
 
 export interface PlantFence {
@@ -79,6 +84,19 @@ const FLOOR_DEPTH = 0.45;
  */
 export function plantSpaceOf(meta: BuildingMeta, eaveM: number, fences: PlantFence[] = []): PlantSpace {
   const prisms: Prism[] = [];
+  const addPrism = (poly: THREE.Vector2[], y0: number, pad: number, skip?: Prism['skip']) => {
+    let x0 = Infinity;
+    let x1 = -Infinity;
+    let z0 = Infinity;
+    let z1 = -Infinity;
+    for (const q of poly) {
+      x0 = Math.min(x0, q.x);
+      x1 = Math.max(x1, q.x);
+      z0 = Math.min(z0, q.y);
+      z1 = Math.max(z1, q.y);
+    }
+    prisms.push({ poly, y0, y1: Infinity, pad, skip, x0: x0 - pad, x1: x1 + pad, z0: z0 - pad, z1: z1 + pad });
+  };
   const levels = meta.outlines.slice().sort((a, b) => a.level - b.level);
   const insideAny = (x: number, z: number, polys: THREE.Vector2[][]) => polys.some((pl) => pl.length >= 3 && nearestOnPolygon(x, z, pl).inside);
   levels.forEach((o, i) => {
@@ -87,15 +105,14 @@ export function plantSpaceOf(meta: BuildingMeta, eaveM: number, fences: PlantFen
     const top = meta.wallTop[idx] ?? meta.topY;
     for (const poly of o.polys) {
       if (poly.length < 3) continue;
-      prisms.push({ poly, y0: i === 0 ? -Infinity : o.y - FLOOR_DEPTH, y1: Infinity, pad: WALL_HALF });
+      addPrism(poly, i === 0 ? -Infinity : o.y - FLOOR_DEPTH, WALL_HALF);
       // 軒: 屋根が載る辺の前だけ（すぐ内側に上の階が立っている辺は、壁がそのまま上へ続くので軒は無い）
       const e = Math.max(0, eaveM);
-      prisms.push({
+      addPrism(
         poly,
-        y0: top - 0.3 - e * 0.6,
-        y1: Infinity,
-        pad: WALL_HALF + e + 0.1,
-        skip: upper.length
+        top - 0.3 - e * 0.6,
+        WALL_HALF + e + 0.1,
+        upper.length
           ? (x, z) => {
               const n = nearestOnPolygon(x, z, poly);
               if (n.inside || n.d < 1e-6) return false;
@@ -103,14 +120,26 @@ export function plantSpaceOf(meta: BuildingMeta, eaveM: number, fences: PlantFen
               return insideAny(n.px + (n.px - x) * k, n.pz + (n.pz - z) * k, upper);
             }
           : undefined,
-      });
+      );
     }
   });
   // 上の階の部屋（外形の外に出たバルコニーなど）
   const lowest = levels[0]?.level ?? 1;
   for (const ri of meta.rooms) {
     if (ri.floor.level <= lowest || ri.poly.length < 3) continue;
-    prisms.push({ poly: ri.poly, y0: ri.floorY - FLOOR_DEPTH, y1: Infinity, pad: WALL_HALF });
+    // その階の外形の中に納まっている部屋は、外形の立体と同じ（数えるだけ無駄なので持たない）。
+    // 角と辺の途中の点が全部、外形の中（線の上を含む）にあること。棟と棟の間に架かるバルコニーは、辺の途中が外に出る
+    const o = levels.find((l) => l.level === ri.floor.level);
+    const polys = o?.polys.filter((pl) => pl.length >= 3) ?? [];
+    const within = (x: number, z: number) => polys.some((pl) => {
+      const n = nearestOnPolygon(x, z, pl);
+      return n.inside || n.d < 0.02;
+    });
+    const covered = !!o && ri.floorY >= o.y - 0.01 && ri.poly.every((a, k) => {
+      const c = ri.poly[(k + 1) % ri.poly.length];
+      return [0, 0.25, 0.5, 0.75].every((t) => within(a.x + (c.x - a.x) * t, a.y + (c.y - a.y) * t));
+    });
+    if (!covered) addPrism(ri.poly, ri.floorY - FLOOR_DEPTH, WALL_HALF);
   }
   // 玄関の庇と、戸の前
   const ent = meta.entrance;
@@ -119,7 +148,7 @@ export function plantSpaceOf(meta: BuildingMeta, eaveM: number, fences: PlantFen
     const u = new THREE.Vector3(-n.z, 0, n.x);
     const hw = ent.width / 2 + 0.6;
     const c = (a: number, d: number) => new THREE.Vector2(ent.pos.x + u.x * a + n.x * d, ent.pos.z + u.z * a + n.z * d);
-    prisms.push({ poly: [c(-hw, -0.2), c(hw, -0.2), c(hw, 1.3), c(-hw, 1.3)], y0: 2.0, y1: Infinity, pad: 0.1 });
+    addPrism([c(-hw, -0.2), c(hw, -0.2), c(hw, 1.3), c(-hw, 1.3)], 2.0, 0.1);
   }
 
   // 外形の外に立つ壁（袖壁・目隠しの壁・離れの壁）: 外形の立体に入らないので、線として持つ
@@ -163,10 +192,13 @@ export function plantSpaceOf(meta: BuildingMeta, eaveM: number, fences: PlantFen
   const clearance = (p: THREE.Vector3): number => {
     let d = Infinity;
     for (const pr of prisms) {
-      // 遠い立体は飛ばす（高さだけで足りる分）
-      if (pr.y0 - p.y > d) continue;
-      if (pr.skip?.(p.x, p.z)) continue;
-      d = Math.min(d, prismDist(pr, p));
+      // 遠い立体は飛ばす（高さだけ・平面の範囲だけで、今の離れより遠いと分かる分）
+      if (pr.y0 - p.y >= d) continue;
+      if (Math.max(pr.x0 - p.x, p.x - pr.x1, pr.z0 - p.z, p.z - pr.z1) >= d) continue;
+      const e = prismDist(pr, p);
+      // 効かない場所かどうか（軒の出ない辺の前）は、離れが縮むときだけ調べる
+      if (e >= d || pr.skip?.(p.x, p.z)) continue;
+      d = e;
     }
     for (const g of segs) d = Math.min(d, segDist(g.ax, g.az, g.bx, g.bz, g.y0, g.y1, g.half, p));
     for (const f of fences) d = Math.min(d, segDist(f.a.x, f.a.z, f.b.x, f.b.z, -Infinity, f.top + 0.03, 0.12, p));
@@ -210,10 +242,25 @@ export function plantInFrontOfSection(pl: { x: number; z: number; r: number }, s
   return sec.nx * pl.x + sec.nz * pl.z + pl.r > sec.d;
 }
 
-/** 断面で、添景（平面の範囲 box）が切断面より取り除く側に 0.2m 以上出ているか */
-export function boxInFrontOfSection(box: THREE.Box3, sec: { nx: number; nz: number; d: number }): boolean {
-  const far = Math.max(sec.nx * box.min.x, sec.nx * box.max.x) + Math.max(sec.nz * box.min.z, sec.nz * box.max.z);
-  return far > sec.d + 0.2;
+/**
+ * 断面で、添景（平面の範囲 box）を隠すか。
+ *  - 切断面より取り除く側に全部ある（残す側に 0.2m も出ていない）: 隠す（切り口の前に立って、室内を隠す）
+ *  - 切断面をまたぐ（敷地の横の塀・生垣など、手前から奥へ続くもの）: 手前の部分が、切り口の正面（建物の幅の中）に
+ *    入るときだけ隠す。建物の横を通るだけなら残す（奥の部分が、窓の外の背景になる。丸ごと消すと奥まで消える）
+ * bbox = 建物の範囲（渡さなければ、またぐものは隠す）
+ */
+export function boxInFrontOfSection(box: THREE.Box3, sec: { nx: number; nz: number; d: number }, bbox?: THREE.Box3): boolean {
+  const proj = (b: THREE.Box3, ax: number, az: number): [number, number] => [
+    Math.min(ax * b.min.x, ax * b.max.x) + Math.min(az * b.min.z, az * b.max.z),
+    Math.max(ax * b.min.x, ax * b.max.x) + Math.max(az * b.min.z, az * b.max.z),
+  ];
+  const [near, far] = proj(box, sec.nx, sec.nz);
+  if (far <= sec.d + 0.2) return false;
+  if (near >= sec.d - 0.2 || !bbox) return true;
+  // またぐ: 切断面に沿った向きで、建物の幅（両側 0.3m のゆとり）に掛かるか
+  const [u0, u1] = proj(box, -sec.nz, sec.nx);
+  const [b0, b1] = proj(bbox, -sec.nz, sec.nx);
+  return u1 > b0 - 0.3 && u0 < b1 + 0.3;
 }
 
 /**
@@ -233,4 +280,29 @@ export function plantCoversCut(pl: { x: number; z: number; r: number; top: numbe
       if (x > bbox.min.x - m && x < bbox.max.x + m && z > bbox.min.z - m && z < bbox.max.z + m) return true;
     }
   return false;
+}
+
+/** 切断表示（null = 切っていない）。section = 断面、cutY = 輪切りの高さ */
+export type PlantCut = { section: { nx: number; nz: number; d: number } } | { cutY: number } | null;
+
+/**
+ * 切断表示のとき、隠す植栽・添景（true = 隠す）。画面（viewer）は、この答えのとおりに出し入れする。
+ *  - 断面: 切断面より取り除く側に掛かる木、切り口の前に立つ塀・生垣・物
+ *  - 輪切り: 切る高さより高い木のうち、カメラから見て建物の上に重なるもの（塀・物は隠さない）
+ * globalThis.__NO_PLANT_CUT で、元の振る舞い（切断表示でも全部描く）に戻す
+ */
+export function hiddenForCut(
+  plants: { x: number; z: number; r: number; top: number }[],
+  props: { box: THREE.Box3 }[],
+  cut: PlantCut,
+  cam: THREE.Vector3,
+  bbox: THREE.Box3 | undefined,
+): { plants: boolean[]; props: boolean[] } {
+  const c = (globalThis as { __NO_PLANT_CUT?: boolean }).__NO_PLANT_CUT ? null : cut;
+  const sec = c && 'section' in c ? c.section : null;
+  const cutY = c && 'cutY' in c ? c.cutY : null;
+  return {
+    plants: plants.map((pl) => (sec ? plantInFrontOfSection(pl, sec) : cutY != null && bbox ? plantCoversCut(pl, cutY, cam, bbox) : false)),
+    props: props.map((pr) => !!sec && boxInFrontOfSection(pr.box, sec, bbox)),
+  };
 }

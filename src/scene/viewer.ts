@@ -29,7 +29,7 @@ import { isRepairDeclined } from '../core/repairLog';
 import type { RepairRecord } from '../core/repair';
 import { bakeWorldTriangles, buildOccluder, externalHasVisibleMesh, occluderFromTriangles } from '../sun/analysis';
 import { buildLandscape, planExteriorOf, type SiteInfo, type LandscapePlan } from './landscape';
-import { boxInFrontOfSection, plantCoversCut, plantInFrontOfSection } from './plantSpace';
+import { hiddenForCut } from './plantSpace';
 import { buildExteriorLights, windowPortals, type WindowPortal } from './interiorLights';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { MaterialRegistry, lampTint } from './materials';
@@ -3493,31 +3493,21 @@ export class Viewer {
    * 切断表示のとき、切った手前（カメラの側）にある植栽・添景を隠す。
    *  - 断面: 切断面より取り除く側に掛かる木・塀は描かない（切り口の前に立って、室内を隠す）
    *  - 輪切り: 切る高さより高い木のうち、カメラから見て建物の上に重なるものは描かない
-   * globalThis.__NO_PLANT_CUT で、元の振る舞い（切断表示でも全部描く）に戻す
+   * 何を隠すかは plantSpace.ts の hiddenForCut が決める（globalThis.__NO_PLANT_CUT で、切断表示でも全部描く元の振る舞い）
    */
   private cullPlants() {
-    const cut = (globalThis as { __NO_PLANT_CUT?: boolean }).__NO_PLANT_CUT ? null : this.cut;
-    const sec = cut && 'section' in cut ? cut.section : null;
+    const cut = this.cut;
     const lvlFloor = cut && 'level' in cut ? this.state?.model.floors.find((f) => f.level === cut.level) : undefined;
-    const cutY = lvlFloor ? lvlFloor.elevation * MM + CUT_HEIGHT : null;
-    const bb = this.state?.meta.bbox;
-    const cam = this.camera.position;
-    for (const pl of this.plants) {
-      let show = true;
-      if (sec) show = !plantInFrontOfSection(pl, sec);
-      else if (cutY != null && bb) show = !plantCoversCut(pl, cutY, cam, bb);
-      if (pl.g.visible !== show) {
-        pl.g.visible = show;
+    const spec = cut && 'section' in cut ? { section: cut.section } : lvlFloor ? { cutY: lvlFloor.elevation * MM + CUT_HEIGHT } : null;
+    const hide = hiddenForCut(this.plants, this.siteProps, spec, this.camera.position, this.state?.meta.bbox);
+    const apply = (g: THREE.Group, show: boolean) => {
+      if (g.visible !== show) {
+        g.visible = show;
         this.dirty = true;
       }
-    }
-    for (const pr of this.siteProps) {
-      const show = !sec || !boxInFrontOfSection(pr.box, sec);
-      if (pr.g.visible !== show) {
-        pr.g.visible = show;
-        this.dirty = true;
-      }
-    }
+    };
+    this.plants.forEach((pl, i) => apply(pl.g, !hide.plants[i]));
+    this.siteProps.forEach((pr, i) => apply(pr.g, !hide.props[i]));
   }
 
   /** カメラと建物の間に入る隣家、カメラに近すぎる隣家は隠す（視界を塞がない） */

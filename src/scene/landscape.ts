@@ -15,7 +15,7 @@ import { buildTown, type Town } from './town';
 import { buildTerrainLandscape, type Rect } from './terrainLandscape';
 import { parkingAtRoadOf } from '../core/siteTerrain';
 import { basementSite } from './basementGround';
-import { plantSpaceOf } from './plantSpace';
+import { nearestOnPolygon, plantSpaceOf } from './plantSpace';
 
 export interface SiteInfo {
   /** 敷地の範囲（ワールド） */
@@ -66,7 +66,8 @@ export function primaryRoad(site: SiteData | undefined, entranceOutward?: THREE.
 
 /** 平面図用の外構（ワールド座標 m） */
 export interface LandscapePlan {
-  trees: { x: number; z: number; r: number }[];
+  /** 木: x・z = 根もと、r = 枝張りの半径。sym = 平面図に描く樹冠の円（壁ぎわの木だけ。壁にかぶらないよう、中心を寄せて小さくしたもの） */
+  trees: { x: number; z: number; r: number; sym?: { x: number; z: number; r: number } }[];
   shrubs: { x: number; z: number; r: number }[];
   paving: { key: string; pts: THREE.Vector3[] }[];
   /** 駐車場の車（中心・車の前後方向） */
@@ -106,6 +107,8 @@ export interface LandscapeParts {
 export const SHRUB_SYMBOL_R = 0.45;
 /** 株立ちの幹を、壁の面から離す最小の距離 (m) */
 export const TRUNK_CLEAR = 0.6;
+/** 上の階・バルコニーの張り出しの下で、先端からこれより奥には何も植えない (m) */
+export const UNDER_DEEP = 1.0;
 /** 壁の前に植える株立ちの、壁芯からの距離 (m)。御社の決まり: 壁から 1m 以内 */
 export const WALL_TREE_OFFSET = 0.85;
 
@@ -409,7 +412,7 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
   if (!terrain) mb.polygon('l.ground', poly && poly.length >= 3 ? poly : [V(min.x, gy, min.y), V(min.x, gy, max.y), V(max.x, gy, max.y), V(max.x, gy, min.y)], V(0, 1, 0), V(1, 0, 0), V(0, 0, 1), groundHoles);
 
   // 植栽は、位置だけ先に決めておき、塀・舗装が全部決まってから形を作る（枝・葉・景石が、後から立つ塀にも当たらないように）
-  type TreeJob = { p: THREE.Vector3; h: number; kind: 'natural' | 'japanese' | 'modern'; clip?: THREE.Vector2[] };
+  type TreeJob = { p: THREE.Vector3; h: number; kind: 'natural' | 'japanese' | 'modern'; clip?: THREE.Vector2[]; mark: LandscapePlan['trees'][number] };
   const treeJobs: TreeJob[] = [];
   const shrubJobs: { p: THREE.Vector3; s: number; clip?: THREE.Vector2[] }[] = [];
   /** 低木（葉カードの小さな塊）。exact = 図面・手で決めた位置（空き地の判定をしない） */
@@ -566,6 +569,7 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
   // ---- 植栽が入れる空間（建物・軒・上の階・塀に当たらない所）----
   const eaveM = Math.max(0, opts.eavesMm ?? style.roof.eaves) / 1000;
   const space = plantSpaceOf(meta, eaveM, fences);
+  const fitOn = !(globalThis as { __NO_PLANT_FIT?: boolean }).__NO_PLANT_FIT;
   /** 敷地の内側か（形が分かれば、その形の中） */
   const inSite = (q: THREE.Vector3, r = 0): boolean => {
     if (q.x - r < min.x || q.x + r > max.x || q.z - r < min.y || q.z + r > max.y) return false;
@@ -587,6 +591,11 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
       const zs = pv.pts.map((t) => t.z);
       return q.x > Math.min(...xs) - r && q.x < Math.max(...xs) + r && q.z > Math.min(...zs) - r && q.z < Math.max(...zs) + r;
     });
+  /**
+   * 上の階・バルコニーの下の奥か（張り出しの先端から UNDER_DEEP より内側）。雨も日も当たらないので、木も低木も植えない。
+   * 図面でここに丸が描かれていても、植栽ではないことが多い（車庫の車の印など）
+   */
+  const deepUnder = (q: THREE.Vector3): boolean => fitOn && space.ceilingAt(q.x, q.z, -UNDER_DEEP) < Infinity;
   /**
    * 木を 1 本植える（位置と高さをここで決め、形は最後に作る）。
    * exact = 図面・庭のしつらえで決めた位置。clip = 中庭の多角形（中庭の木は、枝・葉を中庭の内側に収める）。
@@ -637,14 +646,16 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
         if (!moved) {
           if (ceil - 0.3 >= 2.0 && space.ceilingAt(p.x, p.z, -0.6) === Infinity) h = ceil - 0.3;
           else {
-            shrub(p, Math.min(0.5, Math.max(0.3, h * 0.12)), true);
+            // 張り出しの先（先端から 1m まで）は低木に。それより奥（車庫・ピロティの中）には何も植えない
+            if (!deepUnder(p)) shrub(p, Math.min(0.5, Math.max(0.3, h * 0.12)), true);
             return false;
           }
         }
       }
     }
-    plan.trees.push({ x: p.x, z: p.z, r: h * (kind === 'modern' ? 0.26 : 0.3) });
-    treeJobs.push({ p, h, kind, clip });
+    const mark = { x: p.x, z: p.z, r: h * (kind === 'modern' ? 0.26 : 0.3) };
+    plan.trees.push(mark);
+    treeJobs.push({ p, h, kind, clip, mark });
     return true;
   };
   const kind = style.landscape.trees;
@@ -661,7 +672,7 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
     let h = Math.min(5.5, Math.max(2.2, t.r * 4.5));
     if (ri && !isCourtRoom(ri)) continue; // 室内に描かれた植物（観葉植物）は家具の側で置く
     if (smallAsShrub && t.r < SHRUB_SYMBOL_R) {
-      if (space.clearance(V(p.x, 0.3, p.z)) > 0.05 || ri) shrub(p, Math.min(0.5, Math.max(0.28, t.r / 0.75)), true, ri?.poly);
+      if (ri || (space.clearance(V(p.x, 0.3, p.z)) > 0.05 && !deepUnder(p))) shrub(p, Math.min(0.5, Math.max(0.28, t.r / 0.75)), true, ri?.poly);
       continue;
     }
     drawn.push(t);
@@ -768,17 +779,20 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
         });
       };
       if (deckD0 >= 1.2 && free(rect(0.02, deckD0, u0, u1, 0))) {
-        // 図面で、窓のすぐ前に植栽が描かれている庭には、デッキを敷かない（図面は植え込み。デッキを敷くと、木がデッキから生える）
+        // 図面で、窓のすぐ前に植栽が描かれている庭には、デッキを敷かない（図面は植え込み。デッキを敷くと、木がデッキから生える）。
+        // デッキの場所は芝の植え込みにする。その先の芝・目隠しの塀を作るかどうかは、デッキがあるときと同じに決める
+        // （デッキの奥行きを 0 として決め直すと、狭い庭に芝と塀が新しく出来て、庭側の外観のカメラまで動いていた）。
+        // globalThis.__NO_PLANT_BED で、元の振る舞い（図面の木があってもデッキを敷く）に戻す
         const dr = rectOfPts(rect(0.02, deckD0, u0, u1, 0));
-        const planted = drawnAll.some((t) => t.x > dr.x0 - 0.3 && t.x < dr.x1 + 0.3 && t.z > dr.z0 - 0.3 && t.z < dr.z1 + 0.3 && !roomAt(V(t.x, 0, t.z)));
-        const deckD = planted ? 0.02 : deckD0;
+        const planted = !(globalThis as { __NO_PLANT_BED?: boolean }).__NO_PLANT_BED && drawnAll.some((t) => t.x > dr.x0 - 0.3 && t.x < dr.x1 + 0.3 && t.z > dr.z0 - 0.3 && t.z < dr.z1 + 0.3 && !roomAt(V(t.x, 0, t.z)));
+        const deckD = deckD0;
         if (!planted) {
           // ウッドデッキ: 室内の床から 30 下がり。幕板で地面まで塞ぐ
           const top = fy - 0.03;
           mb.box('l.deck', at((u0 + u1) / 2, 0.02 + deckD / 2, 0), uAx, u1 - u0, top, deckD - 0.02);
           plan.paving.push({ key: 'l.deck', pts: rect(0.02, deckD, u0, u1, 0) });
-          glRects.push(rectOfPts(rect(0.02, deckD, u0, u1, 0)));
-        }
+        } else mb.polygon('l.lawn', rect(0.02, deckD, u0, u1, 0.02), V(0, 1, 0), V(1, 0, 0), V(0, 0, 1));
+        glRects.push(rectOfPts(rect(0.02, deckD, u0, u1, 0)));
         // 芝と株立ち: デッキの先に奥行 3.2m。敷地の際まで 5.5m 以内なら際（0.4m 手前）まで芝にする（塀の手前に半端な砂利の帯を残さない）
         const lawnRest = room - deckD - 0.4;
         const lawnD = lawnRest <= 5.5 ? lawnRest : 3.2;
@@ -971,12 +985,15 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
   // 手で置いた外構の物: 木・低木は植栽と同じ作りで（位置はそのまま）、ほかは物の 3D。車は平面図にも
   for (const it of planExt?.items ?? []) {
     const p = V(it.x / 1000, 0, it.y / 1000);
+    // 中庭の中に置いたものは、中庭の木・低木として（枝・葉を中庭の内側に収める）
+    const court = roomAt(p);
+    const clip = fitOn && court && isCourtRoom(court) ? court.poly : undefined;
     if (it.kind === 'tree') {
-      addTree(p, Math.min(7, Math.max(1.8, it.h ?? 3.6)), kind, true, undefined, true);
+      addTree(p, Math.min(7, Math.max(1.8, it.h ?? 3.6)), kind, true, clip, true);
       continue;
     }
     if (it.kind === 'shrub') {
-      shrub(p, 0.6, true);
+      shrub(p, 0.6, true, clip);
       continue;
     }
     const fp = exteriorFootprint(it);
@@ -1009,9 +1026,63 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
     return true;
   };
   /** 低木・下草・景石を置ける足もとか（建物・塀に当たらない、敷地の中、舗装の上でない） */
-  const footOk = (q: THREE.Vector3, r: number, clip?: THREE.Vector2[]): boolean => {
+  const footOk = (q: THREE.Vector3, r: number, clip?: THREE.Vector2[], pit?: Pit): boolean => {
     if (clip) return insideInset(q, clip, r + 0.1);
-    return space.clearance(V(q.x, 0.15, q.z)) >= r + 0.03 && inSite(q, r) && !onPaving(q, r);
+    if (space.clearance(V(q.x, 0.15, q.z)) < r + 0.03 || !inSite(q, r)) return false;
+    // 植え枡のある木は、枡の中（舗装を切り欠いた所）だけ
+    return pit ? pit.has(q, r + 0.04) : !onPaving(q, r);
+  };
+  /** 植え枡: 舗装（駐車場・アプローチ）の上に立つ木の足もと。舗装を四角く切り欠いて、土と下草にする */
+  type Pit = { pts: THREE.Vector3[]; has: (q: THREE.Vector3, r: number) => boolean };
+  /**
+   * 木の足もとが地盤の高さの舗装（駐車場・アプローチ。デッキは除く）なら、植え枡の形を返す。
+   * 幹のまわり 1.6m 角まで。壁・ポーチ・塀・敷地の際に当たらない、いちばん広い四角（辺は敷地の縦横に平行）
+   */
+  const pitOf = (p: THREE.Vector3): Pit | null => {
+    if ((globalThis as { __NO_PLANT_PIT?: boolean }).__NO_PLANT_PIT || !fit) return null;
+    const paved = plan.paving.some((pv) => pv.key !== 'l.deck' && insideInset(p, pv.pts.map((q) => new THREE.Vector2(q.x, q.z)), 0));
+    if (!paved) return null;
+    const bad = (x: number, z: number) => {
+      const q = V(x, 0.15, z);
+      return space.clearance(q) < 0.015 || !inSite(q, 0.02);
+    };
+    // 0.2m の格子で空きを調べ、幹を含むいちばん広い四角を取る
+    const N = 4;
+    const STEP = 0.2;
+    const free: boolean[][] = [];
+    for (let i = -N; i <= N; i++) {
+      const row: boolean[] = [];
+      for (let j = -N; j <= N; j++) row.push(!bad(p.x + i * STEP, p.z + j * STEP));
+      free.push(row);
+    }
+    let best: { i0: number; i1: number; j0: number; j1: number; area: number } | null = null;
+    for (let i0 = -N; i0 <= -1; i0++)
+      for (let i1 = 1; i1 <= N; i1++)
+        for (let j0 = -N; j0 <= -1; j0++)
+          for (let j1 = 1; j1 <= N; j1++) {
+            const area = (i1 - i0) * (j1 - j0);
+            if (best && area <= best.area) continue;
+            let ok = true;
+            for (let i = i0; i <= i1 && ok; i++) for (let j = j0; j <= j1 && ok; j++) ok = free[i + N][j + N];
+            if (ok) best = { i0, i1, j0, j1, area };
+          }
+    // 幅・奥行きとも 0.8m 以上取れなければ、枡にしない（半端な切り欠きは作らない）
+    if (!best || best.i1 - best.i0 < 4 || best.j1 - best.j0 < 4) return null;
+    let x0 = p.x + best.i0 * STEP;
+    let x1 = p.x + best.i1 * STEP;
+    let z0 = p.z + best.j0 * STEP;
+    let z1 = p.z + best.j1 * STEP;
+    // 格子の半端（壁の面までの残り）を、当たらない所まで広げる
+    for (const e of [0.15, 0.1, 0.05]) {
+      if (x0 > p.x - N * STEP && !bad(x0 - e, z0) && !bad(x0 - e, z1) && !bad(x0 - e, p.z)) x0 -= e;
+      if (x1 < p.x + N * STEP && !bad(x1 + e, z0) && !bad(x1 + e, z1) && !bad(x1 + e, p.z)) x1 += e;
+      if (z0 > p.z - N * STEP && !bad(x0, z0 - e) && !bad(x1, z0 - e) && !bad(p.x, z0 - e)) z0 -= e;
+      if (z1 < p.z + N * STEP && !bad(x0, z1 + e) && !bad(x1, z1 + e) && !bad(p.x, z1 + e)) z1 += e;
+    }
+    return {
+      pts: [V(x0, 0.03, z0), V(x1, 0.03, z0), V(x1, 0.03, z1), V(x0, 0.03, z1)],
+      has: (q, r) => q.x >= x0 + r && q.x <= x1 - r && q.z >= z0 + r && q.z <= z1 - r,
+    };
   };
   /** 景石 1 個: 角のある低い石。下 1/4 を地面に埋める。a・c = 差し渡し、h = 地面からの高さ */
   const rock = (out: MeshBuilder, c: THREE.Vector3, a: number, d: number, h: number, yaw: number, seed: number) => {
@@ -1043,19 +1114,21 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
    * 景石は大 1・中 1〜2・小 1〜2 を、根もとから 0.35〜0.95m に。下草は石の間に 3〜4 かたまり
    */
   const foot = (out: MeshBuilder, p: THREE.Vector3, rnd: () => number, clip?: THREE.Vector2[]): number => {
+    const pit = clip ? null : pitOf(p);
+    if (pit) out.polygon('l.lawn', pit.pts, V(0, 1, 0), V(1, 0, 0), V(0, 0, 1));
     const a0 = rnd() * Math.PI * 2;
     const nRock = 3 + Math.floor(rnd() * 3);
     let placed = 0;
     for (let i = 0; i < nRock; i++) {
-      // 差し渡し: 1 個目が大きい（0.55〜0.7）、あとは 0.3〜0.5
-      const w = i === 0 ? 0.55 + rnd() * 0.15 : 0.3 + rnd() * 0.2;
+      // 差し渡し: 1 個目が大きい（0.55〜0.7）、あとは 0.3〜0.5。植え枡の中は、枡に納まるよう少し小さく
+      const w = (i === 0 ? 0.55 + rnd() * 0.15 : 0.3 + rnd() * 0.2) * (pit ? 0.8 : 1);
       const d = w * (0.65 + rnd() * 0.25);
       const h = Math.min(0.4, Math.max(0.2, w * (0.5 + rnd() * 0.2)));
       for (let k = 0; k < 5; k++) {
         const az = a0 + ((i + k * 0.37) / nRock) * Math.PI * 2 + (rnd() - 0.5) * 0.5;
-        const dist = (i === 0 ? 0.45 : 0.5) + rnd() * 0.45;
+        const dist = ((i === 0 ? 0.45 : 0.5) + rnd() * 0.45) * (pit ? 0.7 - k * 0.06 : 1);
         const q = V(p.x + Math.cos(az) * dist, 0, p.z + Math.sin(az) * dist);
-        if (!footOk(q, w / 2, clip)) continue;
+        if (!footOk(q, w / 2, clip, pit ?? undefined)) continue;
         rock(out, q, w, d, h, rnd() * Math.PI, Math.round(q.x * 31 + q.z * 17));
         placed++;
         break;
@@ -1068,7 +1141,7 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
         const dist = 0.3 + rnd() * 0.6;
         const q = V(p.x + Math.cos(az) * dist, 0, p.z + Math.sin(az) * dist);
         const s = 0.22 + rnd() * 0.1;
-        if (!footOk(q, s * 0.6, clip)) continue;
+        if (!footOk(q, s * 0.6, clip, pit ?? undefined)) continue;
         undergrowth(out, q, s, rnd, clip);
         break;
       }
@@ -1173,8 +1246,53 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
     if (!(globalThis as { __NO_PLANT_FOOT?: boolean }).__NO_PLANT_FOOT) foot(out, p, rnd, clip);
     return { kind: 'tree', x: p.x, z: p.z, r: Math.max(spread, 1.0), top: Math.max(top, 1), mb: out };
   };
-  for (const job of treeJobs) plants.push(growTree(job));
+  /**
+   * 平面図の木の記号（樹冠の円）。壁・塀にかぶらない大きさと位置にする。
+   * 壁ぎわの木は、3D でも枝を壁と反対の側へ張る。記号も、中心を壁から離れる向きへ寄せ（幹が記号の中に残る所まで）、
+   * それでも壁に届くなら半径を小さくする。輪郭はゆらぐ（最大 11%）ので、その分も見る
+   */
+  const symbolOf = (t: { x: number; z: number; r: number }, clip?: THREE.Vector2[]): { x: number; z: number; r: number } | undefined => {
+    const K = 1.12;
+    const GAP = 0.04;
+    if (clip) {
+      // 中庭の木: 中庭の壁の面まで
+      const n = nearestOnPolygon(t.x, t.z, clip);
+      const d = (n.inside ? n.d : 0) - 0.11;
+      return d >= t.r * K + GAP ? undefined : { x: t.x, z: t.z, r: Math.max(0.25, (d - GAP) / K) };
+    }
+    const c = V(t.x, 1.2, t.z);
+    let d = space.clearance(c);
+    if (d >= t.r * K + GAP) return undefined;
+    let moved = 0;
+    for (let k = 0; k < 4; k++) {
+      const step = Math.min(t.r * K + GAP - d, t.r * 0.5 - moved);
+      if (step < 0.01) break;
+      const aw = space.away(c);
+      if (aw.lengthSq() === 0) break;
+      c.addScaledVector(aw, step);
+      moved += step;
+      d = space.clearance(c);
+    }
+    return { x: c.x, z: c.z, r: Math.min(t.r, Math.max(0.25, (d - GAP) / K)) };
+  };
+  for (const job of treeJobs) {
+    const part = growTree(job);
+    // 形が何も出来なかった木（手で、部屋の中に置いた木など）は、3D にも平面図にも出さない
+    if (fitOn && part.mb.isEmpty()) {
+      const i = plan.trees.indexOf(job.mark);
+      if (i >= 0) plan.trees.splice(i, 1);
+      continue;
+    }
+    plants.push(part);
+  }
   for (const job of shrubJobs) plants.push(growShrub(job.p, job.s, job.clip));
+  // 外観のカメラ・夜の照明が見る木（根もとと枝張り）は今までどおり。平面図の記号だけ、壁にかぶらない形を足す
+  const siteTrees = plan.trees.map((t) => ({ x: t.x, z: t.z, r: t.r }));
+  if (fitOn)
+    for (const job of treeJobs) {
+      const sym = symbolOf(job.mark, job.clip);
+      if (sym) job.mark.sym = sym;
+    }
 
   // 傾斜地: 平らに配置した外構を地形に載せ、地面・道路・擁壁を作り直す
   let tl: ReturnType<typeof buildTerrainLandscape> | null = null;
@@ -1283,7 +1401,7 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
     trees,
     town,
     terrain: !!tl,
-    site: { min, max, roadDir: road, roadCenter, parking, fences, trees: plan.trees, ...(tl ? { groundAt: tl.height } : {}) },
+    site: { min, max, roadDir: road, roadCenter, parking, fences, trees: siteTrees, ...(tl ? { groundAt: tl.height } : {}) },
     plan,
   };
 }

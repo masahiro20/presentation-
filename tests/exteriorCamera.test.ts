@@ -159,7 +159,8 @@ describe('外構は、目の高さより高い塀を敷地の情報に残す', (
     const r = buildLandscape(meta(), { ...base, landscape: { ...base.landscape, fence: 'wood' } }, { roads: [{ side: 'bottom', source: 'manual', widthMm: 4000 }], bounds: {} });
     expect(r.site.fences!.length).toBeGreaterThan(0);
     for (const f of r.site.fences!) expect(f.top).toBeCloseTo(1.74, 2);
-    expect(r.site.trees).toBe(r.plan.trees);
+    // 庭木の根もとと枝張り（平面図の木と同じ位置。平面図の側は、壁ぎわの木に記号用の円 sym が付く）
+    expect(r.site.trees).toEqual(r.plan.trees.map((t) => ({ x: t.x, z: t.z, r: t.r })));
   });
 
   it('既定の外観（ジョリパット グレー）は、敷地の際に木の塀を立てない（御社スタッフの外観パースは、隣地との境に塀を描かない）', () => {

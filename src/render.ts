@@ -9,6 +9,7 @@ window.addEventListener('unhandledrejection', () => ((window as unknown as { __f
 import * as THREE from 'three';
 import { buildRenderJob } from './scene/renderJob';
 import { Viewer } from './scene/viewer';
+import type { Shot } from './scene/shots';
 import { auditEnvelope, type EnvelopeAudit } from './scene/selfCheck';
 import { DEFAULT_DESIGN, type DesignOptions } from './styles/presets';
 import { sunPosition, sunDirectionWorld, localDate } from './sun/solar';
@@ -18,6 +19,7 @@ import { renderStudio } from './scene/studio';
 import { loadHdri } from './scene/hdri';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { BuildingModel } from './core/types';
+import { designerNotes } from './core/planNotes';
 
 interface Payload {
   model: BuildingModel;
@@ -29,6 +31,10 @@ const src = params.get('src');
 if (!src) throw new Error('src（間取り JSON の URL）がありません');
 const payload = (await (await fetch(src)).json()) as Payload;
 if (!payload?.model?.floors?.length) throw new Error('JSON に model がありません');
+// お客様に出る絵と同じ見え方で撮る: 読み取りが足した注記・設計の作業メモ（社内向けの札）は、体験リンク（view.ts）と同じふるいで外す。
+// 社内の画面と同じ札を点検したいときだけ render.html?...&staff=1
+const staffView = params.get('staff') === '1';
+if (!staffView) for (const f of payload.model.floors) if (f.notes) f.notes = designerNotes(f);
 const design: DesignOptions = { ...DEFAULT_DESIGN, ...(payload.design ?? {}) };
 const viewer = new Viewer(document.getElementById('v')!, design);
 viewer.quality = 'high';
@@ -40,14 +46,33 @@ viewer.setModel(payload.model);
 (window as unknown as { __viewer: Viewer }).__viewer = viewer;
 const w = window as unknown as {
   __ready: boolean;
-  __shots: (aspect?: number) => { id: string; kind: string; title: string; caption: string; level: number | null; roomId: string | null }[];
+  __shots: (aspect?: number) => { id: string; kind: string; title: string; caption: string; level: number | null; roomId: string | null; subjects?: string[]; frame?: Record<string, number> }[];
   __renderShot: (id: string, W: number, H: number, grade: boolean) => Promise<string>;
 };
-w.__shots = (aspect = 16 / 9) => viewer.shots(aspect).map((s) => ({ id: s.id, kind: s.kind, title: s.title, caption: s.caption, level: s.level ?? null, roomId: s.roomId ?? null }));
+// 内観のカットには、画面の主役（subjects）と、画面に占める割合（frame: 窓の外・何も無い壁・家具…）も返す（点検で「何が写っているか」を数字で確かめる）
+w.__shots = (aspect = 16 / 9) =>
+  viewer.shots(aspect).map((s) => ({
+    id: s.id,
+    kind: s.kind,
+    title: s.title,
+    caption: s.caption,
+    level: s.level ?? null,
+    roomId: s.roomId ?? null,
+    ...(s.subjects ? { subjects: s.subjects } : {}),
+    ...(s.frame ? { frame: Object.fromEntries(Object.entries(s.frame).map(([k, v]) => [k, Math.round((v as number) * 100) / 100])) } : {}),
+  }));
+/**
+ * カットを当てる。札の出し方は、お客様に渡る絵（カット集の書き出し・提案資料の下絵）と同じにする:
+ * 輪切り・断面のカットは札なし、3D 間取り図は室名の札だけ（メモの札は 3D 間取り図では出ない）
+ */
+function applyForCustomer(s: Shot) {
+  viewer.setRoomLabels(staffView || !!s.plan);
+  viewer.applyShot(s);
+}
 w.__renderShot = async (id, W, H, grade) => {
   const s = viewer.shots(W / H).find((x) => x.id === id);
   if (!s) throw new Error(`カット ${id} がありません`);
-  viewer.applyShot(s);
+  applyForCustomer(s);
   await viewer.ensurePhotoSky();
   await new Promise((r) => setTimeout(r, 400));
   const url = await viewer.capture(W, H, 'image/png');
@@ -144,7 +169,7 @@ w.__renderShot = async (id, W, H, grade) => {
 (w as unknown as { __renderStudio: (id: string, W: number, H: number, exposure?: number) => Promise<string> }).__renderStudio = async (id, W, H, exposure) => {
   const s = viewer.shots(W / H).find((x) => x.id === id);
   if (!s) throw new Error(`カット ${id} がありません`);
-  viewer.applyShot(s);
+  applyForCustomer(s);
   await new Promise((r) => setTimeout(r, 300));
   return renderStudio(viewer, { width: W, height: H, interior: s.kind === 'interior', exposure });
 };

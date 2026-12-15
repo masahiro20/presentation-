@@ -116,6 +116,19 @@ if (params.get('norepair')) viewer.shotRepair = false;
 const shotImages: Record<string, ShotImageCheck> = {};
 (window as unknown as { __shotImages: Record<string, ShotImageCheck> }).__shotImages = shotImages;
 
+// 点検用: render.html?...&shotdebug=件数 で、内観のカット選びの途中経過（部屋ごとの候補の上位と、出せない理由）を window.__shotDebug に残す。
+// 名指しで確かめたい構図は &shotat=部屋id,x,z,向き(度);… で渡す
+const shotDebug = Number(params.get('shotdebug') ?? 0);
+if (shotDebug > 0) {
+  const at = (params.get('shotat') ?? '')
+    .split(';')
+    .filter(Boolean)
+    .map((q) => q.split(','))
+    .map(([roomId, x, z, yaw]) => ({ roomId, x: Number(x), z: Number(z), yaw: Number(yaw) }));
+  viewer.shotPickProbe = { keep: shotDebug, rooms: {}, at };
+  (window as unknown as { __shotDebug: unknown }).__shotDebug = viewer.shotPickProbe.rooms;
+}
+
 (window as unknown as { __viewer: Viewer }).__viewer = viewer;
 const w = window as unknown as {
   __ready: boolean;

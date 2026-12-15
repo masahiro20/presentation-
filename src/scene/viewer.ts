@@ -23,12 +23,13 @@ import { contactShadows } from './contactShadow';
 import { placeModels } from './models';
 import { distantTreeBand, outsideDistantBand } from './distant';
 import { hdriScreenTexture, loadHdri, type Hdri } from './hdri';
-import { exteriorShots, sectionShots, interiorShots, facadeWindows, type Shot } from './shots';
+import { exteriorShots, sectionShots, interiorShots, facadeWindows, type Shot, type ShotPickProbe } from './shots';
 import { applyShotPatches, declinedShotKey, planShotRepairs, recordShotRepairs, shotProbeOf, type ShotRepairPlan } from './shotRepair';
 import { isRepairDeclined } from '../core/repairLog';
 import type { RepairRecord } from '../core/repair';
-import { resetShotCost, shotCost, withBoxes, type FrameBox, type RayFn } from './shotFrame';
-import { bakeWorldTriangles, buildOccluder, buildOccluderFrom, externalHasVisibleMesh, occluderFromTriangles, type OccluderPart } from '../sun/analysis';
+import { resetShotCost, shotCost, withBoxes, type FrameBox } from './shotFrame';
+import { keyedRay, shotRayParts } from './shotRay';
+import { bakeWorldTriangles, buildOccluder, externalHasVisibleMesh, occluderFromTriangles } from '../sun/analysis';
 import { buildLandscape, planExteriorOf, type SiteInfo, type LandscapePlan } from './landscape';
 import { buildExteriorLights, windowPortals, type WindowPortal } from './interiorLights';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
@@ -620,6 +621,8 @@ export class Viewer {
    * 一覧づくりは画面を止めたまま走るので、遅くなっていないかを点検で見張る（時間は機械でぶれるので、本数で見る）
    */
   shotCost: (typeof shotCost & { ms: number; rebuilds: number }) | null = null;
+  /** 点検用: 内観のカット選びの途中経過を受け取る入れ物（点検用の撮影ページだけが入れる。ふだんは null = 何も記録しない） */
+  shotPickProbe: ShotPickProbe | null = null;
   /** 影の範囲の中心（PDF の建物と外部の建物の和）。fitShadow が決める */
   private shadowCenter: THREE.Vector3 | null = null;
   /** 外部の建物が PDF の建物に代わっている間、PDF 由来のグループを隠した */
@@ -3794,43 +3797,9 @@ export class Viewer {
       // 家具込みの BVH でレイキャストし、室内の見通しを評価（輪切り表示中でも通常の建物で評価する）。
       // 当たった物の材質（床・壁・天井・階段・家具の種類）も返せるように、メッシュ 1 つを 1 区分として焼き込む
       // （内観のカットを「画面に何が写るか」で選ぶ: shotFrame.ts）
-      const parts: OccluderPart[] = [];
-      const collect = (root: THREE.Object3D, prefix: string) =>
-        root.traverse((o) => {
-          if ((o as THREE.Mesh).isMesh) parts.push({ root: o, kind: `${prefix}:${(o.userData.matKey as string | undefined) ?? o.name ?? ''}` });
-        });
-      collect(this.groups.building, 'b');
-      collect(this.groups.roof, 'b');
-      if (this.design.furniture) collect(this.groups.furniture, 'f');
-      const occ = buildOccluderFrom(parts, (m, part) => m === part.root, { ancestors: false });
-      const index = occ.mesh.geometry.index;
-      const ranges = occ.ranges;
-      const keyOf = (faceIndex: number): string => {
-        const orig = index ? Math.floor(index.getX(faceIndex * 3) / 3) : faceIndex;
-        let lo = 0;
-        let hi = ranges.length - 1;
-        while (lo < hi) {
-          const mid = (lo + hi) >> 1;
-          if (orig >= ranges[mid].end) lo = mid + 1;
-          else hi = mid;
-        }
-        return ranges[lo]?.kind ?? '';
-      };
-      const ray = new THREE.Ray();
-      // far より先は探さない（目の前がふさがっているかを見るだけの短い光線は、近くの面だけ調べて済む）
-      const cast = (o: THREE.Vector3, d: THREE.Vector3, far: number) => {
-        ray.origin.copy(o);
-        ray.direction.copy(d);
-        return occ.bvh.raycastFirst(ray, THREE.DoubleSide, 0, far);
-      };
-      const fn: RayFn = (o, d, far) => {
-        const hit = cast(o, d, far);
-        return hit ? Math.min(far, hit.distance) : far;
-      };
-      fn.hit = (o, d, far) => {
-        const hit = cast(o, d, far);
-        return hit && hit.distance < far ? { dist: hit.distance, key: keyOf(hit.faceIndex ?? 0) } : { dist: far, key: '' };
-      };
+      const parts = [...shotRayParts(this.groups.building, 'b'), ...shotRayParts(this.groups.roof, 'b'), ...(this.design.furniture ? shotRayParts(this.groups.furniture, 'f') : [])];
+      const keyed = keyedRay(parts);
+      const fn = keyed.ray;
       // 観葉植物・室内の木の葉は光線に当たらない（影を落とさない薄い板）。葉の茂る範囲を箱にして、葉の中・葉のすぐ後ろから撮らないようにする
       const leafs = this.design.furniture ? leafBoxes(this.groups.furniture) : [];
       const outLeafs: FrameBox[] = [];
@@ -3846,9 +3815,9 @@ export class Viewer {
       if (x1 > x0) outLeafs.push(...leafBoxes(this.groups.landscape, (x, z) => x > x0 - 0.3 && x < x1 + 0.3 && z > z0 - 0.3 && z < z1 + 0.3));
       const rayFn = withBoxes(withBoxes(fn, leafs, 'f:l.leafSpray'), outLeafs, 'o:l.leaf');
       this.shotCache = { state: s, interiors: new Map() };
-      this.shotCache.interiors.set(aspect.toFixed(2), interiorShots(s.model, s.meta, s.occupancy, aspect, rayFn));
+      this.shotCache.interiors.set(aspect.toFixed(2), interiorShots(s.model, s.meta, s.occupancy, aspect, rayFn, this.shotPickProbe ?? undefined));
       this.shotCost = { ...shotCost, ms: Math.round(performance.now() - t0), rebuilds: (this.shotCost?.rebuilds ?? 0) + 1 };
-      occ.mesh.geometry.dispose();
+      keyed.dispose();
     }
     const key = aspect.toFixed(2);
     if (!this.shotCache.interiors.has(key)) {

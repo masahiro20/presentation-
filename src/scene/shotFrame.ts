@@ -32,6 +32,8 @@ export interface FrameBox {
   cls: FurnClass;
   /** レンジフード（頭の上の物。目の高さをふさぐ物には数えない） */
   hood?: boolean;
+  /** 便器・浴槽など、トイレ・浴室の中の器具。どの部屋のカットにも写さない（戸が無い・開いているトイレが、居間のカットの奥に写ることがある） */
+  sanitary?: boolean;
 }
 
 /** fit = キッチン・収納・洗面などの設備と造作、seat = ソファ・椅子の張地、wood = 食卓・机・棚などの木の家具 */
@@ -82,6 +84,13 @@ export interface FrameScene {
   own?: THREE.Vector2[];
   /** カメラを置く部屋の形（外構の木の枝葉が、部屋の外に見えているのか・部屋の中まで出ているのかを見分ける） */
   room?: THREE.Vector2[];
+  /**
+   * ベッドの範囲（寝具の箱を、枠・ヘッドボードの分だけ広げたもの）。3D から作った光線がこの中の家具に当たったら、材質が木・白でもベッドに数える
+   * （ベッドの木枠が「食卓・机・棚」、白い枕が「キッチン・造作」に数えられていた）
+   */
+  beds?: FrameBox[];
+  /** この階のトイレ・浴室の区画。3D から作った光線が、この中の器具（家具の材質）に当たったら「便器・浴槽が写る」 */
+  sanitaryRooms?: THREE.Vector2[][];
   /** その階の、空に開いた区画（中庭・1 階の吹抜の印）。部屋の形の中に入れ子になっていても、ここの木は外の木 */
   outdoor?: THREE.Vector2[][];
 }
@@ -109,6 +118,8 @@ export interface FrameStats {
   tv: number;
   green: number;
   stairs: number;
+  /** 階段のうち、カメラから 2.4m 以内の分（昇り口のすぐ前・階段のすぐ横から見た、段板・側板の大写し） */
+  stairsNear: number;
   /** 吹抜（上へ・下へ抜ける視線） */
   open: number;
   /** 玄関戸 */
@@ -131,6 +142,18 @@ export interface FrameStats {
   foreAll: number;
   /** 目の高さ（床から 0.9〜1.7m）をふさぐ、1.6m 以内の家具 */
   block: number;
+  /**
+   * 便器・浴槽（トイレ・浴室の中の器具）が写っている割合。少しでも写れば出せない。
+   * 格子の光線の間に落ちる小さな写り込みも拾うように、器具の箱を狙った光線でも確かめる（見えていれば、最低でも 1 マス分）
+   */
+  sanitary: number;
+  /** 画面の真ん中の 1/3（左右方向）のうち、主役（家具・窓の外・階段・吹抜・玄関戸・アクセントの壁）が占める割合（0〜1。その 1/3 の中での割合） */
+  mid: number;
+  /**
+   * 下の縁から上へ続く、手前（2.6m 以内）の家具のかたまりが画面に占める割合。
+   * cut（下の縁の行だけ）と違い、切れた家具が画面のどれだけを埋めているかが分かる（掛け布団が画面の下半分を占める寝室、食卓のすぐ後ろからの絵）
+   */
+  crop: number;
   /** 画面の真ん中の帯（目の高さ）の見通しの平均（m。8m で頭打ち） */
   depth: number;
   /** 画面の左端・右端の列の、壁までの距離の平均（m。正対の左右対称を測る） */
@@ -147,6 +170,8 @@ const FAR = 40;
 export const shotCost = {
   /** 画面の内訳を数えるために飛ばした光線の本数 */
   rays: 0,
+  /** そのうち、格子ではなく物を狙って飛ばした本数（細い高窓・便器と浴槽の箱） */
+  aimed: 0,
   /** 内訳を数えた構図の数（途中で見切ったものを含む） */
   frames: 0,
   /** そのうち、途中で「出せない」と決まって見切った数 */
@@ -339,6 +364,8 @@ export function frameStatsUnless(goal: FrameGoal, sc: FrameScene, pos: THREE.Vec
 }
 
 interface FailLimits {
+  /** 便器・浴槽は 1 本でも当たれば出せない */
+  sanitary: number;
   nearWall: number;
   block: number;
   win: number;
@@ -353,8 +380,9 @@ interface FailLimits {
  */
 export function sureFailLimits(goal: FrameGoal): FailLimits {
   const entry = goal === 'entry';
+  const atrium = goal === 'atrium';
   // 何も無い壁は、主役がどれだけ写っていても 0.55 + 0.13 を超えたら落ちる
-  return { nearWall: entry ? 0.12 : 0.2, block: 0.07, win: 0.58, foreAll: 0.36, glass: 0.3, wall: entry ? 0.45 : 0.55 + 0.13 };
+  return { sanitary: 0, nearWall: entry || atrium ? 0.12 : 0.2, block: 0.07, win: 0.58, foreAll: 0.36, glass: 0.3, wall: entry ? 0.45 : atrium ? 0.55 : 0.55 + 0.13 };
 }
 
 /** 画面の内訳を数える作業用の入れ物（1 本ごとの小数の足し分。行の順を変えて飛ばしても、足す順は上の行からにするため） */
@@ -367,7 +395,7 @@ function scanFrame(sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector3, tilt:
   const tanV = Math.tan((vfov * Math.PI) / 360);
   const tanH = tanV * aspect;
   const right = new THREE.Vector3(-dir.z, 0, dir.x);
-  const st: FrameStats = { win: 0, wall: 0, graze: 0, nearWall: 0, sideWall: 0, floor: 0, ceil: 0, furn: 0, fit: 0, seat: 0, bed: 0, wood: 0, tv: 0, green: 0, stairs: 0, open: 0, door: 0, beyond: 0, glass: 0, accent: 0, fore: 0, furnDist: 0, furnW: 0, cut: 0, foreAll: 0, block: 0, depth: 0, left: 0, right: 0 };
+  const st: FrameStats = { win: 0, wall: 0, graze: 0, nearWall: 0, sideWall: 0, floor: 0, ceil: 0, furn: 0, fit: 0, seat: 0, bed: 0, wood: 0, tv: 0, green: 0, stairs: 0, stairsNear: 0, open: 0, door: 0, beyond: 0, glass: 0, accent: 0, fore: 0, furnDist: 0, furnW: 0, cut: 0, foreAll: 0, block: 0, sanitary: 0, mid: 0, crop: 0, depth: 0, left: 0, right: 0 };
   const d = new THREE.Vector3();
   let furnDistSum = 0;
   let cutN = 0;
@@ -379,6 +407,10 @@ function scanFrame(sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector3, tilt:
   let leftSum = 0;
   let rightSum = 0;
   let edgeN = 0;
+  let midN = 0;
+  let midS = 0;
+  // 便器・浴槽の箱（この立ち位置から 12m 以内）
+  const sans = sc.boxes.filter((b) => b.sanitary && Math.max(b.minX - pos.x, pos.x - b.maxX, b.minZ - pos.z, pos.z - b.maxZ) < 12);
   // カメラの位置で一度だけ: 視線が届きうる箱（8m 以内）に絞る（距離だけの光線のときに使う）
   const boxes = sc.ray.hit ? [] : sc.boxes.filter((b) => Math.max(b.minX - pos.x, pos.x - b.maxX, b.minZ - pos.z, pos.z - b.maxZ) < 9);
   // すぐ手前の戸だけ見る
@@ -423,6 +455,7 @@ function scanFrame(sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector3, tilt:
   const maxFore = lim ? over(lim.foreAll) : Infinity;
   const maxGlass = lim ? over(lim.glass) : Infinity;
   const maxWall = lim ? over(lim.wall) : Infinity;
+  const maxSan = lim ? over(lim.sanitary) : Infinity;
   shotCost.frames++;
   {
     for (const ri of seq) {
@@ -452,11 +485,18 @@ function scanFrame(sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector3, tilt:
       const third = sx < -1 / 3 ? -1 : sx > 1 / 3 ? 1 : 0;
       let dist = hit;
       let nearSide = false;
+      /** この光線が主役（家具・窓の外・階段・吹抜・玄関戸・アクセントの壁）に当たったか */
+      let subj = false;
       // 当たった点の高さ（浅い角度の視線は、床の仕上げの厚み 1〜2cm の違いで距離が大きく変わるので、距離ではなく高さで床・天井を見分ける）
       const hy = pos.y + d.y * hit;
       const hx = pos.x + d.x * hit;
       const hz = pos.z + d.z * hit;
-      const furn = (cls: FurnClass, t: number, top: number, hood = false) => {
+      const furn = (cls: FurnClass, t: number, top: number, hood = false, sanitary = false) => {
+        // トイレ・浴室の器具は、主役にも手前の家具にも数えない（写っていること自体が出せない理由）
+        if (sanitary) {
+          st.sanitary++;
+          return;
+        }
         if (sc.own && t > 1.5) {
           const fx = pos.x + d.x * t;
           const fz = pos.z + d.z * t;
@@ -466,6 +506,7 @@ function scanFrame(sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector3, tilt:
           }
         }
         st.furn++;
+        subj = true;
         furnDistOf[ri] = Math.min(t, 8);
         furnWOf[ri] = Math.max(0.2, Math.min(1, (t - 0.7) / 1.8));
         if (iy === ny - 1 && t < 2.2) cutN++;
@@ -502,6 +543,7 @@ function scanFrame(sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector3, tilt:
         }
         dist = Math.max(hit, 8);
         st.win++;
+        subj = true;
       };
       /**
        * 階段・玄関戸・アクセントの壁は見せ場だが、カメラのすぐ横・すぐ前で目の高さをふさぐと、壁に張り付いたのと同じ絵になる
@@ -522,26 +564,34 @@ function scanFrame(sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector3, tilt:
           // 枝葉の範囲は 0.3m の升目なので、窓の際に掛かる升目（壁から 0.45m まで）は外の木として扱う
           dist = Math.max(hit, 8);
           st.win++;
+          subj = true;
         } else if (KEY_FURN.test(key) && hy - sc.floorY >= 0.03) {
-          furn(furnClass(key), hit, hy - sc.floorY, /hood/i.test(key));
+          let cls = furnClass(key);
+          if (cls !== 'bed' && cls !== 'green' && sc.beds?.some((b) => hx > b.minX && hx < b.maxX && hz > b.minZ && hz < b.maxZ && hy < b.y1)) cls = 'bed';
+          furn(cls, hit, hy - sc.floorY, /hood/i.test(key), key.startsWith('f:') && !!sc.sanitaryRooms?.some((r) => inPoly(hx, hz, r)));
         } else if (hy < sc.floorY - 0.3 || hy > sc.ceilY + 0.3) {
           // 下の階・上の階まで視線が抜けている（吹抜・階段の口）
           st.open++;
+          subj = true;
         } else if (KEY_FLOOR.test(key)) st.floor++;
         else if (KEY_CEIL.test(key)) st.ceil++;
         else if (KEY_STAIRS.test(key)) {
           st.stairs++;
+          if (hit < STAIRS_NEAR) st.stairsNear++;
+          subj = true;
           nearSolid();
         }
         // 建物の側の木（造り付けの棚・カウンター）は造作
         else if (key === 'b:f.wood') furn('wood', hit, hy - sc.floorY);
         else if (key === 'b:ext.door' || (sc.entry && Math.hypot(hx - sc.entry.x, hz - sc.entry.z) < sc.entry.r && hy - sc.floorY < 2.3)) {
           st.door++;
+          subj = true;
           nearSolid();
         }
         // アクセントの壁（石目・タイル）は、何も無い壁には数えない
         else if (key === 'b:int.accent') {
           st.accent++;
+          subj = true;
           nearSolid();
         } else wall();
       } else {
@@ -560,7 +610,7 @@ function scanFrame(sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector3, tilt:
         }
         if (box && tBox <= hit + 0.06 && tBox <= tFloor + 0.02 && tBox <= tCeil + 0.02) {
           dist = tBox;
-          furn(box.cls, tBox, box.y1 - sc.floorY, !!box.hood);
+          furn(box.cls, tBox, box.y1 - sc.floorY, !!box.hood, !!box.sanitary);
         } else if (tWin <= hit + 0.08 && tWin < tFloor && tWin < tCeil) {
           // 距離だけの光線は、窓のある壁で止まる（窓の所で壁に当たる = 窓を見ている）
           win();
@@ -571,35 +621,46 @@ function scanFrame(sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector3, tilt:
           dist = tFloor;
           if (hy < sc.floorY - 0.3 && sc.floorHoles.some((h) => inPoly(fx, fz, h))) {
             st.open++;
+            subj = true;
             dist = hit;
-          } else if (sc.stairs.some((r) => fx > r.minX && fx < r.maxX && fz > r.minZ && fz < r.maxZ)) st.stairs++;
-          else st.floor++;
+          } else if (sc.stairs.some((r) => fx > r.minX && fx < r.maxX && fz > r.minZ && fz < r.maxZ)) {
+            st.stairs++;
+            if (tFloor < STAIRS_NEAR) st.stairsNear++;
+            subj = true;
+          } else st.floor++;
         } else if (d.y > 0 && hy >= sc.ceilY - 0.08) {
           const cx = pos.x + d.x * tCeil;
           const cz = pos.z + d.z * tCeil;
           dist = tCeil;
           if (hy > sc.ceilY + 0.3 && sc.ceilHoles.some((h) => inPoly(cx, cz, h))) {
             st.open++;
+            subj = true;
             dist = hit;
           } else st.ceil++;
         } else if (sc.stairs.some((r) => hx > r.minX + 0.06 && hx < r.maxX - 0.06 && hz > r.minZ + 0.06 && hz < r.maxZ - 0.06)) {
           st.stairs++;
+          if (hit < STAIRS_NEAR) st.stairsNear++;
+          subj = true;
           nearSolid();
         } else if (sc.entry && Math.hypot(hx - sc.entry.x, hz - sc.entry.z) < sc.entry.r && hy - sc.floorY < 2.3) {
           st.door++;
+          subj = true;
           nearSolid();
         } else wall();
       }
       if (third !== 0) {
         sideN++;
         if (nearSide) third < 0 ? sideL++ : sideR++;
+      } else {
+        midN++;
+        if (subj) midS++;
       }
       if (eyeBand) {
         depthOf[ri] = Math.min(dist, 8);
         depthN++;
         if (ix === 0) edgeN++;
       }
-      if (lim && (st.nearWall >= maxNear || st.block >= maxBlock || st.win >= maxWin || st.foreAll >= maxFore || st.glass >= maxGlass || st.wall >= maxWall)) {
+      if (lim && (st.nearWall >= maxNear || st.block >= maxBlock || st.win >= maxWin || st.foreAll >= maxFore || st.glass >= maxGlass || st.wall >= maxWall || st.sanitary >= maxSan)) {
         shotCost.gaveUp++;
         return null;
       }
@@ -614,10 +675,24 @@ function scanFrame(sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector3, tilt:
     leftSum += depthOf[iy * nx];
     rightSum += depthOf[iy * nx + nx - 1];
   }
+  // 下の縁から上へ続く、手前の家具のかたまり（列ごとに、下の行から家具が途切れるまで）
+  let cropN = 0;
+  for (let ix = 0; ix < nx; ix++) {
+    for (let iy = ny - 1; iy >= 0; iy--) {
+      const t = furnDistOf[iy * nx + ix];
+      if (!(t > 0 && t < 2.6)) break;
+      cropN++;
+    }
+  }
+  st.crop = cropN / n;
+  st.mid = midN ? midS / midN : 0;
+  // 便器・浴槽: 格子の光線の間に落ちていても、箱を狙った光線が届けば「写っている」。
+  // 狙うのは、細かい格子で数えるときだけ（選ばれるカットは、どれも細かい格子で数え直す。粗い格子は見直す順を決めるだけなので、狙う光線を使わない）
+  if (!st.sanitary && ny >= 8 && sans.length && sanitarySeen(sc, sans, pos, dir, right, tilt, tanH, tanV)) st.sanitary = 1;
   st.furnDist = st.furn ? furnDistSum / st.furn : 0;
   st.furnW /= n;
   st.cut = cutN / nx;
-  for (const k of ['win', 'wall', 'graze', 'nearWall', 'floor', 'ceil', 'furn', 'fit', 'seat', 'bed', 'wood', 'tv', 'green', 'stairs', 'open', 'door', 'beyond', 'glass', 'accent', 'fore', 'foreAll', 'block'] as const) st[k] /= n;
+  for (const k of ['win', 'wall', 'graze', 'nearWall', 'floor', 'ceil', 'furn', 'fit', 'seat', 'bed', 'wood', 'tv', 'green', 'stairs', 'stairsNear', 'open', 'door', 'beyond', 'glass', 'accent', 'fore', 'foreAll', 'block', 'sanitary'] as const) st[k] /= n;
   st.sideWall = sideN ? Math.max(sideL, sideR) / (sideN / 2) : 0;
   st.depth = depthN ? depthSum / depthN : 0;
   st.left = edgeN ? leftSum / edgeN : 0;
@@ -625,8 +700,96 @@ function scanFrame(sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector3, tilt:
   return st;
 }
 
-/** 採点の目的（部屋の種類）。主役に数える物が違う */
-export type FrameGoal = 'ldk' | 'bedroom' | 'study' | 'entry' | 'room';
+/**
+ * 横長の高窓・細い窓が画面に占める割合を、窓の形から求める。
+ * 格子の光線は行の間が空いているので（細かい格子でも、3.5m 先で縦に約 0.5m おき）、高さ 0.5m ほどの高窓は、行の間に落ちて
+ * 「窓が写っていない」と数えられることがある。見かけの高さが格子の 2 行に満たない窓だけ、窓を横に 4 つに割った真ん中へ光線を飛ばし、
+ * 届いた分の見かけの面積を足す（大きな窓は格子で数えた値のほうが確か）。真横からなめる窓・すぐ横の窓は、格子と同じ決まりで数えない
+ */
+export function thinWindowShare(sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector3, tilt: number, vfov: number, aspect: number, ny = 9): number {
+  const tanV = Math.tan((vfov * Math.PI) / 360);
+  const tanH = tanV * aspect;
+  const rx = -dir.z;
+  const rz = dir.x;
+  const d = new THREE.Vector3();
+  let sum = 0;
+  for (const w of sc.wins) {
+    const mx = (w.ax + w.bx) / 2;
+    const mz = (w.az + w.bz) / 2;
+    const dm = (mx - pos.x) * dir.x + (mz - pos.z) * dir.z;
+    if (dm < 1.1 || dm > 12) continue;
+    // 見かけの高さ（画面の縦に対する割合）が、格子の 2 行より大きい窓は、格子に任せる
+    const hShare = (w.y1 - w.y0) / dm / (2 * tanV);
+    if (hShare >= 2 / ny) continue;
+    const len = Math.hypot(w.bx - w.ax, w.bz - w.az);
+    const y = (w.y0 + w.y1) / 2;
+    for (let k = 0; k < 4; k++) {
+      const t = (k + 0.5) / 4;
+      d.set(w.ax + (w.bx - w.ax) * t - pos.x, y - pos.y, w.az + (w.bz - w.az) * t - pos.z);
+      const depth = d.x * dir.x + d.z * dir.z;
+      if (depth < 1.1) continue;
+      const sx = (d.x * rx + d.z * rz) / depth / tanH;
+      const sy = (d.y / depth - tilt) / tanV;
+      if (Math.abs(sx) > 1 || Math.abs(sy) > 1) continue;
+      const L = d.length();
+      d.multiplyScalar(1 / L);
+      const g = winGrazing(d, w);
+      if (g < 0.34) continue;
+      shotCost.rays++;
+      shotCost.aimed++;
+      if (sc.ray(pos, d, FAR) < L - 0.1) continue;
+      // 小片（幅 len/4 × 高さ）の見かけの面積。斜めに見るほど幅が縮む
+      sum += (((len / 4) * g) / depth / (2 * tanH)) * Math.min(1, (w.y1 - w.y0) / depth / (2 * tanV));
+    }
+  }
+  return Math.min(1, sum);
+}
+
+/**
+ * 便器・浴槽の箱が、この構図に写っているか。箱の天面の真ん中と 4 隅（少し内側）を狙って光線を飛ばし、
+ * 画面の中にあって、途中で何にもさえぎられずに届けば写っている（遠くの小さな写り込みは、格子の光線の間に落ちる）
+ */
+function sanitarySeen(sc: FrameScene, sans: FrameBox[], pos: THREE.Vector3, dir: THREE.Vector3, right: THREE.Vector3, tilt: number, tanH: number, tanV: number): boolean {
+  const d = new THREE.Vector3();
+  for (const b of sans) {
+    const cx = (b.minX + b.maxX) / 2;
+    const cz = (b.minZ + b.maxZ) / 2;
+    const ex = (b.maxX - b.minX) * 0.35;
+    const ez = (b.maxZ - b.minZ) * 0.35;
+    const y = b.y1 - 0.02;
+    for (const [x, z] of [
+      [cx, cz],
+      [cx - ex, cz - ez],
+      [cx + ex, cz - ez],
+      [cx - ex, cz + ez],
+      [cx + ex, cz + ez],
+    ]) {
+      d.set(x - pos.x, y - pos.y, z - pos.z);
+      const depth = d.x * dir.x + d.z * dir.z;
+      if (depth < 0.3) continue;
+      const sx = (d.x * right.x + d.z * right.z) / depth / tanH;
+      const sy = (d.y / depth - tilt) / tanV;
+      if (Math.abs(sx) > 1 || Math.abs(sy) > 1) continue;
+      const L = d.length();
+      d.multiplyScalar(1 / L);
+      shotCost.rays++;
+      shotCost.aimed++;
+      if (sc.ray.hit) {
+        if (sc.ray.hit(pos, d, FAR).dist >= L - 0.12) return true;
+      } else {
+        if (sc.ray(pos, d, FAR) < L - 0.12) continue;
+        if (!sc.boxes.some((o) => !o.sanitary && rayBox(pos, d, o) < L - 0.12)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** 階段がこれより近い（m）と「大写し」に数える（FrameStats.stairsNear） */
+const STAIRS_NEAR = 2.4;
+
+/** 採点の目的（部屋の種類）。主役に数える物が違う。atrium = 吹抜に面したホールから、吹抜を見下ろすカット */
+export type FrameGoal = 'ldk' | 'bedroom' | 'study' | 'entry' | 'atrium' | 'room';
 
 export interface FrameRating {
   /** 高いほど良い構図 */
@@ -675,20 +838,28 @@ export function rateFrame(st: FrameStats, goal: FrameGoal): FrameRating {
   const fail = (s: string) => {
     if (!why) why = s;
   };
+  if (st.sanitary > 0) fail('便器・浴槽が写る');
   if (content < 0.1) fail('主役なし');
   // 小さな部屋は壁が多くなる。主役がしっかり写っていれば、壁は 7 割近くまで許す
   if (st.wall > 0.55 + Math.min(0.13, Math.max(0, content - 0.15) * 0.9)) fail('何も無い壁が大半');
   if (st.nearWall > 0.2) fail('壁に張り付き');
-  if (st.sideWall > 0.85 && st.wall > 0.4) fail('画面の片側が壁');
+  // 画面の左右どちらかの 1/3 の半分より多くを、近い壁（2m 以内）が占め、何も無い壁が全体の 4 割を超える絵（壁のへりで片側が埋まり、主役が細いすき間に押し込まれる）
+  if (st.sideWall > 0.5 && st.wall > 0.4) fail('画面の片側が壁');
   if (st.block > 0.07) fail('目の高さをふさぐ物');
   if (st.win > 0.58) fail('窓の外だけ');
   if (st.foreAll > 0.36) fail('手前の家具が画面を埋める');
   if (st.depth < 1.7) fail('見通しが無い');
+  // すぐ目の前（2.4m 以内）の階段が画面を占める絵は、段板・側板の大写しになる（階段は、一歩引いて全体が見える所から撮る）。
+  // 玄関〜ホールは階段が主役なので 1 割まで、ほかの部屋は 2 割まで
+  if (st.stairsNear > (goal === 'entry' ? 0.1 : 0.2)) fail('階段が近すぎる');
   // すぐ手前の閉じたガラス戸ごしの絵は出さない（戸の框が画面を割り、向こうがかすむ。写真なら、戸を開けるか、戸の向こうへ進んで撮る）
   if (st.glass > 0.3) fail('ガラス戸ごし');
   // 寝室の布（掛け布団・枕）はベッド
   if (goal === 'bedroom' && st.bed + st.seat < 0.04) fail('ベッドが写らない');
-  if (goal === 'bedroom' && st.cut > 0.8) fail('ベッドが下の縁で切れる');
+  // ベッドのすぐ後ろ・真上から撮ると、掛け布団が画面の下半分を埋める（下の縁から続く手前の家具が 2 割超、または横幅の 6 割超が下の縁で切れる）
+  if (goal === 'bedroom' && (st.cut > 0.6 || st.crop > 0.2)) fail('ベッドが下の縁で切れる');
+  // 窓の写らない寝室は、壁が半分を超えたら出さない（ベッドと壁だけの絵は、部屋の良さが伝わらない）
+  if (goal === 'bedroom' && st.win < 0.02 && st.wall > 0.5) fail('窓が無く壁が大半');
   if (goal === 'study' && st.wood < 0.03) fail('机が写らない');
   if (goal === 'ldk' && st.furnW < 0.03) fail('家具が写らない');
   // 玄関〜ホールは、階段・吹抜・造作（下足入れ・カウンター）・アクセントの壁のどれかが見えること。窓だけなら、奥行きのある見通しが要る
@@ -697,20 +868,33 @@ export function rateFrame(st: FrameStats, goal: FrameGoal): FrameRating {
   if (goal === 'entry' && st.wall > 0.45) fail('何も無い壁が大半');
   if (goal === 'entry' && st.nearWall > 0.12) fail('壁に張り付き');
   if (goal === 'entry' && st.depth < 2.2) fail('見通しが無い');
-  if (goal === 'bedroom') score += Math.min(st.furnW, 0.2) * 8 + Math.min(st.win, 0.12) * 8;
+  // 吹抜を見下ろすホール: 吹抜（下の階・上の空間）が画面の 1 割以上に写り、壁が半分強まで・すぐ横の壁が 12% まで
+  if (goal === 'atrium' && st.open < 0.1) fail('吹抜が写らない');
+  if (goal === 'atrium' && st.wall > 0.55) fail('何も無い壁が大半');
+  if (goal === 'atrium' && st.nearWall > 0.12) fail('壁に張り付き');
+  if (goal === 'bedroom') score += Math.min(st.furnW, 0.2) * 8 + Math.min(st.win, 0.12) * 8 - Math.max(0, st.crop - 0.1) * 10;
+  // 個室は、画面の真ん中 1/3 に主役（ベッド・机・窓）がある絵を選ぶ（主役が左右の端に寄って、真ん中が何も無い壁の絵にしない）
+  if (goal === 'bedroom' || goal === 'study' || goal === 'room') score += Math.min(st.mid, 0.5) * 2;
+  if (goal === 'entry') score -= st.stairsNear * 8;
+  if (goal === 'atrium') score += Math.min(st.open, 0.3) * 14 + Math.min(st.win, 0.15) * 6;
   if (goal === 'study') score += Math.min(st.wood, 0.15) * 8;
   if (goal === 'entry') score += Math.min(st.stairs + st.open, 0.2) * 14 + Math.min(st.fit + st.wood, 0.15) * 6 + Math.min(st.door, 0.08) * 4;
   return { score, ok: !why, why, content };
 }
 
-/** 画面の主役（割合の大きい順。点検・説明文用の言葉） */
-export function frameSubjects(st: FrameStats): string[] {
+/**
+ * 画面の主役（割合の大きい順。点検・説明文用の言葉）。
+ * @param place 部屋の種類。寝室の布（掛け布団・枕・ヘッドボードの張り地）はベッド、寝室と個室の白い造作は収納、木の物は机・棚と呼ぶ
+ *   （寝室のカットの主役が「キッチン・造作」「食卓・机・棚」「ソファ・椅子」にならないように）
+ */
+export function frameSubjects(st: FrameStats, place: 'living' | 'bedroom' | 'other' = 'living'): string[] {
+  const bedroom = place === 'bedroom';
   const list: [string, number][] = [
     ['窓の外', st.win],
-    ['キッチン・造作', st.fit],
-    ['ソファ・椅子', st.seat],
-    ['食卓・机・棚', st.wood],
-    ['ベッド', st.bed],
+    [place === 'living' ? 'キッチン・造作' : '造作・収納', st.fit],
+    ['ソファ・椅子', bedroom ? 0 : st.seat],
+    [place === 'living' ? '食卓・机・棚' : '机・棚', st.wood],
+    ['ベッド', st.bed + (bedroom ? st.seat : 0)],
     ['テレビ', st.tv * 2],
     ['階段', st.stairs],
     ['吹抜', st.open],

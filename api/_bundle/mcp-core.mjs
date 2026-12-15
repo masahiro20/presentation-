@@ -28505,6 +28505,10 @@ function effectiveOpening(o, ceilingHeight, spec) {
 * 単位: m。平面 (x, y[下向き]) → ワールド (X = x, Z = y)、Y が上。
 */
 var MM = .001;
+/** 庇の下の面（軒天）の材料の鍵。内装の木と同じ色の板（materials.ts） */
+var CANOPY_SOFFIT_KEY = "ext.canopy:soffit";
+/** ポーチの天井の材料の鍵。内装の木と同じ色の板（materials.ts） */
+var PORCH_SOFFIT_KEY = "ext.soffit:porch";
 /** 建具など別部品の MeshBuilder にも同じ切断面を掛ける */
 var partClip = null;
 /** 木の見切り（BuildOptions.woodTrim）。buildBuilding の始めに決める */
@@ -29057,10 +29061,11 @@ function buildBuilding(model, opts) {
 				...o,
 				...effectiveOpening(o, f.ceilingHeight, spec)
 			})).sort((a, b) => a.t0 - b.t0);
-			pieces.push(...splitAtVoid(f, w0, ops0).flatMap((p) => splitAtBalcony(f, p.w, p.ops)));
+			pieces.push(...splitAtVoid(f, w0, ops0).flatMap((p) => splitAtBalcony(f, p.w, p.ops)).flatMap((p) => splitAtAccentRoom(f, p.w, p.ops)));
 		}
+		const accentSides = accentFacesOf(f, pieces, (opts.accentHints ?? []).filter((h) => h.level === f.level));
 		for (const { w, ops } of pieces) {
-			buildWall(mb, f, w, ops, fl, top, w.accent ?? (!!ext.accent && (ext.accentRule === "upper" && f.level >= 2 || ext.accentRule === "lower" && f.level === 1 || ext.accentRule === "entrance" && w.exterior && isEntranceColumn(w, entranceRanges))) ? "ext.accent" : "ext.wall", isTop, spec);
+			buildWall(mb, f, w, ops, fl, top, w.accent ?? (!!ext.accent && (ext.accentRule === "upper" && f.level >= 2 || ext.accentRule === "lower" && f.level === 1 || ext.accentRule === "entrance" && w.exterior && isEntranceColumn(w, entranceRanges))) ? "ext.accent" : "ext.wall", isTop, spec, accentSides.get(w));
 			for (const o of ops) buildOpening(mb, f, w, o, fl, meta, spec, upperOutlinesOf(model, f));
 		}
 		buildVoidGuardsOnOpenEdges(mb, f, fl, spec);
@@ -29164,7 +29169,7 @@ function buildBuilding(model, opts) {
 					}], above), top - .25, false);
 					continue;
 				}
-				emitFlat(mb, "ext.soffit", r.polygon, [], top - (upper ? .25 : .02), false);
+				emitFlat(mb, r.type === "porch" ? PORCH_SOFFIT_KEY : "ext.soffit", r.polygon, [], top - (upper ? .25 : .02), false);
 				continue;
 			}
 			emitFlat(mb, MAIN_CEILING_ROOMS.has(r.type) ? "int.ceilingMain" : "int.ceiling", r.polygon, ceilVoids, fl + roomCeilingMm(f, r) * MM, false, ceilExact);
@@ -30211,6 +30216,79 @@ function splitAtBalcony(f, w, ops) {
 	return merged.filter((r) => r.b - r.a > 20).map((r) => sub(r.a, r.b));
 }
 /**
+* 1 本の間仕切り壁が LDK・居間と隣の部屋にまたがっているとき、LDK・居間に面する区間（開口なし・2.2m 超）を切り出す。
+* アクセントの面を部屋の入隅で止めるため。切らないと、隣の収納の中まで同じ石・タイルが続くか、
+* 「部屋に面していない所がある」として候補から外れて、その部屋のアクセントが 0 面になる（提案図の 1 階: LDK と収納の間仕切りが 1 本で読めていた）
+*/
+function splitAtAccentRoom(f, w, ops) {
+	const whole = [{
+		w,
+		ops
+	}];
+	if (w.exterior || w.arc || isArcChord(w) || w.accent !== void 0 || w.topMm != null && w.topMm < 1800) return whole;
+	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+	if (L < ACCENT_MIN_MM + 300) return whole;
+	const ux = (w.b.x - w.a.x) / L;
+	const uy = (w.b.y - w.a.y) / L;
+	const off = w.thickness / 2 + 80;
+	const step = 50;
+	const cuts = /* @__PURE__ */ new Set();
+	for (const sign of [1, -1]) {
+		const runs = [];
+		for (let s = step / 2; s < L; s += step) {
+			const r = roomAt(f, w.a.x + ux * s - uy * sign * off, w.a.y + uy * s + ux * sign * off);
+			const last = runs[runs.length - 1];
+			if (last && last.r === r) last.b = Math.min(L, s + step / 2);
+			else runs.push({
+				a: s - step / 2,
+				b: Math.min(L, s + step / 2),
+				r
+			});
+		}
+		for (const run of runs) {
+			if (!run.r || run.r.type !== "ldk" && run.r.type !== "living") continue;
+			if (run.b - run.a <= ACCENT_MIN_MM) continue;
+			if (run.a < 100 && run.b > L - 100) continue;
+			if (ops.some((o) => o.t1 > run.a + 1 && o.t0 < run.b - 1)) continue;
+			if (run.a >= 100) cuts.add(run.a);
+			if (run.b <= L - 100) cuts.add(run.b);
+		}
+	}
+	if (!cuts.size) return whole;
+	const ts = [
+		0,
+		...[...cuts].sort((p, q) => p - q),
+		L
+	];
+	const out = [];
+	for (let i = 0; i + 1 < ts.length; i++) {
+		const a = ts[i];
+		const b = ts[i + 1];
+		if (b - a < 20) continue;
+		out.push({
+			w: {
+				...w,
+				a: {
+					x: w.a.x + ux * a,
+					y: w.a.y + uy * a
+				},
+				b: {
+					x: w.a.x + ux * b,
+					y: w.a.y + uy * b
+				},
+				joinedA: a > 0 ? true : w.joinedA,
+				joinedB: b < L ? true : w.joinedB
+			},
+			ops: ops.filter((o) => (o.t0 + o.t1) / 2 >= a && (o.t0 + o.t1) / 2 < b).map((o) => ({
+				...o,
+				t0: Math.max(0, o.t0 - a),
+				t1: Math.min(b - a, o.t1 - a)
+			}))
+		});
+	}
+	return out;
+}
+/**
 * 手で足した庇（model.canopies）: 壁の外面に取り付く薄い板。先端がわずかに下がる（既定 0.5 寸）。
 * 黒い薄い板（鼻隠しと同じ色）に、壁との取り付きの水切り
 */
@@ -30257,12 +30335,12 @@ function buildCanopies(mb, model, f, fl) {
 		const up = V(0, thick, 0);
 		const key = "ext.canopy";
 		const tilt = V(out.x * slope, 1, out.z * slope).normalize();
-		mb.polygon(key, [
+		mb.polygon(CANOPY_SOFFIT_KEY, [
 			b0,
 			b1,
 			f1,
 			f0
-		], tilt.clone().negate());
+		], tilt.clone().negate(), dir, out);
 		mb.polygon(key, [
 			b0.clone().add(up),
 			b1.clone().add(up),
@@ -30303,7 +30381,103 @@ function isGarageServiceDoor(f, w, o) {
 	const off = w.thickness / 2 + 300;
 	return [1, -1].some((sg) => isBuiltinGarage(roomAt(f, c.x - uy * sg * off, c.y + ux * sg * off)));
 }
-function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec) {
+/** アクセントにする面の最小の幅（これより短い壁は、柱型や袖壁に見える） */
+var ACCENT_MIN_MM = 2200;
+/**
+* LDK・居間のアクセントの壁を、1 室につき 1 面だけ選ぶ（御社のご提案: アクセントは 1 室 1 面で、入隅から入隅・床から天井まで。
+* 以前は「開口の無い 2.2m 超の室内壁」を全部アクセントにしていて、濃い面が 2〜3 枚出て色の比率が崩れていた。STYLE 8 章）。
+*  - 面 = その部屋に面する、同じ直線の上でつながった壁の並び（入隅から入隅）。並びのどこかに窓・戸・腰壁があれば候補にしない
+*  - 手で指定した壁（w.accent = true）がその部屋にあれば、自動では足さない（false の壁は候補から外す）
+*  - 選ぶ順: テレビの壁（hints に近い面。外壁の室内側でも、開口が無ければよい） → いちばん長い間仕切り壁の面 → 窓の無い外壁の室内側の面
+*  - 隣の部屋まで 1 本で続く間仕切り壁は、先に splitAtAccentRoom で部屋の境で分けておく
+* 戻り値: 壁（分割後）→ アクセントにする側（法線の向き ±1）
+*/
+function accentFacesOf(f, pieces, hints = []) {
+	const out = /* @__PURE__ */ new Map();
+	const byRoom = /* @__PURE__ */ new Map();
+	const manual = /* @__PURE__ */ new Set();
+	for (const { w, ops } of pieces) {
+		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+		if (L < 1 || w.arc || isArcChord(w)) continue;
+		const dx = (w.b.x - w.a.x) / L;
+		const dy = (w.b.y - w.a.y) / L;
+		for (const sign of [1, -1]) {
+			if (w.exterior && w.outsideSign === sign) continue;
+			const nx = -dy * sign;
+			const ny = dx * sign;
+			const at = (t) => roomAt(f, w.a.x + dx * L * t + nx * (w.thickness / 2 + 80), w.a.y + dy * L * t + ny * (w.thickness / 2 + 80));
+			const r = at(.5);
+			if (!r || r.type !== "ldk" && r.type !== "living") continue;
+			if (!w.exterior && w.accent === true) manual.add(r);
+			const seg = {
+				w,
+				sign,
+				ok: at(.15) === r && at(.85) === r && ops.length === 0 && !(w.topMm != null && w.topMm < 1800) && (w.exterior || w.accent === void 0),
+				a: w.a,
+				b: w.b,
+				L,
+				dx,
+				dy,
+				nx,
+				ny
+			};
+			const list = byRoom.get(r);
+			if (list) list.push(seg);
+			else byRoom.set(r, [seg]);
+		}
+	}
+	for (const [r, segs] of byRoom) {
+		if (manual.has(r)) continue;
+		const group = segs.map((_, i) => i);
+		const find = (i) => group[i] === i ? i : group[i] = find(group[i]);
+		for (let i = 0; i < segs.length; i++) for (let j = i + 1; j < segs.length; j++) {
+			const p = segs[i];
+			const q = segs[j];
+			if (p.nx * q.nx + p.ny * q.ny < .999) continue;
+			const off = (s) => (s.a.x + s.nx * (s.w.thickness / 2)) * s.nx + (s.a.y + s.ny * (s.w.thickness / 2)) * s.ny;
+			if (Math.abs(off(p) - off(q)) > 40) continue;
+			if ([p.a, p.b].some((u) => [q.a, q.b].some((v) => Math.hypot(u.x - v.x, u.y - v.y) < 200))) group[find(i)] = find(j);
+		}
+		const faces = /* @__PURE__ */ new Map();
+		segs.forEach((sg, i) => {
+			const g = find(i);
+			const list = faces.get(g);
+			if (list) list.push(sg);
+			else faces.set(g, [sg]);
+		});
+		const cands = [...faces.values()].filter((fs) => fs.every((sg) => sg.ok)).map((fs) => ({
+			fs,
+			len: fs.reduce((a, sg) => a + sg.L, 0),
+			interior: fs.every((sg) => !sg.w.exterior)
+		})).filter((c) => c.len > ACCENT_MIN_MM);
+		if (!cands.length) continue;
+		const distTo = (fs, h) => Math.min(...fs.map((sg) => {
+			const t = Math.max(0, Math.min(sg.L, (h.x - sg.a.x) * sg.dx + (h.y - sg.a.y) * sg.dy));
+			return Math.hypot(h.x - sg.a.x - sg.dx * t, h.y - sg.a.y - sg.dy * t) - sg.w.thickness / 2;
+		}));
+		const mine = hints.filter((h) => pointInPolygon(h, r.polygon));
+		let pick;
+		for (const h of mine) {
+			const near = cands.map((c) => ({
+				c,
+				d: distTo(c.fs, h)
+			})).filter((x) => x.d < 700).sort((a, b) => a.d - b.d)[0];
+			if (near) {
+				pick = near.c;
+				break;
+			}
+		}
+		pick ??= cands.filter((c) => c.interior).sort((a, b) => b.len - a.len)[0] ?? cands.sort((a, b) => b.len - a.len)[0];
+		if (!pick) continue;
+		for (const sg of pick.fs) {
+			const set = out.get(sg.w);
+			if (set) set.add(sg.sign);
+			else out.set(sg.w, /* @__PURE__ */ new Set([sg.sign]));
+		}
+	}
+	return out;
+}
+function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 	const A = V(w.a.x * MM, 0, w.a.y * MM);
 	const B = V(w.b.x * MM, 0, w.b.y * MM);
 	const L = A.distanceTo(B);
@@ -30355,7 +30529,7 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec) {
 		if (isOutdoor(r) || !r) return extKey;
 		if (r?.type === "bath") return "int.bathWall";
 		if (!w.exterior && w.accent !== void 0) return w.accent ? "int.accent" : "int.wall";
-		if (r && (r.type === "ldk" || r.type === "living") && !w.exterior && ops.length === 0 && L > 2.2 && !(w.topMm != null && w.topMm < 1800)) return "int.accent";
+		if (accentSides?.has(sign)) return "int.accent";
 		return "int.wall";
 	};
 	const kPlus = sideKey(1);
@@ -30808,7 +30982,14 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines) {
 		}, l)) || outRoom?.type === "porch")) {
 			const canopyD = 1.2;
 			const canopy = mid.clone().addScaledVector(outN, t / 2 + canopyD / 2 - .05);
-			mb.box("ext.canopy", canopy.setY(head + .2), dir, porchW + .3, .12, canopyD);
+			mb.box([
+				"ext.canopy",
+				"ext.canopy",
+				"ext.canopy",
+				CANOPY_SOFFIT_KEY,
+				"ext.canopy",
+				"ext.canopy"
+			], canopy.setY(head + .2), dir, porchW + .3, .12, canopyD);
 			mb.box("ext.frame", mid.clone().addScaledVector(outN, t / 2 + .02).setY(head + .32), dir, porchW + .3, .04, .06);
 		}
 		if (!meta.entrance || f.level < meta.entrance.level) meta.entrance = {
@@ -31066,7 +31247,7 @@ function solidWallRuns(f, p, q) {
 * 光の形の絵（f.coveGlowScallop）を加算で重ねる。設計事務所の内観パースは、壁際のダウンライトの光のだまりで壁に表情を付ける。
 * 以前は器具が白い点として天井に並ぶだけで、壁も床も一様な明るさだった。窓・戸の所と、隣の部屋の壁には出さない
 */
-function lampScallops(mb, f, r, x, z, ceil, fl) {
+function lampScallops(mb, f, r, x, z, ceil, fl, key = "f.coveGlowScallop") {
 	for (const w of f.walls) {
 		if (w.arc) continue;
 		if (w.topMm != null && w.topMm < roomCeilingMm(f, r) - 100) continue;
@@ -31106,7 +31287,7 @@ function lampScallops(mb, f, r, x, z, ceil, fl) {
 		const h = Math.min(full, ceil - fl - .06);
 		const span = 2 * SCALLOP.u * a;
 		const c = V(ax + ux * ((lo + hi) / 2) - nx * (w.thickness * MM / 2 + .004), ceil - .012 - h / 2, az + uz * ((lo + hi) / 2) - nz * (w.thickness * MM / 2 + .004));
-		mb.glowPlane("f.coveGlowScallop", c, V(ux, 0, uz), V(0, 1, 0), hi - lo, h, [
+		mb.glowPlane(key, c, V(ux, 0, uz), V(0, 1, 0), hi - lo, h, [
 			.5 + (lo - t) / span,
 			1 - h / full,
 			.5 + (hi - t) / span,
@@ -31121,6 +31302,11 @@ var MAIN_CEILING_ROOMS = /* @__PURE__ */ new Set([
 	"dining",
 	"kitchen"
 ]);
+/**
+* 主室（LDK）の天井の器具・壁に落ちる光の、材料の鍵の添え字。昼・朝は材料の側で見えなくする（materials.ts）。
+* 御社のご提案パースは、昼の LDK の天井に器具を描かない（9/10 邸。天井が 1 枚の面に見える）。描くのは夕景・夜と、廊下・水まわり・個室
+*/
+var MAIN_LAMP_SUFFIX = ":main";
 /** 天井のダウンライト・間接照明 */
 function buildCeilingDetails(mb, f, fl, spec, ceilVoids = [], out = []) {
 	const openAbove = (xMm, yMm, margin = 100) => ceilVoids.some((v) => xMm > v.minX - margin && xMm < v.maxX + margin && yMm > v.minY - margin && yMm < v.maxY + margin);
@@ -31142,15 +31328,16 @@ function buildCeilingDetails(mb, f, fl, spec, ceilVoids = [], out = []) {
 		const z0 = Math.min(...zs);
 		const z1 = Math.max(...zs);
 		if (spec.lighting === "downlight") {
+			const sfx = MAIN_CEILING_ROOMS.has(r.type) ? MAIN_LAMP_SUFFIX : "";
 			const lamp = (x, z, rr) => {
 				if (!pointInPolygon({
 					x: x / .001,
 					y: z / .001
 				}, r.polygon)) return false;
 				if (openAbove(x / .001, z / .001)) return false;
-				mb.cylinder("f.downlightRing", V(x, ceil - .004, z), rr + .008, .003, 20);
-				mb.cylinder("f.downlight", V(x, ceil - .006, z), rr, .003, 20);
-				lampScallops(mb, f, r, x, z, ceil, fl);
+				mb.cylinder("f.downlightRing" + sfx, V(x, ceil - .004, z), rr + .008, .003, 20);
+				mb.cylinder("f.downlight" + sfx, V(x, ceil - .006, z), rr, .003, 20);
+				lampScallops(mb, f, r, x, z, ceil, fl, "f.coveGlowScallop" + sfx);
 				return true;
 			};
 			const W = x1 - x0;
@@ -31782,6 +31969,23 @@ var currentOcc = null;
 var currentPlan = null;
 var currentModels = [];
 var currentRoomId = "";
+/**
+* 部屋ごとの小物の数（鉢・枝もの・卓上の灯り・机の画面・洗面の小物）。御社のご提案パースは 1 室 0〜3 点
+* （docs/HOMELANDICK_STYLE.md 8 章「物を減らす」）。自動で足す物は、この数を見て 3 点までにする。
+* 図面・ご要望から置く造作の本棚の本は数えない（設計として描かれた物）
+*/
+var currentProps = /* @__PURE__ */ new Map();
+var propCount = (roomId = currentRoomId) => currentProps.get(roomId) ?? 0;
+var addProp = (n = 1) => currentProps.set(currentRoomId, propCount() + n);
+/** 大きい鉢は 1 邸に 1 つ（LDK か玄関）。置いた部屋の id。図面に植物の記号がある家は、その記号だけ（自動では足さない） */
+var housePot = null;
+var potLocked = false;
+/** 玄関の鉢は、LDK に鉢を置かなかったときだけ（全部の部屋を置き終えてから決める） */
+var pendingEntrancePot = null;
+/** 輪切りのとき: 家全体で決めた「鉢を置く部屋」（undefined = 指定なし、null = どこにも置かない） */
+var potOnly;
+/** この部屋に、自動の大きい鉢を置いてよいか（1 邸 1 鉢・小物 3 点まで） */
+var mayPot = () => !potLocked && !housePot && propCount() < 3 && (potOnly === void 0 || potOnly === currentRoomId);
 /** 平面図に描かない部材（照明・小物・水栓など） */
 var PLAN_SKIP = /* @__PURE__ */ new Set([
 	"f.lamp",
@@ -32040,10 +32244,16 @@ function findSpot(ctx, s, w, len, prefer = 0) {
 /** 実物モデルを使える環境か（ブラウザ）。使えない場合は簡易形状で植物を描く */
 var modelsAvailable = typeof document !== "undefined";
 function buildFurniture(model, opts = {}) {
+	const potPlan = opts.cut ? opts.potRoom !== void 0 ? opts.potRoom : buildFurniture(model).potRoom : void 0;
 	const mb = new MeshBuilder();
 	mb.clip = opts.clip ?? (opts.cut ? topClip(opts.cut.y) : null);
 	itemSeq = 0;
 	currentModels = [];
+	currentProps = /* @__PURE__ */ new Map();
+	pendingEntrancePot = null;
+	potLocked = model.floors.some((f) => !model.furniture?.some((o) => o.level === f.level) && (f.planItems ?? []).some((it) => it.kind === "plant"));
+	housePot = null;
+	potOnly = potPlan;
 	const lights = [];
 	const occupancy = /* @__PURE__ */ new Map();
 	kitchenSides = /* @__PURE__ */ new Map();
@@ -32218,7 +32428,7 @@ function buildFurniture(model, opts = {}) {
 					roomId: room.id
 				});
 			}
-			for (const it of planPlants) emitItem({ ...it }, roomEnv);
+			for (const it of planPlants) if (propCount() < 3) emitItem({ ...it }, roomEnv);
 		}
 		if (override) for (const it of override.items) {
 			const room = it.roomId && f.rooms.find((r) => r.id === it.roomId) || f.rooms.find((r) => pointInPolygon({
@@ -32238,6 +32448,9 @@ function buildFurniture(model, opts = {}) {
 			});
 		}
 	}
+	const pend = pendingEntrancePot;
+	if (pend && !housePot && !potLocked && (potOnly === void 0 || potOnly === pend.roomId)) pend.run();
+	pendingEntrancePot = null;
 	currentOcc = null;
 	currentItems = null;
 	const clip = mb.clip;
@@ -32248,7 +32461,9 @@ function buildFurniture(model, opts = {}) {
 		occupancy,
 		kitchenSide: kitchenSides,
 		models,
-		items
+		items,
+		props: currentProps,
+		potRoom: housePot
 	};
 }
 function sideOfRot(rot) {
@@ -32271,6 +32486,13 @@ function place(kind, fr, u, v, env, extra = {}) {
 		roomId: currentRoomId || void 0,
 		...extra
 	}, env);
+}
+/** 大きい鉢（丸い鉢の細い株立ちの木）を置く。1 邸に 1 つ・1 室の小物 3 点まで。置けたらその部屋を覚える */
+function placePot(fr, u, v, env, scale) {
+	if (!mayPot()) return;
+	const before = propCount();
+	place("plant", fr, u, v, env, { w: scale });
+	if (propCount() > before) housePot = currentRoomId;
 }
 /**
 * 足した占有範囲が壁の面からどれだけ中へ入り込んでいるか（m）と、押し戻す向き。
@@ -32340,7 +32562,8 @@ function emitItem(it, env) {
 		items: currentItems?.length ?? 0,
 		lights: env.lights.length,
 		models: currentModels.length,
-		plan: currentPlan?.length ?? 0
+		plan: currentPlan?.length ?? 0,
+		props: propCount()
 	});
 	const back = (s) => {
 		env.mb.restore(s.mb);
@@ -32349,6 +32572,7 @@ function emitItem(it, env) {
 		env.lights.length = s.lights;
 		currentModels.length = s.models;
 		if (currentPlan) currentPlan.length = s.plan;
+		currentProps.set(currentRoomId, s.props);
 	};
 	const s0 = snap();
 	emitItemRaw(it, env);
@@ -32528,11 +32752,13 @@ function emitItemBody(it, env) {
 			const under = (currentOcc ?? []).filter((o) => o.maxY > .3 && p.x > o.minX && p.x < o.maxX && p.z > o.minZ && p.z < o.maxZ);
 			if ((it.h ?? 0) >= 2) {
 				indoorTree(fr, it.h);
+				addProp();
 				break;
 			}
 			if (under.some((o) => o.maxY > 1.15)) break;
 			if (under.length) branchVase(fr, Math.max(...under.map((o) => o.maxY)));
 			else plant(fr, 0, 0, it.w ?? 1);
+			addProp();
 			break;
 		}
 		case "chair": {
@@ -32804,7 +33030,7 @@ var SOFA = {
 };
 /**
 * 低く奥行きのある、肘のないモジュールソファ（ミノッティ・B&B イタリア系。設計事務所の提案でよく選ばれる形）。
-* 張りぐるみの台（奥に引いた黒い台座で浮かせる）の上に、ふくらんだ座クッション・背にもたせた背クッション・置きクッション・掛け布。
+* 張りぐるみの台（奥に引いた黒い台座で浮かせる）の上に、ふくらんだ座クッション・背にもたせた背クッション。
 * 以前は角を丸めた箱の組み合わせで、座も背もまっすぐな板、置きクッションは垂直に立った板だった（「CG の箱」に見えていた）
 */
 function sofa(fr, u, v, w, chaise) {
@@ -32859,124 +33085,47 @@ function sofa(fr, u, v, w, chaise) {
 			crownSide: .008
 		});
 	}
-	const endL = u - w / 2;
-	const endR = u + w / 2;
-	const pillow = (key, pu, pv, size, h, lean, yaw, roll = 0) => fr.cushion(key, pu, v + pv, seatTop + h / 2 * Math.cos(lean) + .012, size, .05, h, {
-		stand: true,
-		lean,
-		yaw,
-		roll,
-		r: .024,
-		crownTop: .05,
-		crownBottom: .045,
-		pinch: .055,
-		seg: 8
-	});
-	pillow("f.fabric2", endL + .33, .43, .48, .48, .36, .1);
-	pillow("f.throw", endL + .52, .535, .5, .3, .3, -.12, .03);
-	if (w >= 1.9) pillow("f.fabric2", endR - (chaise && sg > 0 ? .36 : .38), .43, .44, .44, .34, -.14, -.03);
-	if (w >= 1.9) {
-		const end = mods[mods.length - 1];
-		const front = end.chaise ? chaise.depth : d + .015;
-		const tu = end.cu + (end.chaise ? -sg * .06 : .1);
-		const y0 = seatTop + .016;
-		fr.mb.drape("f.throw", [
-			fr.point(tu, v + front - .5, y0 + .004),
-			fr.point(tu, v + front - .3, y0 + .006),
-			fr.point(tu, v + front - .1, y0 + .001),
-			fr.point(tu, v + front + .012, y0 - .03),
-			fr.point(tu, v + front + .03, y0 - .13),
-			fr.point(tu, v + front + .034, y0 - .27)
-		], fr.along, .46, {
-			ripple: .007,
-			skew: .05
-		});
-	}
 }
 function coffeeTable(fr, u, v) {
 	const p = fr.point(u, v + .3, 0);
 	const cv = v + .3;
-	const su = u + .56;
-	const sv = cv + .06;
-	const q = fr.point(su, sv, 0);
-	if (currentPlan) {
-		currentPlan.push({
-			key: "f.counter",
-			shape: "circle",
-			cx: p.x,
-			cz: p.z,
-			w: 0,
-			d: 0,
-			ax: 1,
-			az: 0,
-			r: .45,
-			top: .34,
-			roomId: currentRoomId
-		});
-		currentPlan.push({
-			key: "f.counter",
-			shape: "circle",
-			cx: q.x,
-			cz: q.z,
-			w: 0,
-			d: 0,
-			ax: 1,
-			az: 0,
-			r: .2,
-			top: .43,
-			roomId: currentRoomId
-		});
-	}
-	if (currentOcc) {
-		currentOcc.push({
-			minX: p.x - .5,
-			maxX: p.x + .5,
-			minZ: p.z - .5,
-			maxZ: p.z + .5,
-			maxY: p.y + .4,
-			baseY: p.y
-		});
-		currentOcc.push({
-			minX: q.x - .2,
-			maxX: q.x + .2,
-			minZ: q.z - .2,
-			maxZ: q.z + .2,
-			maxY: q.y + .43,
-			baseY: q.y
-		});
-	}
-	const table = (key, tu, tv, R, H, T, legR) => {
-		fr.lathe(key, tu, tv, H - T, [
-			[0, 0],
-			[R - T * .9, 0],
-			[R - .003, T * .55],
-			[R, T * .8],
-			[R - .004, T],
-			[0, T]
-		], 56);
-		for (let k = 0; k < 3; k++) {
-			const a = k / 3 * Math.PI * 2 + .5;
-			const top = fr.point(tu + Math.cos(a) * R * .62, tv + Math.sin(a) * R * .62, H - T);
-			const foot = fr.point(tu + Math.cos(a) * R * .78, tv + Math.sin(a) * R * .78, 0);
-			fr.mb.tube("f.metal", foot, top, legR, legR, 10);
-		}
-	};
-	table("f.stoneTop", u, cv, .45, .34, .024, .009);
-	table("f.metal", su, sv, .2, .43, .01, .006);
-	const book = (key, du, dv, w, d, y, yaw) => {
-		const m = new THREE.Matrix4().makeRotationY(yaw);
-		const ax = fr.along.clone().applyMatrix4(m);
-		fr.mb.roundedBox(key, fr.point(u + du, cv + dv, y), ax, w, .022, d, .004, 1);
-	};
-	book("f.book3", -.16, .05, .27, .2, .34, .2);
-	book("f.book2", -.15, .06, .23, .17, .362, -.12);
-	currentModels.push({
-		id: "ceramic_vase_01",
-		pos: fr.point(u + .17, cv - .08, .34),
-		rotY: 1.1,
-		height: .26
+	if (currentPlan) currentPlan.push({
+		key: "f.counter",
+		shape: "circle",
+		cx: p.x,
+		cz: p.z,
+		w: 0,
+		d: 0,
+		ax: 1,
+		az: 0,
+		r: .45,
+		top: .34,
+		roomId: currentRoomId
 	});
-	if (!modelsAvailable) fr.lathe("f.white", u + .17, cv - .08, .34, CUP);
+	if (currentOcc) currentOcc.push({
+		minX: p.x - .5,
+		maxX: p.x + .5,
+		minZ: p.z - .5,
+		maxZ: p.z + .5,
+		maxY: p.y + .4,
+		baseY: p.y
+	});
+	const R = .45;
+	const T = .024;
+	fr.lathe("f.stoneTop", u, cv, .316, [
+		[0, 0],
+		[R - T * .9, 0],
+		[.447, T * .55],
+		[R, T * .8],
+		[.446, T],
+		[0, T]
+	], 56);
+	for (let k = 0; k < 3; k++) {
+		const a = k / 3 * Math.PI * 2 + .5;
+		const top = fr.point(u + Math.cos(a) * R * .62, cv + Math.sin(a) * R * .62, .316);
+		const foot = fr.point(u + Math.cos(a) * R * .78, cv + Math.sin(a) * R * .78, 0);
+		fr.mb.tube("f.metal", foot, top, .009, .009, 10);
+	}
 }
 /** 家具まわりの間接照明（納まりの「間接照明」と同じ設定。浮かせたテレビボードの下の光）。組み立て前に設定する */
 var furnitureLighting = { indirect: true };
@@ -33140,54 +33289,6 @@ function branchVase(fr, y0) {
 function rug(fr, u, v, w, d) {
 	fr.box("f.rug", u, v, w, d, .002, .012);
 }
-/** 器の断面 [半径, 高さ]（外側を底から縁へ、内側を縁から底へ） */
-var BOWL_WIDE = [
-	[0, 0],
-	[.05, 0],
-	[.058, .006],
-	[.1, .03],
-	[.135, .056],
-	[.148, .07],
-	[.1445, .0715],
-	[.131, .058],
-	[.097, .034],
-	[.055, .012],
-	[0, .01]
-];
-var BOWL_SMALL = [
-	[0, 0],
-	[.026, 0],
-	[.03, .005],
-	[.05, .03],
-	[.058, .052],
-	[.0555, .053],
-	[.047, .031],
-	[.027, .009],
-	[0, .007]
-];
-var PLATE = [
-	[0, 0],
-	[.075, 0],
-	[.085, .003],
-	[.125, .011],
-	[.132, .013],
-	[.131, .016],
-	[.123, .0145],
-	[.082, .007],
-	[0, .006]
-];
-/** 湯のみ（口が少し開いた筒。薄い縁） */
-var CUP = [
-	[0, 0],
-	[.027, 0],
-	[.031, .004],
-	[.036, .05],
-	[.039, .085],
-	[.0375, .087],
-	[.0335, .05],
-	[.028, .009],
-	[0, .007]
-];
 function diningSet(fr, u, v, lights, roomId, ceilingY, width, drawnRound) {
 	const tw = width ?? 1.8;
 	const td = .9;
@@ -33241,18 +33342,6 @@ function diningSet(fr, u, v, lights, roomId, ceilingY, width, drawnRound) {
 	} else {
 		fr.box("f.wood", u, v - td / 2, tw, td, .68, .04);
 		for (const du of [-tw / 2 + .22, tw / 2 - .22]) fr.box("f.wood", u + du, v - td / 2 + .12, .04, .66, 0, .68);
-	}
-	if (!round) currentModels.push({
-		id: "ceramic_vase_01",
-		pos: fr.point(u + .12, v, .72),
-		rotY: .4,
-		height: .24
-	});
-	if (!round) {
-		fr.lathe("f.white", u - tw / 2 + .34, v - .06, .72, BOWL_WIDE);
-		fr.lathe("f.white", u + tw / 2 - .32, v - .1, .72, PLATE);
-		fr.lathe("f.white", u + tw / 2 - .32, v - .1, .729, PLATE.map(([r, h]) => [r * .8, h]));
-		fr.lathe("f.white", u + tw / 2 - .3, v - .09, .741, BOWL_SMALL);
 	}
 	const pitch = perSide === 3 ? (tw - .5) / 2 : .9;
 	const chairUs = perSide === 3 ? [
@@ -33620,7 +33709,7 @@ function kitchen(fr, len, ceilingY, opt = {}) {
 	};
 	/** 間口の呼称と扉の割り（右シンクのとき左から: シンク / 食器洗い機 / 加熱機器） */
 	const sizing = (avail) => {
-		const W = avail >= 2.65 ? 2.59 : avail >= 2.5 ? 2.44 : 2.29;
+		const W = kitchenWidth(avail);
 		const sinkW = W === 2.59 ? 1.05 : W === 2.44 ? .9 : .75;
 		const secs = [
 			{
@@ -33690,15 +33779,6 @@ function kitchen(fr, len, ceilingY, opt = {}) {
 		fr.box(hoodKey, u, v - .275, .9, .55, 1.62, .045);
 		fr.box(hoodKey, u, v - .2, .62, .4, 1.665, .1);
 		fr.box(hoodKey, u, v - .1, .2, .2, 1.765, Math.max(.05, ceilingY - 1.765));
-	};
-	/**
-	* 小物: 黒いトレーと器だけ（一輪挿しはやめた: キッチンの中から撮ると、手前の天板に緑の玉が大きく写っていた）。
-	* 器は回転体（磁器の鉢と湯のみ）。以前は角の見える円柱で、手前に大きく写ると白い筒に見えていた
-	*/
-	const props = (u, v) => {
-		fr.box("f.handle", u - .1 * stoveSign, v, .4, .26, H, .012);
-		fr.lathe("f.white", u - .15 * stoveSign, v + .13, .862, BOWL_SMALL.map(([r, h]) => [r * 1.5, h * 1.25]), 32);
-		fr.lathe("f.white", u + .03 * stoveSign, v + .15, .862, CUP, 28);
 	};
 	/** 冷蔵庫（扉面が平らな W680 D700 H1820） */
 	const fridgeBox = (u) => {
@@ -33778,7 +33858,6 @@ function kitchen(fr, len, ceilingY, opt = {}) {
 		}
 		if (hood) wallHood(cu + stoveU);
 		if (fw) fridgeBox(cu + (fridge === "right" ? 1 : -1) * (W / 2 + fw / 2));
-		props(cu, .67 - .2);
 		return;
 	}
 	const wallW = Math.min(len - .3, 3.4);
@@ -33809,11 +33888,10 @@ function kitchen(fr, len, ceilingY, opt = {}) {
 			fr.box(hoodKey, legU, ihV - .11, .22, .22, 1.88, Math.max(.05, ceilingY - 1.88));
 		}
 		if (fridge !== "none") fridgeBox(cu - stoveSign * (W / 2 + .36));
-		props(mainU, .67 - .2);
 		return;
 	}
 	if (type === "two") {
-		const su = stoveSign * (wallW / 2 - .92);
+		const su = twoCenterU(len, stoveSign);
 		cabinet(su, .02, 1.84, D, [{
 			w: .9,
 			rows: 3
@@ -33841,7 +33919,7 @@ function kitchen(fr, len, ceilingY, opt = {}) {
 			lineH(cx, .37, cupW - .02, 1.47, .02, 1);
 			if (fw) fridgeBox(rc - (fridgeFirst ? 1 : -1) * stoveSign * (cupW / 2));
 		}
-		const cv = opt.d ? Math.max(1.3, Math.min(2.6, opt.d)) : 1.65 + .325;
+		const cv = counterCenterV("two", opt.d);
 		cabinet(su, cv - D / 2, 1.84, D, [{
 			w: 1,
 			rows: 2
@@ -33850,12 +33928,11 @@ function kitchen(fr, len, ceilingY, opt = {}) {
 			rows: 1
 		}], -1, .75, .05);
 		sink(su - stoveSign * .3, cv - D / 2 + .1, .65, cv + .3);
-		props(su + stoveSign * .5, cv + .1);
 		return;
 	}
 	backStorage(wallW, true);
 	const { W, secs, sinkU, stoveU } = sizing(Math.min(len - .4, 3));
-	const cv = opt.d ? Math.max(1.3, Math.min(2.6, opt.d)) : 1.775;
+	const cv = counterCenterV(type === "island" ? "island" : "peninsula", opt.d);
 	if (type === "island") {
 		cabinet(0, cv - D / 2, W, D, secs, -1, .95, .15);
 		fr.box("f.counter", 0, cv - D / 2 + .15 - .02, W, .99, .83 - .03, .03);
@@ -33876,7 +33953,6 @@ function kitchen(fr, len, ceilingY, opt = {}) {
 	sink(sinkU, cv - D / 2 + .1, .65, cv + .3);
 	ih(stoveU, cv - D / 2, D);
 	if (hood) ceilingHood(stoveU, cv);
-	props(0, cv + .12);
 }
 function layoutLDK(ctx, model, f) {
 	const { R } = ctx;
@@ -33927,7 +34003,14 @@ function layoutLDK(ctx, model, f) {
 	const kitchenElsewhere = ctx.room.type !== "ldk" && ctx.room.type !== "kitchen" && model.floors.some((fl) => fl.rooms.some((r) => r !== ctx.room && (r.type === "ldk" || r.type === "kitchen")));
 	if (!ctx.has.has("kitchen") && !kitchenElsewhere) place("kitchen", kf, 0, 0, ctx.env, { len: +klen.toFixed(2) });
 	const diningElsewhere = ctx.room.type === "living" && /リビング側/.test(ctx.room.name) && f.rooms.some((r) => r !== ctx.room && r.type === "ldk");
-	if (!ctx.has.has("dining") && !diningElsewhere) place("dining", kf, 0, kDepth + dDepth / 2, ctx.env);
+	let joinedFar = null;
+	if (!ctx.has.has("dining") && !diningElsewhere) {
+		const kit = ctx.planKitchen ?? currentItems?.find((it) => it.kind === "kitchen" && it.roomId === ctx.room.id);
+		const j = vocab.table !== "round" && kit && !globalThis.__NO_DINING_JOIN ? joinDining(ctx, f, kit, kf, hasLiving ? total - 2.4 - .8 : total) : null;
+		if (j) joinedFar = j.far;
+		else place("dining", kf, 0, kit ? kDepth + dDepth / 2 : Math.min(kDepth + dDepth / 2, Math.max(1, total - 1)), ctx.env);
+	}
+	if (joinedFar != null) livStartPlan = Math.max(livStartPlan ?? 0, joinedFar + .8);
 	if (!hasLiving) return;
 	if (ctx.has.has("sofa")) {
 		dressLiving(ctx);
@@ -33946,13 +34029,9 @@ function layoutLDK(ctx, model, f) {
 	if (tvU != null && livDepth >= 3.2) {
 		place("tv", ef, tvU, .02, ctx.env, { w: 1.8 });
 		const sofaV = Math.min(livDepth - 1, 3);
-		place("rug", ef, tvU, .9, ctx.env, {
-			w: 2.2,
-			d: +Math.max(1.4, sofaV - .7).toFixed(2)
-		});
 		place("coffeeTable", ef, tvU, 1.2, ctx.env);
 		place("sofa", new Frame(ctx.mb, ef.point(tvU, sofaV + .9, 0), ef.along.clone().negate(), ef.inward.clone().negate()), 0, 0, ctx.env, { w: 2.1 });
-		place("plant", ef, -elen / 2 + .35, .35, ctx.env, { w: 1 });
+		placePot(ef, -elen / 2 + .35, .35, ctx.env, 1);
 		ctx.lights.push({
 			pos: ef.point(tvU, livDepth / 2, ceilingY - .02),
 			kind: "ceiling",
@@ -33975,10 +34054,6 @@ function layoutLDK(ctx, model, f) {
 	if (!onLowWall(ctx, tvSide, tvU2 - .9, tvU2 + .9)) place("tv", tf, tvU2, .02, ctx.env, { w: 1.8 });
 	const across = tvSide === "n" || tvSide === "s" ? D : W;
 	const sofaV = Math.min(across - 1, 2.8);
-	place("rug", tf, tvU2, .9, ctx.env, {
-		w: 2.2,
-		d: +Math.max(1.4, sofaV - .7).toFixed(2)
-	});
 	place("coffeeTable", tf, tvU2, 1.25, ctx.env);
 	place("sofa", new Frame(ctx.mb, tf.point(tvU2, sofaV + .9, 0), tf.along.clone().negate(), tf.inward.clone().negate()), 0, 0, ctx.env, { w: 2.1 });
 	ctx.lights.push({
@@ -33987,7 +34062,160 @@ function layoutLDK(ctx, model, f) {
 		roomId: ctx.room.id
 	});
 }
-/** 図面どおりに置いたソファの周りを整える: ラグ・ローテーブル・観葉植物、向かいの壁にテレビ台 */
+/** キッチンの間口の呼称（2,290・2,440・2,590） */
+var kitchenWidth = (avail) => avail >= 2.65 ? 2.59 : avail >= 2.5 ? 2.44 : 2.29;
+/** 対面のカウンターの芯までの距離（壁から）。kitchen() と同じ式 */
+var counterCenterV = (type, d) => d ? Math.max(1.3, Math.min(2.6, d)) : type === "two" ? 1.65 + .325 : 1.775;
+/** Ⅱ型: 加熱機器キャビネット・シンクキャビネットの中心（u） */
+var twoCenterU = (len, stoveSign) => stoveSign * (Math.min(len - .3, 3.4) / 2 - .92);
+/** 対面のカウンターの天板の範囲（壁付け・L 型は対面のカウンターが無いので null）。kitchen() の形と同じ寸法 */
+function counterOf(it) {
+	const type = it.kitchenType ?? "peninsula";
+	if (type !== "peninsula" && type !== "island" && type !== "two") return null;
+	const stoveSign = (it.stoveSide ?? "right") === "right" ? 1 : -1;
+	const len = it.len ?? 3;
+	const cv = counterCenterV(type, it.d);
+	const sinkSign = stoveSign > 0 ? -1 : 1;
+	if (type === "two") {
+		const su = twoCenterU(len, stoveSign);
+		return {
+			type,
+			u0: su - .92,
+			u1: su + .92,
+			v0: cv - .325 + .05,
+			v1: cv - .325 + .05 + .75,
+			sinkSign
+		};
+	}
+	const W = kitchenWidth(Math.min(len - .4, 3));
+	if (type === "island") return {
+		type,
+		u0: -W / 2,
+		u1: W / 2,
+		v0: cv - .325 + .15,
+		v1: cv - .325 + .15 + .95,
+		sinkSign
+	};
+	return {
+		type,
+		u0: -W / 2,
+		u1: W / 2,
+		v0: cv - .325 - .01,
+		v1: cv + .325 + .085 + .01,
+		sinkSign
+	};
+}
+/** 局所座標の矩形（u0〜u1 × v0〜v1）を、軸に平行な世界座標の矩形に */
+function frameRect(fr, u0, u1, v0, v1) {
+	const a = fr.point(u0, v0, 0);
+	const b = fr.point(u1, v1, 0);
+	return {
+		minX: Math.min(a.x, b.x),
+		maxX: Math.max(a.x, b.x),
+		minZ: Math.min(a.z, b.z),
+		maxZ: Math.max(a.z, b.z)
+	};
+}
+/** その矩形が、部屋の中で空いているか（部屋の外形の内側・置いた家具・壁・階段と重ならない） */
+function clearRect(ctx, f, r) {
+	const e = .01;
+	for (const tx of [
+		0,
+		.5,
+		1
+	]) for (const tz of [
+		0,
+		.5,
+		1
+	]) {
+		const x = r.minX + e + (r.maxX - r.minX - 2 * e) * tx;
+		const z = r.minZ + e + (r.maxZ - r.minZ - 2 * e) * tz;
+		if (!pointInPolygon({
+			x: x / .001,
+			y: z / .001
+		}, ctx.room.polygon)) return false;
+	}
+	if ((currentOcc ?? []).some((o) => o.minX < r.maxX - e && o.maxX > r.minX + e && o.minZ < r.maxZ - e && o.maxZ > r.minZ + e)) return false;
+	if (f.stairs.some((st) => st.minX * .001 < r.maxX - e && st.maxX * .001 > r.minX + e && st.minY * .001 < r.maxZ - e && st.maxY * .001 > r.minZ + e)) return false;
+	if (ctx.env.walls?.length && wallIntrusion([{
+		...r,
+		maxY: 1
+	}], ctx.env.walls).pen > WALL_TOL) return false;
+	return true;
+}
+/** 食卓のまわりに要る通路の幅（m） */
+var DINING_PASS = .9;
+/**
+* 四角い食卓を、対面のキッチンのカウンターにつないで置く（御社のご提案: 四角はアイランド・ペニンシュラの端に一直線、
+* または直交でつなぐ。天板はキッチンより 130 低い。STYLE 8 章）。
+* 試す順: ① カウンターの開いた端に一直線（シンク側から） → ② カウンターのダイニング側の面に直交（開いた端に寄せた L → 中央の T → 反対の端）。
+* どれも、食卓と椅子が部屋の中に収まり、まわりの通路（先端と片側に 900、もう片側に 600。一直線のときはキッチンへの出入り）が
+* 取れるときだけ。取れなければ null（呼び出し側が、今までどおり離して置く）。
+* maxFar = 食卓と椅子が、キッチンの壁からどこまで出てよいか（居間の広さを残す）。戻り値の far = 実際に出た距離
+*/
+function joinDining(ctx, f, kit, kf, maxFar) {
+	const c = counterOf(kit);
+	if (!c || Math.abs(kit.rot / 90 - Math.round(kit.rot / 90)) > .02) return null;
+	const r = Math.round(kit.rot / 90) * 90 / DEG;
+	const K = new Frame(ctx.mb, V(kit.x * MM, ctx.env.y, kit.y * MM), V(Math.round(Math.cos(r)), 0, Math.round(Math.sin(r))), V(-Math.round(Math.sin(r)), 0, Math.round(Math.cos(r))));
+	const tw = 1.8;
+	const td = .9;
+	const CH = .45;
+	const GAP = .005;
+	const clear = (u0, u1, v0, v1) => clearRect(ctx, f, frameRect(K, Math.min(u0, u1), Math.max(u0, u1), Math.min(v0, v1), Math.max(v0, v1)));
+	const farOf = (u0, u1, v0, v1) => {
+		const rr = frameRect(K, Math.min(u0, u1), Math.max(u0, u1), Math.min(v0, v1), Math.max(v0, v1));
+		return Math.max(...[
+			V(rr.minX, 0, rr.minZ),
+			V(rr.maxX, 0, rr.maxZ),
+			V(rr.minX, 0, rr.maxZ),
+			V(rr.maxX, 0, rr.minZ)
+		].map((p) => p.sub(kf.origin).setY(0).dot(kf.inward)));
+	};
+	const vc = (c.v0 + c.v1) / 2;
+	const ends = c.type === "peninsula" ? [c.sinkSign] : [c.sinkSign, -c.sinkSign];
+	for (const sg of ends) {
+		const e0 = sg > 0 ? c.u1 : c.u0;
+		const e1 = e0 + sg * 1.805;
+		const other = sg > 0 ? c.u0 : c.u1;
+		if (!clear(e0 + sg * GAP, e1, vc - td / 2 - CH, vc + td / 2 + CH)) continue;
+		if (farOf(e0, e1, vc - td / 2 - CH, vc + td / 2 + CH) > maxFar) continue;
+		if (!clear(e1, e1 + sg * DINING_PASS, vc - td / 2, vc + td / 2)) continue;
+		if (!clear(e0 + sg * GAP, e1, vc + td / 2 + CH, vc + td / 2 + CH + DINING_PASS)) continue;
+		const viaOther = clear(other, other - sg * .75, c.v0, c.v1);
+		const viaBack = clear(e0 + sg * GAP, e1 + sg * .6, vc - td / 2 - CH - .6, vc - td / 2 - CH);
+		if (!viaOther && !viaBack) continue;
+		const along = K.along.clone().multiplyScalar(sg);
+		const tf = new Frame(ctx.mb, K.point(e0 + sg * .905, vc, 0), along, K.inward.clone().multiplyScalar(sg));
+		tf.origin.y = ctx.env.y;
+		place("dining", tf, 0, 0, ctx.env, { w: tw });
+		return { far: farOf(e0, e1, vc - td / 2 - CH, vc + td / 2 + CH) };
+	}
+	if (c.type === "island") return null;
+	const open = c.sinkSign;
+	const eo = open > 0 ? c.u1 : c.u0;
+	const ec = open > 0 ? c.u0 : c.u1;
+	const us = [
+		eo - open * (td / 2),
+		(c.u0 + c.u1) / 2,
+		ec + open * (td / 2)
+	];
+	const v0 = c.v1 + GAP;
+	const v1 = v0 + tw;
+	for (const uc of us) {
+		if (!clear(uc - td / 2 - CH, uc + td / 2 + CH, v0, v1)) continue;
+		if (farOf(uc - td / 2, uc + td / 2, v0, v1) > maxFar) continue;
+		if (!clear(uc - td / 2, uc + td / 2, v1, v1 + DINING_PASS)) continue;
+		const side = (sg, wdt) => clear(uc + sg * .9, uc + sg * (.9 + wdt), v0, v1);
+		if (!(side(1, DINING_PASS) && side(-1, .6) || side(-1, DINING_PASS) && side(1, .6))) continue;
+		const tf = new Frame(ctx.mb, K.point(uc, v0 + tw / 2, 0), K.inward.clone(), K.along.clone().negate());
+		tf.origin.y = ctx.env.y;
+		place("dining", tf, 0, 0, ctx.env, { w: tw });
+		return { far: farOf(uc - td / 2, uc + td / 2, v0, v1) };
+	}
+	return null;
+}
+/** 図面どおりに置いたソファの周りを整える: ローテーブル・大きい鉢（1 邸に 1 つ）、向かいの壁にテレビ台。ラグは敷かない */
 function dressLiving(ctx) {
 	const sofas = ctx.planSofas ?? [];
 	if (!sofas.length) return;
@@ -34012,18 +34240,11 @@ function dressLiving(ctx) {
 		if (c.x - ex < R.minX || c.x + ex > R.maxX || c.z - ez < R.minZ || c.z + ez > R.maxZ) return false;
 		return !(currentOcc ?? []).some((o) => o.minX < c.x + ex && o.maxX > c.x - ex && o.minZ < c.z + ez && o.maxZ > c.z - ez);
 	};
-	if (!ctx.has.has("rug") && depth >= 1.2) {
-		const rd = +Math.min(2, depth + .35).toFixed(2);
-		place("rug", fr, 0, .55 + rd / 2, ctx.env, {
-			w: +Math.max(2, w + .4).toFixed(2),
-			d: rd
-		});
-	}
 	if (!ctx.has.has("coffeeTable") && depth >= 2 && free(0, 1.65, 1, 1)) place("coffeeTable", fr, 0, 1.65, ctx.env);
 	if (!ctx.has.has("plant")) for (const side of [1, -1]) {
 		const u = side * (w / 2 + .55);
 		if (free(u, .35, .7, .7)) {
-			place("plant", fr, u, .35, ctx.env, { w: 1 });
+			placePot(fr, u, .35, ctx.env, 1);
 			break;
 		}
 	}
@@ -34064,9 +34285,7 @@ function nightstand(fr, u, v, lights, roomId) {
 	fr.cyl("f.metal", u, v + .2, .06, .5, .02);
 	fr.cyl("f.metal", u, v + .2, .01, .52, .3);
 	fr.cyl("f.lampShade", u, v + .2, .12, .72, .2);
-	fr.box("f.fabric2", u - .1, v - .05, .17, .13, .5, .022);
-	fr.box("f.white", u - .1, v - .05, .15, .11, .522, .012);
-	fr.cyl("f.white", u + .14, v - .08, .035, .5, .07, 16);
+	addProp();
 	lights.push({
 		pos: fr.point(u, v + .2, .8),
 		kind: "lamp",
@@ -34112,10 +34331,6 @@ function layoutBedroom(ctx, big) {
 			place("nightstand", f, u - bw / 2 - .3, .02, ctx.env);
 			place("nightstand", f, u + bw / 2 + .3, .02, ctx.env);
 		}
-		place("rug", f, u, .9, ctx.env, {
-			w: +(bw + .9).toFixed(2),
-			d: 1.6
-		});
 		if (!big) {
 			const other = opposite[s];
 			const { f: of, len: olen } = sideFrame(ctx, other);
@@ -34124,10 +34339,7 @@ function layoutBedroom(ctx, big) {
 		} else {
 			const { f: of, len: olen } = sideFrame(ctx, opposite[s]);
 			const du = findSpot(ctx, opposite[s], 1.2, olen, olen / 4);
-			if (du != null && depth > 3.4) {
-				place("cabinet", of, du, .02, ctx.env);
-				place("plant", of, du + .9, .3, ctx.env, { w: .8 });
-			}
+			if (du != null && depth > 3.4) place("cabinet", of, du, .02, ctx.env);
 		}
 		return;
 	}
@@ -34259,7 +34471,18 @@ function layoutEntrance(ctx, f0) {
 	const u = findSpot(ctx, s, 1.2, len, 0);
 	if (u == null) return;
 	place("shoeCabinet", f, u, 0, ctx.env);
-	place("plant", f, u + .95, .3, ctx.env, { w: .9 });
+	const roomId = currentRoomId;
+	const occ = currentOcc;
+	const items = currentItems;
+	pendingEntrancePot ??= {
+		roomId,
+		run: () => {
+			currentRoomId = roomId;
+			currentOcc = occ;
+			currentItems = items;
+			placePot(f, u + .95, .3, ctx.env, .9);
+		}
+	};
 }
 //#endregion
 //#region src/drawings/labelPlace.ts

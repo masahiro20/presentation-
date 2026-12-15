@@ -1,7 +1,8 @@
 /**
  * 日照解析（3D データ読み込み版）
  *  - 地面の日照時間マップ、建物の面の日照時間、測定点の日照時間（季節別）、日影図
- *  - 影を落とす物体: 地形・周辺建物・読み込んだ建物（BVH レイキャスト）
+ *  - 影を落とす物体: 地形・周辺建物・読み込んだ建物（BVH レイキャスト）。ガラスは日が通る（遮るものに入れない）。
+ *    日影図だけは、建物を中身の詰まった塊として描く（ガラスも影を落とす）
  *  - 太陽方向は sunDirectionWorld(az, elev, 0)（ワールド X=東, -Z=北, Y=上）
  *
  * 汎用のコア（格子の日照時間・日影図の描画・BVH 作成）は src/sun/analysis.ts に置き、ここから呼ぶ。
@@ -50,6 +51,11 @@ export interface OccluderOpts {
   terrain: boolean;
   neighbors: boolean;
   building: boolean;
+  /**
+   * 窓ガラスも影を落とす（日影図だけ: 建物を中身の詰まった塊として描く。窓から窓へ抜ける光で、影の中に日なたの点を作らない）。
+   * 省略時はガラスは日が通る（地面の日照時間・面の日照時間・測定点）
+   */
+  opaqueGlass?: boolean;
 }
 
 /** 日付（ローカル）と場所 */
@@ -94,9 +100,14 @@ export interface StudyOccluder extends Occluder {
 
 let terrainCache: { key: string; occ: Occluder } | null = null;
 
-/** 解析から除くメッシュ: ガラス等（noShadow）と解析結果の表示（overlay） */
+/** 解析から除くメッシュ: ガラス等（noShadow。ガラスは日が通る）と解析結果の表示（overlay） */
 function studyMeshFilter(m: THREE.Mesh): boolean {
   return !m.userData.noShadow && !m.userData.overlay;
+}
+
+/** ガラスも含める版（日影図の「建物は塊」・面の日照時間の測る面）: 解析結果の表示と、ガラス以外の noShadow だけ除く */
+function studyMeshFilterWithGlass(m: THREE.Mesh): boolean {
+  return !m.userData.overlay && (!m.userData.noShadow || m.userData.glass === true);
 }
 
 /** 地形グループの内容を表すキー（メッシュ・geometry の uuid と配置） */
@@ -151,7 +162,9 @@ export function buildStudyOccluder(scene: StudyScene, opts: OccluderOpts): Study
   const terr = opts.terrain ? terrainOccluder(scene) : null;
   if (!parts.length && terr) return { ...terr, cached: true };
   // 周辺建物を表示上は隠していても、解析では遮蔽物として扱う（表示と計算を切り離す）
-  const occ: StudyOccluder = buildOccluderFrom(parts, studyMeshFilter, { ignoreVisibility: true });
+  const occ: StudyOccluder = opts.opaqueGlass
+    ? buildOccluderFrom(parts, studyMeshFilterWithGlass, { ignoreVisibility: true, opaqueGlass: true })
+    : buildOccluderFrom(parts, studyMeshFilter, { ignoreVisibility: true });
   if (terr) occ.extra = [terr];
   return occ;
 }
@@ -311,8 +324,8 @@ const FACE_AREA_PER_SAMPLE = 0.16;
 const FACE_COARSE_THRESHOLD = 400_000;
 
 /**
- * 建物の面の日照時間。読み込んだ建物（可視・noShadow でない）の各三角形を面積に応じて 1〜48 点サンプルし、
- * 日の出〜日の入を stepMin ごとに太陽方向へレイキャスト（自建物・周辺建物・地形で遮蔽）。
+ * 建物の面の日照時間。読み込んだ建物（可視。ガラスの面も測る）の各三角形を面積に応じて 1〜48 点サンプルし、
+ * 日の出〜日の入を stepMin ごとに太陽方向へレイキャスト（自建物・周辺建物・地形で遮蔽。ガラスは日が通る）。
  * 面の向きに関係なく「太陽のある側」から判定する（法線の向きが不揃いなデータでも動く）。
  * 結果は頂点色（面ごとの時間, heatColor）を付けた非インデックス geometry の Mesh。
  * userData: { maxHours（昼の長さ）, facade: true, overlay: true, coarse, faceHours }
@@ -324,7 +337,8 @@ export async function facadeSunHours(
 ): Promise<THREE.Mesh> {
   const stepMin = opts.stepMin ?? 10;
   const step = stepMin / 60;
-  const baked = bakeWorldTriangles([{ root: scene.groups.building, kind: 'building' }], studyMeshFilter);
+  // 測る面にはガラスも入れる（色を付ける面。遮るものには入れない: ガラスは日が通る）
+  const baked = bakeWorldTriangles([{ root: scene.groups.building, kind: 'building' }], studyMeshFilterWithGlass, { opaqueGlass: true });
   const n = baked.triangles;
   const pos = baked.positions;
   const coarse = n > FACE_COARSE_THRESHOLD;
@@ -544,8 +558,9 @@ export async function shadowDiagramStudy(
   const Y = p.year;
   const planeHeight = p.planeHeight;
   const site = p.sitePolygon && p.sitePolygon.length >= 3 ? { polygon: p.sitePolygon.map((v) => ({ x: v.x, y: v.y })) } : null;
-  const buildingOnly = buildStudyOccluder(scene, { terrain: false, neighbors: false, building: true });
-  const occ = buildStudyOccluder(scene, { terrain: !!p.includeTerrain, neighbors: p.includeNeighbors, building: true });
+  // 日影図の建物は中身の詰まった塊: 窓ガラスも影を落とす（プレゼンツールの日影図と同じ扱い）
+  const buildingOnly = buildStudyOccluder(scene, { terrain: false, neighbors: false, building: true, opaqueGlass: true });
+  const occ = buildStudyOccluder(scene, { terrain: !!p.includeTerrain, neighbors: p.includeNeighbors, building: true, opaqueGlass: true });
   try {
     // 範囲: 建物の箱・最高高さと時間帯の太陽高度から、影の先端が届く範囲（+ 敷地の 10m ライン）
     const box3 = occluderBounds(buildingOnly);

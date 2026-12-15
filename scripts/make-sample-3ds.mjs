@@ -26,7 +26,8 @@
  *   porch    ポーチ 2000 × 1500 × 2400（+y = 北側）
  *   window_1 / window_2  南面（−y）の浅い窓の箱（面から 10 mm 出て 120 mm 入る）
  *   site（--site のときだけ） 敷地の薄い板 x −5000..9000、y −7000..5000、z −10..0。材質 site '#c8c0a8'
- *   材質: wall '#f0ece4'（wall・porch）、roof '#5a5e66'（roof・窓）
+ *   材質: wall '#f0ece4'（wall・porch）、roof '#5a5e66'（roof）、glass '#a9bcc9'・透明度 60 %（窓。ガラスは日が通る扱いになる）
+ *     （窓の箱の奥は壁のままなので、このサンプルでは室内に日は入らない。ガラスの見分けと見た目の確認用）
  *   三角形はすべて外向きで反時計回り（右手系で法線が外を向く）。
  *
  * MASTER_SCALE について: TDSLoader は MASTER_SCALE を group.scale に入れるので、
@@ -138,7 +139,9 @@ export const HOUSE = {
   overhang: 600,
   porch: { w: 2000, d: 1500, h: 2400 },
   window: { w: 1650, sill: 900, head: 2000, proud: 10, depth: 120 },
-  materials: { wall: '#f0ece4', roof: '#5a5e66' },
+  materials: { wall: '#f0ece4', roof: '#5a5e66', glass: '#a9bcc9' },
+  /** 材質の透明度（%）。CAD の書き出しと同じく、ガラスは透けた材質にする */
+  transparency: { glass: 60 },
 };
 
 /** 敷地の板（--site）: 住宅の周りに非対称に広がる 14 × 12 m の薄い板。名前 'site' で読み込み時に自動で非表示になる */
@@ -159,8 +162,8 @@ export function houseObjects(h = HOUSE) {
     { name: 'wall', material: 'wall', geometry: box(-hx, hx, -hy, hy, 0, h.eaves) },
     { name: 'roof', material: 'roof', geometry: gableRoof(-hx - h.overhang, hx + h.overhang, hy, h.eaves, h.ridge) },
     { name: 'porch', material: 'wall', geometry: box(-px, px, hy, hy + h.porch.d, 0, h.porch.h) },
-    { name: 'window_1', material: 'roof', geometry: box(-3500, -3500 + w.w, -hy - w.proud, -hy + w.depth, w.sill, w.head) },
-    { name: 'window_2', material: 'roof', geometry: box(3500 - w.w, 3500, -hy - w.proud, -hy + w.depth, w.sill, w.head) },
+    { name: 'window_1', material: 'glass', geometry: box(-3500, -3500 + w.w, -hy - w.proud, -hy + w.depth, w.sill, w.head) },
+    { name: 'window_2', material: 'glass', geometry: box(3500 - w.w, 3500, -hy - w.proud, -hy + w.depth, w.sill, w.head) },
   ];
 }
 
@@ -168,8 +171,11 @@ export function houseObjects(h = HOUSE) {
 // 3DS の組み立て
 // ---------------------------------------------------------------------------
 
-function materialChunk(name, hex) {
-  return chunk(0xafff, chunk(0xa000, cstr(name)), chunk(0xa020, chunk(0x0011, Buffer.from(hexToRgb(hex)))));
+function materialChunk(name, hex, transparencyPct) {
+  const parts = [chunk(0xa000, cstr(name)), chunk(0xa020, chunk(0x0011, Buffer.from(hexToRgb(hex))))];
+  // 0xA050 MAT_TRANSPARENCY ＞ 0x0030 INT_PERCENTAGE（透明度 %。0 = 不透明）
+  if (transparencyPct) parts.push(chunk(0xa050, chunk(0x0030, u16(transparencyPct))));
+  return chunk(0xafff, ...parts);
 }
 
 function namedObjectChunk(name, geometry, materialName, scale) {
@@ -201,7 +207,7 @@ export function buildSampleHouse3ds(opts = {}) {
       0x3d3d,
       chunk(0x3d3e, u32(3)),
       chunk(0x0100, f32(scale)),
-      ...Object.entries(materials).map(([name, hex]) => materialChunk(name, hex)),
+      ...Object.entries(materials).map(([name, hex]) => materialChunk(name, hex, HOUSE.transparency[name])),
       ...objects.map((o) => namedObjectChunk(o.name, o.geometry, o.material, scale)),
     ),
   );

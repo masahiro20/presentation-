@@ -114,6 +114,9 @@ export function effectiveOpening(
     return { sill, height: ceilingHeight - sill };
   }
   if (o.kind === 'entrance') return { sill: 0, height: Math.max(o.height, spec.doors.fullHeight ? 2400 : o.height) };
+  // 腰高のある「開口」（素通しの窓。庭の独立壁の窓など）は出入り口ではないので、天井までの開口にそろえない
+  // （切り替え: globalThis.__NO_OPEN_SILL = true で以前のとおり）
+  if (o.kind === 'open' && o.sill > 0 && !(globalThis as { __NO_OPEN_SILL?: boolean }).__NO_OPEN_SILL) return { sill: o.sill, height: o.height };
   if (spec.doors.fullHeight) return { sill: 0, height: ceilingHeight };
   return { sill: o.sill, height: o.height };
 }

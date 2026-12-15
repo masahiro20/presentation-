@@ -14,8 +14,13 @@
  *    非インデックス・フラット法線・位置のみの BufferGeometry にそろえる（raw グループ、変換は単位行列）。
  *    こうすることで、マテリアルグループの不備（3DS で面がどのグループにも属さない → 描かれない）や
  *    特異な行列、不正なインデックス、NaN 頂点があっても「面はすべて描かれ、解析（BVH）にも乗る」。
- *  - 元のマテリアルは色・不透明度だけ userData に残し（origColor / origOpacity）、表示時に
- *    MeshStandardMaterial（白モデル／元の色）に差し替える。ガラスらしいもの（半透明・名前）は影を落とさない。
+ *  - 1 つのオブジェクトの中でマテリアルが分かれているとき（壁とガラスが 1 つのメッシュ）は、マテリアルごとに別のメッシュに分ける
+ *    （名前は同じオブジェクト名）。3DS は面ごとのマテリアル（MSH_MAT_GROUP の面の番号）をそのまま使う
+ *    （TDSLoader は面の番号が連続している前提でまとめるので、飛び飛びの番号だと壁とガラスが入れ替わる）。
+ *  - 元のマテリアルは色・不透明度・名前だけ userData に残し（origColor / origOpacity / materialName）、表示時に
+ *    MeshStandardMaterial（白モデル／元の色）に差し替える。
+ *  - ガラス（glass.ts の見分け。透けている・名前）は日が通る: 影を落とさず、日当たりの計算の光線も通す（noShadow）。
+ *    枠・方立・壁は止める。3DS の名前（Shift_JIS）は読み直してから見分ける。手での指定は placement.glassOverrides。
  */
 import * as THREE from 'three';
 import { TDSLoader } from 'three/examples/jsm/loaders/TDSLoader.js';
@@ -24,18 +29,19 @@ import { localToEN, plateOutline, sectionOutline } from './alignment';
 import type { EN, ImportedModel, LengthUnit, ModelFormat, ModelObjectInfo, ModelPlacement, UpAxis } from './types';
 import { UNIT_METERS } from './types';
 import { skirtMesh } from '../sun/foundationSkirt';
+import { decodeModelName, glassPartKey, isGlassPart, setGlass } from './glass';
 
 export const ACCEPT_EXT = ['3ds', 'obj', 'stl', 'glb', 'gltf', 'fbx'];
 
 /** 1×1 の白 PNG。テクスチャの参照先をすべてここに向ける（何も取得しない） */
 const WHITE_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4//8/AAX+Av4N70a4AAAAAElFTkSuQmCC';
 
-/** ガラスと見なす名前（メッシュ名・マテリアル名） */
-const GLASS_RE = /glass|ガラス|window|窓/i;
 /** 建物以外（地面・敷地・ダミー・カメラ・ライト）と見なすオブジェクト名（名前の先頭で判定。skylight・Ground floor・Site_wall・Landing などは建物） */
 const NON_BUILDING_RE = /^(ground|site|lot|parcel|land|terrain|plane|dummy|camera|light)(?![a-z])|^(地盤|敷地|地面)/i;
 /** 名前に含まれていれば建物の部位とみなし、NON_BUILDING_RE に当たっても除外しない */
 const BUILDING_PART_RE = /floor|wall|roof|window|door|slab|stair|balcony|壁|床|屋根|窓|扉|階段/i;
+/** 床の名前（形が「底の大きく薄い板」でも地面にしない） */
+const FLOOR_NAME_RE = /floor|床|フロア/i;
 /** 敷地（site / lot / parcel / land / 敷地）のオブジェクト名か。Site_wall・Landing・landscape_fence などは建物の部位なので敷地ではない */
 export function isSiteObjectName(name: string): boolean {
   return /^(site|lot|parcel|land)(?![a-z])|^敷地/i.test(name) && !BUILDING_PART_RE.test(name);
@@ -56,12 +62,14 @@ export interface BakedMeshData {
   origColor: THREE.Color;
   /** 元の不透明度（0..1） */
   origOpacity: number;
-  /** ガラスらしい（半透明・名前）。影を落とさない */
+  /** ガラス（glass.ts の見分け: 透けている・名前）。日が通る（影を落とさない） */
   glass: boolean;
-  /** 解析（日影）から除く印。glass と同じ */
+  /** 日当たりの計算の光線を通す印。glass と同じ */
   noShadow: boolean;
-  /** 元のマテリアル名（参考） */
+  /** 元のマテリアル名（3DS の Shift_JIS は読み直したもの）。ガラスの見分けと、手での指定の鍵に使う */
   materialName: string;
+  /** 1 つのオブジェクトをマテリアルごとに分けた部品（ガラスの見分けにオブジェクト名を使わない） */
+  splitPart?: boolean;
 }
 
 /** ファイル名から形式を判定（対応外は null）。.gltf は 'glb' として扱う */
@@ -122,7 +130,7 @@ export async function importModelFile(file: { name: string; data: ArrayBuffer })
   const hidden = objects.filter((o) => o.autoHidden);
   if (hidden.length) notes.push(`建物以外と判定して除外: ${hidden.map((o) => o.name).join(', ')}（オブジェクト一覧で戻せます）`);
   const glassCount = raw.children.filter((m) => (m.userData as BakedMeshData).glass).length;
-  if (glassCount) notes.push(`ガラスと判定したオブジェクト（影を落とさない）: ${glassCount} 個`);
+  if (glassCount) notes.push(`ガラスと判定した部分（日が通る・影を落とさない）: ${glassCount} 個`);
 
   return {
     name: file.name,
@@ -162,6 +170,7 @@ async function parseModel(format: ModelFormat, name: string, data: ArrayBuffer, 
       // テクスチャのチャンク（MAT_TEXMAP 等）は読まない。親チャンクの読み進めはチャンク長で行われるので、
       // 中身を読まなくても次のチャンクに正しく進む（Chunk.readChunk が position += next.size する）
       (loader as unknown as { readMap: () => null }).readMap = () => null;
+      recordFaceGroups(loader);
       return loader.parse(prepared, '');
     }
     case 'obj': {
@@ -199,6 +208,54 @@ async function parseModel(format: ModelFormat, name: string, data: ArrayBuffer, 
   }
 }
 
+/** 面ごとのマテリアル（1 つのメッシュの中の、同じマテリアルの面の番号） */
+export interface FaceGroup {
+  material: THREE.Material | null;
+  /** 面（三角形）の番号。連続していなくてよい */
+  faces: number[];
+}
+
+interface TdsChunk {
+  id: number;
+  endOfChunk: boolean;
+  readWord(): number;
+  readChunk(): TdsChunk | null;
+}
+
+/**
+ * TDSLoader の面の読み込みを差し替えて、面ごとのマテリアル（MSH_MAT_GROUP の面の番号）を mesh.userData.faceGroups に残す。
+ * 元の実装は「面の番号はグループごとに連続している」前提で geometry.groups を作るので、壁とガラスの面が交互に並ぶデータでは
+ * 壁の面がガラスのマテリアルに、ガラスの面が壁のマテリアルになる（ガラスが光を止め、壁が透ける）
+ */
+function recordFaceGroups(loader: TDSLoader): void {
+  const l = loader as unknown as {
+    materials: Record<string, THREE.Material>;
+    readMaterialGroup(c: TdsChunk): { name: string; index: number[] };
+    readFaceArray(chunk: TdsChunk, mesh: THREE.Mesh): void;
+  };
+  l.readFaceArray = function (chunk, mesh) {
+    const faces = chunk.readWord();
+    const index: number[] = [];
+    for (let i = 0; i < faces; i++) {
+      index.push(chunk.readWord(), chunk.readWord(), chunk.readWord());
+      chunk.readWord(); // 辺の表示フラグ
+    }
+    mesh.geometry.setIndex(index);
+    const groups: FaceGroup[] = [];
+    while (!chunk.endOfChunk) {
+      const sub = chunk.readChunk();
+      if (!sub) break;
+      if (sub.id !== C3DS.MSH_MAT_GROUP) continue;
+      const g = this.readMaterialGroup(sub);
+      groups.push({ material: this.materials[g.name] ?? null, faces: g.index });
+    }
+    mesh.userData.faceGroups = groups;
+    // 表示・判定は焼き込み（bakeObject）が面ごとに行う。ここでは最初のマテリアルを持たせておくだけ
+    const first = groups.find((g) => g.material)?.material;
+    if (first) mesh.material = first;
+  };
+}
+
 // ---------------------------------------------------------------------------
 // 3DS の前処理（TDSLoader が固まる・形が壊れるデータへの備え）
 // ---------------------------------------------------------------------------
@@ -211,6 +268,7 @@ const C3DS = {
   NAMED_OBJECT: 0x4000,
   N_TRI_OBJECT: 0x4100,
   FACE_ARRAY: 0x4120,
+  MSH_MAT_GROUP: 0x4130,
   MESH_MATRIX: 0x4160,
   MAT_ENTRY: 0xafff,
   MAT_TEXMAP: 0xa200,
@@ -310,8 +368,11 @@ export function prepare3ds(src: ArrayBuffer, notes: string[]): ArrayBuffer {
 
 const TEXTURE_KEYS = ['map', 'alphaMap', 'bumpMap', 'specularMap', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'lightMap', 'displacementMap', 'envMap'] as const;
 
-/** マテリアル（配列も可）から色・不透明度・ガラス判定を取り出し、テクスチャを捨てる */
-function materialInfo(material: THREE.Material | THREE.Material[], meshName: string, format: ModelFormat | null): BakedMeshData {
+/**
+ * マテリアル（配列も可）から色・不透明度・ガラス判定を取り出し、テクスチャを捨てる。
+ * 3DS のマテリアル名（Shift_JIS が 1 バイト = 1 文字で読まれている）は読み直す。ガラスの見分けは glass.ts（マテリアル優先）
+ */
+function materialInfo(material: THREE.Material | THREE.Material[], meshName: string, format: ModelFormat | null, splitPart = false): BakedMeshData {
   const mats = (Array.isArray(material) ? material : [material]).filter((m): m is THREE.Material => !!m);
   let color: THREE.Color | null = null;
   let opacity = 1;
@@ -333,34 +394,46 @@ function materialInfo(material: THREE.Material | THREE.Material[], meshName: str
       }
     }
   }
-  const glassLike = (m: THREE.Material) => m.opacity < 0.5 || ((m as THREE.MeshPhysicalMaterial).transmission ?? 0) > 0.5 || GLASS_RE.test(m.name);
-  const glass = GLASS_RE.test(meshName) || (mats.length > 0 && mats.every(glassLike));
-  // ガラスも影を落とす・遮蔽する（窓から入った光が建物の外に抜けて地面を照らすことはない。表示だけ半透明にする）
-  return {
+  opacity = Math.max(0, Math.min(1, opacity));
+  const names = mats.map((m) => (format === '3ds' ? decodeModelName(m.name) : m.name)).filter(Boolean);
+  // ガラスは日が通る（2026-12 の見直し）。以前は「窓から入った光が建物の外に抜けて地面を照らすことはない」として
+  // ガラスにも影を落とさせていたが、窓から日が入らない・独立壁の窓の向こうに日が落ちない絵と計算になっていた。
+  // マテリアルごとに分けた部品は、マテリアルだけで決める（「窓」というオブジェクトの中の枠まで日が通らないように）
+  const glass = isGlassPart(splitPart ? '' : meshName, names, opacity);
+  const info: BakedMeshData = {
     origColor: color ?? new THREE.Color(1, 1, 1),
-    origOpacity: Math.max(0, Math.min(1, opacity)),
+    origOpacity: opacity,
     glass,
-    noShadow: false,
-    materialName: mats.map((m) => m.name).filter(Boolean).join(', '),
+    noShadow: glass,
+    materialName: names.join(', '),
   };
+  if (splitPart) info.splitPart = true;
+  return info;
 }
 
 /**
  * メッシュの三角形をワールド座標に変換して、位置だけの非インデックス配列にする。
  * 不正なインデックス・非有限の座標を含む三角形は除く。flip なら頂点 1,2 を入れ替えて面の向きを反転する。
+ * tris: 焼き込む三角形の番号（省略時はすべて。マテリアルごとに分けるときに使う）
  * 戻り値: [位置配列, 除いた三角形数]
  */
-function bakeTriangles(geo: THREE.BufferGeometry, M: THREE.Matrix4, flip: boolean): [Float32Array, number] {
+function bakeTriangles(geo: THREE.BufferGeometry, M: THREE.Matrix4, flip: boolean, tris?: ArrayLike<number>): [Float32Array, number] {
   const pos = geo.getAttribute('position');
   if (!pos || pos.itemSize < 3 || pos.count < 3) return [new Float32Array(0), 0];
   const idx = geo.index;
   const n = pos.count;
-  const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(n / 3);
+  const triAll = idx ? Math.floor(idx.count / 3) : Math.floor(n / 3);
+  const triCount = tris ? tris.length : triAll;
   const out = new Float32Array(triCount * 9);
   const v = new THREE.Vector3();
   let w = 0;
   let bad = 0;
-  for (let t = 0; t < triCount; t++) {
+  for (let k = 0; k < triCount; k++) {
+    const t = tris ? tris[k] : k;
+    if (!(t >= 0 && t < triAll)) {
+      bad++;
+      continue;
+    }
     let a: number, b: number, c: number;
     if (idx) {
       a = idx.getX(t * 3);
@@ -402,8 +475,58 @@ function bakeTriangles(geo: THREE.BufferGeometry, M: THREE.Matrix4, flip: boolea
 }
 
 /**
+ * 1 つのメッシュを、マテリアルごとの部品（三角形の番号の集まり）に分ける。
+ *  - 3DS: 読み込み時に残した面ごとのマテリアル（userData.faceGroups）。どのグループにも入らない面は「マテリアルなし」の部品
+ *  - それ以外: マテリアルが配列で geometry.groups があれば、そのグループごと
+ *  - 分かれていなければ null（メッシュ全体を 1 つの部品として焼き込む）
+ */
+function splitByMaterial(mesh: THREE.Mesh): { material: THREE.Material | THREE.Material[]; tris: number[] }[] | null {
+  const geo = mesh.geometry;
+  const pos = geo.getAttribute('position');
+  const triAll = pos ? (geo.index ? Math.floor(geo.index.count / 3) : Math.floor(pos.count / 3)) : 0;
+  const fg = mesh.userData.faceGroups as FaceGroup[] | undefined;
+  const byMat = new Map<THREE.Material | null, number[]>();
+  const push = (m: THREE.Material | null, t: number) => {
+    const l = byMat.get(m);
+    if (l) l.push(t);
+    else byMat.set(m, [t]);
+  };
+  if (Array.isArray(fg) && fg.length) {
+    const seen = new Uint8Array(triAll);
+    for (const g of fg)
+      for (const t of g.faces)
+        if (t >= 0 && t < triAll && !seen[t]) {
+          seen[t] = 1;
+          push(g.material, t);
+        }
+    for (let t = 0; t < triAll; t++) if (!seen[t]) push(null, t);
+  } else if (Array.isArray(mesh.material) && geo.groups.length) {
+    const mats = mesh.material;
+    const seen = new Uint8Array(triAll);
+    for (const g of geo.groups) {
+      const m = mats[g.materialIndex ?? 0] ?? null;
+      const t0 = Math.floor(g.start / 3);
+      const t1 = Math.min(triAll, Math.floor((g.start + (Number.isFinite(g.count) ? g.count : triAll * 3)) / 3));
+      for (let t = t0; t < t1; t++)
+        if (!seen[t]) {
+          seen[t] = 1;
+          push(m, t);
+        }
+    }
+    for (let t = 0; t < triAll; t++) if (!seen[t]) push(null, t);
+  } else return null;
+  if (byMat.size <= 1) {
+    // 1 つのマテリアルだけ: 分けない（そのマテリアルで全体を焼き込む）
+    const only = [...byMat.keys()][0];
+    return only ? [{ material: only, tris: [...byMat.values()][0] }] : null;
+  }
+  return [...byMat.entries()].map(([m, tris]) => ({ material: m ?? [], tris }));
+}
+
+/**
  * 読み込んだ Object3D の全メッシュを焼き込み、平らな raw グループ（各メッシュは単位変換）にする。
  * メッシュ名（オブジェクト名）と元の色・不透明度・ガラス判定を userData（BakedMeshData）に残す。
+ * 1 つのメッシュの中でマテリアルが分かれていれば、マテリアルごとに別のメッシュにする（名前は同じ。壁とガラスを分ける）。
  * 線・点・面の無いジオメトリは除く。ワールド行列の行列式が 0 なら単位行列扱い、負なら面の向きを直す。
  * 元のジオメトリ・マテリアルは破棄する（root は使えなくなる）。
  */
@@ -417,7 +540,7 @@ export function bakeObject(root: THREE.Object3D, format: ModelFormat | null = nu
     const m = o as THREE.Mesh;
     if (m.isMesh && m.geometry) meshes.push(m);
   });
-  let unnamed = 0;
+  const used = new Set<THREE.Material>();
   for (const mesh of meshes) {
     let M = mesh.matrixWorld;
     let det = M.determinant();
@@ -425,25 +548,30 @@ export function bakeObject(root: THREE.Object3D, format: ModelFormat | null = nu
       M = new THREE.Matrix4();
       det = 1;
     }
-    const [positions, bad] = bakeTriangles(mesh.geometry, M, det < 0);
-    dropped += bad;
-    const name = mesh.name || mesh.parent?.name || '';
-    if (!name) unnamed++;
-    const info = materialInfo(mesh.material, name, format);
+    const rawName = mesh.name || mesh.parent?.name || '';
+    // 3DS の名前（Shift_JIS が 1 バイト = 1 文字で読まれている）を読み直す
+    const name = format === '3ds' ? decodeModelName(rawName) : rawName;
+    const parts = splitByMaterial(mesh) ?? [{ material: mesh.material, tris: undefined as number[] | undefined }];
+    for (const part of parts) {
+      const [positions, bad] = bakeTriangles(mesh.geometry, M, det < 0, part.tris);
+      dropped += bad;
+      const info = materialInfo(part.material, name, format, parts.length > 1);
+      for (const mt of Array.isArray(part.material) ? part.material : [part.material]) if (mt) used.add(mt);
+      if (positions.length < 9) continue;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geo.computeVertexNormals(); // 非インデックスなのでフラット法線
+      geo.computeBoundingBox();
+      const baked = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: WHITE_COLOR }));
+      baked.name = name || UNNAMED;
+      baked.userData = info;
+      raw.add(baked);
+    }
     // 元のジオメトリ・マテリアルは不要（ローダーの出力は捨てる）
     mesh.geometry.dispose();
-    for (const mt of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) mt?.dispose();
-    if (positions.length < 9) continue;
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.computeVertexNormals(); // 非インデックスなのでフラット法線
-    geo.computeBoundingBox();
-    const baked = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: WHITE_COLOR }));
-    baked.name = name || UNNAMED;
-    baked.userData = info;
-    raw.add(baked);
+    for (const mt of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) if (mt) used.add(mt);
   }
-  void unnamed;
+  for (const mt of used) mt.dispose();
   raw.updateMatrixWorld(true);
   return { raw, dropped };
 }
@@ -492,7 +620,8 @@ export function describeObjects(raw: THREE.Object3D, up: UpAxis): ModelObjectInf
     const bottom = e.box.min.toArray()[upIdx];
     const atBottom = bottom <= allMin + 0.05 * allH;
     if (NON_BUILDING_RE.test(name) && !BUILDING_PART_RE.test(name)) reason = '名前から地面・敷地・ダミーなどと判定';
-    else if (footprint > 4 * median && height < 0.02 * extent && atBottom) reason = '底に敷かれた大きく薄い板（地面・敷地）と判定';
+    // 「床」「floor」と名の付く板は建物の床（地面にしない。隠すと、窓から入った日の落ちる床が無くなる）
+    else if (footprint > 4 * median && height < 0.02 * extent && atBottom && !FLOOR_NAME_RE.test(name)) reason = '底に敷かれた大きく薄い板（地面・敷地）と判定';
     const info: ModelObjectInfo = { name, triangles: e.triangles, size: s, autoHidden: !!reason };
     if (reason) info.reason = reason;
     return info;
@@ -580,9 +709,8 @@ export function applyAppearance(root: THREE.Object3D, mode: 'white' | 'original'
     const old = m.material;
     m.material = makeMaterial(m.userData as Partial<BakedMeshData>, mode);
     for (const mt of Array.isArray(old) ? old : [old]) mt?.dispose();
-    // ガラスも影を落とす（表示だけ半透明）
-    m.castShadow = true;
-    m.receiveShadow = true;
+    // ガラスは日が通る（影を落とさない・解析の光線も通す）。枠・壁は影を落とす
+    setGlass(m, !!m.userData.glass);
   });
 }
 
@@ -685,6 +813,10 @@ export class PlacedModel {
       const m = new THREE.Mesh(src.geometry, src.material);
       m.name = src.name;
       m.userData = { ...src.userData };
+      // ガラスの手での指定（この部分はガラス／壁）が最優先。無ければ読み込み時の見分け
+      m.userData.autoGlass = !!src.userData.glass;
+      const ov = p.glassOverrides?.[glassPartKey(m)];
+      m.userData.glass = ov ? ov === 'glass' : !!src.userData.glass;
       inner.add(m);
     }
     applyAppearance(inner, p.appearance);
@@ -706,6 +838,31 @@ export class PlacedModel {
     this.localBox.getSize(this.size);
     this.object = object;
     this.pivot.add(object);
+  }
+
+  /**
+   * ガラスの手での指定（placement.glassOverrides）が変わったとき: 表示中のメッシュのガラスの扱い（日が通るか・影）と
+   * 見た目（半透明）を付け直す。形・位置は変わらない
+   */
+  refreshGlass(): void {
+    if (!this.object) return;
+    const ov = this.placement.glassOverrides;
+    this.object.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      const mode = ov?.[glassPartKey(m)];
+      m.userData.glass = mode ? mode === 'glass' : !!m.userData.autoGlass;
+    });
+    applyAppearance(this.object, this.placement.appearance);
+  }
+
+  /** 表示中の部品（メッシュ）のうち、ガラスとして扱っているものの数 */
+  glassCount(): number {
+    let n = 0;
+    this.object?.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh && o.userData.glass) n++;
+    });
+    return n;
   }
 
   /** 向き・位置・高さだけが変わったとき */

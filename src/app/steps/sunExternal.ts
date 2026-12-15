@@ -3,7 +3,7 @@
  * sunStep.ts から mount 時に作り、unmount で dispose する。状態は state.external と externalBuilding.ts の controller。
  */
 import * as THREE from 'three';
-import { h, clear, toast, progressModal, section, field } from '../dom';
+import { h, clear, toast, progressModal, section, field, fold } from '../dom';
 import { state, emit } from '../state';
 import { siteLatLon } from '../../sun/geo';
 import type { StepCtx } from '../app';
@@ -12,6 +12,7 @@ import { textSprite, type SunContext } from '../../sun/context';
 import { solveTwoPoint, normDeg180, ALIGN_COLORS, TWO_POINT_STEPS, TWO_POINT_CANCEL_HINT, MIN_PAIR_DIST_M, type EN } from '../../sun/align';
 import { ACCEPT_EXT } from '../../sunstudy/importModel';
 import { UNIT_LABEL, type ImportedModel, type LengthUnit } from '../../sunstudy/types';
+import { createGlassPick } from '../../sunstudy/glassPick';
 import { applyTwoPointToSite, sizeText, snapToOutlineVertex, suggestsMirror, suggestsUnitError, type ExternalFitRecord } from '../externalFit';
 import { applyHeightsFromExternal } from '../externalHeights';
 import { createExternal, externalController, installExternal, loadExternal, loadSampleExternal, setExternalMounted, type ExternalController } from '../externalBuilding';
@@ -254,6 +255,10 @@ export function createExternalPanel(deps: ExternalPanelDeps): ExternalPanel {
     const has = !!e && ctrl?.wrapper.parent === v.groups.external;
     info.style.display = has ? '' : 'none';
     controls.style.display = has ? '' : 'none';
+    glassBox.style.display = has ? '' : 'none';
+    if (!has) glassUi.disarm();
+    glassUi.refresh();
+    glassBox.setMeta(has ? `${ctrl?.placed.glassCount() ?? 0} か所` : '');
     if (!e || !ctrl) return;
     clear(info);
     const lines: (string | HTMLElement)[] = [];
@@ -357,12 +362,40 @@ export function createExternalPanel(deps: ExternalPanelDeps): ExternalPanel {
     h('div', { class: 'btn-row', style: 'align-items:center' }, stateLine, resetBtn, removeBtn),
   );
 
+  // ---- 窓ガラス（日が通る所）: 自動で見分けられなかった窓を、クリックでガラスにする ----
+  const glassUi = createGlassPick({
+    canvas: canvasEl,
+    pickPart: (ev) => {
+      if (!ctrl) return null;
+      const rc = new THREE.Raycaster();
+      rc.setFromCamera(ndcOf(ev), v.camera);
+      return rc.intersectObject(ctrl.wrapper, true).find((x) => (x.object as THREE.Mesh).isMesh && x.object.visible)?.object ?? null;
+    },
+    parts: () => {
+      const out: THREE.Object3D[] = [];
+      ctrl?.placed.object?.traverse((o) => {
+        if ((o as THREE.Mesh).isMesh) out.push(o);
+      });
+      return out;
+    },
+    overrides: () => ctrl?.ext.placement.glassOverrides,
+    setOverride: (key, mode) => {
+      if (!ctrl) return;
+      ctrl.setGlassOverride(v, key, mode);
+      deps.invalidateResults();
+      deps.applySun();
+      v.invalidate();
+    },
+  });
+  const glassBox = fold('窓ガラス（日が通る所）', {}, glassUi.el);
+
   const panel = section(
     '設計の 3D データで正確な建物にする',
     h('p', { class: 'hint', style: 'margin:0 0 6px' }, '設計チームの 3DS（OBJ/STL/GLB/FBX も可）を読み込むと、図面から起こした建物の代わりに正確な形で影を落とします。読み込むと間取り（PDF）の外形に自動で合わせます。3D の画面にファイルを落としても読み込めます'),
     h('div', { class: 'btn-row' }, h('button', { class: 'btn sm', onclick: () => fileIn.click() }, 'ファイルを選択（3DS など）'), h('button', { class: 'btn sm', onclick: () => void importFrom(loadSampleExternal, 'サンプルの住宅') }, 'サンプルの住宅で試す'), fileIn),
     info,
     controls,
+    glassBox,
   );
   refresh();
 
@@ -661,6 +694,7 @@ export function createExternalPanel(deps: ExternalPanelDeps): ExternalPanel {
     },
     dispose: () => {
       cancelTwoPoint();
+      glassUi.dispose();
       canvasEl.removeEventListener('dragover', onDragOver);
       canvasEl.removeEventListener('drop', onDrop);
       canvasEl.removeEventListener('pointerdown', onDown, true);

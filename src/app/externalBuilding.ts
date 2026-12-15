@@ -19,6 +19,7 @@ import * as THREE from 'three';
 import type { Viewer } from '../scene/viewer';
 import type { BuildingModel } from '../core/types';
 import { PlacedModel, importModelFile, loadSampleModel } from '../sunstudy/importModel';
+import { GLASS_NAME_RE, autoGlassOf, setGlass, withGlassOverride, type GlassOverride } from '../sunstudy/glass';
 import type { ImportedModel } from '../sunstudy/types';
 import { buildOccluderFrom, disposeOccluder, type Occluder } from '../sun/analysis';
 import { convexHull, type EN } from '../sun/align';
@@ -31,25 +32,14 @@ export const SAMPLE_EXTERNAL_PATH = 'samples/sample_house.3ds';
 /** 別の間取りを読み込んで 3DS を外したときの案内 */
 export const EXTERNAL_DETACHED_MSG = '別の間取りを読み込んだため 3DS を外しました';
 
-/** ガラスと見なす名前（マテリアル名。マテリアルが無いときはオブジェクト名）。importModel.ts の GLASS_RE と同じ */
-const GLASS_NAME_RE = /glass|ガラス|window|窓/i;
-
 /**
- * 焼き込んだメッシュ（importModel の BakedMeshData を持つ）をガラスとして扱うか。
- *  - マテリアルの情報があるとき（名前がある、または不透明度 < 1）: そのマテリアルで決める
- *    （不透明度 < 0.5・transmission > 0.5（読み込み時に不透明度 0.3 に写される）・名前があってすべてのマテリアル名がガラス）。
- *    名前の無い半透明（0.5〜1）のマテリアルはガラスではない（importModel.ts の判定と同じ。空の名前の every() は常に true なので明示的に除く）
- *  - マテリアルの情報が無いとき（MTL の無い OBJ・STL など）だけ、オブジェクト名で決める（読み込み時の判定 = 名前）
+ * 焼き込んだメッシュ（importModel の BakedMeshData を持つ）をガラスとして扱うか（自動の見分け。手での指定は見ない）。
+ * 決まりは日照だけのツールと共通（src/sunstudy/glass.ts）: マテリアルの情報があれば、透けている（不透明度 0.7 以下）か
+ * マテリアル名がガラスのとき。マテリアルの情報が無いとき（MTL の無い OBJ・STL など）だけオブジェクト名で決める。
  * 'Wall_with_windows' のように名前に窓を含む壁が、不透明なマテリアルを持つのにガラス扱いで影を落とさなくなるのを防ぐ
  */
 export function isGlassMesh(m: THREE.Mesh): boolean {
-  const ud = m.userData as { glass?: boolean; origOpacity?: number; materialName?: string };
-  const names = (ud.materialName ?? '').split(',').map((s) => s.trim()).filter(Boolean);
-  const opacity = typeof ud.origOpacity === 'number' ? ud.origOpacity : 1;
-  // 名前の無いマテリアルは不透明度 < 0.5 のときだけ「マテリアル情報あり（ガラス）」。0.5〜1 の名無しはオブジェクト名で判定に回す
-  const hasMaterialInfo = names.length > 0 || opacity < 0.5;
-  if (hasMaterialInfo) return opacity < 0.5 || (names.length > 0 && names.every((n) => GLASS_NAME_RE.test(n)));
-  return GLASS_NAME_RE.test(m.name) || ud.glass === true;
+  return autoGlassOf(m);
 }
 
 /**
@@ -64,6 +54,7 @@ export function classifyGlass(model: ImportedModel): { glass: string[]; nameOnly
     if (!m.isMesh) continue;
     const g = isGlassMesh(m);
     m.userData.glass = g;
+    m.userData.noShadow = g;
     if (g) glass.add(m.name || '(名前なし)');
     else if (GLASS_NAME_RE.test(m.name)) nameOnly.add(m.name);
   }
@@ -75,15 +66,7 @@ export function fixUpMeshes(root: THREE.Object3D): void {
   root.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
-    if (m.userData.glass) {
-      m.userData.noShadow = true;
-      m.castShadow = false;
-      m.receiveShadow = true;
-    } else {
-      m.userData.noShadow = false;
-      m.castShadow = true;
-      m.receiveShadow = true;
-    }
+    setGlass(m, !!m.userData.glass);
   });
 }
 
@@ -171,6 +154,19 @@ export class ExternalController {
     this.trisCache = null;
     this.outlineCache.clear();
     fixUpMeshes(this.placed.pivot);
+    this.sync(viewer);
+  }
+
+  /**
+   * ガラスの手での指定: 部品（鍵 = glassPartKey）を「ガラスとして扱う／壁として扱う」に切り替える（mode = null で自動に戻す）。
+   * 影（表示）と解析の光線の両方に効く
+   */
+  setGlassOverride(viewer: Viewer, key: string, mode: GlassOverride | null): void {
+    const p = this.ext.placement;
+    const next = withGlassOverride(p.glassOverrides, key, mode);
+    if (next) p.glassOverrides = next;
+    else delete p.glassOverrides;
+    this.placed.refreshGlass();
     this.sync(viewer);
   }
 
@@ -374,12 +370,13 @@ export function externalController(): ExternalController | null {
  *  - ガラスの判定をマテリアル優先でやり直し、ガラスとして扱う名前を注意に書く
  */
 export function createExternal(model: ImportedModel): ExternalBuilding {
-  const notes = model.notes.filter((n) => !/^建物以外と判定して除外:|^ガラスと判定したオブジェクト/.test(n));
+  const notes = model.notes.filter((n) => !/^建物以外と判定して除外:|^ガラスと判定した(オブジェクト|部分)/.test(n));
   const hidden = model.objects.filter((o) => o.autoHidden).map((o) => o.name);
   if (allObjectsAutoHidden(model)) notes.push(`すべてのオブジェクト（${hidden.join(', ')}）が名前・形から建物以外と判定されましたが、建物が無くなるのでそのまま表示します`);
   else if (hidden.length) notes.push(`建物以外と判定して除外: ${hidden.join(', ')}`);
   const g = classifyGlass(model);
-  if (g.glass.length) notes.push(`ガラスとして扱うオブジェクト（影を落とさず、部屋の日当たりの光が通る）: ${g.glass.join(', ')}`);
+  // CAD の書き出しは名前が連番（007cn など）で数も多いので、多いときは数だけ出す
+  if (g.glass.length) notes.push(`ガラスとして扱うオブジェクト（日が通る: 影を落とさず、部屋の日当たりの光も通る）: ${g.glass.length > 8 ? `${g.glass.length} 個` : g.glass.join(', ')}`);
   if (g.nameOnly.length) notes.push(`名前は窓・ガラスですがマテリアルが不透明なので壁として扱うオブジェクト: ${g.nameOnly.join(', ')}`);
   model.notes = notes;
   return { model, placement: seedPlacement(model), planRotDeg: 0, dx: 0, dz: 0, replaces: true };

@@ -155,6 +155,11 @@ export interface ModelPlacement {
   mirror: boolean;
   /** 表示・解析から除くオブジェクト名（地面の板・敷地・ダミーなど。読み込み時に自動判定し、UI で変更できる） */
   hiddenObjects: string[];
+  /**
+   * ガラスの手での指定（部品の鍵 = オブジェクト名｜マテリアル名 → ガラスとして扱う／壁として扱う）。
+   * 自動で見分けられなかった窓ガラスを「日が通る」にする・ガラスと見なされた壁を戻すのに使う。無ければ自動の見分けだけ
+   */
+  glassOverrides?: Record<string, 'glass' | 'solid'>;
   /** 位置合わせの記録（任意。無ければ手で置いた配置）。古い保存データには無い */
   alignment?: PlacementAlignment;
 }

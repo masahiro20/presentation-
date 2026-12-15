@@ -28,6 +28,8 @@ import { buildingCenter, buildingExclusionEN, buildingExtent, currentPlaced, ens
 import { groundY, rebuildEnvironment, sitePolygonEN } from '../environment';
 import { saveRecent } from '../project';
 import { clearGroup } from '../scene';
+import { createGlassPick, type GlassPickUi } from '../glassPick';
+import { withGlassOverride } from '../glass';
 import type { StudyScene } from '../scene';
 
 /** 住宅らしい寸法の目安 (m)。外れたら単位の確認を促す */
@@ -463,6 +465,9 @@ export const modelStep: StudyStep = {
 
     // ---- 2 点合わせ（角の指定） ----
     const canvas = scene.renderer.domElement;
+    /** 「ガラスにする所をクリックで指定」の区画（renderSide が作り直す） */
+    let glassUi: GlassPickUi | null = null;
+    cleanup.push(() => glassUi?.dispose());
     let pick: PickState | null = null;
     let pickDown: { x: number; y: number } | null = null;
     /** サイドの表示を更新する関数（renderSide が差し替える） */
@@ -756,6 +761,8 @@ export const modelStep: StudyStep = {
         pickDown = { x: ev.clientX, y: ev.clientY };
         return;
       }
+      // ガラスの指定中は、クリックで窓を指す（建物は動かさない。視点の操作はそのまま通す）
+      if (glassUi?.armed()) return;
       const p = currentPlaced();
       if (!p) return;
       if (gizmoHit(ev)) {
@@ -1021,6 +1028,8 @@ export const modelStep: StudyStep = {
     // ---- サイド ----
     const renderSide = () => {
       clear(side);
+      glassUi?.dispose();
+      glassUi = null;
       refreshers = [];
       refreshPos = () => {};
       refreshAlign = () => {};
@@ -1483,9 +1492,41 @@ export const modelStep: StudyStep = {
         ),
       );
 
+      // ---- ガラス（日が通る所）----
+      // 自動の見分け（透けたマテリアル・名前）で拾えなかった窓を、クリックでガラスにできる。指定はプロジェクトに保存する
+      glassUi = createGlassPick({
+        canvas,
+        pickPart: (ev) => scene.pick(scene.ndcFromEvent(ev), [scene.groups.building])?.object ?? null,
+        parts: () => {
+          const out: THREE.Object3D[] = [];
+          currentPlaced()?.object?.traverse((o) => {
+            if ((o as THREE.Mesh).isMesh) out.push(o);
+          });
+          return out;
+        },
+        overrides: () => study.placement.glassOverrides,
+        setOverride: (key, mode) => {
+          const next = withGlassOverride(study.placement.glassOverrides, key, mode);
+          if (next) study.placement.glassOverrides = next;
+          else delete study.placement.glassOverrides;
+          currentPlaced()?.refreshGlass();
+          glassFold.setMeta(`${currentPlaced()?.glassCount() ?? 0} か所`);
+          // 日の通り方が変わるので、古い解析結果は捨てる（'placement' の通知で日照の画面が捨てる）
+          emit('placement');
+          saveRecent();
+          scene.invalidate();
+        },
+      });
+      const glassFold = fold('窓ガラス（日が通る所）', { meta: `${p.glassCount()} か所` }, glassUi.el);
+      refreshers.push(() => {
+        glassUi?.refresh();
+        glassFold.setMeta(`${currentPlaced()?.glassCount() ?? 0} か所`);
+      });
+      put('glass', glassFold);
+
       // ---- 並べる（使う順。普段触らないものは「詳細設定」に畳む）----
       const more = fold('詳細設定（単位・上方向・オブジェクト）', { meta: '普段は触りません', cls: 'more-fold' }, parts.unit, parts.updown, parts.objects);
-      side.append(parts.dims, parts.pos, parts.heading, parts.align, parts.gl, parts.display, more);
+      side.append(parts.dims, parts.pos, parts.heading, parts.align, parts.gl, parts.display, parts.glass, more);
 
       // ---- 進む ----
       const confirmAndGo = () => {

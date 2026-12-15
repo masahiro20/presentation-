@@ -3348,7 +3348,7 @@ export const sunStep: Step = {
         renderResults();
         toast('日当たりの解析が完了しました', 'ok');
         if (sy && seasons.length && seasons.every((s) => s.rooms.every((r) => r.hours <= 0)))
-          toast('3DS の壁に窓の開口が無いと室内に日が入りません。PDF の建物で部屋の日当たりを解析するには「3DS で影を計算する」を外してください', 'info', 8000);
+          toast('3DS の窓がガラスと見分けられていない（窓に不透明な面が張ってある）と、室内に日が入りません。「設計の 3D データ」の「窓ガラス（日が通る所）」で窓をクリックしてガラスにするか、PDF の建物で解析するには「3DS で影を計算する」を外してください', 'info', 10000);
       } catch (e) {
         console.error(e);
         toast('解析に失敗しました', 'error');

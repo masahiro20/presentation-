@@ -6,6 +6,7 @@ import { areaCountOf } from '../core/floorArea';
 import { compareReadings } from './readingGate';
 import { autoOverhangPosts } from '../core/posts';
 import { repairEnvelope, mergeStackedWalls } from './envelope';
+import { closeWallCorners } from '../core/wallCorners';
 import { clearStairWalls } from './stairWalls';
 import { readElevationHeights, applyElevationHeights, type ElevationHeights } from './elevationText';
 import { readElevationViews, applyElevationWindows, floorShiftsFromElevation, planScaleFromElevation, type ElevationView } from './elevationWindows';
@@ -385,6 +386,18 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
     if (sw.landings + sw.crossings) warnings.push(`${f.level}階: 階段の中を通っていた壁を ${sw.landings + sw.crossings} か所切りました（${[sw.landings ? `踊り場をふさぐ中壁 ${sw.landings}` : '', sw.crossings ? `段を横切る壁 ${sw.crossings}` : ''].filter(Boolean).join('・')}）`);
     const r = repairEnvelope(f);
     if (r.added) warnings.push(`${f.level}階: 外形に沿って壁が読めなかった ${r.added} か所（計 ${(r.addedLen / 1000).toFixed(1)} m）に外壁を補いました${r.glazed ? `（うち LDK の ${r.glazed} か所は掃き出し窓）` : ''}。修正画面で確認してください`);
+  }
+
+  // 角・継ぎ目の閉じ直し: 壁の分割・補い・外壁の折りたたみがすべて済んだあとに、直交する壁の取り合いを 1 回閉じ直す
+  // （補った外壁・内壁から切り出した外壁は、角の手前で止まっていて、3D で床から軒までの縦のすき間になっていた）
+  if (!(globalThis as { __NO_CORNER_CLOSE?: boolean }).__NO_CORNER_CLOSE) {
+    for (const f of res.floors) {
+      const c = closeWallCorners(f);
+      if (c !== f) {
+        f.walls = c.walls;
+        f.openings = c.openings;
+      }
+    }
   }
 
   // 1 間を超える張り出しの足元に柱を立てる（修正画面の「柱」で変更・削除できる）

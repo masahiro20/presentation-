@@ -17,6 +17,7 @@ import { planStairs, stairOverRooms, wallsUnderStair, type PlannedStair, type St
 import { isArcChord, sameArc, withSmoothArcWalls } from '../core/arcWalls';
 import { polygonMinusPolygons } from '../core/polyMinus';
 import { absorbStubWalls } from '../core/stubWalls';
+import { closeWallCorners, sealWallEnds, startShift } from '../core/wallCorners';
 import type { ExteriorStyle } from '../styles/presets';
 import { BUILDER_SPECS, effectiveOpening, type BuilderSpec } from '../styles/spec';
 import { ldkEntryPair } from '../core/doorFinish';
@@ -505,6 +506,9 @@ export function alignUpperWalls(model: BuildingModel): BuildingModel {
       const ny = ux * w.outsideSign;
       const face = (w.a.x + w.b.x) / 2 * nx + (w.a.y + w.b.y) / 2 * ny + w.thickness / 2;
       let best: number | null = null;
+      let bestOv = 0;
+      // すでに面がそろっている下階の外壁との重なり（下階の壁に段があり、上階の壁がその片方とそろっているとき）
+      let flushOv = 0;
       for (const q of low) {
         const ql = Math.hypot(q.b.x - q.a.x, q.b.y - q.a.y);
         if (ql < 300 || q.outsideSign == null) continue;
@@ -520,16 +524,25 @@ export function alignUpperWalls(model: BuildingModel): BuildingModel {
         if (ov < 300) continue;
         const qface = (q.a.x + q.b.x) / 2 * nx + (q.a.y + q.b.y) / 2 * ny + q.thickness / 2;
         const d = qface - face;
+        if (Math.abs(d) < 3) flushOv = Math.max(flushOv, ov);
         if (Math.abs(d) < 3 || Math.abs(d) > 180) continue;
-        if (best == null || Math.abs(d) < Math.abs(best)) best = d;
+        if (best == null || Math.abs(d) < Math.abs(best)) {
+          best = d;
+          bestOv = ov;
+        }
       }
       if (best == null) continue;
+      // 下階の外壁に段があって、上階の壁がその長い方とすでにそろっているなら動かさない
+      // （短い方へ寄せると、そろっていた側が 10cm ほどはね出し、取り付く斜めの壁との間にすき間が開いていた）
+      if (flushOv >= bestOv) continue;
       const dx = nx * best;
       const dy = ny * best;
-      // 旧い線の上にある端点（この壁と、ここに取り付く壁）を同じだけ動かす
+      // 旧い線の上にある端点（この壁と、ここに取り付く壁）を同じだけ動かす。
+      // 旧い線は動かす前の始点で覚えておく（この壁を先に動かすと、あとの壁の端が「旧い線の上」に見えなくなり、付いて来ない）
+      const a0 = { x: w.a.x, y: w.a.y };
       const onLine = (p: { x: number; y: number }) => {
-        const rx = p.x - w.a.x;
-        const ry = p.y - w.a.y;
+        const rx = p.x - a0.x;
+        const ry = p.y - a0.y;
         const along = rx * ux + ry * uy;
         const off = Math.abs(rx * -uy + ry * ux);
         return off < w.thickness / 2 + 30 && along > -w.thickness && along < L + w.thickness;
@@ -590,14 +603,34 @@ function wallCeilingMm(f: Floor, w: Wall): number {
   return best || f.ceilingHeight;
 }
 
-/** 3D に立てる形のモデル（buildBuilding が最初に通す直し。accentRoomIdsOf も同じ形で数える） */
-function modelForBuild(model: BuildingModel): BuildingModel {
+/**
+ * 3D に立てる形のモデル（buildBuilding が最初に通す直し。accentRoomIdsOf・外壁の角の点検 auditCorners も同じ形で数える）:
+ * 壁の中の柱を外す・上階の外壁の面を下階にそろえる・間仕切りの端を外壁の芯で止める・角と継ぎ目を閉じ直す・中庭を空に開く。
+ * 外形の角のすき間の検査（core/cornerGaps.ts）も、読み取ったままではなくこの形で数える
+ */
+export function modelForBuild(model: BuildingModel): BuildingModel {
   // R 壁: 重なり合う短い壁の集まりを、円の上の弦に並べ直す（読み込みでも並べ直すが、前に保存した図面のために 3D でも）
   // 壁の中の柱（短い壁として読んだ □ の記号）は外す。建具の無い開口の端に掛かる柱は、壁を柱の先まで延ばして面を揃える
   const arcFloors = model.floors.map((f) => absorbStubWalls(withSmoothArcWalls(f)));
   if (arcFloors.some((f, i) => f !== model.floors[i])) model = { ...model, floors: arcFloors };
-  // 中庭は空に開く: 中庭の真上の「部屋ではない区画」を外し、外形から切り取る（床・天井・屋根がまとめて無くなる。core/courtyard.ts）
-  return openCourtyards(trimInteriorEnds(alignUpperWalls(model)));
+  // 中庭は空に開く: 中庭の真上の「部屋ではない区画」を外し、外形から切り取る（床・天井・屋根がまとめて無くなる。core/courtyard.ts）。
+  // 中庭の覚え（courtInfo）は階の形ごとに持つので、角の閉じ直しで階を作り直したあと、最後にかける
+  return openCourtyards(closeCorners(trimInteriorEnds(alignUpperWalls(model))));
+}
+
+/** 角・継ぎ目の閉じ直し（前に保存した図面・上で面をそろえて動かした壁のために 3D でも）と、小口を張るかどうかの決め直し */
+function closeCorners(model: BuildingModel): BuildingModel {
+  if ((globalThis as { __NO_CORNER_CLOSE?: boolean }).__NO_CORNER_CLOSE) return model;
+  const closed = model.floors.map((f) => sealWallEnds(closeWallCorners(f)));
+  if (!closed.some((f, i) => f !== model.floors[i])) return model;
+  // 手で足した庇の位置も壁の a 点からの距離なので、a 側を延ばした壁のぶん送る（開口は closeWallCorners が送る）
+  const before = model.floors;
+  const canopies = model.canopies?.map((c) => {
+    const i = before.findIndex((f) => f.level === c.level);
+    const d = i < 0 ? 0 : startShift(before[i].walls.find((w) => w.id === c.wallId), closed[i].walls.find((w) => w.id === c.wallId));
+    return Math.abs(d) > 0.01 ? { ...c, t0: c.t0 + d, t1: c.t1 + d } : c;
+  });
+  return { ...model, floors: closed, ...(canopies ? { canopies } : {}) };
 }
 
 /**

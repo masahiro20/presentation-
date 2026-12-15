@@ -5,9 +5,9 @@
 import { planDimTicks } from '../core/dims';
 import { floorName } from '../core/basement';
 import { postInWall } from '../core/posts';
-import { floorAreaOf, floorAreaSummary, tableBuildArea, tsuboOf } from '../core/floorArea';
+import { floorAreaOf, floorAreaSummary, tsuboOf } from '../core/floorArea';
 import { countedFloor, countedModel, skyMarks } from '../core/courtyard';
-import { takeoff } from '../estimate/areas';
+import { displayBuildArea, takeoff } from '../estimate/areas';
 import { excludedFromFloorArea, type BuildingModel, type Floor, type RoomType, type Vec2, roomFloorOffsetMm } from '../core/types';
 import { stairDrawing } from '../core/stairs';
 import { pointInPolygon, polygonCentroid } from '../core/geometry';
@@ -283,25 +283,6 @@ export function floorArea(f: Floor, floors: Floor[] = []): number {
   return floorAreaOf(f, floors);
 }
 
-/** 外形の面積（㎡。穴は引く） */
-function outlineArea(f: Floor): number {
-  const area = (loop: { x: number; y: number }[]) => {
-    let a = 0;
-    for (let i = 0; i < loop.length; i++) {
-      const p = loop[i];
-      const q = loop[(i + 1) % loop.length];
-      a += p.x * q.y - q.x * p.y;
-    }
-    return a / 2;
-  };
-  const vals = f.outline.map(area);
-  const outer = Math.max(...vals.map((v) => Math.abs(v)), 0);
-  // 最大のループを外周、他は穴とみなす
-  let total = outer;
-  for (const v of vals) if (Math.abs(v) !== outer) total -= Math.abs(v);
-  return total / 1e6;
-}
-
 /** 面積表（階別床面積・延床・建築面積・敷地面積・建蔽率・容積率） */
 export function areaTableSvg(model: BuildingModel, x: number, y: number) {
   const rows: string[][] = [];
@@ -312,12 +293,12 @@ export function areaTableSvg(model: BuildingModel, x: number, y: number) {
   const total = fa.total;
   rows.push(['延床面積', `${total.toFixed(2)} ㎡`, `${fa.totalTsubo.toFixed(2)} 坪`]);
   if (fa.garageIncluded > 0.5) rows.push(['　うち車庫', `${fa.garageIncluded.toFixed(2)} ㎡`, `${tsuboOf(fa.garageIncluded).toFixed(2)} 坪`]);
-  const bldAuto = Math.max(...countedModel(model).floors.map(outlineArea), 0);
-  const bld = tableBuildArea(model, bldAuto) ?? bldAuto;
-  rows.push(['建築面積', `${bld.toFixed(2)} ㎡`, `${(bld / 3.30579).toFixed(2)} 坪`]);
+  // 建築面積: 面積表の値、無ければ各階の外形を真上から重ねた面積（提案資料の建築概要・見積の拾いと同じ。estimate/areas.ts の displayBuildArea）
+  const bld = displayBuildArea(model).area;
+  rows.push(['建築面積', `${bld.toFixed(2)} ㎡`, `${tsuboOf(bld).toFixed(2)} 坪`]);
   const site = model.site?.areaM2;
   if (site) {
-    rows.push(['敷地面積', `${site.toFixed(2)} ㎡`, `${(site / 3.30579).toFixed(2)} 坪`]);
+    rows.push(['敷地面積', `${site.toFixed(2)} ㎡`, `${tsuboOf(site).toFixed(2)} 坪`]);
     rows.push(['建蔽率', `${((bld / site) * 100).toFixed(1)} %`, '']);
     rows.push(['容積率', `${((total / site) * 100).toFixed(1)} %`, '']);
   }

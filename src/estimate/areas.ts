@@ -5,7 +5,7 @@
 import { excludedFromFloorArea, isSeparateGarage, type BuildingModel, type Floor, type Room, type RoomType, type Vec2 } from '../core/types';
 import { isHoleLoop, pointInPolygon, polygonArea } from '../core/geometry';
 import { isOpenSkyBalcony } from '../core/balcony';
-import { estimateFloorArea, floorAreaSummary, isStairwellVoid } from '../core/floorArea';
+import { estimateFloorArea, floorAreaSummary, isStairwellVoid, tableBuildArea } from '../core/floorArea';
 import { countedModel, courtsAbove } from '../core/courtyard';
 import type { Grade } from './catalog';
 import { openingSides } from '../parser/livingCheck';
@@ -288,6 +288,19 @@ export function overlay(floors: Floor[], step = 50) {
     }
   }
   return { union, openSky, exposedBelow };
+}
+
+/**
+ * 建築面積（表示用。提案資料の建築概要・図面の面積表）: 図面の面積表の値が読めていて、自動の値の 0.9〜1.5 倍ならその値。
+ * 無ければ各階の外形を真上から重ねた面積（2 階の張り出しも入る）。見積の拾い（takeoff の buildArea）と同じ決まり。
+ * 以前は、資料が「1 階の区画の合計」・図面が「いちばん広い階の外形」と別々に数えていて、1 階の小さい 3 階建てでは
+ * 資料の建築面積が面積表の半分以下で出ていた（1 階の区画の合計が面積表の 0.9 倍に届かず、面積表の値が捨てられていた）
+ */
+export function displayBuildArea(model: Pick<BuildingModel, 'floors' | 'report'>): { area: number; fromTable: boolean } {
+  // 中庭の真上の「部屋ではない区画」を外した外形で重ねる（見積の拾い・清書の平面図と同じ。core/courtyard.ts）
+  const auto = overlay(countedModel(model as BuildingModel).floors.slice().sort((a, b) => a.level - b.level)).union;
+  const t = tableBuildArea(model, auto);
+  return t != null ? { area: t, fromTable: true } : { area: Math.round(auto * 100) / 100, fromTable: false };
 }
 
 /** i 階の外周のうち、上の階の外形の下に入っていない長さ（m）: 下屋の屋根の縁（パラペット・軒先になる） */

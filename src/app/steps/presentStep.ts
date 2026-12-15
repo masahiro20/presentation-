@@ -16,7 +16,8 @@ import { state, type GalleryItem } from '../state';
 import { openMeetingMemo } from '../docs';
 import type { Step, StepCtx } from '../app';
 import type { Floor } from '../../core/types';
-import { floorAreaSummary, tableBuildArea } from '../../core/floorArea';
+import { floorAreaSummary } from '../../core/floorArea';
+import { displayBuildArea } from '../../estimate/areas';
 import { exteriorById, interiorById } from '../../styles/presets';
 import { currentShots } from './designStep';
 import { captureDraft, hasFinished } from '../draftCapture';
@@ -257,13 +258,21 @@ function ovDd(v: string, many: boolean): HTMLElement {
 export function overviewAutoRows(): [string, string][] {
   const model = state.model;
   if (!model) return [];
-  const f1 = model.floors[0];
-  const buildAuto = f1 ? f1.rooms.filter((r) => !['balcony', 'void'].includes(r.type)).reduce((a, r) => a + r.area, 0) : 0;
   // 面積は図面の面積表の値（読めていれば）。延床 = 各階の合計（core/floorArea.ts）。
+  // 建築面積は、面積表の値か、各階の外形を真上から重ねた面積（図面の面積表・見積の拾いと同じ数え方。estimate/areas.ts の displayBuildArea）。
   // 面積表が無いときは形から数える（中庭の真上の、空に開いた区画は入れない。見積・清書の平面図と同じ）
-  const buildArea = tableBuildArea(model, buildAuto) ?? buildAuto;
+  const build = displayBuildArea(model);
   const fa = floorAreaSummary(model);
-  return buildOverviewRows({ address: documentAddress(state.site.address), buildArea, floorAreas: fa.floors.map((r) => r.area), garageIncluded: fa.garageIncluded });
+  return buildOverviewRows({
+    address: documentAddress(state.site.address),
+    buildArea: build.area,
+    buildAreaFromTable: build.fromTable,
+    floorAreas: fa.floors.map((r) => r.area),
+    total: fa.total,
+    totalTsubo: fa.totalTsubo,
+    totalFromTable: fa.source === 'table' || !!fa.totalFromTable,
+    garageIncluded: fa.garageIncluded,
+  });
 }
 
 /** 外観・内観のテイストと間取りから、提案の言葉を組み立てる */

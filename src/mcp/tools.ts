@@ -177,6 +177,7 @@ export function summarizeModel(model: BuildingModel, modelId?: string) {
     };
   });
   const issues = woodCheck(model);
+  const areaCheck = areaMismatchLines(fa).map((m) => m.text);
   return {
     ...(modelId ? { model_id: modelId } : {}),
     name: model.name,
@@ -184,7 +185,7 @@ export function summarizeModel(model: BuildingModel, modelId?: string) {
     total_floor_area_m2: fa.total,
     total_floor_area_tsubo: fa.totalTsubo,
     floor_area_note: `${areaSourceLabel(fa)}${fa.garageIncluded > 0.5 ? `。延床に車庫 ${fa.garageIncluded.toFixed(2)}㎡ を含む` : fa.garageExcluded > 0.5 ? `。車庫 ${fa.garageExcluded.toFixed(2)}㎡ は延床に含まない` : ''}`,
-    ...(fa.mismatch ? { floor_area_check: areaMismatchLines(fa).map((m) => m.text) } : {}),
+    ...(areaCheck.length ? { floor_area_check: areaCheck } : {}),
     module: model.module ? { size_mm: model.module.size, grid_mm: model.module.grid, fit: r2(model.module.fit), snapped: model.module.snapped, source: model.module.source } : null,
     north_angle_deg: model.northAngleDeg,
     north_detected: model.report.northDetected ?? null,

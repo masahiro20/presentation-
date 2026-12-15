@@ -3,6 +3,8 @@
  * 画面に依らない純粋な処理（テスト用に分けている）
  */
 
+import { tsuboOf } from './floorArea';
+
 /** 概要版（会社紹介と概要の提出・記録用）に入れるページの id */
 export const SUMMARY_PAGES = ['cover', 'philosophy', 'approach', 'overview', 'close'] as const;
 
@@ -25,8 +27,15 @@ export function selectedPageIds(sel: DeckSelection | undefined, allIds: string[]
 export interface OverviewInput {
   /** 書類に載せる敷地所在地（documentAddress）。無ければ null → 「—」（右のメモの欄に住所を入れてもらう） */
   address: string | null;
-  /** 建築面積 ㎡（1 階の区画。吹抜・バルコニーを除く） */
+  /** 建築面積 ㎡（図面の面積表の値、無ければ各階の外形を真上から重ねた面積） */
   buildArea: number;
+  /** 建築面積が図面の面積表の値か（坪を小数 2 桁で出す。形から数えた値は「約 ○.○ 坪」） */
+  buildAreaFromTable?: boolean;
+  /** 延床 ㎡・坪（core/floorArea.ts の floorAreaSummary の値。無ければ floorAreas の合計） */
+  total?: number;
+  totalTsubo?: number;
+  /** 延床が図面の面積表の値か（坪を小数 2 桁で出す。図面読込の画面・図面の面積表と同じ数字） */
+  totalFromTable?: boolean;
   /** 階ごとの床面積 ㎡（1 階から順。図面の面積表の値、無ければ形から数えた値。吹抜・バルコニー・ポーチ・外構を除く） */
   floorAreas: number[];
   /** 延床に入っている車庫 ㎡（面積表の無い図面で、家の中に組み込まれた車庫があるとき。延床面積の下に「うち車庫」の行を出す） */
@@ -40,6 +49,8 @@ export interface OverviewInput {
 const TSUBO_M2 = 3.30579;
 const m2 = (a: number) => `${a.toFixed(2)} ㎡`;
 const m2Tsubo = (a: number) => `${a.toFixed(2)} ㎡（約 ${(a / TSUBO_M2).toFixed(1)} 坪）`;
+/** 図面の面積表の値: 坪も小数 2 桁（面積表と同じ数字。「約」は付けない） */
+const m2TsuboExact = (a: number, tsubo: number) => `${a.toFixed(2)} ㎡（${tsubo.toFixed(2)} 坪）`;
 
 /**
  * 建築概要の自動の行。敷地所在地 → 面積（建築・延床・2 階建て以上は階ごと）→ 構造・規模・主要用途の順。
@@ -48,11 +59,11 @@ const m2Tsubo = (a: number) => `${a.toFixed(2)} ㎡（約 ${(a / TSUBO_M2).toFix
  */
 export function buildOverviewRows(i: OverviewInput): [string, string][] {
   const floors = i.floorAreas;
-  const total = floors.reduce((s, a) => s + a, 0);
+  const total = i.total ?? floors.reduce((s, a) => s + a, 0);
   const rows: [string, string][] = [
     ['敷地所在地', i.address ?? '—'],
-    ['建築面積', m2Tsubo(i.buildArea)],
-    ['延床面積', m2Tsubo(total)],
+    ['建築面積', i.buildAreaFromTable ? m2TsuboExact(i.buildArea, tsuboOf(i.buildArea)) : m2Tsubo(i.buildArea)],
+    ['延床面積', i.totalFromTable && i.totalTsubo != null ? m2TsuboExact(total, i.totalTsubo) : m2Tsubo(total)],
   ];
   // 面積表の無い図面で、延床に家の中の車庫が入っているとき: すぐ下の行に「うち車庫」を出す（1 行に詰めると字が小さくなる）
   if (i.garageIncluded && i.garageIncluded > 0.5) rows.push(['うち車庫', m2(i.garageIncluded)]);

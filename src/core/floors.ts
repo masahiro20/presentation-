@@ -13,6 +13,9 @@ export function removeFloor(model: BuildingModel, level: number): boolean {
   // 地下階のある建物: 1 階の床の高さは変えない（消したあとに決め直す）
   const floor1 = hasBasement(model) ? model.floors.find((f) => f.level === 1)?.elevation : undefined;
   model.floors.splice(idx, 1);
+  // 消した階のすぐ下の階が持つ「上の階の数え方のくせ」（areaDrift.upper）は、上の階が入れ替わるので当てはまらない
+  const lower = model.floors.find((f) => f.level === level - 1);
+  if (lower?.areaDrift?.upper) lower.areaDrift = { ...lower.areaDrift, upper: 0 };
   // 地下の階（1 階より下）を消したときは、それより下の階を上へ詰める（地上の階の番号は変えない）
   const shift = (lv: number) => (level < 1 ? (lv < level ? lv + 1 : lv) : lv > level ? lv - 1 : lv);
   for (const f of model.floors) f.level = shift(f.level);

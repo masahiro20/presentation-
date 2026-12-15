@@ -3,11 +3,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { areaCountOf, areaMismatchLines, estimateFloorArea, floorAreaSummary, tableBuildArea, totalAreaLine, tsuboOf } from '../src/core/floorArea';
 import { removeFloor, renumberFloors } from '../src/core/floors';
 import { buildOverviewRows } from '../src/core/deckOverview';
-import { takeoff } from '../src/estimate/areas';
+import { displayBuildArea, takeoff } from '../src/estimate/areas';
 import { areaBasis } from '../src/estimate/basis';
 import { summarizeModel } from '../src/mcp/tools';
 import { areaTableSvg } from '../src/drawings/plan';
-import type { BuildingModel, Floor, ParseReport, Room, Vec2 } from '../src/core/types';
+import { rebuildFloorTracked, workSignature, type RebuildWork } from '../src/app/rebuildTracked';
+import type { RoomLabel } from '../src/parser/assemble';
+import type { BuildingModel, Floor, ParseReport, Room, Vec2, Wall } from '../src/core/types';
 
 const rect = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [
   { x: x0, y: y0 },
@@ -49,6 +51,7 @@ function house(areaTable?: ParseReport['areaTable']): BuildingModel {
 
 afterEach(() => {
   delete (globalThis as { __NO_TABLE_FLOOR_AREA?: boolean }).__NO_TABLE_FLOOR_AREA;
+  delete (globalThis as { __NO_AREA_DRIFT?: boolean }).__NO_AREA_DRIFT;
 });
 
 describe('面積表が無い図面: 形から数える', () => {
@@ -128,6 +131,74 @@ describe('面積表が読めている図面: 面積表の値を出す', () => {
     expect(s.total).toBe(96);
     expect(areaMismatchLines(s)[0].text).toContain('使っていません');
   });
+  it('3% の境目: 2.9% の階は知らせず見積に面積表の値、3.1% の階は知らせて見積は形から数えた値', () => {
+    // 2 階は形から数えると 40。面積表 38.88 → 差 2.88%／38.79 → 差 3.12%
+    const near = floorAreaSummary(house({ 1: 56, 2: 38.88, total: 94.88 }));
+    expect(near.floors[1].mismatch).toBe(false);
+    expect(estimateFloorArea(near.floors[1])).toBe(38.88);
+    expect(areaMismatchLines(near)).toHaveLength(0);
+    const far = floorAreaSummary(house({ 1: 56, 2: 38.79, total: 94.79 }));
+    expect(far.floors[1].area).toBe(38.79);
+    expect(far.floors[1].mismatch).toBe(true);
+    expect(estimateFloorArea(far.floors[1])).toBeNull();
+    expect(areaMismatchLines(far).map((l) => l.kind)).toEqual(['mismatch']);
+  });
+  it('15% の境目（表の足し算が確かめられないとき）: 14% の値は使って知らせ、16% の値は使わない', () => {
+    // 延床面積の行が無い表。2 階は形から数えると 40。面積表 35.0 → 差 14.3%／34.4 → 差 16.3%
+    const near = floorAreaSummary(house({ 1: 56, 2: 35 }));
+    expect(near.floors[1].source).toBe('table');
+    expect(near.floors[1].area).toBe(35);
+    expect(near.floors[1].mismatch).toBe(true);
+    const far = floorAreaSummary(house({ 1: 56, 2: 34.4 }));
+    expect(far.floors[1].source).toBe('count');
+    expect(far.floors[1].tableRejected).toBe(34.4);
+    // 各階の合計が延床面積と合わない表も同じ（別の数字を拾っている）
+    const bad = floorAreaSummary(house({ 1: 56, 2: 34.4, total: 96 }));
+    expect(bad.floors[1].source).toBe('count');
+    expect(bad.floors[1].tableRejected).toBe(34.4);
+  });
+  it('表の足し算が合っていれば（各階の合計 = 延床面積）、15% を超えて違っても面積表の値のまま知らせる', () => {
+    const s = floorAreaSummary(house({ 1: 56, 2: 34.4, total: 90.4 }));
+    expect(s.floors[1].source).toBe('table');
+    expect(s.floors[1].area).toBe(34.4);
+    expect(s.floors[1].mismatch).toBe(true);
+    expect(s.total).toBe(90.4);
+    expect(areaMismatchLines(s)[0].text).toContain('面積表 34.40㎡ に対して、形から数えると 40.00㎡');
+  });
+  it('2 階建てで「延床面積」の行だけの面積表: 形から数えた延床と 3% 未満なら延床は面積表の値（階別は形から数えた値のまま）', () => {
+    // 形から数えると 56 ＋ 40 = 96（車庫 30 を入れると 126）。面積表の延床 95.36 は車庫を入れていない
+    const m = house({ total: 95.36 });
+    const s = floorAreaSummary(m);
+    expect(s.totalFromTable).toBe(true);
+    expect(s.total).toBe(95.36);
+    expect(s.totalTsubo).toBe(28.85);
+    expect(s.source).toBe('count');
+    expect(s.floors.map((r) => r.area)).toEqual([56, 40]);
+    expect(s.garageIncluded).toBe(0);
+    expect(s.garageExcluded).toBe(30);
+    expect(totalAreaLine(s)).toBe('延床 28.85坪（95.36㎡・図面の面積表の延床面積（階別は形から数えた値）・車庫 30.0㎡ は含まず）');
+    // 見積は今までどおり外形から数える
+    expect(takeoff(m, OPTS).floor2).toBeCloseTo(40, 1);
+    // 車庫を入れた延床の表
+    const g = floorAreaSummary(house({ total: 125.2 }));
+    expect(g.total).toBe(125.2);
+    expect(g.floors.map((r) => r.area)).toEqual([86, 40]);
+    expect(g.garageIncluded).toBe(30);
+    // 3% 以上違えば使わない（今までどおり形から数えた値）
+    const far = floorAreaSummary(house({ total: 110 }));
+    expect(far.totalFromTable).toBeUndefined();
+    expect(far.total).toBe(126);
+  });
+  it('階別の行が 1 つだけ欠けた面積表: 延床面積 − ほかの階 で補う（形から数えた値と 15% 以内のときだけ）', () => {
+    const s = floorAreaSummary(house({ 1: 55.61, total: 95.36 }));
+    expect(s.source).toBe('table');
+    expect(s.floors.map((r) => r.area)).toEqual([55.61, 39.75]);
+    expect(s.total).toBe(95.36);
+    // 延床面積の行が別の数字（補うと 2 階が 94.39）のときは使わない
+    const bad = floorAreaSummary(house({ 1: 55.61, total: 150 }));
+    expect(bad.floors[1].source).toBe('count');
+    expect(bad.floors[1].area).toBe(40);
+  });
   it('平屋で「延床面積」だけの面積表は、その値を 1 階に使う', () => {
     const m = house({ total: 55.8 });
     m.floors = [m.floors[0]];
@@ -140,6 +211,28 @@ describe('面積表が読めている図面: 面積表の値を出す', () => {
     expect(tableBuildArea(m, 96)).toBe(104);
     expect(tableBuildArea(m, 60)).toBeNull();
     expect(tableBuildArea(house(), 96)).toBeNull();
+  });
+  it('建築面積（資料・図面の面積表）: 各階の外形を真上から重ねた面積と比べる。1 階の小さい 3 階建てでも面積表の値が出る', () => {
+    // 1 階は 5 × 4 m（玄関だけ）、2・3 階は 10 × 7 m。面積表の建築面積 71.5（真上から見ると 70）
+    const m: BuildingModel = {
+      name: 't',
+      northAngleDeg: 0,
+      floors: [
+        floor(1, rect(0, 0, 5000, 4000), [room('玄関', 'entrance', rect(0, 0, 5000, 4000))]),
+        floor(2, rect(0, 0, 10000, 7000), [room('LDK', 'ldk', rect(0, 0, 10000, 7000))]),
+        floor(3, rect(0, 0, 10000, 7000), [room('洋室', 'bedroom', rect(0, 0, 10000, 7000))]),
+      ],
+      report: report({ 1: 20, 2: 70, 3: 70, total: 160, build: 71.5 }),
+    };
+    expect(displayBuildArea(m)).toEqual({ area: 71.5, fromTable: true });
+    const s = floorAreaSummary(m);
+    const rows = buildOverviewRows({ address: null, buildArea: displayBuildArea(m).area, buildAreaFromTable: true, floorAreas: s.floors.map((r) => r.area), total: s.total, totalTsubo: s.totalTsubo, totalFromTable: true });
+    expect(rows.find((r) => r[0] === '建築面積')![1]).toBe('71.50 ㎡（21.63 坪）');
+    expect(areaTableSvg(m, 0, 0).svg).toContain('71.50 ㎡');
+    // 面積表が無ければ、重ね合わせの面積（1 階の区画の合計 20 ではない）
+    m.report = report();
+    expect(displayBuildArea(m).fromTable).toBe(false);
+    expect(displayBuildArea(m).area).toBeCloseTo(70, 0);
   });
 });
 
@@ -160,7 +253,36 @@ describe('読み込んだあとに形を変えたとき', () => {
     expect(s.total).toBe(99.36);
     expect(totalAreaLine(s)).toContain('読み込んだあと変えた分を足した値');
   });
-  it('読み違いを直して面積表に近づいたときは、面積表の値のまま', () => {
+  it('面積表と合っていた階は、狭めても（面積表に近づく向きでも）変えた分をそのまま足す。境目で飛ばない', () => {
+    // 2 階: 面積表 39.0、読み込んだとき 40（差 2.6%）。洋室を −0.6・−1.0・−3.0・＋0.5 ㎡ 変える
+    const at = (d: number) => {
+      const m = house({ 1: 56, 2: 39, total: 95 });
+      m.report.areaCountAtRead = areaCountOf(m.floors);
+      m.floors[1].rooms[0].area += d;
+      return floorAreaSummary(m).floors[1];
+    };
+    expect(at(-0.6).area).toBe(38.4);
+    expect(at(-0.6).source).toBe('table-edited');
+    expect(at(-1).area).toBe(38);
+    expect(at(-3).area).toBe(36);
+    expect(at(0.5).area).toBe(39.5);
+    // 見積にも同じ値
+    expect(estimateFloorArea(at(-0.6))).toBe(38.4);
+    // 0.05 ㎡ までは丸めの誤差として変えた分に数えない
+    expect(at(0.04).source).toBe('table');
+  });
+  it('形を大きく変えても、車庫の扱いと面積表を使うかどうかは読み込んだときのまま（延床面積の行が無い表でも）', () => {
+    // 1 階: 面積表 55.61（車庫 30 は入れていない）。LDK を 40 → 12 ㎡ に狭める（−28。形から数えた値は 28 になり、車庫を足した 58 の方が面積表に近くなる）
+    const m = house({ 1: 55.61, 2: 39.75 });
+    m.report.areaCountAtRead = areaCountOf(m.floors);
+    m.floors[0].rooms[0].area = 12;
+    const r = floorAreaSummary(m).floors[0];
+    expect(r.garageIncluded).toBe(false);
+    expect(r.source).toBe('table-edited');
+    expect(r.area).toBe(27.61);
+    expect(r.tableRejected).toBeUndefined();
+  });
+  it('読み込んだときに 3% 以上違っていた階は、直しても面積表の値のまま。変えた分は黙って飲み込まず知らせる', () => {
     // 読み込んだとき、2 階のバルコニー 4 ㎡ を部屋として読んでいた（44 ㎡。面積表は 39.75）
     const m = house({ 1: 55.61, 2: 39.75, total: 95.36 });
     const bal = m.floors[1].rooms.find((r) => r.type === 'balcony')!;
@@ -172,6 +294,129 @@ describe('読み込んだあとに形を変えたとき', () => {
     expect(s.floors[1].source).toBe('table');
     expect(s.floors[1].area).toBe(39.75);
     expect(s.floors[1].mismatch).toBe(false);
+    expect(s.floors[1].editIgnored).toBe(-4);
+    const lines = areaMismatchLines(s);
+    expect(lines.map((l) => l.kind)).toEqual(['edit-ignored']);
+    expect(lines[0].text).toContain('形を －4.00㎡ 変えています');
+    expect(lines[0].text).toContain('面積表の 39.75㎡ のまま');
+  });
+});
+
+// ---- 方眼の作り直し: 形を変えていない操作（部屋名の直し・窓を足す）で延床が面積表の値から外れない ----
+describe('方眼で作り直したとき（作り直しのくせを延床に効かせない）', () => {
+  const wall = (id: string, ax: number, ay: number, bx: number, by: number, exterior: boolean): Wall => ({ id, a: { x: ax, y: ay }, b: { x: bx, y: by }, thickness: 120, exterior });
+  // 外周 8,190 × 6,370、x = 4,550 の内壁で LDK と洋室に分かれる平屋
+  const walls = (): Wall[] => [wall('W1', 0, 0, 8190, 0, true), wall('W2', 8190, 0, 8190, 6370, true), wall('W3', 8190, 6370, 0, 6370, true), wall('W4', 0, 6370, 0, 0, true), wall('W5', 4550, 0, 4550, 6370, false)];
+  const labels0 = (): RoomLabel[] => [
+    { name: 'ＬＤＫ', x: 2000, y: 3000 },
+    { name: '洋室', x: 6500, y: 3000 },
+  ];
+  /**
+   * 「読み取った階」: 壁から作った部屋のうち LDK を 1.2 ㎡ 大きく読んでいる（実際の図面でも、読み取りと方眼の作り直しは 1〜2 ㎡ 違う）。
+   * 面積表は読み取りと 0.3 ㎡ 違い（3% 未満）
+   */
+  const open = () => {
+    const blank: Floor = { level: 1, elevation: 500, height: 2900, ceilingHeight: 2400, walls: walls(), openings: [], rooms: [], stairs: [], outline: [] };
+    const read = rebuildFloorTracked({ work: { floor: blank, labels: labels0(), removed: [], original: [] }, floors: [blank], northAngleDeg: 0 }).floor;
+    delete read.areaDrift;
+    read.rooms.find((r) => r.name === 'ＬＤＫ')!.area += 1.2;
+    const m: BuildingModel = { name: 't', floors: [read], northAngleDeg: 0, report: report() };
+    const counted = areaCountOf(m.floors)[1];
+    m.report.areaTable = { 1: Math.round((counted - 0.3) * 100) / 100, total: Math.round((counted - 0.3) * 100) / 100 };
+    m.report.areaCountAtRead = areaCountOf(m.floors);
+    // 方眼を開く（planEditor と同じ持ち方）
+    const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
+    const opened = { floor: clone(read), labels: labels0() };
+    const work: RebuildWork & { sig?: string } = { floor: clone(read), labels: labels0(), removed: [], original: clone(read.rooms) };
+    work.sig = workSignature(work.floor, work.labels);
+    const rebuild = () => {
+      const r = rebuildFloorTracked({ work, floors: [work.floor], northAngleDeg: 0, prevSig: work.sig, opened, report: m.report });
+      work.floor = r.floor;
+      work.sig = r.sig;
+      m.floors = [work.floor];
+    };
+    return { m, work, rebuild, table: m.report.areaTable[1] };
+  };
+
+  /** 右の外壁を動かす（つながる上下の外壁の端も一緒に。作り直した壁の端は壁厚の半分だけ外へ出ている） */
+  const moveEast = (f: Floor, d: number) => {
+    for (const w of f.walls) for (const p of [w.a, w.b]) if (p.x > 8000) p.x += d;
+  };
+
+  it('何も変えずに作り直す・部屋名だけ直す: 面積表の値のまま（延床・見積とも）', () => {
+    const { m, work, rebuild, table } = open();
+    const est0 = takeoff(m, OPTS).floor1;
+    rebuild();
+    expect(work.floor.areaDrift!.self).toBeCloseTo(-1.2, 2);
+    let s = floorAreaSummary(m);
+    expect(s.floors[0].source).toBe('table');
+    expect(s.total).toBe(table);
+    work.labels[0].name = 'リビング';
+    rebuild();
+    work.labels[1].name = '寝室';
+    rebuild();
+    s = floorAreaSummary(m);
+    expect(m.floors[0].rooms.map((r) => r.name).sort()).toEqual(['リビング', '寝室']);
+    expect(s.floors[0].source).toBe('table');
+    expect(s.total).toBe(table);
+    expect(s.mismatch).toBe(false);
+    expect(takeoff(m, OPTS).floor1).toBe(est0);
+    // 作り直すたびに部屋の合計が少し動く階（実際の図面で 1 回 0.04 ㎡ ほど）でも、形を変えていなければ面積表の値のまま:
+    // 前の作り直しの結果が 0.5 ㎡ 大きかったことにして、もう一度部屋名を直す
+    work.floor.rooms.find((r) => r.name === 'リビング')!.area += 0.5;
+    work.floor.areaDrift = { ...work.floor.areaDrift!, self: work.floor.areaDrift!.self + 0.5 };
+    work.labels[0].name = 'ＬＤＫ';
+    rebuild();
+    s = floorAreaSummary(m);
+    expect(s.floors[0].source).toBe('table');
+    expect(s.total).toBe(table);
+  });
+  it('元の動き（__NO_AREA_DRIFT）では、部屋名を直しただけで延床が面積表の値から外れる', () => {
+    (globalThis as { __NO_AREA_DRIFT?: boolean }).__NO_AREA_DRIFT = true;
+    const { m, work, rebuild, table } = open();
+    work.labels[0].name = 'リビング';
+    rebuild();
+    const s = floorAreaSummary(m);
+    expect(s.floors[0].source).toBe('table-edited');
+    expect(s.total).toBeCloseTo(table - 1.2, 2);
+  });
+  it('最初の操作で壁を動かす: 動かした分だけ足す（くせの 1.2 ㎡ は混ざらない）。そのあと部屋名を直しても変わらない', () => {
+    const { m, work, rebuild, table } = open();
+    // 右の外壁を 910 外へ（＋0.91 × 6.37 = 5.80 ㎡）
+    moveEast(work.floor, 910);
+    rebuild();
+    let s = floorAreaSummary(m);
+    expect(s.floors[0].source).toBe('table-edited');
+    // 部屋の面積は格子で数えるので ±0.1 ㎡ ほどの幅がある（くせの 1.2 ㎡ が混ざれば 4.6 になる）
+    expect(Math.abs(s.floors[0].edited! - 5.8)).toBeLessThan(0.15);
+    expect(s.total).toBeCloseTo(table + s.floors[0].edited!, 2);
+    const after = s.total;
+    work.labels[0].name = 'リビング';
+    rebuild();
+    s = floorAreaSummary(m);
+    expect(s.total).toBe(after);
+    // 見積にも、面積表の値に動かした分を足した値
+    expect(takeoff(m, OPTS).floor1).toBe(after);
+  });
+  it('部屋名を直したあとに壁を動かしても、動かした分だけ足す', () => {
+    const { m, work, rebuild, table } = open();
+    work.labels[0].name = 'リビング';
+    rebuild();
+    moveEast(work.floor, -910);
+    rebuild();
+    const s = floorAreaSummary(m);
+    expect(Math.abs(s.floors[0].edited! + 5.8)).toBeLessThan(0.15);
+    expect(s.total).toBeCloseTo(table + s.floors[0].edited!, 2);
+  });
+  it('部屋を「吹抜」に変えるのは形の変更: その部屋の分だけ延床が減る', () => {
+    const { m, work, rebuild, table } = open();
+    const bed = work.floor.rooms.find((r) => r.name === '洋室')!.area;
+    work.labels[1].name = '吹抜';
+    rebuild();
+    const s = floorAreaSummary(m);
+    expect(m.floors[0].rooms.find((r) => r.name === '吹抜')!.type).toBe('void');
+    expect(s.floors[0].source).toBe('table-edited');
+    expect(s.total).toBeCloseTo(table - bed, 1);
   });
 });
 
@@ -201,8 +446,10 @@ describe('見積の拾い・根拠・書類', () => {
   it('建築概要・図面の面積表・MCP の要約が同じ数字になる', () => {
     const m = house({ 1: 55.61, 2: 39.75, total: 95.36 });
     const s = floorAreaSummary(m);
-    const rows = buildOverviewRows({ address: null, buildArea: 104, floorAreas: s.floors.map((r) => r.area), garageIncluded: s.garageIncluded });
-    expect(rows.find((r) => r[0] === '延床面積')![1]).toBe('95.36 ㎡（約 28.8 坪）');
+    // 面積表の値は、坪も図面読込の画面・図面の面積表と同じ数字（各階の坪の合計・小数 2 桁）。形から数えた値は「約」
+    const rows = buildOverviewRows({ address: null, buildArea: 104, floorAreas: s.floors.map((r) => r.area), total: s.total, totalTsubo: s.totalTsubo, totalFromTable: s.source === 'table', garageIncluded: s.garageIncluded });
+    expect(rows.find((r) => r[0] === '延床面積')![1]).toBe('95.36 ㎡（28.84 坪）');
+    expect(rows.find((r) => r[0] === '建築面積')![1]).toBe('104.00 ㎡（約 31.5 坪）');
     const svg = areaTableSvg(m, 0, 0).svg;
     expect(svg).toContain('95.36 ㎡');
     expect(svg).toContain('28.84 坪');
@@ -233,6 +480,12 @@ describe('階を消す・番号を詰めるとき、面積表も付いていく'
     expect(m.report.areaTable).toEqual({ 1: 55.61 });
     expect(m.report.areaCountAtRead).toEqual({ 1: 56 });
     expect(floorAreaSummary(m).total).toBe(55.61);
+  });
+  it('階を消すと、すぐ下の階が持つ「上の階の数え方のくせ」は持ち越さない', () => {
+    const m = house({ 1: 55.61, 2: 39.75, total: 95.36 });
+    m.floors[0].areaDrift = { self: -1, upper: -2, garage: 0 };
+    removeFloor(m, 2);
+    expect(m.floors[0].areaDrift).toEqual({ self: -1, upper: 0, garage: 0 });
   });
   it('番号を詰めると、面積表の階の番号も詰まる', () => {
     const m = house({ 1: 55.61, 3: 39.75 });

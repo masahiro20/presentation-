@@ -1691,7 +1691,8 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
     rows.push({
       ok: null,
       label: '面積',
-      detail: `${mm.text}。部屋の種類（屋外・車庫・吹抜）と外周の壁を確認してください。見積のこの階の床面積は、形から数えた値で計算しています`,
+      // 読み込んだあと変えた分を延床に足していない階（edit-ignored）は、文の中に理由まで書いてある
+      detail: mm.kind === 'edit-ignored' ? `${mm.text}。見積のこの階の床面積も、面積表と 3% 未満で合えば面積表の値、合わなければ形から数えた値です` : `${mm.text}。部屋の種類（屋外・車庫・吹抜）と外周の壁を確認してください。見積のこの階の床面積は、形から数えた値で計算しています`,
       action: { label: '方眼で確認', fn: () => openLevel(mm.level) },
     });
   }

@@ -12521,11 +12521,14 @@ function detectWalls(allSegs, arcs, opts = {}, masks = []) {
 					if (C.o <= ls[q.i].o + 3 || C.o >= ls[q.j].o - 3) continue;
 					if (Math.min(C.t1, q.t1) - Math.max(C.t0, q.t0) > (q.t1 - q.t0) * .3) inner.push(k);
 				}
-				if (inner.length === 1 && q.t1 - q.t0 >= 600) {
-					const C = ls[inner[0]];
+				const innerOs = inner.map((k) => ls[k].o);
+				if ((inner.length === 1 || inner.length === 2 && !globalThis.__NO_DOUBLE_FACE_PAIR && Math.abs(innerOs[1] - innerOs[0]) <= 8 && inner.every((k) => ls[k].heavy)) && q.t1 - q.t0 >= 600) {
+					const C = inner.map((k) => ls[k]).sort((a, b) => b.t1 - b.t0 - (a.t1 - a.t0))[0];
 					const ov = Math.min(C.t1, q.t1) - Math.max(C.t0, q.t0);
+					const cLo = Math.min(...innerOs);
+					const cHi = Math.max(...innerOs);
 					const nearT = (d) => d >= Math.max(O.minThickness, 75) && (domT <= 0 || Math.abs(d - domT) <= Math.max(12, domT * .12));
-					if (C.heavy && ov > (q.t1 - q.t0) * .5 && C.t1 - C.t0 >= 600 && nearT(C.o - ls[q.i].o) && nearT(ls[q.j].o - C.o)) {
+					if (C.heavy && ov > (q.t1 - q.t0) * .5 && C.t1 - C.t0 >= 600 && nearT(cHi - ls[q.i].o) && nearT(ls[q.j].o - cLo)) {
 						if (globalThis.__WALLDBG_O) console.log("DOUBLE", q.g, JSON.stringify({
 							o0: Math.round(ls[q.i].o),
 							oc: Math.round(C.o),
@@ -13045,17 +13048,162 @@ function detectWalls(allSegs, arcs, opts = {}, masks = []) {
 			});
 		}
 	}
-	return {
-		groups,
+	const folded = globalThis.__NO_SKIN_FOLD ? {
 		pieces: finalPieces,
 		openings,
+		skins: []
+	} : foldSkinLayers(groups, finalPieces, openings);
+	return {
+		groups,
+		pieces: folded.pieces,
+		openings: folded.openings,
 		thicknessPeaks: peaks,
 		heavyThreshold: heavyT,
 		heavyPairedFrac,
 		...maskStyle ? {
 			maskStyle,
 			maskMissed
-		} : {}
+		} : {},
+		...folded.skins.length ? { skinBands: folded.skins } : {}
+	};
+}
+/**
+* 外壁の外側に重ねて描いた帯（ふかし）をたたむ。
+*
+* 通り芯の壁（柱・間仕切りが取り付く帯）のすぐ外に、同じ厚みの帯をもう 1 枚ぴったり重ねて描き、窓の記号を外の帯にだけ
+* 置く図面がある（提案図: 2 階の 2 辺。寸法線は内側の帯の芯で引かれている）。そのまま読むと壁が 2 枚になって
+* 建物が帯の厚みだけ太り（上下階の階段がずれる）、窓は外の帯にだけ開いて部屋からは壁になる。
+* 外の帯は壁にせず、そこに描かれた開口を通り芯の壁の同じ位置に移す。
+*
+* 外の帯の見分け: 平行に接する（面の重なり・すき間が 10mm 以内）2 枚の帯のうち、直交する壁が 2 本以上
+* 反対側へ伸びているほうが通り芯の壁、直交する壁が 1 本も外へ伸びていないほうが外の帯。
+* どちらにも壁が取り付く（外壁の内側にもう 1 枚の壁を立てた二重壁・ずらして並べた厚い壁）ときは何もしない
+*/
+function foldSkinLayers(groups, pieces, openings) {
+	const layers = [];
+	const layerOf = (g, o, d) => {
+		let L = layers.find((q) => q.g === g && Math.abs(q.o - o) <= 3 && Math.abs(q.d - d) <= 6);
+		if (!L) layers.push(L = {
+			g,
+			o,
+			d,
+			t0: Infinity,
+			t1: -Infinity,
+			pieces: [],
+			openings: []
+		});
+		return L;
+	};
+	for (const p of pieces) {
+		const L = layerOf(p.g, p.o, p.d);
+		L.pieces.push(p);
+		L.t0 = Math.min(L.t0, p.t0);
+		L.t1 = Math.max(L.t1, p.t1);
+	}
+	for (const op of openings) {
+		const L = layers.find((q) => q.g === op.g && Math.abs(q.o - op.o) <= 3);
+		if (!L) continue;
+		L.openings.push(op);
+		L.t0 = Math.min(L.t0, op.t0);
+		L.t1 = Math.max(L.t1, op.t1);
+	}
+	const reach = (L, side, a, b) => {
+		const gu = groups[L.g].u;
+		const gn = groups[L.g].n;
+		const face = L.o + side * L.d / 2;
+		let n = 0;
+		const seen = [];
+		for (const p of pieces) {
+			if (p.g === L.g) continue;
+			const h = groups[p.g];
+			if (Math.abs(h.u.x * gu.x + h.u.y * gu.y) > .2) continue;
+			const P = (t) => ({
+				x: h.u.x * t + h.n.x * p.o,
+				y: h.u.y * t + h.n.y * p.o
+			});
+			const e0 = P(p.t0);
+			const e1 = P(p.t1);
+			const along = e0.x * gu.x + e0.y * gu.y;
+			if (along < a - 60 || along > b + 60) continue;
+			const s0 = (e0.x * gn.x + e0.y * gn.y - face) * side;
+			const s1 = (e1.x * gn.x + e1.y * gn.y - face) * side;
+			if (Math.min(s0, s1) > 150 || Math.max(s0, s1) < 300) continue;
+			if (seen.some((q) => Math.abs(q - along) < 60)) continue;
+			seen.push(along);
+			n++;
+		}
+		return n;
+	};
+	const skins = /* @__PURE__ */ new Map();
+	for (const A of layers) for (const B of layers) {
+		if (A === B || A.g !== B.g || !A.pieces.length || !B.pieces.length) continue;
+		const gap = B.o - B.d / 2 - (A.o + A.d / 2);
+		if (gap < -10 || gap > 10) continue;
+		if (Math.abs(A.d - B.d) > Math.max(12, A.d * .12)) continue;
+		const a = Math.max(A.t0, B.t0);
+		const b = Math.min(A.t1, B.t1);
+		if (b - a < 1500 || b - a < Math.min(A.t1 - A.t0, B.t1 - B.t0) * .8) continue;
+		const outA = reach(A, -1, a, b);
+		const outB = reach(B, 1, a, b);
+		if (outA >= 2 && outB === 0 && !skins.has(B) && !skins.has(A)) skins.set(B, A);
+		else if (outB >= 2 && outA === 0 && !skins.has(A) && !skins.has(B)) skins.set(A, B);
+	}
+	if (!skins.size) return {
+		pieces,
+		openings,
+		skins: []
+	};
+	let outPieces = pieces.slice();
+	for (const [S, W] of skins) {
+		outPieces = outPieces.filter((p) => !(S.pieces.includes(p) && p.t0 >= W.t0 - 150 && p.t1 <= W.t1 + 150));
+		for (const op of S.openings) {
+			if (op.t1 <= W.t0 || op.t0 >= W.t1) continue;
+			const had = W.openings.some((q) => Math.min(q.t1, op.t1) - Math.max(q.t0, op.t0) > (op.t1 - op.t0) * .5);
+			op.o = W.o;
+			op.d = W.d;
+			if (had) {
+				op.confidence = -1;
+				continue;
+			}
+			op.skin = true;
+			const next = [];
+			for (const p of outPieces) {
+				if (!W.pieces.includes(p) || p.t1 <= op.t0 || p.t0 >= op.t1) {
+					next.push(p);
+					continue;
+				}
+				const idx = W.pieces.indexOf(p);
+				const parts = [];
+				if (op.t0 - p.t0 >= 30) parts.push({
+					...p,
+					t1: op.t0
+				});
+				if (p.t1 - op.t1 >= 30) parts.push({
+					...p,
+					t0: op.t1
+				});
+				W.pieces.splice(idx, 1, ...parts);
+				next.push(...parts);
+			}
+			outPieces = next;
+		}
+	}
+	const bands = [...skins.keys()].map((S) => {
+		const g = groups[S.g];
+		const P = (t) => ({
+			x: g.u.x * t + g.n.x * S.o,
+			y: g.u.y * t + g.n.y * S.o
+		});
+		return {
+			a: P(S.t0),
+			b: P(S.t1),
+			d: S.d
+		};
+	});
+	return {
+		pieces: outPieces,
+		openings: openings.filter((op) => op.confidence >= 0),
+		skins: bands
 	};
 }
 /** 円弧の外接円（中心・半径） */
@@ -24027,6 +24175,7 @@ function detectPlans(pages, warnings, dopts = {}) {
 			style: !!det0.maskStyle,
 			missed: det0.maskMissed ?? []
 		};
+		let skinBands = det0.skinBands ?? [];
 		joinWalls(ww);
 		let groups = clusterPlans(ww, pageExt);
 		let sketchHeavy = null;
@@ -24116,6 +24265,7 @@ function detectPlans(pages, warnings, dopts = {}) {
 							style: !!det2.maskStyle,
 							missed: det2.maskMissed ?? []
 						};
+						skinBands = det2.skinBands ?? [];
 						wallColors = wallFillColors(page.colorFills, ww, roomLabelPts);
 					}
 				}
@@ -24150,9 +24300,21 @@ function detectPlans(pages, warnings, dopts = {}) {
 			const segs = page.segs.filter((s) => inBox((s.a.x + s.b.x) / 2, (s.a.y + s.b.y) / 2, margin));
 			const siteTexts = page.texts.filter((t) => inBox(t.x, t.y, 3e4));
 			const siteSegs = page.segs.filter((s) => inBox(s.a.x, s.a.y, 3e4) || inBox(s.b.x, s.b.y, 3e4));
-			const wallPolys = page.colorFills.filter((f) => f.poly.every((q) => inBox(q.x, q.y, margin)) && (wallColors.has(f.color) && fillWidth(f.poly) <= WALL_FILL_FAT_W || isStripFill(f.poly))).map((f) => f.poly);
+			const inSkin = (poly) => skinBands.some((sb) => {
+				const L = Math.hypot(sb.b.x - sb.a.x, sb.b.y - sb.a.y) || 1;
+				const u = {
+					x: (sb.b.x - sb.a.x) / L,
+					y: (sb.b.y - sb.a.y) / L
+				};
+				return poly.every((q) => {
+					const t = (q.x - sb.a.x) * u.x + (q.y - sb.a.y) * u.y;
+					const o = Math.abs(-(q.x - sb.a.x) * u.y + (q.y - sb.a.y) * u.x);
+					return t >= -60 && t <= L + 60 && o <= sb.d / 2 + 12;
+				});
+			});
+			const wallPolys = page.colorFills.filter((f) => f.poly.every((q) => inBox(q.x, q.y, margin)) && (wallColors.has(f.color) && fillWidth(f.poly) <= WALL_FILL_FAT_W || isStripFill(f.poly)) && !inSkin(f.poly)).map((f) => f.poly);
 			const sashPolys = page.masks.filter((poly) => {
-				if (!poly.every((q) => inBox(q.x, q.y, margin))) return false;
+				if (!poly.every((q) => inBox(q.x, q.y, margin)) || inSkin(poly)) return false;
 				const b = bboxOf$2(poly);
 				const w = b.maxX - b.minX;
 				const h = b.maxY - b.minY;
@@ -24469,12 +24631,99 @@ function finishTopFloorStairs(floors) {
 	}
 }
 /**
+* 踊り場で直角に曲がるかね折れ階段を、上下階の図から 1 つの形にまとめる。
+*
+* 下の階の図は切断線までの「昇り始めの列」だけ、上の階の図は「上がり切る列」だけが段の線として読め、どちらも短い直階段になる。
+* 2 つは重ならず、直角に並び、角の升（踊り場）をはさんでつながっている（提案図: 1 階は西から東へ 4 段、角の踊り場、
+* 2 階の図では南から北へ 8 段。別々の切れ端のままだと、1 階は 13 段を 0.7m に割った踏面 52mm のはしごになり、
+* 上の階の列は「真下に昇る階段を補う」で 2 本目の階段になっていた）。
+* 下の列の先（昇り口の反対）に、上の列の幅ぶんの升があり、その升の横から上の列が出ていれば、
+* 両方の階の階段を「列 → 踊り場 → 列」の同じ範囲・同じ形（かね折れ）にする
+*/
+function joinCornerStairs(floors, warnings) {
+	const horizOf = (s) => s.entry === "w" || s.entry === "e";
+	for (let i = 0; i + 1 < floors.length; i++) {
+		const lower = floors[i];
+		const upper = floors[i + 1];
+		for (const A of lower.stairs) {
+			if (!A.goesUp || A.kind !== "straight") continue;
+			const hA = horizOf(A);
+			const laneA = hA ? [A.minY, A.maxY] : [A.minX, A.maxX];
+			const wA = laneA[1] - laneA[0];
+			if (wA < 700 || wA > 1300) continue;
+			const fwd = A.entry === "w" || A.entry === "n" ? 1 : -1;
+			const startA = hA ? fwd > 0 ? A.minX : A.maxX : fwd > 0 ? A.minY : A.maxY;
+			const topA = hA ? fwd > 0 ? A.maxX : A.minX : fwd > 0 ? A.maxY : A.minY;
+			for (const B of upper.stairs) {
+				if (B.goesUp || B.kind !== "straight" || horizOf(B) === hA) continue;
+				const laneB = hA ? [B.minX, B.maxX] : [B.minY, B.maxY];
+				const wB = laneB[1] - laneB[0];
+				if (wB < 700 || wB > 1300) continue;
+				const gap = ((fwd > 0 ? laneB[0] : laneB[1]) - topA) * fwd;
+				if (gap < -150 || gap > 1900) continue;
+				const runB = hA ? [B.minY, B.maxY] : [B.minX, B.maxX];
+				const entryLow = B.entry === "n" || B.entry === "w";
+				const footB = entryLow ? runB[1] : runB[0];
+				let side = 0;
+				if (entryLow && footB >= laneA[0] - 300 && footB <= laneA[1] + 150 && runB[0] < laneA[0] - 400) side = -1;
+				else if (!entryLow && footB <= laneA[1] + 300 && footB >= laneA[0] - 150 && runB[1] > laneA[1] + 400) side = 1;
+				if (!side) continue;
+				const farQ = fwd > 0 ? laneB[1] : laneB[0];
+				const a0 = Math.min(startA, farQ);
+				const a1 = Math.max(startA, farQ);
+				const c0 = side < 0 ? runB[0] : laneA[0];
+				const c1 = side < 0 ? laneA[1] : runB[1];
+				if (a1 - a0 < 1500 || a1 - a0 > 4600 || c1 - c0 < 1500 || c1 - c0 > 4600) continue;
+				const rect = hA ? {
+					minX: a0,
+					maxX: a1,
+					minY: c0,
+					maxY: c1
+				} : {
+					minX: c0,
+					maxX: c1,
+					minY: a0,
+					maxY: a1
+				};
+				const rightSign = A.entry === "w" || A.entry === "n" ? hA ? 1 : -1 : hA ? -1 : 1;
+				const turn = side === rightSign ? "right" : "left";
+				const fw = Math.round(Math.min(wA, wB));
+				const rightOf = {
+					n: "w",
+					s: "e",
+					w: "s",
+					e: "n"
+				};
+				const topSide = turn === "right" ? rightOf[A.entry] : {
+					n: "s",
+					s: "n",
+					e: "w",
+					w: "e"
+				}[rightOf[A.entry]];
+				Object.assign(A, rect);
+				A.kind = "l";
+				A.turn = turn;
+				A.flightWidth = fw;
+				Object.assign(B, rect);
+				B.kind = "l";
+				B.entry = topSide;
+				B.turn = turn === "right" ? "left" : "right";
+				B.flightWidth = fw;
+				globalThis.__stairTrace?.push(`${lower.level}F かね折れにまとめた: ${Math.round(rect.minX)},${Math.round(rect.minY)}-${Math.round(rect.maxX)},${Math.round(rect.maxY)} entry=${A.entry} turn=${turn} fw=${fw}`);
+				warnings?.push(`${lower.level}階: 階段は、${upper.level}階の図の列と合わせて、踊り場で曲がるかね折れ階段として読みました（方眼の「階段」で形を確かめられます）`);
+				break;
+			}
+		}
+	}
+}
+/**
 * 上下階で同じ階段の範囲をそろえる。下の階の図は切断線（床から 1.4m ほど）より上の段が描かれないことがあり、
 * 上の階の図は手すりの細い線だけで段が少ししか読めないことがある。重なる階段どうしで、読みの足りない側を補う。
 *  (a) 上の階の読みが下の階の 6 割に満たない → 下の階と同じ範囲（同じ吹抜けを上から見ている）
 *  (b) 下の階の読みが、昇り口の反対側（かね折れは曲がる側も）で上の階より短い → 上の階の範囲まで伸ばす
 */
 function reconcileStairs(floors, warnings) {
+	if (!globalThis.__NO_CORNER_STAIR_JOIN) joinCornerStairs(floors, warnings);
 	const area = (s) => (s.maxX - s.minX) * (s.maxY - s.minY);
 	const opposite = {
 		n: "s",
@@ -25134,6 +25383,13 @@ function outlineUnionArea(floors) {
 }
 /** 上階の図面を下階に位置合わせするための平行移動量（壁の重なり・階段位置・外形の包含で評価） */
 function alignOffset(base, other, mode = "walls") {
+	return alignOffsetRanked(base, other, mode)[0]?.d ?? {
+		x: 0,
+		y: 0
+	};
+}
+/** alignOffset の候補を点の高い順に（先頭が alignOffset の答え）。面積表の建築面積での検算が、2 番目以降の候補も試すのに使う */
+function alignOffsetRanked(base, other, mode = "walls") {
 	const axesOf = (p, vertical) => p.walls.filter((w) => vertical ? Math.abs(w.u.y) > .99 : Math.abs(w.u.x) > .99).map((w) => vertical ? {
 		c: w.a.x,
 		t0: Math.min(w.a.y, w.b.y),
@@ -25215,11 +25471,7 @@ function alignOffset(base, other, mode = "walls") {
 		};
 	};
 	const feet = sa.map(footOf);
-	let best = {
-		x: 0,
-		y: 0
-	};
-	let bestScore = -Infinity;
+	const ranked = [];
 	for (const dx of dxs) for (const dy of dys) {
 		const wallScore = overlapScore(AV, BV, dx, dy) + overlapScore(AH, BH, dy, dx);
 		let stairBest = 0;
@@ -25241,19 +25493,19 @@ function alignOffset(base, other, mode = "walls") {
 		let score = mode === "stairs" && sa.length && sb.length ? wallScore * (.15 + .85 * stairBest) + 8e4 * stairBest : wallScore + 2e4 * stairBest;
 		if (footAligned) score += 800;
 		for (const a of evA) for (const b of evB) score += 3e4 * Math.max(0, 1 - Math.hypot(a.x - (b.x + dx), a.y - (b.y + dy)) / 600);
-		if (dbg && (stairBest > 0 || score > 2e4)) console.log(`[align] d=(${dx},${dy}) wall=${Math.round(wallScore)} stair=${stairBest.toFixed(2)} score=${Math.round(score)}`);
+		if (dbg && (stairBest > 0 || score > 2e4 || dbg === 2)) console.log(`[align] d=(${dx},${dy}) wall=${Math.round(wallScore)} stair=${stairBest.toFixed(2)} score=${Math.round(score)}`);
 		const ix = Math.max(0, Math.min(base.bbox.maxX, other.bbox.maxX + dx) - Math.max(base.bbox.minX, other.bbox.minX + dx));
 		const iy = Math.max(0, Math.min(base.bbox.maxY, other.bbox.maxY + dy) - Math.max(base.bbox.minY, other.bbox.minY + dy));
 		score -= 1e4 * (1 - ix * iy / Math.max(1, areaB));
-		if (score > bestScore) {
-			bestScore = score;
-			best = {
+		ranked.push({
+			d: {
 				x: dx,
 				y: dy
-			};
-		}
+			},
+			score
+		});
 	}
-	return best;
+	return ranked.sort((a, b) => b.score - a.score);
 }
 function translatePlan(p, d) {
 	const tr = (q) => ({
@@ -25891,6 +26143,7 @@ function assembleModel(pages, name, warnings, opts = {}) {
 	if (!samePageUnhinted && floors.length >= 2 && areaTable.build != null && areaTable.build > 5) {
 		const build = areaTable.build;
 		const err0 = Math.abs(outlineUnionArea(floors) - build) / build;
+		if (globalThis.__alignDebug) console.log(`[align-area] build=${build} union=${outlineUnionArea(floors).toFixed(2)} err0=${(err0 * 100).toFixed(1)}%`);
 		if (err0 > .05) for (let i = 1; i < floors.length; i++) {
 			const shifts = [
 				-910,
@@ -25940,7 +26193,34 @@ function assembleModel(pages, name, warnings, opts = {}) {
 					err
 				};
 			}
-			if (!best || !(best.err <= .03 && best.err < err0 * .75 || best.err < err0 * .75 && best.err <= .08)) continue;
+			let ok = !!best && (best.err <= .03 && best.err < err0 * .75 || best.err < err0 * .75 && best.err <= .08);
+			if (pBelow && pThis && !globalThis.__NO_ALIGN_BY_BUILD_AREA) {
+				const ranked = alignOffsetRanked(pBelow, pThis);
+				const top = ranked[0]?.score ?? 0;
+				const dbgA = globalThis.__alignDebug;
+				for (const c of ranked) {
+					if (top <= 0 || c.score < top * .6) break;
+					if (Math.abs(c.d.x) <= 50 && Math.abs(c.d.y) <= 50) continue;
+					if (ov0 >= .5 && stairOverlap(c.d) < ov0 - .15) continue;
+					const moved = floors.map((f, k) => k >= i ? {
+						...f,
+						outline: f.outline.map((l) => l.map((q) => ({
+							x: q.x + c.d.x,
+							y: q.y + c.d.y
+						})))
+					} : f);
+					const err = Math.abs(outlineUnionArea(moved) - build) / build;
+					if (dbgA) console.log(`[align-area] d=(${c.d.x},${c.d.y}) score=${Math.round(c.score)} top=${Math.round(top)} err=${(err * 100).toFixed(2)}%`);
+					if (err > .015) continue;
+					best = {
+						d: c.d,
+						err
+					};
+					ok = true;
+					break;
+				}
+			}
+			if (!best || !ok) continue;
 			for (let k = i; k < floors.length; k++) {
 				const p = planOf.get(floors[k]);
 				translatePlan(p, best.d);

@@ -4252,6 +4252,8 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
     let ww = makeWalls(det0);
     // 開口を白抜きで描く図面か（読めなかった白抜きの位置つき）。壁を読み直したら、その結果のものに替える
     let maskInfo: { style: boolean; missed: Vec2[] } = { style: !!det0.maskStyle, missed: det0.maskMissed ?? [] };
+    // 外壁の外側に重ねて描いた帯（ふかし。壁にしていない）: この帯の塗り・白抜きは、壁の升目にも塗らない
+    let skinBands = det0.skinBands ?? [];
     joinWalls(ww);
     let groups = clusterPlans(ww, pageExt);
     let sketchHeavy: Seg[] | null = null;
@@ -4321,6 +4323,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
             ww = ww2;
             groups = g2;
             maskInfo = { style: !!det2.maskStyle, missed: det2.maskMissed ?? [] };
+            skinBands = det2.skinBands ?? [];
             wallColors = wallFillColors(page.colorFills, ww, roomLabelPts);
           }
         }
@@ -4361,12 +4364,23 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       const segs = page.segs.filter((s) => inBox((s.a.x + s.b.x) / 2, (s.a.y + s.b.y) / 2, margin));
       const siteTexts = page.texts.filter((t) => inBox(t.x, t.y, 30000));
       const siteSegs = page.segs.filter((s) => inBox(s.a.x, s.a.y, 30000) || inBox(s.b.x, s.b.y, 30000));
+      // ふかしの帯の中に収まる塗り・白抜き（帯の厚み ±12mm・長さ ±60mm の中）
+      const inSkin = (poly: Vec2[]) =>
+        skinBands.some((sb) => {
+          const L = Math.hypot(sb.b.x - sb.a.x, sb.b.y - sb.a.y) || 1;
+          const u = { x: (sb.b.x - sb.a.x) / L, y: (sb.b.y - sb.a.y) / L };
+          return poly.every((q) => {
+            const t = (q.x - sb.a.x) * u.x + (q.y - sb.a.y) * u.y;
+            const o = Math.abs(-(q.x - sb.a.x) * u.y + (q.y - sb.a.y) * u.x);
+            return t >= -60 && t <= L + 60 && o <= sb.d / 2 + 12;
+          });
+        });
       const wallPolys = page.colorFills
         // 壁の色でも、太い塗り（部屋・造作の形）は壁として塗らない
-        .filter((f) => f.poly.every((q) => inBox(q.x, q.y, margin)) && ((wallColors.has(f.color) && fillWidth(f.poly) <= WALL_FILL_FAT_W) || isStripFill(f.poly)))
+        .filter((f) => f.poly.every((q) => inBox(q.x, q.y, margin)) && ((wallColors.has(f.color) && fillWidth(f.poly) <= WALL_FILL_FAT_W) || isStripFill(f.poly)) && !inSkin(f.poly))
         .map((f) => f.poly);
       const sashPolys = page.masks.filter((poly) => {
-        if (!poly.every((q) => inBox(q.x, q.y, margin))) return false;
+        if (!poly.every((q) => inBox(q.x, q.y, margin)) || inSkin(poly)) return false;
         const b = bboxOf(poly);
         const w = b.maxX - b.minX;
         const h = b.maxY - b.minY;
@@ -4675,12 +4689,89 @@ export function finishTopFloorStairs(floors: Floor[]): void {
 }
 
 /**
+ * 踊り場で直角に曲がるかね折れ階段を、上下階の図から 1 つの形にまとめる。
+ *
+ * 下の階の図は切断線までの「昇り始めの列」だけ、上の階の図は「上がり切る列」だけが段の線として読め、どちらも短い直階段になる。
+ * 2 つは重ならず、直角に並び、角の升（踊り場）をはさんでつながっている（提案図: 1 階は西から東へ 4 段、角の踊り場、
+ * 2 階の図では南から北へ 8 段。別々の切れ端のままだと、1 階は 13 段を 0.7m に割った踏面 52mm のはしごになり、
+ * 上の階の列は「真下に昇る階段を補う」で 2 本目の階段になっていた）。
+ * 下の列の先（昇り口の反対）に、上の列の幅ぶんの升があり、その升の横から上の列が出ていれば、
+ * 両方の階の階段を「列 → 踊り場 → 列」の同じ範囲・同じ形（かね折れ）にする
+ */
+export function joinCornerStairs(floors: Floor[], warnings?: string[]): void {
+  const horizOf = (s: Stair) => s.entry === 'w' || s.entry === 'e';
+  for (let i = 0; i + 1 < floors.length; i++) {
+    const lower = floors[i];
+    const upper = floors[i + 1];
+    for (const A of lower.stairs) {
+      if (!A.goesUp || A.kind !== 'straight') continue;
+      const hA = horizOf(A);
+      // 列の幅（昇る向きと直交）と、昇る向きの範囲
+      const laneA: [number, number] = hA ? [A.minY, A.maxY] : [A.minX, A.maxX];
+      const wA = laneA[1] - laneA[0];
+      if (wA < 700 || wA > 1300) continue;
+      const fwd = A.entry === 'w' || A.entry === 'n' ? 1 : -1;
+      const startA = hA ? (fwd > 0 ? A.minX : A.maxX) : fwd > 0 ? A.minY : A.maxY;
+      const topA = hA ? (fwd > 0 ? A.maxX : A.minX) : fwd > 0 ? A.maxY : A.minY;
+      for (const B of upper.stairs) {
+        if (B.goesUp || B.kind !== 'straight' || horizOf(B) === hA) continue;
+        // 上の列の幅 = 角の升の、下の列の向きの長さ
+        const laneB: [number, number] = hA ? [B.minX, B.maxX] : [B.minY, B.maxY];
+        const wB = laneB[1] - laneB[0];
+        if (wB < 700 || wB > 1300) continue;
+        // 升は下の列の先にある（下の階の図は切断線で短いことがあるので、列の先との間は 1.9m まで）
+        const nearB = fwd > 0 ? laneB[0] : laneB[1];
+        const gap = (nearB - topA) * fwd;
+        if (gap < -150 || gap > 1900) continue;
+        // 上の列は、升の横（下の列の幅のどちらかの縁）から出て、降り口は升の反対の端
+        const runB: [number, number] = hA ? [B.minY, B.maxY] : [B.minX, B.maxX];
+        const entryLow = B.entry === 'n' || B.entry === 'w';
+        const footB = entryLow ? runB[1] : runB[0]; // 降りていった先（升の側）
+        let side: 1 | -1 | 0 = 0;
+        if (entryLow && footB >= laneA[0] - 300 && footB <= laneA[1] + 150 && runB[0] < laneA[0] - 400) side = -1;
+        else if (!entryLow && footB <= laneA[1] + 300 && footB >= laneA[0] - 150 && runB[1] > laneA[1] + 400) side = 1;
+        if (!side) continue;
+        // まとめた範囲: 下の列の昇り口 〜 升の先、下の列の幅 〜 上の列の降り口
+        const farQ = fwd > 0 ? laneB[1] : laneB[0];
+        const a0 = Math.min(startA, farQ);
+        const a1 = Math.max(startA, farQ);
+        const c0 = side < 0 ? runB[0] : laneA[0];
+        const c1 = side < 0 ? laneA[1] : runB[1];
+        if (a1 - a0 < 1500 || a1 - a0 > 4600 || c1 - c0 < 1500 || c1 - c0 > 4600) continue;
+        const rect = hA ? { minX: a0, maxX: a1, minY: c0, maxY: c1 } : { minX: c0, maxX: c1, minY: a0, maxY: a1 };
+        // 昇る人の右手側（core/stairs.ts の stairFrame と同じ向き）へ曲がるか
+        const rightSign = A.entry === 'w' || A.entry === 'n' ? (hA ? 1 : -1) : hA ? -1 : 1;
+        const turn: 'left' | 'right' = side === rightSign ? 'right' : 'left';
+        const fw = Math.round(Math.min(wA, wB));
+        // 上の階の階段は「降り口から降りていく向き」で持つ（fixTopEntry と同じ決まり）: 降り口は上の列の先の辺、曲がる向きは逆
+        const rightOf: Record<Stair['entry'], Stair['entry']> = { n: 'w', s: 'e', w: 's', e: 'n' };
+        const oppositeOf: Record<Stair['entry'], Stair['entry']> = { n: 's', s: 'n', e: 'w', w: 'e' };
+        const topSide = turn === 'right' ? rightOf[A.entry] : oppositeOf[rightOf[A.entry]];
+        Object.assign(A, rect);
+        A.kind = 'l';
+        A.turn = turn;
+        A.flightWidth = fw;
+        Object.assign(B, rect);
+        B.kind = 'l';
+        B.entry = topSide;
+        B.turn = turn === 'right' ? 'left' : 'right';
+        B.flightWidth = fw;
+        (globalThis as { __stairTrace?: string[] }).__stairTrace?.push(`${lower.level}F かね折れにまとめた: ${Math.round(rect.minX)},${Math.round(rect.minY)}-${Math.round(rect.maxX)},${Math.round(rect.maxY)} entry=${A.entry} turn=${turn} fw=${fw}`);
+        warnings?.push(`${lower.level}階: 階段は、${upper.level}階の図の列と合わせて、踊り場で曲がるかね折れ階段として読みました（方眼の「階段」で形を確かめられます）`);
+        break;
+      }
+    }
+  }
+}
+
+/**
  * 上下階で同じ階段の範囲をそろえる。下の階の図は切断線（床から 1.4m ほど）より上の段が描かれないことがあり、
  * 上の階の図は手すりの細い線だけで段が少ししか読めないことがある。重なる階段どうしで、読みの足りない側を補う。
  *  (a) 上の階の読みが下の階の 6 割に満たない → 下の階と同じ範囲（同じ吹抜けを上から見ている）
  *  (b) 下の階の読みが、昇り口の反対側（かね折れは曲がる側も）で上の階より短い → 上の階の範囲まで伸ばす
  */
 export function reconcileStairs(floors: Floor[], warnings?: string[]): void {
+  if (!(globalThis as { __NO_CORNER_STAIR_JOIN?: boolean }).__NO_CORNER_STAIR_JOIN) joinCornerStairs(floors, warnings);
   const area = (s: Stair) => (s.maxX - s.minX) * (s.maxY - s.minY);
   const opposite: Record<Stair['entry'], Stair['entry']> = { n: 's', s: 'n', e: 'w', w: 'e' };
   // 上の階に降りる階段があるのに、下の階のその位置に階段が無い → 同じ範囲に昇る階段を補う。
@@ -5264,6 +5355,11 @@ export function outlineUnionArea(floors: { outline: Vec2[][] }[]): number {
 
 /** 上階の図面を下階に位置合わせするための平行移動量（壁の重なり・階段位置・外形の包含で評価） */
 export function alignOffset(base: PlanData, other: PlanData, mode: 'walls' | 'stairs' = 'walls'): Vec2 {
+  return alignOffsetRanked(base, other, mode)[0]?.d ?? { x: 0, y: 0 };
+}
+
+/** alignOffset の候補を点の高い順に（先頭が alignOffset の答え）。面積表の建築面積での検算が、2 番目以降の候補も試すのに使う */
+export function alignOffsetRanked(base: PlanData, other: PlanData, mode: 'walls' | 'stairs' = 'walls'): { d: Vec2; score: number }[] {
   type AX = { c: number; t0: number; t1: number };
   const axesOf = (p: PlanData, vertical: boolean): AX[] =>
     p.walls
@@ -5346,8 +5442,7 @@ export function alignOffset(base: PlanData, other: PlanData, mode: 'walls' | 'st
     return max == null ? null : { y, max };
   };
   const feet = sa.map(footOf);
-  let best = { x: 0, y: 0 };
-  let bestScore = -Infinity;
+  const ranked: { d: Vec2; score: number }[] = [];
   for (const dx of dxs)
     for (const dy of dys) {
       const wallScore = overlapScore(AV, BV, dx, dy) + overlapScore(AH, BH, dy, dx);
@@ -5381,17 +5476,15 @@ export function alignOffset(base: PlanData, other: PlanData, mode: 'walls' | 'st
       // 同点に近いときの決め手（壁 0.8m ぶん）。壁の重なりがはっきり違うときは変わらない
       if (footAligned) score += 800;
       for (const a of evA) for (const b of evB) score += 30000 * Math.max(0, 1 - Math.hypot(a.x - (b.x + dx), a.y - (b.y + dy)) / 600);
-      if (dbg && (stairBest > 0 || score > 20000)) console.log(`[align] d=(${dx},${dy}) wall=${Math.round(wallScore)} stair=${stairBest.toFixed(2)} score=${Math.round(score)}`);
+      if (dbg && (stairBest > 0 || score > 20000 || (dbg as unknown) === 2)) console.log(`[align] d=(${dx},${dy}) wall=${Math.round(wallScore)} stair=${stairBest.toFixed(2)} score=${Math.round(score)}`);
       // 上階が下階の外形からはみ出す面積にペナルティ
       const ix = Math.max(0, Math.min(base.bbox.maxX, other.bbox.maxX + dx) - Math.max(base.bbox.minX, other.bbox.minX + dx));
       const iy = Math.max(0, Math.min(base.bbox.maxY, other.bbox.maxY + dy) - Math.max(base.bbox.minY, other.bbox.minY + dy));
       score -= 10000 * (1 - (ix * iy) / Math.max(1, areaB));
-      if (score > bestScore) {
-        bestScore = score;
-        best = { x: dx, y: dy };
-      }
+      ranked.push({ d: { x: dx, y: dy }, score });
     }
-  return best;
+  // 同点は先に出た候補が先（安定ソート）
+  return ranked.sort((a, b) => b.score - a.score);
 }
 
 export function translatePlan(p: PlanData, d: Vec2) {
@@ -5949,6 +6042,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   if (!samePageUnhinted && floors.length >= 2 && areaTable.build != null && areaTable.build > 5) {
     const build = areaTable.build;
     const err0 = Math.abs(outlineUnionArea(floors) - build) / build;
+    if ((globalThis as { __alignDebug?: boolean }).__alignDebug) console.log(`[align-area] build=${build} union=${outlineUnionArea(floors).toFixed(2)} err0=${(err0 * 100).toFixed(1)}%`);
     if (err0 > 0.05) {
       for (let i = 1; i < floors.length; i++) {
         // 候補: 半間・1 間のずらし と、階段の重なりを主にした位置合わせ（吉田様邸: 2 階の壁が 1 階の玄関・ガレージの壁に良く重なり、階段から 6 m 離れて載っていた）
@@ -5984,7 +6078,30 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
           if (!best || err < best.err) best = { d, err };
         }
         // 3% 以内に収まるか、差が 3/4 以下に縮んで 8% 以内なら採用
-        if (!best || !((best.err <= 0.03 && best.err < err0 * 0.75) || (best.err < err0 * 0.75 && best.err <= 0.08))) continue;
+        let ok = !!best && ((best.err <= 0.03 && best.err < err0 * 0.75) || (best.err < err0 * 0.75 && best.err <= 0.08));
+        // 壁の重なりで僅差の 2 番手・3 番手だった位置のうち、建築面積がぴったり（1.5% 以内。外形は 100mm の升目で数えるので端数は出る）合う所があれば、半間のずらしより先にそこを採る。
+        // 小さな 2 階は下の階の壁に何通りにも重なり、壁の重なりの点だけでは決まらない。面積表の建築面積は CAD が同じ形から出した数字なので、
+        // 正しい位置なら端数まで合う（2 階が 1 階のテラスの上へ 1,820 張り出す家: 壁の重なりは下屋の側へ寄せた位置が 2 割高く、
+        // 張り出しの無い別の建物になっていた。半間のずらしは、たまたま面積が合う「1 階から 910 はみ出した位置」を選んでいた。
+        // 正しい位置は壁の重なりが 3 番手・87.57 ㎡ で面積表と一致）。壁の重なりが 1 番手の 6 割に満たない位置は見ない（面積だけの偶然を採らない）
+        if (pBelow && pThis && !(globalThis as { __NO_ALIGN_BY_BUILD_AREA?: boolean }).__NO_ALIGN_BY_BUILD_AREA) {
+          const ranked = alignOffsetRanked(pBelow, pThis);
+          const top = ranked[0]?.score ?? 0;
+          const dbgA = (globalThis as { __alignDebug?: boolean }).__alignDebug;
+          for (const c of ranked) {
+            if (top <= 0 || c.score < top * 0.6) break;
+            if (Math.abs(c.d.x) <= 50 && Math.abs(c.d.y) <= 50) continue;
+            if (ov0 >= 0.5 && stairOverlap(c.d) < ov0 - 0.15) continue;
+            const moved = floors.map((f, k) => (k >= i ? { ...f, outline: f.outline.map((l) => l.map((q) => ({ x: q.x + c.d.x, y: q.y + c.d.y }))) } : f));
+            const err = Math.abs(outlineUnionArea(moved) - build) / build;
+            if (dbgA) console.log(`[align-area] d=(${c.d.x},${c.d.y}) score=${Math.round(c.score)} top=${Math.round(top)} err=${(err * 100).toFixed(2)}%`);
+            if (err > 0.015) continue;
+            best = { d: c.d, err };
+            ok = true;
+            break;
+          }
+        }
+        if (!best || !ok) continue;
         // その階とその上の階の図面をずらして組み立て直す（上の階はその階に合わせてあるので一緒に動く）
         for (let k = i; k < floors.length; k++) {
           const p = planOf.get(floors[k])!;

@@ -146,15 +146,17 @@ const yardSquare = () =>
     const maxY = Math.max(...pts.map((p) => p.y));
     const cx = (minX + maxX) / 2;
     const cy = (minY + maxY) / 2;
-    const S = 1500;
-    const sq = (x0, y0) => [
+    const sq = (x0, y0, S) => [
       { x: x0, y: y0 },
       { x: x0 + S, y: y0 },
       { x: x0 + S, y: y0 + S },
       { x: x0, y: y0 + S },
     ];
     const cands = [];
-    for (const g of [600, 400]) cands.push(sq(maxX + g, cy - S / 2), sq(minX - g - S, cy - S / 2), sq(cx - S / 2, maxY + g), sq(cx - S / 2, minY - g - S), sq(maxX + g, maxY + g), sq(minX - g - S, maxY + g));
+    // 家が方眼いっぱいに写る図面（庭の余白が 1.5m 角に足りない）では、小さい四角・家に近い四角も試す
+    // （余白が無いと、画面の外の四角に落ちて「点を打った屋根が足されなかった」が毎回出ていた）
+    for (const S of [1500, 1000])
+      for (const g of [600, 400, 250]) cands.push(sq(maxX + g, cy - S / 2, S), sq(minX - g - S, cy - S / 2, S), sq(cx - S / 2, maxY + g, S), sq(cx - S / 2, minY - g - S, S), sq(maxX + g, maxY + g, S), sq(minX - g - S, maxY + g, S));
     const svg = document.querySelector('.pe-svg');
     if (!svg) return cands[0];
     const r = svg.getBoundingClientRect();

@@ -90,6 +90,8 @@ export interface DetectedOpening {
    * 塗りの無い壁（白い「アート壁」など）の横の線を窓と読んだものは false
    */
   filledEnd?: boolean;
+  /** 外壁の外側に重ねて描いた帯（ふかし）に描かれていた開口を、通り芯の壁へ移したもの */
+  skin?: boolean;
 }
 
 /** 引込み戸の戸袋（白抜きの溝・戸の隠れ線の点線で分かる、開口ではなく壁のままにする区間） */
@@ -179,6 +181,8 @@ export interface WallDetection {
   maskStyle?: boolean;
   /** maskStyle の図面で、壁の上の白抜きなのに開口として読めなかった所（白抜きの中心）。この近くでは「窓・戸は無い」と言い切れない */
   maskMissed?: Vec2[];
+  /** 外壁の外側に重ねて描いた帯（ふかし）。壁にはしていない（芯の両端と厚み）。この帯の塗り・白抜きは壁として塗らない */
+  skinBands?: { a: Vec2; b: Vec2; d: number }[];
 }
 
 export interface WallDetectOptions {
@@ -647,13 +651,19 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
           if (C.o <= ls[q.i].o + 3 || C.o >= ls[q.j].o - 3) continue;
           if (Math.min(C.t1, q.t1) - Math.max(C.t0, q.t0) > (q.t1 - q.t0) * 0.3) inner.push(k);
         }
-        if (inner.length === 1 && q.t1 - q.t0 >= 600) {
-          const C = ls[inner[0]];
+        // 間の線が 2 本でも、2 枚の帯の面が 8mm 以内で重なっているだけなら 1 本と同じ（外壁の外側にもう 1 枚の帯を重ねて描く図面:
+        // 帯どうしが 5mm 重なり、面の線が 2 本並ぶ。1 本だけを条件にしていて、2 階の外壁 2 辺が丸ごと読めず、窓も出ていなかった）
+        const innerOs = inner.map((k) => ls[k].o);
+        const oneFace = inner.length === 1 || (inner.length === 2 && !(globalThis as { __NO_DOUBLE_FACE_PAIR?: boolean }).__NO_DOUBLE_FACE_PAIR && Math.abs(innerOs[1] - innerOs[0]) <= 8 && inner.every((k) => ls[k].heavy));
+        if (oneFace && q.t1 - q.t0 >= 600) {
+          const C = inner.map((k) => ls[k]).sort((a, b) => b.t1 - b.t0 - (a.t1 - a.t0))[0];
           const ov = Math.min(C.t1, q.t1) - Math.max(C.t0, q.t0);
+          const cLo = Math.min(...innerOs);
+          const cHi = Math.max(...innerOs);
           // 引違い戸の 3 本線や棚の線（間隔が狭い・短い）は対象外: 両側の間隔が壁厚相当で、長さもある場合だけ
           // 両側の間隔がどちらも主要な壁厚（±12%）であること（収納のパイプ・棚の線は間隔が壁厚と違う）
           const nearT = (d: number) => d >= Math.max(O.minThickness, 75) && (domT <= 0 || Math.abs(d - domT) <= Math.max(12, domT * 0.12));
-          if (C.heavy && ov > (q.t1 - q.t0) * 0.5 && C.t1 - C.t0 >= 600 && nearT(C.o - ls[q.i].o) && nearT(ls[q.j].o - C.o)) {
+          if (C.heavy && ov > (q.t1 - q.t0) * 0.5 && C.t1 - C.t0 >= 600 && nearT(cHi - ls[q.i].o) && nearT(ls[q.j].o - cLo)) {
             if ((globalThis as any).__WALLDBG_O) console.log('DOUBLE', q.g, JSON.stringify({ o0: Math.round(ls[q.i].o), oc: Math.round(C.o), o1: Math.round(ls[q.j].o), t0: Math.round(q.t0), t1: Math.round(q.t1), ct0: Math.round(C.t0), ct1: Math.round(C.t1), cw: C.width }));
             continue;
           }
@@ -1153,7 +1163,134 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       }
     }
   }
-  return { groups, pieces: finalPieces, openings, thicknessPeaks: peaks, heavyThreshold: heavyT, heavyPairedFrac, ...(maskStyle ? { maskStyle, maskMissed } : {}) };
+  // 外壁の外側に重ねて描いた帯（ふかし）は壁を 2 枚にせず、窓だけを通り芯の壁へ移す
+  const folded = (globalThis as { __NO_SKIN_FOLD?: boolean }).__NO_SKIN_FOLD ? { pieces: finalPieces, openings, skins: [] } : foldSkinLayers(groups, finalPieces, openings);
+  return { groups, pieces: folded.pieces, openings: folded.openings, thicknessPeaks: peaks, heavyThreshold: heavyT, heavyPairedFrac, ...(maskStyle ? { maskStyle, maskMissed } : {}), ...(folded.skins.length ? { skinBands: folded.skins } : {}) };
+}
+
+/**
+ * 外壁の外側に重ねて描いた帯（ふかし）をたたむ。
+ *
+ * 通り芯の壁（柱・間仕切りが取り付く帯）のすぐ外に、同じ厚みの帯をもう 1 枚ぴったり重ねて描き、窓の記号を外の帯にだけ
+ * 置く図面がある（提案図: 2 階の 2 辺。寸法線は内側の帯の芯で引かれている）。そのまま読むと壁が 2 枚になって
+ * 建物が帯の厚みだけ太り（上下階の階段がずれる）、窓は外の帯にだけ開いて部屋からは壁になる。
+ * 外の帯は壁にせず、そこに描かれた開口を通り芯の壁の同じ位置に移す。
+ *
+ * 外の帯の見分け: 平行に接する（面の重なり・すき間が 10mm 以内）2 枚の帯のうち、直交する壁が 2 本以上
+ * 反対側へ伸びているほうが通り芯の壁、直交する壁が 1 本も外へ伸びていないほうが外の帯。
+ * どちらにも壁が取り付く（外壁の内側にもう 1 枚の壁を立てた二重壁・ずらして並べた厚い壁）ときは何もしない
+ */
+export function foldSkinLayers(groups: AngleGroup[], pieces: WallPiece[], openings: DetectedOpening[]): { pieces: WallPiece[]; openings: DetectedOpening[]; skins: { a: Vec2; b: Vec2; d: number }[] } {
+  interface Layer {
+    g: number;
+    o: number;
+    d: number;
+    t0: number;
+    t1: number;
+    pieces: WallPiece[];
+    openings: DetectedOpening[];
+  }
+  const layers: Layer[] = [];
+  const layerOf = (g: number, o: number, d: number) => {
+    let L = layers.find((q) => q.g === g && Math.abs(q.o - o) <= 3 && Math.abs(q.d - d) <= 6);
+    if (!L) layers.push((L = { g, o, d, t0: Infinity, t1: -Infinity, pieces: [], openings: [] }));
+    return L;
+  };
+  for (const p of pieces) {
+    const L = layerOf(p.g, p.o, p.d);
+    L.pieces.push(p);
+    L.t0 = Math.min(L.t0, p.t0);
+    L.t1 = Math.max(L.t1, p.t1);
+  }
+  for (const op of openings) {
+    const L = layers.find((q) => q.g === op.g && Math.abs(q.o - op.o) <= 3);
+    if (!L) continue;
+    L.openings.push(op);
+    L.t0 = Math.min(L.t0, op.t0);
+    L.t1 = Math.max(L.t1, op.t1);
+  }
+  // 帯の「side 側」（法線の符号）へ 30cm 以上伸びている、直交する壁の数（a〜b の区間に取り付くもの）
+  const reach = (L: Layer, side: 1 | -1, a: number, b: number): number => {
+    const gu = groups[L.g].u;
+    const gn = groups[L.g].n;
+    const face = L.o + (side * L.d) / 2;
+    let n = 0;
+    const seen: number[] = [];
+    for (const p of pieces) {
+      if (p.g === L.g) continue;
+      const h = groups[p.g];
+      if (Math.abs(h.u.x * gu.x + h.u.y * gu.y) > 0.2) continue;
+      const P = (t: number) => ({ x: h.u.x * t + h.n.x * p.o, y: h.u.y * t + h.n.y * p.o });
+      const e0 = P(p.t0);
+      const e1 = P(p.t1);
+      const along = e0.x * gu.x + e0.y * gu.y;
+      if (along < a - 60 || along > b + 60) continue;
+      const s0 = (e0.x * gn.x + e0.y * gn.y - face) * side;
+      const s1 = (e1.x * gn.x + e1.y * gn.y - face) * side;
+      // 帯に届いていて（近いほうの端が面から 15cm 以内か帯の中）、遠いほうの端が 30cm 以上先
+      if (Math.min(s0, s1) > 150 || Math.max(s0, s1) < 300) continue;
+      if (seen.some((q) => Math.abs(q - along) < 60)) continue;
+      seen.push(along);
+      n++;
+    }
+    return n;
+  };
+  const skins = new Map<Layer, Layer>();
+  for (const A of layers) {
+    for (const B of layers) {
+      if (A === B || A.g !== B.g || !A.pieces.length || !B.pieces.length) continue;
+      // B が A の +n 側に接している
+      const gap = B.o - B.d / 2 - (A.o + A.d / 2);
+      if (gap < -10 || gap > 10) continue;
+      if (Math.abs(A.d - B.d) > Math.max(12, A.d * 0.12)) continue;
+      const a = Math.max(A.t0, B.t0);
+      const b = Math.min(A.t1, B.t1);
+      if (b - a < 1500 || b - a < Math.min(A.t1 - A.t0, B.t1 - B.t0) * 0.8) continue;
+      const outA = reach(A, -1, a, b);
+      const outB = reach(B, 1, a, b);
+      // 通り芯の壁には直交する壁が 2 本以上取り付き、外の帯には 1 本も取り付かない
+      if (outA >= 2 && outB === 0 && !skins.has(B) && !skins.has(A)) skins.set(B, A);
+      else if (outB >= 2 && outA === 0 && !skins.has(A) && !skins.has(B)) skins.set(A, B);
+    }
+  }
+  if (!skins.size) return { pieces, openings, skins: [] };
+  let outPieces = pieces.slice();
+  for (const [S, W] of skins) {
+    // 外の帯の壁片は、通り芯の壁と並ぶ区間では壁にしない
+    outPieces = outPieces.filter((p) => !(S.pieces.includes(p) && p.t0 >= W.t0 - 150 && p.t1 <= W.t1 + 150));
+    for (const op of S.openings) {
+      if (op.t1 <= W.t0 || op.t0 >= W.t1) continue;
+      // 通り芯の壁の同じ所に、すでに開口があればそのまま（窓が両方の帯を抜いて描かれている）
+      const had = W.openings.some((q) => Math.min(q.t1, op.t1) - Math.max(q.t0, op.t0) > (op.t1 - op.t0) * 0.5);
+      op.o = W.o;
+      op.d = W.d;
+      if (had) {
+        op.confidence = -1;
+        continue;
+      }
+      op.skin = true;
+      const next: WallPiece[] = [];
+      for (const p of outPieces) {
+        if (!W.pieces.includes(p) || p.t1 <= op.t0 || p.t0 >= op.t1) {
+          next.push(p);
+          continue;
+        }
+        const idx = W.pieces.indexOf(p);
+        const parts: WallPiece[] = [];
+        if (op.t0 - p.t0 >= 30) parts.push({ ...p, t1: op.t0 });
+        if (p.t1 - op.t1 >= 30) parts.push({ ...p, t0: op.t1 });
+        W.pieces.splice(idx, 1, ...parts);
+        next.push(...parts);
+      }
+      outPieces = next;
+    }
+  }
+  const bands = [...skins.keys()].map((S) => {
+    const g = groups[S.g];
+    const P = (t: number) => ({ x: g.u.x * t + g.n.x * S.o, y: g.u.y * t + g.n.y * S.o });
+    return { a: P(S.t0), b: P(S.t1), d: S.d };
+  });
+  return { pieces: outPieces, openings: openings.filter((op) => op.confidence >= 0), skins: bands };
 }
 
 /** 円弧の外接円（中心・半径） */

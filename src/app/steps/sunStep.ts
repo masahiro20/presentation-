@@ -1,4 +1,5 @@
 import { FEATURES } from '../features';
+import { floorName } from '../../core/basement';
 import * as THREE from 'three';
 import { h, clear, toast, progressModal, section, field, fold, modal, download, svgToDataUrl, svgToPng, type ProgressHandle } from '../dom';
 import { state, emit, type ProjectState } from '../state';
@@ -599,7 +600,7 @@ export const sunStep: Step = {
             'div',
             { class: `check-row long ${i.risk === 'high' ? 'ng' : i.risk === 'mid' ? 'info' : 'ok'}` },
             h('span', { class: 'ic' }, i.risk === 'high' ? '●' : i.risk === 'mid' ? '◐' : '○'),
-            h('span', { class: 'lb' }, `${i.level}階 ${i.facing}`),
+            h('span', { class: 'lb' }, `${floorName(i.level)} ${i.facing}`),
             h('span', { class: 'dt' }, h('b', null, `${i.roomName}の${i.kind === 'sliding' ? '掃き出し窓' : '窓'}`), ` 隣家の壁まで ${i.dist} m（高さ ${i.neighborHeight} m${i.fromAbove ? '・上から見下ろされる' : ''}）`, h('br'), h('span', { style: 'color:#666' }, i.advice)),
           ),
         );

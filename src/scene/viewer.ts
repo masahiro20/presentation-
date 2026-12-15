@@ -14,6 +14,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import type { BuildingModel, Room } from '../core/types';
 import { buildBuilding, CUT_HEIGHT, MM, type BuildingMeta, type DoorInfo, type RoomInfo } from './building';
 import { MeshBuilder, topClip, verticalClip } from './meshBuilder';
+import { cutGround } from './basementCut';
 import { buildRoofs, type RoofInfo } from './roof';
 import { accentHintsOf, buildFurniture, setKitchenFinish, setFurnitureLighting, setFurnitureVocab, type LightPoint, type Footprint } from './furniture';
 import { contactShadows } from './contactShadow';
@@ -3463,6 +3464,9 @@ export class Viewer {
     this.groups.building.visible = !on;
     this.groups.furniture.visible = !on && this.design.furniture;
     this.groups.cut.visible = on;
+    // 地下階のある建物: 地面も同じ面で切り、切り口に土の色を見せる（地下の階の輪切りと断面。地下が無ければ何もしない）
+    const bsm = this.state?.meta.basement;
+    cutGround(this.groups.landscape, this.renderer, on && bsm ? (sec ?? (f && f.level < 1 ? { y: f.elevation * MM + CUT_HEIGHT } : null)) : null, bsm, this.state?.site, (k) => this.registry.get(k));
     if (on && model) {
       const key = [JSON.stringify(spec), this.design.exteriorId, this.design.interiorId, this.design.specId, JSON.stringify(this.design.specPatch ?? null), this.design.furniture, this.design.roofOverride ?? '', this.design.roofPitch ?? '', this.design.eaves ?? ''].join('|');
       if (!this.cutBuilt || this.cutBuilt.key !== key) {

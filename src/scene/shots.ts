@@ -4,6 +4,7 @@
  *  - 内観: 部屋ごとに、奥行き・窓の見え方・家具との干渉を評価して最適な視点を選ぶ
  */
 import * as THREE from 'three';
+import { floorName } from '../core/basement';
 import type { BuildingModel, Room } from '../core/types';
 import { isHabitable, ROOM_TYPE_LABEL } from '../core/types';
 import { largestInnerRect } from '../core/rects';
@@ -331,6 +332,8 @@ export function exteriorShots(meta: BuildingMeta, site: SiteInfo, roof: RoofInfo
   const pts: THREE.Vector3[] = [];
   for (const x of [b.min.x - 0.6, b.max.x + 0.6])
     for (const z of [b.min.z - 0.6, b.max.z + 0.6]) for (const y of [0, topY]) pts.push(new THREE.Vector3(x, y, z));
+  // 地下階のある建物: 低い側から見える地下の足もと（ガレージの床）まで画面に入れる
+  if (meta.basement) for (const p of pts.slice()) if (p.y === 0) pts.push(p.clone().setY(meta.basement.floorMm / 1000));
   const center = new THREE.Vector3((b.min.x + b.max.x) / 2, 0, (b.min.z + b.max.z) / 2);
   const road = site.roadDir.clone();
   const shots: Shot[] = [];
@@ -510,8 +513,8 @@ export function exteriorShots(meta: BuildingMeta, site: SiteInfo, roof: RoofInfo
     shots.push({
       id: `cut-${o.level}`,
       kind: 'cutaway',
-      title: `${o.level}階 輪切り模型`,
-      caption: `${o.level}階の壁を腰の高さで水平に切り、斜め上から見下ろした模型。部屋のつながり・広さ・家具の配置が一目でわかります。`,
+      title: `${floorName(o.level)} 輪切り模型`,
+      caption: `${floorName(o.level)}の壁を腰の高さで水平に切り、斜め上から見下ろした模型。部屋のつながり・広さ・家具の配置が一目でわかります。`,
       view: { pos: cpos, target: tgt, fov: cfov },
       sunDir: sunForView(cpos, tgt, -1, 52),
       timeOfDay: 'day',
@@ -541,8 +544,8 @@ export function exteriorShots(meta: BuildingMeta, site: SiteInfo, roof: RoofInfo
     shots.push({
       id: `plan3d-${o.level}`,
       kind: 'cutaway',
-      title: `${o.level}階 3D間取り図`,
-      caption: `${o.level}階を真上に近い角度から見た立体の間取り図。周りを消して、部屋の広さ・つながり・家具の置き方だけを見せます。`,
+      title: `${floorName(o.level)} 3D間取り図`,
+      caption: `${floorName(o.level)}を真上に近い角度から見た立体の間取り図。周りを消して、部屋の広さ・つながり・家具の置き方だけを見せます。`,
       view: { pos: ppos, target: tgt, fov: pfov },
       sunDir: sunForView(ppos, tgt, -1, 64),
       timeOfDay: 'day',
@@ -578,7 +581,7 @@ export function sectionShots(model: BuildingModel, meta: BuildingMeta, roadDir: 
   if (n1.dot(road) < -0.05) n1.negate();
   const topY = b.max.y + 0.3;
   const corners: THREE.Vector3[] = [];
-  for (const x of [b.min.x - 0.5, b.max.x + 0.5]) for (const z of [b.min.z - 0.5, b.max.z + 0.5]) for (const y of [-0.2, topY]) corners.push(new THREE.Vector3(x, y, z));
+  for (const x of [b.min.x - 0.5, b.max.x + 0.5]) for (const z of [b.min.z - 0.5, b.max.z + 0.5]) for (const y of [meta.basement ? meta.basement.floorMm / 1000 - 0.5 : -0.2, topY]) corners.push(new THREE.Vector3(x, y, z));
   const mk = (id: string, title: string, caption: string, n: THREE.Vector3, p: THREE.Vector3): Shot => {
     const d = n.dot(p);
     // 残る側の点群（取り除く側の角は切断面の上に寄せる）

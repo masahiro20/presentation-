@@ -604,6 +604,9 @@ body.presenting .main { grid-template-columns: 1fr; }
 .floor-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 5px 2px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; background: #fff; }
 .chip-x { border: 0; background: transparent; color: var(--ink3); cursor: pointer; font-size: 15px; line-height: 1; padding: 0 3px; border-radius: 50%; }
 .chip-x:hover { color: #fff; background: #b23a2f; }
+/* 階のチップの中の、文字の小さなボタン（この階は地下にする／地上に戻す） */
+.chip-b { border: 1px solid var(--line); background: #fff; color: var(--ink2, #555); cursor: pointer; font-size: 12px; line-height: 1.5; padding: 0 7px; border-radius: 999px; }
+.chip-b:hover { border-color: var(--ink3); color: var(--ink, #222); }
 /* 3D のドラッグ中に出す寸法（幅 2.10 m・15° など） */
 .drag-label { position: absolute; z-index: 30; pointer-events: none; padding: 3px 8px; border-radius: 4px; background: rgba(20, 20, 20, 0.85); color: #fff; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* 3D の寸法線の札（選んだ物の幅・奥行は黒、壁までの距離は青。青はクリックで数値を打てる） */

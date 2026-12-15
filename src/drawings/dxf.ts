@@ -4,6 +4,7 @@
  *  - 単位 mm、Y は上向き（図面の y は下向きなので反転）
  */
 import type { BuildingModel, Floor } from '../core/types';
+import { floorName, floorShort } from '../core/basement';
 import { openingSchedule } from './plan';
 
 function pair(code: number, value: string | number) {
@@ -21,7 +22,7 @@ function text(layer: string, x: number, y: number, h: number, str: string, align
 }
 
 function floorEntities(f: Floor, ox: number): string {
-  const L = `${f.level}F`;
+  const L = `${floorShort(f.level)}`;
   const Y = (y: number) => -y; // 図面 y 下向き → CAD y 上向き
   let s = '';
   for (const w of f.walls) {
@@ -128,7 +129,7 @@ function floorEntities(f: Floor, ox: number): string {
   // 階名
   const xs = f.walls.flatMap((w) => [w.a.x, w.b.x]);
   const ys = f.walls.flatMap((w) => [w.a.y, w.b.y]);
-  if (xs.length) s += text(`${L}_TEXT`, ox + (Math.min(...xs) + Math.max(...xs)) / 2, Y(Math.max(...ys)) - 1200, 400, `${f.level}階平面図`);
+  if (xs.length) s += text(`${L}_TEXT`, ox + (Math.min(...xs) + Math.max(...xs)) / 2, Y(Math.max(...ys)) - 1200, 400, `${floorName(f.level)}平面図`);
   return s;
 }
 

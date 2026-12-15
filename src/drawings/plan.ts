@@ -3,6 +3,7 @@
  * 部屋を色分けし、壁・建具・室名・帖数・寸法・方位を描く。
  */
 import { planDimTicks } from '../core/dims';
+import { floorName } from '../core/basement';
 import { postInWall } from '../core/posts';
 import { floorAreaOf } from '../core/floorArea';
 import { takeoff } from '../estimate/areas';
@@ -307,7 +308,7 @@ export function areaTableSvg(model: BuildingModel, x: number, y: number) {
   for (const f of model.floors) {
     const a = floorArea(f, model.floors);
     total += a;
-    rows.push([`${f.level}階 床面積`, `${a.toFixed(2)} ㎡`, `${(a / 3.30579).toFixed(2)} 坪`]);
+    rows.push([`${floorName(f.level)} 床面積`, `${a.toFixed(2)} ㎡`, `${(a / 3.30579).toFixed(2)} 坪`]);
   }
   rows.push(['延床面積', `${total.toFixed(2)} ㎡`, `${(total / 3.30579).toFixed(2)} 坪`]);
   const bld = Math.max(...model.floors.map(outlineArea), 0);
@@ -334,7 +335,7 @@ export function openingTableSvg(f: Floor, x: number, y: number, maxRows = 22) {
   const sch = openingSchedule(f);
   const rows = sch.slice(0, maxRows).map((e) => [e.tag, e.kindJa, `${e.w}`, `${e.h}`, e.sill ? `${e.sill}` : '-']);
   if (sch.length > maxRows) rows.push([`ほか ${sch.length - maxRows}`, '', '', '', '']);
-  return svgTable(x, y, `建具表（${f.level}階）`, [{ label: '記号', w: 1300, align: 'center' }, { label: '種別', w: 2900 }, { label: 'W', w: 1300, align: 'right' }, { label: 'H', w: 1300, align: 'right' }, { label: '腰高', w: 1600, align: 'right' }], rows, { fontSize: 240, rowH: 400 });
+  return svgTable(x, y, `建具表（${floorName(f.level)}）`, [{ label: '記号', w: 1300, align: 'center' }, { label: '種別', w: 2900 }, { label: 'W', w: 1300, align: 'right' }, { label: 'H', w: 1300, align: 'right' }, { label: '腰高', w: 1600, align: 'right' }], rows, { fontSize: 240, rowH: 400 });
 }
 
 export interface PlanParts {
@@ -1102,7 +1103,7 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
   // 方位
   // 方位（四周の寸法線の外、右上の角）
   s += northArrow(maxX + 1700, minY - 1500, model.northAngleDeg);
-  const title = opts.title ?? (hl ? `${f.level}階 平面図` : `${f.level}階平面図`);
+  const title = opts.title ?? (hl ? `${floorName(f.level)} 平面図` : `${floorName(f.level)}平面図`);
   // 図面名・床面積・スケール（図面の下。寸法線の下側に置かれた場合はその下）
   const ty = maxY + (dimsBelow ? 2200 : 1500);
   const tx = (minX + maxX) / 2;

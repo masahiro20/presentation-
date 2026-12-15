@@ -14,6 +14,7 @@ import { subtractIntervals } from '../core/geometry';
 import { buildTown, type Town } from './town';
 import { buildTerrainLandscape, type Rect } from './terrainLandscape';
 import { parkingAtRoadOf } from '../core/siteTerrain';
+import { basementSite } from './basementGround';
 
 export interface SiteInfo {
   /** 敷地の範囲（ワールド） */
@@ -110,6 +111,10 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
   let road = pr ? SIDE_WORLD[pr.side].clone() : ent ? ent.outward.clone() : V(0, 0, 1);
   if (Math.abs(road.x) > Math.abs(road.z)) road = V(Math.sign(road.x), 0, 0);
   else road = V(0, 0, Math.sign(road.z) || 1);
+  // 地下階のある建物: 道路の向き（図面に接道が無ければ車の出入口の向き）と、傾斜地の雛形の地形（basementGround.ts）
+  const bsm = basementSite(meta, levels, !!pr);
+  if (bsm?.road) road = bsm.road;
+  if (bsm) levels = bsm.levels;
   // 敷地の中の地形（傾斜・段）があれば、まず平らな外構として配置を決め、最後に地面・道路・擁壁を地形で作り直して載せる
   const terrain = levels?.terrain?.points.length ? levels.terrain : null;
   const levelsIn = levels;
@@ -814,6 +819,7 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
         approach: approachRect,
         parking: parkingRect,
         glRects,
+        basement: bsm?.zones(min, max),
       },
       terrainMb,
       walls,

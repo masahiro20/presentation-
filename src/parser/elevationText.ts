@@ -99,7 +99,8 @@ export function readElevationHeights(pages: { texts: RawText[] }[]): ElevationHe
  * 戻り値は人に見せる要約（「1 階床 GL+618・階高 3200 / 2800・最高高さ 7009・屋根 0.5 寸」）
  */
 export function applyElevationHeights(floors: { level: number; elevation: number; height: number; ceilingHeight: number }[], elev: ElevationHeights): string {
-  const fl = [...floors].sort((a, b) => a.level - b.level);
+  // 立面図の高さは地上の階のもの（1 階床・1 階からの階高）。地下の階（番号が 1 より小さい）は core/basement の settleBasement が 1 階から下へ決める
+  const fl = [...floors].filter((f) => f.level >= 1).sort((a, b) => a.level - b.level);
   if (fl.length && elev.floor1) fl[0].elevation = elev.floor1;
   for (let i = 0; i < fl.length; i++) {
     const h = elev.storyHeights[i];

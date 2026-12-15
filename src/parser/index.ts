@@ -13,6 +13,7 @@ import { translateFloor, stairIoU } from '../core/floorAlign';
 import { classifyPage, type PageInfo } from './pageMap';
 import { readExteriorFinishTable } from './finishTable';
 import type { BuildingModel, RoofPatch } from '../core/types';
+import { basementWords, hasBasement, settleBasement } from '../core/basement';
 import { extractPageVectors, type PageVectors, type PdfPageLike } from './pdfExtract';
 import { detectScale, PT_TO_MM, STANDARD } from './scale';
 import { assembleModel, pageToMm, moduleScaleFromWalls, dominantTilt, rotatePageMm, type PageMm } from './assemble';
@@ -332,6 +333,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   let heights: BuildingModel['heights'];
   if (elev) {
     const summary = applyElevationHeights(res.floors, elev);
+    settleBasement(res);
     heights = { source: 'elevation', ...elev };
     warnings.push(`立面図の寸法から高さを読みました（${summary}）`);
   }
@@ -469,6 +471,8 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
       // 自動修正に失敗しても読み取りはそのまま
     }
   }
+  // 地下階のある図面: お知らせの「0階」を「地下1階」に直す
+  if (hasBasement(built)) built.report.warnings = built.report.warnings.map(basementWords);
   return built;
 }
 

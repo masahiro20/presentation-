@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { floorName } from '../../core/basement';
 import { focusChips, focusNotes, onDesignFromFocus, onFocusChange, openFocusDialog } from '../focusNotes';
 import { FINISH_CATEGORIES } from '../../coordinate/catalog';
 
@@ -104,7 +105,7 @@ export const designStep: Step = {
           active = s;
         }
       }),
-      ...v.state!.model.floors.map((f) => toolBtn(`${f.level}階 模型`, () => setCut(f.level))),
+      ...v.state!.model.floors.map((f) => toolBtn(`${floorName(f.level)} 模型`, () => setCut(f.level))),
       toolBtn('断面', () => {
         const s = shots.find((x) => x.id === 'section-1');
         if (s) {

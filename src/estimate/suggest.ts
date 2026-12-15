@@ -21,6 +21,11 @@ export interface OptionSuggestion {
   separate?: boolean;
 }
 
+/** パース（3D）で、外の天井（玄関の庇の裏・ポーチの天井）を木の板で描く家か: 玄関の戸・ポーチの区画・手で足した庇のどれかがある */
+export function woodSoffitDrawn(model: BuildingModel): boolean {
+  return !!model.canopies?.length || model.floors.some((f) => f.openings.some((o) => o.kind === 'entrance') || f.rooms.some((r) => r.type === 'porch'));
+}
+
 export function suggestOptions(model: BuildingModel, a: Areas, choice: EstimateChoice): OptionSuggestion[] {
   const out: OptionSuggestion[] = [];
   const qtyOf = (id: string) => choice.qty[id] ?? 0;
@@ -53,6 +58,9 @@ export function suggestOptions(model: BuildingModel, a: Areas, choice: EstimateC
   if (floors.some((f) => f.rooms.some((r) => /ランドリー|洗濯|脱衣/.test(r.name)))) flag('slopSink', 'スロップシンク', 'ランドリー・脱衣室がある（つけ置き洗い）');
   if (floors.some((f) => f.rooms.some((r) => /ランドリー|洗濯|脱衣|ファミクロ|ファミリークローゼット/.test(r.name)))) flag('kanta', '幹太くん引き込み', 'ランドリーがある（ガス衣類乾燥機の引き込みだけ先行）');
   if (floors.some((f) => f.openings.filter((o) => o.kind === 'entrance').length)) flag('pocketKey', '玄関ポケットキー', '玄関ドアあり（電気錠は電源直結）');
+  // パース（3D）は、玄関の庇の裏・ポーチの天井を木の板で描く（軒の出が 600 以上の家は軒天も）。見積の既定は軒天ボードなので、
+  // 絵と金額が食い違う。入れる・入れないは設計士が決める（ここでは金額に入れない）
+  if (woodSoffitDrawn(model)) flag('soffitWood', '木板軒天', 'パースでは、玄関の庇の裏・ポーチの天井（軒の出が 600 以上の家は軒天も）を木の板で描いています。見積は軒天ボードのままです。絵のとおり木の板にするなら入れてください（入れると、軒天の面積ぜんぶを木板で計上します）');
   if (a.totalArea >= 130) out.push({ label: '浄化槽 7 人槽', reason: `延床 ${a.totalArea.toFixed(0)}㎡（130㎡ 以上は 7 人槽）。下水道が無い敷地なら必要`, applied: flagOn('septic') });
   else flag('septic', '浄化槽 5 人槽', '下水道が無い敷地なら必要');
   // 室内窓（部屋と部屋の間の FIX のガラス）: 建具の数にもサッシの概算にも入らないので、別途の計上を促す

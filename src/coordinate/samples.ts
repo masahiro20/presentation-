@@ -128,6 +128,11 @@ const PICK: Record<string, (s: { ext: ExteriorStyle; int: InteriorStyle }) => Ma
   cupboard: (s) => s.int.furniture.cabinet,
 };
 
+/** その部位の、いまの 3D の素材（テイストと選んだ商品を反映したスタイルから）。3D の素材に関わらない部位は undefined */
+export function specOf(catId: string, s: { ext: ExteriorStyle; int: InteriorStyle }): MatSpec | undefined {
+  return PICK[catId]?.(s);
+}
+
 /** 商品を選んだときの素材（質感イメージ用）。見た目に関わらない商品（設備）は undefined */
 export function materialOf(catId: string, p: Product, d: DesignOptions): MatSpec | undefined {
   const pick = PICK[catId];

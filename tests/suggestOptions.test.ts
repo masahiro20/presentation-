@@ -41,6 +41,20 @@ describe('この間取りで検討するオプションの提案', () => {
     expect(s.find((x) => x.lineId === 'sash.shutterElec2')?.qty).toBe(1);
     expect(s.every((x) => x.reason.length > 0)).toBe(true);
   });
+  it('パースで庇の裏・ポーチの天井を木の板で描く家（玄関の戸・ポーチがある）には「木板軒天」を提案する（金額には入れない）', () => {
+    // 玄関の戸もポーチも無い家には出さない
+    expect(suggestOptions(model, areas, newChoice('P')).some((x) => x.flag === 'soffitWood')).toBe(false);
+    const withDoor = { floors: [{ ...f1, openings: [...f1.openings, { id: 'e1', wallId: 'w2', kind: 'entrance', t0: 6000, t1: 6900, sill: 0, height: 2200, confidence: 1 }] }, f2] } as unknown as BuildingModel;
+    const sg = suggestOptions(withDoor, areas, newChoice('P')).find((x) => x.flag === 'soffitWood')!;
+    expect(sg.applied).toBe(false);
+    expect(sg.reason).toMatch(/木の板で描いています/);
+    // 見積の拾い（既定）は軒天ボードのまま。設計士が入れると applied
+    expect(areas.soffitWood).toBe(false);
+    expect(suggestOptions(withDoor, { ...areas, soffitWood: true }, newChoice('P')).find((x) => x.flag === 'soffitWood')!.applied).toBe(true);
+    const withPorch = { floors: [{ ...f1, rooms: [...f1.rooms, room('p', 'ポーチ', 'porch', rect(10000, 0, 11500, 2000))] }, f2] } as unknown as BuildingModel;
+    expect(suggestOptions(withPorch, areas, newChoice('P')).some((x) => x.flag === 'soffitWood')).toBe(true);
+  });
+
   it('入れたものは applied になる', () => {
     const choice = newChoice('P');
     choice.qty['sash.shutterElec2'] = 1;

@@ -1831,6 +1831,12 @@ function isGarageServiceDoor(f: Floor, w: Wall, o: Opening): boolean {
 
 /** アクセントにする面の最小の幅（これより短い壁は、柱型や袖壁に見える） */
 const ACCENT_MIN_MM = 2200;
+/**
+ * テレビを掛けた壁だけは、1 間（1.82m）の壁でも 1 面として選ぶ（テレビの幅より広く、テレビの背中の面として読める）。
+ * テレビがその壁に付いているとき（壁の面から 400mm 以内）に限る
+ */
+const ACCENT_TV_MIN_MM = 1600;
+const ACCENT_TV_NEAR_MM = 400;
 
 /**
  * LDK・居間のアクセントの壁を、1 室につき 1 面だけ選ぶ（御社のご提案: アクセントは 1 室 1 面で、入隅から入隅・床から天井まで。
@@ -1891,8 +1897,11 @@ export function accentFacesOf(f: Floor, pieces: { w: Wall; ops: Opening[] }[], h
       if (list) list.push(sg);
       else faces.set(g, [sg]);
     });
-    const cands = [...faces.values()].filter((fs) => fs.every((sg) => sg.ok)).map((fs) => ({ fs, len: fs.reduce((a, sg) => a + sg.L, 0), interior: fs.every((sg) => !sg.w.exterior) })).filter((c) => c.len > ACCENT_MIN_MM);
-    if (!cands.length) continue;
+    const allFaces = [...faces.values()].filter((fs) => fs.every((sg) => sg.ok)).map((fs) => ({ fs, len: fs.reduce((a, sg) => a + sg.L, 0), interior: fs.every((sg) => !sg.w.exterior) }));
+    const cands = allFaces.filter((c) => c.len > ACCENT_MIN_MM);
+    // テレビを掛けた壁だけは、もう少し短い面（1 間）も候補にする
+    const short = allFaces.filter((c) => c.len > ACCENT_TV_MIN_MM && c.len <= ACCENT_MIN_MM);
+    if (!cands.length && !short.length) continue;
     // テレビの壁: この部屋の中のテレビから 700mm 以内の面
     const distTo = (fs: Seg[], h: { x: number; y: number }) =>
       Math.min(
@@ -1904,7 +1913,7 @@ export function accentFacesOf(f: Floor, pieces: { w: Wall; ops: Opening[] }[], h
     const mine = hints.filter((h) => pointInPolygon(h, r.polygon));
     let pick: (typeof cands)[number] | undefined;
     for (const h of mine) {
-      const near = cands.map((c) => ({ c, d: distTo(c.fs, h) })).filter((x) => x.d < 700).sort((a, b) => a.d - b.d)[0];
+      const near = [...cands.map((c) => ({ c, d: distTo(c.fs, h), lim: 700 })), ...short.map((c) => ({ c, d: distTo(c.fs, h), lim: ACCENT_TV_NEAR_MM }))].filter((x) => x.d < x.lim).sort((a, b) => a.d - b.d)[0];
       if (near) {
         pick = near.c;
         break;
@@ -1920,6 +1929,41 @@ export function accentFacesOf(f: Floor, pieces: { w: Wall; ops: Opening[] }[], h
     }
   }
   return out;
+}
+
+/**
+ * アクセントの素材（int.accent）の面がある部屋の id。buildBuilding と同じ決め方（部屋の境で分けてから accentFacesOf。
+ * 手で指定した壁は、その両側の部屋）。写真仕上げの説明文で、アクセントの面が無い部屋のカットに
+ * 「アクセントの壁」の文を書かないために使う（面の無い部屋に書くと、仕上げで濃い壁が足される）
+ */
+export function accentRoomIdsOf(model: BuildingModel, hints: { level: number; x: number; y: number }[] = []): Set<string> {
+  const ids = new Set<string>();
+  for (const f of model.floors) {
+    const pieces = f.walls.flatMap((w0) => {
+      const ops0 = f.openings.filter((o) => o.wallId === w0.id).sort((a, b) => a.t0 - b.t0);
+      return splitAtVoid(f, w0, ops0)
+        .flatMap((p) => splitAtBalcony(f, p.w, p.ops))
+        .flatMap((p) => splitAtAccentRoom(f, p.w, p.ops));
+    });
+    const sides = accentFacesOf(f, pieces, hints.filter((h) => h.level === f.level));
+    for (const { w } of pieces) {
+      const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+      if (L < 1) continue;
+      const nx = -(w.b.y - w.a.y) / L;
+      const ny = (w.b.x - w.a.x) / L;
+      const manual = !w.exterior && w.accent === true;
+      const auto = w.accent === undefined || w.exterior ? sides.get(w) : undefined;
+      for (const sign of [1, -1] as const) {
+        if (!manual && !auto?.has(sign)) continue;
+        if (w.exterior && w.outsideSign === sign) continue;
+        const r = roomAt(f, (w.a.x + w.b.x) / 2 + nx * sign * (w.thickness / 2 + 80), (w.a.y + w.b.y) / 2 + ny * sign * (w.thickness / 2 + 80));
+        // 浴室の壁・屋外の側は、アクセントの素材にならない（buildWall の sideKey と同じ）
+        if (!r || outdoorRoom(r) || r.type === 'bath') continue;
+        ids.add(r.id);
+      }
+    }
+  }
+  return ids;
 }
 
 function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: number, top: number, extKey: string, isTop: boolean, spec: BuilderSpec, accentSides?: Set<1 | -1>) {

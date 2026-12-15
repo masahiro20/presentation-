@@ -31,7 +31,7 @@ import { bakeWorldTriangles, buildOccluder, externalHasVisibleMesh, occluderFrom
 import { buildLandscape, planExteriorOf, type SiteInfo, type LandscapePlan } from './landscape';
 import { buildExteriorLights, windowPortals, type WindowPortal } from './interiorLights';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
-import { MaterialRegistry, lampTint } from './materials';
+import { MaterialRegistry, deepEavesWood, lampTint } from './materials';
 import { roomProbeUniforms } from './roomProbe';
 import { pointInPolygon } from '../core/geometry';
 import { roomsUnderSky } from '../core/courtyard';
@@ -50,7 +50,7 @@ import { resolveSpec } from '../styles/spec';
  * 軒 100 の箱型は、外壁と同じ色の塗りのまま。選んだ仕上げがあればそれを使う）
  */
 function soffitWoodOf(design: DesignOptions): boolean {
-  return (design.eaves ?? exteriorFor(design).roof.eaves) >= 600 && !design.finishes?.soffit;
+  return deepEavesWood(design.eaves ?? exteriorFor(design).roof.eaves, !!design.finishes?.soffit);
 }
 
 function isDarkColor(hex: string): boolean {

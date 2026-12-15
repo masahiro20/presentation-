@@ -24,6 +24,7 @@ import type { BuildingModel, Floor, Opening, Stair, Vec2, Wall } from './types';
 import { pointInPolygon } from './geometry';
 import { basementIssueWords } from './basement';
 import { effectiveStair, effectiveStepCount, lFlightWidth, stairFrame, stairTreadDepth, wrapFlights } from './stairs';
+import { stairCheck } from './stairCheck';
 
 export type BuildSeverity = 'critical' | 'confirm' | 'note';
 export type BuildBasisType = 'law' | 'geometry' | 'structure' | 'practice' | 'ergonomics';
@@ -316,6 +317,35 @@ function checkStairs(model: BuildingModel, f: Floor, out: BuildIssue[]) {
   }
 }
 
+/**
+ * 上下階をつなぐ 1 本の階段として成立しているか（core/stairCheck）。成立していないものを「重大」として出す:
+ * 昇る階段が無い・階段室に階段が無い・降りる階段の下に階段が無い・上下階で形や昇り口が違う。
+ * 位置の食い違いと、降りる階段との範囲の食い違いは、上の checkStairs の「上の階の同じ位置に階段がありません」「範囲が合いません」が出す（重ねて出さない）。
+ * kind は `updown-` で始める: 寸法の重大警告（stair-）を自動で直す仕組み（core/autoFix・stairDiagnosis）の対象にしない。
+ * 形・昇り口の食い違いは、どちらの階が正しいかを図面で確かめてもらう（根拠の足りない側へ黙って合わせない）。
+ */
+function checkStairPairs(model: BuildingModel, out: BuildIssue[]) {
+  for (const x of stairCheck(model)) {
+    if (x.severity !== 'critical' || x.kind === 'no-mate') continue;
+    // 範囲の食い違いは、checkStairs がもう出していれば重ねない（降りる階段どうしの組）。中間の階の昇る階段との食い違いはここで出す
+    if (x.kind === 'range-mismatch' && out.some((o) => o.id === `bc-${x.stairId}-range`)) continue;
+    const at = { x: (x.rect.minX + x.rect.maxX) / 2, y: (x.rect.minY + x.rect.maxY) / 2 };
+    out.push({
+      id: `bc-${x.id}`,
+      kind: `updown-${x.kind}`,
+      severity: 'critical',
+      level: x.level,
+      target: x.stairId ? { type: 'stair', id: x.stairId, label: `${x.level}階の階段` } : { type: 'floor', id: `F${x.level}`, label: `${x.level}階` },
+      at: x.rect.maxX > x.rect.minX ? at : null,
+      title: x.title,
+      reason: '上下階の階段は同じ 1 本の階段なので、下の階の昇る階段と上の階の降りる階段は、位置・形・昇り口がそろうはずです。',
+      basis: { type: 'geometry', ref: REF.geometry },
+      confidence: 0.7,
+      advice: x.detail,
+    });
+  }
+}
+
 // ---------------------------------------------------------------- 4. 階の高さ・床の接続
 function checkFloors(model: BuildingModel, out: BuildIssue[]) {
   const floors = [...model.floors].sort((a, b) => a.level - b.level);
@@ -407,6 +437,7 @@ export function buildCheck(model: BuildingModel): BuildIssue[] {
     checkStairs(model, f, out);
     checkWallOverlap(f, out);
   }
+  checkStairPairs(model, out);
   checkFloors(model, out);
   checkElevationAgreement(model, out);
   const order: Record<BuildSeverity, number> = { critical: 0, confirm: 1, note: 2 };

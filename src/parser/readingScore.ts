@@ -6,6 +6,7 @@
 import { type BuildingModel, type Floor, type Room } from '../core/types';
 import { woodCheck, type WoodIssue } from './woodCheck';
 import { basementIssueWords } from '../core/basement';
+import { stairCheck } from '../core/stairCheck';
 import { entranceDoorOf } from '../core/entrance';
 import { floorAreaOf } from '../core/floorArea';
 import { overlay } from '../estimate/areas';
@@ -164,11 +165,23 @@ export function readingScore(model: BuildingModel, issuesIn?: WoodIssue[]): Read
         got -= 7;
         notes.push('1階に上り階段が無い');
         fixes.push({ lost: 7, level: f1.level, title: '1階に上り階段が読めていません', detail: '階段の記号（段割り・UP）が読めていないか、ホールと一緒になっています。方眼の「階段」で描いてください' });
-      } else if (stairIssue) {
-        const lost = stairIssue.severity === 'warn' ? 7 : 3;
-        got -= lost;
-        notes.push(stairIssue.title);
-        fixes.push({ lost, level: stairIssue.level, title: stairIssue.title, detail: stairIssue.detail, issue: stairIssue });
+      } else {
+        // 上下階をつなぐ 1 本の階段として成立しているか（core/stairCheck）: 階段室に階段が無い・上下階で形や昇り口が違う・
+        // 昇った先に降り口が無い、は「階段が読めた」と数えない（重大 −7、範囲が少し違うだけの要確認 −3）。
+        // 木造チェックの「階段の位置が合っていません」と同じ所を指すことがあるので、失点は大きいほう 1 つだけ
+        const sc = stairCheck(model);
+        const worst = sc.find((x) => x.severity === 'critical') ?? sc[0];
+        const scLost = worst ? (worst.severity === 'critical' ? 7 : 3) : 0;
+        const wcLost = stairIssue ? (stairIssue.severity === 'warn' ? 7 : 3) : 0;
+        if (worst && scLost >= wcLost) {
+          got -= scLost;
+          notes.push(worst.title);
+          fixes.push({ lost: scLost, level: worst.level, title: worst.title, detail: worst.detail });
+        } else if (stairIssue) {
+          got -= wcLost;
+          notes.push(stairIssue.title);
+          fixes.push({ lost: wcLost, level: stairIssue.level, title: stairIssue.title, detail: stairIssue.detail, issue: stairIssue });
+        }
       }
       if (!notes.length) notes.push(`${floors.length} 階の広さと階段の位置が合っています`);
     } else if (readable && floors.length === 1 && floors[0].level > 1) {

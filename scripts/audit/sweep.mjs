@@ -4,6 +4,9 @@
 //  3. 3D の「窓・戸」の道具の各モード（窓・戸／天井高／シャッター／屋根）でパネルを触り、3D をクリックする
 // を行い、ページのエラー（pageerror・console.error）と、押せなかったボタンを拾う。
 // node scripts/audit/sweep.mjs <pdf> <outDir> [base]   （dist を http.server 8765 で配っておく）
+// 機械のメモリ不足でブラウザが途中で落とされたときは、落ちた段から先だけを回し直せる:
+//   SWEEP_ONLY='資料|往復' node scripts/audit/sweep.mjs <pdf> <outDir>
+//   （段の名前 = import・方眼・3D道具・各ステップの名前・往復 に当てる正規表現。当たらない段は触らずに通り過ぎる）
 import { chromium } from 'playwright-core';
 import { copyFileSync, mkdirSync, writeFileSync, globSync } from 'node:fs';
 const [pdf, out, base = 'http://localhost:8765/'] = process.argv.slice(2);
@@ -12,6 +15,8 @@ if (!pdf || !out) {
   process.exit(1);
 }
 mkdirSync(out, { recursive: true });
+const ONLY = process.env.SWEEP_ONLY ? new RegExp(process.env.SWEEP_ONLY) : null;
+const wanted = (part) => !ONLY || ONLY.test(part);
 const chromePath = globSync('/opt/pw-browsers/chromium-*/chrome-linux*/chrome').sort().pop();
 const browser = await chromium.launch({ executablePath: chromePath, args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 const ctx = await browser.newContext({ viewport: { width: 1400, height: 900 }, acceptDownloads: true });
@@ -463,18 +468,21 @@ const sweep3dTool = async () => {
 };
 
 const main = async () => {
-  await sweepSide('import');
-  await sweepPlanEditor();
+  if (wanted('import')) await sweepSide('import');
+  if (wanted('方眼')) await sweepPlanEditor();
   await page.getByRole('button', { name: /3D パースを作成する/ }).click({ noWaitAfter: true, timeout: 30000 });
   await page.waitForSelector('.shot-card', { timeout: 180000, state: 'attached' });
   await page.waitForTimeout(2500);
-  await sweep3dTool();
+  if (wanted('3D道具')) await sweep3dTool();
   const steps = await page.locator('button.step').allInnerTexts();
   for (let i = 1; i < steps.length; i++) {
+    const name = steps[i].replace(/\s+/g, '').replace(/^\d/, '');
+    if (!wanted(name)) continue;
     await page.locator('button.step').nth(i).click({ noWaitAfter: true, timeout: 30000 });
     await page.waitForTimeout(i === 3 ? 9000 : 6000);
-    await sweepSide(steps[i].replace(/\s+/g, '').replace(/^\d/, ''));
+    await sweepSide(name);
   }
+  if (!wanted('往復')) return;
   // ステップを往復して壊れないか
   // ステップの数は変わることがある（コーデを外すと 6 つ）。無い番号は最後のステップに読み替える
   for (const i of [0, 1, 0, 4, 1, 6, 2].map((n) => Math.min(n, steps.length - 1))) {

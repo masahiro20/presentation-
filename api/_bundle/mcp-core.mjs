@@ -2932,7 +2932,7 @@ function livingCheck(model) {
 }
 /** 張り出しの辺に立てる柱の間隔の上限（mm、1.5 間） */
 var OVERHANG_POST_SPACING = 2730;
-function segDist$2(p, a, b) {
+function segDist$3(p, a, b) {
 	const dx = b.x - a.x;
 	const dy = b.y - a.y;
 	const L2 = dx * dx + dy * dy || 1;
@@ -2942,7 +2942,7 @@ function segDist$2(p, a, b) {
 /** 点から外形（複数の輪）の辺までの最短距離 */
 function distToOutline(p, loops) {
 	let d = Infinity;
-	for (const l of loops) for (let i = 0; i < l.length; i++) d = Math.min(d, segDist$2(p, l[i], l[(i + 1) % l.length]));
+	for (const l of loops) for (let i = 0; i < l.length; i++) d = Math.min(d, segDist$3(p, l[i], l[(i + 1) % l.length]));
 	return d;
 }
 function insideOutline$1(p, loops) {
@@ -2963,7 +2963,7 @@ function overhangPoints(lower, upper) {
 	const low = lower.outline.filter((l) => l.length >= 3);
 	if (!low.length) return [];
 	const out = [];
-	const onWall = (p) => lower.walls.some((w) => segDist$2(p, w.a, w.b) <= w.thickness / 2 + 150);
+	const onWall = (p) => lower.walls.some((w) => segDist$3(p, w.a, w.b) <= w.thickness / 2 + 150);
 	const off = (p) => !insideOutline$1(p, low) && distToOutline(p, low) > 100;
 	const outside = (p) => off(p) && !onWall(p);
 	for (const loop of upper.outline) {
@@ -3023,7 +3023,7 @@ function suggestOverhangPosts(lower, upper, size = 105) {
 }
 /** 柱が壁の中に入っているか（壁の芯から壁厚の半分以内。端の少し外まで含む） */
 function postInWall(p, walls) {
-	return walls.some((w) => segDist$2(p, w.a, w.b) <= w.thickness / 2 + 5);
+	return walls.some((w) => segDist$3(p, w.a, w.b) <= w.thickness / 2 + 5);
 }
 /** 柱の高さの範囲（GL からの mm）: 床から、管柱・独立柱は上の階の床（最上階は壁の上端）まで、通し柱は最上階の上まで */
 function postSpan(model, f, p) {
@@ -6416,7 +6416,7 @@ var GLAZED = /* @__PURE__ */ new Set([
 function insideOutline(p, loops) {
 	return loops.filter((l) => l.length >= 3 && pointInPolygon(p, l)).length % 2 === 1;
 }
-function segDist$1(p, a, b) {
+function segDist$2(p, a, b) {
 	const dx = b.x - a.x;
 	const dy = b.y - a.y;
 	const L2 = dx * dx + dy * dy || 1;
@@ -6536,7 +6536,7 @@ function repairEnvelope(f) {
 	f.walls = walls;
 	const covered = (p, ux, uy) => f.walls.some((w) => {
 		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
-		return Math.abs((w.b.x - w.a.x) / L * ux + (w.b.y - w.a.y) / L * uy) > .97 && segDist$1(p, w.a, w.b) <= w.thickness / 2 + 90;
+		return Math.abs((w.b.x - w.a.x) / L * ux + (w.b.y - w.a.y) / L * uy) > .97 && segDist$2(p, w.a, w.b) <= w.thickness / 2 + 90;
 	});
 	const added = [];
 	for (const loop of loops) for (let i = 0; i < loop.length; i++) {
@@ -11761,7 +11761,7 @@ function isArcChord(w) {
 	if (!c || !(c.r > 0)) return false;
 	return Math.abs(Math.hypot(w.a.x - c.cx, w.a.y - c.cy) - c.r) < 5 && Math.abs(Math.hypot(w.b.x - c.cx, w.b.y - c.cy) - c.r) < 5;
 }
-function segDist(a, b) {
+function segDist$1(a, b) {
 	const pd = (p, w) => {
 		const dx = w.b.x - w.a.x;
 		const dy = w.b.y - w.a.y;
@@ -11829,7 +11829,7 @@ function findArcClusters(walls, openings = []) {
 		const d = lineAngle(cand[i], cand[j]);
 		if (d < 1.5 || d > 28) continue;
 		if (Math.abs(cand[i].thickness - cand[j].thickness) > 40) continue;
-		if (segDist(cand[i], cand[j]) > 70) continue;
+		if (segDist$1(cand[i], cand[j]) > 70) continue;
 		adj[i].push(j);
 		adj[j].push(i);
 	}
@@ -19453,6 +19453,256 @@ function senseFurniture(items, rooms) {
 	};
 }
 //#endregion
+//#region src/parser/postMarks.ts
+/** これより長い壁は柱の印として見ない（mm）。柱は 105〜150 角。壁の端へつないだ分の伸びを見込む */
+var MARK_MAX = 300;
+/** 柱の印の一辺の範囲（mm） */
+var SQ_MIN = 70;
+var SQ_MAX = 200;
+/** 厚みの向きの許し（mm）: 柱の印は壁厚と同じか、線の太さ分だけ大きい */
+var TOL_N = 14;
+/** 壁に沿った向きの許し（mm） */
+var TOL_T = 14;
+/** 詰めたあとの開口の幅の下限（mm） */
+var OPEN_MIN$1 = 600;
+/** 色付きの塗りから、正方形（柱の印の候補）を拾う。4 つの角が直角で、2 辺がほぼ同じ長さ（1.35 倍まで）・70〜200mm */
+function squareMarksOf(fills, wallColors) {
+	const out = [];
+	for (const f of fills) {
+		const p = f.poly.slice();
+		if (p.length >= 2 && Math.hypot(p[0].x - p[p.length - 1].x, p[0].y - p[p.length - 1].y) < 1) p.pop();
+		if (p.length !== 4) continue;
+		const e = p.map((q, i) => ({
+			x: p[(i + 1) % 4].x - q.x,
+			y: p[(i + 1) % 4].y - q.y
+		}));
+		const len = e.map((v) => Math.hypot(v.x, v.y));
+		if (len.some((l) => l < SQ_MIN || l > SQ_MAX)) continue;
+		if (Math.abs(len[0] - len[2]) > 6 || Math.abs(len[1] - len[3]) > 6) continue;
+		if (Math.max(len[0], len[1]) > Math.min(len[0], len[1]) * 1.35) continue;
+		if (Math.abs(e[0].x * e[1].x + e[0].y * e[1].y) > len[0] * len[1] * .05) continue;
+		out.push({
+			x: (p[0].x + p[1].x + p[2].x + p[3].x) / 4,
+			y: (p[0].y + p[1].y + p[2].y + p[3].y) / 4,
+			size: (len[0] + len[1]) / 2,
+			wallColor: wallColors.has(f.color)
+		});
+	}
+	return out;
+}
+var lenOf = (w) => Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+/** 短い壁そのものの四角（芯 ± 厚みの半分） */
+function footOf(s) {
+	const L = lenOf(s) || 1;
+	return {
+		x: (s.a.x + s.b.x) / 2,
+		y: (s.a.y + s.b.y) / 2,
+		sx: (s.b.x - s.a.x) / L,
+		sy: (s.b.y - s.a.y) / L,
+		hl: L / 2,
+		ht: s.thickness / 2
+	};
+}
+/** 四角 ft を、壁 w の向きで測った範囲（t = w.a からの距離、n = 芯からのずれ）。向きが w と平行・直交でなければ null */
+function spanIn(ft, w) {
+	const wl = lenOf(w);
+	if (wl < 1) return null;
+	const ux = (w.b.x - w.a.x) / wl;
+	const uy = (w.b.y - w.a.y) / wl;
+	const dot = Math.abs(ft.sx * ux + ft.sy * uy);
+	const cross = Math.abs(ft.sx * uy - ft.sy * ux);
+	const perp = dot <= .01;
+	if (!perp && !(cross <= .01)) return null;
+	const t = (ft.x - w.a.x) * ux + (ft.y - w.a.y) * uy;
+	const n = -(ft.x - w.a.x) * uy + (ft.y - w.a.y) * ux;
+	const ht = perp ? ft.ht : ft.hl;
+	const hn = perp ? ft.hl : ft.ht;
+	return {
+		t0: t - ht,
+		t1: t + ht,
+		n0: n - hn,
+		n1: n + hn,
+		wl
+	};
+}
+/**
+* 柱の印を読んだ短い壁を整理する（f を書き換える）。格子へ寄せる前の、図面の座標のままの階に使う。
+* marks はその階の図面の正方形の塗り（無ければ形だけで判断する: 1 と 2 だけ）
+*/
+function absorbPostMarks(f, marks = []) {
+	const res = {
+		absorbed: [],
+		capped: [],
+		posted: [],
+		removed: []
+	};
+	const withOpening = new Set(f.openings.map((o) => o.wallId));
+	const drop = /* @__PURE__ */ new Set();
+	const trim = /* @__PURE__ */ new Map();
+	const cur = (o) => trim.get(o.id) ?? {
+		t0: o.t0,
+		t1: o.t1
+	};
+	const posts = [];
+	/** s に重なる正方形の塗り（中心が s の芯から 30mm 以内）。s は、壁の端をつなぐ処理で正方形より少し長くなっていることがある */
+	const markAt = (s) => {
+		let best = null;
+		let bd = 30;
+		for (const q of marks) {
+			const d = segDist(q, s.a, s.b);
+			if (d < bd) {
+				bd = d;
+				best = q;
+			}
+		}
+		return best;
+	};
+	/** R 壁の弦の並びの一部・その取り付きか: 向きの違う（平行でも直交でもない）短い壁の端が、この壁の四角の中にある */
+	const inChordChain = (s) => {
+		const L = lenOf(s);
+		const sx = (s.b.x - s.a.x) / L;
+		const sy = (s.b.y - s.a.y) / L;
+		return f.walls.some((w) => {
+			if (w === s) return false;
+			const wl = lenOf(w);
+			if (wl < 1 || wl > 400) return false;
+			const dot = Math.abs((sx * (w.b.x - w.a.x) + sy * (w.b.y - w.a.y)) / wl);
+			if (dot <= .02 || dot >= .9998) return false;
+			return [w.a, w.b].some((q) => segDist(q, s.a, s.b) <= s.thickness / 2 + 10);
+		});
+	};
+	const cand = f.walls.filter((s) => !s.arc && !withOpening.has(s.id) && lenOf(s) >= 1 && lenOf(s) <= MARK_MAX && !inChordChain(s));
+	for (const s of cand) {
+		const L = lenOf(s);
+		const mark = markAt(s);
+		const base = footOf(s);
+		const ft = mark && L <= mark.size * 1.6 ? {
+			...base,
+			x: mark.x,
+			y: mark.y,
+			hl: mark.size / 2,
+			ht: mark.size / 2
+		} : base;
+		let hit = null;
+		for (const w of f.walls) {
+			if (w === s || w.arc || drop.has(w.id)) continue;
+			const sp = spanIn(ft, w);
+			if (!sp || sp.wl < Math.max(2 * L, 300)) continue;
+			const h = w.thickness / 2;
+			if (sp.n0 < -h - TOL_N || sp.n1 > h + TOL_N) continue;
+			if (sp.t0 < -14 || sp.t1 > sp.wl + TOL_T) continue;
+			if (!hit || sp.wl > hit.wl) hit = {
+				host: w,
+				t0: sp.t0,
+				t1: sp.t1,
+				wl: sp.wl
+			};
+		}
+		if (hit) {
+			const host = hit.host;
+			if (host.topMm != null && s.topMm == null && !(mark && !mark.wallColor)) continue;
+			if (host.topMm != null && s.topMm != null && s.topMm > host.topMm + 1) continue;
+			const over = f.openings.filter((o) => o.wallId === host.id && cur(o).t0 < hit.t1 - 1 && cur(o).t1 > hit.t0 + 1);
+			if (over.length) {
+				if (over.length > 1 || over[0].kind !== "open") continue;
+				const o = over[0];
+				const c = cur(o);
+				const fromStart = hit.t0 <= c.t0 + 1;
+				if (fromStart === hit.t1 >= c.t1 - 1) continue;
+				const next = fromStart ? {
+					t0: hit.t1,
+					t1: c.t1
+				} : {
+					t0: c.t0,
+					t1: hit.t0
+				};
+				if (next.t1 - next.t0 < OPEN_MIN$1) continue;
+				trim.set(o.id, next);
+			}
+			drop.add(s.id);
+			res.absorbed.push(s.id);
+			continue;
+		}
+		let cap = null;
+		for (const w of f.walls) {
+			if (w === s || w.arc || drop.has(w.id)) continue;
+			const sp = spanIn(ft, w);
+			if (!sp || sp.wl < Math.max(2 * L, 300)) continue;
+			const h = w.thickness / 2;
+			if (sp.n0 < -h - TOL_N || sp.n1 > h + TOL_N) continue;
+			const extA = -sp.t0;
+			const extB = sp.t1 - sp.wl;
+			if (extA > TOL_T && extA <= SQ_MAX && sp.t1 >= -20 && sp.t1 <= sp.wl) cap = {
+				host: w,
+				atA: true,
+				ext: extA
+			};
+			else if (extB > TOL_T && extB <= SQ_MAX && sp.t0 <= sp.wl + 20 && sp.t0 >= 0) cap = {
+				host: w,
+				atA: false,
+				ext: extB
+			};
+			if (cap) break;
+		}
+		if (cap) {
+			const w = cap.host;
+			if ((w.topMm ?? null) === (s.topMm ?? null) || w.topMm != null && s.topMm == null && mark && !mark.wallColor) {
+				const wl = lenOf(w);
+				const ux = (w.b.x - w.a.x) / wl;
+				const uy = (w.b.y - w.a.y) / wl;
+				if (cap.atA) {
+					w.a = {
+						x: w.a.x - ux * cap.ext,
+						y: w.a.y - uy * cap.ext
+					};
+					for (const o of f.openings) {
+						if (o.wallId !== w.id) continue;
+						const c = cur(o);
+						trim.set(o.id, {
+							t0: c.t0 + cap.ext,
+							t1: c.t1 + cap.ext
+						});
+					}
+				} else w.b = {
+					x: w.b.x + ux * cap.ext,
+					y: w.b.y + uy * cap.ext
+				};
+				drop.add(s.id);
+				res.capped.push(s.id);
+				continue;
+			}
+		}
+		if (mark && mark.wallColor && s.topMm == null && L <= mark.size * 1.6) {
+			const size = Math.max(90, Math.round(mark.size / 5) * 5);
+			const near = f.walls.some((w) => w !== s && !drop.has(w.id) && segDist(mark, w.a, w.b) <= w.thickness / 2 + mark.size / 2 + 20);
+			posts.push({
+				id: `F${f.level}-P-m${posts.length + 1}-${Math.round(mark.x)}-${Math.round(mark.y)}`,
+				x: Math.round(mark.x * 10) / 10,
+				y: Math.round(mark.y * 10) / 10,
+				size,
+				kind: near ? "kuda" : "free"
+			});
+			drop.add(s.id);
+			res.posted.push(s.id);
+		}
+	}
+	if (!drop.size) return res;
+	res.removed = f.walls.filter((w) => drop.has(w.id));
+	f.walls = f.walls.filter((w) => !drop.has(w.id));
+	if (trim.size) {
+		for (const o of f.openings) if (trim.has(o.id)) Object.assign(o, trim.get(o.id));
+	}
+	if (posts.length) f.posts = [...f.posts ?? [], ...posts];
+	return res;
+}
+function segDist(p, a, b) {
+	const dx = b.x - a.x;
+	const dy = b.y - a.y;
+	const L2 = dx * dx + dy * dy || 1;
+	const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2));
+	return Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y);
+}
+//#endregion
 //#region src/parser/module.ts
 /** 壁芯を格子に寄せる許容ずれ（これ以上ずれた壁は格子に乗っていないとみなしてそのまま） */
 function snapTolerance(grid) {
@@ -24352,6 +24602,7 @@ function detectPlans(pages, warnings, dopts = {}) {
 			}).map((f) => f.poly) : [];
 			const joineryFills = page.colorFills.filter((f) => !wallColors.has(f.color) && isWoodFillColor(f.color) && !isStripFill(f.poly) && f.poly.every((q) => inBox(q.x, q.y, margin))).map((f) => joineryRectOf(f.poly)).filter((r) => !!r);
 			const sketchLines = sketchHeavy ? sketchHeavy.filter((sg) => inBox(sg.a.x, sg.a.y, margin) && inBox(sg.b.x, sg.b.y, margin)) : void 0;
+			const postMarks = loose || scan ? [] : squareMarksOf(page.colorFills.filter((f) => f.poly.every((q) => inBox(q.x, q.y, margin)) && !inSkin(f.poly)), wallColors);
 			const maskDrawn = maskInfo.style && !loose && !scan && !maskInfo.missed.some((q) => q.x > bbox.minX - 300 && q.x < bbox.maxX + 300 && q.y > bbox.minY - 300 && q.y < bbox.maxY + 300);
 			plans.push({
 				pageIndex: page.pageIndex,
@@ -24373,7 +24624,8 @@ function detectPlans(pages, warnings, dopts = {}) {
 				...scan && page.scanColor ? { scanColor: { ...page.scanColor } } : {},
 				...maskDrawn ? { maskDrawn } : {},
 				...trimBands.length ? { trimBands } : {},
-				...joineryFills.length ? { joineryFills } : {}
+				...joineryFills.length ? { joineryFills } : {},
+				...postMarks.length ? { postMarks } : {}
 			});
 		}
 	}
@@ -24420,6 +24672,7 @@ function detectPlans(pages, warnings, dopts = {}) {
 		q.roomFills.push(...p.roomFills);
 		if (p.joineryFills?.length) q.joineryFills = [...q.joineryFills ?? [], ...p.joineryFills];
 		if (p.trimBands?.length) q.trimBands = [...q.trimBands ?? [], ...p.trimBands];
+		if (p.postMarks?.length) q.postMarks = [...q.postMarks ?? [], ...p.postMarks];
 		if (p.sketchLines) q.sketchLines = [...q.sketchLines ?? [], ...p.sketchLines];
 		if (p.loose) q.loose = true;
 		q.bbox = {
@@ -25571,6 +25824,11 @@ function translatePlan(p, d) {
 		maxY: r.maxY + d.y
 	}));
 	if (p.trimBands) p.trimBands = p.trimBands.map((poly) => poly.map(tr));
+	if (p.postMarks) p.postMarks = p.postMarks.map((q) => ({
+		...q,
+		x: q.x + d.x,
+		y: q.y + d.y
+	}));
 	if (p.scanColor) p.scanColor = {
 		...p.scanColor,
 		ox: p.scanColor.ox + d.x,
@@ -25592,13 +25850,17 @@ function translatePlan(p, d) {
 * 組み立てた階を木造のモジュール格子（半間 455 / 500）へ寄せる。
 * 部屋の区切りは図面の線のまま解析し、結果（壁芯・開口・部屋・外形・階段）だけを格子へ寄せる。
 * 縦横の壁の芯を格子へ寄せ、壁の端は接していた直交する壁の芯へ付け直し、部屋・外形の頂点は元の壁を追って動かす。
-* 斜めの壁・格子から大きく外れた壁はそのまま
+* 斜めの壁・格子から大きく外れた壁はそのまま。
+* marks は、壁にしなかった柱の印（absorbPostMarks が外した短い壁）。壁としては持たないが、壁の端・部屋の頂点の寄せ先としては
+* これまでどおり使う: 柱の立つ所で止まる壁の端（半間の格子に乗らない袖壁の先の柱など）が、遠くの別の壁の通りへ引かれないように
 */
-function snapFloorWalls(f, m) {
+function snapFloorWalls(f, m, marks = []) {
 	const tol = snapTolerance(m.grid);
 	const tolEnd = endTolerance(m.grid);
 	const axes = [];
-	for (const w of f.walls) {
+	/** 寄せ先として見る芯（壁と、壁にしなかった柱の印） */
+	const guides = [];
+	for (const w of [...f.walls, ...marks]) {
 		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
 		if (L < 1) continue;
 		const horiz = Math.abs(w.b.y - w.a.y) < L * .02;
@@ -25608,25 +25870,29 @@ function snapFloorWalls(f, m) {
 		const sn = snapCoord(oldAxis, horiz ? m.phaseY : m.phaseX, m.grid);
 		const e0 = horiz ? w.a.x : w.a.y;
 		const e1 = horiz ? w.b.x : w.b.y;
-		axes.push({
+		const ax = {
 			wall: w,
 			horiz,
 			oldAxis,
 			newAxis: Math.abs(sn - oldAxis) <= tol ? sn : oldAxis,
 			lo: Math.min(e0, e1),
 			hi: Math.max(e0, e1)
-		});
+		};
+		guides.push(ax);
+		if (!marks.includes(w)) axes.push(ax);
 	}
-	/** 元の位置 v に最も近かった（横 or 縦の）壁の芯の、寄せた後の位置 */
-	const follow = (v, horiz, within) => {
+	/** 元の位置 v に最も近かった（横 or 縦の）壁の芯 */
+	const nearestAxis = (v, horiz, within) => {
 		let best = null;
-		for (const ax of axes) {
+		for (const ax of guides) {
 			if (ax.horiz !== horiz) continue;
 			const d = Math.abs(ax.oldAxis - v);
 			if (d <= within && (!best || d < Math.abs(best.oldAxis - v))) best = ax;
 		}
-		return best ? best.newAxis : null;
+		return best;
 	};
+	/** 元の位置 v に最も近かった（横 or 縦の）壁の芯の、寄せた後の位置 */
+	const follow = (v, horiz, within) => nearestAxis(v, horiz, within)?.newAxis ?? null;
 	const shiftA = /* @__PURE__ */ new Map();
 	for (const ax of axes) {
 		const w = ax.wall;
@@ -25636,15 +25902,18 @@ function snapFloorWalls(f, m) {
 			y: (w.b.y - w.a.y) / L
 		};
 		const endPos = (p) => ax.horiz ? p.x : p.y;
-		const newEnd = (p) => {
+		const newEnd = (p, other) => {
 			const v = endPos(p);
-			const f0 = follow(v, !ax.horiz, 250);
-			if (f0 != null) return f0;
+			const here = (q, pad) => ax.oldAxis >= q.lo - pad && ax.oldAxis <= q.hi + pad;
+			const cap = guides.find((q) => q.horiz !== ax.horiz && marks.includes(q.wall) && Math.abs(q.oldAxis - v) <= q.wall.thickness / 2 + 30 && here(q, 30));
+			if (cap && !axes.some((q) => q.horiz === cap.horiz && Math.abs(q.oldAxis - cap.oldAxis) <= 60 && here(q, 200))) return cap.newAxis + Math.sign(v - endPos(other)) * (cap.wall.thickness / 2);
+			const g0 = nearestAxis(v, !ax.horiz, 250);
+			if (g0) return g0.newAxis;
 			const sn = snapCoord(v, ax.horiz ? m.phaseX : m.phaseY, m.grid);
 			return Math.abs(sn - v) <= tolEnd ? sn : v;
 		};
-		let ea = newEnd(w.a);
-		let eb = newEnd(w.b);
+		let ea = newEnd(w.a, w.b);
+		let eb = newEnd(w.b, w.a);
 		if (Math.abs(ea - eb) < 200) {
 			const gridEnd = (p) => {
 				const v = endPos(p);
@@ -25657,6 +25926,10 @@ function snapFloorWalls(f, m) {
 				ea = endPos(w.a);
 				eb = endPos(w.b);
 			}
+		}
+		if (L < 200 && Math.abs(ea - eb) > L * 2 && !globalThis.__NO_POST_MARKS) {
+			ea = endPos(w.a);
+			eb = endPos(w.b);
 		}
 		const na = ax.horiz ? {
 			x: ea,
@@ -25682,7 +25955,7 @@ function snapFloorWalls(f, m) {
 	const followAt = (p, horiz) => {
 		let best = null;
 		let bd = Infinity;
-		for (const ax of axes) {
+		for (const ax of guides) {
 			if (ax.horiz !== horiz) continue;
 			const d = Math.abs(ax.oldAxis - (horiz ? p.y : p.x));
 			const t = horiz ? p.x : p.y;
@@ -26335,6 +26608,18 @@ function assembleModel(pages, name, warnings, opts = {}) {
 	reconcileStairs(floors, warnings);
 	for (const f of floors) splitStairRooms(f);
 	bendStackedStairs(floors);
+	const markWalls = /* @__PURE__ */ new Map();
+	if (!globalThis.__NO_POST_MARKS) {
+		const trace = globalThis.__postTrace;
+		for (const f of floors) {
+			const p = planOf.get(f);
+			if (p?.scan || p?.loose) continue;
+			globalThis.__postPre?.(f, p?.postMarks ?? []);
+			const r = absorbPostMarks(f, p?.postMarks ?? []);
+			if (r.removed.length) markWalls.set(f, r.removed);
+			trace?.push(`${f.level}F 柱の印: 壁の一部 ${r.absorbed.length}［${r.absorbed.join(" ")}］・壁の端 ${r.capped.length}［${r.capped.join(" ")}］・柱 ${r.posted.length}［${r.posted.join(" ")}］`);
+		}
+	}
 	if (mfit && moduleInfo) {
 		thicknesses.clear();
 		for (const f of floors) {
@@ -26342,8 +26627,14 @@ function assembleModel(pages, name, warnings, opts = {}) {
 				w.thickness = woodWallThickness(w);
 				thicknesses.add(w.thickness);
 			}
-			snapFloorWalls(f, mfit);
+			snapFloorWalls(f, mfit, markWalls.get(f));
 			snapStairs(f, moduleInfo);
+			for (const q of f.posts ?? []) {
+				const sx = snapCoord(q.x, mfit.phaseX, mfit.grid);
+				const sy = snapCoord(q.y, mfit.phaseY, mfit.grid);
+				if (Math.abs(sx - q.x) <= snapTolerance(mfit.grid)) q.x = sx;
+				if (Math.abs(sy - q.y) <= snapTolerance(mfit.grid)) q.y = sy;
+			}
 		}
 	}
 	for (const f of floors) trimEndsThroughDiagonals(f);
@@ -26466,6 +26757,10 @@ function translateFloor(f, dx, dy) {
 	if (f.notes) for (const n of f.notes) {
 		n.x = Math.round(n.x + dx);
 		n.y = Math.round(n.y + dy);
+	}
+	if (f.posts) for (const q of f.posts) {
+		q.x = Math.round((q.x + dx) * 10) / 10;
+		q.y = Math.round((q.y + dy) * 10) / 10;
 	}
 	if (f.exterior) {
 		f.exterior.cars = f.exterior.cars.map((c) => ({
@@ -27430,6 +27725,145 @@ function parseDxf(text, opts = {}) {
 	model.report.scaleDenominator = null;
 	model.report.warnings = model.report.warnings.filter((w) => !/縮尺/.test(w));
 	return model;
+}
+//#endregion
+//#region src/core/dims.ts
+/**
+* 平面図の四周の寸法の刻み（外壁の通り芯の位置。小さい順）。外形（壁芯の多角形）だけから作る:
+* 袖壁・控え壁・柱の印・角を埋めるために伸ばした壁の端は拾わない（図面の寸法は通り芯で書かれている）。
+*
+* その側から建物を見たときの輪郭（top なら、各 x で一番上にある外形の辺）が段になる所・折れる所と、輪郭の両端を刻む。
+* 反対側の凹凸や、手前の壁に隠れる入隅は拾わない。minStep より近い刻みは 1 つにまとめる（両端は必ず残す）
+*/
+function outlineDimTicks(outline, side, minStep = 150) {
+	const horiz = side === "top" || side === "bottom";
+	const sign = side === "top" || side === "left" ? 1 : -1;
+	const edges = [];
+	const us = [];
+	for (const loop of outline) {
+		if (loop.length < 3) continue;
+		for (let i = 0; i < loop.length; i++) {
+			const a = loop[i];
+			const b = loop[(i + 1) % loop.length];
+			const ua = horiz ? a.x : a.y;
+			const ub = horiz ? b.x : b.y;
+			const va = (horiz ? a.y : a.x) * sign;
+			const vb = (horiz ? b.y : b.x) * sign;
+			us.push(ua);
+			if (Math.abs(ub - ua) < 1e-6) continue;
+			edges.push(ua < ub ? {
+				u0: ua,
+				v0: va,
+				u1: ub,
+				v1: vb
+			} : {
+				u0: ub,
+				v0: vb,
+				u1: ua,
+				v1: va
+			});
+		}
+	}
+	if (!us.length) return [];
+	const cand = [...new Set(us.map((u) => Math.round(u * 10) / 10))].sort((p, q) => p - q);
+	/** 区間 [ua, ub] で一番手前にある辺の、両端での奥行き（辺が無ければ null） */
+	const front = (ua, ub) => {
+		const um = (ua + ub) / 2;
+		let best = null;
+		for (const e of edges) {
+			if (um < e.u0 || um > e.u1) continue;
+			const at = (u) => e.v0 + (e.v1 - e.v0) * (u - e.u0) / (e.u1 - e.u0);
+			const vm = at(um);
+			if (!best || vm < best.vm) best = {
+				va: at(ua),
+				vb: at(ub),
+				vm
+			};
+		}
+		return best;
+	};
+	const spans = cand.slice(0, -1).map((u, i) => front(u, cand[i + 1]));
+	const ticks = [];
+	for (let i = 0; i < cand.length; i++) {
+		const L = i > 0 ? spans[i - 1] : null;
+		const R = i < spans.length ? spans[i] : null;
+		if (!L || !R) {
+			if (L || R) ticks.push(cand[i]);
+			continue;
+		}
+		const step = Math.abs(L.vb - R.va) > 1;
+		const slopeL = (L.vb - L.va) / (cand[i] - cand[i - 1]);
+		const slopeR = (R.vb - R.va) / (cand[i + 1] - cand[i]);
+		if (step || Math.abs(slopeL - slopeR) > .02) ticks.push(cand[i]);
+	}
+	if (ticks.length <= 2) return ticks;
+	const last = ticks[ticks.length - 1];
+	const out = [ticks[0]];
+	for (const t of ticks.slice(1, -1)) if (t - out[out.length - 1] > minStep && last - t > minStep) out.push(t);
+	out.push(last);
+	return out;
+}
+/** これより長い壁は、外形の外にあっても建物の通り（壁で囲った車庫・ピロティの壁）として寸法に入れる（mm。1 間より長い壁） */
+var DIM_LONG_WALL = 1e3;
+/**
+* 壁の端の、通り芯での位置。角を埋めるために相手の壁厚の半分だけ伸ばしてある端は、相手の壁の芯との交点に戻す。
+* 相手のいない端はそのまま
+*/
+function centerlineEnd(walls, w, p) {
+	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+	const ux = (w.b.x - w.a.x) / L;
+	const uy = (w.b.y - w.a.y) / L;
+	for (const q of walls) {
+		if (q.id === w.id) continue;
+		const ql = Math.hypot(q.b.x - q.a.x, q.b.y - q.a.y);
+		if (ql < 300) continue;
+		const vx = (q.b.x - q.a.x) / ql;
+		const vy = (q.b.y - q.a.y) / ql;
+		const cross = ux * vy - uy * vx;
+		if (Math.abs(cross) < .5) continue;
+		const n = -(p.x - q.a.x) * vy + (p.y - q.a.y) * vx;
+		const t = (p.x - q.a.x) * vx + (p.y - q.a.y) * vy;
+		if (Math.abs(n) > q.thickness / 2 + 5 || t < -q.thickness || t > ql + q.thickness) continue;
+		const k = ((q.a.x - p.x) * vy - (q.a.y - p.y) * vx) / cross;
+		return {
+			x: p.x + ux * k,
+			y: p.y + uy * k
+		};
+	}
+	return p;
+}
+/**
+* 平面図の四周の寸法の刻み。外形の刻み（outlineDimTicks）に、外形の外まで伸びる長い壁（壁で囲った車庫・ピロティ・袖壁ではない長い壁）の
+* 通り芯を足す。短い袖壁・控え壁・柱の印、手すり壁・塀（高さの指定がある壁）、外形の幅の中に収まる壁は足さない
+*/
+function planDimTicks(f, side, minStep = 150) {
+	const ticks = outlineDimTicks(f.outline, side, minStep);
+	if (ticks.length < 2) return ticks;
+	const horiz = side === "top" || side === "bottom";
+	const lo = ticks[0];
+	const hi = ticks[ticks.length - 1];
+	const extra = [];
+	for (const w of f.walls) {
+		if (w.arc || w.topMm != null) continue;
+		if (Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) <= DIM_LONG_WALL) continue;
+		for (const p of [w.a, w.b]) {
+			const c = centerlineEnd(f.walls, w, p);
+			const u = horiz ? c.x : c.y;
+			if (u < lo - minStep || u > hi + minStep) extra.push(u);
+		}
+	}
+	if (!extra.length) return ticks;
+	const below = extra.filter((u) => u < lo).sort((p, q) => p - q);
+	const above = extra.filter((u) => u > hi).sort((p, q) => q - p);
+	const outLo = [];
+	for (const u of below) if (!outLo.length || u - outLo[outLo.length - 1] > minStep) outLo.push(u);
+	const outHi = [];
+	for (const u of above) if (!outHi.length || outHi[outHi.length - 1] - u > minStep) outHi.push(u);
+	return [
+		...outLo,
+		...ticks,
+		...outHi.reverse()
+	];
 }
 //#endregion
 //#region src/scene/meshBuilder.ts
@@ -40352,28 +40786,35 @@ function floorPlanParts(model, f, opts = {}) {
 			if (side === "left") return uniq(src.filter((p) => p.x - ox0 < tol).map((p) => p.y));
 			return uniq(src.filter((p) => ox1 - p.x < tol).map((p) => p.y));
 		};
+		const byOutline = op.length > 0 && !globalThis.__NO_OUTLINE_DIMS;
 		for (const side of ["top", "bottom"]) {
-			const xsC = uniq([
+			const ticks = byOutline ? planDimTicks(f, side) : [];
+			const xsC = ticks.length >= 2 ? ticks : uniq([
 				ox0,
 				ox1,
 				...near(side)
 			]);
+			const x0 = xsC[0];
+			const x1 = xsC[xsC.length - 1];
 			const hy = (k) => side === "top" ? oy0 - 600 - k * 500 : oy1 + 600 + k * 500;
 			const two = xsC.length > 2;
 			if (two) for (let i = 0; i + 1 < xsC.length; i++) s += dimLine(xsC[i], hy(0), xsC[i + 1], hy(0), fmt(xsC[i + 1] - xsC[i]), false, side === "bottom", hl);
-			s += dimLine(ox0, hy(two ? 1 : 0), ox1, hy(two ? 1 : 0), fmt(ox1 - ox0), false, side === "bottom", hl);
+			s += dimLine(x0, hy(two ? 1 : 0), x1, hy(two ? 1 : 0), fmt(x1 - x0), false, side === "bottom", hl);
 			for (const x of xsC) s += `<line x1="${x}" y1="${side === "top" ? oy0 - 150 : oy1 + 150}" x2="${x}" y2="${hy(two ? 1 : 0) + (side === "top" ? -100 : 100)}" stroke="#999" stroke-width="6"/>`;
 		}
 		for (const side of ["left", "right"]) {
-			const ysC = uniq([
+			const ticks = byOutline ? planDimTicks(f, side) : [];
+			const ysC = ticks.length >= 2 ? ticks : uniq([
 				oy0,
 				oy1,
 				...near(side)
 			]);
+			const y0 = ysC[0];
+			const y1 = ysC[ysC.length - 1];
 			const vx = (k) => side === "left" ? ox0 - 600 - k * 500 : ox1 + 600 + k * 500;
 			const two = ysC.length > 2;
 			if (two) for (let i = 0; i + 1 < ysC.length; i++) s += dimLine(vx(0), ysC[i], vx(0), ysC[i + 1], fmt(ysC[i + 1] - ysC[i]), true, side === "right", hl);
-			s += dimLine(vx(two ? 1 : 0), oy0, vx(two ? 1 : 0), oy1, fmt(oy1 - oy0), true, side === "right", hl);
+			s += dimLine(vx(two ? 1 : 0), y0, vx(two ? 1 : 0), y1, fmt(y1 - y0), true, side === "right", hl);
 			for (const y of ysC) s += `<line x1="${side === "left" ? ox0 - 150 : ox1 + 150}" y1="${y}" x2="${vx(two ? 1 : 0) + (side === "left" ? -100 : 100)}" y2="${y}" stroke="#999" stroke-width="6"/>`;
 		}
 	}

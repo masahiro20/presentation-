@@ -45,7 +45,7 @@ export interface ThinWallLike {
   /** 軸の番号（-1000 以下は曲面の壁を刻んだ切れ端で、位置の持ち方が違うので対象外） */
   g: number;
   topMm?: number;
-  openings: { t0: number; t1: number }[];
+  openings: { t0: number; t1: number; trimmed?: boolean }[];
 }
 
 export interface ThinRoomLike {
@@ -440,6 +440,38 @@ export function trimGapToLines(lines: { o: number; t0: number; t1: number }[], o
   const t0 = lo - gs >= 600 ? lo : gs;
   const t1 = ge - hi >= 600 ? hi : ge;
   return t1 - t0 >= 250 ? [t0, t1] : null;
+}
+
+/**
+ * 線の通る範囲に縮めた「印の無い窓」（trimGapToLines）のうち、両側が同じ区画のもの（階段の中央の手すりの線など）。
+ * 縮める前は、隙間いっぱいの窓が区画を 2 つに割り、「印の無い開口は部屋に戻す」処理で壁ごと外れていた。
+ * 縮めると区画を割らなくなり、その処理に掛からずに壁と建具だけが部屋の中に残るので、呼び出し側で同じように壁から切り取る
+ */
+export function trimmedSpansInOneRoom<W extends ThinWallLike>(walls: W[], labelAt: (p: Vec2) => number, res: number): { wall: W; span: [number, number] }[] {
+  const out: { wall: W; span: [number, number] }[] = [];
+  for (const w of walls) {
+    const off = w.d / 2 + 2.5 * res;
+    for (const op of w.openings) {
+      if (!op.trimmed) continue;
+      let same = 0;
+      const N = 5;
+      for (let k = 0; k < N; k++) {
+        const t = op.t0 + ((op.t1 - op.t0) * (k + 0.5)) / N;
+        // 面のすぐ外が区画の無い升（段の塗り・線の上）なら、60cm 先までで最初に当たる区画を見る。屋外まで何も無ければ 0 のまま（= 同じ区画とは言えない）
+        const side = (sign: 1 | -1): number => {
+          for (let e = off; e <= off + 600; e += res) {
+            const l = labelAt({ x: w.u.x * t + w.n.x * (w.o + sign * e), y: w.u.y * t + w.n.y * (w.o + sign * e) });
+            if (l > 0) return l;
+          }
+          return 0;
+        };
+        const a = side(1);
+        if (a > 0 && a === side(-1)) same++;
+      }
+      if (same >= N - 1) out.push({ wall: w, span: [op.t0, op.t1] });
+    }
+  }
+  return out;
 }
 
 /**

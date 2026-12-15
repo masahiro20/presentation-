@@ -10,6 +10,7 @@ import {
   thinWallNotes,
   tileJointsBeside,
   trimGapToLines,
+  trimmedSpansInOneRoom,
   type ThinRoomLike,
   type ThinWallLike,
 } from '../src/parser/thinLines';
@@ -23,9 +24,9 @@ interface TW extends ThinWallLike {
   id: string;
 }
 /** 横の壁（y = o、x が t0〜t1） */
-const hw = (id: string, y: number, x0: number, x1: number, openings: { t0: number; t1: number }[] = []): TW => ({ id, u: P(1, 0), n: P(0, 1), o: y, t0: x0, t1: x1, d: T, g: 0, openings });
+const hw = (id: string, y: number, x0: number, x1: number, openings: ThinWallLike['openings'] = []): TW => ({ id, u: P(1, 0), n: P(0, 1), o: y, t0: x0, t1: x1, d: T, g: 0, openings });
 /** 縦の壁（x = o、y が t0〜t1） */
-const vw = (id: string, x: number, y0: number, y1: number, openings: { t0: number; t1: number }[] = []): TW => ({ id, u: P(0, 1), n: P(1, 0), o: x, t0: y0, t1: y1, d: T, g: 1, openings });
+const vw = (id: string, x: number, y0: number, y1: number, openings: ThinWallLike['openings'] = []): TW => ({ id, u: P(0, 1), n: P(1, 0), o: x, t0: y0, t1: y1, d: T, g: 1, openings });
 /** 壁の塗り（壁の全長、または [s0, s1] の区間だけ） */
 const fillOf = (w: TW, s0 = w.t0, s1 = w.t1): Vec2[] => (w.u.x === 1 ? rect(s0, w.o - T / 2, s1, w.o + T / 2) : rect(w.o - T / 2, s0, w.o + T / 2, s1));
 
@@ -185,6 +186,24 @@ describe('細い線の読み分け: 書き込みと隙間', () => {
     // 帯の外の線は数えない・線が無ければ開口にしない
     expect(trimGapToLines([{ o: 5200, t0: 0, t1: 3000 }], 5000, T, 0, 3000)).toBeNull();
     expect(trimGapToLines([{ o: 5000, t0: 0, t1: 100 }], 5000, T, 0, 3000)).toBeNull();
+  });
+});
+
+describe('細い線の読み分け: 縮めた窓が同じ区画の中に残ったとき', () => {
+  // 区画の番号: x < 4000 が 1、それより右が 2、壁の升と建物の外は 0
+  const labelAt = (p: Vec2): number => (p.x < 0 || p.x > 8000 || p.y < 0 || p.y > 6000 ? 0 : p.x < 4000 ? 1 : 2);
+  it('両側が同じ区画なら切り取る（階段の中央の線）。区画の境・屋外に面する所・縮めていない開口は残す', () => {
+    const inside = hw('in', 3000, 500, 3500, [{ t0: 1500, t1: 3500, trimmed: true }]);
+    const border = vw('bd', 4000, 0, 3000, [{ t0: 1000, t1: 3000, trimmed: true }]);
+    const outer = vw('ex', 0, 0, 3000, [{ t0: 1000, t1: 3000, trimmed: true }]);
+    const plain = hw('pl', 5000, 500, 3500, [{ t0: 1500, t1: 3500 }]);
+    const r = trimmedSpansInOneRoom([inside, border, outer, plain], labelAt, 50);
+    expect(r.map((x) => [x.wall.id, x.span])).toEqual([['in', [1500, 3500]]]);
+  });
+  it('面のすぐ外が区画の無い升でも、60cm 先までに同じ区画があれば同じ区画とみなす', () => {
+    const w = hw('in', 3000, 500, 3500, [{ t0: 1500, t1: 3500, trimmed: true }]);
+    const holed = (p: Vec2): number => (p.y > 3000 && p.y < 3400 ? 0 : labelAt(p));
+    expect(trimmedSpansInOneRoom([w], holed, 50)).toHaveLength(1);
   });
 });
 

@@ -13,7 +13,7 @@ import { matchStairs, overhangArea, stairIoU, wallFitRatio } from '../core/floor
 import { readSashMark, type SashMark } from './windowMarks';
 import { isWoodFillColor, joineryRectOf, readJoineryFills, type JoineryFill } from './joineryFills';
 import { readWallTvs } from './wallTv';
-import { applyThinSpans, classifyThinWalls } from './thinLines';
+import { applyThinSpans, classifyThinWalls, trimmedSpansInOneRoom } from './thinLines';
 import { OUTDOOR_TYPES, excludedFromFloorArea, isExteriorWorks, type BuildingModel, type Floor, type FurnitureKind, type Opening, type PlanSide, type Room, type RoomType, type Stair, type Vec2, type Wall, type WindowStyle, type GarageKind, floorOffsetByName, type VoidGuard, type FloorFinish } from '../core/types';
 import { bboxGap, bboxOf, distPointSegment, pointInPolygon, polygonArea, polygonCentroid, type BBox } from '../core/geometry';
 import { effectiveStepCount, stairLayout } from '../core/stairs';
@@ -2560,11 +2560,15 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   }
 
   // ---- 細い線の読み分け（壁の色で塗られていない 2 本線 = 上がり框・見切り・階段の手すり壁・腰壁。parser/thinLines.ts）----
+  const cellLabel = (p: Vec2): number => {
+    const [x, y] = grid.cellOf(p);
+    return x >= 0 && y >= 0 && x < grid.w && y < grid.h ? labels[y * grid.w + x] : 0;
+  };
+  // 線の通る範囲に縮めた「印の無い窓」が、同じ区画の中に残ったもの（階段の中央の線など）は、壁から切り取る
+  if (!(globalThis as { __NO_GAP_TRIM?: boolean }).__NO_GAP_TRIM) {
+    for (const { wall, span } of trimmedSpansInOneRoom(walls, cellLabel, res)) cutWallSpans(walls, wall, [span]);
+  }
   if (plan.cutPolys?.length && !plan.scan && !plan.loose && !(globalThis as { __NO_THIN_LINES?: boolean }).__NO_THIN_LINES) {
-    const cellLabel = (p: Vec2): number => {
-      const [x, y] = grid.cellOf(p);
-      return x >= 0 && y >= 0 && x < grid.w && y < grid.h ? labels[y * grid.w + x] : 0;
-    };
     const byLabel = new Map<number, Room>();
     for (const r of rooms) byLabel.set(cellLabel(r.labelPos) || labelAt(r.labelPos), r);
     const thin = classifyThinWalls({ walls, cutPolys: plan.cutPolys, trimBands: plan.trimBands, roomAt: (p) => byLabel.get(cellLabel(p)) ?? null, texts: plan.texts, strokes: segsU.filter((sg) => sg.source === 'stroke' && !sg.dashed), res });

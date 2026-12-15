@@ -60,6 +60,36 @@ export function translateRoofPatches(patches: RoofPatch[] | undefined, level: nu
   }
 }
 
+/** 重ね位置の根拠の種類（parser/floorAlignEvidence.ts が確かめる）と、お知らせ・画面に出す呼び名 */
+export type AlignEvidenceKind = 'sheet' | 'area' | 'stairs' | 'arrive' | 'labels' | 'gridline' | 'roof' | 'void' | 'walls' | 'overhang';
+export const ALIGN_EVIDENCE_LABEL: Record<AlignEvidenceKind, string> = {
+  sheet: '用紙の上の図の並び',
+  area: '面積表の建築面積',
+  stairs: '階段の重なり',
+  arrive: '階段の着く位置',
+  labels: '階段・EV・PS の文字の位置',
+  gridline: '通り芯の記号',
+  roof: '下の階の屋根の形',
+  void: '吹抜の下の部屋',
+  walls: '壁の重なり',
+  overhang: '外形のはみ出し',
+};
+/** 根拠の種類の並びを「面積表の建築面積・階段の重なり」の形に（無ければ「なし」） */
+export function alignEvidenceText(kinds: string[]): string {
+  return kinds.map((k) => ALIGN_EVIDENCE_LABEL[k as AlignEvidenceKind] ?? k).join('・') || 'なし';
+}
+
+/** すぐ下の階の外形の左上から見た、その階の外形の左上（mm）。重ね位置を確かめたあとに階が動かされたかを見分けるのに使う */
+export function floorAlignRel(lower: Pick<Floor, 'outline'> | undefined, upper: Pick<Floor, 'outline'> | undefined): Vec2 | null {
+  const min = (f: Pick<Floor, 'outline'> | undefined) => {
+    const pts = f?.outline.flat() ?? [];
+    return pts.length ? { x: Math.min(...pts.map((p) => p.x)), y: Math.min(...pts.map((p) => p.y)) } : null;
+  };
+  const a = min(lower);
+  const b = min(upper);
+  return a && b ? { x: Math.round(b.x - a.x), y: Math.round(b.y - a.y) } : null;
+}
+
 const center = (s: Stair): Vec2 => ({ x: (s.minX + s.maxX) / 2, y: (s.minY + s.maxY) / 2 });
 const area = (s: Stair) => Math.max(0, s.maxX - s.minX) * Math.max(0, s.maxY - s.minY);
 /** 矩形の重なり ÷ 合わせた範囲（同じ大きさの階段が同じ位置にあるときだけ 1 に近づく） */

@@ -38,7 +38,7 @@ import { ROOF_KIND_LABEL, type RoofPatch } from '../core/types';
 import { exteriorById } from '../styles/presets';
 import { state } from './state';
 import { massName, massSourceTag, massState, roofPatchControls } from './roofPatchPanel';
-import { floorAlignReport, offsetText, stairAlignOffset, translateFloor, translateRoofPatches, translateXY, wallAlignOffset } from '../core/floorAlign';
+import { alignEvidenceText, floorAlignRel, floorAlignReport, offsetText, stairAlignOffset, translateFloor, translateRoofPatches, translateXY, wallAlignOffset } from '../core/floorAlign';
 
 type Tool = 'select' | 'wall' | 'window' | 'door' | 'sliding' | 'shutter' | 'label' | 'furniture' | 'stairs' | 'post' | 'ceiling' | 'roof' | 'align';
 type Sel = { kind: 'wall'; id: string } | { kind: 'opening'; id: string } | { kind: 'label'; index: number } | null;
@@ -1279,6 +1279,49 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       h('div', { class: 'field-label' }, `${floorName(f.level)}の重ね位置（${floorName(lf.level)}が基準）`),
       h('div', { class: 'furn-sel' }, ...lines.map((t) => h('div', null, t)), since.x || since.y ? h('div', { class: 'hint' }, `開いたときから ${offsetText(since)} 動かしました`) : null),
     );
+    // 読み取りで重ね位置を決めきれなかった階: ほかの候補と根拠を出し、その位置へ動かすか、今の位置で確かめたことにする
+    const chk = model.report?.floorAlign?.find((c) => c.level === f.level && c.status === 'uncertain');
+    const relNow = floorAlignRel(lf, f);
+    if (chk && (!chk.rel || (relNow && Math.abs(relNow.x - chk.rel.x) <= 5 && Math.abs(relNow.y - chk.rel.y) <= 5))) {
+      panel.append(
+        h(
+          'div',
+          { class: 'furn-sel', style: 'margin-top:6px' },
+          h('div', null, h('b', null, '読み取りでは、この位置に決めきれませんでした')),
+          h('div', { class: 'hint' }, `今の位置に合う根拠: ${alignEvidenceText(chk.evidence)}`),
+          ...(chk.rivals ?? []).map((r) =>
+            h(
+              'button',
+              {
+                class: 'btn sm block',
+                style: 'margin-top:4px;text-align:left',
+                title: 'この候補の位置へ動かします（下の階の青い線と見比べて、違えば「元に戻す」で戻せます）',
+                onclick: () => {
+                  moveFloors({ x: r.dx, y: r.dy }, alignTogether);
+                  toast(`${f.level}階を ${offsetText({ x: r.dx, y: r.dy })} 動かしました`, 'ok');
+                  renderPanel();
+                },
+              },
+              `${offsetText({ x: r.dx, y: r.dy })} の位置を試す（根拠: ${alignEvidenceText(r.evidence)}）`,
+            ),
+          ),
+          h(
+            'button',
+            {
+              class: 'btn sm ghost block',
+              style: 'margin-top:4px',
+              title: '下の階と見比べて、今の位置で合っているときに押します（建築チェックの「決めきれません」が消えます）',
+              onclick: () => {
+                chk.status = 'ok';
+                toast(`${f.level}階の重ね位置を、今の位置で確かめました`, 'ok');
+                renderPanel();
+              },
+            },
+            '今の位置で合っている',
+          ),
+        ),
+      );
+    }
     const stairD = stairAlignOffset(lf, f);
     panel.append(
       h(

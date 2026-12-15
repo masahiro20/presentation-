@@ -359,6 +359,24 @@ export interface AutoFix {
   undone?: boolean;
 }
 
+/**
+ * 上下階の重ね位置の検算の結果（parser/floorAlignEvidence.ts。その階を、すぐ下の階に重ねた位置について）。
+ * ok = 今の位置が根拠のいちばん多い位置、moved = 根拠の多い位置へ直した、uncertain = 決めきれない（要確認）
+ */
+export interface FloorAlignCheck {
+  level: number;
+  status: 'ok' | 'moved' | 'uncertain';
+  /** 直した量（mm。図面の右・下が +。moved のとき: 壁の重なりだけで選んだ位置から） */
+  dx: number;
+  dy: number;
+  /** 採った位置に合う根拠（sheet・area・stairs・arrive・labels・gridline・roof・void・walls・overhang） */
+  evidence: string[];
+  /** 確かめたときの位置: すぐ下の階の外形の左上から見た、その階の外形の左上（mm）。あとで人が階を動かしたら、この結果は古い */
+  rel?: Vec2;
+  /** 決めきれないときの、ほかの候補（今の位置からずらす量と、その位置に合う根拠） */
+  rivals?: { dx: number; dy: number; evidence: string[] }[];
+}
+
 export interface ParseReport {
   pages: number;
   scaleDenominator: number | null;
@@ -382,6 +400,8 @@ export interface ParseReport {
   pageMap?: { page: number; kind: string; title: string; used?: string }[];
   /** 立面図のページの外部仕上表（欄の名前・中の文言・色）。読み込み時にコーディネートの初期値にする */
   finishTable?: { part: string; text: string; color?: string }[];
+  /** 上下階の重ね位置を根拠の数で確かめた結果（2 階以上の階ごと） */
+  floorAlign?: FloorAlignCheck[];
   /** 立面図で直した上下階の重ね位置（mm。図面の右・下が +） */
   floorShifts?: { level: number; dx: number; dy: number }[];
   /** 立面図の窓の線から窓の高さを当てた結果（当てた面・確かめた窓・腰高と高さを直した窓・足した窓・面の外壁の窓） */

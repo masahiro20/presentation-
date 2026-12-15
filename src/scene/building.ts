@@ -12,6 +12,8 @@ import { courtMarked, openCourtyards, splitWallAtCourt } from '../core/courtyard
 import { fenceTopM, groundOutdoorWall, raiseTopForWindows } from '../core/gardenWall';
 import { isRectilinear, polygonToRects, rectsMinus, offsetPolygon, type Rect } from '../core/rects';
 import { MeshBuilder, SCALLOP, topClip, type ClipPlane, V } from './meshBuilder';
+import { leafDoorParts } from './doorLeaves3d';
+import { leafOf, subLeafOf } from '../core/doorLeaf';
 import { stairLayout, effectiveStepCount, stairFootprint } from '../core/stairs';
 import { planStairs, stairOverRooms, wallsUnderStair, type PlannedStair, type StairPlan } from '../core/stairPlan';
 import { isArcChord, sameArc, withSmoothArcWalls } from '../core/arcWalls';
@@ -136,6 +138,10 @@ export interface DoorInfo {
   /** 輪切り模型（上から見る）で見せる開き具合 0〜1（間取りのつながりが分かるように少し開ける） */
   cutOpen: number;
   mb: MeshBuilder;
+  /**
+   * 閉じた板が原点から +X へ伸びる幅（閉じた戸が視線をふさぐ範囲）。
+   * 板が何枚もある戸（両開き・親子・折れ戸。同じ id の部品が並ぶ）のうち、折れ戸は吊元のある板に片側の幅をまとめ、ほかの板は 0
+   */
   width: number;
 }
 
@@ -2437,10 +2443,13 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
     mb.box('ext.frame', plane.clone().addScaledVector(dir, -width / 2 + fw / 2).setY(sill), dir, fw, H, 0.08);
     mb.box('ext.frame', plane.clone().addScaledVector(dir, width / 2 - fw / 2).setY(sill), dir, fw, H, 0.08);
     // 扉（通常は閉。ウォークスルーで内側へ開く）: ヒンジを原点にした部品
-    const dw = width - fw * 2;
+    const dwAll = width - fw * 2;
+    // 親子・両開きの玄関ドア: 吊元の反対の端に、子扉（もう 1 枚の板）を別の部品で付ける
+    const subW = serviceDoor ? 0 : leafOf(o) === 'oyako' ? (subLeafOf(o) * MM * dwAll) / width : leafOf(o) === 'double' ? dwAll / 2 : 0;
+    const dw = dwAll - subW;
     const hingeStart = o.hingeAtStart !== false;
     const closedDir = dir.clone().multiplyScalar(hingeStart ? 1 : -1);
-    const hinge = plane.clone().addScaledVector(dir, hingeStart ? -dw / 2 : dw / 2).setY(0);
+    const hinge = plane.clone().addScaledVector(dir, hingeStart ? -dwAll / 2 : dwAll / 2).setY(0);
     const dmb = new MeshBuilder();
     dmb.clip = localClip(hinge, Math.atan2(-closedDir.z, closedDir.x));
     const zOut = outN.dot(nW); // 局所 +Z = nW
@@ -2479,6 +2488,28 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
       mb: dmb,
       width: dw,
     });
+    if (subW > 0.05) {
+      // 子扉: 親と同じ面材の板（取っ手なし）。親と同じ id で、いっしょに開け閉めする
+      const cDir = closedDir.clone().negate();
+      const cHinge = plane.clone().addScaledVector(dir, hingeStart ? dwAll / 2 : -dwAll / 2).setY(0);
+      const cmb = new MeshBuilder();
+      cmb.clip = localClip(cHinge, Math.atan2(-cDir.z, cDir.x));
+      cmb.box('ext.door', V(subW / 2, sill, 0), V(1, 0, 0), subW - 0.006, H - fw, 0.045);
+      meta.doors.push({
+        id: o.id,
+        kind: 'swing',
+        level: f.level,
+        origin: cHinge,
+        yaw0: Math.atan2(-cDir.z, cDir.x),
+        openAngle: Math.atan2(cDir.z * outward.x - cDir.x * outward.z, cDir.dot(outward)),
+        slideDir: new THREE.Vector3(),
+        slideDist: 0,
+        staticOpen: 0,
+        cutOpen: 0,
+        mb: cmb,
+        width: subW,
+      });
+    }
     const outPt = mid.clone().addScaledVector(outN, t / 2 + 0.6);
     const outRoom = roomAt(f, outPt.x / MM, outPt.z / MM);
     if (serviceDoor) {
@@ -2568,7 +2599,39 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
     m.box(fk, center.clone().add(V(0, hgt - fwid, 0)), V(1, 0, 0), len - fwid * 2, fwid, th);
     m.box('ext.glass', center.clone().add(V(0, fwid * 2, 0)), V(1, 0, 0), len - fwid * 2, hgt - fwid * 3, 0.006);
   };
-  if (o.kind === 'door') {
+  if (o.kind === 'door' && leafOf(o)) {
+    // 両開き・親子・折れ戸: 板 1 枚ずつの部品にする（scene/doorLeaves3d.ts）。以前はどれも幅いっぱいの板 1 枚か引戸だった
+    const fold = leafOf(o) === 'fold';
+    const mk = (sd: number) =>
+      leafDoorParts({
+        o,
+        level: f.level,
+        start: A.clone().addScaledVector(dir, s0 + 0.004).addScaledVector(nW, sd * (t / 2)),
+        dir,
+        out: nW.clone().multiplyScalar(sd),
+        width: width - 0.008,
+        swingDeg: 80,
+        clip: localClip,
+        inside: (q) => f.outline.some((l) => pointInPolygon({ x: q.x / MM, y: q.z / MM }, l)),
+        draw: (m, pn, x0, z0, len, zOut) => {
+          // 板と板の間に細いすき間（折れ目・召し合わせが線として見える）
+          leaf(m, V(x0 + len / 2, fl + 0.008, z0), len - (fold ? 0.005 : 0.003), H - 0.008 - topGap, doorT);
+          if (!pn.handle) return;
+          // 折れ戸は、戸先の板に小さな縦のつまみ（板が出てくる側）。開き戸の板はふつうの取っ手
+          if (fold) m.box('f.handle', V(x0 + len - 0.05, fl + 0.9, z0 + zOut * (doorT / 2 + 0.006)), V(1, 0, 0), 0.014, 0.14, 0.012);
+          else handle(m, V(x0 + len - 0.075, fl + 1.0, z0), V(-1, 0, 0), V(0, 0, 1));
+        },
+      });
+    // 外壁の戸は室内側へ。開いた板が建物の外に出るなら反対側へ、どちらも出るなら閉じたまま
+    const sd0 = (w.exterior && w.outsideSign ? -w.outsideSign : (o.swingSide ?? 1)) as number;
+    let built = mk(sd0);
+    if (!built.fits && !w.exterior) {
+      const alt = mk(-sd0);
+      if (alt.fits) built = alt;
+    }
+    meta.doors.push(...built.parts);
+    for (const l of built.leaves) meta.doorLeaves.push({ a: l.a.setY(fl), b: l.b.setY(fl) });
+  } else if (o.kind === 'door') {
     const hingeS = o.hingeAtStart !== false ? s0 : s1;
     const towards = o.hingeAtStart !== false ? 1 : -1; // ヒンジから戸先方向
     // 外壁の扉は室内側へ開く（外へ扉の板が飛び出して見えないように）

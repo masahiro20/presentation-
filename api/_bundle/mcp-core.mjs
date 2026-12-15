@@ -323,6 +323,144 @@ function runRepairLoop(model, stage, opts) {
 	};
 }
 //#endregion
+//#region src/core/doorLeaf.ts
+/** 開き戸の板の形。開き戸・玄関ドア以外（引戸・窓・開口）と、片開きは null */
+function leafOf(o) {
+	return (o.kind === "door" || o.kind === "entrance") && o.leaf ? o.leaf : null;
+}
+/** 折れ戸の板の枚数 [始点側に畳む枚数, 終点側に畳む枚数]。指定が無ければ、幅 1.2m 以上は両側 2 枚ずつ、それ未満は吊元の側に 2 枚 */
+function foldPanelsOf(o) {
+	const p = o.foldPanels;
+	if (p && Number.isFinite(p[0]) && Number.isFinite(p[1])) {
+		const a = Math.max(0, Math.min(6, Math.round(p[0])));
+		const b = Math.max(0, Math.min(6, Math.round(p[1])));
+		if (a + b >= 2) return [a, b];
+	}
+	if (o.t1 - o.t0 >= 1200) return [2, 2];
+	return o.hingeAtStart !== false ? [2, 0] : [0, 2];
+}
+/** 親子ドアの子扉（小さい方）の幅 mm。指定が無ければ開口幅の 1/3。開口幅の 15〜45% に収める */
+function subLeafOf(o) {
+	const w = o.t1 - o.t0;
+	const s = o.subLeaf != null && Number.isFinite(o.subLeaf) ? o.subLeaf : w / 3;
+	return Math.max(w * .15, Math.min(w * .45, s));
+}
+/** 開いた板が壁から出る長さ mm（片開きは開口幅。戸の先の壁との当たり・家具の逃げに使う） */
+function doorReach(o) {
+	const w = o.t1 - o.t0;
+	switch (leafOf(o)) {
+		case "double": return w / 2;
+		case "oyako": return w - subLeafOf(o);
+		case "fold": {
+			const [a, b] = foldPanelsOf(o);
+			return w / (a + b);
+		}
+		default: return w;
+	}
+}
+/** 折れ戸を畳んだときの、板と壁のなす角（図面の「くの字」は 70〜80°で描かれる） */
+var FOLD_ANGLE = 75 * Math.PI / 180;
+/**
+* 板 1 枚ずつの閉じた位置・開いた位置。片開きは板 1 枚（吊元は hingeAtStart の側）。
+* swingDeg = 開き戸の板を開く角度（平面図の記号は 90、3D は 80）。width = 開口の幅 mm（枠の分を引いた幅を渡してもよい）
+*/
+function leafPanels(o, swingDeg = 90, width = o.t1 - o.t0) {
+	const w = width;
+	const scale = w / Math.max(1, o.t1 - o.t0);
+	const th = swingDeg * Math.PI / 180;
+	const cs = Math.cos(th);
+	const sn = Math.sin(th);
+	/** 吊元 h から dir（+1 = 終点の向き）へ長さ len の開き戸の板 */
+	const swing = (h, dir, len, handle = true) => ({
+		c0: {
+			t: h,
+			n: 0
+		},
+		c1: {
+			t: h + dir * len,
+			n: 0
+		},
+		o0: {
+			t: h,
+			n: 0
+		},
+		o1: {
+			t: h + dir * len * cs,
+			n: len * sn
+		},
+		hinged: true,
+		handle
+	});
+	const leaf = leafOf(o);
+	if (leaf === "double") return [swing(0, 1, w / 2), swing(w, -1, w / 2)];
+	if (leaf === "oyako") {
+		const sub = subLeafOf(o) * scale;
+		return o.hingeAtStart !== false ? [swing(0, 1, w - sub), swing(w, -1, sub, false)] : [swing(0, 1, sub, false), swing(w, -1, w - sub)];
+	}
+	if (leaf === "fold") {
+		const [na, nb] = foldPanelsOf(o);
+		const p = w / (na + nb);
+		const fc = Math.cos(FOLD_ANGLE);
+		const fs = Math.sin(FOLD_ANGLE);
+		const out = [];
+		/** 端 h から dir の向きへ k 枚。畳むと、折れ目が壁から離れる側と壁の線の上を交互に通るジグザグになる */
+		const side = (h, dir, k) => {
+			for (let i = 0; i < k; i++) out.push({
+				c0: {
+					t: h + dir * i * p,
+					n: 0
+				},
+				c1: {
+					t: h + dir * (i + 1) * p,
+					n: 0
+				},
+				o0: {
+					t: h + dir * i * p * fc,
+					n: i % 2 ? p * fs : 0
+				},
+				o1: {
+					t: h + dir * (i + 1) * p * fc,
+					n: (i + 1) % 2 ? p * fs : 0
+				},
+				hinged: i === 0,
+				handle: i === k - 1
+			});
+		};
+		side(0, 1, na);
+		side(w, -1, nb);
+		return out;
+	}
+	return [o.hingeAtStart !== false ? swing(0, 1, w) : swing(w, -1, w)];
+}
+/**
+* 平面図の記号（両開き・親子・折れ戸）: 開いた位置の板の線と、開き戸の戸先の軌跡（1/4 円の点列）。座標は (t, n)。
+* 両開き・親子は「向かい合う 1/4 円 2 つ」、折れ戸は「くの字」（図面の記号と同じ形）
+*/
+function leafSymbol(o, width = o.t1 - o.t0, arcSteps = 12) {
+	const fold = leafOf(o) === "fold";
+	const leaves = [];
+	const arcs = [];
+	for (const p of leafPanels(o, 90, width)) {
+		leaves.push([p.o0, p.o1]);
+		if (fold) continue;
+		const r = Math.abs(p.c1.t - p.c0.t);
+		const dir = p.c1.t >= p.c0.t ? 1 : -1;
+		const arc = [];
+		for (let k = 0; k <= arcSteps; k++) {
+			const a = Math.PI / 2 * (k / arcSteps);
+			arc.push({
+				t: p.c0.t + dir * r * Math.sin(a),
+				n: r * Math.cos(a)
+			});
+		}
+		arcs.push(arc);
+	}
+	return {
+		leaves,
+		arcs
+	};
+}
+//#endregion
 //#region src/core/geometry.ts
 var v = (x, y) => ({
 	x,
@@ -341,7 +479,7 @@ var scale = (a, s) => ({
 	y: a.y * s
 });
 var dot$1 = (a, b) => a.x * b.x + a.y * b.y;
-var dist$3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+var dist$4 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 var lerp = (a, b, t) => ({
 	x: a.x + (b.x - a.x) * t,
 	y: a.y + (b.y - a.y) * t
@@ -464,8 +602,8 @@ function bboxGap(a, b) {
 function distPointSegment(p, a, b) {
 	const ab = sub(b, a);
 	const l2 = dot$1(ab, ab);
-	if (l2 === 0) return dist$3(p, a);
-	return dist$3(p, lerp(a, b, Math.max(0, Math.min(1, dot$1(sub(p, a), ab) / l2))));
+	if (l2 === 0) return dist$4(p, a);
+	return dist$4(p, lerp(a, b, Math.max(0, Math.min(1, dot$1(sub(p, a), ab) / l2))));
 }
 /** Douglas-Peucker による閉多角形の簡略化 */
 function simplifyClosed(poly, tol) {
@@ -474,7 +612,7 @@ function simplifyClosed(poly, tol) {
 	let i1 = 0;
 	let best = -1;
 	for (let i = 0; i < poly.length; i++) {
-		const d = dist$3(poly[0], poly[i]);
+		const d = dist$4(poly[0], poly[i]);
 		if (d > best) {
 			best = d;
 			i1 = i;
@@ -519,7 +657,7 @@ function removeCollinear(poly, tol) {
 			const a = out[(i - 1 + out.length) % out.length];
 			const b = out[i];
 			const c = out[(i + 1) % out.length];
-			if (distPointSegment(b, a, c) < tol || dist$3(a, b) < tol) {
+			if (distPointSegment(b, a, c) < tol || dist$4(a, b) < tol) {
 				out.splice(i, 1);
 				changed = true;
 				break;
@@ -3034,6 +3172,28 @@ function stairCheck(model) {
 }
 //#endregion
 //#region src/core/buildCheck.ts
+/**
+* 建築として成り立つかの検証: 読み取った間取り（BuildingModel）が、現実の住宅として成立する形・寸法・接続になっているかを、
+* 数値で確かめる。図面の線の再現だけでは、戸が壁にめり込む・階段が上の階につながらない・窓が天井の上にある、といった
+* 「建物として不自然な 3D」ができることがある。ここでは形を直さず、見つけて、根拠と確からしさを付けて返す。
+*
+* 既存の検証との分担:
+*   - 木造の常識チェック（parser/woodCheck）: 柱・梁のスパン・直下率など構造と寸法の違和感
+*   - 住まいの成立チェック（parser/livingCheck）: 玄関から行けない部屋・戸の向き先・採光
+*   - この検証（buildCheck）: 建具と壁の位置関係・戸の可動範囲・階段の寸法と上下階の接続と頭上・階高の整合・壁の重なり
+*
+* 根拠は 5 種類に分けて持つ（混同しない）:
+*   law       = 法令の必須条件（条文を明記。e-Gov の現行条文で確認したものだけ）
+*   geometry  = 形・座標・接続の破綻（法令ではなく、物として成り立たない）
+*   structure = 構造上の成立条件（図面だけでは確定できないので、安全性の判定はしない。注意の喚起だけ）
+*   practice  = 一般的な住宅設計の寸法・慣習（違反ではない）
+*   ergonomics = 使いやすさ（違反ではない）
+*
+* 深刻さは 3 段階:
+*   critical = 重大（形の破綻・物理的な干渉・法令の数値を外れている）
+*   confirm  = 要確認（読み取りの不確かさがあり、図面と見比べてほしい）
+*   note     = 参考（一般的な設計・使いやすさから見た改善の余地）
+*/
 /** 法令の数値（e-Gov の現行条文で確認: 2026-11-17） */
 var LAW = {
 	/** 建築基準法施行令 第 23 条 1 項ただし書: 住宅の階段（共同住宅の共用を除く）の蹴上は 23cm 以下、踏面は 15cm 以上 */
@@ -3304,7 +3464,7 @@ function checkOpenings(f, out) {
 function checkDoorSwing(f, out) {
 	const walls = new Map(f.walls.map((w) => [w.id, w]));
 	for (const o of f.openings) {
-		if (o.kind !== "door") continue;
+		if (o.kind !== "door" || leafOf(o)) continue;
 		const w = walls.get(o.wallId);
 		if (!w || w.exterior) continue;
 		const { u, n } = wallFrame$1(w);
@@ -5029,7 +5189,7 @@ var centroid$1 = (poly) => {
 		y: cy / (3 * a)
 	};
 };
-var dist$2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+var dist$3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 var roomAt$4 = (f, p) => f.rooms.find((r) => pointInPolygon(p, r.polygon)) ?? null;
 /** 部屋のつながり（同じ階は戸・開口で、階は階段の区画どうしで） */
 function roomGraph(model) {
@@ -5089,7 +5249,7 @@ function roomGraph(model) {
 					key: ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`
 				};
 			};
-			const link = (p) => add(p.ka, p.kb, p.at, dist$2(nodes.get(p.ka).c, p.at) + dist$2(p.at, nodes.get(p.kb).c));
+			const link = (p) => add(p.ka, p.kb, p.at, dist$3(nodes.get(p.ka).c, p.at) + dist$3(p.at, nodes.get(p.kb).c));
 			const mid = pairAt((o.t0 + o.t1) / 2);
 			if (mid) link(mid);
 			if (o.kind === "open" && o.t1 - o.t0 >= 1200 && !globalThis.__NO_WIDE_OPEN_LINKS) {
@@ -5127,7 +5287,7 @@ function roomGraph(model) {
 			if (edges.get(ka)?.some((e) => e.to === kb)) continue;
 			const pass = openStretch(sharedEdges$1(a.polygon, b.polygon), f.walls);
 			if (!pass) continue;
-			add(ka, kb, pass, dist$2(nodes.get(ka).c, pass) + dist$2(pass, nodes.get(kb).c));
+			add(ka, kb, pass, dist$3(nodes.get(ka).c, pass) + dist$3(pass, nodes.get(kb).c));
 		}
 	}
 	for (let i = 0; i + 1 < model.floors.length; i++) {
@@ -5137,7 +5297,7 @@ function roomGraph(model) {
 		const stairsHi = hi.rooms.filter((r) => r.type === "stairs" || r.type === "hall");
 		for (const s of stairsLo) {
 			const c = centroid$1(s.polygon);
-			const up = stairsHi.filter((r) => pointInPolygon(c, r.polygon) || dist$2(centroid$1(r.polygon), c) < 2500).sort((p, q) => dist$2(centroid$1(p.polygon), c) - dist$2(centroid$1(q.polygon), c))[0];
+			const up = stairsHi.filter((r) => pointInPolygon(c, r.polygon) || dist$3(centroid$1(r.polygon), c) < 2500).sort((p, q) => dist$3(centroid$1(p.polygon), c) - dist$3(centroid$1(q.polygon), c))[0];
 			if (!up) continue;
 			add(`${lo.level}:${s.id}`, `${hi.level}:${up.id}`, c, 4e3, true);
 		}
@@ -5151,7 +5311,7 @@ function roomGraph(model) {
 			const landing = (f) => {
 				const r = roomAt$4(f, c);
 				if (r && r.type !== "void") return r;
-				return f.rooms.filter((q) => q.type === "stairs" || q.type === "hall").sort((p, q) => dist$2(centroid$1(p.polygon), c) - dist$2(centroid$1(q.polygon), c))[0];
+				return f.rooms.filter((q) => q.type === "stairs" || q.type === "hall").sort((p, q) => dist$3(centroid$1(p.polygon), c) - dist$3(centroid$1(q.polygon), c))[0];
 			};
 			const a = landing(lo);
 			const b = landing(hi);
@@ -5181,7 +5341,7 @@ function sharedEdges$1(a, b) {
 		for (let j = 0; j < b.length; j++) {
 			const r = b[j];
 			const s = b[(j + 1) % b.length];
-			const L = dist$2(p, q);
+			const L = dist$3(p, q);
 			if (L < 1) continue;
 			const ux = (q.x - p.x) / L;
 			const uy = (q.y - p.y) / L;
@@ -11683,8 +11843,8 @@ function woodCheck(model) {
 			const L = len$3(w) || 1;
 			const dx = (w.b.x - w.a.x) / L;
 			const dy = (w.b.y - w.a.y) / L;
-			const width = o.t1 - o.t0;
-			if (width < 500) continue;
+			const width = doorReach(o);
+			if (o.t1 - o.t0 < 500) continue;
 			const tm = (o.t0 + o.t1) / 2;
 			const c = {
 				x: w.a.x + dx * tm,
@@ -12847,6 +13007,99 @@ function shutterSpans(L, layout) {
 	}];
 }
 //#endregion
+//#region src/parser/roomAccess.ts
+/** 通り口とみなす、壁の無い区間の最小の長さ（mm）。人が通れる幅 */
+var MIN_RUN = 600;
+var STEP = 100;
+/**
+* room の辺のうち、反対側が other で、壁の無い区間が MIN_RUN 以上続く所があるか（= 壁の切れ目・通り口でつながっている）。
+* 辺に沿って 100mm ごとに調べる（辺の中点だけを見ると、辺の途中の通り口を見落とす）
+*/
+function openRun(room, other, walls, rooms) {
+	const poly = room.polygon;
+	const frames = walls.map((w) => {
+		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+		return {
+			w,
+			L,
+			ux: (w.b.x - w.a.x) / L,
+			uy: (w.b.y - w.a.y) / L
+		};
+	});
+	const roomAt = (p) => rooms.find((r) => pointInPolygon(p, r.polygon));
+	for (let i = 0; i < poly.length; i++) {
+		const a = poly[i];
+		const b = poly[(i + 1) % poly.length];
+		const L = Math.hypot(b.x - a.x, b.y - a.y);
+		if (L < MIN_RUN) continue;
+		const ux = (b.x - a.x) / L;
+		const uy = (b.y - a.y) / L;
+		const along = frames.filter((f) => {
+			if (Math.abs(f.ux * uy - f.uy * ux) > .1) return false;
+			const m = {
+				x: (a.x + b.x) / 2,
+				y: (a.y + b.y) / 2
+			};
+			return Math.abs(-(m.x - f.w.a.x) * f.uy + (m.y - f.w.a.y) * f.ux) < 150 + L * .06;
+		});
+		let run = 0;
+		for (let t = STEP / 2; t <= L - STEP / 2; t += STEP) {
+			const m = {
+				x: a.x + ux * t,
+				y: a.y + uy * t
+			};
+			const r1 = roomAt({
+				x: m.x - uy * 250,
+				y: m.y + ux * 250
+			});
+			const r2 = roomAt({
+				x: m.x + uy * 250,
+				y: m.y - ux * 250
+			});
+			const between = r1 === room && r2 === other || r2 === room && r1 === other;
+			const wallHere = between && along.some((f) => {
+				const tt = (m.x - f.w.a.x) * f.ux + (m.y - f.w.a.y) * f.uy;
+				if (tt < -50 || tt > f.L + 50) return false;
+				return Math.abs(-(m.x - f.w.a.x) * f.uy + (m.y - f.w.a.y) * f.ux) < 150;
+			});
+			if (between && !wallHere) {
+				run += STEP;
+				if (run >= MIN_RUN) return true;
+			} else run = 0;
+		}
+	}
+	return false;
+}
+/** 通り抜けて入れる部屋の種類か（屋外・吹抜は通らない） */
+var passable = (t) => t !== "void" && !OUTDOOR_TYPES.includes(t);
+/**
+* 部屋どうしのつながり（戸・引戸・開口のある壁、または壁の無い区間）をたどって、room から通路（isGoal の部屋）へ行けるか。
+* shared = 壁を両側の部屋の組で分けた区間（ensureOpenings.ts の sharedSegments）
+*/
+function reachesGoal(room, rooms, walls, openings, shared, isGoal) {
+	const linked = (a, b) => shared.some((s) => (s.plus === a && s.minus === b || s.plus === b && s.minus === a) && openings.some((o) => o.wallId === s.wall.id && o.kind !== "window" && o.kind !== "shutter" && o.t1 > s.t0 + 50 && o.t0 < s.t1 - 50)) || openRun(a, b, walls, rooms);
+	const seen = /* @__PURE__ */ new Set([room]);
+	const queue = [room];
+	while (queue.length) {
+		const cur = queue.shift();
+		for (const o of rooms) {
+			if (seen.has(o) || !passable(o.type) || !linked(cur, o)) continue;
+			if (isGoal(o)) return true;
+			seen.add(o);
+			queue.push(o);
+		}
+	}
+	return false;
+}
+/**
+* 常識で補うシャッターの形: 図面から開口の幅が読めていないので、幅 7.5m までは 1 枚（広い開口 = 1 つの開口・1 枚の扉）。
+* 以前は 6.4m を超えると中柱を立てて 2 枚にしていて、柱の無い 5m 台の開口が「3m のシャッター 2 枚＋中柱」になっていた
+*/
+function estimatedShutterLayout(lenMm) {
+	if (globalThis.__NO_ONE_SHUTTER) return autoShutterLayout(lenMm);
+	return lenMm < 4200 ? "single" : lenMm <= 7500 ? "wide" : "double";
+}
+//#endregion
 //#region src/parser/ensureOpenings.ts
 /** 戸が必ず要る部屋の種類 */
 var NEEDS_DOOR = [
@@ -12939,6 +13192,7 @@ function hasOpeningOn(s, openings) {
 	return openings.some((o) => o.wallId === s.wall.id && o.kind !== "window" && o.t1 > s.t0 + 50 && o.t0 < s.t1 - 50);
 }
 function edgeFree(room, other, walls, rooms) {
+	if (!globalThis.__NO_EDGE_RUN && openRun(room, other, walls, rooms)) return true;
 	const poly = room.polygon;
 	for (let i = 0; i < poly.length; i++) {
 		const a = poly[i];
@@ -13014,7 +13268,7 @@ function ensureOpenings(walls, openings, rooms, level) {
 		const s = mine.filter((s) => !other(s, g) && s.t1 - s.t0 >= 2500).sort((a, b) => b.t1 - b.t0 - (a.t1 - a.t0))[0];
 		if (!s) continue;
 		const L = s.t1 - s.t0;
-		const spans = shutterSpans(L, autoShutterLayout(L));
+		const spans = shutterSpans(L, estimatedShutterLayout(L));
 		spans.forEach((sp, j) => openings.push({
 			id: `${s.wall.id}-ASH${j + 1}`,
 			wallId: s.wall.id,
@@ -13123,6 +13377,8 @@ function ensureOpenings(walls, openings, rooms, level) {
 				"entrance"
 			].includes(o.type))) continue;
 		}
+		const g = globalThis;
+		if (!builtinGarage && !g.__NO_REACH_SKIP && !g.__NO_OPEN_EDGE_ACCESS && reachesGoal(r, rooms, walls, openings, segs, (o) => isCirculation(o.type) || o.type === "entrance")) continue;
 		const want = builtinGarage ? [
 			"entrance",
 			"hall",
@@ -13200,7 +13456,7 @@ function relocateAutoShutters(walls, openings, rooms, roadSide, level) {
 		for (let i = openings.length - 1; i >= 0; i--) if (openings[i].kind === "shutter" && /-ASH\d+$/.test(openings[i].id) && mine.some((s) => s.wall.id === openings[i].wallId)) openings.splice(i, 1);
 		const s = facing.s;
 		const L = s.t1 - s.t0;
-		shutterSpans(L, autoShutterLayout(L)).forEach((sp, j) => openings.push({
+		shutterSpans(L, estimatedShutterLayout(L)).forEach((sp, j) => openings.push({
 			id: `${s.wall.id}-ASH${j + 1}`,
 			wallId: s.wall.id,
 			kind: "shutter",
@@ -14430,8 +14686,8 @@ function readElevationHeights(pages) {
 		}));
 		let best = null;
 		for (const f1 of fl(1)) {
-			const f2 = fl(2).sort((a, b) => dist$1(a, f1) - dist$1(b, f1))[0];
-			if (!f2 || dist$1(f1, f2) > 400) continue;
+			const f2 = fl(2).sort((a, b) => dist$2(a, f1) - dist$2(b, f1))[0];
+			if (!f2 || dist$2(f1, f2) > 400) continue;
 			const o = {
 				x: f1.cx,
 				y: f1.cy
@@ -14485,7 +14741,7 @@ function readElevationHeights(pages) {
 			if (!/^\d+(\.\d+)?$/.test(t.s) || t.s === "10") continue;
 			const v = Number(t.s);
 			if (v < .3 || v > 12) continue;
-			if (!tens.some((x) => dist$1(x, t) < Math.max(25, t.size * 4))) continue;
+			if (!tens.some((x) => dist$2(x, t) < Math.max(25, t.size * 4))) continue;
 			votes.set(v, (votes.get(v) ?? 0) + 1);
 		}
 		const pitch = [...votes.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0];
@@ -14518,7 +14774,7 @@ function describeElevationHeights(elev) {
 		elev.roofPitch != null ? `屋根 ${elev.roofPitch} 寸` : ""
 	].filter(Boolean).join("・");
 }
-function dist$1(a, b) {
+function dist$2(a, b) {
 	return Math.hypot(a.cx - b.cx, a.cy - b.cy);
 }
 /** 1 階 FL から 2 階 FL を 1 とした座標（t）と、線からの横ずれ（off、同じ単位） */
@@ -17120,20 +17376,92 @@ function hasWallAlong(a, b, walls) {
 	return false;
 }
 /**
+* 辺 a→b のうち、平行な壁（辺から 150mm 以内）が掛かっていない区間を長い順に返す（辺の始点からの距離 mm）。
+* 出入口の両脇に袖壁が読めている辺では、袖壁の間だけが開口。辺いっぱいに推定の壁を足すと、本物の袖壁と重なる
+*/
+function wallFreeRuns(a, b, walls) {
+	const L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+	const ux = (b.x - a.x) / L;
+	const uy = (b.y - a.y) / L;
+	const cover = [];
+	for (const w of walls) {
+		const wl = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+		if (Math.abs((w.b.x - w.a.x) / wl * uy - (w.b.y - w.a.y) / wl * ux) > .1) continue;
+		const off = (p) => Math.abs(-(p.x - a.x) * uy + (p.y - a.y) * ux);
+		if (off(w.a) > 150 || off(w.b) > 150) continue;
+		const ta = (w.a.x - a.x) * ux + (w.a.y - a.y) * uy;
+		const tb = (w.b.x - a.x) * ux + (w.b.y - a.y) * uy;
+		const lo = Math.max(0, Math.min(ta, tb));
+		const hi = Math.min(L, Math.max(ta, tb));
+		if (hi > lo) cover.push([lo, hi]);
+	}
+	cover.sort((p, q) => p[0] - q[0]);
+	const out = [];
+	let cur = 0;
+	for (const [lo, hi] of cover) {
+		if (lo > cur) out.push({
+			t0: cur,
+			t1: lo
+		});
+		cur = Math.max(cur, hi);
+	}
+	if (L > cur) out.push({
+		t0: cur,
+		t1: L
+	});
+	return out.sort((p, q) => q.t1 - q.t0 - (p.t1 - p.t0));
+}
+/**
+* 出入口 a→b の中ほど（幅の 30〜70%）に、ガレージの中へ直角に伸びる細い線（オーバースライダーの中央のレール。長さ 1.5m 以上）があるか。
+* あれば扉は 2 枚（中央の方立ての両側）、無ければ 1 枚
+*/
+function hasCenterRail(a, b, inward, lines) {
+	const L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+	const ux = (b.x - a.x) / L;
+	const uy = (b.y - a.y) / L;
+	for (const s of lines) {
+		const len = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
+		if (len < 1500 || len > 9e3) continue;
+		if (Math.abs((s.b.x - s.a.x) / len * ux + (s.b.y - s.a.y) / len * uy) > .08) continue;
+		const depth = (p) => (p.x - a.x) * inward.x + (p.y - a.y) * inward.y;
+		const [near, far] = Math.abs(depth(s.a)) <= Math.abs(depth(s.b)) ? [s.a, s.b] : [s.b, s.a];
+		if (Math.abs(depth(near)) > 300 || depth(far) < 1500) continue;
+		const t = (near.x - a.x) * ux + (near.y - a.y) * uy;
+		if (t >= L * .3 && t <= L * .7) return true;
+	}
+	return false;
+}
+/**
 * ビルトインガレージの壁の無い辺に、外壁とシャッターの開口を足す（walls・openings を書き換える）。
 * 戻り値は足した数。離れ・後付けのガレージは 3D 側（buildAnnexRoof）が壁の無い辺にシャッターを描くので対象外
 */
-function ensureGarageShutters(walls, openings, rooms, level) {
+function ensureGarageShutters(walls, openings, rooms, level, lines) {
 	let added = 0;
 	const thick = walls.length ? [...walls].sort((p, q) => p.thickness - q.thickness)[Math.floor(walls.length / 2)].thickness : 120;
 	for (const r of rooms) {
 		if (r.type !== "garage" || r.garageKind && r.garageKind !== "builtin") continue;
 		const poly = r.polygon;
 		for (let i = 0; i < poly.length; i++) {
-			const a = poly[i];
-			const b = poly[(i + 1) % poly.length];
-			const L = Math.hypot(b.x - a.x, b.y - a.y);
+			let a = poly[i];
+			let b = poly[(i + 1) % poly.length];
+			let L = Math.hypot(b.x - a.x, b.y - a.y);
 			if (L < MIN_EDGE || hasWallAlong(a, b, walls)) continue;
+			if (!globalThis.__NO_GS_CLIP) {
+				const run = wallFreeRuns(a, b, walls)[0];
+				if (!run || run.t1 - run.t0 < MIN_EDGE) continue;
+				if (run.t0 > 1 || run.t1 < L - 1) {
+					const ex = (b.x - a.x) / L;
+					const ey = (b.y - a.y) / L;
+					[a, b] = [{
+						x: a.x + ex * run.t0,
+						y: a.y + ey * run.t0
+					}, {
+						x: a.x + ex * run.t1,
+						y: a.y + ey * run.t1
+					}];
+					L = run.t1 - run.t0;
+				}
+			}
 			const ux = (b.x - a.x) / L;
 			const leftN = {
 				x: -((b.y - a.y) / L),
@@ -17171,7 +17499,12 @@ function ensureGarageShutters(walls, openings, rooms, level) {
 				joinedA: true,
 				joinedB: true
 			});
-			shutterSpans(L, autoShutterLayout(L)).forEach((sp, j) => openings.push({
+			const inward = {
+				x: -leftN.x * outSide,
+				y: -leftN.y * outSide
+			};
+			const layout = lines && !globalThis.__NO_GS_RAIL ? hasCenterRail(a, b, inward, lines) ? "double" : L < 4200 ? "single" : "wide" : autoShutterLayout(L);
+			shutterSpans(L, layout).forEach((sp, j) => openings.push({
 				id: `${id}-SH${j + 1}`,
 				wallId: id,
 				kind: "shutter",
@@ -17273,6 +17606,408 @@ function keepOneBasementGarageEntrance(f, roadSides) {
 		}
 	}
 	return changed;
+}
+/**
+* 推定で足したシャッターの壁（id が GS）の両端を、同じ線の上の袖壁の端に合わせ直す。
+* 足したあとに壁を格子へ寄せる処理が走り、袖壁と推定の壁が別々に動いて、端が重なったり離れたりする。
+* 壁の長さが変わったら、シャッターも同じ枚数のまま割り付け直す。戻り値は直した壁の数
+*/
+function fitGarageShutterWalls(f) {
+	if (globalThis.__NO_GS_CLIP) return 0;
+	let fixed = 0;
+	for (const g of f.walls) {
+		if (!/-GS\d+$/.test(g.id)) continue;
+		const L = Math.hypot(g.b.x - g.a.x, g.b.y - g.a.y);
+		if (L < MIN_EDGE) continue;
+		const ux = (g.b.x - g.a.x) / L;
+		const uy = (g.b.y - g.a.y) / L;
+		let lo = 0;
+		let hi = L;
+		let loSet = false;
+		let hiSet = false;
+		for (const w of f.walls) {
+			if (w === g) continue;
+			const wl = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+			if (Math.abs((w.b.x - w.a.x) / wl * uy - (w.b.y - w.a.y) / wl * ux) > .1) continue;
+			const off = (p) => Math.abs(-(p.x - g.a.x) * uy + (p.y - g.a.y) * ux);
+			if (off(w.a) > 150 || off(w.b) > 150) continue;
+			const ta = (w.a.x - g.a.x) * ux + (w.a.y - g.a.y) * uy;
+			const tb = (w.b.x - g.a.x) * ux + (w.b.y - g.a.y) * uy;
+			const s0 = Math.min(ta, tb);
+			const s1 = Math.max(ta, tb);
+			if (s0 < L * .3 && s1 < L * .4 && s1 >= -300 && (!loSet || s1 > lo)) {
+				lo = s1;
+				loSet = true;
+			}
+			if (s1 > L * .7 && s0 > L * .6 && s0 <= L + 300 && (!hiSet || s0 < hi)) {
+				hi = s0;
+				hiSet = true;
+			}
+		}
+		if (Math.abs(lo) < 1 && Math.abs(hi - L) < 1 || hi - lo < MIN_EDGE) continue;
+		const a = {
+			x: g.a.x + ux * lo,
+			y: g.a.y + uy * lo
+		};
+		const b = {
+			x: g.a.x + ux * hi,
+			y: g.a.y + uy * hi
+		};
+		const mine = f.openings.filter((o) => o.wallId === g.id).sort((p, q) => p.t0 - q.t0);
+		const sh = mine.filter((o) => o.kind === "shutter");
+		const layout = sh.length >= 2 ? "double" : sh.length === 1 && sh[0].t1 - sh[0].t0 >= Math.min(L - 160, 4200) - 1 ? "wide" : "single";
+		const spans = shutterSpans(hi - lo, layout);
+		for (const o of mine) {
+			o.t0 = Math.max(0, o.t0 - lo);
+			o.t1 = Math.min(hi - lo, o.t1 - lo);
+		}
+		if (spans.length === sh.length) sh.forEach((o, i) => Object.assign(o, spans[i]));
+		g.a = a;
+		g.b = b;
+		fixed++;
+	}
+	return fixed;
+}
+//#endregion
+//#region src/parser/doorLeaves.ts
+var dist$1 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+/**
+* くの字（折れ戸の記号）を拾う: 実線の線 2 本が端点を共有し、長さがほぼ同じ（差 12% 以内）で、なす角が 14〜60°。
+* 矢印の先（頂点から軸の線が出る）・ハッチの折り返しは、頂点に 3 本目の線が付くので外す。
+* 板 1 枚は 180〜700mm（それより短いのは矢印・記号、長いのは家具や敷地の線）
+*/
+function detectChevrons(segs) {
+	const JOIN = 12;
+	const cand = segs.filter((s) => s.source === "stroke" && !s.dashed).map((s) => ({
+		s,
+		len: dist$1(s.a, s.b)
+	}));
+	const legs = cand.filter((c) => c.len >= 180 && c.len <= 700);
+	if (legs.length < 2) return [];
+	const CELL = 50;
+	const key = (x, y) => `${Math.floor(x / CELL)},${Math.floor(y / CELL)}`;
+	const grid = /* @__PURE__ */ new Map();
+	legs.forEach((c, i) => {
+		for (const end of [0, 1]) {
+			const p = end ? c.s.b : c.s.a;
+			const k = key(p.x, p.y);
+			if (!grid.has(k)) grid.set(k, []);
+			grid.get(k).push({
+				i,
+				end
+			});
+		}
+	});
+	const allEnds = /* @__PURE__ */ new Map();
+	for (const c of cand) {
+		if (c.len < 100) continue;
+		for (const p of [c.s.a, c.s.b]) {
+			const k = key(p.x, p.y);
+			if (!allEnds.has(k)) allEnds.set(k, []);
+			allEnds.get(k).push(p);
+		}
+	}
+	const endsNear = (p) => {
+		let n = 0;
+		const cx = Math.floor(p.x / CELL);
+		const cy = Math.floor(p.y / CELL);
+		for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const q of allEnds.get(`${cx + dx},${cy + dy}`) ?? []) if (dist$1(p, q) <= JOIN) n++;
+		return n;
+	};
+	const out = [];
+	const seen = /* @__PURE__ */ new Set();
+	legs.forEach((c, i) => {
+		for (const end of [0, 1]) {
+			const apex = end ? c.s.b : c.s.a;
+			const foot = end ? c.s.a : c.s.b;
+			const cx = Math.floor(apex.x / CELL);
+			const cy = Math.floor(apex.y / CELL);
+			for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const q of grid.get(`${cx + dx},${cy + dy}`) ?? []) {
+				if (q.i <= i) continue;
+				const d = legs[q.i];
+				if (dist$1(apex, q.end ? d.s.b : d.s.a) > JOIN) continue;
+				const foot2 = q.end ? d.s.a : d.s.b;
+				if (Math.abs(c.len - d.len) > Math.max(c.len, d.len) * .12) continue;
+				const cos = ((foot.x - apex.x) * (foot2.x - apex.x) + (foot.y - apex.y) * (foot2.y - apex.y)) / (c.len * d.len);
+				const ang = Math.acos(Math.max(-1, Math.min(1, cos))) * 180 / Math.PI;
+				if (ang < 14 || ang > 60) continue;
+				if (endsNear(apex) > 2) continue;
+				const k = `${i}:${q.i}`;
+				if (seen.has(k)) continue;
+				seen.add(k);
+				out.push({
+					apex,
+					f0: foot,
+					f1: foot2,
+					leg: (c.len + d.len) / 2
+				});
+			}
+		}
+	});
+	return out;
+}
+function circleOf$1(a, b, c) {
+	const d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
+	if (Math.abs(d) < 1e-6) return null;
+	const a2 = a.x * a.x + a.y * a.y;
+	const b2 = b.x * b.x + b.y * b.y;
+	const c2 = c.x * c.x + c.y * c.y;
+	const ux = (a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y)) / d;
+	const uy = (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / d;
+	return {
+		c: {
+			x: ux,
+			y: uy
+		},
+		r: Math.hypot(a.x - ux, a.y - uy)
+	};
+}
+function bez$2(a, t) {
+	const m = 1 - t;
+	return {
+		x: m * m * m * a.p0.x + 3 * m * m * t * a.p1.x + 3 * m * t * t * a.p2.x + t * t * t * a.p3.x,
+		y: m * m * m * a.p0.y + 3 * m * m * t * a.p1.y + 3 * m * t * t * a.p2.y + t * t * t * a.p3.y
+	};
+}
+/** 円弧をまとめて 1/4 円にする（半径 150〜1,400。分かれて描かれた弧は中心と半径でつなぐ） */
+function quarterArcs(arcs) {
+	const parts = [];
+	for (const a of arcs) {
+		const circ = circleOf$1(a.p0, bez$2(a, .5), a.p3);
+		if (!circ || circ.r < 150 || circ.r > 1400) continue;
+		const q = bez$2(a, .25);
+		if (Math.abs(dist$1(q, circ.c) - circ.r) > Math.max(8, circ.r * .04)) continue;
+		const m = parts.find((p) => dist$1(p.c, circ.c) < 30 && Math.abs(p.r - circ.r) < 30);
+		if (!m) {
+			parts.push({
+				c: circ.c,
+				r: circ.r,
+				e0: a.p0,
+				e1: a.p3
+			});
+			continue;
+		}
+		const pts = [
+			m.e0,
+			m.e1,
+			a.p0,
+			a.p3
+		];
+		let bd = -1;
+		for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
+			const dd = dist$1(pts[i], pts[j]);
+			if (dd > bd) {
+				bd = dd;
+				m.e0 = pts[i];
+				m.e1 = pts[j];
+			}
+		}
+	}
+	return parts.filter((p) => {
+		const v0 = {
+			x: p.e0.x - p.c.x,
+			y: p.e0.y - p.c.y
+		};
+		const v1 = {
+			x: p.e1.x - p.c.x,
+			y: p.e1.y - p.c.y
+		};
+		const cos = (v0.x * v1.x + v0.y * v1.y) / (Math.hypot(v0.x, v0.y) * Math.hypot(v1.x, v1.y) || 1);
+		return Math.abs(cos) <= .3;
+	});
+}
+/**
+* 1 つの開口（壁 a→b の上の t0〜t1、壁の厚さ d）に付いた記号から板の形を読む。記号が無ければ null。
+* くの字（折れ戸）を先に見る。円弧 2 つは、両端の吊元から向かい合っていて、半径の和が開口幅に合うときだけ
+*/
+function readLeaf(wall, t0, t1, chevrons, quarters) {
+	const L = dist$1(wall.a, wall.b) || 1;
+	const u = {
+		x: (wall.b.x - wall.a.x) / L,
+		y: (wall.b.y - wall.a.y) / L
+	};
+	const n = {
+		x: -u.y,
+		y: u.x
+	};
+	const T = (p) => (p.x - wall.a.x) * u.x + (p.y - wall.a.y) * u.y;
+	const N = (p) => (p.x - wall.a.x) * n.x + (p.y - wall.a.y) * n.y;
+	const w = t1 - t0;
+	const half = wall.thickness / 2;
+	const mine = chevrons.filter((c) => {
+		const nf0 = N(c.f0);
+		const nf1 = N(c.f1);
+		const na = N(c.apex);
+		if (Math.abs(nf0) > half + 150 || Math.abs(nf1) > half + 150 || Math.abs(nf0 - nf1) > 60) return false;
+		if (Math.min(T(c.f0), T(c.f1)) < t0 - 150 || Math.max(T(c.f0), T(c.f1)) > t1 + 150) return false;
+		return Math.abs(na - (nf0 + nf1) / 2) >= c.leg * .6;
+	});
+	if (mine.length) {
+		const sideOf = (c) => N(c.apex) - (N(c.f0) + N(c.f1)) / 2 > 0 ? 1 : -1;
+		const side = mine.filter((c) => sideOf(c) > 0).length * 2 >= mine.length ? 1 : -1;
+		const same = mine.filter((c) => sideOf(c) === side);
+		const mid = (t0 + t1) / 2;
+		const nStart = same.filter((c) => (T(c.f0) + T(c.f1)) / 2 < mid).length;
+		const nEnd = same.length - nStart;
+		const total = same.reduce((s, c) => s + c.leg * 2, 0);
+		if (same.length <= 4 && total >= w * .7 && total <= w * 1.3) return {
+			leaf: "fold",
+			swingSide: side,
+			hingeAtStart: nStart >= nEnd,
+			foldPanels: [nStart * 2, nEnd * 2]
+		};
+	}
+	/** 1/4 円 q が、吊元から dir の向きへ閉じる戸か。そうなら板が開く側（±1）。片方の端は壁の線の上（閉じた戸先）、もう片方は壁に直角（開いた戸先） */
+	const facing = (q, dir) => {
+		if (Math.abs(N(q.c)) > half + 150) return null;
+		for (const [s, tip] of [[q.e0, q.e1], [q.e1, q.e0]]) {
+			const su = (T(s) - T(q.c)) * dir;
+			const sn = Math.abs(N(s) - N(q.c));
+			const tn = N(tip) - N(q.c);
+			if (su < q.r * .8 || sn > q.r * .3 || Math.abs(tn) < q.r * .8) continue;
+			return tn > 0 ? 1 : -1;
+		}
+		return null;
+	};
+	/** 開口の端 tj を吊元にして、開口の中（dir の向き）へ閉じる 1/4 円（いちばん大きいもの） */
+	const at = (tj, dir) => {
+		let best = null;
+		for (const q of quarters) {
+			if (Math.abs(T(q.c) - tj) > 150) continue;
+			const side = facing(q, dir);
+			if (side && (!best || q.r > best.r)) best = {
+				q,
+				r: q.r,
+				side
+			};
+		}
+		return best;
+	};
+	const pairOf = (r0, r1, side, width) => {
+		const small = Math.min(r0, r1);
+		if (small >= Math.max(r0, r1) * .8) return {
+			leaf: "double",
+			swingSide: side
+		};
+		return {
+			leaf: "oyako",
+			swingSide: side,
+			hingeAtStart: r0 >= r1,
+			subLeaf: Math.round(width * small / (r0 + r1))
+		};
+	};
+	const q0 = at(t0, 1);
+	const q1 = at(t1, -1);
+	if (q0 && q1 && q0.side === q1.side) {
+		const sum = q0.r + q1.r;
+		if (sum >= w * .78 && sum <= w * 1.12) return pairOf(q0.r, q1.r, q0.side, w);
+	}
+	for (const [main, dir] of [[q0, 1], [q1, -1]]) {
+		if (!main || main.r < w * .88 || main.r > w * 1.12) continue;
+		for (const q of quarters) {
+			if (q === main.q || q.r > main.r * 1.1 || q.r < main.r * .25) continue;
+			const far = T(main.q.c) + dir * (main.r + q.r);
+			if (Math.abs(T(q.c) - far) > 120 || facing(q, dir > 0 ? -1 : 1) !== main.side) continue;
+			const lo = dir > 0 ? t0 : Math.min(t0, Math.round(T(q.c)));
+			const hi = dir > 0 ? Math.max(t1, Math.round(T(q.c))) : t1;
+			return {
+				...dir > 0 ? pairOf(main.r, q.r, main.side, hi - lo) : pairOf(q.r, main.r, main.side, hi - lo),
+				extend: {
+					t0: lo,
+					t1: hi
+				}
+			};
+		}
+	}
+	return null;
+}
+/**
+* 読んだ開口に板の形を足す。変えるのは:
+*  - くの字が付いた「引戸」「建具なしの開口」→ 折れ戸（開き戸の一種。板が出る側・畳む側は記号から）
+*  - 向かい合う円弧が付いた「引戸」→ 両開き／親子の開き戸
+*  - 向かい合う円弧が付いた開き戸・玄関ドア（幅を足して 1 枚になっていたもの）→ 両開き／親子
+* 窓（室内窓を含む）・シャッターは触らない。元に戻す切り替え: globalThis.__NO_DOOR_LEAVES
+*/
+function applyDoorLeaves(input) {
+	if (globalThis.__NO_DOOR_LEAVES) return 0;
+	const chevrons = detectChevrons(input.segs);
+	const quarters = quarterArcs(input.arcs);
+	if (!chevrons.length && quarters.length < 2) return 0;
+	const byId = new Map(input.walls.map((w) => [w.id, w]));
+	let changed = 0;
+	for (const o of input.openings) {
+		if (o.kind !== "door" && o.kind !== "entrance" && o.kind !== "sliding" && o.kind !== "open") continue;
+		const w = byId.get(o.wallId);
+		if (!w) continue;
+		const r = readLeaf(w, o.t0, o.t1, chevrons, quarters);
+		if (!r) continue;
+		const isDoor = o.kind === "door" || o.kind === "entrance";
+		if (r.leaf === "fold" && isDoor) continue;
+		if (r.leaf !== "fold" && o.kind === "open") continue;
+		if (!isDoor && input.outdoorAt) {
+			const L = dist$1(w.a, w.b) || 1;
+			const u = {
+				x: (w.b.x - w.a.x) / L,
+				y: (w.b.y - w.a.y) / L
+			};
+			const c = {
+				x: w.a.x + u.x * ((o.t0 + o.t1) / 2),
+				y: w.a.y + u.y * ((o.t0 + o.t1) / 2)
+			};
+			const off = w.thickness / 2 + 60;
+			if (input.outdoorAt({
+				x: c.x - u.y * off,
+				y: c.y + u.x * off
+			}) || input.outdoorAt({
+				x: c.x + u.y * off,
+				y: c.y - u.x * off
+			})) continue;
+		}
+		if (r.extend) {
+			const L = dist$1(w.a, w.b);
+			const { t0, t1 } = r.extend;
+			if (t0 < 0 || t1 > L || input.openings.some((q) => q !== o && q.wallId === o.wallId && q.t1 > t0 - 50 && q.t0 < t1 + 50)) continue;
+			o.t0 = t0;
+			o.t1 = t1;
+		}
+		if (!isDoor) {
+			o.kind = "door";
+			o.sill = 0;
+		}
+		o.leaf = r.leaf;
+		o.swingSide = r.swingSide;
+		if (r.hingeAtStart != null) o.hingeAtStart = r.hingeAtStart;
+		if (r.foldPanels) o.foldPanels = r.foldPanels;
+		if (r.subLeaf != null) o.subLeaf = r.subLeaf;
+		changed++;
+	}
+	return changed;
+}
+/**
+* 開口（壁 a から u の向きへ t0〜t1）の真ん中を、壁に直角の短い実線（長さ 300〜950、壁芯をはさんで両側へ同じだけ出る）が
+* 横切っているか。丸の付かない通り口の印（引違い戸の真ん中を横切る線）で、人が通る建具の印。
+* 丸の付いた印（passMarks.ts）が読めない所でも、この線があれば「室内窓（ガラス）」にしない。元に戻す切り替え: globalThis.__NO_CROSS_TICK
+*/
+function hasCrossTick(segs, a, u, t0, t1) {
+	if (globalThis.__NO_CROSS_TICK) return false;
+	const n = {
+		x: -u.y,
+		y: u.x
+	};
+	const mid = (t0 + t1) / 2;
+	const tol = Math.max(60, (t1 - t0) * .2);
+	for (const s of segs) {
+		if (s.source !== "stroke" || s.dashed) continue;
+		const len = dist$1(s.a, s.b);
+		if (len < 300 || len > 950) continue;
+		if (Math.abs((s.b.x - s.a.x) / len * u.x + (s.b.y - s.a.y) / len * u.y) > .08) continue;
+		const na = (s.a.x - a.x) * n.x + (s.a.y - a.y) * n.y;
+		const nb = (s.b.x - a.x) * n.x + (s.b.y - a.y) * n.y;
+		if (na * nb >= 0 || Math.abs(na + nb) > 60) continue;
+		const t = (s.a.x - a.x) * u.x + (s.a.y - a.y) * u.y;
+		if (Math.abs(t - mid) <= tol) return true;
+	}
+	return false;
 }
 //#endregion
 //#region src/parser/entranceChoice.ts
@@ -30447,7 +31182,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 				else kind = "open";
 				if (kind === "sliding" && unmarkedSet.has(op) && inRoom && otherRoom) kind = "open";
 				if (kind === "sliding" && plan.detail && op.kind === "window" && op.confidence <= .7 && width >= 1100 && !globalThis.__NO_DETAIL_SLIDE) kind = "open";
-				if (kind === "sliding" && !noteOpen && noteKind == null && usesMarks && plan.maskDrawn && op.confidence > .7 && op.inner != null && op.filledEnd && !opMarked(w, op) && inRoom && otherRoom && !globalThis.__NO_INTERIOR_WINDOWS) {
+				if (kind === "sliding" && !noteOpen && noteKind == null && usesMarks && plan.maskDrawn && op.confidence > .7 && op.inner != null && op.filledEnd && !opMarked(w, op) && !hasCrossTick(plan.segs, w.a, w.u, t0, t1) && inRoom && otherRoom && !globalThis.__NO_INTERIOR_WINDOWS) {
 					const glazable = (t) => INTERIOR_WINDOW_SIDES.includes(t);
 					if (glazable(inRoom.type) && glazable(otherRoom.type)) {
 						if (op.inner === 0) kind = "open";
@@ -30590,6 +31325,13 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 			}
 		});
 	}
+	applyDoorLeaves({
+		walls: outWalls,
+		openings,
+		segs: plan.segs,
+		arcs: plan.arcs,
+		outdoorAt: (p) => OUTDOOR_TYPES.includes(roomAt(p)?.type ?? "other")
+	});
 	applyWindowVocabulary(openings, winInfo);
 	if (level === 1) chooseEntrance({
 		walls: outWalls,
@@ -31912,7 +32654,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 		for (const l of outline) for (const q of r.polygon) for (let i = 0; i < l.length; i++) d = Math.min(d, distPointSegment(q, l[i], l[(i + 1) % l.length]));
 		r.garageKind = d <= 600 ? "attached" : "detached";
 	}
-	if (ensureGarageShutters(outWalls, openings, rooms, level)) warnings.push(`${level}階: ガレージの壁の無い辺にシャッターを置きました（違えば方眼の「シャッター」で直せます）`);
+	if (ensureGarageShutters(outWalls, openings, rooms, level, plan.scan || plan.loose ? void 0 : plan.segs.filter((sg) => sg.source === "stroke" && !sg.dashed))) warnings.push(`${level}階: ガレージの壁の無い辺にシャッターを置きました（違えば方眼の「シャッター」で直せます）`);
 	{
 		const rec = reconcileTatami(rooms, outWalls, openings, level);
 		warnings.push(...rec.warnings);
@@ -34836,6 +35578,7 @@ function assembleModel(pages, name, warnings, opts = {}) {
 		}
 	}
 	for (const f of floors) trimEndsThroughDiagonals(f);
+	for (const f of floors) fitGarageShutterWalls(f);
 	const site = base ? detectSite(base.siteTexts, base.siteSegs, base.bbox, north) : null;
 	if (site?.warning) warnings.push(site.warning);
 	if (site && base && !site.roads.length && site.edges?.length) {
@@ -36984,6 +37727,82 @@ function groundOutdoorWall(f, w) {
 function raiseTopForWindows(topNow, fl, ops, storeyTop) {
 	if (!ops.some((o) => o.kind === "window" || o.kind === "open" && o.sill > 0)) return topNow;
 	return Math.max(topNow, Math.min(storeyTop, fenceTopM(fl, ops)));
+}
+//#endregion
+//#region src/scene/doorLeaves3d.ts
+/**
+* 板が 2 枚以上の開き戸（両開き・親子・折れ戸）の 3D の部品。
+*
+* 板 1 枚ずつを独立した部品（DoorInfo）にする。表示側（viewer）は部品を「原点まわりに回す」ことしかしないので、
+* 板ごとに「閉じた位置 → 開いた位置」へ移す回転の中心を求めて、そこを部品の原点にする:
+*  - 開き戸の板・折れ戸の端の板: 中心 = 吊元（ふつうの開き戸と同じ）
+*  - 折れ戸の 2 枚目以降: 吊元が無く、板ごと動く。閉じた位置と畳んだ位置を結ぶ回転の中心を計算する
+*    （途中の姿は実物の折れ方と少し違うが、閉じた姿と畳んだ姿は正しい）
+* 同じ開口の板は同じ id を持ち、いっしょに開け閉めする。
+*/
+var MM$2 = .001;
+/** 両開き・親子・折れ戸の部品を作る。片開き（板 1 枚）は呼ばない */
+function leafDoorParts(sp) {
+	const widthMm = sp.width / MM$2;
+	const panels = leafPanels(sp.o, sp.swingDeg, widthMm);
+	const fold = leafOf(sp.o) === "fold";
+	const at = (q) => sp.start.clone().addScaledVector(sp.dir, q.t * MM$2).addScaledVector(sp.out, q.n * MM$2);
+	const fits = !sp.inside || panels.every((p) => sp.inside(at(p.o0)) && sp.inside(at(p.o1)));
+	const parts = [];
+	const leaves = [];
+	const sideWidth = (i) => {
+		let n = 1;
+		for (let k = i + 1; k < panels.length && !panels[k].hinged; k++) n++;
+		return n;
+	};
+	panels.forEach((p, i) => {
+		const c0 = at(p.c0);
+		const c1 = at(p.c1);
+		const o0 = at(p.o0);
+		const o1 = at(p.o1);
+		const len = c0.distanceTo(c1);
+		if (len < .05) return;
+		const cd = c1.clone().sub(c0).normalize();
+		const od = o1.clone().sub(o0).normalize();
+		const alpha = Math.atan2(cd.z * od.x - cd.x * od.z, cd.dot(od));
+		const cs = Math.cos(alpha);
+		const sn = Math.sin(alpha);
+		const vx = o0.x - (c0.x * cs + c0.z * sn);
+		const vz = o0.z - (-c0.x * sn + c0.z * cs);
+		const det = 2 * (1 - cs);
+		const C = det > 1e-6 ? new THREE.Vector3(((1 - cs) * vx + sn * vz) / det, 0, (-sn * vx + (1 - cs) * vz) / det) : c0.clone().setY(0);
+		const yaw0 = Math.atan2(-cd.z, cd.x);
+		const zAxis = new THREE.Vector3(-cd.z, 0, cd.x);
+		const rel = c0.clone().sub(C);
+		const x0 = rel.dot(cd);
+		const z0 = rel.dot(zAxis);
+		const mb = new MeshBuilder();
+		mb.clip = sp.clip(C, yaw0);
+		sp.draw(mb, p, x0, z0, len, zAxis.dot(sp.out) >= 0 ? 1 : -1);
+		parts.push({
+			id: sp.o.id,
+			kind: "swing",
+			level: sp.level,
+			origin: C,
+			yaw0,
+			openAngle: alpha,
+			slideDir: new THREE.Vector3(),
+			slideDist: 0,
+			staticOpen: 0,
+			cutOpen: fits ? 1 : 0,
+			mb,
+			width: fold ? p.hinged ? len * sideWidth(i) : 0 : len
+		});
+		if (fits) leaves.push({
+			a: o0,
+			b: o1
+		});
+	});
+	return {
+		parts,
+		leaves,
+		fits
+	};
 }
 //#endregion
 //#region src/core/polyMinus.ts
@@ -39849,10 +40668,12 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines) {
 		mb.box("ext.frame", plane.clone().setY(head - fw), dir, width, fw, .08);
 		mb.box("ext.frame", plane.clone().addScaledVector(dir, -width / 2 + fw / 2).setY(sill), dir, fw, H, .08);
 		mb.box("ext.frame", plane.clone().addScaledVector(dir, width / 2 - fw / 2).setY(sill), dir, fw, H, .08);
-		const dw = width - fw * 2;
+		const dwAll = width - fw * 2;
+		const subW = serviceDoor ? 0 : leafOf(o) === "oyako" ? subLeafOf(o) * MM$1 * dwAll / width : leafOf(o) === "double" ? dwAll / 2 : 0;
+		const dw = dwAll - subW;
 		const hingeStart = o.hingeAtStart !== false;
 		const closedDir = dir.clone().multiplyScalar(hingeStart ? 1 : -1);
-		const hinge = plane.clone().addScaledVector(dir, hingeStart ? -dw / 2 : dw / 2).setY(0);
+		const hinge = plane.clone().addScaledVector(dir, hingeStart ? -dwAll / 2 : dwAll / 2).setY(0);
 		const dmb = new MeshBuilder();
 		dmb.clip = localClip(hinge, Math.atan2(-closedDir.z, closedDir.x));
 		const zOut = outN.dot(nW);
@@ -39887,6 +40708,27 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines) {
 			mb: dmb,
 			width: dw
 		});
+		if (subW > .05) {
+			const cDir = closedDir.clone().negate();
+			const cHinge = plane.clone().addScaledVector(dir, hingeStart ? dwAll / 2 : -dwAll / 2).setY(0);
+			const cmb = new MeshBuilder();
+			cmb.clip = localClip(cHinge, Math.atan2(-cDir.z, cDir.x));
+			cmb.box("ext.door", V(subW / 2, sill, 0), V(1, 0, 0), subW - .006, H - fw, .045);
+			meta.doors.push({
+				id: o.id,
+				kind: "swing",
+				level: f.level,
+				origin: cHinge,
+				yaw0: Math.atan2(-cDir.z, cDir.x),
+				openAngle: Math.atan2(cDir.z * outward.x - cDir.x * outward.z, cDir.dot(outward)),
+				slideDir: new THREE.Vector3(),
+				slideDist: 0,
+				staticOpen: 0,
+				cutOpen: 0,
+				mb: cmb,
+				width: subW
+			});
+		}
 		const outPt = mid.clone().addScaledVector(outN, t / 2 + .6);
 		const outRoom = roomAt(f, outPt.x / MM$1, outPt.z / MM$1);
 		if (serviceDoor) {
@@ -39974,7 +40816,40 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines) {
 		m.box(fk, center.clone().add(V(0, hgt - fwid, 0)), V(1, 0, 0), len - fwid * 2, fwid, th);
 		m.box("ext.glass", center.clone().add(V(0, fwid * 2, 0)), V(1, 0, 0), len - fwid * 2, hgt - fwid * 3, .006);
 	};
-	if (o.kind === "door") {
+	if (o.kind === "door" && leafOf(o)) {
+		const fold = leafOf(o) === "fold";
+		const mk = (sd) => leafDoorParts({
+			o,
+			level: f.level,
+			start: A.clone().addScaledVector(dir, s0 + .004).addScaledVector(nW, sd * (t / 2)),
+			dir,
+			out: nW.clone().multiplyScalar(sd),
+			width: width - .008,
+			swingDeg: 80,
+			clip: localClip,
+			inside: (q) => f.outline.some((l) => pointInPolygon({
+				x: q.x / MM$1,
+				y: q.z / MM$1
+			}, l)),
+			draw: (m, pn, x0, z0, len, zOut) => {
+				leaf(m, V(x0 + len / 2, fl + .008, z0), len - (fold ? .005 : .003), H - .008 - topGap, doorT);
+				if (!pn.handle) return;
+				if (fold) m.box("f.handle", V(x0 + len - .05, fl + .9, z0 + zOut * (doorT / 2 + .006)), V(1, 0, 0), .014, .14, .012);
+				else handle(m, V(x0 + len - .075, fl + 1, z0), V(-1, 0, 0), V(0, 0, 1));
+			}
+		});
+		const sd0 = w.exterior && w.outsideSign ? -w.outsideSign : o.swingSide ?? 1;
+		let built = mk(sd0);
+		if (!built.fits && !w.exterior) {
+			const alt = mk(-sd0);
+			if (alt.fits) built = alt;
+		}
+		meta.doors.push(...built.parts);
+		for (const l of built.leaves) meta.doorLeaves.push({
+			a: l.a.setY(fl),
+			b: l.b.setY(fl)
+		});
+	} else if (o.kind === "door") {
 		const hingeS = o.hingeAtStart !== false ? s0 : s1;
 		const towards = o.hingeAtStart !== false ? 1 : -1;
 		let side = w.exterior && w.outsideSign ? -w.outsideSign : o.swingSide ?? 1;
@@ -48499,6 +49374,16 @@ function floorPlanParts(model, f, opts = {}) {
 					const e1 = P(t, h);
 					s += `<line x1="${e0.x}" y1="${e0.y}" x2="${e1.x}" y2="${e1.y}" stroke="#333" stroke-width="9"/>`;
 				}
+			} else if (leafOf(o)) {
+				const side = o.swingSide ?? 1;
+				const sym = leafSymbol(o);
+				const xy = (q) => {
+					const p = P(q.t, (q.n + h) * side);
+					return `${p.x.toFixed(0)},${p.y.toFixed(0)}`;
+				};
+				for (const arc of sym.arcs) s += `<polyline points="${arc.map(xy).join(" ")}" fill="none" stroke="${hl ? "#333" : "#555"}" stroke-width="${hl ? 5 : 6}"/>`;
+				for (const [p0, p1] of sym.leaves) s += `<polyline points="${xy(p0)} ${xy(p1)}" fill="none" stroke="${hl ? "#111" : "#222"}" stroke-width="${hl ? 10 : 14}" stroke-linecap="round"/>`;
+				for (const t of [0, len]) s += `<line x1="${P(t, -h).x.toFixed(0)}" y1="${P(t, -h).y.toFixed(0)}" x2="${P(t, h).x.toFixed(0)}" y2="${P(t, h).y.toFixed(0)}" stroke="${hl ? "#111" : "#333"}" stroke-width="${hl ? 6 : 9}"/>`;
 			} else if (o.kind === "door" || o.kind === "entrance") {
 				const hingeAtStart = o.hingeAtStart !== false;
 				const hinge = hingeAtStart ? a : b;
@@ -49183,6 +50068,11 @@ function northArrow(x, y, angleDeg, r = 380) {
 }
 //#endregion
 //#region src/drawings/dxf.ts
+/**
+* 読み取った間取りを DXF（R12 ASCII）で書き出す。CAD（JW_CAD・AutoCAD・ARCHITREND など）で開いて下図に使える。
+*  - 階ごとに横に並べ、レイヤは「1F_WALL」「1F_OPENING」「1F_TEXT」「1F_STAIR」「1F_OUTLINE」
+*  - 単位 mm、Y は上向き（図面の y は下向きなので反転）
+*/
 function pair(code, value) {
 	return `${code}\n${value}\n`;
 }
@@ -49237,7 +50127,16 @@ function floorEntities(f, ox) {
 				s += line(`${L}_OPENING`, a[0], a[1], b[0], b[1]);
 			} else {
 				s += line(`${L}_OPENING`, a[0], a[1], b[0], b[1]);
-				if (o.kind === "door" || o.kind === "entrance") {
+				if (leafOf(o)) {
+					const side = o.swingSide ?? 1;
+					const sym = leafSymbol(o);
+					const Q = (q) => [ox + w.a.x + ux * (o.t0 + q.t) + nx * q.n * side, Y(w.a.y + uy * (o.t0 + q.t) + ny * q.n * side)];
+					for (const pl of [...sym.leaves, ...sym.arcs]) for (let i = 1; i < pl.length; i++) {
+						const p0 = Q(pl[i - 1]);
+						const p1 = Q(pl[i]);
+						s += line(`${L}_OPENING`, p0[0], p0[1], p1[0], p1[1]);
+					}
+				} else if (o.kind === "door" || o.kind === "entrance") {
 					const hingeStart = o.hingeAtStart !== false;
 					const hinge = hingeStart ? P(o.t0, 0) : P(o.t1, 0);
 					const side = (o.swingSide ?? 1) * (hingeStart ? 1 : 1);

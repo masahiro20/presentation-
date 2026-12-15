@@ -358,7 +358,8 @@ export function checkWishes(model: BuildingModel, wishes: Wish[], aids: WishChec
         for (const f of floors) {
           for (const o of f.openings) {
             if (o.kind === 'sliding') sliding++;
-            else if (o.kind === 'door') {
+            else if (o.kind === 'door' && o.leaf !== 'fold') {
+              // 収納・浴室の折れ戸は、部屋の出入りの開き戸には数えない
               hinged++;
               // どの部屋の戸か（戸の位置に近い部屋名）
               const wall = f.walls.find((q) => q.id === o.wallId);

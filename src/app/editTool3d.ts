@@ -12,7 +12,8 @@ import { distPointSegment, pointInPolygon } from '../core/geometry';
 import { mmText, openingGaps } from '../core/dims';
 import { OUTDOOR_TYPES, FLOOR_FINISH_LABEL, FLOOR_OFFSET_PRESETS, VOID_GUARDS, VOID_GUARD_LABEL, ROOF_KIND_LABEL, type BuildingModel, type Floor, type FloorFinish, type Opening, type RoofHigh, type RoofKind, type RoofPatch, type Canopy, type VoidGuard, type Wall } from '../core/types';
 import { SHUTTER_LAYOUTS, applyShutterLayout, autoShutterLayout, shutterLayoutOf } from '../core/shutter';
-import { OPENING_LABEL, OPENING_DEFAULT, OPENING_KINDS, WINDOW_SHAPES, applyWindowShape, applyOpeningKind, setInteriorWindow, setOpeningWidth, flipHinge, flipSwing, openingSummary, openingLabel, setExteriorDoorRole, isSlidingWindow, clampToWall } from '../core/openings';
+import { leafOf } from '../core/doorLeaf';
+import { OPENING_LABEL, OPENING_DEFAULT, OPENING_KINDS, WINDOW_SHAPES, applyWindowShape, applyOpeningKind, setInteriorWindow, setOpeningWidth, flipHinge, flipSwing, openingSummary, openingLabel, setExteriorDoorRole, DOOR_LEAF_CHOICES, setDoorLeaf, isSlidingWindow, clampToWall } from '../core/openings';
 import { effectiveOpening, resolveSpec } from '../styles/spec';
 import { doorFinishControls } from './doorFinishPanel';
 import { roofMasses, roofMassAt, patchLoop, type RoofMass } from '../scene/roof';
@@ -1623,6 +1624,9 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
       if (op.kind === 'door' || op.kind === 'entrance') {
         panel.append(
           h('div', { class: 'btn-row' }, h('button', { class: 'btn sm', onclick: () => change(() => flipHinge(op)) }, '吊元を左右入れ替え'), op.kind === 'door' && !op.service ? h('button', { class: 'btn sm', onclick: () => change(() => flipSwing(op)) }, '開く向きを反対側へ') : null),
+          // 板の形: 片開き／両開き／親子／折れ戸
+          h('div', { class: 'field-label' }, '板の形'),
+          h('div', { class: 'segmented' }, ...DOOR_LEAF_CHOICES.filter((c) => c.leaf !== 'fold' || op.kind === 'door').map((c) => h('button', { class: leafOf(op) === c.leaf ? 'on' : '', title: c.title, onclick: () => change(() => setDoorLeaf(op, c.leaf)) }, c.label))),
         );
         // 1 階の外壁の開き戸: 玄関ドア（庇・ポーチ付き）か勝手口（庇・ポーチなし。ガレージの通用口も）か
         if (wall?.exterior && f.level === 1)

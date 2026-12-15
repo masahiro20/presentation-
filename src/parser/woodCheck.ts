@@ -10,6 +10,7 @@
  *  - 開き戸の前に壁（開く側に戸の幅ぶんの空きが無い）、外壁の半間未満の出入り（柱・基礎・屋根が増える）
  * 構造計算（壁量計算・許容応力度）ではなく、読み取りの検算と設計の注意点を出す
  */
+import { doorReach } from '../core/doorLeaf';
 import { overhangPoints, hasPostNear, OVERHANG_POST_MIN, OVERHANG_POST_WARN } from '../core/posts';
 import { floorAreaOf } from '../core/floorArea';
 import { excludedFromFloorArea, type BuildingModel, type Floor, type Opening, type Room, type Vec2, type Wall } from '../core/types';
@@ -580,8 +581,9 @@ export function woodCheck(model: BuildingModel): WoodIssue[] {
       const L = len(w) || 1;
       const dx = (w.b.x - w.a.x) / L;
       const dy = (w.b.y - w.a.y) / L;
-      const width = o.t1 - o.t0;
-      if (width < 500) continue;
+      // 開いた板が壁から出る長さ（両開き・親子・折れ戸は開口幅より短い。core/doorLeaf.ts）
+      const width = doorReach(o);
+      if (o.t1 - o.t0 < 500) continue;
       const tm = (o.t0 + o.t1) / 2;
       const c = { x: w.a.x + dx * tm, y: w.a.y + dy * tm };
       const clearance = (sign: 1 | -1) => {

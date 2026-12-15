@@ -2929,17 +2929,18 @@ export class Viewer {
   private stepDoors(dt: number) {
     if (!this.doorAnim.size) return;
     for (const [id, target] of [...this.doorAnim]) {
-      const d = this.doors.find((x) => x.info.id === id);
-      if (!d) {
-        this.doorAnim.delete(id);
-        continue;
+      // 板が何枚もある戸（両開き・親子・折れ戸）は、同じ id の板をいっしょに動かす
+      let done = true;
+      for (const d of this.doors) {
+        if (d.info.id !== id) continue;
+        const cur = (d.group.userData.frac as number | undefined) ?? d.info.staticOpen;
+        const step = dt * 1.6;
+        const next = Math.abs(target - cur) <= step ? target : cur + Math.sign(target - cur) * step;
+        this.poseDoor(d.info, d.group, next);
+        if (d.info.kind === 'roll') this.walkOcc = this.roomOcc = null;
+        if (next !== target) done = false;
       }
-      const cur = (d.group.userData.frac as number | undefined) ?? d.info.staticOpen;
-      const step = dt * 1.6;
-      const next = Math.abs(target - cur) <= step ? target : cur + Math.sign(target - cur) * step;
-      this.poseDoor(d.info, d.group, next);
-      if (d.info.kind === 'roll') this.walkOcc = this.roomOcc = null;
-      if (next === target) this.doorAnim.delete(id);
+      if (done) this.doorAnim.delete(id);
     }
     this.camMoved();
   }
@@ -2980,12 +2981,13 @@ export class Viewer {
   /** 歩くモードを抜けた・別の構図へ飛んだら、自動で開けた戸を閉じ直す（now: 動きを付けずにすぐ。構図の書き出しに開いた戸が写らないように） */
   private closeAutoDoors(now = false) {
     for (const id of this.doorAuto) {
-      const d = this.doors.find((x) => x.info.id === id);
-      if (!d) continue;
-      if (now) {
-        this.doorAnim.delete(id);
-        this.poseDoor(d.info, d.group, d.info.staticOpen);
-      } else this.doorAnim.set(id, d.info.staticOpen);
+      for (const d of this.doors) {
+        if (d.info.id !== id) continue;
+        if (now) {
+          this.doorAnim.delete(id);
+          this.poseDoor(d.info, d.group, d.info.staticOpen);
+        } else this.doorAnim.set(id, d.info.staticOpen);
+      }
     }
     this.doorNear.clear();
     this.doorAuto.clear();

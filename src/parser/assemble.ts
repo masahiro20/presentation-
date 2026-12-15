@@ -2,7 +2,8 @@
  * 解析結果（壁片・開口・文字）から建物モデルを組み立てる
  */
 import { titleBlockKind, PAGE_KIND_LABEL } from './pageMap';
-import { ensureGarageShutters, keepOneBasementGarageEntrance } from './garageShutter';
+import { ensureGarageShutters, fitGarageShutterWalls, keepOneBasementGarageEntrance } from './garageShutter';
+import { applyDoorLeaves, hasCrossTick } from './doorLeaves';
 import { ensureOpenings, relocateAutoShutters } from './ensureOpenings';
 import { chooseEntrance } from './entranceChoice';
 import { applyCeilingNotes, assignLdkRoles, reconcileTatami } from './tatamiCheck';
@@ -2955,7 +2956,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         //  - 線が 3 本以上（格子の入った造作の建具）や、収納・水まわりの前（折れ戸: 印が段の塗りに隠れることがある）は戸のまま
         //  - 塗りの壁に開けた開口だけ（塗りの無い白い壁の横の額縁の線などは対象外）
         // 池本様邸 1 階の LDK と猫部屋の間のガラス 1.7m・戸の両脇の FIX、2 階のホールと仕事部屋の間の引違いの窓が「引戸」になっていた
-        if (kind === 'sliding' && !noteOpen && noteKind == null && usesMarks && plan.maskDrawn && op.confidence > 0.7 && op.inner != null && op.filledEnd && !opMarked(w, op) && inRoom && otherRoom && !(globalThis as { __NO_INTERIOR_WINDOWS?: boolean }).__NO_INTERIOR_WINDOWS) {
+        if (kind === 'sliding' && !noteOpen && noteKind == null && usesMarks && plan.maskDrawn && op.confidence > 0.7 && op.inner != null && op.filledEnd && !opMarked(w, op) && !hasCrossTick(plan.segs, w.a, w.u, t0, t1) && inRoom && otherRoom && !(globalThis as { __NO_INTERIOR_WINDOWS?: boolean }).__NO_INTERIOR_WINDOWS) {
           const glazable = (t: RoomType) => INTERIOR_WINDOW_SIDES.includes(t);
           if (glazable(inRoom.type) && glazable(otherRoom.type)) {
             if (op.inner === 0) kind = 'open';
@@ -3077,6 +3078,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     });
   }
 
+  // 戸の記号の形（くの字 = 折れ戸、向かい合う円弧 = 両開き・親子）から板の形を読む（parser/doorLeaves.ts）
+  applyDoorLeaves({ walls: outWalls, openings, segs: plan.segs, arcs: plan.arcs, outdoorAt: (p) => OUTDOOR_TYPES.includes(roomAt(p)?.type ?? 'other') });
   applyWindowVocabulary(openings, winInfo);
   // 玄関ドアは 1 つ: 残りの外壁の開き戸は勝手口（ガレージの通用口を含む）、塀・袖壁の戸は開口にする
   if (level === 1) chooseEntrance({ walls: outWalls, openings, rooms, outline });
@@ -4269,7 +4272,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     r.garageKind = d <= 600 ? 'attached' : 'detached';
   }
   // ビルトインガレージの壁の無い辺（シャッター）に、外壁＋シャッターの開口を足す（壁だけから描き直しても消えないように）
-  if (ensureGarageShutters(outWalls, openings, rooms, level)) warnings.push(`${level}階: ガレージの壁の無い辺にシャッターを置きました（違えば方眼の「シャッター」で直せます）`);
+  if (ensureGarageShutters(outWalls, openings, rooms, level, plan.scan || plan.loose ? undefined : plan.segs.filter((sg) => sg.source === 'stroke' && !sg.dashed))) warnings.push(`${level}階: ガレージの壁の無い辺にシャッターを置きました（違えば方眼の「シャッター」で直せます）`);
   // 帖数との照合: 開口付きの壁で分かれた LDK などを同じ部屋に（池本様邸の ＬＤＫ 24.7 帖 → 15.3 帖 ＋ pantry① 11.8 帖）
   {
     const rec = reconcileTatami(rooms, outWalls, openings, level);
@@ -6999,6 +7002,8 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
     }
   }
   for (const f of floors) trimEndsThroughDiagonals(f);
+  // 推定で足したシャッターの壁の端を、格子へ寄せたあとの袖壁の端に合わせ直す
+  for (const f of floors) fitGarageShutterWalls(f);
   // 接道・敷地（1階の図面の周囲から）
   const site = base ? detectSite(base.siteTexts, base.siteSegs, base.bbox, north) : null;
   if (site?.warning) warnings.push(site.warning);

@@ -3,6 +3,7 @@
  *  - 階ごとに横に並べ、レイヤは「1F_WALL」「1F_OPENING」「1F_TEXT」「1F_STAIR」「1F_OUTLINE」
  *  - 単位 mm、Y は上向き（図面の y は下向きなので反転）
  */
+import { leafOf, leafSymbol } from '../core/doorLeaf';
 import type { BuildingModel, Floor } from '../core/types';
 import { floorName, floorShort } from '../core/basement';
 import { openingSchedule } from './plan';
@@ -69,7 +70,18 @@ function floorEntities(f: Floor, ox: number): string {
         s += line(`${L}_OPENING`, a[0], a[1], b[0], b[1]);
       } else {
         s += line(`${L}_OPENING`, a[0], a[1], b[0], b[1]);
-        if (o.kind === 'door' || o.kind === 'entrance') {
+        if (leafOf(o)) {
+          // 両開き・親子（向かい合う 1/4 円）・折れ戸（くの字）: 板の線と戸先の軌跡を線分で
+          const side = o.swingSide ?? 1;
+          const sym = leafSymbol(o);
+          const Q = (q: { t: number; n: number }) => [ox + w.a.x + ux * (o.t0 + q.t) + nx * q.n * side, Y(w.a.y + uy * (o.t0 + q.t) + ny * q.n * side)] as const;
+          for (const pl of [...sym.leaves, ...sym.arcs])
+            for (let i = 1; i < pl.length; i++) {
+              const p0 = Q(pl[i - 1]);
+              const p1 = Q(pl[i]);
+              s += line(`${L}_OPENING`, p0[0], p0[1], p1[0], p1[1]);
+            }
+        } else if (o.kind === 'door' || o.kind === 'entrance') {
           // 扉と軌跡（円弧は 12 分割の線で）
           const hingeStart = o.hingeAtStart !== false;
           const hinge = hingeStart ? P(o.t0, 0) : P(o.t1, 0);

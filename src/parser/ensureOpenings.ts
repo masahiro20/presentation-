@@ -17,7 +17,8 @@
  */
 import type { Opening, Room, RoomType, Vec2, Wall } from '../core/types';
 import { pointInPolygon } from '../core/geometry';
-import { autoShutterLayout, shutterSpans } from '../core/shutter';
+import { shutterSpans } from '../core/shutter';
+import { estimatedShutterLayout, openRun, reachesGoal } from './roomAccess';
 import { ROOM_KNOWLEDGE, doorSwingFor, isCirculation } from './roomKnowledge';
 
 /** 戸が必ず要る部屋の種類 */
@@ -84,6 +85,8 @@ function hasOpeningOn(s: Shared, openings: Opening[]): boolean {
 }
 
 function edgeFree(room: Room, other: Room, walls: Wall[], rooms: Room[]): boolean {
+  // 辺の途中の通り口（壁の切れ目が 600mm 以上）でつながっていれば、それも「壁の無い辺」（parser/roomAccess.ts）
+  if (!(globalThis as { __NO_EDGE_RUN?: boolean }).__NO_EDGE_RUN && openRun(room, other, walls, rooms)) return true;
   // 壁の無い辺で other とつながっているか（部屋の辺の中点の両側が room と other で、そこに壁が無い）
   const poly = room.polygon;
   for (let i = 0; i < poly.length; i++) {
@@ -148,7 +151,7 @@ export function ensureOpenings(walls: Wall[], openings: Opening[], rooms: Room[]
     const s = outer[0];
     if (!s) continue;
     const L = s.t1 - s.t0;
-    const spans = shutterSpans(L, autoShutterLayout(L));
+    const spans = shutterSpans(L, estimatedShutterLayout(L));
     spans.forEach((sp, j) => openings.push({ id: `${s.wall.id}-ASH${j + 1}`, wallId: s.wall.id, kind: 'shutter', t0: s.t0 + sp.t0, t1: s.t0 + sp.t1, sill: 0, height: 2300, hingeAtStart: true, swingSide: 1, confidence: 0.5 }));
     if (spans.length) notes.push(`${level}階 ${g.name}: 車の出入口が読めなかったので、外に面した ${Math.round(L).toLocaleString()}mm の辺にシャッターを置きました（違えば方眼の「シャッター」で直せます）`);
   }
@@ -250,6 +253,10 @@ export function ensureOpenings(walls: Wall[], openings: Opening[], rooms: Room[]
       const openTo = rooms.filter((o) => o !== r && o.type !== 'void' && !partners.some((p) => p.o === o) && edgeFree(r, o, walls, rooms));
       if (openTo.some((o) => isCirculation(o.type) || ROOM_KNOWLEDGE[r.type].adjacent.includes(o.type) || (isStore && ['bedroom', 'kids', 'japanese', 'study', 'ldk', 'living', 'dining', 'kitchen', 'washroom', 'entrance'].includes(o.type)))) continue;
     }
+    // 隣の部屋（壁なしでつながる物入・戸のある続き間）を通って通路へ出られる部屋には、入口がある。別の壁に戸を補わない
+    // （壁なしのつながりを見ない切り替え __NO_OPEN_EDGE_ACCESS のときは、こちらも見ない）
+    const g = globalThis as { __NO_REACH_SKIP?: boolean; __NO_OPEN_EDGE_ACCESS?: boolean };
+    if (!builtinGarage && !g.__NO_REACH_SKIP && !g.__NO_OPEN_EDGE_ACCESS && reachesGoal(r, rooms, walls, openings, segs, (o) => isCirculation(o.type) || o.type === 'entrance')) continue;
     const want = builtinGarage ? ['entrance', 'hall', 'storage'] : null;
     const rank = (o: Room) => {
       if (want) return want.includes(o.type) ? 10 - want.indexOf(o.type) : -1;
@@ -306,7 +313,7 @@ export function relocateAutoShutters(walls: Wall[], openings: Opening[], rooms: 
     for (let i = openings.length - 1; i >= 0; i--) if (openings[i].kind === 'shutter' && /-ASH\d+$/.test(openings[i].id) && mine.some((s) => s.wall.id === openings[i].wallId)) openings.splice(i, 1);
     const s = facing.s;
     const L = s.t1 - s.t0;
-    shutterSpans(L, autoShutterLayout(L)).forEach((sp, j) => openings.push({ id: `${s.wall.id}-ASH${j + 1}`, wallId: s.wall.id, kind: 'shutter', t0: s.t0 + sp.t0, t1: s.t0 + sp.t1, sill: 0, height: 2300, hingeAtStart: true, swingSide: 1, confidence: 0.5 }));
+    shutterSpans(L, estimatedShutterLayout(L)).forEach((sp, j) => openings.push({ id: `${s.wall.id}-ASH${j + 1}`, wallId: s.wall.id, kind: 'shutter', t0: s.t0 + sp.t0, t1: s.t0 + sp.t1, sill: 0, height: 2300, hingeAtStart: true, swingSide: 1, confidence: 0.5 }));
     moved = true;
   }
   void level;

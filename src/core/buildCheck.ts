@@ -20,6 +20,7 @@
  *   confirm  = 要確認（読み取りの不確かさがあり、図面と見比べてほしい）
  *   note     = 参考（一般的な設計・使いやすさから見た改善の余地）
  */
+import { leafOf } from './doorLeaf';
 import type { BuildingModel, Floor, Opening, Stair, Vec2, Wall } from './types';
 import { pointInPolygon } from './geometry';
 import { basementIssueWords } from './basement';
@@ -196,7 +197,8 @@ function checkOpenings(f: Floor, out: BuildIssue[]) {
 function checkDoorSwing(f: Floor, out: BuildIssue[]) {
   const walls = new Map(f.walls.map((w) => [w.id, w]));
   for (const o of f.openings) {
-    if (o.kind !== 'door') continue;
+    // 板 1 枚の開き戸だけ（両開き・親子・折れ戸は板が短く、開口幅を半径にした当たりの計算は当てはまらない）
+    if (o.kind !== 'door' || leafOf(o)) continue;
     const w = walls.get(o.wallId);
     if (!w || w.exterior) continue; // 外壁の戸（勝手口・テラス）は外へ開くので、室内の壁とは当たらない
     const { u, n } = wallFrame(w);

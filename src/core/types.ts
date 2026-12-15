@@ -128,7 +128,20 @@ export interface Opening {
    * （壁と同じ色のフラット扉。LDK とホール・廊下・玄関の間だけ細い框のガラス戸）
    */
   finish?: DoorFinish;
+  /**
+   * 開き戸の板の形（kind が 'door'・'entrance' のときだけ意味を持つ。無ければ片開き）。図面の戸の記号から読む（parser/doorLeaves.ts）:
+   * double = 両開き（向かい合う円弧 2 つ。観音開きの仏間・収納）／oyako = 親子（大小の円弧。大きい方が hingeAtStart の側）／
+   * fold = 折れ戸（くの字の記号。クロゼット・浴室）。swingSide は板が出る側
+   */
+  leaf?: DoorLeaf;
+  /** 折れ戸の板の枚数: [始点側に寄せて畳む枚数, 終点側に寄せて畳む枚数]（2 枚 1 組。[2,0] = 片側 2 枚、[2,2] = 両側へ 2 枚ずつ）。無ければ幅から決める */
+  foldPanels?: [number, number];
+  /** 親子ドアの子扉（小さい方）の幅 mm。無ければ開口幅の 1/3 */
+  subLeaf?: number;
 }
+
+/** 開き戸の板の形: 両開き／親子／折れ戸 */
+export type DoorLeaf = 'double' | 'oyako' | 'fold';
 
 export interface Room {
   id: string;

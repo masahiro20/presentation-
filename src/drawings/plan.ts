@@ -2,6 +2,7 @@
  * プレゼン用の清書平面図（SVG）
  * 部屋を色分けし、壁・建具・室名・帖数・寸法・方位を描く。
  */
+import { planDimTicks } from '../core/dims';
 import { postInWall } from '../core/posts';
 import { floorAreaOf } from '../core/floorArea';
 import { takeoff } from '../estimate/areas';
@@ -940,20 +941,31 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
       if (side === 'left') return uniq(src.filter((p) => p.x - ox0 < tol).map((p) => p.y));
       return uniq(src.filter((p) => ox1 - p.x < tol).map((p) => p.y));
     };
+    // 寸法の数字は外形（外壁の通り芯）と、外形の外まで伸びる長い壁（壁で囲った車庫・ピロティ）の通り芯から作る。
+    // 壁の端（角を埋めるために壁厚の半分だけ伸ばした端・外形の外の短い袖壁・柱の印）は、寸法線を置く位置（壁全体の外）にだけ使う。
+    // 以前は壁の端まで測っていて、全幅 15,015 の家が 15,550 と出ていた
+    // （__NO_OUTLINE_DIMS で元の動き）
+    const byOutline = op.length > 0 && !(globalThis as { __NO_OUTLINE_DIMS?: boolean }).__NO_OUTLINE_DIMS;
     for (const side of ['top', 'bottom'] as const) {
-      const xsC = uniq([ox0, ox1, ...near(side)]);
+      const ticks = byOutline ? planDimTicks(f, side) : [];
+      const xsC = ticks.length >= 2 ? ticks : uniq([ox0, ox1, ...near(side)]);
+      const x0 = xsC[0];
+      const x1 = xsC[xsC.length - 1];
       const hy = (k: number) => (side === 'top' ? oy0 - 600 - k * 500 : oy1 + 600 + k * 500);
       const two = xsC.length > 2;
       if (two) for (let i = 0; i + 1 < xsC.length; i++) s += dimLine(xsC[i], hy(0), xsC[i + 1], hy(0), fmt(xsC[i + 1] - xsC[i]), false, side === 'bottom', hl);
-      s += dimLine(ox0, hy(two ? 1 : 0), ox1, hy(two ? 1 : 0), fmt(ox1 - ox0), false, side === 'bottom', hl);
+      s += dimLine(x0, hy(two ? 1 : 0), x1, hy(two ? 1 : 0), fmt(x1 - x0), false, side === 'bottom', hl);
       for (const x of xsC) s += `<line x1="${x}" y1="${side === 'top' ? oy0 - 150 : oy1 + 150}" x2="${x}" y2="${hy(two ? 1 : 0) + (side === 'top' ? -100 : 100)}" stroke="#999" stroke-width="6"/>`;
     }
     for (const side of ['left', 'right'] as const) {
-      const ysC = uniq([oy0, oy1, ...near(side)]);
+      const ticks = byOutline ? planDimTicks(f, side) : [];
+      const ysC = ticks.length >= 2 ? ticks : uniq([oy0, oy1, ...near(side)]);
+      const y0 = ysC[0];
+      const y1 = ysC[ysC.length - 1];
       const vx = (k: number) => (side === 'left' ? ox0 - 600 - k * 500 : ox1 + 600 + k * 500);
       const two = ysC.length > 2;
       if (two) for (let i = 0; i + 1 < ysC.length; i++) s += dimLine(vx(0), ysC[i], vx(0), ysC[i + 1], fmt(ysC[i + 1] - ysC[i]), true, side === 'right', hl);
-      s += dimLine(vx(two ? 1 : 0), oy0, vx(two ? 1 : 0), oy1, fmt(oy1 - oy0), true, side === 'right', hl);
+      s += dimLine(vx(two ? 1 : 0), y0, vx(two ? 1 : 0), y1, fmt(y1 - y0), true, side === 'right', hl);
       for (const y of ysC) s += `<line x1="${side === 'left' ? ox0 - 150 : ox1 + 150}" y1="${y}" x2="${vx(two ? 1 : 0) + (side === 'left' ? -100 : 100)}" y2="${y}" stroke="#999" stroke-width="6"/>`;
     }
   }

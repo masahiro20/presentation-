@@ -32,6 +32,7 @@ import { memoHintKind, readContextItems } from './context';
 import { northCandidates, pickNorth } from './north';
 import { senseFurniture } from './furnitureSense';
 import type { SymbolSignature } from './symbolDict';
+import { absorbPostMarks, squareMarksOf, type SquareMark } from './postMarks';
 import { chooseModule, moduleInfoOf, snapCoord, snapTolerance, endTolerance, snapStairs, translateModule, woodWallThickness, type ModuleFit, type ModuleMode } from './module';
 
 export interface MmText {
@@ -491,6 +492,8 @@ export interface PlanData {
    * 壁を色で塗る図面で、壁の色と違う色の帯は天井までの壁ではない
    */
   trimBands?: Vec2[][];
+  /** 正方形の塗り（柱の印の候補。parser/postMarks.ts）: 短い壁が柱の印か、袖壁かを見分けるのに使う */
+  postMarks?: SquareMark[];
 }
 
 /** 室内窓（ガラス）・建具なしの開口があり得る部屋（収納・水まわりの前の白抜きは、印が無くても戸のまま） */
@@ -4432,9 +4435,11 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
         .map((f) => joineryRectOf(f.poly))
         .filter((r): r is JoineryFill => !!r);
       const sketchLines = sketchHeavy ? sketchHeavy.filter((sg) => inBox(sg.a.x, sg.a.y, margin) && inBox(sg.b.x, sg.b.y, margin)) : undefined;
+      // 正方形の塗り（柱の印の候補）: 壁の色か、手すり壁・框の色か
+      const postMarks = loose || scan ? [] : squareMarksOf(page.colorFills.filter((f) => f.poly.every((q) => inBox(q.x, q.y, margin)) && !inSkin(f.poly)), wallColors);
       // 開口を白抜きで描く図面で、この図の範囲の白抜きがすべて開口として読めた（窓の無い部屋は図面どおり、と言える）
       const maskDrawn = maskInfo.style && !loose && !scan && !maskInfo.missed.some((q) => q.x > bbox.minX - 300 && q.x < bbox.maxX + 300 && q.y > bbox.minY - 300 && q.y < bbox.maxY + 300);
-      plans.push({ pageIndex: page.pageIndex, ...(detailPlan ? { detail: true } : {}), bbox, floorHint: null, walls: g, texts, segs, arcs: page.arcs, siteTexts, siteSegs, wallPolys, sashPolys, roomFills, sketchLines, loose, scan, ...(scan && page.scanColor ? { scanColor: { ...page.scanColor } } : {}), ...(maskDrawn ? { maskDrawn } : {}), ...(trimBands.length ? { trimBands } : {}), ...(joineryFills.length ? { joineryFills } : {}) });
+      plans.push({ pageIndex: page.pageIndex, ...(detailPlan ? { detail: true } : {}), bbox, floorHint: null, walls: g, texts, segs, arcs: page.arcs, siteTexts, siteSegs, wallPolys, sashPolys, roomFills, sketchLines, loose, scan, ...(scan && page.scanColor ? { scanColor: { ...page.scanColor } } : {}), ...(maskDrawn ? { maskDrawn } : {}), ...(trimBands.length ? { trimBands } : {}), ...(joineryFills.length ? { joineryFills } : {}), ...(postMarks.length ? { postMarks } : {}) });
     }
   }
   assignFloorTitles(plans, pages);
@@ -4484,6 +4489,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
     q.roomFills.push(...p.roomFills);
     if (p.joineryFills?.length) q.joineryFills = [...(q.joineryFills ?? []), ...p.joineryFills];
     if (p.trimBands?.length) q.trimBands = [...(q.trimBands ?? []), ...p.trimBands];
+    if (p.postMarks?.length) q.postMarks = [...(q.postMarks ?? []), ...p.postMarks];
     if (p.sketchLines) q.sketchLines = [...(q.sketchLines ?? []), ...p.sketchLines];
     if (p.loose) q.loose = true;
     q.bbox = { minX: Math.min(q.bbox.minX, p.bbox.minX), minY: Math.min(q.bbox.minY, p.bbox.minY), maxX: Math.max(q.bbox.maxX, p.bbox.maxX), maxY: Math.max(q.bbox.maxY, p.bbox.maxY) };
@@ -5518,6 +5524,7 @@ export function translatePlan(p: PlanData, d: Vec2) {
   p.roomFills = p.roomFills.map((poly) => poly.map(tr));
   if (p.joineryFills) p.joineryFills = p.joineryFills.map((r) => ({ minX: r.minX + d.x, minY: r.minY + d.y, maxX: r.maxX + d.x, maxY: r.maxY + d.y }));
   if (p.trimBands) p.trimBands = p.trimBands.map((poly) => poly.map(tr));
+  if (p.postMarks) p.postMarks = p.postMarks.map((q) => ({ ...q, x: q.x + d.x, y: q.y + d.y }));
   if (p.scanColor) p.scanColor = { ...p.scanColor, ox: p.scanColor.ox + d.x, oy: p.scanColor.oy + d.y };
   if (p.sketchLines) p.sketchLines = p.sketchLines.map((sg) => ({ ...sg, a: tr(sg.a), b: tr(sg.b) }));
   p.bbox = { minX: p.bbox.minX + d.x, maxX: p.bbox.maxX + d.x, minY: p.bbox.minY + d.y, maxY: p.bbox.maxY + d.y };
@@ -5527,14 +5534,18 @@ export function translatePlan(p: PlanData, d: Vec2) {
  * 組み立てた階を木造のモジュール格子（半間 455 / 500）へ寄せる。
  * 部屋の区切りは図面の線のまま解析し、結果（壁芯・開口・部屋・外形・階段）だけを格子へ寄せる。
  * 縦横の壁の芯を格子へ寄せ、壁の端は接していた直交する壁の芯へ付け直し、部屋・外形の頂点は元の壁を追って動かす。
- * 斜めの壁・格子から大きく外れた壁はそのまま
+ * 斜めの壁・格子から大きく外れた壁はそのまま。
+ * marks は、壁にしなかった柱の印（absorbPostMarks が外した短い壁）。壁としては持たないが、壁の端・部屋の頂点の寄せ先としては
+ * これまでどおり使う: 柱の立つ所で止まる壁の端（半間の格子に乗らない袖壁の先の柱など）が、遠くの別の壁の通りへ引かれないように
  */
-export function snapFloorWalls(f: Floor, m: ModuleFit) {
+export function snapFloorWalls(f: Floor, m: ModuleFit, marks: Wall[] = []) {
   const tol = snapTolerance(m.grid);
   const tolEnd = endTolerance(m.grid);
   type Ax = { wall: Wall; horiz: boolean; oldAxis: number; newAxis: number; lo: number; hi: number };
   const axes: Ax[] = [];
-  for (const w of f.walls) {
+  /** 寄せ先として見る芯（壁と、壁にしなかった柱の印） */
+  const guides: Ax[] = [];
+  for (const w of [...f.walls, ...marks]) {
     const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
     if (L < 1) continue;
     const horiz = Math.abs(w.b.y - w.a.y) < L * 0.02;
@@ -5544,18 +5555,22 @@ export function snapFloorWalls(f: Floor, m: ModuleFit) {
     const sn = snapCoord(oldAxis, horiz ? m.phaseY : m.phaseX, m.grid);
     const e0 = horiz ? w.a.x : w.a.y;
     const e1 = horiz ? w.b.x : w.b.y;
-    axes.push({ wall: w, horiz, oldAxis, newAxis: Math.abs(sn - oldAxis) <= tol ? sn : oldAxis, lo: Math.min(e0, e1), hi: Math.max(e0, e1) });
+    const ax: Ax = { wall: w, horiz, oldAxis, newAxis: Math.abs(sn - oldAxis) <= tol ? sn : oldAxis, lo: Math.min(e0, e1), hi: Math.max(e0, e1) };
+    guides.push(ax);
+    if (!marks.includes(w)) axes.push(ax);
   }
-  /** 元の位置 v に最も近かった（横 or 縦の）壁の芯の、寄せた後の位置 */
-  const follow = (v: number, horiz: boolean, within: number): number | null => {
+  /** 元の位置 v に最も近かった（横 or 縦の）壁の芯 */
+  const nearestAxis = (v: number, horiz: boolean, within: number): Ax | null => {
     let best: Ax | null = null;
-    for (const ax of axes) {
+    for (const ax of guides) {
       if (ax.horiz !== horiz) continue;
       const d = Math.abs(ax.oldAxis - v);
       if (d <= within && (!best || d < Math.abs(best.oldAxis - v))) best = ax;
     }
-    return best ? best.newAxis : null;
+    return best;
   };
+  /** 元の位置 v に最も近かった（横 or 縦の）壁の芯の、寄せた後の位置 */
+  const follow = (v: number, horiz: boolean, within: number): number | null => nearestAxis(v, horiz, within)?.newAxis ?? null;
   // 壁: 芯を寄せ、端は接していた直交する壁の芯へ（無ければ格子へ）
   const shiftA = new Map<string, number>();
   for (const ax of axes) {
@@ -5563,15 +5578,22 @@ export function snapFloorWalls(f: Floor, m: ModuleFit) {
     const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
     const u = { x: (w.b.x - w.a.x) / L, y: (w.b.y - w.a.y) / L };
     const endPos = (p: Vec2) => (ax.horiz ? p.x : p.y);
-    const newEnd = (p: Vec2): number => {
+    const newEnd = (p: Vec2, other: Vec2): number => {
       const v = endPos(p);
-      const f0 = follow(v, !ax.horiz, 250);
-      if (f0 != null) return f0;
+      // 柱の印で止まる端（端がその正方形の中にあり、その通りに直交する壁が来ていない = 壁の先の柱）は、柱の外の面まで。
+      // 図面の壁は柱の先まで塗ってある。芯で止めると、柱の半分だけ壁が短く、柱と柱の間の開きが広くなる
+      const here = (q: Ax, pad: number) => ax.oldAxis >= q.lo - pad && ax.oldAxis <= q.hi + pad;
+      const cap = guides.find((q) => q.horiz !== ax.horiz && marks.includes(q.wall) && Math.abs(q.oldAxis - v) <= q.wall.thickness / 2 + 30 && here(q, 30));
+      if (cap && !axes.some((q) => q.horiz === cap.horiz && Math.abs(q.oldAxis - cap.oldAxis) <= 60 && here(q, 200))) {
+        return cap.newAxis + Math.sign(v - endPos(other)) * (cap.wall.thickness / 2);
+      }
+      const g0 = nearestAxis(v, !ax.horiz, 250);
+      if (g0) return g0.newAxis;
       const sn = snapCoord(v, ax.horiz ? m.phaseX : m.phaseY, m.grid);
       return Math.abs(sn - v) <= tolEnd ? sn : v;
     };
-    let ea = newEnd(w.a);
-    let eb = newEnd(w.b);
+    let ea = newEnd(w.a, w.b);
+    let eb = newEnd(w.b, w.a);
     // 短い壁（柱型など）は両端が同じ直交壁へ寄ってしまうので、端は格子だけで寄せる
     if (Math.abs(ea - eb) < 200) {
       const gridEnd = (p: Vec2) => {
@@ -5585,6 +5607,12 @@ export function snapFloorWalls(f: Floor, m: ModuleFit) {
         ea = endPos(w.a);
         eb = endPos(w.b);
       }
+    }
+    // 柱ほどの短い壁（開口の中に立つ柱の印など、壁の一部にできなかったもの）は、格子へ寄せて倍より長くしない。
+    // 通り芯が格子の半分の位置にあると、10cm の柱の両端が上下の格子へ引かれて 455 の「ひれ」になっていた
+    if (L < 200 && Math.abs(ea - eb) > L * 2 && !(globalThis as { __NO_POST_MARKS?: boolean }).__NO_POST_MARKS) {
+      ea = endPos(w.a);
+      eb = endPos(w.b);
     }
     const na = ax.horiz ? { x: ea, y: ax.newAxis } : { x: ax.newAxis, y: ea };
     const nb = ax.horiz ? { x: eb, y: ax.newAxis } : { x: ax.newAxis, y: eb };
@@ -5601,7 +5629,7 @@ export function snapFloorWalls(f: Floor, m: ModuleFit) {
   const followAt = (p: Vec2, horiz: boolean): number | null => {
     let best: Ax | null = null;
     let bd = Infinity;
-    for (const ax of axes) {
+    for (const ax of guides) {
       if (ax.horiz !== horiz) continue;
       const d = Math.abs(ax.oldAxis - (horiz ? p.y : p.x));
       const t = horiz ? p.x : p.y;
@@ -6225,6 +6253,21 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   reconcileStairs(floors, warnings);
   for (const f of floors) splitStairRooms(f);
   bendStackedStairs(floors);
+  // 柱の印（壁の中の □）を読んだ短い壁を整理する: 壁の中の柱は壁の一部、壁から離れた柱は柱（posts）に。袖壁・控え壁は残す。
+  // 格子へ寄せる前に行う: 長さ 10cm の柱の印は、端が半間の格子へ引かれて 455 に伸び、外壁の外へ「ひれ」になって出ていた
+  // （通り芯が格子の半分の位置にある車庫の壁の柱 2 本・通り芯から 196 外に描かれた外壁の柱 3 本）
+  const markWalls = new Map<Floor, Wall[]>();
+  if (!(globalThis as { __NO_POST_MARKS?: boolean }).__NO_POST_MARKS) {
+    const trace = (globalThis as { __postTrace?: string[] }).__postTrace;
+    for (const f of floors) {
+      const p = planOf.get(f);
+      if (p?.scan || p?.loose) continue;
+      (globalThis as { __postPre?: (f: Floor, marks: SquareMark[]) => void }).__postPre?.(f, p?.postMarks ?? []);
+      const r = absorbPostMarks(f, p?.postMarks ?? []);
+      if (r.removed.length) markWalls.set(f, r.removed);
+      trace?.push(`${f.level}F 柱の印: 壁の一部 ${r.absorbed.length}［${r.absorbed.join(' ')}］・壁の端 ${r.capped.length}［${r.capped.join(' ')}］・柱 ${r.posted.length}［${r.posted.join(' ')}］`);
+    }
+  }
   // 木造として: 部屋・外形・階段も格子へ寄せ、壁厚を在来木造の標準（外壁 160・内壁 130）にそろえる
   if (mfit && moduleInfo) {
     thicknesses.clear();
@@ -6233,8 +6276,15 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
         w.thickness = woodWallThickness(w);
         thicknesses.add(w.thickness);
       }
-      snapFloorWalls(f, mfit);
+      snapFloorWalls(f, mfit, markWalls.get(f));
       snapStairs(f, moduleInfo);
+      // 図面から読んだ柱も、芯が格子のそばなら格子へ
+      for (const q of f.posts ?? []) {
+        const sx = snapCoord(q.x, mfit.phaseX, mfit.grid);
+        const sy = snapCoord(q.y, mfit.phaseY, mfit.grid);
+        if (Math.abs(sx - q.x) <= snapTolerance(mfit.grid)) q.x = sx;
+        if (Math.abs(sy - q.y) <= snapTolerance(mfit.grid)) q.y = sy;
+      }
     }
   }
   for (const f of floors) trimEndsThroughDiagonals(f);
@@ -6321,6 +6371,7 @@ export function translateFloor(f: Floor, dx: number, dy: number) {
   f.outline = f.outline.map((l) => l.map(tr));
   if (f.planItems) for (const it of f.planItems) { it.x = Math.round(it.x + dx); it.y = Math.round(it.y + dy); }
   if (f.notes) for (const n of f.notes) { n.x = Math.round(n.x + dx); n.y = Math.round(n.y + dy); }
+  if (f.posts) for (const q of f.posts) { q.x = Math.round((q.x + dx) * 10) / 10; q.y = Math.round((q.y + dy) * 10) / 10; }
   if (f.exterior) {
     f.exterior.cars = f.exterior.cars.map((c) => ({ ...c, x: Math.round(c.x + dx), y: Math.round(c.y + dy) }));
     f.exterior.trees = f.exterior.trees.map((t) => ({ ...t, x: Math.round(t.x + dx), y: Math.round(t.y + dy) }));

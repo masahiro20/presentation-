@@ -18,7 +18,7 @@ import type { Footprint } from './furniture';
 import type { RoofInfo } from './roof';
 import { MM } from './building';
 import { stairFrame } from '../core/stairs';
-import { frameStats, frameSubjects, furnClass, rateFrame, type FrameBox, type FrameGoal, type FrameRating, type FrameRect, type FrameScene, type FrameStats, type RayFn, type WinQuad } from './shotFrame';
+import { frameStats, frameStatsUnless, frameSubjects, furnClass, isBlankWallKey, rateFrame, shotCost, sureFailLimits, type FrameBox, type FrameGoal, type FrameRating, type FrameRect, type FrameScene, type FrameStats, type RayFn, type WinQuad } from './shotFrame';
 
 export interface Shot {
   id: string;
@@ -669,7 +669,15 @@ interface LevelCtx {
   holes: THREE.Vector2[][];
   /** 閉じた戸の板の位置（平面の線分）。ガラスの戸ごしの絵を見分ける */
   leaves: { ax: number; az: number; bx: number; bz: number }[];
+  /**
+   * この階で、画面の主役になりうる物の平面の範囲（家具・設備の全部、外に面した窓、階段、吹抜と階段の口、玄関戸）。
+   * 見える範囲にどれも無い向きは、壁と床と天井しか写らない（光線を飛ばす前に落とす）
+   */
+  spots: Spot[];
 }
+
+/** 主役になりうる物の平面の範囲（furn = 家具・設備） */
+type Spot = FrameRect & { furn?: boolean };
 
 /** カット選びの入れ物（部屋ごとに、画面の内訳を数えるための手掛かりを作る） */
 interface ShotCtx {
@@ -708,6 +716,7 @@ function polyRay(meta: BuildingMeta): RayFn {
 
 function makeShotCtx(model: BuildingModel, meta: BuildingMeta, occupancy: Map<string, Footprint[]>, aspect: number, ray: RayFn | undefined): ShotCtx {
   const wins: WinQuad[] = [];
+  const winSpots = new Map<number, FrameRect[]>();
   for (const f of model.floors) {
     for (const o of f.openings) {
       if (o.kind !== 'window' || o.interior) continue;
@@ -717,7 +726,10 @@ function makeShotCtx(model: BuildingModel, meta: BuildingMeta, occupancy: Map<st
       const ux = (w.b.x - w.a.x) / L;
       const uy = (w.b.y - w.a.y) / L;
       const y0 = (f.elevation + o.sill) * MM;
-      wins.push({ ax: (w.a.x + ux * o.t0) * MM, az: (w.a.y + uy * o.t0) * MM, bx: (w.a.x + ux * o.t1) * MM, bz: (w.a.y + uy * o.t1) * MM, y0, y1: y0 + o.height * MM });
+      const q = { ax: (w.a.x + ux * o.t0) * MM, az: (w.a.y + uy * o.t0) * MM, bx: (w.a.x + ux * o.t1) * MM, bz: (w.a.y + uy * o.t1) * MM, y0, y1: y0 + o.height * MM };
+      wins.push(q);
+      if (!winSpots.has(f.level)) winSpots.set(f.level, []);
+      winSpots.get(f.level)!.push({ minX: Math.min(q.ax, q.bx), maxX: Math.max(q.ax, q.bx), minZ: Math.min(q.az, q.bz), maxZ: Math.max(q.az, q.bz) });
     }
   }
   const levels = new Map<number, LevelCtx>();
@@ -738,9 +750,16 @@ function makeShotCtx(model: BuildingModel, meta: BuildingMeta, occupancy: Map<st
     const voidsHere = rooms.filter((r) => r.room.type === 'void' && r.poly.length >= 3).map((r) => r.poly);
     const voidsAbove = meta.rooms.filter((r) => r.floor.level === f.level + 1 && r.room.type === 'void' && r.poly.length >= 3).map((r) => r.poly);
     const courts = rooms.filter((r) => COURT_NAME.test(r.room.name) && r.poly.length >= 3).map((r) => r.poly);
+    const polyRect = (poly: THREE.Vector2[]): FrameRect => ({ minX: Math.min(...poly.map((q) => q.x)), maxX: Math.max(...poly.map((q) => q.x)), minZ: Math.min(...poly.map((q) => q.y)), maxZ: Math.max(...poly.map((q) => q.y)) });
+    const spots: Spot[] = [];
+    for (const ri of rooms) for (const o of occupancy.get(ri.room.id) ?? []) spots.push({ minX: o.minX, maxX: o.maxX, minZ: o.minZ, maxZ: o.maxZ, furn: true });
+    spots.push(...(winSpots.get(f.level) ?? []), ...f.stairs.map(rect), ...voidsHere.map(polyRect), ...voidsAbove.map(polyRect), ...courts.map(polyRect));
+    const ent = meta.entrance;
+    if (ent && ent.level === f.level) spots.push({ minX: ent.pos.x - ent.width / 2, maxX: ent.pos.x + ent.width / 2, minZ: ent.pos.z - ent.width / 2, maxZ: ent.pos.z + ent.width / 2 });
     levels.set(f.level, {
       level: f.level,
       boxes,
+      spots,
       stairs: f.stairs.map(rect),
       // 1 階の void は中庭（空に開いた区画）。床の穴ではない
       floorHoles: [...(f.level > 1 ? voidsHere : []), ...f.stairs.filter((s) => !s.goesUp).map((s) => rectPoly(rect(s)))],
@@ -976,11 +995,73 @@ interface EvalOpts {
   /** 部屋の主役の家具（寝室のベッド・書斎の机・個室の食卓や机）。全体が画面に入る向きを選ぶ。空なら見ない */
   mains?: FrameBox[];
   floorY: number;
+  /** この階で主役になりうる物の平面の範囲（LevelCtx.spots） */
+  spots: Spot[];
+}
+
+/** 目の高さで水平に一周する光線の本数（7.5° 刻み）と長さ（m。これより先は「ひらけている」とだけ分かればよい） */
+const RING_N = 48;
+const RING_FAR = 4;
+/** 「目の前がふさがっている」: 画面の横幅のうち、この距離（m）以内に物がある割合が、この値以上（玄関・ホールは決まりが厳しいので低め） */
+const RING_NEAR = 1.1;
+const RING_SHUT = 0.35;
+const RING_SHUT_ENTRY = 0.25;
+/** 「壁しか写らない」: 画面の横幅のうち、何も無い壁の列（手前に家具・窓・階段が無い）がこの割合以上 */
+const RING_BLANK = 0.95;
+/** 「何も無い壁が大半」: 何も無い壁の列だけで、出せない上限をこれだけ超える */
+const RING_WALL_OVER = 0.08;
+
+/**
+ * 立ち位置から見て、平面の範囲 r が掛かる方角（輪の番号ごと）に、そこまでの距離（いちばん近い点）を書き込む。
+ * 方角は 4 隅の最小〜最大に、輪 1 刻み分の余裕を足して広めに取る（見落とさない側）
+ */
+function markSpot(near: Float64Array, r: FrameRect, px: number, pz: number): void {
+  const nx = Math.max(r.minX, Math.min(r.maxX, px));
+  const nz = Math.max(r.minZ, Math.min(r.maxZ, pz));
+  const d = Math.hypot(nx - px, nz - pz);
+  if (d > RING_FAR + 0.5) return;
+  const n = near.length;
+  if (d < 1e-6) {
+    for (let k = 0; k < n; k++) near[k] = 0;
+    return;
+  }
+  const mid = Math.atan2((r.minZ + r.maxZ) / 2 - pz, (r.minX + r.maxX) / 2 - px);
+  let lo = 0;
+  let hi = 0;
+  for (const x of [r.minX, r.maxX]) {
+    for (const z of [r.minZ, r.maxZ]) {
+      let a = Math.atan2(z - pz, x - px) - mid;
+      a = Math.atan2(Math.sin(a), Math.cos(a));
+      lo = Math.min(lo, a);
+      hi = Math.max(hi, a);
+    }
+  }
+  const step = (2 * Math.PI) / n;
+  const k0 = Math.floor((mid + lo) / step - 1);
+  const k1 = Math.ceil((mid + hi) / step + 1);
+  for (let k = k0; k <= k1 && k < k0 + n; k++) {
+    const i = ((k % n) + n) % n;
+    if (d < near[i]) near[i] = d;
+  }
 }
 
 /**
- * 立てる所 × 向き（22.5° 刻み＋壁に正対の 4 方向）を全部採点して、良い順に返す。
- * まず粗い格子（9×5）で全部を見て、上位だけ細かい格子（15×9）で数え直す
+ * 立てる所 × 向き（22.5° 刻み＋壁に正対の 4 方向）を採点して、出せる見込みのある候補を良い順に返す。
+ * 粗い格子（9×5）で全部を見て、上位だけ細かい格子（15×9）で数え直す。
+ *
+ * 候補の 9 割は「出せない」向き（壁に張り付き・目の前に物・主役の家具が見切れる）なので、そこに光線を使わない:
+ *  1. 主役の家具（ベッド・机）が画面に半分も入らない向きは、箱の位置だけで分かる。光線を飛ばさずに落とす（どの格子で数えても落ちる）
+ *  2. 立ち位置ごとに、目の高さで水平に一周（48 本・長さ 4m の光線）して、まわりの見通しを知る。これを全部の向きで使い回す:
+ *     a. 画面の横幅の 35% 以上（玄関・ホールは 25%）が 1.1m 以内でふさがっている向きは落とす（壁・背の高い家具・戸のすぐ前。
+ *        画面の 2 割が近い壁、または 7% が目の高さの物なら出せない決まりなので、どの格子で数えても落ちる）
+ *     b. 輪の光線が何も無い壁に当たり、そこまでの間に家具・窓・階段・吹抜・玄関戸のどれも無い方角は「何も無い壁の列」。
+ *        画面の横幅の 95% 以上がこの列なら落とす（壁と床と天井しか写らない = 主役なし）。この列の壁だけで、何も無い壁の上限
+ *        （68%。玄関・ホールは 45%）を 8 ポイント以上超える向きも落とす
+ *  3. 粗い格子も細かい格子も、数えている途中で「出せない」と決まったら（壁に張り付き・目の高さの物・何も無い壁・窓の外だけ などの本数が
+ *     上限を超えたら）、残りの光線を飛ばさずに見切る。出せない候補の点は、どこでも使わない。見通しの短い列・画面の真ん中の行から先に数えて、早く決める
+ *  4. 細かく見直すのは、粗い格子で出せる候補から先に 48 件まで。足りない分は、主役が写らなかっただけの候補で埋める（細かい格子なら写ることがある）。
+ *     粗い格子で上限を超えた候補は、細かく見直さない
+ * 返すのは、細かい格子で最後まで数えた候補だけ（出せるもの = rate.ok と、主役が足りずに落ちたもの）
  */
 function evalViews(ctx: ShotCtx, sc: FrameScene, pts: THREE.Vector3[], axisDeg: number, o: EvalOpts): Cand[] {
   const halfH = Math.atan(Math.tan((o.vfov * Math.PI) / 360) * ctx.aspect);
@@ -992,8 +1073,11 @@ function evalViews(ctx: ShotCtx, sc: FrameScene, pts: THREE.Vector3[], axisDeg: 
     if (yaws.some((y) => Math.abs(((deg - y.deg + 540) % 360) - 180) < 8)) continue;
     yaws.push({ deg, frontal: false });
   }
-  const rateOf = (pos: THREE.Vector3, dir: THREE.Vector3, frontal: boolean, nx: number, ny: number): Cand => {
-    const st = frameStats(sc, pos, dir, tilt, o.vfov, ctx.aspect, nx, ny);
+  /** 主役の家具の全体が見える割合（家具ごと）。主役を決めていない部屋は空 */
+  const wholeOf = (pos: THREE.Vector3, dir: THREE.Vector3) => (o.mains?.length ? o.mains.map((b) => boxInFrame(b, o.floorY, pos, dir, tilt, o.vfov, ctx.aspect)) : []);
+  const rateOf = (pos: THREE.Vector3, dir: THREE.Vector3, frontal: boolean, each: number[], nx: number, ny: number, nearAt?: (sx: number) => number): Cand | null => {
+    const st = frameStatsUnless(o.goal, sc, pos, dir, tilt, o.vfov, ctx.aspect, nx, ny, nearAt);
+    if (!st) return null;
     const rate = rateFrame(st, o.goal);
     let score = rate.score;
     score -= Math.min(edgeCut(o.occ, pos, dir, halfH, o.diag), 3) * 0.7;
@@ -1002,33 +1086,132 @@ function evalViews(ctx: ShotCtx, sc: FrameScene, pts: THREE.Vector3[], axisDeg: 
     if (o.extra) score += o.extra(pos, dir, st);
     // 主役の家具の全体が見えるほど良い。半分も入らない向き（ベッドの真上・机のすぐ横）は出さない
     let whole = 1;
-    if (o.mains?.length) {
-      const each = o.mains.map((b) => boxInFrame(b, o.floorY, pos, dir, tilt, o.vfov, ctx.aspect));
+    if (each.length) {
       whole = Math.max(...each);
       score += whole * 3;
       // ベッドが 2 台並ぶ寝室は、2 台とも入る引きの絵が良い（1 台だけ全体が見えて、もう 1 台が下の縁で切れる絵にしない）
       if (each.length > 1) score += (each.reduce((p, q) => p + q, 0) / each.length) * 4 - 2;
-      if (whole < 0.75 && rate.ok) {
-        rate.ok = false;
-        rate.why = '主役の家具が見切れる';
-      }
     }
     return { pos, dir, st, rate, score, frontal, whole };
   };
-  const coarse: Cand[] = [];
+  shotCost.rooms++;
+  const ringDir = new THREE.Vector3();
+  const halfDeg = (halfH * 180) / Math.PI;
+  const tanH = Math.tan(halfH);
+  const tanV = Math.tan((o.vfov * Math.PI) / 360);
+  // 玄関・ホールは、遠くに見える隣の部屋の家具を主役に数えない（frameStats の own: 部屋の外 0.4m より先で、立ち位置から 1.5m より遠い家具）。
+  // 主役になりうる物からも同じに外す。家具の縁を 0.2m 刻みで見るので、0.1m ずつ余裕を足す（見落とさない側）
+  const own = sc.own;
+  const inOwn = new Set<Spot>();
+  if (own) {
+    for (const r of o.spots) {
+      if (!r.furn) continue;
+      const nx = Math.max(1, Math.ceil((r.maxX - r.minX) / 0.2));
+      const nz = Math.max(1, Math.ceil((r.maxZ - r.minZ) / 0.2));
+      let hit = own.some((q) => q.x >= r.minX && q.x <= r.maxX && q.y >= r.minZ && q.y <= r.maxZ);
+      for (let i = 0; i <= nx && !hit; i++) {
+        for (let j = 0; j <= nz && !hit; j++) {
+          if (i > 0 && i < nx && j > 0 && j < nz) continue;
+          const x = r.minX + ((r.maxX - r.minX) * i) / nx;
+          const z = r.minZ + ((r.maxZ - r.minZ) * j) / nz;
+          hit = inPoly2(x, z, own) || distToPoly2(new THREE.Vector3(x, 0, z), own) <= 0.5;
+        }
+      }
+      if (hit) inOwn.add(r);
+    }
+  }
+  const wallMax = sureFailLimits(o.goal).wall + RING_WALL_OVER;
+  const coarse: { c: Cand; each: number[]; ring: Float64Array }[] = [];
   for (const p of pts) {
     const pos = p.clone();
     pos.y += o.eyeH;
     // 壁の中・柱の際には立たない（四方のどこかが 0.3m 以内）
+    shotCost.rays += 4;
     if ([0, 90, 180, 270].some((a) => sc.ray(pos, rotY(new THREE.Vector3(1, 0, 0), a + axisDeg), 5) < 0.18)) continue;
+    // 目の高さの輪（この立ち位置の全部の向きで使い回す）: 見通しの距離・何も無い壁の列か・その列で壁が画面の縦に占める割合
+    let ring: Float64Array | null = null;
+    const blank = new Uint8Array(RING_N);
+    const wallRows = new Float64Array(RING_N);
+    const scanRing = () => {
+      const dist = new Float64Array(RING_N);
+      const spotAt = new Float64Array(RING_N).fill(Infinity);
+      for (const r of o.spots) {
+        if (own && r.furn && !inOwn.has(r) && Math.hypot(Math.max(r.minX - pos.x, 0, pos.x - r.maxX), Math.max(r.minZ - pos.z, 0, pos.z - r.maxZ)) > 1.6) continue;
+        markSpot(spotAt, r, pos.x, pos.z);
+      }
+      shotCost.rays += RING_N;
+      for (let k = 0; k < RING_N; k++) {
+        const b = (k * 2 * Math.PI) / RING_N;
+        ringDir.set(Math.cos(b), 0, Math.sin(b));
+        const h = sc.ray.hit ? sc.ray.hit(pos, ringDir, RING_FAR) : null;
+        const c = h ? h.dist : sc.ray(pos, ringDir, RING_FAR);
+        dist[k] = c;
+        if (c >= RING_FAR || (h && !isBlankWallKey(h.key)) || spotAt[k] <= c + 0.5) continue;
+        blank[k] = 1;
+        // その壁が、画面の縦のどれだけを占めるか（細かい格子の行のうち、床・天井より先に壁に届く行の割合）
+        let rows = 0;
+        for (let iy = 0; iy < 9; iy++) {
+          const rise = ((1 - (2 * (iy + 0.5)) / 9) * tanV + tilt) * c;
+          if (rise > sc.floorY - pos.y && rise < sc.ceilY - pos.y) rows++;
+        }
+        wallRows[k] = rows / 9;
+      }
+      return dist;
+    };
     for (const y of yaws) {
+      shotCost.cands++;
       const a = (y.deg * Math.PI) / 180;
-      coarse.push(rateOf(pos, new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), y.frontal, 9, 5));
+      const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+      const each = wholeOf(pos, dir);
+      if (each.length && Math.max(...each) < 0.75) {
+        shotCost.screened++;
+        continue;
+      }
+      const rg = (ring ??= scanRing());
+      // 画面の横幅に占める割合で見る（画面の端ほど、同じ角度でも幅を取る）
+      let width = 0;
+      let shut = 0;
+      let blankW = 0;
+      let wallW = 0;
+      let edgeBlank = true;
+      for (let k = 0; k < RING_N; k++) {
+        const off = Math.abs((((k * 360) / RING_N - y.deg + 540) % 360) - 180);
+        if (off > halfDeg + 360 / RING_N) continue;
+        if (off > halfDeg) {
+          if (!blank[k]) edgeBlank = false;
+          continue;
+        }
+        const w = 1 / Math.cos((off * Math.PI) / 180) ** 2;
+        width += w;
+        if (rg[k] < RING_NEAR) shut += w;
+        if (blank[k]) {
+          blankW += w;
+          wallW += w * wallRows[k];
+        }
+      }
+      const why = shut >= width * (o.goal === 'entry' ? RING_SHUT_ENTRY : RING_SHUT) ? 'near' : edgeBlank && blankW >= width * RING_BLANK ? 'nothing' : wallW > width * wallMax ? 'wall' : '';
+      if (why) {
+        shotCost.screened++;
+        continue;
+      }
+      /** 画面の横の位置ごとの、目の高さの見通し（近い物のある列から先に数えて、早く見切る） */
+      const nearAt = (sx: number) => {
+        const deg = y.deg + (Math.atan(sx * tanH) * 180) / Math.PI;
+        return rg[(((Math.round((deg * RING_N) / 360) % RING_N) + RING_N) % RING_N)];
+      };
+      const c = rateOf(pos, dir, y.frontal, each, 9, 5, nearAt);
+      if (c) coarse.push({ c, each, ring: rg });
     }
   }
   // 細かく見直すのは、条件を満たす候補から先に（点が高くても落ちる候補で 48 件が埋まると、残りの良い候補を見ないままになる）
-  coarse.sort((a, b) => (b.rate.ok ? 1 : 0) - (a.rate.ok ? 1 : 0) || b.score - a.score);
-  const fine = coarse.slice(0, 48).map((c) => rateOf(c.pos, c.dir, c.frontal, 15, 9));
+  coarse.sort((a, b) => (b.c.rate.ok ? 1 : 0) - (a.c.rate.ok ? 1 : 0) || b.c.score - a.c.score);
+  const fine: Cand[] = [];
+  for (const { c, each, ring } of coarse.slice(0, 48)) {
+    const deg0 = (Math.atan2(c.dir.z, c.dir.x) * 180) / Math.PI;
+    const nearAt = (sx: number) => ring[(((Math.round(((deg0 + (Math.atan(sx * tanH) * 180) / Math.PI) * RING_N) / 360) % RING_N) + RING_N) % RING_N)];
+    const f = rateOf(c.pos, c.dir, c.frontal, each, 15, 9, nearAt);
+    if (f) fine.push(f);
+  }
   fine.sort((a, b) => b.score - a.score);
   return fine;
 }
@@ -1068,8 +1251,20 @@ export function interiorShots(model: BuildingModel, meta: BuildingMeta, occupanc
     meta.rooms
       .filter((v) => v.room.type === 'void' && v.floor.level === ri.floor.level + 1 && v.poly.length >= 3)
       .filter((v) => pointInPolygon({ x: (v.poly.reduce((a, q) => a + q.x, 0) / v.poly.length) / MM, y: (v.poly.reduce((a, q) => a + q.y, 0) / v.poly.length) / MM }, ri.room.polygon));
-  /** 部屋 1 つの候補を良い順に */
-  const viewsOf = (ri: RI, goal: FrameGoal, extra?: EvalOpts['extra']): { cands: Cand[]; vfov: number; eyeH: number; lookY: number; lookL: number } => {
+  /**
+   * 部屋 1 つの候補を良い順に。同じ部屋を同じ目的で 2 度たずねられたら（玄関に続くホールは、玄関のカットとホールのカットの両方で見る）、
+   * 数え直さずに前の結果を返す（結果は同じ。光線を飛ばす回数だけが減る）
+   */
+  const viewsMemo = new Map<RI, Map<FrameGoal, Views>>();
+  const viewsOf = (ri: RI, goal: FrameGoal, extra?: EvalOpts['extra']): Views => {
+    if (extra) return viewsOfRoom(ri, goal, extra);
+    let m = viewsMemo.get(ri);
+    if (!m) viewsMemo.set(ri, (m = new Map()));
+    let v = m.get(goal);
+    if (!v) m.set(goal, (v = viewsOfRoom(ri, goal)));
+    return v;
+  };
+  const viewsOfRoom = (ri: RI, goal: FrameGoal, extra?: EvalOpts['extra']): Views => {
     const room = ri.room;
     const living = LIVING_TYPES.includes(room.type) && room.area >= 13;
     const small = !living && room.area < 16;
@@ -1104,7 +1299,7 @@ export function interiorShots(model: BuildingModel, meta: BuildingMeta, occupanc
       const bedsOnly = mains.filter((m) => m.cls === 'bed');
       if (g2 === 'bedroom' && bedsOnly.length) mains.splice(0, mains.length, ...bedsOnly);
     }
-    const cands = evalViews(ctx, sc, pts, roomAxisDeg(ri.poly), { eyeH, lookY, lookL, vfov, goal: g2, occ, diag, extra, mains, floorY: ri.floorY });
+    const cands = evalViews(ctx, sc, pts, roomAxisDeg(ri.poly), { eyeH, lookY, lookL, vfov, goal: g2, occ, diag, extra, mains, floorY: ri.floorY, spots: ctx.levels.get(ri.floor.level)!.spots });
     if (dbgOn)
       (g.__shotDebug ??= {})[`${room.id} ${labelOf(ri)}`] = {
         pts: pts.length,
@@ -1248,7 +1443,8 @@ export function interiorShots(model: BuildingModel, meta: BuildingMeta, occupanc
 }
 
 type RoomInfoT = BuildingMeta['rooms'][number];
-type ViewsOf = (ri: RoomInfoT, goal: FrameGoal, extra?: EvalOpts['extra']) => { cands: Cand[]; vfov: number; eyeH: number; lookY: number; lookL: number };
+type Views = { cands: Cand[]; vfov: number; eyeH: number; lookY: number; lookL: number };
+type ViewsOf = (ri: RoomInfoT, goal: FrameGoal, extra?: EvalOpts['extra']) => Views;
 type MkShot = (id: string, title: string, caption: string, ri: RoomInfoT, c: Cand, v: { vfov: number; lookY: number; lookL: number }) => Shot;
 
 /** 2 つの部屋が壁をはさまずに隣り合うか（多角形の辺が 0.6m 以上重なる） */

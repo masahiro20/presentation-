@@ -140,6 +140,28 @@ export interface FrameStats {
 
 const FAR = 40;
 
+/**
+ * カットの一覧を作るのに掛けた手間（速さの見張り用。テストと点検が読む。数え始める前に resetShotCost で 0 に戻す）。
+ * 時間は機械の混み具合でぶれるので、光線の本数と、数えた構図の数で見る
+ */
+export const shotCost = {
+  /** 画面の内訳を数えるために飛ばした光線の本数 */
+  rays: 0,
+  /** 内訳を数えた構図の数（途中で見切ったものを含む） */
+  frames: 0,
+  /** そのうち、途中で「出せない」と決まって見切った数 */
+  gaveUp: 0,
+  /** 候補を採点した部屋の数（同じ部屋の使い回しは数えない） */
+  rooms: 0,
+  /** 立ち位置 × 向きの候補の数 */
+  cands: 0,
+  /** そのうち、光線を飛ばす前に落とした数 */
+  screened: 0,
+};
+export function resetShotCost(): void {
+  for (const k of Object.keys(shotCost) as (keyof typeof shotCost)[]) shotCost[k] = 0;
+}
+
 function inPoly(x: number, z: number, poly: THREE.Vector2[]): boolean {
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -148,6 +170,20 @@ function inPoly(x: number, z: number, poly: THREE.Vector2[]): boolean {
     if (a.y > z !== b.y > z && x < ((b.x - a.x) * (z - a.y)) / (b.y - a.y) + a.x) inside = !inside;
   }
   return inside;
+}
+
+/** 3D から作った光線が当たった物の材質キー（「b:材質」= 建物、「f:」= 家具、「o:」= 外構の木）の見分け */
+const KEY_FURN = /^[fo]:/;
+const KEY_FLOOR = /^[fo]:|^b:int\.(floor|wetFloor|entranceFloor|tatami|slab)|^b:ext\.(balcony|terrace|concrete)|^b:l\./;
+const KEY_CEIL = /^b:int\.ceiling|^b:ext\.soffit|^b:f\.(downlight|cove(Glow)?$)/;
+const KEY_STAIRS = /^b:int\.stairs|^b:f\.metal/;
+
+/**
+ * その材質キーの物が、frameStats で「何も無い壁」に数えられるか（壁・壁と同じ色の戸の板など。家具・床・天井・階段・造作の木・玄関戸・アクセントの壁は違う）。
+ * 目の高さの水平な光線が当たった物について使う
+ */
+export function isBlankWallKey(key: string): boolean {
+  return !KEY_FURN.test(key) && !KEY_FLOOR.test(key) && !KEY_CEIL.test(key) && !KEY_STAIRS.test(key) && key !== 'b:f.wood' && key !== 'b:ext.door' && key !== 'b:int.accent';
 }
 
 /** 家具の材質キーから種類を決める（furniture.ts が置いた物の箱には、材質キーしか付いていない） */
@@ -179,20 +215,34 @@ function distToPoly(x: number, z: number, poly: THREE.Vector2[]): number {
 
 /** 光線と箱の交わる距離（交わらなければ Infinity）。原点が箱の中なら 0 */
 function rayBox(o: THREE.Vector3, d: THREE.Vector3, b: FrameBox): number {
+  // 1 本の光線ごとに何十回も呼ばれるので、配列を作らずに x・y・z の順で絞る
   let t0 = 0;
   let t1 = Infinity;
-  const ax: [number, number, number, number][] = [
-    [o.x, d.x, b.minX, b.maxX],
-    [o.y, d.y, b.y0, b.y1],
-    [o.z, d.z, b.minZ, b.maxZ],
-  ];
-  for (const [p, v, lo, hi] of ax) {
-    if (Math.abs(v) < 1e-9) {
-      if (p < lo || p > hi) return Infinity;
-      continue;
-    }
-    let a = (lo - p) / v;
-    let c = (hi - p) / v;
+  if (Math.abs(d.x) < 1e-9) {
+    if (o.x < b.minX || o.x > b.maxX) return Infinity;
+  } else {
+    let a = (b.minX - o.x) / d.x;
+    let c = (b.maxX - o.x) / d.x;
+    if (a > c) [a, c] = [c, a];
+    t0 = Math.max(t0, a);
+    t1 = Math.min(t1, c);
+    if (t0 > t1) return Infinity;
+  }
+  if (Math.abs(d.y) < 1e-9) {
+    if (o.y < b.y0 || o.y > b.y1) return Infinity;
+  } else {
+    let a = (b.y0 - o.y) / d.y;
+    let c = (b.y1 - o.y) / d.y;
+    if (a > c) [a, c] = [c, a];
+    t0 = Math.max(t0, a);
+    t1 = Math.min(t1, c);
+    if (t0 > t1) return Infinity;
+  }
+  if (Math.abs(d.z) < 1e-9) {
+    if (o.z < b.minZ || o.z > b.maxZ) return Infinity;
+  } else {
+    let a = (b.minZ - o.z) / d.z;
+    let c = (b.maxZ - o.z) / d.z;
     if (a > c) [a, c] = [c, a];
     t0 = Math.max(t0, a);
     t1 = Math.min(t1, c);
@@ -234,22 +284,36 @@ function winGrazing(d: THREE.Vector3, w: WinQuad): number {
  */
 export function withBoxes(ray: RayFn, boxes: FrameBox[], key: string): RayFn {
   if (!boxes.length) return ray;
-  const nearest = (o: THREE.Vector3, d: THREE.Vector3, far: number) => {
-    let t = far;
-    for (const b of boxes) {
-      // 遠い箱は見ない（1 本ごとに全部の箱を調べないための粗いふるい）
-      if (Math.max(b.minX - o.x, o.x - b.maxX, b.minZ - o.z, o.z - b.maxZ) > far) continue;
-      const k = rayBox(o, d, b);
+  // 同じ立ち位置から何百本も飛ばすので、立ち位置ごとに一度だけ、箱を近い順に並べておく（平面での、箱までの最短の隔たり）。
+  // 光線が箱に当たる距離は、この隔たりより短くならない。だから、元の光線が当たった距離より遠い箱は調べずに済む
+  let ox = NaN;
+  let oz = NaN;
+  let near: FrameBox[] = [];
+  let gap: number[] = [];
+  const sortFor = (o: THREE.Vector3) => {
+    ox = o.x;
+    oz = o.z;
+    const list = boxes.map((b) => ({ b, g: Math.max(b.minX - o.x, o.x - b.maxX, b.minZ - o.z, o.z - b.maxZ) })).sort((p, q) => p.g - q.g);
+    near = list.map((e) => e.b);
+    gap = list.map((e) => e.g);
+  };
+  /** limit より手前で当たる箱のうち、いちばん近い距離（無ければ limit） */
+  const nearest = (o: THREE.Vector3, d: THREE.Vector3, limit: number) => {
+    if (o.x !== ox || o.z !== oz) sortFor(o);
+    let t = limit;
+    for (let i = 0; i < near.length; i++) {
+      if (gap[i] - 1e-6 >= t) break;
+      const k = rayBox(o, d, near[i]);
       if (k < t) t = k;
     }
     return t;
   };
-  const fn: RayFn = (o, d, far) => Math.min(ray(o, d, far), nearest(o, d, far));
+  const fn: RayFn = (o, d, far) => nearest(o, d, ray(o, d, far));
   if (ray.hit) {
     const base = ray.hit;
     fn.hit = (o, d, far) => {
       const h = base(o, d, far);
-      const t = nearest(o, d, far);
+      const t = nearest(o, d, h.dist);
       return t < h.dist ? { dist: t, key } : h;
     };
   }
@@ -262,6 +326,44 @@ export function withBoxes(ray: RayFn, boxes: FrameBox[], key: string): RayFn {
  * @param dir 水平の向き（単位ベクトル）
  */
 export function frameStats(sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector3, tilt: number, vfov: number, aspect: number, nx = 13, ny = 8): FrameStats {
+  return scanFrame(sc, pos, dir, tilt, vfov, aspect, nx, ny, null)!;
+}
+
+/**
+ * frameStats と同じ内訳を返す。ただし、数えている途中で「この構図は出せない」と決まったら（rateFrame が必ず落とす本数に達したら）、
+ * 残りの光線を飛ばさずに null を返す。最後まで数えたときの値は frameStats と 1 ビットも違わない。
+ * @param nearAt 画面の横の位置（-1〜1）ごとの、目の高さの見通し（m）。渡すと、見通しの短い列（壁・物が近い列）から先に飛ばして、早く見切る
+ */
+export function frameStatsUnless(goal: FrameGoal, sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector3, tilt: number, vfov: number, aspect: number, nx = 13, ny = 8, nearAt?: (sx: number) => number): FrameStats | null {
+  return scanFrame(sc, pos, dir, tilt, vfov, aspect, nx, ny, sureFailLimits(goal), nearAt);
+}
+
+interface FailLimits {
+  nearWall: number;
+  block: number;
+  win: number;
+  foreAll: number;
+  glass: number;
+  wall: number;
+}
+
+/**
+ * rateFrame が「本数だけ」で必ず落とす条件（数えるほど増える一方の割合）。goal ごとの上限（これを超えたら出せない）。
+ * rateFrame の同じ条件と数字を揃えること（tests/interiorShotFrame.test.ts が、見切った構図は必ず rateFrame でも落ちることを確かめる）
+ */
+export function sureFailLimits(goal: FrameGoal): FailLimits {
+  const entry = goal === 'entry';
+  // 何も無い壁は、主役がどれだけ写っていても 0.55 + 0.13 を超えたら落ちる
+  return { nearWall: entry ? 0.12 : 0.2, block: 0.07, win: 0.58, foreAll: 0.36, glass: 0.3, wall: entry ? 0.45 : 0.55 + 0.13 };
+}
+
+/** 画面の内訳を数える作業用の入れ物（1 本ごとの小数の足し分。行の順を変えて飛ばしても、足す順は上の行からにするため） */
+let scanCap = 0;
+let scanFurnDist = new Float64Array(0);
+let scanFurnW = new Float64Array(0);
+let scanDepth = new Float64Array(0);
+
+function scanFrame(sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector3, tilt: number, vfov: number, aspect: number, nx: number, ny: number, lim: FailLimits | null, nearAt?: (sx: number) => number): FrameStats | null {
   const tanV = Math.tan((vfov * Math.PI) / 360);
   const tanH = tanV * aspect;
   const right = new THREE.Vector3(-dir.z, 0, dir.x);
@@ -281,9 +383,53 @@ export function frameStats(sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector
   const boxes = sc.ray.hit ? [] : sc.boxes.filter((b) => Math.max(b.minX - pos.x, pos.x - b.maxX, b.minZ - pos.z, pos.z - b.maxZ) < 9);
   // すぐ手前の戸だけ見る
   const leaves = (sc.leaves ?? []).filter((l) => Math.min(Math.hypot(l.ax - pos.x, l.az - pos.z), Math.hypot(l.bx - pos.x, l.bz - pos.z), Math.hypot((l.ax + l.bx) / 2 - pos.x, (l.az + l.bz) / 2 - pos.z)) < 2.6);
-  for (let iy = 0; iy < ny; iy++) {
-    const sy = 1 - (2 * (iy + 0.5)) / ny; // 上が +1
-    for (let ix = 0; ix < nx; ix++) {
+  const n = nx * ny;
+  if (scanCap < n) {
+    scanCap = n;
+    scanFurnDist = new Float64Array(n);
+    scanFurnW = new Float64Array(n);
+    scanDepth = new Float64Array(n);
+  }
+  const furnDistOf = scanFurnDist.fill(0, 0, n);
+  const furnWOf = scanFurnW.fill(0, 0, n);
+  const depthOf = scanDepth.fill(0, 0, n);
+  // 途中で見切るときは、出せない理由が早く出る順に飛ばす: 行は目の高さ → その下 → その上…、列は（見通しが分かっていれば）近い物のある列から。
+  // 本数は順に関係なく同じ。小数の足し算（距離の平均など）は、最後に上の行から順に足すので、結果は飛ばす順に関係なく同じ
+  const rows: number[] = [];
+  if (lim) {
+    const mid = (ny - 1) >> 1;
+    rows.push(mid);
+    for (let k = 1; k < ny; k++) {
+      if (mid + k < ny) rows.push(mid + k);
+      if (mid - k >= 0) rows.push(mid - k);
+    }
+  } else for (let iy = 0; iy < ny; iy++) rows.push(iy);
+  const seq: number[] = [];
+  if (lim && nearAt) {
+    const cols: { ix: number; near: number }[] = [];
+    for (let ix = 0; ix < nx; ix++) cols.push({ ix, near: nearAt((2 * (ix + 0.5)) / nx - 1) });
+    cols.sort((p, q) => p.near - q.near || p.ix - q.ix);
+    for (const c of cols) for (const iy of rows) seq.push(iy * nx + c.ix);
+  } else for (const iy of rows) for (let ix = 0; ix < nx; ix++) seq.push(iy * nx + ix);
+  // 見切る本数: 割合が上限を超える最小の本数（rateFrame と同じ「本数 ÷ 全部 > 上限」で決める）
+  const over = (v: number) => {
+    let c = Math.max(0, Math.floor(v * n));
+    while (c / n <= v) c++;
+    return c;
+  };
+  const maxNear = lim ? over(lim.nearWall) : Infinity;
+  const maxBlock = lim ? over(lim.block) : Infinity;
+  const maxWin = lim ? over(lim.win) : Infinity;
+  const maxFore = lim ? over(lim.foreAll) : Infinity;
+  const maxGlass = lim ? over(lim.glass) : Infinity;
+  const maxWall = lim ? over(lim.wall) : Infinity;
+  shotCost.frames++;
+  {
+    for (const ri of seq) {
+      const iy = Math.floor(ri / nx);
+      const ix = ri - iy * nx;
+      const sy = 1 - (2 * (iy + 0.5)) / ny; // 上が +1
+      shotCost.rays++;
       const sx = (2 * (ix + 0.5)) / nx - 1;
       d.set(dir.x + right.x * sx * tanH, sy * tanV + tilt, dir.z + right.z * sx * tanH).normalize();
       const info = sc.ray.hit ? sc.ray.hit(pos, d, FAR) : null;
@@ -320,8 +466,8 @@ export function frameStats(sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector
           }
         }
         st.furn++;
-        furnDistSum += Math.min(t, 8);
-        st.furnW += Math.max(0.2, Math.min(1, (t - 0.7) / 1.8));
+        furnDistOf[ri] = Math.min(t, 8);
+        furnWOf[ri] = Math.max(0.2, Math.min(1, (t - 0.7) / 1.8));
         if (iy === ny - 1 && t < 2.2) cutN++;
         if (cls !== 'other') st[cls]++;
         const by = pos.y + d.y * t - sc.floorY;
@@ -376,14 +522,14 @@ export function frameStats(sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector
           // 枝葉の範囲は 0.3m の升目なので、窓の際に掛かる升目（壁から 0.45m まで）は外の木として扱う
           dist = Math.max(hit, 8);
           st.win++;
-        } else if (/^[fo]:/.test(key) && hy - sc.floorY >= 0.03) {
+        } else if (KEY_FURN.test(key) && hy - sc.floorY >= 0.03) {
           furn(furnClass(key), hit, hy - sc.floorY, /hood/i.test(key));
         } else if (hy < sc.floorY - 0.3 || hy > sc.ceilY + 0.3) {
           // 下の階・上の階まで視線が抜けている（吹抜・階段の口）
           st.open++;
-        } else if (/^[fo]:/.test(key) || /^b:int\.(floor|wetFloor|entranceFloor|tatami|slab)|^b:ext\.(balcony|terrace|concrete)|^b:l\./.test(key)) st.floor++;
-        else if (/^b:int\.ceiling|^b:ext\.soffit|^b:f\.(downlight|cove(Glow)?$)/.test(key)) st.ceil++;
-        else if (/^b:int\.stairs|^b:f\.metal/.test(key)) {
+        } else if (KEY_FLOOR.test(key)) st.floor++;
+        else if (KEY_CEIL.test(key)) st.ceil++;
+        else if (KEY_STAIRS.test(key)) {
           st.stairs++;
           nearSolid();
         }
@@ -449,17 +595,25 @@ export function frameStats(sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector
         if (nearSide) third < 0 ? sideL++ : sideR++;
       }
       if (eyeBand) {
-        depthSum += Math.min(dist, 8);
+        depthOf[ri] = Math.min(dist, 8);
         depthN++;
-        if (ix === 0) {
-          leftSum += Math.min(dist, 8);
-          edgeN++;
-        }
-        if (ix === nx - 1) rightSum += Math.min(dist, 8);
+        if (ix === 0) edgeN++;
+      }
+      if (lim && (st.nearWall >= maxNear || st.block >= maxBlock || st.win >= maxWin || st.foreAll >= maxFore || st.glass >= maxGlass || st.wall >= maxWall)) {
+        shotCost.gaveUp++;
+        return null;
       }
     }
   }
-  const n = nx * ny;
+  for (let i = 0; i < n; i++) {
+    furnDistSum += furnDistOf[i];
+    st.furnW += furnWOf[i];
+    depthSum += depthOf[i];
+  }
+  for (let iy = 0; iy < ny; iy++) {
+    leftSum += depthOf[iy * nx];
+    rightSum += depthOf[iy * nx + nx - 1];
+  }
   st.furnDist = st.furn ? furnDistSum / st.furn : 0;
   st.furnW /= n;
   st.cut = cutN / nx;

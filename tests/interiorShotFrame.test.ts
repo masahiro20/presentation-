@@ -6,9 +6,12 @@
 //  - 真横からなめるように見る窓・目の高さをふさぐ階段の側板・すぐ手前の閉じたガラス戸ごしは、見せ場に数えない
 //  - 個室は、主役の家具（ベッド・机）の全体が画面に入る向きだけ
 // 以前は、何も無い壁と床だけのカット・ベッドの真上からのカット・戸の並ぶ裏の廊下のカットが、お客様に出るカット一覧に混じっていた
+//
+// 速さ（カットの一覧を作る手間）: 候補の 9 割は出せない向きなので、そこに光線を使わない。
+// 時間は機械の混み具合でぶれるので、光線の本数・数えた構図の数の上限で固定する（下の「カットの一覧を作る手間」）
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { frameStats, rateFrame, frameSubjects, furnClass, withBoxes, type FrameScene, type RayFn } from '../src/scene/shotFrame';
+import { frameStats, frameStatsUnless, rateFrame, frameSubjects, furnClass, withBoxes, shotCost, resetShotCost, type FrameBox, type FrameGoal, type FrameScene, type RayFn } from '../src/scene/shotFrame';
 import { boxInFrame, interiorShots } from '../src/scene/shots';
 import { buildBuilding } from '../src/scene/building';
 import { exteriorById } from '../src/styles/presets';
@@ -406,5 +409,122 @@ describe('内観のカットの選び方', () => {
     const list = shotsOf(house(), new Map());
     expect(list.some((s) => s.id === 'int-ldk')).toBe(true);
     expect(list.some((s) => s.roomId === 'nando')).toBe(false);
+  });
+});
+
+// ---- カットの一覧を作る手間（速さ） ----
+
+describe('カットの一覧を作る手間（光線の本数・数えた構図の数）', () => {
+  /** 決まった順に出る乱数（毎回同じ場面で確かめる） */
+  const rng = (seed: number) => () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+
+  it('合成の家: 光線の本数・数えた構図の数が上限を超えない（出せない向きに光線を使わない）', () => {
+    const m = house();
+    const { meta } = buildBuilding(m, { exterior: exteriorById('hl-jolypat-grey') });
+    let rays = 0;
+    const counted: RayFn = (o, d, far) => {
+      rays++;
+      return houseRay(o, d, far);
+    };
+    resetShotCost();
+    const list = interiorShots(m, meta, furniture(), 16 / 9, counted);
+    expect(list.map((s) => s.id)).toEqual(['int-ldk', 'int-ldk-b', 'int-kitchen-ldk', 'int-bed']);
+    // 上限は、いまの本数（光線 39,547 本・構図 706・候補 2,496・呼び出し 39,972 回）に 15% ほどの余裕を足したもの。
+    // 足切りを入れる前は、同じ家で光線の関数を 132,944 回呼んでいた（候補を全部、粗い格子で数え切っていた）
+    // 部屋 3 つ（LDK・寝室・納戸）を 1 度ずつ採点する
+    expect(shotCost.rooms).toBe(3);
+    // 立ち位置 × 向きの候補は、部屋の広さと刻みで決まる（増やすときは、この上限と一緒に見直す）
+    expect(shotCost.cands).toBeLessThanOrEqual(2600);
+    // 候補の半分以上は、光線を飛ばす前（家具の箱の位置）か、目の高さの一周の光線だけで落とす
+    expect(shotCost.screened).toBeGreaterThanOrEqual(shotCost.cands * 0.5);
+    // 画面の内訳を数える構図の数と、その光線の本数
+    expect(shotCost.frames).toBeLessThanOrEqual(810);
+    expect(shotCost.rays).toBeLessThanOrEqual(45500);
+    // 実際に光線の関数を呼んだ回数（キッチンからのカット・家具の見切れの確かめを含む、全部）
+    expect(rays).toBeLessThanOrEqual(46000);
+  });
+
+  it('途中で見切るのは「出せない」と決まった構図だけ。見切らなかった構図の内訳は、全部数えたときと同じ', () => {
+    const rnd = rng(20240607);
+    // 低いソファ（手前の家具）と、背の高い棚（目の高さをふさぐ物）のある部屋
+    const sc = scene([
+      { minX: 1.6, maxX: 3.7, minZ: 2.6, maxZ: 3.4, y0: 0, y1: 0.68, cls: 'seat' },
+      { minX: 0.1, maxX: 0.5, minZ: 0.4, maxZ: 2.2, y0: 0, y1: 2.0, cls: 'wood' },
+    ]);
+    const goals: FrameGoal[] = ['ldk', 'bedroom', 'study', 'entry', 'room'];
+    let gave = 0;
+    let kept = 0;
+    let saved = 0;
+    for (let i = 0; i < 800; i++) {
+      const pos = new THREE.Vector3(0.15 + rnd() * 5.7, 1.1 + rnd() * 0.3, 0.15 + rnd() * 3.7);
+      const a = rnd() * Math.PI * 2;
+      const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+      const goal = goals[i % goals.length];
+      const [nx, ny] = i % 2 ? [15, 9] : [9, 5];
+      const full = frameStats(sc, pos, dir, -0.03, 56, 16 / 9, nx, ny);
+      // 列を飛ばす順を変えても（見通しの短い列から先に数える）、結果は同じ
+      const nearAt = i % 3 === 0 ? (sx: number) => Math.sin(sx * 7 + i) : undefined;
+      resetShotCost();
+      const st = frameStatsUnless(goal, sc, pos, dir, -0.03, 56, 16 / 9, nx, ny, nearAt);
+      if (st) {
+        kept++;
+        expect(st).toEqual(full);
+      } else {
+        gave++;
+        saved += nx * ny - shotCost.rays;
+        expect(rateFrame(full, goal).ok, `${goal} ${pos.x.toFixed(2)},${pos.z.toFixed(2)} ${Math.round((a * 180) / Math.PI)}°`).toBe(false);
+      }
+    }
+    // どちらの道も十分に通っている。見切った構図では、光線を 3 割以上飛ばさずに済んでいる
+    expect(gave).toBeGreaterThan(100);
+    expect(kept).toBeGreaterThan(100);
+    expect(saved / gave).toBeGreaterThan(0.3 * 90);
+  });
+
+  it('壁に張り付いた構図は、数本で見切る', () => {
+    resetShotCost();
+    // 北の壁（z = 0）から 0.25m の所で、壁の方を向く
+    expect(frameStatsUnless('ldk', scene(), eye(3, 0.25), N, -0.03, 56, 16 / 9, 15, 9)).toBeNull();
+    expect(shotCost.gaveUp).toBe(1);
+    expect(shotCost.rays).toBeLessThan(135 / 2);
+  });
+
+  it('箱の障害物を足した光線: 立ち位置ごとに近い順に並べて調べても、全部の箱を調べたときと同じ距離・同じ物に当たる', () => {
+    const rnd = rng(7);
+    const boxes: FrameBox[] = [];
+    for (let i = 0; i < 40; i++) {
+      const x = rnd() * 12 - 3;
+      const z = rnd() * 10 - 3;
+      const y = rnd() * 1.5;
+      boxes.push({ minX: x, maxX: x + 0.2 + rnd() * 1.5, minZ: z, maxZ: z + 0.2 + rnd() * 1.5, y0: y, y1: y + 0.2 + rnd() * 1.5, cls: 'green' });
+    }
+    const base: RayFn = (o, d, far) => roomRay(o, d, far);
+    base.hit = (o, d, far) => ({ dist: roomRay(o, d, far), key: 'b:int.wall' });
+    const fn = withBoxes(base, boxes, 'f:l.leafSpray');
+    /** 全部の箱を順に調べる、素直な作り */
+    const slab = (o: THREE.Vector3, d: THREE.Vector3, b: FrameBox) => {
+      let t0 = 0;
+      let t1 = Infinity;
+      for (const [p, v, lo, hi] of [[o.x, d.x, b.minX, b.maxX], [o.y, d.y, b.y0, b.y1], [o.z, d.z, b.minZ, b.maxZ]]) {
+        if (Math.abs(v) < 1e-9) {
+          if (p < lo || p > hi) return Infinity;
+          continue;
+        }
+        t0 = Math.max(t0, Math.min((lo - p) / v, (hi - p) / v));
+        t1 = Math.min(t1, Math.max((lo - p) / v, (hi - p) / v));
+      }
+      return t0 <= t1 ? t0 : Infinity;
+    };
+    for (let i = 0; i < 400; i++) {
+      // 同じ立ち位置から 4 本ずつ（並べ直しは立ち位置が変わったときだけ）
+      const o = new THREE.Vector3(0.1 + rnd() * 5.8, 0.3 + rnd() * 1.6, 0.1 + rnd() * 3.8);
+      for (let k = 0; k < 4; k++) {
+        const d = new THREE.Vector3(rnd() * 2 - 1, rnd() * 0.8 - 0.4, rnd() * 2 - 1).normalize();
+        const wall = roomRay(o, d, 40);
+        const box = Math.min(...boxes.map((b) => slab(o, d, b)));
+        expect(fn(o, d, 40)).toBe(Math.min(wall, box));
+        expect(fn.hit!(o, d, 40)).toEqual(box < wall ? { dist: box, key: 'f:l.leafSpray' } : { dist: wall, key: 'b:int.wall' });
+      }
+    }
   });
 });

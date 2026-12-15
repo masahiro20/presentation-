@@ -97,6 +97,32 @@ export function stairWoodSpec(i: InteriorStyle): MatSpec {
   return i.floor.pattern === 'woodFloor' || i.floor.pattern === 'herringbone' ? { ...i.floor, pattern: 'wood' } : { ...i.furniture.wood, pattern: 'wood' };
 }
 
+/** 主室（LDK）の天井の器具・壁に落ちる光の鍵（building.ts の MAIN_LAMP_SUFFIX = ':main'）。昼・朝は見せない */
+export const MAIN_LAMP_KEYS = ['f.downlight:main', 'f.downlightRing:main', 'f.coveGlowScallop:main'] as const;
+
+/** 材料を作るときの条件（時間帯・色の上書きなど） */
+export interface RegistryOpts {
+  wallColor?: string;
+  doorColor?: string;
+  night?: boolean;
+  evening?: boolean;
+  clay?: boolean;
+  townLook?: 'color';
+  /** 軒の出が 600 以上で、軒天の仕上げを選んでいない: 軒天を、庇・ポーチの裏と同じ木の板にする */
+  soffitWood?: boolean;
+}
+
+/** タイル・モルタル・石の床か（木の床でない）。このテイストでは、テラス・庭のデッキを LDK の床と同じ素材で続ける */
+export function hardFloor(s: MatSpec): boolean {
+  return s.pattern !== 'woodFloor' && s.pattern !== 'herringbone' && s.pattern !== 'wood' && s.pattern !== 'tatami';
+}
+
+/** 外の天井（庇の裏・ポーチの天井・深い軒の軒天）に張る板: 内装の木（家具・造作の木）と同じ色の羽目板 */
+export function soffitBoardSpec(i: InteriorStyle): MatSpec {
+  const w = i.furniture.wood;
+  return { pattern: 'woodSiding', color: w.color, color2: w.color2 ?? w.color, roughness: 0.72, size: 0.1 };
+}
+
 export class MaterialRegistry {
   private map = new Map<string, THREE.Material>();
   private fallback = new THREE.MeshStandardMaterial({ color: '#cccccc', roughness: 0.8 });
@@ -104,7 +130,7 @@ export class MaterialRegistry {
   constructor(
     public ext: ExteriorStyle,
     public int: InteriorStyle,
-    public opts: { wallColor?: string; doorColor?: string; night?: boolean; evening?: boolean; clay?: boolean; townLook?: 'color' } = {},
+    public opts: RegistryOpts = {},
   ) {
     this.rebuild();
   }
@@ -118,7 +144,7 @@ export class MaterialRegistry {
     return this.map.get(key) ?? this.map.get(key.split(':')[0]) ?? this.fallback;
   }
 
-  update(ext: ExteriorStyle, int: InteriorStyle, opts: { wallColor?: string; doorColor?: string; night?: boolean; evening?: boolean; clay?: boolean; townLook?: 'color' } = {}) {
+  update(ext: ExteriorStyle, int: InteriorStyle, opts: RegistryOpts = {}) {
     this.ext = ext;
     this.int = int;
     this.opts = opts;
@@ -157,13 +183,24 @@ export class MaterialRegistry {
     set('ext.door', M(vgrain(e.entranceDoor)));
     set('ext.roof', M(e.roof.material));
     set('ext.fascia', color(e.roof.fascia, 0.6, 0.1));
-    set('ext.soffit', M(e.roof.soffit));
+    // 外の木は「天井」に使う（御社の外観: 軒・庇のある 5/5 邸で、軒天・庇・ポーチの裏が木。STYLE 8 章）。
+    // 庇の裏・ポーチの天井は、内装の木と同じ色の板（軒天に木を選んであれば、その木にそろえる）。
+    // 軒天そのものは、軒の出が 600 以上で仕上げを選んでいないときだけ同じ板に（軒 100 の箱型は、外壁と同じ色の塗りのまま）
+    const soffitIsWood = e.roof.soffit.pattern === 'woodSiding' || e.roof.soffit.pattern === 'wood';
+    const soffitBoard = soffitIsWood ? e.roof.soffit : soffitBoardSpec(i);
+    set('ext.soffit', M(this.opts.soffitWood ? soffitBoard : e.roof.soffit));
+    set('ext.soffit:porch', M(soffitBoard));
     set('ext.gutter', color(e.roof.fascia, 0.5, 0.2));
     set('ext.canopy', color(e.roof.fascia, 0.5, 0.2));
+    set('ext.canopy:soffit', M(soffitBoard));
     set('ext.balcony', M({ pattern: 'woodFloor', color: '#8a7a68', color2: '#76685a', roughness: 0.8 }));
     // 外構: ガレージ・カーポート・駐車場の土間コンクリート、テラスのタイル、ガレージのシャッター（ガルバの横スラット）
     set('ext.concrete', color('#b8b5ae', 0.92));
-    set('ext.terrace', M(i.entranceFloor));
+    // テラス: タイル・モルタル・石の床のテイストでは、LDK の床と同じ素材で外へ続ける（窓の内と外が 1 枚の床に見える。
+    // 御社のご提案: 床のタイルをテラス・中庭へ同じ目地で続ける。STYLE 8 章）。木の床のテイストは今までどおり玄関の床の素材。
+    // 外の日なたで光りすぎないよう、艶だけ少し落とす
+    const outFloor: MatSpec | null = hardFloor(i.floor) ? { ...i.floor, roughness: Math.max(i.floor.roughness ?? 0.6, 0.6) } : null;
+    set('ext.terrace', M(outFloor ?? i.entranceFloor));
     // シャッター: スラットの陰影は模様で出す（細い黒い線を形で並べると、離れたときに破線にちらつく）
     // ガレージの扉: サッシと同じ色の、平らな大きい板を横に重ねた扉（オーバースライダー）。
     // 以前は銀色の巻き上げシャッター（細いスラット＋箱）で、外観の正面でそこだけ安く見えていた
@@ -279,6 +316,9 @@ export class MaterialRegistry {
     set('int.shadowGap', color(shadeOf(i.ceiling.color, GAP_SHADE, '#3a3836'), 0.95));
     set('f.downlightRing', color('#f4f3f0', 0.4, 0.2));
     set('f.downlight', color('#fffaf0', 0.2, 0, { emissive: new THREE.Color('#fff1dc'), emissiveIntensity: night ? 14 : 1.2 }));
+    // 主室（LDK）の器具は別の鍵（building.ts の MAIN_LAMP_SUFFIX）。夕景・夜は上と同じ材料、昼・朝は下で見えなくする
+    set('f.downlightRing:main', color('#f4f3f0', 0.4, 0.2));
+    set('f.downlight:main', color('#fffaf0', 0.2, 0, { emissive: new THREE.Color('#fff1dc'), emissiveIntensity: night ? 14 : 1.2 }));
     // 間接照明の光る帯（昼も、灯っていることが分かる明るさに）
     set('f.cove', color('#fff6e8', 0.3, 0, { emissive: new THREE.Color('#ffdcaa'), emissiveIntensity: night ? 18 : 1.6 }));
     // 間接照明が壁・床を照らす光: 加算で重ねる面。光源の側（UV の v = 1）から離れるほど弱くなる（v = 0 で消える）
@@ -300,7 +340,9 @@ export class MaterialRegistry {
       const lamp = lampTint(i.lightKelvin);
       const wc = new THREE.Color(i.wall.color);
       const tint = new THREE.Color(lamp.r * (0.3 + 0.7 * wc.r), lamp.g * (0.3 + 0.7 * wc.g), lamp.b * (0.3 + 0.7 * wc.b));
-      set('f.coveGlowScallop', new THREE.MeshBasicMaterial({ color: tint, map: scallopTexture(), transparent: true, opacity: night ? 0.62 : this.opts.evening ? 0.5 : 0.2, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+      const scallop = () => new THREE.MeshBasicMaterial({ color: tint, map: scallopTexture(), transparent: true, opacity: night ? 0.62 : this.opts.evening ? 0.5 : 0.2, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+      set('f.coveGlowScallop', scallop());
+      set('f.coveGlowScallop:main', scallop());
     }
     set('f.chrome', color('#d9dadc', 0.15, 1));
     set('f.counter', M(F.counter));
@@ -416,7 +458,8 @@ export class MaterialRegistry {
     set('l.gardenWall', M({ pattern: 'plaster', color: '#e7e5e0', color2: '#deddd7', roughness: 0.94, normalStrength: 0.18 }));
     set('l.gardenWallCap', color('#b9b8b4', 0.6, 0.2));
     // 庭のウッドデッキ（ハードウッドの板。少し灰色がかった茶）と、庭の芝
-    set('l.deck', M({ pattern: 'woodFloor', color: '#8a7460', color2: '#786452', roughness: 0.8 }));
+    // （タイル・モルタル・石の床のテイストでは、庭のデッキも LDK の床と同じ素材のテラスにする）
+    set('l.deck', M(outFloor ?? { pattern: 'woodFloor', color: '#8a7460', color2: '#786452', roughness: 0.8 }));
     set('l.lawn', M({ pattern: 'grass', color: '#647648', color2: '#73855a', tile: 2 }));
     // 幹・枝: 灰色がかった樹皮（アオダモ・ヤマボウシの株立ち。赤茶色だと枝が太く重く見える）
     set('l.trunk', color('#6f675d', 0.9));
@@ -472,6 +515,12 @@ export class MaterialRegistry {
         else if (k === 'cut.north' || k === 'int.shadowGap') this.map.set(k, color('#55575b', 0.9));
         else this.map.set(k, clayM);
       }
+    }
+    // 昼・朝は、主室（LDK）の天井の器具と、その光が壁に落ちる形を見せない（御社のご提案パース: 昼の LDK の天井は器具 0。
+    // 天井が 1 枚の面に見える）。夕景・夜は灯す。廊下・水まわり・個室の器具（添え字なし）はいつも見せる
+    if (!dusk) {
+      const off = new THREE.MeshBasicMaterial({ visible: false });
+      for (const k of MAIN_LAMP_KEYS) this.map.set(k, off);
     }
     // 部屋の映り込み（床・天板・ガラスに、窓と照明が映る）を、標準・物理マテリアルすべてに足す
     // 内装・家具の素材には、室内の拡散光の倍率も掛かるようにする（白模型は、内外で同じ素材を使うので掛けない）

@@ -47,7 +47,10 @@ const oneRoom = (w: number, d: number, openings: Opening[] = [], extraWalls: Wal
 describe('ダウンライトが壁に落とす光（スカラップ）', () => {
   it('幅 6m × 奥行 5m の LDK: 器具は長い壁から 0.9m の 2 列。その壁の面に光の面が出て、天井のすぐ下から始まる', () => {
     const { pts, meta } = vertsOf(oneRoom(6000, 5000));
-    const s = pts['f.coveGlowScallop'] ?? [];
+    // 2026-12-15: LDK の器具と壁に落ちる光は、鍵に「:main」が付く（昼・朝は材料の側で見せない。御社のご提案パースは
+    // 昼の LDK の天井に器具を描かない。STYLE 8 章）。形と位置の決まりは前と同じ
+    expect(pts['f.coveGlowScallop']).toBeUndefined();
+    const s = pts['f.coveGlowScallop:main'] ?? [];
     expect(s.length).toBeGreaterThan(0);
     // 光の面は壁の室内側の面（芯から厚みの半分 + 4mm）に貼る: 北の壁 z = 0.079、南の壁 z = 4.921、東西の壁 x = 0.079 / 5.921
     const onFace = (v: THREE.Vector3) => [0.079, 4.921].some((z) => Math.abs(v.z - z) < 0.002) || [0.079, 5.921].some((x) => Math.abs(v.x - x) < 0.002);
@@ -63,7 +66,7 @@ describe('ダウンライトが壁に落とす光（スカラップ）', () => {
   it('窓のある所には出さない: 南の壁いっぱいの窓があると、南の壁には光の面が無い', () => {
     const win = { id: 'o1', wallId: 's', kind: 'window', t0: 200, t1: 5800, sill: 0, height: 2200 } as Opening;
     const { pts } = vertsOf(oneRoom(6000, 5000, [win]));
-    const s = pts['f.coveGlowScallop'] ?? [];
+    const s = pts['f.coveGlowScallop:main'] ?? [];
     expect(s.length).toBeGreaterThan(0);
     expect(s.some((v) => Math.abs(v.z - 4.921) < 0.002)).toBe(false);
     expect(s.some((v) => Math.abs(v.z - 0.079) < 0.002)).toBe(true);
@@ -71,7 +74,7 @@ describe('ダウンライトが壁に落とす光（スカラップ）', () => {
 
   it('器具から遠い壁（1.15m 超）には出さない: 奥行 3.6m の部屋（器具は中央の 1 列）は、長い壁に光の面が無い', () => {
     const { pts } = vertsOf(oneRoom(6000, 3600));
-    const s = pts['f.coveGlowScallop'] ?? [];
+    const s = pts['f.coveGlowScallop:main'] ?? [];
     expect(s.some((v) => Math.abs(v.z - 0.079) < 0.002 || Math.abs(v.z - 3.521) < 0.002)).toBe(false);
   });
 });

@@ -609,7 +609,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
   /** クリックした面の素材から「床」「壁・窓・戸」「屋根」を見分ける（CAD のように、見ている物をそのまま選ぶため） */
   const FLOOR_KEYS = /^int\.(floor|wetFloor|entranceFloor|tatami|slab)$|^ext\.(balcony|terrace|concrete)$/;
   const WALL_KEYS = /^(ext\.(wall|accent|glass\w*|frame|door|shutter|sash\w*)|int\.(wall|accent|bathWall|wallTop|door\w*|frame\w*|glass\w*)|f\.metal)$/;
-  const ROOF_KEYS = /^ext\.(roof|soffit|fascia|gutter)$/;
+  const ROOF_KEYS = /^ext\.(roof|soffit(:porch)?|fascia|gutter)$/;
   /** 階段の部材（段・ささら桁・受け材・手すり）。手すり・鉄骨は階段の外形の中と高さの範囲で当たったものだけを階段とみなす */
   const STAIR_KEYS = /^(int\.stairs(@\w+)?|f\.metal|f\.steelWhite|f\.paintBlack)$/;
 
@@ -1022,7 +1022,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
           toast(hit.group === 'furniture' ? '家具・造作をクリックすると「家具」の道具で直せます' : '置いた物をクリックすると「外構」の道具で直せます', 'info', 2500);
           return;
         }
-        if (mode === 'opening' && hit.matKey === 'ext.canopy') {
+        if (mode === 'opening' && (hit.matKey === 'ext.canopy' || hit.matKey === 'ext.canopy:soffit')) {
           const cs = canopyAt(hit.point);
           if (cs) {
             canopySel = { level: cs.f.level, id: cs.c.id };

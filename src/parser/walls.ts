@@ -114,7 +114,11 @@ function maskSpans(poly: Vec2[], grp: AngleGroup, o: number, d: number): { t0: n
   const ts = poly.map((q) => q.x * grp.u.x + q.y * grp.u.y);
   const ss = poly.map((q) => q.x * grp.n.x + q.y * grp.n.y - o);
   // 壁の帯から大きくはみ出す白抜き（部屋の塗り・表の枠）は対象外
-  if (Math.min(...ss) < -d / 2 - 30 || Math.max(...ss) > d / 2 + 30) return [];
+  // ただし、片側にだけ 200mm まではみ出す白抜きは、外へ枠の出る窓（シャッター・面格子・窓台の付く窓）のことがある → 下で形を確かめる
+  const sLo = -d / 2 - Math.min(...ss);
+  const sHi = Math.max(...ss) - d / 2;
+  const framed = Math.max(sLo, sHi) > 30;
+  if (framed && (Math.min(sLo, sHi) > 30 || Math.max(sLo, sHi) > 200 || (globalThis as { __NO_FRAMED_MASK?: boolean }).__NO_FRAMED_MASK)) return [];
   const brk = [...new Set(ts.map((t) => Math.round(t)))].sort((a, b) => a - b);
   const out: { t0: number; t1: number; cover: number; sSign: number }[] = [];
   const N = 9;
@@ -141,6 +145,13 @@ function maskSpans(poly: Vec2[], grp: AngleGroup, o: number, d: number): { t0: n
       last.t1 = tb;
       last.cover = Math.max(last.cover, cover);
     } else out.push({ t0: ta, t1: tb, cover, sSign });
+  }
+  if (framed) {
+    // 枠の出る窓: はみ出した部分（枠）が、壁厚の全幅で抜けている区間（開口）の内に収まる。
+    // 壁の脇に描いた戸（アウトセットの引戸）は、戸の板が通り口より長く伸びるので当たらない（通り口の印で読む。今までどおり）
+    const ext = Math.max(...ts) - Math.min(...ts);
+    const fullLen = out.filter((sp) => sp.cover >= 0.75).reduce((s0, sp) => s0 + (sp.t1 - sp.t0), 0);
+    if (fullLen < ext * 0.9) return [];
   }
   return out;
 }

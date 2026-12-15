@@ -24,6 +24,7 @@ import type { BuildingModel, Floor, Opening, Stair, Vec2, Wall } from './types';
 import { pointInPolygon } from './geometry';
 import { basementIssueWords } from './basement';
 import { effectiveStair, effectiveStepCount, lFlightWidth, stairFrame, stairTreadDepth, wrapFlights } from './stairs';
+import { planStairs } from './stairPlan';
 
 export type BuildSeverity = 'critical' | 'confirm' | 'note';
 export type BuildBasisType = 'law' | 'geometry' | 'structure' | 'practice' | 'ergonomics';
@@ -398,6 +399,35 @@ function checkWallOverlap(f: Floor, out: BuildIssue[]) {
   }
 }
 
+/**
+ * 3D の階段の立て方の知らせ（社内向け）: 3D は、読み取った階段をそのまま立てられないとき、ある情報から成り立つ形にして立てる（core/stairPlan.ts）。
+ * そのときは必ずここに出す = 黙って形を変えない・黙って床にしない。
+ *  - 3d-stair-from-upper: 下の階に階段が読めていないので、上の階の図の階段から立てた
+ *  - 3d-stair-direction: 昇り・降りの読みが、階の並びと合わないので、向きを読み替えて立てた
+ *  - 3d-stair-reshaped: 読み取った範囲では段が納まらないので、相手の階の図・階段の区画から成り立つ形に直して立てた
+ *  - 3d-stair-not-built: 成り立つ形が決められず、3D に階段を立てていない
+ * 種類の名前を「stair-」で始めない: 階段の読み取りの自動修正（core/autoFix.ts・stairDiagnosis.ts）と、読み取りの点検の数字は、読み取りそのものの警告だけを数える
+ */
+function checkStairPlan(model: BuildingModel, out: BuildIssue[]) {
+  if ((globalThis as { __NO_STAIR_PLAN_NOTICE?: boolean }).__NO_STAIR_PLAN_NOTICE) return;
+  for (const n of planStairs(model).notes) {
+    const src = model.floors.find((f) => f.level === n.sourceLevel)?.stairs.find((s) => s.id === n.stairId);
+    out.push({
+      id: `bc-${n.stairId}-3d-${n.code}`,
+      kind: `3d-stair-${n.code}`,
+      severity: 'confirm',
+      level: n.sourceLevel,
+      target: { type: 'stair', id: n.stairId, label: '階段' },
+      at: src ? { x: (src.minX + src.maxX) / 2, y: (src.minY + src.maxY) / 2 } : null,
+      title: n.title,
+      reason: n.reason,
+      basis: { type: 'geometry', ref: REF.geometry },
+      confidence: n.code === 'not-built' ? 0.7 : 0.5,
+      advice: n.advice,
+    });
+  }
+}
+
 /** 建築として成り立つかの検証。形は変えない（見つけて返すだけ） */
 export function buildCheck(model: BuildingModel): BuildIssue[] {
   const out: BuildIssue[] = [];
@@ -408,6 +438,7 @@ export function buildCheck(model: BuildingModel): BuildIssue[] {
     checkWallOverlap(f, out);
   }
   checkFloors(model, out);
+  checkStairPlan(model, out);
   checkElevationAgreement(model, out);
   const order: Record<BuildSeverity, number> = { critical: 0, confirm: 1, note: 2 };
   return basementIssueWords(model, out.sort((a, b) => order[a.severity] - order[b.severity] || a.level - b.level || b.confidence - a.confidence));

@@ -9,6 +9,7 @@
  * 単位: 間取りは mm、3D は m（X = x、Z = y、Y が上）。
  */
 import type { BuildingModel } from '../core/types';
+import { planStairs } from '../core/stairPlan';
 import type { BuildingMeta } from './building';
 import type { MeshBuilder } from './meshBuilder';
 
@@ -93,9 +94,10 @@ export function checkBuiltGeometry(model: BuildingModel, built: { mb: MeshBuilde
     if (noDoor.length > Math.max(1, doors.length * 0.3)) out.push({ kind: 'door-missing', level: f.level, detail: `${f.level} 階の戸 ${doors.length} か所のうち ${noDoor.length} か所に 3D の扉がありません` });
   }
   // 4. 階段
+  // 3D で立てる階段（core/stairPlan: 上の階の図から立てた階段・成り立つ形に直した階段も）の範囲を見る
+  const plan = planStairs(model);
   for (const f of floors)
-    for (const s of f.stairs) {
-      if (!s.goesUp) continue;
+    for (const s of plan.stairs.filter((p) => p.level === f.level).map((p) => p.stair)) {
       const cx = ((s.minX + s.maxX) / 2) * MM;
       const cz = ((s.minY + s.maxY) / 2) * MM;
       const y0 = f.elevation * MM;

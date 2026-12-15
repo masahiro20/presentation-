@@ -76,9 +76,16 @@ export class MeshBuilder {
     for (let i = 1; i + 1 < out.length; i++) this.pushTri(key, [out[0], out[i], out[i + 1]], n, uAxis, vAxis);
   }
 
-  /** 凸な立体（頂点と辺）の切り口を多角形で閉じる */
-  private capPolygon(corners: V3[], edges: [number, number][]) {
+  /**
+   * 切り口を、切った部材そのものの素材で閉じる（true の間に作る直方体・円柱）。
+   * 階段の踏板・蹴込み・側板は、白い断面（cut.face）で閉じると「白い塊」に見えて段が読めない。木の小口として見せる
+   */
+  capSelf = false;
+
+  /** 凸な立体（頂点と辺）の切り口を多角形で閉じる。ownKey = capSelf のときに使う、部材の素材 */
+  private capPolygon(corners: V3[], edges: [number, number][], ownKey?: string | null) {
     const clip = this.clip!;
+    const capKey = this.capSelf && ownKey ? ownKey : clip.capKey;
     const fs = corners.map((c) => this.cf(c));
     const pts: V3[] = [];
     for (const [i, j] of edges) {
@@ -96,7 +103,18 @@ export class MeshBuilder {
       return Math.atan2(r.dot(b), r.dot(a));
     };
     pts.sort((p, q) => ang(p) - ang(q));
-    for (let i = 1; i + 1 < pts.length; i++) this.pushTri(clip.capKey, [pts[0], pts[i], pts[i + 1]], n, a, b);
+    for (let i = 1; i + 1 < pts.length; i++) this.pushTri(capKey, [pts[0], pts[i], pts[i + 1]], n, a, b);
+  }
+
+  /**
+   * 凸な立体（頂点と辺）の切り口を閉じる。直方体・円柱のほかの形（多角柱・勾配なりの板）を、面ごとに作った側が呼ぶ。
+   * 切断面が無い・掛からないときは何もしない。切り口の素材は直方体と同じ決まり（capSelf なら key、ほかは切断面の capKey）
+   */
+  capConvex(key: string, corners: V3[], edges: [number, number][]) {
+    if (!this.clip) return;
+    const fs = corners.map((c) => this.cf(c));
+    if (!(fs.some((f) => f > 1e-6) && fs.some((f) => f < -1e-6))) return;
+    this.capPolygon(corners, edges, key);
   }
 
   /** 材料キーの差し替え（家具ごとの素材: 'f.wood' → 'f.wood@dark' など）。null で差し替え無し */
@@ -231,7 +249,7 @@ export class MeshBuilder {
     if (k[4]) this.quad(k[4], c[0], c[3], c[7], c[4], ...end(k[4]));
     // 終端
     if (k[5]) this.quad(k[5], c[2], c[1], c[5], c[6], ...end(k[5]));
-    if (straddles) this.capPolygon(c, BOX_EDGES);
+    if (straddles) this.capPolygon(c, BOX_EDGES, k.find((x) => !!x));
   }
 
   /** 軸平行の直方体（min/max 指定） */
@@ -304,7 +322,7 @@ export class MeshBuilder {
         const j = (i + 1) % seg;
         edges.push([i, j], [seg + i, seg + j], [i, seg + i]);
       }
-      this.capPolygon([...bot, ...top], edges);
+      this.capPolygon([...bot, ...top], edges, key);
     }
   }
 

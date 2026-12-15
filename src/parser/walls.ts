@@ -8,6 +8,7 @@
  * 4. 同一軸上の壁片を結合し、残った隙間を開口部候補とする
  * 5. 壁端部を直交壁へ延長して接合
  */
+import { trimGapToLines } from './thinLines';
 import type { Vec2 } from '../core/types';
 import { mergeIntervals, subtractIntervals, intervalsLength, pointInPolygon } from '../core/geometry';
 
@@ -1074,6 +1075,14 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
         if (ax.openings.some((o) => o.t0 < ge && o.t1 > gs)) continue;
         const op = classifyGap(ax.g, ax.o, ax.d, gs, ge, grp, lines[ax.g], infills);
         if (op.kind !== 'window' || op.confidence < 0.7) continue;
+        // 帯の中の線だけが根拠の「窓」（確信度 0.7）は、線の通っている範囲まで。線が 1 本も無い端（60cm 以上）は壁でも窓でもない
+        // （階段の中の手すりの線を、となりの壁の続きの「窓の壁」と読み、その手前の何も描かれていない通路まで壁でふさいでいた）
+        if (op.confidence <= 0.7 && !(globalThis as { __NO_GAP_TRIM?: boolean }).__NO_GAP_TRIM) {
+          const tr = trimGapToLines(lines[ax.g], ax.o, ax.d, gs, ge);
+          if (!tr) continue;
+          op.t0 = tr[0];
+          op.t1 = tr[1];
+        }
         ax.openings.push(op);
         openings.push(op);
       }

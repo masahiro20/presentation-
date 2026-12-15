@@ -1296,7 +1296,8 @@ function emitSlab(mb: MeshBuilder, key: string, polyMm: { x: number; y: number }
 /** 吹抜に面する壁（片側が吹抜、反対側がホール・LDK など開いた部屋）なら、その縁の落下防止の種類。そうでなければ null */
 export function voidGuardOfWall(f: Floor, w: Wall, spec: BuilderSpec): VoidGuard | null {
   const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
-  if (f.level < 2 || w.exterior || L < 1) return null;
+  // 図面で壁の色に塗られた壁（drawn: 'cut'）は天井までの壁。吹抜の縁でも手すりに置き換えない
+  if (f.level < 2 || w.exterior || L < 1 || w.drawn === 'cut') return null;
   const nx = -(w.b.y - w.a.y) / L;
   const ny = (w.b.x - w.a.x) / L;
   const side = (sign: 1 | -1) => roomAt(f, (w.a.x + w.b.x) / 2 + nx * sign * (w.thickness / 2 + 80), (w.a.y + w.b.y) / 2 + ny * sign * (w.thickness / 2 + 80));
@@ -2025,7 +2026,7 @@ function voidGuardOf(f: Floor, w: Wall, spec: BuilderSpec, rPlus: Room | null | 
   // 図面どおり天井までの壁（以前は吹抜に面する壁をすべて手すりにしていて、洋室の壁が消えて手すりが続いていた）
   const other = voidPlus ? rMinus : rPlus;
   const openSide = !!other && ['hall', 'ldk', 'living', 'dining', 'kitchen', 'stairs', 'entrance', 'other'].includes(other.type);
-  const voidEdge = f.level >= 2 && voidPlus !== voidMinus && !w.exterior && !facesOutdoor && openSide;
+  const voidEdge = f.level >= 2 && voidPlus !== voidMinus && !w.exterior && !facesOutdoor && openSide && w.drawn !== 'cut';
   return voidEdge ? guardKindOf(voidPlus ? rPlus : rMinus, spec) : 'wall';
 }
 

@@ -485,6 +485,8 @@ export class MaterialRegistry {
     // 街並みの庭木（少し明るく黄味のある葉。主役の植栽より淡く）
     set('l.leafCardSoft', leafMat('#6f9450', '#a6c078', 11));
     set('l.soilDark', color('#4a3b2f', 0.95));
+    // 木の足もとの景石（グレー〜濃いグレーの自然石。塗り壁のグレーより一段暗く、青みを持たせない）
+    set('l.rock', M({ pattern: 'plaster', color: '#7e7c77', color2: '#5f5d59', roughness: 0.96, normalStrength: 0.55, tile: 0.5 }));
     // 外構に置く物（車・BBQ・物置・ポスト・庭園灯）
     set('x.carBody', color('#3a3c40', 0.35, 0.6));
     set('x.carGlass', color('#1d2328', 0.1, 0.4));

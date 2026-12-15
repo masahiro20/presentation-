@@ -19,6 +19,13 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import { keyDates, localDate, sunDirectionWorld, sunPosition, sunriseSunset } from './solar';
 
 /** 季節の色（線・点・札）。冬 = 青、春秋 = 緑、夏 = 橙（日影図でよく使う並び）。写真の上でも沈まない中間の明るさ */
+/**
+ * 冬至・春秋分・夏至の弧（太陽の軌跡）と時刻・季節の札を 3D に出すか。
+ * 2026-12-15: 局長のお話「太陽の軌跡は邪魔になってきたので抜いておいて」で外した（方位の輪といまの太陽の印は残す）。
+ * 戻すときはここを true に（日照だけの画面は sunstudy/sunpath.ts も同じ定数を見る）
+ */
+export const SUN_ARCS_IN_3D = false;
+
 export const SEASON_COLORS: Record<'winter' | 'spring' | 'summer', string> = { winter: '#3f8ae0', spring: '#3fa568', summer: '#ee8727' };
 const SEASON_LABEL: Record<'winter' | 'spring' | 'summer', string> = { winter: '冬至', spring: '春分・秋分', summer: '夏至' };
 const NORTH_RED = '#d2493f';
@@ -267,7 +274,7 @@ export class SunDiagram {
     const c = o.center.clone();
     const dirOf = (az: number, el: number) => sunDirectionWorld(az, el, o.northAngleDeg);
 
-    for (const d of keyDates(o.year)) {
+    for (const d of SUN_ARCS_IN_3D ? keyDates(o.year) : []) {
       if (d.id === 'autumn') continue;
       const id = d.id as 'winter' | 'spring' | 'summer';
       const color = SEASON_COLORS[id];

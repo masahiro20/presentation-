@@ -22,13 +22,18 @@ import { buildTerrainMesh, fetchHeightGrid, fetchHorizonProfile, flatGrid, minHe
 import { enToWorld, frameToLocal } from './types';
 import type { EarthErase } from '../sun/googleEarth';
 import { PlacedModel } from './importModel';
-import { applyEarthLook, setEarthErase } from './earth';
+import { applyEarthLook, setEarthCover, setEarthErase } from './earth';
 import type { Neighbor } from './types';
 
-/** 地形・航空写真・周辺建物の取得半径 (m) */
-export const TERRAIN_RADIUS = 320;
-export const AERIAL_RADIUS = 320;
-export const NEIGHBOR_RADIUS = 300;
+/**
+ * 地形・航空写真・周辺建物の取得半径 (m)。
+ * 2026-12-15: 以前の半分に（300〜320 m → 150〜160 m）。読み込みが長く待たされるとのお話。取るタイル・建物の数は約 1/4 になる。
+ * 住宅の日照に効くのは敷地の近く（冬至 8 時の太陽高度 約 10° で、高さ 10 m の家の影は 57 m、25 m の集合住宅で 140 m）。
+ * それより遠い山・丘の陰は、遠方の地平線（±10 km。fetchHorizonProfile）で見ている
+ */
+export const TERRAIN_RADIUS = 160;
+export const AERIAL_RADIUS = 160;
+export const NEIGHBOR_RADIUS = 150;
 
 export interface LoadReport {
   terrain: string;
@@ -317,6 +322,8 @@ export function refreshEarthErase(scene: StudyScene): void {
         })
     : [];
   setEarthErase(scene, [...lastAutoErase, ...drawn]);
+  // 消した所には航空写真をかぶせる（押しつぶした屋根・壁の写真の引き伸ばしを隠す）
+  setEarthCover(scene, study.show.eraseCover ? study.aerial : null);
 }
 
 export function rebuildEnvironment(scene: StudyScene, footprintEN: { e: number; n: number }[] | null) {

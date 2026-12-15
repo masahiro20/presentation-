@@ -624,6 +624,8 @@ export const sunStep: Step = {
         ge.setFrame({ lat, lon, origin: o, east: sc.toWorld(1, 0).sub(o).normalize(), north: sc.toWorld(0, 1).sub(o).normalize() });
         // 隠した建物（敷地内の既存建物を含む）は実写からも消す（足元を押しつぶす）
         ge.setErase(sc.earthEraseList());
+        // 消した所に航空写真をかぶせる（読み込んであれば）
+        ge.setCover(v.userData.earthEraseCover === false ? null : sc.earthCover());
       }
       const d = sunDay();
       const sp = sunPosition(localDate(ui.year, ui.month, ui.day, ui.hour), d.lat, d.lon);
@@ -942,7 +944,6 @@ export const sunStep: Step = {
       'div',
       { class: 'view-tools', style: 'pointer-events:auto' },
       h('button', { class: 'btn', onclick: () => v.flyTo({ pos: c.clone().add(new THREE.Vector3(R * 1.6, R * 1.7, R * 2.1)), target: c.clone().setY(1), fov: 45 }) }, '鳥瞰'),
-      h('button', { class: 'btn', onclick: () => v.flyTo({ pos: c.clone().add(new THREE.Vector3(26, 30, 38)), target: c.clone().setY(2), fov: 45 }) }, '太陽軌道'),
       h('button', { class: 'btn', onclick: () => v.flyTo({ pos: c.clone().add(new THREE.Vector3(0.01, R * 4.2, 0.02)), target: c.clone(), fov: 40 }) }, '真上から'),
       h('button', { class: 'btn', onclick: () => v.flyTo({ pos: c.clone().add(new THREE.Vector3(R * 3.5, R * 2.2, R * 4.5)), target: c.clone(), fov: 45 }) }, '広域'),
       ...v.shots().filter((s) => s.kind === 'interior').slice(0, 5).map((s) => h('button', { class: 'btn', onclick: () => v.flyTo(s.view) }, s.title.replace(/内観パース|[（）]/g, ''))),
@@ -1454,7 +1455,7 @@ export const sunStep: Step = {
 
     // 周辺環境
     /**
-     * 地形（国土地理院の標高タイル ±320 m と遠方 ±10 km の地平線）。右パネルの地形の行に進み具合を出し、失敗したら案内して平らな地面で続ける。
+     * 地形（国土地理院の標高タイル ±160 m と遠方 ±10 km の地平線）。右パネルの地形の行に進み具合を出し、失敗したら案内して平らな地面で続ける。
      * 前の取得が進行中なら中止して置き換える（建設地の変更・微調整の連打）
      */
     let terrainCurrent: AbortController | null = null;
@@ -1664,7 +1665,7 @@ export const sunStep: Step = {
       ...(['showAerial', 'showNeighbors', 'showTerrain', 'showStreets', 'showSunPath'] as const).map((k) =>
         h(
           'label',
-          { class: 'check', ...(k === 'showTerrain' ? { title: '国土地理院の標高データ（1〜10 m メッシュ。地域で最も細かいもの）で敷地のまわり 320 m の起伏を 3D に出し、丘・高台の影と遠くの山並み（±10 km）を部屋の日当たり・日照時間マップに入れます。切ると平らな地面として計算します' } : {}) },
+          { class: 'check', ...(k === 'showTerrain' ? { title: '国土地理院の標高データ（1〜10 m メッシュ。地域で最も細かいもの）で敷地のまわり 160 m の起伏を 3D に出し、丘・高台の影と遠くの山並み（±10 km）を部屋の日当たり・日照時間マップに入れます。切ると平らな地面として計算します' } : {}) },
           (toggleInputs[k] = h('input', {
             type: 'checkbox',
             checked: sc.state[k],
@@ -1681,14 +1682,14 @@ export const sunStep: Step = {
                   sc.buildNeighbors();
                   sc.rebuildStreets();
                 }
-                // 地形に貼る写真は広め（±330 m）に取るので、平らな写真（±220 m）しか無ければ取り直す
+                // 地形に貼る写真は地形の端（±170 m）に合わせて取り直す
                 if (sc.state.showTerrain && sc.state.aerialLoaded) void loadAerial();
                 renderTerrainNote();
               }
               apply(true);
             },
           }) as HTMLInputElement),
-          { showAerial: '航空写真', showNeighbors: '周辺の建物', showTerrain: '地形（国土地理院の標高）', showStreets: '道路・緑地・街路樹（OpenStreetMap）', showSunPath: '太陽の通り道（冬至・春秋分・夏至）' }[k],
+          { showAerial: '航空写真', showNeighbors: '周辺の建物', showTerrain: '地形（国土地理院の標高）', showStreets: '道路・緑地・街路樹（OpenStreetMap）', showSunPath: '方位の輪といまの太陽の位置' }[k],
         ),
       ),
     );
@@ -1698,6 +1699,7 @@ export const sunStep: Step = {
     const earth: GoogleEarthLayer = (v.userData.googleEarth as GoogleEarthLayer | undefined) ?? new GoogleEarthLayer();
     v.userData.googleEarth = earth;
     if (!earth.group.parent) v.groups.context.add(earth.group);
+    if (!earth.coverGroup.parent) v.groups.context.add(earth.coverGroup);
     const earthFrame = (): EarthFrame => {
       const o = sc.toWorld(0, 0);
       const { lat, lon } = siteLatLon(state.site);
@@ -1771,7 +1773,23 @@ export const sunStep: Step = {
       });
     });
     renderEraseList();
-    const eraseBox = h('div', { style: 'display:none' }, drawBtn, drawHint, eraseList);
+    const coverChk = h('input', {
+      type: 'checkbox',
+      checked: v.userData.earthEraseCover !== false,
+      onchange: (e: Event) => {
+        v.userData.earthEraseCover = (e.target as HTMLInputElement).checked;
+        if (v.userData.earthEraseCover && !sc.state.aerialLoaded) void loadAerial().then(() => apply(true));
+        else apply(true);
+      },
+    }) as HTMLInputElement;
+    const eraseBox = h(
+      'div',
+      { style: 'display:none' },
+      drawBtn,
+      drawHint,
+      eraseList,
+      h('label', { class: 'check', style: 'font-size:12px;margin-top:4px', title: '押しつぶした所は、屋根や壁の写真が地面に引き伸ばされて残ります。真上から撮った航空写真を重ねて整えます（Google 実写 3D のとき）' }, coverChk, '消した所に航空写真をかぶせる'),
+    );
     const earthAttr = h('div', { class: 'earth-attr', style: 'display:none' });
     ctx.stage.append(earthAttr);
     const showEarthStatus = (s: EarthStatus) => {
@@ -1858,6 +1876,8 @@ export const sunStep: Step = {
           .sort((a, b) => a - b);
         const groundEllipH = urls && bases.length ? bases[Math.floor(bases.length / 2)] : undefined;
         earth.setErase(sc.earthEraseList());
+        // 消した所にかぶせる航空写真（Google 実写のとき）。まだ読み込んでいなければ読み込む（表示は隠したまま。届いたら apply でかぶせる）
+        if (!urls && v.userData.earthEraseCover !== false && !sc.state.aerialLoaded) void loadAerial().then(() => apply(true));
         await earth.start(key, earthFrame(), earthSitePoly(), { urls, source: urls ? 'plateau' : 'google', groundEllipH });
         if (earth.status.kind === 'error') {
           // 片付け（stop で表示が消える）のあとに、直し方の分かる理由を出し直す
@@ -1894,7 +1914,7 @@ export const sunStep: Step = {
       h('label', { class: 'check', style: 'font-size:12px' }, earthShadow, '実写の建物・樹木の影を落とす'),
       earthStatusEl,
       eraseBox,
-      h('details', { class: 'hint-fold' }, h('summary', null, '周辺の見た目について'), h('p', { class: 'hint' }, '「Google 実写 3D」は Google Earth と同じ写真測量の街並みで、城・タワー・アリーナなどのランドマークや樹木・地形まで再現します。「Google の API キー」の欄にキーが必要です（利用規約により保存・書き出しはできません）。見た目の再現用で、日照時間・日影の数値は、これまでどおり周辺建物（PLATEAU・国土地理院）の形で計算します。'), h('p', { class: 'hint' }, '写真の建物を消すしくみ: 写真は建物と地面がひと続きの面なので、建物を 1 棟だけ抜き出すことはできません。消す建物の足元の範囲を地面の高さまで押しつぶして消します（屋根の写真が地面に平らに残ります）。敷地の中の既存の建物は自動で、周辺の建物は「隠す」と同時に消え、「戻す」で元に戻ります。データに無い建物は「写真の建物を囲んで消す」で消せます。')),
+      h('details', { class: 'hint-fold' }, h('summary', null, '周辺の見た目について'), h('p', { class: 'hint' }, '「Google 実写 3D」は Google Earth と同じ写真測量の街並みで、城・タワー・アリーナなどのランドマークや樹木・地形まで再現します。「Google の API キー」の欄にキーが必要です（利用規約により保存・書き出しはできません）。見た目の再現用で、日照時間・日影の数値は、これまでどおり周辺建物（PLATEAU・国土地理院）の形で計算します。'), h('p', { class: 'hint' }, '写真の建物を消すしくみ: 写真は建物と地面がひと続きの面なので、建物を 1 棟だけ抜き出すことはできません。消す建物の足元の範囲を地面の高さまで押しつぶして消し、その上に真上からの航空写真をかぶせて整えます（「消した所に航空写真をかぶせる」で切り替え）。敷地の中の既存の建物は自動で、周辺の建物は「隠す」と同時に消え、「戻す」で元に戻ります。データに無い建物は「写真の建物を囲んで消す」で消せます。')),
     );
     if (v.userData.googleEarthOn && !earth.active) void setEarth(earthMode);
     else if (earth.active) earth.setFrame(earthFrame());
@@ -3096,7 +3116,7 @@ export const sunStep: Step = {
         },
         /** ワールド XZ の地形の高さ */
         yAt: (x: number, z: number) => sc.terrainYWorld(x, z),
-        /** 方位ごとの仰角（度）: 近くの地形（±320 m の格子）と遠方の地平線（±10 km） */
+        /** 方位ごとの仰角（度）: 近くの地形（±160 m の格子）と遠方の地平線（±10 km） */
         profile: (step = 15) => {
           const t = sc.terrain;
           if (!t) return null;

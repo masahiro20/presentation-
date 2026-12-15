@@ -10,10 +10,10 @@ import { sampleHeight } from '../sunstudy/terrain';
 import type { HeightGrid } from '../sunstudy/types';
 import type { EN } from './align';
 
-/** 地形（標高の格子）を取る半径 (m)。南の丘・高台の学校など、敷地に影を落とし得る範囲 */
-export const TERRAIN_RADIUS_M = 320;
+/** 地形（標高の格子）を取る半径 (m)。南の丘・高台の学校など、敷地に影を落とし得る範囲。2026-12-15: 読み込みを短くするため 320 → 160 に（遠くの山・丘は ±10 km の地平線で見る） */
+export const TERRAIN_RADIUS_M = 160;
 /** 地形を出すときの航空写真の半径 (m)（地形の面に貼る。地形の端まで写真があるように少し広く） */
-export const TERRAIN_AERIAL_RADIUS_M = 330;
+export const TERRAIN_AERIAL_RADIUS_M = 170;
 /** 敷地の縁から、地形の本当の高さにつなぐまでの幅 (m) */
 export const TERRAIN_FLAT_BLEND_M = 8;
 /** まわりの高低差がこれ未満なら「目立つ高低差なし」（注記の文） */
@@ -21,7 +21,7 @@ export const TERRAIN_RELIEF_MIN_M = 3;
 /** まわりの高い所がこれ以上なら、周辺建物を遠く（FAR_NEIGHBOR_RADIUS_M）まで取り、高台の建物を残す */
 export const TERRAIN_FAR_RELIEF_M = 6;
 /** 高台の建物を探す半径 (m)（地形の半径と同じ範囲） */
-export const FAR_NEIGHBOR_RADIUS_M = 320;
+export const FAR_NEIGHBOR_RADIUS_M = 160;
 /** 通常の半径の外の建物を残す条件: 敷地から屋根の最高点を見上げる角度 (度) がこれ以上（冬の朝夕の太陽高度に相当） */
 export const FAR_NEIGHBOR_MIN_DEG = 4;
 /** 敷地の高低差の設定（道路・隣地）が地形より優先される範囲 (m)（敷地の縁からの距離） */

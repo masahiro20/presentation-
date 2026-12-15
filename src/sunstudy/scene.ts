@@ -26,7 +26,7 @@ export interface CameraView {
 }
 
 /** 地形の取得半径 (m)。environment.ts の TERRAIN_RADIUS と同じ値（影のカメラの奥行きに使う） */
-const TERRAIN_RADIUS_M = 260;
+const TERRAIN_RADIUS_M = 180;
 /** カメラを地面からこれ以上は離す (m) */
 const CAMERA_GROUND_CLEARANCE = 1.2;
 
@@ -399,7 +399,7 @@ export class StudyScene {
 
   /**
    * 影のカメラ（平行投影）を現在の太陽方向に合わせる。
-   * 横方向の箱は中心 ± radius。光源は中心から太陽方向へ D = 2·radius + 260（地形の取得半径）離した所に置き、
+   * 横方向の箱は中心 ± radius。光源は中心から太陽方向へ D = 2·radius + 180（地形の取得半径）離した所に置き、
    * near=1、far=D + 2·radius + 300 とすることで、太陽側の遠くて高い周辺建物（地形半径の端まで）も影を落とせる。
    * bias は深度 [0,1] 単位なので、far-near で割ってワールドで約 2cm に保つ。
    */

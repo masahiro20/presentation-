@@ -14,7 +14,8 @@
  * - 画面の左下に Google のロゴ（文字）と著作権表記を出す（利用規約）。
  */
 import * as THREE from 'three';
-import { GoogleEarthLayer, type EarthErase, type EarthFrame, type EarthStatus } from '../sun/googleEarth';
+import { GoogleEarthLayer, type EarthCover, type EarthErase, type EarthFrame, type EarthStatus } from '../sun/googleEarth';
+import type { AerialImage } from './types';
 import { loadPlateauIndex, muniCodesAround } from '../sun/plateau';
 import type { StudyScene } from './scene';
 
@@ -33,12 +34,14 @@ interface EarthCtl {
 
 const KEY = 'earthCtl';
 const ERASE_KEY = 'earthErase';
+const COVER_KEY = 'earthCover';
 
 function ctl(scene: StudyScene): EarthCtl {
   let c = scene.userData[KEY] as EarthCtl | undefined;
   if (c) return c;
   const layer = new GoogleEarthLayer();
   scene.scene.add(layer.group);
+  scene.scene.add(layer.coverGroup);
   const attr = document.createElement('div');
   attr.className = 'earth-attr';
   attr.style.display = 'none';
@@ -116,6 +119,7 @@ export async function setEarthMode(
   c.layer.stop();
   c.mode = mode;
   c.layer.setErase((scene.userData[ERASE_KEY] as EarthErase[] | undefined) ?? []);
+  c.layer.setCover((scene.userData[COVER_KEY] as EarthCover | null | undefined) ?? null);
   if (mode !== 'off') {
     let urls: string[] | undefined;
     // 検証用: window.__earthTilesetUrl があれば Google の代わりにその 3D Tiles を敷く
@@ -132,9 +136,11 @@ export async function setEarthMode(
     }
     // PLATEAU: 周辺の PLATEAU の建物の足元の楕円体高から地面を決める（無ければ目安から測り直す）。Google はタイルの地面を測る
     const plateau = !!urls;
+    // 検証用: window.__earthTilesetAs = 'google' なら、キー無しのタイル（PLATEAU）を Google と同じ扱い（地面の高さにならす・航空写真をかぶせる）で敷く
+    const asGoogle = (globalThis as { __earthTilesetAs?: string }).__earthTilesetAs === 'google';
     await c.layer.start(o.key, studyEarthFrame(o.lat, o.lon), o.sitePoly, {
       urls,
-      source: plateau ? 'plateau' : 'google',
+      source: plateau && !asGoogle ? 'plateau' : 'google',
       groundEllipH: plateau ? o.ground?.ellipH : undefined,
       groundGuess: plateau ? o.ground?.guess : undefined,
     });
@@ -163,6 +169,29 @@ export function setEarthErase(scene: StudyScene, list: EarthErase[]): void {
   scene.userData[ERASE_KEY] = list;
   const c = scene.userData[KEY] as EarthCtl | undefined;
   c?.layer.setErase(list);
+}
+
+/**
+ * 消した所（敷地の範囲・1 棟ずつ消した範囲）にかぶせる航空写真。null で外す。実写を出していないときも覚えておく。
+ * 写真のテクスチャは、同じ画像なら使い回す（環境を作り直すたびに作らない）
+ */
+export function setEarthCover(scene: StudyScene, aerial: AerialImage | null): void {
+  if (!scene.userData) return;
+  const prev = scene.userData[COVER_KEY] as (EarthCover & { canvas?: unknown }) | null | undefined;
+  let next: (EarthCover & { canvas?: unknown }) | null = null;
+  if (aerial && typeof document !== 'undefined') {
+    if (prev && prev.canvas === aerial.canvas && prev.west === aerial.west && prev.east === aerial.east && prev.south === aerial.south && prev.north === aerial.north) next = prev;
+    else {
+      const tex = new THREE.CanvasTexture(aerial.canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 8;
+      next = { tex, west: aerial.west, east: aerial.east, south: aerial.south, north: aerial.north, canvas: aerial.canvas };
+    }
+  }
+  if (prev && prev !== next) prev.tex.dispose();
+  scene.userData[COVER_KEY] = next;
+  const c = scene.userData[KEY] as EarthCtl | undefined;
+  c?.layer.setCover(next);
 }
 
 /**

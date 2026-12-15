@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { textSprite } from '../sun/context';
 import { keyDates, localDate, sunDirectionWorld, sunPosition, sunriseSunset } from '../sun/solar';
+import { SUN_ARCS_IN_3D } from '../sun/sunDiagram';
 import { clearGroup } from './scene';
 
 /** 季節ごとの色 */
@@ -49,7 +50,8 @@ export class SunPath {
     const s = R / 22;
     const c = center.clone();
 
-    for (const d of keyDates(year)) {
+    // 2026-12-15: 冬至・春秋分・夏至の弧（太陽の軌跡）と時刻の札は外した（SUN_ARCS_IN_3D）。方位リングといまの太陽の印だけ出す
+    for (const d of SUN_ARCS_IN_3D ? keyDates(year) : []) {
       if (d.id === 'autumn') continue;
       const color = SUNPATH_COLORS[d.id];
       const rs = sunriseSunset(d.year, d.month, d.day, lat, lon);

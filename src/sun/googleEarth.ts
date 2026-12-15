@@ -75,6 +75,18 @@ export interface EarthErase {
   y?: number;
 }
 
+/**
+ * 消した所にかぶせる航空写真（国土地理院の写真など）。west〜north は写真の範囲（東・北 m）。tex は呼び出し側の持ち物（ここでは捨てない）。
+ * 実写の面を押しつぶすと、屋根・壁の写真が地面に引き伸ばされて残る。真上から撮った航空写真を上に重ねて、見た目を整える
+ */
+export interface EarthCover {
+  tex: THREE.Texture;
+  west: number;
+  east: number;
+  south: number;
+  north: number;
+}
+
 /** 輪郭を重心から外へ d (m) 広げる */
 function growRing(poly: { e: number; n: number }[], d: number): { e: number; n: number }[] {
   const cx = poly.reduce((s, p) => s + p.e, 0) / poly.length;
@@ -86,6 +98,31 @@ function growRing(poly: { e: number; n: number }[], d: number): { e: number; n: 
     return { e: p.e + (dx / l) * d, n: p.n + (dy / l) * d };
   });
 }
+/**
+ * 消した範囲にかぶせる航空写真の面（ワールド座標の平らな多角形。高さ y）。UV は写真の範囲（西→東 = 0→1、南→北 = 0→1）。
+ * 写真の範囲から出る輪郭には作らない（端の色が引き伸ばされる）
+ */
+export function coverGeometry(ring: { e: number; n: number }[], y: number, c: { west: number; east: number; south: number; north: number }, f: Pick<EarthFrame, 'origin' | 'east' | 'north'>): THREE.BufferGeometry | null {
+  const w = c.east - c.west;
+  const hgt = c.north - c.south;
+  if (ring.length < 3 || !(w > 0) || !(hgt > 0)) return null;
+  if (ring.some((p) => p.e < c.west || p.e > c.east || p.n < c.south || p.n > c.north)) return null;
+  const geo = new THREE.ShapeGeometry(new THREE.Shape(ring.map((p) => new THREE.Vector2(p.e, p.n))));
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const uv = geo.attributes.uv as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const e = pos.getX(i);
+    const n = pos.getY(i);
+    uv.setXY(i, (e - c.west) / w, (n - c.south) / hgt);
+    const p = f.origin.clone().addScaledVector(f.east, e).addScaledVector(f.north, n).setY(y);
+    pos.setXYZ(i, p.x, p.y, p.z);
+  }
+  pos.needsUpdate = true;
+  uv.needsUpdate = true;
+  geo.computeBoundingSphere();
+  return geo;
+}
+
 /** 読み込む範囲の半径 (m)。これより遠いタイルは粗いまま（地平線まで細かく読むと重い） */
 const DETAIL_RADIUS = 260;
 
@@ -95,6 +132,8 @@ export type EarthSource = 'google' | 'plateau';
 export class GoogleEarthLayer {
   /** ワールドに置く入れ物（行列で ECEF → 敷地の東北上 → ワールドに変換） */
   readonly group = new THREE.Group();
+  /** 消した所にかぶせる航空写真の入れ物（ワールド座標。group は ECEF の行列を持つので別に置く。呼び出し側がシーンに足す） */
+  readonly coverGroup = new THREE.Group();
   /** 主のタイル（Google 1 つ、PLATEAU は敷地の市区。行列・押しつぶしの基準） */
   private tiles: TilesRenderer | null = null;
   /** PLATEAU で敷地の周りが隣の市区にかかるときの追加のタイル */
@@ -121,6 +160,7 @@ export class GoogleEarthLayer {
   constructor() {
     this.group.name = 'google-earth';
     this.group.matrixAutoUpdate = false;
+    this.coverGroup.name = 'google-earth-cover';
   }
 
   private setStatus(s: EarthStatus) {
@@ -345,18 +385,70 @@ export class GoogleEarthLayer {
     return this.erase.length;
   }
 
+  private cover: EarthCover | null = null;
+  private coverMat: THREE.MeshBasicMaterial | null = null;
+
+  /**
+   * 消した所（敷地の範囲・1 棟ずつ消した範囲）に航空写真をかぶせる。null で外す。
+   * Google の実写だけ（PLATEAU は建物を地面の下に沈めるので、もともと地形の航空写真が見えている）
+   */
+  setCover(c: EarthCover | null) {
+    const same = (a: EarthCover | null, b: EarthCover | null) => a === b || (!!a && !!b && a.tex === b.tex && a.west === b.west && a.east === b.east && a.south === b.south && a.north === b.north);
+    if (same(c, this.cover)) return;
+    this.cover = c;
+    this.rebuildCover();
+    this.onChange?.();
+  }
+
+  get coverCount(): number {
+    return this.coverGroup.children.length;
+  }
+
+  private clearCover() {
+    for (const o of this.coverGroup.children) (o as THREE.Mesh).geometry.dispose();
+    this.coverGroup.clear();
+  }
+
+  private rebuildCover() {
+    this.clearCover();
+    const c = this.cover;
+    const f = this.frame;
+    if (!c || !f || !this.tiles || this.source !== 'google') return;
+    if (!this.coverMat || this.coverMat.map !== c.tex) {
+      this.coverMat?.dispose();
+      // 写真のまま（照明なし。実写のタイルと同じ）。深さは書かない: 影だけ描く面（日照だけの画面）が、押しつぶした実写の面と同じように上へ重なる
+      this.coverMat = new THREE.MeshBasicMaterial({ map: c.tex, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -6 });
+    }
+    for (const it of this.shapeItems()) {
+      const geo = coverGeometry(it.ring, it.y + 0.06, c, f);
+      if (!geo) continue;
+      const mesh = new THREE.Mesh(geo, this.coverMat);
+      mesh.name = 'earth-cover';
+      // 実写のタイル（不透明）のあとに描く（深さを書かないので、先に描くとタイルに上書きされる）
+      mesh.renderOrder = 1;
+      this.coverGroup.add(mesh);
+    }
+  }
+
+  /** 押しつぶす範囲（敷地 + 1 棟ずつ消す範囲。余白つき）と、その地面の高さ */
+  private shapeItems(): { ring: { e: number; n: number }[]; y: number }[] {
+    const items: { ring: { e: number; n: number }[]; y: number }[] = [];
+    if (this.shapePoly && this.shapePoly.length >= 3) items.push({ ring: growRing(this.shapePoly, SITE_MARGIN), y: 0 });
+    for (const r of this.erase) items.push({ ring: growRing(r.ring, this.source === 'plateau' ? ERASE_MARGIN_PLATEAU : ERASE_MARGIN), y: r.y ?? 0 });
+    return items;
+  }
+
   private rebuildShapes() {
     for (const s of this.shapes) s.fl.deleteShape(s.mesh);
     this.shapes = [];
     for (const g of this.shapeGeos) g.dispose();
     this.shapeGeos = [];
+    this.rebuildCover();
     if (!this.tiles || !this.flatten || !this.frame) return;
     const f = this.frame;
     // PLATEAU は地面が無いので、地面（地形の写真）の下に沈めて消す。Google は地面もひと続きなので地面の高さにならす
     const off = this.source === 'plateau' ? -4 : 0.02;
-    const items: { ring: { e: number; n: number }[]; y: number }[] = [];
-    if (this.shapePoly && this.shapePoly.length >= 3) items.push({ ring: growRing(this.shapePoly, SITE_MARGIN), y: 0 });
-    for (const r of this.erase) items.push({ ring: growRing(r.ring, this.source === 'plateau' ? ERASE_MARGIN_PLATEAU : ERASE_MARGIN), y: r.y ?? 0 });
+    const items = this.shapeItems();
     if (!items.length) return;
     // ワールドの多角形 → タイルの座標（ECEF）
     const inv = this.group.matrix.clone().invert();
@@ -449,6 +541,7 @@ export class GoogleEarthLayer {
     this.shapes = [];
     for (const g of this.shapeGeos) g.dispose();
     this.shapeGeos = [];
+    this.clearCover();
     this.draco?.dispose();
     this.draco = null;
     this.tiles = null;

@@ -1174,6 +1174,12 @@ export class SunContext {
     ];
   }
 
+  /** 実写 3D で消した所にかぶせる航空写真（読み込んであれば。東・北 m の範囲とテクスチャ） */
+  earthCover(): { tex: THREE.Texture; west: number; east: number; south: number; north: number } | null {
+    const ai = this.aerialInfo;
+    return ai && this.state.aerialLoaded ? { tex: ai.tex, west: ai.west, east: ai.east, south: ai.south, north: ai.north } : null;
+  }
+
   /** 隠した建物（今の一覧の中）。mode を渡すとその隠し方の建物だけ */
   hiddenList(mode?: HideMode): NeighborBuilding[] {
     return this.state.neighbors.filter((b) => b.hidden && this.isActive(b) && (!mode || this.hideModeOf(b) === mode));

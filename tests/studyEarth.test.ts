@@ -88,3 +88,44 @@ describe('日照だけの実写 3D: 1 棟ずつ消す', () => {
     expect(study.earthErase[0][1].lon).toBeCloseTo(ring[1].lon, 9);
   });
 });
+
+describe('実写 3D で消した所にかぶせる航空写真', () => {
+  const f = studyEarthFrame(35, 137);
+  const photo = { west: -100, east: 100, south: -50, north: 150 };
+  it('輪郭の形の平らな面を地面の高さに作り、写真の同じ場所を貼る（西→東・南→北 = 0→1）', async () => {
+    const { coverGeometry } = await import('../src/sun/googleEarth');
+    const geo = coverGeometry([{ e: 0, n: 0 }, { e: 20, n: 0 }, { e: 20, n: 10 }, { e: 0, n: 10 }], 1.5, photo, f)!;
+    expect(geo).not.toBeNull();
+    const pos = geo.attributes.position;
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      // 東 = +x、北 = -z、高さは一定
+      expect(pos.getY(i)).toBeCloseTo(1.5, 6);
+      const e = pos.getX(i);
+      const n = -pos.getZ(i);
+      expect(uv.getX(i)).toBeCloseTo((e + 100) / 200, 6);
+      expect(uv.getY(i)).toBeCloseTo((n + 50) / 200, 6);
+    }
+    geo.computeBoundingBox();
+    expect(geo.boundingBox!.max.x - geo.boundingBox!.min.x).toBeCloseTo(20, 6);
+    expect(geo.boundingBox!.max.z - geo.boundingBox!.min.z).toBeCloseTo(10, 6);
+  });
+  it('写真の範囲から出る輪郭にはかぶせない（端の色を引き伸ばさない）', async () => {
+    const { coverGeometry } = await import('../src/sun/googleEarth');
+    expect(coverGeometry([{ e: 90, n: 0 }, { e: 120, n: 0 }, { e: 120, n: 10 }], 0, photo, f)).toBeNull();
+    expect(coverGeometry([{ e: 0, n: 0 }, { e: 1, n: 0 }], 0, photo, f)).toBeNull();
+  });
+});
+
+describe('日照だけ: 周辺環境の読み込み範囲と太陽の軌跡', () => {
+  it('読み込みは敷地のまわり 150〜160 m（以前の半分）', async () => {
+    const env = await import('../src/sunstudy/environment');
+    expect(env.NEIGHBOR_RADIUS).toBe(150);
+    expect(env.TERRAIN_RADIUS).toBe(160);
+    expect(env.AERIAL_RADIUS).toBe(160);
+  });
+  it('3D の太陽の軌跡（季節の弧・時刻の印）は出さない。方位の輪と太陽の印は残す', async () => {
+    const { SUN_ARCS_IN_3D } = await import('../src/sun/sunDiagram');
+    expect(SUN_ARCS_IN_3D).toBe(false);
+  });
+});

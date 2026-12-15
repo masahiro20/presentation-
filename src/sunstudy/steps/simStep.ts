@@ -478,7 +478,6 @@ export const simStep: StudyStep = {
       ['south', '南から'],
       ['east', '東から'],
       ['west', '西から'],
-      ['orbit', '太陽軌道'],
       ['wide', '広域'],
     ];
     const views = h('div', { class: 'view-tools' }, ...viewDefs.map(([k, l]) => h('button', { class: 'btn', onclick: () => fly(k) }, l)), presentBtn);
@@ -692,12 +691,22 @@ export const simStep: StudyStep = {
       });
       disposers.push(() => stopDraw?.());
       renderEraseList();
+      const coverChk = h('input', {
+        type: 'checkbox',
+        checked: study.show.eraseCover,
+        onchange: (e: Event) => {
+          study.show.eraseCover = (e.target as HTMLInputElement).checked;
+          refreshEarthErase(scene);
+          scene.invalidate();
+        },
+      }) as HTMLInputElement;
       const eraseBox = h(
         'div',
         { style: 'display:none' },
         drawBtn,
         drawHint,
         eraseList,
+        h('label', { class: 'check', style: 'font-size:12px;margin-top:4px', title: '押しつぶした所は、屋根や壁の写真が地面に引き伸ばされて残ります。真上から撮った航空写真を重ねて整えます（Google 実写 3D のとき）' }, coverChk, '消した所に航空写真をかぶせる'),
       );
       const keyIn = h('input', { type: 'password', placeholder: 'Google Maps API キー（Map Tiles API を有効にしたもの）', autocomplete: 'off', value: storedKey(), style: 'width:100%' }) as HTMLInputElement;
       const keyRow = h('div', { class: 'field', style: 'margin:4px 0 0;display:none' }, keyIn);
@@ -759,7 +768,7 @@ export const simStep: StudyStep = {
         keyRow,
         status,
         eraseBox,
-        h('details', { class: 'hint-fold' }, h('summary', { class: 'hint', style: 'cursor:pointer' }, '周辺の見た目について'), h('p', { class: 'hint' }, '「Google 実写 3D」は Google Earth と同じ写真測量の街並みで、家・樹木・塀・地形まで写真のとおりに出ます。Google Cloud で「Map Tiles API」を有効にした API キーが要ります（無料枠を超えると課金）。「PLATEAU 写真付き 3D」は国の 3D 都市モデルで、キーは要りませんが、写真付きの建物があるのは一部の市区です。どちらも見た目の再現用で、利用規約により保存・書き出しはできません。日照時間・日影図の数値は、周辺建物（PLATEAU・国土地理院）の形で計算します。'), h('p', { class: 'hint' }, '写真の建物を消すしくみ: 写真は建物と地面がひと続きの面なので、建物を 1 棟だけ抜き出すことはできません。消す建物の足元の範囲を地面の高さまで押しつぶして消します（Google は屋根の写真が地面に平らに残ります。PLATEAU は地面の下に沈めます）。敷地の中の既存の建物は自動で、周辺の建物は「隠す」と同時に消え、「戻す」で元に戻ります。データに無い建物は「写真の建物を囲んで消す」で消せます。')),
+        h('details', { class: 'hint-fold' }, h('summary', { class: 'hint', style: 'cursor:pointer' }, '周辺の見た目について'), h('p', { class: 'hint' }, '「Google 実写 3D」は Google Earth と同じ写真測量の街並みで、家・樹木・塀・地形まで写真のとおりに出ます。Google Cloud で「Map Tiles API」を有効にした API キーが要ります（無料枠を超えると課金）。「PLATEAU 写真付き 3D」は国の 3D 都市モデルで、キーは要りませんが、写真付きの建物があるのは一部の市区です。どちらも見た目の再現用で、利用規約により保存・書き出しはできません。日照時間・日影図の数値は、周辺建物（PLATEAU・国土地理院）の形で計算します。'), h('p', { class: 'hint' }, '写真の建物を消すしくみ: 写真は建物と地面がひと続きの面なので、建物を 1 棟だけ抜き出すことはできません。消す建物の足元の範囲を地面の高さまで押しつぶして消します（Google は屋根の写真が地面に引き伸ばされて残るので、その上に真上からの航空写真をかぶせて整えます。PLATEAU は地面の下に沈めます）。敷地の中の既存の建物は自動で、周辺の建物は「隠す」と同時に消え、「戻す」で元に戻ります。データに無い建物は「写真の建物を囲んで消す」で消せます。')),
       );
     };
 
@@ -786,7 +795,7 @@ export const simStep: StudyStep = {
         '表示',
         showCheck('aerial', '航空写真（地面に貼る）', () => rebuildEnv()),
         neighborsCheck,
-        showCheck('sunPath', '太陽の通り道と方位リング'),
+        showCheck('sunPath', '方位の輪といまの太陽の位置'),
         showCheck('site', '敷地の輪郭'),
         showCheck('points', '測定点'),
         h(

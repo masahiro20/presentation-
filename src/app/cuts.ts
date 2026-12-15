@@ -14,7 +14,8 @@ import { progressModal, toast, download } from './dom';
 import type { Shot } from '../scene/shots';
 import { renderStudio } from '../scene/studio';
 import { exteriorById, interiorById, type TimeOfDay } from '../styles/presets';
-import { selectedProduct, stairBuildOf, type Product } from '../coordinate/catalog';
+import { interiorFor, selectedProduct, stairBuildOf, stylesFor, type Product } from '../coordinate/catalog';
+import { baseboardLook, cupboardLook, interiorLock, sameLook, swatch } from './cutWords';
 import { categoryById } from '../coordinate/decisions';
 import { boardEntries, renderMaterialBoard } from './materialBoard';
 import { librarySample } from '../coordinate/samples';
@@ -85,8 +86,12 @@ function dataUrlToBytes(url: string): Uint8Array {
 }
 
 // ---- 説明文 ----
-// 画像生成 AI に渡す素材の言葉は、3D の色コード（#8f8e8a）ではなく、コーディネートで選んだ実在の商品（メーカー・商品名・色）で書く。
-// 英語は商品名だけでは伝わらないので、商品ごとの「見た目の言葉」（LOOK）を添える
+// 画像生成 AI に渡す素材の言葉は、コーディネートで選んだ実在の商品（メーカー・商品名・色）で書く。
+// 英語は商品名だけでは伝わらないので、商品ごとの「見た目の言葉」（LOOK）を添える。
+// そのうえで内観は、写真仕上げが設計を変えないよう、3D の素材の色（#rrggbb と色の言葉）・巾木・天井の器具・小物を
+// 1 つずつ固定する文を最後に足す（cutWords.ts の interiorLock。STYLE 8 章）。
+// 背面収納（cup.）と巾木（bb.）は、3D の形と同じ言い方に書き分ける（以前は、腰カウンターだけの背面にも「吊戸あり」、
+// 巾木は「薄く描く」と書いていて、仕上げで吊戸と巾木が足されていた）
 const LOOK_EN: [RegExp, string][] = [
   [/^ext\.jp\./, 'Jolypat fine-textured mineral plaster render, matte, hand-troweled "Meteor" finish'],
   [/^ext\.sto\./, 'Sto fine-grained mineral plaster render, matte, hand-troweled "Meteor" finish'],
@@ -115,15 +120,12 @@ const LOOK_EN: [RegExp, string][] = [
   [/^door\.kamiya\.glass/, 'full-height frameless glass door with a slim black frame'],
   [/^door\.kamiya|^door\.lixil|^door\.panasonic/, 'full-height flush interior door without casing, same color as the wall'],
   [/^door\.custom/, 'custom oak veneer door, flush, no casing'],
-  [/^bb\./, 'very thin baseboard, almost invisible'],
   // 階段はつくり（品目）だけを書く。手すりは別（こだわりの参考資料で決めていなければ、標準のアイアン: STAIR_RAIL_DEFAULT_EN）
   [/^stair\.steel/, 'open-riser steel stair: thick timber treads between two slim black steel plate side stringers'],
   [/^stair\.wood/, 'open-riser wooden stair: thick timber treads between two black-painted wooden side stringers'],
   [/^stair\.box/, 'closed-riser boxed wooden stair: oak treads with risers, enclosed underneath'],
   [/^stair\.cantilever/, 'cantilevered stair: thick oak treads projecting from the wall, no visible stringer'],
   [/^kit\.|^kitchen/, 'minimal flat-front kitchen with a thin counter, no visible handles, integrated hood'],
-  [/^cup\./, 'matching flat-front back cabinets with floating wall units'],
-  [/^pend\.none/, 'no pendant light above the dining table (recessed downlights only; do not add a pendant)'],
   [/^pend\.ph5/, 'Louis Poulsen PH5 pendant above the dining table'],
   [/^pend\.dome/, 'black dome pendant above the dining table'],
   [/^pend\.globes/, 'cluster of small frosted glass globe pendants above the dining table'],
@@ -143,8 +145,20 @@ function partWords(catId: string): { ja: string; en: string } | null {
   const p = selectedProduct(cat, state.design);
   if (/\.none$/.test(p.id)) return null;
   const maker = p.maker && p.maker !== '—' ? `${p.maker} ` : '';
-  const ja = `${maker}${p.name}${p.color ? `（${p.color}）` : ''}`;
-  const en = `${maker}${p.name}${p.color ? ` [${p.color}]` : ''} — ${lookEn(p)}`;
+  // 背面収納・巾木は 3D の形と同じ言い方に（吊戸の有無・巾木を見せるか）
+  const shape = catId === 'cupboard' ? cupboardLook(interiorFor(state.design).vocab?.cupboard ?? 'counter') : catId === 'baseboard' ? baseboardLook(!!state.design.finishes?.baseboard) : null;
+  // 巾木を選んでいないときは、商品名を出さない（既定の商品名を書くと、仕上げで巾木が描かれる）
+  if (catId === 'baseboard' && !state.design.finishes?.baseboard) return shape;
+  // 床・壁・天井をコーディネートで選んでいないとき、3D はテイストの素材のまま。既定の商品（オークの床・白いクロス）が
+  // それと違う見た目なら、商品名を書かずに 3D の素材の言葉で書く（タイルの床・濃い塗り壁のテイストで「オークの床・白い壁」と書いていた）
+  if ((catId === 'floor' || catId === 'wall' || catId === 'ceiling') && !state.design.finishes?.[catId] && p.apply) {
+    const now = interiorFor(state.design)[catId];
+    const withDefault = stylesFor(state.design);
+    p.apply(withDefault);
+    if (!sameLook(now, withDefault.int[catId])) return swatch(now);
+  }
+  const ja = `${maker}${p.name}${p.color ? `（${p.color}）` : ''}${shape ? ` — ${shape.ja}` : ''}`;
+  const en = `${maker}${p.name}${p.color ? ` [${p.color}]` : ''} — ${shape ? shape.en : lookEn(p)}`;
   return { ja, en };
 }
 /** @param tail 部位ごとに、言葉の後ろへ足すもの（階段の手すりなど） */
@@ -263,8 +277,21 @@ function cutPromptBase(shot: Shot, index: number): { ja: string; en: string } {
     const lookHere = fs.level != null ? stairLookAt(notes, fs.level) ?? stairLookAt(notes, fs.level - 1) : stairLookAt(allStairs, 1);
     const build = stairBuildOf(state.design);
     const tail = { stair: { ja: `、${stairTailText(lookHere, 'ja', build)}`, en: `, ${stairTailText(lookHere, 'en', build)}` } };
-    const ja = `${common.ja}\n内観: ${name}。${list(partsShown, 'ja', tail)}。建具は${spec.doors.fullHeight ? '天井までのフルハイト・枠無し' : '標準の枠付き'}、窓は${spec.windows.interiorReveal === 'plaster' ? '塗り回しのステルス枠' : '標準の枠'}。テイスト「${int.name}」: ${int.catch}。時間帯は${TOD_JA[tod]}。写真のような柔らかい自然光、レンズ 20〜24mm 相当の広角、建築写真の垂直線は垂直のまま、窓の外は明るく白飛びさせず緑と空を薄く見せる。${spec.drapes ? '' : '窓にカーテン・ブラインドは付けない（黒い細枠のガラス越しに、庭の木と空を見せる）。'}室内の戸は閉じたまま、小物は増やさない（枝もの・本・器くらい）。影になる所は暗いままにして、陰影を残す（部屋全体を均一に明るくしない）。`;
-    const en = `${common.en}\nInterior: ${room?.name ?? shot.title}. ${list(partsShown, 'en', tail)}. Doors are ${spec.doors.fullHeight ? 'full-height and frameless' : 'standard with casing'}; window reveals are ${spec.windows.interiorReveal === 'plaster' ? 'plastered (no visible frame)' : 'standard'}. Style: ${int.name}. Lighting: ${TOD_EN[tod]}. Photorealistic architectural interior photography, 20–24 mm lens, vertical lines kept vertical, soft natural light with gentle contact shadows, exterior through the windows slightly bright with greenery and sky, not blown out.${spec.drapes ? '' : ' No curtains or blinds on the windows (clear glass in thin black frames, with the garden trees and sky visible).'} Keep interior doors closed and do not add clutter (a branch in a vase, a few books at most). Keep shaded areas dark and preserve natural contrast; do not brighten the room evenly.`;
+    // 写真仕上げが設計を変えないよう、色・巾木・天井の器具・小物を 1 つずつ固定する文（3D の素材の色から）
+    const lock = interiorLock({
+      int: interiorFor(state.design),
+      doorColor: state.design.specPatch?.doorColor ?? (state.design.finishes?.door ? 'preset' : undefined),
+      tod,
+      ldk: ldk && !wet,
+      wet,
+      floor: !wet && room?.type !== 'japanese' && room?.type !== 'entrance',
+      stair: partsShown.some(([id]) => id === 'stair'),
+      stairBuild: build,
+      stairLook: lookHere,
+      baseboardChosen: !!state.design.finishes?.baseboard,
+    });
+    const ja = `${common.ja}\n内観: ${name}。${list(partsShown, 'ja', tail)}。建具は${spec.doors.fullHeight ? '天井までのフルハイト・枠無し' : '標準の枠付き'}、窓は${spec.windows.interiorReveal === 'plaster' ? '塗り回しのステルス枠' : '標準の枠'}。テイスト「${int.name}」: ${int.catch}。時間帯は${TOD_JA[tod]}。写真のような柔らかい自然光、レンズ 20〜24mm 相当の広角、建築写真の垂直線は垂直のまま、窓の外は明るく白飛びさせず緑と空を薄く見せる。${spec.drapes ? '' : '窓にカーテン・ブラインドは付けない（黒い細枠のガラス越しに、庭の木と空を見せる）。'}室内の戸は閉じたまま、小物は増やさない（下絵に無い物は置かない）。影になる所は暗いままにして、陰影を残す（部屋全体を均一に明るくしない）。\n${lock.ja}`;
+    const en = `${common.en}\nInterior: ${room?.name ?? shot.title}. ${list(partsShown, 'en', tail)}. Doors are ${spec.doors.fullHeight ? 'full-height and frameless' : 'standard with casing'}; window reveals are ${spec.windows.interiorReveal === 'plaster' ? 'plastered (no visible frame)' : 'standard'}. Style: ${int.name}. Lighting: ${TOD_EN[tod]}. Photorealistic architectural interior photography, 20–24 mm lens, vertical lines kept vertical, soft natural light with gentle contact shadows, exterior through the windows slightly bright with greenery and sky, not blown out.${spec.drapes ? '' : ' No curtains or blinds on the windows (clear glass in thin black frames, with the garden trees and sky visible).'} Keep interior doors closed and do not add clutter (nothing that is not in the image). Keep shaded areas dark and preserve natural contrast; do not brighten the room evenly.\n${lock.en}`;
     return { ja, en };
   }
   if (shot.kind === 'cutaway') {

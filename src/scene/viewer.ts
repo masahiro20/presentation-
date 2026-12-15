@@ -15,7 +15,7 @@ import type { BuildingModel, Room } from '../core/types';
 import { buildBuilding, CUT_HEIGHT, MM, type BuildingMeta, type DoorInfo, type RoomInfo } from './building';
 import { MeshBuilder, topClip, verticalClip } from './meshBuilder';
 import { buildRoofs, type RoofInfo } from './roof';
-import { buildFurniture, setKitchenFinish, setFurnitureLighting, setFurnitureVocab, type LightPoint, type Footprint } from './furniture';
+import { accentHintsOf, buildFurniture, setKitchenFinish, setFurnitureLighting, setFurnitureVocab, type LightPoint, type Footprint } from './furniture';
 import { contactShadows } from './contactShadow';
 import { placeModels } from './models';
 import { distantTreeBand } from './distant';
@@ -38,6 +38,14 @@ import { resolveSpec } from '../styles/spec';
 
 /** 建築パース用カメラ: レンズシフトで縦線を垂直に保つ */
 /** 暗い色か（キッチンの扉の色でレンジフードをシルバー／ブラックに振り分ける） */
+/**
+ * 軒天を木の板にするか: 軒の出が 600 以上で、軒天の仕上げを選んでいないとき（御社の外観: 深い軒の軒天は木。
+ * 軒 100 の箱型は、外壁と同じ色の塗りのまま。選んだ仕上げがあればそれを使う）
+ */
+function soffitWoodOf(design: DesignOptions): boolean {
+  return (design.eaves ?? exteriorFor(design).roof.eaves) >= 600 && !design.finishes?.soffit;
+}
+
 function isDarkColor(hex: string): boolean {
   const c = new THREE.Color(hex);
   // 御社の事例: グレーの扉はフードも黒。明るいグレージュ（モルタライト）・白系の扉は、ステンレス・白のフード
@@ -277,6 +285,8 @@ export class Viewer {
   /** 切断表示（輪切り／断面）の状態（null = 通常表示） */
   private cut: CutSpec | null = null;
   private cutBuilt: { key: string } | null = null;
+  /** 家全体の家具から決めたこと（輪切り・断面でも同じにする）: 大きい鉢を置く部屋と、アクセントの壁の手掛かり（テレビの位置） */
+  private furPlan: { potRoom: string | null; accentHints: { level: number; x: number; y: number }[] } | null = null;
   /** 輪切り模型の部屋名タグ */
   private roomLabels = true;
   /** 歩行の速度（慣性付き）と、ホイール操作で残っている前進量 */
@@ -842,7 +852,7 @@ export class Viewer {
     this.bounce.position.set(0, -1, 0);
     this.scene.add(this.sun, this.sun.target, this.hemi, this.bounce);
 
-    this.registry = new MaterialRegistry(exteriorFor(design), interiorFor(design), { night: design.timeOfDay === 'night', evening: design.timeOfDay === 'evening', clay: design.clay, townLook: design.townLook });
+    this.registry = new MaterialRegistry(exteriorFor(design), interiorFor(design), { night: design.timeOfDay === 'night', evening: design.timeOfDay === 'evening', clay: design.clay, townLook: design.townLook, soffitWood: soffitWoodOf(design) });
     // 実写の空は、図面を読んでいる間に先に読み込んでおく（外観が立ち上がった最初のコマから雲のある空にする）
     void loadHdri(design.timeOfDay);
     // 実写テクスチャを読み込んだら、マテリアルを作り直して差し替える
@@ -1367,7 +1377,7 @@ export class Viewer {
     // 上向きの面（床・家具の天板）か家具の面。下向きの面（天井）は飛ばす
     const h = hits.find((x) => {
       const k = String(x.object.userData.matKey ?? '');
-      if (k.startsWith('ext.glass') || k.startsWith('int.ceiling') || k === 'ext.soffit') return false;
+      if (k.startsWith('ext.glass') || k.startsWith('int.ceiling') || k.startsWith('ext.soffit') || k === 'ext.canopy:soffit') return false;
       return true;
     });
     if (h) return h.point.clone();
@@ -1439,6 +1449,8 @@ export class Viewer {
     setFurnitureVocab(interiorFor(this.design));
     setFurnitureLighting({ indirect: resolveSpec(this.design.specId, this.design.specPatch).indirectLighting });
     const fur = buildFurniture(model);
+    // 鉢を置く部屋は覚え直す。アクセントの壁は建物の形の側なので、次に建物を作り直すとき（setModel）に、テレビの位置へ合わせる
+    this.furPlan = { potRoom: fur.potRoom, accentHints: this.furPlan?.accentHints ?? [] };
     this.groups.furniture.add(fur.mb.build(resolve, { name: 'furniture' }));
     this.groups.furniture.add(contactShadows(fur.occupancy));
     const gen = ++this.modelGen;
@@ -2313,7 +2325,13 @@ export class Viewer {
     // 天井高の上書き（仕様の調整）
     const ch = this.design.specPatch?.ceilingHeight;
     if (ch) for (const f of model.floors) f.ceilingHeight = Math.min(ch, f.height - 200);
-    const { mb, meta } = buildBuilding(model, { exterior: ext, spec: resolveSpec(this.design.specId, this.design.specPatch), stairBuild: stairBuildOf(this.design), stairStringer: stairStringerOf(this.design), woodTrim: woodTrimOf(this.design) });
+    // 家具を先に置く: アクセントの壁（1 室 1 面）は、テレビを置いた壁を先に選ぶ（建物より前に、家具の位置が要る）
+    setKitchenFinish({ dark: isDarkColor(interiorFor(this.design).furniture.cabinet.color) });
+    setFurnitureVocab(interiorFor(this.design));
+    setFurnitureLighting({ indirect: resolveSpec(this.design.specId, this.design.specPatch).indirectLighting });
+    const fur = buildFurniture(model);
+    this.furPlan = { potRoom: fur.potRoom, accentHints: accentHintsOf(fur.items) };
+    const { mb, meta } = buildBuilding(model, { accentHints: this.furPlan.accentHints, exterior: ext, spec: resolveSpec(this.design.specId, this.design.specPatch), stairBuild: stairBuildOf(this.design), stairStringer: stairStringerOf(this.design), woodTrim: woodTrimOf(this.design) });
     const resolve = (k: string) => this.registry.get(k);
     this.groups.building.add(mb.build(resolve, { name: 'building' }));
     // 扉は独立した部品にして、ウォークスルーで開閉できるようにする
@@ -2336,10 +2354,6 @@ export class Viewer {
     this.groups.roof.add(roof.mb.build(resolve, { name: 'roof' }));
     this.edgeLines = [];
     this.rebuildEdges([this.groups.building, this.groups.roof]);
-    setKitchenFinish({ dark: isDarkColor(interiorFor(this.design).furniture.cabinet.color) });
-    setFurnitureVocab(interiorFor(this.design));
-    setFurnitureLighting({ indirect: resolveSpec(this.design.specId, this.design.specPatch).indirectLighting });
-    const fur = buildFurniture(model);
     this.groups.furniture.add(fur.mb.build(resolve, { name: 'furniture' }));
     this.groups.furniture.add(contactShadows(fur.occupancy));
     // 実物のモデル（観葉植物・ラウンジチェア）は読み込み後に追加
@@ -2561,6 +2575,7 @@ export class Viewer {
       evening: design.timeOfDay === 'evening',
       clay: design.clay,
       townLook: this.realTown ? 'color' : design.townLook,
+      soffitWood: soffitWoodOf(design),
     });
     if (!this.state) return;
     const ext = exteriorFor(design);
@@ -3457,6 +3472,7 @@ export class Viewer {
         const cutY = f ? f.elevation * MM + CUT_HEIGHT : 0;
         const clip = sec ? verticalClip(sec.nx, sec.nz, sec.d) : topClip(cutY);
         const { mb, meta } = buildBuilding(model, {
+          accentHints: this.furPlan?.accentHints,
           exterior: ext,
           spec: resolveSpec(this.design.specId, this.design.specPatch),
           stairBuild: stairBuildOf(this.design),
@@ -3516,7 +3532,7 @@ export class Viewer {
           setKitchenFinish({ dark: isDarkColor(interiorFor(this.design).furniture.cabinet.color) });
     setFurnitureVocab(interiorFor(this.design));
     setFurnitureLighting({ indirect: resolveSpec(this.design.specId, this.design.specPatch).indirectLighting });
-          const fur = buildFurniture(model, { cut: f ? { level: level!, y: cutY } : undefined, clip: sec ? clip : undefined });
+          const fur = buildFurniture(model, { cut: f ? { level: level!, y: cutY } : undefined, clip: sec ? clip : undefined, potRoom: this.furPlan?.potRoom });
           this.groups.cut.add(fur.mb.build(resolve, { name: 'cut-furniture' }));
           if (f) this.groups.cut.add(contactShadows(fur.occupancy, new Set(f.rooms.map((r) => r.id))));
           const gen = this.modelGen;

@@ -108,7 +108,8 @@ describe('吹抜の下（天井の無い所）に照明を付けない', () => {
   it('1 階のダウンライトは、2 階が吹抜の範囲（x > 4m）には無い', () => {
     const pts = points();
     // 1 階の天井の高さ（床 0.5 + 天井 2.4 = 2.9m 付近）の器具
-    const lamps = (pts['f.downlight'] ?? []).filter((v) => v.y > 2.8 && v.y < 3.0);
+    // 2026-12-15: LDK の器具は鍵に「:main」が付く（昼・朝は材料の側で見せない。STYLE 8 章）。位置の決まりは前と同じ
+    const lamps = [...(pts['f.downlight'] ?? []), ...(pts['f.downlight:main'] ?? [])].filter((v) => v.y > 2.8 && v.y < 3.0);
     expect(lamps.length).toBeGreaterThan(0);
     expect(Math.max(...lamps.map((v) => v.x))).toBeLessThan(4.0);
   });

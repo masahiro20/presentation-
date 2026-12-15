@@ -37,7 +37,17 @@ export interface BuildOptions {
   cut?: { level: number; height?: number };
   /** 断面: 任意の切断面（鉛直の面など）。cut より優先 */
   clip?: ClipPlane;
+  /**
+   * アクセントの壁の手掛かり（mm）: テレビを置く位置。LDK・居間のアクセントは 1 室 1 面で、テレビの壁を先に選ぶ
+   * （furniture の accentHintsOf）。省略時は、いちばん長い開口の無い室内壁
+   */
+  accentHints?: { level: number; x: number; y: number }[];
 }
+
+/** 庇の下の面（軒天）の材料の鍵。内装の木と同じ色の板（materials.ts） */
+export const CANOPY_SOFFIT_KEY = 'ext.canopy:soffit';
+/** ポーチの天井の材料の鍵。内装の木と同じ色の板（materials.ts） */
+export const PORCH_SOFFIT_KEY = 'ext.soffit:porch';
 
 /** 輪切りの切断高さの既定（床から、m）。腰窓の下端より少し上で、キッチンや家具の形が残る高さ */
 export const CUT_HEIGHT = 1.35;
@@ -619,8 +629,13 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
         .filter((o) => o.wallId === w0.id)
         .map((o) => ({ ...o, ...effectiveOpening(o, f.ceilingHeight, spec) }))
         .sort((a, b) => a.t0 - b.t0);
-      pieces.push(...splitAtVoid(f, w0, ops0).flatMap((p) => splitAtBalcony(f, p.w, p.ops)));
+      pieces.push(
+        ...splitAtVoid(f, w0, ops0)
+          .flatMap((p) => splitAtBalcony(f, p.w, p.ops))
+          .flatMap((p) => splitAtAccentRoom(f, p.w, p.ops)),
+      );
     }
+    const accentSides = accentFacesOf(f, pieces, (opts.accentHints ?? []).filter((h) => h.level === f.level));
     for (const { w, ops } of pieces) {
       // 壁ごとの指定（3D でクリックして決めた仕上げ）が最優先。無ければテイストの決まり（上階だけ・下階だけ・玄関の柱型）
       const accentHere =
@@ -629,7 +644,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
           ((ext.accentRule === 'upper' && f.level >= 2) ||
             (ext.accentRule === 'lower' && f.level === 1) ||
             (ext.accentRule === 'entrance' && w.exterior && isEntranceColumn(w, entranceRanges))));
-      buildWall(mb, f, w, ops, fl, top, accentHere ? 'ext.accent' : 'ext.wall', isTop, spec);
+      buildWall(mb, f, w, ops, fl, top, accentHere ? 'ext.accent' : 'ext.wall', isTop, spec, accentSides.get(w));
       for (const o of ops) buildOpening(mb, f, w, o, fl, meta, spec, upperOutlinesOf(model, f));
     }
     // 吹抜の縁（壁の無い所）の落下防止
@@ -727,7 +742,8 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
           if (covered) emitFlat(mb, 'ext.soffit', r.polygon, rectsMinus([{ minX: bb.minX, minY: bb.minY, maxX: bb.maxX, maxY: bb.maxY }], above), top - 0.25, false);
           continue;
         }
-        emitFlat(mb, 'ext.soffit', r.polygon, [], top - (upper ? 0.25 : 0.02), false);
+        // ポーチの天井は木の板（御社の外観: 外の木は「天井」に使う。軒天・庇・ポーチの裏。STYLE 8 章）
+        emitFlat(mb, r.type === 'porch' ? PORCH_SOFFIT_KEY : 'ext.soffit', r.polygon, [], top - (upper ? 0.25 : 0.02), false);
         continue;
       }
       // LDK の天井は別の素材にできる（コーディネートの「天井」で板張りを選ぶと LDK だけに張る）
@@ -1681,6 +1697,56 @@ export function splitAtBalcony(f: Floor, w: Wall, ops: Opening[]): { w: Wall; op
 }
 
 /**
+ * 1 本の間仕切り壁が LDK・居間と隣の部屋にまたがっているとき、LDK・居間に面する区間（開口なし・2.2m 超）を切り出す。
+ * アクセントの面を部屋の入隅で止めるため。切らないと、隣の収納の中まで同じ石・タイルが続くか、
+ * 「部屋に面していない所がある」として候補から外れて、その部屋のアクセントが 0 面になる（提案図の 1 階: LDK と収納の間仕切りが 1 本で読めていた）
+ */
+export function splitAtAccentRoom(f: Floor, w: Wall, ops: Opening[]): { w: Wall; ops: Opening[] }[] {
+  const whole = [{ w, ops }];
+  if (w.exterior || w.arc || isArcChord(w) || w.accent !== undefined || (w.topMm != null && w.topMm < 1800)) return whole;
+  const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+  if (L < ACCENT_MIN_MM + 300) return whole;
+  const ux = (w.b.x - w.a.x) / L;
+  const uy = (w.b.y - w.a.y) / L;
+  const off = w.thickness / 2 + 80;
+  const step = 50;
+  const cuts = new Set<number>();
+  for (const sign of [1, -1]) {
+    const runs: { a: number; b: number; r: Room | null }[] = [];
+    for (let s = step / 2; s < L; s += step) {
+      const r = roomAt(f, w.a.x + ux * s - uy * sign * off, w.a.y + uy * s + ux * sign * off);
+      const last = runs[runs.length - 1];
+      if (last && last.r === r) last.b = Math.min(L, s + step / 2);
+      else runs.push({ a: s - step / 2, b: Math.min(L, s + step / 2), r });
+    }
+    for (const run of runs) {
+      if (!run.r || (run.r.type !== 'ldk' && run.r.type !== 'living')) continue;
+      if (run.b - run.a <= ACCENT_MIN_MM) continue;
+      // 全長がその部屋に面している壁は、切らなくてよい
+      if (run.a < 100 && run.b > L - 100) continue;
+      // 区間に開口がかかる壁は、どのみちアクセントの候補にならない（開口の途中でも切らない）
+      if (ops.some((o) => o.t1 > run.a + 1 && o.t0 < run.b - 1)) continue;
+      if (run.a >= 100) cuts.add(run.a);
+      if (run.b <= L - 100) cuts.add(run.b);
+    }
+  }
+  if (!cuts.size) return whole;
+  const ts = [0, ...[...cuts].sort((p, q) => p - q), L];
+  const out: { w: Wall; ops: Opening[] }[] = [];
+  for (let i = 0; i + 1 < ts.length; i++) {
+    const a = ts[i];
+    const b = ts[i + 1];
+    if (b - a < 20) continue;
+    out.push({
+      w: { ...w, a: { x: w.a.x + ux * a, y: w.a.y + uy * a }, b: { x: w.a.x + ux * b, y: w.a.y + uy * b }, joinedA: a > 0 ? true : w.joinedA, joinedB: b < L ? true : w.joinedB },
+      // 開口は、中心のある区間に入れる
+      ops: ops.filter((o) => (o.t0 + o.t1) / 2 >= a && (o.t0 + o.t1) / 2 < b).map((o) => ({ ...o, t0: Math.max(0, o.t0 - a), t1: Math.min(b - a, o.t1 - a) })),
+    });
+  }
+  return out;
+}
+
+/**
  * 手で足した庇（model.canopies）: 壁の外面に取り付く薄い板。先端がわずかに下がる（既定 0.5 寸）。
  * 黒い薄い板（鼻隠しと同じ色）に、壁との取り付きの水切り
  */
@@ -1725,7 +1791,7 @@ function buildCanopies(mb: MeshBuilder, model: BuildingModel, f: Floor, fl: numb
     const up = V(0, thick, 0);
     const key = 'ext.canopy';
     const tilt = V(out.x * slope, 1, out.z * slope).normalize();
-    mb.polygon(key, [b0, b1, f1, f0], tilt.clone().negate()); // 下面（軒天）
+    mb.polygon(CANOPY_SOFFIT_KEY, [b0, b1, f1, f0], tilt.clone().negate(), dir, out); // 下面（軒天）: 木の板
     mb.polygon(key, [b0.clone().add(up), b1.clone().add(up), f1.clone().add(up), f0.clone().add(up)], tilt); // 上面
     mb.polygon(key, [f0, f1, f1.clone().add(up), f0.clone().add(up)], out); // 先端
     mb.polygon(key, [b0, f0, f0.clone().add(up), b0.clone().add(up)], dir.clone().negate()); // 脇
@@ -1746,7 +1812,100 @@ function isGarageServiceDoor(f: Floor, w: Wall, o: Opening): boolean {
   return [1, -1].some((sg) => isBuiltinGarage(roomAt(f, c.x - uy * sg * off, c.y + ux * sg * off)));
 }
 
-function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: number, top: number, extKey: string, isTop: boolean, spec: BuilderSpec) {
+/** アクセントにする面の最小の幅（これより短い壁は、柱型や袖壁に見える） */
+const ACCENT_MIN_MM = 2200;
+
+/**
+ * LDK・居間のアクセントの壁を、1 室につき 1 面だけ選ぶ（御社のご提案: アクセントは 1 室 1 面で、入隅から入隅・床から天井まで。
+ * 以前は「開口の無い 2.2m 超の室内壁」を全部アクセントにしていて、濃い面が 2〜3 枚出て色の比率が崩れていた。STYLE 8 章）。
+ *  - 面 = その部屋に面する、同じ直線の上でつながった壁の並び（入隅から入隅）。並びのどこかに窓・戸・腰壁があれば候補にしない
+ *  - 手で指定した壁（w.accent = true）がその部屋にあれば、自動では足さない（false の壁は候補から外す）
+ *  - 選ぶ順: テレビの壁（hints に近い面。外壁の室内側でも、開口が無ければよい） → いちばん長い間仕切り壁の面 → 窓の無い外壁の室内側の面
+ *  - 隣の部屋まで 1 本で続く間仕切り壁は、先に splitAtAccentRoom で部屋の境で分けておく
+ * 戻り値: 壁（分割後）→ アクセントにする側（法線の向き ±1）
+ */
+export function accentFacesOf(f: Floor, pieces: { w: Wall; ops: Opening[] }[], hints: { x: number; y: number }[] = []): Map<Wall, Set<1 | -1>> {
+  const out = new Map<Wall, Set<1 | -1>>();
+  type Seg = { w: Wall; sign: 1 | -1; ok: boolean; a: Vec2; b: Vec2; L: number; dx: number; dy: number; nx: number; ny: number };
+  const byRoom = new Map<Room, Seg[]>();
+  const manual = new Set<Room>();
+  for (const { w, ops } of pieces) {
+    const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+    if (L < 1 || w.arc || isArcChord(w)) continue;
+    const dx = (w.b.x - w.a.x) / L;
+    const dy = (w.b.y - w.a.y) / L;
+    for (const sign of [1, -1] as const) {
+      if (w.exterior && w.outsideSign === sign) continue;
+      const nx = -dy * sign;
+      const ny = dx * sign;
+      const at = (t: number) => roomAt(f, w.a.x + dx * L * t + nx * (w.thickness / 2 + 80), w.a.y + dy * L * t + ny * (w.thickness / 2 + 80));
+      const r = at(0.5);
+      if (!r || (r.type !== 'ldk' && r.type !== 'living')) continue;
+      if (!w.exterior && w.accent === true) manual.add(r);
+      // 壁の全長がその部屋に面していること（隣の部屋まで続く壁を、端まで塗らない）
+      const whole = at(0.15) === r && at(0.85) === r;
+      const ok = whole && ops.length === 0 && !(w.topMm != null && w.topMm < 1800) && (w.exterior || w.accent === undefined);
+      const seg: Seg = { w, sign, ok, a: w.a, b: w.b, L, dx, dy, nx, ny };
+      const list = byRoom.get(r);
+      if (list) list.push(seg);
+      else byRoom.set(r, [seg]);
+    }
+  }
+  for (const [r, segs] of byRoom) {
+    if (manual.has(r)) continue;
+    // 同じ直線の上でつながる壁をまとめる
+    const group: number[] = segs.map((_, i) => i);
+    const find = (i: number): number => (group[i] === i ? i : (group[i] = find(group[i])));
+    for (let i = 0; i < segs.length; i++)
+      for (let j = i + 1; j < segs.length; j++) {
+        const p = segs[i];
+        const q = segs[j];
+        if (p.nx * q.nx + p.ny * q.ny < 0.999) continue;
+        // 面の位置（法線の向きの距離）が同じ = 同じ面
+        const off = (s: Seg) => (s.a.x + s.nx * (s.w.thickness / 2)) * s.nx + (s.a.y + s.ny * (s.w.thickness / 2)) * s.ny;
+        if (Math.abs(off(p) - off(q)) > 40) continue;
+        const touch = [p.a, p.b].some((u) => [q.a, q.b].some((v) => Math.hypot(u.x - v.x, u.y - v.y) < 200));
+        if (touch) group[find(i)] = find(j);
+      }
+    const faces = new Map<number, Seg[]>();
+    segs.forEach((sg, i) => {
+      const g = find(i);
+      const list = faces.get(g);
+      if (list) list.push(sg);
+      else faces.set(g, [sg]);
+    });
+    const cands = [...faces.values()].filter((fs) => fs.every((sg) => sg.ok)).map((fs) => ({ fs, len: fs.reduce((a, sg) => a + sg.L, 0), interior: fs.every((sg) => !sg.w.exterior) })).filter((c) => c.len > ACCENT_MIN_MM);
+    if (!cands.length) continue;
+    // テレビの壁: この部屋の中のテレビから 700mm 以内の面
+    const distTo = (fs: Seg[], h: { x: number; y: number }) =>
+      Math.min(
+        ...fs.map((sg) => {
+          const t = Math.max(0, Math.min(sg.L, (h.x - sg.a.x) * sg.dx + (h.y - sg.a.y) * sg.dy));
+          return Math.hypot(h.x - sg.a.x - sg.dx * t, h.y - sg.a.y - sg.dy * t) - sg.w.thickness / 2;
+        }),
+      );
+    const mine = hints.filter((h) => pointInPolygon(h, r.polygon));
+    let pick: (typeof cands)[number] | undefined;
+    for (const h of mine) {
+      const near = cands.map((c) => ({ c, d: distTo(c.fs, h) })).filter((x) => x.d < 700).sort((a, b) => a.d - b.d)[0];
+      if (near) {
+        pick = near.c;
+        break;
+      }
+    }
+    // テレビが無い（まだ置いていない）部屋は、いちばん長い開口の無い間仕切り壁。それも無ければ、窓の無い外壁の内側の面
+    pick ??= cands.filter((c) => c.interior).sort((a, b) => b.len - a.len)[0] ?? cands.sort((a, b) => b.len - a.len)[0];
+    if (!pick) continue;
+    for (const sg of pick.fs) {
+      const set = out.get(sg.w);
+      if (set) set.add(sg.sign);
+      else out.set(sg.w, new Set([sg.sign]));
+    }
+  }
+  return out;
+}
+
+function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: number, top: number, extKey: string, isTop: boolean, spec: BuilderSpec, accentSides?: Set<1 | -1>) {
   const A = V(w.a.x * MM, 0, w.a.y * MM);
   const B = V(w.b.x * MM, 0, w.b.y * MM);
   const L = A.distanceTo(B);
@@ -1792,10 +1951,10 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
     // 部屋が無い側（ピロティ・ポーチの下など屋外）は外壁の仕上げ
     if (isOutdoor(r) || !r) return extKey;
     if (r?.type === 'bath') return 'int.bathWall';
-    // 壁ごとの指定（3D でクリック）が最優先。無ければ LDK の窓の無い長い壁をアクセントクロスに
+    // 壁ごとの指定（3D でクリック）が最優先。無ければ LDK・居間の 1 室に 1 面だけアクセントに（accentFacesOf が選んだ側）
     if (!w.exterior && w.accent !== undefined) return w.accent ? 'int.accent' : 'int.wall';
     // （腰壁・手すり壁はアクセントにしない: 低い壁だけ色が変わると、造作の箱のように見える）
-    if (r && (r.type === 'ldk' || r.type === 'living') && !w.exterior && ops.length === 0 && L > 2.2 && !(w.topMm != null && w.topMm < 1800)) return 'int.accent';
+    if (accentSides?.has(sign)) return 'int.accent';
     return 'int.wall';
   };
   const kPlus = sideKey(1);
@@ -2212,10 +2371,10 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
     }
     const covered = (upperOutlines ?? []).some((l) => pointInPolygon({ x: outPt.x / MM, y: outPt.z / MM }, l)) || outRoom?.type === 'porch';
     if (!covered) {
-      // 庇: 奥行 1.2m・厚さ 120 の薄い箱（下面は黒い軒天）。玄関を出た瞬間に雨に濡れないように必ず付ける
+      // 庇: 奥行 1.2m・厚さ 120 の薄い箱（下面は木の板の軒天。以前は黒）。玄関を出た瞬間に雨に濡れないように必ず付ける
       const canopyD = 1.2;
       const canopy = mid.clone().addScaledVector(outN, t / 2 + canopyD / 2 - 0.05);
-      mb.box('ext.canopy', canopy.setY(head + 0.2), dir, porchW + 0.3, 0.12, canopyD);
+      mb.box(['ext.canopy', 'ext.canopy', 'ext.canopy', CANOPY_SOFFIT_KEY, 'ext.canopy', 'ext.canopy'], canopy.setY(head + 0.2), dir, porchW + 0.3, 0.12, canopyD);
       // 庇の脇の壁の取り付き（水切り）
       mb.box('ext.frame', mid.clone().addScaledVector(outN, t / 2 + 0.02).setY(head + 0.32), dir, porchW + 0.3, 0.04, 0.06);
     }
@@ -2478,7 +2637,7 @@ function solidWallRuns(f: Floor, p: Vec2, q: Vec2): [number, number][] {
  * 光の形の絵（f.coveGlowScallop）を加算で重ねる。設計事務所の内観パースは、壁際のダウンライトの光のだまりで壁に表情を付ける。
  * 以前は器具が白い点として天井に並ぶだけで、壁も床も一様な明るさだった。窓・戸の所と、隣の部屋の壁には出さない
  */
-function lampScallops(mb: MeshBuilder, f: Floor, r: Room, x: number, z: number, ceil: number, fl: number) {
+function lampScallops(mb: MeshBuilder, f: Floor, r: Room, x: number, z: number, ceil: number, fl: number, key = 'f.coveGlowScallop') {
   for (const w of f.walls) {
     if (w.arc) continue;
     if (w.topMm != null && w.topMm < roomCeilingMm(f, r) - 100) continue;
@@ -2518,12 +2677,17 @@ function lampScallops(mb: MeshBuilder, f: Floor, r: Room, x: number, z: number, 
     const h = Math.min(full, ceil - fl - 0.06);
     const span = 2 * SCALLOP.u * a;
     const c = V(ax + ux * ((lo + hi) / 2) - nx * ((w.thickness * MM) / 2 + 0.004), ceil - 0.012 - h / 2, az + uz * ((lo + hi) / 2) - nz * ((w.thickness * MM) / 2 + 0.004));
-    mb.glowPlane('f.coveGlowScallop', c, V(ux, 0, uz), V(0, 1, 0), hi - lo, h, [0.5 + (lo - t) / span, 1 - h / full, 0.5 + (hi - t) / span, 1]);
+    mb.glowPlane(key, c, V(ux, 0, uz), V(0, 1, 0), hi - lo, h, [0.5 + (lo - t) / span, 1 - h / full, 0.5 + (hi - t) / span, 1]);
   }
 }
 
 /** 主室（LDK）: 天井を別の素材にできる部屋 */
 const MAIN_CEILING_ROOMS = new Set<Room['type']>(['ldk', 'living', 'dining', 'kitchen']);
+/**
+ * 主室（LDK）の天井の器具・壁に落ちる光の、材料の鍵の添え字。昼・朝は材料の側で見えなくする（materials.ts）。
+ * 御社のご提案パースは、昼の LDK の天井に器具を描かない（9/10 邸。天井が 1 枚の面に見える）。描くのは夕景・夜と、廊下・水まわり・個室
+ */
+export const MAIN_LAMP_SUFFIX = ':main';
 
 /** 天井のダウンライト・間接照明 */
 function buildCeilingDetails(mb: MeshBuilder, f: Floor, fl: number, spec: BuilderSpec, ceilVoids: { minX: number; minY: number; maxX: number; maxY: number }[] = [], out: BuildingMeta['downlights'] = []) {
@@ -2541,12 +2705,14 @@ function buildCeilingDetails(mb: MeshBuilder, f: Floor, fl: number, spec: Builde
     if (spec.lighting === 'downlight') {
       // 照明計画: 小さな（φ75）ダウンライトを 3 灯一列のまとまりにして点在させる（均等にばらまかない）。
       // 小さな部屋・水まわりは 1 灯
+      // LDK の器具は別の鍵にして、昼・朝は見せない（夜・夕景の光の位置は同じ）
+      const sfx = MAIN_CEILING_ROOMS.has(r.type) ? MAIN_LAMP_SUFFIX : '';
       const lamp = (x: number, z: number, rr: number): boolean => {
         if (!pointInPolygon({ x: x / MM, y: z / MM }, r.polygon)) return false;
         if (openAbove(x / MM, z / MM)) return false;
-        mb.cylinder('f.downlightRing', V(x, ceil - 0.004, z), rr + 0.008, 0.003, 20);
-        mb.cylinder('f.downlight', V(x, ceil - 0.006, z), rr, 0.003, 20);
-        lampScallops(mb, f, r, x, z, ceil, fl);
+        mb.cylinder('f.downlightRing' + sfx, V(x, ceil - 0.004, z), rr + 0.008, 0.003, 20);
+        mb.cylinder('f.downlight' + sfx, V(x, ceil - 0.006, z), rr, 0.003, 20);
+        lampScallops(mb, f, r, x, z, ceil, fl, 'f.coveGlowScallop' + sfx);
         return true;
       };
       const W = x1 - x0;

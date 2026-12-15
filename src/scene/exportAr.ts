@@ -95,7 +95,9 @@ export async function exportAr(
     const undo: (() => void)[] = [];
     holder.traverse((o) => {
       // 間接照明の光の帯（加算の薄い面）は AR では半透明の板に見えるので書き出さない
-      if (String(o.userData.matKey ?? '').startsWith('f.coveGlow') && o.visible) {
+      // 昼は見せない材料（主室の天井の器具）の面も書き出さない
+      const hiddenMat = (o as THREE.Mesh).isMesh && !Array.isArray((o as THREE.Mesh).material) && ((o as THREE.Mesh).material as THREE.Material).visible === false;
+      if ((String(o.userData.matKey ?? '').startsWith('f.coveGlow') || hiddenMat) && o.visible) {
         o.visible = false;
         undo.push(() => (o.visible = true));
         return;

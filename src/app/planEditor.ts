@@ -21,6 +21,8 @@ import { h, clear, toast, useSelect, modal } from './dom';
 import { useValueOf, applyUseValue } from '../core/roomUse';
 import { chooseModule } from '../parser/module';
 import { SHUTTER_LAYOUTS, applyShutterLayout, shutterLayoutOf, autoShutterLayout } from '../core/shutter';
+import { carryDoorFinish } from '../core/doorFinish';
+import { doorFinishControls } from './doorFinishPanel';
 import { OPENING_LABEL, OPENING_DEFAULT, OPENING_KINDS, WINDOW_SHAPES, applyWindowShape, applyOpeningKind, setInteriorWindow, setOpeningWidth, flipHinge, flipSwing, openingSummary, openingLabel, setExteriorDoorRole, isSlidingWindow, clampToWall, dragOpeningEnd } from '../core/openings';
 import { SASH_QUICK_WIDTHS, isStandardSashWidth, nearestSashWidth, sashWidthLabel } from '../core/sash';
 import { siteSize, syncSiteFromPolygon } from '../parser/site';
@@ -575,6 +577,8 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     const keepSel = sel && sel.kind !== 'label' ? { kind: sel.kind, p: centerOf(wk.floor, sel) } : null;
     try {
       const nf = rebuildFloor(wk.floor, wk.labels, model.northAngleDeg, warnings, { rooms: wk.original, removed: wk.removed });
+      // 作り直すと開口は新しく作られる: 選んであった戸の仕上げ（クロスになじむ・木・ガラス）を同じ位置の戸へ引き継ぐ
+      carryDoorFinish(wk.floor, nf);
       wk.floor = nf;
       if (keepSel?.p) {
         let best: { s: Sel; d: number } | null = null;
@@ -1673,6 +1677,8 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
                 h('span', { class: 'hint' }, op.t1 - op.t0 >= 1200 ? '幅 1,200 以上は引違い（2 枚）。片引きにするには幅を 1,200 未満に' : '片引き戸。幅 1,200 以上にすると引違い（2 枚）になります'),
               ]
             : []),
+          // 室内の戸の仕上げ（クロスになじむ・木・ガラス）。まとめて変えるのは、この階の中（家じゅうは 3D の「窓・戸」の道具で）
+          ...doorFinishControls({ floors: [f], f, op, allLabel: 'この階', onBefore: pushUndo, onChange: () => { markChanged(); draw(); } }),
           ...(op.kind === 'shutter'
             ? [
                 h('div', { class: 'field-label' }, 'シャッターの形'),

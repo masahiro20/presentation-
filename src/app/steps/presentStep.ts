@@ -33,6 +33,7 @@ import { keyDates, sunPosition, sunDirectionWorld, localDate } from '../../sun/s
 import { activeSunContext } from './sunStep';
 import { NO_NEIGHBORS_DISCLOSURE, collectDisclosure, disclosureLines, excludedTableRows, plannedLine, type SunDisclosure } from '../sunDisclosure';
 import { SUMMARY_PAGES, applyOverviewMemo, buildOverviewRows, selectedPageIds } from '../../core/deckOverview';
+import { doorFinishNote } from '../../core/doorFinish';
 
 /** 日当たりを設計の 3D データ（3DS）で解析しているときに資料に添える注記 */
 export const SUN_EXTERNAL_CAPTION = '日当たりは設計 3D データ（3DS）で解析';
@@ -410,7 +411,7 @@ export function buildDeckAll(opts: { disclosure?: SunDisclosure | null } = {}): 
             // コーディネートの段取り: 決定済みは「決定」、候補を絞った部位は「ご検討中（候補 n 案）」
             const it = state.coord.items[cat.id];
             const st = it?.status === 'decided' ? '決定' : (it?.candidates?.length ?? 0) >= 2 ? `ご検討中（候補 ${it!.candidates!.length} 案）` : '';
-            return h('div', { class: 'finish-row' }, h('div', { class: 'sw' }, ...p.swatch.map((c) => h('span', { style: `background:${c}` }))), h('div', { class: 'k' }, cat.label), h('div', { class: 'v' }, h('div', { class: 'nm' }, `${p.maker}　${p.name}`), h('div', { class: 'cd' }, [memo ?? p.code.replace(/\s*※品番は品番メモに/, ''), p.color].filter(Boolean).join('　'), st ? h('span', { class: `st ${it?.status === 'decided' ? 'ok' : ''}` }, st) : null)));
+            return h('div', { class: 'finish-row' }, h('div', { class: 'sw' }, ...p.swatch.map((c) => h('span', { style: `background:${c}` }))), h('div', { class: 'k' }, cat.label), h('div', { class: 'v' }, h('div', { class: 'nm' }, `${p.maker}　${p.name}`), h('div', { class: 'cd' }, [memo ?? p.code.replace(/\s*※品番は品番メモに/, ''), p.color, cat.id === 'door' ? doorFinishNote(state.model?.floors) : ''].filter(Boolean).join('　'), st ? h('span', { class: `st ${it?.status === 'decided' ? 'ok' : ''}` }, st) : null)));
           }),
         ),
       ),

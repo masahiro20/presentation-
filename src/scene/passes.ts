@@ -18,8 +18,9 @@ export const SEGMENTS: { id: string; ja: string; color: string; test: (k: string
   { id: 'foundation', ja: '基礎', color: '#800000', test: (k) => k === 'ext.foundation' },
   { id: 'roof', ja: '屋根・軒', color: '#0000ff', test: (k) => /^ext\.(roof|fascia|gutter|canopy|soffit)/.test(k) },
   { id: 'glass', ja: 'ガラス', color: '#00ffff', test: (k) => k.startsWith('ext.glass') || k === 'f.mirror' },
-  { id: 'frame', ja: 'サッシ枠', color: '#ff00ff', test: (k) => k === 'ext.frame' },
-  { id: 'door', ja: '扉', color: '#ff8000', test: (k) => k === 'ext.door' || k === 'int.door' || k === 'ext.shutter' },
+  // 戸ごとに選んだ仕上げ（scene/doorFinish.ts）: ガラスの戸の框はサッシ枠と同じ扱い（決まりで付く LDK の入口のガラス戸と同じ）、板の戸は扉
+  { id: 'frame', ja: 'サッシ枠', color: '#ff00ff', test: (k) => k === 'ext.frame' || k === 'int.doorFrame' },
+  { id: 'door', ja: '扉', color: '#ff8000', test: (k) => k === 'ext.door' || k === 'int.door' || k === 'ext.shutter' || k === 'int.doorBlend' || k === 'int.doorWood' },
   { id: 'int_wall', ja: '内壁', color: '#ffff00', test: (k) => /^int\.(wall|accent|bathWall|wallTop|trim|shadowGap)/.test(k) },
   { id: 'ceiling', ja: '天井', color: '#80ff00', test: (k) => k.startsWith('int.ceiling') },
   { id: 'floor', ja: '床', color: '#00ff00', test: (k) => /^int\.(floor|wetFloor|entranceFloor|tatami|slab)/.test(k) || k === 'ext.balcony' || k === 'ext.terrace' },

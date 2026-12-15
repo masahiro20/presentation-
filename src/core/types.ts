@@ -45,6 +45,13 @@ export type GarageKind = 'builtin' | 'attached' | 'detached';
 /** shutter = ガレージのシャッター（壁いっぱいの開口。閉じたスラット付きのパネルで描く） */
 export type OpeningKind = 'window' | 'door' | 'sliding' | 'entrance' | 'open' | 'shutter';
 
+/**
+ * 室内の戸（開き戸・引戸）の仕上げ。戸の種類（OpeningKind）とは別に、戸 1 枚ごとに選ぶ（core/doorFinish.ts）:
+ * blend = クロスになじむ戸（壁と同じ色・枠を見せない・天井まで）／wood = 木の戸（造作と同じ木。木目は縦）／
+ * glass = ガラスの戸（細い框に透明ガラス）／frosted = すりガラスの戸（細い框に乳白のガラス）
+ */
+export type DoorFinish = 'blend' | 'wood' | 'glass' | 'frosted';
+
 /** 窓の種類（高さ・腰高の決定に使う） */
 export type WindowStyle = 'hakidashi' | 'koshi' | 'small' | 'high' | 'slit' | 'none';
 
@@ -115,6 +122,11 @@ export interface Opening {
    * 仕様の「サッシ上端＝天井」でそろえ直さず、カーテン・水切りも付けない。採光の窓にも数えない
    */
   interior?: boolean;
+  /**
+   * 室内の戸（kind が 'door'・'sliding'）の仕上げ。省略時はテイストの決まり
+   * （壁と同じ色のフラット扉。LDK とホール・廊下・玄関の間だけ細い框のガラス戸）
+   */
+  finish?: DoorFinish;
 }
 
 export interface Room {

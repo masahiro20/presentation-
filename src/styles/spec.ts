@@ -98,7 +98,7 @@ export function specById(id: string | undefined): BuilderSpec {
 
 /** 仕様を反映した開口部の高さ (mm) */
 export function effectiveOpening(
-  o: { kind: string; sill: number; height: number; windowStyle?: string; heightFrom?: string; interior?: boolean },
+  o: { kind: string; sill: number; height: number; windowStyle?: string; heightFrom?: string; interior?: boolean; finish?: string },
   ceilingHeight: number,
   spec: BuilderSpec,
 ): { sill: number; height: number } {
@@ -114,7 +114,8 @@ export function effectiveOpening(
     return { sill, height: ceilingHeight - sill };
   }
   if (o.kind === 'entrance') return { sill: 0, height: Math.max(o.height, spec.doors.fullHeight ? 2400 : o.height) };
-  if (spec.doors.fullHeight) return { sill: 0, height: ceilingHeight };
+  // クロスになじむ戸（戸ごとの仕上げ）は、枠付きの仕様でも天井まで（枠を見せず、壁の続きに見せる納まり）
+  if (spec.doors.fullHeight || (o.finish === 'blend' && (o.kind === 'door' || o.kind === 'sliding'))) return { sill: 0, height: ceilingHeight };
   return { sill: o.sill, height: o.height };
 }
 

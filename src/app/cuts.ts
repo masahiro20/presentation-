@@ -14,7 +14,9 @@ import { progressModal, toast, download } from './dom';
 import type { Shot } from '../scene/shots';
 import { renderStudio } from '../scene/studio';
 import { exteriorById, interiorById, type TimeOfDay } from '../styles/presets';
-import { interiorFor, selectedProduct, stairBuildOf, stylesFor, type Product } from '../coordinate/catalog';
+import { exteriorFor, interiorFor, selectedProduct, stairBuildOf, stylesFor, woodTrimOf, type Product } from '../coordinate/catalog';
+import { doorLooksOfRoom } from '../core/doorFinish';
+import { doorFrameSpec, doorWoodSpec } from '../scene/doorFinish';
 import { baseboardLook, cupboardLook, interiorLock, sameLook, swatch } from './cutWords';
 import { categoryById } from '../coordinate/decisions';
 import { boardEntries, renderMaterialBoard } from './materialBoard';
@@ -278,9 +280,15 @@ function cutPromptBase(shot: Shot, index: number): { ja: string; en: string } {
     const build = stairBuildOf(state.design);
     const tail = { stair: { ja: `、${stairTailText(lookHere, 'ja', build)}`, en: `, ${stairTailText(lookHere, 'en', build)}` } };
     // 写真仕上げが設計を変えないよう、色・巾木・天井の器具・小物を 1 つずつ固定する文（3D の素材の色から）
+    const doorColor = state.design.specPatch?.doorColor ?? (state.design.finishes?.door ? 'preset' : undefined);
+    const roomFloor = room && model ? model.floors.find((f) => f.rooms.includes(room)) : undefined;
     const lock = interiorLock({
       int: interiorFor(state.design),
-      doorColor: state.design.specPatch?.doorColor ?? (state.design.finishes?.door ? 'preset' : undefined),
+      doorColor,
+      // 戸ごとの仕上げ（クロスになじむ・木・ガラス）と、決まりで決まる LDK の入口のガラス戸: この部屋に面した戸の分だけ書く
+      doorLooks: roomFloor && room ? doorLooksOfRoom(roomFloor, room.id, { woodTrim: woodTrimOf(state.design) }) : undefined,
+      doorWood: doorWoodSpec(interiorFor(state.design), doorColor),
+      doorFrame: doorFrameSpec(exteriorFor(state.design), interiorFor(state.design)),
       tod,
       ldk: ldk && !wet,
       wet,

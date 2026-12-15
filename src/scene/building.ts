@@ -15,6 +15,8 @@ import { polygonMinusPolygons } from '../core/polyMinus';
 import { absorbStubWalls } from '../core/stubWalls';
 import type { ExteriorStyle } from '../styles/presets';
 import { BUILDER_SPECS, effectiveOpening, type BuilderSpec } from '../styles/spec';
+import { ldkEntryPair } from '../core/doorFinish';
+import { finishLeaf, finishPull } from './doorFinish';
 
 export const MM = 0.001;
 
@@ -2388,8 +2390,8 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
   const cw = 0.03;
   const doorT = spec.doors.thickness * MM;
   const topGap = spec.doors.topGap * MM;
-  if (spec.doors.frame === 'casing') {
-    // 一般的な三方枠
+  if (spec.doors.frame === 'casing' && o.finish !== 'blend') {
+    // 一般的な三方枠（クロスになじむ戸は枠を見せない）
     mb.box(trim, mid.clone().setY(head), dir, width + cw * 2, cw, t + 0.012);
     mb.box(trim, mid.clone().addScaledVector(dir, -width / 2 - cw / 2).setY(fl), dir, cw, H + cw, t + 0.012);
     mb.box(trim, mid.clone().addScaledVector(dir, width / 2 + cw / 2).setY(fl), dir, cw, H + cw, t + 0.012);
@@ -2419,14 +2421,12 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
   const glassEntry = (() => {
     if (w.exterior || woodTrim) return false;
     const side = (sg: number) => roomAt(f, (mid.x + nW.x * sg * (t / 2 + 0.3)) / MM, (mid.z + nW.z * sg * (t / 2 + 0.3)) / MM);
-    const a = side(1)?.type;
-    const b = side(-1)?.type;
-    const ldk = (x?: string) => x === 'ldk' || x === 'living' || x === 'dining';
-    const pass = (x?: string) => x === 'hall' || x === 'entrance' || x === 'stairs';
-    return (ldk(a) && pass(b)) || (ldk(b) && pass(a));
+    return ldkEntryPair(side(1)?.type, side(-1)?.type);
   })();
   /** 扉の板: 通常は壁になじむフラット扉、LDK の入口は框（30mm の黒）＋ガラス */
   const leaf = (m: MeshBuilder, center: THREE.Vector3, len: number, hgt: number, th: number) => {
+    // 戸ごとに仕上げを選んである（クロスになじむ・木・ガラス・すりガラス）: 形と素材は doorFinish.ts
+    if (o.finish) return finishLeaf(m, o.finish, center, len, hgt, th);
     if (!glassEntry) {
       m.box('int.door', center, V(1, 0, 0), len, hgt, th);
       return;
@@ -2467,7 +2467,7 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
     const dmb = new MeshBuilder();
     dmb.clip = localClip(hinge.clone().setY(0), Math.atan2(-closedDir.z, closedDir.x));
     leaf(dmb, V(lw / 2, fl + 0.008, 0), lw, H - 0.008 - topGap, doorT);
-    handle(dmb, V(lw - 0.075, fl + 1.0, 0), V(-1, 0, 0), V(0, 0, 1));
+    if (!finishPull(dmb, o.finish, 'swing', { x: lw, inward: -1, y: fl, th: doorT })) handle(dmb, V(lw - 0.075, fl + 1.0, 0), V(-1, 0, 0), V(0, 0, 1));
     meta.doors.push({
       id: o.id,
       kind: 'swing',
@@ -2524,7 +2524,8 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
     dmb.clip = localClip(face.clone().setY(0), Math.atan2(-dir.z, dir.x));
     leaf(dmb, V(0, fl + 0.008, 0), lw, H - 0.008 - topGap, doorT * 0.9);
     // 引手（細い縦長の彫り込みを暗い線で表現。引き込む側と反対の端）
-    dmb.box('f.handle', V(-(pick?.sd ?? 1) * (lw / 2 - 0.05), fl + 0.85, fc * (doorT * 0.45 + 0.001)), V(1, 0, 0), 0.012, 0.35, 0.002);
+    if (!finishPull(dmb, o.finish, 'slide', { x: -(pick?.sd ?? 1) * (lw / 2), inward: (pick?.sd ?? 1) > 0 ? 1 : -1, y: fl, th: doorT * 0.9 }))
+      dmb.box('f.handle', V(-(pick?.sd ?? 1) * (lw / 2 - 0.05), fl + 0.85, fc * (doorT * 0.45 + 0.001)), V(1, 0, 0), 0.012, 0.35, 0.002);
     meta.doors.push({
       id: o.id,
       kind: 'slide',
@@ -2542,7 +2543,7 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
     // 開けたときに板が来る位置（家具・カメラが避ける範囲）
     const cs = face.clone().addScaledVector(slideDir, slideDist * cutOpen).setY(fl);
     meta.doorLeaves.push({ a: cs.clone().addScaledVector(dir, -lw / 2), b: cs.clone().addScaledVector(dir, lw / 2) });
-    if (!spec.doors.fullHeight) mb.box(trim, face.clone().setY(head + cw), dir, width * 2, 0.04, 0.03);
+    if (!spec.doors.fullHeight && o.finish !== 'blend') mb.box(trim, face.clone().setY(head + cw), dir, width * 2, 0.04, 0.03);
   }
 }
 

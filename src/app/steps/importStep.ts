@@ -45,6 +45,7 @@ import { createExternal, installExternal, loadExternal, setExternalMounted } fro
 import { applyHeightsFromExternal } from '../externalHeights';
 import { siteLevelsPanel } from '../siteLevelsPanel';
 import { levelsSummary } from '../../core/siteLevels';
+import { carryDoorFinishes } from '../../core/doorFinish';
 
 /** 図面の種類（読み取りのパターン）: 迷ったら「自動」。種類を選ぶと縮尺・モジュール・画像解析・傾き補正の初期値が決まる */
 export type DrawingKind = 'auto' | 'scan' | 'detail' | 'architrend' | 'meter';
@@ -96,6 +97,8 @@ async function loadPdf(ctx: StepCtx, data: Uint8Array, name: string, scaleDenomi
       if (state.revisions.length > 10) state.revisions.splice(0, state.revisions.length - 10);
     }
     const freshPdf = !state.model || state.pdfName !== name;
+    // 同じ図面の読み直し（縮尺・モジュールの指定を変えた再解析）: 選んであった戸の仕上げを、同じ位置の戸へ引き継ぐ
+    if (!freshPdf && state.model) carryDoorFinishes(state.model, model);
     state.model = model;
     // 立面図の屋根勾配が読めたら、外観の屋根に使う（形は外観テイストのまま）
     if (model.heights?.roofPitch != null) state.design = { ...state.design, roofPitch: model.heights.roofPitch };

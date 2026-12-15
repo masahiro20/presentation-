@@ -18,6 +18,8 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { makeSkyTexture } from '../scene/sky';
+import { ORBIT_RULES, OrbitGuide, centerOn, fitView, scopeFor, type OrbitScope } from '../scene/orbitRules';
+import { PivotMark } from '../scene/pivotMark';
 
 export interface CameraView {
   pos: THREE.Vector3;
@@ -144,7 +146,13 @@ export class StudyScene {
     this.controls.rotateSpeed = 0.85;
     this.controls.panSpeed = 1.1;
     this.controls.zoomSpeed = 1.2;
-    this.controls.maxPolarAngle = Math.PI * 0.49;
+    // どこを軸に回るか・上下の限界・家を画面に残す範囲は、本体の 3D と同じ決まり（scene/orbitRules.ts。操作している間だけ効く）
+    this.guide = new OrbitGuide(this.camera, this.controls, {
+      scope: () => this.orbitScope,
+      // 決まりの側が足す余裕（0.25m）と合わせて、今までどおり地面から 1.2m より下へは行かせない
+      groundY: (x, z) => this.groundYAt(x, z) + CAMERA_GROUND_CLEARANCE - ORBIT_RULES.groundClearance,
+    }).install();
+    this.pivotMark = new PivotMark(container);
     // ホイールはカーソルの位置に向かってズーム（見たい所へ寄っていける）
     this.controls.zoomToCursor = true;
     this.controls.minDistance = 2;
@@ -152,11 +160,19 @@ export class StudyScene {
     this.controls.addEventListener('change', () => this.camMoved());
     this.controls.addEventListener('start', () => {
       this.anim = null;
+      this.orbitScope = this.measureScope();
+      this.guide.gestureStart();
     });
+    this.controls.addEventListener('end', () => this.guide.gestureEnd());
     const el = this.renderer.domElement;
-    el.addEventListener('pointerdown', () => {
+    el.addEventListener('pointerdown', (e) => {
       if (this.navMode === 'pan') el.style.cursor = 'grabbing';
+      // 回す軸は、押した所にある物（建物・周辺の建物・地面）。何も無い所を押したら建物のまん中
+      const rotates = (this.navMode === 'orbit' && e.button === 0) || (this.navMode === 'pan' && e.button === 2);
+      if (rotates && this.controls.enabled) this.beginOrbit(e);
     });
+    // ダブルクリック: その点を画面のまん中（次に回すときの軸）にする
+    el.addEventListener('dblclick', (e) => this.centerAt(e));
     this.onWindowPointerUp = () => {
       if (this.navMode === 'pan') el.style.cursor = 'grab';
     };
@@ -281,9 +297,11 @@ export class StudyScene {
     }
     const moved = this.controls.update();
     if (moved) this.camMoved();
+    this.pivotMark.update(this.guide.rotating ? this.guide.pivot : null, this.camera);
     if (this.clampPending) {
       this.clampPending = false;
       this.clampCameraAboveGround();
+      this.guide.sync();
     }
     for (const fn of this.frameHooks) {
       try {
@@ -343,19 +361,8 @@ export class StudyScene {
    */
   private clampCameraAboveGround() {
     const cam = this.camera;
-    let groundY = 0;
-    if (this.groups.terrain.children.length) {
-      const rc = this.groundRay;
-      rc.firstHitOnly = true;
-      // カメラが地面の下に潜っていても当たるように、十分高い所から真下へ
-      rc.set(new THREE.Vector3(cam.position.x, cam.position.y + 2000, cam.position.z), new THREE.Vector3(0, -1, 0));
-      rc.near = 0;
-      rc.far = Infinity;
-      const hits = rc.intersectObjects(this.groups.terrain.children, true);
-      if (!hits.length) return;
-      // 一番高い面（最初のヒット）が地面
-      groundY = hits[0].point.y;
-    }
+    const groundY = this.groundYAt(cam.position.x, cam.position.z, null);
+    if (groundY == null) return;
     const minY = groundY + CAMERA_GROUND_CLEARANCE;
     if (cam.position.y >= minY) return;
     const dy = minY - cam.position.y;
@@ -363,6 +370,87 @@ export class StudyScene {
     this.controls.target.y += dy;
     this._dirty = true;
     this.lastMove = performance.now();
+  }
+
+  /** その位置の地面の高さ（地形があれば地形、無ければ 0）。地形の外は miss（既定 0） */
+  private groundYAt(x: number, z: number): number;
+  private groundYAt(x: number, z: number, miss: null): number | null;
+  private groundYAt(x: number, z: number, miss: number | null = 0): number | null {
+    if (!this.groups.terrain.children.length) return 0;
+    const rc = this.groundRay;
+    rc.firstHitOnly = true;
+    // カメラが地面の下に潜っていても当たるように、十分高い所から真下へ
+    rc.set(new THREE.Vector3(x, 4000, z), new THREE.Vector3(0, -1, 0));
+    rc.near = 0;
+    rc.far = Infinity;
+    const hits = rc.intersectObjects(this.groups.terrain.children, true);
+    // 一番高い面（最初のヒット）が地面
+    return hits.length ? hits[0].point.y : miss;
+  }
+
+  /** 動かし方の決まり（軸・上下の限界・建物を画面に残す） */
+  readonly guide: OrbitGuide;
+  private pivotMark: PivotMark;
+  /** 決まりの物差し（操作を始めるたびに測り直す。建物がまだ無ければ null = 決まりは効かせない） */
+  private orbitScope: OrbitScope | null = null;
+  private measureScope(): OrbitScope | null {
+    const box = new THREE.Box3().setFromObject(this.groups.building);
+    if (box.isEmpty()) box.setFromObject(this.groups.site);
+    if (box.isEmpty()) return null;
+    // 周辺の街並みまで見る画面: 周辺の建物・地面も軸にでき、広く引ける
+    return scopeFor(box, null, true);
+  }
+
+  /** 画面上の点の下にある物の位置（建物・周辺の建物・地形。無ければ高さ 0 の地面）。空なら null */
+  private pointAt(e: { clientX: number; clientY: number }): THREE.Vector3 | null {
+    const ndc = this.ndcFromEvent(e);
+    const hit = this.pick(ndc, [this.groups.building, this.groups.neighbors, this.groups.terrain]);
+    if (hit) return hit.point.clone();
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(ndc, this.camera);
+    return rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3());
+  }
+
+  /** 回し始め: 押した所から軸を決める。視線の先の点は軸と同じ奥行きに置く（回す・ずらす速さの基準。視線は変えない） */
+  private beginOrbit(e: { clientX: number; clientY: number }) {
+    const kind = this.guide.beginRotate(this.pointAt(e));
+    if (kind === 'lost') {
+      // 建物が画面に無く、押した所にも何も無い（迷子）: 全体が見える所へ戻す
+      this.viewAll();
+      return;
+    }
+    const p = this.guide.pivot;
+    if (!p) return;
+    const dir = this.camera.getWorldDirection(new THREE.Vector3());
+    const dist = Math.max(this.controls.minDistance, Math.min(this.controls.maxDistance, p.clone().sub(this.camera.position).dot(dir)));
+    this.controls.target.copy(this.camera.position).addScaledVector(dir, dist);
+    this.guide.sync();
+    this.controls.update();
+  }
+
+  /** 全体を見る: 建物の全体が入る所まで、今見ている側のまま引く（迷ったときにひと押しで戻れる）。建物がまだ無ければ最初の視点 */
+  viewAll(): void {
+    const sc = this.measureScope();
+    if (!sc) {
+      this.flyTo({ pos: new THREE.Vector3(32, 26, 46), target: new THREE.Vector3(0, 2, 0), fov: 45 });
+      return;
+    }
+    const inside = sc.house.containsPoint(this.camera.position);
+    const v = fitView(sc.house, 45, Math.max(0.2, this.camera.aspect), inside ? null : this.camera.position, new THREE.Vector3(0.55, 0, 0.83), 32);
+    // 建物だけでなく、まわりの様子（影の落ちる範囲）も入るように少し引く
+    v.pos.sub(v.target).multiplyScalar(1.6).add(v.target);
+    this.flyTo({ pos: v.pos, target: v.target, fov: 45 });
+  }
+
+  /** ダブルクリックした点を、画面のまん中（次に回すときの軸）にする */
+  private centerAt(e: { clientX: number; clientY: number }) {
+    if (!this.controls.enabled) return;
+    const hit = this.pointAt(e);
+    const sc = this.measureScope();
+    if (!hit || (sc && sc.focus.distanceToPoint(hit) > sc.pivotReach)) return;
+    const dir = this.camera.getWorldDirection(new THREE.Vector3());
+    const v = centerOn(this.camera.position, dir, hit, this.groundYAt(hit.x, hit.z) + CAMERA_GROUND_CLEARANCE);
+    this.flyTo({ pos: v.pos, target: v.target, fov: this.camera.fov }, 450);
   }
 
   /** 1 フレーム描く（後処理込み） */
@@ -473,6 +561,7 @@ export class StudyScene {
       return;
     }
     this.anim = { from: this.currentView(), to: { pos: v.pos.clone(), target: v.target.clone(), fov: v.fov }, t0: performance.now(), dur };
+    this.guide.release();
     this.camMoved();
   }
 

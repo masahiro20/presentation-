@@ -86,7 +86,7 @@ export class StudyShell {
   /** 3D 操作ツール（回転／掴んで移動／ズーム） */
   private buildNavBar(v: StudyScene) {
     const bar = this.navBar;
-    const orbit = h('button', { class: 'nav-btn', title: '回転（ドラッグで建物の周りを回る）', onclick: () => setMode('orbit') }, h('span', { class: 'ic' }, '⟲'), '回転');
+    const orbit = h('button', { class: 'nav-btn', title: '回転（ドラッグで建物の周りを回る。押した所を軸に回ります。空や遠くを押したときは建物のまん中が軸）', onclick: () => setMode('orbit') }, h('span', { class: 'ic' }, '⟲'), '回転');
     const pan = h('button', { class: 'nav-btn', title: '移動（画面を掴んで上下左右にずらす）\nスペースキーを押している間も移動になります', onclick: () => setMode('pan') }, h('span', { class: 'ic' }, '✋'), '移動');
     const setMode = (m: 'orbit' | 'pan') => {
       v.setNavMode(m);
@@ -100,8 +100,10 @@ export class StudyShell {
       h('div', { class: 'nav-sep' }),
       h('button', { class: 'nav-btn', title: 'ズームイン', onclick: () => v.zoomBy(0.75) }, h('span', { class: 'ic' }, '＋')),
       h('button', { class: 'nav-btn', title: 'ズームアウト', onclick: () => v.zoomBy(1.33) }, h('span', { class: 'ic' }, '－')),
+      // 迷ったときにひと押しで戻れる
+      h('button', { class: 'nav-btn', title: '全体を見る（建物の全体が見える所へ戻ります）', onclick: () => v.viewAll() }, h('span', { class: 'ic' }, '⤢'), '全体'),
     );
-    bar.title = '左ドラッグ：回転（移動モードでは移動）／右ドラッグ：移動／ホイール：カーソルの位置へズーム';
+    bar.title = '左ドラッグ：回転（押した所が軸。移動モードでは移動）／右ドラッグ：移動／ホイール：カーソルの位置へズーム／ダブルクリック：そこを画面のまん中に';
     let held: 'orbit' | 'pan' | null = null;
     const typing = (e: KeyboardEvent) => /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement)?.tagName ?? '');
     window.addEventListener('keydown', (e) => {

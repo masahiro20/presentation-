@@ -28,6 +28,7 @@ import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLigh
 import { MaterialRegistry, lampTint } from './materials';
 import { roomProbeUniforms } from './roomProbe';
 import { pointInPolygon } from '../core/geometry';
+import { roomsUnderSky } from '../core/courtyard';
 import { labelNotes } from '../core/planNotes';
 import { makeNeutralEnvTexture, makeSkyTexture } from './sky';
 import { exteriorById, interiorById, type DesignOptions, type ExteriorStyle } from '../styles/presets';
@@ -3502,7 +3503,8 @@ export class Viewer {
         }
         // 部屋名タグ（模型の札のように、切り口の少し上に浮かせる）
         if (f) {
-          for (const r of f.rooms) {
+          // 中庭の真上の「部屋ではない区画」（3D では外してある）には札を出さない
+          for (const r of model ? roomsUnderSky(model, f.level) : f.rooms) {
             if (r.type === 'void' || r.area < 1.2) continue;
             const sp = roomLabelSprite(r);
             if (!sp) continue;

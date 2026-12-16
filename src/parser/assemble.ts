@@ -30,6 +30,7 @@ import { detectSite, translateSite, nearestSide, SIDES } from './site';
 import { detectSymbols, dashedOutlines, dashedCarSymbols, symbolsToItems, detectNotes } from './symbols';
 import { memoHintKind, readContextItems } from './context';
 import { northCandidates, pickNorth } from './north';
+import { withAreaLegendNames } from './areaLegend';
 import { senseFurniture } from './furnitureSense';
 import type { SymbolSignature } from './symbolDict';
 import { absorbPostMarks, squareMarksOf, type SquareMark } from './postMarks';
@@ -4220,6 +4221,8 @@ export interface DetectPlansOptions {
 
 export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPlansOptions = {}): PlanData[] {
   const plans: PlanData[] = [];
+  // 面積表の領域名（中庭）を、同じ記号（A3 など）のある区画の室名として足す
+  pages = pages.map((pg) => withAreaLegendNames(pg, warnings));
   const isRoomText = (t: MmText) => classifyRoomName(t.str) != null || parseAreaLabel(t.str) != null;
   const docHasRooms = pages.some((pg) => pg.texts.some(isRoomText));
   // 図面枠の「図面名」が平面図以外（配置図・求積図・立面図・断面図・展開図・仕上表…）のページは、他に平面図のページがあれば読まない

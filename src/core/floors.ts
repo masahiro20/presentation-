@@ -4,18 +4,22 @@
  * 使う人がその場で階を消せる逃げ道を置く。
  */
 import type { BuildingModel } from './types';
+import { hasBasement, settleBasement } from './basement';
 
 /** 階を消し、上の階の番号を詰める（床の高さも下の階から積み直す）。無い階なら false */
 export function removeFloor(model: BuildingModel, level: number): boolean {
   const idx = model.floors.findIndex((f) => f.level === level);
   if (idx < 0) return false;
+  // 地下階のある建物: 1 階の床の高さは変えない（消したあとに決め直す）
+  const floor1 = hasBasement(model) ? model.floors.find((f) => f.level === 1)?.elevation : undefined;
   model.floors.splice(idx, 1);
-  const shift = (lv: number) => (lv > level ? lv - 1 : lv);
+  // 地下の階（1 階より下）を消したときは、それより下の階を上へ詰める（地上の階の番号は変えない）
+  const shift = (lv: number) => (level < 1 ? (lv < level ? lv + 1 : lv) : lv > level ? lv - 1 : lv);
   for (const f of model.floors) f.level = shift(f.level);
   if (model.roofPatches) model.roofPatches = model.roofPatches.filter((p) => p.level !== level).map((p) => ({ ...p, level: shift(p.level) }));
   if (model.canopies) model.canopies = model.canopies.filter((c) => c.level !== level).map((c) => ({ ...c, level: shift(c.level) }));
   if (model.furniture) model.furniture = model.furniture.filter((f) => f.level !== level).map((f) => ({ ...f, level: shift(f.level) }));
-  if (model.heights?.storyHeights && model.heights.storyHeights.length >= level) {
+  if (level >= 1 && model.heights?.storyHeights && model.heights.storyHeights.length >= level) {
     model.heights = { ...model.heights, storyHeights: model.heights.storyHeights.filter((_, i) => i !== level - 1) };
   }
   if (model.report?.areaTable) {
@@ -30,6 +34,7 @@ export function removeFloor(model: BuildingModel, level: number): boolean {
   // 床の高さを下の階から積み直す（消した階の分だけ上の階が下がる）
   const sorted = model.floors.slice().sort((a, b) => a.level - b.level);
   for (let i = 1; i < sorted.length; i++) sorted[i].elevation = sorted[i - 1].elevation + sorted[i - 1].height;
+  if (floor1 != null) settleBasement(model, floor1);
   return true;
 }
 
@@ -37,7 +42,9 @@ export function removeFloor(model: BuildingModel, level: number): boolean {
 export function renumberFloors(model: BuildingModel): boolean {
   const sorted = model.floors.slice().sort((a, b) => a.level - b.level);
   const map = new Map<number, number>();
-  sorted.forEach((f, i) => map.set(f.level, i + 1));
+  // 地下の階（1 階より下）があるときは、その数だけ下から数える（地下 1 階 = 0）
+  const below = sorted.filter((f) => f.level < 1).length;
+  sorted.forEach((f, i) => map.set(f.level, i + 1 - below));
   if ([...map.entries()].every(([a, b]) => a === b)) return false;
   const to = (lv: number) => map.get(lv) ?? lv;
   for (const f of model.floors) f.level = to(f.level);

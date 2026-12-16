@@ -1,4 +1,5 @@
 import { FEATURES } from '../features';
+import { floorName, floorShort } from '../../core/basement';
 import { confirmBeforeExport } from '../exportCheck';
 import * as THREE from 'three';
 import { stylesFor, FINISH_CATEGORIES, selectedProduct } from '../../coordinate/catalog';
@@ -429,15 +430,15 @@ export function buildDeckAll(opts: { disclosure?: SunDisclosure | null } = {}): 
       const area = f.rooms.filter((r) => !excludedFromFloorArea(r.type)).reduce((a, r) => a + r.area, 0);
       add(
         `plan-${f.level}`,
-        `${f.level}階 間取り`,
+        `${floorName(f.level)} 間取り`,
         slide(
           'drawing plan-one',
           h(
             'div',
             { style: 'min-height:0;overflow:hidden' },
-            head(n, 'Floor Plan', `${f.level}階 間取り`),
+            head(n, 'Floor Plan', `${floorName(f.level)} 間取り`),
             fi === 0 ? h('p', null, `家族の動線と、光の入り方を丁寧に読み解いた ${model.floors.length > 1 ? `${model.floors.length}層` : 'ワンフロア'}の構成です。`) : null,
-            h('div', { class: 'floor-area serif' }, `${f.level}F　約 ${area.toFixed(1)}㎡`),
+            h('div', { class: 'floor-area serif' }, `${floorShort(f.level)}　約 ${area.toFixed(1)}㎡`),
             h('table', { class: 'schedule' }, h('tbody', null, ...list.slice(0, 12).map((r) => h('tr', null, h('td', null, r.name.normalize('NFKC')), h('td', { class: 'a' }, `${tatami(r)}帖`))))),
             storageLine(f),
             designerNotes(f).length ? h('div', { class: 'plan-notes' }, h('div', { class: 'label' }, '設計士のメモ'), ...designerNotes(f).slice(0, 6).map((n) => h('p', null, n.text))) : null,
@@ -447,7 +448,7 @@ export function buildDeckAll(opts: { disclosure?: SunDisclosure | null } = {}): 
       );
       // 3D 間取り図（周りを消して真上に近い角度から見た立体の間取り）。下絵・仕上げのどちらかがあれば、平面図の次に 1 枚
       const p3 = pickPlan3d(f.level);
-      if (p3) add(`plan3d-${f.level}`, `${f.level}階 3D間取り図`, slide('hl full', photo(p3)));
+      if (p3) add(`plan3d-${f.level}`, `${floorName(f.level)} 3D間取り図`, slide('hl full', photo(p3)));
     });
   }
   // 暮らしの動線: 朝・帰宅・洗濯・買い物の経路を平面図の矢印と歩数で（要望の「近さ」と結び付ける）
@@ -471,7 +472,7 @@ export function buildDeckAll(opts: { disclosure?: SunDisclosure | null } = {}): 
             'div',
             { style: 'min-height:0;overflow:hidden' },
             head(no('Daily Flow'), 'Daily Flow', '暮らしの動線'),
-            h('p', null, `毎日の動きを${f.level}階の図面の上に描きました。歩数は 1 歩 65cm で数えています。`),
+            h('p', null, `毎日の動きを${floorName(f.level)}の図面の上に描きました。歩数は 1 歩 65cm で数えています。`),
             h(
               'ul',
               { class: 'route-list' },
@@ -515,7 +516,7 @@ export function buildDeckAll(opts: { disclosure?: SunDisclosure | null } = {}): 
           'div',
           { style: 'min-height:0;overflow:hidden' },
           head(no('Privacy'), 'Privacy', '窓と隣家の視線'),
-          h('p', null, `周りの建物の形と高さから、隣の家の壁が正面に近い窓を${f.level}階の図面に番号で示しました。カーテンを開けて過ごせるよう、窓の種類や目隠しをご相談します。${others.length ? `（${others.join('・')}階の窓は図に入っていません）` : ''}`),
+          h('p', null, `周りの建物の形と高さから、隣の家の壁が正面に近い窓を${floorName(f.level)}の図面に番号で示しました。カーテンを開けて過ごせるよう、窓の種類や目隠しをご相談します。${others.length ? `（${others.join('・')}階の窓は図に入っていません）` : ''}`),
           h(
             'ol',
             { class: 'sight-list' },
@@ -524,7 +525,7 @@ export function buildDeckAll(opts: { disclosure?: SunDisclosure | null } = {}): 
                 'li',
                 null,
                 h('span', { class: 'num', style: `background:${sightColor(i.risk)}` }, ''),
-                h('div', null, h('b', null, `${i.level}階 ${i.roomName}の${i.kind === 'sliding' ? '掃き出し窓' : '窓'}（${i.facing}）`), h('span', { class: 'dist' }, `隣の家まで ${i.dist} m${i.fromAbove ? '・上の階から見える' : ''}`), h('span', { class: 'adv' }, i.advice)),
+                h('div', null, h('b', null, `${floorName(i.level)} ${i.roomName}の${i.kind === 'sliding' ? '掃き出し窓' : '窓'}（${i.facing}）`), h('span', { class: 'dist' }, `隣の家まで ${i.dist} m${i.fromAbove ? '・上の階から見える' : ''}`), h('span', { class: 'adv' }, i.advice)),
               ),
             ),
           ),

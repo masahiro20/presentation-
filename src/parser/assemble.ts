@@ -21,7 +21,8 @@ import type { PageVectors } from './pdfExtract';
 import { detectWalls, heavyWidthThreshold, polylineArcs, type Arc, type DetectedOpening, type Seg, type WallDetection } from './walls';
 import { rasterizeSegments, dominantAngles, detectWallsRaster, detectWallsRasterAuto, type BinaryImage } from './rasterWalls';
 import { Grid, WALL, OUTSIDE, FREE, dilateMask, erodeMask, traceMask } from './raster';
-import { classifyRoomName, parseAreaLabel, parseFloorTitle, parseStairMark, normalizeText, parseSashCode, parseFlOffset, parseStepCount, isOpenMark, parseSashKind } from './labels';
+import { classifyRoomName, parseAreaLabel, parseFloorTitle, parseStairMark, normalizeText, parseSashCode, parseFlOffset, parseStepCount, isOpenMark, parseSashKind, withBasementPrefix, isGarageFloorTitle } from './labels';
+import { floorName, settleBasement } from '../core/basement';
 import { cornerSquares, detectStairs, stairEntryFromArrow, stairSideOf, stairMarkDist, stairMarkReach, STAIR_MARK_RANGE, wrapShape } from './stairs';
 import { inferNamelessRoom, doorSwingFor, isCirculation, mustSeparate, ROOM_KNOWLEDGE } from './roomKnowledge';
 import { guessScanRooms, roomPaint, type ScanColor } from './scanColors';
@@ -462,6 +463,8 @@ export interface PlanData {
   detail?: boolean;
   bbox: BBox;
   floorHint: number | null;
+  /** 見出しが「ガレージ階」「車庫階」（地下とは書いていない）。1 階の見出しが別に無ければ、この図が 1 階 */
+  garageFloorTitle?: boolean;
   walls: WWall[];
   texts: MmText[];
   segs: Seg[];
@@ -4455,7 +4458,8 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       return nm != null && classifyRoomName(nm) === 'entrance' && !/吹抜|上部/.test(t.str);
     });
     const ent = onPage.filter(hasEntrance);
-    if (ent.length !== 1 || ent[0].floorHint === 1) continue;
+    // 見出しが地下の図は、玄関があっても地下のまま（坂の下の道路から入る家は、車庫の階に玄関がある）
+    if (ent.length !== 1 || ent[0].floorHint === 1 || (ent[0].floorHint != null && ent[0].floorHint < 1)) continue;
     const other = onPage.find((p) => p.floorHint === 1);
     const old = ent[0].floorHint;
     ent[0].floorHint = 1;
@@ -5302,7 +5306,7 @@ export function assignFloorTitles(plans: PlanData[], pages: PageMm[]) {
       return followingOnLine(t, page.texts, 12).some((q) => /^平面/.test(normalizeText(q.str).replace(/\s/g, '')));
     };
     for (const t of page.texts) {
-      const f = parseFloorTitle(t.str);
+      const f = withBasementPrefix(parseFloorTitle(t.str), t, page.texts);
       if (f == null || !isTitle(t)) continue;
       // 図面名欄の「1階平面図, 2階平面図」のように 1 行に複数の階が並ぶものは見出しではない
       const s0 = normalizeText(t.str);
@@ -5335,6 +5339,7 @@ export function assignFloorTitles(plans: PlanData[], pages: PageMm[]) {
     const fk = `${c.plan.pageIndex}:${c.floor}`;
     if (usedPlan.has(c.plan) || usedTitle.has(c.title) || usedFloor.has(fk)) continue;
     c.plan.floorHint = c.floor;
+    if (c.floor < 1 && isGarageFloorTitle(c.title.str)) c.plan.garageFloorTitle = true;
     usedPlan.add(c.plan);
     usedTitle.add(c.title);
     usedFloor.add(fk);
@@ -5978,9 +5983,12 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   const used = new Set<number>();
   const levelOf = new Map<PlanData, number>();
   let nextLevel = 1;
+  // 「ガレージ階」の見出しは、1 階の見出しが別にあるときだけ地下（無ければ、その階が 1 階）
+  if (!plans.some((p) => p.floorHint === 1)) for (const p of plans) if (p.garageFloorTitle && p.floorHint === 0) p.floorHint = 1;
   for (const p of ordered) {
+    // 地下 1 階の番号は 0（core/basement.ts）。見出しが無い（null）ときだけ、空いている番号を配置順に割り当てる
     let lv = p.floorHint ?? 0;
-    if (!lv || used.has(lv)) {
+    if (p.floorHint == null || used.has(lv)) {
       while (used.has(nextLevel)) nextLevel++;
       lv = nextLevel;
     }
@@ -6037,6 +6045,11 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
     elev += f.height;
     f.walls.forEach((w) => thicknesses.add(w.thickness));
     floors.push(f);
+  }
+  // 地下階: 1 階の床の高さはそのまま、地下の床は 1 階から階高ぶん下げる。階高は平面図に無いので、確かめてもらう
+  if (settleBasement({ floors })) {
+    const bs = floors.filter((f) => f.level < 1);
+    warnings.push(`${bs.map((f) => floorName(f.level)).join('・')}を、1階の下の階として読みました。地下の階高は既定値（${bs[0].height.toLocaleString()} mm）です。断面図の高さで確かめてください（読み込みの「方位・高さ」の「地下の階高」で直せます。地下でなければ、確認カードの「階」で「地上に戻す」）`);
   }
   if ((globalThis as any).__DBG_PLANS) {
     (globalThis as any).__DBG_PLANOF = floors.map((f) => {

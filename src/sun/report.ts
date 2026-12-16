@@ -2,6 +2,7 @@
  * 日当たりの説明文を自動作成（プレゼン用）
  */
 import type { RoomSunResult } from './analysis';
+import { floorShort } from '../core/basement';
 import { formatHM } from './solar';
 
 export interface SeasonResult {
@@ -104,7 +105,7 @@ export function sunTimelineSvg(season: SeasonResult, from = 5, to = 19): string 
   }
   rows.forEach((r, i) => {
     const y = top + i * rowH;
-    s += `<text x="${left - 10}" y="${y + rowH / 2 + 5}" font-size="13" text-anchor="end" fill="#333">${r.level}F ${r.name}</text>`;
+    s += `<text x="${left - 10}" y="${y + rowH / 2 + 5}" font-size="13" text-anchor="end" fill="#333">${floorShort(r.level)} ${r.name}</text>`;
     s += `<rect x="${x(from)}" y="${y + 5}" width="${x(to) - x(from)}" height="${rowH - 10}" fill="#f1f2f4" rx="4"/>`;
     const step = r.series.length > 1 ? r.series[1].h - r.series[0].h : 1 / 6;
     for (const p of r.series) {

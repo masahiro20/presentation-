@@ -4,6 +4,7 @@
  * 画像は 360° 写真の印（GPano）入りの JPEG を ZIP にまとめる（Google フォト・Facebook・Windows のフォトで見回せる）。
  */
 import * as THREE from 'three';
+import { floorName } from '../core/basement';
 import type { StepCtx } from './app';
 import { state } from './state';
 import { h, modal, progressModal, toast, download } from './dom';
@@ -96,7 +97,7 @@ export function panoPoints(rooms: { room: Room; elevation: number; level: number
       }
     }
     const name = r.name.replace(/[（(].*?[)）]/g, '').trim().normalize('NFKC') || r.name;
-    out.push({ roomId: r.id, title: `${level}階 ${name}`, pos, heading, rank: RANK[r.type] ?? 9, level } as PanoPoint & { rank: number; level: number });
+    out.push({ roomId: r.id, title: `${floorName(level)} ${name}`, pos, heading, rank: RANK[r.type] ?? 9, level } as PanoPoint & { rank: number; level: number });
   }
   return (out as (PanoPoint & { rank: number; level: number })[]).sort((a, b) => a.level - b.level || a.rank - b.rank);
 }

@@ -92,9 +92,56 @@ export function parseStairMark(raw: string): 'up' | 'down' | null {
   return null;
 }
 
-/** 「1階平面図」「2F」「１Ｆ平面図」→ 階数 */
+/**
+ * 地下の見出し → 階の番号（地下 1 階 = 0、地下 2 階 = −1。core/basement.ts の決まり）。
+ * 「地下1階平面図」「地下一階」「B1F」「B1階」「BF」「地階平面図」「半地下」「ガレージ階」「車庫階」。地下でなければ null
+ */
+export function parseBasementTitle(raw: string): number | null {
+  const s = normalizeText(raw);
+  const num: Record<string, number> = { 一: 1, 二: 2, 三: 3 };
+  let m = /地下([1-3一二三])?階/.exec(s);
+  if (m) return 1 - (m[1] ? (num[m[1]] ?? parseInt(m[1], 10)) : 1);
+  m = /(?:^|[^A-Z0-9])B([1-3])?(?:F|FL|階)(?:平面|PLAN|$)/.exec(s);
+  if (m) return 1 - (m[1] ? parseInt(m[1], 10) : 1);
+  if (/地階|半地下/.test(s)) return 0;
+  if (/(?:ガレージ|車庫|駐車場)階/.test(s)) return 0;
+  return null;
+}
+
+/** 見出しが「ガレージ階」「車庫階」（地下とは書いていない。1 階の見出しが別に無ければ、その階が 1 階） */
+export function isGarageFloorTitle(raw: string): boolean {
+  const s = normalizeText(raw);
+  return /(?:ガレージ|車庫|駐車場)階/.test(s) && !/地下|地階|半地下|(?:^|[^A-Z0-9])B[1-3]?(?:F|FL|階)/.test(s);
+}
+
+/**
+ * 「地下」「1 階」「平面図」のように分かれて書き出された見出し: 「1 階」のすぐ左（同じ行）に「地下」「B」があれば地下の階にする。
+ * level は parseFloorTitle の答え（1 以上）。t は見出しの文字、texts は同じページの文字
+ */
+export function withBasementPrefix<T extends { str: string; x: number; y: number; size: number; angle: number }>(level: number | null, t: T, texts: T[]): number | null {
+  if (level == null || level < 1 || (globalThis as { __NO_BASEMENT_TITLE?: boolean }).__NO_BASEMENT_TITLE) return level;
+  const ux = Math.cos(t.angle);
+  const uy = Math.sin(t.angle);
+  for (const q of texts) {
+    if (q === t) continue;
+    const dx = t.x - q.x;
+    const dy = t.y - q.y;
+    const along = dx * ux + dy * uy;
+    const perp = Math.abs(-dx * uy + dy * ux);
+    if (perp > t.size * 0.6 || along <= 0 || along > t.size * 4) continue;
+    if (/^(地下|B|Ｂ)$/.test(normalizeText(q.str))) return 1 - level;
+  }
+  return level;
+}
+
+/** 「1階平面図」「2F」「１Ｆ平面図」→ 階数。地下は 0 以下（「地下1階平面図」「B1F」→ 0） */
 export function parseFloorTitle(raw: string): number | null {
   const s = normalizeText(raw);
+  // 地下の見出しを先に見る（「地下1階平面図」は、そのままだと「1階平面図」として 1 階になり、本当の 1 階と取り合っていた）
+  if (!(globalThis as { __NO_BASEMENT_TITLE?: boolean }).__NO_BASEMENT_TITLE) {
+    const b = parseBasementTitle(raw);
+    if (b != null) return b;
+  }
   const kanji: Record<string, number> = { 一: 1, 二: 2, 三: 3, 地下: -1 };
   let m = /([1-4])(?:階|F|FL)(?:平面|PLAN|$)/.exec(s);
   if (m) return parseInt(m[1], 10);

@@ -6,6 +6,7 @@
  * 見分け方: 図面枠の「図面名」の欄の文字 → 無ければページの見出しの数（「南側 立面図」が 2 つ以上なら立面図）。
  */
 import type { RawText } from './pdfExtract';
+import { floorName } from '../core/basement';
 
 export type PageKind = 'plan' | 'elevation' | 'section' | 'interior' | 'site' | 'area' | 'finish' | 'fixture' | 'location' | 'index' | 'roof' | 'structure' | 'perspective' | 'other';
 
@@ -103,7 +104,7 @@ export function titleBlockKind(texts: PlacedText[]): PageKind | null {
  * @param planFloors このページから読んだ階（平面図として使った階の番号）
  */
 export function classifyPage(texts: RawText[], segCount: number, planFloors: number[]): { kind: PageKind; title: string } {
-  if (planFloors.length) return { kind: 'plan', title: `${planFloors.join('・')}階 平面図` };
+  if (planFloors.length) return { kind: 'plan', title: planFloors.some((l) => l < 1) ? `${planFloors.map(floorName).join('・')} 平面図` : `${planFloors.join('・')}階 平面図` };
   const name = titleBlockName(texts.map((t) => ({ str: t.str, x: t.cx, y: t.cy, size: t.size })));
   // 見出しの数
   const counts = new Map<PageKind, number>();

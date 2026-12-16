@@ -1,4 +1,5 @@
 import { FEATURES } from '../features';
+import { floorName } from '../../core/basement';
 import { h, clear, section, segmented, field, download, svgToDataUrl, svgToPng, toast } from '../dom';
 import { zoomPane } from '../zoomPane';
 import { state } from '../state';
@@ -43,7 +44,7 @@ function composePlanSheets(model: BuildingModel, parts: PlanParts[], at: { svg: 
   let no = startNo;
   for (const g of groups) {
     const fl = g.map((i) => model.floors[i]);
-    const title = fl.length > 1 ? `平面図（${fl.map((f) => `${f.level}階`).join('・')}）` : `${fl[0]?.level ?? 1}階 平面図`;
+    const title = fl.length > 1 ? `平面図（${fl.map((f) => `${floorName(f.level)}`).join('・')}）` : `${floorName(fl[0]?.level ?? 1)} 平面図`;
     const offsets = g.map((i) => lay.offsets?.[String(i)]);
     sheets.push({ title, floors: g, svg: composeSheet(g.map((i) => parts[i]), sheetInfo(title, `A-${no++}`), { ...base, defs: g.map((i) => parts[i].defs ?? '').join(''), scales: lay.scale ? [lay.scale] : undefined, offsets }) });
   }

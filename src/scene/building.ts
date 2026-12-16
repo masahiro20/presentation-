@@ -5,6 +5,7 @@
 import * as THREE from 'three';
 import { postInWall, postSpan } from '../core/posts';
 import { DOMA_DROP_MM, isDomaRoom, isExteriorWorks, isSeparateGarage, roomFloorOffsetMm, type BuildingModel, type Floor, type Opening, type Room, type Stair, type StairBuild, type StairLook, type StairRail, type StairStringer, type Vec2, type VoidGuard, type Wall } from '../core/types';
+import { basementShape, groundFloorOf, isBasementLevel, type BasementShape } from '../core/basement';
 import { pointInPolygon, isHoleLoop, bboxOf, mergeIntervals, subtractIntervals } from '../core/geometry';
 import { isOpenSkyBalcony } from '../core/balcony';
 import { openCourtyards, splitWallAtCourt } from '../core/courtyard';
@@ -80,6 +81,8 @@ export interface BuildingMeta {
   rooms: RoomInfo[];
   entrance?: { pos: THREE.Vector3; outward: THREE.Vector3; width: number; level: number; openingId: string };
   wallTop: number[];
+  /** 地下階の形と、外に開く所（地面との取り合いに使う。地下が無ければ null。core/basement.ts） */
+  basement?: BasementShape | null;
   /** 開いた扉の位置（カメラの干渉判定用） */
   doorLeaves: { a: THREE.Vector3; b: THREE.Vector3 }[];
   /** 開閉できる扉（独立した部品として表示側で動かす） */
@@ -278,6 +281,8 @@ export function openRuns(f: Floor, a: Vec2, ux: number, uy: number, L: number): 
 
 /** ビルトインガレージの土間の高さ（GL+40。家の床 FL ではない） */
 export const GARAGE_FLOOR_Y = 0.04;
+/** 地下階の外壁の仕上げ（コンクリート打放し。外壁より一段暗いグレーの基壇） */
+const BASEMENT_WALL_KEY = 'ext.basement';
 /** 家の中に組み込まれたガレージ（床は土間、車の口には段差を作らない） */
 export function isBuiltinGarage(r: Room | null | undefined): boolean {
   return !!r && r.type === 'garage' && !isSeparateGarage(r);
@@ -592,7 +597,8 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
     if (cutF && f.level > cutF.level) continue;
     const isTop = model.floors.indexOf(f) === model.floors.length - 1;
     const fl = f.elevation * MM;
-    const top = wallTopOf(model, f, opts) * MM;
+    // 地下の外壁（コンクリート）は、1 階の外壁の下端（基礎の天端）で止める（1 階の外壁と同じ面で重ならない）
+    const top = wallTopOf(model, f, opts) * MM - (isBasementLevel(f.level) ? 0.1 : 0);
     meta.wallTop.push(top);
     meta.outlines.push({ level: f.level, y: fl, polys: f.outline.map((l) => l.map((p) => new THREE.Vector2(p.x * MM, p.y * MM))) });
     for (const r of f.rooms) {
@@ -651,7 +657,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
           ((ext.accentRule === 'upper' && f.level >= 2) ||
             (ext.accentRule === 'lower' && f.level === 1) ||
             (ext.accentRule === 'entrance' && w.exterior && isEntranceColumn(w, entranceRanges))));
-      buildWall(mb, f, w, ops, fl, top, accentHere ? 'ext.accent' : 'ext.wall', isTop, spec, accentSides.get(w));
+      buildWall(mb, f, w, ops, fl, top, isBasementLevel(f.level) ? BASEMENT_WALL_KEY : accentHere ? 'ext.accent' : 'ext.wall', isTop, spec, accentSides.get(w));
       for (const o of ops) buildOpening(mb, f, w, o, fl, meta, spec, upperOutlinesOf(model, f));
     }
     // 吹抜の縁（壁の無い所）の落下防止
@@ -778,7 +784,9 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
   }
 
   // ---- 基礎 ----
-  const f1 = model.floors[0];
+  // 地下階のある建物も、基礎は 1 階のもの（地下の外壁がそのまま基礎になる所では、地下の壁の中に隠れる）
+  const f1 = groundFloorOf(model);
+  meta.basement = basementShape(model);
   if (f1) {
     // シャッターの口（車の乗り入れ口）には基礎の立ち上がりを出さない: 土間から道路へ段差なしで続く
     const gaps = shutterGaps(f1);

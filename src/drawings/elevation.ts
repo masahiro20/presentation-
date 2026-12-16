@@ -6,6 +6,7 @@
  *  - 断面図: 切断した建物（切り口は濃い塗り）に GL・FL・天井高・最高高さの寸法を記入
  */
 import { exteriorFor } from '../coordinate/catalog';
+import { floorName } from '../core/basement';
 import * as THREE from 'three';
 import type { Viewer, SectionSpec } from '../scene/viewer';
 import { wrapSheet, boxedTitle, esc, type SheetInfo, type Vb } from './sheet';
@@ -568,11 +569,11 @@ function compose(o: OrthoResult, c: ComposeOpts): { svg: string; vb: Vb; inner: 
   labelL(glY, 'GL');
   labelL(yOf(H.foundation), '基礎高');
   for (const f of H.floors) {
-    labelL(yOf(f.eave), `${f.level}階軒高`);
-    labelR(yOf(f.fl), `${f.level}階FL`);
+    labelL(yOf(f.eave), `${floorName(f.level)}軒高`);
+    labelR(yOf(f.fl), `${floorName(f.level)}FL`);
   }
   const top = H.floors[H.floors.length - 1];
-  if (top) labelR(yOf(top.eave), `${top.level}階軒高`);
+  if (top) labelR(yOf(top.eave), `${floorName(top.level)}軒高`);
   for (const e of c.rightExtra ?? []) labelR(yOf(e.y), e.label);
   // 寸法の連鎖
   const chain = (x: number, hs: number[], labels: string[], side: 'left' | 'right') => {
@@ -736,7 +737,7 @@ export function renderSection(viewer: Viewer, sec: SectionSpec, label: string, o
     viewer.setCut(prevCut);
   }
   const title = `断面図 ${label}-${label}`;
-  const rightExtra = model.floors.map((f) => ({ label: `${f.level}階 天井（CH ${f.ceilingHeight.toLocaleString('en-US')}）`, y: (f.elevation + f.ceilingHeight) / 1000 }));
+  const rightExtra = model.floors.map((f) => ({ label: `${floorName(f.level)} 天井（CH ${f.ceilingHeight.toLocaleString('en-US')}）`, y: (f.elevation + f.ceilingHeight) / 1000 }));
   const { svg, vb, inner } = compose(o, { title, heights: elevationHeights(viewer), rightExtra, sheet: opts.sheet ? { ...opts.sheet, drawing: opts.sheet.drawing || title } : undefined });
   return { dir: 'section', title, svg, widthMm: vb.w, heightMm: vb.h, inner, vb };
 }

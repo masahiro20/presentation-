@@ -59,7 +59,7 @@ export interface WalkHud {
 }
 
 /** 階の呼び名（1 → 1階） */
-const floorName = (level: number) => `${level}階`;
+const floorName = (level: number) => (level >= 1 ? `${level}階` : `地下${1 - level}階`);
 
 export function createWalkHud(viewer: Viewer, host: HTMLElement, opts: { place?: 'bottom-right' | 'top-left' } = {}): WalkHud {
   ensureCss();

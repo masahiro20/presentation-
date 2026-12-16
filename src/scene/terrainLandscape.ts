@@ -52,6 +52,23 @@ export interface TerrainLandscapeInput {
   parking: Rect | null;
   /** GL にならす庭（デッキ・芝） */
   glRects: Rect[];
+  /** 地下階の取り合い（scene/basementGround.ts が作る）。無ければ今までどおり */
+  basement?: BasementZones;
+}
+
+/** 地下階のある建物の、地面の区画（ワールド m） */
+export interface BasementZones {
+  /** GL にならす四角（1 階だけが載る所・玄関の前）。既定の「建物の外接箱のまわりの宅盤」の代わりに使う */
+  pads: Rect[];
+  /** 掘り下げる四角（車の出入口の前・外へ出る戸の前・窓の前のドライエリア）。地面は y と自然の地面の低い方。pave = 車路の舗装を敷く */
+  cuts: { r: Rect; y: number; pave?: boolean }[];
+  /** 地面を張らない所（地下の部屋の中） */
+  hole: (x: number, z: number) => boolean;
+  /** 地面の格子に足す線（地下の外壁の外面・区画の縁）。格子をそろえて、地面が壁の内側へはみ出さないようにする */
+  xs: number[];
+  zs: number[];
+  /** 玄関アプローチの帯（GL の通路と階段）を作らない（玄関が低い側に無いとき。低い側の地面に高い通路が立ってしまう） */
+  noApproach?: boolean;
 }
 
 export interface TerrainLandscape {
@@ -195,8 +212,12 @@ export function buildTerrainLandscape(inp: TerrainLandscapeInput, mb: MeshBuilde
   };
 
   // 区画（優先の高い順）
-  type Zone = { key: string; r: Rect; y: number; stairs?: boolean };
+  type Zone = { key: string; r: Rect; y: number; stairs?: boolean; cut?: boolean };
   const zones: Zone[] = [];
+  const bz = inp.basement;
+  const hole = bz?.hole ?? (() => false);
+  // 地下階: 掘り下げる四角は、ほかの区画より優先
+  bz?.cuts.forEach((c, i) => zones.push({ key: `zc${i}`, r: c.r, y: c.y, cut: true }));
   const roadMidY = (() => {
     const s = inp.roadSide;
     const x = s === 'left' ? min.x : s === 'right' ? max.x : (min.x + max.x) / 2;
@@ -212,7 +233,7 @@ export function buildTerrainLandscape(inp: TerrainLandscapeInput, mb: MeshBuilde
   let stairsRect: Rect | null = null;
   let flatApproach: Rect | null = null;
   let stairDiff = 0;
-  if (inp.approach) {
+  if (inp.approach && !bz?.noApproach) {
     const a = inp.approach;
     const ax = (a.x0 + a.x1) / 2;
     const az = (a.z0 + a.z1) / 2;
@@ -232,7 +253,8 @@ export function buildTerrainLandscape(inp: TerrainLandscapeInput, mb: MeshBuilde
   if (inp.parking) zones.push({ key: 'zp', r: inp.parking, y: parkingY });
   if (flatApproach) zones.push({ key: 'za', r: flatApproach, y: 0 });
   inp.glRects.forEach((r, i) => zones.push({ key: `zg${i}`, r, y: 0 }));
-  zones.push({ key: 'zb', r: padRect, y: 0 });
+  if (bz) bz.pads.forEach((r, i) => zones.push({ key: `zb${i}`, r, y: 0 }));
+  else zones.push({ key: 'zb', r: padRect, y: 0 });
   const zoneByKey = new Map(zones.map((z) => [z.key, z]));
 
   const classify = (x: number, z: number): string => {
@@ -241,7 +263,8 @@ export function buildTerrainLandscape(inp: TerrainLandscapeInput, mb: MeshBuilde
   };
   const hOf = (key: string, x: number, z: number): number => {
     const zn = zoneByKey.get(key);
-    if (zn) return zn.y;
+    // 掘り下げる四角は、自然の地面がすでに低い所では地面を持ち上げない
+    if (zn) return zn.cut ? Math.min(zn.y, natural(ev.region(x * 1000, z * 1000), x, z)) : zn.y;
     return natural(key.slice(1), x, z);
   };
   const ground = (x: number, z: number) => hOf(classify(x, z), x, z);
@@ -289,10 +312,20 @@ export function buildTerrainLandscape(inp: TerrainLandscapeInput, mb: MeshBuilde
   // ---- 敷地の地面（格子） ----
   const area = (max.x - min.x) * (max.y - min.y);
   const cell = area > 1500 ? 0.35 : area > 700 ? 0.25 : 0.2;
-  const nx = Math.max(2, Math.ceil((max.x - min.x) / cell));
-  const nz = Math.max(2, Math.ceil((max.y - min.y) / cell));
-  const gx = (i: number) => min.x + ((max.x - min.x) * i) / nx;
-  const gz = (j: number) => min.y + ((max.y - min.y) * j) / nz;
+  // 格子の線。地下階のある建物は、地下の外壁の面・区画の縁の線を足す（近すぎる元の線は外す）
+  const gridLines = (a: number, c: number, extra: number[] | undefined): number[] => {
+    const n = Math.max(2, Math.ceil((c - a) / cell));
+    const base = Array.from({ length: n + 1 }, (_, i) => a + ((c - a) * i) / n);
+    const ex = (extra ?? []).filter((v) => v > a + 0.02 && v < c - 0.02);
+    if (!ex.length) return base;
+    return [...base.filter((v, i) => i === 0 || i === n || !ex.some((e) => Math.abs(e - v) < 0.06)), ...ex].sort((p, q) => p - q).filter((v, i, arr) => i === 0 || v - arr[i - 1] > 1e-4);
+  };
+  const GX = gridLines(min.x, max.x, bz?.xs);
+  const GZ = gridLines(min.y, max.y, bz?.zs);
+  const nx = GX.length - 1;
+  const nz = GZ.length - 1;
+  const gx = (i: number) => GX[i];
+  const gz = (j: number) => GZ[j];
   const keys: string[][] = [];
   for (let i = 0; i <= nx; i++) {
     const col: string[] = [];
@@ -302,6 +335,8 @@ export function buildTerrainLandscape(inp: TerrainLandscapeInput, mb: MeshBuilde
   const groundTri = (pa: [number, number], pb: [number, number], pc: [number, number], ka: string, kb: string, kc: string) => {
     const cx = (pa[0] + pb[0] + pc[0]) / 3;
     const cz = (pa[1] + pb[1] + pc[1]) / 3;
+    // 地下の部屋の中には地面を張らない
+    if (hole(cx, cz)) return;
     if (!inside(cx, cz)) {
       // 敷地の四角の中で形の外（隅切りなど）: 外の地面（道路側は道路の色）
       const hy = (p: [number, number]) => outer(p[0], p[1]);
@@ -433,8 +468,16 @@ export function buildTerrainLandscape(inp: TerrainLandscapeInput, mb: MeshBuilde
       // 階段の上の端（アプローチへつながる側）は、最後の段の蹴上と重なるので作らない
       if (zn.stairs && nIn.dot(V(-(rd === 'right' ? 1 : rd === 'left' ? -1 : 0), 0, -(rd === 'bottom' ? 1 : rd === 'top' ? -1 : 0))) < -0.5) continue;
       // 外側が敷地の外の所（敷地の境界に重なる辺）は、境界の擁壁に任せる
-      wallAlong(walls, wallKey(inp.retain === 'slope' ? 'rc' : inp.retain), A, B, nIn, () => zn.y, (x, z) => ground(x, z), (x, z) => !inside(x, z) || !inside(x - nIn.x * 0.12, z - nIn.z * 0.12));
+      // 地下の外壁に沿う辺は、地下の壁が土を受けるので作らない
+      wallAlong(walls, wallKey(inp.retain === 'slope' ? 'rc' : inp.retain), A, B, nIn, (x, z) => hOf(zn.key, x, z), (x, z) => ground(x, z), (x, z) => !inside(x, z) || !inside(x - nIn.x * 0.12, z - nIn.z * 0.12) || hole(x - nIn.x * 0.12, z - nIn.z * 0.12) || hole(x + nIn.x * 0.12, z + nIn.z * 0.12));
     }
+  }
+  // 地下の車の出入口の前の舗装（車路）
+  for (const c of bz?.cuts ?? []) {
+    if (!c.pave) continue;
+    const r = c.r;
+    const y = (x: number, z: number) => ground(x, z) + 0.012;
+    faceQuad(mb, 'l.driveway', V(r.x0, y(r.x0, r.z0), r.z0), V(r.x1, y(r.x1, r.z0), r.z0), V(r.x1, y(r.x1, r.z1), r.z1), V(r.x0, y(r.x0, r.z1), r.z1), UP);
   }
   // 段の線（敷地の四角で切る）: 両側の地面の差
   for (const s of t.steps ?? []) {

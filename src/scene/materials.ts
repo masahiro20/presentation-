@@ -180,6 +180,8 @@ export class MaterialRegistry {
     // 外壁の天端（笠木）は外壁の色に合わせて少し暗く（黒い家に白い縁が出ないように）
     set('ext.wallTop', M(wall));
     set('ext.foundation', M(e.foundation));
+    // 地下階の外壁（コンクリート打放し。外壁の塗りより一段暗いグレーで、家を載せる基壇に見せる。STYLE 2 章「基壇・塀にコンクリート打放し風」）
+    set('ext.basement', M({ pattern: 'concrete', color: '#8b8984', roughness: 0.9 }));
     set('ext.frame', color(e.frame.color, 0.35, Math.max(0.5, e.frame.metalness)));
     set('ext.door', M(vgrain(e.entranceDoor)));
     set('ext.roof', M(e.roof.material));
@@ -241,6 +243,8 @@ export class MaterialRegistry {
     set('int.wallTop', color('#e9e6e0', 0.9));
     // 輪切り模型の切り口（白い断面）
     set('cut.face', color('#f6f4f0', 0.95));
+    // 輪切り・断面の切り口に見える土（落ち着いた灰茶。地下階のまわり・傾斜地の地盤）
+    set('cut.soil', color('#7d7163', 0.98));
     set('cut.north', color('#2a2d33', 0.8));
     set('int.ceiling', M(i.ceiling));
     // LDK だけの天井（板張りなど）。指定が無ければ ceiling と同じ

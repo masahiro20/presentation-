@@ -5,6 +5,7 @@
  */
 import { type BuildingModel, type Floor, type Room } from '../core/types';
 import { woodCheck, type WoodIssue } from './woodCheck';
+import { basementIssueWords } from '../core/basement';
 import { entranceDoorOf } from '../core/entrance';
 import { floorAreaOf } from '../core/floorArea';
 import { overlay } from '../estimate/areas';
@@ -137,7 +138,8 @@ export function readingScore(model: BuildingModel, issuesIn?: WoodIssue[]): Read
         const lo = floorArea(floors[i - 1], floors) + garage;
         const hi = floorArea(floors[i], floors);
         const byDesign = table[floors[i].level] > 0 && table[floors[i - 1].level] > 0 && table[floors[i].level] > table[floors[i - 1].level];
-        if (lo > 0 && hi > lo * 1.1 && !byDesign) {
+        // 1 階が地下より広いのは普通の形（掘り込みの車庫・部分的な地下）なので、読み違いの疑いにしない
+        if (lo > 0 && hi > lo * 1.1 && !byDesign && floors[i - 1].level >= 1) {
           got -= 8;
           widerIssue = true;
           notes.push(`${floors[i].level}階（${hi.toFixed(1)}㎡）が${floors[i - 1].level}階（${lo.toFixed(1)}㎡）より広い`);
@@ -249,6 +251,8 @@ export function readingScore(model: BuildingModel, issuesIn?: WoodIssue[]): Read
   const uniq = fixes.filter((f) => (seen.has(f.title) ? false : (seen.add(f.title), true)));
   uniq.sort((a, b) => b.lost - a.lost);
   if (!readable) uniq.unshift({ lost: 50, title: '間取りがほとんど読めていません', detail: '画像の図面（スキャン・写真）か、縮尺・壁線の太さが合っていません。ARCHITREND などの CAD から書き出した PDF を読み込むか、読み込みのやり直しで縮尺を指定してください' });
+  basementIssueWords(model, parts);
+  basementIssueWords(model, uniq);
   return { score, parts, fixes: uniq, grade: score >= 80 ? 'good' : score >= 60 ? 'fair' : 'poor' };
 }
 

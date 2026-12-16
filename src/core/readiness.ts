@@ -10,6 +10,7 @@
  * ただし社内の道具なので、編集・出力は止めない（何が未確認かを見せて、担当者が用途に応じて判断する）。
  */
 import type { BuildingModel } from './types';
+import { basementFloors, groundFloorOf, settleBasement } from './basement';
 import { buildCheck, type BuildIssue } from './buildCheck';
 import { readingScore } from '../parser/readingScore';
 
@@ -59,7 +60,8 @@ export const HL_HEIGHT_REFERENCE = { floor1: 618, story: [3100, 2800, 2800], cei
 
 /** 階高・床の高さ・1 階の天井を御社の実例の中央値に合わせる（立面図・3DS が無いときの推定を良くする。担当者がボタンで選ぶ） */
 export function applyHlHeightReference(model: BuildingModel): void {
-  const fl = model.floors.slice().sort((a, b) => a.level - b.level);
+  // 御社の実例は地上の階の高さ。地下の階は、1 階の床から下へ決め直す（settleBasement）
+  const fl = model.floors.filter((f) => f.level >= 1).sort((a, b) => a.level - b.level);
   if (!fl.length) return;
   fl[0].elevation = HL_HEIGHT_REFERENCE.floor1;
   fl.forEach((f, i) => {
@@ -67,6 +69,7 @@ export function applyHlHeightReference(model: BuildingModel): void {
     if (i > 0) f.elevation = fl[i - 1].elevation + fl[i - 1].height;
   });
   fl[0].ceilingHeight = Math.max(fl[0].ceilingHeight, HL_HEIGHT_REFERENCE.ceiling1);
+  settleBasement(model);
   model.report.heightBasis = 'hl-reference';
 }
 
@@ -81,7 +84,7 @@ export function unknownsOf(model: BuildingModel): UnknownItem[] {
     out.push({
       key: 'heights',
       label: '階高・1 階の床の高さ',
-      value: `1 階床 GL+${mm(floors[0].elevation)}・階高 ${floors.map((f) => mm(f.height)).join(' / ')}`,
+      value: `1 階床 GL+${mm((groundFloorOf({ floors }) ?? floors[0]).elevation)}・階高 ${floors.map((f) => mm(f.height)).join(' / ')}`,
       basis: hl
         ? `平面図に高さが無いので、御社の実例 ${HL_HEIGHT_REFERENCE.cases} 件の中央値に合わせた`
         : `平面図に高さが無いので一般的な標準値で推定（御社の実例 ${HL_HEIGHT_REFERENCE.cases} 件の中央値は 1 階床 GL+${HL_HEIGHT_REFERENCE.floor1}・階高 ${HL_HEIGHT_REFERENCE.story[0]} / ${HL_HEIGHT_REFERENCE.story[1]}）`,
@@ -91,6 +94,19 @@ export function unknownsOf(model: BuildingModel): UnknownItem[] {
       howToFix: '立面図（同じ PDF でも別ファイルでも）か 3DS を足す、または方眼の「高さ」で入力して「確認した」を押す',
     });
   }
+  // 地下階: 平面図には地下の階高も、まわりの地面の高さも書かれていない。標準の階高と「車の出入口の側が低い傾斜地」で立ち上げているので、確かめてもらう
+  const bsm = basementFloors({ floors });
+  if (bsm.length)
+    out.push({
+      key: 'basement',
+      label: '地下の階高・まわりの地盤',
+      value: `地下の床 GL${mm(bsm[bsm.length - 1].elevation)}・地下の階高 ${bsm.map((f) => mm(f.height)).join(' / ')}`,
+      basis: model.siteLevels?.terrain ? '地下の階高は標準値。まわりの地面は入力された敷地の高低差に合わせた' : '平面図に地下の高さ・敷地の高低差が無いので、標準の階高と「外に開く側が低い傾斜地」として推定',
+      confidence: 0.5,
+      impact: 'high',
+      affects: '外観の高さ・地盤と擁壁の形・階段の段数・日照',
+      howToFix: '読み込みの「方位・高さ」で地下の階高を入れ、敷地の高低差が分かるときは「接道・敷地」で入力して「確認した」を押す',
+    });
   const roofFromDrawing = (model.roofPatches ?? []).some((p) => p.source === 'elevation' || !p.source); // 立面図から読んだ塊か、3D の「屋根」の道具で直した塊
   if (!roofFromDrawing && floors.length)
     out.push({ key: 'roof', label: '屋根の形・勾配・軒の出', value: '外観テイストの既定（最上階）＋上の階に接する側が高い下屋', basis: `平面図に屋根が無いので推定（御社の実例は ${HL_HEIGHT_REFERENCE.roof}。どちら側が高いかは図面から決まらない）`, confidence: 0.45, impact: 'high', affects: '外観の第一印象・屋根と外壁の面積（見積）', howToFix: '立面図を足す、または 3D の「屋根」の道具で直して「確認した」を押す' });

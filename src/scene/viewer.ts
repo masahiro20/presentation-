@@ -14,6 +14,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import type { BuildingModel, Room } from '../core/types';
 import { buildBuilding, CUT_HEIGHT, MM, type BuildingMeta, type DoorInfo, type RoomInfo } from './building';
 import { MeshBuilder, topClip, verticalClip } from './meshBuilder';
+import { cutGround } from './basementCut';
 import { buildRoofs, type RoofInfo } from './roof';
 import { accentHintsOf, buildFurniture, setKitchenFinish, setFurnitureLighting, setFurnitureVocab, type LightPoint, type Footprint } from './furniture';
 import { contactShadows } from './contactShadow';
@@ -2984,6 +2985,14 @@ export class Viewer {
       if (o.userData.note) o.visible = this.roomLabels && !this.planLook;
     });
   }
+  /** 3D 間取り図の台の高さ: 地下の階を見せるときは、その階の床の下まで下げる（GL の高さのままだと、台が地下の階を覆って真っ白になる） */
+  private placePlanStage() {
+    const floor = this.planStage?.children[1];
+    if (!floor) return;
+    const lv = this.cut && 'level' in this.cut ? this.cut.level : null;
+    const f = lv != null ? this.state?.model.floors.find((x) => x.level === lv) : undefined;
+    floor.position.y = (f && f.level < 1 ? Math.min(0, f.elevation * MM - 0.3) : 0) - 0.02;
+  }
   planLookOn(): boolean {
     return this.planLook;
   }
@@ -3011,6 +3020,7 @@ export class Viewer {
         this.planStage = g;
       }
       this.scene.add(this.planStage);
+      this.placePlanStage();
       this.scalePlanLabels(PLAN_LABEL_SCALE);
       // 壁の切り口（天端）を濃い色で締める: 海外の 3D 間取り図のように、壁の線が図面の線として読める
       const cap = this.registry.has('cut.face') ? (this.registry.get('cut.face') as THREE.MeshStandardMaterial) : undefined;
@@ -3464,6 +3474,10 @@ export class Viewer {
     this.groups.building.visible = !on;
     this.groups.furniture.visible = !on && this.design.furniture;
     this.groups.cut.visible = on;
+    // 地下階のある建物: 地面も同じ面で切り、切り口に土の色を見せる（地下の階の輪切りと断面。地下が無ければ何もしない）
+    const bsm = this.state?.meta.basement;
+    this.placePlanStage();
+    cutGround(this.groups.landscape, this.renderer, on && bsm ? (sec ?? (f && f.level < 1 ? { y: f.elevation * MM + CUT_HEIGHT } : null)) : null, bsm, this.state?.site, (k) => this.registry.get(k));
     if (on && model) {
       const key = [JSON.stringify(spec), this.design.exteriorId, this.design.interiorId, this.design.specId, JSON.stringify(this.design.specPatch ?? null), this.design.furniture, this.design.roofOverride ?? '', this.design.roofPitch ?? '', this.design.eaves ?? ''].join('|');
       if (!this.cutBuilt || this.cutBuilt.key !== key) {

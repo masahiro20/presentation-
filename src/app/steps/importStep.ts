@@ -1,4 +1,5 @@
 import { applyBuildFixes, buildCheck, type BuildIssue } from '../../core/buildCheck';
+import { clearBasement, floorName, groundFloorOf, hasBasement, isBasementLevel, markBasement, settleBasement } from '../../core/basement';
 import { h, clear, toast, progressModal, section, field, segmented, fold, download, modal } from '../dom';
 import { FEATURES } from '../features';
 import { focusChips, focusNotes, onFocusChange, openFocusDialog, pendingMemoIntents } from '../focusNotes';
@@ -181,6 +182,7 @@ async function heightsFrom3dFile(ctx: StepCtx, f: File): Promise<boolean> {
 function applyElevationToModel(elev: ElevationHeights): string {
   const model = state.model!;
   const summary = applyElevationHeights(model.floors, elev);
+  settleBasement(model);
   model.heights = { source: 'elevation', ...elev };
   if (elev.roofPitch != null) state.design = { ...state.design, roofPitch: elev.roofPitch };
   emit('model');
@@ -263,7 +265,7 @@ function askFloorShift(shifts: { level: number; dx: number; dy: number; evidence
       'div',
       null,
       h('p', null, '立面図の窓の並びと比べると、平面図の重ね位置がずれているようです。'),
-      h('ul', null, ...shifts.map((s) => h('li', null, `${s.level}階を ${desc(s.dx, s.dy)}（根拠: ${s.evidence.join('・')}）`))),
+      h('ul', null, ...shifts.map((s) => h('li', null, `${floorName(s.level)}を ${desc(s.dx, s.dy)}（根拠: ${s.evidence.join('・')}）`))),
       h('p', { class: 'hint keep' }, '上の階も一緒に動きます。あとから方眼の「上下階」でも直せます。'),
     ),
     [
@@ -298,7 +300,7 @@ export function heightsSourceLabel(model: BuildingModel): string {
     const d = describeElevationHeights({ storyHeights: hs.storyHeights ?? [], floor1: hs.floor1, maxHeight: hs.maxHeight, maxEave: hs.maxEave, roofPitch: hs.roofPitch });
     return `${hs.source === 'elevation' ? '立面図の寸法' : '設計の 3D データ'}${d ? `（${d}）` : ''}`;
   }
-  const f1 = model.floors.slice().sort((a, b) => a.level - b.level)[0];
+  const f1 = groundFloorOf(model);
   return `標準値の推定（1 階床 GL+${f1?.elevation ?? 500}・階高 ${f1?.height ?? 2900}）。立面図か 3D データがあれば正確になります`;
 }
 
@@ -1199,7 +1201,7 @@ function renderResult(ctx: StepCtx) {
   let northInput: HTMLInputElement | null = null;
   const northFold = fold(
       '方位・高さ',
-      { meta: `真北 ${model.northAngleDeg}°・1階床 GL+${model.floors[0]?.elevation ?? 500}` },
+      { meta: `真北 ${model.northAngleDeg}°・1階床 GL+${groundFloorOf(model)?.elevation ?? 500}` },
       field(
         '真北の向き（図面の上から時計回り）',
         (northInput = h('input', {
@@ -1251,28 +1253,50 @@ function renderResult(ctx: StepCtx) {
       h(
         'div',
         { style: 'display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px' },
-        field('1階床高 (mm)', numInput(model.floors[0]?.elevation ?? 500, (v) => {
+        field('1階床高 (mm)', numInput(groundFloorOf(model)?.elevation ?? 500, (v) => {
           let e = v;
           for (const f of model.floors) {
+            if (isBasementLevel(f.level)) continue;
             f.elevation = e;
             e += f.height;
           }
+          settleBasement(model, v);
           emit('model');
         })),
-        field('階高 (mm)', numInput(model.floors[0]?.height ?? 2900, (v) => {
-          let e = model.floors[0]?.elevation ?? 500;
+        field('階高 (mm)', numInput(groundFloorOf(model)?.height ?? 2900, (v) => {
+          const e0 = groundFloorOf(model)?.elevation ?? 500;
+          let e = e0;
           for (const f of model.floors) {
+            if (isBasementLevel(f.level)) continue;
             f.height = v;
             f.elevation = e;
             e += v;
           }
+          settleBasement(model, e0);
           emit('model');
         })),
-        field('天井高 (mm)', numInput(model.floors[0]?.ceilingHeight ?? 2400, (v) => {
-          for (const f of model.floors) f.ceilingHeight = v;
+        field('天井高 (mm)', numInput(groundFloorOf(model)?.ceilingHeight ?? 2400, (v) => {
+          for (const f of model.floors) if (!isBasementLevel(f.level)) f.ceilingHeight = v;
           emit('model');
         })),
       ),
+      // 地下階のある建物だけ: 地下の階高（1 階の床から、この高さだけ下が地下の床）。平面図には書かれていないので、断面図の値を入れてもらう
+      hasBasement(model)
+        ? h(
+            'div',
+            { style: 'display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-top:8px' },
+            field('地下の階高 (mm)', numInput(model.floors.find((f) => f.level === 0)?.height ?? 2900, (v) => {
+              if (!(v >= 1800)) return;
+              for (const f of model.floors) if (isBasementLevel(f.level)) f.height = v;
+              settleBasement(model, groundFloorOf(model)?.elevation ?? 500);
+              emit('model');
+            })),
+            field('地下の天井高 (mm)', numInput(model.floors.find((f) => f.level === 0)?.ceilingHeight ?? 2400, (v) => {
+              for (const f of model.floors) if (isBasementLevel(f.level)) f.ceilingHeight = v;
+              emit('model');
+            })),
+          )
+        : null,
   );
   side.append(northFold);
 
@@ -1452,7 +1476,7 @@ function sourcesCard(model: BuildingModel, act: { addElevation: () => void; add3
   if (rep.elevationRoof?.masses && model.roofPatches?.some((p) => p.source === 'elevation')) done.push(`立面図の屋根: ${rep.elevationRoof.summary}`);
   for (const sh of rep.floorShifts ?? []) {
     const d = [sh.dy ? `${sh.dy < 0 ? '北' : '南'}へ ${Math.abs(sh.dy)}mm` : '', sh.dx ? `${sh.dx > 0 ? '東' : '西'}へ ${Math.abs(sh.dx)}mm` : ''].filter(Boolean).join('・');
-    done.push(`立面図で直した: ${sh.level}階の重ね位置（${d}）`);
+    done.push(`立面図で直した: ${floorName(sh.level)}の重ね位置（${d}）`);
   }
   if (rep.scaleSource === 'elevation') done.push(`立面図で直した: 平面図の縮尺（1/${rep.scaleDenominator ?? Math.round(rep.mmPerPt / 0.3528)}）`);
   if (rep.finishTable?.length) {
@@ -1524,21 +1548,30 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
     const f = floors.find((x) => x.level === level);
     const n = f ? f.rooms.filter((r) => r.type !== 'void').length : 0;
     modal(
-      `${level}階を消しますか`,
-      h('div', null, h('p', null, `${level}階（${n} 室・壁 ${f?.walls.length ?? 0}）を間取りから消し、上の階の番号を詰めます。読み取りで余分にできた階（立面図・別案・部分図）を消すためのものです。`), h('p', { class: 'hint keep' }, '元に戻すには「読み込みのやり直し・保存」の「再解析」で読み直してください。')),
+      `${floorName(level)}を消しますか`,
+      h('div', null, h('p', null, `${floorName(level)}（${n} 室・壁 ${f?.walls.length ?? 0}）を間取りから消し、上の階の番号を詰めます。読み取りで余分にできた階（立面図・別案・部分図）を消すためのものです。`), h('p', { class: 'hint keep' }, '元に戻すには「読み込みのやり直し・保存」の「再解析」で読み直してください。')),
       [
         { label: 'やめる' },
         {
-          label: `${level}階を消す`,
+          label: `${floorName(level)}を消す`,
           primary: true,
           onClick: () => {
             if (!removeFloor(model, level)) return;
-            toast(`${level}階を消しました（${model.floors.length} 階建て）`, 'ok');
+            toast(`${floorName(level)}を消しました（${model.floors.length} 階建て）`, 'ok');
             onFix();
           },
         },
       ],
     );
+  };
+  // この階は地下（半地下・掘り込みのガレージ）: 見出しに「地下」「B1」が無い図面でも、ここで指定できる
+  const lowLevel = Math.min(...floors.map((f) => f.level));
+  const lowGround = Math.min(...floors.filter((f) => !isBasementLevel(f.level)).map((f) => f.level));
+  const setBasement = (level: number, on: boolean) => {
+    if (!(on ? markBasement(model, level) : clearBasement(model))) return;
+    // 画面の作り直し（onFix）が出す「読み取りを修正しました」のあとに出す（何が起きたかの文が上書きされない）
+    onFix();
+    toast(on ? `いちばん下の階を地下にしました（${model.floors.filter((f) => !isBasementLevel(f.level)).length} 階建て＋地下）。地下の階高は「方位・高さ」で確かめてください` : '地下の指定をやめました', 'ok');
   };
   const floorChips =
     floors.length >= 2
@@ -1552,19 +1585,26 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
               h(
                 'span',
                 { class: 'floor-chip' },
-                `${f.level}階 ${f.rooms.filter((r) => r.type !== 'void').length}室`,
-                h('button', { class: 'chip-x', type: 'button', title: `${f.level}階を消す（読み取りで余分にできた階のとき）`, onclick: () => askRemoveFloor(f.level) }, '×'),
+                `${floorName(f.level)} ${f.rooms.filter((r) => r.type !== 'void').length}室`,
+                // この階は地下: いちばん下の地上の階を「地下にする」／地下の階を「地上に戻す」（見出しから読めなかったとき・読み違えたときの手直し）
+                f.level === lowLevel && isBasementLevel(f.level)
+                  ? h('button', { class: 'chip-b', type: 'button', title: '地下の指定をやめて、この階を 1 階に戻す', onclick: () => setBasement(f.level, false) }, '地上に戻す')
+                  : f.level === 1 && f.level === lowGround && !hasBasement(model)
+                    ? h('button', { class: 'chip-b', type: 'button', title: 'この階は地下（半地下・掘り込みのガレージの階）。上の階が 1 階になり、まわりに地盤を作ります', onclick: () => setBasement(f.level, true) }, '地下にする')
+                    : null,
+                h('button', { class: 'chip-x', type: 'button', title: `${floorName(f.level)}を消す（読み取りで余分にできた階のとき）`, onclick: () => askRemoveFloor(f.level) }, '×'),
               ),
             ),
           h('span', { class: 'hint keep', style: 'font-size:12.5px' }, floors.length >= 3 ? '3 階建てでなければ、余分な階は × で消せます' : '余分な階は × で消せます'),
+          hasBasement(model) ? h('span', { class: 'hint keep', style: 'font-size:12.5px' }, '地下の階高は「方位・高さ」で直せます') : null,
         )
       : undefined;
   rows.push({
     ok: floors.length > 0 && thin.length === 0,
     label: '階',
-    detail: !floors.length ? '階が読み取れていません' : thin.length ? `${thin.map((f) => `${f.level}階`).join('・')}の部屋がほとんど読めていません（縮尺・壁線の太さを確認。余分な階なら消してください）` : floors.map((f) => `${f.level}階 ${f.rooms.filter((r) => r.type !== 'void').length}室`).join('　'),
+    detail: !floors.length ? '階が読み取れていません' : thin.length ? `${thin.map((f) => `${floorName(f.level)}`).join('・')}の部屋がほとんど読めていません（縮尺・壁線の太さを確認。余分な階なら消してください）` : floors.map((f) => `${floorName(f.level)} ${f.rooms.filter((r) => r.type !== 'void').length}室`).join('　'),
     action: thin.length ? { label: '方眼で確認', fn: () => openLevel(thin[0].level) } : undefined,
-    action2: thin.length && floors.length >= 2 ? { label: `${thin[0].level}階を消す`, fn: () => askRemoveFloor(thin[0].level) } : undefined,
+    action2: thin.length && floors.length >= 2 ? { label: `${floorName(thin[0].level)}を消す`, fn: () => askRemoveFloor(thin[0].level) } : undefined,
     extra: floorChips,
   });
   // 玄関
@@ -1574,7 +1614,7 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
   rows.push({
     ok: entHit ? true : noGround ? null : false,
     label: '玄関',
-    detail: entHit ? `${entHit.f.level}階に${ENTRANCE_VIA_LABEL[entHit.e!.via]}${entRoom ? `（${entRoom.name}）` : ''}` : noGround ? '1 階の図面が無いので玄関は確認できません' : entRoom ? `「${entRoom.name}」はありますが玄関ドアが読めていません` : '玄関が見つかりません',
+    detail: entHit ? `${floorName(entHit.f.level)}に${ENTRANCE_VIA_LABEL[entHit.e!.via]}${entRoom ? `（${entRoom.name}）` : ''}` : noGround ? '1 階の図面が無いので玄関は確認できません' : entRoom ? `「${entRoom.name}」はありますが玄関ドアが読めていません` : '玄関が見つかりません',
     action: entHit || noGround ? undefined : { label: '方眼で玄関を置く', fn: openEditor },
   });
   // 方位
@@ -1592,7 +1632,7 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
     detail: model.module ? `${model.module.size === 910 ? '尺 910' : 'メーター 1000'}（壁芯の ${Math.round(model.module.fit * 100)}% が格子に整合）` : '格子に乗っていないため図面の寸法のまま（読み込みのやり直しで指定できます）',
   });
   // 階段
-  const stairsPerFloor = floors.map((f) => `${f.level}階 ${f.stairs.length}`);
+  const stairsPerFloor = floors.map((f) => `${floorName(f.level)} ${f.stairs.length}`);
   const f1stairs = floors[0]?.stairs.filter((s) => s.goesUp).length ?? 0;
   rows.push({
     ok: multi ? f1stairs > 0 : true,
@@ -1614,20 +1654,22 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
   });
   // 窓・ドア
   const noWin = floors.filter((f) => !f.openings.some((o) => o.kind === 'window' || o.kind === 'entrance'));
-  const opCount = floors.map((f) => `${f.level}階 窓${f.openings.filter((o) => o.kind === 'window').length}・戸${f.openings.filter((o) => o.kind !== 'window').length}`);
+  const opCount = floors.map((f) => `${floorName(f.level)} 窓${f.openings.filter((o) => o.kind === 'window').length}・戸${f.openings.filter((o) => o.kind !== 'window').length}`);
   rows.push({
     ok: noWin.length === 0,
     label: '窓・ドア',
-    detail: noWin.length ? `${noWin.map((f) => `${f.level}階`).join('・')}に窓が読めていません` : opCount.join('　'),
+    detail: noWin.length ? `${noWin.map((f) => `${floorName(f.level)}`).join('・')}に窓が読めていません` : opCount.join('　'),
     action: noWin.length ? { label: '方眼で窓を置く', fn: openEditor } : undefined,
   });
   // 外形（階ごとの面積の目安）
   const areas = floors.map((f) => f.rooms.filter((r) => !excludedFromFloorArea(r.type)).reduce((a, r) => a + r.area, 0));
-  const odd = areas.findIndex((a, i) => i > 0 && areas[0] > 0 && a > areas[0] * 1.35);
+  // 比べる相手は 1 階（地下階のある建物では、いちばん下の階ではない）
+  const base = hasBasement(model) ? Math.max(0, floors.findIndex((f) => f.level === 1)) : 0;
+  const odd = areas.findIndex((a, i) => i > base && areas[base] > 0 && a > areas[base] * 1.35);
   rows.push({
     ok: odd < 0,
     label: '広さ',
-    detail: odd < 0 ? areas.map((a, i) => `${floors[i].level}階 ${(a / 3.30579).toFixed(1)}坪`).join('　') : `${floors[odd].level}階が1階より大きく読めています（壁の読み落としの可能性）`,
+    detail: odd < 0 ? areas.map((a, i) => `${floorName(floors[i].level)} ${(a / 3.30579).toFixed(1)}坪`).join('　') : `${floorName(floors[odd].level)}が1階より大きく読めています（壁の読み落としの可能性）`,
     action: odd < 0 ? undefined : { label: '方眼で確認', fn: openEditor },
   });
 
@@ -1834,7 +1876,7 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
           const it = fx.issue;
           const primary = it?.fix
             ? h('button', { class: 'btn sm', onclick: () => { it.fix!.apply(model); onFix(); } }, it.fix.label)
-            : h('button', { class: 'btn sm', onclick: () => (fx.level != null ? openLevel(fx.level) : openEditor()) }, fx.level != null ? `${fx.level}階を方眼で直す` : '方眼で直す');
+            : h('button', { class: 'btn sm', onclick: () => (fx.level != null ? openLevel(fx.level) : openEditor()) }, fx.level != null ? `${floorName(fx.level)}を方眼で直す` : '方眼で直す');
           const secondary = it?.marks?.length ? h('button', { class: 'btn sm ghost', onclick: () => showMarks(it) }, '図面で見る') : null;
           return h('div', { class: 'fix-item' }, h('span', { class: 'fix-no' }, `${i + 1}`), h('div', { class: 'fix-body' }, h('div', { class: 'fix-title' }, fx.title, h('span', { class: 'fix-lost' }, `＋${Math.round(fx.lost)} 点`)), h('div', { class: 'fix-detail' }, fx.detail), h('div', { class: 'check-actions' }, primary, secondary)));
         }),
@@ -1927,7 +1969,7 @@ function aiDesignerSection(model: BuildingModel, issues: WoodIssue[], openEditor
       if (rv.raw) wrap.append(row('info', 'ℹ', 'AI設計士', rv.raw));
       if (!rv.findings.length && !rv.raw) wrap.append(row('ok', '✓', 'AI設計士', '読み取りと設計に気になる所はありませんでした'));
       for (const f of rv.findings) {
-        const text = `${f.level ? `${f.level}階 ` : ''}${f.room ? `${f.room}: ` : ''}${f.title}（${f.kind}） — ${f.detail}${f.fix ? `　→ ${f.fix}` : ''}`;
+        const text = `${f.level ? `${floorName(f.level)} ` : ''}${f.room ? `${f.room}: ` : ''}${f.title}（${f.kind}） — ${f.detail}${f.fix ? `　→ ${f.fix}` : ''}`;
         const disagree = h(
           'button',
           {

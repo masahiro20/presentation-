@@ -4,6 +4,7 @@
  * お客様向けに、高さは実寸の比（縦も横も同じ縮尺）、言葉は専門用語を避ける
  */
 import type { BuildingModel, PlanSide } from './types';
+import { floorName, groundFloorOf } from './basement';
 import { DEFAULT_PAD_MM, buildingBox, evalTerrain, siteDepth, type Extents } from './siteTerrain';
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -139,10 +140,10 @@ export function terrainSectionSvg(model: BuildingModel, ext: Extents, roadSide: 
       const y0 = fl.elevation / 1000;
       const y1 = (fl.elevation + fl.height) / 1000;
       out.push(`<rect x="${f(X(u0))}" y="${f(Y(y1))}" width="${f((u1 - u0) * sc)}" height="${f((y1 - y0) * sc)}" fill="#ffffff" stroke="#2f3a45" stroke-width="1.5"/>`);
-      out.push(`<text x="${f((X(u0) + X(u1)) / 2)}" y="${f(Y((y0 + y1) / 2) + 4)}" font-size="12" text-anchor="middle" fill="#2f3a45">${fl.level}階</text>`);
+      out.push(`<text x="${f((X(u0) + X(u1)) / 2)}" y="${f(Y((y0 + y1) / 2) + 4)}" font-size="12" text-anchor="middle" fill="#2f3a45">${floorName(fl.level)}</text>`);
     }
     // 基礎（GL から 1 階の床まで）
-    const fl1 = floors[0] ? floors[0].elevation / 1000 : 0.5;
+    const fl1 = Math.max(0, (groundFloorOf({ floors })?.elevation ?? 500) / 1000);
     out.push(`<rect x="${f(X(u0))}" y="${f(Y(fl1))}" width="${f((u1 - u0) * sc)}" height="${f(fl1 * sc)}" fill="#c9c6bf" stroke="#2f3a45" stroke-width="1"/>`);
     const eave = floors.length ? (floors[floors.length - 1].elevation + floors[floors.length - 1].height) / 1000 : 6;
     if (topH > eave + 0.3) out.push(`<path d="M${f(X(u0) - 6)},${f(Y(eave))} L${f((X(u0) + X(u1)) / 2)},${f(Y(topH))} L${f(X(u1) + 6)},${f(Y(eave))}" fill="none" stroke="#2f3a45" stroke-width="1.5"/>`);
@@ -159,7 +160,7 @@ export function terrainSectionSvg(model: BuildingModel, ext: Extents, roadSide: 
   if (sun && prof.building) {
     const { fromBack, altDeg } = sun;
     const tan = Math.tan((altDeg * Math.PI) / 180);
-    const fl1 = (floors[0]?.elevation ?? 500) / 1000;
+    const fl1 = Math.max(0, (groundFloorOf({ floors })?.elevation ?? 500) / 1000);
     const face = fromBack ? prof.building.u1 : prof.building.u0;
     const yT = fl1 + 1.0;
     // 光の線: 窓（1 階の床 +1 m）から太陽の側へ。地面・擁壁に当たれば、そこで止めて赤

@@ -8,6 +8,7 @@
  * 壁を直すたびに、図面の読み取りと同じ方法で部屋を作り直す。
  */
 import { POST_KIND_LABEL, OUTDOOR_TYPES, type BuildingModel, type BuiltinVariant, type Floor, type FurnitureItem, type FurnitureKind, type Opening, type Post, type PostKind, type Room, type Vec2, type Wall, FLOOR_OFFSET_PRESETS, VOID_GUARDS, VOID_GUARD_LABEL, type VoidGuard } from '../core/types';
+import { floorName } from '../core/basement';
 import { overhangPoints, suggestOverhangPosts, hasPostNear, OVERHANG_POST_MIN, postLabel } from '../core/posts';
 import { STAIR_KIND_LABEL, STAIR_ENTRY_LABEL, wrapFlights } from '../core/stairs';
 import { furnitureSymbol } from './furnitureSymbols';
@@ -747,7 +748,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     markChanged();
     draw();
     const area = (Math.abs(polygonArea(loop)) / 1e6).toFixed(1);
-    toast(roofDrawOmit ? `${f.level}階に屋根なしの範囲を描きました（${area} ㎡）。自動の屋根からこの範囲を除きます` : `${f.level}階に屋根を足しました（${area} ㎡）。右で掛け方・向き・勾配・高さを直せます`, 'ok', 3500);
+    toast(roofDrawOmit ? `${floorName(f.level)}に屋根なしの範囲を描きました（${area} ㎡）。自動の屋根からこの範囲を除きます` : `${floorName(f.level)}に屋根を足しました（${area} ㎡）。右で掛け方・向き・勾配・高さを直せます`, 'ok', 3500);
   };
   const cancelRoofDraw = () => {
     roofDraw = null;
@@ -1231,7 +1232,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     clear(floorTabs);
     works.forEach((w, i) =>
       floorTabs.appendChild(
-        h('button', { class: `btn sm ${i === fi ? 'dark' : 'ghost'}`, onclick: () => { fi = i; sel = null; wallStart = null; draw(); } }, `${w.floor.level}階`),
+        h('button', { class: `btn sm ${i === fi ? 'dark' : 'ghost'}`, onclick: () => { fi = i; sel = null; wallStart = null; draw(); } }, `${floorName(w.floor.level)}`),
       ),
     );
     for (const [t, b] of toolBtns) b.className = `btn sm ${t === tool ? 'dark' : ''}`;
@@ -1241,7 +1242,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
   const renderAlignPanel = (f: Floor) => {
     const lower = lowerWork();
     if (!lower) {
-      panel.append(h('p', { class: 'hint' }, `${f.level}階はいちばん下の階なので基準です。上の階のタブに切り替えると、その階を ${f.level}階に合わせて動かせます。`));
+      panel.append(h('p', { class: 'hint' }, `${floorName(f.level)}はいちばん下の階なので基準です。上の階のタブに切り替えると、その階を ${floorName(f.level)}に合わせて動かせます。`));
       return;
     }
     const lf = lower.floor;
@@ -1251,13 +1252,13 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     const grid = model.module?.grid ?? 455;
     const lines: string[] = [
       rep.stair
-        ? `階段: ${lf.level}階の階段と${rep.stair.dx || rep.stair.dy ? ` ${offsetText({ x: rep.stair.dx, y: rep.stair.dy })} ずれ` : '同じ位置'}（重なり ${Math.round(rep.stair.iou * 100)}%）`
-        : `階段: ${lf.level}階と ${f.level}階で組になる階段が見つかりません`,
-      `${lf.level}階からのはみ出し: ${rep.overhangM2.toFixed(1)} ㎡${rep.upperM2 ? `（${f.level}階の ${Math.round((rep.overhangM2 / rep.upperM2) * 100)}%）` : ''}`,
-      `壁の乗り: ${f.level}階の壁の ${Math.round(rep.wallFit * 100)}% が ${lf.level}階の壁の上`,
+        ? `階段: ${floorName(lf.level)}の階段と${rep.stair.dx || rep.stair.dy ? ` ${offsetText({ x: rep.stair.dx, y: rep.stair.dy })} ずれ` : '同じ位置'}（重なり ${Math.round(rep.stair.iou * 100)}%）`
+        : `階段: ${floorName(lf.level)}と ${floorName(f.level)}で組になる階段が見つかりません`,
+      `${floorName(lf.level)}からのはみ出し: ${rep.overhangM2.toFixed(1)} ㎡${rep.upperM2 ? `（${floorName(f.level)}の ${Math.round((rep.overhangM2 / rep.upperM2) * 100)}%）` : ''}`,
+      `壁の乗り: ${floorName(f.level)}の壁の ${Math.round(rep.wallFit * 100)}% が ${floorName(lf.level)}の壁の上`,
     ];
     panel.append(
-      h('div', { class: 'field-label' }, `${f.level}階の重ね位置（${lf.level}階が基準）`),
+      h('div', { class: 'field-label' }, `${floorName(f.level)}の重ね位置（${floorName(lf.level)}が基準）`),
       h('div', { class: 'furn-sel' }, ...lines.map((t) => h('div', null, t)), since.x || since.y ? h('div', { class: 'hint' }, `開いたときから ${offsetText(since)} 動かしました`) : null),
     );
     const stairD = stairAlignOffset(lf, f);
@@ -1274,7 +1275,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
             onclick: () => {
               if (!stairD) return;
               moveFloors(stairD, alignTogether);
-              toast(`${f.level}階を階段に合わせて ${offsetText(stairD)} 動かしました`, 'ok');
+              toast(`${floorName(f.level)}を階段に合わせて ${offsetText(stairD)} 動かしました`, 'ok');
               renderPanel();
             },
           },
@@ -1292,7 +1293,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
                 return;
               }
               moveFloors(r.d, alignTogether);
-              toast(`${f.level}階を壁に合わせて ${offsetText(r.d)} 動かしました（壁の乗り ${Math.round(r.before * 100)}% → ${Math.round(r.after * 100)}%）`, 'ok');
+              toast(`${floorName(f.level)}を壁に合わせて ${offsetText(r.d)} 動かしました（壁の乗り ${Math.round(r.before * 100)}% → ${Math.round(r.after * 100)}%）`, 'ok');
               renderPanel();
             },
           },
@@ -1321,7 +1322,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     );
     if (uppers.length)
       panel.append(
-        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: alignTogether, onchange: (e: Event) => { alignTogether = (e.target as HTMLInputElement).checked; } }), `上の階（${uppers.map((o) => `${o.floor.level}階`).join('・')}）も一緒に動かす`),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: alignTogether, onchange: (e: Event) => { alignTogether = (e.target as HTMLInputElement).checked; } }), `上の階（${uppers.map((o) => `${floorName(o.floor.level)}`).join('・')}）も一緒に動かす`),
       );
     if (since.x || since.y) panel.append(h('button', { class: 'btn sm ghost block', style: 'margin-top:6px', onclick: () => { moveFloors({ x: -since.x, y: -since.y }, alignTogether); renderPanel(); } }, '開いたときの位置に戻す'));
     panel.append(h('p', { class: 'hint', style: 'margin-top:8px' }, '青が下の階の壁と外形（点線）、薄い階段が下の階の階段です。図面の上でドラッグしても動かせます（半間の格子に止まる。Shift で 10 mm・Alt でフリー）。窓・戸は壁と一緒に動きます。'));
@@ -1337,7 +1338,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       panel.hidden = !sel && tool !== 'furniture' && tool !== 'stairs' && tool !== 'post' && tool !== 'ceiling' && tool !== 'roof' && tool !== 'align';
       if (panel.hidden) return;
     } else {
-      panel.append(h('h3', null, `${f.level}階の修正`));
+      panel.append(h('h3', null, `${floorName(f.level)}の修正`));
       panel.append(h('p', { class: 'hint' }, tip));
     }
     if (tool === 'roof') {
@@ -1831,7 +1832,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     ) as HTMLSelectElement;
     const roundChk = h('input', { type: 'checkbox', checked: p?.round ?? postRound, onchange: (e: Event) => { const v = (e.target as HTMLInputElement).checked; if (p) editPost((x) => (x.round = v)); else postRound = v; } }) as HTMLInputElement;
     panel.append(
-      h('div', { class: 'field-label' }, p ? `選んだ柱（${f.level}階・${postLabel(p)}${p.auto ? '・自動の提案' : ''}）` : `これから置く柱（${f.level}階）`),
+      h('div', { class: 'field-label' }, p ? `選んだ柱（${floorName(f.level)}・${postLabel(p)}${p.auto ? '・自動の提案' : ''}）` : `これから置く柱（${floorName(f.level)}）`),
       h('label', { class: 'field' }, h('span', { class: 'field-label' }, '種類'), kindSel),
       h('div', { style: 'display:flex;gap:10px;align-items:end' }, h('label', { class: 'field', style: 'flex:1' }, h('span', { class: 'field-label' }, '太さ（mm 角／径）'), sizeSel), h('label', { class: 'check' }, roundChk, '丸柱')),
     );
@@ -1883,7 +1884,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       const mine = masses.filter((x) => x.level === f.level);
       const autoPatches = (model.roofPatches ?? []).filter((x) => x.level === f.level && !patchLoop(x));
       panel.append(
-        h('p', { class: 'hint' }, `${f.level}階の屋根: ${mine.filter((x) => !x.omit).length} か所${mine.some((x) => x.manual) ? `（手で描いた屋根・屋根なし ${mine.filter((x) => x.manual).length}）` : ''}。屋根をクリックして選ぶと、掛け方・向き・勾配・軒の出を変えられます。`),
+        h('p', { class: 'hint' }, `${floorName(f.level)}の屋根: ${mine.filter((x) => !x.omit).length} か所${mine.some((x) => x.manual) ? `（手で描いた屋根・屋根なし ${mine.filter((x) => x.manual).length}）` : ''}。屋根をクリックして選ぶと、掛け方・向き・勾配・軒の出を変えられます。`),
         startRow,
         h(
           'ul',
@@ -1894,7 +1895,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
           h('li', null, '薄い色は他の階の屋根（クリックするとその階に切り替わります）。文字は掛け方、矢印は水の流れる向き、太い線は棟。'),
         ),
         ...(autoPatches.length
-          ? [h('button', { class: 'btn sm ghost', onclick: () => { pushUndo(); model.roofPatches = (model.roofPatches ?? []).filter((x) => !autoPatches.includes(x)); dropEmptyRoofPatches(); roofCache = null; toast(`${f.level}階の塊ごとの手直しをおまかせに戻しました（手で描いた屋根は残します）`, 'ok'); markChanged(); draw(); } }, 'この階の手直しをすべておまかせに戻す')]
+          ? [h('button', { class: 'btn sm ghost', onclick: () => { pushUndo(); model.roofPatches = (model.roofPatches ?? []).filter((x) => !autoPatches.includes(x)); dropEmptyRoofPatches(); roofCache = null; toast(`${floorName(f.level)}の塊ごとの手直しをおまかせに戻しました（手で描いた屋根は残します）`, 'ok'); markChanged(); draw(); } }, 'この階の手直しをすべておまかせに戻す')]
           : []),
       );
       return;
@@ -2442,7 +2443,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
         moveFloors({ x: dx - alignDrag.acc.x, y: dy - alignDrag.acc.y }, alignTogether, first);
         alignDrag.acc = { x: dx, y: dy };
       }
-      status.textContent = `${W().floor.level}階を動かす: ${offsetText(alignDrag.acc)}（Shift で 10 mm・Alt でフリー）`;
+      status.textContent = `${floorName(W().floor.level)}を動かす: ${offsetText(alignDrag.acc)}（Shift で 10 mm・Alt でフリー）`;
       return;
     }
     if (siteDrag && model.site?.polygon) {
@@ -2730,7 +2731,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       const sz = Math.max(postSize, 6 * px);
       el('rect', { x: s.p.x - sz / 2, y: s.p.y - sz / 2, width: sz, height: sz, fill: '#d9822b', 'fill-opacity': 0.6 }, gPreview);
       snapMark(s.p, s.hint, px);
-      status.textContent = `${W().floor.level}階に${POST_KIND_LABEL[postKind]}（${postSize}）を置く${s.hint ? `・吸着: ${s.hint}` : ''}`;
+      status.textContent = `${floorName(W().floor.level)}に${POST_KIND_LABEL[postKind]}（${postSize}）を置く${s.hint ? `・吸着: ${s.hint}` : ''}`;
     } else if (tool === 'stairs' && !stairSel) {
       const s = snap(p, null, true, e.altKey);
       snapMark(s.p, s.hint, px);

@@ -132,6 +132,51 @@ function polygonCentroid(poly) {
 		y: cy / (3 * a)
 	};
 }
+/**
+* 多角形の中に必ず入る点。重心が中に入ればそれ、L 字・コの字など重心が外に出る形では、
+* 高さの中ほどを横切る線と辺の交点を並べ、いちばん長い内側の区間の中点（屋根の範囲の目印・文字の位置に）
+*/
+function interiorPoint(poly) {
+	if (poly.length < 3) return poly[0] ?? {
+		x: 0,
+		y: 0
+	};
+	const c = polygonCentroid(poly);
+	if (pointInPolygon(c, poly)) return c;
+	const ys = poly.map((p) => p.y);
+	const minY = Math.min(...ys);
+	const maxY = Math.max(...ys);
+	let best = null;
+	for (const f of [
+		.5,
+		.37,
+		.63,
+		.25,
+		.75
+	]) {
+		const y = minY + (maxY - minY) * f;
+		const xs = [];
+		for (let i = 0; i < poly.length; i++) {
+			const a = poly[i];
+			const b = poly[(i + 1) % poly.length];
+			if (a.y > y !== b.y > y) xs.push(a.x + (b.x - a.x) * (y - a.y) / (b.y - a.y));
+		}
+		xs.sort((p, q) => p - q);
+		for (let i = 0; i + 1 < xs.length; i += 2) {
+			const len = xs[i + 1] - xs[i];
+			if (!best || len > best.len) best = {
+				x: (xs[i] + xs[i + 1]) / 2,
+				y,
+				len
+			};
+		}
+		if (best) break;
+	}
+	return best ? {
+		x: best.x,
+		y: best.y
+	} : c;
+}
 /** 外形（穴あり）の内側か: 点を囲む輪郭の数が奇数なら内側（中庭などの穴に対応） */
 function insideLoops(p, loops) {
 	let n = 0;
@@ -269,6 +314,506 @@ function subtractIntervals(a, b) {
 }
 function intervalsLength(iv) {
 	return iv.reduce((s, [a, b]) => s + Math.max(0, b - a), 0);
+}
+//#endregion
+//#region src/core/rects.ts
+var rectW = (r) => r.maxX - r.minX;
+var rectH = (r) => r.maxY - r.minY;
+var rectArea = (r) => rectW(r) * rectH(r);
+function isRectilinear(poly, tol = 1) {
+	for (let i = 0; i < poly.length; i++) {
+		const a = poly[i];
+		const b = poly[(i + 1) % poly.length];
+		if (Math.abs(a.x - b.x) > tol && Math.abs(a.y - b.y) > tol) return false;
+	}
+	return true;
+}
+function uniqSorted(vals, tol) {
+	const s = vals.slice().sort((a, b) => a - b);
+	const out = [];
+	for (const v of s) if (!out.length || v - out[out.length - 1] > tol) out.push(v);
+	return out;
+}
+/** 座標圧縮したセルの内外判定 */
+function cellGrid(polys, tol) {
+	const xs = uniqSorted(polys.flat().map((p) => p.x), tol);
+	const ys = uniqSorted(polys.flat().map((p) => p.y), tol);
+	const nx = xs.length - 1;
+	const ny = ys.length - 1;
+	const inside = new Uint8Array(Math.max(0, nx * ny));
+	for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+		const c = {
+			x: (xs[i] + xs[i + 1]) / 2,
+			y: (ys[j] + ys[j + 1]) / 2
+		};
+		let k = 0;
+		for (const p of polys) if (pointInPolygon(c, p)) k++;
+		inside[j * nx + i] = k % 2;
+	}
+	return {
+		xs,
+		ys,
+		nx,
+		ny,
+		inside
+	};
+}
+/** 互いに重ならない矩形へ分解（床・天井用） */
+function polygonToRects(polys, tol = 5) {
+	const { xs, ys, nx, ny, inside } = cellGrid(polys, tol);
+	const used = new Uint8Array(inside.length);
+	const out = [];
+	for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+		const k = j * nx + i;
+		if (!inside[k] || used[k]) continue;
+		let i2 = i;
+		while (i2 + 1 < nx && inside[j * nx + i2 + 1] && !used[j * nx + i2 + 1]) i2++;
+		let j2 = j;
+		outer: while (j2 + 1 < ny) {
+			for (let ii = i; ii <= i2; ii++) if (!inside[(j2 + 1) * nx + ii] || used[(j2 + 1) * nx + ii]) break outer;
+			j2++;
+		}
+		for (let jj = j; jj <= j2; jj++) for (let ii = i; ii <= i2; ii++) used[jj * nx + ii] = 1;
+		out.push({
+			minX: xs[i],
+			maxX: xs[i2 + 1],
+			minY: ys[j],
+			maxY: ys[j2 + 1]
+		});
+	}
+	return out;
+}
+/**
+* 極大矩形による被覆（重なりあり）。屋根の分割に使う（L字は2つの矩形が重なる）
+*/
+function maximalRectCover(polys, tol = 5, minSize = 0) {
+	const { xs, ys, inside } = cellGrid(polys, tol);
+	return maximalRectCoverMask(xs, ys, inside, minSize);
+}
+/** 座標圧縮済みのマスクに対する極大矩形被覆 */
+function maximalRectCoverMask(xs, ys, inside, minSize = 0) {
+	const nx = xs.length - 1;
+	const ny = ys.length - 1;
+	const covered = new Uint8Array(inside.length);
+	const out = [];
+	const cellsIn = (i0, j0, i1, j1) => {
+		for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (!inside[j * nx + i]) return false;
+		return true;
+	};
+	const cands = [];
+	for (let j0 = 0; j0 < ny; j0++) for (let i0 = 0; i0 < nx; i0++) {
+		if (!inside[j0 * nx + i0]) continue;
+		for (let j1 = j0; j1 < ny; j1++) {
+			if (!inside[j1 * nx + i0]) break;
+			for (let i1 = i0; i1 < nx; i1++) {
+				if (!cellsIn(i0, j0, i1, j1)) break;
+				const canL = i0 > 0 && cellsIn(i0 - 1, j0, i0 - 1, j1);
+				const canR = i1 + 1 < nx && cellsIn(i1 + 1, j0, i1 + 1, j1);
+				const canU = j0 > 0 && cellsIn(i0, j0 - 1, i1, j0 - 1);
+				const canD = j1 + 1 < ny && cellsIn(i0, j1 + 1, i1, j1 + 1);
+				if (canL || canR || canU || canD) continue;
+				const area = (xs[i1 + 1] - xs[i0]) * (ys[j1 + 1] - ys[j0]);
+				cands.push({
+					i0,
+					j0,
+					i1,
+					j1,
+					area
+				});
+			}
+		}
+	}
+	cands.sort((a, b) => b.area - a.area);
+	for (const c of cands) {
+		let adds = false;
+		for (let j = c.j0; j <= c.j1 && !adds; j++) for (let i = c.i0; i <= c.i1; i++) if (!covered[j * nx + i]) adds = true;
+		if (!adds) continue;
+		const r = {
+			minX: xs[c.i0],
+			maxX: xs[c.i1 + 1],
+			minY: ys[c.j0],
+			maxY: ys[c.j1 + 1]
+		};
+		if (Math.min(rectW(r), rectH(r)) < minSize && out.length) {}
+		out.push(r);
+		for (let j = c.j0; j <= c.j1; j++) for (let i = c.i0; i <= c.i1; i++) covered[j * nx + i] = 1;
+	}
+	return out;
+}
+/** 矩形 a から b を引いた残り（最大4つ） */
+function rectMinus(a, b) {
+	const ix0 = Math.max(a.minX, b.minX);
+	const ix1 = Math.min(a.maxX, b.maxX);
+	const iy0 = Math.max(a.minY, b.minY);
+	const iy1 = Math.min(a.maxY, b.maxY);
+	if (ix0 >= ix1 || iy0 >= iy1) return [a];
+	const out = [];
+	if (a.minY < iy0) out.push({
+		minX: a.minX,
+		maxX: a.maxX,
+		minY: a.minY,
+		maxY: iy0
+	});
+	if (iy1 < a.maxY) out.push({
+		minX: a.minX,
+		maxX: a.maxX,
+		minY: iy1,
+		maxY: a.maxY
+	});
+	if (a.minX < ix0) out.push({
+		minX: a.minX,
+		maxX: ix0,
+		minY: iy0,
+		maxY: iy1
+	});
+	if (ix1 < a.maxX) out.push({
+		minX: ix1,
+		maxX: a.maxX,
+		minY: iy0,
+		maxY: iy1
+	});
+	return out.filter((r) => rectW(r) > 1 && rectH(r) > 1);
+}
+function rectsMinus(rs, holes) {
+	let cur = rs;
+	for (const h of holes) cur = cur.flatMap((r) => rectMinus(r, h));
+	return cur;
+}
+/** 多角形内の最大の軸平行矩形（家具配置用、座標圧縮で近似） */
+function largestInnerRect(poly, tol = 5) {
+	const rects = maximalRectCover([poly], tol);
+	if (!rects.length) return null;
+	return rects.sort((a, b) => rectArea(b) - rectArea(a))[0];
+}
+/** 多角形のオフセット（マイタ結合、外向き正） */
+function offsetPolygon(poly, d) {
+	const n = poly.length;
+	const sign = polygonArea$2(poly) > 0 ? 1 : -1;
+	const out = [];
+	for (let i = 0; i < n; i++) {
+		const p0 = poly[(i - 1 + n) % n];
+		const p1 = poly[i];
+		const p2 = poly[(i + 1) % n];
+		const e1 = norm$3(p1.x - p0.x, p1.y - p0.y);
+		const e2 = norm$3(p2.x - p1.x, p2.y - p1.y);
+		const n1 = {
+			x: e1.y * sign,
+			y: -e1.x * sign
+		};
+		const n2 = {
+			x: e2.y * sign,
+			y: -e2.x * sign
+		};
+		const bis = norm$3(n1.x + n2.x, n1.y + n2.y);
+		const cos = bis.x * n1.x + bis.y * n1.y;
+		const k = d / Math.max(.3, cos);
+		out.push({
+			x: p1.x + bis.x * k,
+			y: p1.y + bis.y * k
+		});
+	}
+	return out;
+}
+function norm$3(x, y) {
+	const l = Math.hypot(x, y) || 1;
+	return {
+		x: x / l,
+		y: y / l
+	};
+}
+//#endregion
+//#region src/core/basement.ts
+/** 地下の階か（1 階より下） */
+var isBasementLevel = (level) => level < 1;
+/** 階の呼び名: 1 → 「1階」、0 → 「地下1階」、−1 → 「地下2階」 */
+function floorName(level) {
+	return level >= 1 ? `${level}階` : `地下${1 - level}階`;
+}
+/** 階の短い呼び名: 1 → 「1F」、0 → 「B1F」 */
+function floorShort(level) {
+	return level >= 1 ? `${level}F` : `B${1 - level}F`;
+}
+/**
+* 文の中の「0階」「0 階」「-1階」を「地下1階」「地下2階」に直す（階の番号をそのまま並べて作ったお知らせ・点検の文に使う）。
+* 「10階」「2.0階」のような数字の一部は触らない
+*/
+function basementWords(text) {
+	return text.replace(/(^|[^0-9０-９.,])(0|-[1-3]) ?階/g, (_m, pre, n) => `${pre}${floorName(parseInt(n, 10))}`);
+}
+/**
+* 点検の結果（木造の点検・建築の点検・読み取りの点数の内訳）の文の「0階」を「地下1階」に直す。地下が無ければそのまま返す。
+* 文の入っている欄（title・detail・reason・advice・notes）だけを見る
+*/
+function basementIssueWords(model, issues) {
+	if (!hasBasement(model)) return issues;
+	for (const it of issues) {
+		for (const k of [
+			"title",
+			"detail",
+			"reason",
+			"advice",
+			"note"
+		]) {
+			const v = it[k];
+			if (typeof v === "string") it[k] = basementWords(v);
+		}
+		if (Array.isArray(it.notes)) it.notes = it.notes.map((v) => typeof v === "string" ? basementWords(v) : v);
+	}
+	return issues;
+}
+/** 地下の階（上から: 地下 1 階、地下 2 階…） */
+function basementFloors(model) {
+	return model.floors.filter((f) => isBasementLevel(f.level)).sort((a, b) => b.level - a.level);
+}
+function hasBasement(model) {
+	return model.floors.some((f) => isBasementLevel(f.level));
+}
+/** 地面に建つ階（1 階。無ければいちばん下の階）。基礎・玄関・外構の基準 */
+function groundFloorOf(model) {
+	return model.floors.find((f) => f.level === 1) ?? model.floors.slice().sort((a, b) => a.level - b.level)[0];
+}
+/**
+* 地下階のある建物の床の高さを決まりどおりに直す: 1 階の床の高さはそのまま、上の階は下から積み、地下は上の階から階高ぶん下げる。
+* いちばん下の階から積み直す処理（階高の入力・立面図の高さの反映）のあとに呼ぶ。そのとき地下の床が地面より上に来ているので、
+* その値を「1 階の床の高さ」として読み替える。floor1Mm を渡せば、その値を 1 階の床の高さにする。地下が無ければ何もしない（false）
+*/
+function settleBasement(model, floor1Mm) {
+	if (!hasBasement(model)) return false;
+	const fl = model.floors.slice().sort((a, b) => a.level - b.level);
+	model.floors.splice(0, model.floors.length, ...fl);
+	const i1 = fl.findIndex((f) => f.level === 1);
+	if (i1 < 0) return false;
+	const floor1 = floor1Mm ?? (fl[0].elevation > 0 ? fl[0].elevation : fl[i1].elevation);
+	fl[i1].elevation = floor1;
+	for (let i = i1 + 1; i < fl.length; i++) fl[i].elevation = fl[i - 1].elevation + fl[i - 1].height;
+	for (let i = i1 - 1; i >= 0; i--) fl[i].elevation = fl[i + 1].elevation - fl[i].height;
+	return true;
+}
+var SIDE_VEC$1 = {
+	top: {
+		x: 0,
+		y: -1
+	},
+	bottom: {
+		x: 0,
+		y: 1
+	},
+	left: {
+		x: -1,
+		y: 0
+	},
+	right: {
+		x: 1,
+		y: 0
+	}
+};
+function sideVec(s) {
+	return SIDE_VEC$1[s];
+}
+function sideOf(v) {
+	if (Math.abs(v.x) >= Math.abs(v.y)) return v.x >= 0 ? "right" : "left";
+	return v.y >= 0 ? "bottom" : "top";
+}
+var openKind = (k) => k === "shutter" ? "car" : k === "door" || k === "entrance" || k === "open" ? "door" : k === "window" || k === "sliding" ? "window" : null;
+/** 地下 1 階の外に開く所（外壁の開口のうち、外側が同じ階の部屋でないもの） */
+function basementOpenings(f) {
+	const out = [];
+	const loops = f.outline.filter((l) => l.length >= 3 && !isHoleLoop(l, f.outline));
+	for (const w of f.walls) {
+		if (!w.exterior) continue;
+		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+		if (L < 1) continue;
+		const u = {
+			x: (w.b.x - w.a.x) / L,
+			y: (w.b.y - w.a.y) / L
+		};
+		const left = {
+			x: -u.y,
+			y: u.x
+		};
+		for (const o of f.openings) {
+			if (o.wallId !== w.id || o.interior) continue;
+			const kind = openKind(o.kind);
+			if (!kind) continue;
+			const mid = (o.t0 + o.t1) / 2;
+			const c = {
+				x: w.a.x + u.x * mid,
+				y: w.a.y + u.y * mid
+			};
+			let sg = w.outsideSign ?? 0;
+			if (!sg) {
+				const off = w.thickness / 2 + 300;
+				const inL = loops.some((l) => pointInPolygon({
+					x: c.x + left.x * off,
+					y: c.y + left.y * off
+				}, l));
+				const inR = loops.some((l) => pointInPolygon({
+					x: c.x - left.x * off,
+					y: c.y - left.y * off
+				}, l));
+				sg = inL && !inR ? -1 : inR && !inL ? 1 : 0;
+			}
+			if (!sg) continue;
+			const n = {
+				x: left.x * sg,
+				y: left.y * sg
+			};
+			const probe = {
+				x: c.x + n.x * (w.thickness / 2 + 300),
+				y: c.y + n.y * (w.thickness / 2 + 300)
+			};
+			if (f.rooms.some((r) => r.type !== "porch" && r.type !== "balcony" && pointInPolygon(probe, r.polygon))) continue;
+			out.push({
+				level: f.level,
+				wallId: w.id,
+				openingId: o.id,
+				kind,
+				a: {
+					x: w.a.x + u.x * o.t0,
+					y: w.a.y + u.y * o.t0
+				},
+				b: {
+					x: w.a.x + u.x * o.t1,
+					y: w.a.y + u.y * o.t1
+				},
+				out: n,
+				thickness: w.thickness,
+				sillMm: o.sill,
+				floorMm: f.elevation
+			});
+		}
+	}
+	return out;
+}
+/** 地下 1 階の形と、外に開く所・低い側。地下が無ければ null */
+function basementShape(model) {
+	const b1 = basementFloors(model)[0];
+	if (!b1) return null;
+	const outline = b1.outline.filter((l) => l.length >= 3 && !isHoleLoop(l, b1.outline));
+	if (!outline.length) return null;
+	const extT = Math.max(150, ...b1.walls.filter((w) => w.exterior).map((w) => w.thickness));
+	const grow = (r, d) => ({
+		minX: r.minX - d,
+		minY: r.minY - d,
+		maxX: r.maxX + d,
+		maxY: r.maxY + d
+	});
+	const core = polygonToRects(outline);
+	const rects = core.map((r) => grow(r, extT / 2));
+	const g = groundFloorOf(model);
+	const upperOutline = g && g !== b1 ? g.outline.filter((l) => l.length >= 3 && !isHoleLoop(l, g.outline)) : [];
+	const upperOnly = upperOutline.length ? rectsMinus(polygonToRects(upperOutline), core).filter((r) => r.maxX - r.minX > 300 && r.maxY - r.minY > 300) : [];
+	const open = basementOpenings(b1);
+	const width = {};
+	const pick = (kind) => {
+		for (const k of Object.keys(width)) delete width[k];
+		for (const o of open) if (o.kind === kind) width[sideOf(o.out)] = (width[sideOf(o.out)] ?? 0) + Math.hypot(o.b.x - o.a.x, o.b.y - o.a.y);
+		const best = Object.entries(width).sort((p, q) => q[1] - p[1])[0];
+		return best ? best[0] : null;
+	};
+	const roadSide = () => {
+		const site = model.site;
+		if (!site?.roads.length) return null;
+		const pts = outline.flat();
+		const bb = {
+			minX: Math.min(...pts.map((p) => p.x)),
+			minY: Math.min(...pts.map((p) => p.y)),
+			maxX: Math.max(...pts.map((p) => p.x)),
+			maxY: Math.max(...pts.map((p) => p.y))
+		};
+		let best = null;
+		let bd = Infinity;
+		for (const r of site.roads) {
+			const at = site.bounds?.[r.side];
+			const d = at == null ? 5e3 : r.side === "left" ? bb.minX - at : r.side === "right" ? at - bb.maxX : r.side === "top" ? bb.minY - at : at - bb.maxY;
+			if (d < bd - 1) {
+				bd = d;
+				best = r.side;
+			}
+		}
+		return best;
+	};
+	const lowSide = pick("car") ?? pick("door") ?? roadSide();
+	return {
+		floorMm: b1.elevation,
+		outline,
+		rects,
+		upperOnly,
+		open,
+		lowSide
+	};
+}
+/** 傾斜のゆるさの下限: 高さの 2.5 倍の奥行（1:2.5）。地下が浅いときは、地下の奥の面より先まで坂を延ばす */
+var BASEMENT_SLOPE_RUN = 2.5;
+/**
+* 地下階のある建物の、敷地の地形の雛形（敷地の高低差の入力が無いときに使う）:
+* 低い側（車の出入口の面）から手前は地下の床の高さで平ら、そこから奥へ 1:2.5 でまっすぐ上がって設計 GL に着き、その奥は GL で平ら。
+* 高さの基準（±0）は低い側の地面。道路は、低い側は ±0、奥は GL、両脇の辺は坂（側道）。
+* 低い側が決まらない（外に開く所が窓だけ・無し）なら、平らな地形（地下は地面の下に埋まり、窓の前だけ掘り下げる）
+*/
+function basementTerrain(shape) {
+	const FAR = 8e4;
+	const xs = shape.rects.flatMap((r) => [r.minX, r.maxX]);
+	const ys = shape.rects.flatMap((r) => [r.minY, r.maxY]);
+	const box = {
+		minX: Math.min(...xs),
+		minY: Math.min(...ys),
+		maxX: Math.max(...xs),
+		maxY: Math.max(...ys)
+	};
+	const side = shape.lowSide;
+	const G = Math.max(0, -shape.floorMm + 40);
+	if (!side || G < 300) {
+		const pts = [];
+		for (const x of [box.minX - FAR, box.maxX + FAR]) for (const y of [box.minY - FAR, box.maxY + FAR]) pts.push({
+			x,
+			y,
+			mm: 0
+		});
+		return {
+			points: pts,
+			glMm: 0,
+			padMm: 0
+		};
+	}
+	const d = SIDE_VEC$1[side];
+	const horiz = d.x !== 0;
+	const face = side === "right" ? box.maxX : side === "left" ? box.minX : side === "bottom" ? box.maxY : box.minY;
+	const run = G * BASEMENT_SLOPE_RUN;
+	const a0 = (horiz ? box.minY : box.minX) - FAR;
+	const a1 = (horiz ? box.maxY : box.maxX) + FAR;
+	const at = (s, a) => horiz ? {
+		x: face + d.x * s,
+		y: a
+	} : {
+		x: a,
+		y: face + d.y * s
+	};
+	const points = [];
+	const row = (s, mm) => {
+		for (const a of [a0, a1]) points.push({
+			...at(s, a),
+			mm
+		});
+	};
+	row(FAR, 0);
+	row(0, 0);
+	row(-run, G);
+	row(-run - FAR, G);
+	const back = side === "right" ? "left" : side === "left" ? "right" : side === "bottom" ? "top" : "bottom";
+	const roads = {
+		[side]: [0, 0],
+		[back]: [G, G]
+	};
+	const lowFirst = side === "left" || side === "top";
+	for (const sd of horiz ? ["top", "bottom"] : ["left", "right"]) roads[sd] = lowFirst ? [0, G] : [G, 0];
+	return {
+		points,
+		glMm: G,
+		roads,
+		padMm: 0,
+		datum: "低い側（車の出入口の前）の地面"
+	};
 }
 //#endregion
 //#region src/core/stairs.ts
@@ -1878,7 +2423,7 @@ function buildCheck(model) {
 		confirm: 1,
 		note: 2
 	};
-	return out.sort((a, b) => order[a.severity] - order[b.severity] || a.level - b.level || b.confidence - a.confidence);
+	return basementIssueWords(model, out.sort((a, b) => order[a.severity] - order[b.severity] || a.level - b.level || b.confidence - a.confidence));
 }
 //#endregion
 //#region src/core/stairDiagnosis.ts
@@ -2209,9 +2754,55 @@ function parseStairMark(raw) {
 	if (/^(DN|DOWN|下り?|↓)$/.test(s)) return "down";
 	return null;
 }
-/** 「1階平面図」「2F」「１Ｆ平面図」→ 階数 */
+/**
+* 地下の見出し → 階の番号（地下 1 階 = 0、地下 2 階 = −1。core/basement.ts の決まり）。
+* 「地下1階平面図」「地下一階」「B1F」「B1階」「BF」「地階平面図」「半地下」「ガレージ階」「車庫階」。地下でなければ null
+*/
+function parseBasementTitle(raw) {
+	const s = normalizeText(raw);
+	const num = {
+		一: 1,
+		二: 2,
+		三: 3
+	};
+	let m = /地下([1-3一二三])?階/.exec(s);
+	if (m) return 1 - (m[1] ? num[m[1]] ?? parseInt(m[1], 10) : 1);
+	m = /(?:^|[^A-Z0-9])B([1-3])?(?:F|FL|階)(?:平面|PLAN|$)/.exec(s);
+	if (m) return 1 - (m[1] ? parseInt(m[1], 10) : 1);
+	if (/地階|半地下/.test(s)) return 0;
+	if (/(?:ガレージ|車庫|駐車場)階/.test(s)) return 0;
+	return null;
+}
+/** 見出しが「ガレージ階」「車庫階」（地下とは書いていない。1 階の見出しが別に無ければ、その階が 1 階） */
+function isGarageFloorTitle(raw) {
+	const s = normalizeText(raw);
+	return /(?:ガレージ|車庫|駐車場)階/.test(s) && !/地下|地階|半地下|(?:^|[^A-Z0-9])B[1-3]?(?:F|FL|階)/.test(s);
+}
+/**
+* 「地下」「1 階」「平面図」のように分かれて書き出された見出し: 「1 階」のすぐ左（同じ行）に「地下」「B」があれば地下の階にする。
+* level は parseFloorTitle の答え（1 以上）。t は見出しの文字、texts は同じページの文字
+*/
+function withBasementPrefix(level, t, texts) {
+	if (level == null || level < 1 || globalThis.__NO_BASEMENT_TITLE) return level;
+	const ux = Math.cos(t.angle);
+	const uy = Math.sin(t.angle);
+	for (const q of texts) {
+		if (q === t) continue;
+		const dx = t.x - q.x;
+		const dy = t.y - q.y;
+		const along = dx * ux + dy * uy;
+		if (Math.abs(-dx * uy + dy * ux) > t.size * .6 || along <= 0 || along > t.size * 4) continue;
+		if (/^(地下|B|Ｂ)$/.test(normalizeText(q.str))) return 1 - level;
+	}
+	return level;
+}
+/** 「1階平面図」「2F」「１Ｆ平面図」→ 階数。地下は 0 以下（「地下1階平面図」「B1F」→ 0） */
 function parseFloorTitle(raw) {
 	const s = normalizeText(raw);
+	if (!globalThis.__NO_BASEMENT_TITLE) {
+		const b = parseBasementTitle(raw);
+		if (b != null) return b;
+	}
 	const kanji = {
 		一: 1,
 		二: 2,
@@ -2315,7 +2906,7 @@ var centroid$1 = (poly) => {
 	};
 };
 var dist$2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-var roomAt$4 = (f, p) => f.rooms.find((r) => pointInPolygon(p, r.polygon)) ?? null;
+var roomAt$5 = (f, p) => f.rooms.find((r) => pointInPolygon(p, r.polygon)) ?? null;
 /** 部屋のつながり（同じ階は戸・開口で、階は階段の区画どうしで） */
 function roomGraph(model) {
 	const nodes = /* @__PURE__ */ new Map();
@@ -2355,11 +2946,11 @@ function roomGraph(model) {
 					x: w.a.x + ux * t,
 					y: w.a.y + uy * t
 				};
-				const ra = roomAt$4(f, {
+				const ra = roomAt$5(f, {
 					x: at.x - uy * off,
 					y: at.y + ux * off
 				});
-				const rb = roomAt$4(f, {
+				const rb = roomAt$5(f, {
 					x: at.x + uy * off,
 					y: at.y - ux * off
 				});
@@ -2434,7 +3025,7 @@ function roomGraph(model) {
 			if (stairsLo.some((r) => pointInPolygon(c, r.polygon))) continue;
 			if (stairsLo.length && st.goesUp === false) continue;
 			const landing = (f) => {
-				const r = roomAt$4(f, c);
+				const r = roomAt$5(f, c);
 				if (r && r.type !== "void") return r;
 				return f.rooms.filter((q) => q.type === "stairs" || q.type === "hall").sort((p, q) => dist$2(centroid$1(p.polygon), c) - dist$2(centroid$1(q.polygon), c))[0];
 			};
@@ -2545,7 +3136,7 @@ var rectOf = (poly) => ({
 	maxX: Math.max(...poly.map((p) => p.x)),
 	maxY: Math.max(...poly.map((p) => p.y))
 });
-var roomAt$3 = (f, p) => f.rooms.find((r) => pointInPolygon(p, r.polygon)) ?? null;
+var roomAt$4 = (f, p) => f.rooms.find((r) => pointInPolygon(p, r.polygon)) ?? null;
 /** 外・吹抜（部屋の間の窓・採光の判定で「外」とみなす） */
 var OUTSIDE$1 = [...OUTDOOR_TYPES, "void"];
 /** 個室（戸で閉じる部屋） */
@@ -2604,7 +3195,7 @@ function openingSides(f, w, o) {
 	});
 	const c = P((o.t0 + o.t1) / 2);
 	const off = w.thickness / 2 + 250;
-	const side = (p) => roomAt$3(f, p) ?? (insideOutline$2(f, p) ? void 0 : null);
+	const side = (p) => roomAt$4(f, p) ?? (insideOutline$2(f, p) ? void 0 : null);
 	return {
 		a: side({
 			x: c.x - uy * off,
@@ -2829,7 +3420,7 @@ function stairIssues(model) {
 				const t = ((edge.x - w.a.x) * (w.b.x - w.a.x) + (edge.y - w.a.y) * (w.b.y - w.a.y)) / L;
 				return !f.openings.some((o) => o.wallId === w.id && o.kind !== "window" && t >= o.t0 - tolT && t <= o.t1 + tolT);
 			})) return "壁";
-			const r = roomAt$3(f, p);
+			const r = roomAt$4(f, p);
 			if (!r) return "外";
 			if ([
 				"closet",
@@ -3128,212 +3719,6 @@ function sashWidthLabel(w) {
 	const n = Math.round(bay / 455);
 	const onBay = Math.abs(n * 455 - bay) <= 1 && n >= 2;
 	return `${w.toLocaleString()}${onBay ? `（柱芯 ${(n * 455).toLocaleString()}）` : w === 405 ? "（半間）" : ""}`;
-}
-//#endregion
-//#region src/core/rects.ts
-var rectW = (r) => r.maxX - r.minX;
-var rectH = (r) => r.maxY - r.minY;
-var rectArea = (r) => rectW(r) * rectH(r);
-function isRectilinear(poly, tol = 1) {
-	for (let i = 0; i < poly.length; i++) {
-		const a = poly[i];
-		const b = poly[(i + 1) % poly.length];
-		if (Math.abs(a.x - b.x) > tol && Math.abs(a.y - b.y) > tol) return false;
-	}
-	return true;
-}
-function uniqSorted(vals, tol) {
-	const s = vals.slice().sort((a, b) => a - b);
-	const out = [];
-	for (const v of s) if (!out.length || v - out[out.length - 1] > tol) out.push(v);
-	return out;
-}
-/** 座標圧縮したセルの内外判定 */
-function cellGrid(polys, tol) {
-	const xs = uniqSorted(polys.flat().map((p) => p.x), tol);
-	const ys = uniqSorted(polys.flat().map((p) => p.y), tol);
-	const nx = xs.length - 1;
-	const ny = ys.length - 1;
-	const inside = new Uint8Array(Math.max(0, nx * ny));
-	for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-		const c = {
-			x: (xs[i] + xs[i + 1]) / 2,
-			y: (ys[j] + ys[j + 1]) / 2
-		};
-		let k = 0;
-		for (const p of polys) if (pointInPolygon(c, p)) k++;
-		inside[j * nx + i] = k % 2;
-	}
-	return {
-		xs,
-		ys,
-		nx,
-		ny,
-		inside
-	};
-}
-/** 互いに重ならない矩形へ分解（床・天井用） */
-function polygonToRects(polys, tol = 5) {
-	const { xs, ys, nx, ny, inside } = cellGrid(polys, tol);
-	const used = new Uint8Array(inside.length);
-	const out = [];
-	for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
-		const k = j * nx + i;
-		if (!inside[k] || used[k]) continue;
-		let i2 = i;
-		while (i2 + 1 < nx && inside[j * nx + i2 + 1] && !used[j * nx + i2 + 1]) i2++;
-		let j2 = j;
-		outer: while (j2 + 1 < ny) {
-			for (let ii = i; ii <= i2; ii++) if (!inside[(j2 + 1) * nx + ii] || used[(j2 + 1) * nx + ii]) break outer;
-			j2++;
-		}
-		for (let jj = j; jj <= j2; jj++) for (let ii = i; ii <= i2; ii++) used[jj * nx + ii] = 1;
-		out.push({
-			minX: xs[i],
-			maxX: xs[i2 + 1],
-			minY: ys[j],
-			maxY: ys[j2 + 1]
-		});
-	}
-	return out;
-}
-/**
-* 極大矩形による被覆（重なりあり）。屋根の分割に使う（L字は2つの矩形が重なる）
-*/
-function maximalRectCover(polys, tol = 5, minSize = 0) {
-	const { xs, ys, inside } = cellGrid(polys, tol);
-	return maximalRectCoverMask(xs, ys, inside, minSize);
-}
-/** 座標圧縮済みのマスクに対する極大矩形被覆 */
-function maximalRectCoverMask(xs, ys, inside, minSize = 0) {
-	const nx = xs.length - 1;
-	const ny = ys.length - 1;
-	const covered = new Uint8Array(inside.length);
-	const out = [];
-	const cellsIn = (i0, j0, i1, j1) => {
-		for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (!inside[j * nx + i]) return false;
-		return true;
-	};
-	const cands = [];
-	for (let j0 = 0; j0 < ny; j0++) for (let i0 = 0; i0 < nx; i0++) {
-		if (!inside[j0 * nx + i0]) continue;
-		for (let j1 = j0; j1 < ny; j1++) {
-			if (!inside[j1 * nx + i0]) break;
-			for (let i1 = i0; i1 < nx; i1++) {
-				if (!cellsIn(i0, j0, i1, j1)) break;
-				const canL = i0 > 0 && cellsIn(i0 - 1, j0, i0 - 1, j1);
-				const canR = i1 + 1 < nx && cellsIn(i1 + 1, j0, i1 + 1, j1);
-				const canU = j0 > 0 && cellsIn(i0, j0 - 1, i1, j0 - 1);
-				const canD = j1 + 1 < ny && cellsIn(i0, j1 + 1, i1, j1 + 1);
-				if (canL || canR || canU || canD) continue;
-				const area = (xs[i1 + 1] - xs[i0]) * (ys[j1 + 1] - ys[j0]);
-				cands.push({
-					i0,
-					j0,
-					i1,
-					j1,
-					area
-				});
-			}
-		}
-	}
-	cands.sort((a, b) => b.area - a.area);
-	for (const c of cands) {
-		let adds = false;
-		for (let j = c.j0; j <= c.j1 && !adds; j++) for (let i = c.i0; i <= c.i1; i++) if (!covered[j * nx + i]) adds = true;
-		if (!adds) continue;
-		const r = {
-			minX: xs[c.i0],
-			maxX: xs[c.i1 + 1],
-			minY: ys[c.j0],
-			maxY: ys[c.j1 + 1]
-		};
-		if (Math.min(rectW(r), rectH(r)) < minSize && out.length) {}
-		out.push(r);
-		for (let j = c.j0; j <= c.j1; j++) for (let i = c.i0; i <= c.i1; i++) covered[j * nx + i] = 1;
-	}
-	return out;
-}
-/** 矩形 a から b を引いた残り（最大4つ） */
-function rectMinus(a, b) {
-	const ix0 = Math.max(a.minX, b.minX);
-	const ix1 = Math.min(a.maxX, b.maxX);
-	const iy0 = Math.max(a.minY, b.minY);
-	const iy1 = Math.min(a.maxY, b.maxY);
-	if (ix0 >= ix1 || iy0 >= iy1) return [a];
-	const out = [];
-	if (a.minY < iy0) out.push({
-		minX: a.minX,
-		maxX: a.maxX,
-		minY: a.minY,
-		maxY: iy0
-	});
-	if (iy1 < a.maxY) out.push({
-		minX: a.minX,
-		maxX: a.maxX,
-		minY: iy1,
-		maxY: a.maxY
-	});
-	if (a.minX < ix0) out.push({
-		minX: a.minX,
-		maxX: ix0,
-		minY: iy0,
-		maxY: iy1
-	});
-	if (ix1 < a.maxX) out.push({
-		minX: ix1,
-		maxX: a.maxX,
-		minY: iy0,
-		maxY: iy1
-	});
-	return out.filter((r) => rectW(r) > 1 && rectH(r) > 1);
-}
-function rectsMinus(rs, holes) {
-	let cur = rs;
-	for (const h of holes) cur = cur.flatMap((r) => rectMinus(r, h));
-	return cur;
-}
-/** 多角形内の最大の軸平行矩形（家具配置用、座標圧縮で近似） */
-function largestInnerRect(poly, tol = 5) {
-	const rects = maximalRectCover([poly], tol);
-	if (!rects.length) return null;
-	return rects.sort((a, b) => rectArea(b) - rectArea(a))[0];
-}
-/** 多角形のオフセット（マイタ結合、外向き正） */
-function offsetPolygon(poly, d) {
-	const n = poly.length;
-	const sign = polygonArea$2(poly) > 0 ? 1 : -1;
-	const out = [];
-	for (let i = 0; i < n; i++) {
-		const p0 = poly[(i - 1 + n) % n];
-		const p1 = poly[i];
-		const p2 = poly[(i + 1) % n];
-		const e1 = norm$3(p1.x - p0.x, p1.y - p0.y);
-		const e2 = norm$3(p2.x - p1.x, p2.y - p1.y);
-		const n1 = {
-			x: e1.y * sign,
-			y: -e1.x * sign
-		};
-		const n2 = {
-			x: e2.y * sign,
-			y: -e2.x * sign
-		};
-		const bis = norm$3(n1.x + n2.x, n1.y + n2.y);
-		const cos = bis.x * n1.x + bis.y * n1.y;
-		const k = d / Math.max(.3, cos);
-		out.push({
-			x: p1.x + bis.x * k,
-			y: p1.y + bis.y * k
-		});
-	}
-	return out;
-}
-function norm$3(x, y) {
-	const l = Math.hypot(x, y) || 1;
-	return {
-		x: x / l,
-		y: y / l
-	};
 }
 //#endregion
 //#region src/parser/roomKnowledge.ts
@@ -3915,6 +4300,7 @@ function woodCheck(model) {
 	for (let i = 1; i < floors.length; i++) {
 		const up = floors[i];
 		const lo = floors[i - 1];
+		if (isBasementLevel(lo.level)) continue;
 		let total = 0;
 		let sup = 0;
 		let extTotal = 0;
@@ -3989,7 +4375,7 @@ function woodCheck(model) {
 	}
 	for (const up of model.floors) {
 		const lo = model.floors.find((x) => x.level === up.level - 1);
-		if (!lo) continue;
+		if (!lo || isBasementLevel(lo.level)) continue;
 		const bare = overhangPoints(lo, up).filter((o) => o.depth >= 455 && !hasPostNear(lo.posts, o.p));
 		if (!bare.length) continue;
 		const deep = bare.filter((o) => o.depth >= 910);
@@ -4013,41 +4399,44 @@ function woodCheck(model) {
 			}]
 		});
 	}
-	for (const f of floors) for (const r of f.rooms) {
-		if (excludedFromFloorArea(r.type) || [
-			"closet",
-			"storage",
-			"stairs"
-		].includes(r.type)) continue;
-		const inner = largestInnerRect(r.polygon, 5);
-		if (!inner) continue;
-		const short = Math.min(inner.maxX - inner.minX, inner.maxY - inner.minY) + (model.module ? 130 : 0);
-		const marks = [{
-			level: f.level,
-			rects: [{
-				minX: inner.minX,
-				minY: inner.minY,
-				maxX: inner.maxX,
-				maxY: inner.maxY
-			}],
-			label: `スパン ${m(short)} m`
-		}];
-		if (short > 5e3) out.push({
-			id: `span-${f.level}-${r.id}`,
-			level: f.level,
-			severity: "warn",
-			title: `${f.level}階 ${r.name}: 柱の無い空間が ${m(short)} m`,
-			detail: "短辺が 2.75 間（5,005）を超えています。在来の梁では厳しい大きさなので、途中に柱を立てるか、集成材の大梁・鉄骨梁の検討になります",
-			marks
-		});
-		else if (short > 3700) out.push({
-			id: `span-${f.level}-${r.id}`,
-			level: f.level,
-			severity: "info",
-			title: `${f.level}階 ${r.name}: 梁のスパン ${m(short)} m（2 間超）`,
-			detail: "2 間（3,640）を超えるので、せいの大きな梁（集成材 300〜360）か途中の柱が必要です。吹抜・大きな LDK ではよくある納まりです",
-			marks
-		});
+	for (const f of floors) {
+		if (isBasementLevel(f.level)) continue;
+		for (const r of f.rooms) {
+			if (excludedFromFloorArea(r.type) || [
+				"closet",
+				"storage",
+				"stairs"
+			].includes(r.type)) continue;
+			const inner = largestInnerRect(r.polygon, 5);
+			if (!inner) continue;
+			const short = Math.min(inner.maxX - inner.minX, inner.maxY - inner.minY) + (model.module ? 130 : 0);
+			const marks = [{
+				level: f.level,
+				rects: [{
+					minX: inner.minX,
+					minY: inner.minY,
+					maxX: inner.maxX,
+					maxY: inner.maxY
+				}],
+				label: `スパン ${m(short)} m`
+			}];
+			if (short > 5e3) out.push({
+				id: `span-${f.level}-${r.id}`,
+				level: f.level,
+				severity: "warn",
+				title: `${f.level}階 ${r.name}: 柱の無い空間が ${m(short)} m`,
+				detail: "短辺が 2.75 間（5,005）を超えています。在来の梁では厳しい大きさなので、途中に柱を立てるか、集成材の大梁・鉄骨梁の検討になります",
+				marks
+			});
+			else if (short > 3700) out.push({
+				id: `span-${f.level}-${r.id}`,
+				level: f.level,
+				severity: "info",
+				title: `${f.level}階 ${r.name}: 梁のスパン ${m(short)} m（2 間超）`,
+				detail: "2 間（3,640）を超えるので、せいの大きな梁（集成材 300〜360）か途中の柱が必要です。吹抜・大きな LDK ではよくある納まりです",
+				marks
+			});
+		}
 	}
 	for (const f of floors) {
 		const dirs = {};
@@ -4622,7 +5011,7 @@ function woodCheck(model) {
 		});
 	}
 	out.push(...livabilityChecks(model));
-	return out;
+	return basementIssueWords(model, out);
 }
 /**
 * 住まいの常識（使いやすさ・動線・広さ・採光）のチェック。
@@ -6017,7 +6406,7 @@ function readingScore(model, issuesIn) {
 				const lo = floorArea$1(floors[i - 1], floors) + garage;
 				const hi = floorArea$1(floors[i], floors);
 				const byDesign = table[floors[i].level] > 0 && table[floors[i - 1].level] > 0 && table[floors[i].level] > table[floors[i - 1].level];
-				if (lo > 0 && hi > lo * 1.1 && !byDesign) {
+				if (lo > 0 && hi > lo * 1.1 && !byDesign && floors[i - 1].level >= 1) {
 					got -= 8;
 					widerIssue = true;
 					notes.push(`${floors[i].level}階（${hi.toFixed(1)}㎡）が${floors[i - 1].level}階（${lo.toFixed(1)}㎡）より広い`);
@@ -6202,6 +6591,8 @@ function readingScore(model, issuesIn) {
 		title: "間取りがほとんど読めていません",
 		detail: "画像の図面（スキャン・写真）か、縮尺・壁線の太さが合っていません。ARCHITREND などの CAD から書き出した PDF を読み込むか、読み込みのやり直しで縮尺を指定してください"
 	});
+	basementIssueWords(model, parts);
+	basementIssueWords(model, uniq);
 	return {
 		score,
 		parts,
@@ -6423,7 +6814,7 @@ function segDist$2(p, a, b) {
 	const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2));
 	return Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y);
 }
-function roomAt$2(rooms, p) {
+function roomAt$3(rooms, p) {
 	return rooms.find((r) => pointInPolygon(p, r.polygon));
 }
 function repairEnvelope(f) {
@@ -6575,7 +6966,7 @@ function repairEnvelope(f) {
 				x: pm.x + nx * 300,
 				y: pm.y + ny * 300
 			}, loops)) [nx, ny] = [-nx, -ny];
-			const room = roomAt$2(f.rooms, {
+			const room = roomAt$3(f.rooms, {
 				x: pm.x + nx * 450,
 				y: pm.y + ny * 450
 			});
@@ -6701,7 +7092,7 @@ function mergeStackedWalls(f) {
 //#region src/parser/stairWalls.ts
 /** 階段の空間とみなす部屋（この種類どうしを仕切る壁は切ってよい） */
 var STAIR_SPACE = /* @__PURE__ */ new Set(["stairs", "void"]);
-var roomAt$1 = (rooms, p) => rooms.find((r) => pointInPolygon(p, r.polygon));
+var roomAt$2 = (rooms, p) => rooms.find((r) => pointInPolygon(p, r.polygon));
 /** 壁 w の区間 [t0, t1]（a からの距離）を切り取る。残りは 1〜2 本の壁になり、切った区間の開口は消える。戻り値: 切ったか */
 function cutWallSegment(f, w, t0, t1) {
 	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
@@ -6824,8 +7215,8 @@ function clearStairWalls(f) {
 				x: mid,
 				y: pos + off
 			};
-			const ra = roomAt$1(f.rooms, pA);
-			const rb = roomAt$1(f.rooms, pB);
+			const ra = roomAt$2(f.rooms, pA);
+			const rb = roomAt$2(f.rooms, pB);
 			const ok = (r) => !r || STAIR_SPACE.has(r.type) || /階段|吹抜|吹き抜け/.test(r.name) || r.inferred && r.area < 2.5;
 			if (!ok(ra) || !ok(rb)) continue;
 			jobs.push({
@@ -6936,7 +7327,7 @@ function readElevationHeights(pages) {
 * 戻り値は人に見せる要約（「1 階床 GL+618・階高 3200 / 2800・最高高さ 7009・屋根 0.5 寸」）
 */
 function applyElevationHeights(floors, elev) {
-	const fl = [...floors].sort((a, b) => a.level - b.level);
+	const fl = [...floors].filter((f) => f.level >= 1).sort((a, b) => a.level - b.level);
 	if (fl.length && elev.floor1) fl[0].elevation = elev.floor1;
 	for (let i = 0; i < fl.length; i++) {
 		const h = elev.storyHeights[i];
@@ -8103,6 +8494,580 @@ function addMissing(floors, v, axis, off, onlyFi, matched) {
 	return added;
 }
 //#endregion
+//#region src/core/courtyard.ts
+/**
+* 中庭は空に開く（three 非依存）
+*
+* 中庭・坪庭・光庭（室名に「庭」の付く屋外の区画）は、壁だけが 1 階から屋根まで立ち上がり、上には何も無い:
+* 上の階の床も、天井も、屋根も張らない。上の階の図面は、中庭の真上を
+*   - 何も描かない（外形の外）
+*   - 「中庭」「吹抜」と書く
+*   - 室名を書かずに、窓のある壁で囲むだけ
+* のどれかで描く。読み取りは、囲まれた区画に室名が無いと隣の部屋から名前を推定する（洋室・ホール・WIC）ので、
+* そのまま立ち上げると、中庭の上に 2 階の床・天井・屋根が掛かり、木が床を突き抜け、空中にベッドが置かれる。
+*
+* ここでは、立ち上げる直前の建物モデルを「中庭の柱（中庭の形を上へ延ばした範囲）が屋根まで抜けた形」に直す:
+*   - 上の階の、中庭の真上にある「部屋ではない区画」を外し、その形を外形から切り取る（床・天井・屋根・軒天は外形に沿って張るので、まとめて無くなる）
+*   - その区画に面した建具（室内の引戸として読めていた窓の記号）は、外の窓にする
+*   - 1 階の中庭そのものが外形の中に残っているとき（方眼で部屋の用途を中庭に変えたとき）は、外形から切り取る
+* 真上に部屋が描かれている所（室名がある・開き戸や通り口でつながる）は、屋根のある庭（ピロティ）として今のまま。
+*
+* 壁は書き換えない（3D の道具が壁の id で図面のモデルを直すため）。中庭に面した壁を外壁として立てるのは、
+* 3D で壁を区間に分ける所（splitWallAtCourt）で行う。
+*
+* 中庭の無い建物では、受け取ったモデルをそのまま返す（何も変えない）。`globalThis.__NO_COURT_OPEN = true` で元の動き。
+*/
+/** 中庭の名前（labels.ts が屋外の区画 'balcony' にする「中庭・坪庭・光庭・ライトコート・庭」） */
+var COURT_NAME = /庭|COURT|ライトコート|パティオ/i;
+/** 地面の庭として作る区画か（室名に「庭」の付く屋外の区画） */
+function isCourtyardRoom(r) {
+	return r.type === "balcony" && COURT_NAME.test(r.name ?? "") && r.polygon.length >= 3;
+}
+var courtInfo = /* @__PURE__ */ new WeakMap();
+/** openCourtyards が作った階（外した区画・切り取った外形を持つ）。もう一度通しても、覚えた「空に開いた範囲」を残す */
+var derived = /* @__PURE__ */ new WeakSet();
+var disabled = () => !!globalThis.__NO_COURT_OPEN;
+/** この階の上に載る中庭の形（openCourtyards を通した階だけ）。屋根の升目（roofGrid の floorGrid）がこの範囲を除く */
+function courtsAbove(f) {
+	return disabled() ? [] : courtInfo.get(f)?.under ?? [];
+}
+function overlapArea$1(a, b) {
+	let s = 0;
+	for (const p of a) for (const q of b) {
+		const w = Math.min(p.maxX, q.maxX) - Math.max(p.minX, q.minX);
+		const h = Math.min(p.maxY, q.maxY) - Math.max(p.minY, q.minY);
+		if (w > 0 && h > 0) s += w * h;
+	}
+	return s;
+}
+var areaOf = (rs) => rs.reduce((s, r) => s + rectArea(r), 0);
+function distToPolygon(p, poly) {
+	let d = Infinity;
+	for (let i = 0; i < poly.length; i++) d = Math.min(d, distPointSegment(p, poly[i], poly[(i + 1) % poly.length]));
+	return d;
+}
+function roomAt$1(rooms, p) {
+	return rooms.find((r) => pointInPolygon(p, r.polygon));
+}
+/** 開口の中点（図面座標 mm） */
+function openingMid(w, o) {
+	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+	const t = (o.t0 + o.t1) / 2 / L;
+	return {
+		x: w.a.x + (w.b.x - w.a.x) * t,
+		y: w.a.y + (w.b.y - w.a.y) * t
+	};
+}
+/** 区画 q の外まわりに面した開口（開口の中点が、q の辺から壁の厚み + 12cm 以内） */
+function openingsFacing(f, poly) {
+	const out = [];
+	for (const o of f.openings) {
+		const w = f.walls.find((x) => x.id === o.wallId);
+		if (!w) continue;
+		if (distToPolygon(openingMid(w, o), poly) <= w.thickness / 2 + 120) out.push({
+			o,
+			w
+		});
+	}
+	return out;
+}
+/**
+* 区画 q が、室内の部屋との境をすべて壁で囲まれているか（境の 85% 以上に壁がある。建具なしの通り口は壁に数えない）。
+* 手すりだけで仕切った吹抜（ホールから見下ろす室内の吹抜）は、中庭の上ではない
+*/
+function enclosedByWalls(f, q) {
+	let need = 0;
+	let have = 0;
+	const P = q.polygon;
+	for (let i = 0; i < P.length; i++) {
+		const a = P[i];
+		const b = P[(i + 1) % P.length];
+		const L = Math.hypot(b.x - a.x, b.y - a.y);
+		if (L < 50) continue;
+		const ux = (b.x - a.x) / L;
+		const uy = (b.y - a.y) / L;
+		let nx = -uy;
+		let ny = ux;
+		const m = {
+			x: (a.x + b.x) / 2,
+			y: (a.y + b.y) / 2
+		};
+		if (pointInPolygon({
+			x: m.x + nx * 60,
+			y: m.y + ny * 60
+		}, P)) [nx, ny] = [-nx, -ny];
+		for (let s = 50; s < L; s += 100) {
+			const p = {
+				x: a.x + ux * s,
+				y: a.y + uy * s
+			};
+			const other = roomAt$1(f.rooms, {
+				x: p.x + nx * 250,
+				y: p.y + ny * 250
+			});
+			if (!other || other === q || OUTDOOR_TYPES.includes(other.type) || other.type === "void") continue;
+			need++;
+			const wall = f.walls.find((w) => distPointSegment(p, w.a, w.b) <= w.thickness / 2 + 100);
+			if (!wall) continue;
+			const wl = Math.hypot(wall.b.x - wall.a.x, wall.b.y - wall.a.y) || 1;
+			const t = ((p.x - wall.a.x) * (wall.b.x - wall.a.x) + (p.y - wall.a.y) * (wall.b.y - wall.a.y)) / wl;
+			if (f.openings.some((o) => o.wallId === wall.id && o.kind === "open" && t >= o.t0 && t <= o.t1)) continue;
+			have++;
+		}
+	}
+	return need === 0 || have / need >= .85;
+}
+/** 上の階の区画の見え方: void = 吹抜の印／court = 「庭」の名か室名の無い屋外の区画／blank = 室名の無い区画（読み取りが名前を推定した区画・「室」）／null = 部屋 */
+function aboveKind(q) {
+	if (q.polygon.length < 3 || q.type === "stairs") return null;
+	const named = !q.inferred && q.name !== "室";
+	if (q.type === "void") return "void";
+	if (q.type === "balcony") return COURT_NAME.test(q.name ?? "") || !named ? "court" : null;
+	return !OUTDOOR_TYPES.includes(q.type) && !named ? "blank" : null;
+}
+/**
+* 上の階の区画 q は、中庭の真上の「部屋ではない区画」か。
+*  - 吹抜の印・「庭」の名の屋外の区画・室名の無い区画
+*  - 形のほとんど（85% 以上）が中庭の柱の中にあり、柱の残り（部屋が載らない所）の半分以上を占める
+*  - 室内の部屋との境がすべて壁（建具なしの通り口・開き戸でつながっていれば部屋）
+*/
+function isOpenAbove(f, q, qr, free) {
+	const kind = aboveKind(q);
+	if (!kind) return false;
+	const a = areaOf(qr);
+	const ov = overlapArea$1(qr, free);
+	if (a <= 0 || ov < a * .85 || ov < areaOf(free) * .5) return false;
+	if (kind === "court") return true;
+	if (openingsFacing(f, q.polygon).some(({ o }) => o.kind === "door" || o.kind === "entrance" || o.kind === "open" || o.kind === "shutter")) return false;
+	return enclosedByWalls(f, q);
+}
+/** 階の外形の面積（穴は引く）。mm² */
+function loopsArea(loops) {
+	let s = 0;
+	for (const l of loops) s += (isHoleLoop(l, loops) ? -1 : 1) * Math.abs(polygonArea$2(l));
+	return s;
+}
+/**
+* 外形（穴あり）から多角形 P を切り取る。P は外形の中にあること（辺が外形の辺に重なってもよい）。
+*  - P が外形の辺に触れない: 穴の輪郭として足す
+*  - 触れる: 外形と P の辺を互いの頂点で区切り、重なる辺を打ち消して、残った辺をつなぎ直す（切り欠きになる）
+* 斜めの辺もそのまま残る。つなぎ直せないとき・面積が合わないときは、穴として足す（内外の判定は偶奇なので、切り取った範囲は外になる）
+*/
+function subtractPolygon(loops, P0, tol = 80) {
+	if (P0.length < 3 || !loops.length) return loops;
+	if (!insideLoops(interiorPoint(P0), loops)) return loops;
+	const P = P0.map((p) => {
+		let best = null;
+		let bd = tol;
+		for (const l of loops) for (const v of l) {
+			const d = Math.hypot(v.x - p.x, v.y - p.y);
+			if (d < bd) {
+				bd = d;
+				best = v;
+			}
+		}
+		if (best) return {
+			x: best.x,
+			y: best.y
+		};
+		bd = tol;
+		for (const l of loops) for (let i = 0; i < l.length; i++) {
+			const a = l[i];
+			const b = l[(i + 1) % l.length];
+			const dx = b.x - a.x;
+			const dy = b.y - a.y;
+			const L2 = dx * dx + dy * dy;
+			if (L2 < 1) continue;
+			const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2));
+			const q = {
+				x: a.x + dx * t,
+				y: a.y + dy * t
+			};
+			const d = Math.hypot(q.x - p.x, q.y - p.y);
+			if (d < bd) {
+				bd = d;
+				best = q;
+			}
+		}
+		return best ?? {
+			x: p.x,
+			y: p.y
+		};
+	});
+	const asHole = () => [...loops, P];
+	const EPS = 1;
+	const segsOf = (l) => l.map((a, i) => ({
+		a,
+		b: l[(i + 1) % l.length]
+	})).filter((s) => Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) > EPS);
+	const A = loops.flatMap(segsOf);
+	const B = segsOf(P);
+	if (!(B.some((s) => A.some((t) => distPointSegment(s.a, t.a, t.b) < EPS)) || A.some((t) => B.some((s) => distPointSegment(t.a, s.a, s.b) < EPS)))) return asHole();
+	const split = (segs, pts) => {
+		const out = [];
+		for (const s of segs) {
+			const dx = s.b.x - s.a.x;
+			const dy = s.b.y - s.a.y;
+			const L2 = dx * dx + dy * dy;
+			const ts = [0, 1];
+			for (const p of pts) {
+				if (distPointSegment(p, s.a, s.b) >= EPS) continue;
+				const t = ((p.x - s.a.x) * dx + (p.y - s.a.y) * dy) / L2;
+				if (t > 1e-6 && t < 1 - 1e-6) ts.push(t);
+			}
+			ts.sort((p, q) => p - q);
+			for (let i = 0; i + 1 < ts.length; i++) {
+				const a = {
+					x: s.a.x + dx * ts[i],
+					y: s.a.y + dy * ts[i]
+				};
+				const b = {
+					x: s.a.x + dx * ts[i + 1],
+					y: s.a.y + dy * ts[i + 1]
+				};
+				if (Math.hypot(b.x - a.x, b.y - a.y) > EPS) out.push({
+					a,
+					b
+				});
+			}
+		}
+		return out;
+	};
+	const ptsA = loops.flat();
+	const key = (p) => `${Math.round(p.x)}:${Math.round(p.y)}`;
+	const segKey = (s) => {
+		const ka = key(s.a);
+		const kb = key(s.b);
+		return ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`;
+	};
+	const As = split(A, P);
+	const Bs = split(B, ptsA);
+	const inA = new Set(As.map(segKey));
+	const inB = new Set(Bs.map(segKey));
+	const rest = [...As.filter((s) => !inB.has(segKey(s))), ...Bs.filter((s) => !inA.has(segKey(s)))];
+	const at = /* @__PURE__ */ new Map();
+	rest.forEach((s, i) => {
+		for (const k of [key(s.a), key(s.b)]) at.set(k, [...at.get(k) ?? [], i]);
+	});
+	if ([...at.values()].some((v) => v.length % 2 === 1)) return asHole();
+	const used = new Uint8Array(rest.length);
+	const out = [];
+	for (let i = 0; i < rest.length; i++) {
+		if (used[i]) continue;
+		const loop = [rest[i].a];
+		let cur = rest[i].b;
+		used[i] = 1;
+		const start = key(rest[i].a);
+		let guard = rest.length + 2;
+		while (key(cur) !== start && guard-- > 0) {
+			loop.push(cur);
+			const next = (at.get(key(cur)) ?? []).find((j) => !used[j]);
+			if (next == null) break;
+			used[next] = 1;
+			cur = key(rest[next].a) === key(cur) ? rest[next].b : rest[next].a;
+		}
+		if (key(cur) !== start) return asHole();
+		const clean = removeCollinear(loop, .5);
+		if (clean.length >= 3 && Math.abs(polygonArea$2(clean)) > 1e4) out.push(clean);
+	}
+	if (!out.length) return asHole();
+	const want = loopsArea(loops) - Math.abs(polygonArea$2(P));
+	if (Math.abs(loopsArea(out) - want) > Math.max(2e4, Math.abs(want) * .01)) return asHole();
+	return out;
+}
+/** 室内の引戸として読めていた窓の記号を、外の窓にする（上の階 = 腰窓、中庭のある階 = 床からの窓） */
+function asCourtWindow(o, f, ground) {
+	if (o.kind === "window") {
+		if (!o.interior) return o;
+		const { interior: _interior, ...rest } = o;
+		return rest;
+	}
+	if (o.kind !== "sliding") return o;
+	const { hingeAtStart: _h, swingSide: _s, ...rest } = o;
+	if (ground) return {
+		...rest,
+		kind: "window",
+		windowStyle: "hakidashi",
+		sill: 0,
+		height: Math.max(o.height, 2e3)
+	};
+	const sill = 900;
+	return {
+		...rest,
+		kind: "window",
+		windowStyle: "koshi",
+		sill,
+		height: Math.max(600, Math.min(1100, f.ceilingHeight - sill - 300))
+	};
+}
+/**
+* 建物モデルを「中庭が屋根まで空に抜けた形」に直して返す。中庭が無い・直す所が無いときは、受け取ったモデルそのもの。
+* 返すモデルは受け取ったモデルを書き換えない（直した階だけ新しい Floor。壁・階段などの中身は共有）
+*/
+function openCourtyards(model) {
+	const floors = model.floors;
+	for (const f of floors) if (!derived.has(f)) courtInfo.delete(f);
+	if (disabled() || !floors.length) return model;
+	const starts = [];
+	floors.forEach((f, k) => {
+		for (const r of f.rooms) if (isCourtyardRoom(r)) starts.push({
+			k,
+			r
+		});
+	});
+	if (!starts.length) return model;
+	const edits = floors.map(() => ({
+		open: [],
+		cut: [],
+		remove: /* @__PURE__ */ new Set(),
+		ground: [],
+		under: []
+	}));
+	for (const { k, r } of starts) {
+		if (edits[k].remove.has(r)) continue;
+		const f = floors[k];
+		edits[k].open.push(r.polygon);
+		edits[k].ground.push(r.polygon);
+		const c = interiorPoint(r.polygon);
+		if (!floors.slice(0, k).some((g) => insideLoops(c, g.outline)) && insideLoops(c, f.outline)) edits[k].cut.push(r.polygon);
+		for (let j = 0; j < k; j++) if (insideLoops(c, floors[j].outline)) edits[j].under.push(r.polygon);
+		let col = polygonToRects([r.polygon]);
+		const full = areaOf(col);
+		for (let j = k + 1; j < floors.length && col.length; j++) {
+			const fj = floors[j];
+			const cands = fj.rooms.filter((q) => !edits[j].remove.has(q) && q.polygon.length >= 3).map((q) => ({
+				q,
+				qr: polygonToRects([q.polygon])
+			})).filter((x) => overlapArea$1(x.qr, col) > 2e5);
+			const free = rectsMinus(col, cands.filter((x) => !aboveKind(x.q)).flatMap((x) => x.qr));
+			for (const { q, qr } of cands) {
+				if (!isOpenAbove(fj, q, qr, free)) continue;
+				edits[j].remove.add(q);
+				edits[j].open.push(q.polygon);
+				if (insideLoops(interiorPoint(q.polygon), fj.outline)) edits[j].cut.push(q.polygon);
+			}
+			const outline = edits[j].cut.reduce((ls, p) => subtractPolygon(ls, p), fj.outline);
+			col = rectsMinus(col, outline.length ? polygonToRects(outline) : []).filter((x) => Math.min(x.maxX - x.minX, x.maxY - x.minY) >= 300);
+			if (areaOf(col) < Math.max(1e6, full * .1)) break;
+		}
+	}
+	let changed = false;
+	const out = floors.map((f, k) => {
+		const e = edits[k];
+		const kept = derived.has(f) ? courtInfo.get(f)?.regions ?? [] : [];
+		if (!e.open.length) {
+			if (e.under.length || kept.length) courtInfo.set(f, {
+				regions: kept,
+				upperWalls: floors[k + 1]?.walls ?? [],
+				storeyMm: floors[k + 1] ? floors[k + 1].elevation - f.elevation : 0,
+				under: e.under
+			});
+			return f;
+		}
+		let nf = f;
+		const facing = /* @__PURE__ */ new Map();
+		for (const p of e.open) for (const { o } of openingsFacing(f, p)) facing.set(o, facing.get(o) || e.ground.includes(p));
+		const openings = f.openings.map((o) => facing.has(o) ? asCourtWindow(o, f, facing.get(o)) : o);
+		const opChanged = openings.some((o, i) => o !== f.openings[i]);
+		if (e.cut.length || e.remove.size || opChanged) {
+			nf = {
+				...f,
+				rooms: e.remove.size ? f.rooms.filter((q) => !e.remove.has(q)) : f.rooms,
+				outline: e.cut.reduce((ls, p) => subtractPolygon(ls, p), f.outline),
+				openings: opChanged ? openings : f.openings
+			};
+			changed = true;
+			derived.add(nf);
+		}
+		const next = floors[k + 1];
+		courtInfo.set(nf, {
+			regions: [...e.open, ...kept.filter((p) => !e.open.includes(p))],
+			upperWalls: next?.walls ?? [],
+			storeyMm: next ? next.elevation - f.elevation : 0,
+			under: e.under
+		});
+		return nf;
+	});
+	return changed ? {
+		...model,
+		floors: out
+	} : model;
+}
+/** 壁 w（の区間 [s0, s1]）の真上に、上の階の壁が半分以上続いているか */
+function wallContinuesUp(w, s0, s1, upper) {
+	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+	const ux = (w.b.x - w.a.x) / L;
+	const uy = (w.b.y - w.a.y) / L;
+	let n = 0;
+	let hit = 0;
+	for (let s = s0 + 50; s < s1; s += 100) {
+		n++;
+		const p = {
+			x: w.a.x + ux * s,
+			y: w.a.y + uy * s
+		};
+		if (upper.some((u) => distPointSegment(p, u.a, u.b) <= 200 && Math.abs(((u.b.x - u.a.x) * ux + (u.b.y - u.a.y) * uy) / (Math.hypot(u.b.x - u.a.x, u.b.y - u.a.y) || 1)) > .9)) hit++;
+	}
+	return n > 0 && hit / n >= .5;
+}
+/**
+* 1 本の壁を、空に開いた範囲（中庭・その真上）に面する区間で分ける。面する区間は外壁として立てる:
+*  - 反対側が室内の部屋: 外壁（外向き = 中庭の側）。床の上から軒まで、外壁の仕上げ
+*  - 反対側も屋外（中庭を外から囲う目隠しの壁）: 外壁にし、上の階にも同じ位置に壁が続くなら階の高さまで立てる
+*    （続かない 1 階の囲いは、今までどおり腰の高さ）
+* 分けた区間は元の壁と同じ id（開口は中心のある区間に入れ、位置をその区間の始点からに直す）。窓・戸の途中では切らない。
+* 空に開いた範囲の無い階では、受け取った壁と開口をそのまま返す
+*/
+function splitWallAtCourt(f, w, ops) {
+	const whole = [{
+		w,
+		ops
+	}];
+	const info = courtInfo.get(f);
+	if (!info?.regions.length || w.arc) return whole;
+	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+	if (L < 100) return whole;
+	const ux = (w.b.x - w.a.x) / L;
+	const uy = (w.b.y - w.a.y) / L;
+	const nx = -uy;
+	const ny = ux;
+	const off = w.thickness / 2 + 80;
+	const inRegion = (x, y) => info.regions.some((p) => pointInPolygon({
+		x,
+		y
+	}, p));
+	/** 0 = 面していない／1・-1 = その側が空に開いた範囲／2 = 両側とも */
+	const stateAt = (s) => {
+		const x = w.a.x + ux * s;
+		const y = w.a.y + uy * s;
+		const p = inRegion(x + nx * off, y + ny * off);
+		const m = inRegion(x - nx * off, y - ny * off);
+		return p && m ? 2 : p ? 1 : m ? -1 : 0;
+	};
+	const step = 50;
+	const runs = [];
+	for (let s = step / 2; s < L; s += step) {
+		const st = stateAt(s);
+		const a = s - step / 2;
+		const b = Math.min(L, s + step / 2);
+		const last = runs[runs.length - 1];
+		if (last && last.st === st) last.b = b;
+		else runs.push({
+			a,
+			b,
+			st
+		});
+	}
+	if (runs.length) runs[runs.length - 1].b = L;
+	const merged = [];
+	for (const r of runs) {
+		const last = merged[merged.length - 1];
+		if (last && (r.b - r.a < 200 || last.b - last.a < 200)) {
+			if (last.b - last.a < 200 && r.b - r.a >= 200) last.st = r.st;
+			last.b = r.b;
+		} else if (last && last.st === r.st) last.b = r.b;
+		else merged.push({ ...r });
+	}
+	if (!merged.some((r) => r.st === 1 || r.st === -1)) {
+		if (w.topMm != null || info.storeyMm <= 0) return whole;
+		const indoorAt = (s, side) => {
+			const r = roomAt$1(f.rooms, {
+				x: w.a.x + ux * s + nx * side * (off + 170),
+				y: w.a.y + uy * s + ny * side * (off + 170)
+			});
+			return !!r && !OUTDOOR_TYPES.includes(r.type);
+		};
+		if (![-150, L + 150].some((s) => {
+			const st = stateAt(s);
+			return (st === 1 || st === -1) && !indoorAt(s, -st);
+		}) || indoorAt(L / 2, 1) || indoorAt(L / 2, -1) || !wallContinuesUp(w, 0, L, info.upperWalls)) return whole;
+		return [{
+			w: {
+				...w,
+				topMm: info.storeyMm
+			},
+			ops
+		}];
+	}
+	for (let i = 1; i < merged.length; i++) {
+		const s = merged[i].a;
+		const o = ops.find((x) => x.t0 < s - 1 && x.t1 > s + 1);
+		if (o) {
+			const to = s - o.t0 < o.t1 - s ? o.t0 : o.t1;
+			merged[i - 1].b = to;
+			merged[i].a = to;
+		}
+	}
+	const pieces = merged.filter((r) => r.b - r.a > 20);
+	const patches = pieces.map((r) => {
+		if (r.st !== 1 && r.st !== -1) return {};
+		const mid = (r.a + r.b) / 2;
+		const other = roomAt$1(f.rooms, {
+			x: w.a.x + ux * mid - nx * r.st * (off + 170),
+			y: w.a.y + uy * mid - ny * r.st * (off + 170)
+		});
+		if (other && !OUTDOOR_TYPES.includes(other.type)) return !w.exterior || w.outsideSign !== r.st ? {
+			exterior: true,
+			outsideSign: r.st
+		} : {};
+		const p = w.exterior ? {} : {
+			exterior: true,
+			outsideSign: -r.st
+		};
+		if (w.topMm == null && info.storeyMm > 0 && wallContinuesUp(w, r.a, r.b, info.upperWalls)) p.topMm = info.storeyMm;
+		return p;
+	});
+	if (patches.some((p) => p.topMm != null)) {
+		const indoor = (r) => !!r && !OUTDOOR_TYPES.includes(r.type);
+		pieces.forEach((r, i) => {
+			if (patches[i].topMm != null || w.topMm != null) return;
+			const mid = (r.a + r.b) / 2;
+			const x = w.a.x + ux * mid;
+			const y = w.a.y + uy * mid;
+			if (indoor(roomAt$1(f.rooms, {
+				x: x + nx * (off + 170),
+				y: y + ny * (off + 170)
+			})) || indoor(roomAt$1(f.rooms, {
+				x: x - nx * (off + 170),
+				y: y - ny * (off + 170)
+			}))) return;
+			if (wallContinuesUp(w, r.a, r.b, info.upperWalls)) patches[i] = {
+				...patches[i],
+				topMm: info.storeyMm
+			};
+		});
+	}
+	if (pieces.length <= 1 && patches.every((p) => !Object.keys(p).length)) return whole;
+	if (pieces.length === 1) return [{
+		w: {
+			...w,
+			...patches[0]
+		},
+		ops
+	}];
+	return pieces.map((r, i) => ({
+		w: {
+			...w,
+			...patches[i],
+			a: {
+				x: w.a.x + ux * r.a,
+				y: w.a.y + uy * r.a
+			},
+			b: {
+				x: w.a.x + ux * r.b,
+				y: w.a.y + uy * r.b
+			},
+			joinedA: r.a > 0 ? true : w.joinedA,
+			joinedB: r.b < L ? true : w.joinedB
+		},
+		ops: ops.filter((o) => (o.t0 + o.t1) / 2 >= r.a && (o.t0 + o.t1) / 2 < r.b).map((o) => ({
+			...o,
+			t0: Math.max(0, o.t0 - r.a),
+			t1: Math.min(r.b - r.a, o.t1 - r.a)
+		}))
+	}));
+}
+//#endregion
 //#region src/core/roofGrid.ts
 /**
 * 屋根の塊の分け方（three 非依存）。
@@ -8266,9 +9231,10 @@ function floorGrid(floors, k, exclude = []) {
 	const f = floors[k];
 	const higher = floors.slice(k + 1).map((h) => roofLoops(h));
 	const open = f.rooms.filter((r) => isOpenSkyBalcony(floors, k, r)).map((r) => r.polygon);
+	const courts = courtsAbove(f);
 	return {
 		f,
-		...gridOfLoops(roofLoops(f), higher, exclude, open)
+		...gridOfLoops(roofLoops(f), higher, courts.length ? [...exclude, ...courts] : exclude, open)
 	};
 }
 /** 格子の座標 v が入る区間の番号（無ければ -1） */
@@ -8843,7 +9809,7 @@ function titleBlockKind(texts) {
 function classifyPage(texts, segCount, planFloors) {
 	if (planFloors.length) return {
 		kind: "plan",
-		title: `${planFloors.join("・")}階 平面図`
+		title: planFloors.some((l) => l < 1) ? `${planFloors.map(floorName).join("・")} 平面図` : `${planFloors.join("・")}階 平面図`
 	};
 	const name = titleBlockName(texts.map((t) => ({
 		str: t.str,
@@ -19137,6 +20103,70 @@ function pickNorth(pages) {
 	return best;
 }
 //#endregion
+//#region src/parser/areaLegend.ts
+var COURT_TITLE = /^(中庭|坪庭|光庭|ライトコート|パティオ)$/;
+/** 領域の記号（A3・B12 など。全角も） */
+var MARK = /^[A-ZＡ-Ｚ][0-9０-９]{1,2}$/;
+var flat = (s) => s.replace(/[\s　]/g, "");
+/** 面積表の題と記号を読み、平面図の中の同じ記号の位置を返す */
+function areaLegendNames(texts) {
+	if (globalThis.__NO_AREA_LEGEND) return [];
+	const heads = texts.filter((t) => flat(t.str) === "形状");
+	if (!heads.length) return [];
+	/** 表の中の記号（平面図の中の記号と区別する） */
+	const inTable = /* @__PURE__ */ new Set();
+	/** 記号 → 表の題（同じ記号が別の題の表に出たら、どちらとも決めない） */
+	const titleOf = /* @__PURE__ */ new Map();
+	for (const h of heads) {
+		const s = h.size;
+		const calc = texts.find((t) => flat(t.str) === "計算式" && Math.abs(t.y - h.y) < s && t.x > h.x);
+		if (!calc) continue;
+		const title = texts.filter((t) => t.y < h.y - s * .8 && t.y > h.y - s * 3.5 && t.x > h.x - s * 6 && t.x < calc.x + s * 14 && COURT_TITLE.test(flat(t.str))).sort((a, b) => b.y - a.y)[0];
+		const total = texts.filter((t) => flat(t.str) === "合計" && t.y > h.y && t.y < h.y + s * 40 && t.x < calc.x).sort((a, b) => a.y - b.y)[0];
+		const yEnd = total ? total.y - s * .3 : h.y + s * 12;
+		const marks = texts.filter((t) => MARK.test(flat(t.str)) && t.y > h.y && t.y < yEnd && t.x < h.x && t.x > h.x - s * 8);
+		for (const m of marks) {
+			inTable.add(m);
+			const key = flat(m.str);
+			if (!titleOf.has(key)) titleOf.set(key, /* @__PURE__ */ new Set());
+			titleOf.get(key).add(title ? flat(title.str) : "");
+		}
+	}
+	const out = [];
+	for (const t of texts) {
+		if (inTable.has(t)) continue;
+		const key = flat(t.str);
+		const titles = titleOf.get(key);
+		if (!titles || titles.size !== 1) continue;
+		const title = [...titles][0];
+		if (!title) continue;
+		out.push({
+			title,
+			mark: key,
+			x: t.x,
+			y: t.y,
+			size: t.size
+		});
+	}
+	return out;
+}
+/** ページの文字に、面積表から分かった室名を（記号の位置に）足す。足す物が無ければ同じページをそのまま返す */
+function withAreaLegendNames(page, warnings) {
+	const names = areaLegendNames(page.texts);
+	if (!names.length) return page;
+	for (const n of names) warnings?.push(`${page.pageIndex + 1}ページ目: 面積表の「${n.title}」（${n.mark}）を、同じ記号のある区画の名前として読みました`);
+	return {
+		...page,
+		texts: [...page.texts, ...names.map((n) => ({
+			str: n.title,
+			x: n.x,
+			y: n.y,
+			size: n.size,
+			angle: 0
+		}))]
+	};
+}
+//#endregion
 //#region src/parser/furnitureSense.ts
 /** どの部屋でも、ふつう 1 つしか無いもの */
 var ONE_ANYWHERE = [
@@ -24371,6 +25401,7 @@ function nearestTitleIsElevation(bbox, texts) {
 }
 function detectPlans(pages, warnings, dopts = {}) {
 	const plans = [];
+	pages = pages.map((pg) => withAreaLegendNames(pg, warnings));
 	const isRoomText = (t) => classifyRoomName(t.str) != null || parseAreaLabel(t.str) != null;
 	const docHasRooms = pages.some((pg) => pg.texts.some(isRoomText));
 	const tbKind = pages.map((pg) => titleBlockKind(pg.texts));
@@ -24638,7 +25669,7 @@ function detectPlans(pages, warnings, dopts = {}) {
 			return nm != null && classifyRoomName(nm) === "entrance" && !/吹抜|上部/.test(t.str);
 		});
 		const ent = onPage.filter(hasEntrance);
-		if (ent.length !== 1 || ent[0].floorHint === 1) continue;
+		if (ent.length !== 1 || ent[0].floorHint === 1 || ent[0].floorHint != null && ent[0].floorHint < 1) continue;
 		const other = onPage.find((p) => p.floorHint === 1);
 		const old = ent[0].floorHint;
 		ent[0].floorHint = 1;
@@ -25574,7 +26605,7 @@ function assignFloorTitles(plans, pages) {
 			return followingOnLine(t, page.texts, 12).some((q) => /^平面/.test(normalizeText(q.str).replace(/\s/g, "")));
 		};
 		for (const t of page.texts) {
-			const f = parseFloorTitle(t.str);
+			const f = withBasementPrefix(parseFloorTitle(t.str), t, page.texts);
 			if (f == null || !isTitle(t)) continue;
 			const s0 = normalizeText(t.str);
 			if (/[,、，]/.test(s0) && /平面/.test(s0)) continue;
@@ -25607,6 +26638,7 @@ function assignFloorTitles(plans, pages) {
 		const fk = `${c.plan.pageIndex}:${c.floor}`;
 		if (usedPlan.has(c.plan) || usedTitle.has(c.title) || usedFloor.has(fk)) continue;
 		c.plan.floorHint = c.floor;
+		if (c.floor < 1 && isGarageFloorTitle(c.title.str)) c.plan.garageFloorTitle = true;
 		usedPlan.add(c.plan);
 		usedTitle.add(c.title);
 		usedFloor.add(fk);
@@ -26324,9 +27356,12 @@ function assembleModel(pages, name, warnings, opts = {}) {
 	const used = /* @__PURE__ */ new Set();
 	const levelOf = /* @__PURE__ */ new Map();
 	let nextLevel = 1;
+	if (!plans.some((p) => p.floorHint === 1)) {
+		for (const p of plans) if (p.garageFloorTitle && p.floorHint === 0) p.floorHint = 1;
+	}
 	for (const p of ordered) {
 		let lv = p.floorHint ?? 0;
-		if (!lv || used.has(lv)) {
+		if (p.floorHint == null || used.has(lv)) {
 			while (used.has(nextLevel)) nextLevel++;
 			lv = nextLevel;
 		}
@@ -26379,6 +27414,10 @@ function assembleModel(pages, name, warnings, opts = {}) {
 		elev += f.height;
 		f.walls.forEach((w) => thicknesses.add(w.thickness));
 		floors.push(f);
+	}
+	if (settleBasement({ floors })) {
+		const bs = floors.filter((f) => f.level < 1);
+		warnings.push(`${bs.map((f) => floorName(f.level)).join("・")}を、1階の下の階として読みました。地下の階高は既定値（${bs[0].height.toLocaleString()} mm）です。断面図の高さで確かめてください（読み込みの「方位・高さ」の「地下の階高」で直せます。地下でなければ、確認カードの「階」で「地上に戻す」）`);
 	}
 	if (globalThis.__DBG_PLANS) globalThis.__DBG_PLANOF = floors.map((f) => {
 		const p = planOf.get(f);
@@ -27504,6 +28543,7 @@ function modelFromVectorsOnce(pages, opts, detail) {
 	let heights;
 	if (elev) {
 		const summary = applyElevationHeights(res.floors, elev);
+		settleBasement(res);
 		heights = {
 			source: "elevation",
 			...elev
@@ -27651,6 +28691,7 @@ function modelFromVectorsOnce(pages, opts, detail) {
 		const fixed = autoFixModel(built);
 		for (const f of fixed) built.report.warnings.push(`自動で直しました: ${f.label}（${f.before} → ${f.after}）。読み込み結果の「自動で直した所」で取り消せます`);
 	} catch {}
+	if (hasBasement(built)) built.report.warnings = built.report.warnings.map(basementWords);
 	return built;
 }
 /** 立面図の面ごとの外形の幅（同じ向きが 2 つあれば広い方） */
@@ -28676,6 +29717,94 @@ function cushionMesh(w, t, d, o = {}) {
 	};
 }
 //#endregion
+//#region src/core/gardenWall.ts
+/**
+* 庭・中庭に立つ独立壁（両側とも外の壁）と、その窓の決まり。
+*
+* 目的: 「中庭に光を落とすために、外に立てた壁に窓をあける」設計を、3D でも日照でも窓として扱う。
+*  - 独立壁はふつう目隠しの高さ（1.8 m）で止めるが、窓・開口がそれより上まであるときは、窓の上端より上まで壁を立ち上げる
+*    （以前は壁が 1.8 m で切れて、窓の枠とガラスだけが壁の上に飛び出していた）
+*  - 窓は「ガラス入り」（壁の芯に FIX のガラス。カーテン・水切りは付けない）か「素通し」（穴だけ）を選べる
+*  - どちらも日が通る（ガラスは影を落とさず、日当たりの計算の光線も通す。枠は止める）
+*/
+/** 独立壁の既定の天端（地面から m）: 目隠しの塀の高さ */
+var FENCE_TOP_M = 1.8;
+/** 窓・開口の上に残す壁（m） */
+var FENCE_HEAD_MARGIN_M = .3;
+/**
+* 独立壁の天端（m）。fl = その階の床の高さ（m。窓の腰高は床から測る）。
+* 窓が無ければ 1.8 m。あれば「いちばん高い窓の上端 ＋ 0.3 m」と 1.8 m の高い方。
+* 窓 = 種類「窓」と、腰高のある「開口」（素通しの窓）。戸・門（床からの開口）は数えない: 塀の出入り口は、
+* これまでどおり塀の高さのままの切れ目にする（門のまわりだけ壁が高くならないように）
+* storeyTop = その階の壁の天端（m）。立ち上げた壁がそこまであと少し（0.6 m 未満）なら、階の天端まで届かせる:
+* 上の階の下に立つ壁で、壁と上の階の間に細いすき間だけ残るのを避ける。階の天端より上へは出さない
+* （切り替え: globalThis.__NO_FENCE_WINDOW_TOP = true で以前の 1.8 m 固定）
+*/
+function fenceTopM(fl, ops, storeyTop) {
+	let top = FENCE_TOP_M;
+	if (globalThis.__NO_FENCE_WINDOW_TOP) return top;
+	for (const o of ops) if (o.kind === "window" || o.kind === "open" && o.sill > 0) top = Math.max(top, fl + (o.sill + o.height) / 1e3 + FENCE_HEAD_MARGIN_M);
+	if (top > 1.8 && storeyTop != null && storeyTop > 1.8 && top > storeyTop - .6) top = storeyTop;
+	return top;
+}
+/** 屋外の区画（バルコニー・中庭・ポーチ・外構・後付け／離れのガレージ）。scene/building.ts の outdoorRoom と同じ決まり */
+function outdoorZone(r) {
+	return r.type === "balcony" || r.type === "porch" || isExteriorWorks(r.type) || isSeparateGarage(r);
+}
+/**
+* 壁の両側とも屋外か（壁に沿って 1/4・中ほど・3/4 の 3 か所の両側を見る）。屋外 =
+*  - 建物の外形の外（外形の穴 = ロの字の中庭の中も外）
+*  - 屋外の区画（「バルコニー・中庭」「ポーチ」・外構）の中。中庭の区画は外形の中に描かれることがある
+* それ以外（外形の中で、屋外の区画でない所）は屋内。外形が無い階（読み取り前）は false
+*/
+function wallStandsOutdoors(f, w) {
+	const loops = f.outline.filter((l) => l.length >= 3);
+	if (!loops.length) return false;
+	const dx = w.b.x - w.a.x;
+	const dy = w.b.y - w.a.y;
+	const len = Math.hypot(dx, dy);
+	if (len < 1) return false;
+	const nx = -dy / len;
+	const ny = dx / len;
+	const off = w.thickness / 2 + 80;
+	for (const t of [
+		.25,
+		.5,
+		.75
+	]) {
+		const mx = w.a.x + dx * t;
+		const my = w.a.y + dy * t;
+		for (const sg of [1, -1]) {
+			const p = {
+				x: mx + nx * off * sg,
+				y: my + ny * off * sg
+			};
+			let n = 0;
+			for (const l of loops) if (pointInPolygon(p, l)) n++;
+			if (n % 2 === 0) continue;
+			if (!f.rooms?.some((r) => outdoorZone(r) && pointInPolygon(p, r.polygon))) return false;
+		}
+	}
+	return true;
+}
+/**
+* 地面に立つ階の「両側とも屋外の壁」を、足元は地面まで下ろし、窓があれば天端を窓の上まで上げる。
+*  - 足元: 外壁の印が無い壁（3D の道具で庭に足した壁）は、家の床の高さ（地面 +0.5 m ほど）から立っていて、地面から浮いて見えた
+*  - 天端: 中庭（区画の種類は「バルコニー・中庭」）に面した壁は手すり壁（床 +1.1 m）の扱いが先に決まり、
+*    窓の枠とガラスだけが低い壁の上に浮いていた。塀・手すり壁のどちらの扱いでも、窓の上端 +0.3 m までは壁にする
+* （切り替え: globalThis.__NO_GARDEN_WALL_GROUND = true で以前の動き）
+*/
+function groundOutdoorWall(f, w) {
+	if (globalThis.__NO_GARDEN_WALL_GROUND) return false;
+	if (f.level != null && f.level !== 1 || f.elevation >= 1500) return false;
+	return wallStandsOutdoors(f, w);
+}
+/** 窓（種類「窓」・腰高のある「開口」）の上まで壁を上げた天端（m）。窓が無ければ今の天端のまま */
+function raiseTopForWindows(topNow, fl, ops, storeyTop) {
+	if (!ops.some((o) => o.kind === "window" || o.kind === "open" && o.sill > 0)) return topNow;
+	return Math.max(topNow, Math.min(storeyTop, fenceTopM(fl, ops)));
+}
+//#endregion
 //#region src/core/polyMinus.ts
 /** 辺の、高さ y での x */
 var xAt = (e, y) => e.a.x + (e.b.x - e.a.x) * (y - e.a.y) / (e.b.y - e.a.y);
@@ -28923,7 +30052,11 @@ function effectiveOpening(o, ceilingHeight, spec) {
 		sill: 0,
 		height: Math.max(o.height, spec.doors.fullHeight ? 2400 : o.height)
 	};
-	if (spec.doors.fullHeight) return {
+	if (o.kind === "open" && o.sill > 0 && !globalThis.__NO_OPEN_SILL) return {
+		sill: o.sill,
+		height: o.height
+	};
+	if (spec.doors.fullHeight || o.finish === "blend" && (o.kind === "door" || o.kind === "sliding")) return {
 		sill: 0,
 		height: ceilingHeight
 	};
@@ -28933,12 +30066,120 @@ function effectiveOpening(o, ceilingHeight, spec) {
 	};
 }
 //#endregion
+//#region src/core/doorFinish.ts
+var isLdk = (t) => t === "ldk" || t === "living" || t === "dining";
+var isPassage = (t) => t === "hall" || t === "entrance" || t === "stairs";
+/**
+* 仕上げを選んでいない戸の決まり: LDK（居間・食堂）とホール・廊下・玄関・階段の間の戸は、細い框のガラス戸
+* （御社の定番。玄関ホールから LDK へ光と視線を通す）。戸の両側の部屋の種類を渡す
+*/
+function ldkEntryPair(a, b) {
+	return isLdk(a) && isPassage(b) || isLdk(b) && isPassage(a);
+}
+//#endregion
+//#region src/scene/doorFinish.ts
+/**
+* 室内の戸の仕上げ（戸 1 枚ごと。Opening.finish）の、3D の形と素材。
+*
+*   クロスになじむ戸（blend）  壁と同じ色のフラットな 1 枚。枠を見せず、輪郭は細い影と引手だけ
+*   木の戸（wood）            造作・家具と同じ木のフラットな 1 枚（木目は縦）
+*   ガラスの戸（glass）       細い框（30mm）＋透明ガラス。向こうの部屋が見え、光が通る（ガラスは影を落とさない）
+*   すりガラスの戸（frosted） 細い框＋乳白のガラス。光は通し、向こうは気配だけ（夜は明かりがにじむ）
+*
+* 仕上げは戸の種類（開き戸・引戸）と独立。building.ts は、戸の板と引手を作る所でここを呼ぶだけ。
+* 仕上げを選んでいない戸（テイストの決まり）は building.ts の今の作りのままで、ここは通らない。
+* どの戸に付けられるか・まとめて変える範囲などモデル側の決まりは core/doorFinish.ts。
+*/
+/**
+* 素材の鍵。板と框は 'int.door…' で始める（3D で戸をクリックして選ぶときの見分け = editTool3d の WALL_KEYS が int.door\w* を戸とみなす）。
+* ガラスは窓と同じ鍵（'ext.glass…' は影を落とさず、写真仕上げ・書き出しでも透過の素材として扱われる）。
+* すりガラスは戸のための素材: 窓の型ガラス（'ext.glassFrosted'。外から中を見せないので、ほぼ不透明）を戸に使うと、
+* 白い板に見えてガラスに見えなかった。戸は向こうの気配が分かるくらいの乳白にする
+*/
+var DOOR_FINISH_KEYS = {
+	blend: "int.doorBlend",
+	wood: "int.doorWood",
+	frame: "int.doorFrame",
+	pull: "f.doorPull",
+	glass: "ext.glass",
+	frosted: "ext.glassDoorFrosted"
+};
+/** 框の見付け（縦框・上框 30mm、下框 60mm）。仕上げを選んでいない LDK の入口のガラス戸（building.ts）と同じ割り */
+var STILE = .03;
+/** 幅の広い戸のガラスを割る中桟（見付け 20mm）。1 枚のガラスは幅 900 まで */
+var MULLION = .02;
+var PANE_MAX = .9;
+var X = () => new THREE.Vector3(1, 0, 0);
+var at = (c, dx, dy, dz = 0) => c.clone().add(new THREE.Vector3(dx, dy, dz));
+/**
+* 戸の板を作る。座標は戸の部品の局所（+X = 板の幅の向き、+Y = 上、Z = 厚み）。center = 板の下端の中心。
+* len = 幅、hgt = 高さ、th = 厚み（m）
+*/
+function finishLeaf(m, finish, center, len, hgt, th) {
+	if (finish === "blend" || finish === "wood") {
+		m.box(finish === "blend" ? DOOR_FINISH_KEYS.blend : DOOR_FINISH_KEYS.wood, center, X(), len, hgt, th);
+		return;
+	}
+	const fk = DOOR_FINISH_KEYS.frame;
+	const gk = finish === "frosted" ? DOOR_FINISH_KEYS.frosted : DOOR_FINISH_KEYS.glass;
+	m.box(fk, at(center, -len / 2 + STILE / 2, 0), X(), STILE, hgt, th);
+	m.box(fk, at(center, len / 2 - STILE / 2, 0), X(), STILE, hgt, th);
+	const inner = len - STILE * 2;
+	m.box(fk, center.clone(), X(), inner, STILE * 2, th);
+	m.box(fk, at(center, 0, hgt - STILE), X(), inner, STILE, th);
+	const panes = Math.max(1, Math.ceil((inner - 1e-6) / PANE_MAX));
+	for (let k = 1; k < panes; k++) m.box(fk, at(center, -inner / 2 + inner * k / panes, STILE * 2), X(), MULLION, hgt - STILE * 3, th * .8);
+	m.box(gk, at(center, 0, STILE * 2), X(), inner, hgt - STILE * 3, .006);
+}
+/**
+* 引手・把手。戻り値 false = ここでは作らない（building.ts の、仕様のレバーハンドルをそのまま付ける）。
+*
+* - 引戸: 戸先の細い縦の掘り込み（幅 12・長さ 350 の暗い線）を両面に。板の戸は戸先から 50、ガラスの戸は框の上。
+*   出っ張らないので、壁に沿って引いても当たらない
+* - 開き戸のガラスの戸: 戸先の框に、細い縦のバー（長さ 360）を両面に。レバーハンドルはガラスの上に浮くので付けない
+* - 開き戸の板の戸（クロスになじむ・木）: 仕様のレバーハンドル（false を返す）
+*
+* x = 戸先の端の X（局所）、inward = 戸先から板の内側へ向かう向き（+1 か −1）、y = 床の高さ、th = 板の厚み
+*/
+function finishPull(m, finish, kind, p) {
+	if (!finish) return false;
+	const glassy = finish === "glass" || finish === "frosted";
+	if (kind === "slide") {
+		const px = p.x + p.inward * (glassy ? STILE / 2 : .05);
+		for (const sg of [1, -1]) m.box(glassy ? DOOR_FINISH_KEYS.pull : "f.handle", new THREE.Vector3(px, p.y + .85, sg * (p.th / 2 + (glassy ? .002 : .001))), X(), .012, .35, glassy ? .004 : .002);
+		return true;
+	}
+	if (!glassy) return false;
+	const px = p.x + p.inward * (STILE / 2);
+	for (const sg of [1, -1]) {
+		m.box(DOOR_FINISH_KEYS.pull, new THREE.Vector3(px, p.y + .86, sg * (p.th / 2 + .034)), X(), .014, .36, .014);
+		for (const dy of [.9, 1.17]) m.box(DOOR_FINISH_KEYS.pull, new THREE.Vector3(px, p.y + dy, sg * (p.th / 2 + .014)), X(), .01, .01, .028);
+	}
+	return true;
+}
+/**
+* 引戸の板の幅（m）。width = 開口の幅。
+* 板の戸（クロスになじむ・木）は、開口より左右 15mm ずつ大きくして壁に重ねる（閉めたとき、戸と開口の小口のすき間から
+* 向こうの部屋が見えないように。枠を見せない納まりでは、すき間を隠す枠が無い）。
+* 仕上げを選んでいない戸・ガラスの戸は今までどおり（開口 − 10mm）
+*/
+function slideLeafWidth(finish, width) {
+	return finish === "blend" || finish === "wood" ? width + .03 : width - .01;
+}
+/**
+* 開口の小口（壁の厚みの面）の素材。クロスになじむ戸は、枠付きの仕様（小口が枠の色）でも壁と同じ仕上げにする
+* （枠の箱だけ消しても、小口が枠の色のままだと戸の脇に縦の線が立つ）。それ以外は、その壁の決まり（fallback）のまま
+*/
+function jambKeyFor(o, exterior, fallback) {
+	return !exterior && o?.finish === "blend" && (o.kind === "door" || o.kind === "sliding") ? "int.wall" : fallback;
+}
+//#endregion
 //#region src/scene/building.ts
 /**
 * 建物モデル → 3D ジオメトリ
 * 単位: m。平面 (x, y[下向き]) → ワールド (X = x, Z = y)、Y が上。
 */
-var MM = .001;
+var MM$1 = .001;
 /** 庇の下の面（軒天）の材料の鍵。内装の木と同じ色の板（materials.ts） */
 var CANOPY_SOFFIT_KEY = "ext.canopy:soffit";
 /** ポーチの天井の材料の鍵。内装の木と同じ色の板（materials.ts） */
@@ -29010,7 +30251,7 @@ function roomAt(f, x, y) {
 function upperOutlinesOf(model, f) {
 	return model.floors.filter((x) => x.level > f.level).flatMap((x) => x.outline.filter((l) => l.length >= 3 && !isHoleLoop(l, x.outline)));
 }
-180 * MM;
+180 * MM$1;
 /**
 * 床の段差の縁（上がり框・小上がりの框・ダウンリビングの段）: この部屋の縁のうち、床の高さが違う部屋と接する辺に、
 * 低い側へ 120 の木の蹴込み（高さ = 段差）と、高い側の床を 30mm 持ち出す天端（框）を付ける。壁の中に隠れる所はそのまま埋め、戸・開口の所で段として見える。
@@ -29043,18 +30284,18 @@ function buildStepEdges(mb, f, room, fl) {
 		if (Math.abs(diff) < 20) continue;
 		if (there !== 0 && here < there) continue;
 		const lowSide = diff > 0 ? -inSide : inSide;
-		const yLow = fl + Math.min(here, there) * MM;
-		const hgt = Math.abs(diff) * MM;
+		const yLow = fl + Math.min(here, there) * MM$1;
+		const hgt = Math.abs(diff) * MM$1;
 		const dir = V(ux, 0, uy);
 		for (const [t0, t1] of openRuns(f, a, ux, uy, L)) {
 			const len = t1 - t0;
 			if (len < 150) continue;
 			const mx = a.x + ux * (t0 + t1) / 2;
 			const my = a.y + uy * (t0 + t1) / 2;
-			const c = V((mx + nx * lowSide * 60) * MM, yLow, (my + ny * lowSide * 60) * MM);
-			mb.box("f.wood", c, dir, len * MM, hgt, .12);
-			const top = V((mx + nx * lowSide * 75) * MM, yLow + hgt - .03, (my + ny * lowSide * 75) * MM);
-			mb.box("f.wood", top, dir, len * MM, .03, .15);
+			const c = V((mx + nx * lowSide * 60) * MM$1, yLow, (my + ny * lowSide * 60) * MM$1);
+			mb.box("f.wood", c, dir, len * MM$1, hgt, .12);
+			const top = V((mx + nx * lowSide * 75) * MM$1, yLow + hgt - .03, (my + ny * lowSide * 75) * MM$1);
+			mb.box("f.wood", top, dir, len * MM$1, .03, .15);
 		}
 	}
 }
@@ -29096,6 +30337,8 @@ function openRuns(f, a, ux, uy, L) {
 }
 /** ビルトインガレージの土間の高さ（GL+40。家の床 FL ではない） */
 var GARAGE_FLOOR_Y = .04;
+/** 地下階の外壁の仕上げ（コンクリート打放し。外壁より一段暗いグレーの基壇） */
+var BASEMENT_WALL_KEY = "ext.basement";
 /** 家の中に組み込まれたガレージ（床は土間、車の口には段差を作らない） */
 function isBuiltinGarage(r) {
 	return !!r && r.type === "garage" && !isSeparateGarage(r);
@@ -29107,12 +30350,12 @@ function shutterGaps(f) {
 		if (o.kind !== "shutter") continue;
 		const w = f.walls.find((x) => x.id === o.wallId);
 		if (!w) continue;
-		const A = V(w.a.x * MM, 0, w.a.y * MM);
-		const B = V(w.b.x * MM, 0, w.b.y * MM);
+		const A = V(w.a.x * MM$1, 0, w.a.y * MM$1);
+		const B = V(w.b.x * MM$1, 0, w.b.y * MM$1);
 		const dir = new THREE.Vector3().subVectors(B, A).normalize();
 		out.push({
-			a: A.clone().addScaledVector(dir, o.t0 * MM),
-			b: A.clone().addScaledVector(dir, o.t1 * MM),
+			a: A.clone().addScaledVector(dir, o.t0 * MM$1),
+			b: A.clone().addScaledVector(dir, o.t1 * MM$1),
 			dir
 		});
 	}
@@ -29413,7 +30656,7 @@ function buildBuilding(model, opts) {
 		...model,
 		floors: arcFloors
 	};
-	model = trimInteriorEnds(alignUpperWalls(model));
+	model = openCourtyards(trimInteriorEnds(alignUpperWalls(model)));
 	const mb = new MeshBuilder();
 	const meta = {
 		bbox: new THREE.Box3(),
@@ -29447,21 +30690,21 @@ function buildBuilding(model, opts) {
 	for (const f of model.floors) {
 		if (cutF && f.level > cutF.level) continue;
 		const isTop = model.floors.indexOf(f) === model.floors.length - 1;
-		const fl = f.elevation * MM;
-		const top = wallTopOf(model, f, opts) * MM;
+		const fl = f.elevation * MM$1;
+		const top = wallTopOf(model, f, opts) * MM$1 - (isBasementLevel(f.level) ? .1 : 0);
 		meta.wallTop.push(top);
 		meta.outlines.push({
 			level: f.level,
 			y: fl,
-			polys: f.outline.map((l) => l.map((p) => new THREE.Vector2(p.x * MM, p.y * MM)))
+			polys: f.outline.map((l) => l.map((p) => new THREE.Vector2(p.x * MM$1, p.y * MM$1)))
 		});
 		for (const r of f.rooms) {
-			const poly = r.polygon.map((p) => new THREE.Vector2(p.x * MM, p.y * MM));
+			const poly = r.polygon.map((p) => new THREE.Vector2(p.x * MM$1, p.y * MM$1));
 			meta.rooms.push({
 				room: r,
 				floor: f,
 				poly,
-				center: V(r.labelPos.x * MM, fl, r.labelPos.y * MM),
+				center: V(r.labelPos.x * MM$1, fl, r.labelPos.y * MM$1),
 				floorY: fl
 			});
 		}
@@ -29495,11 +30738,12 @@ function buildBuilding(model, opts) {
 				...o,
 				...effectiveOpening(o, f.ceilingHeight, spec)
 			})).sort((a, b) => a.t0 - b.t0);
-			pieces.push(...splitAtVoid(f, w0, ops0).flatMap((p) => splitAtBalcony(f, p.w, p.ops)).flatMap((p) => splitAtAccentRoom(f, p.w, p.ops)));
+			pieces.push(...splitAtVoid(f, w0, ops0).flatMap((p) => splitAtBalcony(f, p.w, p.ops)).flatMap((p) => splitAtAccentRoom(f, p.w, p.ops)).flatMap((p) => splitWallAtCourt(f, p.w, p.ops)));
 		}
 		const accentSides = accentFacesOf(f, pieces, (opts.accentHints ?? []).filter((h) => h.level === f.level));
 		for (const { w, ops } of pieces) {
-			buildWall(mb, f, w, ops, fl, top, w.accent ?? (!!ext.accent && (ext.accentRule === "upper" && f.level >= 2 || ext.accentRule === "lower" && f.level === 1 || ext.accentRule === "entrance" && w.exterior && isEntranceColumn(w, entranceRanges))) ? "ext.accent" : "ext.wall", isTop, spec, accentSides.get(w));
+			const accentHere = w.accent ?? (!!ext.accent && (ext.accentRule === "upper" && f.level >= 2 || ext.accentRule === "lower" && f.level === 1 || ext.accentRule === "entrance" && w.exterior && isEntranceColumn(w, entranceRanges)));
+			buildWall(mb, f, w, ops, fl, top, isBasementLevel(f.level) ? BASEMENT_WALL_KEY : accentHere ? "ext.accent" : "ext.wall", isTop, spec, accentSides.get(w));
 			for (const o of ops) buildOpening(mb, f, w, o, fl, meta, spec, upperOutlinesOf(model, f));
 		}
 		buildVoidGuardsOnOpenEdges(mb, f, fl, spec);
@@ -29512,13 +30756,13 @@ function buildBuilding(model, opts) {
 				return !r || outdoorRoom(r);
 			};
 			const bothOutdoor = w.exterior && [1, -1].every((sg) => outdoorAt(j.p.x + (w.b.y - w.a.y) / Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) * -sg * (w.thickness + 80), j.p.y + (w.b.x - w.a.x) / Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) * sg * (w.thickness + 80)));
-			const bottom = w.exterior && f.level === 1 ? bothOutdoor ? -.05 : fl - .1 : fl;
+			const bottom = groundOutdoorWall(f, w) ? -.05 : w.exterior && f.level === 1 ? bothOutdoor ? -.05 : fl - .1 : fl;
 			const tw = jointTop(f, w, fl, spec);
 			const tv = jointTop(f, j.v, fl, spec);
 			if (tw === null && tv === null) continue;
 			const wallTop = (typeof tw === "number" && typeof tv === "number" ? Math.min(tw, tv) : typeof tw === "number" && tv === null ? tw : typeof tv === "number" && tw === null ? tv : null) ?? (w.exterior ? top : fl + f.ceilingHeight * .001);
 			const key = w.exterior ? ext.accent && (ext.accentRule === "upper" && f.level >= 2 || ext.accentRule === "lower" && f.level === 1) ? "ext.accent" : "ext.wall" : "int.wall";
-			mb.cylinder(key, V(j.p.x * MM, bottom, j.p.y * MM), j.t * MM / 2 - .002, wallTop - bottom, 24, false);
+			mb.cylinder(key, V(j.p.x * MM$1, bottom, j.p.y * MM$1), j.t * MM$1 / 2 - .002, wallTop - bottom, 24, false);
 		}
 		const voids = stairVoidsFor(model, f);
 		const exactV = exactVoidsFor(model, f);
@@ -29536,7 +30780,7 @@ function buildBuilding(model, opts) {
 			const key = floorKeyFor(r);
 			const offMm = roomFloorOffsetMm(r);
 			if (offMm !== 0) {
-				const y = fl + offMm * MM;
+				const y = fl + offMm * MM$1;
 				emitFlat(mb, key, r.polygon, voids, y, true, exactV);
 				emitSlab(mb, "int.slab", r.polygon, voids, fl - .24, y - .005, offMm > 0 ? "int.wall" : "ext.wall", void 0, exactV);
 				buildStepEdges(mb, f, r, fl);
@@ -29555,7 +30799,7 @@ function buildBuilding(model, opts) {
 		const lowerRects = lower ? polygonToRects(lower.outline.filter((l) => !isHoleLoop(l, lower.outline))) : [];
 		for (const poly of f.outline) {
 			if (holes.includes(poly)) continue;
-			const fasciaY0 = lower ? Math.min(fl - .24, lower.elevation * MM + lower.ceilingHeight * MM) : fl - .24;
+			const fasciaY0 = lower ? Math.min(fl - .24, lower.elevation * MM$1 + lower.ceilingHeight * MM$1) : fl - .24;
 			emitSlab(mb, "int.slab", poly, [...voids, ...holeRects], fl - .24, fl - .005, "ext.wall", lower ? {
 				rects: voids,
 				y0: fasciaY0,
@@ -29587,7 +30831,7 @@ function buildBuilding(model, opts) {
 				continue;
 			}
 			if (r.type === "void") {
-				if (f.level >= 2) emitFlat(mb, "int.ceiling", r.polygon, ceilVoids, fl + f.ceilingHeight * MM, false, ceilExact);
+				if (f.level >= 2) emitFlat(mb, "int.ceiling", r.polygon, ceilVoids, fl + f.ceilingHeight * MM$1, false, ceilExact);
 				continue;
 			}
 			if (r.type === "balcony" || r.type === "porch") {
@@ -29606,12 +30850,12 @@ function buildBuilding(model, opts) {
 				emitFlat(mb, r.type === "porch" ? PORCH_SOFFIT_KEY : "ext.soffit", r.polygon, [], top - (upper ? .25 : .02), false);
 				continue;
 			}
-			emitFlat(mb, MAIN_CEILING_ROOMS.has(r.type) ? "int.ceilingMain" : "int.ceiling", r.polygon, ceilVoids, fl + roomCeilingMm(f, r) * MM, false, ceilExact);
+			emitFlat(mb, MAIN_CEILING_ROOMS.has(r.type) ? "int.ceilingMain" : "int.ceiling", r.polygon, ceilVoids, fl + roomCeilingMm(f, r) * MM$1, false, ceilExact);
 		}
 		buildCeilingDetails(mb, f, fl, spec, ceilVoids, meta.downlights);
 		for (const s of f.stairs) {
 			if (!s.goesUp || !upper) continue;
-			buildStairs(mb, s, fl, upper.elevation * MM, f, opts.stairBuild, {
+			buildStairs(mb, s, fl, upper.elevation * MM$1, f, opts.stairBuild, {
 				glow: spec.indirectLighting,
 				stringer: opts.stairStringer
 			});
@@ -29622,11 +30866,12 @@ function buildBuilding(model, opts) {
 					y: (s.minY + s.maxY) / 2
 				};
 				const host = f.rooms.filter((r) => r.type !== "stairs" && !isDomaRoom(r) && pointInPolygon(c, r.polygon))[0] ?? f.rooms.find((r) => MAIN_CEILING_ROOMS.has(r.type));
-				mb.aabb(host ? floorKeyFor(host) : "int.floor", V(s.minX * MM + .03, fl - .02, s.minY * MM + .03), V(s.maxX * MM - .03, fl - .003, s.maxY * MM - .03));
+				mb.aabb(host ? floorKeyFor(host) : "int.floor", V(s.minX * MM$1 + .03, fl - .02, s.minY * MM$1 + .03), V(s.maxX * MM$1 - .03, fl - .003, s.maxY * MM$1 - .03));
 			}
 		}
 	}
-	const f1 = model.floors[0];
+	const f1 = groundFloorOf(model);
+	meta.basement = basementShape(model);
 	if (f1) {
 		const gaps = shutterGaps(f1);
 		/** 線分 A→B（m）を、シャッターの口に重なる部分を除いた区間に分ける */
@@ -29656,14 +30901,14 @@ function buildBuilding(model, opts) {
 		};
 		for (const w of f1.walls) {
 			if (!w.exterior) continue;
-			const A = V(w.a.x * MM, 0, w.a.y * MM);
-			const B = V(w.b.x * MM, 0, w.b.y * MM);
+			const A = V(w.a.x * MM$1, 0, w.a.y * MM$1);
+			const B = V(w.b.x * MM$1, 0, w.b.y * MM$1);
 			const L = A.distanceTo(B);
 			if (L < .05) continue;
 			const dir = new THREE.Vector3().subVectors(B, A).normalize();
 			const runs = splitByGaps(A, B);
 			if (isArcChord(w) && runs.length === 1 && runs[0][0] === 0 && runs[0][1] === L) {
-				buildArcChord(mb, w, A, B, w.thickness * MM - .03, -.06, f1.elevation * MM - .1, "ext.foundation", "ext.foundation", "ext.foundation", w.joinedA ? null : "ext.foundation", w.joinedB ? null : "ext.foundation");
+				buildArcChord(mb, w, A, B, w.thickness * MM$1 - .03, -.06, f1.elevation * MM$1 - .1, "ext.foundation", "ext.foundation", "ext.foundation", w.joinedA ? null : "ext.foundation", w.joinedB ? null : "ext.foundation");
 				continue;
 			}
 			for (const [s0, s1] of runs) {
@@ -29671,15 +30916,15 @@ function buildBuilding(model, opts) {
 				const a1 = s1 === L ? L - .015 : s1;
 				if (a1 - a0 < .02) continue;
 				const c = A.clone().addScaledVector(dir, (a0 + a1) / 2).setY(-.06);
-				mb.box("ext.foundation", c, dir, a1 - a0, f1.elevation * MM - .1 + .06, w.thickness * MM - .03);
+				mb.box("ext.foundation", c, dir, a1 - a0, f1.elevation * MM$1 - .1 + .06, w.thickness * MM$1 - .03);
 			}
 		}
-		for (const j of diagonalJoints(f1.walls, true)) mb.cylinder("ext.foundation", V(j.p.x * MM, -.06, j.p.y * MM), (j.t * MM - .03) / 2 - .001, f1.elevation * MM - .1 + .06, 24, false);
-		const extT = Math.max(150, ...f1.walls.filter((w) => w.exterior).map((w) => w.thickness)) * MM;
+		for (const j of diagonalJoints(f1.walls, true)) mb.cylinder("ext.foundation", V(j.p.x * MM$1, -.06, j.p.y * MM$1), (j.t * MM$1 - .03) / 2 - .001, f1.elevation * MM$1 - .1 + .06, 24, false);
+		const extT = Math.max(150, ...f1.walls.filter((w) => w.exterior).map((w) => w.thickness)) * MM$1;
 		for (const poly of f1.outline) {
 			const off = offsetPolygon(poly.map((p) => ({
-				x: p.x * MM,
-				y: p.y * MM
+				x: p.x * MM$1,
+				y: p.y * MM$1
 			})), extT / 2 - .012);
 			for (let i = 0; i < off.length; i++) {
 				const a = off[i];
@@ -29698,17 +30943,17 @@ function buildBuilding(model, opts) {
 					const p1 = A.clone().addScaledVector(dir, s1);
 					const pa = p0.clone().setY(-.05);
 					const pb = p1.clone().setY(-.05);
-					const ta = p0.clone().setY(f1.elevation * MM - .1);
-					const tb = p1.clone().setY(f1.elevation * MM - .1);
+					const ta = p0.clone().setY(f1.elevation * MM$1 - .1);
+					const tb = p1.clone().setY(f1.elevation * MM$1 - .1);
 					if (inside) mb.quad("ext.foundation", pa, pb, tb, ta);
 					else mb.quad("ext.foundation", pb, pa, ta, tb);
 				}
 			}
 			const w2 = offsetPolygon(poly.map((p) => ({
-				x: p.x * MM,
-				y: p.y * MM
+				x: p.x * MM$1,
+				y: p.y * MM$1
 			})), extT / 2 + .01);
-			const y = f1.elevation * MM - .1;
+			const y = f1.elevation * MM$1 - .1;
 			for (let i = 0; i < w2.length; i++) {
 				const a = w2[i];
 				const b = w2[(i + 1) % w2.length];
@@ -29743,17 +30988,17 @@ function buildBuilding(model, opts) {
 			const outside = !outer.some((l) => pointInPolygon(p, l));
 			const key = outside ? "ext.wall" : "int.wall";
 			const plinth = f.level === 1 && outside ? .15 : 0;
-			const yb = f.level === 1 && outside ? plinth : y0 * MM;
-			const hgt = y1 * MM - yb;
-			if (plinth) mb.box("ext.foundation", V(p.x * MM, -.05, p.y * MM), V(1, 0, 0), p.size * MM + .12, plinth + .05, p.size * MM + .12);
-			const base = V(p.x * MM, yb, p.y * MM);
-			if (p.round) mb.cylinder(key, base, p.size * MM / 2, hgt, 20, true);
-			else mb.box(key, base, V(1, 0, 0), p.size * MM, hgt, p.size * MM);
+			const yb = f.level === 1 && outside ? plinth : y0 * MM$1;
+			const hgt = y1 * MM$1 - yb;
+			if (plinth) mb.box("ext.foundation", V(p.x * MM$1, -.05, p.y * MM$1), V(1, 0, 0), p.size * MM$1 + .12, plinth + .05, p.size * MM$1 + .12);
+			const base = V(p.x * MM$1, yb, p.y * MM$1);
+			if (p.round) mb.cylinder(key, base, p.size * MM$1 / 2, hgt, 20, true);
+			else mb.box(key, base, V(1, 0, 0), p.size * MM$1, hgt, p.size * MM$1);
 		}
 	}
 	for (const f of model.floors) for (const w of f.walls) {
-		meta.bbox.expandByPoint(V(w.a.x * MM, 0, w.a.y * MM));
-		meta.bbox.expandByPoint(V(w.b.x * MM, 0, w.b.y * MM));
+		meta.bbox.expandByPoint(V(w.a.x * MM$1, 0, w.a.y * MM$1));
+		meta.bbox.expandByPoint(V(w.b.x * MM$1, 0, w.b.y * MM$1));
 	}
 	meta.topY = Math.max(...meta.wallTop);
 	meta.bbox.max.y = meta.topY;
@@ -29846,21 +31091,21 @@ function openEdges(f, r, minLen = 1800) {
 /** 後付け／離れのガレージ・物置の陸屋根とシャッター、カーポートの柱と屋根 */
 function buildAnnexRoof(mb, f, r) {
 	const poly = r.polygon.map((p) => ({
-		x: p.x * MM,
-		y: p.y * MM
+		x: p.x * MM$1,
+		y: p.y * MM$1
 	}));
 	if (isSeparateGarage(r) || r.type === "shed") {
 		const H = r.type === "shed" ? SHED_HEIGHT : 3;
-		const t = Math.max(.1, ...f.walls.map((w) => w.thickness * MM)) / 2;
+		const t = Math.max(.1, ...f.walls.map((w) => w.thickness * MM$1)) / 2;
 		const roof = offsetPolygon(poly, t).map((p) => ({
-			x: p.x / MM,
-			y: p.y / MM
+			x: p.x / MM$1,
+			y: p.y / MM$1
 		}));
 		emitSlab(mb, "ext.soffit", roof, [], H - .12, H + .05, "ext.wall");
 		emitFlat(mb, "ext.roof", roof, [], H + .05, true);
 		for (const e of openEdges(f, r)) {
-			const A = V(e.a.x * MM, 0, e.a.y * MM);
-			const B = V(e.b.x * MM, 0, e.b.y * MM);
+			const A = V(e.a.x * MM$1, 0, e.a.y * MM$1);
+			const B = V(e.b.x * MM$1, 0, e.b.y * MM$1);
 			const L = A.distanceTo(B);
 			const dir = new THREE.Vector3().subVectors(B, A).normalize();
 			const mid = A.clone().addScaledVector(dir, L / 2);
@@ -29889,8 +31134,8 @@ function buildAnnexRoof(mb, f, r) {
 			}
 		}
 		const roof = offsetPolygon(poly, .15).map((p) => ({
-			x: p.x / MM,
-			y: p.y / MM
+			x: p.x / MM$1,
+			y: p.y / MM$1
 		}));
 		emitSlab(mb, "ext.canopy", roof, [], H, 2.62, "ext.canopy");
 		emitFlat(mb, "ext.canopy", roof, [], 2.62, true);
@@ -29922,22 +31167,22 @@ function emitFlat(mb, key, polyMm, voidsMm, y, faceUp, exact) {
 	const vA = V(0, 0, 1);
 	const pieces = exactPieces(polyMm, exact);
 	if (pieces) {
-		for (const piece of pieces) mb.polygon(key, piece.map((p) => V(p.x * MM, y, p.y * MM)), n, uA, vA);
+		for (const piece of pieces) mb.polygon(key, piece.map((p) => V(p.x * MM$1, y, p.y * MM$1)), n, uA, vA);
 		return;
 	}
 	if (isRectilinear(polyMm, 2)) {
 		let rects = polygonToRects([polyMm], 3);
 		rects = rectsMinus(rects, voidsMm);
 		for (const r of rects) {
-			const a = V(r.minX * MM, y, r.minY * MM);
-			const b = V(r.maxX * MM, y, r.minY * MM);
-			const c = V(r.maxX * MM, y, r.maxY * MM);
-			const d = V(r.minX * MM, y, r.maxY * MM);
+			const a = V(r.minX * MM$1, y, r.minY * MM$1);
+			const b = V(r.maxX * MM$1, y, r.minY * MM$1);
+			const c = V(r.maxX * MM$1, y, r.maxY * MM$1);
+			const d = V(r.minX * MM$1, y, r.maxY * MM$1);
 			if (faceUp) mb.quad(key, a, d, c, b, uA, vA);
 			else mb.quad(key, a, b, c, d, uA, vA);
 		}
 	} else for (const piece of polygonMinusRects(polyMm, voidsMm)) {
-		const pts = piece.map((p) => V(p.x * MM, y, p.y * MM));
+		const pts = piece.map((p) => V(p.x * MM$1, y, p.y * MM$1));
 		mb.polygon(key, pts, n, uA, vA);
 	}
 }
@@ -30089,17 +31334,17 @@ function emitSlab(mb, key, polyMm, voidsMm, y0, y1, edgeKey = key, fascia, exact
 			const ox = insidePiece ? -nx : nx;
 			const oy = insidePiece ? -ny : ny;
 			if (!inHole(mx + ox * 10, my + oy * 10)) continue;
-			const pa = V(a.x * MM, fascia.y0, a.y * MM);
-			const pb = V(b.x * MM, fascia.y0, b.y * MM);
-			const ta = V(a.x * MM, fascia.y1, a.y * MM);
-			const tb = V(b.x * MM, fascia.y1, b.y * MM);
+			const pa = V(a.x * MM$1, fascia.y0, a.y * MM$1);
+			const pb = V(b.x * MM$1, fascia.y0, b.y * MM$1);
+			const ta = V(a.x * MM$1, fascia.y1, a.y * MM$1);
+			const tb = V(b.x * MM$1, fascia.y1, b.y * MM$1);
 			if (insidePiece) mb.quad("int.wall", pa, pb, tb, ta);
 			else mb.quad("int.wall", pb, pa, ta, tb);
 		}
 	}
 	const pts = polyMm.map((p) => ({
-		x: p.x * MM,
-		y: p.y * MM
+		x: p.x * MM$1,
+		y: p.y * MM$1
 	}));
 	const holeInside = (xMm, yMm) => {
 		if (!fascia?.rects.length) return false;
@@ -30184,7 +31429,7 @@ function jointTop(f, w, fl, spec) {
 	if (w.exterior) return void 0;
 	const guard = voidGuardOfWall(f, w, spec);
 	if (guard === "steel" || guard === "iron" || guard === "glass") return null;
-	if (w.topMm != null) return fl + Math.max(300, w.topMm) * MM;
+	if (w.topMm != null) return fl + Math.max(300, w.topMm) * MM$1;
 	if (guard === "half") return fl + 1.1;
 	if (guard === "halfGlass") return fl + .9;
 }
@@ -30462,8 +31707,8 @@ function buildVoidGuardsOnOpenEdges(mb, f, fl, spec) {
 			}
 			const other = roomAt(f, mid.x + nx * 200, mid.y + ny * 200);
 			if (!other || other.type === "void" || outdoorRoom(other)) continue;
-			const A = V(p.x * MM, 0, p.y * MM);
-			const B = V(q.x * MM, 0, q.y * MM);
+			const A = V(p.x * MM$1, 0, p.y * MM$1);
+			const B = V(q.x * MM$1, 0, q.y * MM$1);
 			const dir = new THREE.Vector3().subVectors(B, A).normalize();
 			const L = A.distanceTo(B);
 			const midV = A.clone().addScaledVector(dir, L / 2);
@@ -30483,7 +31728,7 @@ function buildVoidGuardsOnOpenEdges(mb, f, fl, spec) {
 			} else if (kind === "halfGlass") {
 				mb.box(wallKeys, midV.clone().add(inset).setY(fl), dir, L, .9, .12);
 				voidGlassOnTop(mb, A.clone().add(inset), B.clone().add(inset), fl + .9);
-			} else if (kind === "wall") mb.box(wallKeys, midV.clone().add(inset).setY(fl), dir, L, f.ceilingHeight * MM, .12);
+			} else if (kind === "wall") mb.box(wallKeys, midV.clone().add(inset).setY(fl), dir, L, f.ceilingHeight * MM$1, .12);
 			else buildVoidGuard(mb, kind, A.clone().add(inset), B.clone().add(inset), fl);
 		}
 	}
@@ -30731,15 +31976,15 @@ function buildCanopies(mb, model, f, fl) {
 		if (c.level !== f.level) continue;
 		const w = f.walls.find((x) => x.id === c.wallId);
 		if (!w) continue;
-		const A = V(w.a.x * MM, 0, w.a.y * MM);
-		const B = V(w.b.x * MM, 0, w.b.y * MM);
+		const A = V(w.a.x * MM$1, 0, w.a.y * MM$1);
+		const B = V(w.b.x * MM$1, 0, w.b.y * MM$1);
 		const L = A.distanceTo(B);
 		if (L < .05) continue;
 		const dir = B.clone().sub(A).normalize();
 		const nW = V(-dir.z, 0, dir.x);
-		const t = w.thickness * MM;
-		const t0 = Math.max(0, Math.min(c.t0, c.t1) * MM);
-		const t1 = Math.min(L, Math.max(c.t0, c.t1) * MM);
+		const t = w.thickness * MM$1;
+		const t0 = Math.max(0, Math.min(c.t0, c.t1) * MM$1);
+		const t1 = Math.min(L, Math.max(c.t0, c.t1) * MM$1);
 		if (t1 - t0 < .2) continue;
 		const mid = A.clone().addScaledVector(dir, (t0 + t1) / 2);
 		let sg = w.outsideSign ?? 0;
@@ -30747,17 +31992,17 @@ function buildCanopies(mb, model, f, fl) {
 			const inside = (s) => {
 				const q = mid.clone().addScaledVector(nW, s * (t / 2 + .35));
 				return f.outline.length ? f.outline.some((l) => pointInPolygon({
-					x: q.x / MM,
-					y: q.z / MM
-				}, l)) : !!roomAt(f, q.x / MM, q.z / MM);
+					x: q.x / MM$1,
+					y: q.z / MM$1
+				}, l)) : !!roomAt(f, q.x / MM$1, q.z / MM$1);
 			};
 			sg = inside(1) && !inside(-1) ? -1 : 1;
 		}
 		const out = nW.clone().multiplyScalar(sg);
-		const depth = Math.max(.3, c.depth * MM);
-		const thick = (c.thickness ?? 120) * MM;
+		const depth = Math.max(.3, c.depth * MM$1);
+		const thick = (c.thickness ?? 120) * MM$1;
 		const slope = (c.pitch ?? .5) / 10;
-		const yWall = fl + c.bottomMm * MM;
+		const yWall = fl + c.bottomMm * MM$1;
 		const yTip = yWall - depth * slope;
 		const half = dir.clone().multiplyScalar((t1 - t0) / 2);
 		const back = mid.clone().addScaledVector(out, t / 2 - .02);
@@ -30912,12 +32157,12 @@ function accentFacesOf(f, pieces, hints = []) {
 	return out;
 }
 function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
-	const A = V(w.a.x * MM, 0, w.a.y * MM);
-	const B = V(w.b.x * MM, 0, w.b.y * MM);
+	const A = V(w.a.x * MM$1, 0, w.a.y * MM$1);
+	const B = V(w.b.x * MM$1, 0, w.b.y * MM$1);
 	const L = A.distanceTo(B);
 	if (L < .02) return;
 	const dir = new THREE.Vector3().subVectors(B, A).normalize();
-	const t = w.thickness * MM;
+	const t = w.thickness * MM$1;
 	const nPlan = {
 		x: -(w.b.y - w.a.y),
 		y: w.b.x - w.a.x
@@ -30971,11 +32216,13 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 	const bothOutdoor = (!rPlus || isOutdoor(rPlus)) && (!rMinus || isOutdoor(rMinus));
 	const garageSide = f.level === 1 && !w.exterior && (isBuiltinGarage(rPlus) || isBuiltinGarage(rMinus));
 	const lowest = w.exterior ? 0 : Math.min(0, roomFloorOffsetMm(rPlus), roomFloorOffsetMm(rMinus));
-	const bottom = w.exterior && f.level === 1 ? bothOutdoor ? -.05 : fl - .1 : garageSide ? .03 : lowest < 0 ? fl + lowest * MM - .01 : fl;
+	const groundOut = groundOutdoorWall(f, w);
+	const bottom = groundOut ? -.05 : w.exterior && f.level === 1 ? bothOutdoor ? -.05 : fl - .1 : garageSide ? .03 : lowest < 0 ? fl + lowest * MM$1 - .01 : fl;
 	const annexTop = bothOutdoor ? Math.max(annexHeight(rPlus) ?? 0, annexHeight(rMinus) ?? 0) : 0;
 	const fence = f.elevation < 1500 && bothOutdoor && annexTop === 0 && distToOutlineMm(f, w) > 900;
-	const wallTopAuto = parapet ? Math.min(top, fl + 1.1) : guard === "half" ? fl + 1.1 : guard === "halfGlass" ? fl + .9 : annexTop > 0 ? annexTop : fence ? 1.8 : w.exterior || facesOutdoor ? top : fl + wallCeilingMm(f, w) * MM;
-	const wallTop = w.topMm != null ? fl + Math.max(300, w.topMm) * MM : wallTopAuto;
+	const wallTopAuto0 = parapet ? Math.min(top, fl + 1.1) : guard === "half" ? fl + 1.1 : guard === "halfGlass" ? fl + .9 : annexTop > 0 ? annexTop : fence ? fenceTopM(fl, ops, top) : w.exterior || facesOutdoor ? top : fl + wallCeilingMm(f, w) * MM$1;
+	const wallTopAuto = groundOut && (parapet || fence) ? raiseTopForWindows(wallTopAuto0, fl, ops, top) : wallTopAuto0;
+	const wallTop = w.topMm != null ? fl + Math.max(300, w.topMm) * MM$1 : wallTopAuto;
 	const topKey = w.exterior || facesOutdoor ? "ext.wallTop" : "int.wall";
 	if (guard === "halfGlass") voidGlassOnTop(mb, A, B, fl + .9);
 	const jambKey = w.exterior ? spec.windows.interiorReveal === "plaster" ? "int.wall" : "int.trim" : spec.doors.frame === "casing" ? "int.trim" : "int.wall";
@@ -31000,17 +32247,17 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 	}
 	for (let i = 0; i < ops.length; i++) {
 		const o = ops[i];
-		const s0 = Math.max(0, o.t0 * MM);
-		const s1 = Math.min(L, o.t1 * MM);
-		seg(cursor, s0, bottom, wallTop, cursor === 0 ? firstCap : jambKey, jambKey);
+		const s0 = Math.max(0, o.t0 * MM$1);
+		const s1 = Math.min(L, o.t1 * MM$1);
+		seg(cursor, s0, bottom, wallTop, i === 0 ? firstCap : jambKeyFor(ops[i - 1], w.exterior, jambKey), jambKeyFor(o, w.exterior, jambKey));
 		const base = o.kind === "shutter" && f.level === 1 || isGarageServiceDoor(f, w, o) ? GARAGE_FLOOR_Y : fl;
-		const sill = base + o.sill * MM;
-		const head = Math.min(wallTop, base + (o.sill + o.height) * MM);
+		const sill = base + o.sill * MM$1;
+		const head = Math.min(wallTop, base + (o.sill + o.height) * MM$1);
 		if (o.sill > 0) seg(s0, s1, bottom, sill, null, null);
 		if (head < wallTop - .005) seg(s0, s1, head, wallTop, null, null);
 		cursor = s1;
 	}
-	seg(cursor, L, bottom, wallTop, ops.length === 0 ? firstCap : jambKey, w.joinedB ? null : endKey);
+	seg(cursor, L, bottom, wallTop, ops.length === 0 ? firstCap : jambKeyFor(ops[ops.length - 1], w.exterior, jambKey), w.joinedB ? null : endKey);
 	if (woodTrim && !w.exterior && !facesOutdoor && !parapet && ops.length === 0 && wallTop - fl >= .3 && wallTop < fl + wallCeilingMm(f, w) * .001 - .4 && L > .2) {
 		const e0 = w.joinedA ? 0 : .01;
 		const e1 = w.joinedB ? 0 : .01;
@@ -31023,8 +32270,8 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 */
 function buildArcChord(mb, w, A, B, t, y0, y1, kPlus, kMinus, topKey, capA, capB) {
 	const arc = w.arc;
-	const C = V(arc.cx * MM, 0, arc.cy * MM);
-	const r = arc.r * MM;
+	const C = V(arc.cx * MM$1, 0, arc.cy * MM$1);
+	const r = arc.r * MM$1;
 	const rho = (P) => new THREE.Vector3(P.x - C.x, 0, P.z - C.z).normalize();
 	const rA = rho(A);
 	const rB = rho(B);
@@ -31109,20 +32356,20 @@ function buildArcChord(mb, w, A, B, t, y0, y1, kPlus, kMinus, topKey, capA, capB
 	], dir);
 }
 function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines) {
-	const A = V(w.a.x * MM, 0, w.a.y * MM);
-	const B = V(w.b.x * MM, 0, w.b.y * MM);
+	const A = V(w.a.x * MM$1, 0, w.a.y * MM$1);
+	const B = V(w.b.x * MM$1, 0, w.b.y * MM$1);
 	const dir = new THREE.Vector3().subVectors(B, A).normalize();
 	const nW = new THREE.Vector3(-dir.z, 0, dir.x);
-	const t = w.thickness * MM;
-	const s0 = o.t0 * MM;
-	const s1 = o.t1 * MM;
+	const t = w.thickness * MM$1;
+	const s0 = o.t0 * MM$1;
+	const s1 = o.t1 * MM$1;
 	const width = s1 - s0;
 	const mid = A.clone().addScaledVector(dir, (s0 + s1) / 2);
 	let outSign = w.exterior ? w.outsideSign ?? 1 : 1;
 	const serviceDoor = o.kind === "door" && !!o.service && w.exterior;
 	if (o.kind === "door" && w.exterior && f.level === 1 && !serviceDoor) {
 		const q = mid.clone().addScaledVector(nW, outSign * (t / 2 + .3));
-		const outsideRoom = roomAt(f, q.x / MM, q.z / MM);
+		const outsideRoom = roomAt(f, q.x / MM$1, q.z / MM$1);
 		if (!outsideRoom || outdoorRoom(outsideRoom) && outsideRoom.type !== "balcony") o = {
 			...o,
 			kind: "entrance",
@@ -31132,19 +32379,19 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines) {
 	let base = o.kind === "shutter" && f.level === 1 ? GARAGE_FLOOR_Y : fl;
 	if (o.kind === "entrance" || serviceDoor) {
 		const qi = mid.clone().addScaledVector(nW, -outSign * (t / 2 + .3));
-		const offIn = roomFloorOffsetMm(roomAt(f, qi.x / MM, qi.z / MM));
+		const offIn = roomFloorOffsetMm(roomAt(f, qi.x / MM$1, qi.z / MM$1));
 		if (isGarageServiceDoor(f, w, o)) base = GARAGE_FLOOR_Y;
-		else if (offIn < 0) base = fl + offIn * MM;
+		else if (offIn < 0) base = fl + offIn * MM$1;
 	}
-	const sill = base + o.sill * MM;
-	const head = base + (o.sill + o.height) * MM;
+	const sill = base + o.sill * MM$1;
+	const head = base + (o.sill + o.height) * MM$1;
 	const H = head - sill;
 	if (w.exterior && f.outline.length) {
 		const probe = (sg) => {
 			const q = mid.clone().addScaledVector(nW, sg * (t / 2 + .35));
 			return f.outline.some((l) => pointInPolygon({
-				x: q.x / MM,
-				y: q.z / MM
+				x: q.x / MM$1,
+				y: q.z / MM$1
 			}, l));
 		};
 		const plusIn = probe(1);
@@ -31275,7 +32522,7 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines) {
 		});
 		if (!interiorWin) mb.box(frame, mid.clone().addScaledVector(outN, t / 2 + .01).setY(sill - .02), dir, width + .04, .02, .05);
 		if (!interiorWin && o.sill > 0 && spec.windows.sillBoard) mb.box("int.trim", mid.clone().addScaledVector(outN, -t / 2 + .01).setY(sill - .02), dir, width + .06, .02, .06);
-		const inRoom = roomAt(f, (mid.x - outN.x * (t / 2 + .2)) / MM, (mid.z - outN.z * (t / 2 + .2)) / MM);
+		const inRoom = roomAt(f, (mid.x - outN.x * (t / 2 + .2)) / MM$1, (mid.z - outN.z * (t / 2 + .2)) / MM$1);
 		const curtainable = o.sill * .001 <= 1.2 && o.height * .001 >= .8;
 		if (!interiorWin && spec.curtains !== "none" && curtainable && inRoom && [
 			"ldk",
@@ -31285,7 +32532,7 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines) {
 			"kids",
 			"study"
 		].includes(inRoom.type) && width > .7) {
-			const ceil = fl + f.ceilingHeight * MM;
+			const ceil = fl + f.ceilingHeight * MM$1;
 			const inner = mid.clone().addScaledVector(outN, -t / 2 - .12);
 			const fitsAt = (u) => {
 				const q = inner.clone().addScaledVector(dir, u);
@@ -31309,10 +32556,10 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines) {
 				}
 				return;
 			}
-			const cy = fl + Math.min(2.35, (o.sill + o.height) * MM + .1);
+			const cy = fl + Math.min(2.35, (o.sill + o.height) * MM$1 + .1);
 			for (const side of spec.drapes ? [-1, 1] : []) {
 				const c = inner.clone().addScaledVector(dir, fitsAt(side * (width / 2 + .2)) ? side * (width / 2 + .05) : side * (width / 2 - .15));
-				mb.box("f.curtain", c.setY(fl + (o.sill > 0 ? o.sill * MM - .1 : .01)), dir, .28, cy - (fl + (o.sill > 0 ? o.sill * MM - .1 : .01)), .1);
+				mb.box("f.curtain", c.setY(fl + (o.sill > 0 ? o.sill * MM$1 - .1 : .01)), dir, .28, cy - (fl + (o.sill > 0 ? o.sill * MM$1 - .1 : .01)), .1);
 			}
 			const extL = fitsAt(-(width / 2 + .26)) ? .25 : 0;
 			const extR = fitsAt(width / 2 + .26) ? .25 : 0;
@@ -31393,7 +32640,7 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines) {
 			width: dw
 		});
 		const outPt = mid.clone().addScaledVector(outN, t / 2 + .6);
-		const outRoom = roomAt(f, outPt.x / MM, outPt.z / MM);
+		const outRoom = roomAt(f, outPt.x / MM$1, outPt.z / MM$1);
 		if (serviceDoor) {
 			if (!outRoom && base > .15) {
 				const sc = mid.clone().addScaledVector(outN, t / 2 + .2);
@@ -31437,9 +32684,9 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines) {
 	}
 	const trim = "int.trim";
 	const cw = .03;
-	const doorT = spec.doors.thickness * MM;
-	const topGap = spec.doors.topGap * MM;
-	if (spec.doors.frame === "casing") {
+	const doorT = spec.doors.thickness * MM$1;
+	const topGap = spec.doors.topGap * MM$1;
+	if (spec.doors.frame === "casing" && o.finish !== "blend") {
 		mb.box(trim, mid.clone().setY(head), dir, width + cw * 2, cw, t + .012);
 		mb.box(trim, mid.clone().addScaledVector(dir, -width / 2 - cw / 2).setY(fl), dir, cw, H + cw, t + .012);
 		mb.box(trim, mid.clone().addScaledVector(dir, width / 2 + cw / 2).setY(fl), dir, cw, H + cw, t + .012);
@@ -31461,15 +32708,12 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines) {
 	};
 	const glassEntry = (() => {
 		if (w.exterior || woodTrim) return false;
-		const side = (sg) => roomAt(f, (mid.x + nW.x * sg * (t / 2 + .3)) / MM, (mid.z + nW.z * sg * (t / 2 + .3)) / MM);
-		const a = side(1)?.type;
-		const b = side(-1)?.type;
-		const ldk = (x) => x === "ldk" || x === "living" || x === "dining";
-		const pass = (x) => x === "hall" || x === "entrance" || x === "stairs";
-		return ldk(a) && pass(b) || ldk(b) && pass(a);
+		const side = (sg) => roomAt(f, (mid.x + nW.x * sg * (t / 2 + .3)) / MM$1, (mid.z + nW.z * sg * (t / 2 + .3)) / MM$1);
+		return ldkEntryPair(side(1)?.type, side(-1)?.type);
 	})();
 	/** 扉の板: 通常は壁になじむフラット扉、LDK の入口は框（30mm の黒）＋ガラス */
 	const leaf = (m, center, len, hgt, th) => {
+		if (o.finish) return finishLeaf(m, o.finish, center, len, hgt, th);
 		if (!glassEntry) {
 			m.box("int.door", center, V(1, 0, 0), len, hgt, th);
 			return;
@@ -31492,8 +32736,8 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines) {
 			const ld = dir.clone().multiplyScalar(towards * Math.cos(1.396)).addScaledVector(nW, sd * Math.sin(1.396)).normalize();
 			const tip = hg.addScaledVector(ld, lw0);
 			return f.outline.some((l) => pointInPolygon({
-				x: tip.x / MM,
-				y: tip.z / MM
+				x: tip.x / MM$1,
+				y: tip.z / MM$1
 			}, l));
 		};
 		let ang = 80 * Math.PI / 180;
@@ -31513,7 +32757,12 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines) {
 		const dmb = new MeshBuilder();
 		dmb.clip = localClip(hinge.clone().setY(0), Math.atan2(-closedDir.z, closedDir.x));
 		leaf(dmb, V(lw / 2, fl + .008, 0), lw, H - .008 - topGap, doorT);
-		handle(dmb, V(lw - .075, fl + 1, 0), V(-1, 0, 0), V(0, 0, 1));
+		if (!finishPull(dmb, o.finish, "swing", {
+			x: lw,
+			inward: -1,
+			y: fl,
+			th: doorT
+		})) handle(dmb, V(lw - .075, fl + 1, 0), V(-1, 0, 0), V(0, 0, 1));
 		meta.doors.push({
 			id: o.id,
 			kind: "swing",
@@ -31531,12 +32780,12 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines) {
 	} else if (o.kind === "sliding") {
 		const Lw = A.distanceTo(B);
 		const others = f.openings.filter((q) => q.wallId === w.id && q.id !== o.id);
-		const lw = width - .01;
+		const lw = slideLeafWidth(o.finish, width);
 		const avail = (sd) => {
 			let lim = sd > 0 ? Lw - .05 - s1 : s0 - .05;
 			for (const q of others) {
-				const q0 = q.t0 * MM;
-				const q1 = q.t1 * MM;
+				const q0 = q.t0 * MM$1;
+				const q1 = q.t1 * MM$1;
 				if (sd > 0 && q0 > s1 - .02) lim = Math.min(lim, q0 - .02 - s1);
 				if (sd < 0 && q1 < s0 + .02) lim = Math.min(lim, s0 - (q1 + .02));
 			}
@@ -31571,7 +32820,12 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines) {
 		const dmb = new MeshBuilder();
 		dmb.clip = localClip(face.clone().setY(0), Math.atan2(-dir.z, dir.x));
 		leaf(dmb, V(0, fl + .008, 0), lw, H - .008 - topGap, doorT * .9);
-		dmb.box("f.handle", V(-(pick?.sd ?? 1) * (lw / 2 - .05), fl + .85, fc * (doorT * .45 + .001)), V(1, 0, 0), .012, .35, .002);
+		if (!finishPull(dmb, o.finish, "slide", {
+			x: -(pick?.sd ?? 1) * (lw / 2),
+			inward: (pick?.sd ?? 1) > 0 ? 1 : -1,
+			y: fl,
+			th: doorT * .9
+		})) dmb.box("f.handle", V(-(pick?.sd ?? 1) * (lw / 2 - .05), fl + .85, fc * (doorT * .45 + .001)), V(1, 0, 0), .012, .35, .002);
 		meta.doors.push({
 			id: o.id,
 			kind: "slide",
@@ -31591,7 +32845,7 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines) {
 			a: cs.clone().addScaledVector(dir, -lw / 2),
 			b: cs.clone().addScaledVector(dir, lw / 2)
 		});
-		if (!spec.doors.fullHeight) mb.box(trim, face.clone().setY(head + cw), dir, width * 2, .04, .03);
+		if (!spec.doors.fullHeight && o.finish !== "blend") mb.box(trim, face.clone().setY(head + cw), dir, width * 2, .04, .03);
 	}
 }
 /**
@@ -31640,7 +32894,7 @@ function wallFaceOffsetM(f, p, q, inward) {
 		if (dist >= bd) continue;
 		bd = dist;
 		const s = (cx - mid.x) * inward.x + (cy - mid.y) * inward.y;
-		best = Math.max(.01, (s + w.thickness / 2) * MM);
+		best = Math.max(.01, (s + w.thickness / 2) * MM$1);
 	}
 	return best;
 }
@@ -31674,7 +32928,7 @@ function solidWallRuns(f, p, q) {
 		});
 		out.push(...subtractIntervals(run, mergeIntervals(holes)));
 	}
-	return mergeIntervals(out, 20).map(([a, b]) => [a * MM, b * MM]);
+	return mergeIntervals(out, 20).map(([a, b]) => [a * MM$1, b * MM$1]);
 }
 /**
 * ダウンライトが近くの壁に落とす光（スカラップ）。器具 (x, z)（m）から 0.3〜1.15 m の、天井まで立つ壁の面に、
@@ -31685,15 +32939,15 @@ function lampScallops(mb, f, r, x, z, ceil, fl, key = "f.coveGlowScallop") {
 	for (const w of f.walls) {
 		if (w.arc) continue;
 		if (w.topMm != null && w.topMm < roomCeilingMm(f, r) - 100) continue;
-		const ax = w.a.x * MM;
-		const az = w.a.y * MM;
-		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) * MM;
+		const ax = w.a.x * MM$1;
+		const az = w.a.y * MM$1;
+		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) * MM$1;
 		if (L < .6) continue;
-		const ux = (w.b.x - w.a.x) * MM / L;
-		const uz = (w.b.y - w.a.y) * MM / L;
+		const ux = (w.b.x - w.a.x) * MM$1 / L;
+		const uz = (w.b.y - w.a.y) * MM$1 / L;
 		const t = (x - ax) * ux + (z - az) * uz;
 		const s = -(x - ax) * uz + (z - az) * ux;
-		const a = Math.abs(s) - w.thickness * MM / 2;
+		const a = Math.abs(s) - w.thickness * MM$1 / 2;
 		if (a < .3 || a > 1.15 || t < .15 || t > L - .15) continue;
 		const sg = s >= 0 ? 1 : -1;
 		const nx = uz * sg;
@@ -31707,8 +32961,8 @@ function lampScallops(mb, f, r, x, z, ceil, fl, key = "f.coveGlowScallop") {
 		let blocked = false;
 		for (const o of f.openings) {
 			if (o.wallId !== w.id) continue;
-			const o0 = o.t0 * MM - .05;
-			const o1 = o.t1 * MM + .05;
+			const o0 = o.t0 * MM$1 - .05;
+			const o1 = o.t1 * MM$1 + .05;
 			if (t > o0 && t < o1) {
 				blocked = true;
 				break;
@@ -31720,7 +32974,7 @@ function lampScallops(mb, f, r, x, z, ceil, fl, key = "f.coveGlowScallop") {
 		const full = SCALLOP.z * a;
 		const h = Math.min(full, ceil - fl - .06);
 		const span = 2 * SCALLOP.u * a;
-		const c = V(ax + ux * ((lo + hi) / 2) - nx * (w.thickness * MM / 2 + .004), ceil - .012 - h / 2, az + uz * ((lo + hi) / 2) - nz * (w.thickness * MM / 2 + .004));
+		const c = V(ax + ux * ((lo + hi) / 2) - nx * (w.thickness * MM$1 / 2 + .004), ceil - .012 - h / 2, az + uz * ((lo + hi) / 2) - nz * (w.thickness * MM$1 / 2 + .004));
 		mb.glowPlane(key, c, V(ux, 0, uz), V(0, 1, 0), hi - lo, h, [
 			.5 + (lo - t) / span,
 			1 - h / full,
@@ -31745,7 +32999,7 @@ var MAIN_LAMP_SUFFIX = ":main";
 function buildCeilingDetails(mb, f, fl, spec, ceilVoids = [], out = []) {
 	const openAbove = (xMm, yMm, margin = 100) => ceilVoids.some((v) => xMm > v.minX - margin && xMm < v.maxX + margin && yMm > v.minY - margin && yMm < v.maxY + margin);
 	for (const r of f.rooms) {
-		const ceil = fl + roomCeilingMm(f, r) * MM;
+		const ceil = fl + roomCeilingMm(f, r) * MM$1;
 		if ([
 			"closet",
 			"storage",
@@ -31755,8 +33009,8 @@ function buildCeilingDetails(mb, f, fl, spec, ceilVoids = [], out = []) {
 			"stairs",
 			"garage"
 		].includes(r.type) || outdoorRoom(r)) continue;
-		const xs = r.polygon.map((p) => p.x * MM);
-		const zs = r.polygon.map((p) => p.y * MM);
+		const xs = r.polygon.map((p) => p.x * MM$1);
+		const zs = r.polygon.map((p) => p.y * MM$1);
 		const x0 = Math.min(...xs);
 		const x1 = Math.max(...xs);
 		const z0 = Math.min(...zs);
@@ -31831,7 +33085,7 @@ function buildCeilingDetails(mb, f, fl, spec, ceilVoids = [], out = []) {
 			for (let i = 0; i < r.polygon.length; i++) {
 				const p = r.polygon[i];
 				const q = r.polygon[(i + 1) % r.polygon.length];
-				const len = Math.hypot(q.x - p.x, q.y - p.y) * MM;
+				const len = Math.hypot(q.x - p.x, q.y - p.y) * MM$1;
 				if (len < 2.4) continue;
 				if (f.openings.some((o) => {
 					if (o.kind !== "window") return false;
@@ -31867,8 +33121,8 @@ function buildCeilingDetails(mb, f, fl, spec, ceilVoids = [], out = []) {
 					if (openAbove(inside.x, inside.y, 0)) continue;
 				}
 				if (!best || len > best.len) best = {
-					a: V(p.x * MM, 0, p.y * MM),
-					b: V(q.x * MM, 0, q.y * MM),
+					a: V(p.x * MM$1, 0, p.y * MM$1),
+					b: V(q.x * MM$1, 0, q.y * MM$1),
 					len,
 					p,
 					q
@@ -31946,7 +33200,7 @@ var frameKeyOf = (look) => look?.frame === "white" ? "f.steelWhite" : "f.metal";
 */
 function buildStairs(mb, s, y0, y1, f, build = "steel", opts = {}) {
 	const rise = y1 - y0;
-	const n = effectiveStepCount(rise / MM, s);
+	const n = effectiveStepCount(rise / MM$1, s);
 	const rh = rise / n;
 	const tread = treadKeyOf(s.look);
 	const mass = tread.replace(/^int\.stairs/, "int.stairsMass");
@@ -31972,12 +33226,12 @@ function buildStairs(mb, s, y0, y1, f, build = "steel", opts = {}) {
 		if (boxed.has(q) && j + 1 < lay.pieces.length && boxed.has(lay.pieces[j + 1])) boxedThenBox.add(q);
 	});
 	const put = (p, yTop) => {
-		const min = V(p.minX * MM, yTop - thick, p.minY * MM);
-		const max = V(p.maxX * MM, yTop, p.maxY * MM);
+		const min = V(p.minX * MM$1, yTop - thick, p.minY * MM$1);
+		const max = V(p.maxX * MM$1, yTop, p.maxY * MM$1);
 		if (max.x - min.x < .01 || max.z - min.z < .01) return;
 		const inBox = boxed.has(p);
 		if (p.poly && p.poly.length >= 3) {
-			const pts = p.poly.map((q) => V(q.x * MM, 0, q.y * MM));
+			const pts = p.poly.map((q) => V(q.x * MM$1, 0, q.y * MM$1));
 			prism(mb, tread, pts, yTop - thick, yTop);
 			if (inBox) {
 				if (yTop - thick - y0 > .01) prism(mb, mass, pts, y0, yTop - thick);
@@ -32079,11 +33333,11 @@ function buildStairs(mb, s, y0, y1, f, build = "steel", opts = {}) {
 		const t = pl.top;
 		const b = pl.base;
 		if (t.maxX - t.minX < 50 || t.maxY - t.minY < 50) continue;
-		mb.roundedBox(tread, V((t.minX + t.maxX) / 2 * MM, yTop - thick, (t.minY + t.maxY) / 2 * MM), V(1, 0, 0), (t.maxX - t.minX) * MM, thick, (t.maxY - t.minY) * MM, .004, 2);
-		if (yTop - thick - y0 > .005 && b.maxX - b.minX > 5 && b.maxY - b.minY > 5) mb.aabb(build === "box" ? "int.wall" : mass, V(b.minX * MM, y0, b.minY * MM), V(b.maxX * MM, yTop - thick, b.maxY * MM));
+		mb.roundedBox(tread, V((t.minX + t.maxX) / 2 * MM$1, yTop - thick, (t.minY + t.maxY) / 2 * MM$1), V(1, 0, 0), (t.maxX - t.minX) * MM$1, thick, (t.maxY - t.minY) * MM$1, .004, 2);
+		if (yTop - thick - y0 > .005 && b.maxX - b.minX > 5 && b.maxY - b.minY > 5) mb.aabb(build === "box" ? "int.wall" : mass, V(b.minX * MM$1, y0, b.minY * MM$1), V(b.maxX * MM$1, yTop - thick, b.maxY * MM$1));
 	}
 	for (const p of lay.pieces) if (!p.wide) put(p, y0 + rh * p.i);
-	if (lay.wall) mb.aabb("int.wall", V(lay.wall.minX * MM, y0, lay.wall.minY * MM), V(lay.wall.maxX * MM, y0 + rise * .5 + .9, lay.wall.maxY * MM));
+	if (lay.wall) mb.aabb("int.wall", V(lay.wall.minX * MM$1, y0, lay.wall.minY * MM$1), V(lay.wall.maxX * MM$1, y0 + rise * .5 + .9, lay.wall.maxY * MM$1));
 	stairRunDetails(mb, lay, rh, y0, f, build, rail, thick, centerStringer, frame, !!opts.glow, {
 		zigzag,
 		boxed
@@ -32092,8 +33346,8 @@ function buildStairs(mb, s, y0, y1, f, build = "steel", opts = {}) {
 		const w = lay.well;
 		const first = lay.pieces[0];
 		const horiz = Math.abs(first.dir.x) > .5;
-		const a = horiz ? V((first.dir.x > 0 ? w.minX : w.maxX) * MM, y1, w.minY * MM) : V(w.minX * MM, y1, (first.dir.y > 0 ? w.minY : w.maxY) * MM);
-		const b = horiz ? V(a.x, y1, w.maxY * MM) : V(w.maxX * MM, y1, a.z);
+		const a = horiz ? V((first.dir.x > 0 ? w.minX : w.maxX) * MM$1, y1, w.minY * MM$1) : V(w.minX * MM$1, y1, (first.dir.y > 0 ? w.minY : w.maxY) * MM$1);
+		const b = horiz ? V(a.x, y1, w.maxY * MM$1) : V(w.maxX * MM$1, y1, a.z);
 		if (rail === "glass") buildGuardPath(mb, "glass", [a, b], y1, frame);
 		else if (rail === "wall") {
 			const d = b.clone().sub(a);
@@ -32134,7 +33388,7 @@ function stairRunDetails(mb, lay, rh, y0, f, build, rail, thick, centerStringer 
 		maxX: -Infinity,
 		maxY: -Infinity
 	});
-	const center = (p) => V((p.minX + p.maxX) / 2 * MM, 0, (p.minY + p.maxY) / 2 * MM);
+	const center = (p) => V((p.minX + p.maxX) / 2 * MM$1, 0, (p.minY + p.maxY) / 2 * MM$1);
 	const runs = [];
 	for (const p of lay.pieces) {
 		if (p.kind !== "tread" || p.wide) {
@@ -32157,8 +33411,8 @@ function stairRunDetails(mb, lay, rh, y0, f, build, rail, thick, centerStringer 
 		const perp = V(-d.z, 0, d.x);
 		const ca = center(a).setY(y0 + rh * a.i - thick);
 		const cb = center(b).setY(y0 + rh * b.i - thick);
-		const treadD = Math.abs(V(b.maxX - b.minX, 0, b.maxY - b.minY).dot(d)) * MM;
-		const treadW = Math.abs(V(b.maxX - b.minX, 0, b.maxY - b.minY).dot(perp)) * MM;
+		const treadD = Math.abs(V(b.maxX - b.minX, 0, b.maxY - b.minY).dot(d)) * MM$1;
+		const treadW = Math.abs(V(b.maxX - b.minX, 0, b.maxY - b.minY).dot(perp)) * MM$1;
 		const x = cb.clone().sub(ca);
 		const len = x.length() + treadD;
 		x.normalize();
@@ -32189,11 +33443,11 @@ function stairRunDetails(mb, lay, rh, y0, f, build, rail, thick, centerStringer 
 			const L = e0.distanceTo(e1);
 			if (L < .3) return false;
 			return solidWallRuns(f, {
-				x: e0.x / MM,
-				y: e0.z / MM
+				x: e0.x / MM$1,
+				y: e0.z / MM$1
 			}, {
-				x: e1.x / MM,
-				y: e1.z / MM
+				x: e1.x / MM$1,
+				y: e1.z / MM$1
 			}).reduce((sum, [t0, t1]) => sum + (t1 - t0), 0) >= L * .6;
 		};
 		const sides = [1, -1].map((sg) => {
@@ -32203,7 +33457,7 @@ function stairRunDetails(mb, lay, rh, y0, f, build, rail, thick, centerStringer 
 			if (lay.well && q.x / .001 > lay.well.minX && q.x / .001 < lay.well.maxX && q.z / .001 > lay.well.minY && q.z / .001 < lay.well.maxY) open = true;
 			else if (lay.innerOpen && run !== firstRun && (!wall || q.x / .001 > all.minX && q.x / .001 < all.maxX && q.z / .001 > all.minY && q.z / .001 < all.maxY)) open = true;
 			else if (f && !wall) {
-				const r = roomAt(f, q.x / MM, q.z / MM);
+				const r = roomAt(f, q.x / MM$1, q.z / MM$1);
 				open = !!r && r.type !== "stairs" && r.type !== "closet" && r.type !== "storage";
 			}
 			return {
@@ -32222,7 +33476,7 @@ function stairRunDetails(mb, lay, rh, y0, f, build, rail, thick, centerStringer 
 					if (behindGuardWall(sg)) continue;
 					const off = sg * (treadW / 2 - T / 2 + .003);
 					for (const p of run) {
-						const pd = Math.abs(V(p.maxX - p.minX, 0, p.maxY - p.minY).dot(d)) * MM;
+						const pd = Math.abs(V(p.maxX - p.minX, 0, p.maxY - p.minY).dot(d)) * MM$1;
 						const c = center(p).addScaledVector(perp, off);
 						const yT = y0 + rh * p.i - thick;
 						mb.box(metal, c.clone().setY(yT - BAND), d, pd, BAND, T);
@@ -32364,7 +33618,7 @@ function stairRunDetails(mb, lay, rh, y0, f, build, rail, thick, centerStringer 
 			const eOut = rOut ? railEnds.get(rOut[0]) : void 0;
 			const yLow = y0 + rh * prev.i;
 			const yHigh = y0 + rh * next.i;
-			const at = V(pv.x * MM, 0, pv.y * MM);
+			const at = V(pv.x * MM$1, 0, pv.y * MM$1);
 			const framed = build === "steel" || build === "woodSkeleton";
 			if (rail === "wall") {
 				const lo = yLow - .25 - thick;
@@ -32678,6 +33932,7 @@ function findSpot(ctx, s, w, len, prefer = 0) {
 /** 実物モデルを使える環境か（ブラウザ）。使えない場合は簡易形状で植物を描く */
 var modelsAvailable = typeof document !== "undefined";
 function buildFurniture(model, opts = {}) {
+	model = openCourtyards(model);
 	const potPlan = opts.cut ? opts.potRoom !== void 0 ? opts.potRoom : buildFurniture(model).potRoom : void 0;
 	const mb = new MeshBuilder();
 	mb.clip = opts.clip ?? (opts.cut ? topClip(opts.cut.y) : null);
@@ -32699,8 +33954,8 @@ function buildFurniture(model, opts = {}) {
 		const override = model.furniture?.find((o) => o.level === f.level);
 		const env = {
 			mb,
-			y: f.elevation * MM,
-			ceilingY: f.ceilingHeight * MM,
+			y: f.elevation * MM$1,
+			ceilingY: f.ceilingHeight * MM$1,
 			lights,
 			walls: f.walls
 		};
@@ -32719,10 +33974,10 @@ function buildFurniture(model, opts = {}) {
 			}
 			const inset = .07;
 			const R = {
-				minX: inner.minX * MM + inset,
-				maxX: inner.maxX * MM - inset,
-				minZ: inner.minY * MM + inset,
-				maxZ: inner.maxY * MM - inset
+				minX: inner.minX * MM$1 + inset,
+				maxX: inner.maxX * MM$1 - inset,
+				minZ: inner.minY * MM$1 + inset,
+				maxZ: inner.maxY * MM$1 - inset
 			};
 			if (R.maxX - R.minX < .5 || R.maxZ - R.minZ < .5) continue;
 			currentOcc = [];
@@ -32731,7 +33986,7 @@ function buildFurniture(model, opts = {}) {
 			const offMm = roomFloorOffsetMm(room);
 			const roomEnv = offMm !== 0 ? {
 				...env,
-				y: env.y + offMm * MM
+				y: env.y + offMm * MM$1
 			} : env;
 			const ctx = {
 				mb,
@@ -32755,7 +34010,7 @@ function buildFurniture(model, opts = {}) {
 				has: /* @__PURE__ */ new Set()
 			};
 			collectBlocked(ctx, f, inner);
-			const ceilingY = Math.max(1.8, ((room.ceilingHeight ?? f.ceilingHeight) - offMm) * MM);
+			const ceilingY = Math.max(1.8, ((room.ceilingHeight ?? f.ceilingHeight) - offMm) * MM$1);
 			const center = V((R.minX + R.maxX) / 2, ctx.y + ceilingY - .02, (R.minZ + R.maxZ) / 2);
 			if (override) {
 				if (!excludedFromFloorArea(room.type) && (![
@@ -32878,7 +34133,7 @@ function buildFurniture(model, opts = {}) {
 			}, {
 				...env,
 				walls: void 0,
-				y: env.y + roomFloorOffsetMm(room) * MM
+				y: env.y + roomFloorOffsetMm(room) * MM$1
 			});
 		}
 	}
@@ -32914,8 +34169,8 @@ function place(kind, fr, u, v, env, extra = {}) {
 	emitItem({
 		id: `fi${++itemSeq}`,
 		kind,
-		x: Math.round(p.x / MM),
-		y: Math.round(p.z / MM),
+		x: Math.round(p.x / MM$1),
+		y: Math.round(p.z / MM$1),
 		rot: Math.round(Math.atan2(fr.along.z, fr.along.x) * DEG),
 		roomId: currentRoomId || void 0,
 		...extra
@@ -32936,10 +34191,10 @@ function wallIntrusion(fps, walls) {
 	let pen = 0;
 	const push = new THREE.Vector2();
 	for (const fp of fps) for (const w of walls) {
-		const ax = w.a.x * MM, az = w.a.y * MM, bx = w.b.x * MM, bz = w.b.y * MM;
+		const ax = w.a.x * MM$1, az = w.a.y * MM$1, bx = w.b.x * MM$1, bz = w.b.y * MM$1;
 		const L = Math.hypot(bx - ax, bz - az);
 		if (L < .05) continue;
-		const t = (w.thickness || 120) * MM * .5;
+		const t = (w.thickness || 120) * MM$1 * .5;
 		if (Math.max(ax, bx) < fp.minX - t || Math.min(ax, bx) > fp.maxX + t || Math.max(az, bz) < fp.minZ - t || Math.min(az, bz) > fp.maxZ + t) continue;
 		const n = Math.max(2, Math.ceil(L / .05));
 		let wp = 0;
@@ -33045,8 +34300,8 @@ function emitItem(it, env) {
 				pen: r.pen,
 				v: { ...cur }
 			};
-			const nx = (cur.x ?? it.x) + Math.round(r.push.x * (r.pen + .01) / MM);
-			const ny = (cur.y ?? it.y) + Math.round(r.push.y * (r.pen + .01) / MM);
+			const nx = (cur.x ?? it.x) + Math.round(r.push.x * (r.pen + .01) / MM$1);
+			const ny = (cur.y ?? it.y) + Math.round(r.push.y * (r.pen + .01) / MM$1);
 			if (Math.hypot(nx - it.x, ny - it.y) > 300) break;
 			cur = {
 				...cur,
@@ -33097,8 +34352,8 @@ function emitItem(it, env) {
 			}
 			cur = {
 				...cur,
-				x: Math.round(cur.x + res.push.x * (res.pen + .01) / MM),
-				y: Math.round(cur.y + res.push.y * (res.pen + .01) / MM)
+				x: Math.round(cur.x + res.push.x * (res.pen + .01) / MM$1),
+				y: Math.round(cur.y + res.push.y * (res.pen + .01) / MM$1)
 			};
 		}
 	}
@@ -33129,7 +34384,7 @@ function emitItemRaw(it, env) {
 function emitItemBody(it, env) {
 	currentItems?.push(it);
 	const r = it.rot / DEG;
-	const fr = new Frame(env.mb, V(it.x * MM, env.y, it.y * MM), V(Math.cos(r), 0, Math.sin(r)), V(-Math.sin(r), 0, Math.cos(r)));
+	const fr = new Frame(env.mb, V(it.x * MM$1, env.y, it.y * MM$1), V(Math.cos(r), 0, Math.sin(r)), V(-Math.sin(r), 0, Math.cos(r)));
 	const roomId = it.roomId ?? currentRoomId;
 	switch (it.kind) {
 		case "kitchen":
@@ -33317,8 +34572,8 @@ function collectBlocked(ctx, f, inner) {
 		const addH = (side, z) => {
 			if (Math.abs(p0.y - z) > tol) return;
 			const { f: fr } = sideFrame(ctx, side);
-			const a = (p0.x * MM - fr.origin.x) * fr.along.x;
-			const b = (p1.x * MM - fr.origin.x) * fr.along.x;
+			const a = (p0.x * MM$1 - fr.origin.x) * fr.along.x;
+			const b = (p1.x * MM$1 - fr.origin.x) * fr.along.x;
 			if (blocks) ctx.blocked[side].push([Math.min(a, b) - extra, Math.max(a, b) + extra]);
 			if (low) ((ctx.low ??= {})[side] ??= []).push([Math.min(a, b), Math.max(a, b)]);
 			if (win) ctx.windows[side] += Math.abs(b - a) * win;
@@ -33326,8 +34581,8 @@ function collectBlocked(ctx, f, inner) {
 		const addV = (side, x) => {
 			if (Math.abs(p0.x - x) > tol) return;
 			const { f: fr } = sideFrame(ctx, side);
-			const a = (p0.y * MM - fr.origin.z) * fr.along.z;
-			const b = (p1.y * MM - fr.origin.z) * fr.along.z;
+			const a = (p0.y * MM$1 - fr.origin.z) * fr.along.z;
+			const b = (p1.y * MM$1 - fr.origin.z) * fr.along.z;
 			if (blocks) ctx.blocked[side].push([Math.min(a, b) - extra, Math.max(a, b) + extra]);
 			if (low) ((ctx.low ??= {})[side] ??= []).push([Math.min(a, b), Math.max(a, b)]);
 			if (win) ctx.windows[side] += Math.abs(b - a) * win;
@@ -33376,8 +34631,8 @@ function collectBlocked(ctx, f, inner) {
 			const L = Math.hypot(dx, dy) || 1;
 			if (horiz ? dy / L >= .1 : dx / L >= .1) continue;
 			if (Math.abs((horiz ? w.a.y : w.a.x) - line) > tol) continue;
-			const a = horiz ? (w.a.x * MM - fr.origin.x) * fr.along.x : (w.a.y * MM - fr.origin.z) * fr.along.z;
-			const b = horiz ? (w.b.x * MM - fr.origin.x) * fr.along.x : (w.b.y * MM - fr.origin.z) * fr.along.z;
+			const a = horiz ? (w.a.x * MM$1 - fr.origin.x) * fr.along.x : (w.a.y * MM$1 - fr.origin.z) * fr.along.z;
+			const b = horiz ? (w.b.x * MM$1 - fr.origin.x) * fr.along.x : (w.b.y * MM$1 - fr.origin.z) * fr.along.z;
 			cover.push([Math.min(a, b), Math.max(a, b)]);
 		}
 		const gaps = subtractIntervals([-len / 2, len / 2], mergeIntervals(cover, .15)).filter(([a, b]) => b - a >= .3);
@@ -34392,7 +35647,7 @@ function layoutLDK(ctx, model, f) {
 	const { R } = ctx;
 	const W = R.maxX - R.minX;
 	const D = R.maxZ - R.minZ;
-	const ceilingY = f.ceilingHeight * MM;
+	const ceilingY = f.ceilingHeight * MM$1;
 	const winSide = Object.entries(ctx.windows).sort((a, b) => b[1] - a[1])[0][0];
 	const longX = W >= D;
 	const winParallelLong = (winSide === "n" || winSide === "s") === longX;
@@ -34404,8 +35659,8 @@ function layoutLDK(ctx, model, f) {
 		"toilet"
 	].map((t) => f.rooms.filter((r) => r.type === t)).find((l) => l.length) ?? [];
 	const wetC = wetRooms.length ? wetRooms.map((r) => ({
-		x: r.labelPos.x * MM,
-		y: r.labelPos.y * MM
+		x: r.labelPos.x * MM$1,
+		y: r.labelPos.y * MM$1
 	})).sort((a, b) => Math.hypot(a.x - cx0, a.y - cz0) - Math.hypot(b.x - cx0, b.y - cz0))[0] : null;
 	let kSide;
 	if (winParallelLong) {
@@ -34591,7 +35846,7 @@ function joinDining(ctx, f, kit, kf, maxFar) {
 	const c = counterOf(kit);
 	if (!c || Math.abs(kit.rot / 90 - Math.round(kit.rot / 90)) > .02) return null;
 	const r = Math.round(kit.rot / 90) * 90 / DEG;
-	const K = new Frame(ctx.mb, V(kit.x * MM, ctx.env.y, kit.y * MM), V(Math.round(Math.cos(r)), 0, Math.round(Math.sin(r))), V(-Math.round(Math.sin(r)), 0, Math.round(Math.cos(r))));
+	const K = new Frame(ctx.mb, V(kit.x * MM$1, ctx.env.y, kit.y * MM$1), V(Math.round(Math.cos(r)), 0, Math.round(Math.sin(r))), V(-Math.round(Math.sin(r)), 0, Math.round(Math.cos(r))));
 	const tw = 1.8;
 	const td = .9;
 	const CH = .45;
@@ -34657,7 +35912,7 @@ function dressLiving(ctx) {
 	const s = [...sofas].sort((a, b) => (b.w ?? 2.1) - (a.w ?? 2.1))[0];
 	const w = s.w ?? 2.1;
 	const r = s.rot / DEG;
-	const fr = new Frame(ctx.mb, V(s.x * MM, ctx.y, s.y * MM), V(Math.cos(r), 0, Math.sin(r)), V(-Math.sin(r), 0, Math.cos(r)));
+	const fr = new Frame(ctx.mb, V(s.x * MM$1, ctx.y, s.y * MM$1), V(Math.cos(r), 0, Math.sin(r)), V(-Math.sin(r), 0, Math.cos(r)));
 	const front = fr.point(0, .9, 0);
 	const dir = fr.inward;
 	const hit = (lim, p, d) => Math.abs(d) < 1e-6 ? Infinity : (lim - p) / d;
@@ -36715,6 +37970,14 @@ function buildTerrainLandscape(inp, mb, walls) {
 		return h;
 	};
 	const zones = [];
+	const bz = inp.basement;
+	const hole = bz?.hole ?? (() => false);
+	bz?.cuts.forEach((c, i) => zones.push({
+		key: `zc${i}`,
+		r: c.r,
+		y: c.y,
+		cut: true
+	}));
 	const roadMidY = (() => {
 		const s = inp.roadSide;
 		const x = s === "left" ? min.x : s === "right" ? max.x : (min.x + max.x) / 2;
@@ -36730,7 +37993,7 @@ function buildTerrainLandscape(inp, mb, walls) {
 	let stairsRect = null;
 	let flatApproach = null;
 	let stairDiff = 0;
-	if (inp.approach) {
+	if (inp.approach && !bz?.noApproach) {
 		const a = inp.approach;
 		const ry = roadAt((a.x0 + a.x1) / 2, (a.z0 + a.z1) / 2);
 		stairDiff = ry;
@@ -36789,7 +38052,12 @@ function buildTerrainLandscape(inp, mb, walls) {
 		r,
 		y: 0
 	}));
-	zones.push({
+	if (bz) bz.pads.forEach((r, i) => zones.push({
+		key: `zb${i}`,
+		r,
+		y: 0
+	}));
+	else zones.push({
 		key: "zb",
 		r: padRect,
 		y: 0
@@ -36801,7 +38069,7 @@ function buildTerrainLandscape(inp, mb, walls) {
 	};
 	const hOf = (key, x, z) => {
 		const zn = zoneByKey.get(key);
-		if (zn) return zn.y;
+		if (zn) return zn.cut ? Math.min(zn.y, natural(ev.region(x * 1e3, z * 1e3), x, z)) : zn.y;
 		return natural(key.slice(1), x, z);
 	};
 	const ground = (x, z) => hOf(classify(x, z), x, z);
@@ -36840,10 +38108,19 @@ function buildTerrainLandscape(inp, mb, walls) {
 	};
 	const area = (max.x - min.x) * (max.y - min.y);
 	const cell = area > 1500 ? .35 : area > 700 ? .25 : .2;
-	const nx = Math.max(2, Math.ceil((max.x - min.x) / cell));
-	const nz = Math.max(2, Math.ceil((max.y - min.y) / cell));
-	const gx = (i) => min.x + (max.x - min.x) * i / nx;
-	const gz = (j) => min.y + (max.y - min.y) * j / nz;
+	const gridLines = (a, c, extra) => {
+		const n = Math.max(2, Math.ceil((c - a) / cell));
+		const base = Array.from({ length: n + 1 }, (_, i) => a + (c - a) * i / n);
+		const ex = (extra ?? []).filter((v) => v > a + .02 && v < c - .02);
+		if (!ex.length) return base;
+		return [...base.filter((v, i) => i === 0 || i === n || !ex.some((e) => Math.abs(e - v) < .06)), ...ex].sort((p, q) => p - q).filter((v, i, arr) => i === 0 || v - arr[i - 1] > 1e-4);
+	};
+	const GX = gridLines(min.x, max.x, bz?.xs);
+	const GZ = gridLines(min.y, max.y, bz?.zs);
+	const nx = GX.length - 1;
+	const nz = GZ.length - 1;
+	const gx = (i) => GX[i];
+	const gz = (j) => GZ[j];
 	const keys = [];
 	for (let i = 0; i <= nx; i++) {
 		const col = [];
@@ -36853,6 +38130,7 @@ function buildTerrainLandscape(inp, mb, walls) {
 	const groundTri = (pa, pb, pc, ka, kb, kc) => {
 		const cx = (pa[0] + pb[0] + pc[0]) / 3;
 		const cz = (pa[1] + pb[1] + pc[1]) / 3;
+		if (hole(cx, cz)) return;
 		if (!inside(cx, cz)) {
 			const hy = (p) => outer(p[0], p[1]);
 			const sd = sideOfOutward(cx - (min.x + max.x) / 2, cz - (min.y + max.y) / 2);
@@ -36990,8 +38268,14 @@ function buildTerrainLandscape(inp, mb, walls) {
 			const rc = V((r.x0 + r.x1) / 2, 0, (r.z0 + r.z1) / 2);
 			if (nIn.dot(rc.clone().sub(mid)) < 0) nIn = nIn.negate();
 			if (zn.stairs && nIn.dot(V(-(rd === "right" ? 1 : rd === "left" ? -1 : 0), 0, -(rd === "bottom" ? 1 : rd === "top" ? -1 : 0))) < -.5) continue;
-			wallAlong(walls, wallKey(inp.retain === "slope" ? "rc" : inp.retain), A, B, nIn, () => zn.y, (x, z) => ground(x, z), (x, z) => !inside(x, z) || !inside(x - nIn.x * .12, z - nIn.z * .12));
+			wallAlong(walls, wallKey(inp.retain === "slope" ? "rc" : inp.retain), A, B, nIn, (x, z) => hOf(zn.key, x, z), (x, z) => ground(x, z), (x, z) => !inside(x, z) || !inside(x - nIn.x * .12, z - nIn.z * .12) || hole(x - nIn.x * .12, z - nIn.z * .12) || hole(x + nIn.x * .12, z + nIn.z * .12));
 		}
+	}
+	for (const c of bz?.cuts ?? []) {
+		if (!c.pave) continue;
+		const r = c.r;
+		const y = (x, z) => ground(x, z) + .012;
+		faceQuad(mb, "l.driveway", V(r.x0, y(r.x0, r.z0), r.z0), V(r.x1, y(r.x1, r.z0), r.z0), V(r.x1, y(r.x1, r.z1), r.z1), V(r.x0, y(r.x0, r.z1), r.z1), UP);
 	}
 	for (const s of t.steps ?? []) {
 		if ((s.kind ?? "rc") === "slope") continue;
@@ -37105,6 +38389,105 @@ function buildTerrainLandscape(inp, mb, walls) {
 	};
 }
 //#endregion
+//#region src/scene/basementGround.ts
+/**
+* 地下階のある建物の、地面との取り合い（外構 landscape.ts から呼ぶ。決まりは core/basement.ts）。
+*
+*  - 敷地の高低差の入力が無ければ、低い側（車の出入口の面）から奥へ上がる傾斜地の雛形を入れる。入力があれば、その地形のまま。
+*  - 地下の部屋の中には地面を張らない。地下の外壁が土を受ける（擁壁を二重に立てない）。
+*  - 外に開く所の前は掘り下げる: 車の出入口の前は敷地の縁まで（車路）、外へ出る戸の前は踊り場、窓の前はドライエリア。
+*    まわりの地面との差は、区画の縁の擁壁（コンクリート）が受ける（terrainLandscape の「区画の縁」の決まり）。
+*  - 1 階だけが載る所（地下の無い所）と玄関の前は、設計 GL の宅盤にする。
+*/
+var MM = .001;
+/** 1 階だけが載る所のまわりを GL にならす幅 (m) */
+var PAD = .6;
+/** 外へ出る戸の前の踊り場の奥行・窓の前のドライエリアの奥行 (m) */
+var DOOR_LANDING = 1.5;
+var DRY_AREA = 1.2;
+/** 地下階があれば、外構の作り方（道路の向き・地形・地面の区画）を返す。無ければ null（外構は今までどおり） */
+function basementSite(meta, levels, hasRoad) {
+	const shape = meta.basement;
+	if (!shape) return null;
+	const out = !!levels?.terrain?.points.length ? levels : {
+		...levels ?? {},
+		terrain: basementTerrain(shape)
+	};
+	const low = shape.lowSide ? sideVec(shape.lowSide) : null;
+	const road = !hasRoad && low ? new THREE.Vector3(low.x, 0, low.y) : null;
+	const zones = (min, max) => {
+		const holes = shape.rects.map((r) => ({
+			x0: r.minX * MM + .005,
+			z0: r.minY * MM + .005,
+			x1: r.maxX * MM - .005,
+			z1: r.maxY * MM - .005
+		}));
+		const hole = (x, z) => holes.some((r) => x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1);
+		const pads = shape.upperOnly.map((r) => ({
+			x0: r.minX * MM - PAD,
+			z0: r.minY * MM - PAD,
+			x1: r.maxX * MM + PAD,
+			z1: r.maxY * MM + PAD
+		}));
+		const ent = meta.entrance;
+		if (ent && ent.level >= 1) {
+			const n = ent.outward;
+			const along = new THREE.Vector3(-n.z, 0, n.x);
+			const pts = [-1, 1].flatMap((sa) => [0, 1.6].map((d) => ent.pos.clone().addScaledVector(along, sa * (ent.width / 2 + .6)).addScaledVector(n, d)));
+			pads.push({
+				x0: Math.min(...pts.map((q) => q.x)),
+				z0: Math.min(...pts.map((q) => q.z)),
+				x1: Math.max(...pts.map((q) => q.x)),
+				z1: Math.max(...pts.map((q) => q.z))
+			});
+		}
+		const cuts = [];
+		for (const o of shape.open) {
+			const half = o.thickness / 2 * MM;
+			const fy = o.floorMm * MM;
+			const a = new THREE.Vector2(o.a.x * MM, o.a.y * MM);
+			const b = new THREE.Vector2(o.b.x * MM, o.b.y * MM);
+			const n = new THREE.Vector2(o.out.x, o.out.y);
+			const horiz = Math.abs(n.x) >= Math.abs(n.y);
+			const toEdge = horiz ? n.x > 0 ? max.x - a.x : a.x - min.x : n.y > 0 ? max.y - a.y : a.y - min.y;
+			const depth = o.kind === "car" ? Math.max(1, toEdge + .01) : o.kind === "door" ? DOOR_LANDING : DRY_AREA;
+			const margin = o.kind === "car" ? .25 : .3;
+			const y = o.kind === "window" ? fy + Math.max(0, o.sillMm * MM - .3) : fy - 40 * MM;
+			const p0 = a.clone().addScaledVector(n, half);
+			const p1 = b.clone().addScaledVector(n, half + depth);
+			const r = horiz ? {
+				x0: Math.min(p0.x, p1.x),
+				x1: Math.max(p0.x, p1.x),
+				z0: Math.min(a.y, b.y) - margin,
+				z1: Math.max(a.y, b.y) + margin
+			} : {
+				x0: Math.min(a.x, b.x) - margin,
+				x1: Math.max(a.x, b.x) + margin,
+				z0: Math.min(p0.y, p1.y),
+				z1: Math.max(p0.y, p1.y)
+			};
+			cuts.push({
+				r,
+				y,
+				pave: o.kind === "car"
+			});
+		}
+		return {
+			pads,
+			cuts,
+			hole,
+			xs: [...holes.flatMap((r) => [r.x0 - .005, r.x1 + .005]), ...cuts.flatMap((c) => [c.r.x0, c.r.x1])],
+			zs: [...holes.flatMap((r) => [r.z0 - .005, r.z1 + .005]), ...cuts.flatMap((c) => [c.r.z0, c.r.z1])],
+			noApproach: !!low && !(ent && ent.outward.x * low.x + ent.outward.z * low.y > .7)
+		};
+	};
+	return {
+		road,
+		levels: out,
+		zones
+	};
+}
+//#endregion
 //#region src/scene/landscape.ts
 /**
 * 外構・敷地の自動生成
@@ -37177,6 +38560,9 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 	let road = pr ? SIDE_WORLD[pr.side].clone() : ent ? ent.outward.clone() : V(0, 0, 1);
 	if (Math.abs(road.x) > Math.abs(road.z)) road = V(Math.sign(road.x), 0, 0);
 	else road = V(0, 0, Math.sign(road.z) || 1);
+	const bsm = basementSite(meta, levels, !!pr);
+	if (bsm?.road) road = bsm.road;
+	if (bsm) levels = bsm.levels;
 	const terrain = levels?.terrain?.points.length ? levels.terrain : null;
 	const levelsIn = levels;
 	if (terrain) levels = {
@@ -37915,7 +39301,8 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 			roadWidths,
 			approach: approachRect,
 			parking: parkingRect,
-			glRects
+			glRects,
+			basement: bsm?.zones(min, max)
 		}, terrainMb, walls);
 		const H = tl.height;
 		mb.offsetY(H);
@@ -40054,7 +41441,7 @@ function areaTableSvg(model, x, y) {
 		const a = floorArea(f, model.floors);
 		total += a;
 		rows.push([
-			`${f.level}階 床面積`,
+			`${floorName(f.level)} 床面積`,
 			`${a.toFixed(2)} ㎡`,
 			`${(a / 3.30579).toFixed(2)} 坪`
 		]);
@@ -40144,7 +41531,7 @@ function openingTableSvg(f, x, y, maxRows = 22) {
 		"",
 		""
 	]);
-	return svgTable(x, y, `建具表（${f.level}階）`, [
+	return svgTable(x, y, `建具表（${floorName(f.level)}）`, [
 		{
 			label: "記号",
 			w: 1300,
@@ -40994,7 +42381,7 @@ function floorPlanParts(model, f, opts = {}) {
 		}
 	}
 	s += northArrow(maxX + 1700, minY - 1500, model.northAngleDeg);
-	const title = opts.title ?? (hl ? `${f.level}階 平面図` : `${f.level}階平面図`);
+	const title = opts.title ?? (hl ? `${floorName(f.level)} 平面図` : `${floorName(f.level)}平面図`);
 	const ty = maxY + (dimsBelow ? 2200 : 1500);
 	const tx = (minX + maxX) / 2;
 	const area = f.rooms.reduce((a, r) => a + r.area, 0);
@@ -41177,7 +42564,7 @@ function text$1(layer, x, y, h, str, align = "center") {
 	return s;
 }
 function floorEntities(f, ox) {
-	const L = `${f.level}F`;
+	const L = `${floorShort(f.level)}`;
 	const Y = (y) => -y;
 	let s = "";
 	for (const w of f.walls) {
@@ -41273,7 +42660,7 @@ function floorEntities(f, ox) {
 	}
 	const xs = f.walls.flatMap((w) => [w.a.x, w.b.x]);
 	const ys = f.walls.flatMap((w) => [w.a.y, w.b.y]);
-	if (xs.length) s += text$1(`${L}_TEXT`, ox + (Math.min(...xs) + Math.max(...xs)) / 2, Y(Math.max(...ys)) - 1200, 400, `${f.level}階平面図`);
+	if (xs.length) s += text$1(`${L}_TEXT`, ox + (Math.min(...xs) + Math.max(...xs)) / 2, Y(Math.max(...ys)) - 1200, 400, `${floorName(f.level)}平面図`);
 	return s;
 }
 function modelToDxf(model) {

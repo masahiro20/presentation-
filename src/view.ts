@@ -62,6 +62,8 @@ async function main() {
 
   const design: DesignOptions = { ...proj.design };
   const viewer = new Viewer(stage, design);
+  // お客様の画面では、周辺の建物があっても、回す軸・画面に残す範囲は家と敷地だけ（周りを軸に回して家を見失わないように）
+  viewer.wideOrbit = false;
   // 歩く体験の部品（現在地の地図・広角・戸の札）。歩いているあいだだけ、左上（やめるボタンの下）に出る
   createWalkHud(viewer, stage, { place: 'top-left' });
   // 検証用（E2E）
@@ -165,6 +167,15 @@ async function main() {
     likeTimer = window.setTimeout(() => void saveInbox().then(() => (likeMsg.textContent = '担当者に伝わります')).catch(() => (likeMsg.textContent = '保存できませんでした')), 800);
   };
   stage.append(likeBtn, likeMsg);
+  // 全体を見る: 回しすぎた・寄りすぎたときに、ひと押しで家の全体が見える所へ戻る
+  const homeBtn = h('button', { class: 'vw-home', onclick: () => {
+    if (viewer.navMode === 'walk') show('ext');
+    viewer.viewAll();
+    tag.textContent = '';
+    curShot = null;
+    paintLike();
+  } }, '全体を見る');
+  stage.appendChild(homeBtn);
   const first = shots().find((s) => s.kind === 'exterior') ?? shots()[0];
   if (first) goto(first);
   loading.remove();
@@ -192,6 +203,7 @@ async function main() {
   // 外観
   addTab('ext', '外観', (pane) => {
     for (const s of shots().filter((x) => x.kind === 'exterior' || x.kind === 'aerial')) pane.appendChild(h('button', { class: 'vw-chip', onclick: () => goto(s) }, s.title.replace(/外観パース|パース/g, '').replace(/[（）()]/g, '').replace(/道路側/g, '正面').trim() || '外観'));
+    pane.appendChild(h('div', { class: 'vw-hint' }, '指 1 本でドラッグすると、押した所を軸に回ります。指 2 本で寄る・ずらす。'));
   });
   // 内観（部屋）
   addTab('int', '内観', (pane) => {
@@ -206,6 +218,7 @@ async function main() {
     pad?.remove();
     exitBtn?.remove();
     pad = exitBtn = null;
+    homeBtn.hidden = false;
     for (const k of ['w', 's', 'arrowleft', 'arrowright'] as const) viewer.pressKey(k, false);
     if (viewer.navMode === 'walk') viewer.setNavMode('orbit');
   };
@@ -243,6 +256,8 @@ async function main() {
     pad.append(key('w', 'up', '▲'), key('arrowleft', 'left', '↶'), key('s', 'down', '▼'), key('arrowright', 'right', '↷'));
     exitBtn = h('button', { class: 'vw-exit', onclick: () => show('int') }, '歩くのをやめる');
     stage.append(pad, exitBtn);
+    // 歩いている間は「歩くのをやめる」が同じ場所に出る
+    homeBtn.hidden = true;
   };
   addTab('walk', '歩く', (pane) => {
     pane.appendChild(h('button', { class: 'vw-chip primary', onclick: () => enterWalk('entrance') }, '玄関から歩いてみる'));

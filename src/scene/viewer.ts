@@ -4,6 +4,8 @@
 import * as THREE from 'three';
 import { CUBE_FACES } from './panorama';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { ORBIT_RULES, OrbitGuide, ROOM_LOOK, awayFromWalls, backLift, boxInView, canLand, groundLookStop, centerOn, fitView, lookPitch, passLanding, scopeFor, stayOutside, wheelMove, zoomAim, zoomClear, type OrbitScope } from './orbitRules';
+import { PivotMark } from './pivotMark';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
@@ -19,10 +21,10 @@ import { buildRoofs, type RoofInfo } from './roof';
 import { accentHintsOf, buildFurniture, setKitchenFinish, setFurnitureLighting, setFurnitureVocab, type LightPoint, type Footprint } from './furniture';
 import { contactShadows } from './contactShadow';
 import { placeModels } from './models';
-import { distantTreeBand } from './distant';
+import { distantTreeBand, outsideDistantBand } from './distant';
 import { hdriScreenTexture, loadHdri, type Hdri } from './hdri';
 import { exteriorShots, sectionShots, interiorShots, facadeWindows, type Shot } from './shots';
-import { buildOccluder, externalHasVisibleMesh } from '../sun/analysis';
+import { bakeWorldTriangles, buildOccluder, externalHasVisibleMesh, occluderFromTriangles } from '../sun/analysis';
 import { buildLandscape, planExteriorOf, type SiteInfo, type LandscapePlan } from './landscape';
 import { buildExteriorLights, windowPortals, type WindowPortal } from './interiorLights';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
@@ -296,6 +298,12 @@ export class Viewer {
   private walkImpulse = new THREE.Vector3();
   /** 目線モードの見回し: 指の位置（2 本指のつまみで前後） */
   private walkPtrs = new Map<number, { x: number; y: number }>();
+  /** 回転表示のまま、室内でその場の見回しをしている間（ドラッグ中だけ true） */
+  private lookHere = false;
+  /** 動かし方の決まり（軸・上下の限界・家を画面に残す）。orbitRules.ts */
+  readonly guide: OrbitGuide;
+  /** 回している間、軸の位置に出す印（保存する画像・動画には写らない） */
+  private pivotMark: PivotMark;
   private walkPinch: number | null = null;
   /** 目線モードの目の高さ（床から）。身長 170cm の人の目の高さ ≒ 1.6m */
   eyeHeight = 1.6;
@@ -635,9 +643,22 @@ export class Viewer {
     this.controls.rotateSpeed = 0.85;
     this.controls.panSpeed = 1.1;
     this.controls.zoomSpeed = 1.2;
-    // 上も見上げられるように、カメラが回転の中心より下へ回り込むのを許す。床・地面より下には行かず、
-    // 床に当たったら回転の中心のほうを持ち上げて見上げを続ける（clampAboveFloor）
-    this.controls.maxPolarAngle = Math.PI * 0.97;
+    // どこを軸に回るか・どこまで回せるか・ずらす／寄る／引く範囲は orbitRules.ts の決まり（操作している間だけ効く）。
+    // 上下の限界は毎コマ guide が決める: 見下ろしは真上の少し手前まで、見上げはカメラが地面に着くまで
+    this.guide = new OrbitGuide(this.camera, this.controls, {
+      scope: () => this.orbitScope(),
+      groundY: (x, z) => this.groundYAt(x, z),
+      blocked: (a, b) => this.moveBlocked(a, b),
+      sees: (pos, quat, spread, houseOnly) => this.seesHouse(pos, quat, spread, houseOnly),
+      maxPolar: () => (this.cut && 'level' in this.cut ? ORBIT_RULES.maxPolarModel : ORBIT_RULES.maxPolar),
+      // 輪切り模型は、いつも模型のまん中を軸に回す
+      pivotHome: () => !!this.cut && 'level' in this.cut,
+      busy: () => !!this.anim,
+      groundLook: () => !(this.cut && 'level' in this.cut),
+      below: (pos) => this.surfaceBelow(pos),
+      clear: () => zoomClear(!!this.cut || this.standingInside()),
+    }).install();
+    this.pivotMark = new PivotMark(container);
     // ホイールは自前で処理する（OrbitControls のズームは中心に近づくほど一歩が小さくなり、途中で進まなくなる）。
     // 指 2 本のつまみは OrbitControls のまま（カーソル位置へ寄る）
     this.controls.zoomToCursor = true;
@@ -645,7 +666,10 @@ export class Viewer {
     this.controls.addEventListener('change', () => {
       this.camMoved();
     });
+    this.controls.addEventListener('end', () => this.guide.gestureEnd());
     const el = this.renderer.domElement;
+    // ダブルクリック: その点を画面のまん中（次に回すときの軸）にする
+    el.addEventListener('dblclick', (e) => this.centerAt(e.clientX, e.clientY));
     // クリック（ほとんど動かさずに離した）で扉を開閉
     let downAt: { x: number; y: number; t: number } | null = null;
     el.addEventListener('pointerdown', (e) => {
@@ -695,7 +719,13 @@ export class Viewer {
         }
       }
       if (this.navMode === 'pan') el.style.cursor = 'grabbing';
-      if (this.navMode === 'walk') {
+      const rotates = (this.navMode === 'orbit' && e.button === 0) || (this.navMode === 'pan' && e.button === 2);
+      // 室内に立っているときの「回す」は、その場で見回す（首を振る）。先の点を軸に回ると、カメラが壁を突き抜けて外へ出る
+      if (this.navMode !== 'walk' && rotates && (this.lookHere || this.standingInside())) {
+        this.lookHere = true;
+        this.controls.enabled = false;
+      }
+      if (this.navMode === 'walk' || this.lookHere) {
         this.walkPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
         this.walkPinch = null;
         el.setPointerCapture(e.pointerId);
@@ -703,11 +733,9 @@ export class Viewer {
         this.anim = null;
         return;
       }
-      // 回転の中心をカーソルの下にある面の奥行きに合わせる（視線はそのまま）。
-      // 遠くの注視点を中心に回ると、クリックした物が大きく振られて操作しづらい
-      const rotates = (this.navMode === 'orbit' && e.button === 0) || (this.navMode === 'pan' && e.button === 2);
-      if (rotates && e.pointerType !== 'touch') this.pivotToCursor(e.clientX, e.clientY);
-      else if (rotates && e.pointerType === 'touch' && this.walkPtrs.size === 0) this.pivotToCursor(e.clientX, e.clientY);
+      // 回す軸は、押した所にある物（家・敷地の地面）。何も無い所を押したら家のまん中（orbitRules.ts）。
+      // 遠くの点を軸に回ると、家が大きく振られて画面から出ていく
+      if (rotates) this.beginOrbit(e.clientX, e.clientY);
     });
     // ホバー: 選べる物（家具・外構の物・扉・シャッター・窓）の上ではカーソルを手の形に（CAD のように「触れる物」が分かる）。100ms に 1 回だけ当たり判定
     let hoverAt = 0;
@@ -728,8 +756,7 @@ export class Viewer {
       // カメラ操作が始まった（ボタンを押したまま 3px 以上動かした）ら、外観の 2 点透視のシフトを解く。
       // 押しただけ（クリック）では解かない: クリックの当たり判定が見えている絵とずれないように（start で解いていた頃は外観で窓・屋根を選べなかった）
       if (e.buttons !== 0 && this.pressPt && this.camera.shiftY && this.navMode !== 'walk' && Math.hypot(e.clientX - this.pressPt.x, e.clientY - this.pressPt.y) > 3) {
-        this.camera.shiftY = 0;
-        this.camera.updateProjectionMatrix();
+        this.dropShift();
         this._dirty = true;
       }
       if (e.buttons !== 0) return;
@@ -761,7 +788,7 @@ export class Viewer {
       if (el.style.cursor !== want) el.style.cursor = want;
     });
     el.addEventListener('pointermove', (e) => {
-      if (this.navMode !== 'walk') return;
+      if (this.navMode !== 'walk' && !this.lookHere) return;
       const prev = this.walkPtrs.get(e.pointerId);
       if (!prev) return;
       this.walkPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -777,7 +804,8 @@ export class Viewer {
       const dy = e.clientY - prev.y;
       // 画面を掴んで回す感覚: 右へドラッグすると景色が右へ流れ、視線は左へ
       const k = (0.0032 * this.camera.fov) / 55;
-      this.lookBy(dx * k, dy * k);
+      // 回転表示のまま室内を見回すときは、見上げ・見下ろしを控えめに（天井だけ・床だけの絵にしない）
+      this.lookBy(dx * k, dy * k, this.lookHere && this.navMode !== 'walk' ? ROOM_LOOK : undefined);
     });
     const endDrag = (e: PointerEvent) => {
       if (!this.drag) return;
@@ -802,6 +830,12 @@ export class Viewer {
       this.pressPt = null;
       this.walkPtrs.delete(e.pointerId);
       if (this.walkPtrs.size < 2) this.walkPinch = null;
+      if (this.lookHere && this.walkPtrs.size === 0) {
+        // その場の見回しが終わった: カメラ操作を戻す
+        this.lookHere = false;
+        if (this.navMode !== 'walk' && !this.drag) this.controls.enabled = true;
+        el.style.cursor = '';
+      }
       if (this.navMode === 'pan') el.style.cursor = 'grab';
       if (this.navMode === 'walk') el.style.cursor = this.walkPtrs.size ? 'grabbing' : 'grab';
     };
@@ -833,6 +867,7 @@ export class Viewer {
     // 外観で窓や屋根をクリックすると別の所（下の壁など）を選んでいた。シフトはカメラ操作で実際に動かし始めたときに解く（pointermove）
     this.controls.addEventListener('start', () => {
       this.anim = null;
+      this.guide.gestureStart();
     });
 
     this.scene.add(this.root);
@@ -1041,7 +1076,7 @@ export class Viewer {
     this.flyTo({ pos, target: pos.clone().addScaledVector(dir, 3), fov: this.walkWide ? Viewer.WALK_FOV_WIDE : Viewer.WALK_FOV }, 700);
   }
 
-  /** ボタンでのズーム（k < 1 で近づく） */
+  /** ボタンでのズーム（k < 1 で近づく）。画面のまん中へ、ホイールと同じ決まりで寄る／引く */
   zoomBy(k: number) {
     this.anim = null;
     if (this.navMode === 'walk') {
@@ -1049,23 +1084,9 @@ export class Viewer {
       this.walkImpulse.addScaledVector(this.forwardFlat(), k < 1 ? 1.2 : -1.2);
       return;
     }
-    if (this.camera.shiftY) {
-      this.camera.shiftY = 0;
-      this.camera.updateProjectionMatrix();
-    }
-    const t = this.controls.target;
-    const off = this.camera.position.clone().sub(t);
-    const d = off.length();
-    // 近づきすぎたら注視点ごと前へ進む（室内を歩くように）
-    if (k < 1 && d * k < 0.6) {
-      const step = off.clone().normalize().multiplyScalar(-Math.max(0.4, d * (1 - k)));
-      this.camera.position.add(step);
-      t.add(step);
-    } else {
-      this.camera.position.copy(t).addScaledVector(off, k);
-    }
-    this.controls.update();
-    this.camMoved();
+    if (this.camera.shiftY) this.dropShift();
+    const r = this.renderer.domElement.getBoundingClientRect();
+    this.zoomAt(r.left + r.width / 2, r.top + r.height / 2, k < 1 ? -1.4 : 1.4);
   }
 
   /** クリックした点を受け取る（家具を置く・選ぶモード）。null で通常（扉の開閉 → onPickIdle） */
@@ -1427,7 +1448,8 @@ export class Viewer {
     this.cullTown();
     this.updateTownCasters();
     // 遠景の木立（地平線まで何もない地面にしない）
-    this.groups.landscape.add(distantTreeBand((land.site.min.x + land.site.max.x) / 2, (land.site.min.y + land.site.max.y) / 2));
+    this.distantBand = distantTreeBand((land.site.min.x + land.site.max.x) / 2, (land.site.min.y + land.site.max.y) / 2);
+    this.groups.landscape.add(this.distantBand);
     return land;
   }
 
@@ -1439,6 +1461,7 @@ export class Viewer {
     const land = this.addLandscape(model, this.state.meta, exteriorFor(this.design), resolve);
     this.state = { ...this.state, model, site: land.site, plan: land.plan };
     this.walkOcc = null;
+    this.roomOcc = null;
     this.dirty = true;
   }
 
@@ -1461,6 +1484,7 @@ export class Viewer {
     });
     this.state = { ...this.state, model, lights: fur.lights, occupancy: fur.occupancy };
     this.walkOcc = null;
+    this.roomOcc = null;
     this.updateInteriorLights();
     this.cutBuilt = null;
     if (this.cut) this.setCut(this.cut);
@@ -1473,9 +1497,31 @@ export class Viewer {
    */
   private occluder() {
     if (!this.state) return null;
-    const cutKey = JSON.stringify(this.cut);
-    if (!this.walkOcc || this.walkOcc.state !== this.state || this.walkOcc.cut !== cutKey) this.walkOcc = { state: this.state, cut: cutKey, occ: buildOccluder(this, { buildingOnly: true, doors: false }) };
+    // 輪切り模型・断面を見ているときは、見えている模型の形（切った壁・床・下屋）で当てる。
+    // 隠してある元の建物（上の階・屋根）で当てると、見えない屋根の手前でズームが止まり、見えない壁が回転の軸になる
+    const cutShown = !!this.cut && !!this.cutBuilt;
+    const cutKey = JSON.stringify(this.cut) + (cutShown ? '|' + this.cutBuilt!.key : '');
+    if (!this.walkOcc || this.walkOcc.state !== this.state || this.walkOcc.cut !== cutKey) {
+      const solid = (m: THREE.Object3D): boolean => {
+        for (let o: THREE.Object3D | null = m; o && o !== this.groups.cut; o = o.parent) if (o.name === 'cut-building' || o.name === 'cut-roof' || o.name.startsWith('cutdoor:')) return true;
+        return false;
+      };
+      const baked = cutShown ? bakeWorldTriangles([{ root: this.groups.cut, kind: 'building' }], (m) => solid(m), { ancestors: false }) : null;
+      this.walkOcc = { state: this.state, cut: cutKey, occ: baked && baked.triangles > 0 ? occluderFromTriangles(baked) : buildOccluder(this, { buildingOnly: true, doors: false }) };
+    }
     return this.walkOcc.occ;
+  }
+
+  /**
+   * 室内に立っているとき（回転表示）の当たり判定: 壁・床に加えて、窓のガラスも止まる面に入れる。
+   * 室内から寄る・引く・ずらすときに、ガラスを抜けて庭へ出ない（外へ出るのは、外観の構図か歩くモードで）。
+   * 戸の板は入れない（歩くモードと同じ。戸口を通ってとなりの部屋へ行ける）
+   */
+  private roomOcc: { state: SceneState; occ: ReturnType<typeof buildOccluder> } | null = null;
+  private roomOccluder() {
+    if (!this.state) return null;
+    if (!this.roomOcc || this.roomOcc.state !== this.state) this.roomOcc = { state: this.state, occ: buildOccluder(this, { buildingOnly: true, doors: false, opaqueGlass: true }) };
+    return this.roomOcc.occ;
   }
 
   /** 画面上の点（クライアント座標）の下にある面までの距離。無ければ地面との交点、それも無ければ null */
@@ -1505,53 +1551,329 @@ export class Viewer {
     return null;
   }
 
-  /** 回転の中心を、カーソルの下の面と同じ奥行き（視線上）に移す。視線は変えないので画面は動かない */
-  private pivotToCursor(cx: number, cy: number) {
-    const d = this.depthAt(cx, cy);
-    if (d == null) return;
-    const dist = Math.max(0.3, Math.min(400, d));
+  /** その位置の地面の高さ（傾斜地は地形、平らな敷地は 0） */
+  private groundYAt(x: number, z: number): number {
+    return this.state?.site.groundAt?.(x, z) ?? 0;
+  }
+
+  /** その位置の真下にある面（屋根・バルコニー・床。無ければ地面）の高さ */
+  private surfaceBelow(pos: THREE.Vector3): number {
+    const ground = this.groundYAt(pos.x, pos.z);
+    const hit = this.occluder()?.bvh.raycastFirst(new THREE.Ray(pos.clone().setY(pos.y + 0.05), new THREE.Vector3(0, -1, 0)), THREE.DoubleSide);
+    return hit ? Math.max(ground, hit.point.y) : ground;
+  }
+
+  /** 周辺の街並みまで見る画面か（null = 周辺環境（日照の周辺の建物・地形）を表示しているとき。体験リンクは false に固定する） */
+  wideOrbit: boolean | null = null;
+  private scopeCache: { state: SceneState; wide: boolean; cut: string; scope: OrbitScope } | null = null;
+  private wideSeen = { at: -1e9, shown: false };
+  /** 周辺環境に、表示中の物（周辺の建物・地形・実写 3D）があるか。0.5 秒に 1 回だけ調べる */
+  private contextShown(): boolean {
+    const now = performance.now();
+    if (now - this.wideSeen.at > 500) {
+      const walk = (o: THREE.Object3D): boolean => o.visible && ((o as THREE.Mesh).isMesh || o.children.some(walk));
+      this.wideSeen = { at: now, shown: walk(this.groups.context) };
+    }
+    return this.wideSeen.shown;
+  }
+  /** 動かし方の決まりの物差し（家の箱・敷地・引ける限界） */
+  private orbitScope(): OrbitScope | null {
+    const st = this.state;
+    if (!st) return null;
+    const wide = this.wideOrbit ?? this.contextShown();
+    const cut = JSON.stringify(this.cut);
+    if (!this.scopeCache || this.scopeCache.state !== st || this.scopeCache.wide !== wide || this.scopeCache.cut !== cut) {
+      // 輪切り模型を見ているときの「家」は、切り口までの模型（その上の空間は、模型をのぞき込むカメラの居場所）
+      const box = st.meta.bbox.clone();
+      const f = this.cut && 'level' in this.cut ? st.model.floors.find((x) => x.level === (this.cut as { level: number }).level) : undefined;
+      if (f) box.max.y = Math.min(box.max.y, Math.max(box.min.y + 0.5, f.elevation * MM + CUT_HEIGHT + ORBIT_RULES.modelClear));
+      this.scopeCache = { state: st, wide, cut, scope: scopeFor(box, { min: st.site.min, max: st.site.max }, wide) };
+    }
+    return this.scopeCache.scope;
+  }
+
+  /**
+   * 室内（部屋の中）に立っているか。輪切り模型・断面を見ているときは外から見ている扱い。
+   * 吹き抜けの上の空間も室内（下の部屋から見上げて寄っていくと、ここに入る）。
+   * 車庫・ポーチ・バルコニーは、屋根・上の階の下にあれば室内（建物に組み込んだ車庫など。壁に囲まれていて、外の決まりで動くと壁の中・屋根裏へ抜ける）
+   */
+  private standingInside(p: THREE.Vector3 = this.camera.position): boolean {
+    if (this.cut) return false;
+    const t = this.roomAtCamera(true, p)?.ri.room.type;
+    if (!t) return false;
+    if (!['balcony', 'porch', 'carport', 'parking', 'deck', 'terrace'].includes(t)) return true;
+    const up = this.occluder()?.bvh.raycastFirst(new THREE.Ray(p.clone(), new THREE.Vector3(0, 1, 0)), THREE.DoubleSide);
+    return !!up && up.distance < 8;
+  }
+
+  /** a から b へ動くと、建物の面（壁・床・屋根）を突き抜ける・面のすぐ手前まで入るか */
+  private moveBlocked(a: THREE.Vector3, b: THREE.Vector3): boolean {
+    const occ = this.standingInside() ? this.roomOccluder() : this.occluder();
+    if (!occ) return false;
+    const d = b.clone().sub(a);
+    const len = d.length();
+    if (len < 1e-6) return false;
+    const hit = occ.bvh.raycastFirst(new THREE.Ray(a.clone(), d.divideScalar(len)), THREE.DoubleSide);
+    if (hit && hit.distance < len + 0.2) return true;
+    // 面に沿って少しずつ寄って、壁・軒の中へ入り込まない: 動いた先が面のすぐそば（0.25m 以内）で、動く前より面に近づくなら止める
+    // （進む向きへの視線だけでは、面とほぼ平行に動くときに当たらない）
+    const gap = (p: THREE.Vector3) => {
+      let min = 0.25;
+      const ray = new THREE.Ray(p, new THREE.Vector3());
+      for (let i = 0; i < 10; i++) {
+        if (i < 8) ray.direction.set(Math.cos((i * Math.PI) / 4), 0, Math.sin((i * Math.PI) / 4));
+        else ray.direction.set(0, i === 8 ? 1 : -1, 0);
+        const h = occ.bvh.raycastFirst(ray, THREE.DoubleSide);
+        if (h && h.distance < min) min = h.distance;
+      }
+      return min;
+    };
+    const gb = gap(b);
+    return gb < 0.25 && gb < gap(a) - 1e-3;
+  }
+
+  /**
+   * その視点で、家（輪切り模型のときは模型）か敷地の地面が、画面のまん中あたりにどのくらい写っているか（5×5 の格子に並べた視線のうち、当たった割合）。
+   * 家の箱の中・すぐそば（中庭・屋根の上・模型の上）で、空や遠くの街並みだけを見ている向きを見分ける。
+   * houseOnly = 敷地の地面は数えない（外から寄るとき。芝・舗装だけの絵にしない）
+   */
+  private seesHouse(pos: THREE.Vector3, quat: THREE.Quaternion, spread: number = ORBIT_RULES.sightSpread, houseOnly = false): number {
+    const sc = this.orbitScope();
+    const occ = this.occluder();
+    if (!sc || sc.wide || !occ) return 1;
+    const t = Math.tan((this.camera.fov * Math.PI) / 360) * spread;
+    const ta = t * this.camera.aspect;
+    const ray = new THREE.Ray(pos.clone(), new THREE.Vector3());
+    const N = 5;
+    let n = 0;
+    for (let i = 0; i < N * N; i++) {
+      ray.direction.set((((i % N) * 2) / (N - 1) - 1) * ta, ((Math.floor(i / N) * 2) / (N - 1) - 1) * t, -1).normalize().applyQuaternion(quat);
+      // 表から見える面だけを数える（描かれるのは面の表だけ。壁・軒のすぐそばや中にいると、裏から当たる面は絵に写っていない）
+      if (occ.bvh.raycastFirst(ray, THREE.FrontSide)) n++;
+      else if (!houseOnly && ray.direction.y < -1e-3) {
+        // 敷地の地面（庭・駐車場）
+        const k = (sc.focus.min.y - pos.y) / ray.direction.y;
+        const x = pos.x + ray.direction.x * k;
+        const z = pos.z + ray.direction.z * k;
+        if (k > 0 && x >= sc.focus.min.x && x <= sc.focus.max.x && z >= sc.focus.min.z && z <= sc.focus.max.z) n++;
+      }
+    }
+    return n / (N * N);
+  }
+
+  /** 画面上の点の下にある物の位置（家・家具・外構・地面。周辺まで見る画面では周辺の建物・地形も）。空なら null */
+  private pointAt(cx: number, cy: number): THREE.Vector3 | null {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(new THREE.Vector2(((cx - r.left) / Math.max(1, r.width)) * 2 - 1, 1 - ((cy - r.top) / Math.max(1, r.height)) * 2), this.camera);
+    let d = this.depthAt(cx, cy);
+    if (this.contextShown()) {
+      const h = rc.intersectObject(this.groups.context, true).find((x) => (x.object as THREE.Mesh).visible && x.distance > 0.05);
+      if (h && (d == null || h.distance < d)) d = h.distance;
+    }
+    return d == null ? null : rc.ray.at(d, new THREE.Vector3());
+  }
+
+  /** 回し始め: 押した所から軸を決める。視線の先の点（OrbitControls の中心）は軸と同じ奥行きに置く（回す・ずらす速さの基準。視線は変えない） */
+  private beginOrbit(cx: number, cy: number) {
+    // 家が画面に無く、押した所にも何も無い（迷子）ときは軸を決めない。そのまま動かし始めたら、全体が見える所へ戻す（毎コマの takeRescue）
+    this.guide.beginRotate(this.pointAt(cx, cy));
+    const p = this.guide.pivot;
+    if (!p) return;
     const dir = new THREE.Vector3();
     this.camera.getWorldDirection(dir);
+    const dist = Math.max(0.3, Math.min(400, p.clone().sub(this.camera.position).dot(dir)));
     this.controls.target.copy(this.camera.position).addScaledVector(dir, dist);
+    this.guide.sync();
     this.controls.update();
+  }
+
+  /** 外観の 2 点透視のシフトを解く。見えている絵のまん中が動かないように、シフトの分だけ視線を上下に向け直す */
+  private dropShift() {
+    const cam = this.camera;
+    if (!cam.shiftY) return;
+    const dir = new THREE.Vector3();
+    cam.getWorldDirection(dir);
+    const d = Math.max(1, cam.position.distanceTo(this.controls.target));
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
+    this.controls.target.copy(cam.position).addScaledVector(dir, d).addScaledVector(up, cam.shiftY * Math.tan((cam.fov * Math.PI) / 360) * d);
+    cam.shiftY = 0;
+    cam.updateProjectionMatrix();
+    cam.lookAt(this.controls.target);
+    this.guide.sync();
+  }
+
+  /** 全体を見る: 家の全体が入る所まで、今見ている側のまま引く（迷ったときにひと押しで戻れる） */
+  viewAll() {
+    const st = this.state;
+    const sc = this.orbitScope();
+    if (!st || !sc) return;
+    if (this.navMode === 'walk') this.setNavMode('orbit');
+    const aspect = Math.max(0.2, this.container.clientWidth / Math.max(1, this.container.clientHeight));
+    const inside = sc.house.containsPoint(this.camera.position);
+    const road = st.site.roadDir.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 5);
+    const v = fitView(sc.house, 45, aspect, inside ? null : this.camera.position, road, this.cut ? 48 : 28);
+    this.flyTo({ pos: v.pos, target: v.target, fov: 45 });
+  }
+
+  /** ダブルクリックした点を、画面のまん中（次に回すときの軸）にする。室内・歩いているとき・物を置いているときは何もしない */
+  private centerAt(cx: number, cy: number) {
+    if (this.navMode === 'walk' || this.onPick || this.drag || this.standingInside()) return;
+    const hit = this.pointAt(cx, cy);
+    const sc = this.orbitScope();
+    if (!hit || !sc || sc.focus.distanceToPoint(hit) > sc.pivotReach) return;
+    if (this.camera.shiftY) this.dropShift();
+    const dir = new THREE.Vector3();
+    this.camera.getWorldDirection(dir);
+    const v = centerOn(this.camera.position, dir, hit, this.groundYAt(hit.x, hit.z) + ORBIT_RULES.groundClearance);
+    this.flyTo({ pos: v.pos, target: v.target, fov: this.camera.fov }, 450);
   }
 
   /**
    * ホイールのズーム: カーソルの下の面までの距離に比例した一歩で、カーソルの方向へ進む／下がる。
-   * 中心に近づいても一歩が小さくなりすぎない（最小 0.25m）ので、途中で止まらずに部屋の奥まで入っていける
+   * 面の手前でいったん止まり、外から見ているときは、さらに寄ると壁・窓の向こうの部屋へ抜ける（面の中では止まらない）。
+   * 室内・輪切り模型では壁・床を抜けない（orbitRules.ts の wheelMove）
    */
   private wheelZoom(e: WheelEvent) {
     const notch = Math.max(-4, Math.min(4, e.deltaMode === 1 ? e.deltaY / 3 : e.deltaMode === 2 ? e.deltaY : e.deltaY / 100));
+    this.zoomAt(e.clientX, e.clientY, notch);
+  }
+
+  private zoomAt(cx: number, cy: number, notch: number) {
     if (!notch) return;
     const r = this.renderer.domElement.getBoundingClientRect();
-    const nx = ((e.clientX - r.left) / Math.max(1, r.width)) * 2 - 1;
-    const ny = 1 - ((e.clientY - r.top) / Math.max(1, r.height)) * 2;
+    const nx = ((cx - r.left) / Math.max(1, r.width)) * 2 - 1;
+    const ny = 1 - ((cy - r.top) / Math.max(1, r.height)) * 2;
     const rc = new THREE.Raycaster();
     rc.setFromCamera(new THREE.Vector2(nx, ny), this.camera);
-    const d = this.depthAt(e.clientX, e.clientY) ?? this.camera.position.distanceTo(this.controls.target);
-    // 室内（目の前の面が近い）は一歩を小さく、外観は大きく。1 回のホイールで 2 目盛りぶんまで
-    const inside = d < 8;
-    const k = (inside ? 0.11 : 0.2) * this.controls.zoomSpeed;
-    const step = Math.max(inside ? 0.12 : 0.25, Math.min(60, d * k)) * Math.min(2, Math.abs(notch));
-    // 寄るときは面の手前 0.3m を目安に（ただし最小の一歩は進めるので、壁の向こうへも抜けられる）
-    const move = notch < 0 ? Math.min(step, Math.max(0.25, d - 0.3)) : -step;
-    this.zoomRemain.addScaledVector(rc.ray.direction, move);
+    const inside = this.standingInside();
+    const occ = inside ? this.roomOccluder() : this.occluder();
+    let raw = this.depthAt(cx, cy);
+    if (inside && occ) {
+      // 室内: ガラスの向こうの遠い物ではなく、ガラスまでの距離で一歩を決める（ガラスの手前で止まる）
+      const g = occ.bvh.raycastFirst(rc.ray, THREE.DoubleSide);
+      if (g && g.distance > 0.05 && (raw == null || g.distance < raw)) raw = g.distance;
+      // 家具も止まる面（壁までの距離で進むと、手前のソファ・植木の中で止まる）
+      const f = rc.intersectObject(this.groups.furniture, true).find((x) => (x.object as THREE.Mesh).visible && x.distance > 0.05);
+      if (f && (raw == null || f.distance < raw)) raw = f.distance;
+    }
+    const sc = this.orbitScope();
+    let aimedHome = false;
+    if (sc && !inside) {
+      // 空・遠くの地面・遠くの街並みを指しているときは、家のまん中へ向かって寄る／そこから引く
+      // （空へ向かって寄ると、屋根を越えて家が画面から消える）
+      const aim = zoomAim(raw == null ? null : rc.ray.at(raw, new THREE.Vector3()), sc);
+      let toHome = aim.home;
+      if (!toHome && sc.wide && !this.cut) {
+        // 周辺まで見る画面（日照）: カーソルの方へ進むと建物が画面のまん中から外れていくときは、建物のまん中へ向かって寄る／そこから引く
+        // （止まったきりにしない。まわりの家へ寄りきって、建物が端に細く残るだけの絵にもしない）
+        const d0 = this.zoomRemain.dot(rc.ray.direction);
+        const len = wheelMove(notch, { depth: raw == null ? null : Math.max(0, raw - d0), blocked: false, passTo: null, backRoom: null, zoomSpeed: this.controls.zoomSpeed, clear: zoomClear(false) });
+        if (len && this.guide.limitMove(this.zoomRemain.clone().addScaledVector(rc.ray.direction, len)) < 0.98) toHome = true;
+      }
+      const to = (toHome ? sc.house.getCenter(new THREE.Vector3()) : aim.point).sub(this.camera.position);
+      const far = to.length();
+      if (toHome && far > 0.5) {
+        rc.ray.direction.copy(to.divideScalar(far));
+        const hit = occ?.bvh.raycastFirst(new THREE.Ray(this.camera.position.clone(), rc.ray.direction.clone()), THREE.DoubleSide);
+        raw = hit && hit.distance > 0.05 ? hit.distance : far;
+        aimedHome = true;
+      }
+    }
+    const dir = rc.ray.direction;
+    // まだ消化していない前回までのホイールの分は、進んだものとして数える（続けて回しても面の手前で止まる）
+    const pending = this.zoomRemain.dot(dir);
+    const depth = raw == null ? null : Math.max(0, raw - pending);
+    let passTo: number | null = null;
+    let backRoom: number | null = null;
+    let landNudge: THREE.Vector3 | null = null;
+    // 外から寄るときは、壁・屋根の 1.5m 手前でいったん止まる（塗りだけ・板だけの絵にしない）。室内・模型は 0.35m 手前まで
+    const clear = zoomClear(inside || !!this.cut);
+    if (occ && notch < 0 && !inside && !aimedHome && !this.cut && depth != null && depth - clear <= 0.1 && Math.abs(dir.y) < 0.5) {
+      // 壁・窓の向こうへ: 壁の厚み・サッシを越えた先の、部屋の中に降りる（屋根・床は抜けない）
+      const gaps: number[] = [];
+      const o = rc.ray.at(raw! + 0.02, new THREE.Vector3());
+      for (let i = 0; i < 4; i++) {
+        const hit = occ.bvh.raycastFirst(new THREE.Ray(o.clone(), dir), THREE.DoubleSide);
+        if (!hit) break;
+        gaps.push(hit.distance + 0.02);
+        o.copy(hit.point).addScaledVector(dir, 0.02);
+      }
+      // 物入れのような狭い所には降りない（その先の部屋へ）
+      const land = passLanding(gaps, ORBIT_RULES.surfaceClear, ORBIT_RULES.landingRoom);
+      // 降りる先は部屋の中だけ（壁の中の隙間・屋根裏・床下には降りない）。物入れ・トイレのような狭い部屋にも降りない（壁しか見えない）
+      const at = land == null ? null : this.camera.position.clone().addScaledVector(dir, depth + land);
+      const room = land != null && at && this.standingInside(at) ? this.roomAtCamera(true, at) : null;
+      if (at && room && canLand(room.ri.room.area)) {
+        passTo = depth + land!;
+        // 壁際・隅には降りない: 降りた所から前後・左右の壁までを測り、壁から離れた所（狭ければ壁と壁のまん中）へ寄せる
+        const fwd = new THREE.Vector3(dir.x, 0, dir.z);
+        if (fwd.lengthSq() > 1e-6) {
+          fwd.normalize();
+          const side = new THREE.Vector3(-fwd.z, 0, fwd.x);
+          const gap = (v: THREE.Vector3) => occ.bvh.raycastFirst(new THREE.Ray(at.clone(), v), THREE.DoubleSide)?.distance ?? null;
+          const n = fwd.clone().multiplyScalar(awayFromWalls(gap(fwd), gap(fwd.clone().negate()))).addScaledVector(side, awayFromWalls(gap(side), gap(side.clone().negate())));
+          // 寄せた先も同じ部屋の中のときだけ（壁を越えて隣の部屋・外へは寄せない）
+          const to = at.clone().add(n);
+          if (n.lengthSq() > 1e-6 && this.standingInside(to) && this.roomAtCamera(true, to)?.ri.room === room.ri.room && !occ.bvh.raycastFirst(new THREE.Ray(at.clone(), n.clone().normalize()), THREE.DoubleSide, 0, n.length() + 0.2)) landNudge = n;
+        }
+      }
+    }
+    if (occ && notch > 0 && inside) {
+      const hit = occ.bvh.raycastFirst(new THREE.Ray(this.camera.position.clone(), dir.clone().negate()), THREE.DoubleSide);
+      if (hit) backRoom = Math.max(0, hit.distance + pending);
+    }
+    const move = wheelMove(notch, { depth, blocked: inside || !!this.cut, passTo, backRoom, zoomSpeed: this.controls.zoomSpeed, clear });
+    this.zoomPassing = passTo != null && move === passTo;
+    const step = dir.clone().multiplyScalar(move);
+    if (this.zoomPassing && landNudge) step.add(landNudge);
+    // 引くときは、カメラの高さを下げない（見上げたまま引くと、地面まで沈んでいく）
+    if (move < 0) step.y += backLift(step, this.camera.quaternion);
+    this.zoomRemain.add(step);
+    this.guide.engage();
     this.anim = null;
     this.lastMove = performance.now();
   }
 
+  /** 壁の向こうの部屋へ抜けている途中（この間だけ、面を突き抜ける動きを止めない） */
+  private zoomPassing = false;
+
   /** ズームの残りを消化する（約 0.12 秒で追いつく指数的な動き。コマ数が少なくても同じ時間で終わる） */
-  private stepZoom(dt: number) {
-    if (this.zoomRemain.lengthSq() < 1e-8) return;
-    const part = 1 - Math.exp(-dt / 0.09);
+  private stepZoom(dt: number): boolean {
+    if (this.zoomRemain.lengthSq() < 1e-8) return false;
+    const part = this.zoomPassing ? 1 : 1 - Math.exp(-dt / 0.09);
     const mv = this.zoomRemain.clone().multiplyScalar(part);
     this.zoomRemain.sub(mv);
     if (this.zoomRemain.lengthSq() < 1e-6) {
       mv.add(this.zoomRemain);
       this.zoomRemain.set(0, 0, 0);
     }
+    if (this.zoomPassing) this.zoomPassing = false;
+    else {
+      // 家が画面から出ていく・家が点になる・面を突き抜ける動きは、その手前で止める
+      let s = this.moveBlocked(this.camera.position, this.camera.position.clone().add(mv)) ? 0 : this.guide.limitMove(mv);
+      // 輪切り模型は上からのぞき込む物: 切り口より下（壁と壁の間）へは降りない
+      const sc = this.cut && 'level' in this.cut ? this.orbitScope() : null;
+      if (sc) s = Math.min(s, stayOutside(sc.house, this.camera.position, mv));
+      // 外では、見下ろしたまま地面のすぐ上までは寄らない（舗装・芝だけの絵にしない）
+      else if (!this.standingInside()) {
+        const p = this.camera.position;
+        s = Math.min(s, groundLookStop(p.y, mv.y, this.surfaceBelow(p.clone().add(mv)), -Math.asin(this.camera.getWorldDirection(new THREE.Vector3()).y)));
+      }
+      if (s < 1) {
+        mv.multiplyScalar(s);
+        this.zoomRemain.set(0, 0, 0);
+        if (mv.lengthSq() < 1e-10) return false;
+      }
+    }
+    const home = this.orbitScope()?.house.getCenter(new THREE.Vector3()) ?? null;
+    const far0 = home ? this.camera.position.distanceTo(home) : 0;
     this.camera.position.add(mv);
     this.controls.target.add(mv);
+    // 引いた（家から遠ざかった）とき、家が画面のまん中から外れていたら、家のほうへ向け直す（引ききって、まわりの街並みだけの絵にしない）。
+    // 空・遠くを指して引くときは、視線の向きではなく家のまん中から離れる向きへ下がるので、「遠ざかったか」で見る
+    // （寄る動き = 視線の向きへ進む動きでは向け直さない。庭の端へ寄っていくときに、家のほうへ振り向かない）
+    if (home && !this.standingInside() && this.camera.position.distanceTo(home) > far0 + 1e-6 && mv.dot(this.camera.getWorldDirection(new THREE.Vector3())) < 0.3 * mv.length()) this.guide.steerHome(mv.length());
     // 回転の中心が真後ろ・すぐ足元にならないように、視線の先 1.5m 以上に置き直す
     const dir = new THREE.Vector3();
     this.camera.getWorldDirection(dir);
@@ -1559,13 +1881,14 @@ export class Viewer {
     if (ahead < 1.5) this.controls.target.copy(this.camera.position).addScaledVector(dir, 1.5);
     this.clampAboveFloor();
     this.camMoved();
+    return true;
   }
 
   /** カメラが床・地面より下に潜らないようにする。潜った分は回転の中心ごと持ち上げる（＝見上げに変わる） */
   private clampAboveFloor() {
     if (this.navMode === 'walk') return;
     const pos = this.camera.position;
-    let floor = 0;
+    let floor = this.groundYAt(pos.x, pos.z);
     const occ = this.occluder();
     if (occ) {
       // 少し上から下へ: 1 コマで床をわずかに突き抜けた場合も、その床を拾う
@@ -1591,10 +1914,10 @@ export class Viewer {
   }
 
   /** 目線モードの見回し（yaw: 左右、pitch: 上下、ラジアン） */
-  private lookBy(yaw: number, pitch: number) {
+  private lookBy(yaw: number, pitch: number, lim: { up: number; down: number } = { up: Math.PI * 0.42, down: Math.PI * 0.42 }) {
     const e = new THREE.Euler().setFromQuaternion(this.camera.quaternion, 'YXZ');
     e.y += yaw;
-    e.x = Math.max(-Math.PI * 0.42, Math.min(Math.PI * 0.42, e.x + pitch));
+    e.x = lookPitch(e.x, pitch, lim);
     e.z = 0;
     this.camera.quaternion.setFromEuler(e);
     this.syncWalkTarget();
@@ -1848,7 +2171,7 @@ export class Viewer {
       // カメラだけが動く: 影は描き直さない
       this._dirty = true;
     }
-    if (this.navMode !== 'walk') this.stepZoom(dt);
+    if (this.navMode !== 'walk' && this.stepZoom(dt)) this.guide.sync();
     // 慣性はコマ数ではなく時間で減らす（重い環境でコマが少ないと、慣性がだらだら長く続いて「ズズズ」と滑っていた）。
     // 60fps で 1 コマ 20% 減衰 ＝ 約 0.2 秒で止まる（0.1 秒だと止まり方が急で雑に見えた）
     this.controls.dampingFactor = Math.min(0.9, 1 - Math.pow(0.8, Math.max(0.5, dt * 60)));
@@ -1861,8 +2184,12 @@ export class Viewer {
     const moved = this.navMode === 'walk' ? false : this.controls.update();
     if (moved) {
       this.clampAboveFloor();
+      this.guide.sync();
       this.camMoved();
     }
+    // 迷子のまま動かし始めた・回しても動けないコマが続いた: 全体が見える所へ戻す
+    if (this.guide.takeRescue()) this.viewAll();
+    this.pivotMark.update(this.guide.rotating ? this.guide.pivot : null, this.camera);
     this.updateDimLabels();
     // 操作中（直近 0.2 秒以内にカメラが動いた）は後処理なし・低めの解像度で軽く描き、止まったら高品質で1枚描く
     // 操作中（直近 0.35 秒以内にカメラが動いた）は後処理なしで素早く描き、止まったら後処理込みで 1 枚描く。
@@ -2023,8 +2350,9 @@ export class Viewer {
       if (this.walkImpulse.lengthSq() < 1e-6) this.walkImpulse.set(0, 0, 0);
     }
     if (mv.lengthSq() === 0 && !walkMode) return;
-    // 壁の通り抜けを防ぐ（壁に沿って滑るように、東西・南北を別々に判定）
-    const occ = this.occluder();
+    // 壁の通り抜けを防ぐ（壁に沿って滑るように、東西・南北を別々に判定）。
+    // 回転表示のまま室内にいるとき（指 2 本の寄り引き・キーでの移動）は、窓のガラスも抜けない
+    const occ = !walkMode && this.standingInside() ? this.roomOccluder() : this.occluder();
     if (occ && mv.lengthSq() > 0) {
       const ray = new THREE.Ray();
       const blocked = (d: THREE.Vector3) => {
@@ -2036,7 +2364,7 @@ export class Viewer {
           const hit = occ.bvh.raycastFirst(ray, THREE.DoubleSide);
           if (hit && hit.distance < len + 0.3) return true;
         }
-        return walkMode && this.furnitureBlocks(d);
+        return (walkMode || occ === this.roomOcc?.occ) && this.furnitureBlocks(d);
       };
       const dx = new THREE.Vector3(mv.x, 0, 0);
       const dz = new THREE.Vector3(0, 0, mv.z);
@@ -2173,13 +2501,12 @@ export class Viewer {
   }
 
   /** カメラのいる部屋（その階の床から天井までの高さにいて、部屋の形の中） */
-  private roomAtCamera() {
+  private roomAtCamera(withVoid = false, p: THREE.Vector3 = this.camera.position) {
     const st = this.state;
     if (!st) return null;
-    const p = this.camera.position;
     let best: { ri: (typeof st.meta.rooms)[number]; top: number } | null = null;
     for (const ri of st.meta.rooms) {
-      if (ri.room.type === 'void' || ri.poly.length < 3) continue;
+      if ((ri.room.type === 'void' && !withVoid) || ri.poly.length < 3) continue;
       const top = ri.floorY + Math.max(2.1, (ri.floor.ceilingHeight ?? 2400) * MM);
       if (p.y < ri.floorY - 0.05 || p.y > ri.floorY + ri.floor.height * MM + 0.05) continue;
       if (!pointInPolygon({ x: p.x, y: p.z }, ri.poly)) continue;
@@ -2460,7 +2787,7 @@ export class Viewer {
       const step = dt * 1.6;
       const next = Math.abs(target - cur) <= step ? target : cur + Math.sign(target - cur) * step;
       this.poseDoor(d.info, d.group, next);
-      if (d.info.kind === 'roll') this.walkOcc = null;
+      if (d.info.kind === 'roll') this.walkOcc = this.roomOcc = null;
       if (next === target) this.doorAnim.delete(id);
     }
     this.camMoved();
@@ -2542,6 +2869,7 @@ export class Viewer {
   /** 遮蔽物のキャッシュ（歩行の壁判定・見どころカメラ）を捨てる。外部の建物が変わったときに呼ぶ */
   invalidateOccluders() {
     this.walkOcc = null;
+    this.roomOcc = null;
     this.shotCache = null;
   }
 
@@ -3047,7 +3375,18 @@ export class Viewer {
     this.dirty = true;
   }
   /** カメラと建物の間に入る隣家、カメラに近すぎる隣家は隠す（視界を塞がない） */
+  /** 遠景の木立の帯（カメラが帯の外に出たら描かない。cullTown） */
+  private distantBand: THREE.Mesh | null = null;
   private cullTown() {
+    // 遠景の木立: 帯の外から低い目線で見ると、帯が家の手前に立って家を隠す。外に居るあいだは描かない
+    const band = this.distantBand;
+    if (band) {
+      const show = !outsideDistantBand(this.camera.position, band.position.x, band.position.z);
+      if (band.visible !== show) {
+        band.visible = show;
+        this.dirty = true;
+      }
+    }
     const ground = this.townVisible || this.townGroundOnly;
     if (this.townRoads && this.townRoads.visible !== ground) {
       this.townRoads.visible = ground;
@@ -3060,6 +3399,17 @@ export class Viewer {
     const ray = new THREE.Ray(cam.clone(), tgt.clone().sub(cam).normalize());
     const dist = cam.distanceTo(tgt);
     const hit = new THREE.Vector3();
+    // カメラから家へ向かう視線（家のまん中と、4 つの面のまん中）。人が動かした視点で、家が画面にあり、外から見ているときだけ
+    // （置いた構図・撮影の絵は、これまでどおり）
+    const sight: { ray: THREE.Ray; len: number; wide: boolean }[] = [];
+    const hb = this.state?.meta.bbox;
+    if (this.townVisible && this.guide?.active && hb && !hb.containsPoint(cam) && boxInView(hb, cam, this.camera.quaternion, this.camera.fov, this.camera.aspect)) {
+      const c = hb.getCenter(new THREE.Vector3());
+      for (const p of [c, new THREE.Vector3(hb.min.x, c.y, c.z), new THREE.Vector3(hb.max.x, c.y, c.z), new THREE.Vector3(c.x, c.y, hb.min.z), new THREE.Vector3(c.x, c.y, hb.max.z)]) {
+        const len = p.distanceTo(cam);
+        if (len > 2) sight.push({ ray: new THREE.Ray(cam.clone(), p.clone().sub(cam).divideScalar(len)), len, wide: p === c });
+      }
+    }
     for (const t of this.town) {
       let show = this.townVisible;
       if (show) {
@@ -3067,6 +3417,8 @@ export class Viewer {
         if (t.box.clone().expandByScalar(1).containsPoint(cam)) show = false;
         // 視線（カメラ → 注視点）が家のそばを通る: 建物を塞ぐので隠す
         else if (t.solid && ray.intersectBox(t.solid.clone().expandByScalar(3), hit) && hit.distanceTo(cam) < dist - 1) show = false;
+        // カメラと家の間に立つ: 家を隠すので隠す（引いていって向かいの家並みの裏へ回っても、家が見える）
+        else if (t.solid && sight.some((r) => r.ray.intersectBox(r.wide ? t.solid!.clone().expandByScalar(3) : t.solid!, hit) && hit.distanceTo(cam) < r.len - 1)) show = false;
         // 高い視点（鳥瞰）では、カメラの足元からカメラと建物の中ほどまでにある家は隠す（手前の屋根が画面を塞ぐ）
         else if (t.solid && cam.y > 7) {
           const c = t.solid.getCenter(hit);
@@ -3382,6 +3734,7 @@ export class Viewer {
       from.target.y += this.camera.shiftY * Math.tan((this.camera.fov * Math.PI) / 360) * 10;
     }
     this.anim = { from, to: v, t0: performance.now(), dur };
+    this.guide.release();
     this.camMoved();
   }
 
@@ -3571,6 +3924,7 @@ export class Viewer {
       }
     }
     this.walkOcc = null;
+    this.roomOcc = null;
     this.dirty = true;
   }
 

@@ -8,6 +8,7 @@
 import type { InteriorStyle, TimeOfDay } from '../styles/presets';
 import type { MatSpec } from '../styles/textures';
 import type { StairBuild, StairLook } from '../core/types';
+import type { DoorLook } from '../core/doorFinish';
 
 type Words = { ja: string; en: string };
 
@@ -133,6 +134,14 @@ export interface InteriorLockInput {
   int: InteriorStyle;
   /** 室内の戸の色: 省略 = 壁になじませる（壁と同じ色）／'wood' = 木／'preset' = 内装の建具の色／'#rrggbb' = 手で選んだ色 */
   doorColor?: string;
+  /**
+   * このカットの部屋に面した戸の写り方（core/doorFinish.ts の doorLooksOfRoom。戸ごとに選んだ仕上げと、決まりで決まる LDK の入口のガラス戸）。
+   * 省略時は、家全体の決まりの板の戸だけとして書く
+   */
+  doorLooks?: DoorLook[];
+  /** 木の戸の木・ガラスの戸の框（scene/doorFinish.ts の doorWoodSpec・doorFrameSpec）。省略時は造作の木・黒い枠 */
+  doorWood?: MatSpec;
+  doorFrame?: MatSpec;
   tod: TimeOfDay;
   /** LDK（居間・食堂・キッチン）のカットか */
   ldk: boolean;
@@ -168,6 +177,8 @@ export function interiorLock(o: InteriorLockInput): Words {
   if (!o.wet) {
     const cj: string[] = [];
     const ce: string[] = [];
+    const doorJa: string[] = [];
+    const doorEn: string[] = [];
     const add = (labelJa: string, labelEn: string, s: MatSpec) => {
       const w = swatch(s);
       cj.push(`${labelJa} ${w.ja}`);
@@ -176,7 +187,23 @@ export function interiorLock(o: InteriorLockInput): Words {
     if (o.floor) add('床', 'floor', i.floor);
     add('壁', 'walls', i.wall);
     add('天井', 'ceiling', o.ldk ? (i.ceilingMain ?? i.ceiling) : i.ceiling);
-    add('室内の戸', 'interior doors', doorSpec(i, o.doorColor));
+    // 戸: 写っている戸の仕上げごとに色を固定する（戸ごとに選んだ木の戸・ガラスの戸を、板の戸の色で塗りつぶさせない）
+    const looks: DoorLook[] = o.doorLooks?.length ? o.doorLooks : ['flat'];
+    const flat = doorSpec(i, o.doorColor);
+    const blend: MatSpec = { ...i.wall, pattern: 'paint' };
+    const one = looks.length === 1;
+    if (looks.includes('flat')) add(one ? '室内の戸' : '室内の板の戸', one ? 'interior doors' : 'solid interior doors', flat);
+    if (looks.includes('blend') && !(looks.includes('flat') && sameLook(flat, blend))) add(one ? '室内の戸' : '壁になじむ戸', one ? 'interior doors' : 'flush doors finished like the walls', blend);
+    if (looks.includes('wood')) add(one ? '室内の戸（木目は縦）' : '木の戸（木目は縦）', one ? 'interior doors (vertical grain)' : 'wooden doors (vertical grain)', o.doorWood ?? { ...i.furniture.wood, pattern: 'wood' });
+    const frame = o.doorFrame ? swatch(o.doorFrame) : { ja: '黒', en: 'black' };
+    if (looks.includes('glass')) {
+      doorJa.push(`ガラスの戸は、${frame.ja}の細い枠に透明なガラスのまま（板の戸に変えない・枠を太くしない・格子を足さない）。`);
+      doorEn.push(`The glazed door keeps its thin ${frame.en} frame and clear glass: do not turn it into a solid door, thicken the frame or add glazing bars.`);
+    }
+    if (looks.includes('frosted')) {
+      doorJa.push(`すりガラスの戸は、${frame.ja}の細い枠に乳白のすりガラスのまま（透明なガラスにしない・板の戸に変えない）。`);
+      doorEn.push(`The frosted-glass door keeps its thin ${frame.en} frame and translucent frosted glass: do not make the glass clear and do not turn it into a solid door.`);
+    }
     if (o.ldk) {
       add('キッチンの扉・側面', 'kitchen fronts and side panels', i.furniture.cabinet);
       add('キッチンの天板', 'kitchen worktop', i.furniture.counter);
@@ -197,6 +224,8 @@ export function interiorLock(o: InteriorLockInput): Words {
     }
     ja.push(`色の固定（この色のまま。塗り替えない・別の素材にしない）: ${cj.join('、')}。`);
     en.push(`Fixed colours — keep exactly, do not recolour or swap the material: ${ce.join('; ')}.`);
+    ja.push(...doorJa);
+    en.push(...doorEn);
     if (i.accentWall && hex6(i.accentWall.color) !== hex6(i.wall.color)) {
       const w = swatch(i.accentWall);
       ja.push(`濃い色のアクセントの壁は、下絵で色の違う 1 面だけ ${w.ja}。ほかの壁へ広げない。`);

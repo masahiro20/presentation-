@@ -26,6 +26,7 @@ import { lookOf, hasLook, shrinkPhoto, saveLibrarySample, deleteLibrarySample, l
 import { renderStudio } from '../../scene/studio';
 import { exposureFor } from '../draftCapture';
 import type { DesignOptions } from '../../styles/presets';
+import { doorFinishNote } from '../../core/doorFinish';
 
 type StageMode = '3d' | 'board' | 'doc';
 let stageMode: StageMode = '3d';
@@ -638,7 +639,7 @@ export const coordStep: Step = {
               return real ? h('img', { src: real }) : h('div', null, ...p.swatch.map((col) => h('span', { style: `background:${col}` })));
             })()),
             h('td', null, h('div', null, p.maker === '—' ? '' : p.maker), h('div', { class: 'nm' }, p.name)),
-            h('td', null, [p.code, memo].filter(Boolean).join(' ／ ')),
+            h('td', null, [p.code, memo, id === 'door' ? doorFinishNote(state.model?.floors) : ''].filter(Boolean).join(' ／ ')),
             h('td', null, p.color ?? ''),
             h('td', { class: 'st' }, cat.equipment ? '仕様' : it.status === 'decided' ? `決定 ${it.decidedAt ?? ''}` : STATUS_LABEL[it.status]),
           );

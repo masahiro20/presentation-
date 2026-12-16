@@ -7,6 +7,7 @@ import { TATAMI, type ExteriorStyle, type InteriorStyle } from '../styles/preset
 import { FABRIC_COLORS } from '../core/types';
 import { patchRoomProbe } from './roomProbe';
 import { SCALLOP } from './meshBuilder';
+import { registerDoorFinishMaterials } from './doorFinish';
 
 let scallopTex: THREE.DataTexture | null = null;
 /**
@@ -250,6 +251,8 @@ export class MaterialRegistry {
     set('int.tatami', M(TATAMI));
     // 既定: 室内の壁と同じ色のフラット扉（KAMIYA フルハイトドアをクロスになじませる納まり）
     set('int.door', M(vgrain(this.opts.doorColor ? (this.opts.doorColor === 'wood' ? { pattern: 'wood', color: '#b89572', color2: '#a2805d', roughness: 0.55 } : this.opts.doorColor === 'preset' ? i.door : { pattern: 'paint', color: this.opts.doorColor, roughness: 0.55 }) : { pattern: 'paint', color: i.wall.color, roughness: 0.6 })));
+    // 戸ごとに選ぶ仕上げ（クロスになじむ戸・木の戸・ガラスの戸の框）の素材
+    registerDoorFinishMaterials(set, (sp) => M(sp), e, i, this.opts.doorColor, night);
     set('int.trim', color(i.trim, 0.5));
     // 壁と同じ色の収納の扉の目地: 扉の色の影（面より一段暗い線）
     set('int.doorJoint', new THREE.MeshStandardMaterial({ color: ((this.map.get('int.door') as THREE.MeshStandardMaterial).color ?? new THREE.Color('#ffffff')).clone().multiplyScalar(JOINT_SHADE), roughness: 0.8 }));

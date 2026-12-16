@@ -17,6 +17,8 @@ import { polygonMinusPolygons } from '../core/polyMinus';
 import { absorbStubWalls } from '../core/stubWalls';
 import type { ExteriorStyle } from '../styles/presets';
 import { BUILDER_SPECS, effectiveOpening, type BuilderSpec } from '../styles/spec';
+import { ldkEntryPair } from '../core/doorFinish';
+import { finishLeaf, finishPull, jambKeyFor, slideLeafWidth } from './doorFinish';
 
 export const MM = 0.001;
 
@@ -2017,7 +2019,8 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
     const o = ops[i];
     const s0 = Math.max(0, o.t0 * MM);
     const s1 = Math.min(L, o.t1 * MM);
-    seg(cursor, s0, bottom, wallTop, cursor === 0 ? firstCap : jambKey, jambKey);
+    // 小口は開口ごと（クロスになじむ戸の開口は、枠付きの仕様でも壁と同じ仕上げ）
+    seg(cursor, s0, bottom, wallTop, i === 0 ? firstCap : jambKeyFor(ops[i - 1], w.exterior, jambKey), jambKeyFor(o, w.exterior, jambKey));
     // シャッターは土間（GL+40）から立ち上がる（家の床の高さに合わせると、車の乗り入れ口に段差ができる）
     const base = (o.kind === 'shutter' && f.level === 1) || isGarageServiceDoor(f, w, o) ? GARAGE_FLOOR_Y : fl;
     const sill = base + o.sill * MM;
@@ -2026,7 +2029,7 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
     if (head < wallTop - 0.005) seg(s0, s1, head, wallTop, null, null);
     cursor = s1;
   }
-  seg(cursor, L, bottom, wallTop, ops.length === 0 ? firstCap : jambKey, w.joinedB ? null : endKey);
+  seg(cursor, L, bottom, wallTop, ops.length === 0 ? firstCap : jambKeyFor(ops[ops.length - 1], w.exterior, jambKey), w.joinedB ? null : endKey);
   // 木の見切りのテイスト: 室内の腰壁（天端が天井より 0.4m 以上低い壁）に木の笠木（厚 24・両側に 10 出す）。
   // 他の壁につながらない端は 10 出す
   if (woodTrim && !w.exterior && !facesOutdoor && !parapet && ops.length === 0 && wallTop - fl >= 0.3 && wallTop < fl + wallCeilingMm(f, w) * MM - 0.4 && L > 0.2) {
@@ -2399,8 +2402,8 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
   const cw = 0.03;
   const doorT = spec.doors.thickness * MM;
   const topGap = spec.doors.topGap * MM;
-  if (spec.doors.frame === 'casing') {
-    // 一般的な三方枠
+  if (spec.doors.frame === 'casing' && o.finish !== 'blend') {
+    // 一般的な三方枠（クロスになじむ戸は枠を見せない）
     mb.box(trim, mid.clone().setY(head), dir, width + cw * 2, cw, t + 0.012);
     mb.box(trim, mid.clone().addScaledVector(dir, -width / 2 - cw / 2).setY(fl), dir, cw, H + cw, t + 0.012);
     mb.box(trim, mid.clone().addScaledVector(dir, width / 2 + cw / 2).setY(fl), dir, cw, H + cw, t + 0.012);
@@ -2430,14 +2433,12 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
   const glassEntry = (() => {
     if (w.exterior || woodTrim) return false;
     const side = (sg: number) => roomAt(f, (mid.x + nW.x * sg * (t / 2 + 0.3)) / MM, (mid.z + nW.z * sg * (t / 2 + 0.3)) / MM);
-    const a = side(1)?.type;
-    const b = side(-1)?.type;
-    const ldk = (x?: string) => x === 'ldk' || x === 'living' || x === 'dining';
-    const pass = (x?: string) => x === 'hall' || x === 'entrance' || x === 'stairs';
-    return (ldk(a) && pass(b)) || (ldk(b) && pass(a));
+    return ldkEntryPair(side(1)?.type, side(-1)?.type);
   })();
   /** 扉の板: 通常は壁になじむフラット扉、LDK の入口は框（30mm の黒）＋ガラス */
   const leaf = (m: MeshBuilder, center: THREE.Vector3, len: number, hgt: number, th: number) => {
+    // 戸ごとに仕上げを選んである（クロスになじむ・木・ガラス・すりガラス）: 形と素材は doorFinish.ts
+    if (o.finish) return finishLeaf(m, o.finish, center, len, hgt, th);
     if (!glassEntry) {
       m.box('int.door', center, V(1, 0, 0), len, hgt, th);
       return;
@@ -2478,7 +2479,7 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
     const dmb = new MeshBuilder();
     dmb.clip = localClip(hinge.clone().setY(0), Math.atan2(-closedDir.z, closedDir.x));
     leaf(dmb, V(lw / 2, fl + 0.008, 0), lw, H - 0.008 - topGap, doorT);
-    handle(dmb, V(lw - 0.075, fl + 1.0, 0), V(-1, 0, 0), V(0, 0, 1));
+    if (!finishPull(dmb, o.finish, 'swing', { x: lw, inward: -1, y: fl, th: doorT })) handle(dmb, V(lw - 0.075, fl + 1.0, 0), V(-1, 0, 0), V(0, 0, 1));
     meta.doors.push({
       id: o.id,
       kind: 'swing',
@@ -2497,7 +2498,7 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
     // 引戸: 通常は 6 割開けておく（壁の端・別の開口・建物の外にはみ出さない側へ引き込む）。ウォークスルーで開閉する
     const Lw = A.distanceTo(B);
     const others = f.openings.filter((q) => q.wallId === w.id && q.id !== o.id);
-    const lw = width - 0.01;
+    const lw = slideLeafWidth(o.finish, width);
     // 引き込める長さ（壁芯方向）: 壁の端か次の開口まで
     const avail = (sd: number) => {
       let lim = sd > 0 ? Lw - 0.05 - s1 : s0 - 0.05;
@@ -2535,7 +2536,8 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
     dmb.clip = localClip(face.clone().setY(0), Math.atan2(-dir.z, dir.x));
     leaf(dmb, V(0, fl + 0.008, 0), lw, H - 0.008 - topGap, doorT * 0.9);
     // 引手（細い縦長の彫り込みを暗い線で表現。引き込む側と反対の端）
-    dmb.box('f.handle', V(-(pick?.sd ?? 1) * (lw / 2 - 0.05), fl + 0.85, fc * (doorT * 0.45 + 0.001)), V(1, 0, 0), 0.012, 0.35, 0.002);
+    if (!finishPull(dmb, o.finish, 'slide', { x: -(pick?.sd ?? 1) * (lw / 2), inward: (pick?.sd ?? 1) > 0 ? 1 : -1, y: fl, th: doorT * 0.9 }))
+      dmb.box('f.handle', V(-(pick?.sd ?? 1) * (lw / 2 - 0.05), fl + 0.85, fc * (doorT * 0.45 + 0.001)), V(1, 0, 0), 0.012, 0.35, 0.002);
     meta.doors.push({
       id: o.id,
       kind: 'slide',
@@ -2553,7 +2555,7 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
     // 開けたときに板が来る位置（家具・カメラが避ける範囲）
     const cs = face.clone().addScaledVector(slideDir, slideDist * cutOpen).setY(fl);
     meta.doorLeaves.push({ a: cs.clone().addScaledVector(dir, -lw / 2), b: cs.clone().addScaledVector(dir, lw / 2) });
-    if (!spec.doors.fullHeight) mb.box(trim, face.clone().setY(head + cw), dir, width * 2, 0.04, 0.03);
+    if (!spec.doors.fullHeight && o.finish !== 'blend') mb.box(trim, face.clone().setY(head + cw), dir, width * 2, 0.04, 0.03);
   }
 }
 

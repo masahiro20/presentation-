@@ -75,6 +75,8 @@ export function applyOpeningKind(op: Opening, kind: Opening['kind'], ceilingHeig
   delete op.service;
   delete op.heightFrom;
   delete op.interior;
+  // 戸の仕上げ（クロスになじむ・木・ガラス）は、開き戸 ⇄ 引戸では残す。戸でなくなったら外す
+  if (kind !== 'door' && kind !== 'sliding') delete op.finish;
   if (kind === 'window') {
     if (op.sill === 0 && op.height > 2000) applyWindowShape(op, 'hakidashi', ceilingHeight);
     else applyWindowShape(op, op.windowStyle && op.windowStyle !== 'none' ? op.windowStyle : 'koshi', ceilingHeight);

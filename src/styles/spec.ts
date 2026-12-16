@@ -98,7 +98,7 @@ export function specById(id: string | undefined): BuilderSpec {
 
 /** 仕様を反映した開口部の高さ (mm) */
 export function effectiveOpening(
-  o: { kind: string; sill: number; height: number; windowStyle?: string; heightFrom?: string; interior?: boolean },
+  o: { kind: string; sill: number; height: number; windowStyle?: string; heightFrom?: string; interior?: boolean; finish?: string },
   ceilingHeight: number,
   spec: BuilderSpec,
 ): { sill: number; height: number } {
@@ -117,7 +117,7 @@ export function effectiveOpening(
   // 腰高のある「開口」（素通しの窓。庭の独立壁の窓など）は出入り口ではないので、天井までの開口にそろえない
   // （切り替え: globalThis.__NO_OPEN_SILL = true で以前のとおり）
   if (o.kind === 'open' && o.sill > 0 && !(globalThis as { __NO_OPEN_SILL?: boolean }).__NO_OPEN_SILL) return { sill: o.sill, height: o.height };
-  if (spec.doors.fullHeight) return { sill: 0, height: ceilingHeight };
+  if (spec.doors.fullHeight || (o.finish === 'blend' && (o.kind === 'door' || o.kind === 'sliding'))) return { sill: 0, height: ceilingHeight };
   return { sill: o.sill, height: o.height };
 }
 

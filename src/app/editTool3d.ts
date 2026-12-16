@@ -14,6 +14,7 @@ import { OUTDOOR_TYPES, FLOOR_FINISH_LABEL, FLOOR_OFFSET_PRESETS, VOID_GUARDS, V
 import { SHUTTER_LAYOUTS, applyShutterLayout, autoShutterLayout, shutterLayoutOf } from '../core/shutter';
 import { OPENING_LABEL, OPENING_DEFAULT, OPENING_KINDS, WINDOW_SHAPES, applyWindowShape, applyOpeningKind, setInteriorWindow, setOpeningWidth, flipHinge, flipSwing, openingSummary, openingLabel, setExteriorDoorRole, isSlidingWindow, clampToWall } from '../core/openings';
 import { effectiveOpening, resolveSpec } from '../styles/spec';
+import { doorFinishControls } from './doorFinishPanel';
 import { roofMasses, roofMassAt, patchLoop, type RoofMass } from '../scene/roof';
 import { SASH_MIN_CHECK, SASH_QUICK_WIDTHS, isStandardSashWidth, nearestSashWidth, sashWidthLabel } from '../core/sash';
 import { wallTopOf } from '../scene/building';
@@ -1639,6 +1640,8 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
         panel.append(
           h('div', { class: 'btn-row' }, op.t1 - op.t0 < 1200 ? h('button', { class: 'btn sm', onclick: () => change(() => flipHinge(op)) }, '引き込む側を入れ替え') : null, h('button', { class: 'btn sm', onclick: () => change(() => flipSwing(op)) }, '戸の面を反対側へ')),
         );
+      // 室内の戸の仕上げ（クロスになじむ・木・ガラス）。1 枚ずつ／この部屋の戸／家じゅうの戸
+      panel.append(...doorFinishControls({ floors: m!.floors, f, op, onChange: commit }));
       panel.append(
         h('div', { style: 'display:grid;grid-template-columns:1fr 1fr;gap:0 8px' }, numField('幅 (mm)', () => op.t1 - op.t0, (v) => setOpeningWidth(op, v, wallLen)), numField('壁の始点から (mm)', () => op.t0, (v) => { const w0 = op.t1 - op.t0; op.t0 = Math.max(20, v); op.t1 = op.t0 + w0; }, 5)),
         h('div', { class: 'btn-row' }, wall && op.kind !== 'open' ? h('button', { class: 'btn sm', title: 'この窓・戸の上に庇を付けます（上端＋100 の高さ、左右 150 ずつ広く）', onclick: () => addCanopy(f, wall, op.t0 - 150, op.t1 + 150, op.sill + op.height + 100, op.kind === 'window' ? 900 : 1200) }, 'この上に庇を付ける') : null, h('button', { class: 'btn sm', onclick: () => { f.openings = f.openings.filter((o) => o.id !== op.id); opSel = null; commit(); } }, '消す'), h('button', { class: 'btn sm ghost', onclick: () => { opSel = null; render(); } }, '選ぶのをやめる')),

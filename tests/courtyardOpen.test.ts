@@ -1,12 +1,14 @@
 // 中庭は空に開く: 壁だけが 1 階から屋根まで立ち上がり、上の階の床・天井・屋根は張らない（src/core/courtyard.ts）
 import * as THREE from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
-import { openCourtyards, splitWallAtCourt, subtractPolygon, skyOpenRegions } from '../src/core/courtyard';
+import { courtsAbove, openCourtyards, roomsUnderSky, splitWallAtCourt, subtractPolygon, skyOpenRegions } from '../src/core/courtyard';
 import { insideLoops, polygonArea } from '../src/core/geometry';
 import { floorGrid } from '../src/core/roofGrid';
 import { areaLegendNames, withAreaLegendNames } from '../src/parser/areaLegend';
 import { buildBuilding } from '../src/scene/building';
 import { buildRoofs } from '../src/scene/roof';
+import { windowPortals } from '../src/scene/interiorLights';
+import { resolveSpec } from '../src/styles/spec';
 import { exteriorById } from '../src/styles/presets';
 import type { BuildingModel, Floor, Opening, Room, Vec2, Wall } from '../src/core/types';
 
@@ -74,24 +76,34 @@ const f2blank = (above: Room, extraOps: Opening[] = []): Floor =>
   floor(2, [rect(0, 0, W, D)], [...ring('2'), above], [...outer('2'), ...courtWalls('2', false)], [opening('2o1', '2cn', 900, 2700, 'sliding'), opening('2o2', '2cw', 900, 2700, 'sliding'), ...extraOps]);
 
 const style = exteriorById('hl-jolypat-grey');
-/** 立ち上げた形のうち、中庭の内側（壁から 0.7m 内）に重心がある三角形の数。y0（m）より上だけ */
-function trianglesInCourt(g: THREE.Group, y0: number, box = C): { n: number; names: Set<string> } {
+/**
+ * 中庭の内側（壁から 0.7m 内）の点から真上へ光線を飛ばし、当たった面の数と名前を返す。
+ * 三角形の重心で数えると、家全体に掛かる大きな三角形（陸屋根など）が中庭を覆っていても数に入らないので、光線で見る。
+ * fromY〜toY（m）の間に当たる面だけ数える（床のすぐ上にかぶさる屋根 = 低い範囲、屋根まで = toY を省く）
+ */
+function raysUp(grp: THREE.Group, fromY: number, toY = Infinity, box = C): { n: number; names: Set<string> } {
   const names = new Set<string>();
   let n = 0;
-  for (const mesh of g.children as THREE.Mesh[]) {
-    const pos = mesh.geometry.getAttribute('position');
-    for (let i = 0; i + 2 < pos.count; i += 3) {
-      const cx = (pos.getX(i) + pos.getX(i + 1) + pos.getX(i + 2)) / 3;
-      const cy = (pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2)) / 3;
-      const cz = (pos.getZ(i) + pos.getZ(i + 1) + pos.getZ(i + 2)) / 3;
-      if (cy > y0 && cx > box.x0 / 1000 + 0.7 && cx < box.x1 / 1000 - 0.7 && cz > box.y0 / 1000 + 0.7 && cz < box.y1 / 1000 - 0.7) {
+  grp.traverse((o) => {
+    const mat = (o as THREE.Mesh).material as THREE.Material | undefined;
+    if (mat) mat.side = THREE.DoubleSide;
+  });
+  grp.updateMatrixWorld(true);
+  const rc = new THREE.Raycaster();
+  rc.far = toY - fromY;
+  for (let x = box.x0 + 700; x <= box.x1 - 700; x += 560)
+    for (let y = box.y0 + 700; y <= box.y1 - 700; y += 560) {
+      rc.set(new THREE.Vector3(x / 1000, fromY, y / 1000), new THREE.Vector3(0, 1, 0));
+      const hit = rc.intersectObject(grp, true)[0];
+      if (hit) {
         n++;
-        names.add(mesh.name);
+        names.add((hit.object as THREE.Mesh).name);
       }
     }
-  }
   return { n, names };
 }
+const trianglesInCourt = raysUp;
+const ROOFS = ['gable', 'hip', 'shed', 'flat'] as const;
 const g = globalThis as { __NO_COURT_OPEN?: boolean; __NO_AREA_LEGEND?: boolean };
 afterEach(() => {
   delete g.__NO_COURT_OPEN;
@@ -157,7 +169,7 @@ describe('中庭は空に開く（openCourtyards）', () => {
     const { mb } = buildBuilding(m, { exterior: style });
     const body = trianglesInCourt(mb.build(() => new THREE.MeshBasicMaterial()), 1.5);
     expect([...body.names]).toEqual([]);
-    for (const type of ['gable', 'hip', 'shed', 'flat'] as const) {
+    for (const type of ROOFS) {
       const roof = trianglesInCourt(buildRoofs(m, style, type).mb.build(() => new THREE.MeshBasicMaterial()), 1.5);
       expect([type, ...roof.names]).toEqual([type]);
     }
@@ -266,6 +278,79 @@ describe('中庭は空に開く（openCourtyards）', () => {
     expect(d.floors[2].rooms.some((r) => r.id === '2X')).toBe(false);
     expect(insideLoops({ x: 5460, y: 4550 }, d.floors[2].outline)).toBe(false);
     expect(d.floors[0]).toBe(b1);
+    // 地下の階の屋根は、中庭の床の下には掛けない（真上を開いたとたんに「上の階が載らない所」になるので、
+    // 除かないと中庭の床のすぐ上に下の階の屋根が出て、掃き出し窓の足元を隠す）
+    expect(courtsAbove(d.floors[0]).length).toBe(1);
+    const m = modelOf([b1, f1, f2]);
+    const floorY = 3.4;
+    const mat = () => new THREE.MeshBasicMaterial();
+    expect(raysUp(buildBuilding(m, { exterior: style }).mb.build(mat), floorY + 0.05).n).toBe(0);
+    for (const type of ROOFS) {
+      const roof = buildRoofs(m, style, type).mb.build(mat);
+      expect([type, 'low', ...raysUp(roof, floorY + 0.05, floorY + 1.2).names]).toEqual([type, 'low']);
+      expect([type, 'sky', ...raysUp(roof, floorY + 0.05).names]).toEqual([type, 'sky']);
+      // 床より下（地下の階の高さ）にも、中庭の範囲に屋根の面は無い
+      expect([type, 'under', ...raysUp(roof, 0.6, floorY + 0.05).names]).toEqual([type, 'under']);
+    }
+    // 切り替えを入れると、下の階の屋根の升目は元のまま
+    g.__NO_COURT_OPEN = true;
+    expect(courtsAbove(d.floors[0]).length).toBe(0);
+  });
+
+  it('もう一度通しても同じ結果（直したモデルを渡しても、空に開いた範囲の覚えが消えない）', () => {
+    const d = openCourtyards(modelOf([f1ro(), f2blank(room('2X', '洋室', 'bedroom', C.x0, C.y0, C.x1, C.y1, { inferred: true }))]));
+    const again = openCourtyards(d);
+    expect(again).toBe(d);
+    expect(skyOpenRegions(again.floors[1]).length).toBe(1);
+    expect(skyOpenRegions(again.floors[0]).length).toBe(1);
+    const w = again.floors[1].walls.find((x) => x.id === '2cn')!;
+    expect(splitWallAtCourt(again.floors[1], w, [])[0].w.exterior).toBe(true);
+  });
+
+  it('外した区画には、部屋名の札も、窓からの光の入口の抜けも無い（1 階の「中庭」の札は残る）', () => {
+    const m = modelOf([f1ro(), f2blank(room('2X', '洋室', 'bedroom', C.x0, C.y0, C.x1, C.y1, { inferred: true }))]);
+    expect(roomsUnderSky(m, 2).map((r) => r.id)).not.toContain('2X');
+    expect(roomsUnderSky(m, 2).map((r) => r.id)).toContain('2N');
+    expect(roomsUnderSky(m, 1).map((r) => r.name)).toContain('中庭');
+    // 中庭に面した 2 階の窓（図面のモデルでは室内の壁の引戸）も、窓からの光の入口に数える。向きは室内の側
+    const portals = windowPortals(m, resolveSpec(undefined, undefined)).filter((p) => p.level === 2);
+    expect(portals.length).toBe(2);
+    const north = portals.find((p) => Math.abs(p.pos.z - C.y0 / 1000) < 0.2)!;
+    expect(north.normal.z).toBeLessThan(-0.9);
+    g.__NO_COURT_OPEN = true;
+    expect(roomsUnderSky(m, 2).map((r) => r.id)).toContain('2X');
+    expect(windowPortals(m, resolveSpec(undefined, undefined)).filter((p) => p.level === 2).length).toBe(0);
+  });
+
+  it('囲いの壁が中庭より両端に長い: 面さない端の区間も一緒に階の高さまで立つ（上の階の壁の下に縦のすき間をあけない）', () => {
+    // 東の外周に接する中庭（x 7,280〜10,920 / y 3,000〜6,000）。東の囲いの壁は中庭より北に 500・南に 400 長く、端の外は屋外（ポーチ・何も無い所）
+    const K = { x0: 7280, y0: 3000, x1: W, y1: 6000 };
+    const f1 = floor(
+      1,
+      [rect(0, 0, K.x0, D)],
+      [room('1A', 'ＬＤＫ', 'ldk', 0, 0, K.x0, D), room('1C', '坪庭', 'balcony', K.x0, K.y0, K.x1, K.y1), room('1P', 'ポーチ', 'porch', K.x0, K.y0 - 500, K.x1, K.y0)],
+      [wall('1n', 0, 0, K.x0, 0, true, -1), wall('1e', K.x0, 0, K.x0, D, true, -1), wall('1s', K.x0, D, 0, D, true, -1), wall('1w', 0, D, 0, 0, true, -1), wall('1screen', W, K.y0 - 500, W, K.y1 + 400, true, -1)],
+    );
+    const f2 = floor(2, [rect(0, 0, K.x0, D)], [room('2A', '洋室', 'bedroom', 0, 0, K.x0, D)], [wall('2n', 0, 0, K.x0, 0, true, -1), wall('2e', K.x0, 0, K.x0, D, true, -1), wall('2s', K.x0, D, 0, D, true, -1), wall('2w', 0, D, 0, 0, true, -1), wall('2screen', W, K.y0 - 500, W, K.y1 + 400, true, -1)]);
+    const d = openCourtyards(modelOf([f1, f2]));
+    const ps = splitWallAtCourt(d.floors[0], f1.walls.find((w) => w.id === '1screen')!, []);
+    expect(ps.length).toBe(3);
+    expect(ps.map((p) => p.w.topMm)).toEqual([2900, 2900, 2900]);
+    // 先に別の決まり（バルコニー・ポーチの境）で区間に分かれた端だけを渡しても、囲いの続きとして立つ
+    const screen = f1.walls.find((w) => w.id === '1screen')!;
+    const endN: Wall = { ...screen, b: { x: W, y: K.y0 } };
+    const endS: Wall = { ...screen, a: { x: W, y: K.y1 } };
+    for (const e of [endN, endS]) expect(splitWallAtCourt(d.floors[0], e, []).map((p) => p.w.topMm)).toEqual([2900]);
+    // 中庭から離れた壁は立てない
+    const far: Wall = { ...screen, a: { x: W, y: 0 }, b: { x: W, y: 1500 } };
+    expect(splitWallAtCourt(d.floors[0], far, [])[0].w).toBe(far);
+    // 上の階に壁が続かない囲いは、端も含めて今までどおり（腰の高さ）
+    const low = openCourtyards(modelOf([f1, { ...f2, walls: f2.walls.filter((w) => w.id !== '2screen') }]));
+    expect(splitWallAtCourt(low.floors[0], f1.walls.find((w) => w.id === '1screen')!, []).every((p) => p.w.topMm == null)).toBe(true);
+    // 端の片側が室内の部屋なら、その区間は部屋の壁（立てない）
+    const f1in = { ...f1, rooms: [...f1.rooms.filter((r) => r.id !== '1P'), room('1P', '物入', 'storage', K.x0, K.y0 - 500, K.x1, K.y0)] };
+    const mix = splitWallAtCourt(openCourtyards(modelOf([f1in, f2])).floors[0], f1.walls.find((w) => w.id === '1screen')!, []);
+    expect(mix.map((p) => p.w.topMm)).toEqual([undefined, 2900, 2900]);
   });
 });
 

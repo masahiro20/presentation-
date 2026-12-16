@@ -40,8 +40,12 @@ interface CourtInfo {
   upperWalls: Wall[];
   /** 上の階の床までの高さ（mm）。いちばん上の階は 0 */
   storeyMm: number;
+  /** この階の上に載る中庭（地下の上の中庭など）の形。この階の屋根はここに掛けない（中庭の床の上に下の階の屋根が出る） */
+  under: Vec2[][];
 }
 const courtInfo = new WeakMap<Floor, CourtInfo>();
+/** openCourtyards が作った階（外した区画・切り取った外形を持つ）。もう一度通しても、覚えた「空に開いた範囲」を残す */
+const derived = new WeakSet<Floor>();
 
 /** その階の空に開いた範囲（openCourtyards を通した階だけ。無ければ空） */
 export function skyOpenRegions(f: Floor): Vec2[][] {
@@ -49,6 +53,27 @@ export function skyOpenRegions(f: Floor): Vec2[][] {
 }
 
 const disabled = () => !!(globalThis as { __NO_COURT_OPEN?: boolean }).__NO_COURT_OPEN;
+
+/** この階の上に載る中庭の形（openCourtyards を通した階だけ）。屋根の升目（roofGrid の floorGrid）がこの範囲を除く */
+export function courtsAbove(f: Floor): Vec2[][] {
+  return disabled() ? [] : (courtInfo.get(f)?.under ?? []);
+}
+
+/** 階 level の、空に開いた区画を外したあとの部屋（輪切り・3D 間取り図の部屋名の札に使う。外した区画に札を出さない） */
+export function roomsUnderSky(model: BuildingModel, level: number): Room[] {
+  return openCourtyards(model).floors.find((f) => f.level === level)?.rooms ?? [];
+}
+
+/** 開口 o（壁 w）が、空に開いた範囲（中庭・その真上）に面しているか。窓からの光の入口に数えるために使う */
+export function openingFacesSky(f: Floor, w: Wall, o: Opening): boolean {
+  const regions = skyOpenRegions(f);
+  if (!regions.length) return false;
+  const m = openingMid(w, o);
+  const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+  const nx = (-(w.b.y - w.a.y) / L) * (w.thickness / 2 + 80);
+  const ny = ((w.b.x - w.a.x) / L) * (w.thickness / 2 + 80);
+  return regions.some((p) => pointInPolygon({ x: m.x + nx, y: m.y + ny }, p) || pointInPolygon({ x: m.x - nx, y: m.y - ny }, p));
+}
 
 function overlapArea(a: Rect[], b: Rect[]): number {
   let s = 0;
@@ -296,7 +321,8 @@ function asCourtWindow(o: Opening, f: Floor, ground: boolean): Opening {
  */
 export function openCourtyards(model: BuildingModel): BuildingModel {
   const floors = model.floors;
-  for (const f of floors) courtInfo.delete(f);
+  // 前に覚えた情報は消す。ただし、この関数が作った階（外した区画はもう無いので、もう一度は見つけられない）の覚えは残す
+  for (const f of floors) if (!derived.has(f)) courtInfo.delete(f);
   if (disabled() || !floors.length) return model;
   const starts: { k: number; r: Room }[] = [];
   // 「庭」の名の屋外の区画は、どの階にあっても上は空（地下の車庫の上に載る 1 階の中庭・屋上の庭も、床はあるが上には何も張らない）
@@ -305,7 +331,7 @@ export function openCourtyards(model: BuildingModel): BuildingModel {
   });
   if (!starts.length) return model;
 
-  const edits = floors.map(() => ({ open: [] as Vec2[][], cut: [] as Vec2[][], remove: new Set<Room>(), ground: [] as Vec2[][] }));
+  const edits = floors.map(() => ({ open: [] as Vec2[][], cut: [] as Vec2[][], remove: new Set<Room>(), ground: [] as Vec2[][], under: [] as Vec2[][] }));
   for (const { k, r } of starts) {
     // 下の階の中庭の真上として、もう外した区画（上の階の図面にも「中庭」と書いてある）
     if (edits[k].remove.has(r)) continue;
@@ -316,6 +342,9 @@ export function openCourtyards(model: BuildingModel): BuildingModel {
     const c = interiorPoint(r.polygon);
     const onGround = !floors.slice(0, k).some((g) => insideLoops(c, g.outline));
     if (onGround && insideLoops(c, f.outline)) edits[k].cut.push(r.polygon);
+    // 下に階がある庭: 下の階の屋根は、庭の床の下には掛けない（読み取りは「庭」をその階の外形から除くので、
+    // 真上の区画を外したとたんに「上の階が載らない所」になり、下の階の屋根が庭の床の上に出て、掃き出し窓の足元を隠す）
+    for (let j = 0; j < k; j++) if (insideLoops(c, floors[j].outline)) edits[j].under.push(r.polygon);
     // 上へ: 柱（中庭の形）のうち、まだ空に抜けている範囲
     let col = polygonToRects([r.polygon]);
     const full = areaOf(col);
@@ -343,7 +372,11 @@ export function openCourtyards(model: BuildingModel): BuildingModel {
   let changed = false;
   const out = floors.map((f, k) => {
     const e = edits[k];
-    if (!e.open.length) return f;
+    const kept = derived.has(f) ? (courtInfo.get(f)?.regions ?? []) : [];
+    if (!e.open.length) {
+      if (e.under.length || kept.length) courtInfo.set(f, { regions: kept, upperWalls: floors[k + 1]?.walls ?? [], storeyMm: floors[k + 1] ? floors[k + 1].elevation - f.elevation : 0, under: e.under });
+      return f;
+    }
     let nf = f;
     const facing = new Map<Opening, boolean>();
     for (const p of e.open) for (const { o } of openingsFacing(f, p)) facing.set(o, facing.get(o) || e.ground.includes(p));
@@ -357,9 +390,10 @@ export function openCourtyards(model: BuildingModel): BuildingModel {
         openings: opChanged ? openings : f.openings,
       };
       changed = true;
+      derived.add(nf);
     }
     const next = floors[k + 1];
-    courtInfo.set(nf, { regions: e.open, upperWalls: next?.walls ?? [], storeyMm: next ? next.elevation - f.elevation : 0 });
+    courtInfo.set(nf, { regions: [...e.open, ...kept.filter((p) => !e.open.includes(p))], upperWalls: next?.walls ?? [], storeyMm: next ? next.elevation - f.elevation : 0, under: e.under });
     return nf;
   });
   return changed ? { ...model, floors: out } : model;
@@ -429,7 +463,21 @@ export function splitWallAtCourt(f: Floor, w: Wall, ops: Opening[]): { w: Wall; 
     } else if (last && last.st === r.st) last.b = r.b;
     else merged.push({ ...r });
   }
-  if (!merged.some((r) => r.st === 1 || r.st === -1)) return whole;
+  if (!merged.some((r) => r.st === 1 || r.st === -1)) {
+    // 中庭に面さない区間だけの壁: 囲いの壁の端（先に別の決まりで区間に分かれた、同じ壁の続き）なら、囲いと一緒に階の高さまで立てる。
+    // 端のすぐ先が中庭に面していて、この区間の両側が屋外で、上の階に壁が続くときだけ
+    if (w.topMm != null || info.storeyMm <= 0) return whole;
+    const indoorAt = (s: number, side: number) => {
+      const r = roomAt(f.rooms, { x: w.a.x + ux * s + nx * side * (off + 170), y: w.a.y + uy * s + ny * side * (off + 170) });
+      return !!r && !OUTDOOR_TYPES.includes(r.type);
+    };
+    const beyond = [-150, L + 150].some((s) => {
+      const st = stateAt(s);
+      return (st === 1 || st === -1) && !indoorAt(s, -st);
+    });
+    if (!beyond || indoorAt(L / 2, 1) || indoorAt(L / 2, -1) || !wallContinuesUp(w, 0, L, info.upperWalls)) return whole;
+    return [{ w: { ...w, topMm: info.storeyMm }, ops }];
+  }
   // 窓・戸の途中で切らない（境を開口の端へ寄せる）
   for (let i = 1; i < merged.length; i++) {
     const s = merged[i].a;
@@ -454,6 +502,19 @@ export function splitWallAtCourt(f: Floor, w: Wall, ops: Opening[]): { w: Wall; 
     if (w.topMm == null && info.storeyMm > 0 && wallContinuesUp(w, r.a, r.b, info.upperWalls)) p.topMm = info.storeyMm;
     return p;
   });
+  // 囲いの壁を階の高さまで立てるときは、同じ壁の「中庭に面さない端の区間」も一緒に立てる（囲いの壁 1 本として決める）。
+  // 端だけ腰の高さのままだと、上の階の壁の下に縦のすき間があく。端の両側が屋外で、上の階に壁が続く区間だけ
+  if (patches.some((p) => p.topMm != null)) {
+    const indoor = (r: Room | undefined) => !!r && !OUTDOOR_TYPES.includes(r.type);
+    pieces.forEach((r, i) => {
+      if (patches[i].topMm != null || w.topMm != null) return;
+      const mid = (r.a + r.b) / 2;
+      const x = w.a.x + ux * mid;
+      const y = w.a.y + uy * mid;
+      if (indoor(roomAt(f.rooms, { x: x + nx * (off + 170), y: y + ny * (off + 170) })) || indoor(roomAt(f.rooms, { x: x - nx * (off + 170), y: y - ny * (off + 170) }))) return;
+      if (wallContinuesUp(w, r.a, r.b, info.upperWalls)) patches[i] = { ...patches[i], topMm: info.storeyMm };
+    });
+  }
   if (pieces.length <= 1 && patches.every((p) => !Object.keys(p).length)) return whole;
   if (pieces.length === 1) return [{ w: { ...w, ...patches[0] }, ops }];
   return pieces.map((r, i) => ({

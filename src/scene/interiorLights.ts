@@ -7,6 +7,7 @@
  * - 天井のダウンライト・ペンダントを点灯する（日中でも照明を点けた、温かみのある室内に）
  * 明るさは屋外の水平面照度に対する比で決める（露出の自動調整と組み合わせる）。
  */
+import { openCourtyards, openingFacesSky } from '../core/courtyard';
 import * as THREE from 'three';
 import { PhysicalSpotLight } from 'three-gpu-pathtracer';
 import type { BuildingModel, Floor, Wall } from '../core/types';
@@ -72,13 +73,14 @@ export interface WindowPortal {
  */
 export function windowPortals(model: BuildingModel, spec: BuilderSpec): WindowPortal[] {
   const out: WindowPortal[] = [];
-  for (const f of model.floors) {
+  // 中庭（空に開いた範囲）に面した窓も外の窓（3D では壁を外壁として立てている。core/courtyard.ts）
+  for (const f of openCourtyards(model).floors) {
     const fl = f.elevation * MM;
     const walls = new Map(f.walls.map((w) => [w.id, w]));
     for (const op of f.openings) {
       if (op.kind !== 'window') continue;
       const w = walls.get(op.wallId);
-      if (!w || !w.exterior) continue;
+      if (!w || (!w.exterior && !openingFacesSky(f, w, op))) continue;
       const eff = effectiveOpening(op, f.ceilingHeight, spec);
       const A = new THREE.Vector3(w.a.x * MM, 0, w.a.y * MM);
       const B = new THREE.Vector3(w.b.x * MM, 0, w.b.y * MM);

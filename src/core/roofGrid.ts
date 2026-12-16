@@ -8,6 +8,7 @@
 import { OUTDOOR_TYPES, type Floor, type RoofPatch, type Vec2 } from './types';
 import { insideLoops } from './geometry';
 import { isOpenSkyBalcony } from './balcony';
+import { courtsAbove } from './courtyard';
 import type { Rect } from './rects';
 
 /**
@@ -139,7 +140,9 @@ export function floorGrid(floors: Floor[], k: number, exclude: Vec2[][] = []): R
   const f = floors[k];
   const higher = floors.slice(k + 1).map((h) => roofLoops(h));
   const open = f.rooms.filter((r) => isOpenSkyBalcony(floors, k, r)).map((r) => r.polygon);
-  return { f, ...gridOfLoops(roofLoops(f), higher, exclude, open) };
+  // 上の階に載る中庭（地下の上の中庭など）の下には、この階の屋根を掛けない（core/courtyard.ts）
+  const courts = courtsAbove(f);
+  return { f, ...gridOfLoops(roofLoops(f), higher, courts.length ? [...exclude, ...courts] : exclude, open) };
 }
 
 /** 格子の座標 v が入る区間の番号（無ければ -1） */

@@ -122,35 +122,46 @@ export function setDoorFinish(o: Opening, finish: DoorFinish | null): void {
   else delete o.finish;
 }
 
+/** 車庫・屋外の区画（土間・外部扱い）。そこへ出る戸は室内の戸と別物（防火・気密の戸）なので、まとめて変える対象にしない */
+const isOutsideRoom = (r: Room | null) => !!r && (['garage', 'carport', 'parking', 'deck', 'terrace', 'shed', 'balcony', 'porch'] as RoomType[]).includes(r.type);
+
+/** まとめて変えるときに、その戸を変えない理由（null = 変える）。unit = 本体に付く戸／outside = 車庫・屋外へ出る戸／private = 中が見えては困る部屋 */
+export type DoorKeepWhy = 'unit' | 'outside' | 'private';
+export function bulkKeepWhy(f: Floor, o: Opening, finish: DoorFinish | null): DoorKeepWhy | null {
+  const s = doorSides(f, o);
+  if (isUnitRoom(s.plus) || isUnitRoom(s.minus)) return 'unit';
+  if (isOutsideRoom(s.plus) || isOutsideRoom(s.minus)) return 'outside';
+  if ((finish === 'glass' || finish === 'frosted') && (isPrivateRoom(s.plus) || isPrivateRoom(s.minus))) return 'private';
+  return null;
+}
+
 /**
  * 範囲の戸をまとめて同じ仕上げにする。
  * - ユニットバス・ホームエレベーターの戸は、本体に付いてくる戸なので変えない
+ * - 車庫・屋外の区画へ出る戸は変えない（室内の戸と別物。1 枚ずつなら選べる）
  * - ガラス・すりガラスにするとき、トイレ・洗面・浴室・収納に付く戸は変えない（中が見えるため。1 枚ずつなら選べる）
- * 戻り値: 変えた枚数と、変えずに残した枚数
+ * 戻り値: 変えた枚数と、変えずに残した枚数（kept = 合計、why = 理由ごと）
  */
-export function applyDoorFinish(floors: Floor[], scope: DoorScope, finish: DoorFinish | null): { changed: number; kept: number } {
+export function applyDoorFinish(floors: Floor[], scope: DoorScope, finish: DoorFinish | null): { changed: number; kept: number; why: Record<DoorKeepWhy, number> } {
   let changed = 0;
   let kept = 0;
-  const seeThrough = finish === 'glass' || finish === 'frosted';
+  const why: Record<DoorKeepWhy, number> = { unit: 0, outside: 0, private: 0 };
   for (const { f, o } of doorsInScope(floors, scope)) {
-    const s = doorSides(f, o);
-    if (isUnitRoom(s.plus) || isUnitRoom(s.minus) || (seeThrough && (isPrivateRoom(s.plus) || isPrivateRoom(s.minus)))) {
+    const k = bulkKeepWhy(f, o, finish);
+    if (k) {
       kept++;
+      why[k]++;
       continue;
     }
     if ((o.finish ?? null) !== finish) changed++;
     setDoorFinish(o, finish);
   }
-  return { changed, kept };
+  return { changed, kept, why };
 }
 
-/** まとめて変えたときに、実際に変わる枚数（ボタンに出す数） */
+/** まとめて変えたときに、対象になる枚数（ボタンに出す数） */
 export function countDoorsToApply(floors: Floor[], scope: DoorScope, finish: DoorFinish | null): number {
-  const seeThrough = finish === 'glass' || finish === 'frosted';
-  return doorsInScope(floors, scope).filter(({ f, o }) => {
-    const s = doorSides(f, o);
-    return !(isUnitRoom(s.plus) || isUnitRoom(s.minus) || (seeThrough && (isPrivateRoom(s.plus) || isPrivateRoom(s.minus))));
-  }).length;
+  return doorsInScope(floors, scope).filter(({ f, o }) => !bulkKeepWhy(f, o, finish)).length;
 }
 
 /**

@@ -128,6 +128,9 @@ body.side-hidden .side { border-left: 0; }
 .segmented { display: flex; flex-wrap: wrap; background: #ece9e2; border-radius: 7px; padding: 3px; gap: 2px; }
 .segmented button { flex: 1; border: 0; background: transparent; padding: 7px 4px; border-radius: 5px; font-size: 14px; color: var(--ink2); white-space: nowrap; }
 .segmented button.on { background: #fff; color: var(--ink); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); font-weight: 500; }
+/* 戸の仕上げ: 「おまかせ」を 1 段、仕上げ 4 つを 2 × 2 にそろえる（5 つを流すと最後の 1 つだけ浮く） */
+.segmented.door-finish { display: grid; grid-template-columns: 1fr 1fr; }
+.segmented.door-finish button:first-child { grid-column: 1 / -1; }
 .check { display: flex; align-items: center; gap: 8px; font-size: 14.5px; margin: 6px 0; }
 .check input { accent-color: var(--ink); width: 15px; height: 15px; }
 

@@ -62,7 +62,12 @@ export function doorFinishControls(a: { floors: Floor[]; f: Floor; op: Opening; 
         onclick: () => {
           a.onBefore?.();
           const r = applyDoorFinish(floors, scope, cur);
-          const kept = r.kept ? `（${cur === 'glass' || cur === 'frosted' ? 'トイレ・洗面・浴室・収納の戸' : 'ユニットバスの戸'} ${r.kept} 枚はそのまま${cur === 'glass' || cur === 'frosted' ? '。中が見えるため' : ''}）` : '';
+          const whys = [
+            r.why.private ? `トイレ・洗面・浴室・収納の戸 ${r.why.private} 枚（中が見えるため）` : '',
+            r.why.unit ? `ユニットバスの戸 ${r.why.unit} 枚` : '',
+            r.why.outside ? `車庫・外へ出る戸 ${r.why.outside} 枚` : '',
+          ].filter(Boolean);
+          const kept = whys.length ? `（${whys.join('・')}はそのまま）` : '';
           toast(r.changed ? `${name}の戸 ${r.changed} 枚を ${finishName(cur)} にそろえました${kept}` : `${name}の戸は、もう同じ仕上げです`, 'ok', 4500);
           if (r.changed) a.onChange();
         },

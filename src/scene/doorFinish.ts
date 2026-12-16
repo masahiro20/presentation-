@@ -17,7 +17,7 @@ import type { MatSpec } from '../styles/textures';
 import type { MeshBuilder } from './meshBuilder';
 
 /**
- * 素材の鍵。'int.door…' で始める（3D で戸をクリックして選ぶときの見分け = editTool3d の WALL_KEYS が int.door\w* を戸とみなす）。
+ * 素材の鍵。板と框は 'int.door…' で始める（3D で戸をクリックして選ぶときの見分け = editTool3d の WALL_KEYS が int.door\w* を戸とみなす）。
  * ガラスは窓と同じ鍵（'ext.glass…' は影を落とさず、写真仕上げ・書き出しでも透過の素材として扱われる）。
  * すりガラスは戸のための素材: 窓の型ガラス（'ext.glassFrosted'。外から中を見せないので、ほぼ不透明）を戸に使うと、
  * 白い板に見えてガラスに見えなかった。戸は向こうの気配が分かるくらいの乳白にする
@@ -26,6 +26,7 @@ export const DOOR_FINISH_KEYS = {
   blend: 'int.doorBlend',
   wood: 'int.doorWood',
   frame: 'int.doorFrame',
+  pull: 'f.doorPull',
   glass: 'ext.glass',
   frosted: 'ext.glassDoorFrosted',
 } as const;
@@ -69,6 +70,10 @@ export function registerDoorFinishMaterials(
   set(DOOR_FINISH_KEYS.blend, make({ pattern: 'paint', color: i.wall.color, roughness: 0.6 }));
   set(DOOR_FINISH_KEYS.wood, make(vgrain(doorWoodSpec(i, doorColor))));
   set(DOOR_FINISH_KEYS.frame, make(vgrain(doorFrameSpec(e, i))));
+  // ガラスの戸の引手・把手: 框の上に付くので、框と見分けられる色にする（黒い框にはステンレス色、木・明るい框には黒）。
+  // 引手を框と同じ暗い色にすると、同化して引手が無いように見えた
+  const frameL = new THREE.Color(doorFrameSpec(e, i).color).getHSL({ h: 0, s: 0, l: 0 }, THREE.SRGBColorSpace).l;
+  set(DOOR_FINISH_KEYS.pull, make(frameL < 0.35 ? { pattern: 'paint', color: '#c9cbcd', roughness: 0.3, metalness: 0.7 } : { pattern: 'paint', color: '#262626', roughness: 0.4, metalness: 0.6 }));
   // すりガラスの戸: 乳白の半透明。夜は向こうの部屋の明かりがにじむ（光る板にはしない）。
   // 板の表と裏の 2 面が重なって見えるので、1 面の濃さは控えめに。室内の戸なので、空の映り込みは弱く（白くかすんで板に見える）
   const frosted = new THREE.MeshPhysicalMaterial({
@@ -76,7 +81,7 @@ export function registerDoorFinishMaterials(
     roughness: 0.45,
     envMapIntensity: 0.2,
     transparent: true,
-    opacity: night ? 0.55 : 0.4,
+    opacity: night ? 0.55 : 0.3,
     emissive: night ? '#ffd9a0' : '#000000',
     emissiveIntensity: night ? 0.2 : 0,
     side: THREE.DoubleSide,
@@ -127,14 +132,33 @@ export function finishPull(m: MeshBuilder, finish: DoorFinish | undefined, kind:
   const glassy = finish === 'glass' || finish === 'frosted';
   if (kind === 'slide') {
     const px = p.x + p.inward * (glassy ? STILE / 2 : 0.05);
-    for (const sg of [1, -1]) m.box('f.handle', new THREE.Vector3(px, p.y + 0.85, sg * (p.th / 2 + 0.001)), X(), 0.012, 0.35, 0.002);
+    // ガラスの戸は框の上の細い金物（框と見分けられる色）。板の戸は暗い掘り込み
+    for (const sg of [1, -1]) m.box(glassy ? DOOR_FINISH_KEYS.pull : 'f.handle', new THREE.Vector3(px, p.y + 0.85, sg * (p.th / 2 + (glassy ? 0.002 : 0.001))), X(), 0.012, 0.35, glassy ? 0.004 : 0.002);
     return true;
   }
   if (!glassy) return false;
   const px = p.x + p.inward * (STILE / 2);
   for (const sg of [1, -1]) {
-    m.box('f.handle', new THREE.Vector3(px, p.y + 0.86, sg * (p.th / 2 + 0.034)), X(), 0.014, 0.36, 0.014);
-    for (const dy of [0.9, 1.17]) m.box('f.handle', new THREE.Vector3(px, p.y + dy, sg * (p.th / 2 + 0.014)), X(), 0.01, 0.01, 0.028);
+    m.box(DOOR_FINISH_KEYS.pull, new THREE.Vector3(px, p.y + 0.86, sg * (p.th / 2 + 0.034)), X(), 0.014, 0.36, 0.014);
+    for (const dy of [0.9, 1.17]) m.box(DOOR_FINISH_KEYS.pull, new THREE.Vector3(px, p.y + dy, sg * (p.th / 2 + 0.014)), X(), 0.01, 0.01, 0.028);
   }
   return true;
+}
+
+/**
+ * 引戸の板の幅（m）。width = 開口の幅。
+ * 板の戸（クロスになじむ・木）は、開口より左右 15mm ずつ大きくして壁に重ねる（閉めたとき、戸と開口の小口のすき間から
+ * 向こうの部屋が見えないように。枠を見せない納まりでは、すき間を隠す枠が無い）。
+ * 仕上げを選んでいない戸・ガラスの戸は今までどおり（開口 − 10mm）
+ */
+export function slideLeafWidth(finish: DoorFinish | undefined, width: number): number {
+  return finish === 'blend' || finish === 'wood' ? width + 0.03 : width - 0.01;
+}
+
+/**
+ * 開口の小口（壁の厚みの面）の素材。クロスになじむ戸は、枠付きの仕様（小口が枠の色）でも壁と同じ仕上げにする
+ * （枠の箱だけ消しても、小口が枠の色のままだと戸の脇に縦の線が立つ）。それ以外は、その壁の決まり（fallback）のまま
+ */
+export function jambKeyFor(o: { finish?: DoorFinish; kind: string } | undefined, exterior: boolean, fallback: string): string {
+  return !exterior && o?.finish === 'blend' && (o.kind === 'door' || o.kind === 'sliding') ? 'int.wall' : fallback;
 }

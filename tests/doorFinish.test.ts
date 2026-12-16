@@ -6,7 +6,7 @@
 // 合成した 1 階だけの間取り（LDK ｜ ホール ｜ 寝室・トイレ・収納）で確かめる。
 import { describe, expect, it } from 'vitest';
 import { buildBuilding } from '../src/scene/building';
-import { DOOR_FINISH_KEYS, doorFrameSpec, doorWoodSpec, finishLeaf, finishPull, registerDoorFinishMaterials } from '../src/scene/doorFinish';
+import { DOOR_FINISH_KEYS, doorFrameSpec, doorWoodSpec, finishLeaf, finishPull, jambKeyFor, registerDoorFinishMaterials, slideLeafWidth } from '../src/scene/doorFinish';
 import { MeshBuilder, V } from '../src/scene/meshBuilder';
 import { DEFAULT_DESIGN, exteriorById, interiorById } from '../src/styles/presets';
 import { BUILDER_SPECS, effectiveOpening } from '../src/styles/spec';
@@ -15,6 +15,7 @@ import {
   DOOR_FINISHES,
   DOOR_FINISH_LABEL,
   applyDoorFinish,
+  bulkKeepWhy,
   carryDoorFinish,
   carryDoorFinishes,
   countDoorsToApply,
@@ -134,7 +135,7 @@ describe('戸の仕上げ: まとめて変える', () => {
     const f = floor();
     expect(countDoorsToApply([f], { kind: 'house' }, 'wood')).toBe(4);
     const r = applyDoorFinish([f], { kind: 'house' }, 'wood');
-    expect(r).toEqual({ changed: 4, kept: 1 });
+    expect(r).toMatchObject({ changed: 4, kept: 1, why: { unit: 1, outside: 0, private: 0 } });
     expect(f.openings.filter((o) => o.finish === 'wood').map((o) => o.id)).toEqual(['ldk-hall', 'hall-bed', 'hall-wc', 'hall-cl']);
     expect(byId(f, 'hall-ub').finish).toBeUndefined();
     // 玄関ドア・勝手口・窓には付かない
@@ -147,7 +148,7 @@ describe('戸の仕上げ: まとめて変える', () => {
     const f = floor();
     expect(countDoorsToApply([f], { kind: 'house' }, 'glass')).toBe(2);
     const r = applyDoorFinish([f], { kind: 'house' }, 'glass');
-    expect(r).toEqual({ changed: 2, kept: 3 });
+    expect(r).toMatchObject({ changed: 2, kept: 3, why: { unit: 1, private: 2 } });
     expect(f.openings.filter((o) => o.finish === 'glass').map((o) => o.id)).toEqual(['ldk-hall', 'hall-bed']);
     setDoorFinish(byId(f, 'hall-cl'), 'frosted');
     expect(doorLookOf(f, byId(f, 'hall-cl'))).toBe('frosted');
@@ -232,6 +233,72 @@ describe('戸の仕上げ: 高さと枠', () => {
   });
 });
 
+describe('戸の仕上げ: 車庫へ出る戸・枠付きの仕様のクロスになじむ戸', () => {
+  /** 寝室を車庫に替えた階（ホール⇔車庫の開き戸ができる） */
+  const withGarage = () => {
+    const f = floor();
+    const r = f.rooms.find((x) => x.id === 'bed')!;
+    r.type = 'garage';
+    r.name = '車庫';
+    return f;
+  };
+
+  it('まとめて変えるとき、車庫へ出る戸は変えない（1 枚ずつなら選べる）', () => {
+    const f = withGarage();
+    const g = byId(f, 'hall-bed');
+    expect(takesDoorFinish(f, g)).toBe(true);
+    expect(bulkKeepWhy(f, g, 'wood')).toBe('outside');
+    expect(countDoorsToApply([f], { kind: 'house' }, 'wood')).toBe(3);
+    const r = applyDoorFinish([f], { kind: 'house' }, 'glass');
+    expect(r).toMatchObject({ changed: 1, kept: 4, why: { unit: 1, outside: 1, private: 2 } });
+    expect(g.finish).toBeUndefined();
+    setDoorFinish(g, 'wood');
+    expect(g.finish).toBe('wood');
+  });
+
+  it('開口の小口: クロスになじむ戸だけ壁と同じ仕上げ。ほかの戸・窓・外壁は、その壁の決まりのまま', () => {
+    expect(jambKeyFor({ kind: 'sliding', finish: 'blend' }, false, 'int.trim')).toBe('int.wall');
+    expect(jambKeyFor({ kind: 'door', finish: 'blend' }, false, 'int.trim')).toBe('int.wall');
+    expect(jambKeyFor({ kind: 'door', finish: 'wood' }, false, 'int.trim')).toBe('int.trim');
+    expect(jambKeyFor({ kind: 'door' }, false, 'int.trim')).toBe('int.trim');
+    expect(jambKeyFor({ kind: 'door', finish: 'blend' }, true, 'int.trim')).toBe('int.trim');
+    expect(jambKeyFor(undefined, false, 'int.trim')).toBe('int.trim');
+  });
+
+  it('枠付きの仕様でも、クロスになじむ戸の開口まわりに枠の色の面を出さない（戸の無い壁と同じ量になる）', () => {
+    const casing = BUILDER_SPECS.find((s) => s.doors.frame === 'casing')!;
+    expect(casing).toBeTruthy();
+    const ext = exteriorById(DEFAULT_DESIGN.exteriorId);
+    const trimVerts = (f: Floor) => {
+      const g = buildBuilding(model(f), { exterior: ext, spec: casing }).mb.build(() => null as never);
+      const c = g.children.find((x) => x.name === 'int.trim') as unknown as { geometry: { getAttribute(n: string): { count: number } } } | undefined;
+      return c ? c.geometry.getAttribute('position').count : 0;
+    };
+    const isDoor = (f: Floor, o: Opening) => takesDoorFinish(f, o);
+    const plain = floor();
+    const none = floor();
+    none.openings = none.openings.filter((o) => !isDoor(none, o));
+    const blend = floor();
+    for (const o of blend.openings) if (isDoor(blend, o)) setDoorFinish(o, 'blend');
+    // 枠付きの仕様の既定の戸は、三方枠と小口が枠の色
+    expect(trimVerts(plain)).toBeGreaterThan(trimVerts(none));
+    expect(trimVerts(blend)).toBe(trimVerts(none));
+    // 1 枚だけクロスになじむ戸にしても、ほかの戸の枠は残る
+    const one = floor();
+    setDoorFinish(byId(one, 'hall-bed'), 'blend');
+    expect(trimVerts(one)).toBeLessThan(trimVerts(plain));
+    expect(trimVerts(one)).toBeGreaterThan(trimVerts(none));
+  });
+
+  it('引戸の板: 板の戸（クロスになじむ・木）は開口より大きくして壁に重ねる。選んでいない戸・ガラスの戸は今までどおり', () => {
+    expect(slideLeafWidth(undefined, 0.8)).toBeCloseTo(0.79, 6);
+    expect(slideLeafWidth('glass', 0.8)).toBeCloseTo(0.79, 6);
+    expect(slideLeafWidth('frosted', 0.8)).toBeCloseTo(0.79, 6);
+    expect(slideLeafWidth('blend', 0.8)).toBeGreaterThan(0.8);
+    expect(slideLeafWidth('wood', 0.8)).toBeGreaterThan(0.8);
+  });
+});
+
 describe('戸の仕上げ: 3D の形と素材', () => {
   const ext = exteriorById(DEFAULT_DESIGN.exteriorId);
   const doorOf = (m: BuildingModel, id: string, woodTrim = false) => buildBuilding(m, { exterior: ext, woodTrim }).meta.doors.find((d) => d.id === id)!;
@@ -269,10 +336,10 @@ describe('戸の仕上げ: 3D の形と素材', () => {
     }
   });
 
-  it('仕上げを変えても、戸の位置・開き方・幅は変わらない（種類と独立）', () => {
+  it('仕上げを変えても、戸の位置・開き方は変わらない（種類と独立）。幅は、板の引戸だけ壁に重ねるぶん（30mm）大きい', () => {
     const m0 = model();
     const pose = (m: BuildingModel) =>
-      buildBuilding(m, { exterior: ext }).meta.doors.map((d) => [d.id, d.kind, d.origin.toArray().map((v) => +v.toFixed(4)), +d.yaw0.toFixed(4), +d.openAngle.toFixed(4), +d.slideDist.toFixed(4), d.slideDir.toArray().map((v) => +v.toFixed(4)), d.cutOpen, +d.width.toFixed(4)]);
+      buildBuilding(m, { exterior: ext }).meta.doors.map((d) => [d.id, d.kind, d.origin.toArray().map((v) => +v.toFixed(4)), +d.yaw0.toFixed(4), +d.openAngle.toFixed(4), +d.slideDist.toFixed(4), d.slideDir.toArray().map((v) => +v.toFixed(4)), d.cutOpen, +(d.width - (d.kind === 'slide' && (byId(m.floors[0], d.id).finish === 'wood' || byId(m.floors[0], d.id).finish === 'blend') ? 0.04 : 0)).toFixed(4)]);
     const before = pose(m0);
     const m1 = model();
     applyDoorFinish(m1.floors, { kind: 'house' }, 'wood');
@@ -300,13 +367,15 @@ describe('戸の仕上げ: 3D の形と素材', () => {
     for (const k of DOOR_FINISHES) {
       const mb = new MeshBuilder();
       expect(finishPull(mb, k, 'slide', p), k).toBe(true);
-      expect(mb.has('f.handle'), k).toBe(true);
+      // 板の戸は暗い掘り込み。ガラスの戸は、框と見分けられる色の金物（框と同じ暗い色だと、引手が無いように見える）
+      expect(mb.has(k === 'glass' || k === 'frosted' ? K.pull : 'f.handle'), k).toBe(true);
     }
     expect(finishPull(new MeshBuilder(), 'blend', 'swing', p)).toBe(false);
     expect(finishPull(new MeshBuilder(), 'wood', 'swing', p)).toBe(false);
     const g = new MeshBuilder();
     expect(finishPull(g, 'glass', 'swing', p)).toBe(true);
-    expect(g.has('f.handle')).toBe(true);
+    expect(g.has(K.pull)).toBe(true);
+    expect(g.has('f.handle')).toBe(false);
     // 仕上げを選んでいなければ、ここでは作らない（今までの引手のまま）
     expect(finishPull(new MeshBuilder(), undefined, 'slide', p)).toBe(false);
   });
@@ -345,13 +414,13 @@ describe('戸の仕上げ: 素材', () => {
         undefined,
         night,
       );
-      expect([...got.keys()].sort()).toEqual([DOOR_FINISH_KEYS.frosted, DOOR_FINISH_KEYS.blend, DOOR_FINISH_KEYS.frame, DOOR_FINISH_KEYS.wood].sort());
+      expect([...got.keys()].sort()).toEqual([DOOR_FINISH_KEYS.frosted, DOOR_FINISH_KEYS.blend, DOOR_FINISH_KEYS.frame, DOOR_FINISH_KEYS.wood, DOOR_FINISH_KEYS.pull].sort());
       const fr = got.get(DOOR_FINISH_KEYS.frosted)!;
       // 'ext.glass…' の鍵 = 影を落とさない・書き出しで透ける素材。窓の型ガラス（'ext.glassFrosted'）とは別の鍵
       expect(DOOR_FINISH_KEYS.frosted.startsWith('ext.glass')).toBe(true);
       expect(DOOR_FINISH_KEYS.frosted).not.toBe('ext.glassFrosted');
       expect(fr.transparent).toBe(true);
-      expect(fr.opacity).toBeGreaterThan(0.3);
+      expect(fr.opacity).toBeGreaterThan(0.2);
       expect(fr.opacity).toBeLessThan(0.7);
       expect(fr.userData.isGlass).toBe(true);
     }

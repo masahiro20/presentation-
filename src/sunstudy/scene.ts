@@ -152,6 +152,8 @@ export class StudyScene {
       // 決まりの側が足す余裕（0.25m）と合わせて、今までどおり地面から 1.2m より下へは行かせない
       groundY: (x, z) => this.groundYAt(x, z) + CAMERA_GROUND_CLEARANCE - ORBIT_RULES.groundClearance,
       busy: () => !!this.anim,
+      // 影を上から見る画面: 地面すれすれまでは下げない（周辺の建物の壁で画面が埋まる）
+      maxPolar: () => ORBIT_RULES.maxPolarSun,
     }).install();
     this.pivotMark = new PivotMark(container);
     // ホイールはカーソルの位置に向かってズーム（見たい所へ寄っていける）
@@ -400,7 +402,10 @@ export class StudyScene {
     if (box.isEmpty()) box.setFromObject(this.groups.site);
     if (box.isEmpty()) return null;
     // 周辺の街並みまで見る画面: 周辺の建物・地面も軸にでき、広く引ける
-    return scopeFor(box, null, true);
+    const scope = scopeFor(box, null, true);
+    // 影を上から見る画面: 建物を見上げるほど低い所へは回り込まない（手前の建物の壁で画面が埋まる）
+    scope.minElev = ORBIT_RULES.minElevSun;
+    return scope;
   }
 
   /** 画面上の点の下にある物の位置（建物・周辺の建物・地形。無ければ高さ 0 の地面）。空なら null */

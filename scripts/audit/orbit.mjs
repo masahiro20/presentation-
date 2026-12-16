@@ -7,6 +7,9 @@
 //      家が画面から消えない・地面の下へ行かない・ひっくり返らない・空を見上げすぎない・真上を越えない
 //   2. 室内: ドラッグはその場の見回し（立ち位置が動かない・上下 45° まで）。寄っても・指 2 本を広げても、部屋の外へ出ない
 //   3. 輪切り模型: 回しても模型が遠ざからない・いつも上からのぞき込む
+//   4. 日照の決まり（周辺の街並みまで見る画面。体験リンクの viewer.wideOrbit を true にして確かめる）:
+//      「寄る→回す」「寄る→ずらす」「回す→寄る→ずらす」とでたらめな操作のどの順でも、建物のまん中が画面の中央 60% にある
+//      （または、建物へ寄って見ている = 画面の中央 50% の 4 割以上が建物）。建物が端に細く残るだけの絵にならない
 // 絵（お客様の家）と記録は出力フォルダに置く。リポジトリに入れない。issues が 1 つでもあれば終了コード 1。
 import { chromium } from 'playwright-core';
 import { readFileSync, readdirSync, writeFileSync, mkdirSync, globSync } from 'node:fs';
@@ -201,6 +204,84 @@ for (const f of files) {
       }
       await shot(page, path.join(dir, 'cut_after.jpg'));
     }
+
+    // 4. 日照の決まり: 操作の順で抜け道ができない
+    await goto(page, 'ext-bird');
+    await page.evaluate(() => {
+      const v = window.__view.viewer;
+      // 輪切り模型の点検のあと、外観の構図が見つからない図面でも、家の全体（切っていない家）で確かめる
+      v.setCut(null);
+      v.wideOrbit = true;
+      v.viewAll();
+    });
+    await page.waitForTimeout(1200);
+    await settle(page);
+    const wideHome = await page.evaluate(() => ({ p: window.__view.viewer.camera.position.toArray(), t: window.__view.viewer.controls.target.toArray() }));
+    /** 建物のまん中が画面のどこにあるか（cx, cy。画面の縁で ±1。カメラの後ろは null）と、画面の中央 50% のうち建物の箱が占める割合（mid） */
+    const wideState = () =>
+      page.evaluate(() => {
+        const v = window.__view.viewer;
+        const c = v.camera;
+        c.updateMatrixWorld(true);
+        const b = v.state.meta.bbox;
+        const hc = b.min.clone().add(b.max).multiplyScalar(0.5);
+        const behind = hc.clone().applyMatrix4(c.matrixWorldInverse).z > -0.05;
+        const n = hc.clone().project(c);
+        const t = Math.tan((c.fov * Math.PI) / 360);
+        const d = c.position.clone();
+        let mid = 0;
+        for (let i = 0; i < 100; i++) {
+          d.set((((i % 10) + 0.5) / 10 - 0.5) * t * c.aspect, ((Math.floor(i / 10) + 0.5) / 10 - 0.5) * t, -1).normalize().applyQuaternion(c.quaternion);
+          let lo = 0;
+          let hi = 1e9;
+          for (const k of ['x', 'y', 'z']) {
+            const t1 = (b.min[k] - c.position[k]) / d[k];
+            const t2 = (b.max[k] - c.position[k]) / d[k];
+            lo = Math.max(lo, Math.min(t1, t2));
+            hi = Math.min(hi, Math.max(t1, t2));
+          }
+          if (hi >= lo) mid++;
+        }
+        const r = (x) => Math.round(x * 100) / 100;
+        return { pos: c.position.toArray().map(r), cx: behind ? null : r(n.x), cy: behind ? null : r(n.y), mid: mid / 100, gap: r(b.distanceToPoint(c.position)), room: v.roomAtCamera?.()?.ri.room.name ?? null };
+      });
+    const L = (a, z) => ['回す', () => drag(page, P(...a), P(...z))];
+    const Rt = (a, z) => ['ずらす', () => drag(page, P(...a), P(...z), 'right')];
+    const In = (a, n) => ['寄る', () => wheel(page, P(...a), -100, n)];
+    const Out = (a, n) => ['引く', () => wheel(page, P(...a), 100, n)];
+    const seqs = {
+      '寄る→回す': [In([0.75, 0.65], 6), L([0.4, 0.5], [0.7, 0.5]), L([0.5, 0.6], [0.5, 0.25]), L([0.6, 0.4], [0.2, 0.6])],
+      '寄る→ずらす': [In([0.3, 0.4], 6), Rt([0.5, 0.5], [0.1, 0.9]), Rt([0.5, 0.5], [0.1, 0.9]), Rt([0.5, 0.5], [0.9, 0.2])],
+      '回す→寄る→ずらす': [L([0.5, 0.6], [0.5, 0.05]), In([0.7, 0.3], 5), In([0.3, 0.7], 5), Rt([0.5, 0.5], [0.85, 0.85]), L([0.3, 0.5], [0.7, 0.3]), L([0.5, 0.3], [0.5, 0.8])],
+      でたらめ: Array.from({ length: Math.min(18, STEPS) }, () => {
+        const k = rnd();
+        const a = [0.1 + rnd() * 0.8, 0.1 + rnd() * 0.8];
+        const z = [0.05 + rnd() * 0.9, 0.05 + rnd() * 0.9];
+        return k < 0.5 ? L(a, z) : k < 0.75 ? Rt(a, z) : k < 0.9 ? In(a, 5) : Out(a, 8);
+      }),
+    };
+    for (const [name, acts] of Object.entries(seqs)) {
+      await page.evaluate((h) => {
+        const v = window.__view.viewer;
+        v.setNavMode('orbit');
+        v.camera.position.fromArray(h.p);
+        v.controls.target.fromArray(h.t);
+        v.camera.lookAt(v.controls.target);
+        v.controls.update();
+      }, wideHome);
+      await settle(page, 4000);
+      let n = 0;
+      for (const [what, act] of acts) {
+        n++;
+        await act();
+        const s = await wideState();
+        // 壁を抜けて部屋に降りたあとは、室内の決まり（その場の見回し）
+        const ok = !!s.room || (s.cx != null && Math.abs(s.cx) <= 0.6 && Math.abs(s.cy) <= 0.6);
+        await note(`日照の決まり ${name} ${n}: ${what}`, ok ? [] : ['建物が画面のまん中あたりに無い'], s);
+      }
+      await shot(page, path.join(dir, `wide_${name.replace(/→/g, '-')}.jpg`));
+    }
+    await page.evaluate(() => (window.__view.viewer.wideOrbit = false));
   } catch (e) {
     issues.push('点検が途中で止まった: ' + String(e).slice(0, 200));
   }

@@ -8,9 +8,15 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
   ORBIT_RULES,
   OrbitGuide,
+  ROOM_LOOK,
   allowedMove,
+  awayFromWalls,
   backLift,
   boxInView,
+  canLand,
+  lookPitch,
+  offCenter,
+  zoomClear,
   centerOn,
   choosePivot,
   fitView,
@@ -26,10 +32,15 @@ import {
   pullBack,
   scopeFor,
   stayOutside,
+  holdOff,
+  tooClose,
+  tooLow,
+  elevationFromHome,
   wheelMove,
   zoomAim,
   type OrbitEnv,
 } from '../src/scene/orbitRules';
+import { DISTANT_RADIUS, outsideDistantBand } from '../src/scene/distant';
 
 const DEG = Math.PI / 180;
 const house = () => new THREE.Box3(new THREE.Vector3(-5, 0, -4), new THREE.Vector3(5, 6, 4));
@@ -652,12 +663,14 @@ describe('ずらす・寄る・引く', () => {
     // 壁のすぐ前まで寄っている（家のまん中は画面の外）: 2
     const near = new THREE.Vector3(4, 1.5, 5);
     expect(lv(near, new THREE.Vector3(4, 1.5, 4))).toBe(2);
-    // 周辺まで見る画面（日照）で建物へ寄っていくときは、画面のまん中が建物に当たっていれば 3（建物の角まで寄れる）
+    // 周辺まで見る画面（日照）は、寄るときも建物のまん中で数える（まん中が中央 50% の外なら 3 ではない）
     const wide = scopeFor(house(), lot, true);
-    expect(keepLevel(wide, 'zoom', near, q(near, new THREE.Vector3(4, 1.5, 4)), 45, 16 / 9)).toBe(3);
-    // 寄る・引くは、家と敷地が画面のどこかにあればよい（庭へ寄れる）
+    expect(keepLevel(wide, 'zoom', near, q(near, new THREE.Vector3(4, 1.5, 4)), 45, 16 / 9)).toBeLessThan(3);
+    // 寄る・引く: 家が画面のどこかに写っていれば 2、家を背にして庭を見ている（敷地だけ写っている）なら 1
     const garden = new THREE.Vector3(7, 0, 6);
-    expect(keepLevel(scope(), 'zoom', new THREE.Vector3(12, 3, 10), q(new THREE.Vector3(12, 3, 10), garden), 45, 16 / 9)).toBe(1);
+    expect(keepLevel(scope(), 'zoom', new THREE.Vector3(12, 3, 10), q(new THREE.Vector3(12, 3, 10), garden), 45, 16 / 9)).toBe(2);
+    const back = new THREE.Vector3(5.5, 1.6, 0);
+    expect(keepLevel(scope(), 'zoom', back, q(back, new THREE.Vector3(8, 0, 0)), 45, 16 / 9)).toBe(1);
   });
   it('家が画面の端に残るだけの視点からずらしても、家を画面の外へは出せない', () => {
     const pos = new THREE.Vector3(0, 3, 30);
@@ -1015,5 +1028,544 @@ describe('引くとき、カメラの高さを下げない', () => {
     expect(backLift(fwd.clone().multiplyScalar(2), q)).toBe(0); // 寄る
     const down = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.5, 0, 0)); // 見下ろしている
     expect(backLift(new THREE.Vector3(0, 0, 1).applyQuaternion(down).multiplyScalar(3), down)).toBe(0);
+  });
+});
+
+describe('操作の順で抜け道ができない（2 回目の直し）', () => {
+  const C = new THREE.Vector3(0, 3, 0);
+  const wide = () => scopeFor(house(), lot, true);
+  /** 日照の画面の「良い絵」: 建物のまん中が画面の中央 50% にある */
+  const good = (cam: THREE.PerspectiveCamera, tol = 0.04) => pointInView(C, cam.position, cam.quaternion, cam.fov, cam.aspect, ORBIT_RULES.centerKeepWide + tol);
+  /** カーソルの下の点 to へ向かって step (m) 寄る 1 コマ（- で引く） */
+  const zoomTo = (r: ReturnType<typeof rig>, to: THREE.Vector3, step: number) => r.frame(0, 0, to.clone().sub(r.camera.position).normalize().multiplyScalar(step));
+  const panBy = (r: ReturnType<typeof rig>, x: number, y: number) => r.frame(0, 0, new THREE.Vector3(x, y, 0).applyQuaternion(r.camera.quaternion));
+
+  it('offCenter: 建物のまん中が画面のどこにあるか（0 = まん中、1 = 画面の縁）', () => {
+    const q = new THREE.Quaternion();
+    expect(offCenter(C, new THREE.Vector3(0, 3, 30), q, 45, 16 / 9)).toBeCloseTo(0, 6);
+    // 画面の右の縁（横の画角の端）で 1、上の縁で 1
+    const t = Math.tan(22.5 * DEG) * 30;
+    expect(offCenter(new THREE.Vector3(t * (16 / 9), 3, 0), new THREE.Vector3(0, 3, 30), q, 45, 16 / 9)).toBeCloseTo(1, 6);
+    expect(offCenter(new THREE.Vector3(0, 3 + t, 0), new THREE.Vector3(0, 3, 30), q, 45, 16 / 9)).toBeCloseTo(1, 6);
+    expect(offCenter(new THREE.Vector3(t * (16 / 9) * 0.5, 3 - t * 0.2, 0), new THREE.Vector3(0, 3, 30), q, 45, 16 / 9)).toBeCloseTo(0.5, 6);
+    expect(offCenter(C, new THREE.Vector3(0, 3, -30), q, 45, 16 / 9)).toBe(Infinity);
+  });
+
+  it('keepLevel（日照）: 回す・ずらすと寄る・引くが同じ決まり。まん中から外れると 2〜3 の間で、外れるほど小さい', () => {
+    const sc = wide();
+    const q = (pos: THREE.Vector3, to: THREE.Vector3) => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(pos, to, new THREE.Vector3(0, 1, 0)));
+    const pos = new THREE.Vector3(0, 20, 40);
+    for (const to of [C, new THREE.Vector3(10, 3, 0), new THREE.Vector3(18, 3, 0), new THREE.Vector3(24, 3, 0), new THREE.Vector3(80, 3, 0)]) {
+      expect(keepLevel(sc, 'zoom', pos, q(pos, to), 45, 16 / 9)).toBe(keepLevel(sc, 'move', pos, q(pos, to), 45, 16 / 9));
+    }
+    expect(keepLevel(sc, 'move', pos, q(pos, C), 45, 16 / 9)).toBe(3);
+    const a = keepLevel(sc, 'move', pos, q(pos, new THREE.Vector3(18, 3, 0)), 45, 16 / 9);
+    const b = keepLevel(sc, 'move', pos, q(pos, new THREE.Vector3(24, 3, 0)), 45, 16 / 9);
+    expect(a).toBeLessThan(3);
+    expect(a).toBeGreaterThan(b);
+    expect(b).toBeGreaterThan(2);
+    expect(keepLevel(sc, 'move', pos, q(pos, new THREE.Vector3(80, 3, 0)), 45, 16 / 9)).toBe(0);
+    // 壁の前まで寄っていて、画面のまん中は建物に当たっているが、建物のまん中は画面の中央 50% の外: 3 ではない
+    // （寄るときだけ緩めると、そのあとの回す・ずらすで建物が端へ出ていく）
+    const near = new THREE.Vector3(3.5, 1.5, 7);
+    expect(new THREE.Ray(near, new THREE.Vector3(0, 0, -1)).intersectsBox(house())).toBe(true);
+    expect(pointInView(C, near, new THREE.Quaternion(), 45, 16 / 9, 0.5)).toBe(false);
+    for (const kind of ['move', 'zoom'] as const) expect(keepLevel(sc, kind, near, new THREE.Quaternion(), 45, 16 / 9)).toBeLessThan(3);
+  });
+
+  it('日照: 寄る→ずらす。まわりの家へ寄りきってからずらしても、建物は画面のまん中あたりに残る', () => {
+    const r = rig(new THREE.Vector3(20, 30, 40), C, { scope: wide });
+    r.guide.gestureStart();
+    // 画面の端のほう（まわりの家の足元）へ 60 コマ寄る
+    const far = new THREE.Vector3(-30, 0, -10);
+    for (let i = 0; i < 60; i++) {
+      zoomTo(r, far, 1.2);
+      expect(good(r.camera)).toBe(true);
+    }
+    r.guide.gestureEnd();
+    // そこから、右・上・左下へずらす
+    for (const [x, y] of [
+      [1.5, 0],
+      [0, 1.5],
+      [-1.2, -1.2],
+    ]) {
+      r.guide.gestureStart();
+      for (let i = 0; i < 80; i++) {
+        panBy(r, x, y);
+        expect(good(r.camera)).toBe(true);
+      }
+      r.guide.gestureEnd();
+    }
+  });
+
+  it('日照: 寄る→回す。寄ってから、まわりの家を軸に大きく回しても、建物は画面のまん中あたりに残る', () => {
+    const r = rig(new THREE.Vector3(20, 30, 40), C, { scope: wide });
+    r.guide.gestureStart();
+    for (let i = 0; i < 50; i++) zoomTo(r, new THREE.Vector3(25, 0, -15), 1.2);
+    r.guide.gestureEnd();
+    expect(good(r.camera)).toBe(true);
+    for (const [yaw, pitch, pivot] of [
+      [0.03, 0, new THREE.Vector3(40, 0, 10)],
+      [0, -0.02, new THREE.Vector3(-30, 0, 20)],
+      [-0.03, 0.01, new THREE.Vector3(10, 0, 30)],
+    ] as [number, number, THREE.Vector3][]) {
+      r.guide.gestureStart();
+      r.guide.beginRotate(pivot);
+      for (let i = 0; i < 100; i++) {
+        r.frame(yaw, pitch);
+        expect(good(r.camera)).toBe(true);
+      }
+      r.guide.gestureEnd();
+    }
+  });
+
+  it('日照: 回す→寄る→ずらす。真上近くまで回してから寄り、ずらしても、建物は画面のまん中あたりに残る', () => {
+    const r = rig(new THREE.Vector3(20, 30, 40), C, { scope: wide });
+    r.guide.gestureStart();
+    r.guide.beginRotate(C.clone());
+    for (let i = 0; i < 80; i++) r.frame(0, -0.03);
+    r.guide.gestureEnd();
+    expect(orbitPolar(r.camera.position, r.controls.target)).toBeLessThan(10 * DEG);
+    r.guide.gestureStart();
+    for (let i = 0; i < 80; i++) {
+      zoomTo(r, new THREE.Vector3(14, 0, 9), 1);
+      expect(good(r.camera)).toBe(true);
+    }
+    r.guide.gestureEnd();
+    r.guide.gestureStart();
+    for (let i = 0; i < 80; i++) {
+      panBy(r, 1, 0.6);
+      expect(good(r.camera)).toBe(true);
+    }
+    r.guide.gestureEnd();
+    r.guide.gestureStart();
+    r.guide.beginRotate(new THREE.Vector3(20, 0, 20));
+    for (let i = 0; i < 80; i++) {
+      r.frame(0.03, 0.02);
+      expect(good(r.camera)).toBe(true);
+    }
+  });
+
+  it('日照: カーソルの方へ寄れなくなったら、残りは建物のまん中へ向かって寄る（止まったきりにしない）。引くときは建物を同じ所に置いたまま', () => {
+    const r = rig(new THREE.Vector3(20, 30, 40), C, { scope: wide });
+    r.guide.gestureStart();
+    const far = new THREE.Vector3(-30, 0, -10);
+    let prev = r.camera.position.distanceTo(C);
+    for (let i = 0; i < 30; i++) {
+      zoomTo(r, far, 1.2);
+      const d = r.camera.position.distanceTo(C);
+      // 毎コマ、建物へ近づいている
+      expect(d).toBeLessThan(prev - 0.3);
+      prev = d;
+    }
+    // まわりの家のほうへ流れていない（建物より、まわりの家の足元に近くなることはない）
+    expect(r.camera.position.distanceTo(C)).toBeLessThan(r.camera.position.distanceTo(far));
+    // 画面の右の端を指して引く: 建物のまん中は中央 50% のまま、遠ざかる
+    for (let i = 0; i < 30; i++) {
+      const at = r.camera.position.clone().add(new THREE.Vector3(0.9 * Math.tan(22.5 * DEG) * (16 / 9), 0, -1).applyQuaternion(r.camera.quaternion).multiplyScalar(20));
+      zoomTo(r, at, -2);
+      expect(good(r.camera, 1e-3)).toBe(true);
+    }
+    expect(r.camera.position.distanceTo(C)).toBeGreaterThan(prev + 30);
+  });
+
+  it('日照: 建物のすぐそばで、建物のまん中が画面の外にある構図（プログラムが置いた視点）からも引ける。引くたびに建物のほうへ向き直り、全体が見える', () => {
+    // 屋根のすぐ上から、建物の端を見下ろしている
+    const r = rig(new THREE.Vector3(3.5, 12, 3), new THREE.Vector3(3.5, 6, 2.5), { scope: wide });
+    expect(pointInView(C, r.camera.position, r.camera.quaternion, 45, 16 / 9, 0.5)).toBe(false);
+    r.guide.gestureStart();
+    const far0 = r.camera.position.distanceTo(C);
+    for (let i = 0; i < 12; i++) {
+      const before = offCenter(C, r.camera.position, r.camera.quaternion, 45, 16 / 9);
+      r.frame(0, 0, new THREE.Vector3(0, 0, 1).applyQuaternion(r.camera.quaternion).multiplyScalar(1.5));
+      // 引くたびに、建物のまん中は画面のまん中へ近づく（外へは出ない）
+      expect(offCenter(C, r.camera.position, r.camera.quaternion, 45, 16 / 9)).toBeLessThan(before + 1e-6);
+    }
+    expect(r.camera.position.distanceTo(C)).toBeGreaterThan(far0 + 10);
+    expect(pointInView(C, r.camera.position, r.camera.quaternion, 45, 16 / 9, 0.5)).toBe(true);
+  });
+
+  it('日照: 建物がまん中から外れた構図から始めても、それ以上は外へ出せない。まん中へ戻す向きには動かせる', () => {
+    // 建物のまん中が画面の右 8 割の所にある構図（プログラムが置いた視点）
+    const pos = new THREE.Vector3(0, 20, 40);
+    const r = rig(pos, new THREE.Vector3(-24, 3, 0), { scope: wide });
+    const off0 = offCenter(C, r.camera.position, r.camera.quaternion, 45, 16 / 9);
+    expect(off0).toBeGreaterThan(0.6);
+    expect(off0).toBeLessThan(0.85);
+    r.guide.gestureStart();
+    // 建物が右へ出ていく向き（カメラを左へ）にずらす: 動かない
+    for (let i = 0; i < 40; i++) panBy(r, -1.5, 0);
+    expect(offCenter(C, r.camera.position, r.camera.quaternion, 45, 16 / 9)).toBeLessThan(off0 + 1e-3);
+    // まわりの家を軸に回しても、外へは出ない
+    r.guide.gestureEnd();
+    r.guide.gestureStart();
+    r.guide.beginRotate(new THREE.Vector3(-40, 0, 10));
+    for (let i = 0; i < 100; i++) {
+      r.frame(0.03, 0);
+      expect(offCenter(C, r.camera.position, r.camera.quaternion, 45, 16 / 9)).toBeLessThan(off0 + 1e-3);
+    }
+    // 寄っても外へは出ない
+    r.guide.gestureEnd();
+    r.guide.gestureStart();
+    for (let i = 0; i < 40; i++) {
+      zoomTo(r, new THREE.Vector3(-30, 0, 0), 1);
+      expect(offCenter(C, r.camera.position, r.camera.quaternion, 45, 16 / 9)).toBeLessThan(off0 + 1e-3);
+    }
+    // 戻す向き（カメラを右へ）にはずらせて、まん中へ戻る
+    for (let i = 0; i < 40; i++) panBy(r, 1.5, 0);
+    expect(good(r.camera)).toBe(true);
+  });
+
+  it('日照: 限界ちょうどで止まった視点（建物のまん中が中央 50% の縁）からも、建物へ寄れる・引ける（止まったきりにならない）', () => {
+    for (const low of [false, true]) {
+      // low = 地面すれすれから見上げている（引くとカメラの高さを保つので、建物のまん中は画面の中で下がる）
+      const r = low ? rig(new THREE.Vector3(-14, 0.3, 12), C, { scope: wide }) : rig(new THREE.Vector3(20, 30, 40), C, { scope: wide });
+      r.guide.gestureStart();
+      // 建物が中央 50% の縁に来るまでずらす
+      for (let i = 0; i < 80; i++) panBy(r, low ? 0.3 : 1.5, low ? 0 : 1);
+      r.guide.gestureEnd();
+      expect(good(r.camera)).toBe(true);
+      expect(offCenter(C, r.camera.position, r.camera.quaternion, 45, 16 / 9)).toBeGreaterThan(0.45);
+      // 計算の誤差ぶん、縁のわずか外へ出たことにする
+      const right = new THREE.Vector3(1, 0, 0).applyQuaternion(r.camera.quaternion);
+      const sgn = Math.sign(ndc(r.camera, C).x) || 1;
+      r.camera.position.addScaledVector(right, -sgn * 0.01);
+      r.controls.target.addScaledVector(right, -sgn * 0.01);
+      r.guide.sync();
+      // 画面の反対の端を指して寄る: カーソルの方へは進めないが、建物へ向かって寄っていく
+      r.guide.gestureStart();
+      const far0 = r.camera.position.distanceTo(C);
+      const edge = () => r.camera.position.clone().add(new THREE.Vector3(-sgn * 0.8 * Math.tan(22.5 * DEG) * (16 / 9), -0.2, -1).applyQuaternion(r.camera.quaternion).multiplyScalar(20));
+      for (let i = 0; i < 10; i++) zoomTo(r, edge(), 0.5);
+      expect(r.camera.position.distanceTo(C)).toBeLessThan(far0 - 2);
+      expect(good(r.camera)).toBe(true);
+      // 画面のまん中を指して 20 回引く: 引けて、建物は中央 50% のまま
+      const far1 = r.camera.position.distanceTo(C);
+      for (let i = 0; i < 20; i++) {
+        r.frame(0, 0, new THREE.Vector3(0, 0, 1).applyQuaternion(r.camera.quaternion).multiplyScalar(2));
+        expect(good(r.camera, 1e-3)).toBe(true);
+      }
+      expect(r.camera.position.distanceTo(C)).toBeGreaterThan(far1 + 25);
+      // 引いてもカメラは下がらない
+      expect(r.camera.position.y).toBeGreaterThan(low ? 0.29 : 30);
+    }
+  });
+
+  it('日照: 建物の 6m 手前より近くへは、寄れない・ずらせない・回り込めない（屋根の板だけ・壁の塗りだけの絵にしない）。離れる向きは止めない', () => {
+    const sc = wide();
+    expect(sc.standOff).toBeCloseTo(6, 6);
+    expect(scope().standOff).toBe(0);
+    expect(tooClose(sc, new THREE.Vector3(0, 3, 20), new THREE.Vector3(0, 3, 9.9))).toBe(true);
+    expect(tooClose(sc, new THREE.Vector3(0, 3, 20), new THREE.Vector3(0, 3, 10.1))).toBe(false);
+    // すでに近くに居る（置いた構図）: 離れる動きは止めない。近づく動きは止める
+    expect(tooClose(sc, new THREE.Vector3(0, 3, 6), new THREE.Vector3(0, 3, 8))).toBe(false);
+    expect(tooClose(sc, new THREE.Vector3(0, 3, 6), new THREE.Vector3(0, 3, 5.5))).toBe(true);
+    // ふつうの画面には無い決まり（壁の 1.5m 手前まで寄れる）
+    expect(tooClose(scope(), new THREE.Vector3(0, 3, 20), new THREE.Vector3(0, 3, 6))).toBe(false);
+    const gap = (cam: THREE.PerspectiveCamera) => house().distanceToPoint(cam.position);
+    // 寄りきる
+    const r = rig(new THREE.Vector3(20, 30, 40), C, { scope: wide });
+    r.guide.gestureStart();
+    for (let i = 0; i < 120; i++) zoomTo(r, C, 1);
+    expect(gap(r.camera)).toBeGreaterThan(5.9);
+    expect(gap(r.camera)).toBeLessThan(7);
+    r.guide.gestureEnd();
+    // そこから、建物の角を軸に回す: 距離を保って建物のまわりを滑る（固まらない・近づかない）
+    r.guide.gestureStart();
+    r.guide.beginRotate(new THREE.Vector3(5, 0, 4));
+    let turned = 0;
+    for (let i = 0; i < 150; i++) {
+      const p = r.camera.position.clone();
+      r.frame(0.03, i % 2 ? 0.02 : -0.01);
+      turned += r.camera.position.distanceTo(p);
+      expect(gap(r.camera)).toBeGreaterThan(5.9);
+      expect(good(r.camera)).toBe(true);
+    }
+    expect(turned).toBeGreaterThan(20);
+    r.guide.gestureEnd();
+    // holdOff: 近づきすぎる動きは、動かす前の距離（6m より遠ければ 6m）まで、家のまん中から離れる向きへ押し戻す
+    const sc6 = wide();
+    const push = holdOff(sc6, new THREE.Vector3(0, 3, 20), new THREE.Vector3(0, 3, 7), C)!;
+    expect(push.z).toBeCloseTo(3, 4);
+    expect(Math.abs(push.x) + Math.abs(push.y)).toBeLessThan(1e-9);
+    expect(holdOff(sc6, new THREE.Vector3(0, 3, 20), new THREE.Vector3(1, 3, 12), C)!.length()).toBe(0);
+    expect(holdOff(sc6, new THREE.Vector3(0, 3, 9), new THREE.Vector3(0, 3, 7), C)!.z).toBeCloseTo(2, 4);
+    // 家のまん中・動かした先・押し戻した先が一直線（家のまん中は画面の同じ所に留まる）
+    const p1 = new THREE.Vector3(7, 5, 7);
+    const radial = holdOff(sc6, new THREE.Vector3(0, 3, 20), p1, C)!;
+    expect(house().distanceToPoint(p1.clone().add(radial))).toBeGreaterThan(6 - 1e-3);
+    expect(house().distanceToPoint(p1.clone().add(radial))).toBeLessThan(6.3);
+    expect(radial.clone().normalize().dot(p1.clone().sub(C).normalize())).toBeCloseTo(1, 6);
+    r.guide.gestureStart();
+    for (let i = 0; i < 60; i++) {
+      panBy(r, 0.5, -0.5);
+      expect(gap(r.camera)).toBeGreaterThan(5.9);
+    }
+  });
+
+  it('日照: 建物の 6m 手前まで寄ってから回すと、距離を保って建物のまわりをひと回りできる（角で固まらない・全体の視点へ飛ばない）', () => {
+    for (const pivot of [C.clone(), new THREE.Vector3(0, 3, 4), new THREE.Vector3(0, 0, -30)]) {
+      const r = rig(new THREE.Vector3(0, 6, 10), C, { scope: wide });
+      expect(house().distanceToPoint(r.camera.position)).toBeCloseTo(6, 6);
+      r.guide.gestureStart();
+      r.guide.beginRotate(pivot);
+      let around = 0;
+      let prev = Math.atan2(r.camera.position.x, r.camera.position.z);
+      for (let i = 0; i < 260; i++) {
+        r.frame(0.03, 0);
+        const a = Math.atan2(r.camera.position.x, r.camera.position.z);
+        around += Math.abs(Math.atan2(Math.sin(a - prev), Math.cos(a - prev)));
+        prev = a;
+        expect(house().distanceToPoint(r.camera.position)).toBeGreaterThan(5.9);
+        expect(good(r.camera)).toBe(true);
+      }
+      // 建物のまわりを半周以上
+      expect(around).toBeGreaterThan(Math.PI);
+      expect(r.guide.takeRescue()).toBe(false);
+    }
+  });
+
+  it('日照: 建物がまん中から大きく外れた構図（プログラムが置いた視点）から少し引くと、3 コマのうちに建物が中央 50% へ来る', () => {
+    const r = rig(new THREE.Vector3(0, 20, 60), new THREE.Vector3(-34, 3, 0), { scope: wide });
+    expect(offCenter(C, r.camera.position, r.camera.quaternion, 45, 16 / 9)).toBeGreaterThan(0.7);
+    r.guide.gestureStart();
+    for (let i = 0; i < 3; i++) r.frame(0, 0, new THREE.Vector3(0, 0, 1).applyQuaternion(r.camera.quaternion));
+    expect(good(r.camera, 1e-3)).toBe(true);
+  });
+
+  it('日照: 画面の端を指して大きく引いても、そのコマのうちに建物は中央 50% へ戻る', () => {
+    const r = rig(new THREE.Vector3(20, 30, 40), C, { scope: wide });
+    r.guide.gestureStart();
+    for (let i = 0; i < 80; i++) panBy(r, 1.5, 1);
+    expect(offCenter(C, r.camera.position, r.camera.quaternion, 45, 16 / 9)).toBeGreaterThan(0.45);
+    const sgn = Math.sign(ndc(r.camera, C).x) || 1;
+    for (let i = 0; i < 12; i++) {
+      // 建物のある側の、画面の端を指して引く（画面の物はカーソルの所へ集まっていくので、建物は外へ動く）
+      const at = r.camera.position.clone().add(new THREE.Vector3(sgn * 0.97 * Math.tan(22.5 * DEG) * (16 / 9), 0, -1).applyQuaternion(r.camera.quaternion).multiplyScalar(20));
+      const far = r.camera.position.distanceTo(C);
+      zoomTo(r, at, -4);
+      expect(r.camera.position.distanceTo(C)).toBeGreaterThan(far + 2);
+      expect(good(r.camera, 1e-3)).toBe(true);
+    }
+  });
+
+  it('日照だけのツール: 地面すれすれまでは下げられない（水平より 12° 以上見下ろす）', () => {
+    const r = rig(new THREE.Vector3(20, 30, 40), C, { scope: wide, maxPolar: () => ORBIT_RULES.maxPolarSun });
+    r.guide.gestureStart();
+    r.guide.beginRotate(C.clone());
+    for (let i = 0; i < 200; i++) r.frame(0.01, 0.03);
+    const dir = r.camera.getWorldDirection(new THREE.Vector3());
+    expect(Math.asin(-dir.y) / DEG).toBeGreaterThan(11.9);
+    expect(Math.asin(-dir.y) / DEG).toBeLessThan(13);
+    expect(r.camera.position.y).toBeGreaterThan(8);
+  });
+
+  it('日照だけのツール: 建物を見上げるほど低い所へは下がらない（建物のまん中から見て 10° 以上。tooLow）', () => {
+    const low = () => ({ ...wide(), minElev: ORBIT_RULES.minElevSun });
+    expect(ORBIT_RULES.minElevSun / DEG).toBeCloseTo(10, 6);
+    const sc = low();
+    const at = (deg: number, far: number) => C.clone().add(new THREE.Vector3(0, Math.sin(deg * DEG), Math.cos(deg * DEG)).multiplyScalar(far));
+    expect(elevationFromHome(sc, at(25, 40)) / DEG).toBeCloseTo(25, 6);
+    // 10° より下へ下がる動きだけを止める。決まりの無い画面（本体の日照のステップ）では止めない
+    expect(tooLow(sc, at(25, 40), at(11, 40))).toBe(false);
+    expect(tooLow(sc, at(25, 40), at(9, 40))).toBe(true);
+    expect(tooLow(wide(), at(25, 40), at(2, 40))).toBe(false);
+    // すでに低い所に居るときは、上がる動き・同じ高さの動きは止めない
+    expect(tooLow(sc, at(4, 40), at(6, 40))).toBe(false);
+    expect(tooLow(sc, at(4, 40), at(3, 40))).toBe(true);
+    // ずらす: 画面の下向きへずらしても、10° の手前で止まる
+    const pos = at(14, 50);
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(pos, C, new THREE.Vector3(0, 1, 0)));
+    const down = new THREE.Vector3(0, -1, 0).applyQuaternion(q).multiplyScalar(12);
+    const s = allowedMove(pos, down, q, 45, 16 / 9, sc);
+    expect(s).toBeLessThan(0.5);
+    expect(elevationFromHome(sc, pos.clone().addScaledVector(down, s)) / DEG).toBeGreaterThan(9.99);
+    // 回す: 建物から離れた所（周辺の建物）を軸にして下へ回しきっても、低い所へ回り込まない
+    for (const pv of [new THREE.Vector3(30, 0, 30), new THREE.Vector3(-25, 6, 20), C.clone()]) {
+      const r = rig(new THREE.Vector3(20, 45, 40), C, { scope: low, maxPolar: () => ORBIT_RULES.maxPolarSun });
+      // 建物を画面の上のほうへ置いてから回す（見下ろしの角度の決まりだけでは、ここから低い所へ回り込める）
+      r.guide.gestureStart();
+      for (let i = 0; i < 80; i++) panBy(r, 0, -1.5);
+      expect(ndc(r.camera, C).y).toBeGreaterThan(0.4);
+      r.guide.gestureEnd();
+      r.guide.gestureStart();
+      r.guide.beginRotate(pv);
+      for (let i = 0; i < 240; i++) {
+        r.frame(i % 3 ? 0.02 : -0.01, 0.03);
+        expect(elevationFromHome(sc, r.camera.position) / DEG).toBeGreaterThan(9.9);
+      }
+      expect(good(r.camera, 1e-3)).toBe(true);
+    }
+  });
+
+  it('外観: 真上から見下ろしたまま庭へ寄っても、家が画面から出る手前で止まる（芝と舗装だけの絵にしない）', () => {
+    const sc = scope();
+    const pos = new THREE.Vector3(0, 60, 0.5);
+    const q = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(pos, new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 1, 0)));
+    // 敷地の隅の芝へ向かって寄る
+    const d = new THREE.Vector3(7.5, 0, 6.5).sub(pos);
+    d.multiplyScalar((d.length() - 5) / d.length());
+    const s = allowedMove(pos, d, q, 45, 16 / 9, sc, 'zoom');
+    expect(s).toBeLessThan(1);
+    expect(s).toBeGreaterThan(0.3);
+    const at = pos.clone().addScaledVector(d, s);
+    // 止まった所でも、家は画面のまん中あたり（中央 25%）に掛かっている（端に壁の付け根が細く残るだけ、にはしない）
+    expect(boxInView(house(), at, q, 45, 16 / 9, ORBIT_RULES.keepCenter + 1e-3)).toBe(true);
+    expect(keepLevel(sc, 'zoom', pos, q, 45, 16 / 9)).toBe(3);
+    expect(keepLevel(sc, 'zoom', pos.clone().addScaledVector(d, Math.min(1, s + 0.1)), q, 45, 16 / 9)).toBeLessThan(3);
+    // 引くのは、家がまん中あたりから外れても止めない（家が画面に残っていればよい）
+    const out = d.clone().multiplyScalar(-0.5);
+    let off = new THREE.Vector3();
+    for (let x = 1; x < 80 && keepLevel(sc, 'zoom', at.clone().add(out).add(off), q, 45, 16 / 9) === 3; x++) off = new THREE.Vector3(x, 0, 0);
+    expect(keepLevel(sc, 'zoom', at.clone().add(out).add(off), q, 45, 16 / 9)).toBe(2);
+    expect(allowedMove(at, out.clone().add(off), q, 45, 16 / 9, sc, 'zoom')).toBe(1);
+    // 家へ向かって寄るのは止めない
+    expect(allowedMove(pos, new THREE.Vector3(0, -40, 0), q, 45, 16 / 9, sc, 'zoom')).toBe(1);
+    // 家を背にして庭を見ているとき（家は初めから画面に無い）は、庭へ寄れる
+    const eye = new THREE.Vector3(5.5, 1.6, 0);
+    const qe = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(eye, new THREE.Vector3(8, 0.5, 0), new THREE.Vector3(0, 1, 0)));
+    expect(allowedMove(eye, new THREE.Vector3(1.2, -0.4, 0), qe, 45, 16 / 9, sc, 'zoom')).toBe(1);
+  });
+
+  it('外観: 家のすぐそばでは、箱の角ではなく形そのものがまん中あたりに写っている所まで寄る（舗装と壁の付け根だけの絵にしない）', () => {
+    // 形は箱の左半分だけ（L 字の家・下屋のある家の想定）。まん中あたりの視線 5×5 本のうち、形に当たる割合を返す
+    const shape = new THREE.Box3(new THREE.Vector3(-5, 0, -4), new THREE.Vector3(0, 6, 4));
+    let asked: (boolean | undefined)[] = [];
+    const sees = (pos: THREE.Vector3, quat: THREE.Quaternion, spread: number, houseOnly?: boolean) => {
+      asked.push(houseOnly);
+      let n = 0;
+      const t = Math.tan(22.5 * DEG) * spread;
+      for (let i = 0; i < 25; i++) {
+        const d = new THREE.Vector3(((i % 5) / 2 - 1) * t * (16 / 9), (Math.floor(i / 5) / 2 - 1) * t, -1).normalize().applyQuaternion(quat);
+        if (new THREE.Ray(pos, d).intersectsBox(shape)) n++;
+      }
+      return n / 25;
+    };
+    const from = new THREE.Vector3(0, 40, 0.5);
+    // 箱の右の端（形の無い側）の地面へ向かって、真上から寄る
+    const d = new THREE.Vector3(4.5, 0, 0).sub(from).multiplyScalar(0.75);
+    const plain = rig(from, new THREE.Vector3(0, 0, 0));
+    const shaped = rig(from, new THREE.Vector3(0, 0, 0), { sees });
+    const s0 = plain.guide.limitMove(d);
+    const s1 = shaped.guide.limitMove(d);
+    // 寄るときは、敷地の地面を数えない（家の形だけ）
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((x) => x === true)).toBe(true);
+    asked = [];
+    expect(s1).toBeLessThan(s0 - 0.05);
+    expect(s1).toBeGreaterThan(0.3);
+    const at = from.clone().addScaledVector(d, s1);
+    // 止まるのは、家のすぐそば（家の大きさの半分より近く）へ入る手前。形がまん中あたりに半分以上写っていれば、その先へも寄れる
+    const half = house().getSize(new THREE.Vector3()).length() / 2;
+    const ok = (p: THREE.Vector3, q: THREE.Quaternion) => house().distanceToPoint(p) >= half - 0.05 || sees(p, q, ORBIT_RULES.sightSpread) >= ORBIT_RULES.sightShare;
+    expect(ok(at, shaped.camera.quaternion)).toBe(true);
+    expect(house().distanceToPoint(at)).toBeLessThan(half + 0.5);
+    // 箱だけで数えると、形がまん中あたりに半分も写っていないまま、家のすぐそばまで寄ってしまう
+    expect(ok(from.clone().addScaledVector(d, s0), plain.camera.quaternion)).toBe(false);
+    // 形へ向かって寄るのは止めない。引くのも止めない
+    expect(shaped.guide.limitMove(new THREE.Vector3(-2.5, 6, 0).sub(from).multiplyScalar(0.8))).toBe(1);
+    shaped.camera.position.copy(at);
+    shaped.camera.updateMatrixWorld(true);
+    expect(shaped.guide.limitMove(new THREE.Vector3(6, 14, 0))).toBe(1);
+  });
+
+  it('外観: 真上に近い向きでは、ずらす・回すでも家を画面から出せない（敷地の地面だけの絵にしない）。目の高さでは庭を眺められる', () => {
+    expect(ORBIT_RULES.steepLook / DEG).toBeCloseTo(45, 6);
+    // 視線 5×5 本のうち、家の形（箱の左寄りだけの想定。houseOnly でなければ敷地の地面も）に当たる割合
+    const shape = new THREE.Box3(new THREE.Vector3(-5, 0, -4), new THREE.Vector3(-2, 6, 4));
+    const asked: boolean[] = [];
+    const sees = (pos: THREE.Vector3, quat: THREE.Quaternion, spread: number, houseOnly?: boolean) => {
+      asked.push(!!houseOnly);
+      let n = 0;
+      const t = Math.tan(22.5 * DEG) * spread;
+      for (let i = 0; i < 25; i++) {
+        const d = new THREE.Vector3(((i % 5) / 2 - 1) * t * (16 / 9), (Math.floor(i / 5) / 2 - 1) * t, -1).normalize().applyQuaternion(quat);
+        if (new THREE.Ray(pos, d).intersectsBox(shape)) n++;
+        else if (!houseOnly && d.y < -1e-3) {
+          const k = -pos.y / d.y;
+          // 敷地の地面（奥行きのある敷地の想定）
+          if (Math.abs(pos.x + d.x * k) <= 20 && Math.abs(pos.z + d.z * k) <= 20) n++;
+        }
+      }
+      return n / 25;
+    };
+    // 家の屋根の 6m 上から真下を見ている（家の形は画面の左寄りに写っている）。形から離れる向きへずらし続ける
+    const away = new THREE.Vector3(0.4, 0, 0);
+    const top = rig(new THREE.Vector3(3.5, 12, 0.3), new THREE.Vector3(3.5, 0, 0), { sees });
+    expect(sees(top.camera.position, top.camera.quaternion, ORBIT_RULES.viewShrink, true)).toBeGreaterThan(0);
+    top.guide.gestureStart();
+    for (let i = 0; i < 30; i++) top.frame(0, 0, away);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.some((x) => x)).toBe(true);
+    // 家は画面に残る
+    expect(sees(top.camera.position, top.camera.quaternion, ORBIT_RULES.viewShrink, true)).toBeGreaterThan(0);
+    // 敷地の地面を数えると（これまでの数え方）、箱の角が画面に掛かっているだけで、家の形は画面から出て、敷地の地面だけの絵になる
+    const loose = rig(new THREE.Vector3(3.5, 12, 0.3), new THREE.Vector3(3.5, 0, 0), { sees: (p, q, sp) => sees(p, q, sp, false) });
+    loose.guide.gestureStart();
+    for (let i = 0; i < 30; i++) loose.frame(0, 0, away);
+    expect(sees(loose.camera.position, loose.camera.quaternion, ORBIT_RULES.viewShrink, true)).toBe(0);
+    expect(sees(loose.camera.position, loose.camera.quaternion, ORBIT_RULES.viewShrink, false)).toBeGreaterThan(0);
+    // 目の高さ（水平に近い向き）では、敷地の地面も数える（庭を眺める向きへ回せる）
+    asked.length = 0;
+    const eye = rig(new THREE.Vector3(0, 1.6, 9), new THREE.Vector3(0, 1.6, 0), { sees });
+    eye.guide.gestureStart();
+    eye.guide.beginRotate(new THREE.Vector3(0, 1.6, 4));
+    for (let i = 0; i < 10; i++) eye.frame(0.02, 0);
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((x) => !x)).toBe(true);
+  });
+
+  it('外から寄ると、壁の 1.5m 手前でいったん止まる。室内・輪切り模型は 0.35m 手前まで', () => {
+    expect(zoomClear(false)).toBeCloseTo(1.5, 6);
+    expect(zoomClear(true)).toBeCloseTo(0.35, 6);
+    const ctx = { blocked: false, passTo: null, backRoom: null, zoomSpeed: 1.2 };
+    // 6m 先の壁へ続けて寄る
+    let depth = 6;
+    for (let i = 0; i < 40; i++) depth -= wheelMove(-1, { ...ctx, depth, clear: zoomClear(false) });
+    expect(depth).toBeGreaterThan(1.39);
+    expect(depth).toBeLessThan(1.61);
+    depth = 6;
+    for (let i = 0; i < 40; i++) depth -= wheelMove(-1, { ...ctx, blocked: true, depth, clear: zoomClear(true) });
+    expect(depth).toBeGreaterThan(0.24);
+    expect(depth).toBeLessThan(0.46);
+  });
+
+  it('壁の向こうへ抜けて降りるのは 4㎡ 以上の部屋だけ。降りた所は壁際・隅から 0.9m 離す（狭ければ、壁と壁のまん中）', () => {
+    expect(canLand(3.9)).toBe(false);
+    expect(canLand(4)).toBe(true);
+    expect(canLand(13)).toBe(true);
+    // 抜けたばかり: 後ろの壁まで 0.35m、前は 3m 空いている → 0.55m 前へ
+    expect(awayFromWalls(3, 0.35)).toBeCloseTo(0.55, 6);
+    // 右の壁まで 0.4m、左は 2.5m → 左へ 0.5m
+    expect(awayFromWalls(0.4, 2.5)).toBeCloseTo(-0.5, 6);
+    // 奥行き 1.2m のバルコニー（前 0.85m・後ろ 0.35m）: まん中へ 0.25m
+    expect(awayFromWalls(0.85, 0.35)).toBeCloseTo(0.25, 6);
+    // どちらの壁からも離れている・壁が無い: 動かさない
+    expect(awayFromWalls(2, 1.5)).toBe(0);
+    expect(awayFromWalls(null, null)).toBe(0);
+    expect(awayFromWalls(null, 0.35)).toBeCloseTo(0.55, 6);
+  });
+
+  it('室内の見回しは、上 30°・下 40° まで。置いた構図がそれより上を向いていたら、その角度までは許す', () => {
+    expect(ROOM_LOOK.up / DEG).toBeCloseTo(30, 6);
+    expect(ROOM_LOOK.down / DEG).toBeCloseTo(40, 6);
+    expect(lookPitch(0, 2) / DEG).toBeCloseTo(30, 6);
+    expect(lookPitch(0, -2) / DEG).toBeCloseTo(-40, 6);
+    expect(lookPitch(10 * DEG, 5 * DEG) / DEG).toBeCloseTo(15, 6);
+    // 見上げ 50° の構図から: それ以上は上がらず、下へは動く
+    expect(lookPitch(50 * DEG, 0.2) / DEG).toBeCloseTo(50, 6);
+    expect(lookPitch(50 * DEG, -10 * DEG) / DEG).toBeCloseTo(40, 6);
+    // 歩くモードの限界を渡したとき
+    expect(lookPitch(0, 3, { up: 1.2, down: 1.2 })).toBeCloseTo(1.2, 6);
+  });
+});
+
+describe('遠景の木立の帯', () => {
+  it('カメラが帯の外に出たら描かない（低い目線で、帯が家の手前に立って家を隠さないように）', () => {
+    expect(DISTANT_RADIUS).toBe(90);
+    expect(outsideDistantBand({ x: 5, z: 40 }, 5, 4)).toBe(false);
+    expect(outsideDistantBand({ x: 5, z: 4 + 87.9 }, 5, 4)).toBe(false);
+    expect(outsideDistantBand({ x: 5, z: 4 + 88.1 }, 5, 4)).toBe(true);
+    expect(outsideDistantBand({ x: 8, z: 112 }, 5, 4)).toBe(true);
   });
 });

@@ -53,8 +53,19 @@ function treeLineTexture(): THREE.Texture {
   return tex;
 }
 
+/** 遠景の帯の半径 (m) */
+export const DISTANT_RADIUS = 90;
+
+/**
+ * カメラが遠景の帯の外（帯のすぐ内側 2m より外）に居るか。外から低い目線で見ると、木立の帯が家の手前に立って家を隠すので、
+ * そのあいだは帯を描かない（周辺の街並みまで見る日照の画面では、帯の外まで引ける）
+ */
+export function outsideDistantBand(cam: { x: number; z: number }, cx: number, cz: number, radius = DISTANT_RADIUS): boolean {
+  return Math.hypot(cam.x - cx, cam.z - cz) > radius - 2;
+}
+
 /** 敷地の中心 (cx, cz) を囲む遠景の帯 */
-export function distantTreeBand(cx: number, cz: number, radius = 90, height = 9): THREE.Mesh {
+export function distantTreeBand(cx: number, cz: number, radius = DISTANT_RADIUS, height = 9): THREE.Mesh {
   const geo = new THREE.CylinderGeometry(radius, radius, height, 96, 1, true);
   geo.translate(0, height / 2 - 0.3, 0);
   const uv = geo.attributes.uv as THREE.BufferAttribute;

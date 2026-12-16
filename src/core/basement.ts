@@ -36,6 +36,22 @@ export function basementWords(text: string): string {
   return text.replace(/(^|[^0-9０-９.,])(0|-[1-3]) ?階/g, (_m, pre: string, n: string) => `${pre}${floorName(parseInt(n, 10))}`);
 }
 
+/**
+ * 点検の結果（木造の点検・建築の点検・読み取りの点数の内訳）の文の「0階」を「地下1階」に直す。地下が無ければそのまま返す。
+ * 文の入っている欄（title・detail・reason・advice・notes）だけを見る
+ */
+export function basementIssueWords<T extends object>(model: { floors: Floor[] }, issues: T[]): T[] {
+  if (!hasBasement(model)) return issues;
+  for (const it of issues as Record<string, unknown>[]) {
+    for (const k of ['title', 'detail', 'reason', 'advice', 'note'] as const) {
+      const v = it[k];
+      if (typeof v === 'string') it[k] = basementWords(v);
+    }
+    if (Array.isArray(it.notes)) it.notes = it.notes.map((v) => (typeof v === 'string' ? basementWords(v) : v));
+  }
+  return issues;
+}
+
 /** 地下の階（上から: 地下 1 階、地下 2 階…） */
 export function basementFloors(model: { floors: Floor[] }): Floor[] {
   return model.floors.filter((f) => isBasementLevel(f.level)).sort((a, b) => b.level - a.level);
@@ -81,11 +97,10 @@ function shiftLevels(model: BuildingModel, delta: number): void {
     const next: NonNullable<BuildingModel['report']['areaTable']> = {};
     for (const [k, v] of Object.entries(at)) {
       const lv = Number(k);
+      // 階の番号でない欄（建築面積・延床・施工床）は、元の並びのまま写す（往復で同じ並びに戻る）
       if (Number.isFinite(lv)) next[lv + delta] = v as number;
+      else (next as Record<string, number>)[k] = v as number;
     }
-    if (at.build != null) next.build = at.build;
-    if (at.total != null) next.total = at.total;
-    if (at.const != null) next.const = at.const;
     model.report.areaTable = next;
   }
 }
@@ -98,6 +113,9 @@ export function markBasement(model: BuildingModel, level: number): boolean {
   const top = Math.max(...model.floors.map((f) => f.level));
   if (!model.floors.some((f) => f.level === level) || level >= top || level === 0) return false;
   const floor1 = groundFloorOf(model)?.elevation ?? 500;
+  // 立面図・3D から読んだ階高（1 階から上の順）: 地下になる階のぶんを外す（残すと、あとで旧 1 階の階高が新しい 1 階に当たる）
+  const sh = model.heights?.storyHeights;
+  if (sh && level >= 1) model.heights = { ...model.heights!, storyHeights: sh.slice(level) };
   shiftLevels(model, -level);
   const g = groundFloorOf(model);
   if (g) g.elevation = floor1;
@@ -112,6 +130,9 @@ export function clearBasement(model: BuildingModel): boolean {
   if (!hasBasement(model)) return false;
   const floor1 = groundFloorOf(model)?.elevation ?? 500;
   const low = Math.min(...model.floors.map((f) => f.level));
+  // 立面図・3D から読んだ階高（1 階から上の順）の前に、地上に戻る階の階高を足す
+  const sh = model.heights?.storyHeights;
+  if (sh) model.heights = { ...model.heights!, storyHeights: [...basementFloors(model).reverse().map((f) => f.height), ...sh] };
   shiftLevels(model, 1 - low);
   const fl = model.floors.slice().sort((a, b) => a.level - b.level);
   model.floors.splice(0, model.floors.length, ...fl);

@@ -297,7 +297,7 @@ export function heightsSourceLabel(model: BuildingModel): string {
     const d = describeElevationHeights({ storyHeights: hs.storyHeights ?? [], floor1: hs.floor1, maxHeight: hs.maxHeight, maxEave: hs.maxEave, roofPitch: hs.roofPitch });
     return `${hs.source === 'elevation' ? '立面図の寸法' : '設計の 3D データ'}${d ? `（${d}）` : ''}`;
   }
-  const f1 = model.floors.slice().sort((a, b) => a.level - b.level)[0];
+  const f1 = groundFloorOf(model);
   return `標準値の推定（1 階床 GL+${f1?.elevation ?? 500}・階高 ${f1?.height ?? 2900}）。立面図か 3D データがあれば正確になります`;
 }
 
@@ -1566,8 +1566,9 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
   const lowGround = Math.min(...floors.filter((f) => !isBasementLevel(f.level)).map((f) => f.level));
   const setBasement = (level: number, on: boolean) => {
     if (!(on ? markBasement(model, level) : clearBasement(model))) return;
-    toast(on ? `いちばん下の階を地下にしました（${model.floors.filter((f) => !isBasementLevel(f.level)).length} 階建て＋地下）。地下の階高は「方位・高さ」で確かめてください` : '地下の指定をやめました', 'ok');
+    // 画面の作り直し（onFix）が出す「読み取りを修正しました」のあとに出す（何が起きたかの文が上書きされない）
     onFix();
+    toast(on ? `いちばん下の階を地下にしました（${model.floors.filter((f) => !isBasementLevel(f.level)).length} 階建て＋地下）。地下の階高は「方位・高さ」で確かめてください` : '地下の指定をやめました', 'ok');
   };
   const floorChips =
     floors.length >= 2

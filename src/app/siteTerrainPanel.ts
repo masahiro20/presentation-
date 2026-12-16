@@ -14,6 +14,7 @@ import { RETAINING_LABEL, type BuildingModel, type PlanSide, type RetainingKind,
 import { PLAN_SIDES, planSideCompass, roadSideOf, siteExtentsMm } from '../core/siteLevels';
 import { DEFAULT_PAD_MM, parkingAtRoadOf, buildingBox, evalTerrain, glCandidates, presetSlope, presetTerrace, siteCorners, siteDepth, syncLevelsFromTerrain, terrainSummary, type Extents } from '../core/siteTerrain';
 import { terrainSectionSvg } from '../core/terrainSection';
+import { BASEMENT_APRON_DROP_MM, basementShape } from '../core/basement';
 import { openSurveyImport } from './surveyImportDialog';
 
 export interface SiteTerrainPanelOptions {
@@ -59,8 +60,11 @@ export function terrainCtx(model: BuildingModel): TerrainCtx | null {
 /** 平ら → 傾斜あり にしたときの最初の地形: 今の「道路との差」を道路側にも奥にも（平らなまま。数字を直して坂にする） */
 export function initialTerrain(model: BuildingModel, c: TerrainCtx): SiteTerrain {
   const lv = model.siteLevels;
-  const gl = -(lv?.roadMm ?? 0);
-  const pts = presetSlope(model, c.ext, c.roadSide, gl, gl);
+  // 地下階のある建物（低い側 = 道路の側）: 3D の雛形の傾斜地に合わせ、道路側は地下の床の前の高さ（±0）、奥は設計 GL から始める
+  const bs = lv?.roadMm == null ? basementShape(model) : null;
+  const rise = bs && bs.lowSide === c.roadSide ? -bs.floorMm + BASEMENT_APRON_DROP_MM : 0;
+  const gl = rise >= 300 ? rise : -(lv?.roadMm ?? 0);
+  const pts = presetSlope(model, c.ext, c.roadSide, rise >= 300 ? 0 : gl, gl);
   const roads: Partial<Record<PlanSide, [number, number]>> = {};
   for (const r of model.site?.roads ?? []) if (r.side !== c.roadSide) roads[r.side] = [0, 0];
   return { points: pts, glMm: gl, ...(Object.keys(roads).length ? { roads } : {}) };

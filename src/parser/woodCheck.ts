@@ -20,6 +20,7 @@ import { effectiveStair, effectiveStepCount, stairFrame, stairTreadDepth, wrapFl
 import { classifyRoomName } from './labels';
 import { mustSeparate } from './roomKnowledge';
 import { livingCheck } from './livingCheck';
+import { basementIssueWords, isBasementLevel } from '../core/basement';
 
 /** 平面図に赤で示す位置（階ごと）。線は壁の区間、矩形は部屋・階段・内側の空間 */
 export interface WoodMark {
@@ -232,6 +233,8 @@ export function woodCheck(model: BuildingModel): WoodIssue[] {
   for (let i = 1; i < floors.length; i++) {
     const up = floors[i];
     const lo = floors[i - 1];
+    // 地下（コンクリートの躯体）の上に載る 1 階は、木造の直下率の対象にしない
+    if (isBasementLevel(lo.level)) continue;
     let total = 0;
     let sup = 0;
     let extTotal = 0;
@@ -300,7 +303,7 @@ export function woodCheck(model: BuildingModel): WoodIssue[] {
   // (p) 張り出し（オーバーハング）の足元の柱: 上の階の外形の角が下の階の外形から出ているのに、下の階に柱が無い
   for (const up of model.floors) {
     const lo = model.floors.find((x) => x.level === up.level - 1);
-    if (!lo) continue;
+    if (!lo || isBasementLevel(lo.level)) continue;
     const bare = overhangPoints(lo, up).filter((o) => o.depth >= OVERHANG_POST_MIN && !hasPostNear(lo.posts, o.p));
     if (!bare.length) continue;
     const deep = bare.filter((o) => o.depth >= OVERHANG_POST_WARN);
@@ -322,6 +325,8 @@ export function woodCheck(model: BuildingModel): WoodIssue[] {
 
   // (d) 梁のスパン: 部屋の内側の矩形の短辺が 2 間（3,640）を超える
   for (const f of floors) {
+    // 地下（コンクリートの躯体）は、木造の梁のスパンの対象にしない
+    if (isBasementLevel(f.level)) continue;
     for (const r of f.rooms) {
       if (excludedFromFloorArea(r.type) || ['closet', 'storage', 'stairs'].includes(r.type)) continue;
       const inner = largestInnerRect(r.polygon, 5);
@@ -731,7 +736,7 @@ export function woodCheck(model: BuildingModel): WoodIssue[] {
     });
   }
   out.push(...livabilityChecks(model));
-  return out;
+  return basementIssueWords(model, out);
 }
 
 /**

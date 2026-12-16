@@ -21,6 +21,8 @@ const SOIL_KEY = 'cut.soil';
 /** 断面で、地下の床の下に見せるコンクリートの床版の色 */
 const SLAB_KEY = 'ext.basement';
 const SOIL_NAME = 'cut-soil';
+/** 外構の庭木のまとまりの名前（viewer.ts が付ける） */
+const TREES_NAME = 'trees';
 
 /** 切る面: 水平（この高さより上を取り除く）か、鉛直（n の向きの側を取り除く。d = 面上の点·n） */
 export type GroundCut = { y: number } | { nx: number; nz: number; d: number };
@@ -188,6 +190,12 @@ export function cutGround(group: THREE.Object3D, renderer: THREE.WebGLRenderer, 
     delete m.userData.uncutMaterial;
   });
   for (const x of clones) x.dispose();
+  for (const c of group.children) {
+    if (c.userData.cutHidden) {
+      c.visible = true;
+      delete c.userData.cutHidden;
+    }
+  }
   if (!cut || !shape || !site?.groundAt) {
     if (clones.size) renderer.localClippingEnabled = false;
     return;
@@ -215,6 +223,13 @@ export function cutGround(group: THREE.Object3D, renderer: THREE.WebGLRenderer, 
     m.material = Array.isArray(m.material) ? m.material.map(clipped) : clipped(m.material);
   });
   renderer.localClippingEnabled = true;
+  // 庭木は隠す（切ると幹だけが土の面から突き出し、輪郭の線が土の面に透けて見える）
+  for (const c of group.children) {
+    if (c.name === TREES_NAME && c.visible) {
+      c.visible = false;
+      c.userData.cutHidden = true;
+    }
+  }
   const mb = new MeshBuilder();
   buildSoilCut(mb, cut, shape, site);
   if (!mb.isEmpty()) {

@@ -22,6 +22,7 @@
  */
 import type { BuildingModel, Floor, Opening, Stair, Vec2, Wall } from './types';
 import { pointInPolygon } from './geometry';
+import { basementIssueWords } from './basement';
 import { effectiveStair, effectiveStepCount, lFlightWidth, stairFrame, stairTreadDepth, wrapFlights } from './stairs';
 
 export type BuildSeverity = 'critical' | 'confirm' | 'note';
@@ -409,7 +410,7 @@ export function buildCheck(model: BuildingModel): BuildIssue[] {
   checkFloors(model, out);
   checkElevationAgreement(model, out);
   const order: Record<BuildSeverity, number> = { critical: 0, confirm: 1, note: 2 };
-  return out.sort((a, b) => order[a.severity] - order[b.severity] || a.level - b.level || b.confidence - a.confidence);
+  return basementIssueWords(model, out.sort((a, b) => order[a.severity] - order[b.severity] || a.level - b.level || b.confidence - a.confidence));
 }
 
 export function summarizeBuildIssues(issues: BuildIssue[]): { critical: number; confirm: number; note: number; byKind: Record<string, number> } {

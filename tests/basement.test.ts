@@ -281,3 +281,57 @@ describe('地下と地面の取り合い', () => {
     expect(c.isEmpty()).toBe(true);
   });
 });
+
+describe('地下の階と、点検・敷地の断面図・読み込みの画面の文', () => {
+  const b = () => model([floor(0, -2400, 9100, 7280, [[2, 'shutter', 1000, 5000]]), floor(1, 500, 9100, 7280), floor(2, 3400, 9100, 7280)]);
+
+  it('敷地の断面図: 基礎は GL から 1 階の床まで（地下の床を 1 階の床と読んで、高さが負の四角を描かない）', async () => {
+    const { terrainSectionSvg } = await import('../src/core/terrainSection');
+    const m = b();
+    const ext = { minX: -3000, minY: -3000, maxX: 12100, maxY: 12000 };
+    m.siteLevels = { terrain: { glMm: 0, points: [{ x: -3000, y: -3000, mm: 0 }, { x: 12100, y: -3000, mm: 0 }, { x: 12100, y: 12000, mm: 0 }, { x: -3000, y: 12000, mm: 0 }] } } as BuildingModel['siteLevels'];
+    const svg = terrainSectionSvg(m, ext, 'bottom');
+    expect(svg).toBeTruthy();
+    const hs = [...svg!.matchAll(/height="(-?[\d.]+)"/g)].map((x) => +x[1]);
+    expect(hs.length).toBeGreaterThan(3);
+    expect(Math.min(...hs)).toBeGreaterThanOrEqual(0);
+    expect(svg).toContain('地下1階');
+  });
+
+  it('点検の文の「0階」は「地下1階」。地下（コンクリートの躯体）は、木造の直下率・張り出しの柱・梁のスパンの対象にしない', async () => {
+    const { woodCheck } = await import('../src/parser/woodCheck');
+    const { buildCheck } = await import('../src/core/buildCheck');
+    const { readingScore } = await import('../src/parser/readingScore');
+    const m = b();
+    // 1 階を地下より大きくする（地下が木造の下階なら、直下率・張り出しの警告が出る形）
+    m.floors[1] = floor(1, 500, 12740, 9100);
+    const wood = woodCheck(m);
+    const texts = [...wood.flatMap((i) => [i.title, i.detail]), ...buildCheck(m).flatMap((i) => [i.title, i.reason, i.advice]), ...readingScore(m).fixes.flatMap((f) => [f.title, f.detail]), ...readingScore(m).parts.map((p) => p.note)];
+    for (const t of texts) expect(t ?? '', t ?? '').not.toMatch(/(^|[^0-9.])0 ?階/);
+    // 1 階が地下より広いのは普通の形（部分的な地下）。読み違いの疑いにしない
+    expect(readingScore(m).fixes.some((f) => /より広く読めています/.test(f.title))).toBe(false);
+    expect(wood.filter((i) => /^(support|overhang-post|span)-/.test(i.id) && (i.level === 0 || i.id.endsWith('-1') || i.id.includes('-0-')))).toEqual([]);
+    // 地上の階どうしは今までどおり見る
+    const up = model([floor(1, 500, 9100, 7280), floor(2, 3400, 12740, 9100)]);
+    expect(woodCheck(up).some((i) => i.id.startsWith('overhang-post-'))).toBe(true);
+  });
+
+  it('ページの一覧の題: 地下の階は「地下1階」、地上だけなら今までどおり', async () => {
+    const { classifyPage } = await import('../src/parser/pageMap');
+    expect(classifyPage([], 0, [0, 1]).title).toBe('地下1階・1階 平面図');
+    expect(classifyPage([], 0, [1, 2]).title).toBe('1・2階 平面図');
+  });
+
+  it('「この階は地下」と立面図の階高: 地下になる階のぶんを外し、戻すと元どおり。面積表の並びも往復で変わらない', () => {
+    const m = model([floor(1, 500, 9100, 7280, [], 2700), floor(2, 3200, 9100, 7280, [], 2800), floor(3, 6000, 9100, 7280, [], 2600)]);
+    m.heights = { source: 'elevation', floor1: 500, storyHeights: [2700, 2800] };
+    m.report.areaTable = { total: 190, 1: 66, 2: 66, 3: 58, build: 70 } as BuildingModel['report']['areaTable'];
+    const before = JSON.stringify(m.report);
+    expect(markBasement(m, 1)).toBe(true);
+    expect(m.heights?.storyHeights).toEqual([2800]);
+    expect(m.report.areaTable?.[0]).toBe(66);
+    expect(clearBasement(m)).toBe(true);
+    expect(m.heights?.storyHeights).toEqual([2700, 2800]);
+    expect(JSON.stringify(m.report)).toBe(before);
+  });
+});

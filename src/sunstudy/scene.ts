@@ -151,6 +151,7 @@ export class StudyScene {
       scope: () => this.orbitScope,
       // 決まりの側が足す余裕（0.25m）と合わせて、今までどおり地面から 1.2m より下へは行かせない
       groundY: (x, z) => this.groundYAt(x, z) + CAMERA_GROUND_CLEARANCE - ORBIT_RULES.groundClearance,
+      busy: () => !!this.anim,
     }).install();
     this.pivotMark = new PivotMark(container);
     // ホイールはカーソルの位置に向かってズーム（見たい所へ寄っていける）
@@ -297,6 +298,7 @@ export class StudyScene {
     }
     const moved = this.controls.update();
     if (moved) this.camMoved();
+    if (this.guide.takeRescue()) this.viewAll();
     this.pivotMark.update(this.guide.rotating ? this.guide.pivot : null, this.camera);
     if (this.clampPending) {
       this.clampPending = false;
@@ -413,12 +415,8 @@ export class StudyScene {
 
   /** 回し始め: 押した所から軸を決める。視線の先の点は軸と同じ奥行きに置く（回す・ずらす速さの基準。視線は変えない） */
   private beginOrbit(e: { clientX: number; clientY: number }) {
-    const kind = this.guide.beginRotate(this.pointAt(e));
-    if (kind === 'lost') {
-      // 建物が画面に無く、押した所にも何も無い（迷子）: 全体が見える所へ戻す
-      this.viewAll();
-      return;
-    }
+    // 建物が画面に無く、押した所にも何も無い（迷子）ときは軸を決めない。そのまま動かし始めたら、全体が見える所へ戻す（毎コマの takeRescue）
+    this.guide.beginRotate(this.pointAt(e));
     const p = this.guide.pivot;
     if (!p) return;
     const dir = this.camera.getWorldDirection(new THREE.Vector3());

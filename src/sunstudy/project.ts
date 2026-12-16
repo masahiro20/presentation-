@@ -14,6 +14,7 @@
 import { sanitizeUserRoof } from './roofOverride';
 import { download, toast } from '../app/dom';
 import { base64ToArrayBuffer, importModelFile } from './importModel';
+import { sanitizeGlassOverrides } from './glass';
 import { resetPlaced } from './building';
 import { emit, normalizeHideInfo, plannedToNeighbor, study } from './state';
 import { PLANNED_DEFAULT_LABEL, clampHouse, syncPlannedHouse } from '../sun/plannedHouse';
@@ -203,6 +204,8 @@ export function sanitizePlacement(pl: Partial<ModelPlacement> | undefined | null
   };
   const al = sanitizeAlignment(p.alignment);
   if (al) out.alignment = al;
+  const go = sanitizeGlassOverrides(p.glassOverrides);
+  if (go) out.glassOverrides = go;
   return out;
 }
 

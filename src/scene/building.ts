@@ -8,6 +8,7 @@ import { DOMA_DROP_MM, isDomaRoom, isExteriorWorks, isSeparateGarage, roomFloorO
 import { pointInPolygon, isHoleLoop, bboxOf, mergeIntervals, subtractIntervals } from '../core/geometry';
 import { isOpenSkyBalcony } from '../core/balcony';
 import { openCourtyards, splitWallAtCourt } from '../core/courtyard';
+import { fenceTopM, groundOutdoorWall, raiseTopForWindows } from '../core/gardenWall';
 import { isRectilinear, polygonToRects, rectsMinus, offsetPolygon, type Rect } from '../core/rects';
 import { MeshBuilder, SCALLOP, topClip, type ClipPlane, V } from './meshBuilder';
 import { stairLayout, effectiveStepCount, stairFootprint } from '../core/stairs';
@@ -664,7 +665,9 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
         return !r || outdoorRoom(r);
       };
       const bothOutdoor = w.exterior && [1, -1].every((sg) => outdoorAt(j.p.x + ((w.b.y - w.a.y) / Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y)) * -sg * (w.thickness + 80), j.p.y + ((w.b.x - w.a.x) / Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y)) * sg * (w.thickness + 80)));
-      const bottom = w.exterior && f.level === 1 ? (bothOutdoor ? -0.05 : fl - 0.1) : fl;
+      // 地面に立つ階の、両側とも屋外の壁（庭・中庭に足した壁）は、外壁の印が無くても地面まで下ろす（core/gardenWall.ts）
+  const groundOut = groundOutdoorWall(f, w);
+  const bottom = groundOut ? -0.05 : w.exterior && f.level === 1 ? (bothOutdoor ? -0.05 : fl - 0.1) : fl;
       // 丸柱の高さは、つながる 2 本の壁に合わせる。以前はいつも天井までだったので、吹抜の曲がった手すり（壁は手すりに
       // 置き換わって無い）や曲がった腰壁の継ぎ目に、天井までの柱の列が残っていた（林様邸 2 階の吹抜まわり）
       const tw = jointTop(f, w, fl, spec);
@@ -1969,13 +1972,17 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
   const garageSide = f.level === 1 && !w.exterior && (isBuiltinGarage(rPlus) || isBuiltinGarage(rMinus));
   // 玄関の土間（FL − 180）やダウンリビングなど下がった床に面する間仕切りは、その床まで下ろす
   const lowest = w.exterior ? 0 : Math.min(0, roomFloorOffsetMm(rPlus), roomFloorOffsetMm(rMinus));
-  const bottom = w.exterior && f.level === 1 ? (bothOutdoor ? -0.05 : fl - 0.1) : garageSide ? GARAGE_FLOOR_Y - 0.01 : lowest < 0 ? fl + lowest * MM - 0.01 : fl;
+  // 地面に立つ階の、両側とも屋外の壁（庭・中庭に足した壁）は、外壁の印が無くても地面まで下ろす（core/gardenWall.ts）
+  const groundOut = groundOutdoorWall(f, w);
+  const bottom = groundOut ? -0.05 : w.exterior && f.level === 1 ? (bothOutdoor ? -0.05 : fl - 0.1) : garageSide ? GARAGE_FLOOR_Y - 0.01 : lowest < 0 ? fl + lowest * MM - 0.01 : fl;
   // 後付け・離れのガレージ、物置の囲い（両側とも家の外）はその建物の高さまで
   const annexTop = bothOutdoor ? Math.max(annexHeight(rPlus) ?? 0, annexHeight(rMinus) ?? 0) : 0;
   // 敷地の塀（家から離れて立つ両側とも屋外の壁）は目隠し塀の高さ 1.8m（建物の高さまで立ち上げると敷地が箱で囲まれて見える）。
   // 家に取り付く・家のすぐそばの囲い（中庭の袖壁・ポーチの壁）は建物と同じ高さのまま
   const fence = f.elevation < 1500 && bothOutdoor && annexTop === 0 && distToOutlineMm(f, w) > 900;
-  const wallTopAuto = parapet ? Math.min(top, fl + 1.1) : guard === 'half' ? fl + 1.1 : guard === 'halfGlass' ? fl + 0.9 : annexTop > 0 ? annexTop : fence ? 1.8 : w.exterior || facesOutdoor ? top : fl + wallCeilingMm(f, w) * MM;
+  const wallTopAuto0 = parapet ? Math.min(top, fl + 1.1) : guard === 'half' ? fl + 1.1 : guard === 'halfGlass' ? fl + 0.9 : annexTop > 0 ? annexTop : fence ? fenceTopM(fl, ops, top) : w.exterior || facesOutdoor ? top : fl + wallCeilingMm(f, w) * MM;
+  // 中庭・庭の壁の窓: 手すり壁（床 +1.1 m）・塀の扱いでも、窓の上までは壁にする（窓だけ低い壁の上に浮かせない）
+  const wallTopAuto = groundOut && (parapet || fence) ? raiseTopForWindows(wallTopAuto0, fl, ops, top) : wallTopAuto0;
   // 天端の指定（3D の「窓・戸」の道具で壁をクリック）: 袖壁・腰壁・パラペットの立ち上げ。床から 300mm 以上
   const wallTop = w.topMm != null ? fl + Math.max(300, w.topMm) * MM : wallTopAuto;
   // 室内の腰壁・袖壁の天端は壁と同じ仕上げ（塗り回し）。以前は白い板の色で、グレーの壁の家では天端だけ白く浮いていた

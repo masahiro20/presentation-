@@ -739,10 +739,12 @@ describe('ExternalController と viewer の連携（偽の viewer）', () => {
       mesh('Frame_and_pane', { materialName: 'Alu, Glass' }), // 混在で不透明 → 壁
       mesh('window_7', { glass: true }), // マテリアル情報なし → 名前
       mesh('wall_s', {}),
-      mesh('skylight', { materialName: 'Glazing', origOpacity: 0.9 }), // 名前にガラスは無いがマテリアルが Glazing… は GLASS_RE 外 → 壁
-      mesh('Panel_08', { materialName: '', origOpacity: 0.8 }), // 名前の無い半透明（0.5〜1）のマテリアル → ガラスではない（空の every() に倒れない）
-      mesh('Panel_03', { materialName: '', origOpacity: 0.3 }), // 名前が無くても不透明度 < 0.5 ならガラス
-      mesh('Window_01', { materialName: '', origOpacity: 0.8 }), // 名前の無い半透明（0.5〜1）はマテリアル情報なし扱い → オブジェクト名でガラス
+      mesh('skylight', { materialName: 'Glazing', origOpacity: 0.9 }), // マテリアル名が Glazing → ガラス（以前は glass だけ見ていて壁になっていた）
+      mesh('Panel_08', { materialName: '', origOpacity: 0.8 }), // 名前の無い少しだけ透けた（0.7 超）マテリアル → ガラスではない（空の every() に倒れない）
+      mesh('Panel_03', { materialName: '', origOpacity: 0.3 }), // 名前が無くても透けていれば（不透明度 0.7 以下）ガラス
+      mesh('Window_01', { materialName: '', origOpacity: 0.8 }), // 名前の無い少しだけ透けた（0.7 超）はマテリアル情報なし扱い → オブジェクト名でガラス
+      mesh('Pane_50', { materialName: 'Mat#9', origOpacity: 0.5 }), // 透明度 50 % ちょうど → ガラス（以前は 0.5 未満だけで、壁になっていた）
+      mesh('窓', { materialName: 'アルミ', splitPart: true }), // 「窓」をマテリアルごとに分けた枠の部品 → 壁（オブジェクト名は使わない）
     );
     expect(isGlassMesh(raw.children[0] as THREE.Mesh)).toBe(false);
     expect(isGlassMesh(raw.children[1] as THREE.Mesh)).toBe(false);
@@ -751,17 +753,19 @@ describe('ExternalController と viewer の連携（偽の viewer）', () => {
     expect(isGlassMesh(raw.children[4] as THREE.Mesh)).toBe(false);
     expect(isGlassMesh(raw.children[5] as THREE.Mesh)).toBe(true);
     expect(isGlassMesh(raw.children[6] as THREE.Mesh)).toBe(false);
-    expect(isGlassMesh(raw.children[7] as THREE.Mesh)).toBe(false);
+    expect(isGlassMesh(raw.children[7] as THREE.Mesh)).toBe(true);
     expect(isGlassMesh(raw.children[8] as THREE.Mesh)).toBe(false);
     expect(isGlassMesh(raw.children[9] as THREE.Mesh)).toBe(true);
     expect(isGlassMesh(raw.children[10] as THREE.Mesh)).toBe(true);
+    expect(isGlassMesh(raw.children[11] as THREE.Mesh)).toBe(true);
+    expect(isGlassMesh(raw.children[12] as THREE.Mesh)).toBe(false);
     // glTF で名前の無いマテリアル（GLTFLoader は material.name = ''）が alphaMode BLEND・不透明度 0.99 でも壁（importModel.ts の判定と同じ）
     expect(isGlassMesh(mesh('', { materialName: '', origOpacity: 0.99 }))).toBe(false);
     const model = { raw, notes: ['ガラスと判定したオブジェクト（影を落とさない）: 5 個'], objects: [] } as unknown as ImportedModel;
     const r = classifyGlass(model);
-    expect(r.glass).toEqual(['Pane_01', 'Win_03', 'window_7', 'Panel_03', 'Window_01']);
+    expect(r.glass).toEqual(['Pane_01', 'Win_03', 'window_7', 'skylight', 'Panel_03', 'Window_01', 'Pane_50']);
     // 名前にも窓・ガラスが無い Frame_and_pane は「名前は窓だが…」には入らない
-    expect(r.nameOnly).toEqual(['Wall_with_windows_S', '窓付き外壁']);
+    expect(r.nameOnly).toEqual(['Wall_with_windows_S', '窓付き外壁', '窓']);
     // userData.glass が更新されている（PlacedModel はこれを写す）
     expect((raw.children[0] as THREE.Mesh).userData.glass).toBe(false);
     expect((raw.children[2] as THREE.Mesh).userData.glass).toBe(true);

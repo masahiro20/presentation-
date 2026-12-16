@@ -22,6 +22,7 @@ import { clearGroup } from '../../scene/viewer';
 import { normDeg180 } from '../../sun/align';
 import { externalController, externalSampleY } from '../externalBuilding';
 import { createExternalPanel, twoPointBlock, isClick, type ExternalPanel } from './sunExternal';
+import { createSunInside, type SunInside } from './sunInside';
 import { pointInPolygon } from '../../core/geometry';
 import { NEIGHBOR_SOURCE_LABEL, appendSvgFootnote, collectDisclosure, disclosureLines, heightKindOf, neighborTitle, neighborWhere, plateauYearLod, type SunDisclosure } from '../sunDisclosure';
 import { ACCURACY_LABEL, accuracyOf, basisSummary } from '../../sun/keyNeighbors';
@@ -90,6 +91,8 @@ let cleanupPlace: (() => void) | null = null;
 /** 周辺建物のクリック（案内・選んで隠す）の後始末 */
 let cleanupNeighborUI: (() => void) | null = null;
 let extPanel: ExternalPanel | null = null;
+/** 屋根を外して室内の日なたを見る・日だまりへ（sunInside.ts） */
+let sunInside: SunInside | null = null;
 
 // ---------------------------------------------------------------- 周辺建物を選んで隠す／戻す（文言・表示の純粋な部分）
 
@@ -555,6 +558,8 @@ export const sunStep: Step = {
     // 3DS の表示・PDF の建物の非表示は日照ステップの間だけ（他のステップは PDF の建物のまま）
     extPanel?.dispose();
     extPanel = null;
+    sunInside?.dispose();
+    sunInside = null;
     cleanupEarth?.();
     cleanupEarth = null;
     if (activeSc) activeSc.onTerrainChange = null;
@@ -637,6 +642,7 @@ export const sunStep: Step = {
       const behindHill = sc.terrainActive && sunBehindHorizon(sc.terrain?.horizon, sp.azimuth, sp.elevation);
       v.setSunDirection(behindHill ? dir.clone().setY(-0.02).normalize() : dir, env);
       sc.updateSunMarker(dir);
+      sunInside?.sync();
       const rs = sunriseSunset(ui.year, ui.month, ui.day, d.lat, d.lon);
       timeEl.textContent = formatHM(ui.hour);
       subEl.textContent = `${ui.month}月${ui.day}日`;
@@ -940,6 +946,8 @@ export const sunStep: Step = {
     const c = v.state!.meta.bbox.getCenter(new THREE.Vector3());
     const size = v.state!.meta.bbox.getSize(new THREE.Vector3());
     const R = Math.max(size.x, size.z);
+    sunInside?.dispose();
+    sunInside = createSunInside(v);
     const views = h(
       'div',
       { class: 'view-tools', style: 'pointer-events:auto' },
@@ -949,7 +957,7 @@ export const sunStep: Step = {
       ...v.shots().filter((s) => s.kind === 'interior').slice(0, 5).map((s) => h('button', { class: 'btn', onclick: () => v.flyTo(s.view) }, s.title.replace(/内観パース|[（）]/g, ''))),
     );
     const attribution = h('div', { class: 'attribution' });
-    ctx.stage.append(views, badge, bar, attribution);
+    ctx.stage.append(views, sunInside.el, badge, bar, attribution);
     if (!v.userData.sunViewed) {
       v.userData.sunViewed = true;
       v.applyView({ pos: c.clone().add(new THREE.Vector3(26, 30, 38)), target: c.clone().setY(2), fov: 45 });
@@ -3348,7 +3356,7 @@ export const sunStep: Step = {
         renderResults();
         toast('日当たりの解析が完了しました', 'ok');
         if (sy && seasons.length && seasons.every((s) => s.rooms.every((r) => r.hours <= 0)))
-          toast('3DS の壁に窓の開口が無いと室内に日が入りません。PDF の建物で部屋の日当たりを解析するには「3DS で影を計算する」を外してください', 'info', 8000);
+          toast('室内に日が入っていません。取り込んだ 3D データが、窓に不透明な面が張ってある形か、室内や窓の穴が無い外形だけの形のときに起こります。窓に面が張ってあるなら「設計の 3D データ」の「窓ガラス（日が通る所）」で、ガラスになっていない窓だけをクリックしてください（一覧で「ガラス」になっている窓はそのまま）。外形だけのデータなら「3DS で影を計算する」を外すと、PDF の建物の窓で解析します', 'info', 14000);
       } catch (e) {
         console.error(e);
         toast('解析に失敗しました', 'error');

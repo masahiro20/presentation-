@@ -19,6 +19,8 @@ import { SASH_MIN_CHECK, SASH_QUICK_WIDTHS, isStandardSashWidth, nearestSashWidt
 import { wallTopOf } from '../scene/building';
 import { exteriorById } from '../styles/presets';
 import { emit } from './state';
+import { isGardenWall, setGardenOpeningGlazed } from '../core/gardenWall';
+import { gardenGlazingFields, gardenSummary } from './gardenWallFields';
 import { stairStringerOf } from '../coordinate/catalog';
 import { massName, massSourceTag, massState, roofPatchControls, segButtons, sideLabel } from './roofPatchPanel';
 import type { Stair, StairBuild, StairFrame, StairLook, StairRail, StairStringer, StairTread } from '../core/types';
@@ -1098,7 +1100,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
       if (hit) {
         opSel = { level: f.level, id: hit.id };
         opSpot = null;
-        toast(`${OPENING_LABEL[hit.kind]}を選びました: ${openingSummary(hit)}`, 'ok', 3000);
+        toast(`${OPENING_LABEL[hit.kind]}を選びました: ${isGardenWall(f, near.w) ? gardenSummary(openingSummary(hit)) : openingSummary(hit)}`, 'ok', 3000);
       } else {
         opSel = null;
         opSpot = { level: f.level, wallId: near.w.id, t: near.t };
@@ -1587,9 +1589,12 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
       };
       const numField = (label: string, get: () => number, set: (v: number) => void, step = 10) => h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), h('input', { type: 'number', value: Math.round(get()), step, onchange: (e: Event) => change(() => set(+(e.target as HTMLInputElement).value)) }));
       panel.append(
-        h('div', { class: 'furn-sel' }, h('div', { class: 'field-label' }, `${f.level}階 ${openingLabel(op)}`), h('div', { class: 'hint' }, openingSummary(op))),
+        h('div', { class: 'furn-sel' }, h('div', { class: 'field-label' }, `${f.level}階 ${wall && isGardenWall(f, wall) && (op.kind === 'window' || op.kind === 'open') ? (op.kind === 'window' ? '外の壁の窓（ガラス入り）' : '外の壁の窓（素通し）') : openingLabel(op)}`), h('div', { class: 'hint' }, wall && isGardenWall(f, wall) ? gardenSummary(openingSummary(op)) : openingSummary(op))),
         h('label', { class: 'field' }, h('span', { class: 'field-label' }, '種類'), h('select', { onchange: (e: Event) => change(() => applyOpeningKind(op, (e.target as HTMLSelectElement).value as Opening['kind'], f.ceilingHeight)) }, OPENING_KINDS.map((k) => h('option', { value: k, selected: k === op.kind }, OPENING_LABEL[k])))),
       );
+      // 家の外に立つ壁（庭・中庭の独立壁）の窓: ガラス入り／素通しを選ぶ（どちらも日が通る）
+      const gardenWall = !!wall && isGardenWall(f, wall);
+      if (gardenWall && (op.kind === 'window' || op.kind === 'open')) panel.append(...gardenGlazingFields(op, change));
       if (op.kind === 'window') {
         const width = op.t1 - op.t0;
         const std = isStandardSashWidth(width);
@@ -1598,7 +1603,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
           h('div', { class: 'segmented' }, ...(Object.keys(WINDOW_SHAPES) as (keyof typeof WINDOW_SHAPES)[]).map((k) => h('button', { class: (op.windowStyle ?? (isSlidingWindow(op) ? (op.sill === 0 ? 'hakidashi' : 'koshi') : 'small')) === k ? 'on' : '', title: WINDOW_SHAPES[k].label, onclick: () => change(() => applyWindowShape(op, k, f.ceilingHeight, wallLen)) }, WINDOW_SHAPES[k].short))),
           h('div', { style: 'display:grid;grid-template-columns:1fr 1fr;gap:0 8px' }, numField('腰高 (mm)', () => op.sill, (v) => (op.sill = Math.max(0, v)), 50), numField('高さ (mm)', () => op.height, (v) => (op.height = Math.max(200, v)), 50)),
           // 間仕切り（外壁でない壁）の窓: 室内窓（部屋と部屋の間のガラス）か、外に面した窓か
-          ...(wall && !wall.exterior
+          ...(wall && !wall.exterior && !gardenWall
             ? [
                 h('div', { class: 'field-label' }, '間仕切りの窓の扱い'),
                 h(
@@ -1658,6 +1663,8 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
           }
           const op: Opening = { id: `${w.id}-V${Date.now().toString(36)}`, wallId: w.id, kind, t0, t1: t0 + width, sill: 0, height: 2000, hingeAtStart: true, swingSide: 1, confidence: 1 };
           if (kind === 'window') applyWindowShape(op, w.exterior && width >= 1600 ? 'hakidashi' : 'koshi', fl.ceilingHeight, L);
+          // 家の外に立つ壁の窓は、壁の芯に FIX のガラス（カーテン・水切りを付けない）
+          if (kind === 'window' && isGardenWall(fl, w)) setGardenOpeningGlazed(op, true);
           if (kind === 'door' && w.exterior && fl.level === 1) applyOpeningKind(op, 'entrance', fl.ceilingHeight);
           fl.openings.push(op);
           opSel = { level: fl.level, id: op.id };
@@ -1689,7 +1696,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
           commit();
         };
         panel.append(
-          h('div', { class: 'furn-sel' }, h('div', { class: 'field-label' }, `${fl.level}階 ${w.exterior ? '外壁' : '内壁'}（長さ ${Math.round(L).toLocaleString()}${w.topMm != null ? `・天端 FL+${w.topMm.toLocaleString()}` : ''}）`)),
+          h('div', { class: 'furn-sel' }, h('div', { class: 'field-label' }, `${fl.level}階 ${w.exterior ? '外壁' : isGardenWall(fl, w) ? '外の壁（庭・中庭に立つ壁）' : '内壁'}（長さ ${Math.round(L).toLocaleString()}${w.topMm != null ? `・天端 FL+${w.topMm.toLocaleString()}` : ''}）`)),
           h('div', { class: 'field-label' }, 'ここに置く'),
           h('div', { class: 'btn-row' }, h('button', { class: 'btn sm', onclick: () => put('window') }, '窓'), h('button', { class: 'btn sm', onclick: () => put('door') }, w.exterior && fl.level === 1 ? '玄関ドア' : '開き戸'), h('button', { class: 'btn sm', onclick: () => put('sliding') }, '引戸'), w.exterior ? h('button', { class: 'btn sm', title: 'ここに幅 1,820・出 900 の庇を付けます（勝手口や掃き出し窓の上、ウッドデッキの屋根に）', onclick: () => addCanopy(fl, w, opSpot!.t - 910, opSpot!.t + 910, 2200, 900) }, '庇を付ける') : null),
           h('div', { class: 'field-label', style: 'margin-top:8px' }, '壁の高さ（天端）'),

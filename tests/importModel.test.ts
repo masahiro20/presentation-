@@ -201,8 +201,10 @@ describe('サンプル住宅（3DS, mm, Z-up）', () => {
     }
     const ud = (name: string) => (model.raw.children.find((o) => o.name === name) as THREE.Mesh).userData as BakedMeshData;
     expect(ud('window_1').glass).toBe(true);
-    // ガラスも影を落とす・遮蔽する（表示だけ半透明）
-    expect(ud('window_1').noShadow).toBe(false);
+    // ガラスは日が通る（影を落とさない・日当たりの計算の光線も通す）。サンプルの窓は透明度 60 % の材質 glass
+    expect(ud('window_1').noShadow).toBe(true);
+    expect(ud('window_1').materialName).toBe('glass');
+    expect(ud('window_1').origOpacity).toBeCloseTo(0.4, 6);
     expect(ud('roof').glass).toBe(false);
     expect(ud('wall').materialName).toBe('wall');
     expect(ud('roof').materialName).toBe('roof');
@@ -355,13 +357,15 @@ describe('サンプル住宅（3DS, mm, Z-up）', () => {
     custom.dispose();
   });
 
-  it('表示: appearance white / original で材質が差し替わり、窓は半透明（影は落とす）', () => {
+  it('表示: appearance white / original で材質が差し替わり、窓は半透明で影を落とさない（日が通る）', () => {
     const white = place(model);
     const wallW = (white.object!.getObjectByName('wall') as THREE.Mesh).material as THREE.MeshStandardMaterial;
     expect(wallW.name).toBe('white');
     expect(wallW.color.getHexString()).toBe('f2f0ea');
     const win = white.object!.getObjectByName('window_1') as THREE.Mesh;
-    expect(win.castShadow).toBe(true);
+    expect(win.castShadow).toBe(false);
+    expect(win.receiveShadow).toBe(true);
+    expect(win.userData.noShadow).toBe(true);
     expect((win.material as THREE.MeshStandardMaterial).transparent).toBe(true);
     const orig = place(model, { appearance: 'original' });
     const wallO = (orig.object!.getObjectByName('wall') as THREE.Mesh).material as THREE.MeshStandardMaterial;
@@ -568,14 +572,22 @@ describe('焼き込み（bakeObject）', () => {
     root.add(glass, multi);
     const { raw } = bakeObject(root, 'glb');
     const g = (raw.children[0] as THREE.Mesh).userData as BakedMeshData;
-    expect(g.glass).toBe(true); // 不透明度 < 0.5
+    expect(g.glass).toBe(true); // 透けている（不透明度 0.7 以下）
     expect(g.origOpacity).toBeCloseTo(0.3, 6);
     expect(g.origColor.getHex()).toBe(0x80a0c0);
-    const m = (raw.children[1] as THREE.Mesh).userData as BakedMeshData;
-    expect(m.glass).toBe(true); // 名前に window
-    expect(m.origColor.getHex()).toBe(0xff0000); // 黒でない最初の色
-    expect(m.materialName).toBe('red');
-    expect(m.origOpacity).toBe(1);
+    // 複数のマテリアルを持つメッシュは、マテリアルごとの部品に分かれる（名前は同じ）。ガラスはマテリアルだけで決める:
+    // オブジェクト名に window があっても、不透明な部品（枠）は日を止める
+    const parts = raw.children.slice(1) as THREE.Mesh[];
+    expect(parts.length).toBeGreaterThanOrEqual(2);
+    expect(parts.every((p) => p.name === 'Window frame')).toBe(true);
+    const red = parts.find((p) => (p.userData as BakedMeshData).materialName === 'red')!.userData as BakedMeshData;
+    expect(red.glass).toBe(false);
+    expect(red.splitPart).toBe(true);
+    expect(red.origColor.getHex()).toBe(0xff0000);
+    expect(red.origOpacity).toBe(1);
+    expect(parts.some((p) => (p.userData as BakedMeshData).glass)).toBe(false);
+    // 部品の三角形の合計は元のメッシュと同じ（立方体 12 枚）
+    expect(parts.reduce((a, p) => a + p.geometry.getAttribute('position').count / 3, 0)).toBe(12);
   });
 });
 

@@ -38,8 +38,10 @@ export function applyHeightsFromExternal(viewer: Viewer, ctrl: ExternalControlle
   const pivot = ctrl.placed.pivot;
   pivot.updateMatrixWorld(true);
   const m = pivot.matrixWorld;
-  const solid = toWorld(pivotLocalTriangles(pivot, (x) => !isGlassMesh(x)), m);
-  const glass = toWorld(pivotLocalTriangles(pivot, (x) => isGlassMesh(x)), m);
+  // 置いたメッシュの userData.glass は、手での指定（この部分はガラス／壁）も入った最終の扱い
+  const isGlass = (x: THREE.Mesh) => (typeof x.userData.glass === 'boolean' ? x.userData.glass : isGlassMesh(x));
+  const solid = toWorld(pivotLocalTriangles(pivot, (x) => !isGlass(x)), m);
+  const glass = toWorld(pivotLocalTriangles(pivot, (x) => isGlass(x)), m);
   const expect = floorWorldY(viewer);
   const measured = measure3d(model, solid, glass, expect);
   const ch = applyMeasured(model, measured, expect);

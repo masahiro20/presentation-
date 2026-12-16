@@ -8,7 +8,8 @@
  *  - どちらも日が通る（ガラスは影を落とさず、日当たりの計算の光線も通す。枠は止める）
  */
 import { pointInPolygon } from './geometry';
-import type { Floor, Opening, Wall } from './types';
+import { isExteriorWorks, isSeparateGarage } from './types';
+import type { Floor, Opening, Room, Wall } from './types';
 
 /** 独立壁の既定の天端（地面から m）: 目隠しの塀の高さ */
 export const FENCE_TOP_M = 1.8;
@@ -36,12 +37,20 @@ export function fenceTopM(fl: number, ops: Pick<Opening, 'kind' | 'sill' | 'heig
   return top;
 }
 
+/** 屋外の区画（バルコニー・中庭・ポーチ・外構・後付け／離れのガレージ）。scene/building.ts の outdoorRoom と同じ決まり */
+function outdoorZone(r: Pick<Room, 'type' | 'garageKind'>): boolean {
+  return r.type === 'balcony' || r.type === 'porch' || isExteriorWorks(r.type) || isSeparateGarage(r);
+}
+
+type GardenFloor = Pick<Floor, 'outline'> & Partial<Pick<Floor, 'rooms' | 'level'>>;
+
 /**
- * 家の外に立つ壁か（3D の道具で庭・中庭に足した壁）: 外壁ではなく、壁の中ほどの両側とも建物の外形の外。
- * 外形が無い階（読み取り前）は false
+ * 壁の両側とも屋外か（壁に沿って 1/4・中ほど・3/4 の 3 か所の両側を見る）。屋外 =
+ *  - 建物の外形の外（外形の穴 = ロの字の中庭の中も外）
+ *  - 屋外の区画（「バルコニー・中庭」「ポーチ」・外構）の中。中庭の区画は外形の中に描かれることがある
+ * それ以外（外形の中で、屋外の区画でない所）は屋内。外形が無い階（読み取り前）は false
  */
-export function isGardenWall(f: Pick<Floor, 'outline'>, w: Pick<Wall, 'a' | 'b' | 'thickness' | 'exterior'>): boolean {
-  if (w.exterior) return false;
+export function wallStandsOutdoors(f: GardenFloor, w: Pick<Wall, 'a' | 'b' | 'thickness'>): boolean {
   const loops = f.outline.filter((l) => l.length >= 3);
   if (!loops.length) return false;
   const dx = w.b.x - w.a.x;
@@ -51,16 +60,49 @@ export function isGardenWall(f: Pick<Floor, 'outline'>, w: Pick<Wall, 'a' | 'b' 
   const nx = -dy / len;
   const ny = dx / len;
   const off = w.thickness / 2 + 80;
-  // 壁に沿って 3 か所（1/4・中ほど・3/4）の両側を見る: どこも外形の外なら家の外の壁
   for (const t of [0.25, 0.5, 0.75]) {
     const mx = w.a.x + dx * t;
     const my = w.a.y + dy * t;
     for (const sg of [1, -1]) {
       const p = { x: mx + nx * off * sg, y: my + ny * off * sg };
-      if (loops.some((l) => pointInPolygon(p, l))) return false;
+      // 外形の輪を奇数個くぐっていれば建物の中（穴の輪の中は偶数 = 外）
+      let n = 0;
+      for (const l of loops) if (pointInPolygon(p, l)) n++;
+      if (n % 2 === 0) continue;
+      // 外形の中でも、屋外の区画（中庭・ポーチ）の中なら屋外
+      if (!f.rooms?.some((r) => outdoorZone(r) && pointInPolygon(p, r.polygon))) return false;
     }
   }
   return true;
+}
+
+/**
+ * 家の外に立つ壁か（3D の道具で庭・中庭に足した壁）: 外壁ではなく、両側とも屋外（wallStandsOutdoors）。
+ * 地面に立つ階（1 階）だけ: 2 階のバルコニーの手すり壁は「外の壁」と呼ばない
+ */
+export function isGardenWall(f: GardenFloor, w: Pick<Wall, 'a' | 'b' | 'thickness' | 'exterior'>): boolean {
+  if (w.exterior) return false;
+  if (f.level != null && f.level > 1) return false;
+  return wallStandsOutdoors(f, w);
+}
+
+/**
+ * 地面に立つ階の「両側とも屋外の壁」を、足元は地面まで下ろし、窓があれば天端を窓の上まで上げる。
+ *  - 足元: 外壁の印が無い壁（3D の道具で庭に足した壁）は、家の床の高さ（地面 +0.5 m ほど）から立っていて、地面から浮いて見えた
+ *  - 天端: 中庭（区画の種類は「バルコニー・中庭」）に面した壁は手すり壁（床 +1.1 m）の扱いが先に決まり、
+ *    窓の枠とガラスだけが低い壁の上に浮いていた。塀・手すり壁のどちらの扱いでも、窓の上端 +0.3 m までは壁にする
+ * （切り替え: globalThis.__NO_GARDEN_WALL_GROUND = true で以前の動き）
+ */
+export function groundOutdoorWall(f: GardenFloor & Pick<Floor, 'elevation'>, w: Pick<Wall, 'a' | 'b' | 'thickness' | 'exterior'>): boolean {
+  if ((globalThis as { __NO_GARDEN_WALL_GROUND?: boolean }).__NO_GARDEN_WALL_GROUND) return false;
+  if ((f.level != null && f.level !== 1) || f.elevation >= 1500) return false;
+  return wallStandsOutdoors(f, w);
+}
+
+/** 窓（種類「窓」・腰高のある「開口」）の上まで壁を上げた天端（m）。窓が無ければ今の天端のまま */
+export function raiseTopForWindows(topNow: number, fl: number, ops: Pick<Opening, 'kind' | 'sill' | 'height'>[], storeyTop: number): number {
+  if (!ops.some((o) => o.kind === 'window' || (o.kind === 'open' && o.sill > 0))) return topNow;
+  return Math.max(topNow, Math.min(storeyTop, fenceTopM(fl, ops)));
 }
 
 /** 独立壁の窓がガラス入りか（素通し = 種類「開口」） */

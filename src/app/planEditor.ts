@@ -22,6 +22,7 @@ import { useValueOf, applyUseValue } from '../core/roomUse';
 import { chooseModule } from '../parser/module';
 import { SHUTTER_LAYOUTS, applyShutterLayout, shutterLayoutOf, autoShutterLayout } from '../core/shutter';
 import { OPENING_LABEL, OPENING_DEFAULT, OPENING_KINDS, WINDOW_SHAPES, applyWindowShape, applyOpeningKind, setInteriorWindow, setOpeningWidth, flipHinge, flipSwing, openingSummary, openingLabel, setExteriorDoorRole, isSlidingWindow, clampToWall, dragOpeningEnd } from '../core/openings';
+import { isGardenWall } from '../core/gardenWall';
 import { SASH_QUICK_WIDTHS, isStandardSashWidth, nearestSashWidth, sashWidthLabel } from '../core/sash';
 import { siteSize, syncSiteFromPolygon } from '../parser/site';
 import { stairDrawing } from '../core/stairs';
@@ -1180,7 +1181,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     if (on || fs < 180) {
       const c = P(len / 2, (hh + fs * 0.9) * (op.kind === 'door' || op.kind === 'entrance' ? -(op.swingSide ?? 1) : -1));
       const t = el('text', { x: c.x, y: c.y + fs * 0.25, 'font-size': fs * 0.55, 'text-anchor': 'middle', fill: on ? '#b8683a' : col, stroke: '#fff', 'stroke-width': fs * 0.12, 'paint-order': 'stroke', 'pointer-events': 'none', transform: `rotate(${Math.abs(ux) < 0.01 ? -90 : 0} ${c.x} ${c.y})` }, gOps);
-      t.textContent = on ? openingSummary(op) : op.kind === 'window' && op.interior ? '室内窓' : op.kind === 'window' ? (op.windowStyle && op.windowStyle !== 'none' ? WINDOW_SHAPES[op.windowStyle].short : isSlidingWindow(op) ? '引違い' : 'FIX') : OPENING_LABEL[op.kind];
+      t.textContent = on ? (isGardenWall(f, w) ? openingSummary(op).replace('室内窓', '外の壁の窓') : openingSummary(op)) : op.kind === 'window' && op.interior ? (isGardenWall(f, w) ? '外の壁の窓' : '室内窓') : op.kind === 'window' ? (op.windowStyle && op.windowStyle !== 'none' ? WINDOW_SHAPES[op.windowStyle].short : isSlidingWindow(op) ? '引違い' : 'FIX') : OPENING_LABEL[op.kind];
     }
   };
 
@@ -1606,7 +1607,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
           h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), h('input', { type: 'number', value: Math.round(get()), step, onchange: (e: Event) => change(() => set(+(e.target as HTMLInputElement).value)) }), hint ? h('span', { class: 'hint' }, hint) : null);
         panel.append(
           h('div', { class: 'field-label' }, openingLabel(op)),
-          h('p', { class: 'hint', style: 'margin:0 0 6px' }, openingSummary(op)),
+          h('p', { class: 'hint', style: 'margin:0 0 6px' }, wall && isGardenWall(f, wall) ? openingSummary(op).replace('室内窓', '外の壁の窓') : openingSummary(op)),
           h(
             'label',
             { class: 'field' },
@@ -1623,7 +1624,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
                 ),
                 h('div', { style: 'display:grid;grid-template-columns:1fr 1fr;gap:0 8px' }, numField('腰高 (mm)', () => op.sill, (v) => (op.sill = Math.max(0, v)), 50), numField('窓の高さ (mm)', () => op.height, (v) => (op.height = Math.max(200, v)), 50)),
                 // 間仕切り（外壁でない壁）の窓: 室内窓（部屋と部屋の間のガラス）か、外に面した窓か
-                ...(wall && !wall.exterior
+                ...(wall && !wall.exterior && !isGardenWall(f, wall)
                   ? [
                       h('div', { class: 'field-label' }, '間仕切りの窓の扱い'),
                       h(
@@ -1634,7 +1635,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
                       ),
                     ]
                   : []),
-                h('span', { class: 'hint' }, op.interior ? `室内窓は開かないガラス（FIX）。腰高と高さは上の数値どおり（仕様でそろえ直しません）。この階の天井 ${f.ceilingHeight}` : `掃出し・腰窓は引違い、小窓は縦すべり出し、高窓・スリットは FIX。この階の天井 ${f.ceilingHeight}（標準仕様はサッシ上端を天井にそろえます）`),
+                h('span', { class: 'hint' }, wall && isGardenWall(f, wall) ? '庭・中庭に立つ壁の窓です（開かないガラス）。日はガラスを通って向こう側に落ちます。ガラスの無い穴にするには、3D の「窓・戸」の道具で「素通し」を選びます' : op.interior ? `室内窓は開かないガラス（FIX）。腰高と高さは上の数値どおり（仕様でそろえ直しません）。この階の天井 ${f.ceilingHeight}` : `掃出し・腰窓は引違い、小窓は縦すべり出し、高窓・スリットは FIX。この階の天井 ${f.ceilingHeight}（標準仕様はサッシ上端を天井にそろえます）`),
               ]
             : []),
           ...(op.kind === 'door' || op.kind === 'entrance'

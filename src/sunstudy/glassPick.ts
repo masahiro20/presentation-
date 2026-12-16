@@ -3,11 +3,15 @@
  *
  * 読み込んだ 3D データのガラスは、マテリアルの透け具合と名前で自動で見分ける（glass.ts）。
  * CAD によってはガラスが不透明なマテリアルで書き出されていて見分けられないので、手で指定する道を用意する。
- * 指定は placement.glassOverrides（部品の鍵 → 'glass' | 'solid'）に入り、プロジェクトと一緒に保存される。
+ * 指定は placement.glassOverrides（部品の鍵 → 'glass' | 'solid'）に入る。日照だけのツールではプロジェクトと一緒に保存される。
+ * プレゼンツールでは、取り込んだ 3D データそのものが保存の対象外なので、指定も残らない（開き直したら取り込みからやり直す）。
+ *
+ * 指定は部品（材質ごと）の単位。壁と窓がひとつの部品になっているデータでは窓だけを選べないので、
+ * 建物の大きな部分を占める部品をガラスにするときは、まとめてガラスになることを確かめてから入れる（bigPartShare）。
  *
  * この区画は画面の部品だけを持つ。3D の当たり判定・保存・解析結果の破棄は host に任せる（画面ごとに作りが違うため）。
  */
-import type * as THREE from 'three';
+import * as THREE from 'three';
 import { h, clear, toast } from '../app/dom';
 import { glassPartKey, glassPartLabel, type GlassOverride } from './glass';
 
@@ -40,6 +44,41 @@ export interface GlassPickUi {
   dispose(): void;
 }
 
+/** これ以上の割合を占める部品をガラスにするときは確かめる（窓 1 か所のガラスは、建物の面の 1〜2% ほど） */
+export const BIG_PART_SHARE = 0.08;
+
+function meshArea(o: THREE.Object3D): number {
+  const m = o as THREE.Mesh;
+  const pos = m.isMesh ? m.geometry?.getAttribute('position') : null;
+  if (!pos) return 0;
+  const idx = m.geometry.index;
+  const n = idx ? idx.count : pos.count;
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  let sum = 0;
+  for (let i = 0; i + 2 < n; i += 3) {
+    a.fromBufferAttribute(pos, idx ? idx.getX(i) : i).applyMatrix4(m.matrixWorld);
+    b.fromBufferAttribute(pos, idx ? idx.getX(i + 1) : i + 1).applyMatrix4(m.matrixWorld);
+    c.fromBufferAttribute(pos, idx ? idx.getX(i + 2) : i + 2).applyMatrix4(m.matrixWorld);
+    sum += b.sub(a).cross(c.sub(a)).length() / 2;
+  }
+  return sum;
+}
+
+/** part が建物全体（parts）の面の広さに占める割合（0〜1）。同じ鍵の部品（同じ名前・材質）はまとめて数える */
+export function bigPartShare(part: THREE.Object3D, parts: THREE.Object3D[]): number {
+  const key = glassPartKey(part);
+  let all = 0;
+  let mine = 0;
+  for (const p of parts) {
+    const a = meshArea(p);
+    all += a;
+    if (p === part || glassPartKey(p) === key) mine += a;
+  }
+  return all > 0 ? mine / all : 0;
+}
+
 /** クリックした部品を、今がガラスなら壁に、壁ならガラスにするときの指定（自動の見分けと同じになるなら指定を外す） */
 export function toggledOverride(part: THREE.Object3D): GlassOverride | null {
   const want = !part.userData.glass;
@@ -61,6 +100,7 @@ export function createGlassPick(host: GlassPickHost): GlassPickUi {
     h('p', { class: 'hint', style: 'margin:0 0 6px' }, '窓のガラスは日が通ります（影を落とさず、日当たりの計算でも光を通します）。枠・壁は日を止めます。'),
     status,
     h('div', { class: 'btn-row' }, btn),
+    h('p', { class: 'hint', style: 'margin:6px 0' }, '指定は部品ごとです。壁と窓がひとつの部品になっているデータでは、窓だけを選べません（建物の大きな部分をガラスにしようとすると、確かめの表示が出ます）。'),
     list,
   );
 
@@ -108,6 +148,10 @@ export function createGlassPick(host: GlassPickHost): GlassPickUi {
     const key = glassPartKey(part);
     const mode = toggledOverride(part);
     const toGlass = !part.userData.glass;
+    if (toGlass) {
+      const share = bigPartShare(part, host.parts());
+      if (share >= BIG_PART_SHARE && !window.confirm(`この部品「${glassPartLabel(key)}」は、建物の面のおよそ ${Math.round(share * 100)}% を占めています。\n窓だけでなく、つながっている壁・屋根もまとめてガラス（日が通る）になります。\n\nこのままガラスにしますか？`)) return;
+    }
     apply(key, mode);
     toast(toGlass ? `「${glassPartLabel(key)}」をガラスにしました（日が通ります）` : `「${glassPartLabel(key)}」を壁に戻しました（日を止めます）`, 'ok');
   };

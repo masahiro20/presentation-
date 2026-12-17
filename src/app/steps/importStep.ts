@@ -28,7 +28,8 @@ import { woodCheck, type WoodIssue } from '../../parser/woodCheck';
 import { GRADE_LABEL, readingScore } from '../../parser/readingScore';
 import { assessReadiness, applyHlHeightReference, HL_HEIGHT_REFERENCE } from '../../core/readiness';
 import { applyStairCandidate, diagnoseStair } from '../../core/stairDiagnosis';
-import { undoAutoFix } from '../../core/autoFix';
+import { REPAIR_STAGE_LABEL } from '../../core/repair';
+import { repairLeftOf, repairLine, repairsOf, undoRepair } from '../../core/repairLog';
 
 /** 直前に当てた階段の修正案の取り消し（モデルごと） */
 const lastStairUndo = new WeakMap<BuildingModel, () => void>();
@@ -1679,13 +1680,30 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
   if (!shown.length) {
     rows.push({ ok: true, label: '木造', detail: '壁の端・直下率・梁のスパン・出入口・階段の位置、玄関からの動線・戸の向き先に不自然な所はありません' });
   }
+  // 自動では直さなかった所（成り立たない所を自動で直す仕組み。理由つき）: 同じ指摘の行があれば、その行に理由を添える
+  const allBuild = buildCheck(model);
+  const liveIds = new Set([...issues.map((i) => i.id), ...allBuild.map((i) => i.id)]);
+  const hasTarget = (l: { level?: number; targetId?: string }) => {
+    if (!l.targetId || l.level == null) return true;
+    const f = model.floors.find((x) => x.level === l.level);
+    return !!f && [...f.openings, ...f.walls, ...f.stairs].some((x) => x.id === l.targetId);
+  };
+  // 手で直して消えた指摘の「直さなかった所」は出さない
+  const lefts = repairLeftOf(model).filter((l) => (l.issueId ? liveIds.has(l.issueId) : hasTarget(l)));
+  const leftShown = new Set<string>();
+  const leftNote = (id: string): string => {
+    const l = lefts.find((x) => x.issueId === id);
+    if (!l) return '';
+    leftShown.add(id);
+    return `（自動では直していません: ${l.reason}）`;
+  };
   for (const it of shown) {
     const fix = it.fix;
     rows.push({
       ok: it.severity === 'warn' ? false : null,
       // live- は「住まいの成立」（動線・戸の向き先・階段の昇り口・窓）
       label: it.id.startsWith('live-') ? '住まい' : '木造',
-      detail: `${it.title} — ${it.detail}`,
+      detail: `${it.title} — ${it.detail}${leftNote(it.id)}`,
       action: fix
         ? {
             label: fix.label,
@@ -1701,23 +1719,24 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
 
   // 建築として成り立つか（建具と壁の位置・戸の可動範囲・階段の寸法と上下階の接続・階の高さ・壁の重なり）。形は直さず、根拠つきで示す
   const SEV: Record<BuildIssue['severity'], string> = { critical: '重大', confirm: '要確認', note: '参考' };
-  // 自動で直した所（修正方式 A）: 変更前→変更後と根拠を見せ、取り消せるようにする
-  for (const fx of (model.report.autoFixes ?? []).filter((f) => !f.undone)) {
+  // 自動で直した所（図面の読み込み・立面・パースの 3 つのタイミングをまとめて）: どのタイミングか・変更前→変更後・金額と面積・根拠を見せ、1 件ずつ取り消せる
+  for (const fx of repairsOf(model).filter((f) => !f.undone)) {
+    const lv = fx.level;
     rows.push({
       ok: null,
       label: '自動で直した所',
-      detail: `${fx.label}（${fx.before} → ${fx.after}）。根拠: ${fx.evidence.join('／')}`,
+      detail: repairLine(fx),
       action: {
         label: '取り消す',
         fn: () => {
-          undoAutoFix(model, fx.id);
+          undoRepair(model, fx.id);
           onFix();
         },
       },
-      action2: { label: '方眼で確認', fn: () => openLevel(fx.level) },
+      action2: { label: '方眼で確認', fn: () => (lv != null ? openLevel(lv) : openEditor()) },
     });
   }
-  for (const it of buildCheck(model).filter((i) => i.severity !== 'note').slice(0, 6)) {
+  for (const it of allBuild.filter((i) => i.severity !== 'note').slice(0, 6)) {
     // 階段の重大警告は原因を切り分けて、修正案（B: 候補から選ぶ／C: 図面で確認）を出す
     const diag = it.target?.type === 'stair' && it.severity === 'critical' ? diagnoseStair(model, it.level, it.target.id) : null;
     const candEl = diag
@@ -1752,7 +1771,7 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
     rows.push({
       ok: it.severity === 'critical' ? false : null,
       label: '建築',
-      detail: `【${SEV[it.severity]}】${it.title} — ${it.reason} ${it.advice}（基準: ${it.basis.ref}／確からしさ ${Math.round(it.confidence * 100)}%）`,
+      detail: `【${SEV[it.severity]}】${it.title} — ${it.reason} ${it.advice}（基準: ${it.basis.ref}／確からしさ ${Math.round(it.confidence * 100)}%）${leftNote(it.id)}`,
       action: it.fix
         ? {
             label: it.fix.label,
@@ -1766,6 +1785,17 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
       extra: candEl ?? undefined,
     });
   }
+  // 自動では直さなかった所のうち、上の行に出ていないもの（理由つき。多いときは 5 件まで）
+  const leftRest = lefts.filter((l) => !l.issueId || !leftShown.has(l.issueId));
+  leftRest.slice(0, 5).forEach((l, i) => {
+    const lv = l.level;
+    rows.push({
+      ok: null,
+      label: '自動では直さなかった所',
+      detail: `【${REPAIR_STAGE_LABEL[l.stage]}】${l.label} — 理由: ${l.reason}${i === 4 && leftRest.length > 5 ? `（ほか ${leftRest.length - 5} 件）` : ''}`,
+      action: { label: '方眼で確認', fn: () => (lv != null ? openLevel(lv) : openEditor()) },
+    });
+  });
   // 直前に選んだ修正案を取り消す
   const undoLast = lastStairUndo.get(model);
   if (undoLast)

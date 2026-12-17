@@ -19,6 +19,8 @@ export interface RepairRecord {
   evidence: string[];
   before: string;
   after: string;
+  /** 金額・面積が変わる直しの、前と後（例: '延床 変わらず・概算 1,234.5 → 1,236.0 万円'）。変わらなければ無い */
+  effect?: string;
   undone?: boolean;
 }
 
@@ -31,6 +33,8 @@ export interface RepairLeft {
   label: string;
   /** なぜ自動で直さなかったか */
   reason: string;
+  /** もとになった点検の指摘の id（buildCheck・woodCheck の id。画面で同じ指摘の行に理由を添えるのに使う） */
+  issueId?: string;
 }
 
 export const REPAIR_STAGE_LABEL: Record<RepairStage, string> = { plan: '図面の読み込み', elevation: '立面・3D', perspective: 'パース' };

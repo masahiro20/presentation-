@@ -1,3 +1,4 @@
+import type { RepairLeft, RepairStage } from './repair';
 /**
  * 建物モデル（間取り解析の結果）
  *
@@ -307,19 +308,42 @@ export interface Post {
 
 export const POST_KIND_LABEL: Record<PostKind, string> = { kuda: '管柱', toshi: '通し柱', free: '独立柱' };
 
-/** 読み取り後に自動で直した内容（修正前の形を持つので、いつでも取り消せる） */
+/**
+ * 自動で直した所の取り消しに使う、変更前の階の中身（その直しが変えた物だけ）。
+ *  - stairs: その階の階段すべて（以前の保存データの形。あれば丸ごと戻す）
+ *  - items: 変えた物ごとの変更前（before が null = 直しで足した物なので、取り消すと消す）
+ *  - props: 階高・床の高さ・天井高など、配列でない値の変更前
+ */
+export interface FloorUndo {
+  level: number;
+  stairs?: Stair[];
+  items?: { list: string; id: string; index: number; before: unknown | null }[];
+  props?: Record<string, unknown>;
+}
+
+/**
+ * 自動で直した内容（core/repair.ts の RepairRecord に、取り消しのための変更前の形を足したもの。いつでも取り消せる）。
+ * 平面図の読み込み・立面・パースの 3 つのタイミングの直しを、この形で report.autoFixes に並べる（core/repairLog.ts）
+ */
 export interface AutoFix {
   id: string;
-  kind: 'stair';
-  level: number;
-  targetId: string;
+  /** 直しの種類（'stair'・'opening-outside-wall' など） */
+  kind: string;
+  /** どのタイミングの直しか。無ければ図面の読み込み（以前の保存データ） */
+  stage?: RepairStage;
+  level?: number;
+  targetId?: string;
   label: string;
   evidence: string[];
   /** 変更前・変更後の要点（画面に出す） */
   before: string;
   after: string;
-  /** 変更前の各階の階段（取り消しに使う） */
-  undo: { level: number; stairs: Stair[] }[];
+  /** 金額・面積が変わる直しの、前と後 */
+  effect?: string;
+  /** 変更前の各階の中身（取り消しに使う。モデルを変えない直し = パースのカメラなどは空） */
+  undo: FloorUndo[];
+  /** 階の外（屋根の継ぎ足しなど、モデル直下の値）の変更前。absent = その値が無かった */
+  undoModel?: { key: string; value?: unknown; absent?: boolean }[];
   undone?: boolean;
 }
 
@@ -354,6 +378,8 @@ export interface ParseReport {
   detailWalls?: { adopted: 'thick-only' | 'all'; reasons: string[] };
   /** 読み取り後に根拠が十分で自動で直した内容（A）。取り消せる */
   autoFixes?: AutoFix[];
+  /** 自動では直さなかった・直せなかった所（理由つき。要確認に出す。core/repairLog.ts） */
+  repairLeft?: RepairLeft[];
   /**
    * 開口を白抜きで描く図面（壁の塗りの上に白い長方形を重ねて窓・戸を描く）から読み、白抜きがすべて開口として読めた階。
    * その階では、窓の無い部屋は読み落としではなく「図面に窓が描かれていない」

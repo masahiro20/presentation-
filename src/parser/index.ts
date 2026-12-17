@@ -1,7 +1,7 @@
 /**
  * 平面図 PDF → 建物モデル
  */
-import { autoFixModel } from '../core/autoFix';
+import { repairPlan, repairWarnings } from './planRepair';
 import { compareReadings } from './readingGate';
 import { autoOverhangPosts } from '../core/posts';
 import { repairEnvelope, mergeStackedWalls } from './envelope';
@@ -462,14 +462,16 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
       ...(maskLevels.length ? { openingsByMask: maskLevels } : {}),
     },
   };
-  // 根拠が十分な誤認識だけを自動で直す（修正方式 A。修正前の形を report.autoFixes に残すので取り消せる）
+  // 建物として成り立たない所のうち、根拠が十分なものだけを自動で直す（docs/specs/auto-repair/spec.md の「図面の読み込み」のタイミング）。
+  // 修正前の形を report.autoFixes に残すので取り消せる。直さなかった所は理由つきで report.repairLeft に残る
   if (!(globalThis as { __NO_AUTOFIX?: boolean }).__NO_AUTOFIX) {
+    const tFix = performance.now();
     try {
-      const fixed = autoFixModel(built);
-      for (const f of fixed) built.report.warnings.push(`自動で直しました: ${f.label}（${f.before} → ${f.after}）。読み込み結果の「自動で直した所」で取り消せます`);
+      built.report.warnings.push(...repairWarnings(repairPlan(built).done));
     } catch {
       // 自動修正に失敗しても読み取りはそのまま
     }
+    built.report.timingsMs.repair = Math.round(performance.now() - tFix);
   }
   // 地下階のある図面: お知らせの「0階」を「地下1階」に直す
   if (hasBasement(built)) built.report.warnings = built.report.warnings.map(basementWords);

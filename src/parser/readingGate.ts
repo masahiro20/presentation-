@@ -64,11 +64,8 @@ export function readingStats(m: BuildingModel): ReadingStats {
   return { floors, named, tatamiMatch, critical, doorExcess, score, living, woodSuspect };
 }
 
-export function compareReadings(base: BuildingModel, cand: BuildingModel): { adopt: boolean; worse: boolean; reasons: string[]; base: ReadingStats; cand: ReadingStats } {
-  const a = readingStats(base);
-  const b = readingStats(cand);
-  // 今までの読み方では階が 1 つも読めなかった図面は、読めるようになっただけで改善（点検する中身が出てくるので警告の数は比べない）
-  if (a.floors === 0 && b.floors > 0) return { adopt: true, worse: false, reasons: [`階 0→${b.floors}（読めるようになった）`], base: a, cand: b };
+/** 2 つの読み取りの数字を比べる（どれか 1 つでも悪くなれば worse） */
+export function compareStats(a: ReadingStats, b: ReadingStats): { better: boolean; worse: boolean; reasons: string[] } {
   const rows: [string, number, number, 'more' | 'less'][] = [
     ['階', a.floors, b.floors, 'more'],
     ['名前の付いた部屋', a.named, b.named, 'more'],
@@ -89,5 +86,14 @@ export function compareReadings(base: BuildingModel, cand: BuildingModel): { ado
     else worse = true;
     reasons.push(`${label} ${x}→${y}${good ? '' : '（悪化）'}`);
   }
+  return { better, worse, reasons };
+}
+
+export function compareReadings(base: BuildingModel, cand: BuildingModel): { adopt: boolean; worse: boolean; reasons: string[]; base: ReadingStats; cand: ReadingStats } {
+  const a = readingStats(base);
+  const b = readingStats(cand);
+  // 今までの読み方では階が 1 つも読めなかった図面は、読めるようになっただけで改善（点検する中身が出てくるので警告の数は比べない）
+  if (a.floors === 0 && b.floors > 0) return { adopt: true, worse: false, reasons: [`階 0→${b.floors}（読めるようになった）`], base: a, cand: b };
+  const { better, worse, reasons } = compareStats(a, b);
   return { adopt: better && !worse, worse, reasons, base: a, cand: b };
 }

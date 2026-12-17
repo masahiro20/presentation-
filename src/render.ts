@@ -9,7 +9,7 @@ window.addEventListener('unhandledrejection', () => ((window as unknown as { __f
 import * as THREE from 'three';
 import { buildRenderJob } from './scene/renderJob';
 import { Viewer } from './scene/viewer';
-import { auditEnvelope, type EnvelopeAudit } from './scene/selfCheck';
+import { auditEnvelope, auditPartitions, type EnvelopeAudit, type PartitionAudit } from './scene/selfCheck';
 import { setModelRepaired, type ElevationRepairResult } from './scene/elevationRepair';
 import { applyShotPatches, inspectShot, inspectShotCanvas, planShotRepairs, shotProbeOf, type ShotImageCheck, type ShotRepairPlan } from './scene/shotRepair';
 import { DEFAULT_DESIGN, type DesignOptions } from './styles/presets';
@@ -153,6 +153,8 @@ w.__renderShot = async (id, W, H, grade) => {
   return viewer.capture(W, H, 'image/png');
 };
 (w as unknown as { __auditScene: () => EnvelopeAudit }).__auditScene = () => auditEnvelope(viewer);
+// 間取りの壁（内壁も）が 3D に立っているか（壁が無くて隣の部屋が丸見えの所）
+(w as unknown as { __auditPartitions: () => PartitionAudit }).__auditPartitions = () => auditPartitions(viewer);
 /**
  * 点検用: お客様に出す外観のカット（道路側・別アングル・庭側）が、塀の向こうから撮られていないか。
  * カメラから、建物のカメラに向いた面に沿った点（高さ 0.6m・1.3m）へ光線を飛ばし、建物より手前で塀（木の縦格子）に当たる割合を返す

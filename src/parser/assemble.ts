@@ -2712,6 +2712,46 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
 
   // 窓の記号（すべり出しの三角・FIX・引違い）を読む線: 建物のまわりの線も見る（三角は外壁の外に描かれる）
   const markSegs = plan.scan || plan.loose ? [] : [...plan.segs, ...plan.siteSegs];
+  /**
+   * 内壁の上の開口のうち、室内どうしの境と、外（ポーチの切り欠き・入隅）に面した境にまたがり、中ほどが室内どうしの境にあるもの
+   * （戸を除く）は、外に面した区間を外して、室内どうしの区間だけを開口にする。
+   * 玄関とホールの間の通り口（上がり框の線）と、その先のポーチと LDK の間の壁を 1 本の壁・1 つの開口として読むと、
+   * 開口の中ほどが室内なので室内の建具（引戸・建具なしの開口）になり、外に面した区間まで壁が無くなっていた
+   * （3D で LDK の外壁に穴が開き、外から室内が丸見え）。外に面した区間は壁のまま残す
+   */
+  const trimOutsideOfInnerOpenings = (w: (typeof walls)[number]): (typeof w.openings)[number][] => {
+    if ((globalThis as { __NO_TRIM_STRADDLE?: boolean }).__NO_TRIM_STRADDLE) return w.openings;
+    const off = w.d / 2 + res * 3;
+    const STEP = 50;
+    return w.openings.flatMap((op) => {
+      if (op.kind === 'door' || op.t1 - op.t0 < 600) return [op];
+      const outAt = (t: number) => {
+        const p = { x: w.a.x + w.u.x * (t - w.t0), y: w.a.y + w.u.y * (t - w.t0) };
+        return sideState({ x: p.x + w.n.x * off, y: p.y + w.n.y * off }) === OUTSIDE || sideState({ x: p.x - w.n.x * off, y: p.y - w.n.y * off }) === OUTSIDE;
+      };
+      const runs: [number, number][] = [];
+      let outLen = 0;
+      for (let t = op.t0 + STEP / 2; t < op.t1; t += STEP) {
+        if (outAt(t)) {
+          outLen += STEP;
+          continue;
+        }
+        const last = runs[runs.length - 1];
+        if (last && t - STEP / 2 - last[1] < 1) last[1] = Math.min(op.t1, t + STEP / 2);
+        else runs.push([Math.max(op.t0, t - STEP / 2), Math.min(op.t1, t + STEP / 2)]);
+      }
+      // 外に面した所がほとんど無い（端の数 cm）なら、そのまま。中ほどが外に面している開口は、下で外壁の窓として扱うので、そのまま
+      if (outLen < 400 || !runs.length || outAt((op.t0 + op.t1) / 2)) return [op];
+      return runs
+        .filter(([a, b]) => b - a >= 250)
+        .map(([a, b]) => {
+          const part = { ...op, t0: a, t1: b };
+          // 印の無い開口の見分け（unmarkedSet は開口の物そのもので覚えている）を引き継ぐ
+          if (unmarkedSet.has(op)) unmarkedSet.add(part);
+          return part;
+        });
+    });
+  };
   walls.forEach((w, wi) => {
     const mid = { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 };
     const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
@@ -2744,7 +2784,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     });
     void mid;
     void L;
-    for (const op of w.openings) {
+    for (const op of exterior ? w.openings : trimOutsideOfInnerOpenings(w)) {
       const t0 = Math.max(0, op.t0 - w.t0);
       const t1 = Math.min(L, op.t1 - w.t0);
       if (t1 - t0 < 200) continue;

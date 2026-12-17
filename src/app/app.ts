@@ -11,6 +11,7 @@ import { saveProjectFile, openProjectFile, purgeLegacyAutosave } from './project
 import { Viewer } from '../scene/viewer';
 import { elevationRepairMessage, probeFromViewer, repairElevation } from '../scene/elevationRepair';
 import { shotRepairMessage } from '../scene/shotRepair';
+import { auditEnvelope, auditPartitions } from '../scene/selfCheck';
 import { createFurnitureTool } from './furnitureTool';
 import { createEditTool3d } from './editTool3d';
 import { syncFocusFromModel } from './focusNotes';
@@ -288,6 +289,9 @@ export class App {
       this._viewer.useSkyDome(true);
       // 点検用（裏の Chrome から構図を確かめる）
       (globalThis as unknown as { __viewer: Viewer }).__viewer = this._viewer;
+      // 点検用: 今の画面の 3D で、外壁の抜け・間取りの壁が 3D に無い所を数える（scripts/audit）
+      const vw = this._viewer;
+      (globalThis as unknown as { __auditWalls: () => unknown }).__auditWalls = () => ({ envelope: auditEnvelope(vw), partitions: auditPartitions(vw) });
       (globalThis as unknown as { __furnitureItems: typeof furnitureItems }).__furnitureItems = furnitureItems;
       (globalThis as unknown as { __furnitureDims: typeof furnitureDims }).__furnitureDims = furnitureDims;
       this.buildNavBar(this._viewer);

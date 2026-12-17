@@ -12,12 +12,38 @@ import * as THREE from 'three';
 import type { Viewer } from './viewer';
 import { loadHdri } from './hdri';
 import { finishPhoto } from './photoFinish';
+import { inspectShotCanvas, SHOT_IMAGE_LABEL, type ShotImageCheck } from './shotRepair';
 
 export interface StudioOptions {
   width: number;
   height: number;
   exposure?: number;
   interior?: boolean;
+  /**
+   * 露出を直して撮り直しても、絵が真っ暗・真っ白・ほぼ単色のままのとき、絵を返さずに失敗にする
+   * （資料の下絵・カット集: 成り立たない絵を資料に入れず、そのカットを外す）
+   */
+  rejectBlank?: boolean;
+}
+
+/** 直前の renderStudio の、撮ったあとの絵の点検（点検用。retried = 露出を直して撮り直した） */
+export let lastStudioCheck: { check: ShotImageCheck; retried: boolean; fixed: boolean } | null = null;
+
+/**
+ * 高品質描画で 1 枚。撮ったあとの絵を点検し（真っ暗・真っ白・ほぼ単色 = scene/shotRepair.ts の inspectShotCanvas）、
+ * 成り立たない絵は露出を直して 1 回だけ撮り直す。直ったほうを返す（docs/specs/auto-repair の「パースに立ち上げるとき」）
+ */
+export async function renderStudio(viewer: Viewer, opts: StudioOptions): Promise<string> {
+  const first = await renderStudioOnce(viewer, opts);
+  lastStudioCheck = { check: first.check, retried: false, fixed: false };
+  if (!first.check.issue || (globalThis as { __NO_AUTOFIX?: boolean }).__NO_AUTOFIX) return first.url;
+  const base = opts.exposure ?? (opts.interior ? INTERIOR_EXPOSURE : 1);
+  const second = await renderStudioOnce(viewer, { ...opts, exposure: base * (first.check.issue === 'white' ? 0.5 : first.check.issue === 'dark' ? 2 : 1) });
+  const fixed = !second.check.issue;
+  lastStudioCheck = { check: fixed ? second.check : first.check, retried: true, fixed };
+  console.info(`撮った絵が${SHOT_IMAGE_LABEL[first.check.issue]}だったので、露出を直して撮り直しました: ${fixed ? '直りました' : '直りません'}`);
+  if (!fixed && opts.rejectBlank) throw new Error(`撮った絵が${SHOT_IMAGE_LABEL[first.check.issue]}です（露出を直しても変わりません）`);
+  return fixed ? second.url : first.url;
 }
 
 /** 内観の標準の露出の指定（draftCapture の exposureFor） */
@@ -45,7 +71,7 @@ function skyDome(tex: THREE.Texture, rotY: number, intensity: number, radius: nu
   return m;
 }
 
-export async function renderStudio(viewer: Viewer, opts: StudioOptions): Promise<string> {
+async function renderStudioOnce(viewer: Viewer, opts: StudioOptions): Promise<{ url: string; check: ShotImageCheck }> {
   const renderer = viewer.renderer;
   const scene = viewer.scene;
   const night = viewer.design.timeOfDay === 'night';
@@ -116,7 +142,8 @@ export async function renderStudio(viewer: Viewer, opts: StudioOptions): Promise
     g.imageSmoothingEnabled = true;
     g.imageSmoothingQuality = 'high';
     g.drawImage(img, 0, 0, opts.width, opts.height);
-    return finishPhoto(c, { interior: !!opts.interior, tod: viewer.design.timeOfDay });
+    const check = inspectShotCanvas(c);
+    return { url: finishPhoto(c, { interior: !!opts.interior, tod: viewer.design.timeOfDay }), check };
   } finally {
     if (skyMesh) scene.remove(skyMesh);
     if (hadDome && !viewer.hasSkyDome()) viewer.useSkyDome(true);

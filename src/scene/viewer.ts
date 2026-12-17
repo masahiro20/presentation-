@@ -24,6 +24,9 @@ import { placeModels } from './models';
 import { distantTreeBand, outsideDistantBand } from './distant';
 import { hdriScreenTexture, loadHdri, type Hdri } from './hdri';
 import { exteriorShots, sectionShots, interiorShots, facadeWindows, type Shot } from './shots';
+import { applyShotPatches, declinedShotKey, planShotRepairs, recordShotRepairs, shotProbeOf, type ShotRepairPlan } from './shotRepair';
+import { isRepairDeclined } from '../core/repairLog';
+import type { RepairRecord } from '../core/repair';
 import { bakeWorldTriangles, buildOccluder, externalHasVisibleMesh, occluderFromTriangles } from '../sun/analysis';
 import { buildLandscape, planExteriorOf, type SiteInfo, type LandscapePlan } from './landscape';
 import { buildExteriorLights, windowPortals, type WindowPortal } from './interiorLights';
@@ -3679,7 +3682,43 @@ export class Viewer {
       const first = [...this.shotCache.interiors.values()][0];
       this.shotCache.interiors.set(key, first);
     }
-    return [...exteriorShots(s.meta, s.site, s.roof, aspect, s.model.northAngleDeg, facadeWindows(s.model)), ...sectionShots(s.model, s.meta, s.site.roadDir, aspect), ...this.shotCache.interiors.get(key)!];
+    const raw = [...exteriorShots(s.meta, s.site, s.roof, aspect, s.model.northAngleDeg, facadeWindows(s.model)), ...sectionShots(s.model, s.meta, s.site.roadDir, aspect), ...this.shotCache.interiors.get(key)!];
+    return this.shotRepair ? this.repairedShots(raw, aspect) : raw;
+  }
+
+  /** パースのカットの自動の直し（scene/shotRepair.ts）。false にすると、決まったカットをそのまま返す（点検で、直す前の構図を見るとき） */
+  shotRepair = true;
+  /** カットを直した・直せなかったときの知らせ先（設計士の画面だけがつなぐ。お客様の画面ではつながない） */
+  onShotRepair: ((fresh: RepairRecord[], plan: ShotRepairPlan) => void) | null = null;
+  private shotFix: { state: SceneState; key: string; plan: ShotRepairPlan } | null = null;
+
+  /** 今の 3D で決めた、カットの直し（まだカットを作っていなければ null） */
+  lastShotRepair(): ShotRepairPlan | null {
+    return this.shotFix && this.shotFix.state === this.state ? this.shotFix.plan : null;
+  }
+
+  /**
+   * 決まったカットを点検し、成り立たないカットを直す・外す（docs/specs/auto-repair の「パースに立ち上げるとき」）。
+   * 直しは 3D を作り直したとき・設計士が直しを取り消したときにだけ決め直し、あとは同じ直しを当てる。
+   * カットを使う入口（内観・パースの画面、資料の自動作成、体験リンク、撮影ページ）はどれも shots() を呼ぶので、ここ 1 か所で足りる
+   */
+  private repairedShots(raw: Shot[], aspect: number): Shot[] {
+    const s = this.state!;
+    const key = `${declinedShotKey(s.model)}#${this.design.furniture ? 1 : 0}`;
+    if (!this.shotFix || this.shotFix.state !== s || this.shotFix.key !== key) {
+      let plan: ShotRepairPlan = { patches: [], left: [], inspected: 0, bad: 0, ms: 0 };
+      let fresh: RepairRecord[] = [];
+      try {
+        const probe = shotProbeOf(s, { building: this.groups.building, roof: this.groups.roof, furniture: this.design.furniture ? this.groups.furniture : undefined, landscape: this.groups.landscape });
+        plan = planShotRepairs(raw, probe, aspect, (id) => isRepairDeclined(s.model, id), this.shotFix?.plan.patches);
+        fresh = recordShotRepairs(s.model, plan);
+      } catch (e) {
+        console.warn('カットの点検・自動修正に失敗', e);
+      }
+      this.shotFix = { state: s, key, plan };
+      if (fresh.length || plan.left.length) this.onShotRepair?.(fresh, plan);
+    }
+    return applyShotPatches(raw, this.shotFix.plan.patches);
   }
 
   /** ショットを適用（時間帯・パース用の太陽も切り替え） */

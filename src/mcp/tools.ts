@@ -13,6 +13,8 @@ import type { BuildingModel, Floor, FurnitureItem } from '../core/types';
 import { ROOM_TYPE_LABEL, OUTDOOR_TYPES } from '../core/types';
 import { parseFloorPlanPdf, parseDxf, type PdfjsLike, type ParseOptions, type ModuleMode } from '../parser';
 import { woodCheck } from '../parser/woodCheck';
+import { REPAIR_STAGE_LABEL } from '../core/repair';
+import { repairLeftOf, repairsOf } from '../core/repairLog';
 import { floorPlanSvg } from '../drawings/plan';
 import { modelToDxf } from '../drawings/dxf';
 import { takeoff, AREA_FIELDS } from '../estimate/areas';
@@ -176,6 +178,11 @@ export function summarizeModel(model: BuildingModel, modelId?: string) {
     site: model.site ? { roads: model.site.roads.map((r) => ({ side: r.side, width_mm: r.widthMm ?? null, source: r.source })), area_m2: model.site.areaM2 ?? null } : null,
     warnings: model.report.warnings,
     wood_check: issues.map((i) => ({ severity: i.severity, title: i.title })),
+    // 成り立たない所を自動で直した一覧と、根拠が足りず直さなかった所（理由つき）。お客様には出さず、設計の確認に使う
+    auto_repairs: repairsOf(model)
+      .filter((f) => !f.undone)
+      .map((f) => ({ id: f.id, stage: f.stage, stage_label: REPAIR_STAGE_LABEL[f.stage], kind: f.kind, level: f.level ?? null, label: f.label, before: f.before, after: f.after, effect: f.effect ?? null, evidence: f.evidence })),
+    repair_left: repairLeftOf(model).map((l) => ({ stage: l.stage, stage_label: REPAIR_STAGE_LABEL[l.stage], kind: l.kind, level: l.level ?? null, label: l.label, reason: l.reason })),
   };
 }
 
@@ -199,6 +206,7 @@ export const TOOLS: ToolDef[] = [
     title: '平面図を読み取る',
     description:
       '平面図（CAD から出力したベクター PDF、または DXF）を読み取り、階・部屋（用途・面積・帖数）・壁・開口・階段・家具・木造モジュール・方位・接道を返します。' +
+      '建物として成り立たない所のうち根拠が十分なものは自動で直してあり、auto_repairs（直した所: 前後・根拠）と repair_left（直さなかった所: 理由）に出ます。' +
       '結果の model_id を wood_check / floor_plan_svg / export_dxf / estimate に渡せます。' +
       '入力は pdf_base64・pdf_url・dxf_text・project（アプリで保存した .json）のどれか 1 つ。',
     inputSchema: {

@@ -10,6 +10,7 @@ import { shareDialog } from './share';
 import { saveProjectFile, openProjectFile, purgeLegacyAutosave } from './project';
 import { Viewer } from '../scene/viewer';
 import { elevationRepairMessage, probeFromViewer, repairElevation } from '../scene/elevationRepair';
+import { shotRepairMessage } from '../scene/shotRepair';
 import { createFurnitureTool } from './furnitureTool';
 import { createEditTool3d } from './editTool3d';
 import { syncFocusFromModel } from './focusNotes';
@@ -290,6 +291,15 @@ export class App {
       (globalThis as unknown as { __furnitureItems: typeof furnitureItems }).__furnitureItems = furnitureItems;
       (globalThis as unknown as { __furnitureDims: typeof furnitureDims }).__furnitureDims = furnitureDims;
       this.buildNavBar(this._viewer);
+      // パースのカットを自動で直した・直せなかったときの、社内向けの知らせ（docs/specs/auto-repair の「パースに立ち上げるとき」）。
+      // 記録は読み込み結果の「自動で直した所」に並ぶ。同じ知らせを、3D を作り直すたびに繰り返さない
+      this._viewer.onShotRepair = (fresh, plan) => {
+        const msg = shotRepairMessage(fresh, plan.left);
+        if (!msg) return;
+        if (msg.text !== this.lastShotRepairText) toast(msg.text, fresh.length ? 'ok' : 'info', msg.ms);
+        else console.info(msg.text);
+        this.lastShotRepairText = msg.text;
+      };
       // 3D を見せないステップの中で作られたとき（資料の自動作成など）は、隠れたまま描き続けないように止めておく
       if (this.current && !this.current.uses3d) this._viewer.pause(true);
     }
@@ -519,6 +529,7 @@ export class App {
   private repairedVersion = -1;
   private repairTimer = 0;
   private lastRepairText = '';
+  private lastShotRepairText = '';
 
   private scheduleRepair() {
     window.clearTimeout(this.repairTimer);

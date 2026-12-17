@@ -54,6 +54,8 @@ export class TriGrid {
   private p = new THREE.Vector3();
   private stamp: Int32Array[] = [];
   private tick = 0;
+  /** 表に入れた三角形の数（0 なら、当てる相手が無い） */
+  size = 0;
 
   constructor(targets: THREE.Object3D[], only?: (key: string) => boolean) {
     const v = new THREE.Vector3();
@@ -85,6 +87,7 @@ export class TriGrid {
       const mi = this.meshes.push({ key, pos, side: mm?.side ?? THREE.FrontSide }) - 1;
       const n = Math.floor(pos.length / 9);
       this.stamp.push(new Int32Array(n));
+      this.size += n;
       for (let t = 0; t < n; t++) {
         const i = t * 9;
         const x0 = Math.floor(Math.min(pos[i], pos[i + 3], pos[i + 6]));

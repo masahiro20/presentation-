@@ -481,7 +481,7 @@ export async function exportCuts(ctx: StepCtx, shotsIn: Shot[], opts: { width: n
       await new Promise((r) => setTimeout(r, 40));
       try {
         const tod = shot.timeOfDay ?? v.design.timeOfDay;
-        const url = await renderStudio(v, { width: opts.width, height: opts.height, interior: shot.kind === 'interior', exposure: exposureFor(shot.kind, tod) });
+        const url = await renderStudio(v, { width: opts.width, height: opts.height, interior: shot.kind === 'interior', exposure: exposureFor(shot.kind, tod), rejectBlank: true });
         // 末尾の目印（__c-xxxx）は、仕上げた写真を取り込むときにどのカットかを見分けるため（ファイル名を残して保存すると確実）
         const base = `${String(i + 1).padStart(2, '0')}_${safe(shot.title)}__${cutToken(shot)}`;
         manifest.push({ no: i + 1, shot });

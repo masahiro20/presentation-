@@ -23,7 +23,8 @@ export function exposureFor(kind: string | undefined, tod: string): number {
 export async function captureDraft(ctx: StepCtx, shot: Shot, size = { width: 1920, height: 1080 }): Promise<GalleryItem> {
   const v = ctx.app.viewer;
   v.applyShot(shot);
-  const url = await renderStudio(v, { width: size.width, height: size.height, exposure: exposureFor(shot.kind, v.design.timeOfDay), interior: shot.kind === 'interior' });
+  // 真っ暗・真っ白・ほぼ単色の絵は、露出を直して撮り直し、直らなければ資料に入れない（呼び出し側が、そのカットを飛ばす）
+  const url = await renderStudio(v, { width: size.width, height: size.height, exposure: exposureFor(shot.kind, v.design.timeOfDay), interior: shot.kind === 'interior', rejectBlank: true });
   const item: GalleryItem = { id: uid('img'), title: shot.title, caption: shot.caption, url, kind: shot.kind, quality: 'realtime', shotId: shot.id };
   const idx = state.gallery.findIndex((g) => g.shotId === shot.id && g.quality === 'realtime');
   if (idx >= 0) state.gallery.splice(idx, 1, item);

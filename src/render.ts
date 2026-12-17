@@ -11,6 +11,7 @@ import { buildRenderJob } from './scene/renderJob';
 import { Viewer } from './scene/viewer';
 import { auditEnvelope, type EnvelopeAudit } from './scene/selfCheck';
 import { setModelRepaired, type ElevationRepairResult } from './scene/elevationRepair';
+import { applyShotPatches, inspectShot, inspectShotCanvas, planShotRepairs, shotProbeOf, type ShotImageCheck, type ShotRepairPlan } from './scene/shotRepair';
 import { DEFAULT_DESIGN, type DesignOptions } from './styles/presets';
 import { sunPosition, sunDirectionWorld, localDate } from './sun/solar';
 import { finishPhoto } from './scene/photoFinish';
@@ -39,6 +40,75 @@ viewer.setSunDirection(sunDirectionWorld(sp.azimuth, sp.elevation, payload.model
 // 成り立たない所は、直してから撮る（アプリ・体験リンクと同じ自動修正）。?norepair=1 は直さずに撮る（点検で、直す前の形を見るとき）
 const repair: ElevationRepairResult | null = params.get('norepair') ? (viewer.setModel(payload.model), null) : setModelRepaired(viewer, payload.model);
 (window as unknown as { __repair: ElevationRepairResult | null }).__repair = repair;
+// パースのカットも同じ: 成り立たないカットは直してから撮る。?norepair=1 は、決まったカットをそのまま撮る
+if (params.get('norepair')) viewer.shotRepair = false;
+/** 点検用: カットの直し（どのカットを・なぜ・どう直したか、直せなかった所、かかった時間） */
+(window as unknown as { __shotRepair: () => ShotRepairPlan | null }).__shotRepair = () => {
+  viewer.shots(16 / 9);
+  return viewer.lastShotRepair();
+};
+/** 点検用: カットごとの点検の数字（直す前の構図 raw と、直したあとの構図 fixed） */
+(window as unknown as { __inspectShots: (aspect?: number) => unknown[] }).__inspectShots = (aspect = 16 / 9) => {
+  const v = viewer as unknown as { state: Parameters<typeof shotProbeOf>[0]; groups: { building: THREE.Object3D; roof: THREE.Object3D; furniture: THREE.Object3D; landscape: THREE.Object3D } };
+  const probe = shotProbeOf(v.state, v.groups);
+  const on = viewer.shotRepair;
+  viewer.shotRepair = false;
+  const raw = viewer.shots(aspect);
+  viewer.shotRepair = on;
+  const fixed = new Map(viewer.shots(aspect).map((s) => [s.id, s]));
+  return raw.map((s) => {
+    const f = fixed.get(s.id);
+    return { id: s.id, kind: s.kind, title: s.title, raw: inspectShot(s, probe, aspect), fixed: f ? (f === s ? 'same' : inspectShot(f, probe, aspect)) : 'dropped', pos: s.view.pos.toArray().map((x) => +x.toFixed(2)), fixedPos: f && f !== s ? f.view.pos.toArray().map((x) => +x.toFixed(2)) : null };
+  });
+};
+/**
+ * 点検用「わざと壊す」: 成り立っている内観のカットのカメラを、壁の中（mode 'wall' = いちばん近い壁の芯の上）か
+ * 建物の外（'outside' = 建物の箱の 1.5 m 外）へずらし、自動の直しで部屋の中へ戻るかを返す
+ */
+(window as unknown as { __breakShot: (id: string, mode: 'wall' | 'outside', aspect?: number) => unknown }).__breakShot = (id, mode, aspect = 16 / 9) => {
+  const v = viewer as unknown as { state: Parameters<typeof shotProbeOf>[0]; groups: { building: THREE.Object3D; roof: THREE.Object3D; furniture: THREE.Object3D; landscape: THREE.Object3D } };
+  const probe = shotProbeOf(v.state, v.groups);
+  const on = viewer.shotRepair;
+  viewer.shotRepair = false;
+  const s = viewer.shots(aspect).find((x) => x.id === id);
+  viewer.shotRepair = on;
+  if (!s) throw new Error(`カット ${id} がありません`);
+  const pos = s.view.pos.clone();
+  if (mode === 'outside') {
+    const b = v.state.meta.bbox;
+    pos.x = b.min.x - 1.5;
+  } else {
+    const f = v.state.model.floors.find((x) => x.level === s.level);
+    let best = Infinity;
+    for (const w of f?.walls ?? []) {
+      const ax = w.a.x / 1000;
+      const az = w.a.y / 1000;
+      const dx = w.b.x / 1000 - ax;
+      const dz = w.b.y / 1000 - az;
+      const L2 = dx * dx + dz * dz;
+      if (L2 < 1) continue;
+      const t = Math.max(0.3, Math.min(0.7, ((s.view.pos.x - ax) * dx + (s.view.pos.z - az) * dz) / L2));
+      const qx = ax + dx * t;
+      const qz = az + dz * t;
+      const d = Math.hypot(qx - s.view.pos.x, qz - s.view.pos.z);
+      if (d < best) {
+        best = d;
+        pos.x = qx;
+        pos.z = qz;
+      }
+    }
+  }
+  const broken = { ...s, view: { ...s.view, pos, target: s.view.target.clone().add(pos).sub(s.view.pos) } };
+  const before = inspectShot(broken, probe, aspect);
+  // 外されないように、成り立つカットを 2 枚添える（内観が 3 枚あるときと同じ扱い）
+  const plan = planShotRepairs([s, { ...s, id: `${s.id}-b` }, broken], probe, aspect);
+  const fixed = applyShotPatches([broken], plan.patches.filter((x) => x.shotId === broken.id))[0] ?? null;
+  const a3 = (q: THREE.Vector3) => q.toArray().map((x) => +x.toFixed(2));
+  return { id, mode, orig: a3(s.view.pos), broken: a3(pos), brokenTarget: a3(broken.view.target), fov: s.view.fov, before: before.issues, fix: plan.patches.map((x) => x.fix), fixed: fixed && fixed !== broken ? a3(fixed.view.pos) : null, fixedTarget: fixed && fixed !== broken ? a3(fixed.view.target) : null, after: fixed && fixed !== broken ? inspectShot(fixed, probe, aspect).issues : null, ms: plan.ms };
+};
+/** 点検用: 撮った絵の点検（真っ暗・真っ白・ほぼ単色）。__renderShot のたびに、カットの id ごとに入る */
+const shotImages: Record<string, ShotImageCheck> = {};
+(window as unknown as { __shotImages: Record<string, ShotImageCheck> }).__shotImages = shotImages;
 
 (window as unknown as { __viewer: Viewer }).__viewer = viewer;
 const w = window as unknown as {
@@ -62,6 +132,7 @@ w.__renderShot = async (id, W, H, grade) => {
   cv.width = W;
   cv.height = H;
   cv.getContext('2d')!.drawImage(im, 0, 0);
+  shotImages[id] = inspectShotCanvas(cv);
   return finishPhoto(cv, { interior: s.kind === 'interior', tod: s.timeOfDay ?? viewer.design.timeOfDay });
 };
 /**

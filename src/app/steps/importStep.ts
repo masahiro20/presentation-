@@ -30,6 +30,7 @@ import { assessReadiness, applyHlHeightReference, HL_HEIGHT_REFERENCE } from '..
 import { applyStairCandidate, diagnoseStair } from '../../core/stairDiagnosis';
 import { REPAIR_STAGE_LABEL } from '../../core/repair';
 import { repairLeftOf, repairLine, repairsOf, undoRepair } from '../../core/repairLog';
+import { elevationRepairsOf, undoElevationRepair } from '../../scene/elevationRepair';
 
 /** 直前に当てた階段の修正案の取り消し（モデルごと） */
 const lastStairUndo = new WeakMap<BuildingModel, () => void>();
@@ -1689,7 +1690,9 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
     return !!f && [...f.openings, ...f.walls, ...f.stairs].some((x) => x.id === l.targetId);
   };
   // 手で直して消えた指摘の「直さなかった所」は出さない
-  const lefts = repairLeftOf(model).filter((l) => (l.issueId ? liveIds.has(l.issueId) : hasTarget(l)));
+  // 立面（3D を作った直後）の「直さなかった所」は、3D を作り直すたびに入れ替わるので、そのまま足す
+  const elev = elevationRepairsOf(model);
+  const lefts = [...repairLeftOf(model).filter((l) => (l.issueId ? liveIds.has(l.issueId) : hasTarget(l))), ...elev.left];
   const leftShown = new Set<string>();
   const leftNote = (id: string): string => {
     const l = lefts.find((x) => x.issueId === id);
@@ -1730,6 +1733,22 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
         label: '取り消す',
         fn: () => {
           undoRepair(model, fx.id);
+          onFix();
+        },
+      },
+      action2: { label: '方眼で確認', fn: () => (lv != null ? openLevel(lv) : openEditor()) },
+    });
+  }
+  for (const fx of elev.repairs.filter((f) => !f.undone)) {
+    const lv = fx.level;
+    rows.push({
+      ok: null,
+      label: '自動で直した所',
+      detail: repairLine(fx),
+      action: {
+        label: '取り消す',
+        fn: () => {
+          undoElevationRepair(model, fx.id);
           onFix();
         },
       },

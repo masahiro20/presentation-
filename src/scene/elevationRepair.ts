@@ -39,6 +39,23 @@ export type ElevationUndoOp =
   | { op: 'floorHeights'; floors: { level: number; elevation: number; height: number; ceilingHeight: number; rooms: { id: string; ceilingHeight?: number }[] }[] }
   | { op: 'restoreOpening'; level: number; opening: Opening; index: number };
 
+/** 設計士に場所が分かる言い方（建具の両側の部屋の名前。内部の番号は出さない） */
+function whereOf(f: Floor, o: Opening): string {
+  const w = f.walls.find((x) => x.id === o.wallId);
+  if (!w) return '';
+  const len = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+  const ux = (w.b.x - w.a.x) / len;
+  const uy = (w.b.y - w.a.y) / len;
+  const t = (o.t0 + o.t1) / 2;
+  const names: string[] = [];
+  for (const s of [1, -1]) {
+    const p = { x: w.a.x + ux * t - uy * 300 * s, y: w.a.y + uy * t + ux * 300 * s };
+    const r = f.rooms.find((x) => pointInPolygon(p, x.polygon));
+    if (r?.name && !names.includes(r.name)) names.push(r.name);
+  }
+  return names.length ? `（${names.join('・')}）` : '';
+}
+
 /** 立面のタイミングで自動で直した所（共通の記録 RepairRecord に、問題の鍵と取り消しの手順を足したもの） */
 export interface ElevationRepair extends RepairRecord {
   stage: 'elevation';
@@ -642,7 +659,7 @@ export function inspectElevation(probe: ElevationProbe): ElevationInspection {
       const w = f.walls.find((x) => x.id === o.wallId);
       const kindName = o.kind === 'window' ? '窓' : '戸';
       if (!w) {
-        issues.push({ kind: 'opening-orphan', key: `opening-orphan|${f.level}|${o.id}`, level: f.level, targetId: o.id, label: `${floorName(f.level)}の${kindName}（${o.id}）が載る壁がありません（3D に出ません）`, reason: '載っていた壁が無く、位置が分かりません' });
+        issues.push({ kind: 'opening-orphan', key: `opening-orphan|${f.level}|${o.id}`, level: f.level, targetId: o.id, label: `${floorName(f.level)}の${kindName}${whereOf(f, o)}が載る壁がありません（3D に出ません）`, reason: '載っていた壁が無く、位置が分かりません' });
         continue;
       }
       const fr = wallFrame(w);
@@ -650,14 +667,14 @@ export function inspectElevation(probe: ElevationProbe): ElevationInspection {
       if (width < 200 || o.height < 200) continue;
       const tm = (o.t0 + o.t1) / 2;
       if (tm < 0 || tm > fr.L) {
-        issues.push({ kind: 'opening-orphan', key: `opening-orphan|${f.level}|${o.id}`, level: f.level, targetId: o.id, label: `${floorName(f.level)}の${kindName}（${o.id}）が壁の端より外にあります`, reason: '壁の長さに収まらない位置です（図面読込の方眼で確かめてください）' });
+        issues.push({ kind: 'opening-orphan', key: `opening-orphan|${f.level}|${o.id}`, level: f.level, targetId: o.id, label: `${floorName(f.level)}の${kindName}${whereOf(f, o)}が壁の端より外にあります`, reason: '壁の長さに収まらない位置です（図面読込の方眼で確かめてください）' });
         continue;
       }
       const yMid = (f.elevation + o.sill + o.height / 2) * MM;
       // 壁に埋もれた: 開口の幅の 1/4・1/2・3/4 のどこでも、開口の真ん中の高さに壁の面がある
       const buried = [0.25, 0.5, 0.75].every((k) => wallAt(f, w, o.t0 + width * k, yMid));
       if (buried) {
-        issues.push({ kind: 'opening-lost', key: `opening-lost|${f.level}|${o.id}`, level: f.level, targetId: o.id, label: `${floorName(f.level)}の${kindName}（${o.id}）が 3D で壁に埋もれています`, reason: '間取りには窓・戸があります。3D を作り直しても出ないときは、方眼で壁と開口の重なりを確かめてください' });
+        issues.push({ kind: 'opening-lost', key: `opening-lost|${f.level}|${o.id}`, level: f.level, targetId: o.id, label: `${floorName(f.level)}の${kindName}${whereOf(f, o)}が 3D で壁に埋もれています`, reason: '間取りには窓・戸があります。3D を作り直しても出ないときは、方眼で壁と開口の重なりを確かめてください' });
         continue;
       }
       // 宙に浮いた: 開口の上のほうの高さで、両脇に壁が無い（壁は開口の下のほうにしか無い）。
@@ -688,7 +705,7 @@ export function inspectElevation(probe: ElevationProbe): ElevationInspection {
         key,
         level: f.level,
         targetId: o.id,
-        label: `${floorName(f.level)}の${kindName}（${o.id}）が、壁の天端（${top} mm）より ${over} mm 上へ出ています`,
+        label: `${floorName(f.level)}の${kindName}${whereOf(f, o)}が、壁の天端（${top} mm）より ${over} mm 上へ出ています`,
         fix: (m) => {
           const ff = m.floors.find((x) => x.level === f.level);
           const idx = ff ? ff.openings.findIndex((x) => x.id === o.id) : -1;
@@ -702,7 +719,7 @@ export function inspectElevation(probe: ElevationProbe): ElevationInspection {
           const keeps = effectiveOpening(op, ff.ceilingHeight, probe.spec).height === op.height;
           if (op.kind === 'window' && room >= 300 && keeps) {
             op.height = room;
-            return { label: `${floorName(f.level)}の窓（${o.id}）を、壁の高さに収めました`, evidence, before, after: `腰高 ${Math.round(op.sill)}・高さ ${Math.round(op.height)} mm`, undo };
+            return { label: `${floorName(f.level)}の窓${whereOf(f, o)}を、壁の高さに収めました`, evidence, before, after: `腰高 ${Math.round(op.sill)}・高さ ${Math.round(op.height)} mm`, undo };
           }
           // 両側とも屋外（バルコニーの外まわりの手すり壁・塀）なら、窓の読み違い（屋外どうしの境の低い壁に窓は付かない）。
           // 片側が室内なら、壁が低いのか窓が違うのか決められないので直さない
@@ -716,7 +733,7 @@ export function inspectElevation(probe: ElevationProbe): ElevationInspection {
           });
           if (indoor) return null;
           ff.openings.splice(idx, 1);
-          return { label: `${floorName(f.level)}の${kindName}（${o.id}）を外しました（屋外どうしの境の低い壁で、壁の高さに入りません）`, evidence: [...evidence, '壁の両側とも屋外（バルコニーの手すり壁・塀）', '壁の天端までに 300 mm の開口が入らない'], before, after: 'なし', undo };
+          return { label: `${floorName(f.level)}の${kindName}${whereOf(f, o)}を外しました（屋外どうしの境の低い壁で、壁の高さに入りません）`, evidence: [...evidence, '壁の両側とも屋外（バルコニーの手すり壁・塀）', '壁の天端までに 300 mm の開口が入らない'], before, after: 'なし', undo };
         },
       });
     }

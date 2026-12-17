@@ -6,6 +6,7 @@
  * （市岡様邸 4 階のルーフバルコニー、田中様邸 2 階の三角のバルコニー）。
  */
 import { OUTDOOR_TYPES, type Floor, type Room } from './types';
+import { courtMarked } from './courtyard';
 
 /**
  * 空に開いたバルコニーか。floors は下の階から順、k はその階の番号（floors の添字）。
@@ -17,7 +18,7 @@ import { OUTDOOR_TYPES, type Floor, type Room } from './types';
  */
 export function isOpenSkyBalcony(floors: Floor[], k: number, r: Room): boolean {
   if (r.type !== 'balcony' || r.polygon.length < 3) return false;
-  if (/庭|COURT/i.test(r.name) || /インナー/.test(r.name)) return false;
+  if (courtMarked(r) || /インナー/.test(r.name)) return false;
   if (/ルーフ|屋上|スカイ|ROOF/i.test(r.name)) return true;
   const f = floors[k];
   if (!f || f.level < 2) return false;

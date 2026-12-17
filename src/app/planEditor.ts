@@ -78,7 +78,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
   const roofPatches0 = clone(model.roofPatches ?? null);
   const works: FloorWork[] = model.floors.map((f) => ({
     floor: clone(f),
-    labels: f.rooms.filter((r) => r.type !== 'stairs').map((r) => ({ name: r.name, x: r.labelPos.x, y: r.labelPos.y, ceilingHeight: r.ceilingHeight, floorOffset: r.floorOffset, voidGuard: r.voidGuard, floorFinish: r.floorFinish })),
+    labels: f.rooms.filter((r) => r.type !== 'stairs').map((r) => ({ name: r.name, x: r.labelPos.x, y: r.labelPos.y, ...(r.court ? { court: true } : {}), ceilingHeight: r.ceilingHeight, floorOffset: r.floorOffset, voidGuard: r.voidGuard, floorFinish: r.floorFinish })),
     removed: [],
     original: clone(f.rooms),
   }));
@@ -1737,7 +1737,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
             'label',
             { class: 'field' },
             h('span', { class: 'field-label' }, '用途'),
-            useSelect(l.type ? useValueOf({ type: l.type, garageKind: l.garageKind }) : room ? useValueOf(room) : 'other', (v) => { pushUndo(); applyUseValue(l, v); rebuild(); draw(); }),
+            useSelect(l.type ? useValueOf({ type: l.type, garageKind: l.garageKind, court: l.court, name: l.name }) : room ? useValueOf({ ...room, court: l.court ?? room.court }) : 'other', (v) => { pushUndo(); applyUseValue(l, v); rebuild(); draw(); }),
           ),
           room ? h('p', { class: 'hint' }, `この部屋: 約${room.area.toFixed(1)}㎡（${(room.labeledTatami ?? room.area / 1.62).toFixed(1)}帖）`) : h('p', { class: 'warn' }, 'このラベルは部屋の外にあります（壁で囲まれていない可能性があります）'),
           // 床の段差（小上がり・ダウンリビング・中二階）: FL からの mm。室名が「小上がり」なら自動で +400

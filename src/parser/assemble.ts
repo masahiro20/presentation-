@@ -6407,6 +6407,8 @@ export interface RoomLabel {
   type?: RoomType;
   /** ガレージの建て方を手で指定した場合 */
   garageKind?: GarageKind;
+  /** 中庭（上は空・屋根なし）として扱う（方眼の用途「中庭」） */
+  court?: boolean;
   /** 床の FL からの段差 (mm)（小上がり・ダウンリビング。修正画面・3D で指定） */
   floorOffset?: number;
   /** 吹抜の落下防止の種類 */
@@ -6568,6 +6570,8 @@ export function rebuildFloor(f: Floor, labels: RoomLabel[], northAngleDeg: numbe
     }
     if (l.type) r.type = l.type;
     if (r.type === 'garage' && l.garageKind) r.garageKind = l.garageKind;
+    if (l.court && r.type === 'balcony') r.court = true;
+    else delete r.court;
     if (l.ceilingHeight) r.ceilingHeight = l.ceilingHeight;
     else delete r.ceilingHeight;
     // 床の段差・吹抜の手すり・床の仕上げ（修正画面・3D で決めたもの。無ければ室名から: 小上がり +400 など）

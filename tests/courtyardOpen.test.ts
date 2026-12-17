@@ -2,7 +2,9 @@
 import * as THREE from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
 import { courtsAbove, openCourtyards, roomsUnderSky, splitWallAtCourt, subtractPolygon, skyOpenRegions } from '../src/core/courtyard';
-import { insideLoops, polygonArea } from '../src/core/geometry';
+import { insideLoops, pointInPolygon as pointInPolygonT, polygonArea } from '../src/core/geometry';
+import { applyUseValue, useValueOf } from '../src/core/roomUse';
+import { rebuildFloor } from '../src/parser/assemble';
 import { floorGrid } from '../src/core/roofGrid';
 import { areaLegendNames, withAreaLegendNames } from '../src/parser/areaLegend';
 import { buildBuilding } from '../src/scene/building';
@@ -351,6 +353,58 @@ describe('中庭は空に開く（openCourtyards）', () => {
     const f1in = { ...f1, rooms: [...f1.rooms.filter((r) => r.id !== '1P'), room('1P', '物入', 'storage', K.x0, K.y0 - 500, K.x1, K.y0)] };
     const mix = splitWallAtCourt(openCourtyards(modelOf([f1in, f2])).floors[0], f1.walls.find((w) => w.id === '1screen')!, []);
     expect(mix.map((p) => p.w.topMm)).toEqual([undefined, 2900, 2900]);
+  });
+});
+
+describe('2 階の中庭と、その上の 3 階の吹抜（屋根なし）', () => {
+  // 1 階は中庭の下も部屋。2 階の中庭は床（デッキ）があって上は空。3 階は中庭の真上を壁で囲む
+  const f1full = (): Floor => floor(1, [rect(0, 0, W, D)], [...ring('1'), room('1C', 'ＬＤＫ', 'ldk', C.x0, C.y0, C.x1, C.y1)], [...outer('1')]);
+  const fUp = (level: number, center: Room): Floor => floor(level, [rect(0, 0, W, D)], [...ring(String(level)), center], [...outer(String(level)), ...courtWalls(String(level), false)], [opening(level + 'o1', level + 'cn', 900, 2700, 'window')]);
+  const mat = () => new THREE.MeshBasicMaterial();
+  const deckY = (500 + 2900) / 1000;
+  /** 2 階の中庭の床の上（0.3m）から上へ: 当たる面。1 階の天井の上から 2 階の床まで: 中庭の床 */
+  const look = (m: BuildingModel) => {
+    const grp = new THREE.Group();
+    grp.add(buildBuilding(m, { exterior: style }).mb.build(mat));
+    grp.add(buildRoofs(m, style, 'flat').mb.build(mat));
+    return { above: raysUp(grp, deckY + 0.3), deck: raysUp(grp, 0.5 + 2.4 + 0.05, deckY + 0.3) };
+  };
+  // 方眼で用途を変えた区画は、2 階の外形に残ったまま（読み取りなら外形から外れている）
+  const cases: [string, Room, Room][] = [
+    ['2 階・3 階とも「中庭」の名', room('2C', '中庭', 'balcony', C.x0, C.y0, C.x1, C.y1), room('3C', '中庭', 'balcony', C.x0, C.y0, C.x1, C.y1)],
+    ['3 階は吹抜', room('2C', '中庭', 'balcony', C.x0, C.y0, C.x1, C.y1), room('3C', '吹抜', 'void', C.x0, C.y0, C.x1, C.y1)],
+    ['方眼の用途「中庭」（名前は洋室のまま）', room('2C', '洋室', 'balcony', C.x0, C.y0, C.x1, C.y1, { court: true }), room('3C', '洋室', 'balcony', C.x0, C.y0, C.x1, C.y1, { court: true })],
+  ];
+  for (const [name, c2, c3] of cases)
+    it(`${name}: 中庭の上に 3 階の床・天井・屋根が無く、2 階の中庭の床（デッキ）はある`, () => {
+      const { above, deck } = look(modelOf([f1full(), fUp(2, c2), fUp(3, c3)]));
+      expect([...above.names]).toEqual([]);
+      expect([...deck.names]).toEqual(['ext.balcony']);
+    });
+
+  it('ふつうのバルコニーを上下に重ねた家は、今までどおり 3 階のバルコニーの床が 2 階のバルコニーの屋根になる', () => {
+    const { above } = look(modelOf([f1full(), fUp(2, room('2C', 'バルコニー', 'balcony', C.x0, C.y0, C.x1, C.y1)), fUp(3, room('3C', 'バルコニー', 'balcony', C.x0, C.y0, C.x1, C.y1))]));
+    expect(above.n).toBeGreaterThan(0);
+  });
+
+  it('方眼の用途: 「中庭（屋根なし・上は空）」で印が付き、「バルコニー」に戻すと外れる。室名に「庭」があれば印が無くても中庭', () => {
+    const l: { type?: Room['type']; court?: boolean } = {};
+    applyUseValue(l, 'balcony:court');
+    expect(l).toEqual({ type: 'balcony', court: true });
+    expect(useValueOf({ type: 'balcony', name: '洋室', court: true })).toBe('balcony:court');
+    applyUseValue(l, 'balcony');
+    expect(l).toEqual({ type: 'balcony' });
+    expect(useValueOf({ type: 'balcony', name: '洋室' })).toBe('balcony');
+    expect(useValueOf({ type: 'balcony', name: '坪庭' })).toBe('balcony:court');
+  });
+
+  it('方眼で作り直しても、札の「中庭」の印が部屋に残る', () => {
+    const f = fUp(2, room('2C', '洋室', 'balcony', C.x0, C.y0, C.x1, C.y1));
+    const labels = f.rooms.map((r) => ({ name: r.name, x: r.labelPos.x, y: r.labelPos.y, ...(r.id === '2C' ? { type: 'balcony' as const, court: true } : {}) }));
+    const nf = rebuildFloor(f, labels, 0);
+    const c = nf.rooms.find((r) => pointInPolygonT(r.labelPos, courtPoly));
+    expect(c?.court).toBe(true);
+    expect(nf.rooms.filter((r) => r.court).length).toBe(1);
   });
 });
 

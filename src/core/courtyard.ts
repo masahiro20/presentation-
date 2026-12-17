@@ -27,9 +27,14 @@ import { polygonToRects, rectArea, rectsMinus, type Rect } from './rects';
 /** 中庭の名前（labels.ts が屋外の区画 'balcony' にする「中庭・坪庭・光庭・ライトコート・庭」） */
 const COURT_NAME = /庭|COURT|ライトコート|パティオ/i;
 
-/** 地面の庭として作る区画か（室名に「庭」の付く屋外の区画） */
+/** 中庭（上は空）の印か名前のある区画か（方眼で用途を「中庭」にした区画・室名に「庭」の付く区画）。type は見ない */
+export function courtMarked(r: Pick<Room, 'name' | 'court'>): boolean {
+  return !!r.court || COURT_NAME.test(r.name ?? '');
+}
+
+/** 空に開く庭として作る区画か（方眼で用途を「中庭」にした屋外の区画・室名に「庭」の付く屋外の区画） */
 export function isCourtyardRoom(r: Room): boolean {
-  return r.type === 'balcony' && COURT_NAME.test(r.name ?? '') && r.polygon.length >= 3;
+  return r.type === 'balcony' && courtMarked(r) && r.polygon.length >= 3;
 }
 
 /** その階の「空に開いた範囲」と、壁の立ち上げに使う情報。openCourtyards が階ごとに覚える */
@@ -155,7 +160,7 @@ function aboveKind(q: Room): 'void' | 'court' | 'blank' | null {
   if (q.polygon.length < 3 || q.type === 'stairs') return null;
   const named = !q.inferred && q.name !== '室';
   if (q.type === 'void') return 'void';
-  if (q.type === 'balcony') return COURT_NAME.test(q.name ?? '') || !named ? 'court' : null;
+  if (q.type === 'balcony') return courtMarked(q) || !named ? 'court' : null;
   return !OUTDOOR_TYPES.includes(q.type) && !named ? 'blank' : null;
 }
 
@@ -338,10 +343,11 @@ export function openCourtyards(model: BuildingModel): BuildingModel {
     const f = floors[k];
     edits[k].open.push(r.polygon);
     edits[k].ground.push(r.polygon);
-    // 外形の中に残っている地面の庭は、外形から切り取る（下に階がある庭 = 地下の上の庭は、床が要るのでそのまま）
+    // 外形の中に残っている庭は、外形から切り取る（図面の読み取りは「庭」をその階の外形から除くので、それと同じ形にする）。
+    // 方眼で用途を「中庭」に変えた区画は外形に残ったままで、そのままだと、上の階が載らない所として庭の上にその階の屋根が掛かる。
+    // 下に階がある庭（2 階の中庭・地下の上の中庭）も、床は区画の形でデッキとして張る（外形から外しても床は無くならない）
     const c = interiorPoint(r.polygon);
-    const onGround = !floors.slice(0, k).some((g) => insideLoops(c, g.outline));
-    if (onGround && insideLoops(c, f.outline)) edits[k].cut.push(r.polygon);
+    if (insideLoops(c, f.outline)) edits[k].cut.push(r.polygon);
     // 下に階がある庭: 下の階の屋根は、庭の床の下には掛けない（読み取りは「庭」をその階の外形から除くので、
     // 真上の区画を外したとたんに「上の階が載らない所」になり、下の階の屋根が庭の床の上に出て、掃き出し窓の足元を隠す）
     for (let j = 0; j < k; j++) if (insideLoops(c, floors[j].outline)) edits[j].under.push(r.polygon);

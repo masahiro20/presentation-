@@ -3,6 +3,7 @@
 //   node scripts/audit/shoot.mjs <PDF のフォルダ> <出力フォルダ> [ベース URL]
 // ベース URL は dist を配っているサーバ（例: python3 -m http.server 8765 --directory dist）。
 // 図面（お客様の PDF）と出力はリポジトリに入れない（作業用フォルダに置く）。
+// summary.json の partHoles・partHoleM は、間取りの壁（内壁も）が 3D に無い所の数と長さ m（窓・戸・吹抜とバルコニーの縁・塀は数えない）。
 import { chromium } from 'playwright-core';
 import { readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
@@ -74,7 +75,9 @@ for (const f of files) {
     if (await rp.evaluate(() => window.__failed === true)) errors.push('render.html が失敗しました');
     // 光線による外皮の点検（外壁の抜け・屋根の穴）
     const audit = await rp.evaluate(() => window.__auditScene?.() ?? null);
-    writeFileSync(path.join(outDir, `${id}.audit.json`), JSON.stringify(audit, null, 1));
+    // 間取りの壁（内壁も）が 3D に立っているか（壁が無くて隣の部屋・外が丸見えの所）
+    const parts = await rp.evaluate(() => window.__auditPartitions?.() ?? null);
+    writeFileSync(path.join(outDir, `${id}.audit.json`), JSON.stringify(parts ? { ...audit, partitions: parts } : audit, null, 1));
     const imgs = [];
     for (const v of VIEWS) {
       const url = await rp.evaluate(([az, el]) => window.__renderOrbit(az, el, 640, 400), [v.az, v.el]);
@@ -97,7 +100,7 @@ for (const f of files) {
     await rp.setContent(html);
     await rp.screenshot({ path: path.join(outDir, `${id}_sheet.png`), fullPage: true });
     await rp.close();
-    summary.push({ id, ok: true, toast: toastText, secs: Math.round((Date.now() - t0) / 1000), extBlocked: extShots.length ? Math.max(...extShots.map((x) => x.blocked)) : null, wallHoles: audit?.walls.length, wallHoleM: audit ? Math.round(audit.walls.reduce((s, x) => s + x.len, 0) * 10) / 10 : null, roofHoles: audit?.roofs.reduce((s, x) => s + x.n, 0), errors });
+    summary.push({ id, ok: true, toast: toastText, secs: Math.round((Date.now() - t0) / 1000), extBlocked: extShots.length ? Math.max(...extShots.map((x) => x.blocked)) : null, wallHoles: audit?.walls.length, wallHoleM: audit ? Math.round(audit.walls.reduce((s, x) => s + x.len, 0) * 10) / 10 : null, roofHoles: audit?.roofs.reduce((s, x) => s + x.n, 0), partHoles: parts?.missing.length ?? null, partHoleM: parts ? Math.round(parts.missing.reduce((s, x) => s + x.len, 0) * 10) / 10 : null, errors });
   } catch (e) {
     summary.push({ id, ok: false, error: e.message.slice(0, 300), errors });
     await page.close().catch(() => {});

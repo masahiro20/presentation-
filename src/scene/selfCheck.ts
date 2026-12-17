@@ -5,7 +5,8 @@
  */
 import * as THREE from 'three';
 import type { Viewer } from './viewer';
-import type { BuildingModel } from '../core/types';
+import { OUTDOOR_TYPES, type BuildingModel } from '../core/types';
+import { isCourtyardRoom } from '../core/courtyard';
 
 export interface EnvelopeAudit {
   wallSamples: number;
@@ -227,4 +228,91 @@ export function auditEnvelopeOf(model: BuildingModel, targets: THREE.Object3D[] 
     for (const [hit, g] of bad) roofs.push({ level: f.level, n: g.n, at: g.at, hit, cells: g.cells });
   }
   return { wallSamples, roofSamples, walls, roofs };
+}
+
+export interface PartitionAudit {
+  /** 調べた点の数 */
+  samples: number;
+  /** 間取りに壁があるのに 3D に壁が無い所（壁ごと・連続した区間ごと。len は m、at は図面座標 mm） */
+  missing: { level: number; wallId: string; exterior: boolean; len: number; at: number[] }[];
+}
+
+/**
+ * 点検用: 間取りの壁（外壁も内壁も）が 3D に立っているかを光線で調べる。
+ * auditEnvelope は外形の線の上しか見ないので、内壁（部屋の仕切り）が無くて隣の部屋が丸見え、
+ * 外形の線から外れた外壁が無い、を拾えない。
+ * 各壁の芯に沿って 0.4m ごと（両端 0.3m と窓・戸の所は除く）、壁の片側 0.3m から反対側へ水平に光線を当て、
+ * 壁の厚み + 0.6m の間に何も当たらない所を「壁が無い」とする。高さは床 +1.2m（腰壁・手すり壁は天端の少し下）。
+ */
+export function auditPartitions(viewer: Viewer): PartitionAudit {
+  const v = viewer as unknown as { state: { model: BuildingModel } | null; groups: Record<string, THREE.Group> };
+  if (!v.state) return { samples: 0, missing: [] };
+  // 切断表示中は、切った建物（groups.cut）を見る
+  const groups = v.groups.cut?.visible && v.groups.cut.children.length ? [v.groups.cut] : [v.groups.building];
+  return auditPartitionsOf(v.state.model, envelopeTargets(groups));
+}
+
+const inPoly = (p: { x: number; y: number }, l: { x: number; y: number }[]) => {
+  let c = false;
+  for (let i = 0, j = l.length - 1; i < l.length; j = i++) if (l[i].y > p.y !== l[j].y > p.y && p.x < ((l[j].x - l[i].x) * (p.y - l[i].y)) / (l[j].y - l[i].y) + l[i].x) c = !c;
+  return c;
+};
+const roomOf = (f: BuildingModel['floors'][number], p: { x: number; y: number }) => f.rooms.find((r) => r.polygon.length >= 3 && inPoly(p, r.polygon));
+/** 壁ではなく手すり・手すり壁・開いた縁になるのが正しい側（吹抜・屋外の区画。中庭は壁が立つので除かない） */
+const railEdge = (r: BuildingModel['floors'][number]['rooms'][number] | undefined) => !!r && (r.type === 'void' || (OUTDOOR_TYPES.includes(r.type) && !isCourtyardRoom(r)));
+
+const indoorRoom = (r: BuildingModel['floors'][number]['rooms'][number] | undefined) => !!r && r.type !== 'void' && !OUTDOOR_TYPES.includes(r.type);
+
+/** auditPartitions の中身（作った 3D の面の集まりがあれば調べられる） */
+export function auditPartitionsOf(model: BuildingModel, targets: THREE.Object3D[] | TriGrid, opts: { maxLevel?: number } = {}): PartitionAudit {
+  const grid = targets instanceof TriGrid ? targets : new TriGrid(targets);
+  const MMv = 0.001;
+  const missing: PartitionAudit['missing'] = [];
+  let samples = 0;
+  const o = new THREE.Vector3();
+  const d = new THREE.Vector3();
+  for (const f of model.floors) {
+    if (opts.maxLevel != null && f.level > opts.maxLevel) continue;
+    for (const w of f.walls) {
+      const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+      if (L < 700) continue;
+      const ux = (w.b.x - w.a.x) / L;
+      const uy = (w.b.y - w.a.y) / L;
+      const nx = -uy;
+      const ny = ux;
+      const ops = f.openings.filter((q) => q.wallId === w.id);
+      const hMm = w.topMm != null ? Math.min(1200, Math.max(150, w.topMm - 250)) : 1200;
+      const y = (f.elevation + hMm) * MMv;
+      const half = w.thickness / 2 + 300;
+      let run: { len: number; at: number[] } | null = null;
+      const flush = () => {
+        if (run && run.len >= 0.8) missing.push({ level: f.level, wallId: w.id, exterior: w.exterior, len: Math.round(run.len * 10) / 10, at: run.at });
+        run = null;
+      };
+      for (let t = 300; t <= L - 300; t += 400) {
+        const px = w.a.x + ux * t;
+        const py = w.a.y + uy * t;
+        // 窓・戸の所と、手すり・手すり壁になるのが正しい所（吹抜・バルコニー・ポーチ・車庫の縁）、
+        // どちら側にも室内の部屋が無い壁（庭・中庭の塀。高さは塀の決まりで低い）は数えない
+        const sideA = roomOf(f, { x: px + nx * (w.thickness / 2 + 200), y: py + ny * (w.thickness / 2 + 200) });
+        const sideB = roomOf(f, { x: px - nx * (w.thickness / 2 + 200), y: py - ny * (w.thickness / 2 + 200) });
+        if (ops.some((q) => t > q.t0 - 150 && t < q.t1 + 150) || railEdge(sideA) || railEdge(sideB) || (!indoorRoom(sideA) && !indoorRoom(sideB))) {
+          flush();
+          continue;
+        }
+        samples++;
+        o.set((px + nx * half) * MMv, y, (py + ny * half) * MMv);
+        d.set(-nx, 0, -ny);
+        const hit = grid.cast(o, d, (half * 2) * MMv)[0];
+        if (hit) {
+          flush();
+          continue;
+        }
+        if (!run) run = { len: 0, at: [Math.round(px), Math.round(py)] };
+        run.len += 0.4;
+      }
+      flush();
+    }
+  }
+  return { samples, missing };
 }

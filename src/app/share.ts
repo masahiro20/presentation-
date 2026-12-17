@@ -25,7 +25,8 @@ function newId() {
 
 /** 体験リンクの共有に使うアプリ（AR のデータを今の 3D から書き出す） */
 export interface ShareApp {
-  ensureScene(): void;
+  /** repairNow = true: 成り立たない所の自動修正を済ませてから（直す前の 3D を外へ出さない） */
+  ensureScene(repairNow?: boolean): void;
   viewer: Viewer;
 }
 
@@ -36,7 +37,7 @@ export interface ShareApp {
  * そのため、ここで先に作って置いておき、お客様のスマホはタップで URL を開くだけにする
  */
 async function uploadAr(app: ShareApp, id: string, onProgress?: (msg: string) => void): Promise<ArFiles> {
-  app.ensureScene();
+  app.ensureScene(true);
   const v = app.viewer;
   const out: ArFiles = {};
   const jobs: [keyof ArFiles, 'glb' | 'usdz', number, string][] = [

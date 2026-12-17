@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import './view.css';
 import { Viewer } from './scene/viewer';
+import { setModelRepaired } from './scene/elevationRepair';
 import type { Shot } from './scene/shots';
 import { exportGlb } from './scene/exportGlb';
 import { exportUsdz } from './scene/exportUsdz';
@@ -68,7 +69,8 @@ async function main() {
   createWalkHud(viewer, stage, { place: 'top-left' });
   // 検証用（E2E）
   (window as unknown as { __view?: unknown }).__view = { viewer, proj, THREE };
-  viewer.setModel(proj.model);
+  // 成り立たない所（外壁の抜け・屋根の穴など）は、直してから見せる。お客様の画面には知らせを出さない
+  setModelRepaired(viewer, proj.model);
   viewer.setDesign(design);
   // 実際の周辺（担当者が日照の画面で取得したもの）があればそれを、無ければ想定の街並みを出す
   viewer.setTownVisible(!proj.share?.context);

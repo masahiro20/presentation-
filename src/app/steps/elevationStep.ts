@@ -64,7 +64,7 @@ export function relayoutPlanSheets(): boolean {
 /** 図面一式（平面図シート・立面図シート）を 3D から作って state に入れる。資料の自動作成からも呼ぶ */
 export function buildSheets(app: StepCtx['app'], color = false) {
   // 提案用の図面は線画が標準（面ごとの張り分け・色塗りはしない）
-  app.ensureScene();
+  app.ensureScene(true);
   const v = app.viewer;
   const model = state.model!;
   v.setCutaway(null);

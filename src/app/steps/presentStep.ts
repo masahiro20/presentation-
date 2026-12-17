@@ -58,7 +58,7 @@ export const EXCLUDED_ROWS_PER_SLIDE = 12;
 /** 足りない素材をすべて自動で作る（一気通貫） */
 export async function autoGenerate(ctx: StepCtx) {
   const app = ctx.app;
-  app.ensureScene();
+  app.ensureScene(true);
   const v = app.viewer;
   const pm = progressModal('プレゼン資料の素材を自動作成しています');
   const prevView = v.currentView();

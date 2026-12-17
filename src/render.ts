@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { buildRenderJob } from './scene/renderJob';
 import { Viewer } from './scene/viewer';
 import { auditEnvelope, type EnvelopeAudit } from './scene/selfCheck';
+import { setModelRepaired, type ElevationRepairResult } from './scene/elevationRepair';
 import { DEFAULT_DESIGN, type DesignOptions } from './styles/presets';
 import { sunPosition, sunDirectionWorld, localDate } from './sun/solar';
 import { finishPhoto } from './scene/photoFinish';
@@ -35,7 +36,9 @@ viewer.quality = 'high';
 viewer.viewMode = 'finish';
 const sp = sunPosition(localDate(2026, 5, 10, 10), 35.68, 139.77);
 viewer.setSunDirection(sunDirectionWorld(sp.azimuth, sp.elevation, payload.model.northAngleDeg));
-viewer.setModel(payload.model);
+// 成り立たない所は、直してから撮る（アプリ・体験リンクと同じ自動修正）。?norepair=1 は直さずに撮る（点検で、直す前の形を見るとき）
+const repair: ElevationRepairResult | null = params.get('norepair') ? (viewer.setModel(payload.model), null) : setModelRepaired(viewer, payload.model);
+(window as unknown as { __repair: ElevationRepairResult | null }).__repair = repair;
 
 (window as unknown as { __viewer: Viewer }).__viewer = viewer;
 const w = window as unknown as {

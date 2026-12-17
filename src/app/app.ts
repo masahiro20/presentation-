@@ -9,7 +9,7 @@ import { yenMan } from '../core/planDiff';
 import { shareDialog } from './share';
 import { saveProjectFile, openProjectFile, purgeLegacyAutosave } from './project';
 import { Viewer } from '../scene/viewer';
-import { auditEnvelope } from '../scene/selfCheck';
+import { elevationRepairMessage, probeFromViewer, repairElevation } from '../scene/elevationRepair';
 import { createFurnitureTool } from './furnitureTool';
 import { createEditTool3d } from './editTool3d';
 import { syncFocusFromModel } from './focusNotes';
@@ -177,6 +177,7 @@ export class App {
       if (this._viewer) {
         this._viewer.setModel(state.model!);
         this.builtVersion = this.modelVersion;
+        this.scheduleRepair();
         this._viewer.setDesign(state.design);
       }
       void this.go('design');
@@ -449,15 +450,20 @@ export class App {
     });
   }
 
-  /** モデルが更新されていれば 3D を作り直す */
-  ensureScene() {
+  /**
+   * モデルが更新されていれば 3D を作り直す。
+   * 作り直したあと、成り立たない所の自動修正（立面のタイミング）を少し待ってから回す（操作を止めないため）。
+   * repairNow = true は、すぐ回す（体験リンク・資料・図面を書き出す前: 直す前の 3D を外へ出さない）
+   */
+  ensureScene(repairNow = false) {
     if (!state.model) return;
     const v = this.viewer;
     if (this.builtVersion !== this.modelVersion) {
       v.setModel(state.model);
       this.builtVersion = this.modelVersion;
-      this.selfCheck(v);
+      this.scheduleRepair();
     }
+    if (repairNow) this.runRepair(true);
     // 3D で直す前の状態（元に戻す先）を取っておく
     if (!this.snap3d) this.snap3d = JSON.stringify(state.model);
   }
@@ -509,26 +515,51 @@ export class App {
     toast(redo ? 'やり直しました（Ctrl+Shift+Z）' : '元に戻しました（Ctrl+Z）', 'ok', 1500);
   }
 
+  /** 自動修正を済ませたモデルの版（同じ版に 2 度は回さない） */
+  private repairedVersion = -1;
+  private repairTimer = 0;
+  private lastRepairText = '';
+
+  private scheduleRepair() {
+    window.clearTimeout(this.repairTimer);
+    this.repairTimer = window.setTimeout(() => this.runRepair(false), 600);
+  }
+
   /**
-   * 3D を作った直後の自己点検: 外から見て外壁が抜けている所・屋根の穴を数え、あれば知らせる
-   * （読み取りの崩れを、お客様に見せる前にここで気づけるように）
+   * 3D を作った直後の自己点検と自動修正（docs/specs/auto-repair の「立面を起こしたとき」）:
+   * 外壁の抜け・屋根の穴・階の高さの食い違い・宙に浮いた窓などを見つけ、根拠が十分なものは間取りを直して 3D を作り直す。
+   * 直した所は model.report.elevationRepairs に残り（取り消せる）、直さなかった所は理由つきで知らせる。社内向けの知らせだけ（お客様の画面には出ない）
    */
-  private selfCheck(v: Viewer) {
-    const ver = this.modelVersion;
-    window.setTimeout(() => {
-      if (ver !== this.modelVersion || !state.model) return;
-      try {
-        const a = auditEnvelope(v);
-        const wallM = a.walls.reduce((s, x) => s + x.len, 0);
-        const roofN = a.roofs.reduce((s, x) => s + x.n, 0);
-        if (!a.walls.length && roofN === 0) return;
-        const where = [...new Set(a.walls.map((x) => `${x.level}階${x.room ? `・${x.room}` : ''}`))].slice(0, 3).join('、');
-        const parts = [a.walls.length ? `外壁が抜けている所 ${a.walls.length} か所（計 ${wallM.toFixed(1)} m${where ? `：${where}` : ''}）` : '', roofN ? `屋根の穴 ${roofN} 点` : ''].filter(Boolean);
-        toast(`外観の自己点検: ${parts.join('・')}。「図面読込」の「間取りを手で修正する」で壁を描き足せます`, 'info', 9000);
-      } catch (e) {
-        console.warn('自己点検に失敗', e);
+  private runRepair(silent: boolean) {
+    window.clearTimeout(this.repairTimer);
+    const model = state.model;
+    if (!model || !this._viewer || this.repairedVersion === this.modelVersion || this.builtVersion !== this.modelVersion) return;
+    this.repairedVersion = this.modelVersion;
+    try {
+      const v = this._viewer;
+      const res = repairElevation(model, { design: state.design, probe: probeFromViewer(v) });
+      if (res.changed) {
+        // 間取りが変わった: ほかの画面にも知らせ、3D を作り直す（3D の「元に戻す」は、直したあとの状態を基準にし直す）
+        this.own3dEmit = true;
+        try {
+          emit('model');
+        } finally {
+          this.own3dEmit = false;
+        }
+        this.snap3d = JSON.stringify(model);
+        [this.furnTool, this.extTool, this.editTool].find((t) => t?.isActive())?.refresh();
       }
-    }, 600);
+      if (res.changed || res.rebuild) v.setModel(model);
+      this.builtVersion = this.modelVersion;
+      this.repairedVersion = this.modelVersion;
+      const msg = elevationRepairMessage(res);
+      // 同じ知らせを、作り直すたびに繰り返さない（直さなかった所は、間取りを触るたびに同じ文になる）
+      if (msg && !silent && msg.text !== this.lastRepairText) toast(msg.text, res.repairs.length ? 'ok' : 'info', msg.ms);
+      else if (msg) console.info(msg.text);
+      this.lastRepairText = msg?.text ?? '';
+    } catch (e) {
+      console.warn('自己点検・自動修正に失敗', e);
+    }
   }
 
   renderSteps() {

@@ -12,8 +12,8 @@ export interface EnvelopeAudit {
   roofSamples: number;
   /** 外壁の抜け（連続した区間ごと。len は m、at は図面座標 mm） */
   walls: { level: number; len: number; at: number[]; hit: string; room: string }[];
-  /** 屋根の穴（当たった面ごとの点数） */
-  roofs: { level: number; n: number; at: number[]; hit: string }[];
+  /** 屋根の穴（当たった面ごとの点数。cells は穴の格子点すべて: 図面座標 mm。自動の直しで覆う範囲を決めるのに使う） */
+  roofs: { level: number; n: number; at: number[]; hit: string; cells?: number[][] }[];
 }
 
 /**
@@ -26,21 +26,122 @@ export interface EnvelopeAudit {
 export function auditEnvelope(viewer: Viewer): EnvelopeAudit {
   const v = viewer as unknown as { state: { model: BuildingModel } | null; groups: Record<string, THREE.Group> };
   if (!v.state) return { wallSamples: 0, roofSamples: 0, walls: [], roofs: [] };
-  const model = v.state.model;
+  return auditEnvelopeOf(v.state.model, envelopeTargets([v.groups.building, v.groups.roof]));
+}
+
+/** 光線を当てる相手（建物と屋根の、見えている面） */
+export function envelopeTargets(groups: THREE.Object3D[]): THREE.Object3D[] {
   const targets: THREE.Object3D[] = [];
-  for (const k of ['building', 'roof']) v.groups[k].traverse((o) => (o as THREE.Mesh).isMesh && o.visible && targets.push(o));
-  const rc = new THREE.Raycaster();
-  const keyOf = (hit: THREE.Intersection | undefined) => {
-    if (!hit) return '';
-    const m = (hit.object as THREE.Mesh).material as THREE.Material | THREE.Material[];
-    const mm = Array.isArray(m) ? m[hit.face?.materialIndex ?? 0] : m;
-    return mm?.name || hit.object.name || '?';
-  };
-  const cast = (o: THREE.Vector3, d: THREE.Vector3, far: number) => {
-    rc.set(o, d);
-    rc.far = far;
-    return rc.intersectObjects(targets, false).find((h) => (h.object as THREE.Mesh).visible);
-  };
+  for (const g of groups) {
+    g.updateWorldMatrix(true, true);
+    g.traverse((o) => (o as THREE.Mesh).isMesh && o.visible && targets.push(o));
+  }
+  return targets;
+}
+
+/**
+ * 面の三角形を 1 m の升目（平面）に分けて持ち、光線を当てる。
+ * three の Raycaster は 1 本ごとに建物の全部の三角形を調べるので、点検の光線（数百本）で 0.3 秒ほど止まっていた。
+ * 当たり方は Raycaster と同じ: 見えている面だけ・材料の表裏の設定どおり・近い順。
+ */
+export class TriGrid {
+  private meshes: { key: string; pos: ArrayLike<number>; side: THREE.Side }[] = [];
+  private cells = new Map<number, number[]>();
+  private ray = new THREE.Ray();
+  private a = new THREE.Vector3();
+  private b = new THREE.Vector3();
+  private c = new THREE.Vector3();
+  private p = new THREE.Vector3();
+  private stamp: Int32Array[] = [];
+  private tick = 0;
+
+  constructor(targets: THREE.Object3D[], only?: (key: string) => boolean) {
+    const v = new THREE.Vector3();
+    const ident = new THREE.Matrix4();
+    for (const o of targets) {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || !m.visible) continue;
+      // 当たり判定を外してある面（間接照明の光の帯）は数えない
+      if (m.raycast !== THREE.Mesh.prototype.raycast) continue;
+      const mat = m.material as THREE.Material | THREE.Material[];
+      const mm = Array.isArray(mat) ? mat[0] : mat;
+      const key = mm?.name || m.name || '?';
+      if (only && !only(key)) continue;
+      let geo = m.geometry;
+      if (!geo?.getAttribute('position')) continue;
+      if (geo.index) geo = geo.toNonIndexed();
+      const src = geo.getAttribute('position').array as ArrayLike<number>;
+      let pos: ArrayLike<number> = src;
+      if (!m.matrixWorld.equals(ident)) {
+        const out = new Float32Array(src.length);
+        for (let i = 0; i + 2 < src.length; i += 3) {
+          v.set(src[i], src[i + 1], src[i + 2]).applyMatrix4(m.matrixWorld);
+          out[i] = v.x;
+          out[i + 1] = v.y;
+          out[i + 2] = v.z;
+        }
+        pos = out;
+      }
+      const mi = this.meshes.push({ key, pos, side: mm?.side ?? THREE.FrontSide }) - 1;
+      const n = Math.floor(pos.length / 9);
+      this.stamp.push(new Int32Array(n));
+      for (let t = 0; t < n; t++) {
+        const i = t * 9;
+        const x0 = Math.floor(Math.min(pos[i], pos[i + 3], pos[i + 6]));
+        const x1 = Math.floor(Math.max(pos[i], pos[i + 3], pos[i + 6]));
+        const z0 = Math.floor(Math.min(pos[i + 2], pos[i + 5], pos[i + 8]));
+        const z1 = Math.floor(Math.max(pos[i + 2], pos[i + 5], pos[i + 8]));
+        if (!Number.isFinite(x0 + x1 + z0 + z1) || x1 - x0 > 400 || z1 - z0 > 400) continue;
+        for (let x = x0; x <= x1; x++)
+          for (let z = z0; z <= z1; z++) {
+            const k = (x + 20000) * 40000 + (z + 20000);
+            const cell = this.cells.get(k);
+            if (cell) cell.push(mi, t);
+            else this.cells.set(k, [mi, t]);
+          }
+      }
+    }
+  }
+
+  /** o から d（長さ 1）へ far まで。当たった所を近い順に返す */
+  cast(o: THREE.Vector3, d: THREE.Vector3, far: number): { distance: number; key: string; y: number }[] {
+    this.ray.set(o, d);
+    const tick = ++this.tick;
+    const x0 = Math.floor(Math.min(o.x, o.x + d.x * far));
+    const x1 = Math.floor(Math.max(o.x, o.x + d.x * far));
+    const z0 = Math.floor(Math.min(o.z, o.z + d.z * far));
+    const z1 = Math.floor(Math.max(o.z, o.z + d.z * far));
+    const out: { distance: number; key: string; y: number }[] = [];
+    for (let x = x0; x <= x1; x++)
+      for (let z = z0; z <= z1; z++) {
+        const cell = this.cells.get((x + 20000) * 40000 + (z + 20000));
+        if (!cell) continue;
+        for (let q = 0; q < cell.length; q += 2) {
+          const mi = cell[q];
+          const t = cell[q + 1];
+          if (this.stamp[mi][t] === tick) continue;
+          this.stamp[mi][t] = tick;
+          const m = this.meshes[mi];
+          const pos = m.pos;
+          const i = t * 9;
+          this.a.set(pos[i], pos[i + 1], pos[i + 2]);
+          this.b.set(pos[i + 3], pos[i + 4], pos[i + 5]);
+          this.c.set(pos[i + 6], pos[i + 7], pos[i + 8]);
+          const hit = m.side === THREE.BackSide ? this.ray.intersectTriangle(this.c, this.b, this.a, true, this.p) : this.ray.intersectTriangle(this.a, this.b, this.c, m.side === THREE.FrontSide, this.p);
+          if (!hit) continue;
+          const dist = this.p.distanceTo(o);
+          if (dist <= far) out.push({ distance: dist, key: m.key, y: this.p.y });
+        }
+      }
+    return out.sort((p, q) => p.distance - q.distance);
+  }
+}
+
+/** auditEnvelope の中身（画面が無くても、作った 3D の面の集まりがあれば調べられる。自動の直しの確かめ直しにも使う） */
+export function auditEnvelopeOf(model: BuildingModel, targets: THREE.Object3D[] | TriGrid): EnvelopeAudit {
+  const grid = targets instanceof TriGrid ? targets : new TriGrid(targets);
+  const keyOf = (hit: { key: string } | undefined) => hit?.key ?? '';
+  const cast = (o: THREE.Vector3, d: THREE.Vector3, far: number) => grid.cast(o, d, far)[0];
   const MMv = 0.001;
   const inLoop = (p: { x: number; y: number }, l: { x: number; y: number }[]) => {
     let c = false;
@@ -52,7 +153,7 @@ export function auditEnvelope(viewer: Viewer): EnvelopeAudit {
   // 車庫・カーポート・ポーチ・バルコニー（手すりは床 +1.2m より低い）は外に開いているのが正しい
   const OPEN = new Set(['garage', 'carport', 'parking', 'porch', 'deck', 'terrace', 'balcony']);
   const walls: { level: number; len: number; at: number[]; hit: string; room: string }[] = [];
-  const roofs: { level: number; n: number; at: number[]; hit: string }[] = [];
+  const roofs: EnvelopeAudit['roofs'] = [];
   let wallSamples = 0;
   let roofSamples = 0;
   for (const f of model.floors) {
@@ -106,7 +207,7 @@ export function auditEnvelope(viewer: Viewer): EnvelopeAudit {
     const x1 = Math.max(...pts.map((p) => p.x));
     const y0 = Math.min(...pts.map((p) => p.y));
     const y1 = Math.max(...pts.map((p) => p.y));
-    const bad = new Map<string, { n: number; at: number[] }>();
+    const bad = new Map<string, { n: number; at: number[]; cells: number[][] }>();
     for (let x = x0 + 350; x < x1; x += 700)
       for (let yy = y0 + 350; yy < y1; yy += 700) {
         const p = { x, y: yy };
@@ -115,11 +216,12 @@ export function auditEnvelope(viewer: Viewer): EnvelopeAudit {
         const hit = cast(new THREE.Vector3(x * MMv, 40, yy * MMv), new THREE.Vector3(0, -1, 0), 60);
         const k = keyOf(hit);
         if (k.startsWith('ext.') || /terrace|balcony|deck/i.test(k)) continue;
-        const g = bad.get(k || '(なし)') ?? { n: 0, at: [x, yy] };
+        const g = bad.get(k || '(なし)') ?? { n: 0, at: [x, yy], cells: [] };
         g.n++;
+        g.cells.push([x, yy]);
         bad.set(k || '(なし)', g);
       }
-    for (const [hit, g] of bad) roofs.push({ level: f.level, n: g.n, at: g.at, hit });
+    for (const [hit, g] of bad) roofs.push({ level: f.level, n: g.n, at: g.at, hit, cells: g.cells });
   }
   return { wallSamples, roofSamples, walls, roofs };
 }

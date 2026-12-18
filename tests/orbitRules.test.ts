@@ -33,6 +33,12 @@ import {
   scopeFor,
   stayOutside,
   holdOff,
+  faceClear,
+  largestPlaneShare,
+  lookAllowed,
+  lookBadness,
+  crownBox,
+  behindCrown,
   tooClose,
   tooLow,
   elevationFromHome,
@@ -310,14 +316,14 @@ describe('軸のまわりに回す（OrbitControls と組み合わせて）', ()
     for (let i = 0; i < 60; i++) frame(0.04, -0.01);
     expect(camera.position.distanceTo(new THREE.Vector3(0, 3, 0))).toBeCloseTo(d0, 2);
   });
-  it('回しても家を見失うだけで動けないコマが続いたら、固まったままにせず、全体へ戻す合図を出す', () => {
-    // 家は「この視点のこの向き」でしか写らない想定（どちらへ回しても見失う）
+  it('写りの悪い絵（壁の端と空だけ）のまま、回しても家を見失うだけで動けないコマが続いたら、固まったままにせず、全体へ戻す合図を出す', () => {
+    // 家のすぐそば。形は「この視点のこの向き」で画面の 2 割だけ写り、どちらへ回しても見失う想定
     const q0 = new THREE.Quaternion();
-    const sees = (_p: THREE.Vector3, q: THREE.Quaternion) => (1 - Math.abs(q.dot(q0)) < 1e-9 ? 1 : 0);
-    const { camera, guide, frame } = rig(new THREE.Vector3(12, 1.6, 16), new THREE.Vector3(0, 2, 0), { sees });
+    const sees = (_p: THREE.Vector3, q: THREE.Quaternion) => (1 - Math.abs(q.dot(q0)) < 1e-9 ? 0.2 : 0);
+    const { camera, guide, frame } = rig(new THREE.Vector3(7, 1.6, 7), new THREE.Vector3(4, 3, 3), { sees });
     q0.copy(camera.quaternion);
     guide.gestureStart();
-    guide.beginRotate(new THREE.Vector3(5, 3, 4));
+    guide.beginRotate(new THREE.Vector3(9, 3, 8));
     // 少しのあいだ（5 コマ）は、そのまま（すぐには飛ばない）
     for (let i = 0; i < 5; i++) frame(0.02, 0.01);
     expect(guide.takeRescue()).toBe(false);
@@ -325,6 +331,49 @@ describe('軸のまわりに回す（OrbitControls と組み合わせて）', ()
     // 0.5 秒ほど（30 コマ）続いたら、合図が出ている
     for (let i = 0; i < 25; i++) frame(0.02, 0.01);
     expect(guide.takeRescue()).toBe(true);
+  });
+  it('壁ぎわ・くぼみで回しても、1 枚の壁が画面の 7 割を超える向きへは回らない（そうなっていれば、抜け出す向きへは回る）', () => {
+    // -z（家の正面の壁）を向くほど、壁が画面を占める想定: 正面から 20° 以内で 7 割を超える
+    const faceFill = (_p: THREE.Vector3, q: THREE.Quaternion) => {
+      const d = new THREE.Vector3(0, 0, -1).applyQuaternion(q);
+      return Math.max(0, d.dot(new THREE.Vector3(0, 0, -1)));
+    };
+    // 正面から 57° ずれた向きから、正面へ向かって回す（どちら向きの操作が正面へ向かうかは、両方試して確かめる）
+    let reached = 0;
+    for (const yaw of [0.02, -0.02]) {
+      const { camera, guide, frame } = rig(new THREE.Vector3(3, 1.6, 7), new THREE.Vector3(-8, 1.6, 0), { faceFill });
+      expect(faceFill(camera.position, camera.quaternion)).toBeLessThan(0.6);
+      guide.gestureStart();
+      guide.beginRotate(null);
+      for (let i = 0; i < 80; i++) {
+        frame(yaw, 0);
+        expect(faceFill(camera.position, camera.quaternion)).toBeLessThan(ORBIT_RULES.oneFace + 1e-6);
+      }
+      reached = Math.max(reached, faceFill(camera.position, camera.quaternion));
+      expect(guide.takeRescue()).toBe(false);
+    }
+    // 正面へ向かう操作では、7 割の手前まで回っている（止まったきりではない）
+    expect(reached).toBeGreaterThan(0.6);
+    // 壁だけの向きから始めたとき: 抜け出す向きへは回る
+    const r = rig(new THREE.Vector3(0, 1.6, 7), new THREE.Vector3(0, 1.6, -1), { faceFill });
+    r.guide.gestureStart();
+    r.guide.beginRotate(null);
+    const f0 = faceFill(r.camera.position, r.camera.quaternion);
+    for (let i = 0; i < 20; i++) r.frame(0.02, 0);
+    expect(faceFill(r.camera.position, r.camera.quaternion)).toBeLessThan(f0);
+  });
+  it('家が画面のまん中あたりに写っているあいだは、限界に当たって動けないまま押し続けても、全体の眺めへ飛ばない（そこで止まるだけ）', () => {
+    expect(ORBIT_RULES.framedLevel).toBe(2);
+    // 家は「この視点のこの向き」でしか写らない想定（どちらへ回しても見失う）。今はちゃんと写っている
+    const q0 = new THREE.Quaternion();
+    const sees = (_p: THREE.Vector3, q: THREE.Quaternion) => (1 - Math.abs(q.dot(q0)) < 1e-9 ? 1 : 0);
+    const { camera, guide, frame } = rig(new THREE.Vector3(12, 1.6, 16), new THREE.Vector3(0, 2, 0), { sees });
+    q0.copy(camera.quaternion);
+    guide.gestureStart();
+    guide.beginRotate(new THREE.Vector3(5, 3, 4));
+    for (let i = 0; i < 60; i++) frame(0.02, 0.01);
+    expect(guide.takeRescue()).toBe(false);
+    expect(1 - Math.abs(camera.quaternion.dot(q0))).toBeLessThan(1e-9);
   });
   it('屋根の端・壁のすぐ外で、家に背を向けて空だけを見る向きへは回らない。もうそうなっていて何も無い所を押したら「迷子」', () => {
     // 形が写るのは、家のほう（-x の向き）を少しでも向いているときだけ、という想定
@@ -1557,6 +1606,209 @@ describe('操作の順で抜け道ができない（2 回目の直し）', () =>
     expect(lookPitch(50 * DEG, -10 * DEG) / DEG).toBeCloseTo(40, 6);
     // 歩くモードの限界を渡したとき
     expect(lookPitch(0, 3, { up: 1.2, down: 1.2 })).toBeCloseTo(1.2, 6);
+  });
+});
+
+/**
+ * 目の高さ eye で、z = wall の平らな壁（向こうに建物の奥行きがある）へ水平に向いたカメラ（z の大きい側から -z を向く）が見る、
+ * 9×9 の視線のうち壁に当たる割合（地面に先に当たる視線は数えない）。viewer.ts の faceFill と同じ数え方
+ */
+function wallFill(camZ: number, wall: number, eye = 1.5, top = 6, fov = 45, aspect = 16 / 9): number {
+  const t = Math.tan((fov * DEG) / 2);
+  const d = camZ - wall;
+  let n = 0;
+  for (let i = 0; i < 81; i++) {
+    const y = ((Math.floor(i / 9) + 0.5) / 9 * 2 - 1) * t;
+    const x = ((i % 9) + 0.5) / 9 * 2 - 1;
+    const h = eye + y * d;
+    if (h >= 0 && h <= top && Math.abs(x * t * aspect * d) <= 5) n++;
+  }
+  return n / 81;
+}
+
+/** 5×5 の視線を、画面の中央 spread の範囲に並べる（viewer.ts の seesHouse・crownShare と同じ並べ方） */
+function grid(pos: THREE.Vector3, quat: THREE.Quaternion, spread: number, f: (ray: THREE.Ray) => boolean): number {
+  const t = Math.tan((45 * DEG) / 2) * spread;
+  const ray = new THREE.Ray(pos.clone(), new THREE.Vector3());
+  let n = 0;
+  for (let i = 0; i < 25; i++) {
+    ray.direction.set((((i % 5) * 2) / 4 - 1) * t * (16 / 9), ((Math.floor(i / 5) * 2) / 4 - 1) * t, -1).normalize().applyQuaternion(quat);
+    if (f(ray)) n++;
+  }
+  return n / 25;
+}
+/** 家の箱に当たる視線の割合（地面は数えない） */
+const boxSees = (box: THREE.Box3) => (pos: THREE.Vector3, quat: THREE.Quaternion, spread: number) => grid(pos, quat, spread, (r) => !!r.intersectBox(box, new THREE.Vector3()));
+/** 家の箱より手前で、樹冠に当たる視線の割合 */
+const crownHidden = (box: THREE.Box3, crowns: THREE.Box3[]) => (pos: THREE.Vector3, quat: THREE.Quaternion, spread: number) =>
+  grid(pos, quat, spread, (r) => {
+    const h = r.intersectBox(box, new THREE.Vector3());
+    return behindCrown(r, crowns, h ? h.distanceTo(pos) : Infinity);
+  });
+
+describe('3D の動かし方の残り（4 回目の直し）', () => {
+  it('外から目の高さで壁へまっすぐ寄ると、1 枚の壁が画面の 7 割を超える手前で止まる（壁の塗りだけの絵にしない）', () => {
+    expect(ORBIT_RULES.oneFace).toBeCloseTo(0.7, 6);
+    // 壁は z = 4。カメラは z = 4 + dist
+    const fill = (dist: number) => wallFill(4 + dist, 4);
+    // 1.5m 手前では画面が壁だけ（直す前に止まっていた所）
+    expect(fill(1.5)).toBe(1);
+    const keep = faceClear(16, zoomClear(false), fill);
+    // 幅 10m・高さ 6m の平らな壁へ目の高さで寄ると、壁の 7〜8m 手前（地面と壁の両脇が写る）
+    expect(keep).toBeGreaterThan(7);
+    expect(keep).toBeLessThan(8.5);
+    expect(keep).toBeGreaterThan(zoomClear(false));
+    expect(fill(keep)).toBeLessThan(ORBIT_RULES.oneFace);
+    expect(fill(keep - 0.2)).toBeGreaterThanOrEqual(ORBIT_RULES.oneFace);
+    // ホイールで続けて寄ると、その手前で止まり、そこからのひと押しで向こうの部屋へ抜ける
+    const ctx = { blocked: false, passTo: keep + 2.4, backRoom: null, zoomSpeed: 1.2 };
+    let depth = 16;
+    for (let i = 0; i < 40; i++) {
+      const c = faceClear(depth, zoomClear(false), fill);
+      const mv = wheelMove(-1, { ...ctx, depth, clear: c });
+      if (mv > depth) break;
+      depth -= mv;
+    }
+    expect(depth).toBeGreaterThan(keep - 0.11);
+    expect(fill(depth)).toBeLessThan(ORBIT_RULES.oneFace + 0.05);
+    expect(wheelMove(-1, { ...ctx, depth, clear: faceClear(depth, zoomClear(false), fill) })).toBeCloseTo(keep + 2.4, 6);
+    // 窓・角が写っていて 1 枚の面が 7 割に満たなければ、これまでどおり 1.5m 手前まで
+    expect(faceClear(12, 1.5, () => 0.6)).toBe(1.5);
+    // もう 7 割を超えている所からは、それ以上は寄らない（抜けられるなら次のひと押しで抜ける）
+    expect(faceClear(2, 1.5, () => 0.95)).toBe(2);
+  });
+
+  it('1 枚の面の数え方: 向きが 12° 以内・面から 0.4m 以内は同じ壁（継ぎ目・水切りの段差）。窓の奥・別の向きの壁は別', () => {
+    const z = new THREE.Vector3(0, 0, 1);
+    const at = (x: number, y: number, zz: number, n = z) => ({ n: n.clone(), p: new THREE.Vector3(x, y, zz) });
+    // 壁 60 本・水切りの段差（3cm 出る）10 本・窓のガラス（20cm 奥）5 本・横の壁 6 本・空 0 本（81 本のうち）
+    const hits = [
+      ...Array.from({ length: 60 }, (_, i) => at(i % 10, Math.floor(i / 10), 4)),
+      ...Array.from({ length: 10 }, (_, i) => at(i, -0.2, 4.03)),
+      ...Array.from({ length: 5 }, (_, i) => at(i, 3, 3.8)),
+      ...Array.from({ length: 6 }, (_, i) => at(5, i, 3, new THREE.Vector3(1, 0, 0))),
+    ];
+    // 壁・水切り・窓（同じ向きで 0.4m 以内）で 75 本
+    expect(largestPlaneShare(hits, 81)).toBeCloseTo(75 / 81, 6);
+    // 窓が 1m 奥（出窓・バルコニーの奥の壁）なら別の面
+    hits.splice(70, 5, ...Array.from({ length: 5 }, (_, i) => at(i, 3, 3)));
+    expect(largestPlaneShare(hits, 81)).toBeCloseTo(70 / 81, 6);
+    // 少し傾いた面（20°）は別
+    const tilt = new THREE.Vector3(Math.sin(20 * DEG), 0, Math.cos(20 * DEG));
+    expect(largestPlaneShare([at(0, 0, 4), at(1, 0, 4, tilt)], 81)).toBeCloseTo(1 / 81, 6);
+    expect(largestPlaneShare([], 81)).toBe(0);
+  });
+
+  it('指 2 本で寄るときも、1 枚の壁が画面の 7 割を超える手前で止まる', () => {
+    const faceFill = (p: THREE.Vector3) => wallFill(p.z, 4);
+    const { camera, controls, guide, frame } = rig(new THREE.Vector3(0, 1.5, 20), new THREE.Vector3(0, 1.5, 4), { faceFill, clear: () => 1.5, blocked: (_a, b) => b.z < 4.2 });
+    const sc = controls as unknown as { _scale: number };
+    guide.gestureStart();
+    for (let i = 0; i < 80; i++) {
+      sc._scale = 0.92;
+      frame(0, 0);
+    }
+    expect(faceFill(camera.position)).toBeLessThan(ORBIT_RULES.oneFace + 1e-9);
+    expect(camera.position.z - 4).toBeGreaterThan(7);
+    expect(camera.position.z - 4).toBeLessThan(11);
+  });
+
+  it('壁ぎわ（家の箱の 1m 手前）で回しても固まらず、距離を保って家のまわりを滑る。全体の眺めへ飛ばない', () => {
+    const box = house();
+    const sees = boxSees(box);
+    const blocked = (a: THREE.Vector3, b: THREE.Vector3) => {
+      const d = b.clone().sub(a);
+      const len = d.length();
+      if (len < 1e-9) return false;
+      const h = new THREE.Ray(a, d.divideScalar(len)).intersectBox(box, new THREE.Vector3());
+      return !!h && h.distanceTo(a) < len + 0.2;
+    };
+    for (const yaw of [0.02, -0.02]) {
+      const r = rig(new THREE.Vector3(0.5, 1.5, 5), new THREE.Vector3(0.5, 1.5, 0), { sees, blocked });
+      expect(box.distanceToPoint(r.camera.position)).toBeCloseTo(1, 6);
+      r.guide.gestureStart();
+      // 目の前の壁を押して回す: 壁ぎわでは家のまん中が軸
+      expect(r.guide.beginRotate(new THREE.Vector3(0.2, 1.6, 4))).toBe('home');
+      let around = 0;
+      let prev = Math.atan2(r.camera.position.x, r.camera.position.z);
+      for (let i = 0; i < 120; i++) {
+        r.frame(yaw, 0);
+        expect(r.guide.takeRescue()).toBe(false);
+        const a = Math.atan2(r.camera.position.x, r.camera.position.z);
+        around += Math.abs(Math.atan2(Math.sin(a - prev), Math.cos(a - prev)));
+        prev = a;
+        // 家の箱に今より近づかない
+        expect(box.distanceToPoint(r.camera.position)).toBeGreaterThan(0.999);
+      }
+      // 家のまわりを 4 分の 1 周以上（角を回り込む）
+      expect(around).toBeGreaterThan(Math.PI / 2);
+    }
+    // 家から離れているときは、これまでどおり家のまん中のまわりの円（家に近づく所も通る。押し戻さない）
+    expect(ORBIT_RULES.nearHold).toBeCloseTo(3, 6);
+    const sc = scope();
+    expect(holdOff(sc, new THREE.Vector3(0, 3, 12), new THREE.Vector3(8, 3, 9), homePivot(sc), ORBIT_RULES.nearHold)?.length()).toBe(0);
+    // 箱の 1m 手前から、角へ向かって近づく動きは、1m を保つ所まで押し戻す
+    const off = holdOff(sc, new THREE.Vector3(0, 3, 5), new THREE.Vector3(4.6, 3, 4.4), homePivot(sc), ORBIT_RULES.nearHold);
+    expect(off).not.toBeNull();
+    expect(house().distanceToPoint(new THREE.Vector3(4.6, 3, 4.4).add(off ?? new THREE.Vector3(99, 0, 0)))).toBeCloseTo(1, 2);
+  });
+
+  it('屋根の下のバルコニーで見回すとき、手すり壁だけ・壁だけ（1 枚の面が 8 割）・空だけ（空が 6 割）の向きへは回らない。そうなっていれば抜け出す向きだけ', () => {
+    expect(ORBIT_RULES.lookFace).toBeCloseTo(0.8, 6);
+    expect(ORBIT_RULES.skyMost).toBeCloseTo(0.6, 6);
+    // 手すり越しに庭を見ている（手すり壁 3 割・空 3 割）
+    const view = { face: 0.3, sky: 0.3 };
+    expect(lookBadness(view)).toBeLessThan(1);
+    // 見下ろして手すり壁だけ・見上げて空だけ・横を向いて壁だけ: 回らない
+    expect(lookAllowed(view, { face: 0.85, sky: 0 })).toBe(false);
+    expect(lookAllowed(view, { face: 0.1, sky: 0.7 })).toBe(false);
+    expect(lookAllowed(view, { face: 1, sky: 0 })).toBe(false);
+    // 限界の手前までは回る
+    expect(lookAllowed(view, { face: 0.75, sky: 0.1 })).toBe(true);
+    expect(lookAllowed(view, { face: 0.2, sky: 0.55 })).toBe(true);
+    // 降りた所がもう壁だけの向き: それより悪くならない向きへは回れる（抜け出せる）。もっと悪くなる向きへは回らない
+    expect(lookAllowed({ face: 0.95, sky: 0 }, { face: 0.9, sky: 0 })).toBe(true);
+    expect(lookAllowed({ face: 0.9, sky: 0 }, { face: 0.95, sky: 0 })).toBe(false);
+    // 室内の見回しの上下の限界（30°・40°）はこれまでどおり
+    expect(ROOM_LOOK.up / DEG).toBeCloseTo(30, 6);
+  });
+
+  it('輪切り模型で庭木へ寄っても、模型が画面のまん中あたりに写っている所で止まる（木だけの絵にしない）', () => {
+    expect(ORBIT_RULES.crownLow).toBeCloseTo(1.2, 6);
+    expect(ORBIT_RULES.crownTop).toBeCloseTo(3.6, 6);
+    // 樹冠の半径 1.1m の木（高さ 3.7m ほど）: 樹冠は 1.3〜4.0m
+    const crown = crownBox({ x: 6.6, z: 1, r: 1.1 }, 0);
+    expect(crown.min.y).toBeCloseTo(1.32, 6);
+    expect(crown.max.y).toBeCloseTo(3.96, 6);
+    const ray = (o: THREE.Vector3, to: THREE.Vector3) => new THREE.Ray(o, to.clone().sub(o).normalize());
+    // 木の向こうの面は隠れている・木より手前の面は隠れていない・木の下（樹冠の中）に立っていれば隠さない
+    expect(behindCrown(ray(new THREE.Vector3(12, 2.5, 1), new THREE.Vector3(0, 2.5, 1)), [crown], 7)).toBe(true);
+    expect(behindCrown(ray(new THREE.Vector3(12, 2.5, 1), new THREE.Vector3(0, 2.5, 1)), [crown], 3)).toBe(false);
+    expect(behindCrown(ray(new THREE.Vector3(6.6, 2.5, 1), new THREE.Vector3(0, 2.5, 1)), [crown], 5)).toBe(false);
+    expect(behindCrown(ray(new THREE.Vector3(12, 2.5, 1), new THREE.Vector3(0, 9, 1)), [crown], Infinity)).toBe(false);
+    // 1 階の輪切り模型（切り口まで 1.5m の模型）を斜め上から見ていて、模型の手前の庭木へ寄る
+    const model = new THREE.Box3(new THREE.Vector3(-5, 0, -4), new THREE.Vector3(5, 1.5, 4));
+    const msc = () => scopeFor(model, lot);
+    const env = { scope: msc, sees: boxSees(model), groundLook: () => false, pivotHome: () => true };
+    const zoomIn = (extra: Partial<OrbitEnv>) => {
+      const { camera, guide } = rig(new THREE.Vector3(20, 11, 3), new THREE.Vector3(0, 0, 0), { ...env, ...extra });
+      guide.engage();
+      const aim = new THREE.Vector3(6.6, 2.6, 1);
+      for (let i = 0; i < 80; i++) {
+        const d = aim.clone().sub(camera.position).multiplyScalar(0.12);
+        camera.position.addScaledVector(d, guide.limitMove(d));
+      }
+      return camera;
+    };
+    const hidden = crownHidden(model, [crown]);
+    const cam = zoomIn({ hidden });
+    // 木は画面のまん中あたりの 6 割ほどまで。模型も写っている
+    expect(hidden(cam.position, cam.quaternion, ORBIT_RULES.sightSpread)).toBeLessThan(0.65);
+    expect(boxSees(model)(cam.position, cam.quaternion, ORBIT_RULES.viewShrink)).toBeGreaterThan(0.2);
+    expect(crown.distanceToPoint(cam.position)).toBeGreaterThan(3);
+    // 直す前（木を数えない）は、樹冠に届くまで寄れて、画面が木だけになっていた
+    const before = zoomIn({});
+    expect(crown.distanceToPoint(before.position)).toBeLessThan(0.1);
   });
 });
 

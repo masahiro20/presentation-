@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { CUBE_FACES } from './panorama';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { ORBIT_RULES, OrbitGuide, ROOM_LOOK, awayFromWalls, backLift, boxInView, canLand, groundLookStop, centerOn, fitView, lookPitch, passLanding, scopeFor, stayOutside, wheelMove, zoomAim, zoomClear, type OrbitScope } from './orbitRules';
+import { ORBIT_RULES, OrbitGuide, ROOM_LOOK, allowedFraction, awayFromWalls, behindCrown, crownBox, faceClear, largestPlaneShare, lookAllowed, backLift, boxInView, canLand, groundLookStop, centerOn, fitView, lookPitch, passLanding, scopeFor, stayOutside, wheelMove, zoomAim, zoomClear, type OrbitScope } from './orbitRules';
 import { PivotMark } from './pivotMark';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -660,6 +660,8 @@ export class Viewer {
       groundLook: () => !(this.cut && 'level' in this.cut),
       below: (pos) => this.surfaceBelow(pos),
       clear: () => zoomClear(!!this.cut || this.standingInside()),
+      faceFill: (pos, quat) => (this.cut || this.standingInside() ? 0 : this.viewMix(pos, quat, THREE.FrontSide).face),
+      hidden: (pos, quat, spread) => (this.standingInside() ? 0 : this.crownShare(pos, quat, spread)),
     }).install();
     this.pivotMark = new PivotMark(container);
     // ホイールは自前で処理する（OrbitControls のズームは中心に近づくほど一歩が小さくなり、途中で進まなくなる）。
@@ -1644,6 +1646,8 @@ export class Viewer {
     const sc = this.orbitScope();
     const occ = this.occluder();
     if (!sc || sc.wide || !occ) return 1;
+    // 輪切り模型は模型だけを数える（庭・舗装は数えない。寄りきって、模型の角と舗装だけの絵にしない）
+    if (this.cut) houseOnly = true;
     const t = Math.tan((this.camera.fov * Math.PI) / 360) * spread;
     const ta = t * this.camera.aspect;
     const ray = new THREE.Ray(pos.clone(), new THREE.Vector3());
@@ -1662,6 +1666,36 @@ export class Viewer {
       }
     }
     return n / (N * N);
+  }
+
+  /**
+   * 画面のまん中あたり（spread）の視線のうち、庭木の樹冠に先に当たる割合（5×5 の視線。家の形・地面より手前で当たるもの）。
+   * 寄るときに、木だけの絵にしない（orbitRules.ts の OrbitEnv.hidden）
+   */
+  private crownShare(pos: THREE.Vector3, quat: THREE.Quaternion, spread: number): number {
+    const crowns = this.crowns();
+    if (!crowns.length) return 0;
+    const occ = this.occluder();
+    const t = Math.tan((this.camera.fov * Math.PI) / 360) * spread;
+    const ta = t * this.camera.aspect;
+    const ray = new THREE.Ray(pos.clone(), new THREE.Vector3());
+    const N = 5;
+    let n = 0;
+    for (let i = 0; i < N * N; i++) {
+      ray.direction.set((((i % N) * 2) / (N - 1) - 1) * ta, ((Math.floor(i / N) * 2) / (N - 1) - 1) * t, -1).normalize().applyQuaternion(quat);
+      const hit = occ?.bvh.raycastFirst(ray, THREE.FrontSide);
+      if (behindCrown(ray, crowns, hit ? hit.distance : Infinity)) n++;
+    }
+    return n / (N * N);
+  }
+
+  /** 庭木の樹冠を包む箱（orbitRules.ts の crownBox）。図面ごとに 1 回だけ作る */
+  private crownCache: { state: SceneState; boxes: THREE.Box3[] } | null = null;
+  private crowns(): THREE.Box3[] {
+    const st = this.state;
+    if (!st) return [];
+    if (this.crownCache?.state !== st) this.crownCache = { state: st, boxes: (st.plan?.trees ?? []).map((t) => crownBox(t, this.groundYAt(t.x, t.z))) };
+    return this.crownCache.boxes;
   }
 
   /** 画面上の点の下にある物の位置（家・家具・外構・地面。周辺まで見る画面では周辺の建物・地形も）。空なら null */
@@ -1790,8 +1824,14 @@ export class Viewer {
     let passTo: number | null = null;
     let backRoom: number | null = null;
     let landNudge: THREE.Vector3 | null = null;
-    // 外から寄るときは、壁・屋根の 1.5m 手前でいったん止まる（塗りだけ・板だけの絵にしない）。室内・模型は 0.35m 手前まで
-    const clear = zoomClear(inside || !!this.cut);
+    // 外から寄るときは、壁・屋根の 1.5m 手前でいったん止まる（塗りだけ・板だけの絵にしない）。室内・模型は 0.35m 手前まで。
+    // 外からは、さらに 1 枚の面が画面のほとんどになる手前まで（目の高さで壁へまっすぐ寄ったときに、壁の塗りだけの絵にしない。faceClear）
+    let clear = zoomClear(inside || !!this.cut);
+    if (notch < 0 && !inside && !this.cut && depth != null) {
+      const from = this.camera.position.clone().add(this.zoomRemain);
+      const at = new THREE.Vector3();
+      clear = faceClear(depth, clear, (d) => this.viewMix(at.copy(from).addScaledVector(dir, depth - d), this.camera.quaternion, THREE.FrontSide).face);
+    }
     if (occ && notch < 0 && !inside && !aimedHome && !this.cut && depth != null && depth - clear <= 0.1 && Math.abs(dir.y) < 0.5) {
       // 壁・窓の向こうへ: 壁の厚み・サッシを越えた先の、部屋の中に降りる（屋根・床は抜けない）
       const gaps: number[] = [];
@@ -1918,13 +1958,62 @@ export class Viewer {
 
   /** 目線モードの見回し（yaw: 左右、pitch: 上下、ラジアン） */
   private lookBy(yaw: number, pitch: number, lim: { up: number; down: number } = { up: Math.PI * 0.42, down: Math.PI * 0.42 }) {
-    const e = new THREE.Euler().setFromQuaternion(this.camera.quaternion, 'YXZ');
-    e.y += yaw;
-    e.x = lookPitch(e.x, pitch, lim);
-    e.z = 0;
-    this.camera.quaternion.setFromEuler(e);
+    const turned = (y: number, p: number) => {
+      const e = new THREE.Euler().setFromQuaternion(this.camera.quaternion, 'YXZ');
+      e.y += y;
+      e.x = lookPitch(e.x, p, lim);
+      e.z = 0;
+      return new THREE.Quaternion().setFromEuler(e);
+    };
+    let q = turned(yaw, pitch);
+    // 屋根の下のバルコニー・ポーチで見回すときは、手すり壁だけ・壁だけ・空だけの向きへは回らない（orbitRules.ts の lookAllowed）。
+    // 左右・上下のうち片方だけが当たるときは、もう片方だけ回る（限界に沿って滑る）
+    if (this.lookHere && this.navMode !== 'walk' && this.onPorch()) {
+      const pos = this.camera.position;
+      const before = this.viewMix(pos, this.camera.quaternion);
+      const ok = (y: number, p: number) => lookAllowed(before, this.viewMix(pos, turned(y, p)));
+      if (!ok(yaw, pitch)) {
+        const s = allowedFraction((k) => ok(yaw * k, pitch * k));
+        if (s > 0.05) q = turned(yaw * s, pitch * s);
+        else if (yaw && ok(yaw, 0)) q = turned(yaw, 0);
+        else if (pitch && ok(0, pitch)) q = turned(0, pitch);
+        else return;
+      }
+    }
+    this.camera.quaternion.copy(q);
     this.syncWalkTarget();
     this.camMoved();
+  }
+
+  /** 屋根の下のバルコニー・ポーチ・デッキ・テラスに立っているか（その場の見回しで、手すり壁・空だけの向きへ回さない） */
+  private onPorch(): boolean {
+    const t = this.roomAtCamera(true)?.ri.room.type;
+    return !!t && ['balcony', 'porch', 'deck', 'terrace'].includes(t) && this.standingInside();
+  }
+
+  /**
+   * その視点の絵に、いちばん多く写っている 1 枚の面（同じ平面の壁・屋根・手すり壁。face）と空（sky）が占める割合（9×9 の視線）。
+   * 外から寄るとき（faceClear。表から見える面だけ = FrontSide）と、バルコニー・ポーチの見回し（lookAllowed）に使う
+   */
+  private viewMix(pos: THREE.Vector3, quat: THREE.Quaternion, side: THREE.Side = THREE.DoubleSide): { face: number; sky: number } {
+    const occ = this.occluder();
+    if (!occ) return { face: 0, sky: 0 };
+    const t = Math.tan((this.camera.fov * Math.PI) / 360);
+    const ta = t * this.camera.aspect;
+    const ray = new THREE.Ray(pos.clone(), new THREE.Vector3());
+    const N = 9;
+    const hits: { n: THREE.Vector3; p: THREE.Vector3 }[] = [];
+    // 想定の街並みの家（見えている区画）も空ではない
+    const town = this.town.filter((t) => t.g.visible && t.solid).map((t) => t.solid!);
+    const tp = new THREE.Vector3();
+    let sky = 0;
+    for (let i = 0; i < N * N; i++) {
+      ray.direction.set((((i % N) + 0.5) / N * 2 - 1) * ta, ((Math.floor(i / N) + 0.5) / N * 2 - 1) * t, -1).normalize().applyQuaternion(quat);
+      const hit = occ.bvh.raycastFirst(ray, side);
+      if (hit?.face) hits.push({ n: hit.face.normal.clone(), p: hit.point.clone() });
+      else if (ray.direction.y >= 0 && !town.some((b) => ray.intersectBox(b, tp))) sky++;
+    }
+    return { face: largestPlaneShare(hits, N * N), sky: sky / (N * N) };
   }
 
   private syncWalkTarget() {

@@ -2936,40 +2936,6 @@ function applyStairCandidate(model, level, stairId, c) {
 	};
 }
 //#endregion
-//#region src/core/floorArea.ts
-/**
-* 階の床面積の数え方（図面の面積表・読み取りの点数・見積の拾いで共通）。
-* 吹抜・バルコニー・ポーチ・車庫は床面積に入れない。ただし「階段室の吹抜」（下の階の階段の真上にある小さな吹抜 ＝ 上の階で階段が着く所）は、
-* 図面の面積表でも床に数えられている（有元様邸の 3 階: 階段の上 8.28 ㎡ を吹抜と読んでいたが、面積表の 65.33 ㎡ はそれを含む）ので床に数える。
-*/
-/** 下の階の階段の真上にある小さな吹抜（12 ㎡ まで）で、その半分以上が階段に重なるもの */
-function isStairwellVoid(r, below) {
-	if (r.type !== "void" || !below || r.polygon.length < 3 || r.area <= 0 || r.area > 12) return false;
-	const stairRooms = below.rooms.filter((s) => s.type === "stairs" && s.polygon.length >= 3);
-	const stairRects = below.stairs ?? [];
-	if (!stairRooms.length && !stairRects.length) return false;
-	const xs = r.polygon.map((p) => p.x);
-	const ys = r.polygon.map((p) => p.y);
-	const step = 100;
-	let inVoid = 0;
-	let inStair = 0;
-	for (let y = Math.min(...ys) + step / 2; y < Math.max(...ys); y += step) for (let x = Math.min(...xs) + step / 2; x < Math.max(...xs); x += step) {
-		const p = {
-			x,
-			y
-		};
-		if (!pointInPolygon(p, r.polygon)) continue;
-		inVoid++;
-		if (stairRooms.some((s) => pointInPolygon(p, s.polygon)) || stairRects.some((s) => x >= s.minX && x <= s.maxX && y >= s.minY && y <= s.maxY)) inStair++;
-	}
-	return inVoid > 0 && inStair / inVoid >= .5;
-}
-/** 階の床面積（㎡）: 部屋の面積の合計から吹抜・バルコニー・ポーチ・車庫を除く（階段室の吹抜は床に数える） */
-function floorAreaOf(f, floors) {
-	const below = floors.find((x) => x.level === f.level - 1);
-	return f.rooms.filter((r) => !excludedFromFloorArea(r.type) || isStairwellVoid(r, below)).reduce((s, r) => s + r.area, 0);
-}
-//#endregion
 //#region src/core/courtyard.ts
 /**
 * 中庭は空に開く（three 非依存）
@@ -3003,6 +2969,8 @@ function courtMarked(r) {
 function isCourtyardRoom(r) {
 	return r.type === "balcony" && courtMarked(r) && r.polygon.length >= 3;
 }
+/** 上の階の、中庭の真上の区画の名前（お客様が見る図面・一覧に出る） */
+var SKY_LABEL = "中庭（上は空）";
 var courtInfo = /* @__PURE__ */ new WeakMap();
 /** openCourtyards が作った階（外した区画・切り取った外形を持つ）。もう一度通しても、覚えた「空に開いた範囲」を残す */
 var derived = /* @__PURE__ */ new WeakSet();
@@ -3010,6 +2978,22 @@ var disabled = () => !!globalThis.__NO_COURT_OPEN;
 /** この階の上に載る中庭の形（openCourtyards を通した階だけ）。屋根の升目（roofGrid の floorGrid）がこの範囲を除く */
 function courtsAbove(f) {
 	return disabled() ? [] : courtInfo.get(f)?.under ?? [];
+}
+/**
+* 数える建物（床面積・見積の数量・清書の平面図・DXF が使う形）。3D と同じ判定で、中庭の真上の「部屋ではない区画」を外した建物。
+* 床も屋根も無い所を、床面積・吹抜・屋根・床の仕上げに数えない。中庭の無い建物では、受け取ったモデルそのもの
+*/
+function countedModel(model) {
+	return openCourtyards(model);
+}
+/** 数える階（countedModel の、同じ並びの階）。model の階でなければ、そのまま返す */
+function countedFloor(model, f) {
+	const k = model.floors.indexOf(f);
+	return k < 0 ? f : openCourtyards(model).floors[k] ?? f;
+}
+/** その階で外した区画（中庭の真上）の形と名前（countedModel・openCourtyards を通した階だけ。無ければ空）。平面図が「中庭（上は空）」「吹抜（屋根なし）」と書く */
+function skyMarks(f) {
+	return courtInfo.get(f)?.above ?? [];
 }
 function overlapArea$1(a, b) {
 	let s = 0;
@@ -3301,7 +3285,8 @@ function openCourtyards(model) {
 		cut: [],
 		remove: /* @__PURE__ */ new Set(),
 		ground: [],
-		under: []
+		under: [],
+		above: []
 	}));
 	for (const { k, r } of starts) {
 		if (edits[k].remove.has(r)) continue;
@@ -3324,6 +3309,10 @@ function openCourtyards(model) {
 				if (!isOpenAbove(fj, q, qr, free)) continue;
 				edits[j].remove.add(q);
 				edits[j].open.push(q.polygon);
+				edits[j].above.push({
+					polygon: q.polygon,
+					label: q.type === "void" ? "吹抜（屋根なし）" : SKY_LABEL
+				});
 				if (insideLoops(interiorPoint(q.polygon), fj.outline)) edits[j].cut.push(q.polygon);
 			}
 			const outline = edits[j].cut.reduce((ls, p) => subtractPolygon(ls, p), fj.outline);
@@ -3335,12 +3324,14 @@ function openCourtyards(model) {
 	const out = floors.map((f, k) => {
 		const e = edits[k];
 		const kept = derived.has(f) ? courtInfo.get(f)?.regions ?? [] : [];
+		const keptAbove = derived.has(f) ? courtInfo.get(f)?.above ?? [] : [];
 		if (!e.open.length) {
 			if (e.under.length || kept.length) courtInfo.set(f, {
 				regions: kept,
 				upperWalls: floors[k + 1]?.walls ?? [],
 				storeyMm: floors[k + 1] ? floors[k + 1].elevation - f.elevation : 0,
-				under: e.under
+				under: e.under,
+				above: keptAbove
 			});
 			return f;
 		}
@@ -3364,7 +3355,8 @@ function openCourtyards(model) {
 			regions: [...e.open, ...kept.filter((p) => !e.open.includes(p))],
 			upperWalls: next?.walls ?? [],
 			storeyMm: next ? next.elevation - f.elevation : 0,
-			under: e.under
+			under: e.under,
+			above: [...e.above, ...keptAbove]
 		});
 		return nf;
 	});
@@ -3546,6 +3538,51 @@ function splitWallAtCourt(f, w, ops) {
 			t1: Math.min(r.b - r.a, o.t1 - r.a)
 		}))
 	}));
+}
+//#endregion
+//#region src/core/floorArea.ts
+/**
+* 階の床面積の数え方（図面の面積表・読み取りの点数・見積の拾いで共通）。
+* 吹抜・バルコニー・ポーチ・車庫は床面積に入れない。ただし「階段室の吹抜」（下の階の階段の真上にある小さな吹抜 ＝ 上の階で階段が着く所）は、
+* 図面の面積表でも床に数えられている（有元様邸の 3 階: 階段の上 8.28 ㎡ を吹抜と読んでいたが、面積表の 65.33 ㎡ はそれを含む）ので床に数える。
+*/
+/** 下の階の階段の真上にある小さな吹抜（12 ㎡ まで）で、その半分以上が階段に重なるもの */
+function isStairwellVoid(r, below) {
+	if (r.type !== "void" || !below || r.polygon.length < 3 || r.area <= 0 || r.area > 12) return false;
+	const stairRooms = below.rooms.filter((s) => s.type === "stairs" && s.polygon.length >= 3);
+	const stairRects = below.stairs ?? [];
+	if (!stairRooms.length && !stairRects.length) return false;
+	const xs = r.polygon.map((p) => p.x);
+	const ys = r.polygon.map((p) => p.y);
+	const step = 100;
+	let inVoid = 0;
+	let inStair = 0;
+	for (let y = Math.min(...ys) + step / 2; y < Math.max(...ys); y += step) for (let x = Math.min(...xs) + step / 2; x < Math.max(...xs); x += step) {
+		const p = {
+			x,
+			y
+		};
+		if (!pointInPolygon(p, r.polygon)) continue;
+		inVoid++;
+		if (stairRooms.some((s) => pointInPolygon(p, s.polygon)) || stairRects.some((s) => x >= s.minX && x <= s.maxX && y >= s.minY && y <= s.maxY)) inStair++;
+	}
+	return inVoid > 0 && inStair / inVoid >= .5;
+}
+/**
+* 階の床面積（㎡）: 部屋の面積の合計から吹抜・バルコニー・ポーチ・車庫を除く（階段室の吹抜は床に数える）。
+* 中庭の真上の「部屋ではない区画」（床も屋根も無い。3D と同じ判定 = courtyard.ts）は数えない
+*/
+function floorAreaOf(f, floors) {
+	const k = floors.indexOf(f);
+	if (k >= 0) {
+		const opened = openCourtyards({ floors }).floors;
+		if (opened !== floors) {
+			floors = opened;
+			f = opened[k];
+		}
+	}
+	const below = floors.find((x) => x.level === f.level - 1);
+	return f.rooms.filter((r) => !excludedFromFloorArea(r.type) || isStairwellVoid(r, below)).reduce((s, r) => s + r.area, 0);
 }
 //#endregion
 //#region src/core/balcony.ts
@@ -4543,7 +4580,7 @@ function roomsArea(f, types) {
 	return f.rooms.filter((r) => types.includes(r.type)).reduce((s, r) => s + r.area, 0);
 }
 function outlineArea$1(f) {
-	return f.outline.reduce((s, l) => s + Math.abs(polygonArea$2(l)) / 1e6, 0);
+	return f.outline.reduce((s, l) => s + (isHoleLoop(l, f.outline) ? -1 : 1) * Math.abs(polygonArea$2(l)) / 1e6, 0);
 }
 /** 点が階の外形の内側か（外形の輪が複数・中庭の穴があっても偶奇で判定） */
 function inFloor(f, x, y) {
@@ -4570,7 +4607,8 @@ function centroid(poly) {
 /**
 * 各階の外形を 50mm 格子で重ね合わせて面積を数える（㎡）。
 *  union: どれかの階の外形に入る（建築面積）
-*  openSky: そのうち、いちばん上に来る階が「空に開いたバルコニー」（ルーフバルコニーなど。屋根を掛けない。core/balcony.ts）の所
+*  openSky: そのうち、いちばん上に来る階が「空に開いたバルコニー」（ルーフバルコニーなど。屋根を掛けない。core/balcony.ts）の所と、
+*    上の階の中庭の床（2 階の中庭のデッキ・地下の上の中庭。core/courtyard.ts の courtsAbove）の下になる所（中庭の床が屋根の代わり）
 *  exposedBelow[i]: i 階の外形のうち、すぐ下の階の外形の外にある所（ピロティ・オーバーハング・張り出しの床下）
 */
 function overlay(floors, step = 50) {
@@ -4585,7 +4623,7 @@ function overlay(floors, step = 50) {
 		openSky,
 		exposedBelow
 	};
-	const open = floors.map((f, k) => f.rooms.filter((r) => isOpenSkyBalcony(floors, k, r)).map((r) => r.polygon));
+	const open = floors.map((f, k) => [...f.rooms.filter((r) => isOpenSkyBalcony(floors, k, r)).map((r) => r.polygon), ...courtsAbove(f)]);
 	const hasOpen = open.some((o) => o.length > 0);
 	const cell = step * step / 1e6;
 	for (let x = Math.min(...xs) + step / 2; x < Math.max(...xs); x += step) for (let y = Math.min(...ys) + step / 2; y < Math.max(...ys); y += step) {
@@ -4757,6 +4795,7 @@ function convexCorners(f) {
 }
 /** 間取りから数量を拾う */
 function takeoff(model, opts) {
+	model = countedModel(model);
 	const floors = model.floors.slice().sort((a, b) => a.level - b.level);
 	const fl = (lv) => floors.find((f) => f.level === lv);
 	const garageRooms = (f) => f.rooms.filter((r) => isBuiltinGarage$1(r) && inFloor(f, centroid(r.polygon).x, centroid(r.polygon).y));
@@ -44797,7 +44836,7 @@ function areaTableSvg(model, x, y) {
 		`${total.toFixed(2)} ㎡`,
 		`${(total / 3.30579).toFixed(2)} 坪`
 	]);
-	const bld = Math.max(...model.floors.map(outlineArea), 0);
+	const bld = Math.max(...countedModel(model).floors.map(outlineArea), 0);
 	rows.push([
 		"建築面積",
 		`${bld.toFixed(2)} ㎡`,
@@ -44911,7 +44950,7 @@ function floorPlanSvg(model, f, opts = {}) {
 	const parts = floorPlanParts(model, f, opts);
 	if (opts.sheet) {
 		const at = areaTableSvg(model, 0, 0);
-		const ot = openingTableSvg(f, 0, at.h + 700);
+		const ot = openingTableSvg(countedFloor(model, f), 0, at.h + 700);
 		const right = {
 			svg: at.svg + ot.svg,
 			w: Math.max(at.w, ot.w),
@@ -44939,6 +44978,8 @@ function floorPlanSvg(model, f, opts = {}) {
 function floorPlanParts(model, f, opts = {}) {
 	const sheetMode = !!opts.sheet;
 	const hl = (opts.style ?? "hl") === "hl";
+	const counted = countedModel(model);
+	f = countedFloor(model, f);
 	const pts = f.outline.flat().concat(f.walls.flatMap((w) => [w.a, w.b]));
 	const minX = Math.min(...pts.map((p) => p.x));
 	const maxX = Math.max(...pts.map((p) => p.x));
@@ -44952,7 +44993,7 @@ function floorPlanParts(model, f, opts = {}) {
 		h: maxY - minY + pad * 2 + 900
 	};
 	let s = "";
-	/** 上の階の吹抜の範囲（「上部吹抜」の文字を、室名のあとで置く） */
+	/** 上の階の吹抜の範囲（「上部吹抜」の文字を、室名のあとで置く）。中庭の真上（この階には床が無い）は「中庭（上は空）」「吹抜（屋根なし）」 */
 	const voidLabels = [];
 	const land = f.level === 1 && opts.showLandscape !== false ? landscapeOf(model) : null;
 	if (land) {
@@ -44999,14 +45040,32 @@ function floorPlanParts(model, f, opts = {}) {
 			for (let y = y0 + 1820; y < y1 - 100; y += 1820) s += `<line x1="${x0}" y1="${y}" x2="${x1}" y2="${y}" stroke="${tc}" stroke-width="${hl ? 7 : 12}"/>`;
 		}
 	}
+	for (const m of skyMarks(f)) {
+		if (m.polygon.length < 3) continue;
+		const mx = m.polygon.map((p) => p.x);
+		const my = m.polygon.map((p) => p.y);
+		const x0 = Math.min(...mx).toFixed(0);
+		const x1 = Math.max(...mx).toFixed(0);
+		const y0 = Math.min(...my).toFixed(0);
+		const y1 = Math.max(...my).toFixed(0);
+		s += `<path d="M${x0} ${y0}L${x1} ${y1}M${x1} ${y0}L${x0} ${y1}" fill="none" stroke="${hl ? "#333" : "#8a8a8a"}" stroke-width="5"/>`;
+		voidLabels.push({
+			poly: m.polygon,
+			text: m.label,
+			size: 240
+		});
+	}
 	{
-		const upperF = model.floors.find((u) => u.level === f.level + 1);
+		const upperF = counted.floors.find((u) => u.level === f.level + 1);
 		const haloS = `stroke="#fff" stroke-width="40" stroke-linejoin="round" paint-order="stroke"`;
 		if (upperF) for (const v of upperF.rooms) {
 			if (v.type !== "void" || v.polygon.length < 3) continue;
 			const pts = v.polygon.map((p) => `${p.x.toFixed(0)},${p.y.toFixed(0)}`).join(" ");
 			s += `<polygon points="${pts}" fill="none" stroke="#333" stroke-width="${hl ? 7 : 9}" stroke-dasharray="150 90"/>`;
-			voidLabels.push(v.polygon);
+			voidLabels.push({
+				poly: v.polygon,
+				text: "上部吹抜"
+			});
 		}
 		for (const c of model.canopies ?? []) {
 			if (c.level !== f.level) continue;
@@ -45450,7 +45509,8 @@ function floorPlanParts(model, f, opts = {}) {
 		if (big) s += `<text x="${c.x}" y="${c.y + fs * .95}" font-size="${(fs * .68).toFixed(0)}" text-anchor="middle" fill="#7a7a7a" ${halo}>${tatami.toFixed(1)}帖</text>`;
 		if (r.floorOffset) s += `<text x="${c.x}" y="${(c.y + fs * (big ? 1.7 : 1.1)).toFixed(0)}" font-size="${(fs * .62).toFixed(0)}" text-anchor="middle" fill="#7a7a7a" ${halo}>FL${r.floorOffset > 0 ? "+" : "−"}${Math.abs(r.floorOffset)}</text>`;
 	}
-	for (const poly of voidLabels) {
+	for (const { poly, text: vText, size: vSize = 170 } of voidLabels) {
+		const k = vSize / 170;
 		const cc = polygonCentroid(poly);
 		const vx = poly.map((p) => p.x);
 		const vy = poly.map((p) => p.y);
@@ -45458,11 +45518,13 @@ function floorPlanParts(model, f, opts = {}) {
 		const vh = Math.max(...vy) - Math.min(...vy);
 		const vHalo = `stroke="#fff" stroke-width="40" stroke-linejoin="round" paint-order="stroke"`;
 		if (vw < 1e3 && vh > 1300) {
+			const vChars = [...vText];
+			const half = vChars.length * 190 * k / 2 + 20;
 			const rel = {
-				x0: -120,
-				x1: 120,
-				y0: -400,
-				y1: 400
+				x0: -120 * k,
+				x1: 120 * k,
+				y0: -half,
+				y1: half
 			};
 			const at = placeLabel({
 				at: cc,
@@ -45473,14 +45535,15 @@ function floorPlanParts(model, f, opts = {}) {
 				reach: 3200
 			});
 			takenBoxes.push(boxAt(at, rel));
-			[..."上部吹抜"].forEach((ch, i) => s += `<text x="${at.x.toFixed(0)}" y="${(at.y + (i - 1.5) * 190 + 60).toFixed(0)}" font-size="170" text-anchor="middle" fill="#333" ${vHalo}>${ch}</text>`);
+			vChars.forEach((ch, i) => s += `<text x="${at.x.toFixed(0)}" y="${(at.y + (i - (vChars.length - 1) / 2) * 190 * k + 60 * k).toFixed(0)}" font-size="${vSize}" text-anchor="middle" fill="#333" ${vHalo}>${ch}</text>`);
 			continue;
 		}
+		const halfW = Math.max(420, textEm(vText) * 184 * k / 2 + 40);
 		const rel = {
-			x0: -420,
-			x1: 420,
-			y0: -130,
-			y1: 110
+			x0: -halfW,
+			x1: halfW,
+			y0: -130 * k,
+			y1: 110 * k
 		};
 		const at = placeLabel({
 			at: {
@@ -45494,7 +45557,7 @@ function floorPlanParts(model, f, opts = {}) {
 			reach: 3200
 		});
 		takenBoxes.push(boxAt(at, rel));
-		s += `<text x="${at.x.toFixed(0)}" y="${at.y.toFixed(0)}" font-size="170" text-anchor="middle" fill="#333" letter-spacing="14" ${vHalo}>上部吹抜</text>`;
+		s += `<text x="${at.x.toFixed(0)}" y="${at.y.toFixed(0)}" font-size="${vSize}" text-anchor="middle" fill="#333" letter-spacing="${(14 * k).toFixed(0)}" ${vHalo}>${esc(vText)}</text>`;
 	}
 	let dimsBelow = false;
 	if (opts.showDims !== false) {
@@ -45985,6 +46048,10 @@ function floorEntities(f, ox) {
 		s += text$1(`${L}_TEXT`, ox + r.labelPos.x, Y(r.labelPos.y) + 80, 250, r.name);
 		s += text$1(`${L}_TEXT`, ox + r.labelPos.x, Y(r.labelPos.y) - 260, 180, `${tat.toFixed(1)}帖`);
 	}
+	for (const m of skyMarks(f)) {
+		const c = polygonCentroid(m.polygon);
+		s += text$1(`${L}_TEXT`, ox + c.x, Y(c.y), 250, m.label);
+	}
 	for (const e of openingSchedule(f)) s += text$1(`${L}_TEXT`, ox + e.x, Y(e.y), 150, e.tag);
 	for (const st of f.stairs) {
 		const c = [
@@ -46010,6 +46077,7 @@ function floorEntities(f, ox) {
 	return s;
 }
 function modelToDxf(model) {
+	model = countedModel(model);
 	const layers = [];
 	for (const f of model.floors) for (const k of [
 		"WALL",
@@ -48475,7 +48543,7 @@ function furnitureOf(model, f) {
 /** エージェントが一度に把握できる要約（寸法は mm、面積は ㎡） */
 function summarizeModel(model, modelId) {
 	const floors = model.floors.map((f) => {
-		const livable = f.rooms.filter((r) => !LIVABLE_EXCLUDE.has(r.type)).reduce((s, r) => s + r.area, 0);
+		const livable = countedFloor(model, f).rooms.filter((r) => !LIVABLE_EXCLUDE.has(r.type)).reduce((s, r) => s + r.area, 0);
 		const openings = {};
 		for (const o of f.openings) openings[o.kind] = (openings[o.kind] ?? 0) + 1;
 		const xs = f.outline.flat().map((p) => p.x);

@@ -13,6 +13,7 @@ import type { BuildingModel, Floor, FurnitureItem } from '../core/types';
 import { ROOM_TYPE_LABEL, OUTDOOR_TYPES } from '../core/types';
 import { parseFloorPlanPdf, parseDxf, type PdfjsLike, type ParseOptions, type ModuleMode } from '../parser';
 import { woodCheck } from '../parser/woodCheck';
+import { countedFloor } from '../core/courtyard';
 import { REPAIR_STAGE_LABEL } from '../core/repair';
 import { repairLeftOf, repairsOf } from '../core/repairLog';
 import { floorPlanSvg } from '../drawings/plan';
@@ -138,7 +139,8 @@ function furnitureOf(model: BuildingModel, f: Floor): FurnitureItem[] {
 /** エージェントが一度に把握できる要約（寸法は mm、面積は ㎡） */
 export function summarizeModel(model: BuildingModel, modelId?: string) {
   const floors = model.floors.map((f) => {
-    const livable = f.rooms.filter((r) => !LIVABLE_EXCLUDE.has(r.type)).reduce((s, r) => s + r.area, 0);
+    // 中庭の真上の、空に開いた区画（床も屋根も無い）は床面積に入れない（3D・見積と同じ判定）。部屋の一覧は直す道具が id で指すので元のまま
+    const livable = countedFloor(model, f).rooms.filter((r) => !LIVABLE_EXCLUDE.has(r.type)).reduce((s, r) => s + r.area, 0);
     const openings: Record<string, number> = {};
     for (const o of f.openings) openings[o.kind] = (openings[o.kind] ?? 0) + 1;
     const xs = f.outline.flat().map((p) => p.x);

@@ -3,8 +3,9 @@
  * 吹抜・バルコニー・ポーチ・車庫は床面積に入れない。ただし「階段室の吹抜」（下の階の階段の真上にある小さな吹抜 ＝ 上の階で階段が着く所）は、
  * 図面の面積表でも床に数えられている（有元様邸の 3 階: 階段の上 8.28 ㎡ を吹抜と読んでいたが、面積表の 65.33 ㎡ はそれを含む）ので床に数える。
  */
+import { openCourtyards } from './courtyard';
 import { pointInPolygon } from './geometry';
-import { excludedFromFloorArea, type Floor, type Room } from './types';
+import { excludedFromFloorArea, type BuildingModel, type Floor, type Room } from './types';
 
 /** 下の階の階段の真上にある小さな吹抜（12 ㎡ まで）で、その半分以上が階段に重なるもの */
 export function isStairwellVoid(r: Room, below: Floor | undefined): boolean {
@@ -27,8 +28,19 @@ export function isStairwellVoid(r: Room, below: Floor | undefined): boolean {
   return inVoid > 0 && inStair / inVoid >= 0.5;
 }
 
-/** 階の床面積（㎡）: 部屋の面積の合計から吹抜・バルコニー・ポーチ・車庫を除く（階段室の吹抜は床に数える） */
+/**
+ * 階の床面積（㎡）: 部屋の面積の合計から吹抜・バルコニー・ポーチ・車庫を除く（階段室の吹抜は床に数える）。
+ * 中庭の真上の「部屋ではない区画」（床も屋根も無い。3D と同じ判定 = courtyard.ts）は数えない
+ */
 export function floorAreaOf(f: Floor, floors: Floor[]): number {
+  const k = floors.indexOf(f);
+  if (k >= 0) {
+    const opened = openCourtyards({ floors } as BuildingModel).floors;
+    if (opened !== floors) {
+      floors = opened;
+      f = opened[k];
+    }
+  }
   const below = floors.find((x) => x.level === f.level - 1);
   return f.rooms.filter((r) => !excludedFromFloorArea(r.type) || isStairwellVoid(r, below)).reduce((s, r) => s + r.area, 0);
 }

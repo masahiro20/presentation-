@@ -4,6 +4,7 @@
  * 図面と色で「なぜこの数量になったか」が一目で分かるようにするためのデータ。描画は drawings/basis.ts
  */
 import type { BuildingModel, Floor, Room, Vec2 } from '../core/types';
+import { countedModel } from '../core/courtyard';
 import {
   takeoff,
   overlay,
@@ -64,6 +65,7 @@ export interface AreaBasis {
 }
 
 export function areaBasis(model: BuildingModel, opts: TakeoffOptions): AreaBasis {
+  model = countedModel(model);
   const areas = takeoff(model, opts);
   const floors = model.floors.slice().sort((a, b) => a.level - b.level);
   const ov = overlay(floors);
@@ -216,6 +218,7 @@ export function outwardOf(f: Floor, a: Vec2, b: Vec2): Vec2 {
 }
 
 export function wallBasis(model: BuildingModel, opts: TakeoffOptions): WallBasis {
+  model = countedModel(model);
   const areas = takeoff(model, opts);
   const floors = model.floors.slice().sort((a, b) => a.level - b.level);
   const axes = compassAxes(model.northAngleDeg);
@@ -355,6 +358,7 @@ export interface RoofBasis {
 }
 
 export function roofBasis(model: BuildingModel, opts: TakeoffOptions): RoofBasis {
+  model = countedModel(model);
   const areas = takeoff(model, opts);
   const floors = model.floors.slice().sort((a, b) => a.level - b.level);
   const ov = overlay(floors);
@@ -437,6 +441,7 @@ export interface InteriorBasis {
 }
 
 export function interiorBasis(model: BuildingModel, opts: TakeoffOptions): InteriorBasis {
+  model = countedModel(model);
   const areas = takeoff(model, opts);
   const floors = model.floors.slice().sort((a, b) => a.level - b.level);
   const byCat: Record<InteriorCat, number> = { flooring: 0, tile: 0, tatami: 0, doma: 0, garage: 0, porch: 0, none: 0 };

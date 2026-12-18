@@ -10,6 +10,7 @@ import { woodCheck } from '../parser/woodCheck';
 import { parseWishes, checkWishes, WISH_STATUS_LABEL } from '../core/wishes';
 import { planSummary, diffPlans, yenMan } from '../core/planDiff';
 import { excludedFromFloorArea, ROOM_TYPE_LABEL } from '../core/types';
+import { countedModel } from '../core/courtyard';
 import { FINISH_CATEGORIES, selectedProduct } from '../coordinate/catalog';
 import { itemOf, STATUS_LABEL, isFixed } from '../coordinate/decisions';
 import { estimateSummary } from './steps/estimateStep';
@@ -127,7 +128,8 @@ export function openDesignReview() {
   const info = issues.filter((i) => i.severity === 'info');
   const wishes = wishRows();
   const changes = changesNow();
-  const floors = model.floors.map((f) => {
+  // 中庭の真上の、空に開いた区画（床も屋根も無い）は延床・部屋の数に入れない（見積・清書の平面図と同じ）
+  const floors = countedModel(model).floors.map((f) => {
     const area = f.rooms.filter((r) => !excludedFromFloorArea(r.type)).reduce((s, r) => s + r.area, 0);
     return { level: f.level, area, rooms: f.rooms.filter((r) => r.area > 1.5 && r.type !== 'void').length, stairs: f.stairs.length, windows: f.openings.filter((o) => o.kind === 'window').length };
   });

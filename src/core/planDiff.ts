@@ -7,6 +7,7 @@
  * 間取りモデルそのものは大きいので、保存するのは要約（階ごとの部屋と帖数・開口の数・階段・延床・概算）だけ。
  */
 import { ROOM_TYPE_LABEL, excludedFromFloorArea, type BuildingModel, type RoomType } from './types';
+import { countedModel } from './courtyard';
 
 export interface PlanSummaryRoom {
   name: string;
@@ -84,7 +85,8 @@ export interface PlanChange {
 const tatamiOf = (r: { labeledTatami?: number; area: number }) => r.labeledTatami ?? r.area / 1.62;
 
 export function planSummary(model: BuildingModel, name: string, grand?: number, costs?: PlanCost[]): PlanSummary {
-  const floors: PlanSummaryFloor[] = model.floors.map((f) => ({
+  // 中庭の真上の、空に開いた区画（床も屋根も無い）は延床・部屋に数えない（見積・清書の平面図と同じ）
+  const floors: PlanSummaryFloor[] = countedModel(model).floors.map((f) => ({
     level: f.level,
     area: f.rooms.filter((r) => !excludedFromFloorArea(r.type)).reduce((s, r) => s + r.area, 0),
     rooms: f.rooms

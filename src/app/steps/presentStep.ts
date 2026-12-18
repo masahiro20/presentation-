@@ -16,6 +16,7 @@ import { state, type GalleryItem } from '../state';
 import { openMeetingMemo } from '../docs';
 import type { Step, StepCtx } from '../app';
 import { excludedFromFloorArea, type Floor } from '../../core/types';
+import { countedModel } from '../../core/courtyard';
 import { exteriorById, interiorById } from '../../styles/presets';
 import { currentShots } from './designStep';
 import { captureDraft, hasFinished } from '../draftCapture';
@@ -258,7 +259,8 @@ export function overviewAutoRows(): [string, string][] {
   if (!model) return [];
   const f1 = model.floors[0];
   const buildArea = f1 ? f1.rooms.filter((r) => !['balcony', 'void'].includes(r.type)).reduce((a, r) => a + r.area, 0) : 0;
-  const floorAreas = model.floors.map((f) => f.rooms.filter((r) => !excludedFromFloorArea(r.type)).reduce((a, r) => a + r.area, 0));
+  // 中庭の真上の、空に開いた区画（床も屋根も無い）は延床に入れない（見積・清書の平面図と同じ）
+  const floorAreas = countedModel(model).floors.map((f) => f.rooms.filter((r) => !excludedFromFloorArea(r.type)).reduce((a, r) => a + r.area, 0));
   return buildOverviewRows({ address: documentAddress(state.site.address), buildArea, floorAreas });
 }
 

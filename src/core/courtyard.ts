@@ -37,6 +37,9 @@ export function isCourtyardRoom(r: Room): boolean {
   return r.type === 'balcony' && courtMarked(r) && r.polygon.length >= 3;
 }
 
+/** 上の階の、中庭の真上の区画の名前（お客様が見る図面・一覧に出る） */
+export const SKY_LABEL = '中庭（上は空）';
+
 /** その階の「空に開いた範囲」と、壁の立ち上げに使う情報。openCourtyards が階ごとに覚える */
 interface CourtInfo {
   /** 空に開いた範囲（1 階の中庭の形・上の階で外した区画の形）。mm */
@@ -47,6 +50,13 @@ interface CourtInfo {
   storeyMm: number;
   /** この階の上に載る中庭（地下の上の中庭など）の形。この階の屋根はここに掛けない（中庭の床の上に下の階の屋根が出る） */
   under: Vec2[][];
+  /** この階で外した区画（中庭の真上の、床も屋根も無い区画）と、図面に書く名前 */
+  above: SkyMark[];
+}
+/** 空に開いた区画の形と、図面に書く名前 */
+export interface SkyMark {
+  polygon: Vec2[];
+  label: string;
 }
 const courtInfo = new WeakMap<Floor, CourtInfo>();
 /** openCourtyards が作った階（外した区画・切り取った外形を持つ）。もう一度通しても、覚えた「空に開いた範囲」を残す */
@@ -67,6 +77,25 @@ export function courtsAbove(f: Floor): Vec2[][] {
 /** 階 level の、空に開いた区画を外したあとの部屋（輪切り・3D 間取り図の部屋名の札に使う。外した区画に札を出さない） */
 export function roomsUnderSky(model: BuildingModel, level: number): Room[] {
   return openCourtyards(model).floors.find((f) => f.level === level)?.rooms ?? [];
+}
+
+/**
+ * 数える建物（床面積・見積の数量・清書の平面図・DXF が使う形）。3D と同じ判定で、中庭の真上の「部屋ではない区画」を外した建物。
+ * 床も屋根も無い所を、床面積・吹抜・屋根・床の仕上げに数えない。中庭の無い建物では、受け取ったモデルそのもの
+ */
+export function countedModel(model: BuildingModel): BuildingModel {
+  return openCourtyards(model);
+}
+
+/** 数える階（countedModel の、同じ並びの階）。model の階でなければ、そのまま返す */
+export function countedFloor(model: BuildingModel, f: Floor): Floor {
+  const k = model.floors.indexOf(f);
+  return k < 0 ? f : (openCourtyards(model).floors[k] ?? f);
+}
+
+/** その階で外した区画（中庭の真上）の形と名前（countedModel・openCourtyards を通した階だけ。無ければ空）。平面図が「中庭（上は空）」「吹抜（屋根なし）」と書く */
+export function skyMarks(f: Floor): SkyMark[] {
+  return courtInfo.get(f)?.above ?? [];
 }
 
 /** 開口 o（壁 w）が、空に開いた範囲（中庭・その真上）に面しているか。窓からの光の入口に数えるために使う */
@@ -336,7 +365,7 @@ export function openCourtyards(model: BuildingModel): BuildingModel {
   });
   if (!starts.length) return model;
 
-  const edits = floors.map(() => ({ open: [] as Vec2[][], cut: [] as Vec2[][], remove: new Set<Room>(), ground: [] as Vec2[][], under: [] as Vec2[][] }));
+  const edits = floors.map(() => ({ open: [] as Vec2[][], cut: [] as Vec2[][], remove: new Set<Room>(), ground: [] as Vec2[][], under: [] as Vec2[][], above: [] as SkyMark[] }));
   for (const { k, r } of starts) {
     // 下の階の中庭の真上として、もう外した区画（上の階の図面にも「中庭」と書いてある）
     if (edits[k].remove.has(r)) continue;
@@ -366,6 +395,7 @@ export function openCourtyards(model: BuildingModel): BuildingModel {
         if (!isOpenAbove(fj, q, qr, free)) continue;
         edits[j].remove.add(q);
         edits[j].open.push(q.polygon);
+        edits[j].above.push({ polygon: q.polygon, label: q.type === 'void' ? '吹抜（屋根なし）' : SKY_LABEL });
         if (insideLoops(interiorPoint(q.polygon), fj.outline)) edits[j].cut.push(q.polygon);
       }
       // この階で空に抜けた範囲 = 柱 −（切り取ったあとの外形）
@@ -379,8 +409,9 @@ export function openCourtyards(model: BuildingModel): BuildingModel {
   const out = floors.map((f, k) => {
     const e = edits[k];
     const kept = derived.has(f) ? (courtInfo.get(f)?.regions ?? []) : [];
+    const keptAbove = derived.has(f) ? (courtInfo.get(f)?.above ?? []) : [];
     if (!e.open.length) {
-      if (e.under.length || kept.length) courtInfo.set(f, { regions: kept, upperWalls: floors[k + 1]?.walls ?? [], storeyMm: floors[k + 1] ? floors[k + 1].elevation - f.elevation : 0, under: e.under });
+      if (e.under.length || kept.length) courtInfo.set(f, { regions: kept, upperWalls: floors[k + 1]?.walls ?? [], storeyMm: floors[k + 1] ? floors[k + 1].elevation - f.elevation : 0, under: e.under, above: keptAbove });
       return f;
     }
     let nf = f;
@@ -399,7 +430,7 @@ export function openCourtyards(model: BuildingModel): BuildingModel {
       derived.add(nf);
     }
     const next = floors[k + 1];
-    courtInfo.set(nf, { regions: [...e.open, ...kept.filter((p) => !e.open.includes(p))], upperWalls: next?.walls ?? [], storeyMm: next ? next.elevation - f.elevation : 0, under: e.under });
+    courtInfo.set(nf, { regions: [...e.open, ...kept.filter((p) => !e.open.includes(p))], upperWalls: next?.walls ?? [], storeyMm: next ? next.elevation - f.elevation : 0, under: e.under, above: [...e.above, ...keptAbove] });
     return nf;
   });
   return changed ? { ...model, floors: out } : model;

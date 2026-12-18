@@ -3,9 +3,10 @@
  * 設計士が直せるように、すべての値は上書きできる（areasOverride）。
  */
 import { excludedFromFloorArea, isSeparateGarage, type BuildingModel, type Floor, type Room, type RoomType, type Vec2 } from '../core/types';
-import { pointInPolygon, polygonArea } from '../core/geometry';
+import { isHoleLoop, pointInPolygon, polygonArea } from '../core/geometry';
 import { isOpenSkyBalcony } from '../core/balcony';
 import { isStairwellVoid } from '../core/floorArea';
+import { countedModel, courtsAbove } from '../core/courtyard';
 import type { Grade } from './catalog';
 import { openingSides } from '../parser/livingCheck';
 
@@ -228,7 +229,8 @@ function roomsArea(f: Floor, types: RoomType[]): number {
 }
 
 export function outlineArea(f: Floor): number {
-  return f.outline.reduce((s, l) => s + Math.abs(polygonArea(l)) / 1e6, 0);
+  // 外形の中の穴（建物のまん中の中庭の真上を切り取った所）は引く
+  return f.outline.reduce((s, l) => s + ((isHoleLoop(l, f.outline) ? -1 : 1) * Math.abs(polygonArea(l))) / 1e6, 0);
 }
 
 /** 点が階の外形の内側か（外形の輪が複数・中庭の穴があっても偶奇で判定） */
@@ -257,7 +259,8 @@ export function centroid(poly: Vec2[]): Vec2 {
 /**
  * 各階の外形を 50mm 格子で重ね合わせて面積を数える（㎡）。
  *  union: どれかの階の外形に入る（建築面積）
- *  openSky: そのうち、いちばん上に来る階が「空に開いたバルコニー」（ルーフバルコニーなど。屋根を掛けない。core/balcony.ts）の所
+ *  openSky: そのうち、いちばん上に来る階が「空に開いたバルコニー」（ルーフバルコニーなど。屋根を掛けない。core/balcony.ts）の所と、
+ *    上の階の中庭の床（2 階の中庭のデッキ・地下の上の中庭。core/courtyard.ts の courtsAbove）の下になる所（中庭の床が屋根の代わり）
  *  exposedBelow[i]: i 階の外形のうち、すぐ下の階の外形の外にある所（ピロティ・オーバーハング・張り出しの床下）
  */
 export function overlay(floors: Floor[], step = 50) {
@@ -268,7 +271,7 @@ export function overlay(floors: Floor[], step = 50) {
   let union = 0;
   let openSky = 0;
   if (!xs.length) return { union, openSky, exposedBelow };
-  const open = floors.map((f, k) => f.rooms.filter((r) => isOpenSkyBalcony(floors, k, r)).map((r) => r.polygon));
+  const open = floors.map((f, k) => [...f.rooms.filter((r) => isOpenSkyBalcony(floors, k, r)).map((r) => r.polygon), ...courtsAbove(f)]);
   const hasOpen = open.some((o) => o.length > 0);
   const cell = (step * step) / 1e6;
   for (let x = Math.min(...xs) + step / 2; x < Math.max(...xs); x += step) {
@@ -419,6 +422,8 @@ export function convexCorners(f: Floor): number {
 
 /** 間取りから数量を拾う */
 export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
+  // 中庭の真上の「部屋ではない区画」は、床も屋根も無い（3D と同じ判定）。床面積・吹抜・屋根・外壁をその形で拾う
+  model = countedModel(model);
   const floors = model.floors.slice().sort((a, b) => a.level - b.level);
   const fl = (lv: number) => floors.find((f) => f.level === lv);
   // 床面積 = 外形 − 外形の内側にある吹抜・バルコニー（中庭のように外形の外にある区画は引かない。

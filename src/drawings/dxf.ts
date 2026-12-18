@@ -6,6 +6,8 @@
 import type { BuildingModel, Floor } from '../core/types';
 import { floorName, floorShort } from '../core/basement';
 import { openingSchedule } from './plan';
+import { countedModel, skyMarks } from '../core/courtyard';
+import { polygonCentroid } from '../core/geometry';
 
 function pair(code: number, value: string | number) {
   return `${code}\n${value}\n`;
@@ -103,6 +105,11 @@ function floorEntities(f: Floor, ox: number): string {
     s += text(`${L}_TEXT`, ox + r.labelPos.x, Y(r.labelPos.y) + 80, 250, r.name);
     s += text(`${L}_TEXT`, ox + r.labelPos.x, Y(r.labelPos.y) - 260, 180, `${tat.toFixed(1)}帖`);
   }
+  // 中庭の真上（この階には床も屋根も無い）
+  for (const m of skyMarks(f)) {
+    const c = polygonCentroid(m.polygon);
+    s += text(`${L}_TEXT`, ox + c.x, Y(c.y), 250, m.label);
+  }
   // 建具記号
   for (const e of openingSchedule(f)) s += text(`${L}_TEXT`, ox + e.x, Y(e.y), 150, e.tag);
   // 階段
@@ -134,6 +141,8 @@ function floorEntities(f: Floor, ox: number): string {
 }
 
 export function modelToDxf(model: BuildingModel): string {
+  // 中庭の真上の「部屋ではない区画」は部屋として書かない（3D・清書平面図と同じ判定）
+  model = countedModel(model);
   const layers: string[] = [];
   for (const f of model.floors) for (const k of ['WALL', 'OPENING', 'TEXT', 'STAIR', 'OUTLINE']) layers.push(`${f.level}F_${k}`);
   const colors: Record<string, number> = { WALL: 7, OPENING: 4, TEXT: 3, STAIR: 6, OUTLINE: 8 };

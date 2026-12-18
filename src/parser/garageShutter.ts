@@ -4,7 +4,7 @@
  * ガレージが閉じず消えてしまい、3D にもシャッターが出ない。ここで、その辺に外壁とシャッターの開口を足して、
  * 「壁＋開口」の普通の形にそろえる（読み取り直後と、方眼で描き直すときの両方で呼ぶ）。
  */
-import type { Opening, Room, Vec2, Wall } from '../core/types';
+import type { Floor, Opening, PlanSide, Room, Vec2, Wall } from '../core/types';
 import { distPointSegment, pointInPolygon } from '../core/geometry';
 import { autoShutterLayout, shutterSpans } from '../core/shutter';
 
@@ -62,4 +62,58 @@ export function ensureGarageShutters(walls: Wall[], openings: Opening[], rooms: 
     }
   }
   return added;
+}
+
+const SIDE_DIR: Record<PlanSide, Vec2> = { top: { x: 0, y: -1 }, bottom: { x: 0, y: 1 }, left: { x: -1, y: 0 }, right: { x: 1, y: 0 } };
+
+/**
+ * 地下の車庫（掘り込みの車庫）の車の出入口は 1 面だけ: ほかの面は土に面した壁。
+ * 塗りだけで描かれた車庫は線の無い辺がいくつもあり、ensureGarageShutters がその全部にシャッターを置く。
+ * 図面に描かれたシャッターのある壁があればその壁、無ければ道路に面した壁（無ければ出入口のいちばん広い壁）のシャッターだけを残し、
+ * ほかの壁の、常識で補ったシャッター（id に -GS・-ASH）を外す（壁は残す）。地上の階は触らない。変えたら true
+ */
+export function keepOneBasementGarageEntrance(f: Floor, roadSides: PlanSide[]): boolean {
+  if (f.level >= 1) return false;
+  const auto = (o: Opening) => /-GS\d+-SH\d+$|-ASH\d+$/.test(o.id);
+  let changed = false;
+  for (const r of f.rooms) {
+    if (r.type !== 'garage') continue;
+    // この車庫の辺に載っている壁ごとのシャッター
+    const byWall = new Map<string, Opening[]>();
+    for (const o of f.openings) {
+      if (o.kind !== 'shutter') continue;
+      const w = f.walls.find((q) => q.id === o.wallId);
+      if (!w) continue;
+      const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+      const t = (o.t0 + o.t1) / 2;
+      const c = { x: w.a.x + ((w.b.x - w.a.x) * t) / L, y: w.a.y + ((w.b.y - w.a.y) * t) / L };
+      if (!r.polygon.some((a, i) => distPointSegment(c, a, r.polygon[(i + 1) % r.polygon.length]) < w.thickness / 2 + 100)) continue;
+      (byWall.get(w.id) ?? byWall.set(w.id, []).get(w.id)!).push(o);
+    }
+    if (byWall.size < 2) continue;
+    const score = (wallId: string): [number, number, number] => {
+      const ops = byWall.get(wallId)!;
+      const w = f.walls.find((q) => q.id === wallId)!;
+      const drawn = ops.some((o) => !auto(o)) ? 1 : 0;
+      // 外向き: 壁の指定があればそれ、無ければ車庫の外に出る側
+      const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+      const left = { x: -(w.b.y - w.a.y) / L, y: (w.b.x - w.a.x) / L };
+      const mid = { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 };
+      const sg = w.outsideSign ?? (pointInPolygon({ x: mid.x + left.x * 300, y: mid.y + left.y * 300 }, r.polygon) ? -1 : 1);
+      const out = { x: left.x * sg, y: left.y * sg };
+      const road = roadSides.some((s) => out.x * SIDE_DIR[s].x + out.y * SIDE_DIR[s].y > 0.7) ? 1 : 0;
+      const width = ops.reduce((s, o) => s + (o.t1 - o.t0), 0);
+      return [drawn, road, width];
+    };
+    const ranked = [...byWall.keys()].map((id) => ({ id, s: score(id) })).sort((p, q) => q.s[0] - p.s[0] || q.s[1] - p.s[1] || q.s[2] - p.s[2]);
+    const keep = ranked[0].id;
+    for (let i = f.openings.length - 1; i >= 0; i--) {
+      const o = f.openings[i];
+      if (o.kind === 'shutter' && o.wallId !== keep && byWall.has(o.wallId) && auto(o)) {
+        f.openings.splice(i, 1);
+        changed = true;
+      }
+    }
+  }
+  return changed;
 }

@@ -66,6 +66,11 @@ export const ORBIT_RULES = {
   /** 回しても家を見失うだけで動けないコマがこれだけ続いたら、全体の見える所へ戻す（固まったままにしない） */
   stuckFrames: 18,
   /**
+   * 動けないコマが続いても全体へ戻さない段（keepLevel。2 = 家が画面のまん中あたりに掛かっている）。
+   * 家がちゃんと写っている絵で限界に当たっているだけなら、そこで止まる（壁の端と空だけの絵のまま動けないときだけ戻す）
+   */
+  framedLevel: 2,
+  /**
    * 「動かす前は画面に残っていた」と見なす幅（画面の割合）。限界で止まった視点は、計算の誤差でごくわずかに限界の外へ出ることがある。
    * そこを「もう外れている」と見なすと、次の操作から決まりが効かなくなり、家が画面から出ていく
    */
@@ -90,6 +95,23 @@ export const ORBIT_RULES = {
    * ここからさらに寄ると、壁・窓の向こうの部屋へ抜ける
    */
   outsideClear: 1.5,
+  /**
+   * 外から寄るとき、いちばん多く写る 1 枚の面（同じ平面の壁・屋根）が画面に占める割合の上限。これを超える所までは寄らない（faceClear）。
+   * 目の高さで壁へまっすぐ寄ると、1.5m 手前では画面が壁の塗りだけになる。地面・空・窓・角が 3 割ほど写っている所で止まり、さらに寄ると向こうの部屋へ抜ける
+   * （幅 10m ほどの平らな壁へ目の高さで寄るときは、壁の 7〜8m 手前。窓・玄関のくぼみ・角があれば、もっと近くまで）
+   */
+  oneFace: 0.7,
+  /**
+   * 外の狭い所（屋根の下のバルコニー・ポーチ）で見回すときの、1 枚の面（手すり壁・壁）の割合の上限（lookAllowed）。
+   * 狭い所では壁が近くにあるので、外から寄るとき（oneFace）より緩くする（壁だけ・手すり壁だけの向きは止める）
+   */
+  lookFace: 0.8,
+  /**
+   * 「1 枚の面」に数える幅: 向きがこの角度以内で、面からこの距離 (m) 以内の所。外壁の継ぎ目・水切り・窓台のような
+   * わずかな段差は同じ 1 枚の壁に数える（別の面に数えると、壁だけの絵を「いろいろ写っている」と見誤る）
+   */
+  planeAngle: 12 * DEG,
+  planeGap: 0.4,
   /** 壁の向こうへ抜けるとき、降りる先に要る奥行き (m)。物入れ・壁の中の隙間のような狭い所には降りない（その先の部屋へ） */
   landingRoom: 1.8,
   /** 壁の向こうへ抜けるとき、降りてよい部屋の広さ (㎡)。これより狭い部屋（物入れ・トイレ）は、入っても壁しか見えない */
@@ -103,8 +125,25 @@ export const ORBIT_RULES = {
    * 地面すれすれから真下を見ると舗装と壁の付け根だけ、屋根のすぐ上から見下ろすと屋根の板だけの絵になる
    */
   groundLook: 4,
+  /**
+   * 家のすぐそば（家を包む箱からこの距離より近く。m）で回すときは、家のまん中を軸にしても、箱に今より近づかない:
+   * 今の距離を保って家のまわりを滑る（holdOff）。壁ぎわで回すと、家のまん中のまわりの円が家の箱に入り、
+   * どの回し方も止められて固まり、しばらくすると前触れなく全体の眺めへ飛んでいた
+   */
+  nearHold: 3,
   /** 外から回す・ずらすとき、屋根（家を包む箱の上の面）のすぐ上、この高さまでへは回り込まない (m) */
   roofClear: 3,
+  /**
+   * 外の狭い所（屋根の下のバルコニー・ポーチ）でその場を見回すとき、空が画面に占める割合の上限。
+   * これを超える向き（見上げて空だけ）へは回らない。手すり壁・壁だけの向きは lookFace で止める（lookAllowed）
+   */
+  skyMost: 0.6,
+  /**
+   * 庭木の樹冠を包む箱の高さ（樹冠の半径の何倍。根元の地面から）。家の形が写っているかを数えるとき、樹冠の向こうは写っていない扱いにする（crownBox）。
+   * 木の高さは樹冠の半径の 3.3〜3.8 倍（landscape.ts の addTree）。根元の幹だけの所は数えない
+   */
+  crownLow: 1.2,
+  crownTop: 3.6,
   /** 輪切り模型で、壁の切り口からカメラまでに残す高さ (m)。これより下（壁と壁の間）へは降りない */
   modelClear: 0.4,
 } as const;
@@ -265,13 +304,13 @@ export function tooLow(scope: OrbitScope, p0: THREE.Vector3, p1: THREE.Vector3):
 
 /**
  * 家に近づきすぎる動き（tooClose）を、家からの距離を保つ動きに直すための平行移動（p1 に足す）。
- * 動かす前の距離（standOff より遠ければ standOff）まで、from（家のまん中）から p1 へ向かう線に沿って押し戻す
+ * 動かす前の距離（hold より遠ければ hold。省けば standOff）まで、from（家のまん中）から p1 へ向かう線に沿って押し戻す
  * = 家のまわりを、距離を保って滑る。家のまん中は画面の同じ所に留まる。
  * 近づきすぎていなければ 0。押し戻せないときは null
  */
-export function holdOff(scope: OrbitScope, p0: THREE.Vector3, p1: THREE.Vector3, from: THREE.Vector3): THREE.Vector3 | null {
-  if (!tooClose(scope, p0, p1)) return new THREE.Vector3();
-  const keep = Math.min(scope.standOff, scope.house.distanceToPoint(p0));
+export function holdOff(scope: OrbitScope, p0: THREE.Vector3, p1: THREE.Vector3, from: THREE.Vector3, hold: number = scope.standOff): THREE.Vector3 | null {
+  const keep = Math.min(hold, scope.house.distanceToPoint(p0));
+  if (!(keep > 0) || scope.house.distanceToPoint(p1) >= keep - 1e-6) return new THREE.Vector3();
   const u = p1.clone().sub(from);
   if (u.lengthSq() < 1e-6) return null;
   u.normalize();
@@ -521,6 +560,72 @@ export function zoomClear(insideOrModel: boolean): number {
   return insideOrModel ? ORBIT_RULES.surfaceClear : ORBIT_RULES.outsideClear;
 }
 
+/**
+ * 外から面へ寄るとき、面の手前に残す距離 (m)。clear（1.5m）まで寄っても、1 つの面が画面の oneFace 以上になる所までは寄らない。
+ * fill(dist) = 面から dist の所（向きはそのまま）で、いちばん多く写る 1 枚の面の割合（0〜1）。面から離れるほど小さい。
+ * 今いる所（depth）ですでに超えていれば depth（もう寄らない。壁の向こうへ抜けられるなら、次のひと押しで抜ける）
+ */
+export function faceClear(depth: number, clear: number, fill: (dist: number) => number): number {
+  if (depth <= clear || fill(clear) < ORBIT_RULES.oneFace) return clear;
+  if (fill(depth) >= ORBIT_RULES.oneFace) return depth;
+  let lo = clear;
+  let hi = depth;
+  for (let i = 0; i < 10; i++) {
+    const mid = (lo + hi) / 2;
+    if (fill(mid) >= ORBIT_RULES.oneFace) lo = mid;
+    else hi = mid;
+  }
+  return hi;
+}
+
+/**
+ * 視線が当たった所（面の向き n・当たった点 p）のうち、いちばん大きい「ほぼ同じ 1 枚の面」（向きが planeAngle 以内・面から planeGap 以内）に
+ * 当たった割合（total = 飛ばした視線の数。何にも当たらなかった視線も分母に入る）
+ */
+export function largestPlaneShare(hits: { n: THREE.Vector3; p: THREE.Vector3 }[], total: number): number {
+  const cos = Math.cos(ORBIT_RULES.planeAngle);
+  let most = 0;
+  for (const a of hits) {
+    const d = a.n.dot(a.p);
+    let c = 0;
+    for (const b of hits) if (a.n.dot(b.n) >= cos && Math.abs(a.n.dot(b.p) - d) <= ORBIT_RULES.planeGap) c++;
+    if (c > most) most = c;
+  }
+  return total > 0 ? most / total : 0;
+}
+
+/** 庭木（t = 根元の位置と樹冠の半径 r）の樹冠を包む箱。g = 根元の地面の高さ */
+export function crownBox(t: { x: number; z: number; r: number }, g: number): THREE.Box3 {
+  return new THREE.Box3(new THREE.Vector3(t.x - t.r, g + t.r * ORBIT_RULES.crownLow, t.z - t.r), new THREE.Vector3(t.x + t.r, g + t.r * ORBIT_RULES.crownTop, t.z + t.r));
+}
+
+/**
+ * 視線が、dist (m) 先の面（家の形。無ければ Infinity）に届く前に、庭木の樹冠に当たるか（= その面は木に隠れて写っていない）。
+ * カメラが樹冠の中にいる（木の下に立っている）ときは、その木では隠さない
+ */
+export function behindCrown(ray: THREE.Ray, crowns: THREE.Box3[], dist: number): boolean {
+  const p = new THREE.Vector3();
+  for (const b of crowns) {
+    if (b.containsPoint(ray.origin)) continue;
+    if (ray.intersectBox(b, p) && p.distanceTo(ray.origin) < dist) return true;
+  }
+  return false;
+}
+
+/** その場の見回しの絵の悪さ: 1 以上 = 1 枚の面（手すり壁・壁）が画面の lookFace 以上、または空が skyMost 以上 */
+export function lookBadness(v: { face: number; sky: number }): number {
+  return Math.max(v.face / ORBIT_RULES.lookFace, v.sky / ORBIT_RULES.skyMost);
+}
+
+/**
+ * 外の狭い所（バルコニー・ポーチ）でその場を見回す 1 コマを通すか。手すり壁だけ・壁だけ・空だけの向き（lookBadness 1 以上）へは回らない。
+ * 今すでにそうなら、それより悪くならない向き（抜け出す向き）だけ通す
+ */
+export function lookAllowed(before: { face: number; sky: number }, after: { face: number; sky: number }): boolean {
+  const a = lookBadness(after);
+  return a < 1 || a <= lookBadness(before) + 1e-6;
+}
+
 /** 室内でその場を見回すときの、見上げ・見下ろしの限界 */
 export const ROOM_LOOK: { up: number; down: number } = { up: ORBIT_RULES.lookUp, down: ORBIT_RULES.lookDown };
 
@@ -662,6 +767,16 @@ export interface OrbitEnv {
   groundLook?(): boolean;
   /** 寄るときに、面の手前に残す距離（外からは outsideClear、室内・模型は surfaceClear）。省けば、突き抜けないだけ */
   clear?(): number;
+  /**
+   * その視点で、画面のまん中あたり（spread）の視線のうち、庭木の樹冠に先に当たる割合（0〜1。behindCrown）。
+   * 寄るときに、木が画面いっぱいの絵にしない（省けば決まり無し）
+   */
+  hidden?(pos: THREE.Vector3, quat: THREE.Quaternion, spread: number): number;
+  /**
+   * その視点で、いちばん多く写っている 1 枚の面（同じ平面の壁・屋根）が画面に占める割合（0〜1。外から寄るときだけ。室内・模型では 0）。
+   * 指 2 本で寄るときも、壁の塗りだけの絵にしない（faceClear と同じ oneFace）。省けば決まり無し
+   */
+  faceFill?(pos: THREE.Vector3, quat: THREE.Quaternion): number;
   /** その位置の真下にある面（屋根・バルコニー・床。無ければ地面）の高さ。groundLook の「地面」をこの面で数える（省けば groundY） */
   below?(pos: THREE.Vector3): number;
   /** プログラムがカメラを動かしている途中か（構図への移動・「全体を見る」）。その間は、押したままでも決まりを休む */
@@ -694,6 +809,8 @@ export class OrbitGuide {
   private p0 = new THREE.Vector3();
   private t0 = new THREE.Vector3();
   private q0 = new THREE.Quaternion();
+  /** このコマの回す前の絵で、いちばん多く写る 1 枚の面の割合（faceFill。回して壁だけの絵にしない） */
+  private face0 = 0;
   /** 前のコマの終わりの姿勢（手を離したあと、ほかの仕組みがカメラを動かしたら決まりを解く） */
   private last: { p: THREE.Vector3; t: THREE.Vector3; q: THREE.Quaternion } | null = null;
 
@@ -787,7 +904,12 @@ export class OrbitGuide {
     }
     // 家が画面にあるか: 箱が掛かっていて、形そのもの（家・敷地の地面）もどこかに写っている
     const houseInView = boxInView(sc.house, this.camera.position, this.camera.quaternion, this.camera.fov, this.camera.aspect, 1) && !this.shapeGone(sc, this.camera.position, this.camera.quaternion, 1);
-    const p = this.env.pivotHome?.() ? { point: homePivot(sc), home: true } : choosePivot(hit, sc, { pos: this.camera.position, houseInView });
+    // 壁ぎわ（家の箱の nearHold 以内の外）では、押した所ではなく家のまん中を軸にする: 目の前の壁の点のまわりを回ると、
+    // カメラが壁へ寄りながら壁に沿う向きへ振られ、すぐに家を見失う限界に当たって固まる（しばらくすると全体の眺めへ飛んでいた）。
+    // 家のまん中のまわりなら、距離を保って家のまわりを滑る（turnAboutHome・holdOff）
+    const pos = this.camera.position;
+    const close = !sc.wide && !sc.house.containsPoint(pos) && sc.house.distanceToPoint(pos) < ORBIT_RULES.nearHold;
+    const p = this.env.pivotHome?.() || close ? { point: homePivot(sc), home: true } : choosePivot(hit, sc, { pos, houseInView });
     if (p.home && !houseInView) {
       this.pivot = null;
       this.lost = true;
@@ -886,6 +1008,22 @@ export class OrbitGuide {
       this.restore();
       return;
     }
+    // 外から寄るときは、1 枚の面が画面のほとんど（oneFace）になる手前まで（壁の塗りだけの絵にしない）
+    if (ahead > 0 && this.env.faceFill) {
+      const f0 = this.env.faceFill(this.p0, cam.quaternion);
+      const at = new THREE.Vector3();
+      const k = allowedFraction((s) => {
+        const f = this.env.faceFill!(at.copy(this.p0).addScaledVector(d, s), cam.quaternion);
+        return f < ORBIT_RULES.oneFace || f <= f0 + 1e-6;
+      });
+      if (k < 1) {
+        const dt = tgt.clone().sub(this.t0);
+        cam.position.copy(this.p0).addScaledVector(d, k);
+        tgt.copy(this.t0).addScaledVector(dt, k);
+        d.multiplyScalar(k);
+        if (d.lengthSq() < 1e-12) return;
+      }
+    }
     if (!sc) return;
     // 寄る・引く（視線に沿った動き。指 2 本でつまむ）か、ずらす（画面に平行な動き）か
     const along = Math.abs(d.dot(new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion))) > 0.7 * d.length();
@@ -958,6 +1096,7 @@ export class OrbitGuide {
     const tgt = this.controls.target;
     const full = { p: cam.position.clone(), t: tgt.clone(), q: cam.quaternion.clone() };
     const need = sc ? this.level(sc, this.p0, this.q0, ORBIT_RULES.keepSlack) : 0;
+    this.face0 = this.env.faceFill ? this.env.faceFill(this.p0, this.q0) : 0;
     if (this.place(sc, need, full)) {
       // 家のすぐそばで、家を見失ったまま回し続けている（空・遠くだけ）: しばらく続いたら、全体の見える所へ戻す
       const blind = !!sc && need === 0 && this.near(sc, cam.position) && this.level(sc, cam.position, cam.quaternion) === 0;
@@ -985,6 +1124,12 @@ export class OrbitGuide {
     }
     this.restore();
     this.rotating = false;
+    // 家が画面のまん中あたりに写っているあいだ（段 2 以上）は、限界で止まるだけ。全体の眺めへは飛ばない
+    // （壁ぎわ・限界の向きで押し続けると、前触れなく全体へ飛んでいた）。全体へ戻すのは、壁の端と空だけのような写りの悪い絵のまま動けないとき
+    if (sc && need >= ORBIT_RULES.framedLevel) {
+      this.stuck = 0;
+      return;
+    }
     if (this.pressed && ++this.stuck >= ORBIT_RULES.stuckFrames) {
       this.stuck = 0;
       this.rescue = true;
@@ -1004,6 +1149,15 @@ export class OrbitGuide {
       cam.position.add(d);
       tgt.add(d);
       turning = true;
+      // 壁ぎわ（家の箱の nearHold 以内）では、回しても家の箱に今より近づかない: 距離を保って家のまわりを滑る
+      if (sc && !sc.wide && !sc.house.containsPoint(this.p0)) {
+        // 横へだけ押し戻す（家のまん中から斜め下へ押すと、回すたびに目の高さが下がっていく）
+        const off = holdOff(sc, this.p0, cam.position, homePivot(sc).setY(cam.position.y), ORBIT_RULES.nearHold);
+        if (off) {
+          cam.position.add(off);
+          tgt.add(off);
+        }
+      }
     }
     if (this.env.blocked?.(this.p0, cam.position) || (sc && (entersHouse(sc, this.p0, cam.position) || tooClose(sc, this.p0, cam.position) || tooLow(sc, this.p0, cam.position)))) {
       // 軸のまわりに回ると壁に当たる・家の中へ入る・家に近づきすぎる: その場で向きだけ変える（壁のすぐ前で回したときに、動かなくならないように）。
@@ -1020,6 +1174,11 @@ export class OrbitGuide {
     // 地面より下へは行かない（見上げる向きは上下の限界で止めてあるが、軸が横・後ろにあると、見下ろす向きでも下がる）
     if (cam.position.y < this.p0.y && cam.position.y < this.env.groundY(cam.position.x, cam.position.z) + ORBIT_RULES.groundClearance - 0.02) return false;
     if ((this.env.groundLook?.() ?? true) && this.looksAtGround(cam.position, cam.quaternion, this.p0, this.q0)) return false;
+    // 壁ぎわ・くぼみで回して、1 枚の壁が画面のほとんど（oneFace）になる向きへは回らない（今すでにそうなら、それより悪くならない向きだけ）
+    if (this.env.faceFill) {
+      const f = this.env.faceFill(cam.position, cam.quaternion);
+      if (f >= ORBIT_RULES.oneFace && f > this.face0 + 1e-6) return false;
+    }
     if (this.pressed) this.rotating = turning && !!this.pivot;
     return true;
   }
@@ -1031,9 +1190,10 @@ export class OrbitGuide {
     const dq = cam.quaternion.clone().multiply(this.q0.clone().invert());
     const pos = this.p0.clone().sub(home).applyQuaternion(dq).add(home);
     const tgt = this.t0.clone().sub(home).applyQuaternion(dq).add(home);
-    // 周辺まで見る画面: 家のまん中を軸に回ると、角のあたりで家に近づきすぎる。距離を保って、家のまわりを滑る
-    // （家のまん中から離れる向きへ押し戻すので、家のまん中は画面の同じ所に留まる）
-    const off = holdOff(sc, this.p0, pos, home);
+    // 家のまん中を軸に回ると、角のあたりで家に近づきすぎる（周辺まで見る画面では 6m、ふつうの画面でも壁ぎわ 3m 以内では今の距離より）。
+    // 距離を保って、家のまわりを滑る（家のまん中から離れる向きへ押し戻すので、家のまん中は画面の同じ所に留まる）
+    // （ふつうの画面の壁ぎわでは横へだけ押し戻す。目の高さを保つ）
+    const off = sc.wide ? holdOff(sc, this.p0, pos, home) : holdOff(sc, this.p0, pos, home.clone().setY(pos.y), ORBIT_RULES.nearHold);
     if (!off) return false;
     pos.add(off);
     tgt.add(off);
@@ -1092,14 +1252,14 @@ export class OrbitGuide {
     // 真上に近い向きでは、敷地の地面は数えない（家の形だけ）
     const steep = new THREE.Vector3(0, 0, -1).applyQuaternion(quat).y < -Math.sin(ORBIT_RULES.steepLook);
     if (kind === 'zoom') {
-      // 寄る・引く: 家のすぐそばの外では、箱ではなく形そのものがどのくらい写っているかで段を下げる
+      // 寄る・引く: 庭木が画面のまん中あたりの半分以上を隠しているときは、隠すほど低い段（2〜2.5）。
+      // 木へ寄りきって、木だけの絵にしない（輪切り模型で庭木へ寄るときも）。家から離れていても数える（木は家より手前にある）
+      const hid = this.env.hidden?.(pos, quat, ORBIT_RULES.sightSpread) ?? 0;
+      const cap = hid >= ORBIT_RULES.sightShare ? 3 - hid : 3;
+      return Math.min(cap, this.zoomLevel(sc, lv, pos, quat, near, steep));
+    }
       // （箱の角が画面のまん中あたりに掛かっていても、写っているのは舗装と壁の付け根だけ、ということがある）。
       // 家が写っているあいだは 2 より下げない（引くのは、家が画面に残っていれば止めない。allowedMove）
-      if (lv < 3 || !near || sc.house.containsPoint(pos)) return lv;
-      if (this.env.sees(pos, quat, ORBIT_RULES.sightSpread, steep) >= ORBIT_RULES.sightShare) return 3;
-      const all = this.env.sees(pos, quat, ORBIT_RULES.viewShrink, steep);
-      return all === 0 ? 2 : all <= ORBIT_RULES.sightShare / 2 ? 2.25 : 2.5;
-    }
     if (lv > 1) {
       const share = this.env.sees(pos, quat, ORBIT_RULES.sightSpread, steep);
       if (near ? share >= ORBIT_RULES.sightShare : share > 0) return lv;
@@ -1110,6 +1270,18 @@ export class OrbitGuide {
     // 真上に近い向きで、家は写っていないが敷地の地面は写っている: 迷子（0）ではない。ただし、家が少しでも写っている絵（0.5）より下
     if (wide === 0) return steep && this.env.sees(pos, quat, ORBIT_RULES.viewShrink, false) > 0 ? 0.25 : 0;
     return wide <= ORBIT_RULES.sightShare / 2 ? 0.5 : 1;
+  }
+
+  /**
+   * 寄る・引く: 家のすぐそばの外では、箱ではなく形そのものがどのくらい写っているかで段を下げる
+   * （箱の角が画面のまん中あたりに掛かっていても、写っているのは舗装と壁の付け根だけ、ということがある）。
+   * 家が写っているあいだは 2 より下げない（引くのは、家が画面に残っていれば止めない。allowedMove）
+   */
+  private zoomLevel(sc: OrbitScope, lv: number, pos: THREE.Vector3, quat: THREE.Quaternion, near: boolean, steep: boolean): number {
+    if (lv < 3 || !near || sc.house.containsPoint(pos) || !this.env.sees) return lv;
+    if (this.env.sees(pos, quat, ORBIT_RULES.sightSpread, steep) >= ORBIT_RULES.sightShare) return 3;
+    const all = this.env.sees(pos, quat, ORBIT_RULES.viewShrink, steep);
+    return all === 0 ? 2 : all <= ORBIT_RULES.sightShare / 2 ? 2.25 : 2.5;
   }
 
   /**

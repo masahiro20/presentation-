@@ -2,7 +2,7 @@
  * 解析結果（壁片・開口・文字）から建物モデルを組み立てる
  */
 import { titleBlockKind, PAGE_KIND_LABEL } from './pageMap';
-import { ensureGarageShutters } from './garageShutter';
+import { ensureGarageShutters, keepOneBasementGarageEntrance } from './garageShutter';
 import { ensureOpenings, relocateAutoShutters } from './ensureOpenings';
 import { chooseEntrance } from './entranceChoice';
 import { applyCeilingNotes, assignLdkRoles, reconcileTatami } from './tatamiCheck';
@@ -22,7 +22,7 @@ import { detectWalls, heavyWidthThreshold, polylineArcs, type Arc, type Detected
 import { rasterizeSegments, dominantAngles, detectWallsRaster, detectWallsRasterAuto, type BinaryImage } from './rasterWalls';
 import { Grid, WALL, OUTSIDE, FREE, dilateMask, erodeMask, traceMask } from './raster';
 import { classifyRoomName, parseAreaLabel, parseFloorTitle, parseStairMark, normalizeText, parseSashCode, parseFlOffset, parseStepCount, isOpenMark, parseSashKind, withBasementPrefix, isGarageFloorTitle } from './labels';
-import { floorName, settleBasement } from '../core/basement';
+import { floorName, groundFloorOf, settleBasement } from '../core/basement';
 import { cornerSquares, detectStairs, stairEntryFromArrow, stairSideOf, stairMarkDist, stairMarkReach, STAIR_MARK_RANGE, wrapShape } from './stairs';
 import { inferNamelessRoom, doorSwingFor, isCirculation, mustSeparate, ROOM_KNOWLEDGE } from './roomKnowledge';
 import { guessScanRooms, roomPaint, type ScanColor } from './scanColors';
@@ -1086,6 +1086,22 @@ function followingOnLine(t: MmText, texts: MmText[], maxSizes: number): MmText[]
     .map((o) => o.q);
 }
 
+/**
+ * 地下の階の、室名「車庫」「ガレージ」の入った塗り（車庫の範囲）。地下の車庫は塗りだけで描かれ、車の出入口の辺に線が無いことがある。
+ * 地上の階は今までどおり（空のまま）
+ */
+export function garageFillsOf(plan: Pick<PlanData, 'roomFills' | 'texts'>, level: number): Vec2[][] {
+  if (level >= 1 || !plan.roomFills.length) return [];
+  const labels = plan.texts.filter((t) => {
+    const nm = cleanRoomName(t.str);
+    return nm != null && classifyRoomName(nm) === 'garage';
+  });
+  return plan.roomFills.filter((poly) => {
+    const a = Math.abs(polygonArea(poly)) / 1e6;
+    return a >= 10 && a <= 150 && labels.some((t) => pointInPolygon({ x: t.x, y: t.y }, poly));
+  });
+}
+
 /** 面積表（「1階 100.20」「2階 34.15」）を読む。階 → ㎡ */
 export function readAreaTable(pages: PageMm[]): Record<number, number> & { build?: number; total?: number; const?: number } {
   const out: Record<number, number> & { build?: number; total?: number; const?: number } = {};
@@ -1753,6 +1769,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   }
   // 手描き風の図面: 窓・ガラス戸の線（太線）も内外の判定だけに使う
   if (plan.sketchLines) for (const sg of plan.sketchLines) grid.fillThickSegment(sg.a, sg.b, 40, GAP);
+  // 地下の車庫が塗りだけで描かれている（出入口の辺に壁の線が無い）: 室名「車庫」の入った塗りの輪郭で、内外の判定だけ塞ぐ
+  for (const poly of garageFillsOf(plan, level)) for (let i = 0; i < poly.length; i++) grid.fillThickSegment(poly[i], poly[(i + 1) % poly.length], 60, GAP);
   drawBarriers();
   grid.floodOutside();
   /** 内外判定のために塞いだ切れ目（ポーチなど、屋外に開いた区画の判定に使う） */
@@ -2389,6 +2407,32 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     if (l != null) courtLabels.add(l);
   }
 
+  // 地下の図に重ねて描かれた上の階の外形: 室名も文字も無く、戸・窓が 1 つも無い広い区画は、地下の部屋ではない
+  // （地下の図に 1 階の外形の枠を重ねて描く図面がある。地下は車庫と階段だけなのに、枠の中が「室」になり、地下が 1 階の大きさまで広がっていた）。
+  // 屋外と同じに扱って外形から外し、部屋の一覧からも外す（下の notFloorRooms）。囲んでいた壁は、地下の部屋に接していなければ外す
+  const notFloorRooms = new Set<Room>();
+  if (level < 1 && !(globalThis as { __NO_BASEMENT_OVERLAY?: boolean }).__NO_BASEMENT_OVERLAY && rooms.some((_, j) => !autoNamed.has(j))) {
+    for (const idx of [...autoNamed]) {
+      const rm = rooms[idx];
+      const l = labelOfRoom.get(idx);
+      if (rm.name !== '室' || rm.area < 10 || l == null || courtLabels.has(l)) continue;
+      const touches = walls.some((w) =>
+        w.openings.some((op) => {
+          const c = wallPoint(w, (op.t0 + op.t1) / 2);
+          const off = w.d / 2 + res * 3;
+          return [1, -1].some((sg) => {
+            const [x, y] = grid.cellOf({ x: c.x + w.n.x * off * sg, y: c.y + w.n.y * off * sg });
+            return x >= 0 && y >= 0 && x < grid.w && y < grid.h && labels[y * grid.w + x] === l;
+          });
+        }),
+      );
+      if (touches) continue;
+      courtLabels.add(l);
+      autoNamed.delete(idx);
+      notFloorRooms.add(rm);
+    }
+  }
+
   // 「玄関ホール」は床のある通路（hall）として読むが、玄関（土間）の室名が無い図面ではそれを玄関にする
   if (level === 1 && !rooms.some((r) => r.type === 'entrance')) {
     const gh = rooms.find((r) => r.type === 'hall' && /玄関/.test(r.name));
@@ -2767,6 +2811,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     // 片側の大半が屋外なら外壁。長い壁の一部だけ両側が屋外（ピロティ・ポーチ・バルコニーの囲い）でも外壁として扱う
     // （以前は「片側が全て屋内」を条件にしていたため、玄関ポーチの下まで伸びた外壁が内壁扱いになり、
     //  外観で壁の仕上げが変わる・基礎との間に隙間が出る、といった見た目の崩れが起きていた）
+    // 地下の図に重ねて描かれた上の階の外形を外したとき: 両側とも外（地下の部屋に接していない）の壁は、その枠の線なので外す
+    if (notFloorRooms.size && outPlus >= 5 && outMinus >= 5) return;
     const exterior = Math.max(outPlus, outMinus) >= 3;
     // Wall の a→b 方向に対する n の向き: perp(u) = (-u.y, u.x) = n
     const outsideSign: 1 | -1 | undefined = exterior ? (outPlus >= outMinus ? 1 : -1) : undefined;
@@ -4014,6 +4060,11 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       mergedItems = [...mergedItems, ...tv.items];
       if (g.__ctxTrace) g.__ctxTrace.push(...tv.trace);
     }
+  }
+  // 地下の図に重ねて描かれた上の階の外形（上の notFloorRooms）を部屋の一覧から外す
+  if (notFloorRooms.size) {
+    for (let i = rooms.length - 1; i >= 0; i--) if (notFloorRooms.has(rooms[i])) rooms.splice(i, 1);
+    warnings.push(`${level}階: 図に重ねて描かれた上の階の外形（室名・戸・窓の無い区画）は、地下の部屋に入れませんでした`);
   }
   // 車の記号からガレージと分かった区画も含める（記号の読み取りの後）
   // ガレージの建て方: 家の外形の中ならビルトイン、外形に接していれば後付け、離れていれば離れのガレージ
@@ -5541,6 +5592,88 @@ export function alignOffsetRanked(base: PlanData, other: PlanData, mode: 'walls'
   return ranked.sort((a, b) => b.score - a.score);
 }
 
+/** 壁のうち、図面の縦横に沿わない（斜めの）壁の長さの割合 */
+export function obliqueWallShare(p: Pick<PlanData, 'walls'>): number {
+  let all = 0;
+  let obl = 0;
+  for (const w of p.walls) {
+    const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+    all += L;
+    if (Math.abs(w.u.x) < 0.995 && Math.abs(w.u.y) < 0.995) obl += L;
+  }
+  return all > 0 ? obl / all : 0;
+}
+
+/**
+ * 斜めの壁も含めた、壁の重なりでの位置合わせ（地下の図 → 1 階の図）。alignOffset は図面の縦横に沿う壁しか見ないので、
+ * 斜めに置かれた地下の車庫（16° 振れた外壁）は 1 階の縦横の壁の一部に合わさって、1 階の斜めの棟から 12m 離れた所に載っていた。
+ * base の壁を 100mm の升に向き（5° 刻み）つきで塗り、other の壁の上の点が、同じ向きの base の壁に載る長さが最も長いずらし量を探す
+ * （粗く 200mm で探してから 20mm で詰める）。戻り値の d は other に足すずらし量、score は載った長さ (mm)
+ */
+export function alignByWallRaster(base: Pick<PlanData, 'walls' | 'bbox'>, other: Pick<PlanData, 'walls' | 'bbox'>, near?: { d: Vec2; r: number }): { d: Vec2; score: number } {
+  const RES = 100;
+  const BINS = 36;
+  const binOf = (u: Vec2) => {
+    let a = (Math.atan2(u.y, u.x) * 180) / Math.PI;
+    a = ((a % 180) + 180) % 180;
+    return Math.floor(a / 5) % BINS;
+  };
+  const pad = 600;
+  const x0 = base.bbox.minX - pad;
+  const y0 = base.bbox.minY - pad;
+  const w = Math.ceil((base.bbox.maxX - base.bbox.minX + 2 * pad) / RES) + 1;
+  const h = Math.ceil((base.bbox.maxY - base.bbox.minY + 2 * pad) / RES) + 1;
+  const mask = new Uint32Array(w * h);
+  for (const wl of base.walls) {
+    const L = Math.hypot(wl.b.x - wl.a.x, wl.b.y - wl.a.y);
+    if (L < 300) continue;
+    const b = binOf(wl.u);
+    const bits = (1 << b) | (1 << ((b + 1) % BINS)) | (1 << ((b + BINS - 1) % BINS));
+    const n = Math.ceil(L / (RES / 2));
+    for (let i = 0; i <= n; i++) {
+      const px = wl.a.x + ((wl.b.x - wl.a.x) * i) / n;
+      const py = wl.a.y + ((wl.b.y - wl.a.y) * i) / n;
+      // 壁芯の両側 ±150mm（線の太さと読み取りの揺れ）
+      for (let k = -1; k <= 1; k++) {
+        const cx = Math.floor((px + wl.n.x * k * 150 - x0) / RES);
+        const cy = Math.floor((py + wl.n.y * k * 150 - y0) / RES);
+        if (cx >= 0 && cy >= 0 && cx < w && cy < h) mask[cy * w + cx] |= bits;
+      }
+    }
+  }
+  const pts: { x: number; y: number; bit: number }[] = [];
+  for (const wl of other.walls) {
+    const L = Math.hypot(wl.b.x - wl.a.x, wl.b.y - wl.a.y);
+    if (L < 300) continue;
+    const bit = 1 << binOf(wl.u);
+    const n = Math.max(1, Math.round(L / RES));
+    for (let i = 0; i < n; i++) pts.push({ x: wl.a.x + ((wl.b.x - wl.a.x) * (i + 0.5)) / n, y: wl.a.y + ((wl.b.y - wl.a.y) * (i + 0.5)) / n, bit });
+  }
+  const score = (dx: number, dy: number) => {
+    let s = 0;
+    for (const q of pts) {
+      const cx = Math.floor((q.x + dx - x0) / RES);
+      const cy = Math.floor((q.y + dy - y0) / RES);
+      if (cx >= 0 && cy >= 0 && cx < w && cy < h && mask[cy * w + cx] & q.bit) s++;
+    }
+    return s * RES;
+  };
+  let best = { d: { x: 0, y: 0 }, score: -1 };
+  const search = (xa: number, xb: number, ya: number, yb: number, step: number) => {
+    for (let dx = xa; dx <= xb; dx += step)
+      for (let dy = ya; dy <= yb; dy += step) {
+        const sc = score(dx, dy);
+        if (sc > best.score) best = { d: { x: dx, y: dy }, score: sc };
+      }
+  };
+  if (near) search(near.d.x - near.r, near.d.x + near.r, near.d.y - near.r, near.d.y + near.r, 200);
+  else search(Math.floor((base.bbox.minX - other.bbox.maxX) / 200) * 200, base.bbox.maxX - other.bbox.minX, Math.floor((base.bbox.minY - other.bbox.maxY) / 200) * 200, base.bbox.maxY - other.bbox.minY, 200);
+  const c = best.d;
+  best = { d: c, score: score(c.x, c.y) };
+  search(c.x - 300, c.x + 300, c.y - 300, c.y + 300, 20);
+  return best;
+}
+
 export function translatePlan(p: PlanData, d: Vec2) {
   const tr = (q: Vec2) => ({ x: q.x + d.x, y: q.y + d.y });
   for (const w of p.walls) {
@@ -6049,7 +6182,18 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
     if (!samePageUnhinted) {
       let below = base;
       for (const p of sorted.slice(1)) {
-        translatePlan(p, alignOffset(below, p));
+        let d = alignOffset(below, p);
+        // 地下の図の壁が斜め（斜めに置かれた掘り込みの車庫）: 縦横の壁だけでは 1 階のどこに載るか決まらないので、斜めの壁も含めて重ねる。
+        // 今の位置より、壁の載る長さが 1.3 倍以上になるときだけ
+        if (levelOf.get(below)! < 1 && levelOf.get(p) === 1 && obliqueWallShare(below) >= 0.4 && !(globalThis as { __NO_OBLIQUE_BASEMENT_ALIGN?: boolean }).__NO_OBLIQUE_BASEMENT_ALIGN) {
+          const now = alignByWallRaster(below, p, { d, r: 0 });
+          const ras = alignByWallRaster(below, p);
+          if (ras.score >= now.score * 1.3 && ras.score >= 6000) {
+            warnings.push(`${floorName(levelOf.get(below)!)}と 1 階の重ね位置を、斜めの壁の重なりで決めました（方眼の「上下階」で重なりを確かめてください）`);
+            d = ras.d;
+          }
+        }
+        translatePlan(p, d);
         below = p;
       }
     }
@@ -6369,6 +6513,8 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   const roadSide = site?.roads[0]?.side;
   const f1 = floors[0];
   if (roadSide && f1 && relocateAutoShutters(f1.walls, f1.openings, f1.rooms, roadSide, f1.level)) warnings.push(`1階 車庫: シャッターを道路側（${{ top: '上', bottom: '下', left: '左', right: '右' }[roadSide]}）の辺に置き直しました`);
+  // 地下の車庫（掘り込み）は車の出入口が 1 面だけ: 常識で補ったシャッターが何面にも付いていたら、道路側の 1 面に絞る（ほかの面は土に面した壁）
+  for (const f of floors) if (keepOneBasementGarageEntrance(f, (site?.roads ?? []).map((r) => r.side))) warnings.push(`${floorName(f.level)} 車庫: 車の出入口（シャッター）を${site?.roads.length ? '道路側の' : ''} 1 面にしました（ほかの面は土に面した壁。違えば方眼の「シャッター」で直せます）`);
   // （上下階の検算で階を組み立て直したあとにも、もう一度）
   finishTopFloorStairs(floors);
   splitStackedStairs(floors);
@@ -6380,8 +6526,8 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   windowsOverCounters(floors);
   // R 壁: 重なり合う短い壁の集まりを、円の上の端と端がつながる弦に並べ直す（3D でなめらかな曲面になる）
   for (const f of floors) smoothArcWalls(f);
-  // 原点を1階外壁芯の左上に揃える
-  const o1 = floors[0]?.outline.flat() ?? [];
+  // 原点を1階外壁芯の左上に揃える（地下のある家も 1 階。地下の図は 1 階より小さいことがある）
+  const o1 = groundFloorOf({ floors })?.outline.flat() ?? [];
   if (o1.length) {
     const dx = -Math.min(...o1.map((p) => p.x));
     const dy = -Math.min(...o1.map((p) => p.y));

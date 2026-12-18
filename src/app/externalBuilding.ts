@@ -25,6 +25,7 @@ import { buildOccluderFrom, disposeOccluder, type Occluder } from '../sun/analys
 import { convexHull, type EN } from '../sun/align';
 import { state, on } from './state';
 import { toast } from './dom';
+import type { CutPart } from './externalCut';
 import { allObjectsAutoHidden, fitExternalToPlan, outlineOfTriangles, pivotLocalTriangles, planOutlineEN, planOutlinePolygon, seedPlacement, type ExternalBuilding, type PlanFit } from './externalFit';
 
 export const SAMPLE_EXTERNAL_PATH = 'samples/sample_house.3ds';
@@ -100,6 +101,15 @@ export class ExternalController {
   private trisCache: Float32Array | null = null;
   private outlineCache = new Map<string, EN[]>();
 
+  /**
+   * 「屋根を外す」（日照の室内の日なた）で切る高さ (m, ワールド)。null = 切らない。
+   * 表示だけを切る（マテリアルの clippingPlanes。clipShadows は false なので、外した屋根・上の階も影は落とす）
+   */
+  cutY: number | null = null;
+  private readonly cutPlane = new THREE.Plane(new THREE.Vector3(0, -1, 0), 0);
+  /** マテリアルに渡す切る面の配列（同じ配列を使い回す = 付け直しでシェーダーを作り直さない） */
+  private readonly cutPlanes = [this.cutPlane];
+
   constructor(public readonly ext: ExternalBuilding) {
     this.wrapper.name = 'external';
     this.placed = new PlacedModel(ext.model, ext.placement);
@@ -140,6 +150,8 @@ export class ExternalController {
     this.placed.applyTransform();
     this.wrapper.updateMatrixWorld(true);
     fixUpMeshes(this.placed.pivot);
+    // 作り直し（rebuild）・ガラスの指定（refreshGlass）でマテリアルが差し替わるので、切る面はここで毎回付け直す
+    this.applyCut(viewer);
     viewer.userData.externalReplaces = this.ext.replaces;
     viewer.applyExternalReplace();
     viewer.invalidateOccluders();
@@ -168,6 +180,55 @@ export class ExternalController {
     else delete p.glassOverrides;
     this.placed.refreshGlass();
     this.sync(viewer);
+  }
+
+  /** 「屋根を外す」の切る高さ (m, ワールド) を決める（null で元に戻す） */
+  setCut(viewer: Viewer, y: number | null): void {
+    this.cutY = y;
+    this.applyCut(viewer);
+    viewer.invalidate();
+  }
+
+  private applyCut(viewer: Viewer): void {
+    const on = this.cutY != null;
+    // 残す側（下）が正: 法線 −y、定数 = cutY
+    if (on) this.cutPlane.constant = this.cutY!;
+    const planes = on ? this.cutPlanes : null;
+    this.placed.pivot.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      for (const mt of Array.isArray(m.material) ? m.material : [m.material]) {
+        if (!mt || mt.clippingPlanes === planes || (!on && !mt.clippingPlanes)) continue;
+        mt.clippingPlanes = planes;
+        // 影の地図は切らない（外して見えなくした屋根・上の階も、床に窓の形の日だまりを作る影を落とす）
+        mt.clipShadows = false;
+        mt.needsUpdate = true;
+      }
+    });
+    if (on && viewer.renderer) viewer.renderer.localClippingEnabled = true;
+  }
+
+  /** 「屋根を外す」の見分けに使う部品（表示中のメッシュ。ワールド座標の三角形） */
+  cutParts(): CutPart[] {
+    this.wrapper.updateMatrixWorld(true);
+    const out: CutPart[] = [];
+    const v = new THREE.Vector3();
+    this.placed.object?.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || !m.visible) return;
+      const pos = m.geometry.getAttribute('position');
+      if (!pos) return;
+      // 焼き込んだジオメトリは非インデックス（3 頂点 = 1 三角形）
+      const tris = new Float32Array(Math.floor(pos.count / 3) * 9);
+      for (let i = 0; i < tris.length / 3; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+        tris[i * 3] = v.x;
+        tris[i * 3 + 1] = v.y;
+        tris[i * 3 + 2] = v.z;
+      }
+      out.push({ name: m.name, material: String(m.userData.materialName ?? ''), tris });
+    });
+    return out;
   }
 
   setReplaces(viewer: Viewer, on: boolean) {
@@ -315,17 +376,18 @@ export class ExternalController {
 
   /**
    * 部屋ごとの日当たりの測定点の高さ: PDF の床高 floorY + 1.2 から下へ外部の建物だけに光線を飛ばし、
-   * [floorY − 0.3, floorY + 0.6] に床（ガラス以外）があればその 3 cm 上、無ければ floorY + 0.03。
+   * [floorY − 0.3, floorY + 0.6] に床（ガラス以外）があればその 3 cm 上、無ければ floorY + 0.03（strict なら NaN）。
    * BVH を 1 回作るので、使い終わったら dispose() する
    */
-  sampleYFactory(): { fn: (x: number, z: number, floorY: number) => number; dispose: () => void } {
+  sampleYFactory(strict = false): { fn: (x: number, z: number, floorY: number) => number; dispose: () => void } {
     this.wrapper.updateMatrixWorld(true);
     const occ: Occluder = buildOccluderFrom([{ root: this.placed.pivot, kind: 'external' }], undefined, { ancestors: false });
     const ray = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, -1, 0));
     const fn = (x: number, z: number, floorY: number) => {
       ray.origin.set(x, floorY + 1.2, z);
       const hit = occ.bvh.raycastFirst(ray, THREE.DoubleSide, 0.6, 1.5);
-      return hit ? hit.point.y + 0.03 : floorY + 0.03;
+      // strict: 3DS の床が無い所は NaN（日だまりを探すとき、3DS の外 = 図面と 3DS がずれた所を部屋の床に数えない）
+      return hit ? hit.point.y + 0.03 : strict ? NaN : floorY + 0.03;
     };
     return { fn, dispose: () => disposeOccluder(occ) };
   }

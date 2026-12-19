@@ -114,3 +114,36 @@ describe('常識で補うシャッターの枚数', () => {
     expect(sh[0].t1 - sh[0].t0).toBeGreaterThanOrEqual(6000);
   });
 });
+
+// ---- 木造チェックの「出入口が読めていません」も、同じ通り口の見方で ----
+import { woodCheck } from '../src/parser/woodCheck';
+import type { BuildingModel, Floor } from '../src/core/types';
+
+describe('木造チェック: 通り口（辺の途中の壁の切れ目）でつながる部屋を「出入口なし」にしない', () => {
+  const modelOf = (walls: Wall[], rooms: Room[], openings: Opening[] = []): BuildingModel => {
+    const f: Floor = { level: 1, elevation: 500, height: 2900, ceilingHeight: 2400, walls, openings, rooms: rooms.map((r) => ({ ...r, area: 6.6 })), stairs: [], outline: [rect(0, 0, 3640, 3640)] };
+    return { name: 't', floors: [f], northAngleDeg: 0, report: { pages: 1, scaleDenominator: 100, mmPerPt: 0.3528, scaleSource: 'text', wallThicknesses: [], warnings: [], timingsMs: {} } };
+  };
+  const nodoor = (m: BuildingModel) => woodCheck(m).filter((i) => i.id.startsWith('nodoor-')).map((i) => i.id);
+  // 木造チェックは辺ごとに沿う壁を見るので、外壁も部屋の辺ごとに分けておく
+  const splitPlan = () => {
+    const { walls } = gapPlan();
+    return [wall(0, 0, 1820, 0, true), wall(1820, 0, 3640, 0, true), wall(0, 3640, 1820, 3640, true), wall(1820, 3640, 3640, 3640, true), ...walls.slice(2)];
+  };
+
+  it('辺の中点が壁に掛かる通り口でも出入口がある（補いの側も戸を足さない）', () => {
+    const walls = splitPlan();
+    const rooms = [room('ホール', 'hall', rect(0, 0, 1820, 3640)), room('洋室', 'bedroom', rect(1820, 0, 3640, 3640))];
+    expect(nodoor(modelOf(walls, rooms))).toEqual([]);
+    const openings: Opening[] = [];
+    ensureOpenings(walls, openings, rooms, 1);
+    expect(openings.filter((o) => o.kind === 'door' || o.kind === 'sliding')).toEqual([]);
+  });
+
+  it('切れ目が無ければ、これまでどおり「出入口なし」', () => {
+    const walls = splitPlan();
+    walls.push(wall(1820, 2000, 1820, 2800));
+    const rooms = [room('ホール', 'hall', rect(0, 0, 1820, 3640)), room('洋室', 'bedroom', rect(1820, 0, 3640, 3640))];
+    expect(nodoor(modelOf(walls, rooms))).toEqual(['nodoor-1-洋室']);
+  });
+});

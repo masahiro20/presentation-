@@ -11,6 +11,7 @@
  * 構造計算（壁量計算・許容応力度）ではなく、読み取りの検算と設計の注意点を出す
  */
 import { doorReach } from '../core/doorLeaf';
+import { openRun } from './roomAccess';
 import { overhangPoints, hasPostNear, OVERHANG_POST_MIN, OVERHANG_POST_WARN } from '../core/posts';
 import { floorAreaOf } from '../core/floorArea';
 import { excludedFromFloorArea, type BuildingModel, type Floor, type Opening, type Room, type Vec2, type Wall } from '../core/types';
@@ -371,6 +372,10 @@ export function woodCheck(model: BuildingModel): WoodIssue[] {
       if (excludedFromFloorArea(r.type) || ['stairs', 'hall', 'other'].includes(r.type)) continue;
       if (r.area < 1.2) continue;
       const { hasDoor, hasOpenEdge } = roomAccess(r, f);
+      // 辺の途中の通り口（壁の切れ目 600mm 以上）でとなりの部屋とつながっていれば、出入口がある。
+      // 戸を補う側（parser/ensureOpenings.ts）と同じ見方（parser/roomAccess.ts の openRun）。そろえないと、補わない部屋が
+      // 「出入口が読めていません」のまま残り、自動の直し（planRepair）でも「戸を置く壁が決まりません」と出ていた
+      if (!hasDoor && !hasOpenEdge && !(globalThis as { __NO_EDGE_RUN?: boolean }).__NO_EDGE_RUN && f.rooms.some((o) => o !== r && o.type !== 'void' && openRun(r, o, f.walls, f.rooms))) continue;
       if (!hasDoor && !hasOpenEdge) out.push({ id: `nodoor-${f.level}-${r.id}`, level: f.level, severity: 'warn', title: `${f.level}階 ${r.name}: 出入口が読めていません`, detail: '壁に囲まれていて戸が見つかりません。引戸・開き戸の記号が読めなかったか、壁を読みすぎています。修正画面で戸を置くか壁を消してください', marks: [{ level: f.level, rects: [bboxOf(r.polygon)], label: '出入口なし' }] });
     }
   }

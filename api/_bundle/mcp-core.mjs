@@ -10588,6 +10588,135 @@ function parseSashKind(raw) {
 	if (/^片開き?$|^両開き?$|^開き戸$/.test(s)) return "swing";
 	return null;
 }
+//#endregion
+//#region src/core/shutter.ts
+var EDGE = 80;
+var PILLAR = 400;
+function autoShutterLayout(wallLenMm) {
+	return wallLenMm < 4200 ? "single" : wallLenMm <= 6400 ? "wide" : "double";
+}
+/** 壁の長さ L（mm）に、この形のシャッター開口（t0/t1）を作る */
+function shutterSpans(L, layout) {
+	const full = L - 160;
+	if (full < 1500) return [];
+	if (layout === "double" && full >= 4800) {
+		const each = (full - PILLAR) / 2;
+		return [{
+			t0: EDGE,
+			t1: EDGE + each
+		}, {
+			t0: EDGE + each + PILLAR,
+			t1: L - EDGE
+		}];
+	}
+	if (layout === "single") {
+		const w = Math.min(full, 3400);
+		const t0 = EDGE + (full - w) / 2;
+		return [{
+			t0,
+			t1: t0 + w
+		}];
+	}
+	const w = Math.min(full, 6400);
+	const t0 = EDGE + (full - w) / 2;
+	return [{
+		t0,
+		t1: t0 + w
+	}];
+}
+//#endregion
+//#region src/parser/roomAccess.ts
+/** 通り口とみなす、壁の無い区間の最小の長さ（mm）。人が通れる幅 */
+var MIN_RUN = 600;
+var STEP = 100;
+/**
+* room の辺のうち、反対側が other で、壁の無い区間が MIN_RUN 以上続く所があるか（= 壁の切れ目・通り口でつながっている）。
+* 辺に沿って 100mm ごとに調べる（辺の中点だけを見ると、辺の途中の通り口を見落とす）
+*/
+function openRun(room, other, walls, rooms) {
+	const poly = room.polygon;
+	const frames = walls.map((w) => {
+		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+		return {
+			w,
+			L,
+			ux: (w.b.x - w.a.x) / L,
+			uy: (w.b.y - w.a.y) / L
+		};
+	});
+	const roomAt = (p) => rooms.find((r) => pointInPolygon(p, r.polygon));
+	for (let i = 0; i < poly.length; i++) {
+		const a = poly[i];
+		const b = poly[(i + 1) % poly.length];
+		const L = Math.hypot(b.x - a.x, b.y - a.y);
+		if (L < MIN_RUN) continue;
+		const ux = (b.x - a.x) / L;
+		const uy = (b.y - a.y) / L;
+		const along = frames.filter((f) => {
+			if (Math.abs(f.ux * uy - f.uy * ux) > .1) return false;
+			const m = {
+				x: (a.x + b.x) / 2,
+				y: (a.y + b.y) / 2
+			};
+			return Math.abs(-(m.x - f.w.a.x) * f.uy + (m.y - f.w.a.y) * f.ux) < 150 + L * .06;
+		});
+		let run = 0;
+		for (let t = STEP / 2; t <= L - STEP / 2; t += STEP) {
+			const m = {
+				x: a.x + ux * t,
+				y: a.y + uy * t
+			};
+			const r1 = roomAt({
+				x: m.x - uy * 250,
+				y: m.y + ux * 250
+			});
+			const r2 = roomAt({
+				x: m.x + uy * 250,
+				y: m.y - ux * 250
+			});
+			const between = r1 === room && r2 === other || r2 === room && r1 === other;
+			const wallHere = between && along.some((f) => {
+				const tt = (m.x - f.w.a.x) * f.ux + (m.y - f.w.a.y) * f.uy;
+				if (tt < -50 || tt > f.L + 50) return false;
+				return Math.abs(-(m.x - f.w.a.x) * f.uy + (m.y - f.w.a.y) * f.ux) < 150;
+			});
+			if (between && !wallHere) {
+				run += STEP;
+				if (run >= MIN_RUN) return true;
+			} else run = 0;
+		}
+	}
+	return false;
+}
+/** 通り抜けて入れる部屋の種類か（屋外・吹抜は通らない） */
+var passable = (t) => t !== "void" && !OUTDOOR_TYPES.includes(t);
+/**
+* 部屋どうしのつながり（戸・引戸・開口のある壁、または壁の無い区間）をたどって、room から通路（isGoal の部屋）へ行けるか。
+* shared = 壁を両側の部屋の組で分けた区間（ensureOpenings.ts の sharedSegments）
+*/
+function reachesGoal(room, rooms, walls, openings, shared, isGoal) {
+	const linked = (a, b) => shared.some((s) => (s.plus === a && s.minus === b || s.plus === b && s.minus === a) && openings.some((o) => o.wallId === s.wall.id && o.kind !== "window" && o.kind !== "shutter" && o.t1 > s.t0 + 50 && o.t0 < s.t1 - 50)) || openRun(a, b, walls, rooms);
+	const seen = /* @__PURE__ */ new Set([room]);
+	const queue = [room];
+	while (queue.length) {
+		const cur = queue.shift();
+		for (const o of rooms) {
+			if (seen.has(o) || !passable(o.type) || !linked(cur, o)) continue;
+			if (isGoal(o)) return true;
+			seen.add(o);
+			queue.push(o);
+		}
+	}
+	return false;
+}
+/**
+* 常識で補うシャッターの形: 図面から開口の幅が読めていないので、幅 7.5m までは 1 枚（広い開口 = 1 つの開口・1 枚の扉）。
+* 以前は 6.4m を超えると中柱を立てて 2 枚にしていて、柱の無い 5m 台の開口が「3m のシャッター 2 枚＋中柱」になっていた
+*/
+function estimatedShutterLayout(lenMm) {
+	if (globalThis.__NO_ONE_SHUTTER) return autoShutterLayout(lenMm);
+	return lenMm < 4200 ? "single" : lenMm <= 7500 ? "wide" : "double";
+}
 /** 張り出しの辺に立てる柱の間隔の上限（mm、1.5 間） */
 var OVERHANG_POST_SPACING = 2730;
 function segDist$3(p, a, b) {
@@ -11523,6 +11652,7 @@ function woodCheck(model) {
 		].includes(r.type)) continue;
 		if (r.area < 1.2) continue;
 		const { hasDoor, hasOpenEdge } = roomAccess(r, f);
+		if (!hasDoor && !hasOpenEdge && !globalThis.__NO_EDGE_RUN && f.rooms.some((o) => o !== r && o.type !== "void" && openRun(r, o, f.walls, f.rooms))) continue;
 		if (!hasDoor && !hasOpenEdge) out.push({
 			id: `nodoor-${f.level}-${r.id}`,
 			level: f.level,
@@ -12969,135 +13099,6 @@ function compareReadings(base, cand) {
 		base: a,
 		cand: b
 	};
-}
-//#endregion
-//#region src/core/shutter.ts
-var EDGE = 80;
-var PILLAR = 400;
-function autoShutterLayout(wallLenMm) {
-	return wallLenMm < 4200 ? "single" : wallLenMm <= 6400 ? "wide" : "double";
-}
-/** 壁の長さ L（mm）に、この形のシャッター開口（t0/t1）を作る */
-function shutterSpans(L, layout) {
-	const full = L - 160;
-	if (full < 1500) return [];
-	if (layout === "double" && full >= 4800) {
-		const each = (full - PILLAR) / 2;
-		return [{
-			t0: EDGE,
-			t1: EDGE + each
-		}, {
-			t0: EDGE + each + PILLAR,
-			t1: L - EDGE
-		}];
-	}
-	if (layout === "single") {
-		const w = Math.min(full, 3400);
-		const t0 = EDGE + (full - w) / 2;
-		return [{
-			t0,
-			t1: t0 + w
-		}];
-	}
-	const w = Math.min(full, 6400);
-	const t0 = EDGE + (full - w) / 2;
-	return [{
-		t0,
-		t1: t0 + w
-	}];
-}
-//#endregion
-//#region src/parser/roomAccess.ts
-/** 通り口とみなす、壁の無い区間の最小の長さ（mm）。人が通れる幅 */
-var MIN_RUN = 600;
-var STEP = 100;
-/**
-* room の辺のうち、反対側が other で、壁の無い区間が MIN_RUN 以上続く所があるか（= 壁の切れ目・通り口でつながっている）。
-* 辺に沿って 100mm ごとに調べる（辺の中点だけを見ると、辺の途中の通り口を見落とす）
-*/
-function openRun(room, other, walls, rooms) {
-	const poly = room.polygon;
-	const frames = walls.map((w) => {
-		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
-		return {
-			w,
-			L,
-			ux: (w.b.x - w.a.x) / L,
-			uy: (w.b.y - w.a.y) / L
-		};
-	});
-	const roomAt = (p) => rooms.find((r) => pointInPolygon(p, r.polygon));
-	for (let i = 0; i < poly.length; i++) {
-		const a = poly[i];
-		const b = poly[(i + 1) % poly.length];
-		const L = Math.hypot(b.x - a.x, b.y - a.y);
-		if (L < MIN_RUN) continue;
-		const ux = (b.x - a.x) / L;
-		const uy = (b.y - a.y) / L;
-		const along = frames.filter((f) => {
-			if (Math.abs(f.ux * uy - f.uy * ux) > .1) return false;
-			const m = {
-				x: (a.x + b.x) / 2,
-				y: (a.y + b.y) / 2
-			};
-			return Math.abs(-(m.x - f.w.a.x) * f.uy + (m.y - f.w.a.y) * f.ux) < 150 + L * .06;
-		});
-		let run = 0;
-		for (let t = STEP / 2; t <= L - STEP / 2; t += STEP) {
-			const m = {
-				x: a.x + ux * t,
-				y: a.y + uy * t
-			};
-			const r1 = roomAt({
-				x: m.x - uy * 250,
-				y: m.y + ux * 250
-			});
-			const r2 = roomAt({
-				x: m.x + uy * 250,
-				y: m.y - ux * 250
-			});
-			const between = r1 === room && r2 === other || r2 === room && r1 === other;
-			const wallHere = between && along.some((f) => {
-				const tt = (m.x - f.w.a.x) * f.ux + (m.y - f.w.a.y) * f.uy;
-				if (tt < -50 || tt > f.L + 50) return false;
-				return Math.abs(-(m.x - f.w.a.x) * f.uy + (m.y - f.w.a.y) * f.ux) < 150;
-			});
-			if (between && !wallHere) {
-				run += STEP;
-				if (run >= MIN_RUN) return true;
-			} else run = 0;
-		}
-	}
-	return false;
-}
-/** 通り抜けて入れる部屋の種類か（屋外・吹抜は通らない） */
-var passable = (t) => t !== "void" && !OUTDOOR_TYPES.includes(t);
-/**
-* 部屋どうしのつながり（戸・引戸・開口のある壁、または壁の無い区間）をたどって、room から通路（isGoal の部屋）へ行けるか。
-* shared = 壁を両側の部屋の組で分けた区間（ensureOpenings.ts の sharedSegments）
-*/
-function reachesGoal(room, rooms, walls, openings, shared, isGoal) {
-	const linked = (a, b) => shared.some((s) => (s.plus === a && s.minus === b || s.plus === b && s.minus === a) && openings.some((o) => o.wallId === s.wall.id && o.kind !== "window" && o.kind !== "shutter" && o.t1 > s.t0 + 50 && o.t0 < s.t1 - 50)) || openRun(a, b, walls, rooms);
-	const seen = /* @__PURE__ */ new Set([room]);
-	const queue = [room];
-	while (queue.length) {
-		const cur = queue.shift();
-		for (const o of rooms) {
-			if (seen.has(o) || !passable(o.type) || !linked(cur, o)) continue;
-			if (isGoal(o)) return true;
-			seen.add(o);
-			queue.push(o);
-		}
-	}
-	return false;
-}
-/**
-* 常識で補うシャッターの形: 図面から開口の幅が読めていないので、幅 7.5m までは 1 枚（広い開口 = 1 つの開口・1 枚の扉）。
-* 以前は 6.4m を超えると中柱を立てて 2 枚にしていて、柱の無い 5m 台の開口が「3m のシャッター 2 枚＋中柱」になっていた
-*/
-function estimatedShutterLayout(lenMm) {
-	if (globalThis.__NO_ONE_SHUTTER) return autoShutterLayout(lenMm);
-	return lenMm < 4200 ? "single" : lenMm <= 7500 ? "wide" : "double";
 }
 //#endregion
 //#region src/parser/ensureOpenings.ts
@@ -38142,18 +38143,19 @@ function finishLeaf(m, finish, center, len, hgt, th) {
 * x = 戸先の端の X（局所）、inward = 戸先から板の内側へ向かう向き（+1 か −1）、y = 床の高さ、th = 板の厚み
 */
 function finishPull(m, finish, kind, p) {
+	const z0 = p.z ?? 0;
 	if (!finish) return false;
 	const glassy = finish === "glass" || finish === "frosted";
 	if (kind === "slide") {
 		const px = p.x + p.inward * (glassy ? STILE / 2 : .05);
-		for (const sg of [1, -1]) m.box(glassy ? DOOR_FINISH_KEYS.pull : "f.handle", new THREE.Vector3(px, p.y + .85, sg * (p.th / 2 + (glassy ? .002 : .001))), X(), .012, .35, glassy ? .004 : .002);
+		for (const sg of [1, -1]) m.box(glassy ? DOOR_FINISH_KEYS.pull : "f.handle", new THREE.Vector3(px, p.y + .85, z0 + sg * (p.th / 2 + (glassy ? .002 : .001))), X(), .012, .35, glassy ? .004 : .002);
 		return true;
 	}
 	if (!glassy) return false;
 	const px = p.x + p.inward * (STILE / 2);
 	for (const sg of [1, -1]) {
-		m.box(DOOR_FINISH_KEYS.pull, new THREE.Vector3(px, p.y + .86, sg * (p.th / 2 + .034)), X(), .014, .36, .014);
-		for (const dy of [.9, 1.17]) m.box(DOOR_FINISH_KEYS.pull, new THREE.Vector3(px, p.y + dy, sg * (p.th / 2 + .014)), X(), .01, .01, .028);
+		m.box(DOOR_FINISH_KEYS.pull, new THREE.Vector3(px, p.y + .86, z0 + sg * (p.th / 2 + .034)), X(), .014, .36, .014);
+		for (const dy of [.9, 1.17]) m.box(DOOR_FINISH_KEYS.pull, new THREE.Vector3(px, p.y + dy, z0 + sg * (p.th / 2 + .014)), X(), .01, .01, .028);
 	}
 	return true;
 }
@@ -40834,8 +40836,15 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines) {
 			draw: (m, pn, x0, z0, len, zOut) => {
 				leaf(m, V(x0 + len / 2, fl + .008, z0), len - (fold ? .005 : .003), H - .008 - topGap, doorT);
 				if (!pn.handle) return;
-				if (fold) m.box("f.handle", V(x0 + len - .05, fl + .9, z0 + zOut * (doorT / 2 + .006)), V(1, 0, 0), .014, .14, .012);
-				else handle(m, V(x0 + len - .075, fl + 1, z0), V(-1, 0, 0), V(0, 0, 1));
+				const glassy = o.finish === "glass" || o.finish === "frosted";
+				if (fold) m.box(glassy ? DOOR_FINISH_KEYS.pull : "f.handle", V(x0 + len - .05, fl + .9, z0 + zOut * (doorT / 2 + .006)), V(1, 0, 0), .014, .14, .012);
+				else if (!finishPull(m, o.finish, "swing", {
+					x: x0 + len,
+					inward: -1,
+					y: fl,
+					th: doorT,
+					z: z0
+				})) handle(m, V(x0 + len - .075, fl + 1, z0), V(-1, 0, 0), V(0, 0, 1));
 			}
 		});
 		const sd0 = w.exterior && w.outsideSign ? -w.outsideSign : o.swingSide ?? 1;

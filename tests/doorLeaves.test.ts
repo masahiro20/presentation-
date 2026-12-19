@@ -263,3 +263,73 @@ describe('3D の部品: 板ごとの回転の中心', () => {
     expect(closed.leaves).toHaveLength(0);
   });
 });
+
+// ---- 方眼で直したあとの作り直し（rebuildFloor）でも、板の形を引き継ぐ ----
+import { rebuildFloor } from '../src/parser/assemble';
+import type { Floor } from '../src/core/types';
+
+describe('作り直しで板の形（折れ戸・両開き・親子）が消えない', () => {
+  const w = (id: string, ax: number, ay: number, bx: number, by: number, exterior: boolean): Wall => ({ id, a: { x: ax, y: ay }, b: { x: bx, y: by }, thickness: 120, exterior });
+  // 2 間 × 3 間の家を真ん中の壁（V1）で 2 部屋に分ける。V1 に折れ戸と両開き、外壁に親子の玄関
+  const base = (ops: Opening[], flipV1 = false): Floor => ({
+    level: 1,
+    elevation: 500,
+    height: 2900,
+    ceilingHeight: 2400,
+    walls: [
+      w('W1', 0, 0, 5460, 0, true),
+      w('W2', 5460, 0, 5460, 3640, true),
+      w('W3', 5460, 3640, 0, 3640, true),
+      w('W4', 0, 3640, 0, 0, true),
+      flipV1 ? w('V1', 2730, 3640, 2730, 0, false) : w('V1', 2730, 0, 2730, 3640, false),
+    ],
+    openings: ops,
+    rooms: [],
+    stairs: [],
+    outline: [],
+  });
+  const labels = [
+    { name: '洋室', x: 1365, y: 1820 },
+    { name: 'ホール', x: 4095, y: 1820 },
+  ];
+  const ops = (): Opening[] => [
+    { id: 'O1', wallId: 'V1', kind: 'door', t0: 300, t1: 1500, sill: 0, height: 2000, hingeAtStart: true, swingSide: 1, leaf: 'fold', foldPanels: [4, 2] },
+    { id: 'O2', wallId: 'V1', kind: 'door', t0: 2000, t1: 3200, sill: 0, height: 2000, hingeAtStart: true, swingSide: 1, leaf: 'double' },
+    { id: 'O3', wallId: 'W1', kind: 'entrance', t0: 3500, t1: 4700, sill: 0, height: 2300, hingeAtStart: false, swingSide: 1, leaf: 'oyako', subLeaf: 400 },
+  ];
+  /** 中心が点 (x, y) から 200 以内の開口 */
+  const near = (f: Floor, x: number, y: number) =>
+    f.openings.find((o) => {
+      const q = f.walls.find((k) => k.id === o.wallId)!;
+      const M = Math.hypot(q.b.x - q.a.x, q.b.y - q.a.y) || 1;
+      const m = (o.t0 + o.t1) / 2;
+      return Math.hypot(q.a.x + ((q.b.x - q.a.x) * m) / M - x, q.a.y + ((q.b.y - q.a.y) * m) / M - y) < 200;
+    });
+
+  it('折れ戸の枚数・両開き・親子の子の板の幅が残る', () => {
+    const nf = rebuildFloor(base(ops()), labels, 0);
+    const fold = near(nf, 2730, 900)!;
+    const dbl = near(nf, 2730, 2600)!;
+    const oy = near(nf, 4100, 0)!;
+    expect(fold.leaf).toBe('fold');
+    expect(dbl.leaf).toBe('double');
+    expect(oy.leaf).toBe('oyako');
+    expect(oy.subLeaf).toBe(400);
+    // 壁の向きが同じなら、折れ戸の寄せる側もそのまま
+    const fw = nf.walls.find((x) => x.id === fold.wallId)!;
+    const sameDir = fw.b.y - fw.a.y > 0;
+    expect(fold.foldPanels).toEqual(sameDir ? [4, 2] : [2, 4]);
+  });
+
+  it('壁の向きが逆に作り直されたら、折れ戸の寄せる側（始点側・終点側）も入れ替える', () => {
+    // 元の壁 V1 を下 → 上の向きにしておく（作り直すと上 → 下にそろう）
+    const o = ops();
+    o[0] = { ...o[0], t0: 3640 - 1500, t1: 3640 - 300, hingeAtStart: false, swingSide: -1 };
+    const nf = rebuildFloor(base(o, true), labels, 0);
+    const fold = near(nf, 2730, 900);
+    expect(fold?.leaf).toBe('fold');
+    const fw = nf.walls.find((x) => x.id === fold!.wallId)!;
+    // 元の始点（下端 y=3640）側に 4 枚。新しい壁が上 → 下なら、終点側に 4 枚
+    expect(fold!.foldPanels).toEqual(fw.b.y > fw.a.y ? [2, 4] : [4, 2]);
+  });
+});

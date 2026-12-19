@@ -7245,6 +7245,13 @@ export function rebuildFloor(f: Floor, labels: RoomLabel[], northAngleDeg: numbe
     }
     if (src.hingeAtStart != null) op.hingeAtStart = reversed ? !src.hingeAtStart : src.hingeAtStart;
     if (src.swingSide != null) op.swingSide = (reversed ? -src.swingSide : src.swingSide) as 1 | -1;
+    // 板の形（折れ戸・両開き・親子。図面の記号から読んだもの・方眼で選んだもの）も引き継ぐ。
+    // 以前は引き継いでおらず、方眼で壁を 1 本動かすと、家じゅうの折れ戸・両開きが 1 枚の開き戸に戻っていた
+    if (src.leaf && (op.kind === 'door' || op.kind === 'entrance')) {
+      op.leaf = src.leaf;
+      if (src.foldPanels) op.foldPanels = reversed ? [src.foldPanels[1], src.foldPanels[0]] : [src.foldPanels[0], src.foldPanels[1]];
+      if (src.subLeaf != null) op.subLeaf = src.subLeaf;
+    }
   }
   // 元の図面では壁以外（色の塗り・建具の記号など）で分かれていた部屋は、そのまま分けておく。
   // ただし、手で消した壁の所は分けない（部屋をつなげたい修正なので）

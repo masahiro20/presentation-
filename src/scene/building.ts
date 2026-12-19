@@ -22,7 +22,7 @@ import { absorbStubWalls } from '../core/stubWalls';
 import type { ExteriorStyle } from '../styles/presets';
 import { BUILDER_SPECS, effectiveOpening, type BuilderSpec } from '../styles/spec';
 import { ldkEntryPair } from '../core/doorFinish';
-import { finishLeaf, finishPull, jambKeyFor, slideLeafWidth } from './doorFinish';
+import { DOOR_FINISH_KEYS, finishLeaf, finishPull, jambKeyFor, slideLeafWidth } from './doorFinish';
 
 export const MM = 0.001;
 
@@ -2618,8 +2618,10 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
           leaf(m, V(x0 + len / 2, fl + 0.008, z0), len - (fold ? 0.005 : 0.003), H - 0.008 - topGap, doorT);
           if (!pn.handle) return;
           // 折れ戸は、戸先の板に小さな縦のつまみ（板が出てくる側）。開き戸の板はふつうの取っ手
-          if (fold) m.box('f.handle', V(x0 + len - 0.05, fl + 0.9, z0 + zOut * (doorT / 2 + 0.006)), V(1, 0, 0), 0.014, 0.14, 0.012);
-          else handle(m, V(x0 + len - 0.075, fl + 1.0, z0), V(-1, 0, 0), V(0, 0, 1));
+          // 戸ごとに選んだ仕上げがガラス・すりガラスなら、つまみ・取っ手もガラスの戸の金物（framed の框と見分けられる色。scene/doorFinish.ts）
+          const glassy = o.finish === 'glass' || o.finish === 'frosted';
+          if (fold) m.box(glassy ? DOOR_FINISH_KEYS.pull : 'f.handle', V(x0 + len - 0.05, fl + 0.9, z0 + zOut * (doorT / 2 + 0.006)), V(1, 0, 0), 0.014, 0.14, 0.012);
+          else if (!finishPull(m, o.finish, 'swing', { x: x0 + len, inward: -1, y: fl, th: doorT, z: z0 })) handle(m, V(x0 + len - 0.075, fl + 1.0, z0), V(-1, 0, 0), V(0, 0, 1));
         },
       });
     // 外壁の戸は室内側へ。開いた板が建物の外に出るなら反対側へ、どちらも出るなら閉じたまま

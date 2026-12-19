@@ -5,7 +5,7 @@
 //  - 腰壁の天端は壁と同じ仕上げ
 //  - 食卓のペンダントは既定では描かない（コーディネートで足す）
 //  - 「グレーの塗り壁 × 大判タイル」は、天井も壁と同じ色
-//  - 構図: キッチンは天板の内側から天板越しに／2 階ホールは吹抜を見下ろす／LDK は家具を手前で切らない
+//  - 構図: キッチンは天板の内側から天板越しに／2 階ホールは吹抜を見下ろす／LDK は家具の上・際に立たず、目の高さをふさぐ物を手前に置かない
 //  - 戸を閉じて描いても、歩くモードの当たり判定には戸の板を入れない（戸口を通れる。シャッターは入れる）
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
@@ -216,18 +216,20 @@ describe('構図: 御社の提案パースの撮り方', () => {
     expect(h!.caption).toContain('吹抜');
   });
 
-  it('LDK: カメラのすぐ前（1.25m 以内）に家具が来る位置は選ばない', () => {
+  it('LDK: 家具の上・際には立たない。手前の低い家具（天板・食卓・ソファの背）は写ってよいが、目の高さをふさぐ物は手前に無い', () => {
     const l = shots.find((s) => s.id === 'int-r1');
     expect(l).toBeDefined();
-    const { pos, target } = l!.view;
-    const dir = target.clone().sub(pos).setY(0).normalize();
+    const { pos } = l!.view;
     for (const o of occ.get('r1')!) {
-      const nx = Math.max(o.minX, Math.min(pos.x, o.maxX));
-      const nz = Math.max(o.minZ, Math.min(pos.z, o.maxZ));
-      const d = Math.hypot(nx - pos.x, nz - pos.z);
-      const front = d > 0.05 && ((nx - pos.x) * dir.x + (nz - pos.z) * dir.z) / d > 0.75;
-      if (front) expect(d, o.key).toBeGreaterThan(1.0);
+      const inside = pos.x > o.minX - 0.25 && pos.x < o.maxX + 0.25 && pos.z > o.minZ - 0.25 && pos.z < o.maxZ + 0.25;
+      expect(inside, o.key).toBe(false);
     }
+    // 画面の内訳（shotFrame.ts）: 目の高さ（床から 0.9〜1.7m）をふさぐ 1.6m 以内の家具・1.5m 以内の家具が画面を埋めていない
+    expect(l!.frame!.block).toBeLessThanOrEqual(0.07);
+    expect(l!.frame!.foreAll).toBeLessThanOrEqual(0.36);
+    // LDK のカメラは低め（床から 1.1〜1.3m。御社のご提案パースの高さ）
+    expect(pos.y - 0.5).toBeGreaterThanOrEqual(1.1);
+    expect(pos.y - 0.5).toBeLessThanOrEqual(1.3);
   });
 });
 

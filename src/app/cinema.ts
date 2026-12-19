@@ -46,6 +46,9 @@ export function startCinema(viewer: Viewer, stage: HTMLElement, shots: Shot[], o
   // シネマは見せる場面: 止まったら後処理込みの仕上げ品質で描く（終了時に元の表示モードへ戻す）
   const prevViewMode = viewer.viewMode;
   viewer.setViewMode('finish');
+  // お客様に見せる場面なので、輪切り模型の札から社内向けのメモ（読み取りが足した注記・設計の作業メモ）を外す。室名と、設計士の見せ場のメモは残す
+  const prevStaffNotes = viewer.staffNotesShown();
+  viewer.setStaffNotes(false);
   const kindJa = (s: Shot) => (s.kind === 'interior' ? 'Interior' : s.kind === 'aerial' ? 'Aerial' : s.kind === 'cutaway' ? 'Model' : s.kind === 'section' ? 'Section' : 'Exterior');
   const show = () => {
     const s = shots[i];
@@ -95,6 +98,7 @@ export function startCinema(viewer: Viewer, stage: HTMLElement, shots: Shot[], o
     window.removeEventListener('keydown', onKey);
     viewer.setDrift(0);
     viewer.setViewMode(prevViewMode);
+    viewer.setStaffNotes(prevStaffNotes);
     document.body.classList.remove('cinema');
     host.remove();
     active = null;

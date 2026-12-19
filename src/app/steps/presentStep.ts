@@ -92,6 +92,9 @@ export async function autoGenerate(ctx: StepCtx) {
       state.design = prevDesign;
       v.setDesign(state.design);
     }
+    // 最後に撮った下絵が 3D 間取り図だと、輪切り（屋根と上の階を外した表示）のままになる。
+    // このあとの日当たり比較の写真（資料に入る）が輪切りの姿で写らないように、通常の表示に戻す
+    v.setCut(null);
     // 図面
     pm.set(0.72, '立面図・平面図を作成中');
     await new Promise((r) => setTimeout(r, 20));

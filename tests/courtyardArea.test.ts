@@ -1,8 +1,8 @@
 // 空に開いた区画（中庭の真上の、床も屋根も無い区画）は、延床・施工床面積・見積の数量に入れず、平面図では部屋ではなく中庭／吹抜として描く。
 // 3D（src/core/courtyard.ts の openCourtyards）と同じ判定で数える
 import { describe, expect, it } from 'vitest';
-import { floorAreaOf } from '../src/core/floorArea';
-import { takeoff, type TakeoffOptions } from '../src/estimate/areas';
+import { floorAreaOf, floorAreaSummary } from '../src/core/floorArea';
+import { displayBuildArea, takeoff, type TakeoffOptions } from '../src/estimate/areas';
 import { computeEstimate, newChoice } from '../src/estimate/calc';
 import { floorPlanSvg } from '../src/drawings/plan';
 import type { BuildingModel, Floor, Room, Vec2, Wall } from '../src/core/types';
@@ -128,5 +128,50 @@ describe('平面図（清書）', () => {
     expect(svg).toMatch(/中庭/);
     // 延床 = 86.12 × 2
     expect(svg).toContain('172.24');
+  });
+});
+
+// 延床の表示（core/floorArea.ts の floorAreaSummary）: 図面の面積表があればその値、無ければ形から数えた値（中庭の真上は入れない）
+describe('延床の表示と中庭の真上', () => {
+  const withTable = (t: Record<number, number> & { total?: number; build?: number }, atRead?: Record<number, number>): BuildingModel => {
+    const m = modelOf([f1(), f2(blankAbove())]);
+    m.report.areaTable = t;
+    if (atRead) m.report.areaCountAtRead = atRead;
+    return m;
+  };
+
+  it('面積表が無い: 形から数える。中庭の真上の区画は延床にも、吹抜・屋外の内訳にも入れない', () => {
+    const s = floorAreaSummary(modelOf([f1(), f2(blankAbove())]));
+    expect(s.source).toBe('count');
+    expect(s.floors[1].area).toBeCloseTo(RING, 2);
+    expect(s.total).toBeCloseTo(RING * 2, 2);
+    // 2 階の内訳: 外した区画は吹抜でも屋外でもない（もう無い）
+    expect(s.floors[1].voids).toBe(0);
+    expect(s.floors[1].outdoor).toBe(0);
+    // 中庭の真上を「吹抜」と読んだ区画も、吹抜の内訳に入れない（空に開いていて、家の中の吹抜ではない）
+    const v = floorAreaSummary(modelOf([f1(), f2(room('2X', '吹抜', 'void', C.x0, C.y0, C.x1, C.y1))]));
+    expect(v.floors[1].area).toBeCloseTo(RING, 2);
+    expect(v.voids).toBe(0);
+    // 建築面積: 中庭（外形の穴）を引いた 86.12 ㎡（50mm の格子で数えるので小数 1 桁までは合わない。引かなければ 99.37）
+    expect(displayBuildArea(modelOf([f1(), f2(blankAbove())])).area).toBeCloseTo(RING, 0);
+  });
+
+  it('面積表が中庭を入れていない（形から数えた値と合う）: 面積表の値を出し、見積にも使う', () => {
+    const m = withTable({ 1: 86.12, 2: 86.12, total: 172.24 });
+    const s = floorAreaSummary(m);
+    expect(s.source).toBe('table');
+    expect(s.total).toBeCloseTo(172.24, 2);
+    expect(s.mismatch).toBe(false);
+    expect(takeoff(m, opts).floor2).toBeCloseTo(86.12, 2);
+  });
+
+  it('面積表と、中庭を外して数えた値が食い違う（面積表が中庭の真上を床に入れている）: 表示は面積表の値で差を知らせ、見積は形から数えた値', () => {
+    const m = withTable({ 1: 86.12, 2: 99.37, total: 185.49 });
+    const s = floorAreaSummary(m);
+    expect(s.floors[1].area).toBeCloseTo(99.37, 2);
+    expect(s.floors[1].counted).toBeCloseTo(RING, 2);
+    expect(s.floors[1].mismatch).toBe(true);
+    expect(s.mismatch).toBe(true);
+    expect(takeoff(m, opts).floor2).toBeCloseTo(RING, 1);
   });
 });

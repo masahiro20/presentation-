@@ -2,6 +2,7 @@
  * 平面図 PDF → 建物モデル
  */
 import { repairPlan, repairWarnings } from './planRepair';
+import { areaCountOf } from '../core/floorArea';
 import { compareReadings } from './readingGate';
 import { autoOverhangPosts } from '../core/posts';
 import { repairEnvelope, mergeStackedWalls } from './envelope';
@@ -475,6 +476,8 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   }
   // 地下階のある図面: お知らせの「0階」を「地下1階」に直す
   if (hasBasement(built)) built.report.warnings = built.report.warnings.map(basementWords);
+  // 面積表が読めた図面: 読み込んだ時点で形から数えた床面積を残す（あとで形を変えた分だけ、面積表の値に足すため）
+  if (built.report.areaTable) built.report.areaCountAtRead = areaCountOf(built.floors);
   return built;
 }
 

@@ -15,8 +15,9 @@ import { overlaySightlines, sightColor } from '../../core/sightlines';
 import { state, type GalleryItem } from '../state';
 import { openMeetingMemo } from '../docs';
 import type { Step, StepCtx } from '../app';
-import { excludedFromFloorArea, type Floor } from '../../core/types';
-import { countedModel } from '../../core/courtyard';
+import type { Floor } from '../../core/types';
+import { floorAreaSummary } from '../../core/floorArea';
+import { displayBuildArea } from '../../estimate/areas';
 import { exteriorById, interiorById } from '../../styles/presets';
 import { currentShots } from './designStep';
 import { captureDraft, hasFinished } from '../draftCapture';
@@ -257,11 +258,21 @@ function ovDd(v: string, many: boolean): HTMLElement {
 export function overviewAutoRows(): [string, string][] {
   const model = state.model;
   if (!model) return [];
-  const f1 = model.floors[0];
-  const buildArea = f1 ? f1.rooms.filter((r) => !['balcony', 'void'].includes(r.type)).reduce((a, r) => a + r.area, 0) : 0;
-  // 中庭の真上の、空に開いた区画（床も屋根も無い）は延床に入れない（見積・清書の平面図と同じ）
-  const floorAreas = countedModel(model).floors.map((f) => f.rooms.filter((r) => !excludedFromFloorArea(r.type)).reduce((a, r) => a + r.area, 0));
-  return buildOverviewRows({ address: documentAddress(state.site.address), buildArea, floorAreas });
+  // 面積は図面の面積表の値（読めていれば）。延床 = 各階の合計（core/floorArea.ts）。
+  // 建築面積は、面積表の値か、各階の外形を真上から重ねた面積（図面の面積表・見積の拾いと同じ数え方。estimate/areas.ts の displayBuildArea）。
+  // 面積表が無いときは形から数える（中庭の真上の、空に開いた区画は入れない。見積・清書の平面図と同じ）
+  const build = displayBuildArea(model);
+  const fa = floorAreaSummary(model);
+  return buildOverviewRows({
+    address: documentAddress(state.site.address),
+    buildArea: build.area,
+    buildAreaFromTable: build.fromTable,
+    floorAreas: fa.floors.map((r) => r.area),
+    total: fa.total,
+    totalTsubo: fa.totalTsubo,
+    totalFromTable: fa.source === 'table' || !!fa.totalFromTable,
+    garageIncluded: fa.garageIncluded,
+  });
 }
 
 /** 外観・内観のテイストと間取りから、提案の言葉を組み立てる */
@@ -427,9 +438,12 @@ export function buildDeckAll(opts: { disclosure?: SunDisclosure | null } = {}): 
   // 間取り: 1 階ずつ 1 枚に、図面を大きく。左に階の部屋と広さ
   if (state.plans.length) {
     const n = no('Floor Plan');
+    // 階の広さ: 図面の面積表の値（読めていれば）。形から数えた値のときだけ「約」を付ける
+    const areaSum = floorAreaSummary(model);
     model.floors.forEach((f, fi) => {
       const list = f.rooms.filter((r) => r.area > 2 && !['void', 'stairs'].includes(r.type)).sort((a, b) => b.area - a.area);
-      const area = f.rooms.filter((r) => !excludedFromFloorArea(r.type)).reduce((a, r) => a + r.area, 0);
+      const fr = areaSum.floors.find((r) => r.level === f.level);
+      const areaText = fr ? (fr.source === 'count' ? `約 ${fr.area.toFixed(1)}㎡` : `${fr.area.toFixed(2)}㎡`) : '';
       add(
         `plan-${f.level}`,
         `${floorName(f.level)} 間取り`,
@@ -440,7 +454,7 @@ export function buildDeckAll(opts: { disclosure?: SunDisclosure | null } = {}): 
             { style: 'min-height:0;overflow:hidden' },
             head(n, 'Floor Plan', `${floorName(f.level)} 間取り`),
             fi === 0 ? h('p', null, `家族の動線と、光の入り方を丁寧に読み解いた ${model.floors.length > 1 ? `${model.floors.length}層` : 'ワンフロア'}の構成です。`) : null,
-            h('div', { class: 'floor-area serif' }, `${floorShort(f.level)}　約 ${area.toFixed(1)}㎡`),
+            h('div', { class: 'floor-area serif' }, `${floorShort(f.level)}　${areaText}`),
             h('table', { class: 'schedule' }, h('tbody', null, ...list.slice(0, 12).map((r) => h('tr', null, h('td', null, r.name.normalize('NFKC')), h('td', { class: 'a' }, `${tatami(r)}帖`))))),
             storageLine(f),
             designerNotes(f).length ? h('div', { class: 'plan-notes' }, h('div', { class: 'label' }, '設計士のメモ'), ...designerNotes(f).slice(0, 6).map((n) => h('p', null, n.text))) : null,

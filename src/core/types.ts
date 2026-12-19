@@ -292,6 +292,13 @@ export interface Floor {
    * 2 階の張り出し（オーバーハング）の足元の柱は 1 階に置く。通し柱は 1 階に置き、2 階の上まで通る
    */
   posts?: Post[];
+  /**
+   * 方眼の作り直しで、設計を変えていないのに床面積の数え方が動いた分 (㎡)。
+   * 方眼は 1 か所触るたびに壁から部屋を作り直し、その結果は読み取りのときと少し違う（部屋名を直しただけで 1〜2㎡、階によっては 5㎡ 以上）。
+   * この分を引き戻して、延床・見積が「形を変えた分」だけで動くようにする（core/floorArea.ts の floorAreaSummary）。
+   * self = この階の床面積の数え方が動いた分／upper = この階を作り直したことで、すぐ上の階の数え方（階段室の吹抜）が動いた分／garage = この階の車庫の面積が動いた分
+   */
+  areaDrift?: { self: number; upper?: number; garage?: number };
 }
 
 /** 柱の種類: 管柱（その階だけ）・通し柱（1 階から 2 階の上まで）・独立柱（壁から離れて立つ柱。張り出しの足元・ポーチ・吹抜など） */
@@ -365,6 +372,12 @@ export interface ParseReport {
   /** 図面の面積表（階 → ㎡。build = 建築面積、total = 延床面積）。読み取りの点数で階の広さ・上下階の重なりの検算に使う */
   /** 図面の面積表（階ごとの床面積・延床・建築面積・施工床面積）。書かれていた値だけ */
   areaTable?: Record<number, number> & { build?: number; total?: number; const?: number };
+  /**
+   * 読み込んだときに形から数えた各階の床面積（階 → ㎡。車庫・吹抜・屋外を除く）。
+   * 面積表の値を表示・見積に使うとき、読み込んだあと方眼で形を変えた分を足すための基準（core/floorArea.ts）。
+   * この値が無い前の版のプロジェクトは、方眼でその階を初めて作り直すときに、開いたときの値を入れる
+   */
+  areaCountAtRead?: Record<number, number>;
   /** PDF の各ページの中身（kind: plan・elevation・section・site・area など。parser/pageMap の PageKind）と、読み取りに使ったこと */
   pageMap?: { page: number; kind: string; title: string; used?: string }[];
   /** 立面図のページの外部仕上表（欄の名前・中の文言・色）。読み込み時にコーディネートの初期値にする */

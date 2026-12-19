@@ -3584,6 +3584,209 @@ function floorAreaOf(f, floors) {
 	const below = floors.find((x) => x.level === f.level - 1);
 	return f.rooms.filter((r) => !excludedFromFloorArea(r.type) || isStairwellVoid(r, below)).reduce((s, r) => s + r.area, 0);
 }
+/** 1 ㎡ = 0.3025 坪 */
+var TSUBO_PER_M2 = .3025;
+var round2 = (v) => Math.round(v * 100) / 100;
+/** 坪（小数 2 桁） */
+var tsuboOf = (m2) => Math.round(m2 * TSUBO_PER_M2 * 100 + 1e-6) / 100;
+/** 家の中に組み込まれた車庫（離れ・後付けの車庫、カーポートは別） */
+var isBuiltinGarageRoom = (r) => r.type === "garage" && !isSeparateGarage(r);
+/** その階のビルトイン車庫の面積 (㎡) */
+var builtinGarageArea = (f) => f.rooms.filter(isBuiltinGarageRoom).reduce((s, r) => s + r.area, 0);
+/** 面積表の値を使う範囲: 表の中で足し算が合っていない値は、形から数えた値とこの割合以内のときだけ使う */
+var TABLE_TRUST = .15;
+/**
+* 延床・各階の床面積（表示用）。図面の面積表が読めていればその値、無ければ形から数えた値。
+* 面積表の値は、表の中で足し算が合っている（各階の合計 = 延床面積）か、形から数えた値と 15% 以内のときだけ使う（別の数字を拾った読み違いを使わない）。
+*/
+function floorAreaSummary(model) {
+	const floors = openCourtyards({ floors: model.floors.slice().sort((a, b) => a.level - b.level) }).floors;
+	const table = model.report?.areaTable ?? {};
+	const atRead = model.report?.areaCountAtRead ?? {};
+	const levelVals = Object.keys(table).filter((k) => /^\d+$/.test(k)).map((k) => table[Number(k)]).filter((v) => v > 5);
+	const selfConsistent = table.total != null && levelVals.length > 0 && Math.abs(levelVals.reduce((s, v) => s + v, 0) - table.total) <= .03 + .01 * levelVals.length;
+	const missing = floors.filter((f) => !(table[f.level] > 5));
+	const filled = /* @__PURE__ */ new Map();
+	if (floors.length >= 2 && missing.length === 1 && table.total != null && table.total > 5) {
+		const rest = round2(table.total - floors.filter((f) => f !== missing[0]).reduce((s, f) => s + table[f.level], 0));
+		if (rest > 5) filled.set(missing[0].level, rest);
+	}
+	const parts = floors.map((f) => {
+		const below = floors.find((x) => x.level === f.level - 1);
+		const drift = (f.areaDrift?.self ?? 0) + (below?.areaDrift?.upper ?? 0);
+		return {
+			f,
+			base: floorAreaOf(f, floors) - drift,
+			garage: Math.max(0, builtinGarageArea(f) - (f.areaDrift?.garage ?? 0)),
+			voids: f.rooms.filter((r) => r.type === "void" && !isStairwellVoid(r, below)).reduce((s, r) => s + r.area, 0),
+			outdoor: f.rooms.filter((r) => r.type !== "void" && excludedFromFloorArea(r.type) && !isBuiltinGarageRoom(r)).reduce((s, r) => s + r.area, 0)
+		};
+	});
+	let totalOnly = null;
+	if (floors.length >= 2 && levelVals.length === 0 && table.total != null && table.total > 5) {
+		const t = table.total;
+		const noG = parts.reduce((s, p) => s + p.base, 0);
+		const garage = parts.reduce((s, p) => s + p.garage, 0);
+		const garageIn = !(garage > .5 && Math.abs(noG - t) < Math.abs(noG + garage - t));
+		if (Math.abs(noG + (garageIn ? garage : 0) - t) / t < .03) totalOnly = {
+			total: t,
+			garageIn
+		};
+	}
+	const rows = parts.map(({ f, base, garage, voids, outdoor }) => {
+		const raw = table[f.level] > 5 ? table[f.level] : filled.has(f.level) ? filled.get(f.level) : floors.length === 1 && table.total != null && table.total > 5 ? table.total : void 0;
+		if (raw == null) {
+			const garageIncluded = garage > 0 && (totalOnly?.garageIn ?? true);
+			const counted = base + (garageIncluded ? garage : 0);
+			const area = round2(counted);
+			return {
+				level: f.level,
+				area,
+				tsubo: tsuboOf(area),
+				source: "count",
+				counted,
+				garage,
+				garageIncluded,
+				voids,
+				outdoor,
+				diff: 0,
+				mismatch: false
+			};
+		}
+		const base0 = atRead[f.level];
+		const ref = base0 ?? base;
+		const garageIncluded = garage > .5 && Math.abs(ref + garage - raw) < Math.abs(ref - raw);
+		const g = garageIncluded ? garage : 0;
+		const counted = base + g;
+		if (!(selfConsistent && !filled.has(f.level) || Math.min(Math.abs(ref + g - raw), Math.abs(counted - raw)) / raw <= TABLE_TRUST)) {
+			const c = base + garage;
+			const area = round2(c);
+			return {
+				level: f.level,
+				area,
+				tsubo: tsuboOf(area),
+				source: "count",
+				counted: c,
+				garage,
+				garageIncluded: garage > 0,
+				voids,
+				outdoor,
+				diff: 0,
+				mismatch: false,
+				tableRejected: raw
+			};
+		}
+		let area = raw;
+		let source = "table";
+		let edited;
+		let editIgnored;
+		if (base0 != null && Math.abs(base - base0) > .05) {
+			if (Math.abs(base0 + g - raw) / raw < .03) {
+				edited = round2(base - base0);
+				area = round2(raw + edited);
+				source = "table-edited";
+			} else editIgnored = round2(base - base0);
+		}
+		const diff = counted - area;
+		return {
+			level: f.level,
+			area,
+			tsubo: tsuboOf(area),
+			source,
+			table: raw,
+			counted,
+			garage,
+			garageIncluded,
+			voids,
+			outdoor,
+			diff,
+			mismatch: source === "table" && Math.abs(diff) / area >= .03,
+			...edited != null ? { edited } : {},
+			...editIgnored != null ? { editIgnored } : {}
+		};
+	});
+	const sum = (pick) => rows.reduce((s, r) => s + pick(r), 0);
+	const tableRows = rows.filter((r) => r.source !== "count").length;
+	return {
+		floors: rows,
+		total: totalOnly ? round2(totalOnly.total) : round2(sum((r) => r.area)),
+		totalTsubo: totalOnly ? tsuboOf(totalOnly.total) : round2(sum((r) => r.tsubo)),
+		...totalOnly ? { totalFromTable: true } : {},
+		source: rows.length > 0 && tableRows === rows.length ? "table" : tableRows === 0 ? "count" : "mixed",
+		garageIncluded: round2(sum((r) => r.garageIncluded ? r.garage : 0)),
+		garageExcluded: round2(sum((r) => r.garageIncluded ? 0 : r.garage)),
+		voids: round2(sum((r) => r.voids)),
+		outdoor: round2(sum((r) => r.outdoor)),
+		mismatch: rows.some((r) => r.mismatch || r.tableRejected != null)
+	};
+}
+/** 読み込んだときに形から数えた各階の床面積（車庫を除く）。あとで形を変えたかどうかの基準に、読み取りの最後で report に残す */
+function areaCountOf(floors) {
+	const out = {};
+	for (const f of floors) out[f.level] = round2(floorAreaOf(f, floors));
+	return out;
+}
+/** 表示する床面積の出どころ（社内の画面・社内の書類に添える短い言葉） */
+function areaSourceLabel(s) {
+	if (s.totalFromTable) return "図面の面積表の延床面積（階別は形から数えた値）";
+	if (s.source === "count") return "形から数えた値";
+	const edited = s.floors.some((r) => r.source === "table-edited");
+	if (s.source === "mixed") return "図面の面積表（面積表に無い階は形から数えた値）";
+	return edited ? "図面の面積表に、読み込んだあと変えた分を足した値" : "図面の面積表";
+}
+/**
+* 面積表の値と形から数えた値が 3% 以上違う階の説明（社内の画面・社内の書類）。
+* 差と、床面積に数えていない所（車庫・吹抜・屋外）を出す。部屋の種類の読み違い（屋外や車庫を部屋に、またはその逆）を見つける手がかり。
+* 面積表の値が形から数えた値と大きく違って使わなかった階（rejected）、
+* 読み込んだあと形を変えたのに面積表の値のままにしている階（edit-ignored）も知らせる
+*/
+function areaMismatchLines(s) {
+	const out = [];
+	for (const r of s.floors) {
+		if (r.tableRejected != null) out.push({
+			level: r.level,
+			kind: "rejected",
+			text: `${r.level}階: 面積表の ${r.tableRejected.toFixed(2)}㎡ は、形から数えた ${r.counted.toFixed(2)}㎡ と大きく違うので使っていません（別の数字を読んだか、外形が読めていません）`
+		});
+		if (r.mismatch) {
+			const left = [];
+			if (r.garage > .05 && !r.garageIncluded) left.push(`車庫 ${r.garage.toFixed(1)}㎡`);
+			if (r.voids > .05) left.push(`吹抜 ${r.voids.toFixed(1)}㎡`);
+			if (r.outdoor > .05) left.push(`屋外 ${r.outdoor.toFixed(1)}㎡`);
+			const pct = Math.round(Math.abs(r.diff) / r.area * 100);
+			const head = `${r.level}階: 面積表 ${r.area.toFixed(2)}㎡ に対して、形から数えると ${r.counted.toFixed(2)}㎡（${r.diff > 0 ? "＋" : "－"}${Math.abs(r.diff).toFixed(2)}㎡・${pct}%）`;
+			const tail = `${left.length ? `床面積に数えていない所: ${left.join("・")}` : "床面積に数えていない吹抜・屋外・車庫はありません"}${r.garageIncluded ? `／車庫 ${r.garage.toFixed(1)}㎡ は床面積に入れています` : ""}`;
+			out.push({
+				level: r.level,
+				kind: "mismatch",
+				text: `${head}。${tail}`
+			});
+		}
+		if (r.editIgnored != null) {
+			const d = r.editIgnored;
+			out.push({
+				level: r.level,
+				kind: "edit-ignored",
+				text: `${r.level}階: 読み込んだあと、形を ${d > 0 ? "＋" : "－"}${Math.abs(d).toFixed(2)}㎡ 変えています。読み込んだときに面積表と 3% 以上違っていた階なので、読み違いの直しとみなして、延床は面積表の ${r.area.toFixed(2)}㎡ のままです（間取りそのものを変えたときは、変えた分は延床に入っていません）`
+			});
+		}
+	}
+	return out;
+}
+/**
+* 見積の拾いに使う、その階の床面積（面積表の値）。使わないときは null（今までどおり外形から数える）。
+* 使うのは、面積表の値が読めていて、形から数えた値との差が 3% 未満で、車庫を床面積に入れていない階だけ
+* （見積の決まり: 車庫は床面積に入れず施工面積に。差の大きい階は、読み違いか設計の変更か分からないので変えない）
+*/
+function estimateFloorArea(r) {
+	if (!r || r.source === "count" || r.mismatch || r.garageIncluded) return null;
+	return r.area;
+}
+/** 図面の面積表の建築面積（自動で数えた値から大きく外れない値だけ。見積の拾いと同じ範囲: 0.9〜1.5 倍） */
+function tableBuildArea(model, auto) {
+	const b = model.report?.areaTable?.build;
+	return b != null && auto > 0 && b >= auto * .9 && b <= auto * 1.5 ? b : null;
+}
 //#endregion
 //#region src/core/balcony.ts
 /**
@@ -4579,7 +4782,7 @@ function perimeter(poly) {
 function roomsArea(f, types) {
 	return f.rooms.filter((r) => types.includes(r.type)).reduce((s, r) => s + r.area, 0);
 }
-function outlineArea$1(f) {
+function outlineArea(f) {
 	return f.outline.reduce((s, l) => s + (isHoleLoop(l, f.outline) ? -1 : 1) * Math.abs(polygonArea$2(l)) / 1e6, 0);
 }
 /** 点が階の外形の内側か（外形の輪が複数・中庭の穴があっても偶奇で判定） */
@@ -4643,6 +4846,23 @@ function overlay(floors, step = 50) {
 		union,
 		openSky,
 		exposedBelow
+	};
+}
+/**
+* 建築面積（表示用。提案資料の建築概要・図面の面積表）: 図面の面積表の値が読めていて、自動の値の 0.9〜1.5 倍ならその値。
+* 無ければ各階の外形を真上から重ねた面積（2 階の張り出しも入る）。見積の拾い（takeoff の buildArea）と同じ決まり。
+* 以前は、資料が「1 階の区画の合計」・図面が「いちばん広い階の外形」と別々に数えていて、1 階の小さい 3 階建てでは
+* 資料の建築面積が面積表の半分以下で出ていた（1 階の区画の合計が面積表の 0.9 倍に届かず、面積表の値が捨てられていた）
+*/
+function displayBuildArea(model) {
+	const auto = overlay(countedModel(model).floors.slice().sort((a, b) => a.level - b.level)).union;
+	const t = tableBuildArea(model, auto);
+	return t != null ? {
+		area: t,
+		fromTable: true
+	} : {
+		area: Math.round(auto * 100) / 100,
+		fromTable: false
 	};
 }
 /** i 階の外周のうち、上の階の外形の下に入っていない長さ（m）: 下屋の屋根の縁（パラペット・軒先になる） */
@@ -4804,11 +5024,13 @@ function takeoff(model, opts) {
 	const floorArea = (f) => {
 		if (!f) return 0;
 		const inner = f.rooms.filter((r) => (r.type === "void" || r.type === "balcony") && r.polygon.length >= 3 && inFloor(f, centroid(r.polygon).x, centroid(r.polygon).y) && !isStairwell(f, r));
-		return Math.max(0, outlineArea$1(f) - inner.reduce((s, r) => s + r.area, 0) - garageRooms(f).reduce((s, r) => s + r.area, 0));
+		return Math.max(0, outlineArea(f) - inner.reduce((s, r) => s + r.area, 0) - garageRooms(f).reduce((s, r) => s + r.area, 0));
 	};
-	const floor1 = r2$1(floorArea(fl(1)));
-	const floor2 = r2$1(floorArea(fl(2)));
-	const floor3 = r2$1(floorArea(fl(3)));
+	const tableRows = globalThis.__NO_TABLE_FLOOR_AREA ? [] : floorAreaSummary(model).floors;
+	const floorOf = (lv) => r2$1(estimateFloorArea(tableRows.find((r) => r.level === lv)) ?? floorArea(fl(lv)));
+	const floor1 = floorOf(1);
+	const floor2 = floorOf(2);
+	const floor3 = floorOf(3);
 	const totalArea = r2$1(floor1 + floor2 + floor3);
 	const porchRooms = floors.reduce((s, f) => s + roomsArea(f, ["porch"]), 0);
 	const isCourt = (name) => /中庭|坪庭|パティオ|ライトコート|テラス|ドッグラン/.test(name);
@@ -11019,7 +11241,7 @@ var isLivingRoom = (r) => [
 	"study",
 	"kids"
 ].includes(r.type);
-var floorArea$1 = (f, floors) => floorAreaOf(f, floors);
+var floorArea = (f, floors) => floorAreaOf(f, floors);
 function readingScore(model, issuesIn) {
 	const issues = issuesIn ?? woodCheck(model);
 	const parts = [];
@@ -11075,7 +11297,7 @@ function readingScore(model, issuesIn) {
 		const rows = floors.filter((f) => table[f.level] > 5).map((f) => ({
 			f,
 			want: table[f.level],
-			got: floorArea$1(f, floors)
+			got: floorArea(f, floors)
 		}));
 		let got;
 		let note;
@@ -11116,8 +11338,8 @@ function readingScore(model, issuesIn) {
 			let widerIssue = false;
 			for (let i = 1; i < floors.length; i++) {
 				const garage = floors[i - 1].rooms.filter((r) => r.type === "garage").reduce((a, r) => a + r.area, 0);
-				const lo = floorArea$1(floors[i - 1], floors) + garage;
-				const hi = floorArea$1(floors[i], floors);
+				const lo = floorArea(floors[i - 1], floors) + garage;
+				const hi = floorArea(floors[i], floors);
 				const byDesign = table[floors[i].level] > 0 && table[floors[i - 1].level] > 0 && table[floors[i].level] > table[floors[i - 1].level];
 				if (lo > 0 && hi > lo * 1.1 && !byDesign && floors[i - 1].level >= 1) {
 					got -= 8;
@@ -33817,6 +34039,7 @@ function modelFromVectorsOnce(pages, opts, detail) {
 		built.report.timingsMs.repair = Math.round(performance.now() - tFix);
 	}
 	if (hasBasement(built)) built.report.warnings = built.report.warnings.map(basementWords);
+	if (built.report.areaTable) built.report.areaCountAtRead = areaCountOf(built.floors);
 	return built;
 }
 /** 立面図の面ごとの外形の幅（同じ向きが 2 つあれば広い方） */
@@ -45755,57 +45978,38 @@ function openingSchedule(f) {
 	}
 	return out;
 }
-/** 階の床面積（㎡）: 吹抜・バルコニー・ポーチ・車庫を除く（階段室の吹抜は床に数える） */
-function floorArea(f, floors = []) {
-	return floorAreaOf(f, floors);
-}
-/** 外形の面積（㎡。穴は引く） */
-function outlineArea(f) {
-	const area = (loop) => {
-		let a = 0;
-		for (let i = 0; i < loop.length; i++) {
-			const p = loop[i];
-			const q = loop[(i + 1) % loop.length];
-			a += p.x * q.y - q.x * p.y;
-		}
-		return a / 2;
-	};
-	const vals = f.outline.map(area);
-	const outer = Math.max(...vals.map((v) => Math.abs(v)), 0);
-	let total = outer;
-	for (const v of vals) if (Math.abs(v) !== outer) total -= Math.abs(v);
-	return total / 1e6;
-}
 /** 面積表（階別床面積・延床・建築面積・敷地面積・建蔽率・容積率） */
 function areaTableSvg(model, x, y) {
 	const rows = [];
-	let total = 0;
-	for (const f of model.floors) {
-		const a = floorArea(f, model.floors);
-		total += a;
-		rows.push([
-			`${floorName(f.level)} 床面積`,
-			`${a.toFixed(2)} ㎡`,
-			`${(a / 3.30579).toFixed(2)} 坪`
-		]);
-	}
+	const fa = floorAreaSummary(model);
+	for (const r of fa.floors) rows.push([
+		`${floorName(r.level)} 床面積`,
+		`${r.area.toFixed(2)} ㎡`,
+		`${r.tsubo.toFixed(2)} 坪`
+	]);
+	const total = fa.total;
 	rows.push([
 		"延床面積",
 		`${total.toFixed(2)} ㎡`,
-		`${(total / 3.30579).toFixed(2)} 坪`
+		`${fa.totalTsubo.toFixed(2)} 坪`
 	]);
-	const bld = Math.max(...countedModel(model).floors.map(outlineArea), 0);
+	if (fa.garageIncluded > .5) rows.push([
+		"　うち車庫",
+		`${fa.garageIncluded.toFixed(2)} ㎡`,
+		`${tsuboOf(fa.garageIncluded).toFixed(2)} 坪`
+	]);
+	const bld = displayBuildArea(model).area;
 	rows.push([
 		"建築面積",
 		`${bld.toFixed(2)} ㎡`,
-		`${(bld / 3.30579).toFixed(2)} 坪`
+		`${tsuboOf(bld).toFixed(2)} 坪`
 	]);
 	const site = model.site?.areaM2;
 	if (site) {
 		rows.push([
 			"敷地面積",
 			`${site.toFixed(2)} ㎡`,
-			`${(site / 3.30579).toFixed(2)} 坪`
+			`${tsuboOf(site).toFixed(2)} 坪`
 		]);
 		rows.push([
 			"建蔽率",
@@ -46752,13 +46956,14 @@ function floorPlanParts(model, f, opts = {}) {
 	const title = opts.title ?? (hl ? `${floorName(f.level)} 平面図` : `${floorName(f.level)}平面図`);
 	const ty = maxY + (dimsBelow ? 2200 : 1500);
 	const tx = (minX + maxX) / 2;
-	const area = f.rooms.reduce((a, r) => a + r.area, 0);
+	const fr = floorAreaSummary(model).floors.find((r) => r.level === f.level);
+	const areaNote = !fr ? "" : fr.source === "count" ? `床面積（参考）約 ${fr.area.toFixed(1)}㎡（${fr.tsubo.toFixed(1)}坪${fr.garageIncluded && fr.garage > .5 ? `・うち車庫 ${fr.garage.toFixed(1)}㎡` : ""}）` : `床面積 ${fr.area.toFixed(2)}㎡（${fr.tsubo.toFixed(2)}坪）`;
 	if (hl) {
 		s += boxedTitle(tx, ty - 300, `${title} S:1/${opts.sheet ? "{{SCALE}}" : "100"}`, 300);
-		if (!opts.sheet) s += `<text x="${tx}" y="${ty + 430}" font-size="170" text-anchor="middle" fill="#777">床面積（参考）約 ${area.toFixed(1)}㎡（${(area / 3.30579).toFixed(1)}坪）</text>`;
+		if (!opts.sheet) s += `<text x="${tx}" y="${ty + 430}" font-size="170" text-anchor="middle" fill="#777">${areaNote}</text>`;
 	} else {
 		s += `<text x="${tx}" y="${ty}" font-size="300" text-anchor="middle" fill="#222" font-weight="600" letter-spacing="40">${esc(title)}</text>`;
-		s += `<text x="${tx}" y="${ty + 380}" font-size="170" text-anchor="middle" fill="#777">床面積（参考）約 ${area.toFixed(1)}㎡（${(area / 3.30579).toFixed(1)}坪）</text>`;
+		s += `<text x="${tx}" y="${ty + 380}" font-size="170" text-anchor="middle" fill="#777">${areaNote}</text>`;
 	}
 	const barDown = hl && !opts.sheet ? 200 : 0;
 	s += scaleBar(tx - 2500, ty + 620 + barDown);
@@ -49501,8 +49706,10 @@ function furnitureOf(model, f) {
 }
 /** エージェントが一度に把握できる要約（寸法は mm、面積は ㎡） */
 function summarizeModel(model, modelId) {
+	const fa = floorAreaSummary(model);
 	const floors = model.floors.map((f) => {
-		const livable = countedFloor(model, f).rooms.filter((r) => !LIVABLE_EXCLUDE.has(r.type)).reduce((s, r) => s + r.area, 0);
+		const row = fa.floors.find((r) => r.level === f.level);
+		const livable = row?.area ?? countedFloor(model, f).rooms.filter((r) => !LIVABLE_EXCLUDE.has(r.type)).reduce((s, r) => s + r.area, 0);
 		const openings = {};
 		for (const o of f.openings) openings[o.kind] = (openings[o.kind] ?? 0) + 1;
 		const xs = f.outline.flat().map((p) => p.x);
@@ -49510,7 +49717,15 @@ function summarizeModel(model, modelId) {
 		return {
 			level: f.level,
 			floor_area_m2: r2(livable),
-			floor_area_tsubo: r1(livable / 3.30579),
+			floor_area_tsubo: row ? row.tsubo : r1(livable / 3.30579),
+			floor_area_source: row?.source === "table" ? "area_table" : row?.source === "table-edited" ? "area_table_edited" : "counted",
+			floor_area_counted_m2: row ? r2(row.counted) : r2(livable),
+			...row && row.garage > .05 ? {
+				garage_m2: r2(row.garage),
+				garage_in_floor_area: row.garageIncluded
+			} : {},
+			...row && row.voids > .05 ? { void_m2: r2(row.voids) } : {},
+			...row && row.outdoor > .05 ? { outdoor_m2: r2(row.outdoor) } : {},
 			bbox_mm: xs.length ? {
 				w: Math.round(Math.max(...xs) - Math.min(...xs)),
 				d: Math.round(Math.max(...ys) - Math.min(...ys))
@@ -49541,11 +49756,15 @@ function summarizeModel(model, modelId) {
 		};
 	});
 	const issues = woodCheck(model);
+	const areaCheck = areaMismatchLines(fa).map((m) => m.text);
 	return {
 		...modelId ? { model_id: modelId } : {},
 		name: model.name,
 		floors,
-		total_floor_area_m2: r2(floors.reduce((s, f) => s + f.floor_area_m2, 0)),
+		total_floor_area_m2: fa.total,
+		total_floor_area_tsubo: fa.totalTsubo,
+		floor_area_note: `${areaSourceLabel(fa)}${fa.garageIncluded > .5 ? `。延床に車庫 ${fa.garageIncluded.toFixed(2)}㎡ を含む` : fa.garageExcluded > .5 ? `。車庫 ${fa.garageExcluded.toFixed(2)}㎡ は延床に含まない` : ""}`,
+		...areaCheck.length ? { floor_area_check: areaCheck } : {},
 		module: model.module ? {
 			size_mm: model.module.size,
 			grid_mm: model.module.grid,

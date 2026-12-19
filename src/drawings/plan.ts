@@ -5,9 +5,9 @@
 import { planDimTicks } from '../core/dims';
 import { floorName } from '../core/basement';
 import { postInWall } from '../core/posts';
-import { floorAreaOf } from '../core/floorArea';
+import { floorAreaOf, floorAreaSummary, tsuboOf } from '../core/floorArea';
 import { countedFloor, countedModel, skyMarks } from '../core/courtyard';
-import { takeoff } from '../estimate/areas';
+import { displayBuildArea, takeoff } from '../estimate/areas';
 import { excludedFromFloorArea, type BuildingModel, type Floor, type RoomType, type Vec2, roomFloorOffsetMm } from '../core/types';
 import { stairDrawing } from '../core/stairs';
 import { pointInPolygon, polygonCentroid } from '../core/geometry';
@@ -283,40 +283,22 @@ export function floorArea(f: Floor, floors: Floor[] = []): number {
   return floorAreaOf(f, floors);
 }
 
-/** 外形の面積（㎡。穴は引く） */
-function outlineArea(f: Floor): number {
-  const area = (loop: { x: number; y: number }[]) => {
-    let a = 0;
-    for (let i = 0; i < loop.length; i++) {
-      const p = loop[i];
-      const q = loop[(i + 1) % loop.length];
-      a += p.x * q.y - q.x * p.y;
-    }
-    return a / 2;
-  };
-  const vals = f.outline.map(area);
-  const outer = Math.max(...vals.map((v) => Math.abs(v)), 0);
-  // 最大のループを外周、他は穴とみなす
-  let total = outer;
-  for (const v of vals) if (Math.abs(v) !== outer) total -= Math.abs(v);
-  return total / 1e6;
-}
-
 /** 面積表（階別床面積・延床・建築面積・敷地面積・建蔽率・容積率） */
 export function areaTableSvg(model: BuildingModel, x: number, y: number) {
   const rows: string[][] = [];
-  let total = 0;
-  for (const f of model.floors) {
-    const a = floorArea(f, model.floors);
-    total += a;
-    rows.push([`${floorName(f.level)} 床面積`, `${a.toFixed(2)} ㎡`, `${(a / 3.30579).toFixed(2)} 坪`]);
-  }
-  rows.push(['延床面積', `${total.toFixed(2)} ㎡`, `${(total / 3.30579).toFixed(2)} 坪`]);
-  const bld = Math.max(...countedModel(model).floors.map(outlineArea), 0);
-  rows.push(['建築面積', `${bld.toFixed(2)} ㎡`, `${(bld / 3.30579).toFixed(2)} 坪`]);
+  // 階の床面積・延床: 図面の面積表の値（読めていれば）。延床は各階の合計（坪も各階の合計。core/floorArea.ts）。
+  // 面積表が無いときは形から数える（中庭の真上の、空に開いた区画は入れない）。建築面積も中庭の真上を外した外形で
+  const fa = floorAreaSummary(model);
+  for (const r of fa.floors) rows.push([`${floorName(r.level)} 床面積`, `${r.area.toFixed(2)} ㎡`, `${r.tsubo.toFixed(2)} 坪`]);
+  const total = fa.total;
+  rows.push(['延床面積', `${total.toFixed(2)} ㎡`, `${fa.totalTsubo.toFixed(2)} 坪`]);
+  if (fa.garageIncluded > 0.5) rows.push(['　うち車庫', `${fa.garageIncluded.toFixed(2)} ㎡`, `${tsuboOf(fa.garageIncluded).toFixed(2)} 坪`]);
+  // 建築面積: 面積表の値、無ければ各階の外形を真上から重ねた面積（提案資料の建築概要・見積の拾いと同じ。estimate/areas.ts の displayBuildArea）
+  const bld = displayBuildArea(model).area;
+  rows.push(['建築面積', `${bld.toFixed(2)} ㎡`, `${tsuboOf(bld).toFixed(2)} 坪`]);
   const site = model.site?.areaM2;
   if (site) {
-    rows.push(['敷地面積', `${site.toFixed(2)} ㎡`, `${(site / 3.30579).toFixed(2)} 坪`]);
+    rows.push(['敷地面積', `${site.toFixed(2)} ㎡`, `${tsuboOf(site).toFixed(2)} 坪`]);
     rows.push(['建蔽率', `${((bld / site) * 100).toFixed(1)} %`, '']);
     rows.push(['容積率', `${((total / site) * 100).toFixed(1)} %`, '']);
   }
@@ -1130,15 +1112,17 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
   // 図面名・床面積・スケール（図面の下。寸法線の下側に置かれた場合はその下）
   const ty = maxY + (dimsBelow ? 2200 : 1500);
   const tx = (minX + maxX) / 2;
-  const area = f.rooms.reduce((a, r) => a + r.area, 0);
+  // 床面積: 図面の面積表の値（読めていれば）。形から数えた値のときは「（参考）約」（吹抜・屋外は入れない）
+  const fr = floorAreaSummary(model).floors.find((r) => r.level === f.level);
+  const areaNote = !fr ? '' : fr.source === 'count' ? `床面積（参考）約 ${fr.area.toFixed(1)}㎡（${fr.tsubo.toFixed(1)}坪${fr.garageIncluded && fr.garage > 0.5 ? `・うち車庫 ${fr.garage.toFixed(1)}㎡` : ''}）` : `床面積 ${fr.area.toFixed(2)}㎡（${fr.tsubo.toFixed(2)}坪）`;
   if (hl) {
     // 御社の図面: 枠に入れた「1階 平面図 S:1/100」（図枠に入れるときは実際の縮尺に置き換わる）
     s += boxedTitle(tx, ty - 300, `${title} S:1/${opts.sheet ? '{{SCALE}}' : '100'}`, 300);
     // 床面積は図面名の枠と縮尺バーの間に（前は縮尺バーと同じ高さで、バーの上に字が重なっていた）
-    if (!opts.sheet) s += `<text x="${tx}" y="${ty + 430}" font-size="170" text-anchor="middle" fill="#777">床面積（参考）約 ${area.toFixed(1)}㎡（${(area / 3.30579).toFixed(1)}坪）</text>`;
+    if (!opts.sheet) s += `<text x="${tx}" y="${ty + 430}" font-size="170" text-anchor="middle" fill="#777">${areaNote}</text>`;
   } else {
     s += `<text x="${tx}" y="${ty}" font-size="300" text-anchor="middle" fill="#222" font-weight="600" letter-spacing="40">${esc(title)}</text>`;
-    s += `<text x="${tx}" y="${ty + 380}" font-size="170" text-anchor="middle" fill="#777">床面積（参考）約 ${area.toFixed(1)}㎡（${(area / 3.30579).toFixed(1)}坪）</text>`;
+    s += `<text x="${tx}" y="${ty + 380}" font-size="170" text-anchor="middle" fill="#777">${areaNote}</text>`;
   }
   // 縮尺バー: 図枠に入れないとき（御社の表記）は、床面積の行の分だけ下げる
   const barDown = hl && !opts.sheet ? 200 : 0;

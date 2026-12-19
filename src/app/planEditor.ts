@@ -14,7 +14,8 @@ import { STAIR_KIND_LABEL, STAIR_ENTRY_LABEL, wrapFlights } from '../core/stairs
 import { furnitureSymbol } from './furnitureSymbols';
 import type { Stair } from '../core/types';
 import { buildFurniture, furnitureDims, FURNITURE_LABEL, BUILTIN_VARIANTS, KITCHEN_TYPES } from '../scene/furniture';
-import { rebuildFloor, type RoomLabel } from '../parser/assemble';
+import { type RoomLabel } from '../parser/assemble';
+import { rebuildFloorTracked, workSignature } from './rebuildTracked';
 import { pointInPolygon } from '../core/geometry';
 import { furnitureGaps, openingGaps, mmText } from '../core/dims';
 import { loadSymbolDict, saveSymbolDict, learnSymbol, signatureOf } from '../parser/symbolDict';
@@ -47,6 +48,8 @@ interface FloorWork {
   labels: RoomLabel[];
   removed: { a: Vec2; b: Vec2 }[];
   original: Room[];
+  /** 床面積に効く設計の指紋（壁・階段・札の区分）。作り直しの前後で比べ、形を変えていない作り直しのくせを延床に効かせない（rebuildTracked.ts） */
+  sig?: string;
 }
 
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
@@ -82,6 +85,9 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     removed: [],
     original: clone(f.rooms),
   }));
+  // 開いたときの各階（札も）。形を変えた最初の作り直しで、作り直しのくせを量る基準にする
+  const openedLabels = works.map((w) => clone(w.labels));
+  works.forEach((w) => (w.sig = workSignature(w.floor, w.labels)));
   let fi = 0;
   let tool: Tool = 'select';
   let sel: Sel = null;
@@ -172,6 +178,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     W().floor = o.floor;
     W().labels = o.labels;
     W().removed = o.removed;
+    W().sig = workSignature(W().floor, W().labels);
     furn.set(W().floor.level, o.furn ?? null);
     if ('site' in o) {
       if (o.site) model.site = o.site;
@@ -578,10 +585,21 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     const warnings: string[] = [];
     const keepSel = sel && sel.kind !== 'label' ? { kind: sel.kind, p: centerOf(wk.floor, sel) } : null;
     try {
-      const nf = rebuildFloor(wk.floor, wk.labels, model.northAngleDeg, warnings, { rooms: wk.original, removed: wk.removed });
+      // 作り直し＋くせの記録（部屋名を直しただけで延床が図面の面積表から外れないように。rebuildTracked.ts）
+      const oi = autoFloors.findIndex((f) => f.level === wk.floor.level);
+      const { floor: nf, sig } = rebuildFloorTracked({
+        work: wk,
+        floors: works.map((w) => w.floor),
+        northAngleDeg: model.northAngleDeg,
+        warnings,
+        prevSig: wk.sig,
+        opened: oi >= 0 ? { floor: autoFloors[oi], labels: openedLabels[oi] } : null,
+        report: model.report,
+      });
       // 作り直すと開口は新しく作られる: 選んであった戸の仕上げ（クロスになじむ・木・ガラス）を同じ位置の戸へ引き継ぐ
       carryDoorFinish(wk.floor, nf);
       wk.floor = nf;
+      wk.sig = sig;
       if (keepSel?.p) {
         let best: { s: Sel; d: number } | null = null;
         if (keepSel.kind === 'wall') {

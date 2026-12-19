@@ -5,7 +5,7 @@
 import { excludedFromFloorArea, isSeparateGarage, type BuildingModel, type Floor, type Room, type RoomType, type Vec2 } from '../core/types';
 import { isHoleLoop, pointInPolygon, polygonArea } from '../core/geometry';
 import { isOpenSkyBalcony } from '../core/balcony';
-import { isStairwellVoid } from '../core/floorArea';
+import { estimateFloorArea, floorAreaSummary, isStairwellVoid, tableBuildArea } from '../core/floorArea';
 import { countedModel, courtsAbove } from '../core/courtyard';
 import type { Grade } from './catalog';
 import { openingSides } from '../parser/livingCheck';
@@ -290,6 +290,19 @@ export function overlay(floors: Floor[], step = 50) {
   return { union, openSky, exposedBelow };
 }
 
+/**
+ * 建築面積（表示用。提案資料の建築概要・図面の面積表）: 図面の面積表の値が読めていて、自動の値の 0.9〜1.5 倍ならその値。
+ * 無ければ各階の外形を真上から重ねた面積（2 階の張り出しも入る）。見積の拾い（takeoff の buildArea）と同じ決まり。
+ * 以前は、資料が「1 階の区画の合計」・図面が「いちばん広い階の外形」と別々に数えていて、1 階の小さい 3 階建てでは
+ * 資料の建築面積が面積表の半分以下で出ていた（1 階の区画の合計が面積表の 0.9 倍に届かず、面積表の値が捨てられていた）
+ */
+export function displayBuildArea(model: Pick<BuildingModel, 'floors' | 'report'>): { area: number; fromTable: boolean } {
+  // 中庭の真上の「部屋ではない区画」を外した外形で重ねる（見積の拾い・清書の平面図と同じ。core/courtyard.ts）
+  const auto = overlay(countedModel(model as BuildingModel).floors.slice().sort((a, b) => a.level - b.level)).union;
+  const t = tableBuildArea(model, auto);
+  return t != null ? { area: t, fromTable: true } : { area: Math.round(auto * 100) / 100, fromTable: false };
+}
+
 /** i 階の外周のうち、上の階の外形の下に入っていない長さ（m）: 下屋の屋根の縁（パラペット・軒先になる） */
 export function uncoveredEdge(f: Floor, upper: Floor | undefined, step = 100): number {
   return uncoveredRuns(f, upper, step).reduce((s, r) => s + r.len, 0) / 1000;
@@ -438,9 +451,14 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
     const inner = f.rooms.filter((r) => (r.type === 'void' || r.type === 'balcony') && r.polygon.length >= 3 && inFloor(f, centroid(r.polygon).x, centroid(r.polygon).y) && !isStairwell(f, r));
     return Math.max(0, outlineArea(f) - inner.reduce((s, r) => s + r.area, 0) - garageRooms(f).reduce((s, r) => s + r.area, 0));
   };
-  const floor1 = r2(floorArea(fl(1)));
-  const floor2 = r2(floorArea(fl(2)));
-  const floor3 = r2(floorArea(fl(3)));
+  // 図面の面積表にその階の床面積が書かれていて、形から数えた値と 3% 以内で合っていれば、面積表の値（設計者の数字）を使う。
+  // 形から数えた値は壁芯・寸法線の取り方で 1〜2% ずれる（外形 75.77 に対して面積表 74.80 など）。御社の積算も図面の値で数えている。
+  // 差が 3% 以上の階・面積表が車庫を床面積に入れている階は、今までどおり外形から数える（core/floorArea.ts の estimateFloorArea）
+  const tableRows = (globalThis as { __NO_TABLE_FLOOR_AREA?: boolean }).__NO_TABLE_FLOOR_AREA ? [] : floorAreaSummary(model).floors;
+  const floorOf = (lv: number) => r2(estimateFloorArea(tableRows.find((r) => r.level === lv)) ?? floorArea(fl(lv)));
+  const floor1 = floorOf(1);
+  const floor2 = floorOf(2);
+  const floor3 = floorOf(3);
   const totalArea = r2(floor1 + floor2 + floor3);
   const porchRooms = floors.reduce((s, f) => s + roomsArea(f, ['porch']), 0);
   // バルコニーは 2 階以上の屋外の床だけ（1 階の中庭・テラスはバルコニーではない。堀様邸で中庭 16.56㎡ が防水・施工面積に入っていた）

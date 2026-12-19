@@ -5,6 +5,7 @@
  */
 import type { BuildingModel, Floor, Room, Vec2 } from '../core/types';
 import { countedModel } from '../core/courtyard';
+import { estimateFloorArea, floorAreaSummary } from '../core/floorArea';
 import {
   takeoff,
   overlay,
@@ -46,6 +47,8 @@ export interface FloorAreaBasis {
   outline: number;
   /** 床面積 (㎡) = 外形 − 外形の内側の吹抜・バルコニー・中庭 − ビルトインガレージ */
   floorArea: number;
+  /** 図面の面積表の値 (㎡)。見積の拾いがこの階に面積表の値を使ったときだけ（形から数えた floorArea と 3% 以内で合っている） */
+  tableArea?: number;
   excluded: { room: Room; kind: ExcludeKind; area: number }[];
   /** ポーチの区画（施工面積に） */
   porch: Room[];
@@ -69,6 +72,8 @@ export function areaBasis(model: BuildingModel, opts: TakeoffOptions): AreaBasis
   const areas = takeoff(model, opts);
   const floors = model.floors.slice().sort((a, b) => a.level - b.level);
   const ov = overlay(floors);
+  // takeoff と同じ: 面積表の値を使う階
+  const tableRows = (globalThis as { __NO_TABLE_FLOOR_AREA?: boolean }).__NO_TABLE_FLOOR_AREA ? [] : floorAreaSummary(model).floors;
   const out = floors.map((f, i): FloorAreaBasis => {
     const inside = (r: Room) => r.polygon.length >= 3 && inFloor(f, centroid(r.polygon).x, centroid(r.polygon).y);
     const excluded: FloorAreaBasis['excluded'] = [];
@@ -79,11 +84,13 @@ export function areaBasis(model: BuildingModel, opts: TakeoffOptions): AreaBasis
       else if (isBuiltinGarage(r)) excluded.push({ room: r, kind: 'garage', area: r.area });
     }
     const outline = outlineArea(f);
+    const tableArea = f.level <= 3 ? estimateFloorArea(tableRows.find((r) => r.level === f.level)) : null;
     return {
       floor: f,
       level: f.level,
       outline: r2(outline),
       floorArea: r2(Math.max(0, outline - excluded.reduce((s, e) => s + e.area, 0))),
+      ...(tableArea != null ? { tableArea: r2(tableArea) } : {}),
       excluded,
       porch: f.rooms.filter((r) => r.type === 'porch'),
       countedBalcony: f.level >= 2 ? f.rooms.filter((r) => r.type === 'balcony' && !isCourt(r.name)) : [],

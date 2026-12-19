@@ -21,6 +21,7 @@ import { decodeDxf } from '../../parser/dxf';
 import { floorPlanSvg } from '../../drawings/plan';
 import { openPlanEditor } from '../planEditor';
 import { excludedFromFloorArea, type BuildingModel, type PlanSide } from '../../core/types';
+import { areaMismatchLines, areaSourceLabel, floorAreaSummary, totalAreaLine, tsuboOf } from '../../core/floorArea';
 import { removeFloor } from '../../core/floors';
 import { clearSiteLines, siteAroundBuilding, siteSize } from '../../parser/site';
 import { openProjectFile, isProjectFile, saveProjectFile } from '../project';
@@ -1133,11 +1134,12 @@ function renderResult(ctx: StepCtx) {
   function refreshSummary() {
     const rooms = model.floors.reduce((s, f) => s + f.rooms.length, 0);
     const openings = model.floors.reduce((s, f) => s + f.openings.length, 0);
-    const totalArea = model.floors.reduce((s, f) => s + f.rooms.reduce((a, r) => a + r.area, 0), 0);
+    // 延床: 図面の面積表が読めていればその値、無ければ形から数えた値（吹抜・屋外は入れない。core/floorArea.ts）
+    const area = floorAreaSummary(model);
     clear(summary);
     summary.append(
       h('b', null, `${model.floors.length}階・${rooms}部屋・窓とドア ${openings}`),
-      h('span', null, `延床 約${(totalArea / 3.30579).toFixed(1)}坪（${totalArea.toFixed(1)}㎡）／縮尺 ${scaleLabel}／${moduleLabel(model).replace(/（.*$/, '')}`),
+      h('span', null, `${totalAreaLine(area)}／縮尺 ${scaleLabel}／${moduleLabel(model).replace(/（.*$/, '')}`),
     );
     clear(checkHost);
     checkHost.append(
@@ -1665,15 +1667,35 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
   });
   // 外形（階ごとの面積の目安）
   const areas = floors.map((f) => f.rooms.filter((r) => !excludedFromFloorArea(r.type)).reduce((a, r) => a + r.area, 0));
+  // 表示する広さは延床の見出しと同じ出どころ（面積表の値／形から数えた値）。階別の合計 = 延床
+  const fa = floorAreaSummary(model);
+  // 上の階が 1 階よりずっと広い → 壁の読み落としの疑い。ただし図面の面積表もそうなっていて、形から数えた値と合っている階は設計どおり
+  // （1 階が玄関と車庫だけの 3 階建てなど。面積表と合っているのに「読み落とし」と出していた）
+  const byTable = (f: (typeof floors)[number]) => {
+    const r = fa.floors.find((x) => x.level === f.level);
+    return !!r && r.source !== 'count' && !r.mismatch;
+  };
   // 比べる相手は 1 階（地下階のある建物では、いちばん下の階ではない）
   const base = hasBasement(model) ? Math.max(0, floors.findIndex((f) => f.level === 1)) : 0;
-  const odd = areas.findIndex((a, i) => i > base && areas[base] > 0 && a > areas[base] * 1.35);
+  const odd = areas.findIndex((a, i) => i > base && areas[base] > 0 && a > areas[base] * 1.35 && !(byTable(floors[i]) && byTable(floors[base])));
+  const byLevel = fa.floors.map((r) => `${floorName(r.level)} ${fa.source === 'count' ? r.tsubo.toFixed(1) : r.tsubo.toFixed(2)}坪${r.garageIncluded && r.garage > 0.5 ? `（うち車庫 ${tsuboOf(r.garage).toFixed(1)}坪）` : ''}`).join('　');
   rows.push({
     ok: odd < 0,
     label: '広さ',
-    detail: odd < 0 ? areas.map((a, i) => `${floorName(floors[i].level)} ${(a / 3.30579).toFixed(1)}坪`).join('　') : `${floorName(floors[odd].level)}が1階より大きく読めています（壁の読み落としの可能性）`,
+    detail: odd < 0 ? `${byLevel}${fa.source === 'count' ? '' : `（${areaSourceLabel(fa)}）`}` : `${floorName(floors[odd].level)}が1階より大きく読めています（壁の読み落としの可能性）`,
     action: odd < 0 ? undefined : { label: '方眼で確認', fn: openEditor },
   });
+  // 面積表の値と、形から数えた値が 3% 以上違う階: 差と、床面積に数えていない所（車庫・吹抜・屋外）を出す。
+  // 見積の床面積は、差が 3% 未満の階だけ面積表の値を使い、差の大きい階は形から数えた値のまま
+  for (const mm of areaMismatchLines(fa)) {
+    rows.push({
+      ok: null,
+      label: '面積',
+      // 読み込んだあと変えた分を延床に足していない階（edit-ignored）は、文の中に理由まで書いてある
+      detail: mm.kind === 'edit-ignored' ? `${mm.text}。見積のこの階の床面積も、面積表と 3% 未満で合えば面積表の値、合わなければ形から数えた値です` : `${mm.text}。部屋の種類（屋外・車庫・吹抜）と外周の壁を確認してください。見積のこの階の床面積は、形から数えた値で計算しています`,
+      action: { label: '方眼で確認', fn: () => openLevel(mm.level) },
+    });
+  }
 
   // 木造（在来軸組）の常識: 壁の端・直下率・梁のスパン・耐力壁・出入口・階段・UB の寸法
   const issues = woodCheck(model);

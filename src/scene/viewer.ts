@@ -29,6 +29,7 @@ import { isRepairDeclined } from '../core/repairLog';
 import type { RepairRecord } from '../core/repair';
 import { bakeWorldTriangles, buildOccluder, externalHasVisibleMesh, occluderFromTriangles } from '../sun/analysis';
 import { buildLandscape, planExteriorOf, type SiteInfo, type LandscapePlan } from './landscape';
+import { hiddenForCut } from './plantSpace';
 import { buildExteriorLights, windowPortals, type WindowPortal } from './interiorLights';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { MaterialRegistry, lampTint } from './materials';
@@ -1416,9 +1417,17 @@ export class Viewer {
 
   /** 外構（敷地・道路・植栽・隣家・手で置いた物）を作って landscape のグループに入れる */
   private addLandscape(model: BuildingModel, meta: BuildingMeta, ext: ExteriorStyle, resolve: (k: string) => THREE.Material) {
-    const land = buildLandscape(meta, ext, model.site, planExteriorOf(model), model.siteLevels, { light: this.lowPower });
-    const landG = land.mb.build(resolve, { name: 'landscape', castShadow: false });
+    const land = buildLandscape(meta, ext, model.site, planExteriorOf(model), model.siteLevels, { light: this.lowPower, eavesMm: this.design.eaves });
+    const landG = land.parts.base.build(resolve, { name: 'landscape', castShadow: false });
     this.groups.landscape.add(landG);
+    // 高さのある添景（塀・生垣・手で置いた物）は 1 つずつ: 断面では、切った手前の物だけを隠す
+    this.siteProps = [];
+    for (const pr of land.parts.props) {
+      if (pr.mb.isEmpty()) continue;
+      const g = pr.mb.build(resolve, { name: 'prop', castShadow: false });
+      this.groups.landscape.add(g);
+      this.siteProps.push({ g, box: pr.box });
+    }
     // 擁壁・階段（敷地の高低差）は影を落とす
     const wallsG = land.walls.isEmpty() ? null : land.walls.build(resolve, { name: 'walls', castShadow: true });
     if (wallsG) this.groups.landscape.add(wallsG);
@@ -1436,7 +1445,17 @@ export class Viewer {
         }
       });
     }
-    this.groups.landscape.add(land.trees.build(resolve, { name: 'trees' }));
+    // 植栽も 1 つずつ（木と、その足もとの景石・下草で 1 組）: 断面・輪切りでは、切った手前で室内を隠す木だけを隠す
+    const treesG = new THREE.Group();
+    treesG.name = 'trees';
+    this.plants = [];
+    for (const pl of land.parts.plants) {
+      if (pl.mb.isEmpty()) continue;
+      const g = pl.mb.build(resolve, { name: 'plant' });
+      treesG.add(g);
+      this.plants.push({ g, x: pl.x, z: pl.z, r: pl.r, top: pl.top });
+    }
+    this.groups.landscape.add(treesG);
     // 想定の街並み: 区画ごとに 1 つのまとまり（家・塀・生垣・木・車＋区画の地面）。カメラの前に入る区画は丸ごと隠す
     this.town = [];
     this.townRoads = null;
@@ -3466,6 +3485,31 @@ export class Viewer {
     this.applyHaze();
     this.dirty = true;
   }
+  /** 植栽（木＋足もと、低木）1 つずつ。x・z = 根もと、r = 枝張り、top = いちばん高い所 */
+  private plants: { g: THREE.Group; x: number; z: number; r: number; top: number }[] = [];
+  /** 高さのある外構の添景（塀・生垣・手で置いた物）1 つずつ */
+  private siteProps: { g: THREE.Group; box: THREE.Box3 }[] = [];
+  /**
+   * 切断表示のとき、切った手前（カメラの側）にある植栽・添景を隠す。
+   *  - 断面: 切断面より取り除く側に掛かる木・塀は描かない（切り口の前に立って、室内を隠す）
+   *  - 輪切り: 切る高さより高い木のうち、カメラから見て建物の上に重なるものは描かない
+   * 何を隠すかは plantSpace.ts の hiddenForCut が決める（globalThis.__NO_PLANT_CUT で、切断表示でも全部描く元の振る舞い）
+   */
+  private cullPlants() {
+    const cut = this.cut;
+    const lvlFloor = cut && 'level' in cut ? this.state?.model.floors.find((f) => f.level === cut.level) : undefined;
+    const spec = cut && 'section' in cut ? { section: cut.section } : lvlFloor ? { cutY: lvlFloor.elevation * MM + CUT_HEIGHT } : null;
+    const hide = hiddenForCut(this.plants, this.siteProps, spec, this.camera.position, this.state?.meta.bbox);
+    const apply = (g: THREE.Group, show: boolean) => {
+      if (g.visible !== show) {
+        g.visible = show;
+        this.dirty = true;
+      }
+    };
+    this.plants.forEach((pl, i) => apply(pl.g, !hide.plants[i]));
+    this.siteProps.forEach((pr, i) => apply(pr.g, !hide.props[i]));
+  }
+
   /** カメラと建物の間に入る隣家、カメラに近すぎる隣家は隠す（視界を塞がない） */
   /** 遠景の木立の帯（カメラが帯の外に出たら描かない。cullTown） */
   private distantBand: THREE.Mesh | null = null;
@@ -3479,6 +3523,7 @@ export class Viewer {
         this.dirty = true;
       }
     }
+    this.cullPlants();
     const ground = this.townVisible || this.townGroundOnly;
     if (this.townRoads && this.townRoads.visible !== ground) {
       this.townRoads.visible = ground;
@@ -4051,6 +4096,7 @@ export class Viewer {
         this.rebuildEdges([this.groups.cut]);
       }
     }
+    this.cullPlants();
     this.walkOcc = null;
     this.roomOcc = null;
     this.dirty = true;

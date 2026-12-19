@@ -95,7 +95,7 @@ function materialKind(key: string): string {
   if (/frame|steel|metal|iron|rail|shutter|gutter/.test(key)) return 'metal';
   if (/roof/.test(key)) return 'roof';
   if (/leaf|tree|grass|plant/.test(key)) return 'plant';
-  if (/tile|stone|concrete|ground|paving/.test(key)) return 'masonry';
+  if (/tile|stone|concrete|ground|paving|rock/.test(key)) return 'masonry';
   if (/fabric|sofa|rug|curtain/.test(key)) return 'fabric';
   return 'other';
 }

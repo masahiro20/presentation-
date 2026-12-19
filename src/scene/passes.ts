@@ -27,7 +27,7 @@ export const SEGMENTS: { id: string; ja: string; color: string; test: (k: string
   { id: 'stairs', ja: '階段', color: '#008080', test: (k) => k.startsWith('int.stairs') },
   { id: 'cut', ja: '切り口', color: '#ffffff', test: (k) => k === 'cut.face' },
   { id: 'furniture', ja: '家具・設備', color: '#8000ff', test: (k) => k.startsWith('f.') },
-  { id: 'ground', ja: '地面・外構', color: '#808000', test: (k) => /^l\.(ground|approach|driveway|far|paving|deck|gravel)/.test(k) || k === 'ext.concrete' },
+  { id: 'ground', ja: '地面・外構', color: '#808000', test: (k) => /^l\.(ground|approach|driveway|far|paving|deck|gravel|rock)/.test(k) || k === 'ext.concrete' },
   { id: 'road', ja: '道路', color: '#404040', test: (k) => k === 'l.road' || k === 'l.curb' },
   { id: 'plant', ja: '植栽', color: '#008000', test: (k) => /^l\.(leaf|trunk)/.test(k) || k === 'f.leaf' },
   { id: 'fence', ja: '塀・フェンス', color: '#c08040', test: (k) => /^l\.(fence|hedge)/.test(k) },

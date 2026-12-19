@@ -37,7 +37,7 @@ function landscapeOf(model: BuildingModel): LandscapePlan | null {
 }
 
 /** 樹木: ゆらぎのある輪郭の樹冠 */
-function treeSvg(x: number, y: number, r: number, seed: number): string {
+function treeSvg(x: number, y: number, r: number, seed: number, trunkX = x, trunkY = y): string {
   const n = 28;
   const pts: string[] = [];
   for (let i = 0; i < n; i++) {
@@ -48,7 +48,7 @@ function treeSvg(x: number, y: number, r: number, seed: number): string {
   return (
     `<polygon points="${pts.join(' ')}" fill="#d3dfc4" fill-opacity="0.82" stroke="#8ea47c" stroke-width="12"/>` +
     `<circle cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" r="${(r * 0.55).toFixed(0)}" fill="none" stroke="#a9bb98" stroke-width="7" stroke-dasharray="50 40"/>` +
-    `<circle cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" r="45" fill="#8ea47c"/>`
+    `<circle cx="${trunkX.toFixed(0)}" cy="${trunkY.toFixed(0)}" r="45" fill="#8ea47c"/>`
   );
 }
 
@@ -772,7 +772,9 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
     if (sheetMode) {
       // 御社の図面: 樹木は細い線の円（輪郭を少し揺らす）と幹の点。低木は描かない
       const bnd = model.site?.bounds;
-      land.trees.forEach((t, i) => {
+      land.trees.forEach((t0, i) => {
+        // 壁ぎわの木は、壁にかぶらない樹冠の円（中心を壁と反対へ寄せたもの）で描く。幹の点は根もとに
+        const t = t0.sym ?? t0;
         const r = t.r * 1000;
         // 図面名の枠や敷地の外に掛かる木は描かない（提案図の密度を優先）
         if (t.z * 1000 + r > maxY + 1200) return;
@@ -785,11 +787,11 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
           pts.push(`${(t.x * 1000 + Math.cos(a) * r * kk).toFixed(0)},${(t.z * 1000 + Math.sin(a) * r * kk).toFixed(0)}`);
         }
         s += `<polygon points="${pts.join(' ')}" fill="none" stroke="#444" stroke-width="6" stroke-dasharray="40 28"/>`;
-        s += `<circle cx="${(t.x * 1000).toFixed(0)}" cy="${(t.z * 1000).toFixed(0)}" r="40" fill="#444"/>`;
+        s += `<circle cx="${(t0.x * 1000).toFixed(0)}" cy="${(t0.z * 1000).toFixed(0)}" r="40" fill="#444"/>`;
       });
     } else {
       land.shrubs.forEach((t, i) => (s += `<circle cx="${(t.x * 1000).toFixed(0)}" cy="${(t.z * 1000).toFixed(0)}" r="${(t.r * 1000).toFixed(0)}" fill="#c9d8b8" fill-opacity="0.85" stroke="#93a982" stroke-width="10"/>` + (i < 0 ? '' : '')));
-      land.trees.forEach((t, i) => (s += treeSvg(t.x * 1000, t.z * 1000, t.r * 1000, i * 1.7 + 0.4)));
+      land.trees.forEach((t, i) => (s += treeSvg((t.sym ?? t).x * 1000, (t.sym ?? t).z * 1000, (t.sym ?? t).r * 1000, i * 1.7 + 0.4, t.x * 1000, t.z * 1000)));
     }
   }
   // 室名（全角英数字は半角に。部屋に収まる大きさで、家具に重なっても読めるよう白い縁取り）。

@@ -23,10 +23,12 @@ import { contactShadows } from './contactShadow';
 import { placeModels } from './models';
 import { distantTreeBand, outsideDistantBand } from './distant';
 import { hdriScreenTexture, loadHdri, type Hdri } from './hdri';
-import { exteriorShots, sectionShots, interiorShots, facadeWindows, type Shot } from './shots';
+import { exteriorShots, sectionShots, interiorShots, facadeWindows, type Shot, type ShotPickProbe } from './shots';
 import { applyShotPatches, declinedShotKey, planShotRepairs, recordShotRepairs, shotProbeOf, type ShotRepairPlan } from './shotRepair';
 import { isRepairDeclined } from '../core/repairLog';
 import type { RepairRecord } from '../core/repair';
+import { resetShotCost, shotCost, withBoxes, type FrameBox } from './shotFrame';
+import { keyedRay, shotRayParts } from './shotRay';
 import { bakeWorldTriangles, buildOccluder, externalHasVisibleMesh, occluderFromTriangles } from '../sun/analysis';
 import { buildLandscape, planExteriorOf, type SiteInfo, type LandscapePlan } from './landscape';
 import { hiddenForCut } from './plantSpace';
@@ -36,7 +38,7 @@ import { MaterialRegistry, deepEavesWood, lampTint } from './materials';
 import { roomProbeUniforms } from './roomProbe';
 import { pointInPolygon } from '../core/geometry';
 import { roomsUnderSky } from '../core/courtyard';
-import { labelNotes } from '../core/planNotes';
+import { labelNotes, noteKind } from '../core/planNotes';
 import { makeNeutralEnvTexture, makeSkyTexture } from './sky';
 import { exteriorById, interiorById, type DesignOptions, type ExteriorStyle } from '../styles/presets';
 import { exteriorFor, interiorFor, stairBuildOf, stairStringerOf, woodTrimOf } from '../coordinate/catalog';
@@ -228,6 +230,36 @@ export interface SceneState {
   occupancy: Map<string, Footprint[]>;
 }
 
+/**
+ * 葉（観葉植物・室内の木）の茂る範囲を、0.3m の升目ごとの箱にする（内観のカット選びで、葉の中・葉のすぐ後ろにカメラを置かないため）。
+ * 葉は 1 つのメッシュにまとめてあるので、頂点を升目に振り分けて、升目ごとの高さの範囲を取る
+ */
+function leafBoxes(root: THREE.Object3D, keep?: (x: number, z: number) => boolean): FrameBox[] {
+  const CELL = 0.3;
+  const cells = new Map<string, FrameBox>();
+  const v = new THREE.Vector3();
+  root.updateMatrixWorld(true);
+  root.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || !/leaf/i.test((m.userData.matKey as string | undefined) ?? '')) return;
+    const pos = m.geometry.getAttribute('position');
+    if (!pos) return;
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos as THREE.BufferAttribute, i).applyMatrix4(m.matrixWorld);
+      if (keep && !keep(v.x, v.z)) continue;
+      const ix = Math.floor(v.x / CELL);
+      const iz = Math.floor(v.z / CELL);
+      const k = `${ix},${iz}`;
+      const c = cells.get(k);
+      if (c) {
+        c.y0 = Math.min(c.y0, v.y);
+        c.y1 = Math.max(c.y1, v.y);
+      } else cells.set(k, { minX: ix * CELL, maxX: (ix + 1) * CELL, minZ: iz * CELL, maxZ: (iz + 1) * CELL, y0: v.y, y1: v.y, cls: 'green' });
+    }
+  });
+  return [...cells.values()].filter((c) => c.y1 - c.y0 > 0.05);
+}
+
 export class Viewer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -297,6 +329,7 @@ export class Viewer {
   private furPlan: { potRoom: string | null; accentHints: { level: number; x: number; y: number }[] } | null = null;
   /** 輪切り模型の部屋名タグ */
   private roomLabels = true;
+  private staffNotes = true;
   /** 歩行の速度（慣性付き）と、ホイール操作で残っている前進量 */
   private walkVel = new THREE.Vector3();
   private walkImpulse = new THREE.Vector3();
@@ -584,6 +617,13 @@ export class Viewer {
    */
   externalBounds: (() => THREE.Box3 | null) | null = null;
   private shotCache: { state: SceneState; interiors: Map<string, Shot[]> } | null = null;
+  /**
+   * 直近にカットの一覧を作り直したときの手間（光線の本数・数えた構図の数・掛かった時間 ms・これまでに作り直した回数 rebuilds）。作り直していなければ前回のまま。
+   * 一覧づくりは画面を止めたまま走るので、遅くなっていないかを点検で見張る（時間は機械でぶれるので、本数で見る）
+   */
+  shotCost: (typeof shotCost & { ms: number; rebuilds: number }) | null = null;
+  /** 点検用: 内観のカット選びの途中経過を受け取る入れ物（点検用の撮影ページだけが入れる。ふだんは null = 何も記録しない） */
+  shotPickProbe: ShotPickProbe | null = null;
   /** 影の範囲の中心（PDF の建物と外部の建物の和）。fitShadow が決める */
   private shadowCenter: THREE.Vector3 | null = null;
   /** 外部の建物が PDF の建物に代わっている間、PDF 由来のグループを隠した */
@@ -3421,7 +3461,7 @@ export class Viewer {
   private scalePlanLabels(k: number) {
     this.groups.cut.traverse((o) => {
       if ((o as THREE.Sprite).isSprite && o.userData.labelPriority != null) o.scale.multiplyScalar(k);
-      if (o.userData.note) o.visible = this.roomLabels && !this.planLook;
+      if (o.userData.note) o.visible = this.noteShown(o);
     });
   }
   /** 3D 間取り図の台の高さ: 地下の階を見せるときは、その階の床の下まで下げる（GL の高さのままだと、台が地下の階を覆って真っ白になる） */
@@ -3797,18 +3837,32 @@ export class Viewer {
     if (!this.state) return [];
     const s = this.state;
     if (!this.shotCache || this.shotCache.state !== s) {
-      // 家具込みの BVH でレイキャストし、室内の見通しを評価（輪切り表示中でも通常の建物で評価する）
-      const occ = buildOccluder(this, { buildingOnly: true, furniture: this.design.furniture });
-      const ray = new THREE.Ray();
-      const fn = (o: THREE.Vector3, d: THREE.Vector3, far: number) => {
-        ray.origin.copy(o);
-        ray.direction.copy(d);
-        const hit = occ.bvh.raycastFirst(ray, THREE.DoubleSide);
-        return hit ? Math.min(far, hit.distance) : far;
-      };
+      const t0 = performance.now();
+      resetShotCost();
+      // 家具込みの BVH でレイキャストし、室内の見通しを評価（輪切り表示中でも通常の建物で評価する）。
+      // 当たった物の材質（床・壁・天井・階段・家具の種類）も返せるように、メッシュ 1 つを 1 区分として焼き込む
+      // （内観のカットを「画面に何が写るか」で選ぶ: shotFrame.ts）
+      const parts = [...shotRayParts(this.groups.building, 'b'), ...shotRayParts(this.groups.roof, 'b'), ...(this.design.furniture ? shotRayParts(this.groups.furniture, 'f') : [])];
+      const keyed = keyedRay(parts);
+      const fn = keyed.ray;
+      // 観葉植物・室内の木の葉は光線に当たらない（影を落とさない薄い板）。葉の茂る範囲を箱にして、葉の中・葉のすぐ後ろから撮らないようにする
+      const leafs = this.design.furniture ? leafBoxes(this.groups.furniture) : [];
+      const outLeafs: FrameBox[] = [];
+      // 外構の木も、枝葉が建物の範囲に掛かる分は同じ扱い（張り出した上の階の下に植わった木の枝葉が部屋の中に出ていると、葉で画面が埋まる）
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      for (const r of s.meta.rooms)
+        for (const q of r.poly) {
+          x0 = Math.min(x0, q.x);
+          x1 = Math.max(x1, q.x);
+          z0 = Math.min(z0, q.y);
+          z1 = Math.max(z1, q.y);
+        }
+      if (x1 > x0) outLeafs.push(...leafBoxes(this.groups.landscape, (x, z) => x > x0 - 0.3 && x < x1 + 0.3 && z > z0 - 0.3 && z < z1 + 0.3));
+      const rayFn = withBoxes(withBoxes(fn, leafs, 'f:l.leafSpray'), outLeafs, 'o:l.leaf');
       this.shotCache = { state: s, interiors: new Map() };
-      this.shotCache.interiors.set(aspect.toFixed(2), interiorShots(s.model, s.meta, s.occupancy, aspect, fn));
-      occ.mesh.geometry.dispose();
+      this.shotCache.interiors.set(aspect.toFixed(2), interiorShots(s.model, s.meta, s.occupancy, aspect, rayFn, this.shotPickProbe ?? undefined));
+      this.shotCost = { ...shotCost, ms: Math.round(performance.now() - t0), rebuilds: (this.shotCost?.rebuilds ?? 0) + 1 };
+      keyed.dispose();
     }
     const key = aspect.toFixed(2);
     if (!this.shotCache.interiors.has(key)) {
@@ -3925,10 +3979,29 @@ export class Viewer {
   setRoomLabels(on: boolean) {
     this.roomLabels = on;
     this.groups.cut.traverse((o) => {
-      if (o.userData.roomLabel) o.visible = on && !(this.planLook && o.userData.note);
+      if (o.userData.roomLabel) o.visible = o.userData.note ? this.noteShown(o) : on;
     });
     this.declutterLabels();
     this.dirty = true;
+  }
+
+  /**
+   * 社内向けの札（読み取りが足した注記・設計の作業メモ）を出すか。既定は出す（補った場所に設計士が気づけるように）。
+   * お客様に見せる場面（シネマ・点検用の撮影）では false にする。設計士が図面に書いた見せ場のメモの札は残る
+   */
+  setStaffNotes(on: boolean) {
+    if (this.staffNotes === on) return;
+    this.staffNotes = on;
+    this.setRoomLabels(this.roomLabels);
+  }
+
+  staffNotesShown() {
+    return this.staffNotes;
+  }
+
+  /** メモの札を出すか（3D 間取り図では出さない。社内向けのメモは、お客様に見せる場面では出さない） */
+  private noteShown(o: THREE.Object3D): boolean {
+    return this.roomLabels && !this.planLook && (this.staffNotes || !o.userData.staffNote);
   }
 
   /** 部屋名の札が画面上で重なるときは、広い部屋の札を優先して残し、重なる札を隠す */
@@ -3946,8 +4019,8 @@ export class Viewer {
     const v = new THREE.Vector3();
     labels.sort((a, b) => (b.userData.labelPriority ?? 0) - (a.userData.labelPriority ?? 0));
     for (const sp of labels) {
-      // 3D 間取り図（お客様に見せる絵）には設計士のメモの札を出さない
-      if (this.planLook && sp.userData.note) {
+      // 3D 間取り図（お客様に見せる絵）には設計士のメモの札を出さない。社内向けのメモは、お客様に見せる場面では出さない
+      if (sp.userData.note && !this.noteShown(sp)) {
         sp.visible = false;
         continue;
       }
@@ -4061,8 +4134,9 @@ export class Viewer {
             sp.position.set(n.x * MM, cutY + 0.3, n.y * MM);
             sp.userData.labelPriority = 1e9;
             sp.userData.note = true;
+            sp.userData.staffNote = noteKind(n) !== 'memo';
             if (this.planLook) sp.scale.multiplyScalar(PLAN_LABEL_SCALE);
-            sp.visible = this.roomLabels && !this.planLook;
+            sp.visible = this.noteShown(sp);
             this.groups.cut.add(sp);
           }
           this.groups.cut.updateMatrixWorld(true);

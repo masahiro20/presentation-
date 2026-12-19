@@ -1313,6 +1313,8 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
               title: '下の階と見比べて、今の位置で合っているときに押します（建築チェックの「決めきれません」が消えます）',
               onclick: () => {
                 chk.status = 'ok';
+                // 建築チェックの一覧へ知らせる（埋め込みのときは間取りへ反映して一覧を作り直す。動かしていないので元に戻すは積まない）
+                markChanged();
                 toast(`${f.level}階の重ね位置を、今の位置で確かめました`, 'ok');
                 renderPanel();
               },

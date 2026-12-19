@@ -245,6 +245,9 @@ export function judgeFloorAlign(lower: AlignSide, upper: AlignSide, opts: AlignJ
   const uf = upper.floor;
   const zero: AlignCandidate = { d: { x: 0, y: 0 }, yes: [], no: [], net: 0, fit: 0 };
   const none: AlignVerdict = { current: zero, best: zero, move: null, uncertain: false, available: [], rivals: [] };
+  // 地下の階（番号 0 以下）に 1 階を重ねる位置は見ない: 地下の図は 1 階の外形を重ねて描くことが多く、面積表の建築面積にも入らない。
+  // 地下と 1 階は、斜めの壁も含めた壁の重なり（assemble の alignByWallRaster）で決めている
+  if (lf.level < 1) return none;
   const lb = bboxOfLoops(lf.outline);
   const ub = bboxOfLoops(uf.outline);
   if (!lb || !ub) return none;

@@ -137,6 +137,79 @@ describe('上下階の重ね位置を根拠の数で確かめる（judgeFloorAli
   });
 });
 
+describe('動かす決め手の条件（根拠の差・候補が 1 つに決まる・成り立たない点が無い）', () => {
+  // 面積表の値をどの位置でも合わない大きさにして、建築面積・はみ出しを根拠から外す（文字・通り芯・用紙だけで比べる）
+  const NO_AREA = 500;
+  const at = (x: number, y: number, str: string) => ({ str, x, y });
+  const marks = (ox: number, oy: number) => [at(ox, oy - 1500, 'X1'), at(ox + 3640, oy - 1500, 'X2'), at(ox - 1500, oy, 'Y1'), at(ox - 1500, oy + 3640, 'Y2')];
+
+  it('今の位置より根拠が 1 つ多いだけの候補へは動かさない（2 つ以上多いときだけ）', () => {
+    const lower = { ...LOWER(), stairs: [] };
+    const upper = { ...UPPER({ x: 0, y: 0 }), stairs: [] };
+    // 左へ 910・下へ 910 の位置で、EV の文字と通り芯がそろう（2 つ）。今の位置は壁の重なり（1 つ）
+    const v = judgeFloorAlign(side(lower, { texts: [at(2000, 2000, 'EV'), ...marks(0, 0)] }), side(upper, { texts: [at(2910, 1090, 'EV'), ...marks(910, -910)] }), { buildArea: NO_AREA });
+    const t = v.rivals.find((c) => c.d.x === -910 && c.d.y === 910);
+    expect(t?.yes).toEqual(expect.arrayContaining(['labels', 'gridline']));
+    expect(t!.net - v.current.net).toBe(1);
+    expect(v.move).toBeNull();
+    expect(v.uncertain).toBe(true);
+  });
+
+  it('根拠のいちばん多い候補が離れた所に 2 つあるときは動かさない', () => {
+    const lower = { ...LOWER(), stairs: [] };
+    const upper = { ...UPPER({ x: 0, y: 0 }), stairs: [] };
+    // 左へ 910・下へ 910 と、右へ 4,550・下へ 910: どちらも 1 階から 910 × 5,460 はみ出し（建築面積が合う）、用紙の通り（y）がそろい、文字（EV と PS）がそろう
+    const build = 66.248 + 4.9686;
+    const v = judgeFloorAlign(
+      side(lower, { texts: [at(2000, 2000, 'EV'), at(7000, 2000, 'PS')], sheet: sheetOf(lower, 1000, 1000) }),
+      side(upper, { texts: [at(2910, 1090, 'EV'), at(2450, 1090, 'PS')], sheet: sheetOf(upper, 15000, 1910) }),
+      { buildArea: build },
+    );
+    const a = v.rivals.find((c) => c.d.x === -910 && c.d.y === 910);
+    const b = v.rivals.find((c) => c.d.x === 4550 && c.d.y === 910);
+    expect(a && b).toBeTruthy();
+    expect(a!.net).toBe(b!.net);
+    expect(a!.net - v.current.net).toBeGreaterThanOrEqual(2);
+    expect(v.move).toBeNull();
+    expect(v.uncertain).toBe(true);
+  });
+
+  it('成り立たない点（昇り階段が上の階の外に出る）のある候補へは、根拠が多くても動かさない', () => {
+    // 1 階の昇り階段は南東の角。2 階を今の位置・左へ 910・下へ 910 のどちらに置いても、階段の上に 2 階の床が無い
+    const lower = { ...LOWER(), stairs: [stair('F1-S1', 7280, 5460, 9100, 7280, true)] };
+    const upper = { ...UPPER({ x: 0, y: 0 }), stairs: [] };
+    const build = 66.248 + 4.9686;
+    const v = judgeFloorAlign(
+      side(lower, { texts: [at(2000, 2000, 'EV'), ...marks(0, 0)], sheet: sheetOf(lower, 1000, 1000) }),
+      side(upper, { texts: [at(2910, 1090, 'EV'), ...marks(910, -910)], sheet: sheetOf(upper, 15000, 1910) }),
+      { buildArea: build },
+    );
+    // いちばん根拠の多い候補（用紙・建築面積・文字・通り芯）は 1 つに決まり、今の位置より 2 つ以上多いが、階段が成り立たない
+    expect(v.best.d).toEqual({ x: -910, y: 910 });
+    expect(v.best.no).toContain('arrive');
+    expect(v.best.net - v.current.net).toBeGreaterThanOrEqual(2);
+    expect(v.move).toBeNull();
+  });
+
+  it('吹抜の真下に下の階の部屋がある位置を根拠に数える', () => {
+    const lower = { ...LOWER(), stairs: [] };
+    // 2 階は西へ 910 はね出して載っている。吹抜はそのはね出しの所（今の位置だと真下に 1 階が無い）
+    const upper = { ...UPPER(TRUE_AT), stairs: [], rooms: [{ id: 'V', name: '吹抜', type: 'void', polygon: rect(-910, 2730, 0, 4550), area: 1.6, labelPos: { x: -455, y: 3640 } } as Room] };
+    const v = judgeFloorAlign(side(lower), side(upper), { buildArea: NO_AREA });
+    expect(v.current.yes).not.toContain('void');
+    expect(v.available).toContain('void');
+  });
+
+  it('地下の階に 1 階を重ねる位置は見ない（地下は斜めの壁も含めた壁の重なりで決めている）', () => {
+    const lower = { ...LOWER(), level: 0, stairs: [] };
+    const upper = { ...UPPER({ x: 0, y: 0 }), level: 1, stairs: [], rooms: [{ id: 'V', name: '吹抜', type: 'void', polygon: rect(3640, 3640, 5460, 5460), area: 3.3, labelPos: { x: 4550, y: 4550 } } as Room] };
+    const v = judgeFloorAlign(side(lower), side(upper), { buildArea: BUILD });
+    expect(v.move).toBeNull();
+    expect(v.uncertain).toBe(false);
+    expect(v.available).toEqual([]);
+  });
+});
+
 describe('重ね位置が決めきれない階は、建築の検証で重大として知らせる', () => {
   const model = (f2At: Vec2): BuildingModel =>
     ({

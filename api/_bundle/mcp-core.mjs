@@ -43613,6 +43613,225 @@ function basementSite(meta, levels, hasRoad) {
 	};
 }
 //#endregion
+//#region src/scene/plantSpace.ts
+/**
+* 植栽が入れる空間。
+* 建物（壁・上の階・軒・屋根・バルコニー・玄関の庇）と塀を「柱状の立体」の集まりとして持ち、点からの離れを返す。
+* 木の幹・枝・葉、低木、景石は、この離れが足りる所にだけ置く（壁・窓・軒・屋根・塀を突き抜けない）。
+*
+* 立体の決め方（建築の決まり）:
+*  - 各階の外形は、その階の床の下端から上は全部建物（上に屋根が載るので、屋根の上にも枝葉を出さない）。
+*    いちばん下の階は地面から。上の階が下の階より張り出していれば、張り出しの下（床の下端より下）は空いている
+*  - 屋根が載る辺（上の階の壁が同じ位置に立っていない辺）は、軒の高さから上を、軒の出の分だけ外へ広げる
+*  - 上の階の部屋（バルコニーなど、外形の外に出ているもの）も、床の下端から上は建物
+*  - 玄関の庇は、戸の前の 1.3m・戸の幅＋両側 0.6m・高さ 2m から上
+*  - 外形の外に立つ壁（袖壁・目隠しの壁・離れの壁）は、壁の天端より下で、壁の面まで
+*  - 塀は、天端より下で、芯から 0.12m
+*/
+/** 多角形（x・y = ワールドの x・z）へのいちばん近い点と距離。inside = 中 */
+function nearestOnPolygon(x, z, poly) {
+	let best = Infinity;
+	let px = x;
+	let pz = z;
+	let inside = false;
+	for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+		const a = poly[i];
+		const c = poly[j];
+		if (a.y > z !== c.y > z && x < (c.x - a.x) * (z - a.y) / (c.y - a.y) + a.x) inside = !inside;
+		const dx = c.x - a.x;
+		const dz = c.y - a.y;
+		const L2 = dx * dx + dz * dz || 1;
+		const u = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.y) * dz) / L2));
+		const qx = a.x + dx * u;
+		const qz = a.y + dz * u;
+		const d = Math.hypot(x - qx, z - qz);
+		if (d < best) {
+			best = d;
+			px = qx;
+			pz = qz;
+		}
+	}
+	return {
+		d: best,
+		px,
+		pz,
+		inside
+	};
+}
+/** 外壁の厚みの半分（外形は壁芯なので、面までの分）と、塗り厚・見込みのゆとり */
+var WALL_HALF = .11;
+/** 床の下端（床の高さから、床組・天井ふところの分だけ下） */
+var FLOOR_DEPTH = .45;
+/**
+* @param eaveM 軒の出 (m)
+* @param fences 塀（あとから足された分も見る。配列をそのまま持つ）
+*/
+function plantSpaceOf(meta, eaveM, fences = []) {
+	const prisms = [];
+	const addPrism = (poly, y0, pad, skip) => {
+		let x0 = Infinity;
+		let x1 = -Infinity;
+		let z0 = Infinity;
+		let z1 = -Infinity;
+		for (const q of poly) {
+			x0 = Math.min(x0, q.x);
+			x1 = Math.max(x1, q.x);
+			z0 = Math.min(z0, q.y);
+			z1 = Math.max(z1, q.y);
+		}
+		prisms.push({
+			poly,
+			y0,
+			y1: Infinity,
+			pad,
+			skip,
+			x0: x0 - pad,
+			x1: x1 + pad,
+			z0: z0 - pad,
+			z1: z1 + pad
+		});
+	};
+	const levels = meta.outlines.slice().sort((a, b) => a.level - b.level);
+	const insideAny = (x, z, polys) => polys.some((pl) => pl.length >= 3 && nearestOnPolygon(x, z, pl).inside);
+	levels.forEach((o, i) => {
+		const upper = levels.slice(i + 1).flatMap((u) => u.polys);
+		const idx = meta.outlines.indexOf(o);
+		const top = meta.wallTop[idx] ?? meta.topY;
+		for (const poly of o.polys) {
+			if (poly.length < 3) continue;
+			addPrism(poly, i === 0 ? -Infinity : o.y - FLOOR_DEPTH, WALL_HALF);
+			const e = Math.max(0, eaveM);
+			addPrism(poly, top - .3 - e * .6, WALL_HALF + e + .1, upper.length ? (x, z) => {
+				const n = nearestOnPolygon(x, z, poly);
+				if (n.inside || n.d < 1e-6) return false;
+				const k = .3 / n.d;
+				return insideAny(n.px + (n.px - x) * k, n.pz + (n.pz - z) * k, upper);
+			} : void 0);
+		}
+	});
+	const lowest = levels[0]?.level ?? 1;
+	for (const ri of meta.rooms) {
+		if (ri.floor.level <= lowest || ri.poly.length < 3) continue;
+		const o = levels.find((l) => l.level === ri.floor.level);
+		const polys = o?.polys.filter((pl) => pl.length >= 3) ?? [];
+		const within = (x, z) => polys.some((pl) => {
+			const n = nearestOnPolygon(x, z, pl);
+			return n.inside || n.d < .02;
+		});
+		if (!(!!o && ri.floorY >= o.y - .01 && ri.poly.every((a, k) => {
+			const c = ri.poly[(k + 1) % ri.poly.length];
+			return [
+				0,
+				.25,
+				.5,
+				.75
+			].every((t) => within(a.x + (c.x - a.x) * t, a.y + (c.y - a.y) * t));
+		}))) addPrism(ri.poly, ri.floorY - FLOOR_DEPTH, WALL_HALF);
+	}
+	const ent = meta.entrance;
+	if (ent) {
+		const n = new THREE.Vector3(ent.outward.x, 0, ent.outward.z).normalize();
+		const u = new THREE.Vector3(-n.z, 0, n.x);
+		const hw = ent.width / 2 + .6;
+		const c = (a, d) => new THREE.Vector2(ent.pos.x + u.x * a + n.x * d, ent.pos.z + u.z * a + n.z * d);
+		addPrism([
+			c(-hw, -.2),
+			c(hw, -.2),
+			c(hw, 1.3),
+			c(-hw, 1.3)
+		], 2, .1);
+	}
+	const segs = [];
+	for (const f of new Set(meta.rooms.map((ri) => ri.floor))) {
+		const o = meta.outlines.find((x) => x.level === f.level);
+		if (!o) continue;
+		const top = meta.wallTop[meta.outlines.indexOf(o)] ?? meta.topY;
+		const polys = o.polys.filter((pl) => pl.length >= 3);
+		const sd = (x, z) => Math.min(Infinity, ...polys.map((pl) => {
+			const n = nearestOnPolygon(x, z, pl);
+			return n.inside ? -n.d : n.d;
+		}));
+		for (const w of f.walls) {
+			const ax = w.a.x * MM$1;
+			const az = w.a.y * MM$1;
+			const bx = w.b.x * MM$1;
+			const bz = w.b.y * MM$1;
+			if (Math.max(sd(ax, az), sd(bx, bz), sd((ax + bx) / 2, (az + bz) / 2)) < .05) continue;
+			segs.push({
+				ax,
+				az,
+				bx,
+				bz,
+				y0: f.level === lowest ? -Infinity : o.y - FLOOR_DEPTH,
+				y1: w.topMm != null ? o.y + Math.max(300, w.topMm) * MM$1 : top,
+				half: w.thickness * MM$1 / 2 + .03
+			});
+		}
+	}
+	const segDist = (ax, az, bx, bz, y0, y1, half, p) => {
+		const dx = bx - ax;
+		const dz = bz - az;
+		const L2 = dx * dx + dz * dz || 1;
+		const u = Math.max(0, Math.min(1, ((p.x - ax) * dx + (p.z - az) * dz) / L2));
+		const h = Math.hypot(p.x - ax - dx * u, p.z - az - dz * u) - half;
+		const v = Math.max(y0 - p.y, p.y - y1);
+		return h <= 0 && v <= 0 ? Math.max(h, v) : Math.hypot(Math.max(h, 0), Math.max(v, 0));
+	};
+	const prismDist = (pr, p) => {
+		const n = nearestOnPolygon(p.x, p.z, pr.poly);
+		const h = (n.inside ? -n.d : n.d) - pr.pad;
+		const v = Math.max(pr.y0 - p.y, p.y - pr.y1);
+		if (h <= 0 && v <= 0) return Math.max(h, v);
+		return Math.hypot(Math.max(h, 0), Math.max(v, 0));
+	};
+	const clearance = (p) => {
+		let d = Infinity;
+		for (const pr of prisms) {
+			if (pr.y0 - p.y >= d) continue;
+			if (Math.max(pr.x0 - p.x, p.x - pr.x1, pr.z0 - p.z, p.z - pr.z1) >= d) continue;
+			const e = prismDist(pr, p);
+			if (e >= d || pr.skip?.(p.x, p.z)) continue;
+			d = e;
+		}
+		for (const g of segs) d = Math.min(d, segDist(g.ax, g.az, g.bx, g.bz, g.y0, g.y1, g.half, p));
+		for (const f of fences) d = Math.min(d, segDist(f.a.x, f.a.z, f.b.x, f.b.z, -Infinity, f.top + .03, .12, p));
+		return d;
+	};
+	const q = new THREE.Vector3();
+	const away = (p) => {
+		const e = .06;
+		const gx = clearance(q.set(p.x + e, p.y, p.z)) - clearance(q.set(p.x - e, p.y, p.z));
+		const gz = clearance(q.set(p.x, p.y, p.z + e)) - clearance(q.set(p.x, p.y, p.z - e));
+		const g = new THREE.Vector3(gx, 0, gz);
+		return g.lengthSq() < 1e-10 ? g.set(0, 0, 0) : g.normalize();
+	};
+	const ceilingAt = (x, z, pad = 0) => {
+		let y = Infinity;
+		for (const pr of prisms) {
+			if (pr.skip?.(x, z)) continue;
+			const n = nearestOnPolygon(x, z, pr.poly);
+			if ((n.inside ? -n.d : n.d) - pr.pad - pad > 0) continue;
+			y = Math.min(y, pr.y0 === -Infinity ? 0 : pr.y0);
+		}
+		return y;
+	};
+	const ground = levels[0]?.polys.filter((pl) => pl.length >= 3) ?? [];
+	const wallDistance = (x, z) => {
+		let d = Infinity;
+		for (const pl of ground) {
+			const n = nearestOnPolygon(x, z, pl);
+			d = Math.min(d, n.inside ? -n.d : n.d);
+		}
+		return d;
+	};
+	return {
+		clearance,
+		away,
+		ceilingAt,
+		wallDistance
+	};
+}
+//#endregion
 //#region src/scene/landscape.ts
 /**
 * 外構・敷地の自動生成
@@ -43642,6 +43861,10 @@ function primaryRoad(site, entranceOutward, bbox) {
 	};
 	return site.roads.slice().sort((a, b) => score(b) - score(a))[0];
 }
+/** 株立ちの幹を、壁の面から離す最小の距離 (m) */
+var TRUNK_CLEAR = .6;
+/** 壁の前に植える株立ちの、壁芯からの距離 (m)。御社の決まり: 壁から 1m 以内 */
+var WALL_TREE_OFFSET = .85;
 /** 建物モデルから、外構に渡す「図面の記号の車・植栽」と「手で置いた物」をまとめる（3D と平面図で同じ） */
 function planExteriorOf(model) {
 	const ex0 = model.floors.find((f) => f.exterior)?.exterior;
@@ -43670,7 +43893,17 @@ function planExteriorOf(model) {
 function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 	const mb = new MeshBuilder();
 	const walls = new MeshBuilder();
-	const trees = new MeshBuilder();
+	const props = [];
+	const plants = [];
+	/** 高さのある添景 1 つ分の入れ物（a〜b の線に沿う物。厚みは pad） */
+	const propAt = (a, c, y0, y1, pad = .15) => {
+		const pm = new MeshBuilder();
+		props.push({
+			box: new THREE.Box3(V(Math.min(a.x, c.x) - pad, y0, Math.min(a.z, c.z) - pad), V(Math.max(a.x, c.x) + pad, y1, Math.max(a.z, c.z) + pad)),
+			mb: pm
+		});
+		return pm;
+	};
 	const plan = {
 		trees: [],
 		shrubs: [],
@@ -43942,17 +44175,21 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 		V(max.x, gy, max.y),
 		V(max.x, gy, min.y)
 	], V(0, 1, 0), V(1, 0, 0), V(0, 0, 1), groundHoles);
-	function shrub(p, s) {
-		if (!spotOk(p, s * .5)) return;
+	const treeJobs = [];
+	const shrubJobs = [];
+	/** 低木（葉カードの小さな塊）。exact = 図面・手で決めた位置（空き地の判定をしない） */
+	function shrub(p, s, exact = false, clip) {
+		if (!exact && !spotOk(p, s * .5)) return;
 		plan.shrubs.push({
 			x: p.x,
 			z: p.z,
 			r: s * .75
 		});
-		for (let i = 0; i < 7; i++) {
-			const off = V((rnd() - .5) * s * 1.4, s * (.35 + rnd() * .5), (rnd() - .5) * s * 1.4);
-			trees.card("l.leafCardDark", p.clone().setY(0).add(off), s * (1 + rnd() * .5), new THREE.Euler(rnd() * Math.PI, rnd() * Math.PI, rnd() * Math.PI));
-		}
+		shrubJobs.push({
+			p: p.clone().setY(0),
+			s,
+			clip
+		});
 	}
 	/** 植栽を置ける位置か: 敷地の内側（形が分かれば）、建物・駐車場・アプローチに重ならない */
 	function spotOk(p, r) {
@@ -43989,16 +44226,17 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 			top: baseY + 1.74
 		});
 		const mid = a.clone().add(c).multiplyScalar(.5);
-		mb.box("l.block", mid.clone().setY(baseY), dir, L, .5, .15);
+		const pm = propAt(a, c, baseY, baseY + 1.74);
+		pm.box("l.block", mid.clone().setY(baseY), dir, L, .5, .15);
 		const pitch = .09;
 		const n = Math.max(1, Math.floor((L - .03) / pitch));
 		const off = (L - n * pitch) / 2;
 		for (let i = 0; i < n; i++) {
 			const p = a.clone().addScaledVector(dir, off + (i + .5) * pitch).setY(baseY + .5);
-			mb.box("l.fenceWood", p, dir, .06, 1.2, .03);
+			pm.box("l.fenceWood", p, dir, .06, 1.2, .03);
 		}
-		mb.box("l.fenceWood", mid.clone().setY(baseY + 1.7), dir, L, .04, .09);
-		mb.box("l.fenceWood", mid.clone().setY(baseY + 1.06), dir, L, .045, .03);
+		pm.box("l.fenceWood", mid.clone().setY(baseY + 1.7), dir, L, .04, .09);
+		pm.box("l.fenceWood", mid.clone().setY(baseY + 1.06), dir, L, .045, .03);
 	}
 	/** 庭の目隠しの白い塗り壁の塀（高さ 1.9m・厚さ 150）。天端に薄い笠木 */
 	function gardenWall(a, c) {
@@ -44007,8 +44245,9 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 		if (L < .3) return;
 		dir.normalize();
 		const mid = a.clone().add(c).multiplyScalar(.5);
-		mb.box("l.gardenWall", mid.clone().setY(0), dir, L + .15, GARDEN_WALL_H, .15);
-		mb.box("l.gardenWallCap", mid.clone().setY(GARDEN_WALL_H), dir, L + .19, .03, .19);
+		const pm = propAt(a, c, 0, 1.93);
+		pm.box("l.gardenWall", mid.clone().setY(0), dir, L + .15, GARDEN_WALL_H, .15);
+		pm.box("l.gardenWallCap", mid.clone().setY(GARDEN_WALL_H), dir, L + .19, .03, .19);
 		fences.push({
 			a: a.clone(),
 			b: c.clone(),
@@ -44057,7 +44296,20 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 			else mb.box("l.block", mid.clone().setY(baseY), dir, L, .4, .12);
 		} else if (fenceType === "hedge") {
 			const n = Math.max(1, Math.floor(L / .9));
-			for (let i = 0; i < n; i++) shrub(a.clone().addScaledVector(dir, (i + .5) * (L / n)), .6);
+			const pm = propAt(a, c, baseY, baseY + 1.1, .6);
+			for (let i = 0; i < n; i++) {
+				const p = a.clone().addScaledVector(dir, (i + .5) * (L / n));
+				if (!spotOk(p, .3)) continue;
+				plan.shrubs.push({
+					x: p.x,
+					z: p.z,
+					r: .45
+				});
+				for (let k = 0; k < 7; k++) {
+					const off = V((rnd() - .5) * .84, .6 * (.35 + rnd() * .5), (rnd() - .5) * .84);
+					pm.card("l.leafCardDark", p.clone().setY(0).add(off), .6 * (1 + rnd() * .5), new THREE.Euler(rnd() * Math.PI, rnd() * Math.PI, rnd() * Math.PI));
+				}
+			}
 		}
 	}
 	/** 点が多角形（x, y = ワールドの x, z）の内側で、縁から m 以上離れているか */
@@ -44083,74 +44335,119 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 	const isCourtRoom = (ri) => ri.room.type === "void" || ri.room.type === "balcony" && /中庭|坪庭|パティオ|ライトコート/.test(ri.room.name);
 	/** 1 階の部屋のうち、点を含むもの */
 	const roomAt = (q) => meta.rooms.find((ri) => ri.floor.level === 1 && ri.poly.length >= 3 && insideInset(q, ri.poly, 0));
+	const eaveM = Math.max(0, opts.eavesMm ?? style.roof.eaves) / 1e3;
+	const space = plantSpaceOf(meta, eaveM, fences);
+	const fitOn = !globalThis.__NO_PLANT_FIT;
+	/** 敷地の内側か（形が分かれば、その形の中） */
+	const inSite = (q, r = 0) => {
+		if (q.x - r < min.x || q.x + r > max.x || q.z - r < min.y || q.z + r > max.y) return false;
+		if (poly && poly.length >= 3) {
+			let inside = false;
+			for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+				const a = poly[i];
+				const c = poly[j];
+				if (a.z > q.z !== c.z > q.z && q.x < (c.x - a.x) * (q.z - a.z) / (c.z - a.z) + a.x) inside = !inside;
+			}
+			if (!inside) return false;
+		}
+		return true;
+	};
+	/** 舗装（駐車場・アプローチ・デッキ）の上か（r だけ広げて見る） */
+	const onPaving = (q, r = 0) => plan.paving.some((pv) => {
+		const xs = pv.pts.map((t) => t.x);
+		const zs = pv.pts.map((t) => t.z);
+		return q.x > Math.min(...xs) - r && q.x < Math.max(...xs) + r && q.z > Math.min(...zs) - r && q.z < Math.max(...zs) + r;
+	});
 	/**
-	* clip: 中庭の多角形。中庭の木は枝・葉を中庭の内側（壁から 15cm）に収める。
-	* 以前は図面の記号の大きさのまま植えていて、樹冠が中庭の壁を突き抜け、外から壁に葉が浮いて見えていた
+	* 上の階・バルコニーの下の奥か（張り出しの先端から UNDER_DEEP より内側）。雨も日も当たらないので、木も低木も植えない。
+	* 図面でここに丸が描かれていても、植栽ではないことが多い（車庫の車の印など）
 	*/
-	const addTree = (p0, h, kind, exact = false, clip) => {
+	const deepUnder = (q) => fitOn && space.ceilingAt(q.x, q.z, -1) < Infinity;
+	/**
+	* 木を 1 本植える（位置と高さをここで決め、形は最後に作る）。
+	* exact = 図面・庭のしつらえで決めた位置。clip = 中庭の多角形（中庭の木は、枝・葉を中庭の内側に収める）。
+	* 建築の決まり:
+	*  - 幹は壁の面から TRUNK_CLEAR 以上離す（足りなければ、壁から離れる向きへ寄せる。hold = 手で置いた木は動かさない）
+	*  - 真上に上の階・バルコニー・軒・庇がある所（雨も日も当たらない）には高い木を立てない。低木にする
+	*  - 枝・葉は、壁・窓・軒・屋根・塀に当たらない向きへ伸ばす（growTree）
+	*/
+	const addTree = (p0, h, kind, exact = false, clip, hold = false) => {
 		const r0 = h * .22;
 		const siteC = V((min.x + max.x) / 2, 0, (min.y + max.y) / 2);
-		let p = exact ? p0.clone() : null;
+		let p = exact ? p0.clone().setY(0) : null;
 		for (let k = 0; k <= 6 && !p; k++) {
 			const q = p0.clone().lerp(siteC, k * .12);
 			if (spotOk(q, r0)) p = q;
 		}
-		if (!p) return;
-		plan.trees.push({
+		if (!p) return false;
+		if (!clip && !hold && !globalThis.__NO_PLANT_FIT) {
+			const chest = (q) => space.clearance(V(q.x, 1.2, q.z));
+			let c = chest(p);
+			for (let k = 0; k < 3 && c < .6; k++) {
+				const aw = space.away(V(p.x, 1.2, p.z));
+				if (aw.lengthSq() === 0) break;
+				const q = p.clone().addScaledVector(aw, TRUNK_CLEAR - c + .03);
+				if (!inSite(q, .1)) break;
+				p = q;
+				c = chest(p);
+			}
+			if (c < .25) return false;
+			const ceil = space.ceilingAt(p.x, p.z, .25);
+			if (ceil <= .5) return false;
+			if (ceil < h + .3) {
+				const aw = space.away(V(p.x, ceil + .3, p.z));
+				let moved = false;
+				if (aw.lengthSq() > 0) for (const d of [
+					.3,
+					.6,
+					.9,
+					1.2
+				]) {
+					const q = p.clone().addScaledVector(aw, d);
+					if (space.ceilingAt(q.x, q.z, .25) < h + .3 || !inSite(q, .1) || onPaving(q, .1) || chest(q) < .6) continue;
+					p = q;
+					moved = true;
+					break;
+				}
+				if (!moved) {
+					if (ceil - .3 >= 2 && space.ceilingAt(p.x, p.z, -.6) === Infinity) h = ceil - .3;
+					else {
+						if (!deepUnder(p)) shrub(p, Math.min(.5, Math.max(.3, h * .12)), true);
+						return false;
+					}
+				}
+			}
+		}
+		const mark = {
 			x: p.x,
 			z: p.z,
 			r: h * (kind === "modern" ? .26 : .3)
+		};
+		plan.trees.push(mark);
+		treeJobs.push({
+			p,
+			h,
+			kind,
+			clip,
+			mark
 		});
-		const airy = kind !== "japanese";
-		const leafKey = airy ? "l.leafSpray" : "l.leafCardDark";
-		const up = V(0, 1, 0);
-		const turn = (d, minA, maxA) => {
-			const ax = new THREE.Vector3().crossVectors(d, Math.abs(d.y) < .95 ? up : V(1, 0, 0)).normalize();
-			ax.applyAxisAngle(d, rnd() * Math.PI * 2);
-			return d.clone().applyAxisAngle(ax, minA + rnd() * (maxA - minA)).lerp(up, .15).normalize();
-		};
-		const leaves = (a, b, sz) => {
-			const n = airy ? 2 : 4;
-			for (let i = 0; i < n; i++) {
-				const q = a.clone().lerp(b, .35 + .65 * rnd()).add(V((rnd() - .5) * .12, (rnd() - .5) * .08, (rnd() - .5) * .12));
-				if (clip && !insideInset(q, clip, .15 + sz * .45)) continue;
-				trees.card(leafKey, q, sz * (.75 + rnd() * .5), new THREE.Euler((rnd() - .5) * 1.6, rnd() * Math.PI * 2, (rnd() - .5) * 1.6));
-			}
-		};
-		const leafSize = Math.max(.34, h * (airy ? .1 : .125));
-		const grow = (a, dir, len, r, level) => {
-			const b = a.clone().addScaledVector(dir, len);
-			if (clip && !insideInset(b, clip, .15)) return;
-			trees.tube("l.trunk", a, b, r, r * .72);
-			if (level >= 3) {
-				leaves(a, b, leafSize);
-				return;
-			}
-			const nChild = airy ? level <= 1 ? 2 : 1 : level === 0 ? 3 : 2;
-			for (let i = 0; i < nChild; i++) {
-				const t = (airy ? .42 : .5) + (airy ? .5 : .45) * (i + rnd() * .6) / nChild;
-				grow(a.clone().lerp(b, t), turn(dir, airy ? .38 : .45, airy ? .75 : .85), len * ((airy ? .58 : .5) + rnd() * .15), r * .55, level + 1);
-			}
-			grow(b, turn(dir, .05, .25), len * ((airy ? .6 : .55) + rnd() * .1), r * .7, level + 1);
-			if (level >= 2) leaves(a, b, leafSize * .9);
-		};
-		const stems = kind === "modern" ? 4 : kind === "natural" ? 3 : 1;
-		for (let i = 0; i < stems; i++) {
-			const az = i / stems * Math.PI * 2 + rnd() * .8;
-			const lean = stems > 1 ? .14 + rnd() * .16 : .04;
-			const d0 = V(Math.cos(az) * lean, 1, Math.sin(az) * lean).normalize();
-			const base = p.clone().setY(0).add(V(Math.cos(az) * .06, 0, Math.sin(az) * .06));
-			const r0 = (stems > 1 ? .032 : .08) * (h / 4);
-			grow(base, d0, h * (.42 + rnd() * .08), r0, 0);
-		}
+		return true;
 	};
 	const kind = style.landscape.trees;
-	const drawn = planExt?.trees ?? [];
-	for (const t of drawn) {
+	const drawnAll = planExt?.trees ?? [];
+	const smallAsShrub = !globalThis.__NO_PLANT_FIT;
+	/** 図面の木のうち、木として植えるもの（低木を除く） */
+	const drawn = [];
+	for (const t of drawnAll) {
 		const p = V(t.x, 0, t.z);
 		const ri = roomAt(p);
 		let h = Math.min(5.5, Math.max(2.2, t.r * 4.5));
 		if (ri && !isCourtRoom(ri)) continue;
+		if (smallAsShrub && t.r < .45) {
+			if (ri || space.clearance(V(p.x, .3, p.z)) > .05 && !deepUnder(p)) shrub(p, Math.min(.5, Math.max(.28, t.r / .75)), true, ri?.poly);
+			continue;
+		}
+		drawn.push(t);
 		if (ri) {
 			let area = 0;
 			for (let i = 0, j = ri.poly.length - 1; i < ri.poly.length; j = i++) area += ri.poly[j].x * ri.poly[i].y - ri.poly[i].x * ri.poly[j].y;
@@ -44158,6 +44455,8 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 		}
 		addTree(p, h, kind, true, ri?.poly);
 	}
+	/** 図面の木のうち、木として植わった本数（上の階の下に描かれて低木にしたものは数えない） */
+	const drawnTrees = plan.trees.length;
 	for (const ri of meta.rooms) {
 		if (!isCourtRoom(ri) || ri.floor.level !== 1 || ri.poly.length < 3) continue;
 		let area = 0;
@@ -44172,19 +44471,8 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 		shrub(c.clone().add(V(-off, 0, off * .8)), .3);
 		if (area >= 8) shrub(c.clone().add(V(off * 1.3, 0, off * 1.1)), .25);
 	}
-	if (ent && drawn.length < 2) {
-		const cornerAlong = parkSign > 0 ? alongMin + 1.3 : alongMax - 1.3;
-		addTree(toWorld(Math.abs(cornerAlong - entAlong) > 1.8 ? cornerAlong : entAlong - 2.2 * parkSign, depthB - 1.1, 0), 4.2, kind);
-		shrub(toWorld(entAlong + 1 * -parkSign, depthB - .5, 0), .35);
-		shrub(toWorld(entAlong + 2.2 * -parkSign, depthB - .6, 0), .4);
-	}
-	const backCenter = road.clone().multiplyScalar(-1);
-	const bpos = V(cx, 0, cz).addScaledVector(backCenter, (road.x !== 0 ? max.x - min.x : max.y - min.y) / 2 - .9);
-	if (drawn.length < 2) {
-		addTree(bpos.clone().addScaledVector(along, (alongMax - alongMin) * .35), 3.6, kind);
-		addTree(bpos.clone().addScaledVector(along, -(alongMax - alongMin) * .38), 3, kind);
-	}
-	for (let i = 0; i < 5; i++) shrub(bpos.clone().addScaledVector(along, (rnd() - .5) * (alongMax - alongMin) * .8), .3 + rnd() * .2);
+	/** 元の振る舞いに戻すスイッチ: 株立ちを壁の前に寄せず、敷地の角・裏の境界・空いている所に植える */
+	const oldPlacing = !!globalThis.__NO_TASTE_TREES;
 	if (!globalThis.__NO_GARDEN_COURT) {
 		const LIVING = /* @__PURE__ */ new Set([
 			"ldk",
@@ -44249,7 +44537,7 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 			const at = (u, v, y) => uAx.clone().multiplyScalar(u).addScaledVector(n, d + v).setY(y);
 			const u0 = bestG.u0 - .35;
 			const u1 = bestG.u1 + .35;
-			const deckD = Math.min(1.8, room - .5);
+			const deckD0 = Math.min(1.8, room - .5);
 			const rect = (v0, v1, a0, a1, y) => [
 				at(a0, v0, y),
 				at(a1, v0, y),
@@ -44265,13 +44553,18 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 					return Math.min(...xs) < Math.max(...px) && Math.max(...xs) > Math.min(...px) && Math.min(...zs) < Math.max(...pz) && Math.max(...zs) > Math.min(...pz);
 				});
 			};
-			if (deckD >= 1.2 && free(rect(.02, deckD, u0, u1, 0))) {
-				const top = fy - .03;
-				mb.box("l.deck", at((u0 + u1) / 2, .02 + deckD / 2, 0), uAx, u1 - u0, top, deckD - .02);
-				plan.paving.push({
-					key: "l.deck",
-					pts: rect(.02, deckD, u0, u1, 0)
-				});
+			if (deckD0 >= 1.2 && free(rect(.02, deckD0, u0, u1, 0))) {
+				const dr = rectOfPts(rect(.02, deckD0, u0, u1, 0));
+				const planted = !globalThis.__NO_PLANT_BED && drawnAll.some((t) => t.x > dr.x0 - .3 && t.x < dr.x1 + .3 && t.z > dr.z0 - .3 && t.z < dr.z1 + .3 && !roomAt(V(t.x, 0, t.z)));
+				const deckD = deckD0;
+				if (!planted) {
+					const top = fy - .03;
+					mb.box("l.deck", at((u0 + u1) / 2, .02 + deckD / 2, 0), uAx, u1 - u0, top, deckD - .02);
+					plan.paving.push({
+						key: "l.deck",
+						pts: rect(.02, deckD, u0, u1, 0)
+					});
+				} else mb.polygon("l.lawn", rect(.02, deckD, u0, u1, .02), V(0, 1, 0), V(1, 0, 0), V(0, 0, 1));
 				glRects.push(rectOfPts(rect(.02, deckD, u0, u1, 0)));
 				const lawnRest = room - deckD - .4;
 				const lawnD = lawnRest <= 5.5 ? lawnRest : 3.2;
@@ -44284,9 +44577,12 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 						mb.polygon("l.lawn", pl, V(0, 1, 0), V(1, 0, 0), V(0, 0, 1));
 						glRects.push(rectOfPts(pl));
 						const span = u1 - u0;
-						addTree(at(u0 + span * .24, deckD + Math.min(1.3, lawnD * .5), 0), 3.8, kind, true);
-						if (span >= 4) addTree(at(u0 + span * .8, deckD + Math.min(2.2, lawnD * .75), 0), 3.2, kind, true);
-						for (const [fu, fv, sz] of [
+						const nearDrawn = (q) => drawn.some((t) => Math.hypot(t.x - q.x, t.z - q.z) < 3);
+						const t1 = at(u0 + span * .24, deckD + Math.min(1.3, lawnD * .5), 0);
+						if (!nearDrawn(t1)) addTree(t1, 3.8, kind, true);
+						const t2 = at(u0 + span * .8, deckD + Math.min(2.2, lawnD * .75), 0);
+						if (span >= 4 && !nearDrawn(t2)) addTree(t2, 3.2, kind, true);
+						if (oldPlacing) for (const [fu, fv, sz] of [
 							[
 								.42,
 								.5,
@@ -44331,46 +44627,146 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 			}
 		}
 	}
-	for (let guard = 0; plan.trees.length < 3 && guard < 3; guard++) {
-		let best = null;
-		for (let x = min.x + 1; x <= max.x - 1; x += .5) for (let z = min.y + 1; z <= max.y - 1; z += .5) {
-			const p = V(x, 0, z);
-			if (!spotOk(p, 1)) continue;
-			const dB = Math.max(b.min.x - x, x - b.max.x, b.min.z - z, z - b.max.z, 0);
-			const dT = Math.min(99, ...plan.trees.map((t) => Math.hypot(t.x - x, t.z - z)));
-			const front = (x - (b.min.x + b.max.x) / 2) * road.x + (z - (b.min.z + b.max.z) / 2) * road.z > (road.x !== 0 ? (b.max.x - b.min.x) / 2 : (b.max.z - b.min.z) / 2);
-			const score = -Math.abs(dB - 2.2) + Math.min(dT, 6) * .8 - (front ? 4 : 0);
-			if (!best || score > best.score) best = {
-				p,
-				score
-			};
+	if (oldPlacing) {
+		if (ent && drawn.length < 2) {
+			const cornerAlong = parkSign > 0 ? alongMin + 1.3 : alongMax - 1.3;
+			addTree(toWorld(Math.abs(cornerAlong - entAlong) > 1.8 ? cornerAlong : entAlong - 2.2 * parkSign, depthB - 1.1, 0), 4.2, kind);
+			shrub(toWorld(entAlong + 1 * -parkSign, depthB - .5, 0), .35);
+			shrub(toWorld(entAlong + 2.2 * -parkSign, depthB - .6, 0), .4);
 		}
-		if (!best) break;
-		const n0 = plan.trees.length;
-		addTree(best.p, 3.4 + rnd() * .8, kind);
-		if (plan.trees.length === n0) break;
-		shrub(best.p.clone().add(V(.9, 0, .5)), .35);
+		const bpos = V(cx, 0, cz).addScaledVector(road, -((road.x !== 0 ? max.x - min.x : max.y - min.y) / 2 - .9));
+		if (drawn.length < 2) {
+			addTree(bpos.clone().addScaledVector(along, (alongMax - alongMin) * .35), 3.6, kind);
+			addTree(bpos.clone().addScaledVector(along, -(alongMax - alongMin) * .38), 3, kind);
+		}
+		for (let i = 0; i < 5; i++) shrub(bpos.clone().addScaledVector(along, (rnd() - .5) * (alongMax - alongMin) * .8), .3 + rnd() * .2);
+		for (let guard = 0; plan.trees.length < 3 && guard < 3; guard++) {
+			let best = null;
+			for (let x = min.x + 1; x <= max.x - 1; x += .5) for (let z = min.y + 1; z <= max.y - 1; z += .5) {
+				const q = V(x, 0, z);
+				if (!spotOk(q, 1)) continue;
+				const dB = Math.max(b.min.x - x, x - b.max.x, b.min.z - z, z - b.max.z, 0);
+				const dT = Math.min(99, ...plan.trees.map((t) => Math.hypot(t.x - x, t.z - z)));
+				const front = (x - (b.min.x + b.max.x) / 2) * road.x + (z - (b.min.z + b.max.z) / 2) * road.z > (road.x !== 0 ? (b.max.x - b.min.x) / 2 : (b.max.z - b.min.z) / 2);
+				const score = -Math.abs(dB - 2.2) + Math.min(dT, 6) * .8 - (front ? 4 : 0);
+				if (!best || score > best.score) best = {
+					p: q,
+					score
+				};
+			}
+			if (!best || !addTree(best.p, 3.4 + rnd() * .8, kind)) break;
+			shrub(best.p.clone().add(V(.9, 0, .5)), .35);
+		}
+	} else if (drawnTrees < 2) {
+		const lowest = Math.min(...meta.outlines.map((o) => o.level));
+		const ground = meta.outlines.find((o) => o.level === lowest)?.polys.filter((pl) => pl.length >= 3) ?? [];
+		const offset = Math.max(WALL_TREE_OFFSET, .11 + eaveM + .1 + .3);
+		const bc = V((b.min.x + b.max.x) / 2, 0, (b.min.z + b.max.z) / 2);
+		const cands = [];
+		let faceId = 0;
+		for (const pl of ground) {
+			let area2 = 0;
+			for (let i = 0, j = pl.length - 1; i < pl.length; j = i++) area2 += pl[j].x * pl[i].y - pl[i].x * pl[j].y;
+			const sgnA = area2 > 0 ? 1 : -1;
+			for (let i = 0; i < pl.length; i++) {
+				faceId++;
+				const A = pl[i];
+				const B = pl[(i + 1) % pl.length];
+				const len = A.distanceTo(B);
+				if (len < 1.8) continue;
+				const u = V((B.x - A.x) / len, 0, (B.y - A.y) / len);
+				const n = V(u.z * sgnA, 0, -u.x * sgnA);
+				const at = (t, d) => V(A.x + u.x * t + n.x * d, 0, A.y + u.z * t + n.z * d);
+				const tOf = (q) => (q.x - A.x) * u.x + (q.z - A.y) * u.z;
+				const dOf = (q) => (q.x - A.x) * n.x + (q.z - A.y) * n.z;
+				const blocked = [];
+				const upper = [];
+				for (const sh of meta.sashes) {
+					const ts = sh.corners.map(tOf);
+					if (Math.abs(dOf(sh.corners[0])) > .4 || Math.abs(sh.outN.x * n.x + sh.outN.z * n.z) < .7) continue;
+					(sh.level === lowest ? blocked : upper).push([Math.min(...ts) - (sh.level === lowest ? .6 : .3), Math.max(...ts) + (sh.level === lowest ? .6 : .3)]);
+				}
+				for (const d of meta.doors) {
+					if (d.level !== lowest || Math.abs(dOf(d.origin)) > .4) continue;
+					blocked.push([tOf(d.origin) - d.width - .3, tOf(d.origin) + d.width + .3]);
+				}
+				let entT = null;
+				if (ent && Math.abs(dOf(ent.pos)) < .5 && ent.outward.x * n.x + ent.outward.z * n.z > .7) {
+					entT = tOf(ent.pos);
+					blocked.push([entT - ent.width / 2 - 1.8, entT + ent.width / 2 + 1.8]);
+				}
+				const roadFace = n.dot(road) > .7;
+				for (const [s0, s1] of subtractIntervals([0, len], blocked)) {
+					if (s1 - s0 < 1.2) continue;
+					for (let t = s0 + .6; t <= s1 - .6 + 1e-6; t += .3) {
+						const q = at(t, offset);
+						if (!inSite(q, .3) || onPaving(q, .35)) continue;
+						const ceil = space.ceilingAt(q.x, q.z, .25);
+						if (space.clearance(V(q.x, 1.2, q.z)) < .58 || ceil < 3.7) continue;
+						if (ent) {
+							const e = q.clone().sub(V(ent.pos.x, 0, ent.pos.z));
+							const out = e.dot(V(ent.outward.x, 0, ent.outward.z));
+							const lat = Math.abs(e.dot(V(-ent.outward.z, 0, ent.outward.x)));
+							if (out > -.2 && lat < ent.width / 2 + .9) continue;
+						}
+						let score = Math.min(s1 - s0, 6) * .3;
+						if (roadFace) score += 3;
+						if (entT != null && Math.abs(t - entT) < ent.width / 2 + 4) score += 3;
+						else if (ent && q.distanceTo(V(ent.pos.x, 0, ent.pos.z)) < 4) score += 1.5;
+						const concave = (k) => {
+							const P0 = pl[(k - 1 + pl.length) % pl.length];
+							const P1 = pl[k];
+							const P2 = pl[(k + 1) % pl.length];
+							return ((P1.x - P0.x) * (P2.y - P1.y) - (P1.y - P0.y) * (P2.x - P1.x)) * sgnA < -1e-6;
+						};
+						if (t < 1.6 && concave(i) || len - t < 1.6 && concave((i + 1) % pl.length)) score += 1.5;
+						if (upper.some(([w0, w1]) => t > w0 - .4 && t < w1 + .4)) score -= 2;
+						const e = q.clone().sub(bc);
+						const lat = Math.abs(e.x * -n.z + e.z * n.x);
+						const half = Math.abs(n.x) > Math.abs(n.z) ? (b.max.z - b.min.z) / 2 : (b.max.x - b.min.x) / 2;
+						score += 1.5 * Math.min(1, lat / Math.max(1, half));
+						cands.push({
+							p: q,
+							score,
+							face: faceId,
+							hMax: ceil - .3,
+							front: roadFace || !!ent && q.distanceTo(V(ent.pos.x, 0, ent.pos.z)) < 5
+						});
+					}
+				}
+			}
+		}
+		const usedFaces = /* @__PURE__ */ new Set();
+		/** いちばん点の高い候補を 1 本植える。すでに植えた木から 3.5m 以上離す。同じ面に 2 本目は減点（1 本ずつ別の面に） */
+		const plantBest = (pool, h) => {
+			let best = null;
+			for (const c of pool) {
+				if (plan.trees.some((t) => Math.hypot(t.x - c.p.x, t.z - c.p.z) < 3.5)) continue;
+				const sc = c.score - (usedFaces.has(c.face) ? 2.5 : 0);
+				if (!best || sc > best.score - (usedFaces.has(best.face) ? 2.5 : 0)) best = c;
+			}
+			if (!best) return false;
+			cands.splice(cands.indexOf(best), 1);
+			if (addTree(best.p, Math.min(h, best.hMax), kind, true)) usedFaces.add(best.face);
+			return true;
+		};
+		if (!(ent ? plan.trees.some((t) => Math.hypot(t.x - ent.pos.x, t.z - ent.pos.z) < 5) : plan.trees.length > 0) && plan.trees.length < 4) plantBest(cands.filter((c) => c.front), 4.2);
+		while (plan.trees.length < 3 && plantBest(cands, plan.trees.length === 0 ? 4.2 : 3.4 + plan.trees.length * 37 % 5 * .1));
 	}
 	for (const it of planExt?.items ?? []) {
 		const p = V(it.x / 1e3, 0, it.y / 1e3);
+		const court = roomAt(p);
+		const clip = fitOn && court && isCourtRoom(court) ? court.poly : void 0;
 		if (it.kind === "tree") {
-			addTree(p, Math.min(7, Math.max(1.8, it.h ?? 3.6)), kind, true);
+			addTree(p, Math.min(7, Math.max(1.8, it.h ?? 3.6)), kind, true, clip, true);
 			continue;
 		}
 		if (it.kind === "shrub") {
-			plan.shrubs.push({
-				x: p.x,
-				z: p.z,
-				r: .45
-			});
-			for (let i = 0; i < 7; i++) {
-				const off = V((rnd() - .5) * .8, .6 * (.35 + rnd() * .5), (rnd() - .5) * .8);
-				trees.card("l.leafCardDark", p.clone().add(off), .6 * (1 + rnd() * .5), new THREE.Euler(rnd() * Math.PI, rnd() * Math.PI, rnd() * Math.PI));
-			}
+			shrub(p, .6, true, clip);
 			continue;
 		}
-		buildExteriorObject(mb, it);
 		const fp = exteriorFootprint(it);
+		buildExteriorObject(propAt(p, p, 0, 3, Math.hypot(fp.w, fp.d) / 2), it);
 		if (it.kind === "car") plan.cars.push({
 			x: p.x,
 			z: p.z,
@@ -44385,6 +44781,310 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 			w: fp.w,
 			d: fp.d
 		});
+	}
+	const fit = !globalThis.__NO_PLANT_FIT;
+	/** 植栽ごとの乱数（位置で決める。ほかの木を足し引きしても、この木の形は変わらない） */
+	const rndAt = (q) => mulberry32(Math.round(q.x * 100) * 73856093 ^ Math.round(q.z * 100) * 19349663 ^ 1540483477);
+	/**
+	* 葉のカードを 1 枚置く。建物・塀に当たるなら、離れる向きへ寄せる。それでも当たるなら置かない。
+	* カードは向きがばらばらの正方形なので、中心から対角線の半分（一辺 × 0.71）まで届く
+	*/
+	const leafCard = (out, key, q, size, rot, clip) => {
+		if (clip) {
+			if (!insideInset(q, clip, .15 + size * .45)) return false;
+		} else if (fit) {
+			const need = size * .71 + .04;
+			const c = space.clearance(q);
+			if (c < need) {
+				q = q.clone().addScaledVector(space.away(q), need - c + .02);
+				if (space.clearance(q) < need) return false;
+			}
+		}
+		out.card(key, q, size, rot);
+		return true;
+	};
+	/** 低木・下草・景石を置ける足もとか（建物・塀に当たらない、敷地の中、舗装の上でない） */
+	const footOk = (q, r, clip, pit) => {
+		if (clip) return insideInset(q, clip, r + .1);
+		if (space.clearance(V(q.x, .15, q.z)) < r + .03 || !inSite(q, r)) return false;
+		return pit ? pit.has(q, r + .04) : !onPaving(q, r);
+	};
+	/**
+	* 木の足もとが地盤の高さの舗装（駐車場・アプローチ。デッキは除く）なら、植え枡の形を返す。
+	* 幹のまわり 1.6m 角まで。壁・ポーチ・塀・敷地の際に当たらない、いちばん広い四角（辺は敷地の縦横に平行）
+	*/
+	const pitOf = (p) => {
+		if (globalThis.__NO_PLANT_PIT || !fit) return null;
+		if (!plan.paving.some((pv) => pv.key !== "l.deck" && insideInset(p, pv.pts.map((q) => new THREE.Vector2(q.x, q.z)), 0))) return null;
+		const bad = (x, z) => {
+			const q = V(x, .15, z);
+			return space.clearance(q) < .015 || !inSite(q, .02);
+		};
+		const N = 4;
+		const STEP = .2;
+		const free = [];
+		for (let i = -4; i <= N; i++) {
+			const row = [];
+			for (let j = -4; j <= N; j++) row.push(!bad(p.x + i * STEP, p.z + j * STEP));
+			free.push(row);
+		}
+		let best = null;
+		for (let i0 = -4; i0 <= -1; i0++) for (let i1 = 1; i1 <= N; i1++) for (let j0 = -4; j0 <= -1; j0++) for (let j1 = 1; j1 <= N; j1++) {
+			const area = (i1 - i0) * (j1 - j0);
+			if (best && area <= best.area) continue;
+			let ok = true;
+			for (let i = i0; i <= i1 && ok; i++) for (let j = j0; j <= j1 && ok; j++) ok = free[i + N][j + N];
+			if (ok) best = {
+				i0,
+				i1,
+				j0,
+				j1,
+				area
+			};
+		}
+		if (!best || best.i1 - best.i0 < 4 || best.j1 - best.j0 < 4) return null;
+		let x0 = p.x + best.i0 * STEP;
+		let x1 = p.x + best.i1 * STEP;
+		let z0 = p.z + best.j0 * STEP;
+		let z1 = p.z + best.j1 * STEP;
+		for (const e of [
+			.15,
+			.1,
+			.05
+		]) {
+			if (x0 > p.x - N * STEP && !bad(x0 - e, z0) && !bad(x0 - e, z1) && !bad(x0 - e, p.z)) x0 -= e;
+			if (x1 < p.x + N * STEP && !bad(x1 + e, z0) && !bad(x1 + e, z1) && !bad(x1 + e, p.z)) x1 += e;
+			if (z0 > p.z - N * STEP && !bad(x0, z0 - e) && !bad(x1, z0 - e) && !bad(p.x, z0 - e)) z0 -= e;
+			if (z1 < p.z + N * STEP && !bad(x0, z1 + e) && !bad(x1, z1 + e) && !bad(p.x, z1 + e)) z1 += e;
+		}
+		return {
+			pts: [
+				V(x0, .03, z0),
+				V(x1, .03, z0),
+				V(x1, .03, z1),
+				V(x0, .03, z1)
+			],
+			has: (q, r) => q.x >= x0 + r && q.x <= x1 - r && q.z >= z0 + r && q.z <= z1 - r
+		};
+	};
+	/** 景石 1 個: 角のある低い石。下 1/4 を地面に埋める。a・c = 差し渡し、h = 地面からの高さ */
+	const rock = (out, c, a, d, h, yaw, seed) => {
+		const geo = new THREE.IcosahedronGeometry(1, 1);
+		const pos = geo.getAttribute("position");
+		for (let i = 0; i < pos.count; i++) {
+			const x = pos.getX(i);
+			const y = pos.getY(i);
+			const z = pos.getZ(i);
+			const k = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719 + seed) * 43758.5453;
+			const j = .82 + (k - Math.floor(k)) * .36;
+			pos.setXYZ(i, x * j, Math.max(-.33, y * j), z * j);
+		}
+		geo.computeVertexNormals();
+		const m = new THREE.Matrix4().compose(c.clone().setY(c.y), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0)), new THREE.Vector3(a / 2, h, d / 2));
+		out.addGeometry("l.rock", geo, m);
+		geo.dispose();
+	};
+	/** 下草のかたまり（高さ 0.2〜0.4m の低い葉） */
+	const undergrowth = (out, p, s, rnd, clip) => {
+		for (let i = 0; i < 6; i++) {
+			const off = V((rnd() - .5) * s * 1.5, s * (.3 + rnd() * .45), (rnd() - .5) * s * 1.5);
+			leafCard(out, "l.leafCardDark", p.clone().setY(0).add(off), s * (.95 + rnd() * .45), new THREE.Euler((rnd() - .5) * 1.2, rnd() * Math.PI, (rnd() - .5) * 1.2), clip);
+		}
+	};
+	/**
+	* 木の足もと（御社の決まり: 株立ちの足もとに、必ず景石 3〜5 個と下草。木だけを地面から生やさない）。
+	* 景石は大 1・中 1〜2・小 1〜2 を、根もとから 0.35〜0.95m に。下草は石の間に 3〜4 かたまり
+	*/
+	const foot = (out, p, rnd, clip) => {
+		const pit = clip ? null : pitOf(p);
+		if (pit) out.polygon("l.lawn", pit.pts, V(0, 1, 0), V(1, 0, 0), V(0, 0, 1));
+		const a0 = rnd() * Math.PI * 2;
+		const nRock = 3 + Math.floor(rnd() * 3);
+		let placed = 0;
+		for (let i = 0; i < nRock; i++) {
+			const w = (i === 0 ? .55 + rnd() * .15 : .3 + rnd() * .2) * (pit ? .8 : 1);
+			const d = w * (.65 + rnd() * .25);
+			const h = Math.min(.4, Math.max(.2, w * (.5 + rnd() * .2)));
+			for (let k = 0; k < 5; k++) {
+				const az = a0 + (i + k * .37) / nRock * Math.PI * 2 + (rnd() - .5) * .5;
+				const dist = ((i === 0 ? .45 : .5) + rnd() * .45) * (pit ? .7 - k * .06 : 1);
+				const q = V(p.x + Math.cos(az) * dist, 0, p.z + Math.sin(az) * dist);
+				if (!footOk(q, w / 2, clip, pit ?? void 0)) continue;
+				rock(out, q, w, d, h, rnd() * Math.PI, Math.round(q.x * 31 + q.z * 17));
+				placed++;
+				break;
+			}
+		}
+		const nGrass = 3 + Math.floor(rnd() * 2);
+		for (let i = 0; i < nGrass; i++) for (let k = 0; k < 4; k++) {
+			const az = a0 + .6 + (i + k * .41) / nGrass * Math.PI * 2 + (rnd() - .5) * .6;
+			const dist = .3 + rnd() * .6;
+			const q = V(p.x + Math.cos(az) * dist, 0, p.z + Math.sin(az) * dist);
+			const s = .22 + rnd() * .1;
+			if (!footOk(q, s * .6, clip, pit ?? void 0)) continue;
+			undergrowth(out, q, s, rnd, clip);
+			break;
+		}
+		return placed;
+	};
+	/** 低木 1 つ: 葉カードの小さな塊 */
+	const growShrub = (p, s, clip) => {
+		const out = new MeshBuilder();
+		const rnd = rndAt(p);
+		for (let i = 0; i < 7; i++) {
+			const off = V((rnd() - .5) * s * 1.4, s * (.35 + rnd() * .5), (rnd() - .5) * s * 1.4);
+			leafCard(out, "l.leafCardDark", p.clone().setY(0).add(off), s * (1 + rnd() * .5), new THREE.Euler(rnd() * Math.PI, rnd() * Math.PI, rnd() * Math.PI), clip);
+		}
+		return {
+			kind: "shrub",
+			x: p.x,
+			z: p.z,
+			r: s * .95,
+			top: s * 1.6,
+			mb: out
+		};
+	};
+	/**
+	* 木 1 本: 株立ち（アオダモ・ヤマボウシ風）。幹 → 枝 → 小枝の分岐構造に、枝先だけ葉を付けて軽やかな樹冠にする。
+	* 枝は、先が建物・軒・塀に当たるなら、離れる向きへ曲げて短くする（壁ぎわの木が、壁と反対の側へ枝を張るのと同じ）。
+	* 曲げても入らない枝は出さない。中庭の木（clip）は、中庭の内側に入る枝・葉だけを出す
+	*/
+	const growTree = ({ p, h, kind, clip }) => {
+		const out = new MeshBuilder();
+		const rnd = rndAt(p);
+		const airy = kind !== "japanese";
+		const leafKey = airy ? "l.leafSpray" : "l.leafCardDark";
+		const up = V(0, 1, 0);
+		let top = 0;
+		let spread = .3;
+		const turn = (d, minA, maxA) => {
+			const ax = new THREE.Vector3().crossVectors(d, Math.abs(d.y) < .95 ? up : V(1, 0, 0)).normalize();
+			ax.applyAxisAngle(d, rnd() * Math.PI * 2);
+			return d.clone().applyAxisAngle(ax, minA + rnd() * (maxA - minA)).lerp(up, .15).normalize();
+		};
+		const leaves = (a, b, sz) => {
+			const n = airy ? 2 : 4;
+			for (let i = 0; i < n; i++) {
+				const q = a.clone().lerp(b, .35 + .65 * rnd()).add(V((rnd() - .5) * .12, (rnd() - .5) * .08, (rnd() - .5) * .12));
+				const size = sz * (.75 + rnd() * .5);
+				const rot = new THREE.Euler((rnd() - .5) * 1.6, rnd() * Math.PI * 2, (rnd() - .5) * 1.6);
+				if (leafCard(out, leafKey, q, size, rot, clip)) {
+					top = Math.max(top, q.y + size * .5);
+					spread = Math.max(spread, Math.hypot(q.x - p.x, q.z - p.z) + size * .5);
+				}
+			}
+		};
+		const leafSize = Math.max(.34, h * (airy ? .1 : .125));
+		/** 枝（太さ r）が a → e に入るか */
+		const branchOk = (a, e, r) => {
+			if (clip) return insideInset(e, clip, .15);
+			if (!fit) return true;
+			return space.clearance(e) >= r + .1 && space.clearance(a.clone().lerp(e, .5)) >= r + .06;
+		};
+		const grow = (a, dir0, len0, r, level) => {
+			let dir = dir0;
+			let len = len0;
+			let b = null;
+			for (let k = 0; k < 4; k++) {
+				const e = a.clone().addScaledVector(dir, len);
+				if (branchOk(a, e, r)) {
+					b = e;
+					break;
+				}
+				if (clip) break;
+				const aw = space.away(e);
+				if (aw.lengthSq() > 0) dir = dir.clone().addScaledVector(aw, .45 + .35 * k).normalize();
+				len *= aw.lengthSq() > 0 ? .88 : .7;
+			}
+			if (!b) return;
+			out.tube("l.trunk", a, b, r, r * .72);
+			top = Math.max(top, b.y);
+			spread = Math.max(spread, Math.hypot(b.x - p.x, b.z - p.z));
+			if (level >= 3) {
+				leaves(a, b, leafSize);
+				return;
+			}
+			const nChild = airy ? level <= 1 ? 2 : 1 : level === 0 ? 3 : 2;
+			for (let i = 0; i < nChild; i++) {
+				const t = (airy ? .42 : .5) + (airy ? .5 : .45) * (i + rnd() * .6) / nChild;
+				grow(a.clone().lerp(b, t), turn(dir, airy ? .38 : .45, airy ? .75 : .85), len * ((airy ? .58 : .5) + rnd() * .15), r * .55, level + 1);
+			}
+			grow(b, turn(dir, .05, .25), len * ((airy ? .6 : .55) + rnd() * .1), r * .7, level + 1);
+			if (level >= 2) leaves(a, b, leafSize * .9);
+		};
+		const stems = kind === "modern" ? 4 : kind === "natural" ? 3 : 1;
+		for (let i = 0; i < stems; i++) {
+			const az = i / stems * Math.PI * 2 + rnd() * .8;
+			const lean = stems > 1 ? .14 + rnd() * .16 : .04;
+			const d0 = V(Math.cos(az) * lean, 1, Math.sin(az) * lean).normalize();
+			const base = p.clone().setY(0).add(V(Math.cos(az) * .06, 0, Math.sin(az) * .06));
+			const r0 = (stems > 1 ? .032 : .08) * (h / 4);
+			grow(base, d0, h * (.42 + rnd() * .08), r0, 0);
+		}
+		if (!globalThis.__NO_PLANT_FOOT) foot(out, p, rnd, clip);
+		return {
+			kind: "tree",
+			x: p.x,
+			z: p.z,
+			r: Math.max(spread, 1),
+			top: Math.max(top, 1),
+			mb: out
+		};
+	};
+	/**
+	* 平面図の木の記号（樹冠の円）。壁・塀にかぶらない大きさと位置にする。
+	* 壁ぎわの木は、3D でも枝を壁と反対の側へ張る。記号も、中心を壁から離れる向きへ寄せ（幹が記号の中に残る所まで）、
+	* それでも壁に届くなら半径を小さくする。輪郭はゆらぐ（最大 11%）ので、その分も見る
+	*/
+	const symbolOf = (t, clip) => {
+		const K = 1.12;
+		const GAP = .04;
+		if (clip) {
+			const n = nearestOnPolygon(t.x, t.z, clip);
+			const d = (n.inside ? n.d : 0) - .11;
+			return d >= t.r * K + GAP ? void 0 : {
+				x: t.x,
+				z: t.z,
+				r: Math.max(.25, (d - GAP) / K)
+			};
+		}
+		const c = V(t.x, 1.2, t.z);
+		let d = space.clearance(c);
+		if (d >= t.r * K + GAP) return void 0;
+		let moved = 0;
+		for (let k = 0; k < 4; k++) {
+			const step = Math.min(t.r * K + GAP - d, t.r * .5 - moved);
+			if (step < .01) break;
+			const aw = space.away(c);
+			if (aw.lengthSq() === 0) break;
+			c.addScaledVector(aw, step);
+			moved += step;
+			d = space.clearance(c);
+		}
+		return {
+			x: c.x,
+			z: c.z,
+			r: Math.min(t.r, Math.max(.25, (d - GAP) / K))
+		};
+	};
+	for (const job of treeJobs) {
+		const part = growTree(job);
+		if (fitOn && part.mb.isEmpty()) {
+			const i = plan.trees.indexOf(job.mark);
+			if (i >= 0) plan.trees.splice(i, 1);
+			continue;
+		}
+		plants.push(part);
+	}
+	for (const job of shrubJobs) plants.push(growShrub(job.p, job.s, job.clip));
+	const siteTrees = plan.trees.map((t) => ({
+		x: t.x,
+		z: t.z,
+		r: t.r
+	}));
+	if (fitOn) for (const job of treeJobs) {
+		const sym = symbolOf(job.mark, job.clip);
+		if (sym) job.mark.sym = sym;
 	}
 	let tl = null;
 	if (terrain && levelsIn) {
@@ -44431,7 +45131,15 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 		}, terrainMb, walls);
 		const H = tl.height;
 		mb.offsetY(H);
-		trees.offsetY(H);
+		for (const pr of props) {
+			pr.mb.offsetY(H);
+			const c = pr.box.getCenter(new THREE.Vector3());
+			pr.box.translate(V(0, H(c.x, c.z), 0));
+		}
+		for (const pl of plants) {
+			pl.mb.offsetY(H);
+			pl.top += H(pl.x, pl.z);
+		}
 		mb.merge(terrainMb);
 		for (const f of fences) {
 			const dy = H((f.a.x + f.b.x) / 2, (f.a.z + f.b.z) / 2);
@@ -44479,8 +45187,18 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 		}
 		town.roads.offsetY(outer);
 	}
+	const all = new MeshBuilder();
+	all.merge(mb);
+	for (const pr of props) all.merge(pr.mb);
+	const trees = new MeshBuilder();
+	for (const pl of plants) trees.merge(pl.mb);
 	return {
-		mb,
+		mb: all,
+		parts: {
+			base: mb,
+			props,
+			plants
+		},
 		walls,
 		trees,
 		town,
@@ -44492,7 +45210,7 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 			roadCenter,
 			parking,
 			fences,
-			trees: plan.trees,
+			trees: siteTrees,
 			...tl ? { groundAt: tl.height } : {}
 		},
 		plan
@@ -44848,7 +45566,7 @@ function landscapeOf(model) {
 	return lp;
 }
 /** 樹木: ゆらぎのある輪郭の樹冠 */
-function treeSvg(x, y, r, seed) {
+function treeSvg(x, y, r, seed, trunkX = x, trunkY = y) {
 	const n = 28;
 	const pts = [];
 	for (let i = 0; i < n; i++) {
@@ -44856,7 +45574,7 @@ function treeSvg(x, y, r, seed) {
 		const k = 1 + .07 * Math.sin(a * 7 + seed) + .04 * Math.sin(a * 13 + seed * 2.3);
 		pts.push(`${(x + Math.cos(a) * r * k).toFixed(0)},${(y + Math.sin(a) * r * k).toFixed(0)}`);
 	}
-	return `<polygon points="${pts.join(" ")}" fill="#d3dfc4" fill-opacity="0.82" stroke="#8ea47c" stroke-width="12"/><circle cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" r="${(r * .55).toFixed(0)}" fill="none" stroke="#a9bb98" stroke-width="7" stroke-dasharray="50 40"/><circle cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" r="45" fill="#8ea47c"/>`;
+	return `<polygon points="${pts.join(" ")}" fill="#d3dfc4" fill-opacity="0.82" stroke="#8ea47c" stroke-width="12"/><circle cx="${x.toFixed(0)}" cy="${y.toFixed(0)}" r="${(r * .55).toFixed(0)}" fill="none" stroke="#a9bb98" stroke-width="7" stroke-dasharray="50 40"/><circle cx="${trunkX.toFixed(0)}" cy="${trunkY.toFixed(0)}" r="45" fill="#8ea47c"/>`;
 }
 /** 車（平面図の記号） */
 function carSvg(x, y, dx, dy, hl = false) {
@@ -45613,7 +46331,8 @@ function floorPlanParts(model, f, opts = {}) {
 	if (land) {
 		if (sheetMode) {
 			const bnd = model.site?.bounds;
-			land.trees.forEach((t, i) => {
+			land.trees.forEach((t0, i) => {
+				const t = t0.sym ?? t0;
 				const r = t.r * 1e3;
 				if (t.z * 1e3 + r > maxY + 1200) return;
 				if (bnd && (bnd.left != null && t.x * 1e3 - r < bnd.left || bnd.right != null && t.x * 1e3 + r > bnd.right || bnd.top != null && t.z * 1e3 - r < bnd.top || bnd.bottom != null && t.z * 1e3 + r > bnd.bottom)) return;
@@ -45625,11 +46344,11 @@ function floorPlanParts(model, f, opts = {}) {
 					pts.push(`${(t.x * 1e3 + Math.cos(a) * r * kk).toFixed(0)},${(t.z * 1e3 + Math.sin(a) * r * kk).toFixed(0)}`);
 				}
 				s += `<polygon points="${pts.join(" ")}" fill="none" stroke="#444" stroke-width="6" stroke-dasharray="40 28"/>`;
-				s += `<circle cx="${(t.x * 1e3).toFixed(0)}" cy="${(t.z * 1e3).toFixed(0)}" r="40" fill="#444"/>`;
+				s += `<circle cx="${(t0.x * 1e3).toFixed(0)}" cy="${(t0.z * 1e3).toFixed(0)}" r="40" fill="#444"/>`;
 			});
 		} else {
 			land.shrubs.forEach((t, i) => s += `<circle cx="${(t.x * 1e3).toFixed(0)}" cy="${(t.z * 1e3).toFixed(0)}" r="${(t.r * 1e3).toFixed(0)}" fill="#c9d8b8" fill-opacity="0.85" stroke="#93a982" stroke-width="10"/>` + (i < 0 ? "" : ""));
-			land.trees.forEach((t, i) => s += treeSvg(t.x * 1e3, t.z * 1e3, t.r * 1e3, i * 1.7 + .4));
+			land.trees.forEach((t, i) => s += treeSvg((t.sym ?? t).x * 1e3, (t.sym ?? t).z * 1e3, (t.sym ?? t).r * 1e3, i * 1.7 + .4, t.x * 1e3, t.z * 1e3));
 		}
 	}
 	const furnBoxes = opts.showFurniture !== false ? furnitureOf$1(model, f.level).filter((it) => it.key !== "f.rug").map((it) => {

@@ -11,6 +11,7 @@ import {
   tileJointsBeside,
   trimGapToLines,
   trimmedSpansInOneRoom,
+  restoreTrimmedIntoVoid,
   type ThinRoomLike,
   type ThinWallLike,
 } from '../src/parser/thinLines';
@@ -62,6 +63,15 @@ describe('細い線の読み分け: 壁の区間の扱い', () => {
     expect(r.spans[0].span[0]).toBeLessThanOrEqual(100);
     expect(r.spans[0].span[1]).toBeGreaterThanOrEqual(1900);
     expect(r.cut.map((w) => w.id).sort()).toEqual(['E', 'M', 'N', 'S', 'W']);
+  });
+
+  it('色の帯の上の線は、帯が木の色（框の材）のときだけ框。灰色などの帯（壁に近い色の腰壁）は従来の腰壁の処理に任せる', () => {
+    const h = house();
+    const band = [fillOf(h.thin)];
+    const wood = classifyThinWalls({ walls: h.walls, cutPolys: h.cutPolys, trimBands: band, woodBands: band, roomAt: h.roomAt, texts: [], res: 50 });
+    expect(wood.spans.map((s) => s.kind)).toEqual(['step']);
+    const gray = classifyThinWalls({ walls: h.walls, cutPolys: h.cutPolys, trimBands: band, woodBands: [], roomAt: h.roomAt, texts: [], res: 50 });
+    expect(gray.spans).toEqual([]);
   });
 
   it('土間の名の付く収納（土間収納）と床の部屋の間も框', () => {
@@ -204,6 +214,29 @@ describe('細い線の読み分け: 縮めた窓が同じ区画の中に残っ�
     const w = hw('in', 3000, 500, 3500, [{ t0: 1500, t1: 3500, trimmed: true }]);
     const holed = (p: Vec2): number => (p.y > 3000 && p.y < 3400 ? 0 : labelAt(p));
     expect(trimmedSpansInOneRoom([w], holed, 50)).toHaveLength(1);
+  });
+});
+
+describe('細い線の読み分け: 縮めたせいで床が吹抜の区画に入るとき', () => {
+  // 区画の番号: x < 4000 が 1（吹抜とホールがひと続き）、それより右が 2
+  const labelAt = (p: Vec2): number => (p.x < 0 || p.x > 8000 || p.y < 0 || p.y > 6000 ? 0 : p.x < 4000 ? 1 : 2);
+  it('縮めた窓の両側が同じ吹抜の区画なら、縮める前の隙間いっぱいに戻す（階段の脇の線の先のホールを吹抜にしない）', () => {
+    // 壁の端（y = 3500）から外壁（y = 0）までの隙間 0..3500 のうち、線は 0..2000 だけ（階段の縁の線）。ホールは 2000..3500 の先
+    const w = hw('in', 3000, 500, 3500, [{ t0: 500, t1: 2000, trimmed: true, cutBack: [0, 1500] }]);
+    w.t0 = 500;
+    w.t1 = 2000;
+    const r = restoreTrimmedIntoVoid([w], labelAt, new Set([1]), 50);
+    expect(r.map((x) => [x.wall.id, x.span])).toEqual([['in', [500, 3500]]]);
+    expect(w.openings[0]).toMatchObject({ t0: 500, t1: 3500, trimmed: false });
+    expect([w.t0, w.t1]).toEqual([500, 3500]);
+  });
+  it('吹抜でない区画（U 字の階段の中）・区画の境の窓・縮める前の隙間を覚えていない窓は戻さない', () => {
+    const stair = hw('st', 3000, 500, 2000, [{ t0: 500, t1: 2000, trimmed: true, cutBack: [0, 1500] }]);
+    const border = vw('bd', 4000, 0, 3000, [{ t0: 1000, t1: 3000, trimmed: true, cutBack: [1000, 0] }]);
+    const noGap = hw('ng', 4000, 500, 2000, [{ t0: 500, t1: 2000, trimmed: true }]);
+    expect(restoreTrimmedIntoVoid([stair], labelAt, new Set([2]), 50)).toEqual([]);
+    expect(restoreTrimmedIntoVoid([border, noGap], labelAt, new Set([1, 2]), 50)).toEqual([]);
+    expect(stair.openings[0]).toMatchObject({ t0: 500, t1: 2000, trimmed: true });
   });
 });
 

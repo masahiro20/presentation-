@@ -13,7 +13,7 @@ import { matchStairs, overhangArea, stairIoU, wallFitRatio } from '../core/floor
 import { readSashMark, type SashMark } from './windowMarks';
 import { isWoodFillColor, joineryRectOf, readJoineryFills, type JoineryFill } from './joineryFills';
 import { readWallTvs } from './wallTv';
-import { applyThinSpans, classifyThinWalls, trimmedSpansInOneRoom } from './thinLines';
+import { applyThinSpans, classifyThinWalls, restoreTrimmedIntoVoid, trimmedSpansInOneRoom } from './thinLines';
 import { OUTDOOR_TYPES, excludedFromFloorArea, isExteriorWorks, type BuildingModel, type Floor, type FurnitureKind, type Opening, type PlanSide, type Room, type RoomType, type Stair, type Vec2, type Wall, type WindowStyle, type GarageKind, floorOffsetByName, type VoidGuard, type FloorFinish } from '../core/types';
 import { bboxGap, bboxOf, distPointSegment, pointInPolygon, polygonArea, polygonCentroid, type BBox } from '../core/geometry';
 import { effectiveStepCount, stairLayout } from '../core/stairs';
@@ -501,6 +501,8 @@ export interface PlanData {
    * 壁を色で塗る図面で、壁の色と違う色の帯は天井までの壁ではない
    */
   trimBands?: Vec2[][];
+  /** trimBands のうち木の色の帯（框・式台の材）。parser/thinLines.ts で框として外してよい帯 */
+  woodBands?: Vec2[][];
   /** 正方形の塗り（柱の印の候補。parser/postMarks.ts）: 短い壁が柱の印か、袖壁かを見分けるのに使う */
   postMarks?: SquareMark[];
   /** 壁の色の塗り（切られた壁 = 天井までの壁）だけの多角形。塗りの無い細い 2 本線（框・手すり）と見分ける（parser/thinLines.ts） */
@@ -2043,6 +2045,30 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       for (const op of ops) warnings.push(`${level}階: 細い線だけの「引戸」（${Math.round(op.t1 - op.t0).toLocaleString()}mm）は通り口の印が無いので、棚・パイプなどの線として外しました`);
     }
   }
+  // 線の通る範囲に縮めた「印の無い窓」のせいで、ホールなどの床が吹抜の区画に流れ込んだら、縮める前の隙間いっぱいに戻す（parser/thinLines.ts）
+  if (!(globalThis as { __NO_GAP_TRIM?: boolean }).__NO_GAP_TRIM && walls.some((w) => w.openings.some((op) => op.trimmed && op.cutBack))) {
+    const { labels: lb0 } = grid.labelComponents();
+    const voidLabels = new Set<number>();
+    for (const t of plan.texts) {
+      const nm = cleanRoomName(t.str);
+      if (!nm || classifyRoomName(nm) !== 'void') continue;
+      const l = labelNear(grid, lb0, t);
+      if (l) voidLabels.add(l);
+    }
+    if (voidLabels.size) {
+      const at = (p: Vec2): number => {
+        const [x, y] = grid.cellOf(p);
+        return x >= 0 && y >= 0 && x < grid.w && y < grid.h ? lb0[y * grid.w + x] : 0;
+      };
+      for (const { wall, span } of restoreTrimmedIntoVoid(walls, at, voidLabels, res)) {
+        const ta = wall.a.x * wall.u.x + wall.a.y * wall.u.y;
+        const tb = wall.b.x * wall.u.x + wall.b.y * wall.u.y;
+        if (span[0] < ta) wall.a = wallPoint(wall, span[0]);
+        if (span[1] > tb) wall.b = wallPoint(wall, span[1]);
+        grid.fillThickSegment(wallPoint(wall, span[0]), wallPoint(wall, span[1]), wall.d, WALL);
+      }
+    }
+  }
   const { labels, sizes } = grid.labelComponents();
   /** 玄関の区画から分けた「框の先の床」（ホール）の区画 */
   const hallBeyondStep = new Set<number>();
@@ -2571,7 +2597,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   if (plan.cutPolys?.length && !plan.scan && !plan.loose && !(globalThis as { __NO_THIN_LINES?: boolean }).__NO_THIN_LINES) {
     const byLabel = new Map<number, Room>();
     for (const r of rooms) byLabel.set(cellLabel(r.labelPos) || labelAt(r.labelPos), r);
-    const thin = classifyThinWalls({ walls, cutPolys: plan.cutPolys, trimBands: plan.trimBands, roomAt: (p) => byLabel.get(cellLabel(p)) ?? null, texts: plan.texts, strokes: segsU.filter((sg) => sg.source === 'stroke' && !sg.dashed), res });
+    const thin = classifyThinWalls({ walls, cutPolys: plan.cutPolys, trimBands: plan.trimBands, woodBands: plan.woodBands, roomAt: (p) => byLabel.get(cellLabel(p)) ?? null, texts: plan.texts, strokes: segsU.filter((sg) => sg.source === 'stroke' && !sg.dashed), res });
     for (const w of thin.cut) w.drawn = 'cut';
     // 「細い線」の印は、天端 -1 の低い壁として切り分けてから付け替える（切り分けの関数を共用するため）
     const THIN = -1;
@@ -4751,6 +4777,8 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
             })
             .map((f) => f.poly)
         : [];
+      // そのうち木の色の帯（框・式台の材）。細い線の読み分けで、框として外してよい帯（parser/thinLines.ts）
+      const woodBands = trimBands.filter((poly) => page.colorFills.some((f) => f.poly === poly && isWoodFillColor(f.color)));
       // 木の色で塗られた四角（造作の棚・カウンター）。壁の色・細い帯（框・笠木）は除く
       const joineryFills = page.colorFills
         .filter((f) => !wallColors.has(f.color) && isWoodFillColor(f.color) && !isStripFill(f.poly) && f.poly.every((q) => inBox(q.x, q.y, margin)))
@@ -4761,7 +4789,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       const postMarks = loose || scan ? [] : squareMarksOf(page.colorFills.filter((f) => f.poly.every((q) => inBox(q.x, q.y, margin)) && !inSkin(f.poly)), wallColors);
       // 開口を白抜きで描く図面で、この図の範囲の白抜きがすべて開口として読めた（窓の無い部屋は図面どおり、と言える）
       const maskDrawn = maskInfo.style && !loose && !scan && !maskInfo.missed.some((q) => q.x > bbox.minX - 300 && q.x < bbox.maxX + 300 && q.y > bbox.minY - 300 && q.y < bbox.maxY + 300);
-      plans.push({ pageIndex: page.pageIndex, ...(detailPlan ? { detail: true } : {}), bbox, floorHint: null, walls: g, texts, segs, arcs: page.arcs, siteTexts, siteSegs, wallPolys, sashPolys, roomFills, sketchLines, loose, scan, ...(scan && page.scanColor ? { scanColor: { ...page.scanColor } } : {}), ...(maskDrawn ? { maskDrawn } : {}), ...(trimBands.length ? { trimBands } : {}), ...(joineryFills.length ? { joineryFills } : {}), ...(postMarks.length ? { postMarks } : {}), ...(cutPolys.length ? { cutPolys } : {}) });
+      plans.push({ pageIndex: page.pageIndex, ...(detailPlan ? { detail: true } : {}), bbox, floorHint: null, walls: g, texts, segs, arcs: page.arcs, siteTexts, siteSegs, wallPolys, sashPolys, roomFills, sketchLines, loose, scan, ...(scan && page.scanColor ? { scanColor: { ...page.scanColor } } : {}), ...(maskDrawn ? { maskDrawn } : {}), ...(trimBands.length ? { trimBands } : {}), ...(woodBands.length ? { woodBands } : {}), ...(joineryFills.length ? { joineryFills } : {}), ...(postMarks.length ? { postMarks } : {}), ...(cutPolys.length ? { cutPolys } : {}) });
     }
   }
   assignFloorTitles(plans, pages);
@@ -4812,6 +4840,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
     q.roomFills.push(...p.roomFills);
     if (p.joineryFills?.length) q.joineryFills = [...(q.joineryFills ?? []), ...p.joineryFills];
     if (p.trimBands?.length) q.trimBands = [...(q.trimBands ?? []), ...p.trimBands];
+    if (p.woodBands?.length) q.woodBands = [...(q.woodBands ?? []), ...p.woodBands];
     if (p.postMarks?.length) q.postMarks = [...(q.postMarks ?? []), ...p.postMarks];
     if (p.cutPolys?.length) q.cutPolys = [...(q.cutPolys ?? []), ...p.cutPolys];
     if (p.sketchLines) q.sketchLines = [...(q.sketchLines ?? []), ...p.sketchLines];
@@ -6249,6 +6278,7 @@ export function translatePlan(p: PlanData, d: Vec2) {
   p.roomFills = p.roomFills.map((poly) => poly.map(tr));
   if (p.joineryFills) p.joineryFills = p.joineryFills.map((r) => ({ minX: r.minX + d.x, minY: r.minY + d.y, maxX: r.maxX + d.x, maxY: r.maxY + d.y }));
   if (p.trimBands) p.trimBands = p.trimBands.map((poly) => poly.map(tr));
+  if (p.woodBands) p.woodBands = p.woodBands.map((poly) => poly.map(tr));
   if (p.postMarks) p.postMarks = p.postMarks.map((q) => ({ ...q, x: q.x + d.x, y: q.y + d.y }));
   if (p.cutPolys) p.cutPolys = p.cutPolys.map((poly) => poly.map(tr));
   if (p.scanColor) p.scanColor = { ...p.scanColor, ox: p.scanColor.ox + d.x, oy: p.scanColor.oy + d.y };

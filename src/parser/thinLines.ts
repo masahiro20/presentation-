@@ -45,7 +45,7 @@ export interface ThinWallLike {
   /** 軸の番号（-1000 以下は曲面の壁を刻んだ切れ端で、位置の持ち方が違うので対象外） */
   g: number;
   topMm?: number;
-  openings: { t0: number; t1: number; trimmed?: boolean }[];
+  openings: { t0: number; t1: number; trimmed?: boolean; cutBack?: [number, number] }[];
 }
 
 export interface ThinRoomLike {
@@ -87,6 +87,11 @@ export interface ThinLineInput<W> {
   cutPolys: Vec2[][];
   /** 壁の色ではない細長い帯の塗り（木の色の框・笠木） */
   trimBands?: Vec2[][];
+  /**
+   * trimBands のうち木の色の帯（框・式台の材）。色の帯の上の線を框として外すのは、帯が木の色のときだけ。
+   * 灰色の帯（壁に近い色の腰壁・袖壁）は框ではないので、従来の腰壁の処理に任せる（支度部屋と玄関の間の灰色の帯が框として消えていた）
+   */
+  woodBands?: Vec2[][];
   /** 図面の座標 → その位置の部屋 */
   roomAt: (p: Vec2) => ThinRoomLike | null;
   texts: { str: string; x: number; y: number }[];
@@ -203,6 +208,7 @@ export function classifyThinWalls<W extends ThinWallLike>(input: ThinLineInput<W
   if (!input.cutPolys.length) return { spans: [], cut: [] };
   const cut = boxes(input.cutPolys);
   const band = boxes(input.trimBands ?? []);
+  const wood = boxes(input.woodBands ?? []);
   const at = (w: ThinWallLike, t: number, s = 0): Vec2 => ({ x: w.u.x * t + w.n.x * (w.o + s), y: w.u.y * t + w.n.y * (w.o + s) });
   /** 壁芯と、厚みの 1/4 ずつ両側へ寄せた点のどれかが塗りの中なら「塗られている」 */
   const onCut = (w: ThinWallLike, t: number) => [0, w.d * 0.25, -w.d * 0.25].some((s) => inAny(cut, at(w, t, s)));
@@ -268,6 +274,7 @@ export function classifyThinWalls<W extends ThinWallLike>(input: ThinLineInput<W
       const votes = new Map<string, { a: ThinRoomLike | null; b: ThinRoomLike | null; n: number }>();
       let n = 0;
       let onBand = 0;
+      let onWood = 0;
       for (let t = sp[0] + 50; t <= sp[1] - 50 + 1e-6; t += 100) {
         const a = roomAt(at(w, t, off));
         const b = roomAt(at(w, t, -off));
@@ -277,6 +284,7 @@ export function classifyThinWalls<W extends ThinWallLike>(input: ThinLineInput<W
         votes.set(key, v);
         n++;
         if (band.length && inAny(band, at(w, t))) onBand++;
+        if (wood.length && inAny(wood, at(w, t))) onWood++;
       }
       const top = [...votes.values()].sort((p, q) => q.n - p.n)[0];
       if (!top || !top.a || !top.b || top.n < n * 0.6) {
@@ -304,7 +312,8 @@ export function classifyThinWalls<W extends ThinWallLike>(input: ThinLineInput<W
       const isVoid = a.type === 'void' || b.type === 'void';
       const isStair = a.type === 'stairs' || b.type === 'stairs';
       // 上がり框・土間の見切り: 片側が土間の部屋、または片側にだけタイルの目地がある（室名が土間でなくても、目地の止まる線は框）
-      if (!isVoid) {
+      // 色の帯の上は、木の色の帯（框の材）のときだけ框にする
+      if (!isVoid && (!banded || onWood >= n * 0.5)) {
         const doma = a !== b && (isDomaRoom(a) || isDomaRoom(b));
         let tiled = false;
         if (!doma && !isStair && input.strokes?.length) {
@@ -447,13 +456,14 @@ export function trimGapToLines(lines: { o: number; t0: number; t1: number }[], o
  * 縮める前は、隙間いっぱいの窓が区画を 2 つに割り、「印の無い開口は部屋に戻す」処理で壁ごと外れていた。
  * 縮めると区画を割らなくなり、その処理に掛からずに壁と建具だけが部屋の中に残るので、呼び出し側で同じように壁から切り取る
  */
-export function trimmedSpansInOneRoom<W extends ThinWallLike>(walls: W[], labelAt: (p: Vec2) => number, res: number): { wall: W; span: [number, number] }[] {
-  const out: { wall: W; span: [number, number] }[] = [];
+export function trimmedSpansInOneRoom<W extends ThinWallLike>(walls: W[], labelAt: (p: Vec2) => number, res: number): { wall: W; span: [number, number]; label: number; op: W['openings'][number] }[] {
+  const out: { wall: W; span: [number, number]; label: number; op: W['openings'][number] }[] = [];
   for (const w of walls) {
     const off = w.d / 2 + 2.5 * res;
     for (const op of w.openings) {
       if (!op.trimmed) continue;
       let same = 0;
+      let label = 0;
       const N = 5;
       for (let k = 0; k < N; k++) {
         const t = op.t0 + ((op.t1 - op.t0) * (k + 0.5)) / N;
@@ -466,10 +476,33 @@ export function trimmedSpansInOneRoom<W extends ThinWallLike>(walls: W[], labelA
           return 0;
         };
         const a = side(1);
-        if (a > 0 && a === side(-1)) same++;
+        if (a > 0 && a === side(-1)) {
+          same++;
+          label = a;
+        }
       }
-      if (same >= N - 1) out.push({ wall: w, span: [op.t0, op.t1] });
+      if (same >= N - 1) out.push({ wall: w, span: [op.t0, op.t1], label, op });
     }
+  }
+  return out;
+}
+
+/**
+ * 縮めた「印の無い窓」の両側が同じ区画で、その区画に「吹抜」の室名があるもの: 縮める前の隙間いっぱいに戻す（walls を書き換え、戻した区間を返す）。
+ * 階段の縁の線が外壁から途中までしか無く、その先（壁の端の側）が何も描かれていないホールのとき、縮めると
+ * ホールの床が線の先から吹抜の区画に流れ込み、ホールに面したトイレ・洗面の前が吹抜になっていた（地下つきの 2 階建ての 2 階）。
+ * 呼び出し側は、返した区間を升に壁として描き足してから区画を決め直す
+ */
+export function restoreTrimmedIntoVoid<W extends ThinWallLike>(walls: W[], labelAt: (p: Vec2) => number, voidLabels: Set<number>, res: number): { wall: W; span: [number, number] }[] {
+  const out: { wall: W; span: [number, number] }[] = [];
+  for (const { wall, label, op } of trimmedSpansInOneRoom(walls, labelAt, res)) {
+    if (!op.cutBack || !voidLabels.has(label)) continue;
+    op.t0 -= op.cutBack[0];
+    op.t1 += op.cutBack[1];
+    op.trimmed = false;
+    wall.t0 = Math.min(wall.t0, op.t0);
+    wall.t1 = Math.max(wall.t1, op.t1);
+    out.push({ wall, span: [op.t0, op.t1] });
   }
   return out;
 }

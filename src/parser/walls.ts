@@ -83,6 +83,8 @@ export interface DetectedOpening {
   confidence: number;
   /** 壁の端の隙間の「窓」を、線の通る範囲に縮めたもの（両側が同じ部屋なら、あとで壁ごと外す: thinLines.ts の trimmedSpansInOneRoom） */
   trimmed?: boolean;
+  /** 縮めた長さ [t0 の側, t1 の側]（trimmed のときだけ。縮めると床が吹抜の区画に入るなら戻す: thinLines.ts の restoreTrimmedIntoVoid） */
+  cutBack?: [number, number];
   /**
    * 窓・引戸の記号の開口: 開口の区間の中（壁の両面より内側）を通る平行線の位置の数。
    * 0 = 建具の線が無い（白抜きだけ = 建具なしの開口）、1 = 芯に 1 本（FIX）、2 = 引違い、3 以上 = 格子の入った建具など
@@ -1082,7 +1084,11 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
         if (op.confidence <= 0.7 && !(globalThis as { __NO_GAP_TRIM?: boolean }).__NO_GAP_TRIM) {
           const tr = trimGapToLines(lines[ax.g], ax.o, ax.d, gs, ge);
           if (!tr) continue;
-          if (tr[0] > gs + 1 || tr[1] < ge - 1) op.trimmed = true;
+          if (tr[0] > gs + 1 || tr[1] < ge - 1) {
+            op.trimmed = true;
+            // 縮めた長さで覚える（図の位置合わせで t がずれても使える）
+            op.cutBack = [tr[0] - gs, ge - tr[1]];
+          }
           op.t0 = tr[0];
           op.t1 = tr[1];
         }

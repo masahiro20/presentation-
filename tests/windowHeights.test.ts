@@ -118,6 +118,8 @@ describe('並んだ窓（連窓・コーナー窓）', () => {
     expect([a, b, c].map(shape)).toEqual(['hakidashi 0-2200', 'hakidashi 0-2200', 'hakidashi 0-2200']);
     expect(res.aligned).toBe(2);
     expect([b.sash, c.sash]).toEqual(['fix', 'fix']);
+    // お知らせの文が日本語として崩れない（「そろえしました」にならない）
+    expect(res.notes).toEqual(['窓の高さ（平面図に記載が無いので推定）: 並んだ窓 2 か所の高さを隣の窓と同じにしました。立面図を一緒に読み込むか、方眼・3D の「窓・戸」で直せます']);
   });
 
   it('同じ幅なら下端の低い方にそろえる。離れた窓（間が 600）はそろえない', () => {

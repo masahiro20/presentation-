@@ -269,11 +269,11 @@ export function settleWindowHeights(floors: Floor[]): WindowHeightResult {
 
   const parts = [
     res.noFloor ? `上の階でバルコニーの無い掃き出し窓 ${res.noFloor} か所を腰窓に` : '',
-    res.aligned ? `並んだ窓 ${res.aligned} か所の高さを隣にそろえ` : '',
+    res.aligned ? `並んだ窓 ${res.aligned} か所の高さを隣の窓と同じに` : '',
     res.daylight ? `採光（床面積の 1/7）のため高窓 ${res.daylight} か所を腰窓に` : '',
     res.engawa ? `縁側の窓 ${res.engawa} か所を床までの窓に` : '',
     res.memo ? `メモ「窓前にベンチ」の脇の窓 ${res.memo} か所を腰窓に` : '',
-    res.roomKind ? `居室の小窓 ${res.roomKind} か所を居室の窓に` : '',
+    res.roomKind ? `居室の小窓 ${res.roomKind} か所を居室向けの窓（腰窓・高窓）に` : '',
   ].filter(Boolean);
   if (parts.length) res.notes.push(`窓の高さ（平面図に記載が無いので推定）: ${parts.join('、')}しました。立面図を一緒に読み込むか、方眼・3D の「窓・戸」で直せます`);
   return res;

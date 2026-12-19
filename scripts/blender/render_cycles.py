@@ -108,7 +108,8 @@ def load_img(path):
 
 for m in bpy.data.materials:
     a = ASSIGN.get(m.name)
-    e = EMISSIVE.get(m.name)
+    # LDK の天井の器具は「f.downlight:main」の名前で来る（昼・朝は書き出されない）。添え字を外して見分ける
+    e = EMISSIVE.get(m.name) or EMISSIVE.get(m.name.split(':')[0])
     if not a and not e:
         continue
     nt = m.node_tree
@@ -289,7 +290,7 @@ if not os.environ.get('NO_IES') and os.path.exists(IES):
     spots = []
     for o in bpy.data.objects:
         if o.type != 'MESH' or not o.data.materials: continue
-        if not any(mm and mm.name == 'f.downlight' for mm in o.data.materials): continue
+        if not any(mm and mm.name.split(':')[0] == 'f.downlight' for mm in o.data.materials): continue
         bm = _bm.new(); bm.from_mesh(o.data); bm.faces.ensure_lookup_table()
         seen = set()
         for f in bm.faces:
@@ -323,8 +324,8 @@ if not os.environ.get('NO_IES') and os.path.exists(IES):
         lo.location = (c.x, c.y, c.z - 0.03); lo.rotation_euler = (0, 0, 0)  # -Z（真下）に照らす
     print('downlight spots', len(spots))
     # 発光する円盤自体は弱めに（光はスポットが担う）
-    m = bpy.data.materials.get('f.downlight')
-    if m and m.use_nodes:
+    for m in bpy.data.materials:
+        if m.name.split(':')[0] != 'f.downlight' or not m.use_nodes: continue
         b = next((n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None)
         if b: b.inputs['Emission Strength'].default_value = 12.0
 

@@ -159,7 +159,8 @@ def fix_materials(interior):
             nt.links.new(floor.outputs["Value"], mix.inputs["Fac"])
             nt.links.new(gl.outputs["BSDF"], mix.inputs[2])
             nt.links.new(mix.outputs["Shader"], out.inputs["Surface"])
-        elif name in ("f.downlight", "f.lamp", "int.cove") or name.startswith("f.lampShade"):
+        # LDK の天井の器具は「f.downlight:main」の名前で来る（昼・朝は書き出されない）。添え字を外して見分ける
+        elif name.split(":")[0] in ("f.downlight", "f.lamp", "int.cove") or name.startswith("f.lampShade"):
             if name == "f.lampShade":
                 continue
             bsdf.inputs["Emission Color"].default_value = (1.0, 0.82, 0.62, 1)

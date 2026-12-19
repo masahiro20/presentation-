@@ -17,7 +17,7 @@ import { exteriorById, interiorById, type TimeOfDay } from '../styles/presets';
 import { exteriorFor, interiorFor, selectedProduct, stairBuildOf, stylesFor, woodTrimOf, type Product } from '../coordinate/catalog';
 import { doorLooksOfRoom } from '../core/doorFinish';
 import { doorFrameSpec, doorWoodSpec } from '../scene/doorFinish';
-import { baseboardLook, cupboardLook, interiorLock, sameLook, swatch } from './cutWords';
+import { baseboardLook, cupboardLook, exteriorLock, interiorLock, sameLook, swatch } from './cutWords';
 import { categoryById } from '../coordinate/decisions';
 import { boardEntries, renderMaterialBoard } from './materialBoard';
 import { librarySample } from '../coordinate/samples';
@@ -28,6 +28,11 @@ import { resolveSpec } from '../styles/spec';
 import { cutToken, saveCutManifest } from './finishImport';
 import { FOCUS_MAX_IMAGES, FOCUS_PART_LABEL, focusForShot, focusImageName, focusPromptLines, stairLookAt, stairTailText, type FocusNote, type FocusShot } from '../core/focus';
 import { bboxOf, pointInPolygon } from '../core/geometry';
+import { accentRoomIdsOf } from '../scene/building';
+import { deepEavesWood, outdoorCeilingBoard } from '../scene/materials';
+import { woodSoffitDrawn } from '../estimate/suggest';
+import { accentHintsOf, furnitureItems } from '../scene/furniture';
+import type { BuildingModel } from '../core/types';
 
 // ---- ZIP（無圧縮） ----
 const CRC_TABLE = (() => {
@@ -238,6 +243,36 @@ export async function finishAssets(): Promise<{ board?: string; refs: StyleRef[]
   return { board, refs };
 }
 
+/** accentRoomsFor の覚え書き（カットごとに家具を置き直さないため）。モデルの中身が変わったら作り直す */
+const accentRoomsMemo = new WeakMap<BuildingModel, { key: string; ids: Set<string> }>();
+
+/**
+ * アクセントの素材の面がある部屋（3D と同じ決め方: テレビの壁 → いちばん長い間仕切り → 窓の無い外壁の内側。1 室 1 面）。
+ * 説明文の「アクセントの壁」の文は、面のある部屋のカットにだけ書く
+ */
+export function accentRoomsFor(model: BuildingModel): Set<string> {
+  // 壁・開口・部屋・家具が変わったら作り直す（数と座標の合計で見分ける）
+  let sum = 0;
+  for (const f of model.floors) {
+    for (const w of f.walls) sum += w.a.x + w.a.y * 3 + w.b.x * 5 + w.b.y * 7 + (w.accent === undefined ? 0 : w.accent ? 11 : 13);
+    for (const o of f.openings) sum += o.t0 * 17 + o.t1 * 19;
+    for (const r of f.rooms) sum += r.polygon.length * 23 + r.labelPos.x + r.labelPos.y;
+  }
+  const key = JSON.stringify([state.design.interiorId, Math.round(sum), model.floors.map((f) => [f.walls.length, f.openings.length, f.rooms.map((r) => r.type).join(), f.planItems ?? null]), model.furniture ?? null]);
+  const hit = accentRoomsMemo.get(model);
+  if (hit && hit.key === key) return hit.ids;
+  let ids: Set<string>;
+  try {
+    ids = accentRoomIdsOf(model, accentHintsOf(furnitureItems(model)));
+  } catch (e) {
+    // 調べられないときは、今までどおり（どの部屋にも、下絵で色の違う面だけ、と書く）
+    console.warn('アクセントの壁のある部屋を調べられませんでした', e);
+    ids = new Set(model.floors.flatMap((f) => f.rooms.map((r) => r.id)));
+  }
+  accentRoomsMemo.set(model, { key, ids });
+  return ids;
+}
+
 function cutPromptBase(shot: Shot, index: number): { ja: string; en: string } {
   const ext = exteriorById(state.design.exteriorId);
   const int = interiorById(state.design.interiorId);
@@ -273,7 +308,11 @@ function cutPromptBase(shot: Shot, index: number): { ja: string; en: string } {
     // 階段: 部屋が分かっていて階段がそばに無いカットには書かない（階段の無い LDK の説明に階段が混ざっていた）
     const fs = focusShotOf(shot);
     const notes = state.focus ?? [];
-    const partsShown = parts.filter(([id]) => id !== 'stair' || !room || !!fs.hasStair || stairy);
+    // アクセントの壁: この部屋にアクセントの素材の面があるか（部屋が分からないカットは、家のどこかにあるか）
+    const accentRooms = model ? accentRoomsFor(model) : null;
+    const accent = !accentRooms ? undefined : room ? accentRooms.has(room.id) : accentRooms.size > 0 ? undefined : false;
+    // 階段・アクセントの壁は、このカットの部屋にあるときだけ書く（面の無い寝室・ホールの説明に「アクセント壁: …」が混ざると、仕上げで濃い壁が足される）
+    const partsShown = parts.filter(([id]) => (id !== 'stair' || !room || !!fs.hasStair || stairy) && (id !== 'accentWall' || accent !== false));
     // 階段の桁・踏板の色・鉄の色・手すり: こだわりの参考資料で決めてあればその指定（その階から上がる階段 → 下の階から上がってくる階段）、無ければ標準（アイアンの手すり）
     const allStairs = notes.filter((n) => n.part === 'stair' && n.level == null);
     const lookHere = fs.level != null ? stairLookAt(notes, fs.level) ?? stairLookAt(notes, fs.level - 1) : stairLookAt(allStairs, 1);
@@ -297,6 +336,7 @@ function cutPromptBase(shot: Shot, index: number): { ja: string; en: string } {
       stairBuild: build,
       stairLook: lookHere,
       baseboardChosen: !!state.design.finishes?.baseboard,
+      accent,
     });
     const ja = `${common.ja}\n内観: ${name}。${list(partsShown, 'ja', tail)}。建具は${spec.doors.fullHeight ? '天井までのフルハイト・枠無し' : '標準の枠付き'}、窓は${spec.windows.interiorReveal === 'plaster' ? '塗り回しのステルス枠' : '標準の枠'}。テイスト「${int.name}」: ${int.catch}。時間帯は${TOD_JA[tod]}。写真のような柔らかい自然光、レンズ 20〜24mm 相当の広角、建築写真の垂直線は垂直のまま、窓の外は明るく白飛びさせず緑と空を薄く見せる。${spec.drapes ? '' : '窓にカーテン・ブラインドは付けない（黒い細枠のガラス越しに、庭の木と空を見せる）。'}室内の戸は閉じたまま、小物は増やさない（下絵に無い物は置かない）。影になる所は暗いままにして、陰影を残す（部屋全体を均一に明るくしない）。\n${lock.ja}`;
     const en = `${common.en}\nInterior: ${room?.name ?? shot.title}. ${list(partsShown, 'en', tail)}. Doors are ${spec.doors.fullHeight ? 'full-height and frameless' : 'standard with casing'}; window reveals are ${spec.windows.interiorReveal === 'plaster' ? 'plastered (no visible frame)' : 'standard'}. Style: ${int.name}. Lighting: ${TOD_EN[tod]}. Photorealistic architectural interior photography, 20–24 mm lens, vertical lines kept vertical, soft natural light with gentle contact shadows, exterior through the windows slightly bright with greenery and sky, not blown out.${spec.drapes ? '' : ' No curtains or blinds on the windows (clear glass in thin black frames, with the garden trees and sky visible).'} Keep interior doors closed and do not add clutter (nothing that is not in the image). Keep shaded areas dark and preserve natural contrast; do not brighten the room evenly.\n${lock.en}`;
@@ -317,7 +357,14 @@ function cutPromptBase(shot: Shot, index: number): { ja: string; en: string } {
   const ja = `${common.ja}\n外観${shot.kind === 'aerial' ? '（鳥瞰）' : ''}: ${floors}階建ての木造住宅、屋根は${roofJa}で軒の出 ${ext.roof.eaves}mm。${list(EXT_PARTS, 'ja')}。テイスト「${ext.name}」: ${ext.catch}。時間帯は${TOD_JA[tod]}。建築写真のように、周囲は落ち着いた日本の住宅地（隣家は低く控えめに）、道路はアスファルト、空は自然に、植栽は株立ちの落葉樹と下草を少し。`;
   const en = `${common.en}\nExterior${shot.kind === 'aerial' ? ' (aerial view)' : ''}: ${floors}-story timber house with a ${roofEn} roof and ${ext.roof.eaves} mm eaves. ${list(EXT_PARTS, 'en')}. Style: ${ext.name}. Lighting: ${TOD_EN[tod]}. Photorealistic architectural exterior photography, quiet Japanese residential neighborhood with low, unobtrusive neighboring houses, asphalt road, natural sky, a multi-stem deciduous tree and low ground-cover planting.`;
   void index;
-  return { ja, en };
+  // 外の天井の木（庇の裏・ポーチの天井、軒の深い家は軒天）: 3D の素材の色で固定する（「軒天」の商品の言葉で塗りつぶされないように）
+  const extNow = exteriorFor(state.design);
+  const lock = exteriorLock({
+    board: outdoorCeilingBoard(extNow, interiorFor(state.design)),
+    underCanopy: !!model && woodSoffitDrawn(model),
+    eavesWood: deepEavesWood(state.design.eaves ?? extNow.roof.eaves, !!state.design.finishes?.soffit),
+  });
+  return lock ? { ja: `${ja}\n${lock.ja}`, en: `${en}\n${lock.en}` } : { ja, en };
 }
 
 /** カットに何が写るか（こだわり指定を、写るカットにだけ当てるため） */

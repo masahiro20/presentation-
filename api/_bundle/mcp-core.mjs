@@ -37854,13 +37854,40 @@ function wallCeilingMm(f, w) {
 	}
 	return best || f.ceilingHeight;
 }
-function buildBuilding(model, opts) {
+/** 3D に立てる形のモデル（buildBuilding が最初に通す直し。accentRoomIdsOf も同じ形で数える） */
+function modelForBuild(model) {
 	const arcFloors = model.floors.map((f) => absorbStubWalls(withSmoothArcWalls(f)));
 	if (arcFloors.some((f, i) => f !== model.floors[i])) model = {
 		...model,
 		floors: arcFloors
 	};
-	model = openCourtyards(trimInteriorEnds(alignUpperWalls(model)));
+	return openCourtyards(trimInteriorEnds(alignUpperWalls(model)));
+}
+/**
+* 図面の柱の印（壁の厚みほどの短い線分）が外壁の外に少し出ている壁。3D では省く（外観に細い柱が飛び出して見える）
+*/
+function outlineStub(f, w) {
+	if (isArcChord(w)) return false;
+	if (Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) > Math.max(160, w.thickness * 1.6) || !f.outline.length) return false;
+	const m = {
+		x: (w.a.x + w.b.x) / 2,
+		y: (w.a.y + w.b.y) / 2
+	};
+	if (f.outline.some((l) => pointInPolygon(m, l))) return false;
+	let d = Infinity;
+	for (const l of f.outline) for (let i = 0; i < l.length; i++) {
+		const a = l[i];
+		const b = l[(i + 1) % l.length];
+		const dx = b.x - a.x;
+		const dy = b.y - a.y;
+		const L2 = dx * dx + dy * dy || 1;
+		const u = Math.max(0, Math.min(1, ((m.x - a.x) * dx + (m.y - a.y) * dy) / L2));
+		d = Math.min(d, Math.hypot(m.x - a.x - dx * u, m.y - a.y - dy * u));
+	}
+	return d < 200;
+}
+function buildBuilding(model, opts) {
+	model = modelForBuild(model);
 	underStairWallTop = underStairWallTops(model);
 	const mb = new MeshBuilder();
 	const meta = {
@@ -37913,28 +37940,7 @@ function buildBuilding(model, opts) {
 				floorY: fl
 			});
 		}
-		const outlineDist = (p) => {
-			let d = Infinity;
-			for (const l of f.outline) for (let i = 0; i < l.length; i++) {
-				const a = l[i];
-				const b = l[(i + 1) % l.length];
-				const dx = b.x - a.x;
-				const dy = b.y - a.y;
-				const L2 = dx * dx + dy * dy || 1;
-				const u = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2));
-				d = Math.min(d, Math.hypot(p.x - a.x - dx * u, p.y - a.y - dy * u));
-			}
-			return d;
-		};
-		const stub = (w) => {
-			if (isArcChord(w)) return false;
-			if (Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) > Math.max(160, w.thickness * 1.6) || !f.outline.length) return false;
-			const m = {
-				x: (w.a.x + w.b.x) / 2,
-				y: (w.a.y + w.b.y) / 2
-			};
-			return !f.outline.some((l) => pointInPolygon(m, l)) && outlineDist(m) < 200;
-		};
+		const stub = (w) => outlineStub(f, w);
 		const pieces = [];
 		beginGuards();
 		for (const w0 of f.walls) {
@@ -37945,7 +37951,7 @@ function buildBuilding(model, opts) {
 			})).sort((a, b) => a.t0 - b.t0);
 			pieces.push(...splitAtVoid(f, w0, ops0).flatMap((p) => splitAtBalcony(f, p.w, p.ops)).flatMap((p) => splitAtAccentRoom(f, p.w, p.ops)).flatMap((p) => splitWallAtCourt(f, p.w, p.ops)));
 		}
-		const accentSides = accentFacesOf(f, pieces, (opts.accentHints ?? []).filter((h) => h.level === f.level));
+		const accentSides = accentFacesOf(f, pieces, (opts.accentHints ?? []).filter((h) => h.level === f.level), spec);
 		for (const { w, ops } of pieces) {
 			const accentHere = w.accent ?? (!!ext.accent && (ext.accentRule === "upper" && f.level >= 2 || ext.accentRule === "lower" && f.level === 1 || ext.accentRule === "entrance" && w.exterior && isEntranceColumn(w, entranceRanges)));
 			buildWall(mb, f, w, ops, fl, top, isBasementLevel(f.level) ? BASEMENT_WALL_KEY : accentHere ? "ext.accent" : "ext.wall", isTop, spec, accentSides.get(w));
@@ -39270,6 +39276,12 @@ function isGarageServiceDoor(f, w, o) {
 /** アクセントにする面の最小の幅（これより短い壁は、柱型や袖壁に見える） */
 var ACCENT_MIN_MM = 2200;
 /**
+* テレビを掛けた壁だけは、1 間（1.82m）の壁でも 1 面として選ぶ（テレビの幅より広く、テレビの背中の面として読める）。
+* テレビがその壁に付いているとき（壁の面から 400mm 以内）に限る
+*/
+var ACCENT_TV_MIN_MM = 1600;
+var ACCENT_TV_NEAR_MM = 400;
+/**
 * LDK・居間のアクセントの壁を、1 室につき 1 面だけ選ぶ（御社のご提案: アクセントは 1 室 1 面で、入隅から入隅・床から天井まで。
 * 以前は「開口の無い 2.2m 超の室内壁」を全部アクセントにしていて、濃い面が 2〜3 枚出て色の比率が崩れていた。STYLE 8 章）。
 *  - 面 = その部屋に面する、同じ直線の上でつながった壁の並び（入隅から入隅）。並びのどこかに窓・戸・腰壁があれば候補にしない
@@ -39278,7 +39290,7 @@ var ACCENT_MIN_MM = 2200;
 *  - 隣の部屋まで 1 本で続く間仕切り壁は、先に splitAtAccentRoom で部屋の境で分けておく
 * 戻り値: 壁（分割後）→ アクセントにする側（法線の向き ±1）
 */
-function accentFacesOf(f, pieces, hints = []) {
+function accentFacesOf(f, pieces, hints = [], spec = BUILDER_SPECS[0]) {
 	const out = /* @__PURE__ */ new Map();
 	const byRoom = /* @__PURE__ */ new Map();
 	const manual = /* @__PURE__ */ new Set();
@@ -39295,10 +39307,16 @@ function accentFacesOf(f, pieces, hints = []) {
 			const r = at(.5);
 			if (!r || r.type !== "ldk" && r.type !== "living") continue;
 			if (!w.exterior && w.accent === true) manual.add(r);
+			const whole = at(.15) === r && at(.85) === r;
+			const guardOnly = () => [
+				"steel",
+				"iron",
+				"glass"
+			].includes(voidGuardOf(f, w, spec, ...wallSideRooms(f, w)));
 			const seg = {
 				w,
 				sign,
-				ok: at(.15) === r && at(.85) === r && ops.length === 0 && !(w.topMm != null && w.topMm < 1800) && (w.exterior || w.accent === void 0),
+				ok: whole && ops.length === 0 && !(w.topMm != null && w.topMm < 1800) && (w.exterior || w.accent === void 0) && !guardOnly(),
 				a: w.a,
 				b: w.b,
 				L,
@@ -39331,12 +39349,14 @@ function accentFacesOf(f, pieces, hints = []) {
 			if (list) list.push(sg);
 			else faces.set(g, [sg]);
 		});
-		const cands = [...faces.values()].filter((fs) => fs.every((sg) => sg.ok)).map((fs) => ({
+		const allFaces = [...faces.values()].filter((fs) => fs.every((sg) => sg.ok)).map((fs) => ({
 			fs,
 			len: fs.reduce((a, sg) => a + sg.L, 0),
 			interior: fs.every((sg) => !sg.w.exterior)
-		})).filter((c) => c.len > ACCENT_MIN_MM);
-		if (!cands.length) continue;
+		}));
+		const cands = allFaces.filter((c) => c.len > ACCENT_MIN_MM);
+		const short = allFaces.filter((c) => c.len > ACCENT_TV_MIN_MM && c.len <= ACCENT_MIN_MM);
+		if (!cands.length && !short.length) continue;
 		const distTo = (fs, h) => Math.min(...fs.map((sg) => {
 			const t = Math.max(0, Math.min(sg.L, (h.x - sg.a.x) * sg.dx + (h.y - sg.a.y) * sg.dy));
 			return Math.hypot(h.x - sg.a.x - sg.dx * t, h.y - sg.a.y - sg.dy * t) - sg.w.thickness / 2;
@@ -39344,10 +39364,15 @@ function accentFacesOf(f, pieces, hints = []) {
 		const mine = hints.filter((h) => pointInPolygon(h, r.polygon));
 		let pick;
 		for (const h of mine) {
-			const near = cands.map((c) => ({
+			const near = [...cands.map((c) => ({
 				c,
-				d: distTo(c.fs, h)
-			})).filter((x) => x.d < 700).sort((a, b) => a.d - b.d)[0];
+				d: distTo(c.fs, h),
+				lim: 700
+			})), ...short.map((c) => ({
+				c,
+				d: distTo(c.fs, h),
+				lim: ACCENT_TV_NEAR_MM
+			}))].filter((x) => x.d < x.lim).sort((a, b) => a.d - b.d)[0];
 			if (near) {
 				pick = near.c;
 				break;
@@ -39362,6 +39387,35 @@ function accentFacesOf(f, pieces, hints = []) {
 		}
 	}
 	return out;
+}
+/**
+* 吹抜に面する上階の壁を、何として立てるか（仕様で 鉄骨手すり／腰壁／腰壁＋ガラス／壁。片側が吹抜、反対側が部屋のとき）。
+* 'steel'・'iron'・'glass' は壁を立てずに手すりだけ（buildWall）。アクセントの面にも選ばない（accentFacesOf）
+*/
+function voidGuardOf(f, w, spec, rPlus, rMinus) {
+	const facesOutdoor = outdoorRoom(rPlus ?? null) || outdoorRoom(rMinus ?? null);
+	const voidPlus = rPlus?.type === "void";
+	const voidMinus = rMinus?.type === "void";
+	const other = voidPlus ? rMinus : rPlus;
+	const openSide = !!other && [
+		"hall",
+		"ldk",
+		"living",
+		"dining",
+		"kitchen",
+		"stairs",
+		"entrance",
+		"other"
+	].includes(other.type);
+	return f.level >= 2 && voidPlus !== voidMinus && !w.exterior && !facesOutdoor && openSide ? guardKindOf(voidPlus ? rPlus : rMinus, spec) : "wall";
+}
+/** 壁の左右の部屋（壁の真ん中から、面の 80mm 外の点で見る。buildWall と同じ） */
+function wallSideRooms(f, w) {
+	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+	const nx = -(w.b.y - w.a.y) / L;
+	const ny = (w.b.x - w.a.x) / L;
+	const at = (sign) => roomAt(f, (w.a.x + w.b.x) / 2 + nx * sign * (w.thickness / 2 + 80), (w.a.y + w.b.y) / 2 + ny * sign * (w.thickness / 2 + 80));
+	return [at(1), at(-1)];
 }
 function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 	const A = V(w.a.x * MM$1, 0, w.a.y * MM$1);
@@ -39391,20 +39445,7 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 	const openMinus = w.exterior && w.outsideSign === -1 || !rMinus || isOutdoor(rMinus);
 	const parapet = openPlus && openMinus && (rPlus?.type === "balcony" || rMinus?.type === "balcony");
 	const facesOutdoor = isOutdoor(rPlus) || isOutdoor(rMinus);
-	const voidPlus = rPlus?.type === "void";
-	const voidMinus = rMinus?.type === "void";
-	const other = voidPlus ? rMinus : rPlus;
-	const openSide = !!other && [
-		"hall",
-		"ldk",
-		"living",
-		"dining",
-		"kitchen",
-		"stairs",
-		"entrance",
-		"other"
-	].includes(other.type);
-	const guard = f.level >= 2 && voidPlus !== voidMinus && !w.exterior && !facesOutdoor && openSide ? guardKindOf(voidPlus ? rPlus : rMinus, spec) : "wall";
+	const guard = voidGuardOf(f, w, spec, rPlus, rMinus);
 	if (guard === "steel" || guard === "iron" || guard === "glass") {
 		buildVoidGuard(mb, guard, A, B, fl);
 		return;
@@ -41023,9 +41064,9 @@ var currentPlan = null;
 var currentModels = [];
 var currentRoomId = "";
 /**
-* 部屋ごとの小物の数（鉢・枝もの・卓上の灯り・机の画面・洗面の小物）。御社のご提案パースは 1 室 0〜3 点
-* （docs/HOMELANDICK_STYLE.md 8 章「物を減らす」）。自動で足す物は、この数を見て 3 点までにする。
-* 図面・ご要望から置く造作の本棚の本は数えない（設計として描かれた物）
+* 部屋ごとの小物の数。数えるのは、鉢・室内の木・天板の上の枝もの（plant）と、ナイトテーブルの灯り。
+* 御社のご提案パースは 1 室 0〜3 点（docs/HOMELANDICK_STYLE.md 8 章「物を減らす」）。自動で足す物は、この数を見て 3 点までにする。
+* 数えない物: 机の画面・テレビ・洗面の水栓と鏡（家具・設備の一部）、造作の本棚の本（設計として描かれた物）
 */
 var currentProps = /* @__PURE__ */ new Map();
 var propCount = (roomId = currentRoomId) => currentProps.get(roomId) ?? 0;

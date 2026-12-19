@@ -69,9 +69,9 @@ export interface ModelPlacement {
 let currentModels: ModelPlacement[] = [];
 let currentRoomId = '';
 /**
- * 部屋ごとの小物の数（鉢・枝もの・卓上の灯り・机の画面・洗面の小物）。御社のご提案パースは 1 室 0〜3 点
- * （docs/HOMELANDICK_STYLE.md 8 章「物を減らす」）。自動で足す物は、この数を見て 3 点までにする。
- * 図面・ご要望から置く造作の本棚の本は数えない（設計として描かれた物）
+ * 部屋ごとの小物の数。数えるのは、鉢・室内の木・天板の上の枝もの（plant）と、ナイトテーブルの灯り。
+ * 御社のご提案パースは 1 室 0〜3 点（docs/HOMELANDICK_STYLE.md 8 章「物を減らす」）。自動で足す物は、この数を見て 3 点までにする。
+ * 数えない物: 机の画面・テレビ・洗面の水栓と鏡（家具・設備の一部）、造作の本棚の本（設計として描かれた物）
  */
 let currentProps = new Map<string, number>();
 /** 1 室に置く小物の上限 */

@@ -124,6 +124,19 @@ export function soffitBoardSpec(i: InteriorStyle): MatSpec {
   return { pattern: 'woodSiding', color: w.color, color2: w.color2 ?? w.color, roughness: 0.72, size: 0.1 };
 }
 
+/**
+ * 軒天を木の板にするか: 軒の出が 600 以上で、軒天の仕上げを選んでいないとき（御社の外観: 深い軒の軒天は木。
+ * 軒 100 の箱型は、外壁と同じ色の塗りのまま。選んだ仕上げがあればそれを使う）。3D（viewer）と説明文（cuts）で同じ決め方
+ */
+export function deepEavesWood(eavesMm: number, soffitChosen: boolean): boolean {
+  return eavesMm >= 600 && !soffitChosen;
+}
+
+/** 外の天井の板（庇の裏・ポーチの天井。深い軒は軒天も）: 軒天に木を選んであればその木、無ければ内装の木と同じ色の板 */
+export function outdoorCeilingBoard(e: ExteriorStyle, i: InteriorStyle): MatSpec {
+  return e.roof.soffit.pattern === 'woodSiding' || e.roof.soffit.pattern === 'wood' ? e.roof.soffit : soffitBoardSpec(i);
+}
+
 export class MaterialRegistry {
   private map = new Map<string, THREE.Material>();
   private fallback = new THREE.MeshStandardMaterial({ color: '#cccccc', roughness: 0.8 });
@@ -189,8 +202,7 @@ export class MaterialRegistry {
     // 外の木は「天井」に使う（御社の外観: 軒・庇のある 5/5 邸で、軒天・庇・ポーチの裏が木。STYLE 8 章）。
     // 庇の裏・ポーチの天井は、内装の木と同じ色の板（軒天に木を選んであれば、その木にそろえる）。
     // 軒天そのものは、軒の出が 600 以上で仕上げを選んでいないときだけ同じ板に（軒 100 の箱型は、外壁と同じ色の塗りのまま）
-    const soffitIsWood = e.roof.soffit.pattern === 'woodSiding' || e.roof.soffit.pattern === 'wood';
-    const soffitBoard = soffitIsWood ? e.roof.soffit : soffitBoardSpec(i);
+    const soffitBoard = outdoorCeilingBoard(e, i);
     set('ext.soffit', M(this.opts.soffitWood ? soffitBoard : e.roof.soffit));
     set('ext.soffit:porch', M(soffitBoard));
     set('ext.gutter', color(e.roof.fascia, 0.5, 0.2));

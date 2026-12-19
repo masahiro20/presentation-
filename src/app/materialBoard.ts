@@ -4,8 +4,11 @@
  * カット集に同梱し、画像生成 AI（Nano Banana Pro）に下絵と一緒に「参考画像」として渡すためのもの
  * （文字で「オーク」と書くより、実物の板の写真を見せた方が仕上がりの色・木目が決まる）。
  */
-import { FINISH_CATEGORIES, selectedProduct, type Product } from '../coordinate/catalog';
-import { lookOf } from '../coordinate/samples';
+import { FINISH_CATEGORIES, selectedProduct, stylesFor, type Product } from '../coordinate/catalog';
+import { lookOf, materialOf, specOf, textureChip } from '../coordinate/samples';
+import { colorWords, hex6, materialWords, sameLook } from './cutWords';
+import type { DesignOptions } from '../styles/presets';
+import type { MatSpec } from '../styles/textures';
 import { state } from './state';
 
 export interface BoardEntry {
@@ -19,18 +22,70 @@ export interface BoardEntry {
 /** ボードに載せる部位（設備は載せない。見た目に関わる順） */
 const ORDER = ['extWall', 'accent', 'roof', 'soffit', 'sash', 'entDoor', 'entFloor', 'floor', 'wall', 'accentWall', 'ceiling', 'door', 'baseboard', 'stair', 'kitchen', 'cupboard', 'pendant', 'wetFloor', 'washWall', 'vanity', 'bath'];
 
+/** 選んでいなくても既定の商品が 3D に反映される部位（catalog の stylesFor と同じ）。ここは今までどおり商品の見本を載せる */
+const APPLIED_BY_DEFAULT = new Set(['kitchen', 'cupboard']);
+
+/**
+ * 選んでいない部位に、3D の素材（テイストの素材）を載せるか。
+ * 3D は、選んでいない部位をテイストの素材のまま描く。既定の商品（オークの床・白いクロス）がそれと違う見た目のとき、
+ * 既定の商品の見本を載せると、同じ依頼の中の説明文（3D の色で固定）・下絵と食い違う（タイルの床のテイストに「オークの床」の見本）。
+ * そのときは 3D の素材を返す。同じ見た目・選んである・3D に関わらない部位は null（今までどおり商品を載せる）
+ */
+export function tasteLookFor(catId: string, d: DesignOptions): MatSpec | null {
+  if (d.finishes?.[catId] || APPLIED_BY_DEFAULT.has(catId)) return null;
+  const cat = FINISH_CATEGORIES.find((c) => c.id === catId);
+  if (!cat) return null;
+  const styles = stylesFor(d);
+  // 室内の戸: 選んでいなければ、3D は壁になじむ色（materials.ts の int.door）。色を手で決めてあれば、そのまま商品を載せる
+  if (catId === 'door' && d.specPatch?.doorColor) return null;
+  const now = catId === 'door' ? ({ ...styles.int.wall, pattern: 'paint' } as MatSpec) : specOf(catId, styles);
+  if (!now) return null;
+  const p = selectedProduct(cat, d);
+  // 「なし」の商品（アクセントなし）が既定でも、テイストにアクセントの素材があれば 3D には出る
+  const byDefault = p.apply ? materialOf(catId, p, d) : undefined;
+  if (byDefault && sameLook(now, byDefault)) return null;
+  // 見た目に関わらない商品（apply の無い設備）は、そのまま
+  if (!p.apply) return null;
+  return now;
+}
+
+/** 3D の素材（テイストの素材）を、ボードの 1 枚として載せるための名前（商品は未選択） */
+function tasteProduct(catId: string, spec: MatSpec): Product {
+  const c = colorWords(spec.color);
+  const m = materialWords(spec);
+  return { id: `taste.${catId}`, maker: 'テイストの仕上げ', name: `${c.ja}（${m.ja}）`, code: `商品は未選択 ${hex6(spec.color)}`, swatch: [spec.color] };
+}
+
 export function boardEntries(samples: Record<string, string> | undefined): BoardEntry[] {
   const out: BoardEntry[] = [];
   for (const id of ORDER) {
     const cat = FINISH_CATEGORIES.find((c) => c.id === id);
     if (!cat) continue;
+    const label = cat.label.replace(/（.*?）/g, '');
+    // 巾木: 選んでいなければ 3D には巾木を描かず、説明文にも「巾木は見せない」と書く。白い巾木の見本だけが載ると、仕上げで巾木が足される
+    if (id === 'baseboard' && !state.design.finishes?.baseboard) continue;
+    // 選んでいない部位で、既定の商品が 3D と違う見た目なら、3D の素材の見本を載せる（説明文・下絵と同じ色にする）
+    const taste = tasteLookFor(id, state.design);
+    if (taste) {
+      out.push({ catId: id, label, product: tasteProduct(id, taste), url: chip(taste), real: false });
+      continue;
+    }
     const p = selectedProduct(cat, state.design);
     if (/^(acc|aw)\.none$/.test(p.id)) continue;
     // 実物写真があれば部位を問わず載せる（キッチン・浴室・照明はメーカーの商品写真が事務所の既定に入る）
     const look = lookOf(id, p, state.design, samples);
-    out.push({ catId: id, label: cat.label.replace(/（.*?）/g, ''), product: p, url: look?.url, real: !!look?.real });
+    out.push({ catId: id, label, product: p, url: look?.url, real: !!look?.real });
   }
   return out;
+}
+
+/** 質感イメージ（画面の無い所では作れないので、色見本の帯に任せる） */
+function chip(spec: MatSpec): string | undefined {
+  try {
+    return typeof document === 'undefined' ? undefined : textureChip(spec);
+  } catch {
+    return undefined;
+  }
 }
 
 const loadImage = (url: string) =>

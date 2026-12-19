@@ -43,15 +43,26 @@ export function colorWords(hex: string): Words {
   const { h, s, l } = hsl(hex);
   // 色味の強さ（最大と最小の差）。白に近い色は、HSL の彩度が大きく出るので、差で見る
   const chroma = s * (1 - Math.abs(2 * l - 1));
-  if (chroma < 0.06 || (chroma < 0.1 && l > 0.8)) {
-    const warm = chroma >= 0.02 && h >= 15 && h <= 75;
+  // 黄〜橙の側（生成り・グレージュ・木の色の並び）
+  const warm = h >= 15 && h <= 75;
+  // 無彩色: 色味がごく弱い（#9c9a95 のような、ほぼ灰色を「グレージュ」と呼ばない）。寒色・緑の側は、もう少し広く灰色に入れる
+  if (chroma < 0.03 || (!warm && (chroma < 0.06 || (chroma < 0.1 && l > 0.8)))) {
     if (l >= 0.93) return { ja: '白', en: 'white' };
-    if (l >= 0.84) return warm ? { ja: '生成りの白', en: 'warm off-white' } : { ja: 'オフホワイト', en: 'off-white' };
-    if (l >= 0.68) return warm ? { ja: '明るいグレージュ', en: 'light warm grey' } : { ja: '明るいグレー', en: 'light grey' };
-    if (l >= 0.48) return warm ? { ja: 'グレージュ', en: 'warm mid grey' } : { ja: 'グレー', en: 'mid grey' };
+    if (l >= 0.84) return { ja: 'オフホワイト', en: 'off-white' };
+    if (l >= 0.68) return { ja: '明るいグレー', en: 'light grey' };
+    if (l >= 0.48) return { ja: 'グレー', en: 'mid grey' };
     if (l >= 0.28) return { ja: '濃いグレー', en: 'dark grey' };
     if (l >= 0.1) return { ja: 'チャコール', en: 'charcoal' };
     return { ja: '黒', en: 'black' };
+  }
+  // 生成り〜グレージュ: 灰色に黄みが少しだけ入った色（塗り壁・タイル・面材に多い）。木の色の言葉（オーク・茶）で呼ばない
+  // （グレージュの塗り壁を「オークの茶色の塗り壁」と書くと、仕上げで壁が茶色くなる）
+  if (warm && chroma < 0.13) {
+    if (l >= 0.84) return { ja: '生成りの白', en: 'warm off-white' };
+    if (l >= 0.68) return { ja: '明るいグレージュ', en: 'light greige (pale warm grey-beige)' };
+    if (l >= 0.48) return { ja: 'グレージュ', en: 'greige (warm grey-beige)' };
+    if (l >= 0.28) return { ja: '濃いグレージュ', en: 'dark taupe (dark warm grey)' };
+    return { ja: 'こげ茶', en: 'very dark brown' };
   }
   if (h < 15 || h >= 330) return l < 0.35 ? { ja: '濃い赤茶', en: 'dark reddish brown' } : { ja: 'くすんだ赤', en: 'muted red' };
   if (h < 50) {
@@ -67,8 +78,12 @@ export function colorWords(hex: string): Words {
   return { ja: 'くすんだ紫', en: 'muted purple' };
 }
 
-/** 素材の言い方（3D の素材の種類から） */
-export function materialWords(s: MatSpec): Words {
+/**
+ * 素材の言い方（3D の素材の種類から）。
+ * @param part 部位: 'front' = キッチンの扉・側面、'top' = 天板。3D では塗り・塗り壁の模様で描いていても、
+ *   扉や天板を「塗り壁」と書かない（マットな面材・天板と言う）
+ */
+export function materialWords(s: MatSpec, part?: 'front' | 'top'): Words {
   switch (s.pattern) {
     case 'wood':
     case 'woodFloor':
@@ -79,23 +94,24 @@ export function materialWords(s: MatSpec): Words {
       return { ja: 'タイル', en: 'tile' };
     case 'marble':
     case 'stone':
-      return { ja: '石', en: 'stone' };
+      return part ? { ja: '石目', en: 'stone look' } : { ja: '石', en: 'stone' };
     case 'concrete':
-      return { ja: 'モルタル', en: 'mortar / concrete' };
-    case 'plaster':
-    case 'stucco':
-      return { ja: '塗り壁', en: 'matte plaster' };
+      return part ? { ja: 'モルタル調', en: 'mortar look' } : { ja: 'モルタル', en: 'mortar / concrete' };
     case 'solido':
       return { ja: 'セメント板', en: 'fibre-cement board' };
     default:
-      return { ja: 'マットな塗装', en: 'matte paint' };
+      break;
   }
+  // 扉・天板は、塗り・塗り壁の模様で描いていても面材として言う
+  if (part === 'front') return { ja: 'マットな面材', en: 'matte flat panel' };
+  if (part === 'top') return { ja: 'マットな天板', en: 'matte solid worktop' };
+  return s.pattern === 'plaster' || s.pattern === 'stucco' ? { ja: '塗り壁', en: 'matte plaster' } : { ja: 'マットな塗装', en: 'matte paint' };
 }
 
 /** 「#f1efea（生成りの白・塗り壁）」 */
-export function swatch(s: MatSpec): Words {
+export function swatch(s: MatSpec, part?: 'front' | 'top'): Words {
   const c = colorWords(s.color);
-  const m = materialWords(s);
+  const m = materialWords(s, part);
   return { ja: `${hex6(s.color)}（${c.ja}・${m.ja}）`, en: `${hex6(s.color)} (${c.en}, ${m.en})` };
 }
 
@@ -156,6 +172,12 @@ export interface InteriorLockInput {
   stairLook?: StairLook;
   /** コーディネートで巾木を選んであるか */
   baseboardChosen?: boolean;
+  /**
+   * このカットの部屋に、アクセントの素材の面があるか（building の accentRoomIdsOf）。
+   * true = ある（「色の違う 1 面だけ」と書く）／false = 無い（アクセントの色は書かず、「壁は 1 色。濃い壁を足さない」と書く）／
+   * 省略 = 部屋が分からないカット（下絵で色の違う面だけ、と書く）
+   */
+  accent?: boolean;
 }
 
 /** 戸の素材（materials.ts の int.door と同じ決め方） */
@@ -179,8 +201,8 @@ export function interiorLock(o: InteriorLockInput): Words {
     const ce: string[] = [];
     const doorJa: string[] = [];
     const doorEn: string[] = [];
-    const add = (labelJa: string, labelEn: string, s: MatSpec) => {
-      const w = swatch(s);
+    const add = (labelJa: string, labelEn: string, s: MatSpec, part?: 'front' | 'top') => {
+      const w = swatch(s, part);
       cj.push(`${labelJa} ${w.ja}`);
       ce.push(`${labelEn} ${w.en}`);
     };
@@ -205,8 +227,8 @@ export function interiorLock(o: InteriorLockInput): Words {
       doorEn.push(`The frosted-glass door keeps its thin ${frame.en} frame and translucent frosted glass: do not make the glass clear and do not turn it into a solid door.`);
     }
     if (o.ldk) {
-      add('キッチンの扉・側面', 'kitchen fronts and side panels', i.furniture.cabinet);
-      add('キッチンの天板', 'kitchen worktop', i.furniture.counter);
+      add('キッチンの扉・側面', 'kitchen fronts and side panels', i.furniture.cabinet, 'front');
+      add('キッチンの天板', 'kitchen worktop', i.furniture.counter, 'top');
     }
     if (o.stair) {
       // 階段の鉄・木の骨組み（materials.ts: 鉄骨 = f.metal、白い指定 = f.steelWhite、木のスケルトン = f.paintBlack）
@@ -226,10 +248,19 @@ export function interiorLock(o: InteriorLockInput): Words {
     en.push(`Fixed colours — keep exactly, do not recolour or swap the material: ${ce.join('; ')}.`);
     ja.push(...doorJa);
     en.push(...doorEn);
-    if (i.accentWall && hex6(i.accentWall.color) !== hex6(i.wall.color)) {
-      const w = swatch(i.accentWall);
-      ja.push(`濃い色のアクセントの壁は、下絵で色の違う 1 面だけ ${w.ja}。ほかの壁へ広げない。`);
+    // 素材ボードは、選んでいない部位を既定の商品の見本で載せることがある。食い違ったときにどちらを取るかを決めておく
+    // （1 つの依頼の中で「素材ボードと同じ色に」と「この色のまま」が食い違うと、仕上げがどちらかへ振れる）
+    ja.push('上の商品名・同梱の素材ボードと、この色の固定が食い違って見えるときは、色の固定と下絵の色を優先する。');
+    en.push('If a product name above or the attached material board seems to disagree with these fixed colours, the fixed colours and the base image win.');
+    // アクセントの壁: その部屋に、アクセントの素材の面があるときだけ色を書く。面の無い部屋のカットに書くと、仕上げで濃い壁が足される
+    const accentDiffers = !!i.accentWall && (hex6(i.accentWall.color) !== hex6(i.wall.color) || materialWords(i.accentWall).en !== materialWords(i.wall).en);
+    if (accentDiffers && o.accent !== false) {
+      const w = swatch(i.accentWall!);
+      ja.push(`アクセントの壁は、下絵で色の違う 1 面だけ ${w.ja}。ほかの壁へ広げない。`);
       en.push(`The accent wall is only the one wall that is a different colour in the image, ${w.en}; do not spread it to other walls.`);
+    } else {
+      ja.push('この部屋の壁は、どの面も上の壁の色 1 色。色の濃い壁・石やタイルや板を張った壁を足さない（開口の奥に、別の部屋の色の違う壁が下絵に見えていれば、それはそのまま）。');
+      en.push('Every wall of this room is the single wall colour above: do not add an accent wall, a darker wall, or stone, tile or timber cladding on any wall (if a differently coloured wall of another room is visible through an opening in the image, leave it exactly as it is).');
     }
     const bb = baseboardLook(!!o.baseboardChosen);
     ja.push(`${bb.ja}。`);
@@ -247,4 +278,20 @@ export function interiorLock(o: InteriorLockInput): Words {
   ja.push(`ラグは敷かない。下絵に無いクッション・掛け布・本・器・花器・植物・小物を足さない。${o.ldk && !o.wet ? 'キッチンの天板の上には何も置かない。' : ''}`);
   en.push(`No rug. Do not add cushions, throws, books, bowls, vases, plants or any other objects that are not in the image.${o.ldk && !o.wet ? ' The kitchen worktop stays completely empty.' : ''}`);
   return { ja: ja.join(''), en: en.join(' ') };
+}
+
+/**
+ * 外観のカットの「固定する設計」の文: 外の天井の木（玄関の庇の裏・ポーチの天井、軒の深い家は軒天）。
+ * 3D はここを内装の木と同じ色の板で描くが、説明文の「軒天」は選んだ商品（既定は塗りのボード）の言葉なので、
+ * 書いておかないと仕上げで木が塗りつぶされる。木を描いていない家（庇もポーチも無く、軒も浅い）には書かない
+ */
+export function exteriorLock(o: { board: MatSpec; underCanopy: boolean; eavesWood: boolean }): Words | null {
+  if (!o.underCanopy && !o.eavesWood) return null;
+  const w = swatch(o.board);
+  const whereJa = [o.underCanopy ? '玄関の庇の裏・ポーチの天井' : '', o.eavesWood ? '軒天' : ''].filter(Boolean).join('・');
+  const whereEn = [o.underCanopy ? 'the underside of the entrance canopy and the porch ceiling' : '', o.eavesWood ? 'the eaves soffit' : ''].filter(Boolean).join(' and ');
+  return {
+    ja: `外の天井の固定: ${whereJa}は、下絵のとおり木の板 ${w.ja}。上の「軒天」の商品の言葉と違って見えるときは、こちらと下絵を優先する（塗りつぶさない）。外壁には、下絵で木になっていない所に木を張らない。`,
+    en: `Fixed: ${whereEn} ${o.underCanopy ? 'are' : 'is'} timber boarding exactly as in the image, ${w.en}; where this differs from the soffit product named above, this and the base image win — do not paint it over. Do not add timber cladding to exterior walls that are not timber in the image.`,
+  };
 }

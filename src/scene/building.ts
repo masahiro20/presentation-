@@ -564,13 +564,42 @@ function wallCeilingMm(f: Floor, w: Wall): number {
   return best || f.ceilingHeight;
 }
 
-export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: MeshBuilder; meta: BuildingMeta } {
+/** 3D に立てる形のモデル（buildBuilding が最初に通す直し。accentRoomIdsOf も同じ形で数える） */
+function modelForBuild(model: BuildingModel): BuildingModel {
   // R 壁: 重なり合う短い壁の集まりを、円の上の弦に並べ直す（読み込みでも並べ直すが、前に保存した図面のために 3D でも）
   // 壁の中の柱（短い壁として読んだ □ の記号）は外す。建具の無い開口の端に掛かる柱は、壁を柱の先まで延ばして面を揃える
   const arcFloors = model.floors.map((f) => absorbStubWalls(withSmoothArcWalls(f)));
   if (arcFloors.some((f, i) => f !== model.floors[i])) model = { ...model, floors: arcFloors };
   // 中庭は空に開く: 中庭の真上の「部屋ではない区画」を外し、外形から切り取る（床・天井・屋根がまとめて無くなる。core/courtyard.ts）
-  model = openCourtyards(trimInteriorEnds(alignUpperWalls(model)));
+  return openCourtyards(trimInteriorEnds(alignUpperWalls(model)));
+}
+
+/**
+ * 図面の柱の印（壁の厚みほどの短い線分）が外壁の外に少し出ている壁。3D では省く（外観に細い柱が飛び出して見える）
+ */
+function outlineStub(f: Floor, w: Wall): boolean {
+  // R 壁の弦は短くても壁の一部（ここで落とすと、外壁の R の所に穴が開く）
+  if (isArcChord(w)) return false;
+  const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+  if (L > Math.max(160, w.thickness * 1.6) || !f.outline.length) return false;
+  const m = { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 };
+  if (f.outline.some((l) => pointInPolygon(m, l))) return false;
+  let d = Infinity;
+  for (const l of f.outline)
+    for (let i = 0; i < l.length; i++) {
+      const a = l[i];
+      const b = l[(i + 1) % l.length];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const L2 = dx * dx + dy * dy || 1;
+      const u = Math.max(0, Math.min(1, ((m.x - a.x) * dx + (m.y - a.y) * dy) / L2));
+      d = Math.min(d, Math.hypot(m.x - a.x - dx * u, m.y - a.y - dy * u));
+    }
+  return d < 200;
+}
+
+export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: MeshBuilder; meta: BuildingMeta } {
+  model = modelForBuild(model);
   const mb = new MeshBuilder();
   const meta: BuildingMeta = { bbox: new THREE.Box3(), rooms: [], wallTop: [], outlines: [], topY: 0, doorLeaves: [], doors: [], sashes: [], downlights: [] };
   const ext = opts.exterior;
@@ -607,29 +636,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
     }
 
     // ---- 壁 ----
-    // 図面の柱の印（壁の厚みほどの短い線分）が外壁の外に少し出ていると、外観に細い柱が飛び出して見える → 3D では省く
-    const outlineDist = (p: { x: number; y: number }) => {
-      let d = Infinity;
-      for (const l of f.outline)
-        for (let i = 0; i < l.length; i++) {
-          const a = l[i];
-          const b = l[(i + 1) % l.length];
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const L2 = dx * dx + dy * dy || 1;
-          const u = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2));
-          d = Math.min(d, Math.hypot(p.x - a.x - dx * u, p.y - a.y - dy * u));
-        }
-      return d;
-    };
-    const stub = (w: Wall) => {
-      // R 壁の弦は短くても壁の一部（ここで落とすと、外壁の R の所に穴が開く）
-      if (isArcChord(w)) return false;
-      const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
-      if (L > Math.max(160, w.thickness * 1.6) || !f.outline.length) return false;
-      const m = { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 };
-      return !f.outline.some((l) => pointInPolygon(m, l)) && outlineDist(m) < 200;
-    };
+    const stub = (w: Wall) => outlineStub(f, w);
     const pieces: { w: Wall; ops: Opening[] }[] = [];
     // 吹抜の縁の手すりは、壁ごと・辺ごとの区間を集めて、つながるものを 1 本にまとめてから作る
     beginGuards();
@@ -648,7 +655,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
           .flatMap((p) => splitWallAtCourt(f, p.w, p.ops)),
       );
     }
-    const accentSides = accentFacesOf(f, pieces, (opts.accentHints ?? []).filter((h) => h.level === f.level));
+    const accentSides = accentFacesOf(f, pieces, (opts.accentHints ?? []).filter((h) => h.level === f.level), spec);
     for (const { w, ops } of pieces) {
       // 壁ごとの指定（3D でクリックして決めた仕上げ）が最優先。無ければテイストの決まり（上階だけ・下階だけ・玄関の柱型）
       const accentHere =
@@ -1847,7 +1854,7 @@ const ACCENT_TV_NEAR_MM = 400;
  *  - 隣の部屋まで 1 本で続く間仕切り壁は、先に splitAtAccentRoom で部屋の境で分けておく
  * 戻り値: 壁（分割後）→ アクセントにする側（法線の向き ±1）
  */
-export function accentFacesOf(f: Floor, pieces: { w: Wall; ops: Opening[] }[], hints: { x: number; y: number }[] = []): Map<Wall, Set<1 | -1>> {
+export function accentFacesOf(f: Floor, pieces: { w: Wall; ops: Opening[] }[], hints: { x: number; y: number }[] = [], spec: BuilderSpec = BUILDER_SPECS[0]): Map<Wall, Set<1 | -1>> {
   const out = new Map<Wall, Set<1 | -1>>();
   type Seg = { w: Wall; sign: 1 | -1; ok: boolean; a: Vec2; b: Vec2; L: number; dx: number; dy: number; nx: number; ny: number };
   const byRoom = new Map<Room, Seg[]>();
@@ -1867,7 +1874,9 @@ export function accentFacesOf(f: Floor, pieces: { w: Wall; ops: Opening[] }[], h
       if (!w.exterior && w.accent === true) manual.add(r);
       // 壁の全長がその部屋に面していること（隣の部屋まで続く壁を、端まで塗らない）
       const whole = at(0.15) === r && at(0.85) === r;
-      const ok = whole && ops.length === 0 && !(w.topMm != null && w.topMm < 1800) && (w.exterior || w.accent === undefined);
+      // 吹抜に面して手すりだけになる壁（buildWall が壁を立てない）は、面にならない
+      const guardOnly = () => ['steel', 'iron', 'glass'].includes(voidGuardOf(f, w, spec, ...wallSideRooms(f, w)));
+      const ok = whole && ops.length === 0 && !(w.topMm != null && w.topMm < 1800) && (w.exterior || w.accent === undefined) && !guardOnly();
       const seg: Seg = { w, sign, ok, a: w.a, b: w.b, L, dx, dy, nx, ny };
       const list = byRoom.get(r);
       if (list) list.push(seg);
@@ -1936,16 +1945,24 @@ export function accentFacesOf(f: Floor, pieces: { w: Wall; ops: Opening[] }[], h
  * 手で指定した壁は、その両側の部屋）。写真仕上げの説明文で、アクセントの面が無い部屋のカットに
  * 「アクセントの壁」の文を書かないために使う（面の無い部屋に書くと、仕上げで濃い壁が足される）
  */
-export function accentRoomIdsOf(model: BuildingModel, hints: { level: number; x: number; y: number }[] = []): Set<string> {
+export function accentRoomIdsOf(model: BuildingModel, hints: { level: number; x: number; y: number }[] = [], spec: BuilderSpec = BUILDER_SPECS[0]): Set<string> {
   const ids = new Set<string>();
+  // 3D と同じ形（柱の印・R 壁・壁の端・中庭の直しを通したモデル）・同じ分け方で数える
+  model = modelForBuild(model);
   for (const f of model.floors) {
-    const pieces = f.walls.flatMap((w0) => {
-      const ops0 = f.openings.filter((o) => o.wallId === w0.id).sort((a, b) => a.t0 - b.t0);
-      return splitAtVoid(f, w0, ops0)
-        .flatMap((p) => splitAtBalcony(f, p.w, p.ops))
-        .flatMap((p) => splitAtAccentRoom(f, p.w, p.ops));
-    });
-    const sides = accentFacesOf(f, pieces, hints.filter((h) => h.level === f.level));
+    const pieces = f.walls
+      .filter((w0) => !outlineStub(f, w0))
+      .flatMap((w0) => {
+        const ops0 = f.openings
+          .filter((o) => o.wallId === w0.id)
+          .map((o) => ({ ...o, ...effectiveOpening(o, f.ceilingHeight, spec) }))
+          .sort((a, b) => a.t0 - b.t0);
+        return splitAtVoid(f, w0, ops0)
+          .flatMap((p) => splitAtBalcony(f, p.w, p.ops))
+          .flatMap((p) => splitAtAccentRoom(f, p.w, p.ops))
+          .flatMap((p) => splitWallAtCourt(f, p.w, p.ops));
+      });
+    const sides = accentFacesOf(f, pieces, hints.filter((h) => h.level === f.level), spec);
     for (const { w } of pieces) {
       const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
       if (L < 1) continue;
@@ -1964,6 +1981,31 @@ export function accentRoomIdsOf(model: BuildingModel, hints: { level: number; x:
     }
   }
   return ids;
+}
+
+/**
+ * 吹抜に面する上階の壁を、何として立てるか（仕様で 鉄骨手すり／腰壁／腰壁＋ガラス／壁。片側が吹抜、反対側が部屋のとき）。
+ * 'steel'・'iron'・'glass' は壁を立てずに手すりだけ（buildWall）。アクセントの面にも選ばない（accentFacesOf）
+ */
+function voidGuardOf(f: Floor, w: Wall, spec: BuilderSpec, rPlus: Room | null | undefined, rMinus: Room | null | undefined): VoidGuard {
+  const facesOutdoor = outdoorRoom(rPlus ?? null) || outdoorRoom(rMinus ?? null);
+  const voidPlus = rPlus?.type === 'void';
+  const voidMinus = rMinus?.type === 'void';
+  // 手すり・腰壁にするのは、吹抜とホール・廊下・LDK など開いた場所の境だけ。寝室・子供室・収納・水まわりとの境は
+  // 図面どおり天井までの壁（以前は吹抜に面する壁をすべて手すりにしていて、洋室の壁が消えて手すりが続いていた）
+  const other = voidPlus ? rMinus : rPlus;
+  const openSide = !!other && ['hall', 'ldk', 'living', 'dining', 'kitchen', 'stairs', 'entrance', 'other'].includes(other.type);
+  const voidEdge = f.level >= 2 && voidPlus !== voidMinus && !w.exterior && !facesOutdoor && openSide;
+  return voidEdge ? guardKindOf(voidPlus ? rPlus : rMinus, spec) : 'wall';
+}
+
+/** 壁の左右の部屋（壁の真ん中から、面の 80mm 外の点で見る。buildWall と同じ） */
+function wallSideRooms(f: Floor, w: Wall): [Room | null | undefined, Room | null | undefined] {
+  const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+  const nx = -(w.b.y - w.a.y) / L;
+  const ny = (w.b.x - w.a.x) / L;
+  const at = (sign: 1 | -1) => roomAt(f, (w.a.x + w.b.x) / 2 + nx * sign * (w.thickness / 2 + 80), (w.a.y + w.b.y) / 2 + ny * sign * (w.thickness / 2 + 80));
+  return [at(1), at(-1)];
 }
 
 function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: number, top: number, extKey: string, isTop: boolean, spec: BuilderSpec, accentSides?: Set<1 | -1>) {
@@ -1991,15 +2033,7 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
   const openMinus = (w.exterior && w.outsideSign === -1) || !rMinus || isOutdoor(rMinus);
   const parapet = openPlus && openMinus && (rPlus?.type === 'balcony' || rMinus?.type === 'balcony');
   const facesOutdoor = isOutdoor(rPlus) || isOutdoor(rMinus);
-  // 吹抜に面する上階の壁: 仕様で 鉄骨手すり／腰壁／腰壁＋ガラス／壁 を選ぶ（片側が吹抜、反対側が部屋のとき）
-  const voidPlus = rPlus?.type === 'void';
-  const voidMinus = rMinus?.type === 'void';
-  // 手すり・腰壁にするのは、吹抜とホール・廊下・LDK など開いた場所の境だけ。寝室・子供室・収納・水まわりとの境は
-  // 図面どおり天井までの壁（以前は吹抜に面する壁をすべて手すりにしていて、洋室の壁が消えて手すりが続いていた）
-  const other = voidPlus ? rMinus : rPlus;
-  const openSide = !!other && ['hall', 'ldk', 'living', 'dining', 'kitchen', 'stairs', 'entrance', 'other'].includes(other.type);
-  const voidEdge = f.level >= 2 && voidPlus !== voidMinus && !w.exterior && !facesOutdoor && openSide;
-  const guard: VoidGuard = voidEdge ? guardKindOf(voidPlus ? rPlus : rMinus, spec) : 'wall';
+  const guard = voidGuardOf(f, w, spec, rPlus, rMinus);
   if (guard === 'steel' || guard === 'iron' || guard === 'glass') {
     buildVoidGuard(mb, guard, A, B, fl);
     return;

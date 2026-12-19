@@ -484,6 +484,25 @@ describe('5 アクセントの壁は 1 室 1 面', () => {
     expect((vertsOf(house(twoFaces()))['int.accent'] ?? []).length).toBeGreaterThan(0);
   });
 
+  it('吹抜に面して手すりだけになる壁は、アクセントの面にしない（説明文の部屋と 3D の面がそろう）', () => {
+    // 2 階の LDK の東の間仕切りが、吹抜との境。ほかの LDK の壁は窓があるか、吹抜まで続く外壁
+    const twoStory = (guard: 'steel' | 'wall'): BuildingModel => {
+      const f1 = floor1(8000, 6000, [room('ldk1', 'ldk', rect(0, 0, 8000, 6000))]);
+      f1.openings.push({ id: 'w1', wallId: 'w', kind: 'window', t0: 1000, t1: 2600, sill: 900, height: 1100 } as Opening);
+      const f2: Floor = { ...floor1(8000, 6000, [room('ldk2', 'ldk', rect(0, 0, 5000, 6000)), room('void', 'void', rect(5000, 0, 8000, 6000), { voidGuard: guard })]), level: 2, elevation: 3400 };
+      f2.walls.push(inner('edge', P(5000, 0), P(5000, 6000)));
+      f2.openings = [{ id: 'w2', wallId: 'w', kind: 'window', t0: 1000, t1: 2600, sill: 900, height: 1100 } as Opening];
+      return { name: 't', floors: [f1, f2], northAngleDeg: 0, report };
+    };
+    const accentY = (m: BuildingModel) => (vertsOf(m)['int.accent'] ?? []).map((v) => v.y);
+    // 手すり: 壁が立たないので、面にも選ばない（説明文にもアクセントの文を書かない）
+    expect([...accentRoomIdsOf(twoStory('steel'))]).not.toContain('ldk2');
+    expect(accentY(twoStory('steel')).some((y) => y > 3.4)).toBe(false);
+    // 天井までの壁: これまでどおり面に選ぶ
+    expect([...accentRoomIdsOf(twoStory('wall'))]).toContain('ldk2');
+    expect(accentY(twoStory('wall')).some((y) => y > 3.4)).toBe(true);
+  });
+
   it('テレビ・造作のテレビボードの位置を、手掛かりとして取り出す', () => {
     const items = new Map<number, FurnitureItem[]>([[1, [{ id: 'a', kind: 'tv', x: 100, y: 200, rot: 0 }, { id: 'b', kind: 'sofa', x: 0, y: 0, rot: 0 }, { id: 'c', kind: 'builtin', variant: 'floatTv', x: 300, y: 400, rot: 0 }]]]);
     expect(accentHintsOf(items)).toEqual([

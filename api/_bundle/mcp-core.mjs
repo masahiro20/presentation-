@@ -35775,13 +35775,40 @@ function wallCeilingMm(f, w) {
 	}
 	return best || f.ceilingHeight;
 }
-function buildBuilding(model, opts) {
+/** 3D に立てる形のモデル（buildBuilding が最初に通す直し。accentRoomIdsOf も同じ形で数える） */
+function modelForBuild(model) {
 	const arcFloors = model.floors.map((f) => absorbStubWalls(withSmoothArcWalls(f)));
 	if (arcFloors.some((f, i) => f !== model.floors[i])) model = {
 		...model,
 		floors: arcFloors
 	};
-	model = openCourtyards(trimInteriorEnds(alignUpperWalls(model)));
+	return openCourtyards(trimInteriorEnds(alignUpperWalls(model)));
+}
+/**
+* 図面の柱の印（壁の厚みほどの短い線分）が外壁の外に少し出ている壁。3D では省く（外観に細い柱が飛び出して見える）
+*/
+function outlineStub(f, w) {
+	if (isArcChord(w)) return false;
+	if (Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) > Math.max(160, w.thickness * 1.6) || !f.outline.length) return false;
+	const m = {
+		x: (w.a.x + w.b.x) / 2,
+		y: (w.a.y + w.b.y) / 2
+	};
+	if (f.outline.some((l) => pointInPolygon(m, l))) return false;
+	let d = Infinity;
+	for (const l of f.outline) for (let i = 0; i < l.length; i++) {
+		const a = l[i];
+		const b = l[(i + 1) % l.length];
+		const dx = b.x - a.x;
+		const dy = b.y - a.y;
+		const L2 = dx * dx + dy * dy || 1;
+		const u = Math.max(0, Math.min(1, ((m.x - a.x) * dx + (m.y - a.y) * dy) / L2));
+		d = Math.min(d, Math.hypot(m.x - a.x - dx * u, m.y - a.y - dy * u));
+	}
+	return d < 200;
+}
+function buildBuilding(model, opts) {
+	model = modelForBuild(model);
 	const mb = new MeshBuilder();
 	const meta = {
 		bbox: new THREE.Box3(),
@@ -35833,28 +35860,7 @@ function buildBuilding(model, opts) {
 				floorY: fl
 			});
 		}
-		const outlineDist = (p) => {
-			let d = Infinity;
-			for (const l of f.outline) for (let i = 0; i < l.length; i++) {
-				const a = l[i];
-				const b = l[(i + 1) % l.length];
-				const dx = b.x - a.x;
-				const dy = b.y - a.y;
-				const L2 = dx * dx + dy * dy || 1;
-				const u = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2));
-				d = Math.min(d, Math.hypot(p.x - a.x - dx * u, p.y - a.y - dy * u));
-			}
-			return d;
-		};
-		const stub = (w) => {
-			if (isArcChord(w)) return false;
-			if (Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) > Math.max(160, w.thickness * 1.6) || !f.outline.length) return false;
-			const m = {
-				x: (w.a.x + w.b.x) / 2,
-				y: (w.a.y + w.b.y) / 2
-			};
-			return !f.outline.some((l) => pointInPolygon(m, l)) && outlineDist(m) < 200;
-		};
+		const stub = (w) => outlineStub(f, w);
 		const pieces = [];
 		beginGuards();
 		for (const w0 of f.walls) {
@@ -35865,7 +35871,7 @@ function buildBuilding(model, opts) {
 			})).sort((a, b) => a.t0 - b.t0);
 			pieces.push(...splitAtVoid(f, w0, ops0).flatMap((p) => splitAtBalcony(f, p.w, p.ops)).flatMap((p) => splitAtAccentRoom(f, p.w, p.ops)).flatMap((p) => splitWallAtCourt(f, p.w, p.ops)));
 		}
-		const accentSides = accentFacesOf(f, pieces, (opts.accentHints ?? []).filter((h) => h.level === f.level));
+		const accentSides = accentFacesOf(f, pieces, (opts.accentHints ?? []).filter((h) => h.level === f.level), spec);
 		for (const { w, ops } of pieces) {
 			const accentHere = w.accent ?? (!!ext.accent && (ext.accentRule === "upper" && f.level >= 2 || ext.accentRule === "lower" && f.level === 1 || ext.accentRule === "entrance" && w.exterior && isEntranceColumn(w, entranceRanges)));
 			buildWall(mb, f, w, ops, fl, top, isBasementLevel(f.level) ? BASEMENT_WALL_KEY : accentHere ? "ext.accent" : "ext.wall", isTop, spec, accentSides.get(w));
@@ -37202,7 +37208,7 @@ var ACCENT_TV_NEAR_MM = 400;
 *  - 隣の部屋まで 1 本で続く間仕切り壁は、先に splitAtAccentRoom で部屋の境で分けておく
 * 戻り値: 壁（分割後）→ アクセントにする側（法線の向き ±1）
 */
-function accentFacesOf(f, pieces, hints = []) {
+function accentFacesOf(f, pieces, hints = [], spec = BUILDER_SPECS[0]) {
 	const out = /* @__PURE__ */ new Map();
 	const byRoom = /* @__PURE__ */ new Map();
 	const manual = /* @__PURE__ */ new Set();
@@ -37219,10 +37225,16 @@ function accentFacesOf(f, pieces, hints = []) {
 			const r = at(.5);
 			if (!r || r.type !== "ldk" && r.type !== "living") continue;
 			if (!w.exterior && w.accent === true) manual.add(r);
+			const whole = at(.15) === r && at(.85) === r;
+			const guardOnly = () => [
+				"steel",
+				"iron",
+				"glass"
+			].includes(voidGuardOf(f, w, spec, ...wallSideRooms(f, w)));
 			const seg = {
 				w,
 				sign,
-				ok: at(.15) === r && at(.85) === r && ops.length === 0 && !(w.topMm != null && w.topMm < 1800) && (w.exterior || w.accent === void 0),
+				ok: whole && ops.length === 0 && !(w.topMm != null && w.topMm < 1800) && (w.exterior || w.accent === void 0) && !guardOnly(),
 				a: w.a,
 				b: w.b,
 				L,
@@ -37294,6 +37306,35 @@ function accentFacesOf(f, pieces, hints = []) {
 	}
 	return out;
 }
+/**
+* 吹抜に面する上階の壁を、何として立てるか（仕様で 鉄骨手すり／腰壁／腰壁＋ガラス／壁。片側が吹抜、反対側が部屋のとき）。
+* 'steel'・'iron'・'glass' は壁を立てずに手すりだけ（buildWall）。アクセントの面にも選ばない（accentFacesOf）
+*/
+function voidGuardOf(f, w, spec, rPlus, rMinus) {
+	const facesOutdoor = outdoorRoom(rPlus ?? null) || outdoorRoom(rMinus ?? null);
+	const voidPlus = rPlus?.type === "void";
+	const voidMinus = rMinus?.type === "void";
+	const other = voidPlus ? rMinus : rPlus;
+	const openSide = !!other && [
+		"hall",
+		"ldk",
+		"living",
+		"dining",
+		"kitchen",
+		"stairs",
+		"entrance",
+		"other"
+	].includes(other.type);
+	return f.level >= 2 && voidPlus !== voidMinus && !w.exterior && !facesOutdoor && openSide ? guardKindOf(voidPlus ? rPlus : rMinus, spec) : "wall";
+}
+/** 壁の左右の部屋（壁の真ん中から、面の 80mm 外の点で見る。buildWall と同じ） */
+function wallSideRooms(f, w) {
+	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+	const nx = -(w.b.y - w.a.y) / L;
+	const ny = (w.b.x - w.a.x) / L;
+	const at = (sign) => roomAt(f, (w.a.x + w.b.x) / 2 + nx * sign * (w.thickness / 2 + 80), (w.a.y + w.b.y) / 2 + ny * sign * (w.thickness / 2 + 80));
+	return [at(1), at(-1)];
+}
 function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 	const A = V(w.a.x * MM$1, 0, w.a.y * MM$1);
 	const B = V(w.b.x * MM$1, 0, w.b.y * MM$1);
@@ -37322,20 +37363,7 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 	const openMinus = w.exterior && w.outsideSign === -1 || !rMinus || isOutdoor(rMinus);
 	const parapet = openPlus && openMinus && (rPlus?.type === "balcony" || rMinus?.type === "balcony");
 	const facesOutdoor = isOutdoor(rPlus) || isOutdoor(rMinus);
-	const voidPlus = rPlus?.type === "void";
-	const voidMinus = rMinus?.type === "void";
-	const other = voidPlus ? rMinus : rPlus;
-	const openSide = !!other && [
-		"hall",
-		"ldk",
-		"living",
-		"dining",
-		"kitchen",
-		"stairs",
-		"entrance",
-		"other"
-	].includes(other.type);
-	const guard = f.level >= 2 && voidPlus !== voidMinus && !w.exterior && !facesOutdoor && openSide ? guardKindOf(voidPlus ? rPlus : rMinus, spec) : "wall";
+	const guard = voidGuardOf(f, w, spec, rPlus, rMinus);
 	if (guard === "steel" || guard === "iron" || guard === "glass") {
 		buildVoidGuard(mb, guard, A, B, fl);
 		return;

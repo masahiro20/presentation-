@@ -32,6 +32,7 @@ import { applyStairCandidate, diagnoseStair } from '../../core/stairDiagnosis';
 import { REPAIR_STAGE_LABEL } from '../../core/repair';
 import { repairLeftOf, repairLine, repairsOf, undoRepair } from '../../core/repairLog';
 import { elevationRepairsOf, undoElevationRepair } from '../../scene/elevationRepair';
+import { stairRow } from '../../core/stairCheck';
 
 /** 直前に当てた階段の修正案の取り消し（モデルごと） */
 const lastStairUndo = new WeakMap<BuildingModel, () => void>();
@@ -1636,13 +1637,16 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
     detail: model.module ? `${model.module.size === 910 ? '尺 910' : 'メーター 1000'}（壁芯の ${Math.round(model.module.fit * 100)}% が格子に整合）` : '格子に乗っていないため図面の寸法のまま（読み込みのやり直しで指定できます）',
   });
   // 階段
-  const stairsPerFloor = floors.map((f) => `${floorName(f.level)} ${f.stairs.length}`);
+  // 上下階をつなぐ 1 本の階段として成立しているか（core/stairCheck）。階段室に階段が無い・上下階で形や昇り口が違う・
+  // 昇った先に降り口が無い・昇れない寸法・口が壁に向く、は ✓ にしない（1 階に 1 本あるだけで ✓ にすると、3D に階段の出ない家が「読めた」になる）。
+  // 重大は「直してください」、成立しているが図から補って読んだ階段は「確認」
   const f1stairs = floors[0]?.stairs.filter((s) => s.goesUp).length ?? 0;
+  const st = multi ? stairRow(model, model.report.warnings) : null;
   rows.push({
-    ok: multi ? f1stairs > 0 : true,
+    ok: st ? st.ok : true,
     label: '階段',
-    detail: multi ? (f1stairs ? `${stairsPerFloor.join('・')} か所` : '1階に上り階段が見つかりません（ウォークスルー・吹抜に影響）') : '平屋（階段なし）',
-    action: multi && !f1stairs ? { label: '方眼で階段を描く', fn: openEditor } : undefined,
+    detail: st ? st.detail : '平屋（階段なし）',
+    action: st?.needsFix ? { label: f1stairs ? '方眼で階段を直す' : '方眼で階段を描く', fn: openEditor } : undefined,
   });
   // 部屋名
   // 名前の無い細い区画（線の読み違いの隙間）は数えない

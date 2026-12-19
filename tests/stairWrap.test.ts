@@ -329,7 +329,7 @@ describe('脇の列が短い 3 方回り（角の升の回り段の線から見�
     // 斜めの線が無ければ回り段とは見ない（踊り場の升・ただの空き）
     expect(cornerSquares(P, true, 860, 860, segs.slice(1)).diag).toBe(false);
     // 段の線が無ければ、脇の列の長さは 0（奥行が列の幅だけの形）
-    expect(cornerSquares(P, true, 860, 860, segs.slice(0, 1))).toEqual({ diag: true, side: null, sideLen: 0 });
+    expect(cornerSquares(P, true, 860, 860, segs.slice(0, 1))).toMatchObject({ diag: true, side: null, sideLen: 0 });
   });
 
   it('脇の列が列として読めなくても、角の升に斜めの線があればコの字（最初の列の側は文字で決めるので null）', () => {

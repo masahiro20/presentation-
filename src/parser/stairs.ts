@@ -40,6 +40,8 @@ export interface StairRunBox {
    * 範囲が列の幅として長すぎるときにだけ、こちらで見る
    */
   core?: [number, number];
+  /** 段の線が隣の造作の中まで引かれていて、列の幅をほかの列にそろえて詰めた辺（trimOverlongRuns）。その辺は壁まで広げない */
+  trimmed?: Side;
 }
 
 interface Tread {
@@ -172,6 +174,26 @@ export function detectStairs(segs: Seg[], within: { minX: number; minY: number; 
   // 玄関・土間のタイル目地は階段ではない（舟橋様邸: 玄関の 300 角タイルが段として読まれ、階段の範囲が玄関に広がった）
   const boxes = runs.map(boxOf).filter((b) => !isTileGrid(b, segs));
   // 3 本の並びのうち、4 本以上の列の横に並ぶもの（同じ向き・同じ間隔・列の範囲が半分以上重なる・すき間 350 未満）
+  // ＋ コの字の向かいの脇の列（下の oppositeSideRun）
+  const noClosure = !!(globalThis as { __NO_STAIR_RUN_CLOSURE?: boolean }).__NO_STAIR_RUN_CLOSURE;
+  type Box = ReturnType<typeof boxOf>;
+  const boxGap = (a: Box, c: Box) => Math.max(0, c.minX - a.maxX, a.minX - c.maxX, c.minY - a.maxY, a.minY - c.maxY);
+  /**
+   * コの字（脇の列 → 奥の列 → 脇の列）の、線が 3 本しか見えない脇の列: 上の階の図では、昇り始めの列は切断線の先で 3 本ほどしか描かれない。
+   * 同じ向き・同じ間隔の 4 本以上の列（向かいの脇の列）が、段の並ぶ範囲を半分以上重ねて離れて（0.35〜2.2m）並び、
+   * 直交する 4 本以上の列（奥の列）が両方に接していれば、同じ階段の列
+   */
+  const oppositeSideRun = (w: Box, strong: Box[]): boolean => {
+    const h = w.orient === 'h';
+    const wl = h ? w.maxY - w.minY : w.maxX - w.minX;
+    return strong.some((b) => {
+      if (b.orient !== w.orient || b.n < 4 || Math.abs(b.pitch - w.pitch) > 25) return false;
+      const ov = h ? Math.min(b.maxY, w.maxY) - Math.max(b.minY, w.minY) : Math.min(b.maxX, w.maxX) - Math.max(b.minX, w.minX);
+      const gap = h ? Math.max(0, w.minX - b.maxX, b.minX - w.maxX) : Math.max(0, w.minY - b.maxY, b.minY - w.maxY);
+      if (ov < wl * 0.5 || gap < 350 || gap > 2200) return false;
+      return strong.some((c) => c.orient !== w.orient && c.n >= 4 && Math.abs(c.pitch - w.pitch) <= 40 && boxGap(c, w) < 350 && boxGap(c, b) < 350);
+    });
+  };
   for (const w of weak.map(boxOf)) {
     if (isTileGrid(w, segs)) continue;
     const beside = boxes.some((b) => {
@@ -183,6 +205,7 @@ export function detectStairs(segs: Seg[], within: { minX: number; minY: number; 
       return ov >= wl * 0.5 && gap < 350;
     });
     if (beside) boxes.push(w);
+    else if (!noClosure && oppositeSideRun(w, boxes)) boxes.push(w);
   }
   const dbgBoxes = (globalThis as { __stairBoxes?: unknown[] }).__stairBoxes;
   if (dbgBoxes) for (const b of boxes) dbgBoxes.push({ ...b, kind: weak.some((w) => boxOf(w).minX === b.minX && boxOf(w).minY === b.minY && boxOf(w).n === b.n) ? 'weak' : 'run' });
@@ -218,7 +241,7 @@ export function detectStairs(segs: Seg[], within: { minX: number; minY: number; 
   boxes.forEach((b, i) => {
     if (used.has(i)) return;
     const merged = { ...b, flights: 1, mixed: false };
-    const members = [b];
+    const members: ((typeof boxes)[number] & { trimmed?: Side })[] = [{ ...b }];
     used.add(i);
     const absorb = (c: (typeof boxes)[number], j: number) => {
       merged.minX = Math.min(merged.minX, c.minX);
@@ -229,23 +252,40 @@ export function detectStairs(segs: Seg[], within: { minX: number; minY: number; 
       merged.flights++;
       merged.treadLen = Math.max(merged.treadLen, c.treadLen);
       if (c.orient !== merged.orient) merged.mixed = true;
-      members.push(c);
+      members.push({ ...c });
       used.add(j);
     };
     // 対の列があれば最初に組む
     if (pairOf[i] >= 0 && !used.has(pairOf[i])) absorb(boxes[pairOf[i]], pairOf[i]);
     const paired = members.length === 2;
-    boxes.forEach((c, j) => {
-      if (used.has(j)) return;
-      const gapX = Math.max(0, c.minX - merged.maxX, merged.minX - c.maxX);
-      const gapY = Math.max(0, c.minY - merged.maxY, merged.minY - c.maxY);
-      if (gapX >= 350 || gapY >= 350) return;
-      // 1 つの階段は踏面がそろう: 段の間隔が 40mm 以上違う並びは別のもの（有元様邸 2 階: 286 間隔の線が 2 つの階段をつないでいた）
-      if (Math.abs(c.pitch - b.pitch) > 40) return;
-      // 対の列（往復の 2 列）がそろった階段に、同じ向きのもう 1 つの対は入れない（隣の別の折り返し階段）
-      if (paired && pairOf[j] >= 0 && c.orient === b.orient) return;
-      absorb(c, j);
-    });
+    // 3 列のコの字（脇の列 → 奥の列 → 脇の列）は、最初の脇の列から見ると、向かいの脇の列は奥の列の長さぶん離れていて、
+    // 奥の列を取り込んで初めて隣り合う。並びの順に 1 回だけ見ると、先に見た向かいの列が取り残され、
+    // 「奥の列＋脇の列 1 本」の 1 間角の折り返しと、文字の無い段の並び（捨てられる）に分かれていた（提案図: 1.5 間 × 1 間のコの字）。
+    // 取り込める並びが無くなるまで繰り返す（2 回目からは、向きの違う列をはさんだ先の列だけ。
+    // 同じ向きの列が横に並ぶだけの所 = 隣の別の階段・床の目地は、これまでどおり 1 回目の判定のまま）
+    for (let grew = true, pass = 0; grew && pass < (noClosure ? 1 : 6); pass++) {
+      grew = false;
+      boxes.forEach((c, j) => {
+        if (used.has(j)) return;
+        if (pass > 0 && !merged.mixed) return;
+        const gapX = Math.max(0, c.minX - merged.maxX, merged.minX - c.maxX);
+        const gapY = Math.max(0, c.minY - merged.maxY, merged.minY - c.maxY);
+        if (gapX >= 350 || gapY >= 350) return;
+        // 1 つの階段は踏面がそろう: 段の間隔が 40mm 以上違う並びは別のもの（有元様邸 2 階: 286 間隔の線が 2 つの階段をつないでいた）
+        if (Math.abs(c.pitch - b.pitch) > 40) return;
+        // 対の列（往復の 2 列）がそろった階段に、同じ向きのもう 1 つの対は入れない（隣の別の折り返し階段）
+        if (paired && pairOf[j] >= 0 && c.orient === b.orient) return;
+        absorb(c, j);
+        grew = true;
+      });
+    }
+    if (merged.mixed && !(globalThis as { __NO_STAIR_RUN_TRIM?: boolean }).__NO_STAIR_RUN_TRIM && trimOverlongRuns(members, segs)) {
+      merged.minX = Math.min(...members.map((m) => m.minX));
+      merged.minY = Math.min(...members.map((m) => m.minY));
+      merged.maxX = Math.max(...members.map((m) => m.maxX));
+      merged.maxY = Math.max(...members.map((m) => m.maxY));
+      merged.treadLen = Math.max(...members.map((m) => m.treadLen));
+    }
     const walk = merged.mixed ? undefined : walkLineKind(merged, segs);
     out.push({
       minX: merged.minX,
@@ -259,10 +299,72 @@ export function detectStairs(segs: Seg[], within: { minX: number; minY: number; 
       ...(merged.mixed ? { mixed: true } : {}),
       ...(walk ? { walk } : {}),
       ...(b.pitch >= 150 && b.pitch <= 330 ? { pitch: b.pitch } : {}),
-      runs: members.map((m) => ({ minX: m.minX, minY: m.minY, maxX: m.maxX, maxY: m.maxY, orient: m.orient, n: m.n, core: m.core })),
+      runs: members.map((m) => ({ minX: m.minX, minY: m.minY, maxX: m.maxX, maxY: m.maxY, orient: m.orient, n: m.n, core: m.core, ...(m.trimmed ? { trimmed: m.trimmed } : {}) })),
     });
   });
   return out;
+}
+
+/**
+ * 1 つの階段の列の幅はそろう。向きの違う列を組んだ階段（コの字・かね折れ）で、1 つの列だけ段の線が長い（ほかの列より 250〜700）のは、
+ * 段の線が隣の造作（本棚・収納・飾り棚）の中まで引かれている図。ほかの列と同じ幅になる位置に、その列に沿う長い線
+ * （造作の前面。列の長さの 7 割以上）があれば、そこを列の縁として、列を詰める。
+ * 詰めないと、階段の範囲が造作の奥行ぶん広く読め、上下階の階段の重なり（重ね位置の決め手）も、角の升の大きさ（コの字の見分け）も狂う
+ * （提案図: 幅 457 の本棚の下まで段の線が伸び、列の幅が 1,367 と読めていた）。詰めた列があれば true
+ */
+export function trimOverlongRuns(members: (StairRunBox & { treadLen: number })[], segs: Pick<Seg, 'a' | 'b' | 'dashed'>[]): boolean {
+  let any = false;
+  const widthOf = (m: StairRunBox) => (m.orient === 'h' ? m.maxX - m.minX : m.maxY - m.minY);
+  for (const m of members) {
+    const others = members.filter((o) => o !== m && o.n >= 4);
+    if (!others.length || m.n < 3) continue;
+    const ref = others.map(widthOf).sort((p, q) => p - q)[Math.floor((others.length - 1) / 2)];
+    const w = widthOf(m);
+    if (ref < 600 || ref > 1100 || w < ref + 250 || w > ref + 700) continue;
+    const h = m.orient === 'h';
+    const lo = h ? m.minX : m.minY;
+    const hi = h ? m.maxX : m.maxY;
+    // 内側の端 = 直交する列が接している端（そちらは動かさない）
+    const perp = members.filter((o) => o.orient !== m.orient);
+    const touchHi = perp.some((o) => (h ? o.minX : o.minY) >= hi - 150);
+    const touchLo = perp.some((o) => (h ? o.maxX : o.maxY) <= lo + 150);
+    if (touchHi === touchLo) continue;
+    const want = touchHi ? hi - ref : lo + ref;
+    const r0 = h ? m.minY : m.minX;
+    const r1 = h ? m.maxY : m.maxX;
+    let bestPos: number | null = null;
+    let bestCover = 0;
+    for (const sg of segs) {
+      if (sg.dashed) continue;
+      const across = h ? Math.abs(sg.b.x - sg.a.x) : Math.abs(sg.b.y - sg.a.y);
+      if (across > 3) continue;
+      const pos = h ? (sg.a.x + sg.b.x) / 2 : (sg.a.y + sg.b.y) / 2;
+      if (Math.abs(pos - want) > 120) continue;
+      const e0 = h ? Math.min(sg.a.y, sg.b.y) : Math.min(sg.a.x, sg.b.x);
+      const e1 = h ? Math.max(sg.a.y, sg.b.y) : Math.max(sg.a.x, sg.b.x);
+      const cover = Math.min(e1, r1) - Math.max(e0, r0);
+      if (cover < (r1 - r0) * 0.7) continue;
+      // いくつもあれば、いちばん外側（造作の前面。内側の線は側桁・手すり）
+      if (bestPos == null || (touchHi ? pos < bestPos : pos > bestPos)) {
+        bestCover = cover;
+        bestPos = pos;
+      }
+    }
+    if (bestPos == null || bestCover < (r1 - r0) * 0.7) continue;
+    if (h) {
+      if (touchHi) m.minX = bestPos;
+      else m.maxX = bestPos;
+      m.treadLen = m.maxX - m.minX;
+    } else {
+      if (touchHi) m.minY = bestPos;
+      else m.maxY = bestPos;
+      m.treadLen = m.maxY - m.minY;
+    }
+    if (m.core) m.core = [Math.max(m.core[0], h ? m.minX : m.minY), Math.min(m.core[1], h ? m.maxX : m.maxY)];
+    m.trimmed = h ? (touchHi ? 'w' : 'e') : touchHi ? 'n' : 's';
+    any = true;
+  }
+  return any;
 }
 
 /** コの字階段（3 方回り）の形: 奥の辺・列の幅・脇の列が見えている端・角の段数 */
@@ -483,7 +585,7 @@ export function cornerSquares(
   dLo: number,
   dHi: number,
   segs: Seg[],
-): { diag: boolean; side: 'n' | 's' | 'e' | 'w' | null; sideLen: number } {
+): { diag: boolean; diagLo: boolean; diagHi: boolean; side: 'n' | 's' | 'e' | 'w' | null; sideLen: number } {
   // 列に沿う向き（a）と幅の向き（c）の座標で見る
   const a0 = alongX ? r.minX : r.minY;
   const a1 = alongX ? r.maxX : r.maxY;
@@ -496,6 +598,8 @@ export function cornerSquares(
     [a1, a1 + dHi],
   ];
   let diag = false;
+  let diagLo = false;
+  let diagHi = false;
   // 升の先の段の線: 幅の向きの位置ごと（手前 = c0 より小さい側 / c1 より大きい側）
   const below: number[] = [];
   const above: number[] = [];
@@ -515,7 +619,11 @@ export function cornerSquares(
     const mc = (C(sg.a) + C(sg.b)) / 2;
     if (ang >= 25 && L >= 500) {
       // 斜めの線: 升（列の幅の中）にある
-      if (mc > c0 - 100 && mc < c1 + 100 && Math.min(A(sg.a), A(sg.b)) > col[0] - 100 && Math.max(A(sg.a), A(sg.b)) < col[1] + 100) diag = true;
+      if (mc > c0 - 100 && mc < c1 + 100 && Math.min(A(sg.a), A(sg.b)) > col[0] - 100 && Math.max(A(sg.a), A(sg.b)) < col[1] + 100) {
+        diag = true;
+        if (col === cols[0]) diagLo = true;
+        else diagHi = true;
+      }
       continue;
     }
     if (ang > 2) continue;
@@ -548,9 +656,9 @@ export function cornerSquares(
   };
   const lenAbove = chain(above, c1, 1);
   const lenBelow = chain(below, c0, -1);
-  if (!lenAbove && !lenBelow) return { diag, side: null, sideLen: 0 };
+  if (!lenAbove && !lenBelow) return { diag, diagLo, diagHi, side: null, sideLen: 0 };
   const up = lenAbove >= lenBelow;
-  return { diag, side: alongX ? (up ? 's' : 'n') : up ? 'e' : 'w', sideLen: up ? lenAbove : lenBelow };
+  return { diag, diagLo, diagHi, side: alongX ? (up ? 's' : 'n') : up ? 'e' : 'w', sideLen: up ? lenAbove : lenBelow };
 }
 
 /**
@@ -685,19 +793,25 @@ export const STAIR_MARK_RANGE = 900;
  * 読めなければ null（壁の少ない辺にフォールバック）
  */
 export function stairEntryFromArrow(r: { minX: number; minY: number; maxX: number; maxY: number }, segs: Seg[], marks: Vec2[]): Side | null {
+  // 文字（UP／DN）の位置
+  const m = marks
+    .map((t) => ({ t, d: Math.hypot(Math.max(0, r.minX - t.x, t.x - r.maxX), Math.max(0, r.minY - t.y, t.y - r.maxY)) }))
+    .filter((q) => q.d <= STAIR_MARK_RANGE)
+    .sort((a, b) => a.d - b.d)[0];
+  if (m) return stairSideOf(r, m.t);
+  const tail = stairArrowTail(r, segs);
+  return tail ? stairSideOf(r, tail) : null;
+}
+
+/**
+ * 階段の中の矢印（歩行線）の始点 = 昇り始めの位置。矢じり（短い 2 本の線）の付いた軸から、つながる軸をたどった反対の端。
+ * 読めなければ null
+ */
+function stairArrowTail(r: { minX: number; minY: number; maxX: number; maxY: number }, segs: Seg[]): Vec2 | null {
   const pad = 160;
   const inside = (p: Vec2) => p.x >= r.minX - pad && p.x <= r.maxX + pad && p.y >= r.minY - pad && p.y <= r.maxY + pad;
   const W = r.maxX - r.minX;
   const H = r.maxY - r.minY;
-  const sideOf = (p: Vec2): Side => {
-    const d: [Side, number][] = [
-      ['n', p.y - r.minY],
-      ['s', r.maxY - p.y],
-      ['w', p.x - r.minX],
-      ['e', r.maxX - p.x],
-    ];
-    return d.sort((a, b) => a[1] - b[1])[0][0];
-  };
   const L = (q: { a: Vec2; b: Vec2 }) => Math.hypot(q.b.x - q.a.x, q.b.y - q.a.y);
   const near = (p: Vec2, q: Vec2) => Math.hypot(p.x - q.x, p.y - q.y) <= 45;
   const inner = segs.filter((q) => !q.dashed && inside(q.a) && inside(q.b));
@@ -720,12 +834,6 @@ export function stairEntryFromArrow(r: { minX: number; minY: number; maxX: numbe
     }
     return n;
   };
-  // 文字（UP／DN）の位置
-  const m = marks
-    .map((t) => ({ t, d: Math.hypot(Math.max(0, r.minX - t.x, t.x - r.maxX), Math.max(0, r.minY - t.y, t.y - r.maxY)) }))
-    .filter((q) => q.d <= STAIR_MARK_RANGE)
-    .sort((a, b) => a.d - b.d)[0];
-  if (m) return sideOf(m.t);
   let best: { tail: Vec2; n: number } | null = null;
   for (const ax of axes) {
     for (const [end, other] of [
@@ -746,7 +854,7 @@ export function stairEntryFromArrow(r: { minX: number; minY: number; maxX: numbe
       if (!best || n > best.n) best = { tail, n };
     }
   }
-  return best ? sideOf(best.tail) : null;
+  return best ? best.tail : null;
 }
 
 export function rectPoly(r: { minX: number; minY: number; maxX: number; maxY: number }): Vec2[] {

@@ -17,7 +17,8 @@ import type { CameraView } from './viewer';
 import type { Footprint } from './furniture';
 import type { RoofInfo } from './roof';
 import { MM } from './building';
-import { stairFrame } from '../core/stairs';
+import { effectiveStair, stairFrame } from '../core/stairs';
+import { planStairs } from '../core/stairPlan';
 
 export interface Shot {
   id: string;
@@ -567,19 +568,55 @@ export function sectionShots(model: BuildingModel, meta: BuildingMeta, roadDir: 
   if (b.isEmpty()) return [];
   const c = b.getCenter(new THREE.Vector3());
   const road = new THREE.Vector3(roadDir.x, 0, roadDir.z).normalize();
-  const stair = model.floors[0]?.stairs.find((s) => s.goesUp) ?? model.floors.flatMap((f) => f.stairs)[0];
+  // 階段は、3D に実際に立てる形（core/stairPlan.ts。上の階の図から立てた階段・成り立つ形に直した階段も含む）で見る
+  const noPlan = !!(globalThis as { __NO_SECTION_STAIR_PLAN?: boolean }).__NO_SECTION_STAIR_PLAN;
+  const planned = noPlan ? [] : planStairs(model).stairs;
+  const stair = (planned.find((p) => p.level === model.floors[0]?.level) ?? planned[0])?.stair ?? model.floors[0]?.stairs.find((s) => s.goesUp) ?? model.floors.flatMap((f) => f.stairs)[0];
   // 1 枚目の切断面の法線（取り除く側 = カメラ側）。階段があれば階段の進行方向を含む面
   let n1: THREE.Vector3;
   let through: THREE.Vector3;
+  let quarter = 0;
   if (stair) {
     const F = stairFrame(stair);
     n1 = new THREE.Vector3(F.r.x, 0, F.r.y).normalize();
     through = new THREE.Vector3(((stair.minX + stair.maxX) / 2) * MM, 0, ((stair.minY + stair.maxY) / 2) * MM);
+    // 折り返し階段（2 列の間に腰壁）は、真ん中で切ると腰壁の中を切ることになり、切り口が白い板 1 枚になって段が 1 段も見えない。
+    // 手前の列の真ん中（幅の 1/4 だけカメラ側）で切って、踏板の切り口と、その奥の桁・腰壁を見せる
+    if (!noPlan && effectiveStair(stair).kind === 'u') quarter = (F.Lt / 4) * MM;
   } else {
     n1 = road.clone();
     through = c.clone();
   }
   if (n1.dot(road) < -0.05) n1.negate();
+  if (quarter) {
+    // 列の真ん中が、どこかの階の平行な壁の中に来るときは、列の中で少しずらす（壁の中を切ると、切り口が大きな白い板になる）
+    const base = through.clone();
+    const hitsWall = (off: number) => {
+      const px = (base.x + n1.x * off) / MM;
+      const py = (base.z + n1.z * off) / MM;
+      return model.floors.some((f) =>
+        f.walls.some((w) => {
+          const dx = w.b.x - w.a.x;
+          const dy = w.b.y - w.a.y;
+          const len = Math.hypot(dx, dy);
+          if (len < 600 || Math.abs((dx * n1.x + dy * n1.z) / len) > 0.1) return false;
+          return Math.abs((w.a.x - px) * n1.x + (w.a.y - py) * n1.z) < (w.thickness || 120) / 2 + 25;
+        }),
+      );
+    };
+    const room = Math.max(0, quarter - 0.15);
+    let off = quarter;
+    if (!(globalThis as { __NO_SECTION_WALL_NUDGE?: boolean }).__NO_SECTION_WALL_NUDGE && hitsWall(quarter)) {
+      for (let k = 1; k * 0.05 <= room + 1e-6; k++) {
+        const cand = [quarter - k * 0.05, quarter + k * 0.05].find((o) => !hitsWall(o));
+        if (cand != null) {
+          off = cand;
+          break;
+        }
+      }
+    }
+    through.addScaledVector(n1, off);
+  }
   const topY = b.max.y + 0.3;
   const corners: THREE.Vector3[] = [];
   for (const x of [b.min.x - 0.5, b.max.x + 0.5]) for (const z of [b.min.z - 0.5, b.max.z + 0.5]) for (const y of [meta.basement ? meta.basement.floorMm / 1000 - 0.5 : -0.2, topY]) corners.push(new THREE.Vector3(x, y, z));

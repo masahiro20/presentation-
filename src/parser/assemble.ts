@@ -16,7 +16,7 @@ import { markWindowEvidence, settleWindowHeights } from './windowHeights';
 import { isWoodFillColor, joineryRectOf, readJoineryFills, type JoineryFill } from './joineryFills';
 import { readWallTvs } from './wallTv';
 import { applyThinSpans, classifyThinWalls, restoreTrimmedIntoVoid, trimmedSpansInOneRoom } from './thinLines';
-import { OUTDOOR_TYPES, excludedFromFloorArea, isExteriorWorks, type BuildingModel, type Floor, type FurnitureKind, type Opening, type PlanSide, type Room, type RoomType, type Stair, type Vec2, type Wall, type WindowStyle, type GarageKind, floorOffsetByName, type VoidGuard, type FloorFinish } from '../core/types';
+import { OUTDOOR_TYPES, excludedFromFloorArea, isExteriorWorks, type BuildingModel, type Floor, type FurnitureKind, type Opening, type PlanSide, type Room, type RoomType, type Stair, type Vec2, type Wall, type WindowStyle, type GarageKind, floorOffsetByName, type VoidGuard, type FloorFinish, type FloorAlignCheck } from '../core/types';
 import { bboxGap, bboxOf, distPointSegment, pointInPolygon, polygonArea, polygonCentroid, type BBox } from '../core/geometry';
 import { effectiveStepCount, stairLayout } from '../core/stairs';
 import { stairMouthBlock } from '../core/stairCheck';
@@ -42,6 +42,8 @@ import type { SymbolSignature } from './symbolDict';
 import { absorbPostMarks, squareMarksOf, type SquareMark } from './postMarks';
 import { chooseModule, moduleInfoOf, snapCoord, snapTolerance, endTolerance, snapStairs, translateModule, woodWallThickness, type ModuleFit, type ModuleMode } from './module';
 import { adoptOuterWallsAll, collectStrayWalls, translateStrayWalls, type StrayWall } from './outerWalls';
+import { describeAlignShift, judgeFloorAlign, type AlignSide } from './floorAlignEvidence';
+import { alignEvidenceText, floorAlignRel } from '../core/floorAlign';
 
 export interface MmText {
   str: string;
@@ -6723,7 +6725,7 @@ export interface AssembleOptions {
   seen?: { detail: boolean };
 }
 
-export function assembleModel(pages: PageMm[], name: string, warnings: string[], opts: AssembleOptions = {}): Omit<BuildingModel, 'report'> & { thicknesses: number[]; northDetected: boolean; areaTable: Record<number, number>; floorPages: Record<number, number>; maskLevels: number[] } {
+export function assembleModel(pages: PageMm[], name: string, warnings: string[], opts: AssembleOptions = {}): Omit<BuildingModel, 'report'> & { thicknesses: number[]; northDetected: boolean; areaTable: Record<number, number>; floorPages: Record<number, number>; maskLevels: number[]; alignChecks: FloorAlignCheck[] } {
   let plans = detectPlans(pages, warnings, { detailMin: opts.detailMin, seen: opts.seen });
   // 見出しの読めないスキャン図面が複数ページにある場合は、別案（打合せ用の比較案など）の可能性が高いので1ページ目だけを使う
   if (plans.length && plans.every((p) => p.scan && p.floorHint == null)) {
@@ -6770,6 +6772,8 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
 
   const sorted = ordered.slice().sort((a, b) => levelOf.get(a)! - levelOf.get(b)!);
   // 位置合わせ
+  // 用紙の上の図の範囲（動かす前）: 同じ用紙に並べた図の通りがそろっているかを、根拠の数の検算（judgeFloorAlign）で見る
+  const sheetBox = new Map(sorted.map((p) => [p, { ...p.bbox }]));
   const base = sorted[0];
   if (base) {
     // 上の階は「すぐ下の階」に順に合わせる（3 階を 1 階に合わせると、1 階が小さい 3 階建て（有元様邸: 1 階 5m 四方の下屋・駐車場）で手がかりが足りずにずれる）
@@ -6796,6 +6800,8 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
     if ((globalThis as any).__DBG_PLANS) console.log('origin(page→model)', Math.round(base.bbox.minX), Math.round(base.bbox.minY));
     for (const p of sorted) translatePlan(p, o);
   }
+  // 壁の重なりで最初に置いた位置（このあとの検算でどれだけ動かしたかを、お知らせに出すため）
+  const firstPlaced = new Map(sorted.map((p) => [p, { x: p.bbox.minX, y: p.bbox.minY }]));
   // 木造のモジュール: 全階の壁芯から格子（半間 455 / 500）の位相を求め、乗っている図面は壁芯を格子へ寄せる（柱は上下階で通るので位相は共通）
   const moduleMode: ModuleMode = opts.module ?? 'auto';
   const mfit = chooseModule(sorted.flatMap((p) => p.walls.map((w) => ({ a: w.a, b: w.b }))), moduleMode);
@@ -6978,6 +6984,74 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
       warnings.push(`${floors[i].level}階の重ね位置を、外壁が下の階の外壁とそろう位置（${how}）へ直しました（方眼の「上下階」で重なりを確かめられます）`);
     }
   }
+  // 根拠の数で上下階の重ね位置を検算（parser/floorAlignEvidence.ts）: 用紙の上の図の並び・面積表の建築面積・階段の重なりと着く位置・
+  // 階段や EV の文字・通り芯の記号・下の階の屋根の形・吹抜の下の部屋・壁の重なりを 1 つずつ確かめ、今の位置より根拠が 2 つ以上多い候補が
+  // 1 つに決まるときだけ動かす。僅差のときは動かさず、要確認として知らせる（__NO_ALIGN_EVIDENCE で元の動き）。
+  // 壁の重なり・建築面積・階段のどれか 1 つで選んだ位置は、910 の格子に乗った家だと別の位置も同じくらい良く見える
+  // （2 階が 1 階の外へはね出す提案図: 階段が読めず、建築面積が 1% 足らずの違いで合う「1 階の反対の端へ寄せた位置」を採って、吹抜が屋外の上に来ていた。
+  //   3 階が 2 階より半間小さい 3 階建ての提案図: 3 階の外壁の 1 辺が 2 階の外壁に長くそろう位置を採り、2 階の階段が 3 階の反対側の外壁を半間またいでいた）
+  const alignChecks: FloorAlignCheck[] = [];
+  if (!samePageUnhinted && floors.length >= 2 && !(globalThis as { __NO_ALIGN_EVIDENCE?: boolean }).__NO_ALIGN_EVIDENCE) {
+    const dbgE = (globalThis as { __alignDebug?: boolean }).__alignDebug;
+    const sideOf = (f: Floor): AlignSide => {
+      const p = planOf.get(f);
+      const box = p ? sheetBox.get(p) : undefined;
+      if (!p || !box) return { floor: f, texts: p?.texts };
+      const shift = { x: p.bbox.minX - box.minX, y: p.bbox.minY - box.minY };
+      // その階の図に重なる色の塗り（用紙の座標 → モデルの座標）。上の階の図に、下の階の屋根を塗って示す描き方がある
+      const fills = (pages.find((pg) => pg.pageIndex === p.pageIndex)?.colorFills ?? [])
+        .map((c) => ({ poly: c.poly, bb: bboxOf(c.poly) }))
+        .filter((c) => c.bb.maxX - c.bb.minX > 2000 && c.bb.maxY - c.bb.minY > 2000 && c.bb.minX < box.maxX && c.bb.maxX > box.minX && c.bb.minY < box.maxY && c.bb.maxY > box.minY)
+        .map((c) => c.poly.map((q) => ({ x: q.x + shift.x, y: q.y + shift.y })));
+      return { floor: f, texts: p.texts, sheet: { page: p.pageIndex, bbox: box, shift }, fills };
+    };
+    // 壁の重なりで最初に置いた位置からの、すぐ下の階に対する動き（ここまでの検算の分も含む）
+    const movedSinceFirst = (i: number): Vec2 => {
+      const pu = planOf.get(floors[i]);
+      const pl = planOf.get(floors[i - 1]);
+      const u0 = pu && firstPlaced.get(pu);
+      const l0 = pl && firstPlaced.get(pl);
+      if (!pu || !pl || !u0 || !l0) return { x: 0, y: 0 };
+      return { x: Math.round(pu.bbox.minX - u0.x - (pl.bbox.minX - l0.x)), y: Math.round(pu.bbox.minY - u0.y - (pl.bbox.minY - l0.y)) };
+    };
+    for (let i = 1; i < floors.length; i++) {
+      const tJ = performance.now();
+      const v = judgeFloorAlign(sideOf(floors[i - 1]), sideOf(floors[i]), {
+        grid: mfit?.grid,
+        buildArea: areaTable.build,
+        fixedLoops: floors.slice(0, i).flatMap((f) => f.outline),
+        movingLoops: floors.slice(i).flatMap((f) => f.outline),
+        debug: dbgE ? (l) => console.log(l) : undefined,
+      });
+      const level = floors[i].level;
+      if (dbgE) console.log(`[align-evidence] ${level}階 judge ${Math.round(performance.now() - tJ)}ms`);
+      if (v.move) {
+        const d = v.move;
+        for (let k = i; k < floors.length; k++) {
+          const p = planOf.get(floors[k]);
+          if (!p) continue;
+          translatePlan(p, d);
+          const nf = buildFloor(p, floors[k].level, north, warnings, areaTable[floors[k].level], { singleStorey });
+          nf.elevation = floors[k].elevation;
+          planOf.set(nf, p);
+          floors[k] = nf;
+        }
+        // この階について先の検算が出したお知らせは、ここで決めた位置に置き換える（同じ階に「動かしました」が 2 つ並ばないように）
+        const head = `${level}階の重ね位置を`;
+        for (let k = warnings.length - 1; k >= 0; k--) if (warnings[k].startsWith(head)) warnings.splice(k, 1);
+        const total = movedSinceFirst(i);
+        if (Math.abs(total.x) > 50 || Math.abs(total.y) > 50)
+          warnings.push(`${head}、${alignEvidenceText(v.best.yes)}が合う位置（壁の重なりだけで選んだ位置から ${describeAlignShift(total)}）にしました（方眼の「上下階」で重なりを確かめられます）`);
+        alignChecks.push({ level, status: 'moved', dx: total.x, dy: total.y, evidence: v.best.yes });
+      } else if (v.uncertain) {
+        const r = v.rivals[0];
+        warnings.push(`${level}階の重ね位置が決めきれません: 今の位置に合う根拠は ${alignEvidenceText(v.current.yes)}、${describeAlignShift(r.d)} ずらした位置に合う根拠は ${alignEvidenceText(r.yes)} です（方眼の「上下階」で下の階と見比べて確かめてください）`);
+        alignChecks.push({ level, status: 'uncertain', dx: 0, dy: 0, evidence: v.current.yes, rivals: v.rivals.map((c) => ({ dx: c.d.x, dy: c.d.y, evidence: c.yes })) });
+      } else if (v.available.length) {
+        alignChecks.push({ level, status: 'ok', dx: 0, dy: 0, evidence: v.current.yes });
+      }
+    }
+  }
   // 1階の室名の無い区画で、上階に床が無く（2階図で空白）、周囲の大半がガラス戸・窓なら中庭（コの字プランの光庭）。
   // 面積表の無い図面（CAD 書き出し等）では面積の照合で見つけられないため、上下階の比較で判定する
   if (floors.length >= 2) {
@@ -7151,7 +7225,13 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   }
   // 開口を白抜きで描く図面から読んだ階（窓の無い部屋が「図面どおり」と言える階）
   const maskLevels = floors.filter((f) => planOf.get(f)?.maskDrawn).map((f) => f.level);
-  return { name, floors, northAngleDeg: north, site: site ?? undefined, module: moduleInfo, thicknesses: [...thicknesses].sort((a, b) => a - b), northDetected: northDeg != null, areaTable, floorPages, maskLevels };
+  // 重ね位置の検算の結果に、仕上がった形での位置（下の階の外形の左上から見た、その階の外形の左上）を控える。
+  // あとで人が階を動かしたら、決めきれなかったという知らせは古いので出さない（core/buildCheck）
+  for (const c of alignChecks) {
+    const rel = floorAlignRel(floors.find((f) => f.level === c.level - 1), floors.find((f) => f.level === c.level));
+    if (rel) c.rel = rel;
+  }
+  return { name, floors, northAngleDeg: north, site: site ?? undefined, module: moduleInfo, thicknesses: [...thicknesses].sort((a, b) => a - b), northDetected: northDeg != null, areaTable, floorPages, maskLevels, alignChecks };
 }
 
 export function translateFloor(f: Floor, dx: number, dy: number) {

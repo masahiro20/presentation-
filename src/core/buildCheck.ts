@@ -24,6 +24,7 @@ import { leafOf } from './doorLeaf';
 import type { BuildingModel, Floor, Opening, Stair, Vec2, Wall } from './types';
 import { pointInPolygon } from './geometry';
 import { basementIssueWords } from './basement';
+import { alignEvidenceText, floorAlignRel } from './floorAlign';
 import { effectiveStair, effectiveStepCount, lFlightWidth, stairFrame, stairTreadDepth, wrapFlights } from './stairs';
 import { planStairs } from './stairPlan';
 import { stairCheck, stairRangeGap, stairReach } from './stairCheck';
@@ -395,6 +396,33 @@ function checkElevationAgreement(model: BuildingModel, out: BuildIssue[]) {
   // まだ誤って知らせる。正解データで精度を確かめてから入れる（2026-11-22）
 }
 
+// ---------------------------------------------------------------- 4c. 上下階の重ね位置
+/** 読み取りで重ね位置を決めきれなかった階（report.floorAlign の uncertain）。そのあと人が階を動かしていたら出さない */
+function checkFloorAlign(model: BuildingModel, out: BuildIssue[]) {
+  for (const c of model.report?.floorAlign ?? []) {
+    if (c.status !== 'uncertain') continue;
+    const f = model.floors.find((x) => x.level === c.level);
+    if (!f) continue;
+    const rel = floorAlignRel(model.floors.find((x) => x.level === c.level - 1), f);
+    if (c.rel && rel && (Math.abs(rel.x - c.rel.x) > 5 || Math.abs(rel.y - c.rel.y) > 5)) continue;
+    const side = (dx: number, dy: number) => [dx ? `${dx > 0 ? '右' : '左'}へ ${mm(Math.abs(dx))}` : '', dy ? `${dy > 0 ? '下' : '上'}へ ${mm(Math.abs(dy))}` : ''].filter(Boolean).join('・');
+    const r = c.rivals?.[0];
+    out.push({
+      id: `bc-F${c.level}-align`,
+      kind: 'floor-align-uncertain',
+      severity: 'critical',
+      level: c.level,
+      target: { type: 'floor', id: `F${c.level}`, label: `${c.level}階` },
+      at: null,
+      title: `${c.level}階: ${c.level - 1}階に重ねる位置が決めきれません`,
+      reason: `今の位置に合う根拠は ${alignEvidenceText(c.evidence)}${r ? `、${side(r.dx, r.dy)} ずらした位置に合う根拠は ${alignEvidenceText(r.evidence)}` : ''}。外観の形・屋根・断面がこの位置で変わります。`,
+      basis: { type: 'geometry', ref: REF.geometry },
+      confidence: 0.5,
+      advice: '方眼の「上下階」で下の階を透かして見比べ、階段・通り芯が重なる位置に合わせてください。立面図か 3D データ（3DS）を足すと、窓の並びで決まります。',
+    });
+  }
+}
+
 // ---------------------------------------------------------------- 5. 壁の重なり
 function checkWallOverlap(f: Floor, out: BuildIssue[]) {
   const seen = new Set<string>();
@@ -478,6 +506,7 @@ export function buildCheck(model: BuildingModel): BuildIssue[] {
   checkFloors(model, out);
   checkStairPlan(model, out);
   checkElevationAgreement(model, out);
+  checkFloorAlign(model, out);
   const order: Record<BuildSeverity, number> = { critical: 0, confirm: 1, note: 2 };
   // 「3D に階段を立てていません」は、同じ重さの中で先頭に（社内の取り込み画面は先頭の数件だけを出すので、警告の多い家で隠れないように）
   const first = (i: BuildIssue) => (i.kind === '3d-stair-not-built' ? 0 : 1);

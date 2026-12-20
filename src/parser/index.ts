@@ -450,7 +450,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
     // 仕上表が読めなくても読み取りはそのまま
   }
 
-  const { thicknesses, areaTable, floorPages: _fp, maskLevels, ...model } = res;
+  const { thicknesses, areaTable, floorPages: _fp, maskLevels, alignChecks, ...model } = res;
   const built: BuildingModel = {
     ...model,
     ...(heights ? { heights } : {}),
@@ -470,6 +470,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
       ...(views.length ? { elevationSizes: elevationSizesOf(views) } : {}),
       ...(elevationRoof ? { elevationRoof } : {}),
       ...(finishTable ? { finishTable } : {}),
+      ...(alignChecks.length ? { floorAlign: alignChecks } : {}),
       ...(floorShifted.length ? { floorShifts: floorShifted } : {}),
       ...(maskLevels.length ? { openingsByMask: maskLevels } : {}),
     },

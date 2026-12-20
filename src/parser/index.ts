@@ -4,7 +4,7 @@
 import { repairPlan, repairWarnings } from './planRepair';
 import { areaCountOf } from '../core/floorArea';
 import { compareReadings } from './readingGate';
-import { autoOverhangPosts } from '../core/posts';
+import { legacyOverhangPosts, overhangNotes, planOverhangPosts } from '../core/posts';
 import { repairEnvelope, mergeStackedWalls } from './envelope';
 import { clearStairWalls } from './stairWalls';
 import { readElevationHeights, applyElevationHeights, type ElevationHeights } from './elevationText';
@@ -14,7 +14,7 @@ import { translateFloor, stairIoU } from '../core/floorAlign';
 import { classifyPage, type PageInfo } from './pageMap';
 import { readExteriorFinishTable } from './finishTable';
 import type { BuildingModel, RoofPatch } from '../core/types';
-import { basementWords, hasBasement, settleBasement } from '../core/basement';
+import { basementWords, hasBasement, isBasementLevel, settleBasement } from '../core/basement';
 import { extractPageVectors, type PageVectors, type PdfPageLike } from './pdfExtract';
 import { detectScale, PT_TO_MM, STANDARD } from './scale';
 import { assembleModel, pageToMm, moduleScaleFromWalls, dominantTilt, rotatePageMm, type PageMm } from './assemble';
@@ -387,14 +387,22 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
     if (r.added) warnings.push(`${f.level}階: 外形に沿って壁が読めなかった ${r.added} か所（計 ${(r.addedLen / 1000).toFixed(1)} m）に外壁を補いました${r.glazed ? `（うち LDK の ${r.glazed} か所は掃き出し窓）` : ''}。修正画面で確認してください`);
   }
 
-  // 1 間を超える張り出しの足元に柱を立てる（修正画面の「柱」で変更・削除できる）
+  // 張り出しの足元: 図面に壁も柱の印も無い角にだけ柱を足す（車・戸・窓の前には立てない。決まりは core/posts.ts）。
+  // globalThis.__NO_POST_RULES = true で元の動き（間口を等分した位置にも 120 角を立てる）
   for (const up of res.floors) {
     const lo = res.floors.find((x) => x.level === up.level - 1);
-    if (!lo) continue;
-    const add = autoOverhangPosts(lo, up);
-    if (!add.length) continue;
-    lo.posts = [...(lo.posts ?? []), ...add];
-    warnings.push(`${up.level}階の 1 間を超える張り出しの足元に、${lo.level}階の柱を ${add.length} 本立てました（修正画面の「柱」で変更・削除できます）`);
+    // 地下の階は 1 階の下に埋まる（1 階の張り出しは基礎で受ける）: 地下に柱は足さない
+    if (!lo || isBasementLevel(lo.level)) continue;
+    if ((globalThis as { __NO_POST_RULES?: boolean }).__NO_POST_RULES) {
+      const add = legacyOverhangPosts(lo, up);
+      if (!add.length) continue;
+      lo.posts = [...(lo.posts ?? []), ...add];
+      warnings.push(`${up.level}階の半間を超える張り出しの足元に、${lo.level}階の柱を ${add.length} 本立てました（修正画面の「柱」で変更・削除できます）`);
+      continue;
+    }
+    const plan = planOverhangPosts(lo, up, { moduleSize: res.module?.size, floors: res.floors, trustDrawn: true });
+    if (plan.posts.length) lo.posts = [...(lo.posts ?? []), ...plan.posts];
+    warnings.push(...overhangNotes(lo, up, plan));
   }
 
   // 立面図の窓の線から、窓ごとの腰高・高さ（平面図の同じ面の外壁の窓と横の位置で対応させる）

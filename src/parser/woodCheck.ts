@@ -10,7 +10,7 @@
  *  - 開き戸の前に壁（開く側に戸の幅ぶんの空きが無い）、外壁の半間未満の出入り（柱・基礎・屋根が増える）
  * 構造計算（壁量計算・許容応力度）ではなく、読み取りの検算と設計の注意点を出す
  */
-import { overhangPoints, hasPostNear, OVERHANG_POST_MIN, OVERHANG_POST_WARN } from '../core/posts';
+import { planOverhangPosts, FREE_SPAN_NOTE, OVERHANG_POST_WARN } from '../core/posts';
 import { floorAreaOf } from '../core/floorArea';
 import { excludedFromFloorArea, type BuildingModel, type Floor, type Opening, type Room, type Vec2, type Wall } from '../core/types';
 import { isStandardSashWidth, nearestSashWidth, sashWidthLabel } from '../core/sash';
@@ -300,27 +300,44 @@ export function woodCheck(model: BuildingModel): WoodIssue[] {
     void extSup;
   }
 
-  // (p) 張り出し（オーバーハング）の足元の柱: 上の階の外形の角が下の階の外形から出ているのに、下の階に柱が無い
+  // (p) 張り出し（オーバーハング）の足元: 上の階の外形の角が、受ける物（下の階の本体・上の階の真下の壁・柱）から半間を超えて離れている
+  // （半間までは梁の持ち出しで納まる。決まりは core/posts.ts の planOverhangPosts）
   for (const up of model.floors) {
     const lo = model.floors.find((x) => x.level === up.level - 1);
     if (!lo || isBasementLevel(lo.level)) continue;
-    const bare = overhangPoints(lo, up).filter((o) => o.depth >= OVERHANG_POST_MIN && !hasPostNear(lo.posts, o.p));
-    if (!bare.length) continue;
-    const deep = bare.filter((o) => o.depth >= OVERHANG_POST_WARN);
-    const maxD = Math.max(...bare.map((o) => o.depth));
-    const rects = bare.map((o) => ({ minX: o.p.x - 180, minY: o.p.y - 180, maxX: o.p.x + 180, maxY: o.p.y + 180 }));
-    out.push({
-      id: `overhang-post-${up.level}`,
-      level: lo.level,
-      severity: deep.length ? 'warn' : 'info',
-      title: `${up.level}階の張り出し（最大 ${m(maxD)} m）の足元 ${bare.length} か所に ${lo.level}階の柱がありません`,
-      detail:
-        (deep.length
-          ? `1 間（910）を超える張り出しを梁の持ち出しだけで受けるのは在来の木造では無理があります。修正画面の「柱」で ${lo.level}階に柱を置いてください（「張り出しの足元に柱を置く」で角にまとめて置けます）。柱は立つ階（${lo.level}階）に置きます`
-          : `半間〜1 間の張り出しは梁の持ち出しで納めることもありますが、足元に柱を立てると安心です。修正画面の「柱」で ${lo.level}階に置けます`) +
-        (bare.length >= 12 ? `。か所が多いときは、${lo.level}階と${up.level}階の図面の位置合わせがずれていないかも確かめてください（ピロティ・車庫の上に載る場合はそのまま柱を置きます）` : ''),
-      marks: [{ level: lo.level, rects, label: `${up.level}階の張り出しの足元（柱なし）` }],
-    });
+    const plan = planOverhangPosts(lo, up, { moduleSize: model.module?.size, floors: model.floors });
+    const bare = [...plan.posts.map((q) => ({ x: q.x, y: q.y })), ...plan.skipped.map((q) => q.p)];
+    if (plan.doubtful) {
+      out.push({
+        id: `overhang-post-${up.level}`,
+        level: lo.level,
+        severity: 'warn',
+        title: `${up.level}階の外形が${lo.level}階から何か所もはみ出しています`,
+        detail: `${lo.level}階と${up.level}階の図面の位置合わせがずれていないか、方眼の「上下階」で確かめてください（ピロティ・車庫の上に載る場合は、修正画面の「柱」で ${lo.level}階に柱を置きます）`,
+        marks: [],
+      });
+      continue;
+    }
+    if (bare.length) {
+      const rects = bare.map((q) => ({ minX: q.x - 180, minY: q.y - 180, maxX: q.x + 180, maxY: q.y + 180 }));
+      out.push({
+        id: `overhang-post-${up.level}`,
+        level: lo.level,
+        severity: 'warn',
+        title: `${up.level}階の張り出しの角 ${bare.length} か所を受ける${lo.level}階の壁・柱がありません`,
+        detail: `半間（${model.module?.size ?? OVERHANG_POST_WARN}）を超える張り出しを梁の持ち出しだけで受けるのは在来の木造では無理があります。修正画面の「柱」で ${lo.level}階に柱を置くか、受ける壁（袖壁）を足してください。柱は立つ階（${lo.level}階）に置きます`,
+        marks: [{ level: lo.level, rects, label: `${up.level}階の張り出しの角（受ける壁・柱なし）` }],
+      });
+    } else if (plan.maxFreeSpan > FREE_SPAN_NOTE) {
+      out.push({
+        id: `overhang-span-${up.level}`,
+        level: lo.level,
+        severity: 'info',
+        title: `${up.level}階の張り出しを約 ${m(plan.maxFreeSpan)} m 柱なしで渡しています`,
+        detail: `${lo.level}階の壁から壁までの間口に柱がありません。大梁（鉄骨・集成材）で渡すか柱を立てるか、構造の検討で確認してください（柱は修正画面の「柱」で置けます）`,
+        marks: [],
+      });
+    }
   }
 
   // (d) 梁のスパン: 部屋の内側の矩形の短辺が 2 間（3,640）を超える

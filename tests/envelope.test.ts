@@ -77,10 +77,12 @@ describe('外皮の後処理', () => {
 
 describe('読み込み時の張り出しの柱', () => {
   const mk = (level: number, loop: Vec2[]): Floor => ({ level, elevation: level === 1 ? 500 : 3400, height: 2900, ceilingHeight: 2400, walls: loop.map((a, i) => wall(`F${level}-W${i}`, a, loop[(i + 1) % loop.length])), openings: [], rooms: [], stairs: [], outline: [loop] });
-  it('1 間を超える張り出しの角と長い辺の途中には柱を立て、半間〜1 間は立てない', () => {
+  it('半間を超える張り出しの、受ける壁の無い角にだけ柱を立てる（間口を等分した位置には立てない）', () => {
     const lo = mk(1, rect(0, 0, 7280, 5460));
-    // 角 2 本＋7,280 の辺の途中（1.5 間ごと）に 2 本
-    expect(autoOverhangPosts(lo, mk(2, rect(0, 0, 7280, 7280))).length).toBe(4);
+    // 角 2 本だけ。7,280 の間口の途中には立てない（車・人の通り道をふさがない）
+    const posts = autoOverhangPosts(lo, mk(2, rect(0, 0, 7280, 7280)));
+    expect(posts.map((p) => [p.x, p.y]).sort((a, b) => a[0] - b[0])).toEqual([[0, 7280], [7280, 7280]]);
+    // 半間（910）ちょうどの張り出しは梁の持ち出しで納めるので立てない
     expect(autoOverhangPosts(lo, mk(2, rect(0, 0, 7280, 6370)))).toEqual([]);
   });
 });

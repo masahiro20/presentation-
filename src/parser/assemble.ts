@@ -38,6 +38,7 @@ import { senseFurniture } from './furnitureSense';
 import type { SymbolSignature } from './symbolDict';
 import { absorbPostMarks, squareMarksOf, type SquareMark } from './postMarks';
 import { chooseModule, moduleInfoOf, snapCoord, snapTolerance, endTolerance, snapStairs, translateModule, woodWallThickness, type ModuleFit, type ModuleMode } from './module';
+import { adoptOuterWallsAll, collectStrayWalls, translateStrayWalls, type StrayWall } from './outerWalls';
 
 export interface MmText {
   str: string;
@@ -500,6 +501,8 @@ export interface PlanData {
   trimBands?: Vec2[][];
   /** 正方形の塗り（柱の印の候補。parser/postMarks.ts）: 短い壁が柱の印か、袖壁かを見分けるのに使う */
   postMarks?: SquareMark[];
+  /** どの階の図にも入らなかった、この図の近くの壁片（上の階を受ける袖壁・控え壁の候補。parser/outerWalls.ts） */
+  strayWalls?: StrayWall[];
 }
 
 /** 室内窓（ガラス）・建具なしの開口があり得る部屋（収納・水まわりの前の白抜きは、印が無くても戸のまま） */
@@ -4510,6 +4513,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
   const plans: PlanData[] = [];
   // 面積表の領域名（中庭）を、同じ記号（A3 など）のある区画の室名として足す
   pages = pages.map((pg) => withAreaLegendNames(pg, warnings));
+  const pageWallsOf = new Map<number, WWall[]>();
   const isRoomText = (t: MmText) => classifyRoomName(t.str) != null || parseAreaLabel(t.str) != null;
   const docHasRooms = pages.some((pg) => pg.texts.some(isRoomText));
   // 図面枠の「図面名」が平面図以外（配置図・求積図・立面図・断面図・展開図・仕上表…）のページは、他に平面図のページがあれば読まない
@@ -4633,6 +4637,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       }
     }
     if (!groups.length && !page.rasterMask) warnings.push(`${page.pageIndex + 1}ページ目: 平面図の壁を検出できませんでした`);
+    if (!loose && !scan) pageWallsOf.set(page.pageIndex, ww);
     // 平面図でないもの（立面図・図面枠・表・カタログ）を除く
     const pageHasRooms = page.texts.some(isRoomText);
     const boxes = groups.map((g) => bboxOf(g.flatMap((w) => [w.a, w.b])));
@@ -4794,6 +4799,8 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
     p.siteSegs = p.siteSegs.filter((s) => !(inOther(s.a) && inOther(s.b)));
     p.siteTexts = p.siteTexts.filter((t) => !inOther(t));
   }
+  // どの図にも入らなかった壁片を、近くの図に預ける（上の階を受ける袖壁・控え壁の候補。重ね位置が決まってから採る）
+  for (const [pi, all] of pageWallsOf) for (const [pl, st] of collectStrayWalls(all, plans.filter((p) => p.pageIndex === pi))) pl.strayWalls = st;
   return plans;
 }
 
@@ -6217,6 +6224,7 @@ export function translatePlan(p: PlanData, d: Vec2) {
   if (p.joineryFills) p.joineryFills = p.joineryFills.map((r) => ({ minX: r.minX + d.x, minY: r.minY + d.y, maxX: r.maxX + d.x, maxY: r.maxY + d.y }));
   if (p.trimBands) p.trimBands = p.trimBands.map((poly) => poly.map(tr));
   if (p.postMarks) p.postMarks = p.postMarks.map((q) => ({ ...q, x: q.x + d.x, y: q.y + d.y }));
+  if (p.strayWalls) p.strayWalls = translateStrayWalls(p.strayWalls, d);
   if (p.scanColor) p.scanColor = { ...p.scanColor, ox: p.scanColor.ox + d.x, oy: p.scanColor.oy + d.y };
   if (p.sketchLines) p.sketchLines = p.sketchLines.map((sg) => ({ ...sg, a: tr(sg.a), b: tr(sg.b) }));
   p.bbox = { minX: p.bbox.minX + d.x, maxX: p.bbox.maxX + d.x, minY: p.bbox.minY + d.y, maxY: p.bbox.maxY + d.y };
@@ -6979,6 +6987,8 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
       trace?.push(`${f.level}F 柱の印: 壁の一部 ${r.absorbed.length}［${r.absorbed.join(' ')}］・壁の端 ${r.capped.length}［${r.capped.join(' ')}］・柱 ${r.posted.length}［${r.posted.join(' ')}］`);
     }
   }
+  // 建物から離れて描かれた、上の階を受ける壁（袖壁・控え壁・表札の壁）と柱の印を立てる（parser/outerWalls.ts）
+  if (!samePageUnhinted) adoptOuterWallsAll(floors, (f) => planOf.get(f)?.strayWalls, warnings);
   // 木造として: 部屋・外形・階段も格子へ寄せ、壁厚を在来木造の標準（外壁 160・内壁 130）にそろえる
   if (mfit && moduleInfo) {
     thicknesses.clear();

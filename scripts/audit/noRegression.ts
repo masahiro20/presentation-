@@ -21,6 +21,8 @@ const METRICS: [string, (h: HouseMetrics) => number | null, Dir][] = [
   ['窓の無い居室', (h) => h.openings.livingNoWindow, 'down'],
   ['壁の疑い', (h) => h.walls.suspect, 'down'],
   ['住まいの成立の指摘', (h) => h.living.issues, 'down'],
+  // 基準（前に保存した結果）に無い数字は比べない（null は飛ばす）
+  ['外形の角・継ぎ目のすき間', (h) => h.envelope?.gaps ?? null, 'down'],
 ];
 
 type Score = { recall?: number; precision?: number; iou?: number; kindMatch?: number };

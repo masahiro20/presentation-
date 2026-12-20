@@ -14,6 +14,7 @@
  *   - 階段: 上下階の対応、建築の重大警告（踏面・蹴上・つながり）
  *   - 高さ・屋根: 図面から読めたか、推定か
  *   - 建築: 重大・要確認の数
+ *   - 外形: 角・継ぎ目に 5mm 以上のすき間が残った数（3D に立てる直前の形で数える。0 が合格）
  * 正解データ（サンプル住宅の正解・修正画面の「評価用に保存」）があれば、部屋・壁・建具の一致率も出す。
  * 正解データは「設計担当者が確認したもの」と「途中まで直したもの」を区別して扱う（partial）。
  */
@@ -29,6 +30,8 @@ import { readingScore } from '../../src/parser/readingScore';
 import { floorAreaOf } from '../../src/core/floorArea';
 import { isSpecialRoomName } from '../../src/parser/labels';
 import { wallCenter, scoreFloor, type TruthFloor } from './accuracyTruth';
+import { envelopeGaps } from '../../src/core/cornerGaps';
+import { modelForBuild } from '../../src/scene/building';
 import type { BuildingModel, Floor } from '../../src/core/types';
 
 const [manifestFile, outFile] = process.argv.slice(2);
@@ -57,6 +60,8 @@ export interface HouseMetrics {
   heights: { source: string };
   build: { critical: number; confirm: number; kinds: Record<string, number> };
   living: { issues: number };
+  /** 外形の角・継ぎ目のすき間（3D に立てる直前の形）。gaps = slit + notch。raw は読み取ったままの形での数 */
+  envelope?: { gaps: number; slits: number; notches: number; raw: number };
   truth?: { partial: boolean; floors: ReturnType<typeof scoreFloor>[] };
 }
 
@@ -124,7 +129,14 @@ function metricsOf(id: string, group: string, m: BuildingModel, ms: number): Hou
     heights: { source: m.heights?.source ?? '推定' },
     build: { critical: bc.filter((i) => i.severity === 'critical').length, confirm: bc.filter((i) => i.severity === 'confirm').length, kinds },
     living: { issues: livingCheck(m).length },
+    envelope: envelopeStats(m),
   };
+}
+
+function envelopeStats(m: BuildingModel): NonNullable<HouseMetrics['envelope']> {
+  const built = modelForBuild(m).floors.flatMap((f) => envelopeGaps(f));
+  const slits = built.filter((g) => g.kind === 'slit').length;
+  return { gaps: built.length, slits, notches: built.length - slits, raw: m.floors.reduce((s, f) => s + envelopeGaps(f).length, 0) };
 }
 
 function nearPoly(w: { a: { x: number; y: number }; b: { x: number; y: number }; thickness: number }, poly: { x: number; y: number }[]): boolean {
@@ -177,7 +189,7 @@ for (const [group, files] of Object.entries(manifest.groups)) {
         };
       }
       out.push(row);
-      console.log(`${group} ${id}: ${row.floors} 階・部屋 ${row.rooms.count}（名前 ${row.rooms.named}）・帖数 ${row.rooms.tatamiMatch}/${row.rooms.tatamiLabeled}・面積誤差 ${row.area.maxErrPct ?? '—'}%・窓 ${row.openings.windows} 戸 ${row.openings.doors}（補完 ${row.openings.estimated}）・重大 ${row.build.critical}${row.truth ? ' ・正解あり' : ''}`);
+      console.log(`${group} ${id}: ${row.floors} 階・部屋 ${row.rooms.count}（名前 ${row.rooms.named}）・帖数 ${row.rooms.tatamiMatch}/${row.rooms.tatamiLabeled}・面積誤差 ${row.area.maxErrPct ?? '—'}%・窓 ${row.openings.windows} 戸 ${row.openings.doors}（補完 ${row.openings.estimated}）・重大 ${row.build.critical}・角のすき間 ${row.envelope?.gaps ?? '—'}${row.truth ? ' ・正解あり' : ''}`);
     } catch (e) {
       console.log(`${group} ${id}: 読み込み失敗 ${(e as Error).message}`);
     }

@@ -15072,6 +15072,727 @@ function mergeStackedWalls(f) {
 	return merged;
 }
 //#endregion
+//#region src/core/arcWalls.ts
+/** 弦 1 本の角度（rad）: 弦の長さ 180 mm を目安に、5〜10° の間で（面は法線でなめらかにつなぐので、輪郭が角ばらない細かさで足りる） */
+var stepOf = (r) => Math.min(10 * Math.PI / 180, Math.max(5 * Math.PI / 180, 180 / r));
+var len$2 = (w) => Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+/**
+* 円弧の弦として使える壁か: arc が付いていて、両端がその円の上にある（5 mm 以内）。
+* 弦を方眼で動かした・図面を回したあとは円から外れるので、ふつうの壁として扱う（次の整え直しで円を当てはめ直す）
+*/
+function isArcChord(w) {
+	const c = w.arc;
+	if (!c || !(c.r > 0)) return false;
+	return Math.abs(Math.hypot(w.a.x - c.cx, w.a.y - c.cy) - c.r) < 5 && Math.abs(Math.hypot(w.b.x - c.cx, w.b.y - c.cy) - c.r) < 5;
+}
+function segDist$2(a, b) {
+	const pd = (p, w) => {
+		const dx = w.b.x - w.a.x;
+		const dy = w.b.y - w.a.y;
+		const L2 = dx * dx + dy * dy || 1;
+		const u = Math.max(0, Math.min(1, ((p.x - w.a.x) * dx + (p.y - w.a.y) * dy) / L2));
+		return Math.hypot(p.x - w.a.x - dx * u, p.y - w.a.y - dy * u);
+	};
+	return Math.min(pd(a.a, b), pd(a.b, b), pd(b.a, a), pd(b.b, a));
+}
+/** 2 本の線の向きの差（0〜90°） */
+function lineAngle(a, b) {
+	const ta = Math.atan2(a.b.y - a.a.y, a.b.x - a.a.x);
+	const tb = Math.atan2(b.b.y - b.a.y, b.b.x - b.a.x);
+	let d = Math.abs(ta - tb) % Math.PI;
+	if (d > Math.PI / 2) d = Math.PI - d;
+	return d * 180 / Math.PI;
+}
+/** 点の集まりに円を当てはめる（最小二乗。Kåsa の方法） */
+function fitCircle(pts) {
+	const n = pts.length;
+	if (n < 3) return null;
+	const mx = pts.reduce((s, p) => s + p.x, 0) / n;
+	const my = pts.reduce((s, p) => s + p.y, 0) / n;
+	let sxx = 0;
+	let sxy = 0;
+	let syy = 0;
+	let sxz = 0;
+	let syz = 0;
+	let sz = 0;
+	for (const p of pts) {
+		const x = p.x - mx;
+		const y = p.y - my;
+		const z = x * x + y * y;
+		sxx += x * x;
+		sxy += x * y;
+		syy += y * y;
+		sxz += x * z;
+		syz += y * z;
+		sz += z;
+	}
+	const det = sxx * syy - sxy * sxy;
+	if (Math.abs(det) < 1e-6) return null;
+	const cx = (sxz * syy - syz * sxy) / (2 * det);
+	const cy = (syz * sxx - sxz * sxy) / (2 * det);
+	const r = Math.sqrt(cx * cx + cy * cy + sz / n);
+	if (!Number.isFinite(r)) return null;
+	return {
+		cx: cx + mx,
+		cy: cy + my,
+		r
+	};
+}
+/**
+* 円弧の壁になっている「短い壁の集まり」を探す。
+*  - 長さ 60〜520 の壁が、触れ合い（70 以内）ながら、向きを 1.5〜28° ずつ変えて 4 本以上つながる
+*  - 向きの変わる幅が 35° 以上、半径 350〜6,000、当てはめた円からのずれが小さい
+*  - 窓・戸の付いた壁、すでに円弧の弦になっている壁（isArcChord）は対象外
+*/
+function findArcClusters(walls, openings = []) {
+	const withOp = new Set(openings.map((o) => o.wallId));
+	const cand = walls.filter((w) => !isArcChord(w) && !withOp.has(w.id) && len$2(w) >= 60 && len$2(w) <= 520);
+	const n = cand.length;
+	const adj = Array.from({ length: n }, () => []);
+	for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+		const d = lineAngle(cand[i], cand[j]);
+		if (d < 1.5 || d > 28) continue;
+		if (Math.abs(cand[i].thickness - cand[j].thickness) > 40) continue;
+		if (segDist$2(cand[i], cand[j]) > 70) continue;
+		adj[i].push(j);
+		adj[j].push(i);
+	}
+	const seen = new Uint8Array(n);
+	const out = [];
+	for (let i = 0; i < n; i++) {
+		if (seen[i] || !adj[i].length) continue;
+		const comp = [];
+		const stack = [i];
+		seen[i] = 1;
+		while (stack.length) {
+			const j = stack.pop();
+			comp.push(j);
+			for (const k of adj[j]) if (!seen[k]) {
+				seen[k] = 1;
+				stack.push(k);
+			}
+		}
+		if (comp.length < 4) continue;
+		let ws = comp.map((k) => cand[k]);
+		let c = null;
+		const ptsOf = (list) => list.flatMap((w) => [
+			w.a,
+			w.b,
+			{
+				x: (w.a.x + w.b.x) / 2,
+				y: (w.a.y + w.b.y) / 2
+			}
+		]);
+		for (;;) {
+			c = fitCircle(ptsOf(ws));
+			if (!c) break;
+			const cc = c;
+			const tol = Math.max(45, cc.r * .05);
+			const badness = (w) => {
+				const dev = Math.max(...[
+					w.a,
+					w.b,
+					{
+						x: (w.a.x + w.b.x) / 2,
+						y: (w.a.y + w.b.y) / 2
+					}
+				].map((p) => Math.abs(Math.hypot(p.x - cc.cx, p.y - cc.cy) - cc.r)));
+				const m = {
+					x: (w.a.x + w.b.x) / 2 - cc.cx,
+					y: (w.a.y + w.b.y) / 2 - cc.cy
+				};
+				const ml = Math.hypot(m.x, m.y) || 1;
+				const radial = Math.abs(m.x / ml * ((w.b.x - w.a.x) / len$2(w)) + m.y / ml * ((w.b.y - w.a.y) / len$2(w)));
+				return Math.max(dev / tol, radial / .5);
+			};
+			const scored = ws.map((w) => ({
+				w,
+				b: badness(w)
+			})).sort((p, q) => q.b - p.b);
+			if (scored[0].b <= 1) break;
+			ws = ws.filter((w) => w !== scored[0].w);
+			if (ws.length < 4) {
+				c = null;
+				break;
+			}
+		}
+		if (!c || c.r < 350 || c.r > 6e3) continue;
+		const pts = ptsOf(ws);
+		const mid = {
+			x: pts.reduce((s, p) => s + p.x, 0) / pts.length - c.cx,
+			y: pts.reduce((s, p) => s + p.y, 0) / pts.length - c.cy
+		};
+		const base = Math.atan2(mid.y, mid.x);
+		const rel = (p) => {
+			const a = Math.atan2(p.y - c.cy, p.x - c.cx) - base;
+			return Math.atan2(Math.sin(a), Math.cos(a));
+		};
+		const angs = ws.flatMap((w) => [rel(w.a), rel(w.b)]);
+		const lo = Math.min(...angs);
+		const hi = Math.max(...angs);
+		if (hi - lo < 35 * Math.PI / 180 || hi - lo > Math.PI * 1.9) continue;
+		out.push({
+			walls: ws,
+			cx: c.cx,
+			cy: c.cy,
+			r: c.r,
+			a0: base + lo,
+			a1: base + hi
+		});
+	}
+	return out;
+}
+/**
+* 階の R 壁を、円の上の端と端がつながる弦に並べ直す（その場で書き換える）。戻り値は並べ直した円弧の数。
+* 何度呼んでも同じ結果（並べ直した弦には arc が付き、次からは対象外）。
+*/
+function smoothArcWalls(f) {
+	const clusters = findArcClusters(f.walls, f.openings);
+	if (!clusters.length) return 0;
+	for (const cl of clusters) {
+		const drop = new Set(cl.walls.map((w) => w.id));
+		const others = f.walls.filter((w) => !drop.has(w.id));
+		const at = Math.min(...cl.walls.map((w) => f.walls.indexOf(w)));
+		const span = cl.a1 - cl.a0;
+		const n = Math.max(3, Math.ceil(span / stepOf(cl.r)));
+		const P = (a) => ({
+			x: cl.cx + cl.r * Math.cos(a),
+			y: cl.cy + cl.r * Math.sin(a)
+		});
+		const ts = cl.walls.map((w) => w.thickness).sort((a, b) => a - b);
+		const thickness = ts[Math.floor(ts.length / 2)];
+		const exterior = cl.walls.filter((w) => w.exterior).length * 2 > cl.walls.length;
+		let outer = 0;
+		for (const w of cl.walls) {
+			if (!w.exterior || !w.outsideSign) continue;
+			const L = len$2(w) || 1;
+			const nx = -(w.b.y - w.a.y) / L;
+			const ny = (w.b.x - w.a.x) / L;
+			const mx = (w.a.x + w.b.x) / 2 - cl.cx;
+			const my = (w.a.y + w.b.y) / 2 - cl.cy;
+			outer += w.outsideSign * Math.sign(nx * mx + ny * my);
+		}
+		const tops = cl.walls.map((w) => w.topMm).filter((v) => v != null);
+		const topCount = /* @__PURE__ */ new Map();
+		for (const v of tops) topCount.set(v, (topCount.get(v) ?? 0) + 1);
+		const topBest = [...topCount.entries()].sort((a, b) => b[1] - a[1])[0];
+		const topMm = topBest && topBest[1] * 2 >= cl.walls.length ? topBest[0] : void 0;
+		const accent = cl.walls.find((w) => w.accent !== void 0)?.accent;
+		const joined = (p) => others.some((w) => {
+			const dx = w.b.x - w.a.x;
+			const dy = w.b.y - w.a.y;
+			const L2 = dx * dx + dy * dy || 1;
+			const u = Math.max(0, Math.min(1, ((p.x - w.a.x) * dx + (p.y - w.a.y) * dy) / L2));
+			return Math.hypot(p.x - w.a.x - dx * u, p.y - w.a.y - dy * u) < w.thickness / 2 + thickness / 2 + 30;
+		});
+		const ids = cl.walls.map((w) => w.id);
+		const made = [];
+		for (let k = 0; k < n; k++) {
+			const a = cl.a0 + span * k / n;
+			const b = cl.a0 + span * (k + 1) / n;
+			const w = {
+				id: ids[k] ?? `${ids[0]}-r${k}`,
+				a: P(a),
+				b: P(b),
+				thickness,
+				exterior,
+				joinedA: k > 0 || joined(P(a)),
+				joinedB: k < n - 1 || joined(P(b)),
+				arc: {
+					cx: cl.cx,
+					cy: cl.cy,
+					r: cl.r,
+					mid: (cl.a0 + cl.a1) / 2
+				}
+			};
+			if (exterior) w.outsideSign = outer >= 0 ? -1 : 1;
+			if (topMm != null) w.topMm = topMm;
+			if (accent !== void 0) w.accent = accent;
+			made.push(w);
+		}
+		const kept = f.walls.filter((w) => !drop.has(w.id));
+		kept.splice(Math.min(at, kept.length), 0, ...made);
+		f.walls.length = 0;
+		f.walls.push(...kept);
+	}
+	return clusters.length;
+}
+/** 同じ円弧の弦どうしか（3D の継ぎ目の丸柱を立てない・法線をなめらかにつなぐ判定に使う） */
+function sameArc(a, b) {
+	return isArcChord(a) && isArcChord(b) && Math.abs(a.arc.cx - b.arc.cx) < 1 && Math.abs(a.arc.cy - b.arc.cy) < 1 && Math.abs(a.arc.r - b.arc.r) < 1;
+}
+/** 保存してあった図面（弦に並べ直す前の読み取り）も 3D でなめらかに出すための、書き換えない版。R 壁が無ければ同じ物を返す */
+function withSmoothArcWalls(f) {
+	if (!findArcClusters(f.walls, f.openings).length) return f;
+	const copy = {
+		...f,
+		walls: f.walls.map((w) => ({ ...w }))
+	};
+	smoothArcWalls(copy);
+	return copy;
+}
+//#endregion
+//#region src/core/wallCorners.ts
+/**
+* 壁の角・継ぎ目の閉じ直し。
+*
+* 3D の壁は、壁芯（a→b）に厚みを付けた箱を 1 本ずつ立て、「ほかの壁につながっている端」（joinedA/B）は小口の面を張らない。
+* 読み取りの最初（parser/assemble.ts の joinWalls）で角は閉じているが、そのあとに分けた壁（内壁 → 外壁の切り替え）や
+* 補った外壁（parser/envelope.ts）、上下階の面をそろえて動かした壁は、端が角の手前（壁芯の交点、あるいはその少し手前）で
+* 止まったままになる。すると角の四角が欠け、小口の無い箱の中をのぞき込む形になって、外観・夜景・内観に床から軒までの
+* 縦の筋（向こうが見える・夜は室内の光が漏れる）が出ていた。
+*
+* ここでは、壁の分割・補い・移動がすべて済んだあとに、直交する壁の取り合いを 1 回閉じ直す:
+*  - 端点が 1 点に集まる 2 本（L 字）: 厚みの違いに関係なく、どちらも相手の向こう側の面まで延ばす（角の四角を両方の箱で埋める）。
+*    ただし間仕切りは外壁の壁芯まで（角の四角は外壁の箱が埋める）
+*  - 通っている壁に突き当たる壁（T 字）: 端が相手の箱に届いていなければ、相手の壁芯まで延ばす
+*  - 同じ通りで厚みが替わる継ぎ目（内壁 130 → 外壁 160 など）に直交する壁が取り付く所: 厚い方と直交する壁で角の四角を作り、
+*    薄い方はその中で止める（厚い方の小口が、薄い方の脇に細くのぞかないように）
+* 直交する壁は延ばすだけで、縮めない・動かさない。R 壁の弦は触らない（3D で曲面としてつなぐ）。
+* 斜めの壁（直角から 3° 以上）は延ばさない（外側の角のくさびは 3D で丸柱が埋める）。ただし、端の角が取り付く壁の向こう側の面から
+* 飛び出しているときだけ、面まで引っ込める（飛び出した小口が、外壁の面に細い縦の帯になって見えるので）。
+* 何度かけても同じ結果になる（読み取りの最後と、3D に立てる直前の両方でかける）。
+*/
+/** 直角とみなす範囲（内積）。3° まで */
+var ORTHO = .0524;
+function geoOf(w) {
+	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+	return {
+		w,
+		L,
+		ux: L > 0 ? (w.b.x - w.a.x) / L : 1,
+		uy: L > 0 ? (w.b.y - w.a.y) / L : 0,
+		h: w.thickness / 2,
+		ok: L >= Math.max(220, w.thickness * 1.6) && !isArcChord(w)
+	};
+}
+/** 端の点と、壁の外へ向かう向き */
+function endOf(g, end) {
+	return end === "a" ? {
+		e: g.w.a,
+		dx: -g.ux,
+		dy: -g.uy
+	} : {
+		e: g.w.b,
+		dx: g.ux,
+		dy: g.uy
+	};
+}
+function partnersOf(gs, wi, end) {
+	const g = gs[wi];
+	const { e, dx, dy } = endOf(g, end);
+	const out = [];
+	for (let j = 0; j < gs.length; j++) {
+		if (j === wi) continue;
+		const v = gs[j];
+		if (!v.ok) continue;
+		if (Math.abs(g.ux * v.ux + g.uy * v.uy) > ORTHO) continue;
+		const den = dx * -v.uy + dy * v.ux;
+		if (Math.abs(den) < .5) continue;
+		const s = ((v.w.a.x - e.x) * -v.uy + (v.w.a.y - e.y) * v.ux) / den;
+		if (s < -(v.h + 5) || s > v.h + g.w.thickness + 60) continue;
+		const X = {
+			x: e.x + dx * s,
+			y: e.y + dy * s
+		};
+		const tv = (X.x - v.w.a.x) * v.ux + (X.y - v.w.a.y) * v.uy;
+		const tol = g.h + 40;
+		if (tv < -tol || tv > v.L + tol) continue;
+		const vEnd = tv < tol && tv <= v.L / 2 ? "a" : tv > v.L - tol && tv > v.L / 2 ? "b" : null;
+		out.push({
+			g: v,
+			X,
+			s,
+			vEnd
+		});
+	}
+	return out;
+}
+/** 同じ通りで、取り合いの向こう側へ続く壁のうち、いちばん厚いものの半厚（無ければ 0） */
+function continuationHalf(gs, wi, end, X) {
+	const g = gs[wi];
+	const { dx, dy } = endOf(g, end);
+	let best = 0;
+	for (let j = 0; j < gs.length; j++) {
+		if (j === wi) continue;
+		const v = gs[j];
+		if (!v.ok) continue;
+		if (Math.abs(g.ux * v.uy - g.uy * v.ux) > ORTHO) continue;
+		if (Math.abs((v.w.a.x - X.x) * -dy + (v.w.a.y - X.y) * dx) > Math.min(g.h, v.h)) continue;
+		const ta = (v.w.a.x - X.x) * dx + (v.w.a.y - X.y) * dy;
+		const tb = (v.w.b.x - X.x) * dx + (v.w.b.y - X.y) * dy;
+		const near = Math.min(ta, tb);
+		if (Math.max(ta, tb) < 200 || near > g.w.thickness + 60 || near < -(g.w.thickness + 60)) continue;
+		best = Math.max(best, v.h);
+	}
+	return best;
+}
+/**
+* 斜めに取り付く端が、相手の壁の向こう側の面から飛び出している長さ（壁芯に沿って引っ込める長さ。飛び出していなければ 0）。
+* 端の小口の 2 つの角のうち、相手の向こう側へ出ている方が、ちょうど相手の面に乗る所まで
+*/
+function diagonalOvershoot(gs, wi, end) {
+	const g = gs[wi];
+	const { e, dx, dy } = endOf(g, end);
+	const far = end === "a" ? g.w.b : g.w.a;
+	let best = 0;
+	for (let j = 0; j < gs.length; j++) {
+		if (j === wi) continue;
+		const v = gs[j];
+		if (!v.ok) continue;
+		const dot = Math.abs(g.ux * v.ux + g.uy * v.uy);
+		if (dot <= ORTHO || dot >= Math.sqrt(1 - ORTHO * ORTHO)) continue;
+		const off = (p) => -(p.x - v.w.a.x) * v.uy + (p.y - v.w.a.y) * v.ux;
+		const sg = off(far) > 0 ? 1 : -1;
+		if (Math.abs(off(far)) < v.h + 1) continue;
+		const run = Math.abs(dx * -v.uy + dy * v.ux);
+		const half = Math.abs(g.uy * v.uy + g.ux * v.ux) * g.h;
+		const out = -(sg * off(e) - half) - v.h;
+		if (out < .5) continue;
+		const back = out / run;
+		if (back > g.w.thickness + v.w.thickness || g.L - back < Math.max(220, g.w.thickness * 1.6)) continue;
+		const tv = (e.x - dx * back - v.w.a.x) * v.ux + (e.y - dy * back - v.w.a.y) * v.uy;
+		if (tv < -g.h || tv > v.L + g.h) continue;
+		best = Math.max(best, back);
+	}
+	return best;
+}
+/**
+* 直交する壁の角・継ぎ目を閉じ直す。変える所が無ければ同じ Floor を返す（書き換えない）。
+* 手前で大きく止まっていた端は、延ばして初めて相手から「取り合う壁」と分かるので、変わらなくなるまで（多くて 4 回）かける
+*/
+function closeWallCorners(f) {
+	let cur = bridgeCollinearGaps(f);
+	for (let i = 0; i < 4; i++) {
+		const next = closeOnce(cur);
+		if (next === cur) break;
+		cur = next;
+	}
+	return cur;
+}
+/** 外壁のこの端に、同じ通り・同じ厚み（差 20mm まで）の外壁の端が突き合い（重ねたぶんまで）、その先へ続いているか */
+function abutsInLine(gs, wi, end) {
+	const g = gs[wi];
+	if (!g.w.exterior) return false;
+	const { e, dx, dy } = endOf(g, end);
+	return gs.some((v, j) => {
+		if (j === wi || !v.ok || !v.w.exterior || Math.abs(v.w.thickness - g.w.thickness) > 20) return false;
+		if (Math.abs(g.ux * v.uy - g.uy * v.ux) > .0175) return false;
+		return [[
+			"a",
+			v.w.a,
+			v.w.b
+		], [
+			"b",
+			v.w.b,
+			v.w.a
+		]].some(([, q, far]) => {
+			const along = (q.x - e.x) * dx + (q.y - e.y) * dy;
+			return Math.abs((q.x - e.x) * -dy + (q.y - e.y) * dx) < 30 && along > -(2 * BRIDGE_LAP + 3) && along < 2 && (far.x - e.x) * dx + (far.y - e.y) * dy > 100;
+		});
+	});
+}
+/** これ未満の同じ通りの外壁の切れ目は、両側から延ばしてつなぐ（半間。これ以上は車庫の開いた面・通り抜けとして残す） */
+var BRIDGE_MAX = 455;
+/** つないだ 2 本を重ねる長さ（片側、mm） */
+var BRIDGE_LAP = 5;
+/**
+* 同じ通りの外壁が、半間未満だけ切れている所をつなぐ（向きは問わない。斜めの壁でも）。
+* 読み取りで外壁が間仕切りの取り付く所で 2 本に分かれ、間の短い 1 本が落ちると、外壁に床から軒までの切れ目が残る
+* （外から室内が、室内から空が見える）。直交の取り合いの閉じ直しは、直交する相手のいない斜めの壁の切れ目を拾えない。
+* 外壁どうし・平行（1° まで）・壁芯のずれが 30mm まで・厚みの差が 20mm まで・向かい合う端の間が 5mm〜半間未満のとき、
+* 両側から半分ずつ延ばして切れ目の中ほどで突き合わせる。R 壁の弦・柱の印ほどの短い壁は相手にしない
+*/
+function bridgeCollinearGaps(f) {
+	const gs = f.walls.map(geoOf);
+	const grow = /* @__PURE__ */ new Map();
+	const put = (id, end, d) => {
+		const cur = grow.get(id) ?? {
+			a: 0,
+			b: 0
+		};
+		cur[end] = Math.max(cur[end], d);
+		grow.set(id, cur);
+	};
+	for (let i = 0; i < gs.length; i++) {
+		const g = gs[i];
+		if (!g.ok || !g.w.exterior) continue;
+		for (const end of ["a", "b"]) {
+			const { e, dx, dy } = endOf(g, end);
+			let best = null;
+			for (let j = 0; j < gs.length; j++) {
+				if (j === i) continue;
+				const v = gs[j];
+				if (!v.ok || !v.w.exterior || Math.abs(v.w.thickness - g.w.thickness) > 20) continue;
+				if (Math.abs(g.ux * v.uy - g.uy * v.ux) > .0175) continue;
+				for (const ve of ["a", "b"]) {
+					const q = ve === "a" ? v.w.a : v.w.b;
+					const along = (q.x - e.x) * dx + (q.y - e.y) * dy;
+					if (Math.abs((q.x - e.x) * -dy + (q.y - e.y) * dx) > 30 || along < 5 || along >= BRIDGE_MAX) continue;
+					const far = ve === "a" ? v.w.b : v.w.a;
+					if ((far.x - e.x) * dx + (far.y - e.y) * dy <= along) continue;
+					if (!best || along < best.gap) best = {
+						j,
+						vEnd: ve,
+						gap: along
+					};
+				}
+			}
+			if (!best) continue;
+			const gap = best.gap;
+			const mid = {
+				x: e.x + dx * (gap / 2),
+				y: e.y + dy * (gap / 2)
+			};
+			if (gs.some((v, k) => k !== i && k !== best.j && v.ok && v.w.exterior && clip(v, mid, {
+				x: mid.x + .001,
+				y: mid.y
+			}, 1))) continue;
+			put(g.w.id, end, gap / 2 + BRIDGE_LAP);
+		}
+	}
+	if (!grow.size) return f;
+	const shift = /* @__PURE__ */ new Map();
+	const walls = f.walls.map((w, i) => {
+		const gr = grow.get(w.id);
+		if (!gr) return w;
+		const g = gs[i];
+		const a = gr.a ? {
+			x: w.a.x - g.ux * gr.a,
+			y: w.a.y - g.uy * gr.a
+		} : w.a;
+		const b = gr.b ? {
+			x: w.b.x + g.ux * gr.b,
+			y: w.b.y + g.uy * gr.b
+		} : w.b;
+		if (gr.a) shift.set(w.id, gr.a);
+		return {
+			...w,
+			a,
+			b,
+			...gr.a ? { joinedA: true } : {},
+			...gr.b ? { joinedB: true } : {}
+		};
+	});
+	const openings = shift.size ? f.openings.map((o) => shift.has(o.wallId) ? {
+		...o,
+		t0: o.t0 + shift.get(o.wallId),
+		t1: o.t1 + shift.get(o.wallId)
+	} : o) : f.openings;
+	return {
+		...f,
+		walls,
+		openings
+	};
+}
+function closeOnce(f) {
+	const gs = f.walls.map(geoOf);
+	const grow = /* @__PURE__ */ new Map();
+	for (let wi = 0; wi < gs.length; wi++) {
+		const g = gs[wi];
+		if (!g.ok) continue;
+		for (const end of ["a", "b"]) {
+			if (abutsInLine(gs, wi, end)) continue;
+			const ps = partnersOf(gs, wi, end);
+			if (!ps.length) {
+				const back = diagonalOvershoot(gs, wi, end);
+				if (back > .5) {
+					const cur = grow.get(g.w.id) ?? {
+						a: 0,
+						b: 0
+					};
+					cur[end] = -back;
+					grow.set(g.w.id, cur);
+				}
+				continue;
+			}
+			const s0 = ps.reduce((m, p) => Math.abs(p.s) < Math.abs(m.s) ? p : m, ps[0]);
+			const here = ps.filter((p) => Math.hypot(p.X.x - s0.X.x, p.X.y - s0.X.y) <= Math.max(g.h, p.g.h, s0.g.h) + 20);
+			const through = here.filter((p) => p.vEnd === null);
+			let add = 0;
+			if (through.length) {
+				const p = through.reduce((m, q) => q.g.h > m.g.h ? q : m, through[0]);
+				if (p.s > p.g.h + 1) add = p.s;
+			} else {
+				const ending = here;
+				const d = endOf(g, end);
+				const sideOf = (p) => {
+					const o = p.vEnd === "a" ? p.g.w.b : p.g.w.a;
+					return (o.x - p.X.x) * -d.dy + (o.y - p.X.y) * d.dx > 0 ? 1 : -1;
+				};
+				const plus = ending.filter((p) => sideOf(p) > 0);
+				const minus = ending.filter((p) => sideOf(p) < 0);
+				const hMax = (list) => list.reduce((m, p) => Math.max(m, p.g.h), 0);
+				const pair = plus.length > 0 && minus.length > 0 && Math.abs(hMax(plus) - hMax(minus)) < .5;
+				const hp = hMax(ending);
+				if (continuationHalf(gs, wi, end, s0.X) >= g.h - .5) {
+					if (s0.s > .5) add = s0.s;
+				} else if (pair) {
+					if (s0.s > hp + 1) add = s0.s;
+				} else {
+					const want = s0.s + hp;
+					if (want > .5) add = want;
+				}
+			}
+			if (add > 0 && !g.w.exterior && here.some((p) => p.g.w.exterior)) add = Math.min(add, Math.max(0, s0.s));
+			if (add > .5) {
+				const cur = grow.get(g.w.id) ?? {
+					a: 0,
+					b: 0
+				};
+				cur[end] = add;
+				grow.set(g.w.id, cur);
+			}
+		}
+	}
+	if (!grow.size) return f;
+	const shift = /* @__PURE__ */ new Map();
+	const walls = f.walls.map((w, i) => {
+		const gr = grow.get(w.id);
+		if (!gr) return w;
+		const g = gs[i];
+		const a = gr.a ? {
+			x: w.a.x - g.ux * gr.a,
+			y: w.a.y - g.uy * gr.a
+		} : w.a;
+		const b = gr.b ? {
+			x: w.b.x + g.ux * gr.b,
+			y: w.b.y + g.uy * gr.b
+		} : w.b;
+		if (gr.a) shift.set(w.id, gr.a);
+		return {
+			...w,
+			a,
+			b,
+			...gr.a ? { joinedA: true } : {},
+			...gr.b ? { joinedB: true } : {}
+		};
+	});
+	const openings = shift.size ? f.openings.map((o) => shift.has(o.wallId) ? {
+		...o,
+		t0: o.t0 + shift.get(o.wallId),
+		t1: o.t1 + shift.get(o.wallId)
+	} : o) : f.openings;
+	return {
+		...f,
+		walls,
+		openings
+	};
+}
+/**
+* 壁の a 点が、壁芯に沿って外へ動いた長さ（＋ = a 側を延ばした）。開口・庇のように「a 点からの距離」で持つ物に足す
+*/
+function startShift(before, after) {
+	if (!before || !after || before === after) return 0;
+	const L = Math.hypot(after.b.x - after.a.x, after.b.y - after.a.y);
+	if (L < 1) return 0;
+	return ((before.a.x - after.a.x) * (after.b.x - after.a.x) + (before.a.y - after.a.y) * (after.b.y - after.a.y)) / L;
+}
+/**
+* 点 p のあたりで、この壁は腰壁・手すり・手すり壁になりうるか（ほかの壁の小口を隠す物に数えない）。
+* 3D は、バルコニー・吹抜に面する区間だけを手すり壁・手すりに切り替えるので、壁ごとではなく場所ごとに見る
+*/
+function isLowWallAt(f, g, p) {
+	const w = g.w;
+	if (w.topMm != null) return true;
+	const m = Math.min(150, g.L / 2);
+	const t = Math.max(m, Math.min(g.L - m, (p.x - w.a.x) * g.ux + (p.y - w.a.y) * g.uy));
+	const cx = w.a.x + g.ux * t;
+	const cy = w.a.y + g.uy * t;
+	const side = (sg) => {
+		const q = {
+			x: cx - g.uy * sg * (g.h + 80),
+			y: cy + g.ux * sg * (g.h + 80)
+		};
+		return f.rooms.find((r) => pointInPolygon(q, r.polygon));
+	};
+	const rp = side(1);
+	const rm = side(-1);
+	const indoor = (r) => !!r && !(r.type === "balcony" || r.type === "porch" || isExteriorWorks(r.type) || isSeparateGarage(r));
+	if ((rp?.type === "balcony" || rm?.type === "balcony") && !indoor(rp) && !indoor(rm)) return true;
+	if (!w.exterior && rp?.type === "void" !== (rm?.type === "void")) return true;
+	return false;
+}
+/** 線分 p→q のうち、壁の箱（tol だけ広げる）の中にある区間 */
+function clip(g, p, q, tol) {
+	const len = Math.hypot(q.x - p.x, q.y - p.y);
+	if (len < 1e-6) return null;
+	let s0 = 0;
+	let s1 = len;
+	const cut = (v0, v1, lo, hi) => {
+		const d = (v1 - v0) / len;
+		if (Math.abs(d) < 1e-9) return v0 >= lo && v0 <= hi;
+		let a = (lo - v0) / d;
+		let c = (hi - v0) / d;
+		if (a > c) [a, c] = [c, a];
+		s0 = Math.max(s0, a);
+		s1 = Math.min(s1, c);
+		return s1 > s0;
+	};
+	const al = (pt) => (pt.x - g.w.a.x) * g.ux + (pt.y - g.w.a.y) * g.uy;
+	const of = (pt) => -(pt.x - g.w.a.x) * g.uy + (pt.y - g.w.a.y) * g.ux;
+	if (!cut(al(p), al(q), -tol, g.L + tol)) return null;
+	if (!cut(of(p), of(q), -g.h - tol, g.h + tol)) return null;
+	return [s0, s1];
+}
+/** これより広く小口がのぞいていたら、小口の面を張る（mm） */
+var EXPOSED_MIN = 3;
+/**
+* 壁の端の小口を張るかどうか（joinedA/B）を、実際の形から決め直す。
+* 「つながっている」とされた端でも、小口がほかの壁の箱に隠れきっていなければ（3mm 以上のぞいていれば）小口を張る。
+* 小口の無い箱は中が素通しに見えるので、角・継ぎ目が閉じきっていない図面でも、向こうが見える・光が漏れることは無くなる。
+* 逆に、ほかの壁の中に隠れきった端は小口を張らない（同じ面に 2 枚重なってちらつくのを避ける）。
+* R 壁の弦は触らない。変える所が無ければ同じ Floor を返す
+*/
+function sealWallEnds(f) {
+	const gs = f.walls.map(geoOf);
+	let changed = false;
+	const walls = f.walls.map((w, i) => {
+		const g = gs[i];
+		if (g.L < 1 || isArcChord(w)) return w;
+		const buried = (end) => {
+			const e = end === "a" ? w.a : w.b;
+			const lowSelf = isLowWallAt(f, g, e);
+			const p = {
+				x: e.x + g.uy * g.h,
+				y: e.y - g.ux * g.h
+			};
+			const q = {
+				x: e.x - g.uy * g.h,
+				y: e.y + g.ux * g.h
+			};
+			const iv = [];
+			for (let j = 0; j < gs.length; j++) {
+				if (j === i) continue;
+				const v = gs[j];
+				if (v.L < Math.max(220, v.w.thickness * 1.6) && !isArcChord(v.w)) continue;
+				const c = clip(v, p, q, 1);
+				if (c && (lowSelf || !isLowWallAt(f, v, e))) iv.push(c);
+			}
+			iv.sort((x, y) => x[0] - y[0]);
+			let cur = 0;
+			for (const [s0, s1] of iv) {
+				if (s0 - cur >= EXPOSED_MIN) return false;
+				cur = Math.max(cur, s1);
+			}
+			return w.thickness - cur < EXPOSED_MIN;
+		};
+		const ja = buried("a");
+		const jb = buried("b");
+		if (!!w.joinedA === ja && !!w.joinedB === jb) return w;
+		changed = true;
+		return {
+			...w,
+			joinedA: ja,
+			joinedB: jb
+		};
+	});
+	return changed ? {
+		...f,
+		walls
+	} : f;
+}
+//#endregion
 //#region src/parser/stairWalls.ts
 /** 階段の空間とみなす部屋（この種類どうしを仕切る壁は切ってよい） */
 var STAIR_SPACE = /* @__PURE__ */ new Set(["stairs", "void"]);
@@ -22199,266 +22920,6 @@ function readWallTvs(segs, walls, openings, rooms, existing, level, stairs = [])
 		items,
 		trace
 	};
-}
-//#endregion
-//#region src/core/arcWalls.ts
-/** 弦 1 本の角度（rad）: 弦の長さ 180 mm を目安に、5〜10° の間で（面は法線でなめらかにつなぐので、輪郭が角ばらない細かさで足りる） */
-var stepOf = (r) => Math.min(10 * Math.PI / 180, Math.max(5 * Math.PI / 180, 180 / r));
-var len$2 = (w) => Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
-/**
-* 円弧の弦として使える壁か: arc が付いていて、両端がその円の上にある（5 mm 以内）。
-* 弦を方眼で動かした・図面を回したあとは円から外れるので、ふつうの壁として扱う（次の整え直しで円を当てはめ直す）
-*/
-function isArcChord(w) {
-	const c = w.arc;
-	if (!c || !(c.r > 0)) return false;
-	return Math.abs(Math.hypot(w.a.x - c.cx, w.a.y - c.cy) - c.r) < 5 && Math.abs(Math.hypot(w.b.x - c.cx, w.b.y - c.cy) - c.r) < 5;
-}
-function segDist$2(a, b) {
-	const pd = (p, w) => {
-		const dx = w.b.x - w.a.x;
-		const dy = w.b.y - w.a.y;
-		const L2 = dx * dx + dy * dy || 1;
-		const u = Math.max(0, Math.min(1, ((p.x - w.a.x) * dx + (p.y - w.a.y) * dy) / L2));
-		return Math.hypot(p.x - w.a.x - dx * u, p.y - w.a.y - dy * u);
-	};
-	return Math.min(pd(a.a, b), pd(a.b, b), pd(b.a, a), pd(b.b, a));
-}
-/** 2 本の線の向きの差（0〜90°） */
-function lineAngle(a, b) {
-	const ta = Math.atan2(a.b.y - a.a.y, a.b.x - a.a.x);
-	const tb = Math.atan2(b.b.y - b.a.y, b.b.x - b.a.x);
-	let d = Math.abs(ta - tb) % Math.PI;
-	if (d > Math.PI / 2) d = Math.PI - d;
-	return d * 180 / Math.PI;
-}
-/** 点の集まりに円を当てはめる（最小二乗。Kåsa の方法） */
-function fitCircle(pts) {
-	const n = pts.length;
-	if (n < 3) return null;
-	const mx = pts.reduce((s, p) => s + p.x, 0) / n;
-	const my = pts.reduce((s, p) => s + p.y, 0) / n;
-	let sxx = 0;
-	let sxy = 0;
-	let syy = 0;
-	let sxz = 0;
-	let syz = 0;
-	let sz = 0;
-	for (const p of pts) {
-		const x = p.x - mx;
-		const y = p.y - my;
-		const z = x * x + y * y;
-		sxx += x * x;
-		sxy += x * y;
-		syy += y * y;
-		sxz += x * z;
-		syz += y * z;
-		sz += z;
-	}
-	const det = sxx * syy - sxy * sxy;
-	if (Math.abs(det) < 1e-6) return null;
-	const cx = (sxz * syy - syz * sxy) / (2 * det);
-	const cy = (syz * sxx - sxz * sxy) / (2 * det);
-	const r = Math.sqrt(cx * cx + cy * cy + sz / n);
-	if (!Number.isFinite(r)) return null;
-	return {
-		cx: cx + mx,
-		cy: cy + my,
-		r
-	};
-}
-/**
-* 円弧の壁になっている「短い壁の集まり」を探す。
-*  - 長さ 60〜520 の壁が、触れ合い（70 以内）ながら、向きを 1.5〜28° ずつ変えて 4 本以上つながる
-*  - 向きの変わる幅が 35° 以上、半径 350〜6,000、当てはめた円からのずれが小さい
-*  - 窓・戸の付いた壁、すでに円弧の弦になっている壁（isArcChord）は対象外
-*/
-function findArcClusters(walls, openings = []) {
-	const withOp = new Set(openings.map((o) => o.wallId));
-	const cand = walls.filter((w) => !isArcChord(w) && !withOp.has(w.id) && len$2(w) >= 60 && len$2(w) <= 520);
-	const n = cand.length;
-	const adj = Array.from({ length: n }, () => []);
-	for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
-		const d = lineAngle(cand[i], cand[j]);
-		if (d < 1.5 || d > 28) continue;
-		if (Math.abs(cand[i].thickness - cand[j].thickness) > 40) continue;
-		if (segDist$2(cand[i], cand[j]) > 70) continue;
-		adj[i].push(j);
-		adj[j].push(i);
-	}
-	const seen = new Uint8Array(n);
-	const out = [];
-	for (let i = 0; i < n; i++) {
-		if (seen[i] || !adj[i].length) continue;
-		const comp = [];
-		const stack = [i];
-		seen[i] = 1;
-		while (stack.length) {
-			const j = stack.pop();
-			comp.push(j);
-			for (const k of adj[j]) if (!seen[k]) {
-				seen[k] = 1;
-				stack.push(k);
-			}
-		}
-		if (comp.length < 4) continue;
-		let ws = comp.map((k) => cand[k]);
-		let c = null;
-		const ptsOf = (list) => list.flatMap((w) => [
-			w.a,
-			w.b,
-			{
-				x: (w.a.x + w.b.x) / 2,
-				y: (w.a.y + w.b.y) / 2
-			}
-		]);
-		for (;;) {
-			c = fitCircle(ptsOf(ws));
-			if (!c) break;
-			const cc = c;
-			const tol = Math.max(45, cc.r * .05);
-			const badness = (w) => {
-				const dev = Math.max(...[
-					w.a,
-					w.b,
-					{
-						x: (w.a.x + w.b.x) / 2,
-						y: (w.a.y + w.b.y) / 2
-					}
-				].map((p) => Math.abs(Math.hypot(p.x - cc.cx, p.y - cc.cy) - cc.r)));
-				const m = {
-					x: (w.a.x + w.b.x) / 2 - cc.cx,
-					y: (w.a.y + w.b.y) / 2 - cc.cy
-				};
-				const ml = Math.hypot(m.x, m.y) || 1;
-				const radial = Math.abs(m.x / ml * ((w.b.x - w.a.x) / len$2(w)) + m.y / ml * ((w.b.y - w.a.y) / len$2(w)));
-				return Math.max(dev / tol, radial / .5);
-			};
-			const scored = ws.map((w) => ({
-				w,
-				b: badness(w)
-			})).sort((p, q) => q.b - p.b);
-			if (scored[0].b <= 1) break;
-			ws = ws.filter((w) => w !== scored[0].w);
-			if (ws.length < 4) {
-				c = null;
-				break;
-			}
-		}
-		if (!c || c.r < 350 || c.r > 6e3) continue;
-		const pts = ptsOf(ws);
-		const mid = {
-			x: pts.reduce((s, p) => s + p.x, 0) / pts.length - c.cx,
-			y: pts.reduce((s, p) => s + p.y, 0) / pts.length - c.cy
-		};
-		const base = Math.atan2(mid.y, mid.x);
-		const rel = (p) => {
-			const a = Math.atan2(p.y - c.cy, p.x - c.cx) - base;
-			return Math.atan2(Math.sin(a), Math.cos(a));
-		};
-		const angs = ws.flatMap((w) => [rel(w.a), rel(w.b)]);
-		const lo = Math.min(...angs);
-		const hi = Math.max(...angs);
-		if (hi - lo < 35 * Math.PI / 180 || hi - lo > Math.PI * 1.9) continue;
-		out.push({
-			walls: ws,
-			cx: c.cx,
-			cy: c.cy,
-			r: c.r,
-			a0: base + lo,
-			a1: base + hi
-		});
-	}
-	return out;
-}
-/**
-* 階の R 壁を、円の上の端と端がつながる弦に並べ直す（その場で書き換える）。戻り値は並べ直した円弧の数。
-* 何度呼んでも同じ結果（並べ直した弦には arc が付き、次からは対象外）。
-*/
-function smoothArcWalls(f) {
-	const clusters = findArcClusters(f.walls, f.openings);
-	if (!clusters.length) return 0;
-	for (const cl of clusters) {
-		const drop = new Set(cl.walls.map((w) => w.id));
-		const others = f.walls.filter((w) => !drop.has(w.id));
-		const at = Math.min(...cl.walls.map((w) => f.walls.indexOf(w)));
-		const span = cl.a1 - cl.a0;
-		const n = Math.max(3, Math.ceil(span / stepOf(cl.r)));
-		const P = (a) => ({
-			x: cl.cx + cl.r * Math.cos(a),
-			y: cl.cy + cl.r * Math.sin(a)
-		});
-		const ts = cl.walls.map((w) => w.thickness).sort((a, b) => a - b);
-		const thickness = ts[Math.floor(ts.length / 2)];
-		const exterior = cl.walls.filter((w) => w.exterior).length * 2 > cl.walls.length;
-		let outer = 0;
-		for (const w of cl.walls) {
-			if (!w.exterior || !w.outsideSign) continue;
-			const L = len$2(w) || 1;
-			const nx = -(w.b.y - w.a.y) / L;
-			const ny = (w.b.x - w.a.x) / L;
-			const mx = (w.a.x + w.b.x) / 2 - cl.cx;
-			const my = (w.a.y + w.b.y) / 2 - cl.cy;
-			outer += w.outsideSign * Math.sign(nx * mx + ny * my);
-		}
-		const tops = cl.walls.map((w) => w.topMm).filter((v) => v != null);
-		const topCount = /* @__PURE__ */ new Map();
-		for (const v of tops) topCount.set(v, (topCount.get(v) ?? 0) + 1);
-		const topBest = [...topCount.entries()].sort((a, b) => b[1] - a[1])[0];
-		const topMm = topBest && topBest[1] * 2 >= cl.walls.length ? topBest[0] : void 0;
-		const accent = cl.walls.find((w) => w.accent !== void 0)?.accent;
-		const joined = (p) => others.some((w) => {
-			const dx = w.b.x - w.a.x;
-			const dy = w.b.y - w.a.y;
-			const L2 = dx * dx + dy * dy || 1;
-			const u = Math.max(0, Math.min(1, ((p.x - w.a.x) * dx + (p.y - w.a.y) * dy) / L2));
-			return Math.hypot(p.x - w.a.x - dx * u, p.y - w.a.y - dy * u) < w.thickness / 2 + thickness / 2 + 30;
-		});
-		const ids = cl.walls.map((w) => w.id);
-		const made = [];
-		for (let k = 0; k < n; k++) {
-			const a = cl.a0 + span * k / n;
-			const b = cl.a0 + span * (k + 1) / n;
-			const w = {
-				id: ids[k] ?? `${ids[0]}-r${k}`,
-				a: P(a),
-				b: P(b),
-				thickness,
-				exterior,
-				joinedA: k > 0 || joined(P(a)),
-				joinedB: k < n - 1 || joined(P(b)),
-				arc: {
-					cx: cl.cx,
-					cy: cl.cy,
-					r: cl.r,
-					mid: (cl.a0 + cl.a1) / 2
-				}
-			};
-			if (exterior) w.outsideSign = outer >= 0 ? -1 : 1;
-			if (topMm != null) w.topMm = topMm;
-			if (accent !== void 0) w.accent = accent;
-			made.push(w);
-		}
-		const kept = f.walls.filter((w) => !drop.has(w.id));
-		kept.splice(Math.min(at, kept.length), 0, ...made);
-		f.walls.length = 0;
-		f.walls.push(...kept);
-	}
-	return clusters.length;
-}
-/** 同じ円弧の弦どうしか（3D の継ぎ目の丸柱を立てない・法線をなめらかにつなぐ判定に使う） */
-function sameArc(a, b) {
-	return isArcChord(a) && isArcChord(b) && Math.abs(a.arc.cx - b.arc.cx) < 1 && Math.abs(a.arc.cy - b.arc.cy) < 1 && Math.abs(a.arc.r - b.arc.r) < 1;
-}
-/** 保存してあった図面（弦に並べ直す前の読み取り）も 3D でなめらかに出すための、書き換えない版。R 壁が無ければ同じ物を返す */
-function withSmoothArcWalls(f) {
-	if (!findArcClusters(f.walls, f.openings).length) return f;
-	const copy = {
-		...f,
-		walls: f.walls.map((w) => ({ ...w }))
-	};
-	smoothArcWalls(copy);
-	return copy;
 }
 //#endregion
 //#region src/parser/walls.ts
@@ -39945,6 +40406,13 @@ function modelFromVectorsOnce(pages, opts, detail) {
 		const r = repairEnvelope(f);
 		if (r.added) warnings.push(`${f.level}階: 外形に沿って壁が読めなかった ${r.added} か所（計 ${(r.addedLen / 1e3).toFixed(1)} m）に外壁を補いました${r.glazed ? `（うち LDK の ${r.glazed} か所は掃き出し窓）` : ""}。修正画面で確認してください`);
 	}
+	if (!globalThis.__NO_CORNER_CLOSE) for (const f of res.floors) {
+		const c = closeWallCorners(f);
+		if (c !== f) {
+			f.walls = c.walls;
+			f.openings = c.openings;
+		}
+	}
 	for (const up of res.floors) {
 		const lo = res.floors.find((x) => x.level === up.level - 1);
 		if (!lo || isBasementLevel(lo.level)) continue;
@@ -41977,7 +42445,7 @@ function trimInteriorEnds(model) {
 					const along = (e.x - v.a.x) * vx + (e.y - v.a.y) * vy;
 					if (along < -v.thickness || along > vl + v.thickness) continue;
 					const off = (e.x - v.a.x) * nx + (e.y - v.a.y) * ny;
-					if (Math.abs(off) > v.thickness / 2 + 5 || Math.abs(off) < 1) continue;
+					if (Math.abs(off) > v.thickness / 2 + 30 || Math.abs(off) < 1) continue;
 					const dirDot = ux * nx + uy * ny;
 					if (Math.abs(dirDot) < .5) continue;
 					const back = off / dirDot;
@@ -42043,6 +42511,8 @@ function alignUpperWalls(model) {
 			const ny = ux * w.outsideSign;
 			const face = (w.a.x + w.b.x) / 2 * nx + (w.a.y + w.b.y) / 2 * ny + w.thickness / 2;
 			let best = null;
+			let bestOv = 0;
+			let flushOv = 0;
 			for (const q of low) {
 				const ql = Math.hypot(q.b.x - q.a.x, q.b.y - q.a.y);
 				if (ql < 300 || q.outsideSign == null) continue;
@@ -42053,17 +42523,27 @@ function alignUpperWalls(model) {
 				const qny = qx * q.outsideSign;
 				if (qnx * nx + qny * ny < .9) continue;
 				const t = (p) => p.x * ux + p.y * uy;
-				if (Math.min(Math.max(t(w.a), t(w.b)), Math.max(t(q.a), t(q.b))) - Math.max(Math.min(t(w.a), t(w.b)), Math.min(t(q.a), t(q.b))) < 300) continue;
+				const ov = Math.min(Math.max(t(w.a), t(w.b)), Math.max(t(q.a), t(q.b))) - Math.max(Math.min(t(w.a), t(w.b)), Math.min(t(q.a), t(q.b)));
+				if (ov < 300) continue;
 				const d = (q.a.x + q.b.x) / 2 * nx + (q.a.y + q.b.y) / 2 * ny + q.thickness / 2 - face;
+				if (Math.abs(d) < 3) flushOv = Math.max(flushOv, ov);
 				if (Math.abs(d) < 3 || Math.abs(d) > 180) continue;
-				if (best == null || Math.abs(d) < Math.abs(best)) best = d;
+				if (best == null || Math.abs(d) < Math.abs(best)) {
+					best = d;
+					bestOv = ov;
+				}
 			}
 			if (best == null) continue;
+			if (flushOv >= bestOv) continue;
 			const dx = nx * best;
 			const dy = ny * best;
+			const a0 = {
+				x: w.a.x,
+				y: w.a.y
+			};
 			const onLine = (p) => {
-				const rx = p.x - w.a.x;
-				const ry = p.y - w.a.y;
+				const rx = p.x - a0.x;
+				const ry = p.y - a0.y;
 				const along = rx * ux + ry * uy;
 				return Math.abs(rx * -uy + ry * ux) < w.thickness / 2 + 30 && along > -w.thickness && along < L + w.thickness;
 			};
@@ -42126,14 +42606,39 @@ function wallCeilingMm(f, w) {
 	}
 	return best || f.ceilingHeight;
 }
-/** 3D に立てる形のモデル（buildBuilding が最初に通す直し。accentRoomIdsOf も同じ形で数える） */
+/**
+* 3D に立てる形のモデル（buildBuilding が最初に通す直し。accentRoomIdsOf・外壁の角の点検 auditCorners も同じ形で数える）:
+* 壁の中の柱を外す・上階の外壁の面を下階にそろえる・間仕切りの端を外壁の芯で止める・角と継ぎ目を閉じ直す・中庭を空に開く。
+* 外形の角のすき間の検査（core/cornerGaps.ts）も、読み取ったままではなくこの形で数える
+*/
 function modelForBuild(model) {
 	const arcFloors = model.floors.map((f) => absorbStubWalls(withSmoothArcWalls(f)));
 	if (arcFloors.some((f, i) => f !== model.floors[i])) model = {
 		...model,
 		floors: arcFloors
 	};
-	return openCourtyards(trimInteriorEnds(alignUpperWalls(model)));
+	return openCourtyards(closeCorners(trimInteriorEnds(alignUpperWalls(model))));
+}
+/** 角・継ぎ目の閉じ直し（前に保存した図面・上で面をそろえて動かした壁のために 3D でも）と、小口を張るかどうかの決め直し */
+function closeCorners(model) {
+	if (globalThis.__NO_CORNER_CLOSE) return model;
+	const closed = model.floors.map((f) => sealWallEnds(closeWallCorners(f)));
+	if (!closed.some((f, i) => f !== model.floors[i])) return model;
+	const before = model.floors;
+	const canopies = model.canopies?.map((c) => {
+		const i = before.findIndex((f) => f.level === c.level);
+		const d = i < 0 ? 0 : startShift(before[i].walls.find((w) => w.id === c.wallId), closed[i].walls.find((w) => w.id === c.wallId));
+		return Math.abs(d) > .01 ? {
+			...c,
+			t0: c.t0 + d,
+			t1: c.t1 + d
+		} : c;
+	});
+	return {
+		...model,
+		floors: closed,
+		...canopies ? { canopies } : {}
+	};
 }
 /**
 * 図面の柱の印（壁の厚みほどの短い線分）が外壁の外に少し出ている壁。3D では省く（外観に細い柱が飛び出して見える）

@@ -5,8 +5,11 @@
  */
 import * as THREE from 'three';
 import type { Viewer } from './viewer';
-import { OUTDOOR_TYPES, type BuildingModel } from '../core/types';
 import { isCourtyardRoom } from '../core/courtyard';
+import { isExteriorWorks, isSeparateGarage, OUTDOOR_TYPES, type BuildingModel } from '../core/types';
+import { pointInPolygon } from '../core/geometry';
+import { modelForBuild } from './building';
+import { lowWallIds } from '../core/wallCorners';
 
 export interface EnvelopeAudit {
   wallSamples: number;
@@ -315,4 +318,86 @@ export function auditPartitionsOf(model: BuildingModel, targets: THREE.Object3D[
     }
   }
   return { samples, missing };
+}
+
+export interface CornerAudit {
+  /** 調べた角・継ぎ目の数と、飛ばした光線の数 */
+  points: number;
+  rays: number;
+  /** 光線が素通りした角・継ぎ目（at は図面座標 mm、n は素通りした光線の数） */
+  leaks: { level: number; at: number[]; n: number }[];
+}
+
+/**
+ * 点検用: 出来上がった 3D の外壁の角・継ぎ目に、向こうが見えるすき間が無いかを光線で調べる。
+ * 外形の頂点と、外形の上にある外壁の端（ほかの壁につながっている端）を的にして、まわり 16 方向・高さ 2 段から水平に光線を当てる。
+ * 角・継ぎ目が閉じていれば、どの向きからも的の手前で壁の面（表）に当たる。小口の無い箱の中をのぞく・壁の間を抜ける光線は
+ * 何にも当たらずに素通りする（面の裏は当たりに数えない）。平面の検査（core/cornerGaps.ts）を、実際に立てた 3D で裏取りする
+ */
+export function auditCorners(viewer: Viewer): CornerAudit {
+  const v = viewer as unknown as { state: { model: BuildingModel } | null; groups: Record<string, THREE.Group> };
+  const out: CornerAudit = { points: 0, rays: 0, leaks: [] };
+  if (!v.state) return out;
+  const targets: THREE.Object3D[] = [];
+  for (const k of ['building', 'roof']) v.groups[k].traverse((o) => (o as THREE.Mesh).isMesh && o.visible && targets.push(o));
+  const rc = new THREE.Raycaster();
+  const MMv = 0.001;
+  const R = 900;
+  for (const f of modelForBuild(v.state.model).floors) {
+    const low = lowWallIds(f);
+    const boxes = f.walls
+      .map((w) => {
+        const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+        return { w, L, ux: (w.b.x - w.a.x) / (L || 1), uy: (w.b.y - w.a.y) / (L || 1), h: w.thickness / 2 };
+      })
+      .filter((b) => b.L > 1);
+    const inBox = (b: (typeof boxes)[number], p: { x: number; y: number }, tol: number) => {
+      const t = (p.x - b.w.a.x) * b.ux + (p.y - b.w.a.y) * b.uy;
+      const o = -(p.x - b.w.a.x) * b.uy + (p.y - b.w.a.y) * b.ux;
+      return t >= -tol && t <= b.L + tol && Math.abs(o) <= b.h + tol;
+    };
+    const full = boxes.filter((b) => b.w.exterior && !low.has(b.w.id) && b.L >= Math.max(220, b.w.thickness * 1.6));
+    const onOutline = (p: { x: number; y: number }) =>
+      f.outline.some((l) =>
+        l.some((a, i) => {
+          const b = l[(i + 1) % l.length];
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+          return Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y) < 30;
+        }),
+      );
+    const pts: { x: number; y: number }[] = [];
+    const push = (p: { x: number; y: number }) => {
+      // 的は、床から軒までの外壁の箱の中にある点だけ（車庫・ポーチの開いた面、バルコニーの手すり壁の角は調べない）
+      if (!full.some((b) => inBox(b, p, 1))) return;
+      // バルコニー・ポーチに接する角は、壁をそこで手すり壁に切り替えるので調べない
+      const outdoor = [1, -1].some((sx) => [1, -1].some((sy) => f.rooms.some((r) => (r.type === 'balcony' || r.type === 'porch' || isExteriorWorks(r.type) || isSeparateGarage(r)) && pointInPolygon({ x: p.x + sx * 250, y: p.y + sy * 250 }, r.polygon))));
+      if (outdoor) return;
+      if (!pts.some((q) => Math.hypot(q.x - p.x, q.y - p.y) < 20)) pts.push(p);
+    };
+    for (const l of f.outline) for (const p of l) push(p);
+    for (const b of full) {
+      if (b.w.joinedA && onOutline(b.w.a)) push(b.w.a);
+      if (b.w.joinedB && onOutline(b.w.b)) push(b.w.b);
+    }
+    for (const T of pts) {
+      out.points++;
+      let n = 0;
+      for (let k = 0; k < 16; k++) {
+        const a = ((k + 0.5) * Math.PI) / 8;
+        const O = { x: T.x + Math.cos(a) * R, y: T.y + Math.sin(a) * R };
+        // 壁の中から出る光線は面の裏しか通らないので調べない
+        if (boxes.some((b) => inBox(b, O, 40))) continue;
+        for (const hgt of [400, 1900]) {
+          out.rays++;
+          rc.set(new THREE.Vector3(O.x * MMv, (f.elevation + hgt) * MMv, O.y * MMv), new THREE.Vector3(-Math.cos(a), 0, -Math.sin(a)));
+          rc.far = (R + 350) * MMv;
+          if (!rc.intersectObjects(targets, false).some((h) => (h.object as THREE.Mesh).visible)) n++;
+        }
+      }
+      if (n) out.leaks.push({ level: f.level, at: [Math.round(T.x), Math.round(T.y)], n });
+    }
+  }
+  return out;
 }

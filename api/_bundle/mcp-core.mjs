@@ -14474,7 +14474,7 @@ function repairWarnings(done) {
 *    外から室内が素通しになる。半間（455）以上の抜けには外壁を足す。LDK・リビングの長い抜けは中庭・庭に面した
 *    掃き出しのガラス面のことが多いので、掃き出し窓を入れる。車庫・カーポート・ポーチの面は開いたままにする（車の出入口）。
 */
-var OPEN_SIDE = /* @__PURE__ */ new Set([
+var OPEN_SIDE$1 = /* @__PURE__ */ new Set([
 	"garage",
 	"carport",
 	"parking",
@@ -14654,7 +14654,7 @@ function repairEnvelope(f) {
 				x: pm.x + nx * 450,
 				y: pm.y + ny * 450
 			});
-			if (room && OPEN_SIDE.has(room.type)) continue;
+			if (room && OPEN_SIDE$1.has(room.type)) continue;
 			const w = {
 				id: newId(),
 				a: {
@@ -14919,6 +14919,494 @@ function clearStairWalls(f) {
 		}
 	}
 	return rep;
+}
+//#endregion
+//#region src/parser/thinLines.ts
+/** 階段の手すり壁・腰壁の標準の高さ */
+var LOW_WALL_TOP_MM = 1100;
+/** 細い線とみなす最短の長さ（これより短い塗りの切れ目は、塗りの継ぎ目・柱の間のすき間） */
+var MIN_THIN_MM = 300;
+/** 腰壁・手すり・「細い線」の印にする最短の長さ（框はこれより短くても外す。短い切れ端を腰壁にしない） */
+var MIN_MARK_MM = 600;
+/** 手すり・腰壁の向こうが開いた場所とみなす部屋 */
+var OPEN_SIDE = [
+	"hall",
+	"ldk",
+	"living",
+	"dining",
+	"kitchen",
+	"entrance",
+	"other"
+];
+function boxes(polys) {
+	return polys.map((poly) => {
+		let minX = Infinity;
+		let minY = Infinity;
+		let maxX = -Infinity;
+		let maxY = -Infinity;
+		for (const q of poly) {
+			if (q.x < minX) minX = q.x;
+			if (q.x > maxX) maxX = q.x;
+			if (q.y < minY) minY = q.y;
+			if (q.y > maxY) maxY = q.y;
+		}
+		return {
+			minX,
+			minY,
+			maxX,
+			maxY,
+			poly
+		};
+	});
+}
+function inAny(bs, p) {
+	for (const b of bs) if (p.x >= b.minX && p.x <= b.maxX && p.y >= b.minY && p.y <= b.maxY && pointInPolygon(p, b.poly)) return true;
+	return false;
+}
+/**
+* 腰壁・手すりの高さの書き込み（「H1000」「H=1,100」「笠木 D300 H1000」「腰壁」「手すり」）。
+* 高さの数字があればその mm、言葉だけなら標準の高さ、どちらも無ければ null。
+* 天井高（CH）・窓の高さ（サッシ記号）・家具の寸法（W…D…H… の並び）は腰壁の高さではない
+*/
+function lowWallNote(str) {
+	const s = str.normalize("NFKC").replace(/[,，\s]/g, "");
+	if (!/笠木|腰壁|腰かべ|手すり|手摺|てすり/.test(s)) return null;
+	const m = /(?<![A-Za-z])H=?(\d{3,4})(?!\d)/i.exec(s);
+	if (m) {
+		const h = +m[1];
+		if (h >= 600 && h <= 1500) return h;
+	}
+	return LOW_WALL_TOP_MM;
+}
+/**
+* 細い線の区間 [s0, s1] の片側（sign = +1 は n の向き）に、土間のタイルの目地があるか。
+* タイルの目地は格子: 細い線に突き当たって止まる直交の線が 3 本以上（60cm に 1 本以上）あり、
+* かつ細い線と平行な目地が面から 65cm 以内を区間の半分以上にわたって通る。
+* 階段の段の線（直交の線だけが並ぶ）や、家具の縁（1〜2 本）は目地ではない
+*/
+function tileJointsBeside(w, s0, s1, sign, strokes) {
+	const face = w.o + sign * w.d / 2;
+	const butt = /* @__PURE__ */ new Set();
+	const para = [];
+	for (const sg of strokes) {
+		const ta = sg.a.x * w.u.x + sg.a.y * w.u.y;
+		const tb = sg.b.x * w.u.x + sg.b.y * w.u.y;
+		if (Math.max(ta, tb) < s0 - 20 || Math.min(ta, tb) > s1 + 20) continue;
+		const da = (sg.a.x * w.n.x + sg.a.y * w.n.y - face) * sign;
+		const db = (sg.b.x * w.n.x + sg.b.y * w.n.y - face) * sign;
+		const L = Math.hypot(sg.b.x - sg.a.x, sg.b.y - sg.a.y);
+		if (L < 150) continue;
+		if (Math.abs(ta - tb) <= L * .1) {
+			const near = Math.min(da, db);
+			if (near >= -25 && near <= 25 && Math.max(da, db) >= 150) butt.add(Math.round(ta / 30));
+		} else if (Math.abs(da - db) <= L * .1) {
+			const dist = (da + db) / 2;
+			if (dist >= 80 && dist <= 650) para.push([Math.max(s0, Math.min(ta, tb)), Math.min(s1, Math.max(ta, tb))]);
+		}
+	}
+	const span = s1 - s0;
+	if (butt.size < 3 || butt.size < span / 600) return false;
+	para.sort((p, q) => p[0] - q[0]);
+	let cov = 0;
+	let end = -Infinity;
+	for (const [a, b] of para) {
+		if (b <= end) continue;
+		cov += b - Math.max(a, end);
+		end = b;
+	}
+	return cov >= span * .5;
+}
+/**
+* 壁のうち、壁の色の塗りが通っていない区間（細い 2 本線）を拾い、両側の部屋と書き込みから扱いを決める。
+* 壁の配列は変えない（切る・低くするのは呼び出し側）
+*/
+function classifyThinWalls(input) {
+	const { walls, roomAt, res } = input;
+	if (!input.cutPolys.length) return {
+		spans: [],
+		cut: []
+	};
+	const cut = boxes(input.cutPolys);
+	const band = boxes(input.trimBands ?? []);
+	const wood = boxes(input.woodBands ?? []);
+	const at = (w, t, s = 0) => ({
+		x: w.u.x * t + w.n.x * (w.o + s),
+		y: w.u.y * t + w.n.y * (w.o + s)
+	});
+	/** 壁芯と、厚みの 1/4 ずつ両側へ寄せた点のどれかが塗りの中なら「塗られている」 */
+	const onCut = (w, t) => [
+		0,
+		w.d * .25,
+		-w.d * .25
+	].some((s) => inAny(cut, at(w, t, s)));
+	const samples = /* @__PURE__ */ new Map();
+	let all = 0;
+	let onFill = 0;
+	for (const w of walls) {
+		if (w.g <= -1e3) continue;
+		if (w.t1 - w.t0 < 100) continue;
+		const ss = [];
+		for (let t = w.t0 + 50; t <= w.t1 - 50 + 1e-6; t += 100) {
+			const c = onCut(w, t);
+			ss.push({
+				t,
+				cut: c
+			});
+			all++;
+			if (c) onFill++;
+		}
+		samples.set(w, ss);
+	}
+	if (all < 40 || onFill < all * .7) return {
+		spans: [],
+		cut: []
+	};
+	/** 高さの書き込み: 区間の近く（壁に沿って区間の中〜両端 600mm、直交方向に 1,500mm 以内）の「笠木 H1000」など */
+	const notedTop = (w, sp) => {
+		let noted = null;
+		for (const tx of input.texts) {
+			const h = lowWallNote(tx.str);
+			if (h == null) continue;
+			const along = tx.x * w.u.x + tx.y * w.u.y;
+			const across = Math.abs(tx.x * w.n.x + tx.y * w.n.y - w.o);
+			if (along < sp[0] - 600 || along > sp[1] + 600 || across > 1500) continue;
+			if (noted == null || h !== 1100) noted = h;
+		}
+		return noted;
+	};
+	const out = [];
+	const cutWalls = [];
+	for (const [w, ss] of samples) {
+		if (w.topMm != null) continue;
+		if (ss.length && ss.filter((q) => q.cut).length >= ss.length * .5) cutWalls.push(w);
+		const runs = [];
+		let run = null;
+		for (const s of ss) {
+			const inOpening = w.openings.some((op) => s.t >= op.t0 - 60 && s.t <= op.t1 + 60);
+			if (!s.cut && !inOpening) run = run ? [run[0], s.t + 50] : [s.t - 50, s.t + 50];
+			else if (run) {
+				runs.push(run);
+				run = null;
+			}
+		}
+		if (run) runs.push(run);
+		for (const sp of runs) {
+			if (sp[1] - sp[0] < MIN_THIN_MM) continue;
+			const off = w.d / 2 + 2.5 * res;
+			const votes = /* @__PURE__ */ new Map();
+			let n = 0;
+			let onBand = 0;
+			let onWood = 0;
+			for (let t = sp[0] + 50; t <= sp[1] - 50 + 1e-6; t += 100) {
+				const a = roomAt(at(w, t, off));
+				const b = roomAt(at(w, t, -off));
+				const key = `${a?.name ?? "-"}|${b?.name ?? "-"}`;
+				const v = votes.get(key) ?? {
+					a,
+					b,
+					n: 0
+				};
+				v.n++;
+				votes.set(key, v);
+				n++;
+				if (band.length && inAny(band, at(w, t))) onBand++;
+				if (wood.length && inAny(wood, at(w, t))) onWood++;
+			}
+			const top = [...votes.values()].sort((p, q) => q.n - p.n)[0];
+			if (!top || !top.a || !top.b || top.n < n * .6) {
+				const vs = [...votes.values()];
+				const outdoor = vs.some((v) => v.a && OUTDOOR_TYPES.includes(v.a.type) || v.b && OUTDOOR_TYPES.includes(v.b.type));
+				const roomed = vs.reduce((acc, v) => acc + (v.a || v.b ? v.n : 0), 0);
+				const inside = vs.reduce((acc, v) => acc + (v.a && v.b ? v.n : 0), 0);
+				const name = vs.find((v) => v.a || v.b);
+				if (!outdoor && sp[1] - sp[0] >= MIN_MARK_MM && roomed >= n * .9 && inside >= n * .3 && name) {
+					const pair = `${(name.a ?? name.b).name}の縁`;
+					const h = notedTop(w, sp);
+					if (h != null) out.push({
+						wall: w,
+						span: sp,
+						kind: "low",
+						topMm: h,
+						pair,
+						noted: true
+					});
+					else out.push({
+						wall: w,
+						span: sp,
+						kind: "thin",
+						pair
+					});
+				}
+				continue;
+			}
+			const { a, b } = top;
+			if (OUTDOOR_TYPES.includes(a.type) || OUTDOOR_TYPES.includes(b.type)) continue;
+			const pair = a === b ? `${a.name}の中` : `${a.name}と${b.name}の間`;
+			const banded = onBand >= n * .5;
+			const isVoid = a.type === "void" || b.type === "void";
+			const isStair = a.type === "stairs" || b.type === "stairs";
+			if (!isVoid && (!banded || onWood >= n * .5)) {
+				const doma = a !== b && (isDomaRoom(a) || isDomaRoom(b));
+				let tiled = false;
+				if (!doma && !isStair && input.strokes?.length) tiled = tileJointsBeside(w, sp[0], sp[1], 1, input.strokes) !== tileJointsBeside(w, sp[0], sp[1], -1, input.strokes);
+				if (doma || tiled) {
+					out.push({
+						wall: w,
+						span: sp,
+						kind: "step",
+						pair
+					});
+					continue;
+				}
+			}
+			if (isVoid) {
+				if (sp[1] - sp[0] >= MIN_MARK_MM) out.push({
+					wall: w,
+					span: sp,
+					kind: "thin",
+					pair
+				});
+				continue;
+			}
+			if (banded) continue;
+			const noted = notedTop(w, sp);
+			if (sp[1] - sp[0] < MIN_MARK_MM) continue;
+			if (noted != null) {
+				out.push({
+					wall: w,
+					span: sp,
+					kind: "low",
+					topMm: noted,
+					pair,
+					noted: true
+				});
+				continue;
+			}
+			const stairA = a.type === "stairs";
+			if (stairA !== (b.type === "stairs") && OPEN_SIDE.includes((stairA ? b : a).type)) {
+				out.push({
+					wall: w,
+					span: sp,
+					kind: "low",
+					topMm: LOW_WALL_TOP_MM,
+					pair
+				});
+				continue;
+			}
+			if (w.openings.some((op) => (Math.abs(op.t1 - sp[0]) <= 200 || Math.abs(op.t0 - sp[1]) <= 200) && sp[1] - sp[0] <= op.t1 - op.t0 + 200)) continue;
+			out.push({
+				wall: w,
+				span: sp,
+				kind: "thin",
+				pair
+			});
+		}
+	}
+	return {
+		spans: out,
+		cut: cutWalls
+	};
+}
+/**
+* 見分けた細い線を壁に反映する。切る・低くする・印を付けるのは呼び出し側の関数（assemble.ts の cutWallSpans・splitWallSpans）。
+* 返り値は、社内向けのお知らせ（warnings）に足す文
+*/
+function applyThinSpans(spans, level, ops, trace) {
+	const notes = [];
+	const len = (s) => Math.round(s.span[1] - s.span[0]);
+	const fmt = (mm) => Math.round(mm).toLocaleString();
+	const byWall = /* @__PURE__ */ new Map();
+	for (const s of spans) (byWall.get(s.wall) ?? byWall.set(s.wall, []).get(s.wall)).push(s);
+	const steps = [];
+	const lows = [];
+	for (const [w, ss] of byWall) {
+		const st = ss.filter((s) => s.kind === "step");
+		const lo = ss.filter((s) => s.kind === "low");
+		const th = ss.filter((s) => s.kind === "thin");
+		if (st.length) {
+			ops.cut(w, st.map((s) => s.span));
+			steps.push(...st);
+		} else if (lo.length) {
+			const top = lo.find((s) => s.noted)?.topMm ?? lo[0].topMm ?? 1100;
+			ops.lower(w, lo.map((s) => s.span), top);
+			lows.push(...lo.map((s) => ({
+				...s,
+				topMm: top
+			})));
+		} else if (th.length) ops.mark(w, th.map((s) => s.span));
+	}
+	if (steps.length) {
+		const where = [...new Set(steps.map((s) => s.pair))];
+		notes.push(`${level}階: 壁の色で塗られていない細い線 ${steps.length} か所（${where.slice(0, 2).join("・")}${where.length > 2 ? " ほか" : ""}・計 ${fmt(steps.reduce((n, s) => n + len(s), 0))}mm）は、上がり框・土間の見切りとして読み、壁にしていません。壁のときは、方眼の修正画面で壁を足してください`);
+	}
+	if (lows.length) {
+		const where = [...new Set(lows.map((s) => s.pair))];
+		const tops = [...new Set(lows.map((s) => fmt(s.topMm ?? 1100)))];
+		notes.push(`${level}階: 壁の色で塗られていない細い線 ${lows.length} か所（${where.slice(0, 2).join("・")}${where.length > 2 ? " ほか" : ""}）を、腰壁・手すり壁（高さ ${tops.join("・")}mm${lows.some((s) => s.noted) ? "。図面の書き込みから" : ""}）として読みました。天井までの壁のときは、3D の「窓・戸」の道具で壁をクリックして高さを直してください`);
+	}
+	if (trace) for (const s of spans) {
+		const w = s.wall;
+		const p = (t) => `${Math.round(w.u.x * t + w.n.x * w.o)},${Math.round(w.u.y * t + w.n.y * w.o)}`;
+		trace.push(`${level}F 細い線: ${s.pair} ${len(s)}mm（${p(s.span[0])}–${p(s.span[1])}）→ ${s.kind}${s.topMm != null ? ` ${s.topMm}` : ""}${s.noted ? "（書き込み）" : ""}`);
+	}
+	return notes;
+}
+/**
+* 壁の端から直交する壁までの隙間 [gs, ge] を、帯の中の線（壁芯から厚みの半分以内を通る平行線）が通っている範囲に縮める。
+* 線の無い端が 600mm 未満なら元のまま。線の通る範囲が 250mm に満たなければ null（開口にしない）
+*/
+function trimGapToLines(lines, o, d, gs, ge) {
+	let lo = Infinity;
+	let hi = -Infinity;
+	for (const l of lines) {
+		if (Math.abs(l.o - o) > d / 2 + 4) continue;
+		const a = Math.max(gs, l.t0);
+		const b = Math.min(ge, l.t1);
+		if (b - a < 40) continue;
+		if (a < lo) lo = a;
+		if (b > hi) hi = b;
+	}
+	if (!(hi > lo)) return null;
+	const t0 = lo - gs >= 600 ? lo : gs;
+	const t1 = ge - hi >= 600 ? hi : ge;
+	return t1 - t0 >= 250 ? [t0, t1] : null;
+}
+/**
+* 線の通る範囲に縮めた「印の無い窓」（trimGapToLines）のうち、両側が同じ区画のもの（階段の中央の手すりの線など）。
+* 縮める前は、隙間いっぱいの窓が区画を 2 つに割り、「印の無い開口は部屋に戻す」処理で壁ごと外れていた。
+* 縮めると区画を割らなくなり、その処理に掛からずに壁と建具だけが部屋の中に残るので、呼び出し側で同じように壁から切り取る
+*/
+function trimmedSpansInOneRoom(walls, labelAt, res) {
+	const out = [];
+	for (const w of walls) {
+		const off = w.d / 2 + 2.5 * res;
+		for (const op of w.openings) {
+			if (!op.trimmed) continue;
+			let same = 0;
+			let label = 0;
+			const N = 5;
+			for (let k = 0; k < N; k++) {
+				const t = op.t0 + (op.t1 - op.t0) * (k + .5) / N;
+				const side = (sign) => {
+					for (let e = off; e <= off + 600; e += res) {
+						const l = labelAt({
+							x: w.u.x * t + w.n.x * (w.o + sign * e),
+							y: w.u.y * t + w.n.y * (w.o + sign * e)
+						});
+						if (l > 0) return l;
+					}
+					return 0;
+				};
+				const a = side(1);
+				if (a > 0 && a === side(-1)) {
+					same++;
+					label = a;
+				}
+			}
+			if (same >= 4) out.push({
+				wall: w,
+				span: [op.t0, op.t1],
+				label,
+				op
+			});
+		}
+	}
+	return out;
+}
+/**
+* 縮めた「印の無い窓」の両側が同じ区画で、その区画に「吹抜」の室名があるもの: 縮める前の隙間いっぱいに戻す（walls を書き換え、戻した区間を返す）。
+* 階段の縁の線が外壁から途中までしか無く、その先（壁の端の側）が何も描かれていないホールのとき、縮めると
+* ホールの床が線の先から吹抜の区画に流れ込み、ホールに面したトイレ・洗面の前が吹抜になっていた（地下つきの 2 階建ての 2 階）。
+* 呼び出し側は、返した区間を升に壁として描き足してから区画を決め直す
+*/
+function restoreTrimmedIntoVoid(walls, labelAt, voidLabels, res) {
+	const out = [];
+	for (const { wall, label, op } of trimmedSpansInOneRoom(walls, labelAt, res)) {
+		if (!op.cutBack || !voidLabels.has(label)) continue;
+		op.t0 -= op.cutBack[0];
+		op.t1 += op.cutBack[1];
+		op.trimmed = false;
+		wall.t0 = Math.min(wall.t0, op.t0);
+		wall.t1 = Math.max(wall.t1, op.t1);
+		out.push({
+			wall,
+			span: [op.t0, op.t1]
+		});
+	}
+	return out;
+}
+/**
+* 階段・部屋が決まったあとの仕上げ（階ごと）: 「細い線」の印（drawn: 'thin'）の付いた内壁のうち、
+* 片側が階段、もう片側がホール・廊下・LDK など開いた場所のものを、階段の手すり壁（高さ 1,100）にする。
+* 吹抜の縁は触らない（3D が仕様の「吹抜の手すり」で作る）。どちらでもない物は壁のままにして、場所を返す（社内向けの「要確認」）
+*/
+function settleThinWalls(f) {
+	const roomAt = (p) => f.rooms.find((r) => pointInPolygon(p, r.polygon));
+	const inStair = (p) => f.stairs.some((s) => p.x > s.minX && p.x < s.maxX && p.y > s.minY && p.y < s.maxY);
+	let lowered = 0;
+	const unknown = [];
+	for (const w of f.walls) {
+		if (w.drawn !== "thin" || w.exterior || w.topMm != null || w.arc) continue;
+		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+		if (L < MIN_MARK_MM) continue;
+		if (f.openings.some((o) => o.wallId === w.id)) continue;
+		const ux = (w.b.x - w.a.x) / L;
+		const uy = (w.b.y - w.a.y) / L;
+		const off = w.thickness / 2 + 150;
+		let voidN = 0;
+		let stairPlus = 0;
+		let stairMinus = 0;
+		let openPlus = 0;
+		let openMinus = 0;
+		let names = ["", ""];
+		for (const k of [
+			.25,
+			.5,
+			.75
+		]) {
+			const c = {
+				x: w.a.x + ux * L * k,
+				y: w.a.y + uy * L * k
+			};
+			const pp = {
+				x: c.x - uy * off,
+				y: c.y + ux * off
+			};
+			const pm = {
+				x: c.x + uy * off,
+				y: c.y - ux * off
+			};
+			const rp = roomAt(pp);
+			const rm = roomAt(pm);
+			if (rp?.type === "void" || rm?.type === "void") voidN++;
+			const sp = rp?.type === "stairs" || inStair(pp);
+			const sm = rm?.type === "stairs" || inStair(pm);
+			if (sp) stairPlus++;
+			if (sm) stairMinus++;
+			if (!sp && rp && OPEN_SIDE.includes(rp.type)) openPlus++;
+			if (!sm && rm && OPEN_SIDE.includes(rm.type)) openMinus++;
+			if (k === .5) names = [rp?.name ?? "", rm?.name ?? ""];
+		}
+		if (voidN >= 2) continue;
+		if (stairPlus >= 2 && openMinus >= 2 || stairMinus >= 2 && openPlus >= 2) {
+			w.topMm = LOW_WALL_TOP_MM;
+			lowered++;
+			continue;
+		}
+		if (stairPlus >= 2 && stairMinus >= 2) continue;
+		unknown.push(names[0] && names[1] ? names[0] === names[1] ? `${names[0]}の中` : `${names[0]}と${names[1]}の間` : names[0] || names[1] || "室名の無い所");
+	}
+	return {
+		lowered,
+		unknown: [...new Set(unknown)]
+	};
+}
+/** settleThinWalls の結果を、社内向けのお知らせの文にする */
+function thinWallNotes(level, r) {
+	const out = [];
+	if (r.lowered) out.push(`${level}階: 階段の縁の、壁の色で塗られていない細い線 ${r.lowered} か所を、手すり壁（高さ ${LOW_WALL_TOP_MM.toLocaleString()}mm）として読みました。天井までの壁のときは、3D の「窓・戸」の道具で壁をクリックして高さを直してください`);
+	if (r.unknown.length) out.push(`${level}階: 壁の色で塗られていない細い線（${r.unknown.slice(0, 2).join("・")}${r.unknown.length > 2 ? " ほか" : ""}）は、天井までの壁ではない可能性があります（腰壁・見切り・建具の枠）。いまは壁のままにしています。図面を確かめて、違えば 3D の「窓・戸」の道具で高さを直すか、方眼の修正画面で壁を外してください`);
+	return out;
 }
 //#endregion
 //#region src/parser/elevationText.ts
@@ -20611,6 +21099,16 @@ function withSmoothArcWalls(f) {
 //#endregion
 //#region src/parser/walls.ts
 /**
+* 壁の検出
+*
+* 平面図の壁は「一定間隔(壁厚)で平行に並ぶ2本の線」または「塗りつぶし多角形の対辺」として描かれる。
+* 1. 線分を角度でグループ化し、各線を (法線方向オフセット, 軸方向区間) で表現
+* 2. 近接する平行線ペアの間隔ヒストグラムから「壁厚」のピークを求める
+* 3. ピークに合致するペアを壁片とし、間に別の平行線がある部分は窓・引戸の記号とみなす
+* 4. 同一軸上の壁片を結合し、残った隙間を開口部候補とする
+* 5. 壁端部を直交壁へ延長して接合
+*/
+/**
 * 白抜き（マスク）の多角形を壁の軸に沿って区切り、区間ごとに「壁厚のうち白く抜けている割合」を返す。
 * ARCHITREND の引込み戸（片引き戸）は、壁の塗りの上に「開口部は全幅・戸袋は半幅（戸の通る溝）」の
 * L 字／T 字の白抜きを重ねて描くので、全幅の区間が開口、半幅の区間が戸袋（壁のまま）になる。
@@ -21569,6 +22067,16 @@ function detectWalls(allSegs, arcs, opts = {}, masks = []) {
 				if (ax.openings.some((o) => o.t0 < ge && o.t1 > gs)) continue;
 				const op = classifyGap(ax.g, ax.o, ax.d, gs, ge, grp, lines[ax.g], infills);
 				if (op.kind !== "window" || op.confidence < .7) continue;
+				if (op.confidence <= .7 && !globalThis.__NO_GAP_TRIM) {
+					const tr = trimGapToLines(lines[ax.g], ax.o, ax.d, gs, ge);
+					if (!tr) continue;
+					if (tr[0] > gs + 1 || tr[1] < ge - 1) {
+						op.trimmed = true;
+						op.cutBack = [tr[0] - gs, ge - tr[1]];
+					}
+					op.t0 = tr[0];
+					op.t1 = tr[1];
+				}
 				ax.openings.push(op);
 				openings.push(op);
 			}
@@ -30966,6 +31474,29 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 			for (const op of ops) warnings.push(`${level}階: 細い線だけの「引戸」（${Math.round(op.t1 - op.t0).toLocaleString()}mm）は通り口の印が無いので、棚・パイプなどの線として外しました`);
 		}
 	}
+	if (!globalThis.__NO_GAP_TRIM && walls.some((w) => w.openings.some((op) => op.trimmed && op.cutBack))) {
+		const { labels: lb0 } = grid.labelComponents();
+		const voidLabels = /* @__PURE__ */ new Set();
+		for (const t of plan.texts) {
+			const nm = cleanRoomName(t.str);
+			if (!nm || classifyRoomName(nm) !== "void") continue;
+			const l = labelNear(grid, lb0, t);
+			if (l) voidLabels.add(l);
+		}
+		if (voidLabels.size) {
+			const at = (p) => {
+				const [x, y] = grid.cellOf(p);
+				return x >= 0 && y >= 0 && x < grid.w && y < grid.h ? lb0[y * grid.w + x] : 0;
+			};
+			for (const { wall, span } of restoreTrimmedIntoVoid(walls, at, voidLabels, res)) {
+				const ta = wall.a.x * wall.u.x + wall.a.y * wall.u.y;
+				const tb = wall.b.x * wall.u.x + wall.b.y * wall.u.y;
+				if (span[0] < ta) wall.a = wallPoint(wall, span[0]);
+				if (span[1] > tb) wall.b = wallPoint(wall, span[1]);
+				grid.fillThickSegment(wallPoint(wall, span[0]), wallPoint(wall, span[1]), wall.d, 1);
+			}
+		}
+	}
 	const { labels, sizes } = grid.labelComponents();
 	/** 玄関の区画から分けた「框の先の床」（ホール）の区画 */
 	const hallBeyondStep = /* @__PURE__ */ new Set();
@@ -31483,6 +32014,37 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 			rm.inferred = true;
 		} else if (rm.name === "収納") rm.inferred = true;
 	}
+	const cellLabel = (p) => {
+		const [x, y] = grid.cellOf(p);
+		return x >= 0 && y >= 0 && x < grid.w && y < grid.h ? labels[y * grid.w + x] : 0;
+	};
+	if (!globalThis.__NO_GAP_TRIM) for (const { wall, span } of trimmedSpansInOneRoom(walls, cellLabel, res)) cutWallSpans(walls, wall, [span]);
+	if (plan.cutPolys?.length && !plan.scan && !plan.loose && !globalThis.__NO_THIN_LINES) {
+		const byLabel = /* @__PURE__ */ new Map();
+		for (const r of rooms) byLabel.set(cellLabel(r.labelPos) || labelAt(r.labelPos), r);
+		const thin = classifyThinWalls({
+			walls,
+			cutPolys: plan.cutPolys,
+			trimBands: plan.trimBands,
+			woodBands: plan.woodBands,
+			roomAt: (p) => byLabel.get(cellLabel(p)) ?? null,
+			texts: plan.texts,
+			strokes: segsU.filter((sg) => sg.source === "stroke" && !sg.dashed),
+			res
+		});
+		for (const w of thin.cut) w.drawn = "cut";
+		const THIN = -1;
+		warnings.push(...applyThinSpans(thin.spans, level, {
+			cut: (w, sp) => cutWallSpans(walls, w, sp),
+			lower: (w, sp, top) => splitWallSpans(walls, w, sp, top),
+			mark: (w, sp) => splitWallSpans(walls, w, sp, THIN)
+		}, globalThis.__roomTrace));
+		for (const w of walls) {
+			if (w.topMm == null) continue;
+			w.drawn = "thin";
+			if (w.topMm === THIN) delete w.topMm;
+		}
+	}
 	if (plan.trimBands?.length && !plan.scan && !plan.loose && !globalThis.__NO_KOAGARI) {
 		const bands = plan.trimBands;
 		const onBand = (p) => bands.some((poly) => pointInPolygon(p, poly));
@@ -31793,7 +32355,8 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 			outsideSign,
 			joinedA: w.joinedA,
 			joinedB: w.joinedB,
-			...w.topMm != null && !exterior ? { topMm: w.topMm } : {}
+			...w.topMm != null && !exterior ? { topMm: w.topMm } : {},
+			...w.drawn && !exterior && !(w.drawn === "cut" && w.topMm != null) ? { drawn: w.drawn } : {}
 		});
 		for (const op of exterior ? w.openings : trimOutsideOfInnerOpenings(w)) {
 			const t0 = Math.max(0, op.t0 - w.t0);
@@ -33827,6 +34390,7 @@ function detectPlans(pages, warnings, dopts = {}) {
 				});
 			});
 			const wallPolys = page.colorFills.filter((f) => f.poly.every((q) => inBox(q.x, q.y, margin)) && (wallColors.has(f.color) && fillWidth(f.poly) <= WALL_FILL_FAT_W || isStripFill(f.poly)) && !inSkin(f.poly)).map((f) => f.poly);
+			const cutPolys = page.colorFills.filter((f) => wallColors.has(f.color) && fillWidth(f.poly) <= WALL_FILL_FAT_W && f.poly.every((q) => inBox(q.x, q.y, margin)) && !inSkin(f.poly)).map((f) => f.poly);
 			const sashPolys = page.masks.filter((poly) => {
 				if (!poly.every((q) => inBox(q.x, q.y, margin)) || inSkin(poly)) return false;
 				const b = bboxOf$2(poly);
@@ -33864,6 +34428,7 @@ function detectPlans(pages, warnings, dopts = {}) {
 				const bb = bboxOf$2(f.poly);
 				return Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY) >= 900;
 			}).map((f) => f.poly) : [];
+			const woodBands = trimBands.filter((poly) => page.colorFills.some((f) => f.poly === poly && isWoodFillColor(f.color)));
 			const joineryFills = page.colorFills.filter((f) => !wallColors.has(f.color) && isWoodFillColor(f.color) && !isStripFill(f.poly) && f.poly.every((q) => inBox(q.x, q.y, margin))).map((f) => joineryRectOf(f.poly)).filter((r) => !!r);
 			const sketchLines = sketchHeavy ? sketchHeavy.filter((sg) => inBox(sg.a.x, sg.a.y, margin) && inBox(sg.b.x, sg.b.y, margin)) : void 0;
 			const postMarks = loose || scan ? [] : squareMarksOf(page.colorFills.filter((f) => f.poly.every((q) => inBox(q.x, q.y, margin)) && !inSkin(f.poly)), wallColors);
@@ -33888,8 +34453,10 @@ function detectPlans(pages, warnings, dopts = {}) {
 				...scan && page.scanColor ? { scanColor: { ...page.scanColor } } : {},
 				...maskDrawn ? { maskDrawn } : {},
 				...trimBands.length ? { trimBands } : {},
+				...woodBands.length ? { woodBands } : {},
 				...joineryFills.length ? { joineryFills } : {},
-				...postMarks.length ? { postMarks } : {}
+				...postMarks.length ? { postMarks } : {},
+				...cutPolys.length ? { cutPolys } : {}
 			});
 		}
 	}
@@ -33936,7 +34503,9 @@ function detectPlans(pages, warnings, dopts = {}) {
 		q.roomFills.push(...p.roomFills);
 		if (p.joineryFills?.length) q.joineryFills = [...q.joineryFills ?? [], ...p.joineryFills];
 		if (p.trimBands?.length) q.trimBands = [...q.trimBands ?? [], ...p.trimBands];
+		if (p.woodBands?.length) q.woodBands = [...q.woodBands ?? [], ...p.woodBands];
 		if (p.postMarks?.length) q.postMarks = [...q.postMarks ?? [], ...p.postMarks];
+		if (p.cutPolys?.length) q.cutPolys = [...q.cutPolys ?? [], ...p.cutPolys];
 		if (p.sketchLines) q.sketchLines = [...q.sketchLines ?? [], ...p.sketchLines];
 		if (p.loose) q.loose = true;
 		q.bbox = {
@@ -35486,12 +36055,14 @@ function translatePlan(p, d) {
 		maxY: r.maxY + d.y
 	}));
 	if (p.trimBands) p.trimBands = p.trimBands.map((poly) => poly.map(tr));
+	if (p.woodBands) p.woodBands = p.woodBands.map((poly) => poly.map(tr));
 	if (p.postMarks) p.postMarks = p.postMarks.map((q) => ({
 		...q,
 		x: q.x + d.x,
 		y: q.y + d.y
 	}));
 	if (p.strayWalls) p.strayWalls = translateStrayWalls(p.strayWalls, d);
+	if (p.cutPolys) p.cutPolys = p.cutPolys.map((poly) => poly.map(tr));
 	if (p.scanColor) p.scanColor = {
 		...p.scanColor,
 		ox: p.scanColor.ox + d.x,
@@ -37250,6 +37821,7 @@ function modelFromVectorsOnce(pages, opts, detail) {
 		if (stacked) warnings.push(`${f.level}階: 平面詳細図の仕上げの線を壁として重ねて読んだ所を ${stacked} 本まとめました（詳細図より提案用の平面図 1/100 の方が正確に立ち上がります）`);
 		const sw = clearStairWalls(f);
 		if (sw.landings + sw.crossings) warnings.push(`${f.level}階: 階段の中を通っていた壁を ${sw.landings + sw.crossings} か所切りました（${[sw.landings ? `踊り場をふさぐ中壁 ${sw.landings}` : "", sw.crossings ? `段を横切る壁 ${sw.crossings}` : ""].filter(Boolean).join("・")}）`);
+		if (!globalThis.__NO_THIN_LINES) warnings.push(...thinWallNotes(f.level, settleThinWalls(f)));
 		const r = repairEnvelope(f);
 		if (r.added) warnings.push(`${f.level}階: 外形に沿って壁が読めなかった ${r.added} か所（計 ${(r.addedLen / 1e3).toFixed(1)} m）に外壁を補いました${r.glazed ? `（うち LDK の ${r.glazed} か所は掃き出し窓）` : ""}。修正画面で確認してください`);
 	}
@@ -40187,7 +40759,7 @@ function emitSlab(mb, key, polyMm, voidsMm, y0, y1, edgeKey = key, fascia, exact
 /** 吹抜に面する壁（片側が吹抜、反対側がホール・LDK など開いた部屋）なら、その縁の落下防止の種類。そうでなければ null */
 function voidGuardOfWall(f, w, spec) {
 	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
-	if (f.level < 2 || w.exterior || L < 1) return null;
+	if (f.level < 2 || w.exterior || L < 1 || w.drawn === "cut") return null;
 	const nx = -(w.b.y - w.a.y) / L;
 	const ny = (w.b.x - w.a.x) / L;
 	const side = (sign) => roomAt(f, (w.a.x + w.b.x) / 2 + nx * sign * (w.thickness / 2 + 80), (w.a.y + w.b.y) / 2 + ny * sign * (w.thickness / 2 + 80));
@@ -40982,7 +41554,7 @@ function voidGuardOf(f, w, spec, rPlus, rMinus) {
 		"entrance",
 		"other"
 	].includes(other.type);
-	return f.level >= 2 && voidPlus !== voidMinus && !w.exterior && !facesOutdoor && openSide ? guardKindOf(voidPlus ? rPlus : rMinus, spec) : "wall";
+	return f.level >= 2 && voidPlus !== voidMinus && !w.exterior && !facesOutdoor && openSide && w.drawn !== "cut" ? guardKindOf(voidPlus ? rPlus : rMinus, spec) : "wall";
 }
 /** 壁の左右の部屋（壁の真ん中から、面の 80mm 外の点で見る。buildWall と同じ） */
 function wallSideRooms(f, w) {

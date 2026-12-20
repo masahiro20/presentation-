@@ -8,6 +8,7 @@
  * 4. 同一軸上の壁片を結合し、残った隙間を開口部候補とする
  * 5. 壁端部を直交壁へ延長して接合
  */
+import { trimGapToLines } from './thinLines';
 import type { Vec2 } from '../core/types';
 import { mergeIntervals, subtractIntervals, intervalsLength, pointInPolygon } from '../core/geometry';
 
@@ -80,6 +81,10 @@ export interface DetectedOpening {
   /** 引込み戸（片引き戸）: 戸袋（開けた戸が収まる壁）が t1 側なら +1、t0 側なら -1 */
   pocketSide?: 1 | -1;
   confidence: number;
+  /** 壁の端の隙間の「窓」を、線の通る範囲に縮めたもの（両側が同じ部屋なら、あとで壁ごと外す: thinLines.ts の trimmedSpansInOneRoom） */
+  trimmed?: boolean;
+  /** 縮めた長さ [t0 の側, t1 の側]（trimmed のときだけ。縮めると床が吹抜の区画に入るなら戻す: thinLines.ts の restoreTrimmedIntoVoid） */
+  cutBack?: [number, number];
   /**
    * 窓・引戸の記号の開口: 開口の区間の中（壁の両面より内側）を通る平行線の位置の数。
    * 0 = 建具の線が無い（白抜きだけ = 建具なしの開口）、1 = 芯に 1 本（FIX）、2 = 引違い、3 以上 = 格子の入った建具など
@@ -1085,6 +1090,19 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
         if (ax.openings.some((o) => o.t0 < ge && o.t1 > gs)) continue;
         const op = classifyGap(ax.g, ax.o, ax.d, gs, ge, grp, lines[ax.g], infills);
         if (op.kind !== 'window' || op.confidence < 0.7) continue;
+        // 帯の中の線だけが根拠の「窓」（確信度 0.7）は、線の通っている範囲まで。線が 1 本も無い端（60cm 以上）は壁でも窓でもない
+        // （階段の中の手すりの線を、となりの壁の続きの「窓の壁」と読み、その手前の何も描かれていない通路まで壁でふさいでいた）
+        if (op.confidence <= 0.7 && !(globalThis as { __NO_GAP_TRIM?: boolean }).__NO_GAP_TRIM) {
+          const tr = trimGapToLines(lines[ax.g], ax.o, ax.d, gs, ge);
+          if (!tr) continue;
+          if (tr[0] > gs + 1 || tr[1] < ge - 1) {
+            op.trimmed = true;
+            // 縮めた長さで覚える（図の位置合わせで t がずれても使える）
+            op.cutBack = [tr[0] - gs, ge - tr[1]];
+          }
+          op.t0 = tr[0];
+          op.t1 = tr[1];
+        }
         ax.openings.push(op);
         openings.push(op);
       }

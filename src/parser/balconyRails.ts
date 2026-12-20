@@ -28,6 +28,8 @@ export interface BalconyRailInput {
   closers: { a: Vec2; b: Vec2; d: number }[];
   /** 細い実線（手すり・笠木の線の候補） */
   lines: { a: Vec2; b: Vec2 }[];
+  /** 破線として描かれた線（線種が破線のもの。短い実線の列で描かれた破線は lines から見つける） */
+  dashed?: { a: Vec2; b: Vec2 }[];
 }
 
 export interface BalconyRail {
@@ -39,6 +41,8 @@ export interface BalconyRail {
 
 export interface BalconyFound {
   label: Vec2;
+  /** 二重の破線の手すりを使って囲めた（実線だけでは囲めなかった） */
+  dashed?: boolean;
   /** 囲まれた範囲の広さ (㎡) */
   area: number;
   polygon: Vec2[];
@@ -51,8 +55,120 @@ const MARGIN = 2600;
 const RES = 20;
 
 export function findBalconyRails(input: BalconyRailInput): BalconyFound[] {
-  const { bbox, labels, walls, wallPolys, closers } = input;
-  if (!labels.length || !input.lines.length) return [];
+  if (!input.labels.length || !input.lines.length) return [];
+  const solid = dropBrokenLines(input.lines.filter((sg) => Math.hypot(sg.b.x - sg.a.x, sg.b.y - sg.a.y) >= 150));
+  const found = findWithLines(input, input.labels, solid);
+  if ((globalThis as { __NO_DASHED_RAILS?: boolean }).__NO_DASHED_RAILS) return found;
+  // 実線では囲めなかった室名: 二重の破線（見通しのきく手すり・上が開いた手すり壁の描き方）も手すりの線として、もう一度囲みを探す。
+  // 1 本だけの破線（軒先・上の階の輪郭・通り芯）は手すりではないので使わない
+  const rest = input.labels.filter((p) => !found.some((f) => f.label === p));
+  if (!rest.length) return found;
+  const pairs = dashedDoubleLines(input.lines, input.dashed ?? []);
+  if (!pairs.length) return found;
+  const more = findWithLines(input, rest, [...solid, ...pairs]).filter((f) => f.rails.some((r) => pairs.some((d) => nearLine(r, d))));
+  return [...found, ...more.map((f) => ({ ...f, dashed: true }))];
+}
+
+/** 手すり r が線 d に沿っているか（平行で 200mm 以内・長さの半分以上が重なる） */
+function nearLine(r: { a: Vec2; b: Vec2 }, d: { a: Vec2; b: Vec2 }): boolean {
+  const L = Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y);
+  const rl = Math.hypot(r.b.x - r.a.x, r.b.y - r.a.y);
+  if (L < 1 || rl < 1) return false;
+  const u = { x: (d.b.x - d.a.x) / L, y: (d.b.y - d.a.y) / L };
+  if (Math.abs(u.x * (r.b.y - r.a.y) - u.y * (r.b.x - r.a.x)) / rl > 0.05) return false;
+  const o = (r.a.x - d.a.x) * -u.y + (r.a.y - d.a.y) * u.x;
+  if (Math.abs(o) > 200) return false;
+  const ta = (r.a.x - d.a.x) * u.x + (r.a.y - d.a.y) * u.y;
+  const tb = (r.b.x - d.a.x) * u.x + (r.b.y - d.a.y) * u.y;
+  return Math.min(L, Math.max(ta, tb)) - Math.max(0, Math.min(ta, tb)) >= Math.min(L, rl) * 0.5;
+}
+
+/**
+ * 二重の破線: 平行で 15〜200mm 離れ、長さの 7 割以上が重なる 2 本の破線（どちらも 600mm 以上）。それぞれを 1 本の線にして返す。
+ * 破線は、線種が破線の線（dashed）と、短い実線の列（同じ直線上に 15〜400mm のすき間で 5 本以上）の両方を見る
+ */
+export function dashedDoubleLines(lines: { a: Vec2; b: Vec2 }[], dashed: { a: Vec2; b: Vec2 }[] = []): { a: Vec2; b: Vec2 }[] {
+  interface Chain {
+    ak: number;
+    u: Vec2;
+    o: number;
+    t0: number;
+    t1: number;
+  }
+  const chains: Chain[] = [];
+  const axisOf = (sg: { a: Vec2; b: Vec2 }) => {
+    const L = Math.hypot(sg.b.x - sg.a.x, sg.b.y - sg.a.y);
+    if (L < 1) return null;
+    let ux = (sg.b.x - sg.a.x) / L;
+    let uy = (sg.b.y - sg.a.y) / L;
+    if (Math.abs(uy) < 0.004) {
+      ux = 1;
+      uy = 0;
+    } else if (Math.abs(ux) < 0.004) {
+      ux = 0;
+      uy = 1;
+    } else if (ux < 0) {
+      ux = -ux;
+      uy = -uy;
+    }
+    const ta = sg.a.x * ux + sg.a.y * uy;
+    const tb = sg.b.x * ux + sg.b.y * uy;
+    return { ak: Math.round((Math.atan2(uy, ux) * 360) / Math.PI), u: { x: ux, y: uy }, o: -sg.a.x * uy + sg.a.y * ux, t0: Math.min(ta, tb), t1: Math.max(ta, tb), L };
+  };
+  for (const sg of dashed) {
+    const ax = axisOf(sg);
+    if (ax && ax.L >= 600) chains.push(ax);
+  }
+  // 短い実線の列
+  const groups = new Map<string, NonNullable<ReturnType<typeof axisOf>>[]>();
+  for (const sg of lines) {
+    const ax = axisOf(sg);
+    if (!ax || ax.L > 400 || ax.L < 15) continue;
+    const key = `${ax.ak}:${Math.round(ax.o / 8)}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push(ax);
+  }
+  for (const items of groups.values()) {
+    if (items.length < 5) continue;
+    items.sort((p, q) => p.t0 - q.t0);
+    let start = 0;
+    const flush = (end: number) => {
+      // 重ね描きの同じコマは 1 つに数える
+      let n = 1;
+      for (let k = start + 1; k <= end; k++) if (items[k].t0 - items[k - 1].t0 > 10) n++;
+      if (n >= 5 && items[end].t1 - items[start].t0 >= 600) chains.push({ ak: items[start].ak, u: items[start].u, o: items[start].o, t0: items[start].t0, t1: Math.max(...items.slice(start, end + 1).map((it) => it.t1)) });
+    };
+    let reach = items[0].t1;
+    for (let k = 1; k < items.length; k++) {
+      const gap = items[k].t0 - reach;
+      if (gap > 400) {
+        flush(k - 1);
+        start = k;
+      }
+      reach = Math.max(reach, items[k].t1);
+    }
+    flush(items.length - 1);
+  }
+  const out: { a: Vec2; b: Vec2 }[] = [];
+  const used = new Set<Chain>();
+  for (let i = 0; i < chains.length; i++)
+    for (let j = i + 1; j < chains.length; j++) {
+      const p = chains[i];
+      const q = chains[j];
+      if (p.ak !== q.ak) continue;
+      const off = Math.abs(p.o - q.o);
+      if (off < 15 || off > 200) continue;
+      const ov = Math.min(p.t1, q.t1) - Math.max(p.t0, q.t0);
+      if (ov < Math.max(p.t1 - p.t0, q.t1 - q.t0) * 0.7) continue;
+      used.add(p);
+      used.add(q);
+    }
+  for (const c of used) out.push({ a: { x: c.u.x * c.t0 - c.u.y * c.o, y: c.u.y * c.t0 + c.u.x * c.o }, b: { x: c.u.x * c.t1 - c.u.y * c.o, y: c.u.y * c.t1 + c.u.x * c.o } });
+  return out;
+}
+
+function findWithLines(input: BalconyRailInput, labels: Vec2[], lines: { a: Vec2; b: Vec2 }[]): BalconyFound[] {
+  const { bbox, walls, wallPolys, closers } = input;
   const g = Grid.around(bbox.minX, bbox.minY, bbox.maxX, bbox.maxY, RES, MARGIN);
   const { w, h } = g;
   const drawWalls = (grid: Grid) => {
@@ -73,8 +189,7 @@ export function findBalconyRails(input: BalconyRailInput): BalconyFound[] {
   });
   if (!cand.length) return [];
 
-  // 細い線。破線・一点鎖線（敷地境界・斜線・上階の輪郭）は手すりではないので除く
-  const lines = dropBrokenLines(input.lines.filter((sg) => Math.hypot(sg.b.x - sg.a.x, sg.b.y - sg.a.y) >= 150));
+  // 細い線（lines）は、破線・一点鎖線（敷地境界・斜線・上階の輪郭）を除いたもの
   // 端を少し伸ばして、線どうし・線と壁の小さなすき間を塞ぐ
   const tg = new Grid(w, h, RES, g.ox, g.oy);
   for (const sg of lines) {
@@ -227,27 +342,37 @@ export function dropBrokenLines<T extends { a: Vec2; b: Vec2 }>(lines: T[]): T[]
     groups.get(key)!.push({ sg, t0: Math.min(ta, tb), t1: Math.max(ta, tb), o });
   }
   const broken = new Set<T>();
+  // 長い実線は破線の 1 コマではない: 外壁の面の線は柱の印・窓で切れて「すき間をあけて並ぶ線」になり、その延長に描かれた
+  // バルコニーの手すりの線（1 本の長い線）まで破線として捨てていた。列の中で 3 番目に長いコマの 1.3 倍（最低 1m）より長い線は残す
+  const keepLong = !(globalThis as { __NO_RAIL_LONG_LINE?: boolean }).__NO_RAIL_LONG_LINE;
   for (const items of groups.values()) {
     if (items.length < 3) continue;
     items.sort((p, q) => p.t0 - q.t0);
     // すき間でつながる列ごとに数える
     let chain: Item[] = [items[0]];
+    /** 列に入った元の線（つながって 1 コマになった線も 1 本ずつ） */
+    let members: Item[] = [items[0]];
     let end = items[0].t1;
     const flush = () => {
-      if (chain.length >= 3) for (const it of chain) broken.add(it.sg);
+      if (chain.length < 3) return;
+      const lens = members.map((it) => it.t1 - it.t0).sort((p, q) => q - p);
+      const cap = keepLong ? Math.max(1000, (lens[2] ?? 0) * 1.3) : Infinity;
+      for (const it of members) if (it.t1 - it.t0 <= cap) broken.add(it.sg);
     };
     for (let k = 1; k < items.length; k++) {
       const it = items[k];
       const gap = it.t0 - end;
       if (gap >= 15 && gap <= 400) {
         chain.push(it);
+        members.push(it);
       } else if (gap < 15) {
         // つながっている（同じ線の続き）: 列は切らずに伸ばす
         chain[chain.length - 1] = { ...chain[chain.length - 1], t1: Math.max(end, it.t1) };
-        if (chain.length >= 2) broken.add(it.sg);
+        members.push(it);
       } else {
         flush();
         chain = [it];
+        members = [it];
       }
       end = Math.max(end, it.t1);
     }

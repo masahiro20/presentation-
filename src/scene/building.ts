@@ -1719,7 +1719,7 @@ export function splitAtBalcony(f: Floor, w: Wall, ops: Opening[]): { w: Wall; op
     const rm = roomAt(f, p.x - nx * off, p.y - ny * off);
     const openPlus = (w.exterior && w.outsideSign === 1) || !rp || outdoorRoom(rp);
     const openMinus = (w.exterior && w.outsideSign === -1) || !rm || outdoorRoom(rm);
-    return openPlus && openMinus && (rp?.type === 'balcony' || rm?.type === 'balcony');
+    return openPlus && openMinus && (rp?.type === 'balcony' || rm?.type === 'balcony') && w.balconyEdge !== 'wall';
   };
   const step = 50;
   const runs: { a: number; b: number; par: boolean }[] = [];
@@ -2073,7 +2073,8 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
   // バルコニーの外周（両側とも屋外）は手すり壁（腰壁＋笠木）、バルコニーと室内の間は外壁
   const openPlus = (w.exterior && w.outsideSign === 1) || !rPlus || isOutdoor(rPlus);
   const openMinus = (w.exterior && w.outsideSign === -1) || !rMinus || isOutdoor(rMinus);
-  const parapet = openPlus && openMinus && (rPlus?.type === 'balcony' || rMinus?.type === 'balcony');
+  // 図面で壁の太さの塗りで描かれた辺（balconyEdge = 'wall'。同じバルコニーに細い線の手すりがある）は、袖壁・目隠しの壁として天井まで
+  const parapet = openPlus && openMinus && (rPlus?.type === 'balcony' || rMinus?.type === 'balcony') && w.balconyEdge !== 'wall';
   const facesOutdoor = isOutdoor(rPlus) || isOutdoor(rMinus);
   const guard = voidGuardOf(f, w, spec, rPlus, rMinus);
   if (guard === 'steel' || guard === 'iron' || guard === 'glass') {
@@ -2110,7 +2111,8 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
   // 敷地の塀（家から離れて立つ両側とも屋外の壁）は目隠し塀の高さ 1.8m（建物の高さまで立ち上げると敷地が箱で囲まれて見える）。
   // 家に取り付く・家のすぐそばの囲い（中庭の袖壁・ポーチの壁）は建物と同じ高さのまま
   // ただし、上の階の外形の真下にある壁は、上の階を受ける壁（ピロティの袖壁・控え壁・ポーチの壁）: 塀にせず上の階の床まで（core/supportWalls.ts）
-  const fence = f.elevation < 1500 && bothOutdoor && annexTop === 0 && distToOutlineMm(f, w) > ATTACHED_WALL_REACH && !carryingWalls.has(w);
+  // 上の階にも同じ位置に壁が描かれた庭の囲い（balconyEdge = 'wall'）は、2 層分の目隠しの壁として階の高さまで
+  const fence = f.elevation < 1500 && bothOutdoor && annexTop === 0 && w.balconyEdge !== 'wall' && distToOutlineMm(f, w) > ATTACHED_WALL_REACH && !carryingWalls.has(w);
   const wallTopAuto0 = parapet ? Math.min(top, fl + 1.1) : guard === 'half' ? fl + 1.1 : guard === 'halfGlass' ? fl + 0.9 : annexTop > 0 ? annexTop : fence ? fenceTopM(fl, ops, top) : w.exterior || facesOutdoor || (bothOutdoor && carryingWalls.has(w)) ? top : fl + wallCeilingMm(f, w) * MM;
   // 中庭・庭の壁の窓: 手すり壁（床 +1.1 m）・塀の扱いでも、窓の上までは壁にする（窓だけ低い壁の上に浮かせない）
   const wallTopAuto = groundOut && (parapet || fence) ? raiseTopForWindows(wallTopAuto0, fl, ops, top) : wallTopAuto0;

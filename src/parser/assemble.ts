@@ -10,6 +10,7 @@ import { applyCeilingNotes, assignLdkRoles, reconcileTatami } from './tatamiChec
 import { detectPassMarks, marksCrossing } from './passMarks';
 import { absorbStairRing, carveStairRegion, splitRegionAtNeck, stairPartsInOtherRegions } from './stairRooms';
 import { findBalconyRails } from './balconyRails';
+import { doorlessInferredPorches, findBalconyGaps, looksLikeTreeCourt, markCourtWallsContinuingUp, refineBalconyEdges } from './outdoorZones';
 import { matchStairs, overhangArea, stairIoU, wallFitRatio } from '../core/floorAlign';
 import { readSashMark, type SashMark } from './windowMarks';
 import { markWindowEvidence, settleWindowHeights } from './windowHeights';
@@ -184,6 +185,8 @@ interface WWall {
   topMm?: number;
   /** 図面での描き方: cut = 壁の色で塗られている／thin = 塗りの無い細い 2 本線（parser/thinLines.ts） */
   drawn?: 'cut' | 'thin';
+  /** バルコニーの外まわりの描かれ方: rail = 細い線の手すり／wall = 壁の太さの塗り（同じバルコニーに細い線の手すりがある）。parser/outdoorZones.ts */
+  balconyEdge?: 'rail' | 'wall';
 }
 
 function makeWalls(det: WallDetection): WWall[] {
@@ -1362,8 +1365,34 @@ export interface FloorHints {
   singleStorey?: boolean;
   /** この点を含む区画は家の外（手で外構・後付け／離れのガレージにした区画）。外形に入れない */
   outdoorAt?: Vec2[];
+  /** この点を含む室名の無い区画は、下の階の庭（木の記号のある坪庭・中庭）の上。床の無い屋外として、部屋にも外形にも入れない */
+  openAbove?: Vec2[];
   /** 戸・シャッター・玄関ドアの「常識の補い」をしない（方眼で直したものを作り直すとき。消した戸・シャッターが戻らないように） */
   noAutoOpenings?: boolean;
+}
+
+/** 木の記号から屋外の庭と読んだ区画（階ごと。上の階の同じ位置を「庭の上」と読むのに使う） */
+const treeCourtsOf = new WeakMap<Floor, Room[]>();
+
+/** 多角形の中の点（重心が外に出る L 字などは、重心を通る横線が多角形を横切る区間の中点） */
+function interiorPoint(poly: Vec2[]): Vec2 {
+  const c = polygonCentroid(poly);
+  if (pointInPolygon(c, poly)) return c;
+  const xs: number[] = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    if (a.y > c.y !== b.y > c.y) xs.push(a.x + ((c.y - a.y) / (b.y - a.y)) * (b.x - a.x));
+  }
+  xs.sort((p, q) => p - q);
+  let best = c;
+  let width = 0;
+  for (let i = 0; i + 1 < xs.length; i += 2)
+    if (xs[i + 1] - xs[i] > width) {
+      width = xs[i + 1] - xs[i];
+      best = { x: (xs[i] + xs[i + 1]) / 2, y: c.y };
+    }
+  return best;
 }
 
 /** 2 つの部屋が壁を挟んで隣り合うか（壁芯の外形どうしが 300mm 以上重なる辺を持つ） */
@@ -1614,6 +1643,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         wallPolys: [...plan.wallPolys, ...plan.sashPolys],
         closers: collinearGaps(walls, 4600),
         lines: segsU.filter((sg) => sg.source === 'stroke' && !sg.dashed && near(sg.a, 2600) && near(sg.b, 2600)),
+        dashed: segsU.filter((sg) => sg.source === 'stroke' && sg.dashed && near(sg.a, 2600) && near(sg.b, 2600)),
       });
       let k = 0;
       for (const f of found)
@@ -2193,6 +2223,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   /** 中庭など、壁に囲まれていても屋外の領域（外形・屋根から除く） */
   const courtLabels = new Set<number>();
   const labelOfRoom = new Map<number, number>();
+  /** 木の記号から屋外の庭と読んだ区画（rooms の添字） */
+  const treeCourtRooms = new Set<number>();
   const thick = walls.map((w) => w.d).sort((a, b) => a - b);
   const medianD = thick.length ? thick[Math.floor(thick.length / 2)] : 120;
   const k = Math.max(1, Math.round(medianD / 2 / res));
@@ -2233,6 +2265,20 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     let name = '';
     let type: RoomType = 'other';
     let labelPos: Vec2 | null = null;
+    // 室名の無い区画が屋外の庭か: 木の記号だけがあり、戸が面していない（outdoorZones.ts）。上の階では、下の階の庭の上（hints.openAbove）も
+    const unnamed = !a?.names.length && !a?.others.length && !a?.stair && !hallBeyondStep.has(l);
+    const treeCourt =
+      unnamed &&
+      !plan.scan &&
+      !plan.loose &&
+      !(globalThis as { __NO_TREE_COURT?: boolean }).__NO_TREE_COURT &&
+      (looksLikeTreeCourt(poly, area, symbols, walls) || (level >= 2 && !!hints?.openAbove?.some((pt) => pointInPolygon(pt, poly))));
+    if (treeCourt && level >= 2) {
+      // 庭の上は床が無い: 部屋にせず、外形からも外す（面した窓は外壁の窓になる）
+      courtLabels.add(l);
+      (globalThis as { __zoneTrace?: string[] }).__zoneTrace?.push(`L${level} 庭の上（床なし） ${area.toFixed(2)}㎡`);
+      continue;
+    }
     if (!a?.names.length && a?.others.length) {
       // 辞書に無い室名（店舗区画など）はそのまま名前にする
       const main = a.others.slice().sort((p, q) => q.size - p.size)[0];
@@ -2269,6 +2315,13 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     } else if (a?.stair) {
       name = '階段';
       type = 'stairs';
+    } else if (treeCourt) {
+      name = '中庭';
+      type = 'balcony';
+      courtLabels.add(l);
+      treeCourtRooms.add(rooms.length);
+      warnings.push(`${level}階: 木の記号がある室名の無い区画（${area.toFixed(1)}㎡）を、屋外の庭（坪庭・中庭）として読みました。室内のときは、方眼で部屋の用途を直してください`);
+      (globalThis as { __zoneTrace?: string[] }).__zoneTrace?.push(`L${level} 木のある庭 ${area.toFixed(2)}㎡`);
     } else if (area < 2.0) {
       name = '収納';
       type = 'storage';
@@ -2301,7 +2354,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       labelPos,
       labeledTatami: a?.tatami,
       stairDir: hallBeyondStep.has(l) ? undefined : a?.stair,
-      ...(hallBeyondStep.has(l) && !a?.names.length && !a?.others.length ? { inferred: true } : {}),
+      ...((hallBeyondStep.has(l) && !a?.names.length && !a?.others.length) || treeCourtRooms.has(rooms.length) ? { inferred: true } : {}),
     });
   }
 
@@ -2819,6 +2872,39 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     return { x: -nx, y: -ny };
   })();
 
+  // バルコニーの外まわり: 細い線の手すりを外壁と窓に読んだ所を手すりに戻し、塗りの壁と分ける（outdoorZones.ts）
+  /** バルコニーと室内の境に補った外壁（窓は出入りのための掃き出し） */
+  const gapWalls = new Set<WWall>();
+  if (level >= 2 && !plan.scan && !plan.loose && !(globalThis as { __NO_BALCONY_EDGES?: boolean }).__NO_BALCONY_EDGES) {
+    // バルコニーと室内の境に壁も窓も描かれていない所（床の色の塗り分けだけの図面）: 外壁を補い、出入口が 1 つも無ければ掃き出し窓も補う
+    findBalconyGaps(rooms, walls, roomAt).forEach((gp, k) => {
+      const L = Math.hypot(gp.b.x - gp.a.x, gp.b.y - gp.a.y);
+      const u = { x: (gp.b.x - gp.a.x) / L, y: (gp.b.y - gp.a.y) / L };
+      const n = { x: -u.y, y: u.x };
+      const t0 = gp.a.x * u.x + gp.a.y * u.y;
+      const g = -(4000 + k);
+      const o = gp.a.x * n.x + gp.a.y * n.y;
+      const gw: WWall = { a: gp.a, b: gp.b, u, n, d: extD, t0, t1: t0 + L, o, g, openings: gp.window ? [{ g, o, d: extD, t0: t0 + gp.window[0], t1: t0 + gp.window[1], kind: 'window', confidence: 0.5 }] : [], joinedA: true, joinedB: true };
+      walls.push(gw);
+      gapWalls.add(gw);
+      warnings.push(
+        `${level}階: ${gp.balcony}と${gp.room}の間に、壁も窓も描かれていません（長さ ${(Math.round(L / 10) / 100).toFixed(1)}m）。外壁${gp.window ? `と掃き出し窓（幅 ${Math.round(gp.window[1] - gp.window[0]).toLocaleString()}mm）` : ''}を補いました。窓の位置と幅を確認してください`,
+      );
+      (globalThis as { __zoneTrace?: string[] }).__zoneTrace?.push(`L${level} 境の壁: ${gp.balcony}|${gp.room} ${Math.round(gp.a.x)},${Math.round(gp.a.y)}-${Math.round(gp.b.x)},${Math.round(gp.b.y)} 窓 ${gp.window ? gp.window.map(Math.round).join('-') : 'なし'}`);
+    });
+    const edge = refineBalconyEdges(walls, {
+      roomAt,
+      isOutside: (p) => sideState(p) === OUTSIDE,
+      fillSegs: plan.segs.filter((sg) => sg.source === 'fill'),
+      isRailWall: (w) => w.g <= -3000 && w.g > -4000,
+      res,
+    });
+    for (const st of edge.byRoom.values()) {
+      if (st.windows) warnings.push(`${level}階: ${st.name}の手すり（細い線）の所に読めていた窓 ${st.windows} か所を、手すりの壁（高さ 1,100mm）に直しました`);
+      if (st.wallMm >= 400) warnings.push(`${level}階: ${st.name}の外まわりのうち、壁の太さで描かれた辺（${(Math.round(st.wallMm / 10) / 100).toFixed(1)}m）は天井までの壁にしました（手すりは細い線の辺だけ）。腰の高さの壁のときは、3D の「窓・戸」の道具で壁をクリックして高さを直してください`);
+    }
+    (globalThis as { __zoneTrace?: string[] }).__zoneTrace?.push(`L${level} 縁: 手すり ${Math.round(edge.railMm)}mm 壁 ${Math.round(edge.wallMm)}mm 窓 -${edge.windowsDropped}`);
+  }
   // 窓の記号（すべり出しの三角・FIX・引違い）を読む線: 建物のまわりの線も見る（三角は外壁の外に描かれる）
   const markSegs = plan.scan || plan.loose ? [] : [...plan.segs, ...plan.siteSegs];
   /**
@@ -2893,6 +2979,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       joinedB: w.joinedB,
       ...(w.topMm != null && !exterior ? { topMm: w.topMm } : {}),
       ...(w.drawn && !exterior && !(w.drawn === 'cut' && w.topMm != null) ? { drawn: w.drawn } : {}),
+      ...(w.balconyEdge ? { balconyEdge: w.balconyEdge } : {}),
     });
     void mid;
     void L;
@@ -3151,6 +3238,12 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   applyWindowVocabulary(openings, winInfo);
   // 図面に高さの根拠（サッシ記号・FL の注記・通り口の印）がある窓は、あとの決め直し（windowHeights.ts）で変えない
   for (const [i, inf] of winInfo) if (inf.drawn && openings[i]) markWindowEvidence(openings[i]);
+  // バルコニーとの境に補った窓は、出入りのための掃き出し（部屋の種類から決めた腰窓・高窓にしない）
+  if (gapWalls.size)
+    walls.forEach((w, wi) => {
+      if (!gapWalls.has(w)) return;
+      for (const o of openings) if (o.wallId === outWalls[wi].id && o.kind === 'window') Object.assign(o, { sill: 0, height: 2000, windowStyle: 'hakidashi' as WindowStyle });
+    });
   // 玄関ドアは 1 つ: 残りの外壁の開き戸は勝手口（ガレージの通用口を含む）、塀・袖壁の戸は開口にする
   if (level === 1) chooseEntrance({ walls: outWalls, openings, rooms, outline });
 
@@ -4366,6 +4459,15 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     const rm = rooms.find((r) => t.startsWith(`${level}階 ${r.name}:`));
     if (rm) notes.push({ text: t.replace(/^\d+階 /, ''), x: rm.labelPos.x, y: rm.labelPos.y, roomId: rm.id });
   }
+  const treeCourtList = [...treeCourtRooms].map((i) => rooms[i]);
+  // 戸の面していない推定のポーチは、ただの屋外（入隅）。部屋から外す（outdoorZones.ts。区画は屋外のまま = 面する壁は外壁）
+  if (level === 1 && !plan.scan && !(globalThis as { __NO_DOORLESS_PORCH?: boolean }).__NO_DOORLESS_PORCH) {
+    for (const idx of doorlessInferredPorches(rooms, outWalls, openings).reverse()) {
+      const [gone] = rooms.splice(idx, 1);
+      warnings.push(`${level}階: 室名の無い屋外の区画（${gone.area.toFixed(1)}㎡）は、戸が面していないので、ポーチにせず建物の外としました。ポーチ・テラスのときは、方眼で部屋を足してください`);
+      (globalThis as { __zoneTrace?: string[] }).__zoneTrace?.push(`L${level} 戸の無いポーチを外へ ${gone.area.toFixed(2)}㎡`);
+    }
+  }
   const floorOut: Floor = {
     level,
     elevation: 0,
@@ -4385,6 +4487,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     up: plan.texts.filter((t) => parseStairMark(t.str) === 'up').map((t) => ({ x: t.x, y: t.y })),
     down: plan.texts.filter((t) => parseStairMark(t.str) === 'down').map((t) => ({ x: t.x, y: t.y })),
   });
+  if (treeCourtList.length) treeCourtsOf.set(floorOut, treeCourtList);
   stairRoomSplitters.set(floorOut, () => {
     // 部屋の一覧が差し替えられていたら（離れの統合など）触らない
     if (floorOut.rooms === rooms) splitStairs(floorOut.stairs);
@@ -7095,6 +7198,36 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
       planOf.set(nf, p);
       floors[0] = nf;
     }
+  }
+  // 木のある庭（坪庭・中庭）の上: 上の階の同じ位置にある室名の無い区画は、床の無い屋外（木の上に床は張らない。上の階の図面に
+  // 木が描かれていなくても、下の階の庭から分かる）。その階を「庭の上」として組み立て直す。室名のある部屋が載っていれば、そこで止める
+  if (floors.length >= 2 && !(globalThis as { __NO_TREE_COURT?: boolean }).__NO_TREE_COURT) {
+    let courts = (treeCourtsOf.get(floors[0]) ?? []).filter((r) => floors[0].rooms.includes(r));
+    for (let k = 1; k < floors.length && courts.length; k++) {
+      const f = floors[k];
+      const pts: Vec2[] = [];
+      const next: Room[] = [];
+      for (const c of courts) {
+        const pt = interiorPoint(c.polygon);
+        const over = f.rooms.find((r) => (r.name === '室' || r.inferred) && pointInPolygon(pt, r.polygon) && r.area > c.area * 0.6 && r.area < c.area * 1.6);
+        if (over) {
+          pts.push(pt);
+          next.push(c);
+        } else if (!f.outline.some((l) => pointInPolygon(pt, l))) next.push(c);
+      }
+      const p = planOf.get(f);
+      if (pts.length && p) {
+        const nf = buildFloor(p, f.level, north, warnings, areaTable[f.level], { openAbove: pts, singleStorey });
+        nf.elevation = f.elevation;
+        planOf.set(nf, p);
+        floors[k] = nf;
+        warnings.push(`${f.level}階: 下の階の庭（木の記号のある区画）の上にある室名の無い区画 ${pts.length} か所を、床の無い屋外として読みました。部屋があるときは、方眼で部屋を足してください`);
+      }
+      courts = next;
+    }
+    // 庭を囲う塀の上に、上の階でも壁が描かれている → 2 層分の目隠しの壁（1 階だけ低い塀にしない）
+    const all = treeCourtsOf.get(floors[0]) ?? [];
+    if (all.length) markCourtWallsContinuingUp(floors[0].walls, floors[0].rooms, all, floors[1].walls);
   }
   // 住宅の階段として大きすぎるもの（縞模様の床・デッキ材などを巻き込んだ）は、上下階の同じ位置の階段に合わせる
   for (const f of floors) {

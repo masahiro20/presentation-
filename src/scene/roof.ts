@@ -10,7 +10,7 @@ import { insideLoops } from '../core/geometry';
 import { maximalRectCoverMask, type Rect } from '../core/rects';
 import { cellIndex, floorGrid, gridOfLoops, manualLoopsOf, maskComponents, patchFor, patchLoop, roofLoops, type RoofGrid } from '../core/roofGrid';
 import { openCourtyards } from '../core/courtyard';
-import { groupLoops, shedFootprint } from '../core/roofFootprint';
+import { groupLoops, shedFootprint, strayVertices } from '../core/roofFootprint';
 import { MeshBuilder, type ClipPlane, V } from './meshBuilder';
 import { MM, alignUpperWalls, wallTopOf } from './building';
 import type { ExteriorStyle, RoofType } from '../styles/presets';
@@ -330,10 +330,14 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
             risePolys: drawn?.risePolys ?? polys,
             sleeves: f.walls.filter((w) => w.exterior && !w.arc).map((w) => ({ a: w.a, b: w.b })),
             exact: !!drawn,
+            building: floors.flatMap((x) => x.outline),
           });
-          info.maxY = Math.max(info.maxY, y);
-          if (isTop) info.eaveY = Math.max(info.eaveY, H);
-          continue;
+          // 軒先の外形が作れなかった塊（斜めの辺の切り落としが効かず、軒先が外形から大きく外れる）は、元の作り方（四角ごと）で架ける
+          if (y != null) {
+            info.maxY = Math.max(info.maxY, y);
+            if (isTop) info.eaveY = Math.max(info.eaveY, H);
+            continue;
+          }
         }
         for (const r of comp.rects) {
           const R = { minX: r.minX * MM, maxX: r.maxX * MM, minZ: r.minY * MM, maxZ: r.maxY * MM };
@@ -985,8 +989,8 @@ function shedRoofComp(
   H: number,
   high: RoofHigh,
   G: Region,
-  o: { risePolys: Vec2[][]; sleeves: { a: Vec2; b: Vec2 }[]; exact: boolean },
-): number {
+  o: { risePolys: Vec2[][]; sleeves: { a: Vec2; b: Vec2 }[]; exact: boolean; building: Vec2[][] },
+): number | null {
   const { mb, slope, eaves: e, verge: gv, T } = ctx;
   const { xs, zs, nx } = g;
   const base = H + 0.04 + T;
@@ -1015,6 +1019,11 @@ function shedRoofComp(
     sleeveHalf: ctx.wallT / MM / 2,
   });
   if (!fp.loops.length) return base;
+  // 軒先が建物（どの階の外形）からも「軒の出＋壁厚＋50cm」より外へ出る頂点があれば、この外形は使わない（呼ぶ側が四角ごとの作り方に戻す）。
+  // 斜めの辺の切り落としが効かない形（ほぼ一直線に続く斜めの辺の入隅など）で、軒先が何十 cm ものこぎりの歯になるのを出さない。
+  // 図面から読んだ屋根（exact）は図面の線のままなので見ない
+  const maxOutMm = Math.max(outOf('n'), outOf('e'), outOf('s'), outOf('w'), Math.max(o.exact ? 0 : e, minOut) / MM);
+  if (!o.exact && strayVertices(fp.loops, o.building, maxOutMm + ctx.wallT / MM + 500) > 0) return null;
   const P = (p: Vec2, dy = 0) => V(p.x * MM, yTop(p.x * MM, p.y * MM) + dy, p.y * MM);
   const dh = alongZ ? V(0, 0, sgn) : V(sgn, 0, 0);
   const downhill = V(dh.x, -slope, dh.z);

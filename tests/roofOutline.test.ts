@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { buildRoofs } from '../src/scene/roof';
 import type { MeshBuilder } from '../src/scene/meshBuilder';
 import { exteriorById } from '../src/styles/presets';
-import { cutLoop, diagCuts, groupLoops, smoothJogs, unionRects } from '../src/core/roofFootprint';
+import { cleanLoop, cutLoop, diagCuts, groupLoops, smoothJogs, strayVertices, unionRects } from '../src/core/roofFootprint';
 import { rectsOutline } from '../src/core/rects';
 import type { BuildingModel, Floor, Vec2, Wall } from '../src/core/types';
 
@@ -138,6 +138,26 @@ describe('片流れの屋根を 1 つの軒先の外形で作る', () => {
     G.__NO_ROOF_OUTLINE = true;
     expect(() => buildRoofs(model([floor(1, 500, [o], walls)]), style, 'shed', 0.5)).not.toThrow();
   });
+  it('上の階の脇から斜めに出る下屋: 斜めの辺の切り落としが上の階の所に掛かっても、屋根は斜めの壁から軒の出までで止まる', () => {
+    // 1 階 = 上の 8,000 × 5,000（2 階が載る）＋ その下に、左の辺が斜めの下屋（左上が 2 階の角に入隅で取り付く）
+    const o1: Vec2[] = [
+      { x: 0, y: 0 },
+      { x: 8000, y: 0 },
+      { x: 8000, y: 9000 },
+      { x: 3600, y: 9000 },
+      { x: 2900, y: 5000 },
+      { x: 0, y: 5000 },
+    ];
+    const r = buildRoofs(model([floor(1, 500, [o1]), floor(2, 3400, [rect(0, 0, 8000, 5000)])]), style, 'shed', 0.5);
+    // 斜めの壁の外 1m（軒の出は 100）には屋根が無い。斜めの辺の格子に入れた升目がそのまま残ると、
+    // 斜めの壁から 2.5m 以上外（2 階の角の真下の左）まで下屋が張り出していた
+    expect(roofCovers(r.mb, 2000, 6000)).toBe(false);
+    expect(roofCovers(r.mb, 500, 5600)).toBe(false);
+    // 下屋そのもの・斜めの壁の際は覆う
+    expect(roofCovers(r.mb, 5000, 7000)).toBe(true);
+    expect(roofCovers(r.mb, 3300, 7000)).toBe(true);
+  });
+
   it('下屋が上の階を囲む家: 屋根は上の階の所だけ穴のあいた 1 枚で、外周と穴のどちらの鼻隠しもつながる', () => {
     const m = model([floor(1, 500, [rect(0, 0, 12000, 9000)]), floor(2, 3400, [rect(3000, 2000, 9000, 7000)])]);
     const r = buildRoofs(m, style, 'shed', 0.5);
@@ -170,6 +190,31 @@ describe('片流れの屋根を 1 つの軒先の外形で作る', () => {
 });
 
 describe('軒先の外形の部品（core/roofFootprint）', () => {
+  it('strayVertices: 外形から limit より遠い軒先の頂点を数える（これがあると、その塊は四角ごとの作り方に戻す）', () => {
+    const o = [rect(0, 0, 6000, 4000)];
+    expect(strayVertices([rect(-100, -100, 6100, 4100)], o, 600)).toBe(0);
+    expect(strayVertices([[...rect(-100, -100, 6100, 4100).slice(0, 3), { x: -900, y: 4100 }]], o, 600)).toBe(1);
+  });
+
+  it('cleanLoop: 重なった点・一直線の点・行って戻るだけのとげを除く', () => {
+    const l = [
+      { x: 0, y: 0 },
+      { x: 500, y: 0 },
+      { x: 1000, y: 0 },
+      { x: 1000, y: 1000 },
+      { x: 1000, y: 1000 },
+      { x: 1500, y: 1000 },
+      { x: 1000, y: 1000 },
+      { x: 0, y: 1000 },
+    ];
+    expect(cleanLoop(l)).toEqual([
+      { x: 0, y: 0 },
+      { x: 1000, y: 0 },
+      { x: 1000, y: 1000 },
+      { x: 0, y: 1000 },
+    ]);
+  });
+
   it('smoothJogs: 幅 300 未満の列の欠けを埋める。広い欠けは埋めない', () => {
     // x: 0〜8720 は全部屋根、8720〜9000（幅 280）は上半分だけ屋根
     const xs = [0, 8720, 9000];

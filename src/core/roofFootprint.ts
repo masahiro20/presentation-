@@ -96,7 +96,15 @@ export function diagonalEdges(polys: Vec2[][]): { a: Vec2; b: Vec2; ux: number; 
  * 斜めの辺ごとの切り落とす箱。切り落とす側に建物が入るとき（ギザギザの外形の短い斜めの辺など）は切らない。
  * 外形の先へ伸びる外壁（袖壁）の先端が切り落とす側にあれば、その先端まで軒先の線を外へ送る
  */
-export function diagCuts(polys: Vec2[][], diagOff: number, maxOut: number, sleeves: { a: Vec2; b: Vec2 }[] = [], sleeveHalf = 0): DiagCut[] {
+export function diagCuts(
+  polys: Vec2[][],
+  diagOff: number,
+  maxOut: number,
+  sleeves: { a: Vec2; b: Vec2 }[] = [],
+  sleeveHalf = 0,
+  /** 切り落としてはいけない所（既定 = 外形の中）。塊ごとに架けるときは「この塊の屋根の升目」だけにする（上の階の載る所・ほかの塊は切っても困らない） */
+  solid: (p: Vec2) => boolean = (p) => insideLoops(p, polys),
+): DiagCut[] {
   const cuts: DiagCut[] = [];
   for (const e of diagonalEdges(polys)) {
     const depth = (Math.abs(e.b.x - e.a.x) * Math.abs(e.b.y - e.a.y)) / e.L;
@@ -108,8 +116,9 @@ export function diagCuts(polys: Vec2[][], diagOff: number, maxOut: number, sleev
         const d = (p.x - e.a.x) * e.nx + (p.y - e.a.y) * e.ny;
         if (d > 30 && d < depth + 300 && t > -700 && t < e.L + 700 && !insideLoops({ x: p.x - e.nx * 20, y: p.y - e.ny * 20 }, polys)) shift = Math.max(shift, d + sleeveHalf);
       }
-    // 端が出隅なら、隣の辺の軒との取り合いまで箱を延ばす。入隅の端は辺の端で止める（その先は建物）
-    const convex = (p: Vec2, dir: number) => !insideLoops({ x: p.x + e.ux * dir * 150 - e.nx * 20, y: p.y + e.uy * dir * 150 - e.ny * 20 }, polys);
+    // 端が出隅なら、隣の辺の軒との取り合いまで箱を延ばす。入隅の端は辺の端で止める（その先は建物）。
+    // 入隅でも、その先が上の階の載る所・ほかの塊なら（solid でなければ）延ばす
+    const convex = (p: Vec2, dir: number) => !solid({ x: p.x + e.ux * dir * 150 - e.nx * 20, y: p.y + e.uy * dir * 150 - e.ny * 20 });
     const M = maxOut * 1.5 + 300 + shift * 2;
     const t0 = convex(e.a, -1) ? -M : 0;
     const t1 = convex(e.b, 1) ? e.L + M : e.L;
@@ -121,7 +130,7 @@ export function diagCuts(polys: Vec2[][], diagOff: number, maxOut: number, sleev
       for (let j = 0; j <= 8; j++) {
         const t = t0 + ((t1 - t0) * i) / 12;
         const d = Math.max(60, shift + 60) + ((d1 - Math.max(60, shift + 60)) * j) / 8;
-        if (insideLoops({ x: e.a.x + e.ux * t + e.nx * d, y: e.a.y + e.uy * t + e.ny * d }, polys)) {
+        if (solid({ x: e.a.x + e.ux * t + e.nx * d, y: e.a.y + e.uy * t + e.ny * d })) {
           bad = true;
           break;
         }
@@ -323,12 +332,30 @@ export function sleeveParts(polys: Vec2[][], walls: { a: Vec2; b: Vec2 }[]): { a
 }
 
 /** 軒先の外形（mm） */
+/** 斜めの辺の格子で外形の外に入れた升目を残す、升目の中心から斜めの辺までの距離（mm。core/roofGrid の 70cm に升目の半分を足した程度） */
+const FAR_CELL = 1000;
+
 export function shedFootprint(o: FootprintInput): Footprint {
   const { xs, zs, polys } = o;
   const nx = xs.length - 1;
   const nz = zs.length - 1;
   if (nx <= 0 || nz <= 0) return { loops: [], sleeves: [], smoothed: 0, cuts: 0 };
   const mask = o.cmask.slice();
+  const diagsAll = diagonalEdges(polys);
+  // 斜めの辺の格子で外形の外に入れた升目（core/roofGrid の「振れた辺の外 70cm まで」）のうち、升目の中心が斜めの辺から
+  // 遠い物は落とす。斜めの壁の先が上の階の角に取り付く所では、斜めの辺の端の先の升目が大きく（2〜3m）、1 点が近いだけで
+  // 丸ごと屋根になり、切り落としの箱にも収まらずに、斜めの壁から何 m も外まで下屋が張り出していた
+  const segDist = (p: Vec2, e: (typeof diagsAll)[number]) => {
+    const t = Math.max(0, Math.min(e.L, (p.x - e.a.x) * e.ux + (p.y - e.a.y) * e.uy));
+    return Math.hypot(e.a.x + e.ux * t - p.x, e.a.y + e.uy * t - p.y);
+  };
+  for (let j = 0; j < nz; j++)
+    for (let i = 0; i < nx; i++) {
+      if (!mask[j * nx + i]) continue;
+      const c = { x: (xs[i] + xs[i + 1]) / 2, y: (zs[j] + zs[j + 1]) / 2 };
+      if (insideLoops(c, polys)) continue;
+      if (!diagsAll.some((e) => segDist(c, e) <= FAR_CELL)) mask[j * nx + i] = 0;
+    }
   const upperAt = (i: number, j: number) => i >= 0 && j >= 0 && i < nx && j < nz && o.maskUpper[j * nx + i] === 1;
   const center = (i: number, j: number): Vec2 => ({ x: (xs[i] + xs[i + 1]) / 2, y: (zs[j] + zs[j + 1]) / 2 });
   const diags = diagonalEdges(polys);
@@ -398,16 +425,92 @@ export function shedFootprint(o: FootprintInput): Footprint {
   // 3. 斜めの辺で切り落とす
   let cuts = 0;
   const maxOut = Math.max(o.out.n, o.out.e, o.out.s, o.out.w, o.diagOff);
-  for (const c of diagCuts(polys, o.diagOff, maxOut, sleeves, o.sleeveHalf ?? 0)) {
-    let any = false;
-    loops = loops.map((l) => {
-      const r = cutLoop(l, c);
-      if (r.cut) any = true;
-      return r.loop;
-    });
-    if (any) cuts++;
+  // 切り落とす箱の中に建物があるかは、この塊の屋根の升目（外形の中にある物）で見る。上の階の載る所まで建物に数えると、
+  // 上の階の脇から斜めに出る下屋で、入隅側の箱が上の階に掛かって切り落としごと取りやめになり、斜めの辺の格子に入れた升目が
+  // 斜めの壁から何 m も外まで残っていた
+  const solid = (p: Vec2) => compAt(p.x, p.y) && insideLoops(p, polys);
+  const boxes = diagCuts(polys, o.diagOff, maxOut, sleeves, o.sleeveHalf ?? 0, solid);
+  const done = new Set<DiagCut>();
+  // 隣り合う斜めの辺の出っ張りが 1 つながりのときは、片方を切ってから、もう片方が切れるようになる。変わらなくなるまで回す
+  for (let pass = 0; pass < 4; pass++) {
+    let changed = false;
+    for (const c of boxes) {
+      let any = false;
+      loops = loops.map((l) => {
+        const r = cutLoop(l, c);
+        if (r.cut) any = true;
+        return r.loop;
+      });
+      if (any) {
+        changed = true;
+        done.add(c);
+      }
+    }
+    if (!changed) break;
   }
+  cuts = done.size;
+  if (done.size) loops = loops.map(cleanLoop).filter((l) => l.length >= 3);
   return { loops, sleeves: sleeves.map((p) => ({ a: p.a, b: p.b })), smoothed, cuts };
+}
+
+/**
+ * 切り落としたあとの輪の掃除: 重なった点・行って戻るだけの細いとげ（面積の無い折り返し）・一直線に並んだ点を除く。
+ * 隣り合う斜めの辺の箱が、横から入る・出る出っ張りを順に切ると、同じ点を行き来するとげが残ることがある
+ */
+export function cleanLoop(loop: Vec2[]): Vec2[] {
+  let l = loop.slice();
+  for (let guard = 0; guard < 4 * loop.length && l.length >= 3; guard++) {
+    const n = l.length;
+    let hit = -1;
+    for (let i = 0; i < n; i++) {
+      const a = l[(i + n - 1) % n];
+      const b = l[i];
+      const c = l[(i + 1) % n];
+      if (Math.hypot(b.x - a.x, b.y - a.y) < 0.5) {
+        hit = i;
+        break;
+      }
+      const abx = b.x - a.x;
+      const aby = b.y - a.y;
+      const bcx = c.x - b.x;
+      const bcy = c.y - b.y;
+      const lab = Math.hypot(abx, aby);
+      const lbc = Math.hypot(bcx, bcy);
+      if (lbc < 0.5) continue;
+      // b で向きが（ほぼ）変わらない・ちょうど折り返す: どちらも b は要らない
+      if (Math.abs(abx * bcy - aby * bcx) / (lab * lbc) < 1e-4) {
+        hit = i;
+        break;
+      }
+    }
+    if (hit < 0) break;
+    l.splice(hit, 1);
+  }
+  return l;
+}
+
+/**
+ * 軒先の外形のうち、外形（階の外形の輪）から limit（mm）より遠くへ出た頂点の数。
+ * 斜めの辺の格子の升目が切り落としきれずに残った（軒先が何十 cm ものこぎりの歯・大きな張り出しになる）ことを見つける
+ */
+export function strayVertices(loops: Vec2[][], polys: Vec2[][], limit: number): number {
+  let n = 0;
+  for (const l of loops)
+    for (const p of l) {
+      if (insideLoops(p, polys)) continue;
+      let best = Infinity;
+      for (const q of polys)
+        for (let i = 0; i < q.length && best > limit; i++) {
+          const a = q[i];
+          const b = q[(i + 1) % q.length];
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+          best = Math.min(best, Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y));
+        }
+      if (best > limit) n++;
+    }
+  return n;
 }
 
 /** 輪の集まりを、外周とその中の穴の組に分ける（入れ子の深さが偶数 = 外周） */

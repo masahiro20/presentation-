@@ -188,6 +188,38 @@ describe('角の閉じ直し', () => {
 });
 
 describe('小口を張るかどうかの決め直し', () => {
+  it('同じ通りの外壁が、間仕切りの取り付く所で半間未満だけ切れている（斜めの壁でも）: 両側から延ばしてつなぐ。窓の位置は動かない', () => {
+    // 斜め 16° の外壁が、浴室の間仕切りの取り付く所で 330mm 切れている（読み取りで壁が 2 本に分かれ、間の 1 本が落ちた形）
+    const ux = Math.cos((16 * Math.PI) / 180);
+    const uy = Math.sin((16 * Math.PI) / 180);
+    const at = (t: number, off = 0): Vec2 => P(Math.round(ux * t - uy * off), Math.round(uy * t + ux * off));
+    const a = wall('A', at(0), at(6000));
+    const b = wall('B', at(6330), at(9000));
+    const win: Opening = { id: 'O1', wallId: 'B', kind: 'window', t0: 800, t1: 1600, sill: 900, height: 1100 };
+    const part = wall('X', at(5935, -3000), at(5935, -65), { exterior: false, thickness: 130 });
+    const o = [at(0), at(9000), at(9000, -3000), at(0, -3000)];
+    const f = floor([a, b, part], o, [], [win]);
+    expect(envelopeGaps({ ...f, walls: [a, b] }).filter((x) => x.kind === 'slit')).toHaveLength(1);
+    const c = closeWallCorners(f);
+    // 両側から半分ずつ延ばして、切れ目の中ほどで突き合わせる
+    const A2 = byId(c, 'A');
+    const B2 = byId(c, 'B');
+    expect(Math.hypot(A2.b.x - B2.a.x, A2.b.y - B2.a.y)).toBeLessThan(2);
+    expect(envelopeGaps({ ...c, walls: c.walls.filter((w) => w.exterior) }).filter((x) => x.kind === 'slit')).toHaveLength(0);
+    // B は a 側を延ばしたので、窓の位置も同じだけ送る（建物の中での位置は同じ）
+    const w2 = c.openings.find((x) => x.id === 'O1')!;
+    expect(w2.t0).toBeCloseTo(800 + 165, 0);
+    // 何度かけても同じ
+    expect(closeWallCorners(c)).toBe(c);
+    // 半間以上の抜け（車庫の開いた面・通り抜け）はつながない
+    const far = wall('B', at(6600), at(9000));
+    const c2 = closeWallCorners(floor([a, far], o));
+    expect(byId(c2, 'B').a).toEqual(far.a);
+    // 向きのちがう壁（平行でない）・ずれて並ぶ壁（通りが違う）はつながない
+    const off = wall('B', at(6330, 200), at(9000, 200));
+    expect(byId(closeWallCorners(floor([a, off], o)), 'B').a).toEqual(off.a);
+  });
+
   it('つながっているとされた端でも、ほかの壁に隠れていなければ小口を張る。隠れた端は張らない', () => {
     const open = plainBox(); // どの端も「つながっている」だが、角の四角が欠けている
     const s = sealWallEnds(open);

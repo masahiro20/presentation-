@@ -150,13 +150,89 @@ function diagonalOvershoot(gs: Geo[], wi: number, end: 'a' | 'b'): number {
  * 手前で大きく止まっていた端は、延ばして初めて相手から「取り合う壁」と分かるので、変わらなくなるまで（多くて 4 回）かける
  */
 export function closeWallCorners<T extends Pick<Floor, 'walls' | 'openings'>>(f: T): T {
-  let cur = f;
+  let cur = bridgeCollinearGaps(f);
   for (let i = 0; i < 4; i++) {
     const next = closeOnce(cur);
     if (next === cur) break;
     cur = next;
   }
   return cur;
+}
+
+/** 外壁のこの端に、同じ通り・同じ厚み（差 20mm まで）の外壁の端が 2mm 以内で突き合い、その先へ続いているか */
+function abutsInLine(gs: Geo[], wi: number, end: 'a' | 'b'): boolean {
+  const g = gs[wi];
+  if (!g.w.exterior) return false;
+  const { e, dx, dy } = endOf(g, end);
+  return gs.some((v, j) => {
+    if (j === wi || !v.ok || !v.w.exterior || Math.abs(v.w.thickness - g.w.thickness) > 20) return false;
+    if (Math.abs(g.ux * v.uy - g.uy * v.ux) > 0.0175) return false;
+    return ([['a', v.w.a, v.w.b], ['b', v.w.b, v.w.a]] as const).some(([, q, far]) => Math.hypot(q.x - e.x, q.y - e.y) < 2 && (far.x - e.x) * dx + (far.y - e.y) * dy > 100);
+  });
+}
+
+/** これ未満の同じ通りの外壁の切れ目は、両側から延ばしてつなぐ（半間。これ以上は車庫の開いた面・通り抜けとして残す） */
+const BRIDGE_MAX = 455;
+
+/**
+ * 同じ通りの外壁が、半間未満だけ切れている所をつなぐ（向きは問わない。斜めの壁でも）。
+ * 読み取りで外壁が間仕切りの取り付く所で 2 本に分かれ、間の短い 1 本が落ちると、外壁に床から軒までの切れ目が残る
+ * （外から室内が、室内から空が見える）。直交の取り合いの閉じ直しは、直交する相手のいない斜めの壁の切れ目を拾えない。
+ * 外壁どうし・平行（1° まで）・壁芯のずれが 30mm まで・厚みの差が 20mm まで・向かい合う端の間が 5mm〜半間未満のとき、
+ * 両側から半分ずつ延ばして切れ目の中ほどで突き合わせる。R 壁の弦・柱の印ほどの短い壁は相手にしない
+ */
+function bridgeCollinearGaps<T extends Pick<Floor, 'walls' | 'openings'>>(f: T): T {
+  const gs = f.walls.map(geoOf);
+  const grow = new Map<string, { a: number; b: number }>();
+  const put = (id: string, end: 'a' | 'b', d: number) => {
+    const cur = grow.get(id) ?? { a: 0, b: 0 };
+    cur[end] = Math.max(cur[end], d);
+    grow.set(id, cur);
+  };
+  for (let i = 0; i < gs.length; i++) {
+    const g = gs[i];
+    if (!g.ok || !g.w.exterior) continue;
+    for (const end of ['a', 'b'] as const) {
+      const { e, dx, dy } = endOf(g, end);
+      let best: { j: number; vEnd: 'a' | 'b'; gap: number } | null = null;
+      for (let j = 0; j < gs.length; j++) {
+        if (j === i) continue;
+        const v = gs[j];
+        if (!v.ok || !v.w.exterior || Math.abs(v.w.thickness - g.w.thickness) > 20) continue;
+        if (Math.abs(g.ux * v.uy - g.uy * v.ux) > 0.0175) continue;
+        for (const ve of ['a', 'b'] as const) {
+          const q = ve === 'a' ? v.w.a : v.w.b;
+          const along = (q.x - e.x) * dx + (q.y - e.y) * dy;
+          const side = Math.abs((q.x - e.x) * -dy + (q.y - e.y) * dx);
+          if (side > 30 || along < 5 || along >= BRIDGE_MAX) continue;
+          // 相手の胴体は、この端から先（切れ目の向こう）へ延びていること
+          const far = ve === 'a' ? v.w.b : v.w.a;
+          if ((far.x - e.x) * dx + (far.y - e.y) * dy <= along) continue;
+          if (!best || along < best.gap) best = { j, vEnd: ve, gap: along };
+        }
+      }
+      // 切れ目の中に、ほかの外壁の箱が入っていれば（もうふさがっていれば）触らない
+      if (!best) continue;
+      const gap = best.gap;
+      const mid = { x: e.x + dx * (gap / 2), y: e.y + dy * (gap / 2) };
+      const covered = gs.some((v, k) => k !== i && k !== best!.j && v.ok && v.w.exterior && clip(v, mid, { x: mid.x + 1e-3, y: mid.y }, 1));
+      if (covered) continue;
+      put(g.w.id, end, gap / 2);
+    }
+  }
+  if (!grow.size) return f;
+  const shift = new Map<string, number>();
+  const walls = f.walls.map((w, i) => {
+    const gr = grow.get(w.id);
+    if (!gr) return w;
+    const g = gs[i];
+    const a = gr.a ? { x: w.a.x - g.ux * gr.a, y: w.a.y - g.uy * gr.a } : w.a;
+    const b = gr.b ? { x: w.b.x + g.ux * gr.b, y: w.b.y + g.uy * gr.b } : w.b;
+    if (gr.a) shift.set(w.id, gr.a);
+    return { ...w, a, b, ...(gr.a ? { joinedA: true } : {}), ...(gr.b ? { joinedB: true } : {}) };
+  });
+  const openings = shift.size ? f.openings.map((o: Opening) => (shift.has(o.wallId) ? { ...o, t0: o.t0 + shift.get(o.wallId)!, t1: o.t1 + shift.get(o.wallId)! } : o)) : f.openings;
+  return { ...f, walls, openings };
 }
 
 function closeOnce<T extends Pick<Floor, 'walls' | 'openings'>>(f: T): T {
@@ -167,6 +243,8 @@ function closeOnce<T extends Pick<Floor, 'walls' | 'openings'>>(f: T): T {
     const g = gs[wi];
     if (!g.ok) continue;
     for (const end of ['a', 'b'] as const) {
+      // 同じ通り・同じ厚みの外壁と端どうしで突き合っている端（つないだ切れ目）は、もう閉じている（延ばすと重なってちらつく）
+      if (abutsInLine(gs, wi, end)) continue;
       const ps = partnersOf(gs, wi, end);
       if (!ps.length) {
         // 直交する相手が無い端: 斜めに取り付いて相手の面から飛び出していれば、面まで引っ込める（－ = 縮める）

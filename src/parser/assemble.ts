@@ -45,6 +45,7 @@ import { chooseModule, moduleInfoOf, snapCoord, snapTolerance, endTolerance, sna
 import { adoptOuterWallsAll, collectStrayWalls, translateStrayWalls, type StrayWall } from './outerWalls';
 import { describeAlignShift, judgeFloorAlign, type AlignSide } from './floorAlignEvidence';
 import { alignEvidenceText, floorAlignRel } from '../core/floorAlign';
+import { readPlanRoofs, type PlanRoof } from './planRoof';
 
 export interface MmText {
   str: string;
@@ -6828,7 +6829,7 @@ export interface AssembleOptions {
   seen?: { detail: boolean };
 }
 
-export function assembleModel(pages: PageMm[], name: string, warnings: string[], opts: AssembleOptions = {}): Omit<BuildingModel, 'report'> & { thicknesses: number[]; northDetected: boolean; areaTable: Record<number, number>; floorPages: Record<number, number>; maskLevels: number[]; alignChecks: FloorAlignCheck[] } {
+export function assembleModel(pages: PageMm[], name: string, warnings: string[], opts: AssembleOptions = {}): Omit<BuildingModel, 'report'> & { thicknesses: number[]; northDetected: boolean; areaTable: Record<number, number>; floorPages: Record<number, number>; maskLevels: number[]; alignChecks: FloorAlignCheck[]; planRoofs: PlanRoof[] } {
   let plans = detectPlans(pages, warnings, { detailMin: opts.detailMin, seen: opts.seen });
   // 見出しの読めないスキャン図面が複数ページにある場合は、別案（打合せ用の比較案など）の可能性が高いので1ページ目だけを使う
   if (plans.length && plans.every((p) => p.scan && p.floorHint == null)) {
@@ -7336,9 +7337,12 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   for (const f of floors) smoothArcWalls(f);
   // 原点を1階外壁芯の左上に揃える（地下のある家も 1 階。地下の図は 1 階より小さいことがある）
   const o1 = groundFloorOf({ floors })?.outline.flat() ?? [];
+  const originShift = { x: 0, y: 0 };
   if (o1.length) {
     const dx = -Math.min(...o1.map((p) => p.x));
     const dy = -Math.min(...o1.map((p) => p.y));
+    originShift.x = dx;
+    originShift.y = dy;
     for (const f of floors) translateFloor(f, dx, dy);
     if (site) translateSite(site, dx, dy);
     if (moduleInfo) translateModule(moduleInfo, dx, dy);
@@ -7364,7 +7368,12 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
     const rel = floorAlignRel(floors.find((f) => f.level === c.level - 1), floors.find((f) => f.level === c.level));
     if (rel) c.rel = rel;
   }
-  return { name, floors, northAngleDeg: north, site: site ?? undefined, module: moduleInfo, thicknesses: [...thicknesses].sort((a, b) => a - b), northDetected: northDeg != null, areaTable, floorPages, maskLevels, alignChecks };
+  // 上の階の平面図に描かれた、下の階の屋根の線（はぜの並び）
+  const planRoofs = readPlanRoofs(floors, (f) => {
+    const p = planOf.get(f);
+    return p ? [...p.segs, ...(p.siteSegs ?? [])] : undefined;
+  }, originShift);
+  return { name, floors, northAngleDeg: north, site: site ?? undefined, module: moduleInfo, thicknesses: [...thicknesses].sort((a, b) => a - b), northDetected: northDeg != null, areaTable, floorPages, maskLevels, alignChecks, planRoofs };
 }
 
 export function translateFloor(f: Floor, dx: number, dy: number) {

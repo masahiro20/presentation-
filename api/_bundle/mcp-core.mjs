@@ -858,6 +858,109 @@ function rectsMinus(rs, holes) {
 	for (const h of holes) cur = cur.flatMap((r) => rectMinus(r, h));
 	return cur;
 }
+/**
+* 重ならない矩形の集まりの輪郭（外周と穴。y 下向きの座標で見た目の時計回り）。屋根の塊を平面に描く線に使う。
+* 矩形の辺を他の矩形の x／y で区切り、隣の矩形と共有する辺を打ち消して、残った辺をつなぐ
+*/
+function rectsOutline(rects) {
+	if (!rects.length) return [];
+	const xs = uniqSorted(rects.flatMap((r) => [r.minX, r.maxX]), .5);
+	const ys = uniqSorted(rects.flatMap((r) => [r.minY, r.maxY]), .5);
+	const near = (axis, v) => axis.reduce((a, b) => Math.abs(b - v) < Math.abs(a - v) ? b : a);
+	const between = (axis, lo, hi) => axis.filter((v) => v >= lo - .5 && v <= hi + .5);
+	const edges = /* @__PURE__ */ new Map();
+	const key = (a, b) => `${a.x},${a.y}>${b.x},${b.y}`;
+	const put = (a, b) => {
+		const rev = key(b, a);
+		if (edges.has(rev)) edges.delete(rev);
+		else edges.set(key(a, b), {
+			a,
+			b
+		});
+	};
+	for (const r0 of rects) {
+		const r = {
+			minX: near(xs, r0.minX),
+			maxX: near(xs, r0.maxX),
+			minY: near(ys, r0.minY),
+			maxY: near(ys, r0.maxY)
+		};
+		if (r.maxX <= r.minX || r.maxY <= r.minY) continue;
+		const cx = between(xs, r.minX, r.maxX);
+		const cy = between(ys, r.minY, r.maxY);
+		for (let i = 0; i + 1 < cx.length; i++) {
+			put({
+				x: cx[i],
+				y: r.minY
+			}, {
+				x: cx[i + 1],
+				y: r.minY
+			});
+			put({
+				x: cx[i + 1],
+				y: r.maxY
+			}, {
+				x: cx[i],
+				y: r.maxY
+			});
+		}
+		for (let j = 0; j + 1 < cy.length; j++) {
+			put({
+				x: r.maxX,
+				y: cy[j]
+			}, {
+				x: r.maxX,
+				y: cy[j + 1]
+			});
+			put({
+				x: r.minX,
+				y: cy[j + 1]
+			}, {
+				x: r.minX,
+				y: cy[j]
+			});
+		}
+	}
+	const byStart = /* @__PURE__ */ new Map();
+	for (const e of edges.values()) {
+		const k = `${e.a.x},${e.a.y}`;
+		const list = byStart.get(k);
+		if (list) list.push(e);
+		else byStart.set(k, [e]);
+	}
+	const used = /* @__PURE__ */ new Set();
+	const loops = [];
+	for (const e0 of edges.values()) {
+		if (used.has(e0)) continue;
+		const loop = [];
+		let e = e0;
+		while (e && !used.has(e)) {
+			used.add(e);
+			loop.push(e.a);
+			const cand = (byStart.get(`${e.b.x},${e.b.y}`) ?? []).filter((n) => !used.has(n));
+			if (cand.length <= 1) e = cand[0];
+			else {
+				const d = {
+					x: e.b.x - e.a.x,
+					y: e.b.y - e.a.y
+				};
+				const turn = (n) => d.x * (n.b.y - n.a.y) - d.y * (n.b.x - n.a.x);
+				e = cand.sort((p, q) => turn(q) - turn(p))[0];
+			}
+		}
+		if (loop.length >= 4) {
+			const out = [];
+			for (let i = 0; i < loop.length; i++) {
+				const p = loop[(i + loop.length - 1) % loop.length];
+				const c = loop[i];
+				const n = loop[(i + 1) % loop.length];
+				if (Math.abs((c.x - p.x) * (n.y - c.y) - (c.y - p.y) * (n.x - c.x)) > 1e-6) out.push(c);
+			}
+			if (out.length >= 3) loops.push(out);
+		}
+	}
+	return loops;
+}
 /** 多角形内の最大の軸平行矩形（家具配置用、座標圧縮で近似） */
 function largestInnerRect(poly, tol = 5) {
 	const rects = maximalRectCover([poly], tol);
@@ -2244,7 +2347,7 @@ function stairDrawing(st, riseMm, opts = {}) {
 //#region src/core/stairPlan.ts
 var RISER_MAX = 230;
 var area = (r) => Math.max(0, r.maxX - r.minX) * Math.max(0, r.maxY - r.minY);
-var overlap = (a, b) => {
+var overlap$1 = (a, b) => {
 	const ix = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
 	const iy = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY);
 	return ix > 0 && iy > 0 ? ix * iy / Math.max(1, Math.min(area(a), area(b))) : 0;
@@ -2766,10 +2869,10 @@ function planStairs(model) {
 		}));
 		const noEvidence = globalThis.__NO_STAIR_FLIP_EVIDENCE === true;
 		const linked = lows.length + downs.length > 0;
-		const flipLow = bottom ? lo.stairs.filter((s) => !s.goesUp && !ups.some((q) => overlap(q, s) >= .2)) : [];
-		const flipTop = top ? up.stairs.filter((s) => s.goesUp && !downs.some((q) => overlap(q.s, s) >= .2)) : [];
-		const lowOk = (s) => noEvidence || up.stairs.some((q) => overlap(q, s) >= .2) || stairSpaceShare(up, s, true) >= .5;
-		const topOk = (s) => noEvidence || lo.stairs.some((q) => overlap(q, s) >= .2) || stairSpaceShare(lo, s, false) >= .5;
+		const flipLow = bottom ? lo.stairs.filter((s) => !s.goesUp && !ups.some((q) => overlap$1(q, s) >= .2)) : [];
+		const flipTop = top ? up.stairs.filter((s) => s.goesUp && !downs.some((q) => overlap$1(q.s, s) >= .2)) : [];
+		const lowOk = (s) => noEvidence || up.stairs.some((q) => overlap$1(q, s) >= .2) || stairSpaceShare(up, s, true) >= .5;
+		const topOk = (s) => noEvidence || lo.stairs.some((q) => overlap$1(q, s) >= .2) || stairSpaceShare(lo, s, false) >= .5;
 		const sure = /* @__PURE__ */ new Set([...flipLow.filter(lowOk), ...flipTop.filter(topOk)]);
 		if (!linked && !sure.size) {
 			const only = [...flipLow, ...flipTop].sort((a, b) => area(b) - area(a))[0];
@@ -2809,7 +2912,7 @@ function planStairs(model) {
 			let mate = null;
 			let best = .2;
 			for (const u of up.stairs) {
-				const ov = overlap(L.s, u);
+				const ov = overlap$1(L.s, u);
 				if (ov >= best) {
 					best = ov;
 					mate = u;
@@ -2830,8 +2933,8 @@ function planStairs(model) {
 			});
 		}
 		for (const U of downs) {
-			if (lows.some((L) => overlap(L.s, U.s) >= .2)) continue;
-			const under = lo.stairs.find((q) => overlap(q, U.s) >= .2) ?? null;
+			if (lows.some((L) => overlap$1(L.s, U.s) >= .2)) continue;
+			const under = lo.stairs.find((q) => overlap$1(q, U.s) >= .2) ?? null;
 			const b = U.flipped ? {
 				...U.s,
 				goesUp: true
@@ -17355,7 +17458,7 @@ var KIND_JA$1 = {
 	flat: "陸屋根"
 };
 /** 図面の辺（上下左右）の方位（真北が図面の上から時計回りに northDeg） */
-function compassOf(side, northDeg) {
+function compassOf$1(side, northDeg) {
 	const a = northDeg * Math.PI / 180;
 	const nv = {
 		x: Math.sin(a),
@@ -17393,12 +17496,575 @@ function describeRoofHints(hints, northDeg) {
 		const size = `${((h.bbox.maxX - h.bbox.minX) / 1e3).toFixed(1)} × ${((h.bbox.maxY - h.bbox.minY) / 1e3).toFixed(1)} m`;
 		const name = h.isTop ? `${h.level}階の屋根` : `${h.level}階の下屋（${size}）`;
 		const detail = [
-			h.kind === "shed" && h.high ? `${compassOf(h.high, northDeg)}が高い` : "",
+			h.kind === "shed" && h.high ? `${compassOf$1(h.high, northDeg)}が高い` : "",
 			h.kind === "gable" && h.ridge ? `棟は図面の${h.ridge === "x" ? "左右" : "上下"}` : "",
 			`${h.pitch} 寸`
 		].filter(Boolean).join("・");
 		return `${name} ${KIND_JA$1[h.kind]}（${detail}・${h.facings.map((f) => FACING_JA[f]).join("")}面）`;
 	}).join("／");
+}
+//#endregion
+//#region src/core/roofFootprint.ts
+var uniq = (vals, tol) => {
+	const s = vals.slice().sort((a, b) => a - b);
+	const out = [];
+	for (const v of s) if (!out.length || v - out[out.length - 1] > tol) out.push(v);
+	return out;
+};
+/** 四角形の集まり（重なってよい）を、座標を圧縮した升目に塗って、重ならない四角形にまとめ直す。skip の升目は塗らない */
+function unionRects(rects, skip) {
+	const X = uniq(rects.flatMap((r) => [r.minX, r.maxX]), .5);
+	const Y = uniq(rects.flatMap((r) => [r.minY, r.maxY]), .5);
+	const nx = X.length - 1;
+	const ny = Y.length - 1;
+	if (nx <= 0 || ny <= 0) return [];
+	const m = new Uint8Array(nx * ny);
+	const idx = (axis, v) => {
+		let best = 0;
+		for (let i = 1; i < axis.length; i++) if (Math.abs(axis[i] - v) < Math.abs(axis[best] - v)) best = i;
+		return best;
+	};
+	for (const r of rects) {
+		const i0 = idx(X, r.minX);
+		const i1 = idx(X, r.maxX);
+		const j0 = idx(Y, r.minY);
+		const j1 = idx(Y, r.maxY);
+		for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) m[j * nx + i] = 1;
+	}
+	if (skip) {
+		for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (m[j * nx + i] && skip((X[i] + X[i + 1]) / 2, (Y[j] + Y[j + 1]) / 2)) m[j * nx + i] = 0;
+	}
+	const runs = [];
+	for (let j = 0; j < ny; j++) {
+		let i = 0;
+		while (i < nx) {
+			if (!m[j * nx + i]) {
+				i++;
+				continue;
+			}
+			let k = i;
+			while (k + 1 < nx && m[j * nx + k + 1]) k++;
+			const prev = runs.find((r) => r.j1 === j - 1 && r.i0 === i && r.i1 === k);
+			if (prev) prev.j1 = j;
+			else runs.push({
+				j0: j,
+				j1: j,
+				i0: i,
+				i1: k
+			});
+			i = k + 1;
+		}
+	}
+	return runs.map((r) => ({
+		minX: X[r.i0],
+		maxX: X[r.i1 + 1],
+		minY: Y[r.j0],
+		maxY: Y[r.j1 + 1]
+	}));
+}
+/** 輪の集まりを、外周とその中の穴の組に分ける（入れ子の深さが偶数 = 外周） */
+function groupLoops(loops) {
+	const inside = (p, l) => insideLoops$1(p, [l]);
+	const probe = (l) => ({
+		x: (l[0].x + l[1].x) / 2,
+		y: (l[0].y + l[1].y) / 2
+	});
+	const depth = loops.map((l, i) => loops.filter((m, k) => k !== i && inside(probe(l), m)).length);
+	const out = [];
+	loops.forEach((l, i) => {
+		if (depth[i] % 2 === 0) out.push({
+			outer: l,
+			holes: []
+		});
+	});
+	loops.forEach((l, i) => {
+		if (depth[i] % 2 === 0) return;
+		let best = -1;
+		loops.forEach((m, k) => {
+			if (k === i || depth[k] % 2 !== 0 || !inside(probe(l), m)) return;
+			if (best < 0 || depth[k] > depth[best]) best = k;
+		});
+		const g = out.find((x) => x.outer === loops[best]);
+		if (g) g.holes.push(l);
+	});
+	return out;
+}
+//#endregion
+//#region src/parser/planRoof.ts
+/** 重なる・つながる区間をまとめる */
+var mergeSpans = (spans, gap) => {
+	const s = spans.slice().sort((a, b) => a[0] - b[0]);
+	const out = [];
+	for (const [lo, hi] of s) {
+		const last = out[out.length - 1];
+		if (last && lo <= last[1] + gap) last[1] = Math.max(last[1], hi);
+		else out.push([lo, hi]);
+	}
+	return out;
+};
+var overlap = (a, b) => Math.min(a[1], b[1]) - Math.max(a[0], b[0]);
+/** a から b の区間を引いた残り */
+var minus = (a, bs) => {
+	let rest = [a];
+	for (const b of bs) rest = rest.flatMap(([lo, hi]) => b[1] <= lo || b[0] >= hi ? [[lo, hi]] : [[lo, Math.min(hi, b[0])], [Math.max(lo, b[1]), hi]]).filter(([lo, hi]) => hi - lo > 1);
+	return rest;
+};
+var bboxOfLoops$1 = (loops) => {
+	const pts = loops.flat();
+	return {
+		minX: Math.min(...pts.map((p) => p.x)),
+		maxX: Math.max(...pts.map((p) => p.x)),
+		minY: Math.min(...pts.map((p) => p.y)),
+		maxY: Math.max(...pts.map((p) => p.y))
+	};
+};
+/** はぜの間隔として読む範囲（mm）: 立平 333 前後〜瓦棒 455 前後。デッキの板（〜150）・階段の段（〜260）・タイル 600 角は入らない */
+var PITCH_MIN = 280;
+var PITCH_MAX = 520;
+/** はぜの線と読む最小の本数 */
+var MIN_LINES = 6;
+/**
+* 細い平行線の集まりから、等間隔の並び（はぜ）を探す。lines は同じ向きの線（位置 c・範囲 lo〜hi）。
+* 2 本ひと組で描くはぜ（10mm ほど離れた 2 本線）は 1 本にまとめる。返り値: 位置ごとの区間（位置の順）と間隔
+*/
+function findSeams(lines) {
+	const sorted = lines.slice().sort((a, b) => a.c - b.c);
+	const groups = [];
+	for (const l of sorted) {
+		const g = groups.find((q) => l.c - q.c / q.n <= 30 && overlap([q.lo, q.hi], [l.lo, l.hi]) >= Math.min(q.hi - q.lo, l.hi - l.lo) * .5);
+		if (g) {
+			g.c += l.c;
+			g.n++;
+			g.lo = Math.min(g.lo, l.lo);
+			g.hi = Math.max(g.hi, l.hi);
+		} else groups.push({
+			c: l.c,
+			n: 1,
+			lo: l.lo,
+			hi: l.hi
+		});
+	}
+	const gs = groups.map((g) => ({
+		c: g.c / g.n,
+		lo: g.lo,
+		hi: g.hi
+	})).sort((a, b) => a.c - b.c);
+	if (gs.length < MIN_LINES) return null;
+	const gaps = [];
+	for (let i = 0; i < gs.length; i++) for (let j = i + 1; j < gs.length && gs[j].c - gs[i].c <= PITCH_MAX; j++) {
+		const d = gs[j].c - gs[i].c;
+		if (d >= PITCH_MIN && overlap([gs[i].lo, gs[i].hi], [gs[j].lo, gs[j].hi]) > 300) gaps.push(d);
+	}
+	if (gaps.length < 5) return null;
+	let pitch = 0;
+	let votes = 0;
+	for (const d of gaps) {
+		const v = gaps.filter((q) => Math.abs(q - d) <= Math.max(6, d * .02)).length;
+		if (v > votes) {
+			votes = v;
+			pitch = d;
+		}
+	}
+	if (votes < 5) return null;
+	const same = gaps.filter((q) => Math.abs(q - pitch) <= Math.max(6, pitch * .02));
+	pitch = same.reduce((s, q) => s + q, 0) / same.length;
+	const tol = Math.max(8, pitch * .025);
+	const len = gs.map(() => 1);
+	const prev = gs.map(() => -1);
+	for (let i = 0; i < gs.length; i++) for (let j = 0; j < i; j++) {
+		const d = gs[i].c - gs[j].c;
+		if ((Math.abs(d - pitch) <= tol || Math.abs(d - 2 * pitch) <= tol * 2) && len[j] + 1 > len[i]) {
+			len[i] = len[j] + 1;
+			prev[i] = j;
+		}
+	}
+	let end = 0;
+	for (let i = 1; i < gs.length; i++) if (len[i] > len[end]) end = i;
+	if (len[end] < MIN_LINES) return null;
+	const chain = [];
+	for (let i = end; i >= 0; i = prev[i]) chain.unshift(i);
+	let between = 0;
+	for (let k = 0; k + 1 < chain.length; k++) {
+		const a = gs[chain[k]];
+		const b = gs[chain[k + 1]];
+		if (gs.some((g) => g.c > a.c + 30 && g.c < b.c - 30 && overlap([g.lo, g.hi], [a.lo, a.hi]) > 300 && overlap([g.lo, g.hi], [b.lo, b.hi]) > 300)) between++;
+	}
+	if (between > (chain.length - 1) * .2) return null;
+	const used = new Set(chain);
+	const seams = chain.map((i) => {
+		const spans = [[gs[i].lo, gs[i].hi]];
+		gs.forEach((g, k) => {
+			if (!used.has(k) && Math.abs(g.c - gs[i].c) <= 4 && g.hi - g.lo >= 600) {
+				used.add(k);
+				spans.push([g.lo, g.hi]);
+			}
+		});
+		return {
+			c: gs[i].c,
+			spans: mergeSpans(spans, 60)
+		};
+	});
+	const rest = gs.filter((_, k) => !used.has(k)).map((g) => ({
+		c: g.c,
+		lo: g.lo,
+		hi: g.hi
+	}));
+	return {
+		seams,
+		pitch,
+		rest
+	};
+}
+/**
+* はぜの列から屋根の範囲（四角形の集まり。向きは「はぜに直交する向き = c、沿う向き = s」）。
+* 隣り合うはぜの両方がある区間は屋根。片方だけの区間は、間に屋根の端の線があればそこまで、上の階の中なら隣のはぜまで。
+* いちばん外のはぜの外は、1 間隔以内に屋根の端の線があればそこまで
+*/
+function seamRegion(seams, pitch, edges, inUpper) {
+	const out = [];
+	const edgeBetween = (cLo, cHi, span) => edges.find((e) => e.c > cLo + 5 && e.c < cHi - 5 && overlap([e.lo, e.hi], span) >= (span[1] - span[0]) * .7);
+	for (let i = 0; i + 1 < seams.length; i++) {
+		const a = seams[i];
+		const b = seams[i + 1];
+		const both = [];
+		for (const p of a.spans) for (const q of b.spans) if (overlap(p, q) > 1) both.push([Math.max(p[0], q[0]), Math.min(p[1], q[1])]);
+		for (const [s0, s1] of both) out.push({
+			c0: a.c,
+			c1: b.c,
+			s0,
+			s1
+		});
+		for (const [me, other, fromA] of [[
+			a,
+			b,
+			true
+		], [
+			b,
+			a,
+			false
+		]]) for (const sp of me.spans) for (const part of minus(sp, other.spans)) {
+			if (part[1] - part[0] < 100) continue;
+			const e = edgeBetween(a.c, b.c, part);
+			if (e) out.push(fromA ? {
+				c0: a.c,
+				c1: e.c,
+				s0: part[0],
+				s1: part[1]
+			} : {
+				c0: e.c,
+				c1: b.c,
+				s0: part[0],
+				s1: part[1]
+			});
+			else if (inUpper((a.c + b.c) / 2, (part[0] + part[1]) / 2)) out.push({
+				c0: a.c,
+				c1: b.c,
+				s0: part[0],
+				s1: part[1]
+			});
+		}
+	}
+	const first = seams[0];
+	const last = seams[seams.length - 1];
+	for (const sp of first.spans) {
+		const e = edges.filter((q) => q.c < first.c - 5 && q.c >= first.c - pitch - 8 && overlap([q.lo, q.hi], sp) >= (sp[1] - sp[0]) * .7).sort((p, q) => p.c - q.c)[0];
+		if (e) out.push({
+			c0: e.c,
+			c1: first.c,
+			s0: sp[0],
+			s1: sp[1]
+		});
+	}
+	for (const sp of last.spans) {
+		const e = edges.filter((q) => q.c > last.c + 5 && q.c <= last.c + pitch + 8 && overlap([q.lo, q.hi], sp) >= (sp[1] - sp[0]) * .7).sort((p, q) => q.c - p.c)[0];
+		if (e) out.push({
+			c0: last.c,
+			c1: e.c,
+			s0: sp[0],
+			s1: sp[1]
+		});
+	}
+	return out;
+}
+/**
+* 各階の平面図（モデル座標に直した線）から、1 つ下の階の屋根の線を読む。
+* segsOf(f) = 階 f の図の線（図の座標）、shift = 図の座標 → モデル座標のずらし量
+*/
+function readPlanRoofs(floors, segsOf, shift = {
+	x: 0,
+	y: 0
+}) {
+	if (globalThis.__NO_PLAN_ROOF) return [];
+	const out = [];
+	const sorted = [...floors].sort((a, b) => a.level - b.level);
+	for (let k = 1; k < sorted.length; k++) {
+		const up = sorted[k];
+		const low = sorted[k - 1];
+		const segs = segsOf(up);
+		const U = roofLoops(up);
+		const Lw = roofLoops(low);
+		if (!segs?.length || !U.length || !Lw.length) continue;
+		const lb = bboxOfLoops$1([...Lw, ...U]);
+		const win = {
+			minX: lb.minX - 2500,
+			maxX: lb.maxX + 2500,
+			minY: lb.minY - 2500,
+			maxY: lb.maxY + 2500
+		};
+		const inWin = (p) => p.x >= win.minX && p.x <= win.maxX && p.y >= win.minY && p.y <= win.maxY;
+		const H = [];
+		const V = [];
+		for (const s0 of segs) {
+			if (s0.dashed || s0.source !== "stroke" || s0.width > .3) continue;
+			const a = {
+				x: s0.a.x + shift.x,
+				y: s0.a.y + shift.y
+			};
+			const b = {
+				x: s0.b.x + shift.x,
+				y: s0.b.y + shift.y
+			};
+			if (!inWin(a) || !inWin(b)) continue;
+			if (Math.hypot(b.x - a.x, b.y - a.y) < 600) continue;
+			const mid = {
+				x: (a.x + b.x) / 2,
+				y: (a.y + b.y) / 2
+			};
+			if (Math.abs(a.y - b.y) < 2) {
+				if (insideLoops$1({
+					x: mid.x,
+					y: mid.y + 40
+				}, U) && insideLoops$1({
+					x: mid.x,
+					y: mid.y - 40
+				}, U)) continue;
+				H.push({
+					c: (a.y + b.y) / 2,
+					lo: Math.min(a.x, b.x),
+					hi: Math.max(a.x, b.x)
+				});
+			} else if (Math.abs(a.x - b.x) < 2) {
+				if (insideLoops$1({
+					x: mid.x + 40,
+					y: mid.y
+				}, U) && insideLoops$1({
+					x: mid.x - 40,
+					y: mid.y
+				}, U)) continue;
+				V.push({
+					c: (a.x + b.x) / 2,
+					lo: Math.min(a.y, b.y),
+					hi: Math.max(a.y, b.y)
+				});
+			}
+		}
+		const dbg = globalThis.__DBG_PLAN_ROOF;
+		dbg?.({
+			level: up.level,
+			H,
+			V
+		});
+		const fh = findSeams(H);
+		const fv = findSeams(V);
+		if (!fh === !fv) continue;
+		const seamAxis = fh ? "x" : "y";
+		const f = fh ?? fv;
+		const edges = f.rest;
+		const toXY = (c, s) => seamAxis === "x" ? {
+			x: s,
+			y: c
+		} : {
+			x: c,
+			y: s
+		};
+		const region = seamRegion(f.seams, f.pitch, edges, (c, s) => insideLoops$1(toXY(c, s), U));
+		dbg?.({
+			seamAxis,
+			pitch: f.pitch,
+			seams: f.seams,
+			edges,
+			region
+		});
+		if (!region.length) continue;
+		let rects = region.map((r) => seamAxis === "x" ? {
+			minX: r.s0,
+			maxX: r.s1,
+			minY: r.c0,
+			maxY: r.c1
+		} : {
+			minX: r.c0,
+			maxX: r.c1,
+			minY: r.s0,
+			maxY: r.s1
+		});
+		const lowOnly = (p) => insideLoops$1(p, Lw) && !insideLoops$1(p, U);
+		let areaAll = 0;
+		let areaOn = 0;
+		for (const r of unionRects(rects)) {
+			const nx = Math.max(1, Math.round((r.maxX - r.minX) / 300));
+			const ny = Math.max(1, Math.round((r.maxY - r.minY) / 300));
+			const cell = (r.maxX - r.minX) / nx * ((r.maxY - r.minY) / ny);
+			for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+				const p = {
+					x: r.minX + (r.maxX - r.minX) * (i + .5) / nx,
+					y: r.minY + (r.maxY - r.minY) * (j + .5) / ny
+				};
+				if (insideLoops$1(p, U)) continue;
+				areaAll += cell;
+				if (lowOnly(p)) areaOn += cell;
+			}
+		}
+		if (areaOn < 2e6 || areaOn < areaAll * .4) continue;
+		const lx = [...new Set(Lw.flat().map((p) => Math.round(p.x)))];
+		const ly = [...new Set(Lw.flat().map((p) => Math.round(p.y)))];
+		const snapLo = (v, axis) => {
+			const t = axis.filter((q) => v - q > 0 && v - q <= 250).sort((p, q) => p - q)[0];
+			return t != null ? t - 95 : v;
+		};
+		const snapHi = (v, axis) => {
+			const t = axis.filter((q) => q - v > 0 && q - v <= 250).sort((p, q) => q - p)[0];
+			return t != null ? t + 95 : v;
+		};
+		rects = rects.map((r) => ({
+			minX: snapLo(r.minX, lx),
+			maxX: snapHi(r.maxX, lx),
+			minY: snapLo(r.minY, ly),
+			maxY: snapHi(r.maxY, ly)
+		}));
+		const loops = rectsOutline(unionRects([...rects, ...polygonToRects(U)]));
+		const ub = bboxOfLoops$1(U);
+		for (const g of groupLoops(loops)) {
+			if (g.holes.some((h) => Math.abs(polygonArea$2(h)) > 1e6) || Math.abs(polygonArea$2(g.outer)) < 4e6) continue;
+			if (!rects.some((r) => insideLoops$1({
+				x: (r.minX + r.maxX) / 2,
+				y: (r.minY + r.maxY) / 2
+			}, [g.outer]))) continue;
+			out.push({
+				level: low.level,
+				fromLevel: up.level,
+				loop: g.outer.map((p) => ({
+					x: Math.round(p.x),
+					y: Math.round(p.y)
+				})),
+				seam: seamAxis,
+				pitch: Math.round(f.pitch),
+				lines: f.seams.length,
+				anchor: {
+					x: ub.minX,
+					y: ub.minY
+				}
+			});
+		}
+	}
+	return out;
+}
+/** 図面の辺（上下左右）の方位（真北が図面の上から時計回りに northDeg） */
+function compassOf(side, northDeg) {
+	const a = northDeg * Math.PI / 180;
+	const nv = {
+		x: Math.sin(a),
+		y: -Math.cos(a)
+	};
+	const ev = {
+		x: -nv.y,
+		y: nv.x
+	};
+	const sv = {
+		n: {
+			x: 0,
+			y: -1
+		},
+		s: {
+			x: 0,
+			y: 1
+		},
+		e: {
+			x: 1,
+			y: 0
+		},
+		w: {
+			x: -1,
+			y: 0
+		}
+	}[side];
+	const dn = sv.x * nv.x + sv.y * nv.y;
+	const de = sv.x * ev.x + sv.y * ev.y;
+	return Math.abs(dn) >= Math.abs(de) ? dn > 0 ? "北" : "南" : de > 0 ? "東" : "西";
+}
+/**
+* 読んだ屋根の線を、屋根の手直し（RoofPatch。source = 'plan'、loop = 軒先の外形）として入れる。
+* 高い側は、はぜの向きで上の階のある側。立面図から読んだ同じ下屋の掛け方があれば、その高い側（同じ軸のとき）と勾配を使う。
+* 手で描いた屋根がすでにある階は触らない。返り値: 入れた数と、読み込み結果に出す文
+*/
+function applyPlanRoofs(model, roofs, northDeg) {
+	const keep = (model.roofPatches ?? []).filter((p) => p.source !== "plan");
+	const added = [];
+	const notes = [];
+	for (const r of roofs) {
+		const up = model.floors.find((f) => f.level === r.fromLevel);
+		const low = model.floors.find((f) => f.level === r.level);
+		if (!up || !low) continue;
+		if (keep.some((p) => p.level === r.level && (p.loop || p.rect))) continue;
+		const U = roofLoops(up);
+		if (!U.length) continue;
+		const ub = bboxOfLoops$1(U);
+		const dx = ub.minX - r.anchor.x;
+		const dy = ub.minY - r.anchor.y;
+		const loop = r.loop.map((p) => ({
+			x: p.x + dx,
+			y: p.y + dy
+		}));
+		const b = bboxOfLoops$1([loop]);
+		const d = r.seam === "x" ? (ub.minX + ub.maxX) / 2 - (b.minX + b.maxX) / 2 : (ub.minY + ub.maxY) / 2 - (b.minY + b.maxY) / 2;
+		const elev = keep.find((p) => p.level === r.level && p.source === "elevation" && p.kind === "shed" && insideLoops$1(p.at, [loop]));
+		const sameAxis = (h) => !!h && (r.seam === "x" ? h === "e" || h === "w" : h === "n" || h === "s");
+		let high = sameAxis(elev?.high) ? elev.high : void 0;
+		if (!high && Math.abs(d) >= 300) high = r.seam === "x" ? d > 0 ? "e" : "w" : d > 0 ? "s" : "n";
+		if (!high) {
+			notes.push(`${r.fromLevel}階の平面図に${r.level}階の屋根の線（はぜ ${r.lines} 本）がありますが、流れの向きを決められないため、屋根は今までどおりの推定です（3D・方眼の「屋根」の道具で直せます）`);
+			continue;
+		}
+		const at = (() => {
+			const cx = (b.minX + b.maxX) / 2;
+			const cy = (b.minY + b.maxY) / 2;
+			for (const p of loop) {
+				const L = Math.hypot(cx - p.x, cy - p.y) || 1;
+				const q = {
+					x: p.x + (cx - p.x) / L * 400,
+					y: p.y + (cy - p.y) / L * 400
+				};
+				if (insideLoops$1(q, [loop]) && !insideLoops$1(q, U)) return {
+					x: Math.round(q.x),
+					y: Math.round(q.y)
+				};
+			}
+			return {
+				x: Math.round(cx),
+				y: Math.round(cy)
+			};
+		})();
+		added.push({
+			id: `P${r.level}-${added.length + 1}`,
+			level: r.level,
+			at,
+			loop,
+			kind: "shed",
+			high,
+			...elev?.pitch != null ? { pitch: elev.pitch } : {},
+			source: "plan"
+		});
+		const size = `${((b.maxX - b.minX) / 1e3).toFixed(1)} × ${((b.maxY - b.minY) / 1e3).toFixed(1)} m`;
+		notes.push(`${r.fromLevel}階の平面図に描かれた屋根の線（はぜ ${r.lines} 本・間隔 ${r.pitch}mm）から、${r.level}階の屋根の範囲（${size}）と流れの向きを読みました（${compassOf(high, northDeg)}が高い片流れ。高い側は${sameAxis(elev?.high) ? "立面図から" : "上の階のある側と見ています"}）。勾配は${elev?.pitch != null ? "立面図の値" : "平面図に無いので推定"}です（3D・方眼の「屋根」の道具で直せます）`);
+	}
+	if (added.length || keep.length !== (model.roofPatches ?? []).length) {
+		const next = [...keep, ...added];
+		if (next.length) model.roofPatches = next;
+		else delete model.roofPatches;
+	}
+	return {
+		added: added.length,
+		notes
+	};
 }
 //#endregion
 //#region src/parser/pageMap.ts
@@ -38384,9 +39050,15 @@ function assembleModel(pages, name, warnings, opts = {}) {
 	warnings.push(...settleWindowHeights(floors).notes);
 	for (const f of floors) smoothArcWalls(f);
 	const o1 = groundFloorOf({ floors })?.outline.flat() ?? [];
+	const originShift = {
+		x: 0,
+		y: 0
+	};
 	if (o1.length) {
 		const dx = -Math.min(...o1.map((p) => p.x));
 		const dy = -Math.min(...o1.map((p) => p.y));
+		originShift.x = dx;
+		originShift.y = dy;
 		for (const f of floors) translateFloor(f, dx, dy);
 		if (site) translateSite(site, dx, dy);
 		if (moduleInfo) translateModule(moduleInfo, dx, dy);
@@ -38412,6 +39084,10 @@ function assembleModel(pages, name, warnings, opts = {}) {
 		const rel = floorAlignRel(floors.find((f) => f.level === c.level - 1), floors.find((f) => f.level === c.level));
 		if (rel) c.rel = rel;
 	}
+	const planRoofs = readPlanRoofs(floors, (f) => {
+		const p = planOf.get(f);
+		return p ? [...p.segs, ...p.siteSegs ?? []] : void 0;
+	}, originShift);
 	return {
 		name,
 		floors,
@@ -38423,7 +39099,8 @@ function assembleModel(pages, name, warnings, opts = {}) {
 		areaTable,
 		floorPages,
 		maskLevels,
-		alignChecks
+		alignChecks,
+		planRoofs
 	};
 }
 function translateFloor(f, dx, dy) {
@@ -39321,6 +39998,11 @@ function modelFromVectorsOnce(pages, opts, detail) {
 	} catch (e) {
 		warnings.push(`立面図の屋根を読めませんでした（${e.message}）`);
 	}
+	try {
+		if (res.planRoofs.length) warnings.push(...applyPlanRoofs(roofHolder, res.planRoofs, res.northAngleDeg).notes);
+	} catch (e) {
+		warnings.push(`平面図の屋根の線を読めませんでした（${e.message}）`);
+	}
 	const pageMap = buildPageMap(pages, res.floorPages, views, elevationWindows, !!elev);
 	let finishTable;
 	try {
@@ -39336,7 +40018,7 @@ function modelFromVectorsOnce(pages, opts, detail) {
 			if (info) info.used = [info.used, "外部仕上表"].filter(Boolean).join("・");
 		}
 	} catch {}
-	const { thicknesses, areaTable, floorPages: _fp, maskLevels, alignChecks, ...model } = res;
+	const { thicknesses, areaTable, floorPages: _fp, maskLevels, alignChecks, planRoofs: _pr, ...model } = res;
 	const built = {
 		...model,
 		...heights ? { heights } : {},

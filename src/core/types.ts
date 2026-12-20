@@ -724,8 +724,11 @@ export interface RoofPatch {
   omit?: boolean;
   /** 足した屋根の軒の高さ（その階の床からの mm）。省略 = その階の壁の天端 */
   topMm?: number;
-  /** 立面図の屋根の線から読んで入れた掛け方（手で直すと外れる。立面図を読み直すと入れ直す） */
-  source?: 'elevation';
+  /**
+   * 図面から読んで入れた掛け方（手で直すと外れる。読み直すと入れ直す）。
+   * elevation = 立面図の屋根の線、plan = 上の階の平面図に描かれた下の階の屋根の線（loop = 軒先の線そのもの）
+   */
+  source?: 'elevation' | 'plan';
 }
 
 /**

@@ -1495,8 +1495,8 @@ function sourcesCard(model: BuildingModel, act: { addElevation: () => void; add3
   if (!hasElevPage && hs?.source !== 'elevation' && hs?.source !== '3d')
     next.push(item('立面図を足す', '窓の高さ・床の高さ・屋根の形（片流れの向き・切妻・寄棟）と勾配が図面どおりになり、上下階の重ね位置のずれや縮尺の間違いも立面図で見つけて直します。外部仕上表があれば外観の仕上げも。', '立面図の PDF を足す', act.addElevation));
   if (hs?.source !== '3d') {
-    // 屋根を手で直してある家（立面図から読んだ掛け方は数えない）
-    const complex = model.floors.length >= 3 || model.floors.some((f) => f.rooms.some((r) => r.floorOffset)) || (model.roofPatches ?? []).some((p) => p.source !== 'elevation');
+    // 屋根を手で直してある家（図面から読んだ掛け方は数えない）
+    const complex = model.floors.length >= 3 || model.floors.some((f) => f.rooms.some((r) => r.floorOffset)) || (model.roofPatches ?? []).some((p) => !p.source);
     next.push(item('3D データ（ARCHITREND の 3DS）', `${complex ? 'この家は形が込み入っているので、' : ''}屋根の形・窓の高さまで設計どおりの外観になります（ZERO の 3D 画面から 3DS で書き出したファイル）。`, '3DS を入れる', act.add3d));
   }
   let score: number | null = null;

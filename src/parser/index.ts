@@ -11,6 +11,7 @@ import { settleThinWalls, thinWallNotes } from './thinLines';
 import { readElevationHeights, applyElevationHeights, type ElevationHeights } from './elevationText';
 import { readElevationViews, applyElevationWindows, floorShiftsFromElevation, planScaleFromElevation, type ElevationView } from './elevationWindows';
 import { applyRoofHints, describeRoofHints, roofHintsFromElevation } from './elevationRoof';
+import { applyPlanRoofs } from './planRoof';
 import { translateFloor, stairIoU } from '../core/floorAlign';
 import { classifyPage, type PageInfo } from './pageMap';
 import { readExteriorFinishTable } from './finishTable';
@@ -435,6 +436,12 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   } catch (e) {
     warnings.push(`立面図の屋根を読めませんでした（${(e as Error).message}）`);
   }
+  // 上の階の平面図に描かれた下の階の屋根の線（はぜの並び）から、下屋の範囲と流れの向き
+  try {
+    if (res.planRoofs.length) warnings.push(...applyPlanRoofs(roofHolder, res.planRoofs, res.northAngleDeg).notes);
+  } catch (e) {
+    warnings.push(`平面図の屋根の線を読めませんでした（${(e as Error).message}）`);
+  }
   const pageMap = buildPageMap(pages, res.floorPages, views, elevationWindows, !!elev);
   // 立面図のページの外部仕上表（屋根・外壁・サッシ・玄関ドアの材料と色）
   let finishTable: BuildingModel['report']['finishTable'];
@@ -450,7 +457,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
     // 仕上表が読めなくても読み取りはそのまま
   }
 
-  const { thicknesses, areaTable, floorPages: _fp, maskLevels, alignChecks, ...model } = res;
+  const { thicknesses, areaTable, floorPages: _fp, maskLevels, alignChecks, planRoofs: _pr, ...model } = res;
   const built: BuildingModel = {
     ...model,
     ...(heights ? { heights } : {}),

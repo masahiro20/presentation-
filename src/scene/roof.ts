@@ -10,8 +10,9 @@ import { insideLoops } from '../core/geometry';
 import { maximalRectCoverMask, type Rect } from '../core/rects';
 import { cellIndex, floorGrid, gridOfLoops, manualLoopsOf, maskComponents, patchFor, patchLoop, roofLoops, type RoofGrid } from '../core/roofGrid';
 import { openCourtyards } from '../core/courtyard';
+import { groupLoops, shedFootprint, strayVertices } from '../core/roofFootprint';
 import { MeshBuilder, type ClipPlane, V } from './meshBuilder';
-import { MM, wallTopOf } from './building';
+import { MM, alignUpperWalls, wallTopOf } from './building';
 import type { ExteriorStyle, RoofType } from '../styles/presets';
 
 type V3 = THREE.Vector3;
@@ -112,9 +113,16 @@ export interface RoofInfo {
   eaveY: number;
 }
 
+/** 屋根を掛ける外形（建物と同じく、上の階の外壁の面を下の階にそろえた形）。__NO_ROOF_OUTLINE で元の外形 */
+function roofOutlineModel(model: BuildingModel): BuildingModel {
+  return (globalThis as { __NO_ROOF_OUTLINE?: boolean }).__NO_ROOF_OUTLINE ? model : alignUpperWalls(model);
+}
+
 export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverride?: RoofType, pitchOverride?: number, clip: ClipPlane | null = null): { mb: MeshBuilder; info: RoofInfo } {
-  // 中庭の真上には屋根を掛けない（外形から中庭の柱を切り取る。core/courtyard.ts）
-  model = openCourtyards(model);
+  // 建物（scene/building）は、上の階の外壁の面を下の階の外壁の面にそろえてから立ち上げる（最大 180mm 動く）。
+  // 屋根も同じ外形で掛ける。元の外形のままだと、動いた壁の上で屋根の端と壁の立ち上がりが壁の面からずれ、壁の天端が棚のように見えていた。
+  // 中庭の真上には屋根を掛けない（外形から中庭の柱を切り取る。core/courtyard.ts）。中庭の覚えは階の形ごとに持つので、そろえたあとにかける
+  model = openCourtyards(roofOutlineModel(model));
   seq = 0;
   const mb = new MeshBuilder();
   // 輪切り（模型）: 切断面より上の屋根は作らない（下屋など低い屋根は残る）
@@ -155,7 +163,16 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
   const north = { x: Math.sin(na), y: -Math.cos(na) };
 
   /** 1 つの範囲（階の外形、または手で描いた範囲）の格子に、塊ごとに屋根を掛ける */
-  const drawComps = (g: RoofGrid, f: BuildingModel['floors'][number], H: number, isTop: boolean, patchOf: (comp: { cells: Set<number> }) => RoofPatch | undefined, defaultKind: RoofKind) => {
+  const drawComps = (
+    g: RoofGrid,
+    f: BuildingModel['floors'][number],
+    H: number,
+    isTop: boolean,
+    patchOf: (comp: { cells: Set<number> }) => RoofPatch | undefined,
+    defaultKind: RoofKind,
+    /** 図面に描かれた屋根の範囲（軒先の線そのもの）に掛けるとき: 壁の立ち上がりは階の外形に沿って立て、軒は足さない */
+    drawn?: { risePolys: Vec2[][] },
+  ) => {
     const { polys, xs, zs, nx, nz, mask, maskUpper } = g;
     if (!polys.length || nx <= 0 || nz <= 0) return;
     const comps = maskComponents(xs, zs, mask);
@@ -306,6 +323,22 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
         // 下屋は 0.5〜1 寸の緩い片流れ。最上階は高い側の壁の立ち上がりが 2.4m を超えない勾配まで（手直しで勾配を決めたときはそのまま）
         const slope = patch?.pitch != null ? patch.pitch / 10 : isTop ? Math.min(cctx.slope, 2.4 / Math.max(0.5, span)) : Math.min(cctx.slope, 0.1);
         const sub: RoofCtx = { ...cctx, slope };
+        // 塊ごとに軒先の外形を 1 つ作り、上面・下面・鼻隠しをその外形から作る（入隅・斜めの角・小さな段でも鼻隠しが切れない）
+        if (!(globalThis as { __NO_ROOF_OUTLINE?: boolean }).__NO_ROOF_OUTLINE) {
+          sub.wallTopY = H;
+          const y = shedRoofComp(sub, g, cmask, H, high, G, {
+            risePolys: drawn?.risePolys ?? polys,
+            sleeves: f.walls.filter((w) => w.exterior && !w.arc).map((w) => ({ a: w.a, b: w.b })),
+            exact: !!drawn,
+            building: floors.flatMap((x) => x.outline),
+          });
+          // 軒先の外形が作れなかった塊（斜めの辺の切り落としが効かず、軒先が外形から大きく外れる）は、元の作り方（四角ごと）で架ける
+          if (y != null) {
+            info.maxY = Math.max(info.maxY, y);
+            if (isTop) info.eaveY = Math.max(info.eaveY, H);
+            continue;
+          }
+        }
         for (const r of comp.rects) {
           const R = { minX: r.minX * MM, maxX: r.maxX * MM, minZ: r.minY * MM, maxZ: r.maxY * MM };
           sub.clips = clipsFor(r);
@@ -344,6 +377,14 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
     if (!loop || p.omit) continue;
     const f = floors.find((x) => x.level === p.level) ?? floors[0];
     const H = p.topMm != null ? (f.elevation + p.topMm) * MM : wallTopOf(model, f) * MM;
+    // 上の階の平面図に描かれた屋根の線から読んだ範囲（source = 'plan'）: 軒先の線そのものなので軒を足さず、
+    // 上の階の中へは掛けず、壁の立ち上がりは階の外形に沿って立てる。柱は図面に無いので立てない
+    if (p.source === 'plan' && !(globalThis as { __NO_ROOF_OUTLINE?: boolean }).__NO_ROOF_OUTLINE) {
+      const k = floors.indexOf(f);
+      const higher = floors.slice(k + 1).map((h) => roofLoops(h));
+      drawComps(gridOfLoops([loop], higher), f, H, false, () => p, p.kind ?? (type === 'flat' ? 'flat' : 'shed'), { risePolys: roofLoops(f) });
+      continue;
+    }
     // 建物の外形の外に出た角には柱を立てる（ポーチ・カーポートの屋根が浮かないように。外形の中の角は壁の上）
     const polys = roofLoops(f);
     const cx = loop.reduce((s, q) => s + q.x, 0) / loop.length;
@@ -365,7 +406,7 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
  * 屋根の塊の一覧（3D の「屋根」の道具用）。buildRoofs と同じ分け方で、塊ごとの実際の掛け方・向きと手直しを返す
  */
 export function roofMasses(model: BuildingModel, style: ExteriorStyle, typeOverride?: RoofType): RoofMass[] {
-  model = openCourtyards(model);
+  model = openCourtyards(roofOutlineModel(model));
   const type = typeOverride ?? style.roof.type;
   const floors = model.floors;
   const na = (model.northAngleDeg * Math.PI) / 180;
@@ -930,6 +971,211 @@ function shedRoofPlane(
     gableBox(ctx, R, c, alongZ ? V(1, 0, 0) : V(0, 0, 1), w1 - w0 + t - boxLen(), h + 0.005);
   }
   return yTop(s0);
+}
+
+/** これ未満の外形の段（mm）は、軒先をまっすぐ通す（壁はそのまま） */
+const EAVE_JOG_MM = 300;
+
+/**
+ * 片流れ屋根を、塊ごとに 1 枚の屋根として架ける。
+ * 軒先の外形（core/roofFootprint: 小さな段をならし、外に面する辺だけ軒を出し、斜めの壁は平行に切り落とす）を 1 つ作り、
+ * 上面・下面はその外形の多角形、鼻隠しは外形の辺ごとに張る（角で切れない・面どうしの継ぎ目が無い）。
+ * 壁の立ち上がり（壁の天端から屋根の下面まで）は、四角形の辺ではなく外形の壁の線に沿って立てる（斜めの壁・袖壁も同じ）
+ */
+function shedRoofComp(
+  ctx: RoofCtx,
+  g: Pick<RoofGrid, 'xs' | 'zs' | 'nx' | 'nz' | 'polys' | 'maskUpper'>,
+  cmask: Uint8Array,
+  H: number,
+  high: RoofHigh,
+  G: Region,
+  o: { risePolys: Vec2[][]; sleeves: { a: Vec2; b: Vec2 }[]; exact: boolean; building: Vec2[][] },
+): number | null {
+  const { mb, slope, eaves: e, verge: gv, T } = ctx;
+  const { xs, zs, nx } = g;
+  const base = H + 0.04 + T;
+  const alongZ = high === 'n' || high === 's';
+  const S = alongZ ? G.maxZ - G.minZ : G.maxX - G.minX;
+  const hiC = high === 'n' ? G.minZ : high === 's' ? G.maxZ : high === 'w' ? G.minX : G.maxX;
+  const sgn = high === 'n' || high === 'w' ? 1 : -1;
+  // 屋根面の高さ（m）: 高い側の壁芯からの距離で下がる
+  const yTop = (x: number, z: number) => base + (S - ((alongZ ? z : x) - hiC) * sgn) * slope;
+  const low: RoofHigh = high === 'n' ? 's' : high === 's' ? 'n' : high === 'w' ? 'e' : 'w';
+  // 外に面する辺の出: 外壁の面より内側で屋根が終わらないよう、壁厚の半分＋15mm を下回らない（図面の軒先の線に掛けるときは線のまま）
+  const minOut = o.exact ? 0 : ctx.wallT / 2 + 0.015;
+  const outOf = (side: RoofHigh) => Math.max(ctx.eavesBy?.[side] ?? (o.exact ? 0 : side === high || side === low ? e : gv), minOut) / MM;
+  const fp = shedFootprint({
+    xs,
+    zs,
+    cmask,
+    maskUpper: g.maskUpper,
+    polys: g.polys,
+    out: { n: outOf('n'), e: outOf('e'), s: outOf('s'), w: outOf('w') },
+    attach: 0,
+    inner: minOut / MM,
+    jog: o.exact ? 0 : EAVE_JOG_MM,
+    diagOff: Math.max(o.exact ? 0 : e, minOut) / MM,
+    sleeves: o.sleeves,
+    sleeveHalf: ctx.wallT / MM / 2,
+  });
+  if (!fp.loops.length) return base;
+  // 軒先が建物（どの階の外形）からも「軒の出＋壁厚＋50cm」より外へ出る頂点があれば、この外形は使わない（呼ぶ側が四角ごとの作り方に戻す）。
+  // 斜めの辺の切り落としが効かない形（ほぼ一直線に続く斜めの辺の入隅など）で、軒先が何十 cm ものこぎりの歯になるのを出さない。
+  // 図面から読んだ屋根（exact）は図面の線のままなので見ない
+  const maxOutMm = Math.max(outOf('n'), outOf('e'), outOf('s'), outOf('w'), Math.max(o.exact ? 0 : e, minOut) / MM);
+  if (!o.exact && strayVertices(fp.loops, o.building, maxOutMm + ctx.wallT / MM + 500) > 0) return null;
+  const P = (p: Vec2, dy = 0) => V(p.x * MM, yTop(p.x * MM, p.y * MM) + dy, p.y * MM);
+  const dh = alongZ ? V(0, 0, sgn) : V(sgn, 0, 0);
+  const downhill = V(dh.x, -slope, dh.z);
+  const normal = V(dh.x * slope, 1, dh.z * slope).normalize();
+  const uAxis = new THREE.Vector3().crossVectors(downhill, new THREE.Vector3(0, 1, 0)).normalize();
+  const vAxis = downhill.clone().normalize();
+  let maxY = base;
+  for (const grp of groupLoops(fp.loops)) {
+    mb.polygon('ext.roof', grp.outer.map((p) => P(p)), normal, uAxis, vAxis, grp.holes.map((h) => h.map((p) => P(p))));
+    mb.polygon('ext.soffit', grp.outer.map((p) => P(p, -T)), normal.clone().negate(), uAxis, vAxis, grp.holes.map((h) => h.map((p) => P(p, -T))));
+  }
+  // 鼻隠し: 外形の辺ごと（外周も穴も）
+  for (const l of fp.loops)
+    for (let i = 0; i < l.length; i++) {
+      const a = l[i];
+      const b = l[(i + 1) % l.length];
+      const L = Math.hypot(b.x - a.x, b.y - a.y);
+      if (L < 1) continue;
+      let ox = (b.y - a.y) / L;
+      let oy = -(b.x - a.x) / L;
+      if (insideLoops({ x: (a.x + b.x) / 2 + ox * 5, y: (a.y + b.y) / 2 + oy * 5 }, fp.loops)) [ox, oy] = [-ox, -oy];
+      const A = P(a);
+      const B = P(b);
+      const A2 = P(a, -T);
+      const B2 = P(b, -T);
+      maxY = Math.max(maxY, A.y, B.y);
+      const out = V(ox, 0, oy);
+      const qn = new THREE.Vector3().subVectors(B, A).cross(new THREE.Vector3().subVectors(A2, A));
+      if (qn.dot(out) >= 0) mb.quad('ext.fascia', A, B, B2, A2);
+      else mb.quad('ext.fascia', B, A, A2, B2);
+      // 軒樋: 低い側に面する辺
+      if (out.dot(dh) > 0.99 && L * MM >= 0.3) gutter(ctx, A, B, dh);
+    }
+  // 壁の立ち上がり（壁の天端から屋根の下面の少し上まで。屋根の厚みの中で止まるので、壁と屋根の間にすき間が出ない）
+  const topAdd = o.exact ? -0.003 : 0.02;
+  const under = (x: number, z: number) => yTop(x, z) - T + topAdd;
+  const rise = (a: Vec2, b: Vec2, n: Vec2 | null, extA: number, extB: number) => {
+    const L = Math.hypot(b.x - a.x, b.y - a.y);
+    if (L < 30) return;
+    const ux = (b.x - a.x) / L;
+    const uy = (b.y - a.y) / L;
+    const ax = (a.x - ux * extA) * MM;
+    const az = (a.y - uy * extA) * MM;
+    const bx = (b.x + ux * extB) * MM;
+    const bz = (b.y + uy * extB) * MM;
+    const ya = under(ax, az);
+    const yb = under(bx, bz);
+    if (Math.max(ya, yb) - H < 0.012) return;
+    const t = ctx.wallT - inset();
+    const nrm = n ? V(n.x, 0, n.y) : V(-uy, 0, ux);
+    const sh = n ? nrm.clone().multiplyScalar((ctx.wallT - t) / 2) : V(0, 0, 0);
+    const pts = [V(ax, H - 0.01, az), V(bx, H - 0.01, bz), V(bx, Math.max(H, yb), bz), V(ax, Math.max(H, ya), az)].map((p) => p.add(sh));
+    const key = ctx.gableKeyAt && n ? ctx.gableKeyAt((ax + bx) / 2, (az + bz) / 2, nrm.x, nrm.z) : ctx.gableKey;
+    prism(mb, key, pts, nrm, t, true);
+  };
+  const compAt = (x: number, y: number) => {
+    const i = cellIndex(xs, x);
+    const j = cellIndex(zs, y);
+    return i >= 0 && j >= 0 && cmask[j * nx + i] === 1;
+  };
+  const halfT = ctx.wallT / MM / 2;
+  // 1) 外形の壁の線（斜めの壁も）: この塊の下にある区間だけ。出隅では隣の壁の面まで延ばす
+  for (const l of o.risePolys) {
+    const m = l.length;
+    const es = l.map((a, i) => {
+      const b = l[(i + 1) % m];
+      const L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const ux = (b.x - a.x) / L;
+      const uy = (b.y - a.y) / L;
+      let ox = uy;
+      let oy = -ux;
+      if (insideLoops({ x: (a.x + b.x) / 2 + ox * 60, y: (a.y + b.y) / 2 + oy * 60 }, o.risePolys)) [ox, oy] = [-ox, -oy];
+      return { a, b, L, ux, uy, ox, oy };
+    });
+    // 角の延ばし: 出隅（前の辺の外向きが、この辺の進む向きと逆）なら 壁厚の半分 × tan(曲がる角の半分)
+    const ext = (p: (typeof es)[number], q: (typeof es)[number]) => {
+      if (p.ox * q.ux + p.oy * q.uy >= -1e-6) return 0;
+      const cos = Math.max(-1, Math.min(1, p.ux * q.ux + p.uy * q.uy));
+      return Math.max(0, Math.min(halfT, halfT * Math.tan(Math.acos(cos) / 2)) - 3);
+    };
+    es.forEach((ed, i) => {
+      if (ed.L < 20) return;
+      const ts = [0, ed.L];
+      if (Math.abs(ed.ux) > 1e-6) for (const x of xs) ts.push((x - ed.a.x) / ed.ux);
+      if (Math.abs(ed.uy) > 1e-6) for (const z of zs) ts.push((z - ed.a.y) / ed.uy);
+      const cuts = [...new Set(ts.filter((t) => t >= 0 && t <= ed.L).map((t) => Math.round(t * 10) / 10))].sort((p, q) => p - q);
+      let run: [number, number] | null = null;
+      const flush = () => {
+        if (!run) return;
+        const [ta, tb] = run;
+        run = null;
+        const prev = es[(i + m - 1) % m];
+        const next = es[(i + 1) % m];
+        rise(
+          { x: ed.a.x + ed.ux * ta, y: ed.a.y + ed.uy * ta },
+          { x: ed.a.x + ed.ux * tb, y: ed.a.y + ed.uy * tb },
+          { x: ed.ox, y: ed.oy },
+          ta < 0.5 ? ext(prev, ed) : 0,
+          tb > ed.L - 0.5 ? ext(ed, next) : 0,
+        );
+      };
+      for (let k = 0; k + 1 < cuts.length; k++) {
+        if (cuts[k + 1] - cuts[k] < 0.5) continue;
+        const tm = (cuts[k] + cuts[k + 1]) / 2;
+        const inComp = compAt(ed.a.x + ed.ux * tm - ed.ox * 60, ed.a.y + ed.uy * tm - ed.oy * 60);
+        if (inComp) run = run ? [run[0], cuts[k + 1]] : [cuts[k], cuts[k + 1]];
+        else flush();
+      }
+      flush();
+    });
+  }
+  if (!o.exact) {
+    // 2) 建物の中の境（屋根なしのバルコニー・別に描いた屋根との境）: 升目の辺に沿って
+    const nz = zs.length - 1;
+    const other = (i: number, j: number) => i >= 0 && j >= 0 && i < nx && j < nz && !cmask[j * nx + i] && !g.maskUpper[j * nx + i] && insideLoops({ x: (xs[i] + xs[i + 1]) / 2, y: (zs[j] + zs[j + 1]) / 2 }, o.risePolys);
+    const segs = new Map<string, [number, number][]>();
+    const put = (k: string, lo: number, hi: number) => {
+      const list = segs.get(k) ?? [];
+      const last = list[list.length - 1];
+      if (last && Math.abs(last[1] - lo) < 0.5) last[1] = hi;
+      else list.push([lo, hi]);
+      segs.set(k, list);
+    };
+    for (let j = 0; j < nz; j++)
+      for (let i = 0; i < nx; i++) {
+        if (!cmask[j * nx + i]) continue;
+        if (other(i, j - 1)) put(`h:${zs[j]}`, xs[i], xs[i + 1]);
+        if (other(i, j + 1)) put(`h:${zs[j + 1]}`, xs[i], xs[i + 1]);
+      }
+    for (let i = 0; i < nx; i++)
+      for (let j = 0; j < nz; j++) {
+        if (!cmask[j * nx + i]) continue;
+        if (other(i - 1, j)) put(`v:${xs[i]}`, zs[j], zs[j + 1]);
+        if (other(i + 1, j)) put(`v:${xs[i + 1]}`, zs[j], zs[j + 1]);
+      }
+    for (const [k, list] of segs) {
+      const c = Number(k.slice(2));
+      for (const [lo, hi] of list) rise(k[0] === 'h' ? { x: lo, y: c } : { x: c, y: lo }, k[0] === 'h' ? { x: hi, y: c } : { x: c, y: hi }, null, 0, 0);
+    }
+    // 3) 外形の先へ伸びる外壁（袖壁）: 外側の面（塊の中心から遠い側）を、下の袖壁の面にそろえる
+    for (const w of fp.sleeves) {
+      const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+      const ux = (w.b.x - w.a.x) / L;
+      const uy = (w.b.y - w.a.y) / L;
+      const mx = (w.a.x + w.b.x) / 2;
+      const my = (w.a.y + w.b.y) / 2;
+      if (!insideLoops({ x: mx, y: my }, fp.loops)) continue;
+      const sg = (mx - (G.minX + G.maxX) / 2 / MM) * -uy + (my - (G.minZ + G.maxZ) / 2 / MM) * ux >= 0 ? 1 : -1;
+      rise(w.a, w.b, { x: -uy * sg, y: ux * sg }, 0, 0);
+    }
+  }
+  return maxY;
 }
 
 /**

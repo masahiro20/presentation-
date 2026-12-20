@@ -19719,6 +19719,290 @@ function readSashMark(segs, a, u, n, t0, t1, wallD) {
 	return null;
 }
 //#endregion
+//#region src/parser/windowHeights.ts
+/**
+* 窓の高さ・種類の決め直し（平面図に高さの根拠が無い窓だけ）
+*
+* 平面図には窓の高さが無い。これまでは「部屋の種類と幅」だけで 1 つずつ決めていた（居間の幅 1.5m 以上 → 掃き出し、
+* ホール → 高窓、寝室の幅 1.4m 以上 → 高窓）ので、立ち上げた立面が設計として成り立たない所があった:
+*  - 2・3 階のバルコニーの無い外壁に、床までの掃き出し窓
+*  - 柱 1 本をはさんで並ぶ窓（連窓・角をまたぐコーナー窓）の下端がばらばら
+*  - 縁側の窓が天井際の高窓（座っても立っても庭が見えない）
+*  - 寝室の窓が高窓 1 つだけで、採光（床面積の 1/7）に足りない
+*
+* ここでは、家全体を見てから決め直す。根拠の順:
+*  1. 図面に書いてある高さ（サッシ記号・FL の注記・通り口の印・立面図・設計の 3D データ・造作）→ 変えない。並んだ窓の基準にもする
+*  2. 図面の言葉（室名「縁側」、設計士のメモ「窓前にベンチ」）
+*  3. 建築として成り立つ決まり（外に床の無い上の階は掃き出しにしない／並んだ窓は同じ高さ／居室は採光の取れる高さ）
+* 窓の数・位置・幅は変えない（高さと形だけ）。推定であることは変わらないので、決め直した数をお知らせに出す。
+* 立面図の窓の線（parser/elevationWindows.ts）はこのあとに当たり、読めた窓は図面どおりの高さで上書きされる
+*/
+/** 図面に高さの根拠（サッシ記号・FL の注記・通り口の印）がある窓。決まりで決め直さない */
+var evidence = /* @__PURE__ */ new WeakSet();
+function markWindowEvidence(o) {
+	evidence.add(o);
+}
+/** 採光を見る部屋（居室） */
+var HABITABLE = [
+	"ldk",
+	"living",
+	"dining",
+	"japanese",
+	"bedroom",
+	"kids",
+	"study"
+];
+/** 小窓・くもりガラスにする部屋（となりの部屋の窓と高さをそろえない） */
+var WET = [
+	"bath",
+	"toilet",
+	"washroom",
+	"closet",
+	"storage"
+];
+/** 通るための空間（階段・ホール・吹抜・玄関）。窓は光を入れる高窓が基本で、居室の窓とは別に決める */
+var PASSAGE = [
+	"hall",
+	"stairs",
+	"void",
+	"entrance"
+];
+/** 窓の高さをそろえる相手か: 同じ部屋、または同じ種類の空間どうし（居室と居室、階段・ホール・吹抜どうし）。水まわり・収納は同じ部屋だけ */
+function sameKindOfSpace(a, b) {
+	if (a === b) return true;
+	if (WET.includes(a.type) || WET.includes(b.type)) return false;
+	return PASSAGE.includes(a.type) === PASSAGE.includes(b.type);
+}
+/** 並んだ窓とみなす間隔: 同じ通りでは端と端が 300mm 以内（柱 1 本・方立）、角をまたぐときは 450mm 以内 */
+var RUN_GAP = 300;
+var CORNER_GAP = 450;
+/** 窓の外に向かい合う壁を探す距離（バルコニーの奥行き。mm） */
+var FACING_WALL_REACH = 3e3;
+/** 縁側（庭に向いて開く板の間） */
+var ENGAWA = /縁側|広縁|濡れ?縁/;
+/** 窓の前に座る所を作るメモ（「窓前にベンチを設けても素敵です」） */
+var SEAT_BY_WINDOW = /窓(前|辺|際|ぎわ|の前|のそば)[^。！!?？]{0,14}(ベンチ|腰掛|こしかけ)|(ベンチ|腰掛)[^。！!?？]{0,14}窓/;
+/** メモの文字の位置から、その窓までの距離（引き出し線の先。mm） */
+var MEMO_REACH = 3e3;
+var koshi = {
+	windowStyle: "koshi",
+	sill: 900,
+	height: 1100
+};
+var high = {
+	windowStyle: "high",
+	sill: 1300,
+	height: 700
+};
+var full = {
+	windowStyle: "hakidashi",
+	sill: 0,
+	height: 2200
+};
+/** 床まである窓（掃き出し・床からの FIX） */
+var toFloor = (o) => o.windowStyle === "hakidashi" || o.sill < 300 && o.height >= 1800;
+/** p から向き d（単位ベクトル）へ伸ばした線が、reach 以内で線分 a-b に当たるか */
+function rayHits(p, d, a, b, reach) {
+	const ex = b.x - a.x;
+	const ey = b.y - a.y;
+	const den = d.x * ey - d.y * ex;
+	if (Math.abs(den) < 1e-9) return false;
+	const t = ((a.x - p.x) * ey - (a.y - p.y) * ex) / den;
+	const s = ((a.x - p.x) * d.y - (a.y - p.y) * d.x) / den;
+	return t > 0 && t <= reach && s >= 0 && s <= 1;
+}
+/** 外に面した窓と、その室内側の部屋・外の床の有無 */
+function collect(floors) {
+	const wins = [];
+	for (const f of floors) {
+		const wallById = new Map(f.walls.map((w) => [w.id, w]));
+		const roomAt = (p) => f.rooms.find((r) => r.polygon.length >= 3 && pointInPolygon(p, r.polygon)) ?? null;
+		const outdoor = (r) => !!r && OUTDOOR_TYPES.includes(r.type);
+		for (const o of f.openings) {
+			if (o.kind !== "window" || o.interior) continue;
+			const w = wallById.get(o.wallId);
+			if (!w) continue;
+			const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+			const u = {
+				x: (w.b.x - w.a.x) / L,
+				y: (w.b.y - w.a.y) / L
+			};
+			const n = {
+				x: -u.y,
+				y: u.x
+			};
+			const t = (o.t0 + o.t1) / 2;
+			const c = {
+				x: w.a.x + u.x * t,
+				y: w.a.y + u.y * t
+			};
+			const at = (sg, d) => roomAt({
+				x: c.x + n.x * sg * (w.thickness / 2 + d),
+				y: c.y + n.y * sg * (w.thickness / 2 + d)
+			});
+			const a = at(1, 150);
+			const b = at(-1, 150);
+			let outSign = w.exterior && w.outsideSign ? w.outsideSign : 0;
+			if (!outSign) outSign = outdoor(a) && !outdoor(b) ? 1 : outdoor(b) && !outdoor(a) ? -1 : !a && b ? 1 : !b && a ? -1 : 0;
+			if (!outSign) continue;
+			const inside = outSign > 0 ? b : a;
+			if (!inside || outdoor(inside)) continue;
+			const sg = outSign;
+			const floorOutside = f.level <= 1 || [
+				150,
+				500,
+				900
+			].some((d) => outdoor(at(sg, d))) || [
+				.25,
+				.5,
+				.75
+			].some((k) => {
+				const tk = o.t0 + (o.t1 - o.t0) * k;
+				const from = {
+					x: w.a.x + u.x * tk + n.x * sg * (w.thickness / 2 + 50),
+					y: w.a.y + u.y * tk + n.y * sg * (w.thickness / 2 + 50)
+				};
+				return f.walls.some((q) => q !== w && rayHits(from, {
+					x: n.x * sg,
+					y: n.y * sg
+				}, q.a, q.b, FACING_WALL_REACH));
+			});
+			wins.push({
+				f,
+				o,
+				p0: {
+					x: w.a.x + u.x * o.t0,
+					y: w.a.y + u.y * o.t0
+				},
+				p1: {
+					x: w.a.x + u.x * o.t1,
+					y: w.a.y + u.y * o.t1
+				},
+				c,
+				u,
+				width: o.t1 - o.t0,
+				inside,
+				floorOutside,
+				free: !o.heightFrom && !evidence.has(o)
+			});
+		}
+	}
+	return wins;
+}
+/** 並んだ窓（連窓・コーナー窓）か: 同じ階の同じ種類の空間で、端と端が柱 1 本ぶんしか離れていない */
+function adjacent(a, b) {
+	if (a.f !== b.f || !sameKindOfSpace(a.inside, b.inside)) return false;
+	const parallel = Math.abs(a.u.x * b.u.x + a.u.y * b.u.y) > .9;
+	if (parallel) {
+		if (Math.abs((b.c.x - a.c.x) * -a.u.y + (b.c.y - a.c.y) * a.u.x) > 120) return false;
+	}
+	const lim = parallel ? RUN_GAP : CORNER_GAP;
+	for (const p of [a.p0, a.p1]) for (const q of [b.p0, b.p1]) if (Math.hypot(p.x - q.x, p.y - q.y) <= lim) return true;
+	return false;
+}
+/** 並んだ窓の組（1 つだけの窓も 1 組） */
+function runs(wins) {
+	const parent = wins.map((_, i) => i);
+	const find = (i) => parent[i] === i ? i : parent[i] = find(parent[i]);
+	for (let i = 0; i < wins.length; i++) for (let j = i + 1; j < wins.length; j++) if (adjacent(wins[i], wins[j])) parent[find(i)] = find(j);
+	const by = /* @__PURE__ */ new Map();
+	wins.forEach((w, i) => by.set(find(i), [...by.get(find(i)) ?? [], w]));
+	return [...by.values()];
+}
+/** 仕様の「サッシ上端＝天井」で立ち上げたときのガラスの高さ（mm）。図面どおりの高さの窓はそのまま */
+function shownHeight(o, ceiling) {
+	if (o.heightFrom) return o.height;
+	if (o.windowStyle === "small" || o.windowStyle === "high") return Math.min(o.height, ceiling - 300);
+	return ceiling - Math.min(o.sill, ceiling - 400);
+}
+/**
+* 窓の高さ・種類を、家全体を見て決め直す（floors を書き換える）。
+* globalThis.__NO_WINDOW_RULES で元の動き（部屋の種類と幅だけ）
+*/
+function settleWindowHeights(floors) {
+	const res = {
+		engawa: 0,
+		memo: 0,
+		roomKind: 0,
+		noFloor: 0,
+		aligned: 0,
+		daylight: 0,
+		notes: []
+	};
+	if (globalThis.__NO_WINDOW_RULES) return res;
+	const wins = collect(floors);
+	const free = wins.filter((w) => w.free);
+	if (!free.length) return res;
+	for (const w of free) {
+		if (w.o.windowStyle !== "small" || !HABITABLE.includes(w.inside.type)) continue;
+		Object.assign(w.o, w.width >= 1400 ? high : koshi);
+		res.roomKind++;
+	}
+	for (const w of free) {
+		if (w.f.level !== 1 || !ENGAWA.test(w.inside.name) || w.width < 700 || toFloor(w.o)) continue;
+		Object.assign(w.o, full);
+		res.engawa++;
+	}
+	for (const f of floors) for (const note of f.notes ?? []) {
+		if (!SEAT_BY_WINDOW.test(note.text)) continue;
+		const near = free.filter((w) => w.f === f && !WET.includes(w.inside.type)).map((w) => ({
+			w,
+			d: Math.hypot(w.c.x - note.x, w.c.y - note.y)
+		})).filter((q) => q.d <= MEMO_REACH).sort((p, q) => p.d - q.d)[0]?.w;
+		if (!near || near.o.windowStyle !== "high" && near.o.windowStyle !== "small") continue;
+		Object.assign(near.o, koshi);
+		res.memo++;
+	}
+	for (const w of free) {
+		if (w.f.level < 2 || w.floorOutside || !toFloor(w.o)) continue;
+		Object.assign(w.o, koshi);
+		res.noFloor++;
+	}
+	const groups = runs(wins);
+	const groupOf = /* @__PURE__ */ new Map();
+	for (const g of groups) for (const w of g) groupOf.set(w, g);
+	for (const g of groups) {
+		if (g.length < 2 || !g.some((w) => w.free)) continue;
+		const ref = g.slice().sort((p, q) => Number(q.free === false) - Number(p.free === false) || q.width - p.width || p.o.sill - q.o.sill)[0];
+		for (const w of g) {
+			if (w === ref || !w.free) continue;
+			if (w.o.sill === ref.o.sill && w.o.height === ref.o.height && w.o.windowStyle === ref.o.windowStyle) continue;
+			if (toFloor(ref.o) && w.f.level >= 2 && !w.floorOutside) continue;
+			w.o.sill = ref.o.sill;
+			w.o.height = ref.o.height;
+			w.o.windowStyle = ref.o.windowStyle;
+			if (ref.o.heightFrom) w.o.heightFrom = ref.o.heightFrom;
+			res.aligned++;
+		}
+	}
+	for (const f of floors) for (const room of f.rooms) {
+		if (!HABITABLE.includes(room.type)) continue;
+		const mine = wins.filter((w) => w.f === f && w.inside === room);
+		if (!mine.length) continue;
+		const lit = () => mine.reduce((s, w) => s + w.width * shownHeight(w.o, f.ceilingHeight) / 1e6, 0);
+		const cands = mine.filter((w) => w.free && w.o.windowStyle === "high").sort((p, q) => q.width - p.width);
+		for (const w of cands) {
+			if (lit() >= room.area / 7) break;
+			if (w.o.windowStyle !== "high") continue;
+			for (const m of groupOf.get(w) ?? [w]) {
+				if (!m.free || m.o.windowStyle !== "high") continue;
+				Object.assign(m.o, koshi);
+				res.daylight++;
+			}
+		}
+	}
+	const parts = [
+		res.noFloor ? `上の階でバルコニーの無い掃き出し窓 ${res.noFloor} か所を腰窓に` : "",
+		res.aligned ? `並んだ窓 ${res.aligned} か所の高さを隣の窓と同じに` : "",
+		res.daylight ? `採光（床面積の 1/7）のため高窓 ${res.daylight} か所を腰窓に` : "",
+		res.engawa ? `縁側の窓 ${res.engawa} か所を床までの窓に` : "",
+		res.memo ? `メモ「窓前にベンチ」の脇の窓 ${res.memo} か所を腰窓に` : "",
+		res.roomKind ? `居室の小窓 ${res.roomKind} か所を居室向けの窓（腰窓・高窓）に` : ""
+	].filter(Boolean);
+	if (parts.length) res.notes.push(`窓の高さ（平面図に記載が無いので推定）: ${parts.join("、")}しました。立面図を一緒に読み込むか、方眼・3D の「窓・戸」で直せます`);
+	return res;
+}
+//#endregion
 //#region src/parser/joineryFills.ts
 /** 木の色か（色相 15〜50°・彩度 0.14 以上・明るさ 0.4〜0.9。灰色・白・壁の色は外れる） */
 function isWoodFillColor(hex) {
@@ -20335,7 +20619,10 @@ function withSmoothArcWalls(f) {
 function maskSpans(poly, grp, o, d) {
 	const ts = poly.map((q) => q.x * grp.u.x + q.y * grp.u.y);
 	const ss = poly.map((q) => q.x * grp.n.x + q.y * grp.n.y - o);
-	if (Math.min(...ss) < -d / 2 - 30 || Math.max(...ss) > d / 2 + 30) return [];
+	const sLo = -d / 2 - Math.min(...ss);
+	const sHi = Math.max(...ss) - d / 2;
+	const framed = Math.max(sLo, sHi) > 30;
+	if (framed && (Math.min(sLo, sHi) > 30 || Math.max(sLo, sHi) > 200 || globalThis.__NO_FRAMED_MASK)) return [];
 	const brk = [...new Set(ts.map((t) => Math.round(t)))].sort((a, b) => a - b);
 	const out = [];
 	const N = 9;
@@ -20369,6 +20656,10 @@ function maskSpans(poly, grp, o, d) {
 			cover,
 			sSign
 		});
+	}
+	if (framed) {
+		const ext = Math.max(...ts) - Math.min(...ts);
+		if (out.filter((sp) => sp.cover >= .75).reduce((s0, sp) => s0 + (sp.t1 - sp.t0), 0) < ext * .9) return [];
 	}
 	return out;
 }
@@ -31579,6 +31870,9 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 				} else if (op.kind === "door") {
 					kind = "door";
 					height = 2e3;
+				} else if (op.kind === "open" && !plan.scan && !plan.loose && (!inRoom || OUTDOOR_TYPES.includes(inRoom.type)) && !globalThis.__NO_OPEN_GAP_CHECK) {
+					kind = "open";
+					height = 2e3;
 				} else {
 					kind = "window";
 					const outN = {
@@ -31776,6 +32070,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 		outdoorAt: (p) => OUTDOOR_TYPES.includes(roomAt(p)?.type ?? "other")
 	});
 	applyWindowVocabulary(openings, winInfo);
+	for (const [i, inf] of winInfo) if (inf.drawn && openings[i]) markWindowEvidence(openings[i]);
 	if (level === 1) chooseEntrance({
 		walls: outWalls,
 		openings,
@@ -36077,6 +36372,7 @@ function assembleModel(pages, name, warnings, opts = {}) {
 	treesInStairWells(floors);
 	windowsBySashMarks(floors);
 	windowsOverCounters(floors);
+	warnings.push(...settleWindowHeights(floors).notes);
 	for (const f of floors) smoothArcWalls(f);
 	const o1 = groundFloorOf({ floors })?.outline.flat() ?? [];
 	if (o1.length) {

@@ -12,6 +12,7 @@ import { absorbStairRing, carveStairRegion, splitRegionAtNeck, stairPartsInOther
 import { findBalconyRails } from './balconyRails';
 import { matchStairs, overhangArea, stairIoU, wallFitRatio } from '../core/floorAlign';
 import { readSashMark, type SashMark } from './windowMarks';
+import { markWindowEvidence, settleWindowHeights } from './windowHeights';
 import { isWoodFillColor, joineryRectOf, readJoineryFills, type JoineryFill } from './joineryFills';
 import { readWallTvs } from './wallTv';
 import { OUTDOOR_TYPES, excludedFromFloorArea, isExteriorWorks, type BuildingModel, type Floor, type FurnitureKind, type Opening, type PlanSide, type Room, type RoomType, type Stair, type Vec2, type Wall, type WindowStyle, type GarageKind, floorOffsetByName, type VoidGuard, type FloorFinish } from '../core/types';
@@ -2904,6 +2905,11 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
           // 2 階以上の外壁の扉（バルコニーへの出入り）
           kind = 'door';
           height = 2000;
+        } else if (op.kind === 'open' && !plan.scan && !plan.loose && (!inRoom || OUTDOOR_TYPES.includes(inRoom.type)) && !(globalThis as { __NO_OPEN_GAP_CHECK?: boolean }).__NO_OPEN_GAP_CHECK) {
+          // 窓の記号（ガラスの線・枠の線・白抜き）の無い壁の切れ目で、室内側に部屋も無い = 家の外に立つ壁（袖壁・塀・ピロティの控え壁）の切れ目や、
+          // ポーチ・車庫の囲いの通り口。窓にしない（建具なしの開口）。門柱の壁と袖壁の間 2.7m に「高窓つきの壁」ができていた
+          kind = 'open';
+          height = 2000;
         } else {
           kind = 'window';
           const outN = { x: w.n.x * (opOut ?? 1), y: w.n.y * (opOut ?? 1) };
@@ -3084,6 +3090,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   // 戸の記号の形（くの字 = 折れ戸、向かい合う円弧 = 両開き・親子）から板の形を読む（parser/doorLeaves.ts）
   applyDoorLeaves({ walls: outWalls, openings, segs: plan.segs, arcs: plan.arcs, outdoorAt: (p) => OUTDOOR_TYPES.includes(roomAt(p)?.type ?? 'other') });
   applyWindowVocabulary(openings, winInfo);
+  // 図面に高さの根拠（サッシ記号・FL の注記・通り口の印）がある窓は、あとの決め直し（windowHeights.ts）で変えない
+  for (const [i, inf] of winInfo) if (inf.drawn && openings[i]) markWindowEvidence(openings[i]);
   // 玄関ドアは 1 つ: 残りの外壁の開き戸は勝手口（ガレージの通用口を含む）、塀・袖壁の戸は開口にする
   if (level === 1) chooseEntrance({ walls: outWalls, openings, rooms, outline });
 
@@ -7051,6 +7059,8 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   treesInStairWells(floors);
   windowsBySashMarks(floors);
   windowsOverCounters(floors);
+  // 高さの根拠が無い窓を、家全体を見て決め直す（上の階の掃き出し・並んだ窓・縁側・採光）
+  warnings.push(...settleWindowHeights(floors).notes);
   // R 壁: 重なり合う短い壁の集まりを、円の上の端と端がつながる弦に並べ直す（3D でなめらかな曲面になる）
   for (const f of floors) smoothArcWalls(f);
   // 原点を1階外壁芯の左上に揃える（地下のある家も 1 階。地下の図は 1 階より小さいことがある）

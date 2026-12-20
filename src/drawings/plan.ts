@@ -10,6 +10,7 @@ import { countedFloor, countedModel, skyMarks } from '../core/courtyard';
 import { displayBuildArea, takeoff } from '../estimate/areas';
 import { excludedFromFloorArea, type BuildingModel, type Floor, type RoomType, type Vec2, roomFloorOffsetMm } from '../core/types';
 import { stairDrawing } from '../core/stairs';
+import { leafOf, leafSymbol } from '../core/doorLeaf';
 import { pointInPolygon, polygonCentroid } from '../core/geometry';
 import { isArcChord } from '../core/arcWalls';
 import { planFurniture, type PlanItem } from '../scene/furniture';
@@ -649,6 +650,18 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
           const e1 = P(t, h);
           s += `<line x1="${e0.x}" y1="${e0.y}" x2="${e1.x}" y2="${e1.y}" stroke="#333" stroke-width="9"/>`;
         }
+      } else if (leafOf(o)) {
+        // 両開き・親子（向かい合う 1/4 円）・折れ戸（くの字）: 図面の記号と同じ形で描く（core/doorLeaf.ts）
+        const side = o.swingSide ?? 1;
+        const sym = leafSymbol(o);
+        const xy = (q: { t: number; n: number }) => {
+          const p = P(q.t, (q.n + h) * side);
+          return `${p.x.toFixed(0)},${p.y.toFixed(0)}`;
+        };
+        for (const arc of sym.arcs) s += `<polyline points="${arc.map(xy).join(' ')}" fill="none" stroke="${hl ? '#333' : '#555'}" stroke-width="${hl ? 5 : 6}"/>`;
+        for (const [p0, p1] of sym.leaves) s += `<polyline points="${xy(p0)} ${xy(p1)}" fill="none" stroke="${hl ? '#111' : '#222'}" stroke-width="${hl ? 10 : 14}" stroke-linecap="round"/>`;
+        // 開口の両端の枠（壁の厚みを横切る細線）
+        for (const t of [0, len]) s += `<line x1="${P(t, -h).x.toFixed(0)}" y1="${P(t, -h).y.toFixed(0)}" x2="${P(t, h).x.toFixed(0)}" y2="${P(t, h).y.toFixed(0)}" stroke="${hl ? '#111' : '#333'}" stroke-width="${hl ? 6 : 9}"/>`;
       } else if (o.kind === 'door' || o.kind === 'entrance') {
         const hingeAtStart = o.hingeAtStart !== false;
         const hinge = hingeAtStart ? a : b;

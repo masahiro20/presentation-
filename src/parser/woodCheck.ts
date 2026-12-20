@@ -11,6 +11,8 @@
  * 構造計算（壁量計算・許容応力度）ではなく、読み取りの検算と設計の注意点を出す
  */
 import { planOverhangPosts, FREE_SPAN_NOTE, OVERHANG_POST_WARN } from '../core/posts';
+import { doorReach } from '../core/doorLeaf';
+import { openRun } from './roomAccess';
 import { floorAreaOf } from '../core/floorArea';
 import { excludedFromFloorArea, type BuildingModel, type Floor, type Opening, type Room, type Vec2, type Wall } from '../core/types';
 import { isStandardSashWidth, nearestSashWidth, sashWidthLabel } from '../core/sash';
@@ -387,6 +389,10 @@ export function woodCheck(model: BuildingModel): WoodIssue[] {
       if (excludedFromFloorArea(r.type) || ['stairs', 'hall', 'other'].includes(r.type)) continue;
       if (r.area < 1.2) continue;
       const { hasDoor, hasOpenEdge } = roomAccess(r, f);
+      // 辺の途中の通り口（壁の切れ目 600mm 以上）でとなりの部屋とつながっていれば、出入口がある。
+      // 戸を補う側（parser/ensureOpenings.ts）と同じ見方（parser/roomAccess.ts の openRun）。そろえないと、補わない部屋が
+      // 「出入口が読めていません」のまま残り、自動の直し（planRepair）でも「戸を置く壁が決まりません」と出ていた
+      if (!hasDoor && !hasOpenEdge && !(globalThis as { __NO_EDGE_RUN?: boolean }).__NO_EDGE_RUN && f.rooms.some((o) => o !== r && o.type !== 'void' && openRun(r, o, f.walls, f.rooms))) continue;
       if (!hasDoor && !hasOpenEdge) out.push({ id: `nodoor-${f.level}-${r.id}`, level: f.level, severity: 'warn', title: `${f.level}階 ${r.name}: 出入口が読めていません`, detail: '壁に囲まれていて戸が見つかりません。引戸・開き戸の記号が読めなかったか、壁を読みすぎています。修正画面で戸を置くか壁を消してください', marks: [{ level: f.level, rects: [bboxOf(r.polygon)], label: '出入口なし' }] });
     }
   }
@@ -597,8 +603,9 @@ export function woodCheck(model: BuildingModel): WoodIssue[] {
       const L = len(w) || 1;
       const dx = (w.b.x - w.a.x) / L;
       const dy = (w.b.y - w.a.y) / L;
-      const width = o.t1 - o.t0;
-      if (width < 500) continue;
+      // 開いた板が壁から出る長さ（両開き・親子・折れ戸は開口幅より短い。core/doorLeaf.ts）
+      const width = doorReach(o);
+      if (o.t1 - o.t0 < 500) continue;
       const tm = (o.t0 + o.t1) / 2;
       const c = { x: w.a.x + dx * tm, y: w.a.y + dy * tm };
       const clearance = (sign: 1 | -1) => {

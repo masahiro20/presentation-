@@ -10,7 +10,7 @@ import { DOOR_FINISH_KEYS, doorFrameSpec, doorWoodSpec, finishLeaf, finishPull, 
 import { MeshBuilder, V } from '../src/scene/meshBuilder';
 import { DEFAULT_DESIGN, exteriorById, interiorById } from '../src/styles/presets';
 import { BUILDER_SPECS, effectiveOpening } from '../src/styles/spec';
-import { applyOpeningKind } from '../src/core/openings';
+import { applyOpeningKind, setDoorLeaf } from '../src/core/openings';
 import {
   DOOR_FINISHES,
   DOOR_FINISH_LABEL,
@@ -463,5 +463,54 @@ describe('戸の仕上げ: 写真仕上げの説明文（戸ごとの仕上げ�
     setDoorFinish(byId(f, 'hall-bed'), 'wood');
     expect(doorLooksOfRoom(f, 'hall').sort()).toEqual(['flat', 'glass', 'wood']);
     expect(doorLooksOfRoom(f, 'bed')).toEqual(['wood']);
+  });
+});
+
+describe('戸の仕上げ: 板が 2 枚以上の戸（両開き・親子・折れ戸）でも効く', () => {
+  const ext = exteriorById(DEFAULT_DESIGN.exteriorId);
+  const K = DOOR_FINISH_KEYS;
+  const partsOf = (m: BuildingModel, id: string) => buildBuilding(m, { exterior: ext }).meta.doors.filter((d) => d.id === id);
+
+  for (const leaf of ['double', 'oyako', 'fold'] as const) {
+    it(`${leaf}: 選んだ仕上げの素材で、板 1 枚ずつ作る。ガラスの戸は框の縦のバー（レバーを付けない）`, () => {
+      const m = model();
+      const o = byId(m.floors[0], 'hall-bed');
+      o.leaf = leaf;
+      // 選んでいない: 今までの板の戸
+      expect(partsOf(m, 'hall-bed').length).toBeGreaterThanOrEqual(2);
+      for (const d of partsOf(m, 'hall-bed')) expect(d.mb.has('int.door')).toBe(true);
+      for (const k of DOOR_FINISHES) {
+        setDoorFinish(o, k);
+        const parts = partsOf(m, 'hall-bed');
+        expect(parts.length, k).toBeGreaterThanOrEqual(2);
+        for (const d of parts) {
+          expect(d.mb.has('int.door'), `${leaf} ${k}`).toBe(false);
+          expect(d.mb.has(k === 'blend' ? K.blend : k === 'wood' ? K.wood : K.frame), `${leaf} ${k}`).toBe(true);
+        }
+        const glassy = k === 'glass' || k === 'frosted';
+        // 取っ手の付く板（両開きの 2 枚・親子の親・折れ戸の戸先）: ガラスの戸はバー、板の戸はこれまでの取っ手
+        const withPull = parts.filter((d) => d.mb.has(K.pull) || d.mb.has('f.handle'));
+        expect(withPull.length, `${leaf} ${k}`).toBeGreaterThan(0);
+        for (const d of withPull) {
+          expect(d.mb.has(K.pull), `${leaf} ${k}`).toBe(glassy);
+          if (glassy) expect(d.mb.has('f.handle'), `${leaf} ${k}`).toBe(false);
+        }
+      }
+    });
+  }
+
+  it('板の形を変えても、選んだ仕上げは残る（板の形と仕上げは別の属性）', () => {
+    const m = model();
+    const o = byId(m.floors[0], 'hall-bed');
+    setDoorFinish(o, 'wood');
+    setDoorLeaf(o, 'fold');
+    expect(o.finish).toBe('wood');
+    setDoorLeaf(o, null);
+    expect(o.finish).toBe('wood');
+    // 引戸にしても仕上げは残り、板の形は外れる
+    setDoorLeaf(o, 'double');
+    applyOpeningKind(o, 'sliding', 2400);
+    expect(o.finish).toBe('wood');
+    expect(o.leaf).toBeUndefined();
   });
 });

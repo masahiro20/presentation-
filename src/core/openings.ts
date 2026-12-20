@@ -5,7 +5,8 @@
  * - 窓の形（windowStyle）: 掃き出し／腰窓／小窓／高窓／縦スリット。腰高・高さはここで決める（仕様で「サッシ上端＝天井」なら 3D 側で上端をそろえる）
  * - 開き戸の吊元（hingeAtStart）と開く側（swingSide）、引戸の引き込む側（hingeAtStart = false で t0 側へ引き込む）と戸の面（swingSide）
  */
-import type { Opening, WindowStyle } from './types';
+import type { DoorLeaf, Opening, WindowStyle } from './types';
+import { foldPanelsOf, leafLabel, leafOf, subLeafOf } from './doorLeaf';
 import { sashWidthLabel, standardSashWidths } from './sash';
 
 export const OPENING_LABEL: Record<Opening['kind'], string> = { window: '窓', door: '開き戸', sliding: '引戸', entrance: '玄関ドア', open: '開口（戸なし）', shutter: 'シャッター' };
@@ -42,7 +43,10 @@ export function applyWindowShape(op: Opening, style: Exclude<WindowStyle, 'none'
 /** 表示用の名前（勝手口は開き戸の一種だが、名前は分ける） */
 export function openingLabel(op: Opening): string {
   if (op.kind === 'window' && op.interior) return '室内窓';
-  return op.kind === 'door' && op.service ? '勝手口' : OPENING_LABEL[op.kind];
+  if (op.kind === 'door' && op.service) return '勝手口';
+  // 板の形が読めている開き戸は、その呼び名（折れ戸・両開き戸・親子ドア）
+  if (op.kind === 'door' && leafOf(op)) return leafLabel(leafOf(op));
+  return OPENING_LABEL[op.kind];
 }
 
 /** 外壁の開き戸の役割を切り替える: 玄関ドア（3D で庇・ポーチが付く）⇄ 勝手口（庇・ポーチなし。ガレージの通用口もこれ） */
@@ -77,6 +81,8 @@ export function applyOpeningKind(op: Opening, kind: Opening['kind'], ceilingHeig
   delete op.interior;
   // 戸の仕上げ（クロスになじむ・木・ガラス）は、開き戸 ⇄ 引戸では残す。戸でなくなったら外す
   if (kind !== 'door' && kind !== 'sliding') delete op.finish;
+  // 板の形（両開き・親子・折れ戸）は開き戸・玄関ドアのもの
+  if (kind !== 'door' && kind !== 'entrance') setDoorLeaf(op, null);
   if (kind === 'window') {
     if (op.sill === 0 && op.height > 2000) applyWindowShape(op, 'hakidashi', ceilingHeight);
     else applyWindowShape(op, op.windowStyle && op.windowStyle !== 'none' ? op.windowStyle : 'koshi', ceilingHeight);
@@ -165,6 +171,24 @@ export function clampToWall(op: Opening, wallLen: number) {
 /** 吊元を反対側へ（引戸では引き込む側が変わる） */
 export function flipHinge(op: Opening) {
   op.hingeAtStart = !(op.hingeAtStart !== false);
+  // 折れ戸は畳む側も入れ替える
+  if (op.foldPanels) op.foldPanels = [op.foldPanels[1], op.foldPanels[0]];
+}
+
+/** 開き戸の板の形の選択肢（方眼・3D の「窓・戸」の道具で使う） */
+export const DOOR_LEAF_CHOICES: { leaf: DoorLeaf | null; label: string; title: string }[] = [
+  { leaf: null, label: '片開き', title: '板 1 枚の開き戸' },
+  { leaf: 'double', label: '両開き', title: '同じ幅の板 2 枚が、両側へ開く（観音開き）' },
+  { leaf: 'oyako', label: '親子', title: '大きい板と小さい板の 2 枚（子扉は開口幅の 1/3）' },
+  { leaf: 'fold', label: '折れ戸', title: '板を折り畳んで開ける戸（クロゼット・浴室）。幅 1.2m 以上は両側へ畳む' },
+];
+
+/** 開き戸の板の形を変える（null = 片開き）。枚数・子扉の幅は標準に戻す */
+export function setDoorLeaf(op: Opening, leaf: DoorLeaf | null) {
+  delete op.foldPanels;
+  delete op.subLeaf;
+  if (leaf) op.leaf = leaf;
+  else delete op.leaf;
 }
 /** 開く側（壁のどちらの面へ開くか）を反対へ。引戸では戸の面が変わる */
 export function flipSwing(op: Opening) {
@@ -190,6 +214,12 @@ export function openingSummary(op: Opening): string {
     const how = op.sash === 'awning' ? 'すべり出し' : isSlidingWindow(op) ? '引違い' : op.windowStyle === 'small' || op.windowStyle === 'slit' ? (op.windowStyle === 'slit' ? 'FIX' : '縦すべり出し') : 'FIX';
     return `${st}（${how}）W${w}　腰 ${op.sill}　高さ ${op.height}`;
   }
+  if (leafOf(op) === 'fold') {
+    const [a, b] = foldPanelsOf(op);
+    return `折れ戸 W${w}　${a && b ? `両側へ畳む（${a} 枚＋${b} 枚）` : `${a ? '始点側' : '終点側'}へ畳む（${a + b} 枚）`}・${(op.swingSide ?? 1) === 1 ? '表側' : '裏側'}へ出る`;
+  }
+  if (leafOf(op) === 'double') return `${op.kind === 'entrance' ? '玄関ドア（両開き）' : '両開き戸'} W${w}　${op.kind === 'entrance' || op.service ? '外開き' : (op.swingSide ?? 1) === 1 ? '表側へ開く' : '裏側へ開く'}`;
+  if (leafOf(op) === 'oyako') return `${op.kind === 'entrance' ? '玄関ドア（親子）' : '親子ドア'} W${w}　親は${op.hingeAtStart !== false ? '始点側' : '終点側'}吊元・子扉 ${Math.round(subLeafOf(op))}・${op.kind === 'entrance' || op.service ? '外開き' : (op.swingSide ?? 1) === 1 ? '表側へ開く' : '裏側へ開く'}`;
   if (op.kind === 'door' || op.kind === 'entrance') return `${openingLabel(op)} W${w}　${op.hingeAtStart !== false ? '始点側' : '終点側'}吊元・${op.kind === 'entrance' || op.service ? '外開き' : (op.swingSide ?? 1) === 1 ? '表側へ開く' : '裏側へ開く'}`;
   if (op.kind === 'sliding') return `${op.t1 - op.t0 >= 1200 ? '引違い戸' : '片引き戸'} W${w}${op.t1 - op.t0 < 1200 ? `　${op.hingeAtStart === false ? '始点側' : '終点側'}へ引き込む` : ''}`;
   return `${OPENING_LABEL[op.kind]} W${w}`;

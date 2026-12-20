@@ -127,20 +127,21 @@ export function finishLeaf(m: MeshBuilder, finish: DoorFinish, center: THREE.Vec
  *
  * x = 戸先の端の X（局所）、inward = 戸先から板の内側へ向かう向き（+1 か −1）、y = 床の高さ、th = 板の厚み
  */
-export function finishPull(m: MeshBuilder, finish: DoorFinish | undefined, kind: 'swing' | 'slide', p: { x: number; inward: 1 | -1; y: number; th: number }): boolean {
+export function finishPull(m: MeshBuilder, finish: DoorFinish | undefined, kind: 'swing' | 'slide', p: { x: number; inward: 1 | -1; y: number; th: number; z?: number }): boolean {
+  const z0 = p.z ?? 0;
   if (!finish) return false;
   const glassy = finish === 'glass' || finish === 'frosted';
   if (kind === 'slide') {
     const px = p.x + p.inward * (glassy ? STILE / 2 : 0.05);
     // ガラスの戸は框の上の細い金物（框と見分けられる色）。板の戸は暗い掘り込み
-    for (const sg of [1, -1]) m.box(glassy ? DOOR_FINISH_KEYS.pull : 'f.handle', new THREE.Vector3(px, p.y + 0.85, sg * (p.th / 2 + (glassy ? 0.002 : 0.001))), X(), 0.012, 0.35, glassy ? 0.004 : 0.002);
+    for (const sg of [1, -1]) m.box(glassy ? DOOR_FINISH_KEYS.pull : 'f.handle', new THREE.Vector3(px, p.y + 0.85, z0 + sg * (p.th / 2 + (glassy ? 0.002 : 0.001))), X(), 0.012, 0.35, glassy ? 0.004 : 0.002);
     return true;
   }
   if (!glassy) return false;
   const px = p.x + p.inward * (STILE / 2);
   for (const sg of [1, -1]) {
-    m.box(DOOR_FINISH_KEYS.pull, new THREE.Vector3(px, p.y + 0.86, sg * (p.th / 2 + 0.034)), X(), 0.014, 0.36, 0.014);
-    for (const dy of [0.9, 1.17]) m.box(DOOR_FINISH_KEYS.pull, new THREE.Vector3(px, p.y + dy, sg * (p.th / 2 + 0.014)), X(), 0.01, 0.01, 0.028);
+    m.box(DOOR_FINISH_KEYS.pull, new THREE.Vector3(px, p.y + 0.86, z0 + sg * (p.th / 2 + 0.034)), X(), 0.014, 0.36, 0.014);
+    for (const dy of [0.9, 1.17]) m.box(DOOR_FINISH_KEYS.pull, new THREE.Vector3(px, p.y + dy, z0 + sg * (p.th / 2 + 0.014)), X(), 0.01, 0.01, 0.028);
   }
   return true;
 }

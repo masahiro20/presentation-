@@ -25,8 +25,9 @@ import { chooseModule } from '../parser/module';
 import { SHUTTER_LAYOUTS, applyShutterLayout, shutterLayoutOf, autoShutterLayout } from '../core/shutter';
 import { carryDoorFinish } from '../core/doorFinish';
 import { doorFinishControls } from './doorFinishPanel';
-import { OPENING_LABEL, OPENING_DEFAULT, OPENING_KINDS, WINDOW_SHAPES, applyWindowShape, applyOpeningKind, setInteriorWindow, setOpeningWidth, flipHinge, flipSwing, openingSummary, openingLabel, setExteriorDoorRole, isSlidingWindow, clampToWall, dragOpeningEnd } from '../core/openings';
+import { OPENING_LABEL, OPENING_DEFAULT, OPENING_KINDS, WINDOW_SHAPES, applyWindowShape, applyOpeningKind, setInteriorWindow, setOpeningWidth, flipHinge, flipSwing, openingSummary, openingLabel, setExteriorDoorRole, DOOR_LEAF_CHOICES, setDoorLeaf, isSlidingWindow, clampToWall, dragOpeningEnd } from '../core/openings';
 import { isGardenWall } from '../core/gardenWall';
+import { leafOf, leafPanels, leafSymbol } from '../core/doorLeaf';
 import { SASH_QUICK_WIDTHS, isStandardSashWidth, nearestSashWidth, sashWidthLabel } from '../core/sash';
 import { siteSize, syncSiteFromPolygon } from '../parser/site';
 import { stairDrawing } from '../core/stairs';
@@ -1155,6 +1156,14 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
           ln(ap, P(len, hh * out), thin);
         }
       }
+    } else if (leafOf(op)) {
+      // 両開き・親子（向かい合う 1/4 円）・折れ戸（くの字）。●が吊元
+      const side = (op.kind === 'entrance' || op.service) && w.exterior ? (w.outsideSign ?? 1) : (op.swingSide ?? 1);
+      const sym = leafSymbol(op);
+      const Q = (q: { t: number; n: number }) => P(q.t, (hh + q.n) * side);
+      for (const [p0, p1] of sym.leaves) ln(Q(p0), Q(p1), mid);
+      for (const arc of sym.arcs) el('polyline', { points: arc.map((q) => `${Q(q).x},${Q(q).y}`).join(' '), fill: 'none', stroke: col, 'stroke-width': thin, 'stroke-dasharray': `${6 * mmPerPx()} ${4 * mmPerPx()}`, 'pointer-events': 'none' }, gOps);
+      for (const pn of leafPanels(op)) if (pn.hinged) el('circle', { cx: Q(pn.c0).x, cy: Q(pn.c0).y, r: Math.max(25, 3 * mmPerPx()), fill: col, 'pointer-events': 'none' }, gOps);
     } else if (op.kind === 'door' || op.kind === 'entrance') {
       const hingeAtStart = op.hingeAtStart !== false;
       // 玄関ドアは外開き（外壁の外側へ）
@@ -1670,6 +1679,9 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
                   h('button', { class: 'btn sm', title: '吊元（丁番）を反対の端へ。記号の●が吊元、弧が戸先の軌跡', onclick: () => change(() => flipHinge(op)) }, '吊元を左右入れ替え'),
                   op.kind === 'door' && !op.service ? h('button', { class: 'btn sm', title: '壁のどちらの面へ開くか', onclick: () => change(() => flipSwing(op)) }, '開く向きを反対側へ') : null,
                 ),
+                // 板の形: 片開き／両開き／親子／折れ戸（図面の記号から読む。違えばここで直す）
+                h('div', { class: 'field-label' }, '板の形'),
+                h('div', { class: 'segmented' }, ...DOOR_LEAF_CHOICES.filter((c) => c.leaf !== 'fold' || op.kind === 'door').map((c) => h('button', { class: leafOf(op) === c.leaf ? 'on' : '', title: c.title, onclick: () => change(() => setDoorLeaf(op, c.leaf)) }, c.label))),
                 // 1 階の外壁の開き戸: 玄関ドアか勝手口か（勝手口は庇・ポーチを付けない。ガレージの通用口もこちら）
                 ...(wall?.exterior && f.level === 1
                   ? [

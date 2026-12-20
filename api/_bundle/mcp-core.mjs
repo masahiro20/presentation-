@@ -14659,7 +14659,7 @@ function closeWallCorners(f) {
 	}
 	return cur;
 }
-/** 外壁のこの端に、同じ通り・同じ厚み（差 20mm まで）の外壁の端が 2mm 以内で突き合い、その先へ続いているか */
+/** 外壁のこの端に、同じ通り・同じ厚み（差 20mm まで）の外壁の端が突き合い（重ねたぶんまで）、その先へ続いているか */
 function abutsInLine(gs, wi, end) {
 	const g = gs[wi];
 	if (!g.w.exterior) return false;
@@ -14675,11 +14675,16 @@ function abutsInLine(gs, wi, end) {
 			"b",
 			v.w.b,
 			v.w.a
-		]].some(([, q, far]) => Math.hypot(q.x - e.x, q.y - e.y) < 2 && (far.x - e.x) * dx + (far.y - e.y) * dy > 100);
+		]].some(([, q, far]) => {
+			const along = (q.x - e.x) * dx + (q.y - e.y) * dy;
+			return Math.abs((q.x - e.x) * -dy + (q.y - e.y) * dx) < 30 && along > -(2 * BRIDGE_LAP + 3) && along < 2 && (far.x - e.x) * dx + (far.y - e.y) * dy > 100;
+		});
 	});
 }
 /** これ未満の同じ通りの外壁の切れ目は、両側から延ばしてつなぐ（半間。これ以上は車庫の開いた面・通り抜けとして残す） */
 var BRIDGE_MAX = 455;
+/** つないだ 2 本を重ねる長さ（片側、mm） */
+var BRIDGE_LAP = 5;
 /**
 * 同じ通りの外壁が、半間未満だけ切れている所をつなぐ（向きは問わない。斜めの壁でも）。
 * 読み取りで外壁が間仕切りの取り付く所で 2 本に分かれ、間の短い 1 本が落ちると、外壁に床から軒までの切れ目が残る
@@ -14732,7 +14737,7 @@ function bridgeCollinearGaps(f) {
 				x: mid.x + .001,
 				y: mid.y
 			}, 1))) continue;
-			put(g.w.id, end, gap / 2);
+			put(g.w.id, end, gap / 2 + BRIDGE_LAP);
 		}
 	}
 	if (!grow.size) return f;
@@ -38168,7 +38173,7 @@ function trimInteriorEnds(model) {
 					const along = (e.x - v.a.x) * vx + (e.y - v.a.y) * vy;
 					if (along < -v.thickness || along > vl + v.thickness) continue;
 					const off = (e.x - v.a.x) * nx + (e.y - v.a.y) * ny;
-					if (Math.abs(off) > v.thickness / 2 + 5 || Math.abs(off) < 1) continue;
+					if (Math.abs(off) > v.thickness / 2 + 30 || Math.abs(off) < 1) continue;
 					const dirDot = ux * nx + uy * ny;
 					if (Math.abs(dirDot) < .5) continue;
 					const back = off / dirDot;

@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { closeWallCorners, sealWallEnds } from '../src/core/wallCorners';
 import { envelopeGaps } from '../src/core/cornerGaps';
-import { alignUpperWalls, modelForBuild } from '../src/scene/building';
+import { alignUpperWalls, modelForBuild, trimInteriorEnds } from '../src/scene/building';
 import type { BuildingModel, Floor, Opening, Room, Vec2, Wall } from '../src/core/types';
 
 const P = (x: number, y: number): Vec2 => ({ x, y });
@@ -201,14 +201,16 @@ describe('小口を張るかどうかの決め直し', () => {
     const f = floor([a, b, part], o, [], [win]);
     expect(envelopeGaps({ ...f, walls: [a, b] }).filter((x) => x.kind === 'slit')).toHaveLength(1);
     const c = closeWallCorners(f);
-    // 両側から半分ずつ延ばして、切れ目の中ほどで突き合わせる
+    // 両側から半分ずつ延ばして、切れ目の中ほどで突き合わせる（継ぎ目から光が漏れないよう 5mm ずつ重ねる）
     const A2 = byId(c, 'A');
     const B2 = byId(c, 'B');
-    expect(Math.hypot(A2.b.x - B2.a.x, A2.b.y - B2.a.y)).toBeLessThan(2);
+    const ov = (A2.b.x - B2.a.x) * ux + (A2.b.y - B2.a.y) * uy;
+    expect(ov).toBeGreaterThan(8);
+    expect(ov).toBeLessThan(12);
     expect(envelopeGaps({ ...c, walls: c.walls.filter((w) => w.exterior) }).filter((x) => x.kind === 'slit')).toHaveLength(0);
     // B は a 側を延ばしたので、窓の位置も同じだけ送る（建物の中での位置は同じ）
     const w2 = c.openings.find((x) => x.id === 'O1')!;
-    expect(w2.t0).toBeCloseTo(800 + 165, 0);
+    expect(w2.t0).toBeCloseTo(800 + 170, 0);
     // 何度かけても同じ
     expect(closeWallCorners(c)).toBe(c);
     // 半間以上の抜け（車庫の開いた面・通り抜け）はつながない
@@ -218,6 +220,17 @@ describe('小口を張るかどうかの決め直し', () => {
     // 向きのちがう壁（平行でない）・ずれて並ぶ壁（通りが違う）はつながない
     const off = wall('B', at(6330, 200), at(9000, 200));
     expect(byId(closeWallCorners(floor([a, off], o)), 'B').a).toEqual(off.a);
+  });
+
+  it('間仕切りの端が外壁の外の面から少し（数 mm〜数 cm）飛び出していても、外壁の芯まで引っ込める（外の面に間仕切りの帯が出ない）', () => {
+    const o = rect(0, 0, 7280, 5460);
+    for (const poke of [3, 9, 25]) {
+      // 南の外壁（芯 y = 5460、外の面 y = 5540）に取り付く間仕切りの端が、外の面より poke だけ外にある
+      const part = wall('X', P(3640, 0), P(3640, 5540 + poke), { exterior: false, thickness: 130 });
+      const f = floor([wall('N', o[0], o[1]), wall('E', o[1], o[2]), wall('S', o[2], o[3]), wall('W', o[3], o[0]), part], o, [room('R', 'ldk', o)]);
+      const m = { name: 't', floors: [f], northAngleDeg: 0, report: {} } as unknown as BuildingModel;
+      expect([poke, byId(trimInteriorEnds(m).floors[0], 'X').b.y]).toEqual([poke, 5460]);
+    }
   });
 
   it('つながっているとされた端でも、ほかの壁に隠れていなければ小口を張る。隠れた端は張らない', () => {

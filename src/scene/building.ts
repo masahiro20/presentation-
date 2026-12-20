@@ -463,7 +463,8 @@ export function trimInteriorEnds(model: BuildingModel): BuildingModel {
           const along = (e.x - v.a.x) * vx + (e.y - v.a.y) * vy;
           if (along < -v.thickness || along > vl + v.thickness) continue;
           const off = (e.x - v.a.x) * nx + (e.y - v.a.y) * ny; // 外壁の芯からの距離（符号付き）
-          if (Math.abs(off) > v.thickness / 2 + 5 || Math.abs(off) < 1) continue;
+          // 外の面から少し（30mm まで）飛び出した端も戻す（数 mm 出ただけで、外の面に間仕切りの小口が帯になって出ていた）
+          if (Math.abs(off) > v.thickness / 2 + 30 || Math.abs(off) < 1) continue;
           // 壁の向きに沿って、外壁の芯まで戻す
           const dirDot = ux * nx + uy * ny;
           if (Math.abs(dirDot) < 0.5) continue;

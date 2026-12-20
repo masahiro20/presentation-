@@ -159,7 +159,7 @@ export function closeWallCorners<T extends Pick<Floor, 'walls' | 'openings'>>(f:
   return cur;
 }
 
-/** 外壁のこの端に、同じ通り・同じ厚み（差 20mm まで）の外壁の端が 2mm 以内で突き合い、その先へ続いているか */
+/** 外壁のこの端に、同じ通り・同じ厚み（差 20mm まで）の外壁の端が突き合い（重ねたぶんまで）、その先へ続いているか */
 function abutsInLine(gs: Geo[], wi: number, end: 'a' | 'b'): boolean {
   const g = gs[wi];
   if (!g.w.exterior) return false;
@@ -167,12 +167,19 @@ function abutsInLine(gs: Geo[], wi: number, end: 'a' | 'b'): boolean {
   return gs.some((v, j) => {
     if (j === wi || !v.ok || !v.w.exterior || Math.abs(v.w.thickness - g.w.thickness) > 20) return false;
     if (Math.abs(g.ux * v.uy - g.uy * v.ux) > 0.0175) return false;
-    return ([['a', v.w.a, v.w.b], ['b', v.w.b, v.w.a]] as const).some(([, q, far]) => Math.hypot(q.x - e.x, q.y - e.y) < 2 && (far.x - e.x) * dx + (far.y - e.y) * dy > 100);
+    return ([['a', v.w.a, v.w.b], ['b', v.w.b, v.w.a]] as const).some(([, q, far]) => {
+      // 相手の端が、この端のところ（重ねたぶん手前まで）にあり、相手の胴体はこの端より先へ続く
+      const along = (q.x - e.x) * dx + (q.y - e.y) * dy;
+      const side = Math.abs((q.x - e.x) * -dy + (q.y - e.y) * dx);
+      return side < 30 && along > -(2 * BRIDGE_LAP + 3) && along < 2 && (far.x - e.x) * dx + (far.y - e.y) * dy > 100;
+    });
   });
 }
 
 /** これ未満の同じ通りの外壁の切れ目は、両側から延ばしてつなぐ（半間。これ以上は車庫の開いた面・通り抜けとして残す） */
 const BRIDGE_MAX = 455;
+/** つないだ 2 本を重ねる長さ（片側、mm） */
+const BRIDGE_LAP = 5;
 
 /**
  * 同じ通りの外壁が、半間未満だけ切れている所をつなぐ（向きは問わない。斜めの壁でも）。
@@ -217,7 +224,8 @@ function bridgeCollinearGaps<T extends Pick<Floor, 'walls' | 'openings'>>(f: T):
       const mid = { x: e.x + dx * (gap / 2), y: e.y + dy * (gap / 2) };
       const covered = gs.some((v, k) => k !== i && k !== best!.j && v.ok && v.w.exterior && clip(v, mid, { x: mid.x + 1e-3, y: mid.y }, 1));
       if (covered) continue;
-      put(g.w.id, end, gap / 2);
+      // 突き合わせの面が 1 枚に重なると、夜にその継ぎ目から細く光が漏れる（面の継ぎ目のひび）ので、5mm ずつ重ねる
+      put(g.w.id, end, gap / 2 + BRIDGE_LAP);
     }
   }
   if (!grow.size) return f;

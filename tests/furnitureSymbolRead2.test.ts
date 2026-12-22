@@ -97,6 +97,12 @@ describe('枕の帯が外形の線をまたぐベッド', () => {
     expect(-Math.sin(a)).toBeCloseTo(1);
   });
 
+  it('ベッドの上にあるソファ（枕の帯を背もたれに読んだもの）は外す。離れたソファは残す', () => {
+    const onBed: FurnitureItem = { id: 's1', kind: 'sofa', x: 400, y: 1100, rot: 270, roomId: 'B' };
+    const away: FurnitureItem = { id: 's2', kind: 'sofa', x: 3000, y: 3000, rot: 0, roomId: 'B' };
+    expect(readPillowBeds([pillow], bed, [br], [onBed, away], 2).drop).toEqual(['s1']);
+  });
+
   it('足側の線が短い・1 本だけ・寝室でない・すでにベッドがある ときは読まない', () => {
     expect(readPillowBeds([pillow], [seg(480, 500, 1200, 500), seg(480, 1500, 1200, 1500)], [br], [], 2).items).toHaveLength(0);
     expect(readPillowBeds([pillow], [seg(480, 500, 2160, 500)], [br], [], 2).items).toHaveLength(0);

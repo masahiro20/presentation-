@@ -28,11 +28,13 @@ export interface PillowSeg {
 
 const BED_ROOMS: RoomType[] = ['bedroom', 'kids', 'study', 'japanese', 'other'];
 
-export function readPillowBeds(cands: PillowCand[], segs: PillowSeg[], rooms: Room[], existing: FurnitureItem[], level: number): { items: FurnitureItem[]; trace: string[] } {
+export function readPillowBeds(cands: PillowCand[], segs: PillowSeg[], rooms: Room[], existing: FurnitureItem[], level: number): { items: FurnitureItem[]; trace: string[]; drop: string[] } {
   const items: FurnitureItem[] = [];
   const trace: string[] = [];
+  /** 読めたベッドの上にある、枕の帯を背もたれに読んだソファ（外す） */
+  const drop: string[] = [];
   // `__NO_PILLOW_BEDS` で以前の動き（読まない）
-  if ((globalThis as { __NO_PILLOW_BEDS?: boolean }).__NO_PILLOW_BEDS) return { items, trace };
+  if ((globalThis as { __NO_PILLOW_BEDS?: boolean }).__NO_PILLOW_BEDS) return { items, trace, drop };
   let seq = 0;
   const done: Vec2[] = [];
   for (const c of cands) {
@@ -89,7 +91,15 @@ export function readPillowBeds(cands: PillowCand[], segs: PillowSeg[], rooms: Ro
     const rot = Math.round(((Math.atan2(along.y, along.x) * 180) / Math.PI + 360) % 360);
     items.push({ id: `pb${level}_${++seq}`, kind: 'bed', x: Math.round(origin.x), y: Math.round(origin.y), rot, roomId: room.id, w: +(width / 1000).toFixed(2) });
     done.push({ x: c.cx, y: c.cy });
+    // 同じ部屋の、このベッドの上にあるソファ（枕の帯を背もたれに読んだもの）は外す
+    for (const it of existing) {
+      if (it.kind !== 'sofa' || it.roomId !== room.id || drop.includes(it.id)) continue;
+      const d = { x: it.x - origin.x, y: it.y - origin.y };
+      const v = d.x * inward.x + d.y * inward.y;
+      const u = d.x * along.x + d.y * along.y;
+      if (v > -200 && v < total + 200 && Math.abs(u) < width / 2 + 200) drop.push(it.id);
+    }
     trace.push(`${level}F ${room.name}: 枕の帯 ${Math.round(S)}×${Math.round(L)} と足側の線 ${Math.round(foot.len)} → ベッド ${Math.round(width)}×${Math.round(total)}`);
   }
-  return { items, trace };
+  return { items, trace, drop };
 }

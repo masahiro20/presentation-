@@ -23258,9 +23258,12 @@ var BED_ROOMS = [
 function readPillowBeds(cands, segs, rooms, existing, level) {
 	const items = [];
 	const trace = [];
+	/** 読めたベッドの上にある、枕の帯を背もたれに読んだソファ（外す） */
+	const drop = [];
 	if (globalThis.__NO_PILLOW_BEDS) return {
 		items,
-		trace
+		trace,
+		drop
 	};
 	let seq = 0;
 	const done = [];
@@ -23360,11 +23363,22 @@ function readPillowBeds(cands, segs, rooms, existing, level) {
 			x: c.cx,
 			y: c.cy
 		});
+		for (const it of existing) {
+			if (it.kind !== "sofa" || it.roomId !== room.id || drop.includes(it.id)) continue;
+			const d = {
+				x: it.x - origin.x,
+				y: it.y - origin.y
+			};
+			const v = d.x * inward.x + d.y * inward.y;
+			const u = d.x * along.x + d.y * along.y;
+			if (v > -200 && v < total + 200 && Math.abs(u) < width / 2 + 200) drop.push(it.id);
+		}
 		trace.push(`${level}F ${room.name}: 枕の帯 ${Math.round(S)}×${Math.round(L)} と足側の線 ${Math.round(foot.len)} → ベッド ${Math.round(width)}×${Math.round(total)}`);
 	}
 	return {
 		items,
-		trace
+		trace,
+		drop
 	};
 }
 //#endregion
@@ -37231,7 +37245,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 		})), rooms, mergedItems, level);
 		const pb = readPillowBeds(ctx.candidates, segsU, rooms, mergedItems, level);
 		mergedItems = [
-			...mergedItems,
+			...mergedItems.filter((it) => !pb.drop.includes(it.id)),
 			...kt.items,
 			...pb.items
 		];

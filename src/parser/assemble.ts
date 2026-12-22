@@ -4445,7 +4445,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     const kt = readKitchenettes(ctx.candidates, symbolsOut.filter((sy) => sy.kind === 'sink').map((sy) => ({ x: sy.x, y: sy.y })), rooms, mergedItems, level);
     // 枕の帯が外形をまたぐベッド。parser/pillowBeds.ts
     const pb = readPillowBeds(ctx.candidates, segsU, rooms, mergedItems, level);
-    mergedItems = [...mergedItems, ...kt.items, ...pb.items];
+    mergedItems = [...mergedItems.filter((it) => !pb.drop.includes(it.id)), ...kt.items, ...pb.items];
     // ×印の四角（洗濯機・乾燥機・冷蔵庫）を、部屋の名前とキッチンからの近さで読む。parser/xBoxes.ts
     const xb = readXBoxes(symbolsOut.filter((sy) => sy.kind === 'xbox').map((sy) => ({ cx: sy.x, cy: sy.y, w: sy.w, h: sy.h })), ctx.candidates, plan.segs, rooms, mergedItems, level);
     mergedItems = xb.items;

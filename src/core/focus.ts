@@ -11,6 +11,7 @@
  * 図面を読み直しても残るように、モデルではなくプロジェクトに持ち、モデルが変わるたびに当て直す。
  * 参考画像は社内の作業用（仕上げの AI に渡す）。お客様の体験リンクには出さない。
  */
+import { floorName } from './basement';
 import type { BuildingModel, BuiltinVariant, RoomType, Stair, StairBuild, StairFrame, StairLook, StairRail, StairStringer, StairTread } from './types';
 
 /** 部位。造作（造作家具・カウンター）と照明は、階段と並んでこだわりの出る所（2026-11-12 のご要望） */
@@ -483,7 +484,7 @@ export function focusPromptLines(all: FocusNote[], hits: FocusNote[], lang: 'ja'
 
 /** 一覧の 1 行（「階段（2 階から上）: 鉄骨・ガラス ／ 黒い鉄骨に無垢の踏板」） */
 export function focusTitle(n: FocusNote): string {
-  const where = n.part === 'stair' ? (n.level != null ? `（${n.level} 階から上がる階段）` : '（すべての階段）') : '';
+  const where = n.part === 'stair' ? (n.level != null ? `（${floorName(n.level)}から上がる階段）` : '（すべての階段）') : '';
   return `${FOCUS_PART_LABEL[n.part]}${where}`;
 }
 

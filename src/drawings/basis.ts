@@ -6,6 +6,7 @@
  *  4. 床仕上げ・建具 … 部屋をフローリング・フロアタイル・畳・土間で色分け、室内の建具の位置
  * 数字は見積の拾い（estimate/areas.ts の takeoff）と同じ関数で出す。数字を見比べなくても、色と図で「なぜこの数量か」が分かることが目的
  */
+import { floorName } from '../core/basement';
 import type { BuildingModel, Vec2 } from '../core/types';
 import { polygonArea, polygonCentroid } from '../core/geometry';
 import type { Areas, TakeoffOptions } from '../estimate/areas';
@@ -121,7 +122,7 @@ function areaSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetInfo, 
   for (let i = 0; i < ab.floors.length; i++) {
     const fb = ab.floors[i];
     const f = fb.floor;
-    const parts = floorPlanParts(model, f, { sheet: info, showFurniture: false, showLandscape: false, showRoad: false, title: `${f.level}階 床面積の拾い` });
+    const parts = floorPlanParts(model, f, { sheet: info, showFurniture: false, showLandscape: false, showRoad: false, title: `${floorName(f.level)} 床面積の拾い` });
     defs += parts.defs;
     let s = parts.inner;
     // 床面積に入る所: 外形を塗り、引く区画（吹抜・バルコニー・ガレージ）はマスクで抜く
@@ -162,12 +163,12 @@ function areaSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetInfo, 
       const fb0 = bbox(f.outline.flat());
       const lx = ex ? Math.min(Math.max(ex.cx, fb0.minX + 2500), fb0.maxX - 2500) : (fb0.minX + fb0.maxX) / 2;
       const ly = ex ? Math.max(ex.maxY, fb0.maxY) + 420 : fb0.maxY + 420;
-      s += label(lx, ly, [`${upper.level}階の下の屋外（張り出し・ピロティ） ${f2(upper.overhang)} ㎡`, f.level === 1 ? '施工面積に（紫の点線は上の階の外形）' : '外気に接する床（断熱・軒天に）'], 200, C.pilotis, 'middle');
+      s += label(lx, ly, [`${floorName(upper.level)}の下の屋外（張り出し・ピロティ） ${f2(upper.overhang)} ㎡`, f.level === 1 ? '施工面積に（紫の点線は上の階の外形）' : '外気に接する床（断熱・軒天に）'], 200, C.pilotis, 'middle');
     }
     // 見出し（階の床面積の式）
     const terms = [`外形 ${f2(fb.outline)}`, ...fb.excluded.map((e) => `− ${EXCLUDE_LABEL[e.kind]} ${f2(e.area)}`)];
     // 面積表の値を使う階は、その値を見出しに。形から数えた式は検算として添える
-    s += label(parts.vb.x + parts.vb.w / 2, parts.vb.y + 560, fb.tableArea != null ? [`${f.level}階 床面積 ${f2(fb.tableArea)} ㎡（図面の面積表の値）`, `形から数えると ${f2(fb.floorArea)} ㎡ ＝ ${terms.join(' ')}`] : [`${f.level}階 床面積 ${f2(fb.floorArea)} ㎡`, `＝ ${terms.join(' ')}`], 340, '#1d1d1d');
+    s += label(parts.vb.x + parts.vb.w / 2, parts.vb.y + 560, fb.tableArea != null ? [`${floorName(f.level)} 床面積 ${f2(fb.tableArea)} ㎡（図面の面積表の値）`, `形から数えると ${f2(fb.floorArea)} ㎡ ＝ ${terms.join(' ')}`] : [`${floorName(f.level)} 床面積 ${f2(fb.floorArea)} ㎡`, `＝ ${terms.join(' ')}`], 340, '#1d1d1d');
     panels.push({ inner: s, vb: parts.vb });
   }
   // 右の表: 床面積 → 延床 → 施工面積の足し算、建築面積
@@ -175,7 +176,7 @@ function areaSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetInfo, 
   for (const fb of ab.floors) {
     const terms = [`外形 ${f2(fb.outline)}`, ...fb.excluded.map((e) => `− ${EXCLUDE_LABEL[e.kind]} ${f2(e.area)}`)].join(' ');
     const used = fb.tableArea ?? fb.floorArea;
-    rows.push([`${fb.level}階 床面積`, `${f2(used)} ㎡`, fb.tableArea != null ? `図面の面積表の値（形から数えると ${f2(fb.floorArea)}）` : terms, ovNote(bo.overrides, fb.level === 1 ? 'floor1' : fb.level === 2 ? 'floor2' : 'floor3', used)]);
+    rows.push([`${floorName(fb.level)} 床面積`, `${f2(used)} ㎡`, fb.tableArea != null ? `図面の面積表の値（形から数えると ${f2(fb.floorArea)}）` : terms, ovNote(bo.overrides, fb.level < 1 ? 'floorB' : fb.level === 1 ? 'floor1' : fb.level === 2 ? 'floor2' : 'floor3', used)]);
   }
   rows.push(['延床面積', `${f2(a.totalArea)} ㎡`, `${f2(a.totalTsubo)} 坪`, '']);
   const porchRooms = ab.floors.reduce((s, fb) => s + fb.porch.reduce((t, r) => t + r.area, 0), 0);
@@ -222,8 +223,8 @@ function bbox(p: Vec2[]) {
 
 /** 帯の行の名前: 「1階 外壁」「基礎の立ち上がり」「パラペット」「下屋パラペット（1階の縁）」「妻壁」 */
 function rowName(r: WallRow, floors: number): string {
-  if (r.kind === 'wall') return `${r.level}階 外壁`;
-  if (r.kind === 'parapet') return r.level < floors ? `下屋パラペット（${r.level}階の縁）` : 'パラペット';
+  if (r.kind === 'wall') return `${floorName(r.level)} 外壁`;
+  if (r.kind === 'parapet') return r.level < floors ? `下屋パラペット（${floorName(r.level)}の縁）` : 'パラペット';
   return WALL_KIND_LABEL[r.kind].replace(/（.*$/, '');
 }
 
@@ -269,7 +270,7 @@ function wallSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetInfo, 
     }
     // 左に帯の高さ
     const bandLabels: { y: number; t: string }[] = [{ y: 250, t: `基礎 ${f1(0.5)}` }];
-    for (const b of wb.bands) bandLabels.push({ y: (b.y0 + b.y1) / 2, t: `${b.level}階 ${((b.y1 - b.y0) / 1000).toFixed(2).replace(/0$/, '')}` });
+    for (const b of wb.bands) bandLabels.push({ y: (b.y0 + b.y1) / 2, t: `${floorName(b.level)} ${((b.y1 - b.y0) / 1000).toFixed(2).replace(/0$/, '')}` });
     const parapet = ps.find((p) => p.kind === 'parapet');
     if (parapet) bandLabels.push({ y: (parapet.y0 + parapet.y1) / 2, t: `パラペット ${f1((parapet.y1 - parapet.y0) / 1000)}` });
     for (const bl of bandLabels) s += label(u0 - 1000, yOf(bl.y), [bl.t], 170, '#333', 'start', 400);
@@ -396,7 +397,7 @@ function interiorSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetIn
   for (const fb of ib.floors) {
     const tint: Record<string, string> = {};
     for (const r of fb.rooms) if (CAT_COLOR[r.cat]) tint[r.room.id] = CAT_COLOR[r.cat];
-    const parts = floorPlanParts(model, fb.floor, { sheet: info, showFurniture: false, showLandscape: false, showRoad: false, roomTint: tint, title: `${fb.level}階 床仕上げ・建具の拾い` });
+    const parts = floorPlanParts(model, fb.floor, { sheet: info, showFurniture: false, showLandscape: false, showRoad: false, roomTint: tint, title: `${floorName(fb.level)} 床仕上げ・建具の拾い` });
     defs += parts.defs;
     let s = parts.inner;
     // 部屋ごとの面積と区分
@@ -415,7 +416,7 @@ function interiorSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetIn
       const c = polygonCentroid(t.polygon);
       s += label(c.x, c.y - 330, ['WC ●'], 170, '#1b3f6b', 'middle', 600);
     }
-    s += label(parts.vb.x + parts.vb.w / 2, parts.vb.y + 560, [`${fb.level}階 床仕上げ・建具の拾い`, `室内の建具 ${fb.doors.length} 箇所（赤丸）　トイレ ${fb.toilets.length} ヵ所`], 340);
+    s += label(parts.vb.x + parts.vb.w / 2, parts.vb.y + 560, [`${floorName(fb.level)} 床仕上げ・建具の拾い`, `室内の建具 ${fb.doors.length} 箇所（赤丸）　トイレ ${fb.toilets.length} ヵ所`], 340);
     panels.push({ inner: s, vb: parts.vb });
   }
   const a = ib.areas;
@@ -459,7 +460,7 @@ export function basisSheets(model: BuildingModel, opts: TakeoffOptions, info: Sh
 
 /** 面積・数量の項目 → どの根拠シートを見ればよいか（画面の「根拠を見る」のリンク先） */
 export function basisSheetFor(key: keyof Areas): BasisSheetId | null {
-  if (['floor1', 'floor2', 'floor3', 'porchOut', 'extraArea', 'garageArea', 'balconyArea', 'voidArea', 'loftArea', 'buildArea', 'porchIn'].includes(key)) return 'area';
+  if (['floor1', 'floor2', 'floor3', 'floorB', 'porchOut', 'extraArea', 'garageArea', 'balconyArea', 'voidArea', 'loftArea', 'buildArea', 'porchIn'].includes(key)) return 'area';
   if (['extWall', 'foundPerim', 'corners', 'insulWall', 'solidoArea', 'solidoCorners'].includes(key)) return 'wall';
   if (['roofArea', 'soffitArea', 'eaveLen', 'ridgeLen', 'insulArea', 'downspouts1', 'downspouts2'].includes(key)) return 'roof';
   if (['doors', 'flooringArea', 'floorTileArea', 'toilets', 'stairs', 'tatami1', 'tatamiHalf'].includes(key)) return 'interior';

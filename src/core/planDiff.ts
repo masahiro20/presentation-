@@ -6,6 +6,7 @@
  *
  * 間取りモデルそのものは大きいので、保存するのは要約（階ごとの部屋と帖数・開口の数・階段・延床・概算）だけ。
  */
+import { floorName } from './basement';
 import { ROOM_TYPE_LABEL, excludedFromFloorArea, type BuildingModel, type RoomType } from './types';
 import { countedModel } from './courtyard';
 
@@ -134,25 +135,25 @@ export function diffPlans(prev: PlanSummary, cur: PlanSummary): PlanChange[] {
     const a = prev.floors.find((f) => f.level === lv);
     const b = cur.floors.find((f) => f.level === lv);
     if (!a && b) {
-      out.push({ kind: 'floor', level: lv, text: `${lv}階が増えました（${b.rooms.length} 室）` });
+      out.push({ kind: 'floor', level: lv, text: `${floorName(lv)}が増えました（${b.rooms.length} 室）` });
       continue;
     }
     if (a && !b) {
-      out.push({ kind: 'floor', level: lv, text: `${lv}階が無くなりました` });
+      out.push({ kind: 'floor', level: lv, text: `${floorName(lv)}が無くなりました` });
       continue;
     }
     if (!a || !b) continue;
     const m = matchRooms(a.rooms, b.rooms);
-    for (const r of m.onlyB) out.push({ kind: 'room-add', level: lv, text: `${lv}階に ${r.name}（${fmtT(r.tatami)}）が増えました`, delta: r.tatami });
-    for (const r of m.onlyA) out.push({ kind: 'room-remove', level: lv, text: `${lv}階の ${r.name}（${fmtT(r.tatami)}）が無くなりました`, delta: -r.tatami });
+    for (const r of m.onlyB) out.push({ kind: 'room-add', level: lv, text: `${floorName(lv)}に ${r.name}（${fmtT(r.tatami)}）が増えました`, delta: r.tatami });
+    for (const r of m.onlyA) out.push({ kind: 'room-remove', level: lv, text: `${floorName(lv)}の ${r.name}（${fmtT(r.tatami)}）が無くなりました`, delta: -r.tatami });
     for (const [ra, rb] of m.pairs) {
       const d = rb.tatami - ra.tatami;
-      if (Math.abs(d) >= 0.5) out.push({ kind: 'room-size', level: lv, text: `${lv}階 ${rb.name}: ${fmtT(ra.tatami)} → ${fmtT(rb.tatami)}（${d > 0 ? '＋' : '－'}${Math.abs(d).toFixed(1)} 帖）`, delta: d });
-      else if (norm(ra.name) !== norm(rb.name)) out.push({ kind: 'room-size', level: lv, text: `${lv}階 ${ra.name} → ${rb.name}（名前が変わりました）` });
+      if (Math.abs(d) >= 0.5) out.push({ kind: 'room-size', level: lv, text: `${floorName(lv)} ${rb.name}: ${fmtT(ra.tatami)} → ${fmtT(rb.tatami)}（${d > 0 ? '＋' : '－'}${Math.abs(d).toFixed(1)} 帖）`, delta: d });
+      else if (norm(ra.name) !== norm(rb.name)) out.push({ kind: 'room-size', level: lv, text: `${floorName(lv)} ${ra.name} → ${rb.name}（名前が変わりました）` });
     }
-    if (a.windows !== b.windows) out.push({ kind: 'windows', level: lv, text: `${lv}階の窓: ${a.windows} → ${b.windows} か所`, delta: b.windows - a.windows });
-    if (a.doors !== b.doors) out.push({ kind: 'doors', level: lv, text: `${lv}階の戸: ${a.doors} → ${b.doors} か所`, delta: b.doors - a.doors });
-    if (a.stairs !== b.stairs) out.push({ kind: 'stairs', level: lv, text: `${lv}階の階段: ${a.stairs} → ${b.stairs} か所`, delta: b.stairs - a.stairs });
+    if (a.windows !== b.windows) out.push({ kind: 'windows', level: lv, text: `${floorName(lv)}の窓: ${a.windows} → ${b.windows} か所`, delta: b.windows - a.windows });
+    if (a.doors !== b.doors) out.push({ kind: 'doors', level: lv, text: `${floorName(lv)}の戸: ${a.doors} → ${b.doors} か所`, delta: b.doors - a.doors });
+    if (a.stairs !== b.stairs) out.push({ kind: 'stairs', level: lv, text: `${floorName(lv)}の階段: ${a.stairs} → ${b.stairs} か所`, delta: b.stairs - a.stairs });
   }
   const dA = cur.totalArea - prev.totalArea;
   if (Math.abs(dA) >= 0.8) out.push({ kind: 'area', text: `延床面積: ${prev.totalArea.toFixed(1)} ㎡ → ${cur.totalArea.toFixed(1)} ㎡（${dA > 0 ? '＋' : '－'}${Math.abs(dA).toFixed(1)} ㎡・${(Math.abs(dA) / 3.30579).toFixed(1)} 坪）`, delta: dA });

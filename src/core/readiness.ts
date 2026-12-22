@@ -96,13 +96,21 @@ export function unknownsOf(model: BuildingModel): UnknownItem[] {
   }
   // 地下階: 平面図には地下の階高も、まわりの地面の高さも書かれていない。標準の階高と「車の出入口の側が低い傾斜地」で立ち上げているので、確かめてもらう
   const bsm = basementFloors({ floors });
+  // 立面図の地盤の線から地下の階高を読めていて、その値のまま使っているか
+  const bsmRead = bsm.length === 1 && model.heights?.source === 'elevation' && model.heights.basementHeight != null && model.heights.basementHeight === bsm[0].height;
   if (bsm.length)
     out.push({
       key: 'basement',
       label: '地下の階高・まわりの地盤',
       value: `地下の床 GL${mm(bsm[bsm.length - 1].elevation)}・地下の階高 ${bsm.map((f) => mm(f.height)).join(' / ')}`,
-      basis: model.siteLevels?.terrain ? '地下の階高は標準値。まわりの地面は入力された敷地の高低差に合わせた' : '平面図に地下の高さ・敷地の高低差が無いので、標準の階高と「外に開く側が低い傾斜地」として推定',
-      confidence: 0.5,
+      basis: bsmRead
+        ? model.siteLevels?.terrain
+          ? '地下の階高は立面図の地盤の線（GL より下に描かれた、低い側の地面）から読んだ値。まわりの地面は入力された敷地の高低差に合わせた'
+          : '地下の階高は立面図の地盤の線（GL より下に描かれた、低い側の地面）から読んだ値。まわりの地面の形は「外に開く側が低い傾斜地」として推定'
+        : model.siteLevels?.terrain
+          ? '地下の階高は標準値。まわりの地面は入力された敷地の高低差に合わせた'
+          : '平面図に地下の高さ・敷地の高低差が無いので、標準の階高と「外に開く側が低い傾斜地」として推定',
+      confidence: bsmRead ? 0.7 : 0.5,
       impact: 'high',
       affects: '外観の高さ・地盤と擁壁の形・階段の段数・日照',
       howToFix: '読み込みの「方位・高さ」で地下の階高を入れ、敷地の高低差が分かるときは「接道・敷地」で入力して「確認した」を押す',

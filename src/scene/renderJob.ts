@@ -9,6 +9,7 @@
  * 決まり: Blender 側は形を一切編集しない（素材・光・カメラだけ）。読み込んだ形を fingerprint と突き合わせ、
  * 1mm を超えて違えば描かずに止める（座標系・単位・縮尺の取り違え、書き出しの欠けを見つける）。
  */
+import { floorName } from '../core/basement';
 import * as THREE from 'three';
 import type { Viewer, CameraView } from './viewer';
 import { exportGlb } from './exportGlb';
@@ -136,7 +137,7 @@ export async function buildRenderJob(viewer: Viewer, view: CameraView = viewer.c
   const model = viewer.state?.model;
   const inferred: string[] = [];
   if (model) {
-    for (const f of model.floors) for (const r of f.rooms) if ((r as { inferred?: boolean }).inferred) inferred.push(`${f.level}階 ${r.name || '（室名なし）'}: 用途は推定`);
+    for (const f of model.floors) for (const r of f.rooms) if ((r as { inferred?: boolean }).inferred) inferred.push(`${floorName(f.level)} ${r.name || '（室名なし）'}: 用途は推定`);
     if (!model.heights) inferred.push('階高・最高高さ・屋根の勾配: 立面図・3D データが無いので標準の値（推定）');
     const sc = model.report?.scaleSource;
     if (sc === 'module' || sc === 'default' || sc === 'area') inferred.push(`縮尺: 寸法線からではなく${sc === 'module' ? '尺モジュール' : sc === 'area' ? '面積表' : '既定値'}から決めた（推定）`);

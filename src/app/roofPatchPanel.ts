@@ -2,6 +2,7 @@
  * 屋根の塊・手で描いた屋根の手直しのパネル（3D の「屋根」の道具と、方眼の「屋根」の道具で共通）:
  * 掛け方・片流れの高い側・棟の向き・勾配・軒の出・辺ごとの軒の出（屋根を伸ばす）・パラペット・足した屋根の高さ・屋根なし
  */
+import { floorName } from '../core/basement';
 import { h } from './dom';
 import { ROOF_KIND_LABEL, type BuildingModel, type RoofHigh, type RoofKind, type RoofPatch } from '../core/types';
 import type { RoofMass } from '../scene/roof';
@@ -29,7 +30,7 @@ export const segButtons = (items: { v: string; label: string; title?: string }[]
 
 /** 塊の名前: 「2階の屋根（7.0 × 8.0 m）」「1階に足した屋根（…）」「1階の屋根なしの範囲（…）」 */
 export const massName = (ms: RoofMass) =>
-  `${ms.level}階${ms.omit ? 'の屋根なしの範囲' : ms.manual ? 'に足した屋根' : ms.isTop ? 'の屋根' : 'の下屋'}（${((ms.bbox.maxX - ms.bbox.minX) / 1000).toFixed(1)} × ${((ms.bbox.maxY - ms.bbox.minY) / 1000).toFixed(1)} m）`;
+  `${floorName(ms.level)}${ms.omit ? 'の屋根なしの範囲' : ms.manual ? 'に足した屋根' : ms.isTop ? 'の屋根' : 'の下屋'}（${((ms.bbox.maxX - ms.bbox.minX) / 1000).toFixed(1)} × ${((ms.bbox.maxY - ms.bbox.minY) / 1000).toFixed(1)} m）`;
 
 /**
  * 塊の出どころの印: 立面図の屋根の線から読んだ掛け方なら「立面図から」（名前の横に常に出す。状態の行は説明文で、既定では隠れるため）。

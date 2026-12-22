@@ -1307,7 +1307,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
                 title: 'この候補の位置へ動かします（下の階の青い線と見比べて、違えば「元に戻す」で戻せます）',
                 onclick: () => {
                   moveFloors({ x: r.dx, y: r.dy }, alignTogether);
-                  toast(`${f.level}階を ${offsetText({ x: r.dx, y: r.dy })} 動かしました`, 'ok');
+                  toast(`${floorName(f.level)}を ${offsetText({ x: r.dx, y: r.dy })} 動かしました`, 'ok');
                   renderPanel();
                 },
               },
@@ -1324,7 +1324,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
                 chk.status = 'ok';
                 // 建築チェックの一覧へ知らせる（埋め込みのときは間取りへ反映して一覧を作り直す。動かしていないので元に戻すは積まない）
                 markChanged();
-                toast(`${f.level}階の重ね位置を、今の位置で確かめました`, 'ok');
+                toast(`${floorName(f.level)}の重ね位置を、今の位置で確かめました`, 'ok');
                 renderPanel();
               },
             },
@@ -1916,14 +1916,14 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     if (upper) {
       const sug = suggestOverhangPosts(f, upper, postSize);
       panel.append(
-        h('div', { class: 'field-label', style: 'margin-top:12px' }, `${upper.level} 階の張り出し`),
-        h('p', { class: 'hint' }, sug.length ? `${upper.level} 階の外形が ${f.level} 階より半間以上張り出している所が ${sug.length} か所あり、足元に柱がありません（図の○）。` : `${upper.level} 階の張り出しの足元には柱があります（または半間未満の張り出しです）。`),
+        h('div', { class: 'field-label', style: 'margin-top:12px' }, `${floorName(upper.level)}の張り出し`),
+        h('p', { class: 'hint' }, sug.length ? `${floorName(upper.level)}の外形が ${floorName(f.level)}より半間以上張り出している所が ${sug.length} か所あり、足元に柱がありません（図の○）。` : `${floorName(upper.level)}の張り出しの足元には柱があります（または半間未満の張り出しです）。`),
         sug.length
           ? h('button', { class: 'btn sm primary block', onclick: () => { pushUndo(); const ff = W().floor; ff.posts = [...(ff.posts ?? []), ...suggestOverhangPosts(ff, upper, postSize)]; markChanged(); draw(); toast(`張り出しの足元に柱を ${sug.length} 本置きました（独立柱 ${postSize} 角）`, 'ok'); } }, `張り出しの足元に柱を置く（${sug.length} 本）`)
           : h('span'),
       );
     } else if (lowerOf(f)) {
-      panel.append(h('p', { class: 'hint', style: 'margin-top:10px' }, `${f.level} 階が下の階より張り出している所の柱は、${f.level - 1} 階の画面で置きます（柱は立つ階の床に置く）。`));
+      panel.append(h('p', { class: 'hint', style: 'margin-top:10px' }, `${floorName(f.level)}が下の階より張り出している所の柱は、${floorName(f.level - 1)}の画面で置きます（柱は立つ階の床に置く）。`));
     }
     const n = f.posts?.length ?? 0;
     panel.append(h('p', { class: 'hint', style: 'margin-top:10px' }, `この階の柱: ${n} 本${n ? `（管柱 ${f.posts!.filter((x) => x.kind === 'kuda').length}・通し柱 ${f.posts!.filter((x) => x.kind === 'toshi').length}・独立柱 ${f.posts!.filter((x) => x.kind === 'free').length}）` : ''}。壁の中の柱は 3D では壁に隠れ、壁から離れた柱は 3D にも立ちます。`));

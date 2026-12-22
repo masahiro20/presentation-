@@ -5,6 +5,7 @@
  * 高解像度に一括保存し、画像生成 AI に渡すための説明文（部屋・素材・光）を付けて ZIP にまとめる。
  * 構図・間取り・家具の位置はこの画像のとおりに、質感だけを写真らしく仕上げてもらう使い方を想定。
  */
+import { floorName, hasBasement, storeysLabel } from '../core/basement';
 import { FINISH_GUIDE_LINES } from './finishGuide';
 import { promptLibraryText } from './promptLibrary';
 import { renderPass, segmentLegend, type PassKind } from '../scene/passes';
@@ -280,7 +281,8 @@ function cutPromptBase(shot: Shot, index: number): { ja: string; en: string } {
   const tod = shot.timeOfDay ?? state.design.timeOfDay;
   const model = state.model;
   const room = shot.roomId && model ? model.floors.flatMap((f) => f.rooms).find((r) => r.id === shot.roomId) : undefined;
-  const floors = model?.floors.length ?? 2;
+  // 外観に見える階の数（地下は土の中。地下つきの 2 階建てを「3階建て」と説明しない）
+  const floors = model ? model.floors.filter((f) => f.level >= 1).length || model.floors.length : 2;
   const clayJa = state.design.clay ? '下絵は白い模型（クレイ）なので、材質は次の指定どおりに着彩してください。' : '';
   const clayEn = state.design.clay ? ' The base image is a white clay model; apply the materials specified below.' : '';
   const refKind: RefKind = shot.kind === 'interior' ? 'interior' : 'exterior';
@@ -343,7 +345,7 @@ function cutPromptBase(shot: Shot, index: number): { ja: string; en: string } {
     return { ja, en };
   }
   if (shot.kind === 'cutaway') {
-    const ja = `${common.ja}\n輪切り模型（${shot.level ?? ''}階）: 壁を床から約 1.35m の高さで水平に切り、斜め上から見下ろした建築模型のカット。切り口は白いまま、壁の厚みも残してください。${list(INT_PARTS.slice(0, 5), 'ja')}。家具・キッチン・階段の配置と大きさはそのまま。時間帯は${TOD_JA[tod]}。柔らかい自然光で、建築模型を撮った写真のように仕上げてください。`;
+    const ja = `${common.ja}\n輪切り模型（${shot.level != null ? floorName(shot.level) : '階'}）: 壁を床から約 1.35m の高さで水平に切り、斜め上から見下ろした建築模型のカット。切り口は白いまま、壁の厚みも残してください。${list(INT_PARTS.slice(0, 5), 'ja')}。家具・キッチン・階段の配置と大きさはそのまま。時間帯は${TOD_JA[tod]}。柔らかい自然光で、建築模型を撮った写真のように仕上げてください。`;
     const en = `${common.en}\nDollhouse section (floor ${shot.level ?? ''}): walls cut horizontally about 1.35 m above the floor, seen from above at an oblique angle, like an architectural model. Keep the white cut faces and wall thickness. ${list(INT_PARTS.slice(0, 5), 'en')}; furniture, kitchen and stairs exactly as placed. Lighting: ${TOD_EN[tod]}. Soft natural light, photorealistic architectural model photography.`;
     return { ja, en };
   }
@@ -354,8 +356,8 @@ function cutPromptBase(shot: Shot, index: number): { ja: string; en: string } {
   }
   const roofJa = ext.roof.type === 'shed' ? '片流れ' : ext.roof.type === 'gable' ? '切妻' : ext.roof.type === 'hip' ? '寄棟' : '陸屋根';
   const roofEn = ext.roof.type === 'shed' ? 'mono-pitch (shed)' : ext.roof.type === 'gable' ? 'gable' : ext.roof.type === 'hip' ? 'hip' : 'flat';
-  const ja = `${common.ja}\n外観${shot.kind === 'aerial' ? '（鳥瞰）' : ''}: ${floors}階建ての木造住宅、屋根は${roofJa}で軒の出 ${ext.roof.eaves}mm。${list(EXT_PARTS, 'ja')}。テイスト「${ext.name}」: ${ext.catch}。時間帯は${TOD_JA[tod]}。建築写真のように、周囲は落ち着いた日本の住宅地（隣家は低く控えめに）、道路はアスファルト、空は自然に、植栽は株立ちの落葉樹と下草を少し。`;
-  const en = `${common.en}\nExterior${shot.kind === 'aerial' ? ' (aerial view)' : ''}: ${floors}-story timber house with a ${roofEn} roof and ${ext.roof.eaves} mm eaves. ${list(EXT_PARTS, 'en')}. Style: ${ext.name}. Lighting: ${TOD_EN[tod]}. Photorealistic architectural exterior photography, quiet Japanese residential neighborhood with low, unobtrusive neighboring houses, asphalt road, natural sky, a multi-stem deciduous tree and low ground-cover planting.`;
+  const ja = `${common.ja}\n外観${shot.kind === 'aerial' ? '（鳥瞰）' : ''}: ${model ? storeysLabel(model) : `${floors}階建て`}の木造住宅、屋根は${roofJa}で軒の出 ${ext.roof.eaves}mm。${list(EXT_PARTS, 'ja')}。テイスト「${ext.name}」: ${ext.catch}。時間帯は${TOD_JA[tod]}。建築写真のように、周囲は落ち着いた日本の住宅地（隣家は低く控えめに）、道路はアスファルト、空は自然に、植栽は株立ちの落葉樹と下草を少し。`;
+  const en = `${common.en}\nExterior${shot.kind === 'aerial' ? ' (aerial view)' : ''}: ${floors}-story timber house${model && hasBasement(model) ? ' above a basement level (dug-in garage)' : ''} with a ${roofEn} roof and ${ext.roof.eaves} mm eaves. ${list(EXT_PARTS, 'en')}. Style: ${ext.name}. Lighting: ${TOD_EN[tod]}. Photorealistic architectural exterior photography, quiet Japanese residential neighborhood with low, unobtrusive neighboring houses, asphalt road, natural sky, a multi-stem deciduous tree and low ground-cover planting.`;
   void index;
   // 外の天井の木（庇の裏・ポーチの天井、軒の深い家は軒天）: 3D の素材の色で固定する（「軒天」の商品の言葉で塗りつぶされないように）
   const extNow = exteriorFor(state.design);

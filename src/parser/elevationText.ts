@@ -6,7 +6,7 @@
  *   「9,302（最高高さ）」「8,570（最高軒高）」、勾配「10」と「0.5」の組
  * から、各階の床の高さ・階高・最高高さ・屋根勾配を読む。ページが 90° 回して描かれていても、ラベルの並ぶ向きで判断する。
  */
-import type { RawText } from './pdfExtract';
+import type { RawSegment, RawText } from './pdfExtract';
 
 export interface ElevationHeights {
   /** GL から 1 階床 (mm) */
@@ -17,6 +17,11 @@ export interface ElevationHeights {
   maxEave?: number;
   /** 屋根勾配（寸） */
   roofPitch?: number;
+  /**
+   * 地下 1 階の階高 (mm) = 1 階の床から、立面図の GL より下に描かれた地盤の線（掘り込みの車庫の前の地面 = 地下の床の高さ）まで。
+   * 2 面以上の立面図で同じ深さに読めたときだけ入る（readBasementHeight）
+   */
+  basementHeight?: number;
 }
 
 const num = (s: string) => Number(s.replace(/[,，]/g, ''));
@@ -28,7 +33,7 @@ interface Pt {
 }
 
 /** ページの文字から立面図の高さを読む。立面図のページが無ければ null */
-export function readElevationHeights(pages: { texts: RawText[] }[]): ElevationHeights | null {
+export function readElevationHeights(pages: { texts: RawText[]; segments?: RawSegment[] }[]): ElevationHeights | null {
   for (const page of pages) {
     const texts = page.texts.map((t) => ({ ...t, s: z2h(t.str).replace(/\s+/g, '') }));
     if (!texts.some((t) => /立面図/.test(t.s))) continue;
@@ -89,9 +94,98 @@ export function readElevationHeights(pages: { texts: RawText[] }[]): ElevationHe
     }
     const pitch = [...votes.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0];
     if (pitch != null) best.roofPitch = pitch;
-    if (best.storyHeights.length || best.floor1 || best.maxHeight || best.roofPitch != null) return best;
+    if (best.storyHeights.length || best.floor1 || best.maxHeight || best.roofPitch != null) {
+      const b = readBasementHeight(pages, best);
+      if (b) best.basementHeight = b.height;
+      return best;
+    }
   }
   return null;
+}
+
+/** 黒に近い線（塗りの輪郭・灰色の寸法線ではない） */
+const isDark = (c: string) => {
+  const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(c);
+  return !m || Math.max(parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)) <= 0x60;
+};
+
+/**
+ * 地下 1 階の階高を立面図から読む。平面図にも立面図の文字にも地下の高さは書かれていないが、傾斜地・掘り込みの車庫の立面図には、
+ * GL の線より下に「低い側の地面の線」（車庫の前の地面 = 地下の床の高さ）が描かれ、地下の外壁の線がそこから GL まで立ち上がる。
+ *
+ * 読み方:
+ *  - 縮尺: 「1階FL」「2階FL」の文字の間隔 = 1 階の階高
+ *  - 1 階の床の線の高さ: 「1階FL」の文字の下線（高さの印）。「GL」の文字しか無い図は、GL の下線から 1 階床の高さぶん上
+ *  - 地盤の線: 1 階の床から 1.5〜5.5m 下の、長さ 3m 以上の黒い横線で、そこから GL の高さ（±0.3m）まで届く黒い縦線が立っているもの。
+ *    その中でいちばん低い線（図の下に置かれた面積表・図面枠の線には、GL まで届く縦線が無い）
+ *  - 別々の線 2 本以上（2 面以上）で 80mm 以内にそろったときだけ採る。10mm 単位に丸める。2,200〜4,800mm の外は採らない
+ * 読めなければ null（地下の階高は既定値のまま、確かめてもらう）
+ */
+export function readBasementHeight(pages: { texts: RawText[]; segments?: RawSegment[] }[], elev: Pick<ElevationHeights, 'floor1' | 'storyHeights' | 'maxHeight'>): { height: number; lines: number } | null {
+  if ((globalThis as { __NO_ELEV_BASEMENT?: boolean }).__NO_ELEV_BASEMENT) return null;
+  const h1 = elev.storyHeights[0];
+  if (!h1) return null;
+  const votes: { h: number; page: number; y: number; x0: number; x1: number }[] = [];
+  pages.forEach((page, pi) => {
+    const segs = page.segments;
+    if (!segs?.length) return;
+    const texts = page.texts.map((t) => ({ ...t, s: z2h(t.str).replace(/\s+/g, '').replace(/ＧＬ/g, 'GL') }));
+    if (!texts.some((t) => /立面図/.test(t.s))) return;
+    const fl1 = texts.filter((t) => /^1階FL$/.test(t.s));
+    const fl2 = texts.filter((t) => /^2階FL$/.test(t.s));
+    // 縮尺 (mm / pt): 1 階 FL のすぐ上（同じ列）の 2 階 FL との間隔
+    const ks: number[] = [];
+    for (const a of fl1) {
+      const b = fl2.filter((q) => Math.abs(q.cx - a.cx) < 30 && a.cy - q.cy > 20).sort((p, q) => q.cy - p.cy)[0];
+      if (b) ks.push(h1 / (a.cy - b.cy));
+    }
+    ks.sort((a, b) => a - b);
+    const k = ks[Math.floor(ks.length / 2)];
+    if (!k || k < 8 || k > 150) return;
+    const hs = segs.filter((sg) => Math.abs(sg.a.y - sg.b.y) < 0.25 && !sg.dashed && sg.source !== 'fill' && isDark(sg.color)).map((sg) => ({ y: (sg.a.y + sg.b.y) / 2, x0: Math.min(sg.a.x, sg.b.x), x1: Math.max(sg.a.x, sg.b.x) }));
+    const vsAll = segs.filter((sg) => Math.abs(sg.a.x - sg.b.x) < 0.25 && !sg.dashed && sg.source !== 'fill' && isDark(sg.color)).map((sg) => ({ x: (sg.a.x + sg.b.x) / 2, top: Math.min(sg.a.y, sg.b.y), bottom: Math.max(sg.a.y, sg.b.y) }));
+    // 高さの印（文字の下線）: 文字のすぐ下の短い横線。無ければ文字の下端のあたり
+    const markOf = (t: { cx: number; cy: number; size: number }): number => {
+      const u = hs.filter((l) => l.x1 - l.x0 >= 6 && l.x1 - l.x0 <= 120 && l.y > t.cy + 0.5 && l.y < t.cy + Math.max(7, t.size) && l.x0 < t.cx + 30 && l.x1 > t.cx - 30).sort((p, q) => p.y - q.y)[0];
+      return u ? u.y : t.cy + t.size * 0.48;
+    };
+    // 1 階の床の線の高さ（図ごと）: 「1階FL」の印、または「GL」の印から 1 階床の高さぶん上
+    const y1s: number[] = fl1.map(markOf);
+    if (elev.floor1) for (const g of texts.filter((t) => /^(設計)?GL$/.test(t.s))) y1s.push(markOf(g) - elev.floor1 / k);
+    // 同じ直線の上で切れた横線をつなぐ
+    const merged: { y: number; x0: number; x1: number }[] = [];
+    for (const l of hs.filter((q) => q.x1 - q.x0 > 2).sort((p, q) => p.y - q.y || p.x0 - q.x0)) {
+      const m = merged.find((q) => Math.abs(q.y - l.y) < 0.6 && l.x0 <= q.x1 + 3 && l.x1 >= q.x0 - 3);
+      if (m) {
+        m.x0 = Math.min(m.x0, l.x0);
+        m.x1 = Math.max(m.x1, l.x1);
+      } else merged.push({ ...l });
+    }
+    for (const y1 of y1s) {
+      const yGl = y1 + (elev.floor1 ?? 500) / k;
+      // 建物より高く伸びる縦線（図面枠・表の罫線）は地下の外壁ではない
+      const yTop = y1 - (elev.maxHeight ?? 12000) / k - 600 / k;
+      const cands = merged.filter((l) => l.y > y1 + 1500 / k && l.y < y1 + 5500 / k && (l.x1 - l.x0) * k >= 3000 && vsAll.some((v) => Math.abs(v.bottom - l.y) < 1.5 && v.x > l.x0 - 1 && v.x < l.x1 + 1 && v.top <= yGl + 300 / k && v.top > yTop && (v.bottom - v.top) * k >= 1000));
+      const lowY = Math.max(...cands.map((l) => l.y));
+      // いちばん低い高さの線（同じ段に並ぶ図それぞれの地盤の線）。同じ線は 2 回数えない（GL と FL の両方の印から同じ線に当たったとき）
+      for (const low of cands.filter((l) => lowY - l.y < 0.6)) {
+        if (votes.some((v) => v.page === pi && Math.abs(v.y - low.y) < 0.6 && low.x0 < v.x1 && low.x1 > v.x0)) continue;
+        votes.push({ h: (low.y - y1) * k, page: pi, y: low.y, x0: low.x0, x1: low.x1 });
+      }
+    }
+  });
+  if (votes.length < 2) return null;
+  // いちばん多くそろう深さ（80mm 以内）
+  let best: number[] = [];
+  for (const v of votes) {
+    const near = votes.filter((q) => Math.abs(q.h - v.h) <= 80).map((q) => q.h);
+    if (near.length > best.length) best = near;
+  }
+  if (best.length < 2) return null;
+  best.sort((a, b) => a - b);
+  const height = Math.round(best[Math.floor(best.length / 2)] / 10) * 10;
+  if (height < 2200 || height > 4800) return null;
+  return { height, lines: best.length };
 }
 
 /**
@@ -101,6 +195,12 @@ export function readElevationHeights(pages: { texts: RawText[] }[]): ElevationHe
 export function applyElevationHeights(floors: { level: number; elevation: number; height: number; ceilingHeight: number }[], elev: ElevationHeights): string {
   // 立面図の高さは地上の階のもの（1 階床・1 階からの階高）。地下の階（番号が 1 より小さい）は core/basement の settleBasement が 1 階から下へ決める
   const fl = [...floors].filter((f) => f.level >= 1).sort((a, b) => a.level - b.level);
+  // 地下 1 階の階高（立面図の地盤の線から読めたとき）。地下が 1 層のときだけ当てる。床の高さは settleBasement が 1 階から下へ決める
+  const below = floors.filter((f) => f.level < 1);
+  if (elev.basementHeight && below.length === 1) {
+    below[0].height = elev.basementHeight;
+    if (elev.basementHeight > 2900) below[0].ceilingHeight = Math.max(below[0].ceilingHeight, elev.basementHeight - 500);
+  }
   if (fl.length && elev.floor1) fl[0].elevation = elev.floor1;
   for (let i = 0; i < fl.length; i++) {
     const h = elev.storyHeights[i];
@@ -119,6 +219,7 @@ export function describeElevationHeights(elev: ElevationHeights): string {
     elev.maxHeight ? `最高高さ ${elev.maxHeight}` : '',
     elev.maxEave ? `最高軒高 ${elev.maxEave}` : '',
     elev.roofPitch != null ? `屋根 ${elev.roofPitch} 寸` : '',
+    elev.basementHeight ? `地下の階高 ${elev.basementHeight}` : '',
   ]
     .filter(Boolean)
     .join('・');

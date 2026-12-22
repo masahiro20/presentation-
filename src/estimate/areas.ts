@@ -16,7 +16,12 @@ export interface Areas {
   floor1: number;
   floor2: number;
   floor3: number;
-  /** 延床面積 (㎡) = 1〜3階 */
+  /**
+   * 地下の階の床面積の合計 (㎡)。地下の無い家は 0。車庫は地上の階と同じく床面積に入れない（施工面積に）。
+   * 設計者の面積表は地下の階も延床面積に足している（地下 1 階 ＋ 1 階 ＋ 2 階 = 延床面積）ので、延床に入れる
+   */
+  floorB?: number;
+  /** 延床面積 (㎡) = 地下 ＋ 1〜3階 */
   totalArea: number;
   /** 延床坪 */
   totalTsubo: number;
@@ -130,6 +135,7 @@ export const AREA_FIELDS: { key: keyof Areas; label: string; unit: string; group
   { key: 'floor1', label: '1階床面積', unit: '㎡', group: '面積' },
   { key: 'floor2', label: '2階床面積', unit: '㎡', group: '面積' },
   { key: 'floor3', label: '3階床面積', unit: '㎡', group: '面積' },
+  { key: 'floorB', label: '地下階床面積 ※車庫は施工面積に', unit: '㎡', group: '面積' },
   { key: 'porchOut', label: '外部ポーチ・テラス面積', unit: '㎡', group: '面積' },
   { key: 'porchIn', label: '内部ポーチ・テラス面積', unit: '㎡', group: '面積' },
   { key: 'extraArea', label: '施工面積（追加分）', unit: '㎡', group: '面積' },
@@ -459,7 +465,11 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
   const floor1 = floorOf(1);
   const floor2 = floorOf(2);
   const floor3 = floorOf(3);
-  const totalArea = r2(floor1 + floor2 + floor3);
+  // 地下の階: 図面の面積表は地下の階も延床面積に足している（地下つきの 2 件とも 地下 1 階 ＋ 1 階 ＋ 2 階 = 延床面積）。
+  // 以前は 1〜3 階だけを足していて、清書の面積表（地下を入れる）と見積の延床（入れない）が食い違っていた。
+  // 車庫は地上の階と同じ決まり（床面積に入れず施工面積に）。掘削・躯体・防水など地下に固有の項目はここでは足さない（単価の決まりが要る）
+  const floorB = (globalThis as { __NO_BASEMENT_FLOOR_AREA?: boolean }).__NO_BASEMENT_FLOOR_AREA ? 0 : r2(floors.filter((f) => f.level < 1).reduce((s, f) => s + floorOf(f.level), 0));
+  const totalArea = r2(floor1 + floor2 + floor3 + floorB);
   const porchRooms = floors.reduce((s, f) => s + roomsArea(f, ['porch']), 0);
   // バルコニーは 2 階以上の屋外の床だけ（1 階の中庭・テラスはバルコニーではない。堀様邸で中庭 16.56㎡ が防水・施工面積に入っていた）
   const isCourt = (name: string) => /中庭|坪庭|パティオ|ライトコート|テラス|ドッグラン/.test(name);
@@ -600,6 +610,7 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
     floor1,
     floor2,
     floor3,
+    floorB,
     totalArea,
     totalTsubo,
     porchOut,
@@ -735,7 +746,7 @@ export function bboxOf(pts: Vec2[]) {
 /** 上書きを当てて、派生する値（延床・施工面積・坪・倍率）を計算し直す */
 export function applyOverrides(base: Areas, ov: Partial<Areas>): Areas {
   const a: Areas = { ...base, ...ov };
-  a.totalArea = r2(a.floor1 + a.floor2 + a.floor3);
+  a.totalArea = r2(a.floor1 + a.floor2 + a.floor3 + (a.floorB ?? 0));
   a.totalTsubo = Math.floor(a.totalArea * T * 100) / 100;
   a.constArea = r2(a.totalArea + a.extraArea + a.balconyArea + a.loftArea + a.voidArea);
   a.constTsubo = Math.floor(a.constArea * T * 100) / 100;

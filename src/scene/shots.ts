@@ -9,6 +9,7 @@ import type { BuildingModel, Room } from '../core/types';
 import { isHabitable, ROOM_TYPE_LABEL } from '../core/types';
 import { largestInnerRect } from '../core/rects';
 import { pointInPolygon } from '../core/geometry';
+import { isElevatorRoom } from '../core/furnitureFit';
 import { openCourtyards } from '../core/courtyard';
 import { sunDirectionWorld } from '../sun/solar';
 import type { BuildingMeta } from './building';
@@ -1594,7 +1595,8 @@ export function interiorShots(model: BuildingModel, meta: BuildingMeta, occupanc
 
   // ---- 5. ほかの部屋: 良い構図が作れる部屋だけ、点の高い順に。全部で 8 枚まで。窓の写らないカットは、見せ場が 4 枚に満たないときだけ ----
   const used = new Set(shots.map((s) => s.roomId));
-  const rest = meta.rooms.filter((r) => !used.has(r.room.id) && r !== bedDone && (isHabitable(r.room.type) || r.room.type === 'other') && r.room.area >= 5 && !livings.includes(r));
+  // ホームエレベーター（室名 EV）は部屋ではないので、内観のカットにしない（第 4 部 種類 27）
+  const rest = meta.rooms.filter((r) => !used.has(r.room.id) && r !== bedDone && (isHabitable(r.room.type) || (r.room.type === 'other' && !isElevatorRoom(r.room))) && r.room.area >= 5 && !livings.includes(r));
   const extras: { ri: RI; c: Cand; v: ReturnType<typeof viewsOf> }[] = [];
   const seenNames = new Set<string>();
   for (const ri of rest.sort((a, b) => b.room.area - a.room.area)) {

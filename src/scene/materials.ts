@@ -9,6 +9,19 @@ import { patchRoomProbe } from './roomProbe';
 import { SCALLOP } from './meshBuilder';
 import { registerDoorFinishMaterials } from './doorFinish';
 
+/**
+ * 鏡に、照明の光の玉を映さない: 部屋の照明は点の光で描いているので、鏡の面にそのまま映ると、まわりがにじんだ白い玉になって
+ * 鏡そのものが光って見えた（洗面の絵）。まわりの映り込み（部屋・空）は残し、点の光の照り返しだけを消す。__NO_MIRROR_CALM で切る
+ */
+export function mirrorNoGlare(m: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  if ((globalThis as { __NO_MIRROR_CALM?: boolean }).__NO_MIRROR_CALM) return m;
+  m.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\treflectedLight.directSpecular = vec3( 0.0 );');
+  };
+  m.customProgramCacheKey = () => 'mirrorNoGlare';
+  return m;
+}
+
 let scallopTex: THREE.DataTexture | null = null;
 /**
  * 壁に落ちるダウンライトの光の明るさの分布（アルファ）。真下を向いた器具（配光の半角 18°、52° で消える）から、
@@ -411,7 +424,7 @@ export class MaterialRegistry {
     set('f.pot', color('#e6e1d8', 0.6));
     set('f.lampShade', color('#f2ede3', 0.7, 0, { emissive: new THREE.Color('#ffd9a0'), emissiveIntensity: night ? 1.5 : 0.05 }));
     set('f.lamp', color('#fff4dd', 0.3, 0, { emissive: new THREE.Color('#ffe2b0'), emissiveIntensity: night ? 6 : 0.5 }));
-    set('f.mirror', color('#dfe6ea', 0.02, 1));
+    set('f.mirror', mirrorNoGlare(color('#dfe6ea', 0.02, 1)));
     set('f.water', new THREE.MeshPhysicalMaterial({ color: '#bcd8e0', roughness: 0.05, transmission: 0.0, transparent: true, opacity: 0.6 }));
 
     // 外構

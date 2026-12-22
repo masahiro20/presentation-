@@ -312,3 +312,30 @@ describe('パースに立ち上げるときの自動修正（カットの点検�
     expect(inspectShotImage(img((i) => (i % 33 === 0 ? 220 : 12)), 1).issue).toBeNull();
   });
 });
+
+describe('吹抜の下の部屋のカット', () => {
+  const g = globalThis as { __NO_ATRIUM_SPACE?: boolean };
+  afterEach(() => {
+    delete g.__NO_ATRIUM_SPACE;
+  });
+  it('天井の代わりに上の階まで続く壁が写る分も、「空間の形が読める」に数える。切ると「床も天井も写らない」で外れる', () => {
+    const m = house();
+    const base = probeOf(m);
+    const fy = floorYOf(base);
+    // 部屋の四方に、床から 6m の高さまで続く壁だけ（床・天井の面は無い）
+    const w = (x: number, z: number, sx: number, sz: number) => {
+      const o = new THREE.Mesh(new THREE.BoxGeometry(sx, 6, sz));
+      o.position.set(x, fy + 3, z);
+      o.userData.matKey = 'int.wall';
+      o.name = 'int.wall';
+      return o;
+    };
+    const W = X * M;
+    const D = Y * M;
+    const p: ShotProbe = { ...base, solid: new TriGrid([w(0, D / 2, 0.1, D), w(W, D / 2, 0.1, D), w(W / 2, 0, W, 0.1), w(W / 2, D, W, 0.1)]) };
+    const s = shot('int-tall', 'R1', fy, X - 1200, 1200, 1500, Y - 800);
+    expect(inspectShot(s, p).issues).not.toContain('view-no-space');
+    g.__NO_ATRIUM_SPACE = true;
+    expect(inspectShot(s, p).issues).toContain('view-no-space');
+  });
+});

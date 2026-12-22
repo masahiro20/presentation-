@@ -48029,6 +48029,14 @@ function slideLeafWidth(finish, width) {
 	return finish === "blend" || finish === "wood" ? width + .03 : width - .01;
 }
 /**
+* 引戸を何枚に割って描くか。幅 1.2m 以上は 0.9m ほどの板の引き違い（2〜4 枚）。それより狭い戸・クロスになじむ戸（枚数を見せない納まり）は 1 枚。
+* __NO_WIDE_SLIDE_SPLIT で切る（以前の、幅いっぱいの 1 枚）
+*/
+function slidePanels(finish, width) {
+	if (width < 1.2 || finish === "blend" || globalThis.__NO_WIDE_SLIDE_SPLIT) return 1;
+	return Math.max(2, Math.min(4, Math.round(width / .9)));
+}
+/**
 * 開口の小口（壁の厚みの面）の素材。クロスになじむ戸は、枠付きの仕様（小口が枠の色）でも壁と同じ仕上げにする
 * （枠の箱だけ消しても、小口が枠の色のままだと戸の脇に縦の線が立つ）。それ以外は、その壁の決まり（fallback）のまま
 */
@@ -50854,13 +50862,23 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines) {
 		const cutOpen = pick && slideDist >= width * .4 ? .6 : 0;
 		const dmb = new MeshBuilder();
 		dmb.clip = localClip(face.clone().setY(0), Math.atan2(-dir.z, dir.x));
-		leaf(dmb, V(0, fl + .008, 0), lw, H - .008 - topGap, doorT * .9);
+		const panels = slidePanels(o.finish, width);
+		const pw = lw / panels;
+		for (let k = 0; k < panels; k++) {
+			const lap = panels > 1 ? .03 : 0;
+			const cx = -lw / 2 + pw * (k + .5) + (k === 0 ? lap / 2 : k === panels - 1 ? -lap / 2 : 0);
+			const cz = k % 2 ? fc * doorT : 0;
+			leaf(dmb, V(cx, fl + .008, cz), pw + (panels > 1 ? k === 0 || k === panels - 1 ? lap : lap * 2 : 0), H - .008 - topGap, doorT * .9);
+			const side = k === 0 ? -1 : k === panels - 1 ? 1 : 0;
+			if (panels > 1 && side === (pick?.sd ?? 1)) dmb.box("f.handle", V(side * (lw / 2 - .05), fl + .85, cz + fc * (doorT * .45 + .001)), V(1, 0, 0), .012, .35, .002);
+		}
 		if (!finishPull(dmb, o.finish, "slide", {
 			x: -(pick?.sd ?? 1) * (lw / 2),
 			inward: (pick?.sd ?? 1) > 0 ? 1 : -1,
 			y: fl,
-			th: doorT * .9
-		})) dmb.box("f.handle", V(-(pick?.sd ?? 1) * (lw / 2 - .05), fl + .85, fc * (doorT * .45 + .001)), V(1, 0, 0), .012, .35, .002);
+			th: doorT * .9,
+			z: panels > 1 && (pick?.sd ?? 1) < 0 && (panels - 1) % 2 ? fc * doorT : 0
+		})) dmb.box("f.handle", V(-(pick?.sd ?? 1) * (lw / 2 - .05), fl + .85, (panels > 1 && (pick?.sd ?? 1) < 0 && (panels - 1) % 2 ? fc * doorT : 0) + fc * (doorT * .45 + .001)), V(1, 0, 0), .012, .35, .002);
 		meta.doors.push({
 			id: o.id,
 			kind: "slide",
@@ -53196,7 +53214,8 @@ function emitItemBody(it, env) {
 		case "kitchen":
 			kitchen(fr, it.len ?? 3, env.ceilingY, {
 				...it,
-				backTile: backWallClear(it, env)
+				backTile: backWallClear(it, env),
+				tileSpan: off("TILE_SPAN") ? null : backWallSpan(it, env, 850, 1450, 9e3, (it.len ?? 3) * 1e3 / 2 + 1500)
 			});
 			kitchenSides.set(roomId, sideOfRot(it.rot));
 			env.lights.push({
@@ -53257,6 +53276,7 @@ function emitItemBody(it, env) {
 				break;
 			}
 			if (under.some((o) => o.maxY > 1.15)) break;
+			if (inEntranceWay(it, env)) break;
 			if (under.length) branchVase(fr, Math.max(...under.map((o) => o.maxY)));
 			else plant(fr, 0, 0, it.w ?? 1);
 			addProp();
@@ -53309,7 +53329,7 @@ function emitItemBody(it, env) {
 			openShelf(fr, 0, 0, it.id);
 			break;
 		case "builtin":
-			builtinFurniture(fr, it, env.ceilingY);
+			builtinFurniture(fr, it, env.ceilingY, it.variant === "counter" && it.seats ? openEnds(it, env) : void 0);
 			break;
 		case "lowTable":
 			fr.box("f.wood", 0, -.4, 1.2, .8, .3, .05);
@@ -53485,9 +53505,10 @@ var wetLook = () => !globalThis.__NO_WET_LOOK;
 var WET_ACCENT_KEY = "f.wetAccent";
 /**
 * 家具の背の壁が、左右どこまで続くか（家具の基準点からの距離 m。左は負）。壁の入隅から入隅までの面を張るのに使う。
-* 背の壁から 150 入った所から左右へ線を伸ばし、最初に当たる壁の面まで。壁が分からない・3m 以内に当たらない・背の壁に窓や戸があるときは null
+* 背の壁から 150 入った所から左右へ線を伸ばし、最初に当たる壁の面まで。壁が分からない・far（3m）以内に当たらない・背の壁に窓や戸があるときは null。
+* reach = 窓・戸を気にする範囲（基準点から左右 mm。広い部屋のキッチンは、遠くの窓を気にしない）
 */
-function backWallSpan(it, env, y0Mm, y1Mm) {
+function backWallSpan(it, env, y0Mm, y1Mm, far = 3e3, reach = Infinity) {
 	if (!env.walls || !env.openings) return null;
 	const r = it.rot / DEG;
 	const ax = Math.cos(r);
@@ -53507,7 +53528,7 @@ function backWallSpan(it, env, y0Mm, y1Mm) {
 			const d = t - w.thickness / 2 / Math.max(.2, Math.abs(den) / Math.hypot(ex, ey));
 			if (best == null || d < best) best = d;
 		}
-		return best != null && best > 50 && best < 3e3 ? best : null;
+		return best != null && best > 50 && best < far ? best : null;
 	};
 	const right = hit(ax, ay);
 	const left = hit(-ax, -ay);
@@ -53526,13 +53547,22 @@ function backWallSpan(it, env, y0Mm, y1Mm) {
 			const qy = w.a.y + (w.b.y - w.a.y) / L * t - it.y;
 			const u = qx * ax + qy * ay;
 			const v = -qx * ay + qy * ax;
-			if (u > -left - 100 && u < right + 100 && v > -400 && v < 120) return null;
+			if (u > -left - 100 && u < right + 100 && Math.abs(u) < reach && v > -400 && v < 120) return null;
 		}
 	}
 	return {
 		u0: -(left - 4) / 1e3,
 		u1: (right - 4) / 1e3
 	};
+}
+/** 四角い鏡。壁から 45 持ち出す（器具の位置が壁の面より少し奥に読めた家で、鏡が壁に埋もれて「鏡の無い洗面」になっていた） */
+function mirrorPlate(fr, w, y, h) {
+	if (off("MIRROR_PROUD")) {
+		fr.box("f.mirror", 0, .005, w, .01, y, h);
+		return;
+	}
+	fr.box("f.handle", 0, 0, w - .02, .036, y + .01, h - .02);
+	fr.box("f.mirror", 0, .035, w, .01, y, h);
 }
 function washstand(fr, w, style, real) {
 	if (real) {
@@ -53561,10 +53591,10 @@ function washstand(fr, w, style, real) {
 		const bowls = w >= 1.5 ? [-w / 4, w / 4] : [0];
 		for (const bu of bowls) {
 			fr.cyl("f.white", bu, d * .55, .19, .85, .12, 24);
-			fr.cyl("f.handle", bu, .03, .012, 1, .16, 10);
+			fr.cyl("f.handle", bu, off("MIRROR_PROUD") ? .03 : .06, .012, 1, .16, 10);
 			fr.box("f.handle", bu, .1, .02, .18, 1.15, .02);
 		}
-		fr.box("f.mirror", 0, .005, w, .01, 1.05, .8);
+		mirrorPlate(fr, w, 1.05, .8);
 		fr.box("f.white", 0, .03, w, .04, 1.87, .03);
 		fr.box("f.fabric2", -w / 2 + .25, .1, .3, .2, .41, .08);
 		fr.cyl("f.white", w / 2 - .2, .2, .06, .85, .1, 16);
@@ -53573,7 +53603,7 @@ function washstand(fr, w, style, real) {
 	fr.box("f.cabinet", 0, 0, w - .02, .5, 0, .78);
 	fr.box("f.counter", 0, 0, w, .52, .78, .05);
 	fr.box("f.white", 0, .1, Math.min(.45, w - .2), .32, .8, .06);
-	fr.box("f.mirror", 0, .005, w - .05, .01, 1.05, .85);
+	mirrorPlate(fr, w - .05, 1.05, .85);
 	fr.box("f.chrome", 0, .05, .03, .12, .83, .15);
 	if (w >= 1.2) fr.box("f.joint", 0, .497, .004, .012, .1, .6);
 }
@@ -54220,7 +54250,44 @@ function books(fr, u, v, w, d, y, maxH, seed) {
 	}
 }
 /** 造作家具（形は variant）。奥行方向 v = 0 が壁 */
-function builtinFurniture(fr, it, ceilingY) {
+/**
+* 玄関戸の通り道（戸の幅・戸の面から 0.9m 以内）に立つ鉢植えか。戸の外に描いた植栽・戸の軌跡の円を室内の鉢と読んだもので、
+* 置くと玄関戸をふさいで立つ
+*/
+function inEntranceWay(it, env) {
+	if (!env.openings || !env.walls || off("PLANT_AT_DOOR")) return false;
+	return env.openings.some((o) => {
+		if (o.kind !== "entrance") return false;
+		const w = env.walls.find((x) => x.id === o.wallId);
+		if (!w) return false;
+		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+		const ux = (w.b.x - w.a.x) / L;
+		const uy = (w.b.y - w.a.y) / L;
+		const t = (it.x - w.a.x) * ux + (it.y - w.a.y) * uy;
+		return t > o.t0 - 150 && t < o.t1 + 150 && Math.abs(-(it.x - w.a.x) * uy + (it.y - w.a.y) * ux) < 900;
+	});
+}
+/**
+* 造作のカウンターの左右の端のうち、壁に付いていない端（局所の向き −1 = 左・+1 = 右）。壁が分からないときは空。
+* 端の真ん中から 150mm 以内に壁の面があれば「壁に付いている」
+*/
+function openEnds(it, env) {
+	if (!env.walls || off("COUNTER_LEG")) return [];
+	const r = it.rot / DEG;
+	const half = (it.w ?? BUILTIN_VARIANTS.counter.w) * 1e3 / 2;
+	const mid = (it.d ?? BUILTIN_VARIANTS.counter.d) * 1e3 / 2;
+	return [-1, 1].filter((sg) => {
+		const px = it.x + Math.cos(r) * half * sg - Math.sin(r) * mid;
+		const py = it.y + Math.sin(r) * half * sg + Math.cos(r) * mid;
+		return !env.walls.some((w) => {
+			const dx = w.b.x - w.a.x;
+			const dy = w.b.y - w.a.y;
+			const t = Math.max(0, Math.min(1, ((px - w.a.x) * dx + (py - w.a.y) * dy) / (dx * dx + dy * dy || 1)));
+			return Math.hypot(px - w.a.x - dx * t, py - w.a.y - dy * t) < w.thickness / 2 + 150;
+		});
+	});
+}
+function builtinFurniture(fr, it, ceilingY, ends) {
 	const variant = it.variant ?? "wallShelf";
 	const b = BUILTIN_VARIANTS[variant];
 	const w = it.w ?? b.w;
@@ -54292,6 +54359,7 @@ function builtinFurniture(fr, it, ceilingY) {
 					const du = -w / 2 + .06 + (w - .12) * k / (nb - 1);
 					fr.box("f.metal", du, 0, .006, d * .7, .67, .03);
 				}
+				for (const sg of ends ?? []) fr.box("f.wood", sg * (w / 2 - .015), 0, .03, d - .06, 0, .7);
 				const pitch = seats > 1 ? Math.min(1.15, (w - .7) / (seats - 1)) : 0;
 				for (let k = 0; k < seats; k++) yChair(fr, (k - (seats - 1) / 2) * pitch, d + .2, 1);
 			}
@@ -54457,7 +54525,12 @@ function kitchen(fr, len, ceilingY, opt = {}) {
 			})), 1);
 			const sw = Math.min(1.5, cupW * .56);
 			if (real && opt.backTile) {
-				fr.box(KITCHEN_TILE_KEY, cu, 0, cupW, .012, H, .6);
+				const span = opt.tileSpan;
+				const e0 = Math.min(cu - cupW / 2, fs < 0 && span ? cu - cupW / 2 - fw0 : Infinity);
+				const e1 = Math.max(cu + cupW / 2, fs > 0 && span ? cu + cupW / 2 + fw0 : -Infinity);
+				const t0 = span ? e0 - span.u0 < .6 ? span.u0 : e0 : e0;
+				const t1 = span ? span.u1 - e1 < .6 ? span.u1 : e1 : e1;
+				fr.box(KITCHEN_TILE_KEY, (t0 + t1) / 2, 0, t1 - t0, .012, H, .6);
 				const sl = Math.min(1.8, Math.max(.9, cupW * .7));
 				fr.box("f.wood", cu, 0, sl, .25, 1.5, .03);
 			} else {

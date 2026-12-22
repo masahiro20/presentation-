@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { postInWall, postSpan } from '../core/posts';
 import { ATTACHED_WALL_REACH, carriesUpperFloor } from '../core/supportWalls';
-import { DOMA_DROP_MM, isDomaRoom, isExteriorWorks, isSeparateGarage, roomFloorOffsetMm, type BuildingModel, type Floor, type Opening, type Room, type Stair, type StairBuild, type StairLook, type StairRail, type StairStringer, type Vec2, type VoidGuard, type Wall } from '../core/types';
+import { DOMA_DROP_MM, isDomaRoom, isHabitable, isExteriorWorks, isSeparateGarage, roomFloorOffsetMm, type BuildingModel, type Floor, type Opening, type Room, type Stair, type StairBuild, type StairLook, type StairRail, type StairStringer, type Vec2, type VoidGuard, type Wall } from '../core/types';
 import { basementShape, groundFloorOf, isBasementLevel, type BasementShape } from '../core/basement';
 import { pointInPolygon, isHoleLoop, bboxOf, mergeIntervals, subtractIntervals } from '../core/geometry';
 import { isOpenSkyBalcony } from '../core/balcony';
@@ -860,6 +860,9 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       }
     }
   }
+
+  // 断面: 床の厚みと 1 階の床下（基礎）の切り口を閉じる（床が薄い板 1 枚に見え、家が浮いて見えないように）
+  if (mb.clip && Math.abs(mb.clip.n.y) < 0.5) emitSectionPoche(mb, model, mb.clip);
 
   // ---- 基礎 ----
   // 地下階のある建物も、基礎は 1 階のもの（地下の外壁がそのまま基礎になる所では、地下の壁の中に隠れる）
@@ -3737,4 +3740,289 @@ function stairRunDetails(mb: MeshBuilder, lay: ReturnType<typeof stairLayout>, r
       }
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// 断面パースの切り口（床・基礎）
+// ---------------------------------------------------------------------------
+
+/** 断面の切り口の帯 1 本: 切断線に沿った区間（t0〜t1, m）と高さ（y0〜y1, m）。key = 素材 */
+export interface PocheBand {
+  t0: number;
+  t1: number;
+  y0: number;
+  y1: number;
+  key: 'cut.face' | 'ext.foundation';
+}
+
+/** 切断線（平面で x·nx + y·nz = d, m）の向き。t はこの向きに測る */
+const sectionDir = (sec: { nx: number; nz: number }) => ({ x: -sec.nz, y: sec.nx });
+
+/**
+ * 鉛直に切る断面で、床の厚み（床懐）と 1 階の床下（基礎）の切り口を帯で求める。
+ * 床の切り口は壁と同じ白い断面、1 階の床下は地面まで基礎の色で閉じる（以前は床が薄い板 1 枚で、その下が暗い空洞になり、
+ * 家が地面から浮いて見えた）。吹抜・階段の穴、屋外の区画（バルコニー・ポーチ・外構）は閉じない。
+ * 上に階の載らない所には、天井の高さに天井の切り口（厚み 100）を張る（__NO_SECTION_CEILING で張らない）。
+ * globalThis.__NO_SECTION_POCHE で切る（以前の、床の切り口を閉じない見え方）
+ */
+export function sectionPocheBands(model: BuildingModel, sec: { nx: number; nz: number; d: number }, spans?: SectionFloorSpan[]): PocheBand[] {
+  if ((globalThis as { __NO_SECTION_POCHE?: boolean }).__NO_SECTION_POCHE) return [];
+  const l = Math.hypot(sec.nx, sec.nz) || 1;
+  const n = { x: sec.nx / l, y: sec.nz / l };
+  const u = sectionDir({ nx: n.x, nz: n.y });
+  const d = sec.d;
+  const ground = groundFloorOf(model);
+  const out: PocheBand[] = [];
+  const at = (t: number) => ({ x: (n.x * d + u.x * t) / MM, y: (n.y * d + u.y * t) / MM });
+  /** 多角形（mm）の辺が切断線と交わる所の t */
+  const cross = (poly: Vec2[], ts: number[]) => {
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      const fa = (a.x * n.x + a.y * n.y) * MM - d;
+      const fb = (b.x * n.x + b.y * n.y) * MM - d;
+      if ((fa < 0) === (fb < 0)) continue;
+      const k = fa / (fa - fb);
+      ts.push(((a.x + (b.x - a.x) * k) * u.x + (a.y + (b.y - a.y) * k) * u.y) * MM);
+    }
+  };
+  const rectPoly = (r: Rect): Vec2[] => [
+    { x: r.minX, y: r.minY },
+    { x: r.maxX, y: r.minY },
+    { x: r.maxX, y: r.maxY },
+    { x: r.minX, y: r.maxY },
+  ];
+  const inLoops = (loops: Vec2[][], p: Vec2) => loops.filter((lp) => lp.length >= 3 && pointInPolygon(p, lp)).length % 2 === 1;
+  const inRects = (rs: Rect[], p: Vec2) => rs.some((r) => p.x > r.minX && p.x < r.maxX && p.y > r.minY && p.y < r.maxY);
+  for (let i = 0; i < model.floors.length; i++) {
+    const f = model.floors[i];
+    const lower = model.floors[i - 1];
+    const fl = f.elevation * MM;
+    const voids = stairVoidsFor(model, f);
+    const ts: number[] = [];
+    for (const lp of f.outline) cross(lp, ts);
+    if (!ts.length) continue;
+    for (const lp of lower?.outline ?? []) cross(lp, ts);
+    for (const r of voids) cross(rectPoly(r), ts);
+    for (const r of f.rooms) cross(r.polygon, ts);
+    for (const r of lower?.rooms ?? []) cross(r.polygon, ts);
+    ts.sort((a, b) => a - b);
+    const segs: PocheBand[] = [];
+    for (let k = 0; k + 1 < ts.length; k++) {
+      const t0 = ts[k];
+      const t1 = ts[k + 1];
+      if (t1 - t0 < 0.01) continue;
+      const p = at((t0 + t1) / 2);
+      if (!inLoops(f.outline, p) || inRects(voids, p)) continue;
+      const room = roomAt(f, p.x, p.y);
+      if (room && (room.type === 'void' || outdoorRoom(room))) continue;
+      const garage = f === ground && isBuiltinGarage(room);
+      const top = garage ? GARAGE_FLOOR_Y : fl - 0.005 + (room ? roomFloorOffsetMm(room) * MM : 0);
+      spans?.push({ level: f.level, t0, t1, y: top, room });
+      const lowRoom = lower && inLoops(lower.outline, p) ? roomAt(lower, p.x, p.y) : null;
+      const covered = !!lower && inLoops(lower.outline, p) && !(lowRoom && outdoorRoom(lowRoom));
+      const push = (y0: number, y1: number, key: PocheBand['key']) => {
+        if (y1 - y0 < 0.01) return;
+        const last = segs[segs.length - 1];
+        if (last && last.key === key && Math.abs(last.t1 - t0) < 1e-6 && Math.abs(last.y0 - y0) < 1e-6 && Math.abs(last.y1 - y1) < 1e-6) last.t1 = t1;
+        else segs.push({ t0, t1, y0, y1, key });
+      };
+      if (garage) push(-0.1, top, 'ext.foundation');
+      else if (covered) {
+        // 下の階の天井から、この階の床まで（床懐）
+        const ceil = lower.elevation * MM + (lowRoom?.ceilingHeight ?? lower.ceilingHeight) * MM;
+        push(Math.min(fl - 0.24, ceil), top, 'cut.face');
+      } else if (f === ground) {
+        push(-0.1, fl - 0.24, 'ext.foundation');
+        push(fl - 0.24, top, 'cut.face');
+      } else push(fl - 0.25, top, 'cut.face');
+    }
+    out.push(...segs);
+  }
+  // 上に階の載らない所（最上階・下屋・バルコニーの下）の天井の切り口: 天井の高さに、厚み 100 の白い帯。
+  // 以前は天井の切り口が無く、間仕切りの上から屋根の裏まで素通しで、最上階だけ天井の高さが読めなかった。
+  // 上に階が載る所は、上の階の床の帯（床懐）が天井まで閉じている。吹抜の下・階段の穴の下は開いたまま
+  if (!(globalThis as { __NO_SECTION_CEILING?: boolean }).__NO_SECTION_CEILING)
+    for (let i = 0; i < model.floors.length; i++) {
+      const f = model.floors[i];
+      const upper = model.floors[i + 1];
+      const fl = f.elevation * MM;
+      const ts: number[] = [];
+      for (const lp of f.outline) cross(lp, ts);
+      if (!ts.length) continue;
+      for (const r of f.rooms) cross(r.polygon, ts);
+      for (const lp of upper?.outline ?? []) cross(lp, ts);
+      for (const r of upper?.rooms ?? []) cross(r.polygon, ts);
+      ts.sort((a, b) => a - b);
+      let last: PocheBand | null = null;
+      for (let k = 0; k + 1 < ts.length; k++) {
+        const t0 = ts[k];
+        const t1 = ts[k + 1];
+        if (t1 - t0 < 0.01) continue;
+        const p = at((t0 + t1) / 2);
+        if (!inLoops(f.outline, p)) continue;
+        const room = roomAt(f, p.x, p.y);
+        if (room && (outdoorRoom(room) || (room.type === 'void' && f.level < 2))) continue;
+        if (upper && inLoops(upper.outline, p)) {
+          const up = roomAt(upper, p.x, p.y);
+          // 上が室内（床の帯が閉じる）・吹抜（開いている）なら張らない。上がバルコニーのときだけ張る
+          if (!up || !outdoorRoom(up)) continue;
+        }
+        const y0 = fl + (room && room.type !== 'void' ? roomCeilingMm(f, room) : f.ceilingHeight) * MM;
+        if (last && Math.abs(last.t1 - t0) < 1e-6 && Math.abs(last.y0 - y0) < 1e-6) last.t1 = t1;
+        else out.push((last = { t0, t1, y0, y1: y0 + SECTION_CEILING_T, key: 'cut.face' }));
+      }
+    }
+  return out;
+}
+
+/** 断面の天井の切り口の厚み（m） */
+export const SECTION_CEILING_T = 0.1;
+
+/** 断面で切った床の区間 1 つ（部屋ごと）: 切断線に沿った t0〜t1（m）、床の高さ y（m）、その部屋 */
+export interface SectionFloorSpan {
+  level: number;
+  t0: number;
+  t1: number;
+  y: number;
+  room: Room | null | undefined;
+}
+
+/** 人の影絵の身長（m） */
+export const SECTION_FIGURE_HEIGHT = 1.65;
+
+/** 人の影絵を立たせない範囲（家具の占有。ワールド座標 m）。level = その家具のある階 */
+export interface FigureObstacle {
+  level: number;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+/**
+ * 断面に立たせる人の影絵の位置（階ごとに 1 人まで。t = 切断線に沿った位置, y = 足もとの床の高さ）。
+ * 天井の高さ・階の高さを、人の大きさと比べて読めるようにする（家具だけでは高さの手がかりが弱い）。
+ * 立たせるのは、切った床が続く部屋（主室を優先、次に居室、玄関・ホール）で、壁の切り口から 0.5m 以上離れ、
+ * 階段の範囲にも、切断面の奥 2m まで（空いた所が無ければ 0.9m まで）の家具にも掛からない（どちらからも 0.3m 以上離れた）空いた所の真ん中。
+ * 水まわり・収納・車庫・屋外には立たせない。空いた所が無い階には立たせない。
+ * globalThis.__NO_SECTION_FIGURE で切る（人を立たせない）
+ */
+export function sectionFigures(model: BuildingModel, sec: { nx: number; nz: number; d: number }, obstacles: FigureObstacle[] = []): { level: number; t: number; y: number }[] {
+  if ((globalThis as { __NO_SECTION_FIGURE?: boolean }).__NO_SECTION_FIGURE) return [];
+  const spans: SectionFloorSpan[] = [];
+  sectionPocheBands(model, sec, spans);
+  const l = Math.hypot(sec.nx, sec.nz) || 1;
+  const n = { x: sec.nx / l, y: sec.nz / l };
+  const u = sectionDir({ nx: n.x, nz: n.y });
+  const rank = (r: Room) => (['ldk', 'living', 'dining'].includes(r.type) ? 3 : isHabitable(r.type) && r.type !== 'kitchen' ? 2 : r.type === 'hall' || r.type === 'entrance' ? 1 : 0);
+  /** 四角形（m）が切断面の near〜far（残る側が負）に掛かるとき、切断線の上の区間（余白つき）を返す */
+  const shadow = (x0: number, z0: number, x1: number, z1: number, near: number, far: number, pad: number): [number, number] | null => {
+    const cs = [
+      [x0, z0],
+      [x1, z0],
+      [x0, z1],
+      [x1, z1],
+    ];
+    const fs = cs.map(([x, z]) => x * n.x + z * n.y - sec.d);
+    if (Math.min(...fs) > near || Math.max(...fs) < far) return null;
+    const ts = cs.map(([x, z]) => x * u.x + z * u.y);
+    return [Math.min(...ts) - pad, Math.max(...ts) + pad];
+  };
+  const out: { level: number; t: number; y: number }[] = [];
+  for (const f of model.floors) {
+    // 階段の範囲（この階から上がる階段と、下の階から上がってくる階段の穴）
+    const stairs: [number, number][] = [];
+    for (const r of [...f.stairs, ...stairVoidsFor(model, f)]) {
+      const b = shadow(r.minX * MM, r.minY * MM, r.maxX * MM, r.maxY * MM, 0.3, -0.3, 0.3);
+      if (b) stairs.push(b);
+    }
+    // 家具は、まず切断面から FIGURE_CLEAR_FAR までの物を避け（奥の家具も、画面では影絵に重なって見える）、
+    // 空いた所が無ければ、すぐ奥（FIGURE_CLEAR_NEAR 以内）の物だけを避ける
+    for (const depth of [FIGURE_CLEAR_FAR, FIGURE_CLEAR_NEAR]) {
+      const blocked = [...stairs];
+      for (const o of obstacles) {
+        if (o.level !== f.level) continue;
+        const b = shadow(o.minX, o.minZ, o.maxX, o.maxZ, 0.05, -depth, 0.3);
+        if (b) blocked.push(b);
+      }
+      let best: { t: number; y: number; score: number } | null = null;
+      for (const sp of spans) {
+        if (sp.level !== f.level || !sp.room) continue;
+        const k = rank(sp.room);
+        if (!k) continue;
+        let free: [number, number][] = [[sp.t0 + 0.5, sp.t1 - 0.5]];
+        for (const [b0, b1] of blocked) free = free.flatMap(([a0, a1]) => (b1 <= a0 || b0 >= a1 ? [[a0, a1]] : ([[a0, Math.min(a1, b0)], [Math.max(a0, b1), a1]] as [number, number][])));
+        for (const [a0, a1] of free) {
+          if (a1 - a0 < 0.3) continue;
+          const score = k * 100 + Math.min(a1 - a0, 3);
+          if (!best || score > best.score + 1e-9) best = { t: +((a0 + a1) / 2).toFixed(3), y: sp.y, score };
+        }
+      }
+      if (best) {
+        out.push({ level: f.level, t: best.t, y: best.y });
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** 影絵を立てるとき、切断面からこの奥行き（m）までの家具を避ける。空いた所が無ければ NEAR まで */
+export const FIGURE_CLEAR_FAR = 2.0;
+export const FIGURE_CLEAR_NEAR = 0.9;
+
+/** 人の影絵の輪郭（足もと中央が原点。s = 横, y = 高さ, m）。頭・胴・脚の 3 つの凸な形 */
+function figureParts(h: number): [number, number][][] {
+  const k = h / 1.65;
+  const head: [number, number][] = [];
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2;
+    head.push([Math.cos(a) * 0.105 * k, (1.535 + Math.sin(a) * 0.115) * k]);
+  }
+  const torso: [number, number][] = [
+    [-0.15, 0.8],
+    [0.15, 0.8],
+    [0.23, 1.3],
+    [0.18, 1.4],
+    [-0.18, 1.4],
+    [-0.23, 1.3],
+  ].map(([s, y]) => [s * k, y * k]);
+  const legL: [number, number][] = [
+    [-0.14, 0],
+    [-0.03, 0],
+    [-0.01, 0.82],
+    [-0.15, 0.82],
+  ].map(([s, y]) => [s * k, y * k]);
+  const legR = legL.map(([s, y]) => [-s, y] as [number, number]).reverse();
+  return [head, torso, legL, legR];
+}
+
+/** 断面の切り口の帯を、切断面のすぐ奥（壁・部材の切り口より 5mm 奥）にカメラ向きの面で張る */
+function emitSectionPoche(mb: MeshBuilder, model: BuildingModel, clip: ClipPlane) {
+  const bands = sectionPocheBands(model, { nx: clip.n.x, nz: clip.n.z, d: clip.d });
+  if (!bands.length) return;
+  const u = sectionDir({ nx: clip.n.x, nz: clip.n.z });
+  const base = clip.n.clone().multiplyScalar(clip.d - 0.005);
+  const P = (t: number, y: number) => new THREE.Vector3(base.x + u.x * t, y, base.z + u.y * t);
+  for (const b of bands) mb.quad(b.key === 'cut.face' ? clip.capKey : b.key, P(b.t0, b.y0), P(b.t0, b.y1), P(b.t1, b.y1), P(b.t1, b.y0));
+}
+
+/**
+ * 断面に立たせる人の影絵の立体（平らな 1 枚。切断面の 20mm 奥に、カメラ向きに立てる）。
+ * obstacles = 家具の占有（家具に重ならない所に立たせる）。水平に切る輪切りでは空
+ */
+export function buildSectionFigures(model: BuildingModel, clip: ClipPlane, obstacles: FigureObstacle[] = []): MeshBuilder {
+  const mb = new MeshBuilder();
+  if (Math.abs(clip.n.y) >= 0.5) return mb;
+  const u = sectionDir({ nx: clip.n.x, nz: clip.n.z });
+  const back = clip.n.clone().multiplyScalar(clip.d - 0.02);
+  for (const fg of sectionFigures(model, { nx: clip.n.x, nz: clip.n.z, d: clip.d }, obstacles))
+    for (const part of figureParts(SECTION_FIGURE_HEIGHT))
+      mb.polygon(
+        'cut.figure',
+        part.map(([sx, y]) => new THREE.Vector3(back.x + u.x * (fg.t + sx), fg.y + y, back.z + u.y * (fg.t + sx))),
+        clip.n,
+      );
+  return mb;
 }

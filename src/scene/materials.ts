@@ -257,6 +257,8 @@ export class MaterialRegistry {
     set('cut.face', color('#f6f4f0', 0.95));
     // 輪切り・断面の切り口に見える土（落ち着いた灰茶。地下階のまわり・傾斜地の地盤）
     set('cut.soil', color('#7d7163', 0.98));
+    // 断面に立たせる人の影絵（大きさの手がかり。壁の灰色に沈まない墨色）
+    set('cut.figure', color('#2e3136', 0.95));
     set('cut.north', color('#2a2d33', 0.8));
     set('int.ceiling', M(i.ceiling));
     // LDK だけの天井（板張りなど）。指定が無ければ ceiling と同じ
@@ -533,7 +535,7 @@ export class MaterialRegistry {
         }
         if (k === 'l.road' || k === 'l.curb') this.map.set(k, clayRoad);
         else if (k.startsWith('l.')) this.map.set(k, clayGround);
-        else if (k === 'cut.north' || k === 'int.shadowGap') this.map.set(k, color('#55575b', 0.9));
+        else if (k === 'cut.north' || k === 'cut.figure' || k === 'int.shadowGap') this.map.set(k, color('#55575b', 0.9));
         else this.map.set(k, clayM);
       }
     }

@@ -428,6 +428,9 @@ export function buildFurniture(
   const mb = new MeshBuilder();
   // 輪切り（模型）: 切断面より上は作らず、切った階より上の階の家具は置かない
   mb.clip = opts.clip ?? (opts.cut ? topClip(opts.cut.y) : null);
+  // 断面（鉛直に切る）: 切った家具の切り口は、その家具の素材で閉じる。白い切り口（cut.face）は壁・床の切り口の色なので、
+  // 切った収納・冷蔵庫・カウンターが白い板になると壁に見える（__NO_SECTION_FURN_CAP で以前の白い切り口）
+  mb.capSelf = !!mb.clip && Math.abs(mb.clip.n.y) < 0.5 && !(globalThis as { __NO_SECTION_FURN_CAP?: boolean }).__NO_SECTION_FURN_CAP;
   // 自動配置の家具の id は作るたびに同じ（fi1, fi2 …）にする。連番を戻さないと、3D で選んだ家具が次の描画で見つからない
   itemSeq = 0;
   currentModels = [];

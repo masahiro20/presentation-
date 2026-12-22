@@ -28328,7 +28328,7 @@ var SPEC_NOTE = /くぎ|釘[:：\s]|配管|排水|給水|給湯|トラップ|点
 * 設計の作業メモ（検討中のこと・納まりの申し送り）。図面には書いてあるが、お客様へ「設計士のメモ」として出す言葉ではない
 * （「建具は柱の位置で何枚割りにするか検討」「階段は 1〜2、2〜3F の蹴上をそろえる」「袖壁控える。」「乾太くんダクト経路」）
 */
-var WORK_NOTE = /検討|要確認|確認中|かもしれません|可能性があります|蹴上|そろえる|揃える|(天端|高さ|芯|通り|ライン|レベル)合わせ|面にする|面一|ツライチ|経路|控える|未定|要相談|打合せ|打ち合わせ|変更になる|にしてあります|心配なため/;
+var WORK_NOTE = /検討|要確認|確認中|かもしれません|可能性があります|蹴上|そろえる|揃える|(天端|高さ|芯|通り|ライン|レベル)合わせ|面にする|面一|ツライチ|経路|控える|未定|要相談|打合せ|打ち合わせ|変更になる|にしてあります|心配なため|仮設定|仮置き/;
 function noteKind(n) {
 	const text = (typeof n === "string" ? n : n.text).normalize("NFKC");
 	if (TOOL_NOTE.test(text)) return "tool";
@@ -44917,6 +44917,7 @@ function buildBuilding(model, opts) {
 			}
 		}
 	}
+	if (mb.clip && Math.abs(mb.clip.n.y) < .5) emitSectionPoche(mb, model, mb.clip);
 	const f1 = groundFloorOf(model);
 	meta.basement = basementShape(model);
 	if (f1) {
@@ -47953,6 +47954,179 @@ function stairRunDetails(mb, lay, rh, y0, f, build, rail, thick, centerStringer 
 		}
 	}
 }
+/** 切断線（平面で x·nx + y·nz = d, m）の向き。t はこの向きに測る */
+var sectionDir = (sec) => ({
+	x: -sec.nz,
+	y: sec.nx
+});
+/**
+* 鉛直に切る断面で、床の厚み（床懐）と 1 階の床下（基礎）の切り口を帯で求める。
+* 床の切り口は壁と同じ白い断面、1 階の床下は地面まで基礎の色で閉じる（以前は床が薄い板 1 枚で、その下が暗い空洞になり、
+* 家が地面から浮いて見えた）。吹抜・階段の穴、屋外の区画（バルコニー・ポーチ・外構）は閉じない。
+* 上に階の載らない所には、天井の高さに天井の切り口（厚み 100）を張る（__NO_SECTION_CEILING で張らない）。
+* globalThis.__NO_SECTION_POCHE で切る（以前の、床の切り口を閉じない見え方）
+*/
+function sectionPocheBands(model, sec, spans) {
+	if (globalThis.__NO_SECTION_POCHE) return [];
+	const l = Math.hypot(sec.nx, sec.nz) || 1;
+	const n = {
+		x: sec.nx / l,
+		y: sec.nz / l
+	};
+	const u = sectionDir({
+		nx: n.x,
+		nz: n.y
+	});
+	const d = sec.d;
+	const ground = groundFloorOf(model);
+	const out = [];
+	const at = (t) => ({
+		x: (n.x * d + u.x * t) / MM$1,
+		y: (n.y * d + u.y * t) / MM$1
+	});
+	/** 多角形（mm）の辺が切断線と交わる所の t */
+	const cross = (poly, ts) => {
+		for (let i = 0; i < poly.length; i++) {
+			const a = poly[i];
+			const b = poly[(i + 1) % poly.length];
+			const fa = (a.x * n.x + a.y * n.y) * MM$1 - d;
+			const fb = (b.x * n.x + b.y * n.y) * MM$1 - d;
+			if (fa < 0 === fb < 0) continue;
+			const k = fa / (fa - fb);
+			ts.push(((a.x + (b.x - a.x) * k) * u.x + (a.y + (b.y - a.y) * k) * u.y) * MM$1);
+		}
+	};
+	const rectPoly = (r) => [
+		{
+			x: r.minX,
+			y: r.minY
+		},
+		{
+			x: r.maxX,
+			y: r.minY
+		},
+		{
+			x: r.maxX,
+			y: r.maxY
+		},
+		{
+			x: r.minX,
+			y: r.maxY
+		}
+	];
+	const inLoops = (loops, p) => loops.filter((lp) => lp.length >= 3 && pointInPolygon(p, lp)).length % 2 === 1;
+	const inRects = (rs, p) => rs.some((r) => p.x > r.minX && p.x < r.maxX && p.y > r.minY && p.y < r.maxY);
+	for (let i = 0; i < model.floors.length; i++) {
+		const f = model.floors[i];
+		const lower = model.floors[i - 1];
+		const fl = f.elevation * MM$1;
+		const voids = stairVoidsFor(model, f);
+		const ts = [];
+		for (const lp of f.outline) cross(lp, ts);
+		if (!ts.length) continue;
+		for (const lp of lower?.outline ?? []) cross(lp, ts);
+		for (const r of voids) cross(rectPoly(r), ts);
+		for (const r of f.rooms) cross(r.polygon, ts);
+		for (const r of lower?.rooms ?? []) cross(r.polygon, ts);
+		ts.sort((a, b) => a - b);
+		const segs = [];
+		for (let k = 0; k + 1 < ts.length; k++) {
+			const t0 = ts[k];
+			const t1 = ts[k + 1];
+			if (t1 - t0 < .01) continue;
+			const p = at((t0 + t1) / 2);
+			if (!inLoops(f.outline, p) || inRects(voids, p)) continue;
+			const room = roomAt(f, p.x, p.y);
+			if (room && (room.type === "void" || outdoorRoom(room))) continue;
+			const garage = f === ground && isBuiltinGarage(room);
+			const top = garage ? GARAGE_FLOOR_Y : fl - .005 + (room ? roomFloorOffsetMm(room) * MM$1 : 0);
+			spans?.push({
+				level: f.level,
+				t0,
+				t1,
+				y: top,
+				room
+			});
+			const lowRoom = lower && inLoops(lower.outline, p) ? roomAt(lower, p.x, p.y) : null;
+			const covered = !!lower && inLoops(lower.outline, p) && !(lowRoom && outdoorRoom(lowRoom));
+			const push = (y0, y1, key) => {
+				if (y1 - y0 < .01) return;
+				const last = segs[segs.length - 1];
+				if (last && last.key === key && Math.abs(last.t1 - t0) < 1e-6 && Math.abs(last.y0 - y0) < 1e-6 && Math.abs(last.y1 - y1) < 1e-6) last.t1 = t1;
+				else segs.push({
+					t0,
+					t1,
+					y0,
+					y1,
+					key
+				});
+			};
+			if (garage) push(-.1, top, "ext.foundation");
+			else if (covered) {
+				const ceil = lower.elevation * MM$1 + (lowRoom?.ceilingHeight ?? lower.ceilingHeight) * MM$1;
+				push(Math.min(fl - .24, ceil), top, "cut.face");
+			} else if (f === ground) {
+				push(-.1, fl - .24, "ext.foundation");
+				push(fl - .24, top, "cut.face");
+			} else push(fl - .25, top, "cut.face");
+		}
+		out.push(...segs);
+	}
+	if (!globalThis.__NO_SECTION_CEILING) for (let i = 0; i < model.floors.length; i++) {
+		const f = model.floors[i];
+		const upper = model.floors[i + 1];
+		const fl = f.elevation * MM$1;
+		const ts = [];
+		for (const lp of f.outline) cross(lp, ts);
+		if (!ts.length) continue;
+		for (const r of f.rooms) cross(r.polygon, ts);
+		for (const lp of upper?.outline ?? []) cross(lp, ts);
+		for (const r of upper?.rooms ?? []) cross(r.polygon, ts);
+		ts.sort((a, b) => a - b);
+		let last = null;
+		for (let k = 0; k + 1 < ts.length; k++) {
+			const t0 = ts[k];
+			const t1 = ts[k + 1];
+			if (t1 - t0 < .01) continue;
+			const p = at((t0 + t1) / 2);
+			if (!inLoops(f.outline, p)) continue;
+			const room = roomAt(f, p.x, p.y);
+			if (room && (outdoorRoom(room) || room.type === "void" && f.level < 2)) continue;
+			if (upper && inLoops(upper.outline, p)) {
+				const up = roomAt(upper, p.x, p.y);
+				if (!up || !outdoorRoom(up)) continue;
+			}
+			const y0 = fl + (room && room.type !== "void" ? roomCeilingMm(f, room) : f.ceilingHeight) * MM$1;
+			if (last && Math.abs(last.t1 - t0) < 1e-6 && Math.abs(last.y0 - y0) < 1e-6) last.t1 = t1;
+			else out.push(last = {
+				t0,
+				t1,
+				y0,
+				y1: y0 + SECTION_CEILING_T,
+				key: "cut.face"
+			});
+		}
+	}
+	return out;
+}
+/** 断面の天井の切り口の厚み（m） */
+var SECTION_CEILING_T = .1;
+/** 断面の切り口の帯を、切断面のすぐ奥（壁・部材の切り口より 5mm 奥）にカメラ向きの面で張る */
+function emitSectionPoche(mb, model, clip) {
+	const bands = sectionPocheBands(model, {
+		nx: clip.n.x,
+		nz: clip.n.z,
+		d: clip.d
+	});
+	if (!bands.length) return;
+	const u = sectionDir({
+		nx: clip.n.x,
+		nz: clip.n.z
+	});
+	const base = clip.n.clone().multiplyScalar(clip.d - .005);
+	const P = (t, y) => new THREE.Vector3(base.x + u.x * t, y, base.z + u.y * t);
+	for (const b of bands) mb.quad(b.key === "cut.face" ? clip.capKey : b.key, P(b.t0, b.y0), P(b.t0, b.y1), P(b.t1, b.y1), P(b.t1, b.y0));
+}
 //#endregion
 //#region src/scene/furniture.ts
 /**
@@ -48403,6 +48577,7 @@ function buildFurniture(model, opts = {}) {
 	const potPlan = opts.cut ? opts.potRoom !== void 0 ? opts.potRoom : buildFurniture(model).potRoom : void 0;
 	const mb = new MeshBuilder();
 	mb.clip = opts.clip ?? (opts.cut ? topClip(opts.cut.y) : null);
+	mb.capSelf = !!mb.clip && Math.abs(mb.clip.n.y) < .5 && !globalThis.__NO_SECTION_FURN_CAP;
 	itemSeq = 0;
 	currentModels = [];
 	currentProps = /* @__PURE__ */ new Map();

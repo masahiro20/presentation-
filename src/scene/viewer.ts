@@ -14,7 +14,7 @@ import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import type { BuildingModel, Room } from '../core/types';
-import { buildBuilding, CUT_HEIGHT, MM, type BuildingMeta, type DoorInfo, type RoomInfo } from './building';
+import { buildBuilding, buildSectionFigures, CUT_HEIGHT, MM, type BuildingMeta, type DoorInfo, type RoomInfo } from './building';
 import { MeshBuilder, topClip, verticalClip } from './meshBuilder';
 import { cutGround } from './basementCut';
 import { buildRoofs, type RoofInfo } from './roof';
@@ -23,6 +23,7 @@ import { contactShadows } from './contactShadow';
 import { placeModels } from './models';
 import { distantTreeBand, outsideDistantBand } from './distant';
 import { hdriScreenTexture, loadHdri, type Hdri } from './hdri';
+import { retitleSection } from './sectionCut';
 import { exteriorShots, sectionShots, interiorShots, facadeWindows, type Shot, type ShotPickProbe } from './shots';
 import { applyShotPatches, declinedShotKey, planShotRepairs, recordShotRepairs, shotProbeOf, type ShotRepairPlan } from './shotRepair';
 import { isRepairDeclined } from '../core/repairLog';
@@ -3908,7 +3909,8 @@ export class Viewer {
       this.shotFix = { state: s, key, plan };
       if (fresh.length || plan.left.length) this.onShotRepair?.(fresh, plan);
     }
-    return applyShotPatches(raw, this.shotFix.plan.patches);
+    // 切る位置をずらした断面は、ずらした先で切った部屋から題・説明文を組み直す
+    return applyShotPatches(raw, this.shotFix.plan.patches).map((x) => (x.kind === 'section' && raw.find((r) => r.id === x.id)?.section?.d !== x.section?.d ? retitleSection(s.model, x) : x));
   }
 
   /** ショットを適用（時間帯・パース用の太陽も切り替え） */
@@ -4152,6 +4154,13 @@ export class Viewer {
     setFurnitureLighting({ indirect: resolveSpec(this.design.specId, this.design.specPatch).indirectLighting });
           const fur = buildFurniture(model, { cut: f ? { level: level!, y: cutY } : undefined, clip: sec ? clip : undefined, potRoom: this.furPlan?.potRoom });
           this.groups.cut.add(fur.mb.build(resolve, { name: 'cut-furniture' }));
+          // 断面: 大きさの手がかりに、家具に重ならない所へ人の影絵を立てる
+          if (sec) {
+            const lvOf = new Map(model.floors.flatMap((fl) => fl.rooms.map((r) => [r.id, fl.level] as const)));
+            const obstacles = [...fur.occupancy].flatMap(([rid, fps]) => (lvOf.has(rid) ? fps.map((fp) => ({ level: lvOf.get(rid)!, minX: fp.minX, maxX: fp.maxX, minZ: fp.minZ, maxZ: fp.maxZ })) : []));
+            const fig = buildSectionFigures(model, clip, obstacles);
+            if (!fig.isEmpty()) this.groups.cut.add(fig.build(resolve, { name: 'cut-figures', castShadow: false }));
+          }
           if (f) this.groups.cut.add(contactShadows(fur.occupancy, new Set(f.rooms.map((r) => r.id))));
           const gen = this.modelGen;
           const built = { key };
@@ -4161,6 +4170,10 @@ export class Viewer {
           });
         } else {
           this.cutBuilt = { key };
+          if (sec) {
+            const fig = buildSectionFigures(model, clip);
+            if (!fig.isEmpty()) this.groups.cut.add(fig.build(resolve, { name: 'cut-figures', castShadow: false }));
+          }
         }
         this.groups.cut.traverse((o) => {
           const m = o as THREE.Mesh;

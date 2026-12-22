@@ -24,6 +24,7 @@ import { placeModels } from './models';
 import { distantTreeBand, outsideDistantBand } from './distant';
 import { hdriScreenTexture, loadHdri, type Hdri } from './hdri';
 import { retitleSection } from './sectionCut';
+import { exteriorFacts, extPickOn, gardenSpots, type ExteriorFacts, type ExteriorPick } from './exteriorPick';
 import { exteriorShots, sectionShots, interiorShots, facadeWindows, portraitFov, type Shot, type ShotPickProbe } from './shots';
 import { applyShotPatches, declinedShotKey, planShotRepairs, recordShotRepairs, shotProbeOf, type ShotRepairPlan } from './shotRepair';
 import { isRepairDeclined } from '../core/repairLog';
@@ -653,7 +654,7 @@ export class Viewer {
    * 無ければ externalBox() は全頂点を歩く
    */
   externalBounds: (() => THREE.Box3 | null) | null = null;
-  private shotCache: { state: SceneState; interiors: Map<string, Shot[]> } | null = null;
+  private shotCache: { state: SceneState; interiors: Map<string, Shot[]>; ext: { pick?: ExteriorPick }; facts?: ExteriorFacts } | null = null;
   /**
    * 直近にカットの一覧を作り直したときの手間（光線の本数・数えた構図の数・掛かった時間 ms・これまでに作り直した回数 rebuilds）。作り直していなければ前回のまま。
    * 一覧づくりは画面を止めたまま走るので、遅くなっていないかを点検で見張る（時間は機械でぶれるので、本数で見る）
@@ -3898,8 +3899,19 @@ export class Viewer {
         }
       if (x1 > x0) outLeafs.push(...leafBoxes(this.groups.landscape, (x, z) => x > x0 - 0.3 && x < x1 + 0.3 && z > z0 - 0.3 && z < z1 + 0.3));
       const rayFn = withBoxes(withBoxes(fn, leafs, 'f:l.leafSpray'), outLeafs, 'o:l.leaf');
-      this.shotCache = { state: s, interiors: new Map() };
+      this.shotCache = { state: s, interiors: new Map(), ext: {} };
       this.shotCache.interiors.set(aspect.toFixed(2), interiorShots(s.model, s.meta, s.occupancy, aspect, rayFn, this.shotPickProbe ?? undefined));
+      // 外観のカットの向きも、同じ光線で「何が写るか」を確かめて、ここで 1 回だけ決める（exteriorPick.ts）
+      if (extPickOn()) {
+        const wins = facadeWindows(s.model);
+        const facts = exteriorFacts(s.model, s.meta, s.roof, s.site, wins, gardenSpots([this.groups.landscape, this.groups.building]), fn);
+        // 画面の形（スマホの縦長など）で向きが変わらないように、横長の画面で決める
+        const t1 = performance.now();
+        exteriorShots(s.meta, s.site, s.roof, 16 / 9, s.model.northAngleDeg, wins, facts, this.shotCache.ext);
+        shotCost.extMs = Math.round(performance.now() - t1);
+        this.shotCache.facts = facts;
+        facts.ray = undefined;
+      }
       this.shotCost = { ...shotCost, ms: Math.round(performance.now() - t0), rebuilds: (this.shotCost?.rebuilds ?? 0) + 1 };
       keyed.dispose();
     }
@@ -3909,7 +3921,7 @@ export class Viewer {
       const first = [...this.shotCache.interiors.values()][0];
       this.shotCache.interiors.set(key, first);
     }
-    const raw = [...exteriorShots(s.meta, s.site, s.roof, aspect, s.model.northAngleDeg, facadeWindows(s.model)), ...sectionShots(s.model, s.meta, s.site.roadDir, aspect), ...this.shotCache.interiors.get(key)!];
+    const raw = [...exteriorShots(s.meta, s.site, s.roof, aspect, s.model.northAngleDeg, facadeWindows(s.model), this.shotCache.facts, this.shotCache.ext), ...sectionShots(s.model, s.meta, s.site.roadDir, aspect), ...this.shotCache.interiors.get(key)!];
     return this.shotRepair ? this.repairedShots(raw, aspect) : raw;
   }
 

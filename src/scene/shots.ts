@@ -21,6 +21,7 @@ import { MM } from './building';
 import { effectiveStair, stairFrame } from '../core/stairs';
 import { planStairs } from '../core/stairPlan';
 import { retitleSection, settleSection, showpieceSection } from './sectionCut';
+import { AERIAL_ELEV, extPickOn, pickExterior, type ExteriorFacts, type ExteriorPick, type ExtPose } from './exteriorPick';
 import { frameStats, frameStatsUnless, frameSubjects, furnClass, isBlankWallKey, rateFrame, shotCost, sureFailLimits, thinWindowShare, type FrameBox, type FrameGoal, type FrameRating, type FrameRect, type FrameScene, type FrameStats, type RayFn, type WinQuad } from './shotFrame';
 
 export interface Shot {
@@ -292,6 +293,11 @@ export interface FacadeWindow {
   center: THREE.Vector3;
   normal: THREE.Vector3;
   area: number;
+  /** 開口の種類・幅・高さ・床からの高さ (m)。外観のカット選び（exteriorPick.ts）が、写る物を数えるのに使う */
+  kind?: 'window' | 'sliding' | 'entrance' | 'shutter';
+  width?: number;
+  height?: number;
+  sill?: number;
   /** その階の外形の辺（m。[ax, az, bx, bz]）。その向きから見たとき、建物のほかの部分に隠れる窓を数えないのに使う */
   segs?: number[][];
 }
@@ -326,7 +332,7 @@ export function facadeWindows(model: BuildingModel): FacadeWindow[] {
       const min = probe(-1);
       if (pin !== min) sgn = pin ? -1 : 1;
       const area = ((op.t1 - op.t0) * Math.max(600, op.height)) / 1e6;
-      out.push({ center: new THREE.Vector3(cx * MM, (f.elevation + op.sill + op.height / 2) * MM, cy * MM), normal: new THREE.Vector3(-uy * sgn, 0, ux * sgn), area: area * (op.kind === 'entrance' ? 1.5 : 1), segs });
+      out.push({ center: new THREE.Vector3(cx * MM, (f.elevation + op.sill + op.height / 2) * MM, cy * MM), normal: new THREE.Vector3(-uy * sgn, 0, ux * sgn), area: area * (op.kind === 'entrance' ? 1.5 : 1), segs, kind: op.kind, width: (op.t1 - op.t0) * MM, height: op.height * MM, sill: op.sill * MM });
     }
   }
   return out;
@@ -355,14 +361,22 @@ function facadeScore(wins: FacadeWindow[], fromDir: THREE.Vector3): number {
   return s;
 }
 
-export function exteriorShots(meta: BuildingMeta, site: SiteInfo, roof: RoofInfo, aspect = 16 / 9, northAngleDeg = 0, wins: FacadeWindow[] = []): Shot[] {
+/**
+ * 外観・鳥瞰・輪切りのカット。
+ * facts（写る物の事実。exteriorPick.ts）があれば、外観の向きは「何が写るか」で選ぶ。選んだ向きは memo.pick に覚え、
+ * 次に呼んだとき（別の縦横比・一覧の作り直し）は選び直さない。facts が無ければ、窓の量と道路の向きだけで選ぶ
+ */
+export function exteriorShots(meta: BuildingMeta, site: SiteInfo, roof: RoofInfo, aspect = 16 / 9, northAngleDeg = 0, wins: FacadeWindow[] = [], facts?: ExteriorFacts, memo: { pick?: ExteriorPick } = {}): Shot[] {
   const b = meta.bbox;
+  const picking = !!facts && extPickOn();
   const topY = Math.max(roof.maxY, meta.topY) + 0.2;
   const pts: THREE.Vector3[] = [];
   for (const x of [b.min.x - 0.6, b.max.x + 0.6])
     for (const z of [b.min.z - 0.6, b.max.z + 0.6]) for (const y of [0, topY]) pts.push(new THREE.Vector3(x, y, z));
   // 地下階のある建物: 低い側から見える地下の足もと（ガレージの床）まで画面に入れる
   if (meta.basement) for (const p of pts.slice()) if (p.y === 0) pts.push(p.clone().setY(meta.basement.floorMm / 1000));
+  // 写る物で選ぶとき: 建物の大きさは階ごとの外形で測る（L 字の家・上の階が小さい家で、何も無い角まで画面に入れて家が小さくなっていた）
+  if (picking) pts.splice(0, pts.length, ...facts!.hull);
   const center = new THREE.Vector3((b.min.x + b.max.x) / 2, 0, (b.min.z + b.max.z) / 2);
   const road = site.roadDir.clone();
   const shots: Shot[] = [];
@@ -389,15 +403,15 @@ export function exteriorShots(meta: BuildingMeta, site: SiteInfo, roof: RoofInfo
   const half = new THREE.Vector3((b.max.x - b.min.x) / 2, 0, (b.max.z - b.min.z) / 2);
   const maxFov = portrait ? 70 : 62;
   const fovMargin = portrait ? 1.06 : 1.14;
-  const place = (fromDir0: THREE.Vector3, margin: number, marginV: number) => {
+  const place = (fromDir0: THREE.Vector3, margin: number, marginV: number, turns = [0, 1, -1, 2, -2, 3, -3]) => {
     const at = (fd: THREE.Vector3, ey: number) => {
       const dir = fd.clone().negate().normalize();
       return { fd, dir, dist: fitDistance(pts, center, dir, ey, vfov, aspect, margin, true, marginV) };
     };
     const base = at(fromDir0, eye);
-    let best = { ...base, d: base.dist, eye, score: -Infinity };
+    let best = { ...base, d: base.dist, eye, score: -Infinity, clear: 1 };
     if (!fences.length && !nearTrees.length) return best;
-    for (const k of [0, 1, -1, 2, -2, 3, -3]) {
+    for (const k of turns) {
       const c = k === 0 ? base : at(fromDir0.clone().applyAxisAngle(yAxis, (k * Math.PI) / 12), eye);
       // 建物の外形から 3m は離れる
       const exit = Math.min(half.x / Math.max(1e-6, Math.abs(c.dir.x)), half.z / Math.max(1e-6, Math.abs(c.dir.z)));
@@ -408,7 +422,7 @@ export function exteriorShots(meta: BuildingMeta, site: SiteInfo, roof: RoofInfo
         if (d < c.dist && fitFov(pts, p, c.dir, aspect, fovMargin, true) > maxFov) break;
         const clear = 1 - viewBlocked(p, b, fences, nearTrees);
         const score = clear - 0.5 * (1 - d / c.dist) - 0.08 * Math.abs(k);
-        if (score > best.score + 1e-6) best = { ...c, d, eye, score };
+        if (score > best.score + 1e-6) best = { ...c, d, eye, score, clear };
         if (clear > 0.999) break;
       }
     }
@@ -419,18 +433,22 @@ export function exteriorShots(meta: BuildingMeta, site: SiteInfo, roof: RoofInfo
         const p = center.clone().addScaledVector(c.dir, -c.dist).setY(ey);
         const clear = 1 - viewBlocked(p, b, fences, nearTrees);
         const score = clear - 0.1 * (ey - eye);
-        if (score > best.score + 1e-6) best = { ...c, d: c.dist, eye: ey, score };
+        if (score > best.score + 1e-6) best = { ...c, d: c.dist, eye: ey, score, clear };
         if (clear > 0.95) break;
       }
     }
     return best;
   };
-  const mk = (id: string, title: string, caption: string, fromDir0: THREE.Vector3, tod: Shot['timeOfDay'] = 'day', sideSign = -1): Shot => {
+  let lastClear = 1;
+  const mk = (id: string, title: string, caption: string, fromDir0: THREE.Vector3, tod: Shot['timeOfDay'] = 'day', sideSign = -1, sun?: THREE.Vector3): Shot => {
     // 余白: 横は建物の幅の 2 割（御社スタッフの外観パースは、家が画面の幅の 7〜8 割を占める。以前は 3 割で、
     // さらに建物の中心を見たままだったので、家が画面の 4 割ほどにしか写らなかった）。縦は 3 割のまま（空と地面を残す）
     const margin = portrait ? 1.08 : 1.2;
-    const marginV = portrait ? 1.08 : 1.3;
-    const placed = place(fromDir0, margin, marginV);
+    // （写る物で選ぶときは縦 2 割: 家が画面の主役になる大きさに）
+    const marginV = portrait ? 1.08 : picking ? 1.2 : 1.3;
+    // 写る物で選んだ向きは、もう振らない（隣のカットと同じ立ち位置に寄ってしまう）
+    const placed = place(fromDir0, margin, marginV, picking ? [0] : undefined);
+    lastClear = placed.clear;
     const fromDir = placed.fd;
     const dir = placed.dir; // 建物の中心へ向かう方向（カメラの位置を決める）
     const dist = placed.d;
@@ -469,7 +487,7 @@ export function exteriorShots(meta: BuildingMeta, site: SiteInfo, roof: RoofInfo
       sunSide = Math.abs(a) < 0.05 ? sideSign : Math.sign(a);
       side = (Math.abs(a) * 180) / Math.PI + 38;
     }
-    return { id, kind: 'exterior', title, caption, view: { pos, target, fov, architectural: true }, sunDir: sunForView(pos, target, sunSide, elev, side), timeOfDay: tod };
+    return { id, kind: 'exterior', title, caption, view: { pos, target, fov, architectural: true }, sunDir: sun ?? sunForView(pos, target, sunSide, elev, side), timeOfDay: tod };
   };
   let frontDir = road.clone().multiplyScalar(Math.cos(0.6)).addScaledVector(along, entSide * Math.sin(0.6)).normalize();
   // 窓の情報があれば、道路側の半分の中で窓（＝表情）が最も多く見える角度を選ぶ（窓の無い壁ばかり写さない）
@@ -496,37 +514,69 @@ export function exteriorShots(meta: BuildingMeta, site: SiteInfo, roof: RoofInfo
     const rest = cands.filter((c) => c.dir.dot(frontDir) < 0.2).sort((a, b) => b.score - a.score);
     if (rest[0] && rest[0].score > 0) gardenPick = rest[0].dir.clone();
   }
-  shots.push(mk('ext-front', '外観パース（道路側）', '道路から見た正面の外観。玄関まわりのデザインと全体のバランスをご確認いただけます。', frontDir));
-  const otherDir = road.clone().multiplyScalar(Math.cos(0.7)).addScaledVector(along, -entSide * Math.sin(0.7)).normalize();
-  shots.push(mk('ext-front2', '外観パース（別アングル）', '反対側の角から見た外観。建物の奥行きと屋根の形がよくわかります。', otherDir, 'day', 1));
-  // 庭側（道路の反対 or 最も窓の多い面）
-  const gardenDir = gardenPick ?? road.clone().negate().multiplyScalar(Math.cos(0.45)).addScaledVector(along, Math.sin(0.45)).normalize();
-  shots.push(mk('ext-garden', '外観パース（庭側）', '庭側からの外観。大きな窓からの明るさと、庭とのつながりをイメージしてください。', gardenDir));
-  // 見上げ（御社の提案セットにある、道路際から低い目線で壁と空を見上げるカット）
-  {
-    const dir = frontDir.clone().negate().normalize();
+  /** 見上げ（御社の提案セットにある、道路際から低い目線で壁と空を見上げるカット） */
+  const lowShot = (fromDir: THREE.Vector3, title: string, caption: string): Shot => {
+    const dir = fromDir.clone().negate().normalize();
     const lowEye = 0.6;
-    const dist = fitDistance(pts, center, dir, lowEye, 48, aspect, 1.15) * 1.05;
+    const dist = fitDistance(pts, center, dir, lowEye, 48, aspect, picking ? 1.08 : 1.15) * 1.05;
     const pos = center.clone().addScaledVector(dir, -dist).setY(lowEye);
+    if (picking && site.groundAt) pos.y += site.groundAt(pos.x, pos.z);
     const target = center.clone().setY(topY * 0.62);
-    shots.push({ id: 'ext-low', kind: 'exterior', title: '外観パース（見上げ）', caption: '道路際から見上げた外観。塗り壁の面と空の広がり、軒の薄さが際立ちます。', view: { pos, target, fov: 48, architectural: false }, sunDir: sunForView(pos, target, -1, 42, 60), timeOfDay: 'day' });
+    return { id: 'ext-low', kind: 'exterior', title, caption, view: { pos, target, fov: 48, architectural: false }, sunDir: sunForView(pos, target, -1, 42, 60), timeOfDay: 'day' };
+  };
+  if (picking) {
+    // 写る物で選んだ外観（exteriorPick.ts）。撮る物が無いカットは出さない
+    const poseAt = (d: THREE.Vector3): ExtPose => {
+      const v = mk('', '', '', d).view;
+      return { pos: v.pos, target: v.target, fov: v.fov ?? vfov, clear: lastClear };
+    };
+    const pick = (memo.pick ??= pickExterior(facts!, road, ent, poseAt, aspect));
+    for (const r of pick.roles) {
+      if (r.id === 'ext-low') {
+        // 玄関の寄りは、全体のカット（正面・別アングル・庭側）の次に置く
+        shots.push(lowShot(r.dir, r.title, r.caption));
+        continue;
+      }
+      const tod = r.id === 'ext-morning' ? 'morning' : r.id === 'ext-evening' ? 'evening' : r.id === 'ext-night' ? 'night' : 'day';
+      shots.push(mk(r.id, r.title, r.caption, r.dir, tod, -1, r.sun));
+    }
+    if (pick.entry) {
+      const { pos, target, fov, caption, sun } = pick.entry;
+      const at = shots.findIndex((s) => !['ext-front', 'ext-front2', 'ext-garden', 'ext-side'].includes(s.id));
+      shots.splice(at < 0 ? shots.length : at, 0, { id: 'ext-entry', kind: 'exterior', title: '玄関まわりのパース', caption, view: { pos: pos.clone(), target: target.clone(), fov: portrait ? 56 : fov, architectural: true }, sunDir: sun.clone(), timeOfDay: 'day' });
+    }
+    // 鳥瞰: 庭・玄関の側から。建物が画面の主役になる距離まで寄る
+    const c0 = new THREE.Box3().setFromPoints(pts).getCenter(new THREE.Vector3());
+    const tgt = c0.clone().setY(c0.y * 0.7);
+    const el = (AERIAL_ELEV * Math.PI) / 180;
+    const d = fitOblique(pts, tgt, pick.aerial.dir, el, 40, aspect, 1.25);
+    const apos = tgt.clone().addScaledVector(pick.aerial.dir, d * Math.cos(el)).add(new THREE.Vector3(0, d * Math.sin(el), 0));
+    shots.push({ id: 'aerial', kind: 'aerial', title: '鳥瞰パース', caption: pick.aerial.caption, view: { pos: apos, target: tgt, fov: 40 }, sunDir: sunForView(apos, tgt, -1, 45), timeOfDay: 'day' });
+  } else {
+    shots.push(mk('ext-front', '外観パース（道路側）', '道路から見た正面の外観。玄関まわりのデザインと全体のバランスをご確認いただけます。', frontDir));
+    const otherDir = road.clone().multiplyScalar(Math.cos(0.7)).addScaledVector(along, -entSide * Math.sin(0.7)).normalize();
+    shots.push(mk('ext-front2', '外観パース（別アングル）', '反対側の角から見た外観。建物の奥行きと屋根の形がよくわかります。', otherDir, 'day', 1));
+    // 庭側（道路の反対 or 最も窓の多い面）
+    const gardenDir = gardenPick ?? road.clone().negate().multiplyScalar(Math.cos(0.45)).addScaledVector(along, Math.sin(0.45)).normalize();
+    shots.push(mk('ext-garden', '外観パース（庭側）', '庭側からの外観。大きな窓からの明るさと、庭とのつながりをイメージしてください。', gardenDir));
+    shots.push(lowShot(frontDir, '外観パース（見上げ）', '道路際から見上げた外観。塗り壁の面と空の広がり、軒の薄さが際立ちます。'));
+    shots.push(mk('ext-morning', '朝のパース', '朝の光が横から差し込む外観。長い影と薄い靄が、塗り壁の質感を引き立てます。', frontDir, 'morning'));
+    shots.push(mk('ext-evening', '夕景パース', '夕暮れどき、室内の灯りがともる外観。帰宅したくなる佇まいを演出します。', frontDir, 'evening'));
+    shots.push(mk('ext-night', '夜景パース', '夜の外観。窓からこぼれる灯りが、暮らしのぬくもりを伝えます。', frontDir, 'night'));
+    // 鳥瞰
+    const aerialDir = frontDir.clone();
+    const dist = fitDistance(pts, center, aerialDir.clone().negate(), eye, 45, aspect) * 1.6;
+    const pos = center.clone().addScaledVector(aerialDir, dist * 0.85).setY(dist * 0.62);
+    shots.push({
+      id: 'aerial',
+      kind: 'aerial',
+      title: '鳥瞰パース',
+      caption: '上空から見た建物と敷地。駐車スペースやアプローチ、庭の配置を一目でご確認いただけます。',
+      view: { pos, target: center.clone().setY(1.5), fov: 45 },
+      sunDir: sunForView(pos, center, -1, 45),
+      timeOfDay: 'day',
+    });
   }
-  shots.push(mk('ext-morning', '朝のパース', '朝の光が横から差し込む外観。長い影と薄い靄が、塗り壁の質感を引き立てます。', frontDir, 'morning'));
-  shots.push(mk('ext-evening', '夕景パース', '夕暮れどき、室内の灯りがともる外観。帰宅したくなる佇まいを演出します。', frontDir, 'evening'));
-  shots.push(mk('ext-night', '夜景パース', '夜の外観。窓からこぼれる灯りが、暮らしのぬくもりを伝えます。', frontDir, 'night'));
-  // 鳥瞰
-  const aerialDir = frontDir.clone();
-  const dist = fitDistance(pts, center, aerialDir.clone().negate(), eye, 45, aspect) * 1.6;
-  const pos = center.clone().addScaledVector(aerialDir, dist * 0.85).setY(dist * 0.62);
-  shots.push({
-    id: 'aerial',
-    kind: 'aerial',
-    title: '鳥瞰パース',
-    caption: '上空から見た建物と敷地。駐車スペースやアプローチ、庭の配置を一目でご確認いただけます。',
-    view: { pos, target: center.clone().setY(1.5), fov: 45 },
-    sunDir: sunForView(pos, center, -1, 45),
-    timeOfDay: 'day',
-  });
   // 輪切り模型（階ごと）: 壁を腰の高さで切って、道路側の斜め上から見下ろす
   for (const o of meta.outlines) {
     const bb = new THREE.Box2();

@@ -182,6 +182,8 @@ export const shotCost = {
   cands: 0,
   /** そのうち、光線を飛ばす前に落とした数 */
   screened: 0,
+  /** 外観のカットの向きを決めるのにかかった時間 (ms) */
+  extMs: 0,
 };
 export function resetShotCost(): void {
   for (const k of Object.keys(shotCost) as (keyof typeof shotCost)[]) shotCost[k] = 0;

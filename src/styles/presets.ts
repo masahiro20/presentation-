@@ -23,6 +23,11 @@ export interface ExteriorStyle {
     verge: number;
     material: MatSpec;
     fascia: string;
+    /**
+     * 屋根の際に見せる笠木の見付け (mm)。指定すると、屋根の小口（厚み 160）のうち上のこの幅だけを鼻隠しの色にし、
+     * 下は外壁の色にする（御社の建った家: 屋根の際は細い金物の笠木 1 本。太い黒い帯は無い）。無ければ小口の全部が鼻隠しの色
+     */
+    fasciaBand?: number;
     soffit: MatSpec;
     gutter: boolean;
   };
@@ -57,6 +62,12 @@ export interface InteriorStyle {
   ceiling: MatSpec;
   /** LDK（リビング・ダイニング・キッチン）だけの天井。無ければ ceiling と同じ。板張りは主室だけに使う（家じゅうの天井を板張りにはしない） */
   ceilingMain?: MatSpec;
+  /**
+   * 個室（寝室・子ども部屋）だけの壁と天井。無ければ wall・ceiling と同じ。
+   * 御社の建った家: LDK がグレーの家でも、寝室の壁は白 8/12（事例ライブラリ）。コーディネートで内壁・天井を選んだら、家じゅうその色（catalog.ts）
+   */
+  privateWall?: MatSpec;
+  privateCeiling?: MatSpec;
   door: MatSpec;
   trim: string;
   furniture: {
@@ -90,6 +101,25 @@ export interface InteriorStyle {
 
 const ext = (s: ExteriorStyle) => s;
 
+/**
+ * 御社の建った家（ルームツアーの事例 18 邸）に寄せた外観の部材の決まり。点検のときは globalThis のフラグで元に戻せる:
+ *  - 玄関戸は木（木がどこかに入る 14/18 邸。玄関戸が木 8 邸）。__NO_WOOD_ENTRANCE で元の濃いグレーの塗り
+ *  - 基礎は外壁より 1 段明るいグレーのコンクリートの帯（9/18 邸）、屋根の際は細い笠木。__NO_BASE_BAND で元の色・太い鼻隠し
+ */
+const lookFlags = globalThis as { __NO_WOOD_ENTRANCE?: boolean; __NO_BASE_BAND?: boolean };
+/** 玄関戸: 赤みのある濃いオークの縦木目（室内のオークより 1 段濃い。黒・グレーの箱にも同じ木） */
+const WOOD_DOOR: MatSpec = { pattern: 'wood', color: '#8a6238', color2: '#74502c', roughness: 0.5 };
+const hlDoor = (old: MatSpec): MatSpec => (lookFlags.__NO_WOOD_ENTRANCE ? old : WOOD_DOOR);
+/** 基礎: 明るいグレーのコンクリート（金ごて。型枠の割りは出さない） */
+const hlFoundation = (old: MatSpec): MatSpec => (lookFlags.__NO_BASE_BAND ? old : { pattern: 'plaster', color: '#a9aaa8', color2: '#a3a4a2', roughness: 0.9, normalStrength: 0.18 });
+/** 笠木の見付け (mm) */
+const hlFasciaBand = (): number | undefined => (lookFlags.__NO_BASE_BAND ? undefined : 50);
+/**
+ * 箱の屋根の際の出 (mm): 外壁とほぼ同じ面（8）。以前は軒 100・けらば 60 の出で、外壁の上に細い影の線が点々と落ちていた
+ * （御社の箱の家は軒を出さない。STYLE 1 章）
+ */
+const hlEdge = (old: number): number => (lookFlags.__NO_BASE_BAND ? old : 8);
+
 /** ホームランディックの標準的な外観: 塗り壁の箱、低い片流れ（ほぼ陸屋根に見える）、薄い黒の鼻隠し、アクセントは SOLIDO */
 function plasterBox(o: {
   id: string;
@@ -115,10 +145,11 @@ function plasterBox(o: {
     roof: {
       type: 'shed',
       pitch: 0.5,
-      eaves: 100,
-      verge: 60,
+      eaves: hlEdge(100),
+      verge: hlEdge(60),
       material: { pattern: 'standingSeam', color: '#2a2b2d', roughness: 0.5, metalness: 0.4 },
       fascia: '#2a2b2d',
+      fasciaBand: hlFasciaBand(),
       soffit: { pattern: 'paint', color: o.wall, roughness: 0.95 },
       gutter: false,
     },
@@ -126,9 +157,9 @@ function plasterBox(o: {
     accent: accent ? { pattern: 'solido', color: accent, roughness: 0.92, normalStrength: 0.6 } : undefined,
     accentRule: accent ? 'entrance' : 'none',
     // 基礎はモルタル刷毛引き（型枠の目地・セパ穴は出さない）
-    foundation: { pattern: 'plaster', color: '#8f8d88', roughness: 0.92, normalStrength: 0.25 },
+    foundation: hlFoundation({ pattern: 'plaster', color: '#8f8d88', roughness: 0.92, normalStrength: 0.25 }),
     frame: { color: o.frame ?? '#1f1f1f', metalness: 0.4 },
-    entranceDoor: { pattern: 'paint', color: '#3a3a3a', roughness: 0.55 },
+    entranceDoor: hlDoor({ pattern: 'paint', color: '#3a3a3a', roughness: 0.55 }),
     landscape: {
       ground: { pattern: 'gravel', color: '#b0aca3', color2: '#9a968d' },
       approach: { pattern: 'stone', color: '#8f8c86', color2: '#7d7a74', roughness: 0.85, size: 0.8, size2: 0.5 },
@@ -143,6 +174,16 @@ function plasterBox(o: {
 export const MAIN_EXTERIOR_IDS = ['hl-jolypat-grey', 'hl-jolypat-greige', 'hl-jolypat-beige', 'hl-soton-grey', 'hl-sto-lightgrey', 'hl-galva-black'];
 export const MAIN_INTERIOR_IDS = ['hl-standard', 'hl-slate-cedar', 'hl-grey-oak', 'hl-dark-stone', 'hl-greige-hotel', 'hl-pale-beige', 'hl-light-gray', 'hl-greige-walnut'];
 const int = (s: InteriorStyle) => s;
+/** 既定の内装の木を、建った家の写真のオーク（暖かい茶）に寄せるか。__NO_WARM_OAK で元の淡い色 */
+/**
+ * 食卓の上のペンダント（御社のテイストの既定）: 白い多層の笠（PH 型）。御社の建った家は、食卓・カウンターの上にペンダント 17/18 邸
+ * （事例ライブラリ。PH 型 4・白の大きい 1 灯 4・小さい 3 灯 3 ほか）。黒いドームは画面の真ん中で景色を隠すので、既定は白く軽い形。
+ * 2026-12-22 局長の判断で実物に寄せた（以前は、ご提案パースに合わせて「ペンダントなし」）。__NO_DAY_LAMPS で元の「なし」
+ */
+const hlPendant = (): 'ph5' | 'none' => ((globalThis as { __NO_DAY_LAMPS?: boolean }).__NO_DAY_LAMPS ? 'none' : 'ph5');
+/** 個室の壁と天井を生成りの白にする（__NO_WHITE_BEDROOM で切る） */
+const WHITE_BEDROOM = !(globalThis as { __NO_WHITE_BEDROOM?: boolean }).__NO_WHITE_BEDROOM;
+const WARM_OAK = !(globalThis as { __NO_WARM_OAK?: boolean }).__NO_WARM_OAK;
 
 export const EXTERIOR_STYLES: ExteriorStyle[] = [
   // ---- ホームランディックの標準構成（塗り壁が主、アクセントは SOLIDO、ガルバ） ----
@@ -198,19 +239,20 @@ export const EXTERIOR_STYLES: ExteriorStyle[] = [
     roof: {
       type: 'shed',
       pitch: 0.5,
-      eaves: 100,
-      verge: 60,
+      eaves: hlEdge(100),
+      verge: hlEdge(60),
       material: { pattern: 'standingSeam', color: '#262729', roughness: 0.5, metalness: 0.45 },
       fascia: '#232426',
+      fasciaBand: hlFasciaBand(),
       soffit: { pattern: 'paint', color: '#2e2f31', roughness: 0.9 },
       gutter: false,
     },
     wall: { pattern: 'galvalume', color: '#2e2f31', color2: '#28292b', roughness: 0.6, metalness: 0.45 },
     accent: { pattern: 'stucco', color: '#8f8e8a', color2: '#86857f', roughness: 0.97, normalStrength: 0.35 },
     accentRule: 'lower',
-    foundation: { pattern: 'concrete', color: '#8a8883', roughness: 0.9 },
+    foundation: hlFoundation({ pattern: 'concrete', color: '#8a8883', roughness: 0.9 }),
     frame: { color: '#1a1a1a', metalness: 0.4 },
-    entranceDoor: { pattern: 'paint', color: '#2a2a2a', roughness: 0.5 },
+    entranceDoor: hlDoor({ pattern: 'paint', color: '#2a2a2a', roughness: 0.5 }),
     landscape: {
       ground: { pattern: 'gravel', color: '#a9a69e', color2: '#93908a' },
       approach: { pattern: 'concrete', color: '#aaa7a1', roughness: 0.85 },
@@ -233,15 +275,16 @@ export const EXTERIOR_STYLES: ExteriorStyle[] = [
       verge: 40,
       material: { pattern: 'standingSeam', color: '#2a2b2d', roughness: 0.5, metalness: 0.4 },
       fascia: '#262729',
+      fasciaBand: hlFasciaBand(),
       soffit: { pattern: 'paint', color: '#8f8e8a', roughness: 0.95 },
       gutter: false,
     },
     wall: { pattern: 'stucco', color: '#8f8e8a', color2: '#85847f', roughness: 0.97, normalStrength: 0.45 },
     accent: { pattern: 'solido', color: '#5d5c59', roughness: 0.92, normalStrength: 0.6 },
     accentRule: 'entrance',
-    foundation: { pattern: 'concrete', color: '#9b9993', roughness: 0.9 },
+    foundation: hlFoundation({ pattern: 'concrete', color: '#9b9993', roughness: 0.9 }),
     frame: { color: '#202020', metalness: 0.4 },
-    entranceDoor: { pattern: 'paint', color: '#3a3a3a', roughness: 0.55 },
+    entranceDoor: hlDoor({ pattern: 'paint', color: '#3a3a3a', roughness: 0.55 }),
     landscape: {
       ground: { pattern: 'gravel', color: '#b0aca3', color2: '#9a968d' },
       approach: { pattern: 'stone', color: '#8f8c86', color2: '#7d7a74', roughness: 0.85, size: 0.8, size2: 0.5 },
@@ -263,15 +306,16 @@ export const EXTERIOR_STYLES: ExteriorStyle[] = [
       verge: 50,
       material: { pattern: 'standingSeam', color: '#262729', roughness: 0.5, metalness: 0.45 },
       fascia: '#232426',
+      fasciaBand: hlFasciaBand(),
       soffit: { pattern: 'paint', color: '#2e2f31', roughness: 0.9 },
       gutter: false,
     },
     wall: { pattern: 'galvalume', color: '#303133', color2: '#28292b', roughness: 0.6, metalness: 0.45 },
     accent: { pattern: 'stone', color: '#4a4b4d', color2: '#3d3e40', roughness: 0.8, size: 0.6, size2: 0.3 },
     accentRule: 'lower',
-    foundation: { pattern: 'concrete', color: '#8a8883', roughness: 0.9 },
+    foundation: hlFoundation({ pattern: 'concrete', color: '#8a8883', roughness: 0.9 }),
     frame: { color: '#1a1a1a', metalness: 0.4 },
-    entranceDoor: { pattern: 'paint', color: '#2a2a2a', roughness: 0.5 },
+    entranceDoor: hlDoor({ pattern: 'paint', color: '#2a2a2a', roughness: 0.5 }),
     landscape: {
       ground: { pattern: 'gravel', color: '#a9a69e', color2: '#93908a' },
       approach: { pattern: 'concrete', color: '#aaa7a1', roughness: 0.85 },
@@ -709,22 +753,31 @@ export const INTERIOR_STYLES: InteriorStyle[] = [
   // ---- ホームランディック事例から（実際の施工写真の素材感に合わせる） ----
   int({
     id: 'hl-grey-oak',
-    vocab: { pendant: 'none', chair: 'y', table: 'plank' },
+    vocab: { pendant: hlPendant(), chair: 'y', table: 'plank' },
     name: 'グレーの塗り壁 × オーク',
     catch: '中間グレーの壁と天井、幅広のオークの床',
     description: '中間グレーの塗り壁と、同じ色でつなげた平らな天井。幅広のオークの床に、黒の細い建具と手すり、小さなダウンライトと線状の間接光で陰影をつくる、落ち着いた LDK。',
-    swatch: ['#9c9a95', '#b4956e', '#6f6e6b', '#2b2b2b'],
-    // 床は幅広のオーク（黄味を抑えたナチュラル）。天井は壁と同じ色・同じ仕上げ（御社の施工事例 11 件のうち、天井に木が出るのは 3 件だけで、家じゅう板張りの家は無い。docs/HOMELANDICK_STYLE.md）
-    floor: { pattern: 'woodFloor', color: '#b4956e', color2: '#a2855f', roughness: 0.5, size: 0.19 },
+    swatch: ['#9c9a95', WARM_OAK ? '#ad8a5e' : '#b4956e', '#6f6e6b', '#2b2b2b'],
+    // 床は幅広のオーク。天井は壁と同じ色・同じ仕上げ（御社の施工事例 11 件のうち、天井に木が出るのは 3 件だけで、家じゅう板張りの家は無い。docs/HOMELANDICK_STYLE.md）
+    // 2026-12-22: 建った家の写真（ルームツアーの事例 18 邸のうちオークの床 15 邸）に合わせて、暖かい茶へ 1 段寄せ、板ごとの濃淡の幅を広げた
+    // （以前の #b4956e は絵の中で白っぽく黄色く写り、板の色むらが見えなかった）。__NO_WARM_OAK で元の色
+    floor: WARM_OAK ? { pattern: 'woodFloor', color: '#ad8a5e', color2: '#916f4a', roughness: 0.5, size: 0.19 } : { pattern: 'woodFloor', color: '#b4956e', color2: '#a2855f', roughness: 0.5, size: 0.19 },
     wetFloor: { pattern: 'tileFloor', color: '#8d8b87', roughness: 0.4, size: 0.6, size2: 0.6, tile: 1.2 },
     entranceFloor: { pattern: 'tileFloor', color: '#7d7b78', roughness: 0.55, size: 0.6, size2: 1.2, tile: 2.4 },
     wall: { pattern: 'plaster', color: '#9c9a95', color2: '#929089', roughness: 0.95, normalStrength: 0.2 },
     accentWall: { pattern: 'concrete', color: '#7f7d79', color2: '#74726e', roughness: 0.85 },
     ceiling: { pattern: 'plaster', color: '#9c9a95', color2: '#95938e', roughness: 0.96, normalStrength: 0.12 },
+    ...(WHITE_BEDROOM
+      ? {
+          privateWall: { pattern: 'plaster', color: '#e8e2d6', color2: '#e2dccf', roughness: 0.95, normalStrength: 0.18 } as MatSpec,
+          // 壁と同じ素材（同じ指定にして、テクスチャを 1 組で済ませる）
+          privateCeiling: { pattern: 'plaster', color: '#e8e2d6', color2: '#e2dccf', roughness: 0.95, normalStrength: 0.18 } as MatSpec,
+        }
+      : {}),
     door: { pattern: 'paint', color: '#4a4947', roughness: 0.55 },
     trim: '#2b2b2b',
     furniture: {
-      wood: { pattern: 'wood', color: '#b4956e', color2: '#a2855f', roughness: 0.5 },
+      wood: WARM_OAK ? { pattern: 'wood', color: '#b08a5a', color2: '#9a7548', roughness: 0.5 } : { pattern: 'wood', color: '#b4956e', color2: '#a2855f', roughness: 0.5 },
       fabric: { pattern: 'fabric', color: '#8f8f84', roughness: 0.95 },
       fabric2: { pattern: 'fabric', color: '#6f6e66', roughness: 0.95 },
       metal: '#242424',
@@ -769,7 +822,7 @@ export const INTERIOR_STYLES: InteriorStyle[] = [
   // 黒の大判スレートタイル床、白の塗り壁と平らな白い天井、黒サッシ（天井は板張りにしない。木は家具・造作で入れる）
   int({
     id: 'hl-slate-cedar',
-    vocab: { pendant: 'none', chair: 'y', table: 'plank' },
+    vocab: { pendant: hlPendant(), chair: 'y', table: 'plank' },
     name: '黒スレート床 × 白壁',
     catch: '大判の黒いタイル床、白い塗り壁と天井、木の造作',
     description: '600×1200 の黒いスレート調タイルの床に、白の塗り壁と平らな白い天井。黒の細いサッシと木の造作、中庭の緑を引き立てる、ホームランディックらしい陰影のある空間。',
@@ -900,7 +953,7 @@ export const INTERIOR_STYLES: InteriorStyle[] = [
   // ---- 線の少ない空間（標準・淡色・ホテルライク） ----
   int({
     id: 'hl-greige-hotel',
-    vocab: { pendant: 'none', chair: 'y', table: 'round' },
+    vocab: { pendant: hlPendant(), chair: 'y', table: 'round' },
     name: 'ホテルライク・グレージュ',
     catch: '淡いグレージュ × 大判タイル',
     description: '淡いグレージュの壁と大判タイルの床、天井まで届くフルハイトドアで線を減らした、ホテルのように静かで上質な空間。石目のアクセントウォールと間接照明が陰影を添えます。',
@@ -1223,4 +1276,13 @@ export function exteriorById(id: string) {
 }
 export function interiorById(id: string) {
   return INTERIOR_STYLES.find((s) => s.id === id) ?? INTERIOR_STYLES[0];
+}
+
+/**
+ * 昼・朝の LDK の天井に、ダウンライトの器具（小さな丸）を見せるか。
+ * 2026-12-22 局長の判断で実物に寄せた: 御社の建った家は、昼の写真でもダウンライトが写る（事例ライブラリ 15/18）。
+ * 陰影のテイスト（lowKey）は、天井を 1 枚の暗い面のまま見せるので出さない。点検用の切り替え __NO_DAY_LAMPS で、どのテイストも出さない
+ */
+export function dayLampsShown(int: Pick<InteriorStyle, 'lowKey'>): boolean {
+  return !(globalThis as { __NO_DAY_LAMPS?: boolean }).__NO_DAY_LAMPS && !int.lowKey;
 }

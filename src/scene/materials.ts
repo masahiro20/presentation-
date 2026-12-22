@@ -3,7 +3,7 @@
  */
 import * as THREE from 'three';
 import { makeMaterial, leafCardTexture, leafSprayTexture, type MatSpec } from '../styles/textures';
-import { TATAMI, type ExteriorStyle, type InteriorStyle } from '../styles/presets';
+import { dayLampsShown, TATAMI, type ExteriorStyle, type InteriorStyle } from '../styles/presets';
 import { FABRIC_COLORS } from '../core/types';
 import { patchRoomProbe } from './roomProbe';
 import { SCALLOP } from './meshBuilder';
@@ -96,6 +96,18 @@ export function isIndoorKey(key: string): boolean {
 /** 階段の踏板の木（指定が無いとき）: 木の床ならその木。タイル・石の床の内装は、家具の木（食卓・造作と同じ木）に合わせる */
 export function stairWoodSpec(i: InteriorStyle): MatSpec {
   return i.floor.pattern === 'woodFloor' || i.floor.pattern === 'herringbone' ? { ...i.floor, pattern: 'wood' } : { ...i.furniture.wood, pattern: 'wood' };
+}
+
+/**
+ * 地面の塗り分けの色（御社の建った家に寄せた既定）: 駐車場の土間コンは白っぽく、砂利は黒〜グレーの割栗の色。
+ * 砂利でない地面・コンクリートでない駐車場は、テイストの色のまま（null）。__NO_GROUND_PAINT で全部 null（元の「一段落とした中間のグレー」）
+ */
+export function groundPaintSpecs(L: ExteriorStyle['landscape']): { ground: MatSpec | null; driveway: MatSpec | null } | null {
+  if ((globalThis as { __NO_GROUND_PAINT?: boolean }).__NO_GROUND_PAINT) return null;
+  return {
+    ground: L.ground.pattern === 'gravel' ? { ...L.ground, color: '#817f7b', color2: '#6c6a67' } : null,
+    driveway: L.driveway.pattern === 'concrete' ? { ...L.driveway, color: '#c6c3bd', color2: '#bfbcb6' } : null,
+  };
 }
 
 /** 主室（LDK）の天井の器具・壁に落ちる光の鍵（building.ts の MAIN_LAMP_SUFFIX = ':main'）。昼・朝は見せない */
@@ -199,6 +211,8 @@ export class MaterialRegistry {
     set('ext.door', M(vgrain(e.entranceDoor)));
     set('ext.roof', M(e.roof.material));
     set('ext.fascia', color(e.roof.fascia, 0.6, 0.1));
+    // 屋根の小口の、笠木より下の部分: 外壁と同じ仕上げ（屋根の際に細い笠木 1 本だけが見える。roof.ts の fasciaQuad）
+    set('ext.fascia:low', M(wall));
     // 外の木は「天井」に使う（御社の外観: 軒・庇のある 5/5 邸で、軒天・庇・ポーチの裏が木。STYLE 8 章）。
     // 庇の裏・ポーチの天井は、内装の木と同じ色の板（軒天に木を選んであれば、その木にそろえる）。
     // 軒天そのものは、軒の出が 600 以上で仕上げを選んでいないときだけ同じ板に（軒 100 の箱型は、外壁と同じ色の塗りのまま）
@@ -251,6 +265,9 @@ export class MaterialRegistry {
     // 内装
     set('int.wall', M(i.wall));
     set('int.accent', M(vgrain(i.accentWall ?? i.wall)));
+    // 個室（寝室・子ども部屋）の壁と天井（building.ts の PRIVATE_WALL_KEY・PRIVATE_CEILING_KEY）
+    set('int.wall:private', M(i.privateWall ?? i.wall));
+    set('int.ceiling:private', M(i.privateCeiling ?? i.ceiling));
     set('int.bathWall', M({ pattern: 'tileFloor', color: '#e9e7e2', roughness: 0.35, tile: 1.8 }));
     set('int.wallTop', color('#e9e6e0', 0.9));
     // 輪切り模型の切り口（白い断面）
@@ -315,6 +332,13 @@ export class MaterialRegistry {
     // 白系のキッチンのフード（ステンレス・白）。金属感を強くすると、室内の弱い映り込みでは黒く沈んで「黒いフード」に見えていた
     set('f.hoodSilver', color('#dcdcda', 0.42, 0.25));
     set('f.hoodDark', color('#1b1b1b', 0.45, 0.6));
+    // 額（生成りの紙の面と、細い木の縁。絵柄は持たない）
+    set('f.art', color('#e9e4d8', 0.95, 0));
+    set('f.artFrame', color('#3a342c', 0.6, 0.05));
+    // トイレの奥の壁の色の面（濃いグレーの塗り壁）
+    set('f.wetAccent', color('#6f6e6b', 0.92, 0));
+    // キッチンの背面の壁のタイル（グレー・目地は同色。色の面 1 枚で、模様の画像は持たない）
+    set('f.kitchenTile', color('#8a8d8b', 0.38, 0.02));
     // Y チェアのペーパーコードの座（生成りの紙紐）
     set('f.cord', color('#d8c8a6', 0.95, 0));
     // 造作本棚に並べる本（落ち着いた色の背表紙）
@@ -403,7 +427,11 @@ export class MaterialRegistry {
       return '#' + c.getHexString();
     };
     const calmSpec = (m: MatSpec, k: number): MatSpec => ({ ...m, color: calm(m.color, k), ...(m.color2 ? { color2: calm(m.color2, k) } : {}) });
-    set('l.ground', M(L.ground.pattern === 'grass' ? L.ground : calmSpec(L.ground, 0.28)));
+    // 2026-12-22 局長の判断で実物（事例ライブラリ）に寄せた: 地面を塗り分ける。駐車場は白っぽい土間コン（12/18 邸）、
+    // 残りの地面の砂利は黒〜グレーの割栗の色（5/18 邸）。以前は地面をどれも中間のグレーに落としていて、駐車場と砂利の区別が見えなかった。
+    // 色を変えるだけで、模様の画像・形は足さない（目地は landscape.ts の細い面を数枚）。__NO_GROUND_PAINT で元の色
+    const paint = groundPaintSpecs(L);
+    set('l.ground', M(L.ground.pattern === 'grass' ? L.ground : (paint?.ground ?? calmSpec(L.ground, 0.28))));
     // 敷地の外は落ち着いた緑の地面（一面の舗装は駐車場のように見えるので避ける）。彩度を抑えて建物を主役に
     set('l.far', M({ pattern: 'grass', color: '#727a60', color2: '#838a70', tile: 3 }));
     // 想定の街並み（town.ts）: 主役を引き立てる淡い色（彩度・明暗差を抑える）。壁 5 色・屋根 3 色をばらつかせる
@@ -464,7 +492,8 @@ export class MaterialRegistry {
     // 道路の白線（OpenStreetMap の街路用）
     set('l.roadLine', color(massing ? '#b9babb' : '#e8e6e0', 0.8));
     // 駐車場の土間コンクリート: 金ごて仕上げの一様な面（型枠の割り・セパ穴は壁のもの。床には出ない）
-    set('l.driveway', M(L.driveway.pattern === 'concrete' ? { ...calmSpec(L.driveway, 0.28), pattern: 'plaster', tile: 5, normalStrength: 0.12 } : calmSpec(L.driveway, 0.28)));
+    set('l.driveway', M(L.driveway.pattern === 'concrete' ? { ...(paint?.driveway ?? calmSpec(L.driveway, 0.28)), pattern: 'plaster', tile: 5, normalStrength: 0.12 } : calmSpec(L.driveway, 0.28)));
+    set('l.drivewayJoint', color('#9a9892', 0.95));
     set('l.approach', M(calmSpec(L.approach, 0.5)));
     set('l.porch', M(L.approach));
     // 塀のブロックはグレーに塗る（施工写真）。木ルーバーは黄味を抑えた落ち着いた茶（ウリンや塗装のアコヤ）
@@ -541,7 +570,10 @@ export class MaterialRegistry {
     // 天井が 1 枚の面に見える）。夕景・夜は灯す。廊下・水まわり・個室の器具（添え字なし）はいつも見せる
     if (!dusk) {
       const off = new THREE.MeshBasicMaterial({ visible: false });
-      for (const k of MAIN_LAMP_KEYS) this.map.set(k, off);
+      // 2026-12-22 局長の判断で実物に寄せた: 御社の建った家は、昼の写真でもダウンライトが写る 15/18（2〜4 灯を寄せる）。
+      // 昼も器具（小さな丸）だけは見せ、壁に落ちる光の形は夕景・夜だけ。光源は足さない（形と発光色だけ）。__NO_DAY_LAMPS で元どおり全部隠す
+      const dayLamps = dayLampsShown(this.int) && !this.opts.clay;
+      for (const k of MAIN_LAMP_KEYS) if (!dayLamps || k.startsWith('f.coveGlowScallop')) this.map.set(k, off);
     }
     // 部屋の映り込み（床・天板・ガラスに、窓と照明が映る）を、標準・物理マテリアルすべてに足す
     // 内装・家具の素材には、室内の拡散光の倍率も掛かるようにする（白模型は、内外で同じ素材を使うので掛けない）

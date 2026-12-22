@@ -9194,6 +9194,35 @@ function computeEstimate(areasIn, choice) {
 //#endregion
 //#region src/styles/presets.ts
 var ext = (s) => s;
+/**
+* 御社の建った家（ルームツアーの事例 18 邸）に寄せた外観の部材の決まり。点検のときは globalThis のフラグで元に戻せる:
+*  - 玄関戸は木（木がどこかに入る 14/18 邸。玄関戸が木 8 邸）。__NO_WOOD_ENTRANCE で元の濃いグレーの塗り
+*  - 基礎は外壁より 1 段明るいグレーのコンクリートの帯（9/18 邸）、屋根の際は細い笠木。__NO_BASE_BAND で元の色・太い鼻隠し
+*/
+var lookFlags = globalThis;
+/** 玄関戸: 赤みのある濃いオークの縦木目（室内のオークより 1 段濃い。黒・グレーの箱にも同じ木） */
+var WOOD_DOOR = {
+	pattern: "wood",
+	color: "#8a6238",
+	color2: "#74502c",
+	roughness: .5
+};
+var hlDoor = (old) => lookFlags.__NO_WOOD_ENTRANCE ? old : WOOD_DOOR;
+/** 基礎: 明るいグレーのコンクリート（金ごて。型枠の割りは出さない） */
+var hlFoundation = (old) => lookFlags.__NO_BASE_BAND ? old : {
+	pattern: "plaster",
+	color: "#a9aaa8",
+	color2: "#a3a4a2",
+	roughness: .9,
+	normalStrength: .18
+};
+/** 笠木の見付け (mm) */
+var hlFasciaBand = () => lookFlags.__NO_BASE_BAND ? void 0 : 50;
+/**
+* 箱の屋根の際の出 (mm): 外壁とほぼ同じ面（8）。以前は軒 100・けらば 60 の出で、外壁の上に細い影の線が点々と落ちていた
+* （御社の箱の家は軒を出さない。STYLE 1 章）
+*/
+var hlEdge = (old) => lookFlags.__NO_BASE_BAND ? old : 8;
 /** ホームランディックの標準的な外観: 塗り壁の箱、低い片流れ（ほぼ陸屋根に見える）、薄い黒の鼻隠し、アクセントは SOLIDO */
 function plasterBox(o) {
 	const accent = o.accent === void 0 ? null : o.accent;
@@ -9211,8 +9240,8 @@ function plasterBox(o) {
 		roof: {
 			type: "shed",
 			pitch: .5,
-			eaves: 100,
-			verge: 60,
+			eaves: hlEdge(100),
+			verge: hlEdge(60),
 			material: {
 				pattern: "standingSeam",
 				color: "#2a2b2d",
@@ -9220,6 +9249,7 @@ function plasterBox(o) {
 				metalness: .4
 			},
 			fascia: "#2a2b2d",
+			fasciaBand: hlFasciaBand(),
 			soffit: {
 				pattern: "paint",
 				color: o.wall,
@@ -9241,21 +9271,21 @@ function plasterBox(o) {
 			normalStrength: .6
 		} : void 0,
 		accentRule: accent ? "entrance" : "none",
-		foundation: {
+		foundation: hlFoundation({
 			pattern: "plaster",
 			color: "#8f8d88",
 			roughness: .92,
 			normalStrength: .25
-		},
+		}),
 		frame: {
 			color: o.frame ?? "#1f1f1f",
 			metalness: .4
 		},
-		entranceDoor: {
+		entranceDoor: hlDoor({
 			pattern: "paint",
 			color: "#3a3a3a",
 			roughness: .55
-		},
+		}),
 		landscape: {
 			ground: {
 				pattern: "gravel",
@@ -9280,6 +9310,17 @@ function plasterBox(o) {
 		}
 	};
 }
+var int = (s) => s;
+/** 既定の内装の木を、建った家の写真のオーク（暖かい茶）に寄せるか。__NO_WARM_OAK で元の淡い色 */
+/**
+* 食卓の上のペンダント（御社のテイストの既定）: 白い多層の笠（PH 型）。御社の建った家は、食卓・カウンターの上にペンダント 17/18 邸
+* （事例ライブラリ。PH 型 4・白の大きい 1 灯 4・小さい 3 灯 3 ほか）。黒いドームは画面の真ん中で景色を隠すので、既定は白く軽い形。
+* 2026-12-22 局長の判断で実物に寄せた（以前は、ご提案パースに合わせて「ペンダントなし」）。__NO_DAY_LAMPS で元の「なし」
+*/
+var hlPendant = () => globalThis.__NO_DAY_LAMPS ? "none" : "ph5";
+/** 個室の壁と天井を生成りの白にする（__NO_WHITE_BEDROOM で切る） */
+var WHITE_BEDROOM = !globalThis.__NO_WHITE_BEDROOM;
+var WARM_OAK = !globalThis.__NO_WARM_OAK;
 var EXTERIOR_STYLES = [
 	plasterBox({
 		id: "hl-jolypat-grey",
@@ -9337,8 +9378,8 @@ var EXTERIOR_STYLES = [
 		roof: {
 			type: "shed",
 			pitch: .5,
-			eaves: 100,
-			verge: 60,
+			eaves: hlEdge(100),
+			verge: hlEdge(60),
 			material: {
 				pattern: "standingSeam",
 				color: "#262729",
@@ -9346,6 +9387,7 @@ var EXTERIOR_STYLES = [
 				metalness: .45
 			},
 			fascia: "#232426",
+			fasciaBand: hlFasciaBand(),
 			soffit: {
 				pattern: "paint",
 				color: "#2e2f31",
@@ -9368,20 +9410,20 @@ var EXTERIOR_STYLES = [
 			normalStrength: .35
 		},
 		accentRule: "lower",
-		foundation: {
+		foundation: hlFoundation({
 			pattern: "concrete",
 			color: "#8a8883",
 			roughness: .9
-		},
+		}),
 		frame: {
 			color: "#1a1a1a",
 			metalness: .4
 		},
-		entranceDoor: {
+		entranceDoor: hlDoor({
 			pattern: "paint",
 			color: "#2a2a2a",
 			roughness: .5
-		},
+		}),
 		landscape: {
 			ground: {
 				pattern: "gravel",
@@ -9425,6 +9467,7 @@ var EXTERIOR_STYLES = [
 				metalness: .4
 			},
 			fascia: "#262729",
+			fasciaBand: hlFasciaBand(),
 			soffit: {
 				pattern: "paint",
 				color: "#8f8e8a",
@@ -9446,20 +9489,20 @@ var EXTERIOR_STYLES = [
 			normalStrength: .6
 		},
 		accentRule: "entrance",
-		foundation: {
+		foundation: hlFoundation({
 			pattern: "concrete",
 			color: "#9b9993",
 			roughness: .9
-		},
+		}),
 		frame: {
 			color: "#202020",
 			metalness: .4
 		},
-		entranceDoor: {
+		entranceDoor: hlDoor({
 			pattern: "paint",
 			color: "#3a3a3a",
 			roughness: .55
-		},
+		}),
 		landscape: {
 			ground: {
 				pattern: "gravel",
@@ -9506,6 +9549,7 @@ var EXTERIOR_STYLES = [
 				metalness: .45
 			},
 			fascia: "#232426",
+			fasciaBand: hlFasciaBand(),
 			soffit: {
 				pattern: "paint",
 				color: "#2e2f31",
@@ -9529,20 +9573,20 @@ var EXTERIOR_STYLES = [
 			size2: .3
 		},
 		accentRule: "lower",
-		foundation: {
+		foundation: hlFoundation({
 			pattern: "concrete",
 			color: "#8a8883",
 			roughness: .9
-		},
+		}),
 		frame: {
 			color: "#1a1a1a",
 			metalness: .4
 		},
-		entranceDoor: {
+		entranceDoor: hlDoor({
 			pattern: "paint",
 			color: "#2a2a2a",
 			roughness: .5
-		},
+		}),
 		landscape: {
 			ground: {
 				pattern: "gravel",
@@ -10681,6 +10725,1771 @@ var EXTERIOR_STYLES = [
 		}
 	})
 ];
+var INTERIOR_STYLES = [
+	int({
+		id: "hl-grey-oak",
+		vocab: {
+			pendant: hlPendant(),
+			chair: "y",
+			table: "plank"
+		},
+		name: "グレーの塗り壁 × オーク",
+		catch: "中間グレーの壁と天井、幅広のオークの床",
+		description: "中間グレーの塗り壁と、同じ色でつなげた平らな天井。幅広のオークの床に、黒の細い建具と手すり、小さなダウンライトと線状の間接光で陰影をつくる、落ち着いた LDK。",
+		swatch: [
+			"#9c9a95",
+			WARM_OAK ? "#ad8a5e" : "#b4956e",
+			"#6f6e6b",
+			"#2b2b2b"
+		],
+		floor: WARM_OAK ? {
+			pattern: "woodFloor",
+			color: "#ad8a5e",
+			color2: "#916f4a",
+			roughness: .5,
+			size: .19
+		} : {
+			pattern: "woodFloor",
+			color: "#b4956e",
+			color2: "#a2855f",
+			roughness: .5,
+			size: .19
+		},
+		wetFloor: {
+			pattern: "tileFloor",
+			color: "#8d8b87",
+			roughness: .4,
+			size: .6,
+			size2: .6,
+			tile: 1.2
+		},
+		entranceFloor: {
+			pattern: "tileFloor",
+			color: "#7d7b78",
+			roughness: .55,
+			size: .6,
+			size2: 1.2,
+			tile: 2.4
+		},
+		wall: {
+			pattern: "plaster",
+			color: "#9c9a95",
+			color2: "#929089",
+			roughness: .95,
+			normalStrength: .2
+		},
+		accentWall: {
+			pattern: "concrete",
+			color: "#7f7d79",
+			color2: "#74726e",
+			roughness: .85
+		},
+		ceiling: {
+			pattern: "plaster",
+			color: "#9c9a95",
+			color2: "#95938e",
+			roughness: .96,
+			normalStrength: .12
+		},
+		...WHITE_BEDROOM ? {
+			privateWall: {
+				pattern: "plaster",
+				color: "#e8e2d6",
+				color2: "#e2dccf",
+				roughness: .95,
+				normalStrength: .18
+			},
+			privateCeiling: {
+				pattern: "plaster",
+				color: "#e8e2d6",
+				color2: "#e2dccf",
+				roughness: .95,
+				normalStrength: .18
+			}
+		} : {},
+		door: {
+			pattern: "paint",
+			color: "#4a4947",
+			roughness: .55
+		},
+		trim: "#2b2b2b",
+		furniture: {
+			wood: WARM_OAK ? {
+				pattern: "wood",
+				color: "#b08a5a",
+				color2: "#9a7548",
+				roughness: .5
+			} : {
+				pattern: "wood",
+				color: "#b4956e",
+				color2: "#a2855f",
+				roughness: .5
+			},
+			fabric: {
+				pattern: "fabric",
+				color: "#8f8f84",
+				roughness: .95
+			},
+			fabric2: {
+				pattern: "fabric",
+				color: "#6f6e66",
+				roughness: .95
+			},
+			metal: "#242424",
+			counter: {
+				pattern: "concrete",
+				color: "#6f6e6b",
+				roughness: .55
+			},
+			cabinet: {
+				pattern: "paint",
+				color: "#5a5957",
+				roughness: .5
+			},
+			rug: {
+				pattern: "fabric",
+				color: "#4a4845",
+				roughness: 1
+			}
+		},
+		lightKelvin: 2700
+	}),
+	int({
+		id: "hl-standard",
+		vocab: {
+			pendant: "paper",
+			chair: "y",
+			table: "round",
+			stair: "zigzag",
+			woodTrim: true
+		},
+		name: "オークの床 × 白壁 × 白天井（標準）",
+		catch: "明るいオークのフローリング、白い塗り壁、黒のサッシ",
+		description: "オークのフローリングに、白の塗り壁と平らな白い天井。黒の細いサッシと黒皮鉄の階段、天井際の間接光で陰影をつくる、ホームランディックの標準的な内観。",
+		swatch: [
+			"#e8e2d6",
+			"#c9a97c",
+			"#e8e2d6",
+			"#1f1f1f"
+		],
+		floor: {
+			pattern: "woodFloor",
+			color: "#c9a97c",
+			color2: "#b8976c",
+			roughness: .55,
+			size: .15
+		},
+		wetFloor: {
+			pattern: "tileFloor",
+			color: "#8e8c88",
+			roughness: .45,
+			size: .6,
+			size2: .6,
+			tile: 1.2
+		},
+		entranceFloor: {
+			pattern: "tileFloor",
+			color: "#6f6d69",
+			roughness: .55,
+			size: .6,
+			size2: 1.2,
+			tile: 2.4
+		},
+		wall: {
+			pattern: "plaster",
+			color: "#e8e2d6",
+			color2: "#dfd8cb",
+			roughness: .95,
+			normalStrength: .2
+		},
+		accentWall: {
+			pattern: "plaster",
+			color: "#b9b5ad",
+			color2: "#aeaaa2",
+			roughness: .95,
+			normalStrength: .25
+		},
+		ceiling: {
+			pattern: "plaster",
+			color: "#e8e2d6",
+			color2: "#dfd8cb",
+			roughness: .96,
+			normalStrength: .12
+		},
+		door: {
+			pattern: "paint",
+			color: "#e8e2d6",
+			roughness: .6
+		},
+		trim: "#1f1f1f",
+		furniture: {
+			wood: {
+				pattern: "wood",
+				color: "#c3a06f",
+				color2: "#ae8b5d",
+				roughness: .5
+			},
+			fabric: {
+				pattern: "fabric",
+				color: "#b9a58d",
+				roughness: .95
+			},
+			fabric2: {
+				pattern: "fabric",
+				color: "#8c7f70",
+				roughness: .95
+			},
+			metal: "#a3a09a",
+			counter: {
+				pattern: "marble",
+				color: "#d9d7d2",
+				color2: "#cdcbc5",
+				roughness: .3,
+				size: 3.2,
+				size2: 3.2
+			},
+			cabinet: {
+				pattern: "paint",
+				color: "#e6e4df",
+				roughness: .5
+			},
+			rug: {
+				pattern: "fabric",
+				color: "#6a675f",
+				roughness: 1
+			}
+		},
+		lightKelvin: 3e3
+	}),
+	int({
+		id: "hl-slate-cedar",
+		vocab: {
+			pendant: hlPendant(),
+			chair: "y",
+			table: "plank"
+		},
+		name: "黒スレート床 × 白壁",
+		catch: "大判の黒いタイル床、白い塗り壁と天井、木の造作",
+		description: "600×1200 の黒いスレート調タイルの床に、白の塗り壁と平らな白い天井。黒の細いサッシと木の造作、中庭の緑を引き立てる、ホームランディックらしい陰影のある空間。",
+		swatch: [
+			"#e8e6e1",
+			"#3c3e41",
+			"#c8a678",
+			"#1f1f1f"
+		],
+		floor: {
+			pattern: "tileFloor",
+			color: "#3c3e41",
+			roughness: .5,
+			size: .6,
+			size2: 1.2,
+			tile: 2.4
+		},
+		wetFloor: {
+			pattern: "tileFloor",
+			color: "#45474a",
+			roughness: .45,
+			size: .3,
+			size2: .6,
+			tile: 1.2
+		},
+		entranceFloor: {
+			pattern: "tileFloor",
+			color: "#3a3c3f",
+			roughness: .55,
+			size: .6,
+			size2: 1.2,
+			tile: 2.4
+		},
+		wall: {
+			pattern: "plaster",
+			color: "#e8e6e1",
+			color2: "#e1dfd9",
+			roughness: .95,
+			normalStrength: .18
+		},
+		accentWall: {
+			pattern: "stone",
+			color: "#7d7b77",
+			color2: "#6b6966",
+			roughness: .8,
+			size: .4,
+			size2: .25
+		},
+		ceiling: {
+			pattern: "plaster",
+			color: "#eceae5",
+			color2: "#e6e4de",
+			roughness: .96,
+			normalStrength: .1
+		},
+		door: {
+			pattern: "paint",
+			color: "#e8e6e1",
+			roughness: .6
+		},
+		trim: "#1f1f1f",
+		furniture: {
+			wood: {
+				pattern: "wood",
+				color: "#c3a06f",
+				color2: "#ae8b5d",
+				roughness: .5
+			},
+			fabric: {
+				pattern: "fabric",
+				color: "#3a3a3a",
+				roughness: .95
+			},
+			fabric2: {
+				pattern: "fabric",
+				color: "#8a877f",
+				roughness: .95
+			},
+			metal: "#1c1c1c",
+			counter: {
+				pattern: "stone",
+				color: "#d9d7d2",
+				color2: "#cfccc6",
+				roughness: .35,
+				size: 3.2
+			},
+			cabinet: {
+				pattern: "wood",
+				color: "#c3a06f",
+				color2: "#ae8b5d",
+				roughness: .5
+			},
+			rug: {
+				pattern: "fabric",
+				color: "#5a5853",
+				roughness: 1
+			}
+		},
+		lightKelvin: 3e3
+	}),
+	int({
+		id: "hl-dark-stone",
+		vocab: {
+			pendant: "none",
+			chair: "y",
+			table: "plank"
+		},
+		lowKey: true,
+		name: "グレーの塗り壁 × 大判タイル（陰影）",
+		catch: "深いグレーの壁と天井、大判のグレーのタイルの床",
+		description: "深いグレーの壁と天井に、大判の石目調タイルの床。細い黒サッシの大開口と、床・天井の間接光だけで見せる、陰影の強い上質な空間。",
+		swatch: [
+			"#5d5c5a",
+			"#4b4b4d",
+			"#3a3a3c",
+			"#b08a5c"
+		],
+		floor: {
+			pattern: "tileFloor",
+			color: "#4b4b4d",
+			roughness: .35,
+			size: .6,
+			size2: 1.2,
+			tile: 2.4
+		},
+		wetFloor: {
+			pattern: "tileFloor",
+			color: "#4f4f51",
+			roughness: .4,
+			size: .3,
+			size2: .6,
+			tile: 1.2
+		},
+		entranceFloor: {
+			pattern: "stone",
+			color: "#444446",
+			color2: "#3a3a3c",
+			roughness: .6,
+			size: .6,
+			size2: .6
+		},
+		wall: {
+			pattern: "plaster",
+			color: "#5d5c5a",
+			color2: "#555452",
+			roughness: .95,
+			normalStrength: .25
+		},
+		accentWall: {
+			pattern: "stone",
+			color: "#4d4d4f",
+			color2: "#424244",
+			roughness: .7,
+			size: .6,
+			size2: .3
+		},
+		ceiling: {
+			pattern: "plaster",
+			color: "#5d5c5a",
+			color2: "#575654",
+			roughness: .96,
+			normalStrength: .12
+		},
+		door: {
+			pattern: "paint",
+			color: "#323234",
+			roughness: .5
+		},
+		trim: "#1f1f20",
+		furniture: {
+			wood: {
+				pattern: "wood",
+				color: "#6d5a48",
+				color2: "#5b4a3a",
+				roughness: .5
+			},
+			fabric: {
+				pattern: "fabric",
+				color: "#8f8c84",
+				roughness: .95
+			},
+			fabric2: {
+				pattern: "fabric",
+				color: "#5d5b57",
+				roughness: .95
+			},
+			metal: "#1f1f1f",
+			counter: {
+				pattern: "stone",
+				color: "#3d3d3f",
+				color2: "#333335",
+				roughness: .4,
+				size: 3.2
+			},
+			cabinet: {
+				pattern: "paint",
+				color: "#48484a",
+				roughness: .45
+			},
+			rug: {
+				pattern: "fabric",
+				color: "#2f2f31",
+				roughness: 1
+			}
+		},
+		lightKelvin: 2600
+	}),
+	int({
+		id: "lux-mortex-oak",
+		name: "モールテックス × オーク",
+		catch: "左官のグレーに、幅広オーク",
+		description: "薄塗りの左官（モールテックス）のグレーの壁と、幅広のオーク無垢床。天井まで届く建具と間接光で、線を消した静かな空間。",
+		swatch: [
+			"#b8b3ab",
+			"#c9ab80",
+			"#f0eee9",
+			"#2b2b2b"
+		],
+		floor: {
+			pattern: "woodFloor",
+			color: "#c9ab80",
+			color2: "#b8976c",
+			roughness: .55,
+			size: .19
+		},
+		wetFloor: {
+			pattern: "tileFloor",
+			color: "#b9b4ac",
+			roughness: .4,
+			size: .6,
+			size2: .6,
+			tile: 1.2
+		},
+		entranceFloor: {
+			pattern: "concrete",
+			color: "#a9a49c",
+			roughness: .8
+		},
+		wall: {
+			pattern: "plaster",
+			color: "#b8b3ab",
+			color2: "#aea9a1",
+			roughness: .9,
+			normalStrength: .25
+		},
+		accentWall: {
+			pattern: "concrete",
+			color: "#9f9a92",
+			color2: "#918c84",
+			roughness: .85
+		},
+		ceiling: {
+			pattern: "paint",
+			color: "#f0eee9"
+		},
+		door: {
+			pattern: "paint",
+			color: "#b3aea6",
+			roughness: .55
+		},
+		trim: "#b3aea6",
+		furniture: {
+			wood: {
+				pattern: "wood",
+				color: "#8a6b4c",
+				color2: "#765a3e",
+				roughness: .5
+			},
+			fabric: {
+				pattern: "fabric",
+				color: "#cfc8bd",
+				roughness: .95
+			},
+			fabric2: {
+				pattern: "fabric",
+				color: "#8d8378",
+				roughness: .95
+			},
+			metal: "#2b2b2b",
+			counter: {
+				pattern: "concrete",
+				color: "#aaa59d",
+				roughness: .6
+			},
+			cabinet: {
+				pattern: "wood",
+				color: "#8a6b4c",
+				color2: "#765a3e",
+				roughness: .5
+			},
+			rug: {
+				pattern: "fabric",
+				color: "#d8d1c5",
+				roughness: 1
+			}
+		},
+		lightKelvin: 2700
+	}),
+	int({
+		id: "lux-shikkui-walnut",
+		name: "漆喰 × ウォールナット",
+		catch: "白い壁に、深い木目",
+		description: "艶のない漆喰の白と、深い色のウォールナット床。黒い細枠の建具と真鍮の金物が、ホテルのスイートのような落ち着きをつくります。",
+		swatch: [
+			"#f1ede6",
+			"#5e4634",
+			"#f6f4f0",
+			"#2a2a2a"
+		],
+		floor: {
+			pattern: "woodFloor",
+			color: "#5e4634",
+			color2: "#4e3a2b",
+			roughness: .45,
+			size: .15
+		},
+		wetFloor: {
+			pattern: "tileFloor",
+			color: "#cfc8bd",
+			roughness: .35,
+			size: .6,
+			size2: 1.2,
+			tile: 2.4
+		},
+		entranceFloor: {
+			pattern: "stone",
+			color: "#9c948a",
+			color2: "#8a8278",
+			roughness: .7,
+			size: .6,
+			size2: .6
+		},
+		wall: {
+			pattern: "plaster",
+			color: "#f1ede6",
+			color2: "#ebe6de",
+			roughness: .97,
+			normalStrength: .2
+		},
+		accentWall: {
+			pattern: "wood",
+			color: "#6a4f3b",
+			color2: "#5a4231",
+			roughness: .5
+		},
+		ceiling: {
+			pattern: "paint",
+			color: "#f6f4f0"
+		},
+		door: {
+			pattern: "wood",
+			color: "#5e4634",
+			color2: "#4e3a2b",
+			roughness: .5
+		},
+		trim: "#2a2a2a",
+		furniture: {
+			wood: {
+				pattern: "wood",
+				color: "#5e4634",
+				color2: "#4e3a2b",
+				roughness: .5
+			},
+			fabric: {
+				pattern: "fabric",
+				color: "#d9d2c6",
+				roughness: .95
+			},
+			fabric2: {
+				pattern: "fabric",
+				color: "#7c6f62",
+				roughness: .95
+			},
+			metal: "#9a7a52",
+			counter: {
+				pattern: "marble",
+				color: "#efece6",
+				color2: "#d8d2c8",
+				roughness: .25,
+				size: 3.2,
+				tile: 3.2
+			},
+			cabinet: {
+				pattern: "wood",
+				color: "#5e4634",
+				color2: "#4e3a2b",
+				roughness: .5
+			},
+			rug: {
+				pattern: "fabric",
+				color: "#cfc4b4",
+				roughness: 1
+			}
+		},
+		lightKelvin: 2700
+	}),
+	int({
+		id: "lux-washi-hinoki",
+		name: "和紙 × 檜",
+		catch: "光を柔らげる白、淡い木",
+		description: "和紙のような柔らかい白の壁と、檜の淡い床。障子越しのような光と、低く抑えた家具で、静けさのある和のモダン。",
+		swatch: [
+			"#efe9dc",
+			"#e2cfa6",
+			"#f4f1ea",
+			"#3a3a3a"
+		],
+		floor: {
+			pattern: "woodFloor",
+			color: "#e2cfa6",
+			color2: "#d4bf95",
+			roughness: .6,
+			size: .12
+		},
+		wetFloor: {
+			pattern: "tileFloor",
+			color: "#d9d2c5",
+			roughness: .45,
+			size: .3,
+			size2: .6,
+			tile: 1.2
+		},
+		entranceFloor: {
+			pattern: "stone",
+			color: "#8f8a82",
+			color2: "#7f7a72",
+			roughness: .8,
+			size: .6,
+			size2: .6
+		},
+		wall: {
+			pattern: "plaster",
+			color: "#efe9dc",
+			color2: "#e9e2d4",
+			roughness: .98,
+			normalStrength: .15
+		},
+		accentWall: {
+			pattern: "woodSiding",
+			color: "#c9b088",
+			color2: "#b89f78",
+			roughness: .7,
+			size: .06
+		},
+		ceiling: {
+			pattern: "plaster",
+			color: "#f1ece1",
+			color2: "#ebe5d9",
+			roughness: .97,
+			normalStrength: .1
+		},
+		door: {
+			pattern: "wood",
+			color: "#cdb589",
+			color2: "#bea77c",
+			roughness: .55
+		},
+		trim: "#3a3a3a",
+		furniture: {
+			wood: {
+				pattern: "wood",
+				color: "#a98a62",
+				color2: "#967852",
+				roughness: .55
+			},
+			fabric: {
+				pattern: "fabric",
+				color: "#e3dccf",
+				roughness: .95
+			},
+			fabric2: {
+				pattern: "fabric",
+				color: "#8a8070",
+				roughness: .95
+			},
+			metal: "#3a3a3a",
+			counter: {
+				pattern: "wood",
+				color: "#b89a6e",
+				color2: "#a6885e",
+				roughness: .5
+			},
+			cabinet: {
+				pattern: "wood",
+				color: "#b89a6e",
+				color2: "#a6885e",
+				roughness: .5
+			},
+			rug: {
+				pattern: "tatami",
+				color: "#d6cfa8",
+				roughness: 1
+			}
+		},
+		lightKelvin: 2600
+	}),
+	int({
+		id: "hl-greige-hotel",
+		vocab: {
+			pendant: hlPendant(),
+			chair: "y",
+			table: "round"
+		},
+		name: "ホテルライク・グレージュ",
+		catch: "淡いグレージュ × 大判タイル",
+		description: "淡いグレージュの壁と大判タイルの床、天井まで届くフルハイトドアで線を減らした、ホテルのように静かで上質な空間。石目のアクセントウォールと間接照明が陰影を添えます。",
+		swatch: [
+			"#ece8e2",
+			"#cfc8bd",
+			"#bdb6ab",
+			"#6d5a48"
+		],
+		floor: {
+			pattern: "tileFloor",
+			color: "#d3ccc1",
+			roughness: .28,
+			size: .6,
+			size2: 1.2,
+			tile: 2.4
+		},
+		wetFloor: {
+			pattern: "tileFloor",
+			color: "#cfc8bd",
+			roughness: .4,
+			size: .3,
+			size2: .6,
+			tile: 1.2
+		},
+		entranceFloor: {
+			pattern: "tileFloor",
+			color: "#a39c92",
+			roughness: .45,
+			size: .6,
+			size2: 1.2,
+			tile: 2.4
+		},
+		wall: {
+			pattern: "plaster",
+			color: "#ece8e2",
+			roughness: .95,
+			normalStrength: .08
+		},
+		accentWall: {
+			pattern: "marble",
+			color: "#c9c2b7",
+			color2: "#b3aa9e",
+			roughness: .45,
+			size: .6,
+			size2: 1.2
+		},
+		ceiling: {
+			pattern: "paint",
+			color: "#f6f5f2"
+		},
+		door: {
+			pattern: "paint",
+			color: "#dcd6cc",
+			roughness: .55
+		},
+		trim: "#e3ded6",
+		furniture: {
+			wood: {
+				pattern: "wood",
+				color: "#6d5a48",
+				color2: "#5b4a3a",
+				roughness: .5
+			},
+			fabric: {
+				pattern: "fabric",
+				color: "#cbc3b6",
+				roughness: .95
+			},
+			fabric2: {
+				pattern: "fabric",
+				color: "#a09688",
+				roughness: .95
+			},
+			metal: "#2b2b2b",
+			counter: {
+				pattern: "marble",
+				color: "#efedea",
+				color2: "#d6d1ca",
+				roughness: .25,
+				size: 3.2,
+				tile: 3.2
+			},
+			cabinet: {
+				pattern: "paint",
+				color: "#d2cbc0",
+				roughness: .45
+			},
+			rug: {
+				pattern: "fabric",
+				color: "#dbd3c6",
+				roughness: 1
+			}
+		},
+		lightKelvin: 2800
+	}),
+	int({
+		id: "hl-pale-beige",
+		name: "ペールベージュ",
+		catch: "淡いベージュ × 幅広オーク",
+		description: "淡いベージュでまとめた、やわらかく明るい空間。幅広のオーク床と、壁と同化するフルハイトドアで、広がりと統一感を感じられます。",
+		swatch: [
+			"#efe9e0",
+			"#d6c2a6",
+			"#e4d9c8",
+			"#a88d6f"
+		],
+		floor: {
+			pattern: "woodFloor",
+			color: "#d4c0a3",
+			color2: "#cbb697",
+			roughness: .5,
+			size: .19,
+			size2: 1.8
+		},
+		wetFloor: {
+			pattern: "tileFloor",
+			color: "#ddd5c8",
+			roughness: .45,
+			size: .3,
+			size2: .6,
+			tile: 1.2
+		},
+		entranceFloor: {
+			pattern: "tileFloor",
+			color: "#b3a998",
+			roughness: .5,
+			size: .6,
+			size2: .6
+		},
+		wall: {
+			pattern: "plaster",
+			color: "#efe9e0",
+			roughness: .95,
+			normalStrength: .08
+		},
+		accentWall: {
+			pattern: "plaster",
+			color: "#e2d6c5",
+			roughness: .95,
+			normalStrength: .1
+		},
+		ceiling: {
+			pattern: "paint",
+			color: "#f7f5f1"
+		},
+		door: {
+			pattern: "paint",
+			color: "#e9e2d6",
+			roughness: .55
+		},
+		trim: "#ebe4d8",
+		furniture: {
+			wood: {
+				pattern: "wood",
+				color: "#b89a78",
+				color2: "#a3855f",
+				roughness: .55
+			},
+			fabric: {
+				pattern: "fabric",
+				color: "#e3d9ca",
+				roughness: .95
+			},
+			fabric2: {
+				pattern: "fabric",
+				color: "#c4b39c",
+				roughness: .95
+			},
+			metal: "#3a3530",
+			counter: {
+				pattern: "marble",
+				color: "#f1eee9",
+				color2: "#ddd6cc",
+				roughness: .25,
+				size: 3.2,
+				tile: 3.2
+			},
+			cabinet: {
+				pattern: "wood",
+				color: "#cdb596",
+				color2: "#bfa684",
+				roughness: .55
+			},
+			rug: {
+				pattern: "fabric",
+				color: "#e8dfd1",
+				roughness: 1
+			}
+		},
+		lightKelvin: 2800
+	}),
+	int({
+		id: "hl-light-gray",
+		name: "ライトグレー",
+		catch: "ライトグレー × ホワイトオーク",
+		description: "明るいグレーの壁と床に、ホワイトオークと黒の細いラインを効かせたミニマルな空間。凛とした透明感のある仕上がりです。",
+		swatch: [
+			"#e7e7e5",
+			"#c9c9c6",
+			"#dccbb1",
+			"#2b2b2b"
+		],
+		floor: {
+			pattern: "tileFloor",
+			color: "#c9c9c6",
+			roughness: .3,
+			size: .6,
+			size2: 1.2,
+			tile: 2.4
+		},
+		wetFloor: {
+			pattern: "tileFloor",
+			color: "#c4c4c1",
+			roughness: .45,
+			size: .3,
+			size2: .6,
+			tile: 1.2
+		},
+		entranceFloor: {
+			pattern: "tileFloor",
+			color: "#8f8f8c",
+			roughness: .5,
+			size: .6,
+			size2: 1.2,
+			tile: 2.4
+		},
+		wall: {
+			pattern: "plaster",
+			color: "#e8e8e6",
+			roughness: .95,
+			normalStrength: .08
+		},
+		accentWall: {
+			pattern: "plaster",
+			color: "#bdbdba",
+			roughness: .95,
+			normalStrength: .1
+		},
+		ceiling: {
+			pattern: "paint",
+			color: "#f5f5f4"
+		},
+		door: {
+			pattern: "paint",
+			color: "#dededb",
+			roughness: .55
+		},
+		trim: "#e2e2df",
+		furniture: {
+			wood: {
+				pattern: "wood",
+				color: "#d7c3a4",
+				color2: "#c7b08f",
+				roughness: .55
+			},
+			fabric: {
+				pattern: "fabric",
+				color: "#bfbfbc",
+				roughness: .95
+			},
+			fabric2: {
+				pattern: "fabric",
+				color: "#8f8f8c",
+				roughness: .95
+			},
+			metal: "#1f1f1f",
+			counter: {
+				pattern: "marble",
+				color: "#eeeeec",
+				color2: "#cfcfcc",
+				roughness: .25,
+				size: 3.2,
+				tile: 3.2
+			},
+			cabinet: {
+				pattern: "paint",
+				color: "#d9d9d6",
+				roughness: .45
+			},
+			rug: {
+				pattern: "fabric",
+				color: "#d4d4d1",
+				roughness: 1
+			}
+		},
+		lightKelvin: 3200
+	}),
+	int({
+		id: "hl-greige-walnut",
+		name: "グレージュ×ウォールナット",
+		catch: "落ち着いたグレージュ × 深い木目",
+		description: "グレージュの壁にウォールナットの木目を合わせた、落ち着きのある大人の空間。天井際の間接照明が壁をやわらかく照らします。",
+		swatch: [
+			"#e6e0d7",
+			"#b6a894",
+			"#5c4636",
+			"#2b2b2b"
+		],
+		floor: {
+			pattern: "woodFloor",
+			color: "#b8a894",
+			color2: "#ad9c86",
+			roughness: .45,
+			size: .19,
+			size2: 1.8
+		},
+		wetFloor: {
+			pattern: "tileFloor",
+			color: "#c8c0b4",
+			roughness: .45,
+			size: .3,
+			size2: .6,
+			tile: 1.2
+		},
+		entranceFloor: {
+			pattern: "tileFloor",
+			color: "#8e877d",
+			roughness: .5,
+			size: .6,
+			size2: 1.2,
+			tile: 2.4
+		},
+		wall: {
+			pattern: "plaster",
+			color: "#e6e0d7",
+			roughness: .95,
+			normalStrength: .08
+		},
+		accentWall: {
+			pattern: "woodSiding",
+			color: "#5c4636",
+			color2: "#4d3a2d",
+			roughness: .55
+		},
+		ceiling: {
+			pattern: "paint",
+			color: "#f4f2ee"
+		},
+		door: {
+			pattern: "paint",
+			color: "#d6cec2",
+			roughness: .55
+		},
+		trim: "#ddd6cb",
+		furniture: {
+			wood: {
+				pattern: "wood",
+				color: "#5c4636",
+				color2: "#4a382b",
+				roughness: .45
+			},
+			fabric: {
+				pattern: "fabric",
+				color: "#c7bdaf",
+				roughness: .95
+			},
+			fabric2: {
+				pattern: "fabric",
+				color: "#8c8175",
+				roughness: .95
+			},
+			metal: "#2b2b2b",
+			counter: {
+				pattern: "marble",
+				color: "#ebe8e3",
+				color2: "#cfc8be",
+				roughness: .25,
+				size: 3.2,
+				tile: 3.2
+			},
+			cabinet: {
+				pattern: "wood",
+				color: "#5c4636",
+				color2: "#4a382b",
+				roughness: .45
+			},
+			rug: {
+				pattern: "fabric",
+				color: "#cfc5b6",
+				roughness: 1
+			}
+		},
+		lightKelvin: 2700
+	}),
+	int({
+		id: "hl-dark-mortar",
+		vocab: {
+			pendant: "none",
+			table: "plank"
+		},
+		lowKey: true,
+		name: "モルタル・陰影",
+		catch: "深いトープのモルタル × 大判タイル",
+		description: "壁と天井を深いトープのモルタル調で包み、窓から差し込む光と影を主役にした、ギャラリーのように静かな空間。黒のキッチンと大判の石目タイルで引き締めます。",
+		swatch: [
+			"#8b8279",
+			"#7a726a",
+			"#9b958d",
+			"#1d1d1f"
+		],
+		floor: {
+			pattern: "tileFloor",
+			color: "#a29b92",
+			roughness: .32,
+			size: .6,
+			size2: 1.2,
+			tile: 2.4
+		},
+		wetFloor: {
+			pattern: "tileFloor",
+			color: "#8e8880",
+			roughness: .45,
+			size: .3,
+			size2: .6,
+			tile: 1.2
+		},
+		entranceFloor: {
+			pattern: "tileFloor",
+			color: "#77716a",
+			roughness: .5,
+			size: .6,
+			size2: 1.2,
+			tile: 2.4
+		},
+		wall: {
+			pattern: "plaster",
+			color: "#8b8279",
+			roughness: .95,
+			normalStrength: .18
+		},
+		accentWall: {
+			pattern: "plaster",
+			color: "#6c645c",
+			roughness: .95,
+			normalStrength: .22
+		},
+		ceiling: {
+			pattern: "plaster",
+			color: "#7f776f",
+			roughness: .95,
+			normalStrength: .1
+		},
+		door: {
+			pattern: "paint",
+			color: "#7e766e",
+			roughness: .6
+		},
+		trim: "#6f6861",
+		furniture: {
+			wood: {
+				pattern: "wood",
+				color: "#4a3b30",
+				color2: "#3b2f26",
+				roughness: .5
+			},
+			fabric: {
+				pattern: "fabric",
+				color: "#b9b0a4",
+				roughness: .95
+			},
+			fabric2: {
+				pattern: "fabric",
+				color: "#2a2a2c",
+				roughness: .95
+			},
+			metal: "#1b1b1c",
+			counter: {
+				pattern: "marble",
+				color: "#2b2b2d",
+				color2: "#3a3a3c",
+				roughness: .3,
+				size: 3.2,
+				tile: 3.2
+			},
+			cabinet: {
+				pattern: "paint",
+				color: "#1f1f21",
+				roughness: .5
+			},
+			rug: {
+				pattern: "fabric",
+				color: "#8d857b",
+				roughness: 1
+			}
+		},
+		lightKelvin: 2700
+	}),
+	int({
+		id: "natural-oak",
+		name: "ナチュラル",
+		catch: "オーク×白の明るい空間",
+		description: "明るいオークの床と白い壁。やわらかな北欧家具で、光があふれる居心地のよい空間。",
+		swatch: [
+			"#c9a47a",
+			"#f6f4f0",
+			"#e7ddcc",
+			"#8c9a7a"
+		],
+		floor: {
+			pattern: "woodFloor",
+			color: "#c9a377",
+			color2: "#b8905f",
+			roughness: .55
+		},
+		wetFloor: {
+			pattern: "tileFloor",
+			color: "#d9d5cd",
+			roughness: .6,
+			tile: 1.8
+		},
+		entranceFloor: {
+			pattern: "tileFloor",
+			color: "#8f8a82",
+			roughness: .7
+		},
+		wall: {
+			pattern: "plaster",
+			color: "#f6f4ef",
+			roughness: .95,
+			normalStrength: .12
+		},
+		ceiling: {
+			pattern: "paint",
+			color: "#fbfaf7"
+		},
+		door: {
+			pattern: "wood",
+			color: "#caa57c",
+			color2: "#b8905f",
+			roughness: .6
+		},
+		trim: "#e9e3d8",
+		furniture: {
+			wood: {
+				pattern: "wood",
+				color: "#c29a6c",
+				color2: "#a67c4f",
+				roughness: .6
+			},
+			fabric: {
+				pattern: "fabric",
+				color: "#d9d2c4",
+				roughness: .95
+			},
+			fabric2: {
+				pattern: "fabric",
+				color: "#8f9c80",
+				roughness: .95
+			},
+			metal: "#2b2b2b",
+			counter: {
+				pattern: "paint",
+				color: "#f4f3f0",
+				roughness: .35
+			},
+			cabinet: {
+				pattern: "wood",
+				color: "#d4b48e",
+				color2: "#c29f76",
+				roughness: .6
+			},
+			rug: {
+				pattern: "fabric",
+				color: "#e6dfd1",
+				roughness: 1
+			}
+		},
+		lightKelvin: 3e3
+	}),
+	int({
+		id: "modern-gray",
+		name: "モダン",
+		catch: "グレー×ブラックの洗練",
+		description: "大判タイル調の床にグレーのアクセントクロス、ブラックのアイアン。都会的で落ち着いた空間。",
+		swatch: [
+			"#9a9893",
+			"#ebeae7",
+			"#4a4b4e",
+			"#1f1f21"
+		],
+		floor: {
+			pattern: "tileFloor",
+			color: "#a7a49e",
+			roughness: .35,
+			tile: 2.4
+		},
+		wetFloor: {
+			pattern: "tileFloor",
+			color: "#8d8a85",
+			roughness: .5,
+			tile: 1.8
+		},
+		entranceFloor: {
+			pattern: "tileFloor",
+			color: "#5e5b57",
+			roughness: .5
+		},
+		wall: {
+			pattern: "plaster",
+			color: "#eceae6",
+			roughness: .95,
+			normalStrength: .12
+		},
+		accentWall: {
+			pattern: "plaster",
+			color: "#5b5c5f",
+			roughness: .95,
+			normalStrength: .4
+		},
+		ceiling: {
+			pattern: "paint",
+			color: "#f6f6f4"
+		},
+		door: {
+			pattern: "paint",
+			color: "#e8e7e3",
+			roughness: .5
+		},
+		trim: "#3a3a3c",
+		furniture: {
+			wood: {
+				pattern: "wood",
+				color: "#5a4636",
+				color2: "#44352a",
+				roughness: .5
+			},
+			fabric: {
+				pattern: "fabric",
+				color: "#77787a",
+				roughness: .95
+			},
+			fabric2: {
+				pattern: "fabric",
+				color: "#3f4042",
+				roughness: .95
+			},
+			metal: "#1d1d1f",
+			counter: {
+				pattern: "marble",
+				color: "#eeede9",
+				color2: "#9a9893",
+				roughness: .25,
+				size: 3.2,
+				tile: 3.2
+			},
+			cabinet: {
+				pattern: "paint",
+				color: "#3b3b3d",
+				roughness: .45
+			},
+			rug: {
+				pattern: "fabric",
+				color: "#8b8a86",
+				roughness: 1
+			}
+		},
+		lightKelvin: 3500
+	}),
+	int({
+		id: "nordic-white",
+		name: "北欧",
+		catch: "ホワイトオーク×くすみカラー",
+		description: "白っぽいホワイトオークの床に、くすみブルーのアクセント壁。シンプルで温かみのある北欧インテリア。",
+		swatch: [
+			"#dcc7a6",
+			"#f5f3ee",
+			"#8fa3b1",
+			"#e3b7a0"
+		],
+		floor: {
+			pattern: "woodFloor",
+			color: "#dcc4a0",
+			color2: "#cfb48c",
+			roughness: .6
+		},
+		wetFloor: {
+			pattern: "tileFloor",
+			color: "#e2dfd8",
+			roughness: .6,
+			tile: 1.8
+		},
+		entranceFloor: {
+			pattern: "tileFloor",
+			color: "#a7a29a",
+			roughness: .7
+		},
+		wall: {
+			pattern: "plaster",
+			color: "#f5f3ee",
+			roughness: .95,
+			normalStrength: .12
+		},
+		accentWall: {
+			pattern: "plaster",
+			color: "#8ea2b0",
+			roughness: .95,
+			normalStrength: .3
+		},
+		ceiling: {
+			pattern: "paint",
+			color: "#fbfaf8"
+		},
+		door: {
+			pattern: "paint",
+			color: "#f3f1ec",
+			roughness: .5
+		},
+		trim: "#efebe4",
+		furniture: {
+			wood: {
+				pattern: "wood",
+				color: "#d2b38a",
+				color2: "#bf9d72",
+				roughness: .6
+			},
+			fabric: {
+				pattern: "fabric",
+				color: "#c9ccc8",
+				roughness: .95
+			},
+			fabric2: {
+				pattern: "fabric",
+				color: "#dcae95",
+				roughness: .95
+			},
+			metal: "#2d2d2d",
+			counter: {
+				pattern: "paint",
+				color: "#f6f5f2",
+				roughness: .35
+			},
+			cabinet: {
+				pattern: "paint",
+				color: "#eef0ee",
+				roughness: .5
+			},
+			rug: {
+				pattern: "fabric",
+				color: "#efe9df",
+				roughness: 1
+			}
+		},
+		lightKelvin: 2900
+	}),
+	int({
+		id: "vintage-cafe",
+		name: "カフェ・ヴィンテージ",
+		catch: "ウォールナット×レンガ",
+		description: "深い色の無垢床とレンガのアクセント壁、レザーのソファ。カフェのような味わい深い空間。",
+		swatch: [
+			"#6e4b33",
+			"#b56e4b",
+			"#efe8dc",
+			"#3b2d22"
+		],
+		floor: {
+			pattern: "herringbone",
+			color: "#7a5337",
+			color2: "#5f3f28",
+			roughness: .55
+		},
+		wetFloor: {
+			pattern: "tileFloor",
+			color: "#cfc8bb",
+			roughness: .6,
+			tile: 1.2
+		},
+		entranceFloor: {
+			pattern: "brick",
+			color: "#8c5a3e",
+			color2: "#6f432c",
+			roughness: .85
+		},
+		wall: {
+			pattern: "plaster",
+			color: "#efe8dc",
+			roughness: .95,
+			normalStrength: .5
+		},
+		accentWall: {
+			pattern: "brick",
+			color: "#b06a48",
+			color2: "#8e4f33",
+			roughness: .9
+		},
+		ceiling: {
+			pattern: "paint",
+			color: "#f4efe6"
+		},
+		door: {
+			pattern: "wood",
+			color: "#6d4a31",
+			color2: "#583b26",
+			roughness: .55
+		},
+		trim: "#4a3526",
+		furniture: {
+			wood: {
+				pattern: "wood",
+				color: "#5e3f29",
+				color2: "#4a311f",
+				roughness: .5
+			},
+			fabric: {
+				pattern: "leather",
+				color: "#7a4a2c",
+				roughness: .55
+			},
+			fabric2: {
+				pattern: "fabric",
+				color: "#5d6b58",
+				roughness: .95
+			},
+			metal: "#1c1a18",
+			counter: {
+				pattern: "wood",
+				color: "#7b5537",
+				color2: "#5e3f28",
+				roughness: .45
+			},
+			cabinet: {
+				pattern: "paint",
+				color: "#3e4a44",
+				roughness: .55
+			},
+			rug: {
+				pattern: "fabric",
+				color: "#8e5b3f",
+				roughness: 1
+			}
+		},
+		lightKelvin: 2700
+	}),
+	int({
+		id: "hotel-like",
+		name: "ホテルライク",
+		catch: "大理石×間接照明",
+		description: "大理石調の床とダークトーンのアクセントに間接照明。ホテルのスイートのような上質な空間。",
+		swatch: [
+			"#e9e6e1",
+			"#4a3f38",
+			"#c7b299",
+			"#1f1d1c"
+		],
+		floor: {
+			pattern: "marble",
+			color: "#ebe8e3",
+			color2: "#a8a198",
+			roughness: .2
+		},
+		wetFloor: {
+			pattern: "marble",
+			color: "#e3dfd9",
+			color2: "#9e978e",
+			roughness: .3,
+			tile: 1.8
+		},
+		entranceFloor: {
+			pattern: "marble",
+			color: "#4a4744",
+			color2: "#8a8580",
+			roughness: .3
+		},
+		wall: {
+			pattern: "plaster",
+			color: "#eeebe6",
+			roughness: .95,
+			normalStrength: .12
+		},
+		accentWall: {
+			pattern: "woodSiding",
+			color: "#4a3a2e",
+			color2: "#3d2f25",
+			roughness: .6
+		},
+		ceiling: {
+			pattern: "paint",
+			color: "#f5f3f0"
+		},
+		door: {
+			pattern: "wood",
+			color: "#4c3a2d",
+			color2: "#3b2c22",
+			roughness: .45
+		},
+		trim: "#2b2826",
+		furniture: {
+			wood: {
+				pattern: "wood",
+				color: "#4a3a2e",
+				color2: "#3a2c22",
+				roughness: .4
+			},
+			fabric: {
+				pattern: "fabric",
+				color: "#c9bcab",
+				roughness: .95
+			},
+			fabric2: {
+				pattern: "fabric",
+				color: "#403b38",
+				roughness: .95
+			},
+			metal: "#b39062",
+			counter: {
+				pattern: "marble",
+				color: "#2f2d2c",
+				color2: "#8a8580",
+				roughness: .2
+			},
+			cabinet: {
+				pattern: "wood",
+				color: "#4a3a2e",
+				color2: "#3a2c22",
+				roughness: .45
+			},
+			rug: {
+				pattern: "fabric",
+				color: "#b9ad9c",
+				roughness: 1
+			}
+		},
+		lightKelvin: 2800
+	}),
+	int({
+		id: "wa-modern",
+		name: "和モダン",
+		catch: "畳と木と障子の光",
+		description: "ナラの床と和紙のような塗り壁、落ち着いた木の家具。和のしつらえを現代的に。",
+		swatch: [
+			"#b58f63",
+			"#ece5d6",
+			"#c7c19a",
+			"#3d3226"
+		],
+		floor: {
+			pattern: "woodFloor",
+			color: "#b58d62",
+			color2: "#9f774d",
+			roughness: .6
+		},
+		wetFloor: {
+			pattern: "tileFloor",
+			color: "#a9a49a",
+			roughness: .6,
+			tile: 1.2
+		},
+		entranceFloor: {
+			pattern: "stone",
+			color: "#6d6a64",
+			color2: "#5a5752",
+			roughness: .8
+		},
+		wall: {
+			pattern: "plaster",
+			color: "#ece4d4",
+			roughness: .95,
+			normalStrength: .6
+		},
+		accentWall: {
+			pattern: "plaster",
+			color: "#9b8a6e",
+			roughness: .95,
+			normalStrength: .6
+		},
+		ceiling: {
+			pattern: "plaster",
+			color: "#eee7d8",
+			color2: "#e8e0d0",
+			roughness: .96,
+			normalStrength: .2
+		},
+		door: {
+			pattern: "wood",
+			color: "#b08a60",
+			color2: "#98734b",
+			roughness: .6
+		},
+		trim: "#8a6a47",
+		furniture: {
+			wood: {
+				pattern: "wood",
+				color: "#8a6440",
+				color2: "#6f4f31",
+				roughness: .55
+			},
+			fabric: {
+				pattern: "fabric",
+				color: "#b9ae93",
+				roughness: .95
+			},
+			fabric2: {
+				pattern: "fabric",
+				color: "#6f7358",
+				roughness: .95
+			},
+			metal: "#2a2724",
+			counter: {
+				pattern: "wood",
+				color: "#9c7650",
+				color2: "#83603d",
+				roughness: .5
+			},
+			cabinet: {
+				pattern: "wood",
+				color: "#a58158",
+				color2: "#8c6a44",
+				roughness: .55
+			},
+			rug: {
+				pattern: "fabric",
+				color: "#cfc4a8",
+				roughness: 1
+			}
+		},
+		lightKelvin: 2800
+	})
+];
 var DEFAULT_DESIGN = {
 	specId: "minimal-lines",
 	exteriorId: "hl-jolypat-grey",
@@ -10690,6 +12499,9 @@ var DEFAULT_DESIGN = {
 };
 function exteriorById(id) {
 	return EXTERIOR_STYLES.find((s) => s.id === id) ?? EXTERIOR_STYLES[0];
+}
+function interiorById(id) {
+	return INTERIOR_STYLES.find((s) => s.id === id) ?? INTERIOR_STYLES[0];
 }
 //#endregion
 //#region src/parser/labels.ts
@@ -42839,7 +44651,7 @@ function buildBuilding(model, opts) {
 				emitFlat(mb, r.type === "porch" ? PORCH_SOFFIT_KEY : "ext.soffit", r.polygon, [], top - (upper ? .25 : .02), false);
 				continue;
 			}
-			emitFlat(mb, MAIN_CEILING_ROOMS.has(r.type) ? "int.ceilingMain" : "int.ceiling", r.polygon, ceilVoids, fl + roomCeilingMm(f, r) * MM$1, false, ceilExact);
+			emitFlat(mb, MAIN_CEILING_ROOMS.has(r.type) ? "int.ceilingMain" : PRIVATE_ROOMS.has(r.type) ? PRIVATE_CEILING_KEY : "int.ceiling", r.polygon, ceilVoids, fl + roomCeilingMm(f, r) * MM$1, false, ceilExact);
 		}
 		buildCeilingDetails(mb, f, fl, spec, ceilVoids, meta.downlights);
 		for (const planned of upper ? stairPlanOf(model).stairs.filter((p) => p.level === f.level) : []) {
@@ -42939,6 +44751,7 @@ function buildBuilding(model, opts) {
 					else mb.quad("ext.foundation", pb, pa, ta, tb);
 				}
 			}
+			const dripH = globalThis.__NO_BASE_BAND ? .03 : .015;
 			const w2 = offsetPolygon(poly.map((p) => ({
 				x: p.x * MM$1,
 				y: p.y * MM$1
@@ -42959,8 +44772,8 @@ function buildBuilding(model, opts) {
 				for (const [s0, s1] of splitByGaps(A, B)) {
 					const p0 = A.clone().addScaledVector(dir, s0);
 					const p1 = A.clone().addScaledVector(dir, s1);
-					const pa = p0.clone().setY(y - .03);
-					const pb = p1.clone().setY(y - .03);
+					const pa = p0.clone().setY(y - dripH);
+					const pb = p1.clone().setY(y - dripH);
 					const ta = p0.clone().setY(y + .005);
 					const tb = p1.clone().setY(y + .005);
 					if (inside) mb.quad("ext.frame", pa, pb, tb, ta);
@@ -44237,6 +46050,7 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 		if (r?.type === "bath") return "int.bathWall";
 		if (!w.exterior && w.accent !== void 0) return w.accent ? "int.accent" : "int.wall";
 		if (accentSides?.has(sign)) return "int.accent";
+		if (PRIVATE_ROOMS.has(r.type)) return PRIVATE_WALL_KEY;
 		return "int.wall";
 	};
 	const kPlus = sideKey(1);
@@ -45075,6 +46889,10 @@ function lampScallops(mb, f, r, x, z, ceil, fl, key = "f.coveGlowScallop") {
 	}
 }
 /** 主室（LDK）: 天井を別の素材にできる部屋 */
+/** 個室（壁と天井を LDK と別の色にできる。presets.ts の privateWall・privateCeiling） */
+var PRIVATE_ROOMS = /* @__PURE__ */ new Set(["bedroom", "kids"]);
+var PRIVATE_WALL_KEY = "int.wall:private";
+var PRIVATE_CEILING_KEY = "int.ceiling:private";
 var MAIN_CEILING_ROOMS = /* @__PURE__ */ new Set([
 	"ldk",
 	"living",
@@ -46206,7 +48024,8 @@ function buildFurniture(model, opts = {}) {
 			y: f.elevation * MM$1,
 			ceilingY: f.ceilingHeight * MM$1,
 			lights,
-			walls: f.walls
+			walls: f.walls,
+			openings: f.openings
 		};
 		for (const room of f.rooms) {
 			let inner = largestInnerRect(room.polygon, 5);
@@ -46621,6 +48440,35 @@ function finishKeyMap(it) {
 	}
 	return Object.keys(m).length ? m : null;
 }
+/**
+* キッチンの背面の壁（家具の基準の線）に、カウンターの天端から上 600 の帯に掛かる窓・戸が無いか。
+* あればタイルを張らない（窓をタイルの面でふさがない）。開口が分からないとき（手で置いた家具の描き直しなど）は張らない
+*/
+function backWallClear(it, env) {
+	if (!env.openings || !env.walls) return false;
+	const r = it.rot / DEG;
+	const ax = Math.cos(r);
+	const ay = Math.sin(r);
+	const half = (it.len ?? 3) * 1e3 / 2 + 200;
+	for (const o of env.openings) {
+		if (o.kind === "window" && (o.sill >= 1500 || o.sill + o.height <= 850)) continue;
+		const w = env.walls.find((x) => x.id === o.wallId);
+		if (!w) continue;
+		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+		for (const t of [
+			o.t0,
+			(o.t0 + o.t1) / 2,
+			o.t1
+		]) {
+			const px = w.a.x + (w.b.x - w.a.x) / L * t - it.x;
+			const py = w.a.y + (w.b.y - w.a.y) / L * t - it.y;
+			const u = px * ax + py * ay;
+			const v = -px * ay + py * ax;
+			if (Math.abs(u) < half && v > -450 && v < 300) return false;
+		}
+	}
+	return true;
+}
 function emitItemRaw(it, env) {
 	const prev = env.mb.keyMap;
 	env.mb.keyMap = finishKeyMap(it) ?? prev;
@@ -46637,7 +48485,10 @@ function emitItemBody(it, env) {
 	const roomId = it.roomId ?? currentRoomId;
 	switch (it.kind) {
 		case "kitchen":
-			kitchen(fr, it.len ?? 3, env.ceilingY, it);
+			kitchen(fr, it.len ?? 3, env.ceilingY, {
+				...it,
+				backTile: backWallClear(it, env)
+			});
 			kitchenSides.set(roomId, sideOfRot(it.rot));
 			env.lights.push({
 				pos: fr.point(0, (it.kitchenType ?? "peninsula") === "wall" ? 1 : 1.3, env.ceilingY - .02),
@@ -46770,13 +48621,32 @@ function emitItemBody(it, env) {
 			fr.box("f.chrome", 0, .02, .2, .08, .7, .05);
 			break;
 		case "washstand":
-			washstand(fr, it.w ?? .77, it.washStyle ?? "unit");
+			washstand(fr, it.w ?? .77, it.washStyle ?? "unit", it.washStyle == null && wetLook() ? { span: backWallSpan(it, env, 840, 1440) } : void 0);
 			break;
 		case "washer":
 			fr.box("f.white", 0, 0, .6, .6, 0, .9);
 			fr.cyl("f.screen", 0, .61, .17, .35, .3, 20);
 			break;
 		case "toilet":
+			if (wetLook()) {
+				const span = backWallSpan(it, env, 0, 2400);
+				if (span) fr.box(WET_ACCENT_KEY, (span.u0 + span.u1) / 2, 0, span.u1 - span.u0, .008, 0, Math.max(1, env.ceilingY - .002));
+				fr.box("f.white", 0, .02, .36, .2, 0, .5);
+				fr.box("f.white", 0, .2, .36, .4, 0, .4);
+				fr.cyl("f.white", 0, .55, .19, 0, .4, 20);
+				fr.box("f.white", 0, .2, .38, .35, .4, .04);
+				fr.cyl("f.white", 0, .55, .19, .4, .04, 20);
+				const sw = span ? Math.min(.7, span.u1 - span.u0 - .1) : .6;
+				const su = span ? (span.u0 + span.u1) / 2 : 0;
+				fr.box("f.wood", su, .008, sw, .12, 1.05, .025);
+				fr.box("f.wood", su, .008, sw, .12, 1.4, .025);
+				const lu = span ? Math.max(span.u0 + .14, Math.min(span.u1 - .14, su + (span.u1 - span.u0) * .28)) : .25;
+				const top = env.ceilingY;
+				fr.cyl("f.lamp", lu, .24, .055, 1.66, .1, 14);
+				fr.cyl("f.handle", lu, .24, .016, 1.76, .04, 10);
+				fr.cyl("f.handle", lu, .24, .003, 1.8, Math.max(.05, top - 1.8), 6);
+				break;
+			}
 			fr.box("f.white", 0, .02, .38, .2, .45, .35);
 			fr.box("f.white", 0, .2, .36, .4, 0, .4);
 			fr.cyl("f.white", 0, .55, .19, 0, .4, 20);
@@ -46896,7 +48766,79 @@ function onLowWall(ctx, s, u0, u1) {
 * 洗面台: ユニット（既定の 750〜1,200 の既製品）か、造作（カウンター＋置き型ボウル＋オープン棚＋壁いっぱいの鏡。
 * ホームランディックの事例で多い、モルタル調の天板と木の棚板）
 */
-function washstand(fr, w, style) {
+/** 洗面・トイレを御社の建った家に寄せる（造作カウンター＋丸い鏡＋タイル、タンクレス＋奥の壁の色＋棚板＋小さな灯り）。__NO_WET_LOOK で元の形 */
+var wetLook = () => !globalThis.__NO_WET_LOOK;
+/** トイレの奥の壁の色の面（materials.ts） */
+var WET_ACCENT_KEY = "f.wetAccent";
+/**
+* 家具の背の壁が、左右どこまで続くか（家具の基準点からの距離 m。左は負）。壁の入隅から入隅までの面を張るのに使う。
+* 背の壁から 150 入った所から左右へ線を伸ばし、最初に当たる壁の面まで。壁が分からない・3m 以内に当たらない・背の壁に窓や戸があるときは null
+*/
+function backWallSpan(it, env, y0Mm, y1Mm) {
+	if (!env.walls || !env.openings) return null;
+	const r = it.rot / DEG;
+	const ax = Math.cos(r);
+	const ay = Math.sin(r);
+	const px = it.x - ay * 150;
+	const py = it.y + ax * 150;
+	const hit = (sx, sy) => {
+		let best = null;
+		for (const w of env.walls) {
+			const ex = w.b.x - w.a.x;
+			const ey = w.b.y - w.a.y;
+			const den = sx * ey - sy * ex;
+			if (Math.abs(den) < 1e-6) continue;
+			const t = ((w.a.x - px) * ey - (w.a.y - py) * ex) / den;
+			const k = ((w.a.x - px) * sy - (w.a.y - py) * sx) / den;
+			if (t <= 0 || k < -.02 || k > 1.02) continue;
+			const d = t - w.thickness / 2 / Math.max(.2, Math.abs(den) / Math.hypot(ex, ey));
+			if (best == null || d < best) best = d;
+		}
+		return best != null && best > 50 && best < 3e3 ? best : null;
+	};
+	const right = hit(ax, ay);
+	const left = hit(-ax, -ay);
+	if (right == null || left == null) return null;
+	for (const o of env.openings) {
+		if (o.kind === "window" && (o.sill >= y1Mm || o.sill + o.height <= y0Mm)) continue;
+		const w = env.walls.find((x) => x.id === o.wallId);
+		if (!w) continue;
+		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+		for (const t of [
+			o.t0,
+			(o.t0 + o.t1) / 2,
+			o.t1
+		]) {
+			const qx = w.a.x + (w.b.x - w.a.x) / L * t - it.x;
+			const qy = w.a.y + (w.b.y - w.a.y) / L * t - it.y;
+			const u = qx * ax + qy * ay;
+			const v = -qx * ay + qy * ax;
+			if (u > -left - 100 && u < right + 100 && v > -400 && v < 120) return null;
+		}
+	}
+	return {
+		u0: -(left - 4) / 1e3,
+		u1: (right - 4) / 1e3
+	};
+}
+function washstand(fr, w, style, real) {
+	if (real) {
+		const d = .5;
+		fr.box("f.wood", 0, 0, w, d, .8, .04);
+		fr.box("f.wood", 0, 0, w - .06, .4, .36, .025);
+		for (const du of [-w / 2 + .015, w / 2 - .015]) fr.box("f.wood", du, 0, .03, .4, .36, .44);
+		if (real.span) fr.box(KITCHEN_TILE_KEY, (real.span.u0 + real.span.u1) / 2, 0, real.span.u1 - real.span.u0, .01, .84, .6);
+		const bowls = w >= 1.5 ? [-w / 4, w / 4] : [0];
+		for (const bu of bowls) {
+			fr.cyl("f.white", bu, d * .55, .18, .84, .11, 24);
+			fr.cyl("f.handle", bu, .03, .012, .98, .16, 10);
+			fr.box("f.handle", bu, .1, .02, .16, 1.12, .02);
+			fr.mb.tube("f.handle", fr.point(bu, 0, 1.5), fr.point(bu, .045, 1.5), .287, .287, 32);
+			fr.mb.tube("f.mirror", fr.point(bu, .041, 1.5), fr.point(bu, .045, 1.5), .275, .002, 32);
+		}
+		fr.box("f.fabric2", -w / 2 + .2, .1, .26, .2, .385, .08);
+		return;
+	}
 	if (style === "custom") {
 		const d = .55;
 		fr.box("f.counter", 0, 0, w, d, .81, .04);
@@ -47079,7 +49021,39 @@ function underGlow(fr, u, v, w, d, y) {
 	fr.mb.glowPlane("f.coveGlow", fr.point(u, v + reach / 2, .003), fr.along, fr.inward.clone().negate(), w - .06, reach);
 	fr.mb.glowPlane("f.coveGlow", fr.point(u, v + .004, (y - .02) / 2), fr.along, new THREE.Vector3(0, 1, 0), w - .06, y - .02);
 }
+/** テレビをやめて、浮かせた木のボードと額にする（__NO_TV_BOARD で元の壁掛けテレビ） */
+var tvBoard = () => !globalThis.__NO_TV_BOARD;
+var ART_KEY = "f.art";
+var ART_FRAME_KEY = "f.artFrame";
+/**
+* 浮かせた低い木のボード（高さ 350・床から 200・奥行 380）と、その上の壁の額 1 枚（ボードの中心から少し寄せる）。
+* 御社の建った家: 浮かせた木のテレビボード 6/18・額 4/18、テレビそのものが写るのは 1/18（事例ライブラリ）。
+* 形は箱 3 つ（ボード・額の縁・額の中）。onFloor = 足元の影・平面図の外形に数えるか（斜めの壁では数えない）
+*/
+function woodBoardWithArt(fr, u, v, w, onFloor) {
+	const bw = Math.max(1.2, Math.min(2.4, w));
+	if (onFloor) {
+		fr.box("f.wood", u, v, bw, .38, .2, .35);
+		underGlow(fr, u, v, bw, .38, .2);
+	} else {
+		const c = fr.origin.clone().addScaledVector(fr.along, u).addScaledVector(fr.inward, v + .02 + .19);
+		c.y = fr.origin.y + .2;
+		fr.mb.box("f.wood", c, fr.along, bw, .35, .38);
+	}
+	const au = u - bw * .18;
+	const at = (key, aw, ah, t) => {
+		const c = fr.origin.clone().addScaledVector(fr.along, au).addScaledVector(fr.inward, v + .012 + t / 2);
+		c.y = fr.origin.y + 1.38 - ah / 2;
+		fr.mb.box(key, c, fr.along, aw, ah, t);
+	};
+	at(ART_FRAME_KEY, .62, .82, .02);
+	at(ART_KEY, .58, .78, .024);
+}
 function tvSet(fr, u, v, w = 1.8) {
+	if (tvBoard()) {
+		woodBoardWithArt(fr, u, v, w, true);
+		return;
+	}
 	fr.box("f.cabinet", u, v, w, .38, .28, .3);
 	underGlow(fr, u, v, w, .38, .28);
 	fr.box("f.screen", u, v + 0, 1.3, .035, .95, .75);
@@ -47089,6 +49063,10 @@ function tvSet(fr, u, v, w = 1.8) {
 * 御社のご提案（大崎様邸）は、LDK の斜めの壁に黒い画面だけを掛け、下に台を置かない
 */
 function wallTv(fr, u, v, w = 1.45) {
+	if (tvBoard()) {
+		woodBoardWithArt(fr, u, v, w * 1.25, false);
+		return;
+	}
 	const sw = Math.max(.9, Math.min(2, w));
 	const sh = sw * .5625 + .02;
 	const c = fr.origin.clone().addScaledVector(fr.along, u).addScaledVector(fr.inward, v + .02 + .0175);
@@ -47368,8 +49346,12 @@ function diningSet(fr, u, v, lights, roomId, ceilingY, width, drawnRound) {
 		});
 	}
 }
+/** キッチンの背面の壁のタイル（materials.ts。色の面 1 枚） */
+var KITCHEN_TILE_KEY = "f.kitchenTile";
 /** キッチンの仕上げ（扉が暗い色か）。レンジフードの色（シルバー／ブラック）を扉に合わせるために、組み立て前に設定する */
 var kitchenFinish = { dark: false };
+/** 御社の建った家に寄せたキッチン（銀の薄いフード・背面のタイル）を切る点検用の口 */
+var kitchenReal = () => !globalThis.__NO_KITCHEN_BACK;
 /** 家具・照明の語彙（テイストごと）。組み立て前に設定する */
 var vocab = {
 	pendant: "globes",
@@ -47618,7 +49600,8 @@ function kitchen(fr, len, ceilingY, opt = {}) {
 	const stoveSign = (opt.stoveSide ?? "right") === "right" ? 1 : -1;
 	const fridge = opt.fridge ?? "right";
 	const hood = opt.hood !== false;
-	const hoodKey = kitchenFinish.dark ? "f.hoodDark" : "f.hoodSilver";
+	const real = kitchenReal();
+	const hoodKey = (real ? kitchenFinish.black : kitchenFinish.dark) ? "f.hoodDark" : "f.hoodSilver";
 	const H = .85;
 	const TOP = .02;
 	const KICK = .1;
@@ -47715,6 +49698,10 @@ function kitchen(fr, len, ceilingY, opt = {}) {
 	/** 天吊りの箱型フード（ペニンシュラ・アイランド: W900 D500 H220 の薄い箱＋細いダクトカバー。黒） */
 	const ceilingHood = (u, v) => {
 		fr.box(hoodKey, u, v - .275, .9, .55, 1.62, .045);
+		if (real) {
+			fr.box(hoodKey, u, v - .1, .2, .2, 1.665, Math.max(.05, ceilingY - 1.665));
+			return;
+		}
 		fr.box(hoodKey, u, v - .2, .62, .4, 1.665, .1);
 		fr.box(hoodKey, u, v - .1, .2, .2, 1.765, Math.max(.05, ceilingY - 1.765));
 	};
@@ -47739,8 +49726,14 @@ function kitchen(fr, len, ceilingY, opt = {}) {
 				rows: 2
 			})), 1);
 			const sw = Math.min(1.5, cupW * .56);
-			fr.box("f.wood", cu - cupW / 2 + sw / 2 + .08, 0, sw, .24, 1.52, .03);
-			fr.box("f.wood", cu + cupW / 2 - sw / 2 - .08, 0, sw, .24, 1.3, .03);
+			if (real && opt.backTile) {
+				fr.box(KITCHEN_TILE_KEY, cu, 0, cupW, .012, H, .6);
+				const sl = Math.min(1.8, Math.max(.9, cupW * .7));
+				fr.box("f.wood", cu, 0, sl, .25, 1.5, .03);
+			} else {
+				fr.box("f.wood", cu - cupW / 2 + sw / 2 + .08, 0, sw, .24, 1.52, .03);
+				fr.box("f.wood", cu + cupW / 2 - sw / 2 - .08, 0, sw, .24, 1.3, .03);
+			}
 			if (fw0) fridgeBox(cu + fs * (cupW / 2 + fw0 / 2));
 			return;
 		}
@@ -48200,22 +50193,29 @@ function dressLiving(ctx) {
 }
 function bed(fr, u, v, w) {
 	const L = 2;
-	fr.box("f.wood", u, v, w + .06, 2.04, .08, .2);
-	fr.box("f.wood", u, v - .04, w + .06, .05, .08, .82);
-	fr.box("f.bedding", u, v + .02, w, L, .28, .22);
+	const low = !globalThis.__NO_WHITE_BEDROOM;
+	if (low) {
+		fr.box("f.fabric2", u, v + .04, w - .04, 1.94, .03, .22);
+		fr.box("f.bedding", u, v + .02, w, L, .25, .2);
+	} else {
+		fr.box("f.wood", u, v, w + .06, 2.04, .08, .2);
+		fr.box("f.wood", u, v - .04, w + .06, .05, .08, .82);
+		fr.box("f.bedding", u, v + .02, w, L, .28, .22);
+	}
+	const top = low ? .45 : .5;
 	const d0 = .66;
-	fr.soft("f.fabric2", u, v + d0, w + .1, 1.39, .48, .085, .04);
-	for (const sg of [-1, 1]) fr.soft("f.fabric2", u + sg * (w / 2 + .03), v + d0 + .02, .05, 1.3599999999999999, .3, .25, .024);
-	fr.soft("f.fabric2", u, v + L + .005, w + .1, .05, .3, .25, .024);
-	fr.soft("f.bedding", u, v + d0 - .03, w + .1, .26, .535, .07, .034);
-	fr.soft("f.fabric", u, v + 1.38, w + .14, .5, .562, .03, .014);
-	for (const sg of [-1, 1]) fr.soft("f.fabric", u + sg * (w / 2 + .065), v + 1.38, .03, .5, .37, .215, .014);
+	fr.soft("f.fabric2", u, v + d0, w + .1, 1.39, top - .02, .085, .04);
+	for (const sg of [-1, 1]) fr.soft("f.fabric2", u + sg * (w / 2 + .03), v + d0 + .02, .05, 1.3599999999999999, top - .2, .25, .024);
+	fr.soft("f.fabric2", u, v + L + .005, w + .1, .05, top - .2, .25, .024);
+	fr.soft("f.bedding", u, v + d0 - .03, w + .1, .26, top + .035, .07, .034);
+	fr.soft("f.fabric", u, v + 1.38, w + .14, .5, top + .062, .03, .014);
+	for (const sg of [-1, 1]) fr.soft("f.fabric", u + sg * (w / 2 + .065), v + 1.38, .03, .5, top - .13, .215, .014);
 	const np = w > 1.2 ? 2 : 1;
 	for (let i = 0; i < np; i++) {
 		const pu = np === 2 ? u + (i === 0 ? -w / 4 : w / 4) : u;
 		const pw = np === 2 ? w / 2 - .08 : Math.min(.7, w - .2);
-		fr.soft("f.bedding", pu, v + .03, pw, .16, .49, .36, .07);
-		fr.soft("f.fabric2", pu, v + .2, pw - .06, .38, .495, .13, .06);
+		fr.soft("f.bedding", pu, v + .03, pw, .16, top - .01, .36, .07);
+		fr.soft("f.fabric2", pu, v + .2, pw - .06, .38, top - .005, .13, .06);
 	}
 }
 function nightstand(fr, u, v, lights, roomId) {
@@ -50961,6 +52961,8 @@ function plantSpaceOf(meta, eaveM, fences = []) {
 * 外構・敷地の自動生成
 * 玄関の向きを「道路側」とし、駐車スペース・アプローチ・植栽・フェンスを配置する。
 */
+/** 駐車場の土間コンクリートの目地（materials.ts） */
+var DRIVEWAY_JOINT_KEY = "l.drivewayJoint";
 /** 庭を囲む白い塀の高さ (m) */
 var GARDEN_WALL_H = 1.9;
 var SIDE_WORLD = {
@@ -51179,6 +53181,35 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 		if (new THREE.Vector3().subVectors(p[1], p[0]).cross(new THREE.Vector3().subVectors(p[2], p[0])).y < 0) mb.quad(key, p[0], p[3], p[2], p[1], V(1, 0, 0), V(0, 0, 1));
 		else mb.quad(key, p[0], p[1], p[2], p[3], V(1, 0, 0), V(0, 0, 1));
 	};
+	/**
+	* 駐車場の土間コンクリートの目地（幅 40 の細い筋）: 幅の真ん中に 1 本と、奥行 2.5m ほどごとに横の筋。
+	* 御社の建った家の駐車場は、白っぽい土間コンを目地・砂利の筋で割る 12/18（事例ライブラリ）。形は薄い面を数枚だけ（平面図の舗装には数えない）
+	*/
+	const joints = (a0, a1, d0, d1, y) => {
+		if (globalThis.__NO_GROUND_PAINT) return;
+		const strip = (p) => {
+			if (new THREE.Vector3().subVectors(p[1], p[0]).cross(new THREE.Vector3().subVectors(p[2], p[0])).y < 0) mb.quad(DRIVEWAY_JOINT_KEY, p[0], p[3], p[2], p[1], V(1, 0, 0), V(0, 0, 1));
+			else mb.quad(DRIVEWAY_JOINT_KEY, p[0], p[1], p[2], p[3], V(1, 0, 0), V(0, 0, 1));
+		};
+		const w = .02;
+		const am = (a0 + a1) / 2;
+		if (a1 - a0 > 3.6) strip([
+			toWorld(am - w, d0, y),
+			toWorld(am + w, d0, y),
+			toWorld(am + w, d1, y),
+			toWorld(am - w, d1, y)
+		]);
+		const nd = Math.min(4, Math.round((d1 - d0) / 2.5));
+		for (let i = 1; i < nd; i++) {
+			const dm = d0 + (d1 - d0) * i / nd;
+			strip([
+				toWorld(a0, dm - w, y),
+				toWorld(a1, dm - w, y),
+				toWorld(a1, dm + w, y),
+				toWorld(a0, dm + w, y)
+			]);
+		}
+	};
 	const sgn = road.x + road.z;
 	const dBoundary = siteEdge;
 	const dBuilding = frontEdge;
@@ -51196,6 +53227,7 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 		const dIn = dBuilding + sgn * 1;
 		const [d0, d1] = span(dIn, dBoundary);
 		rect("l.driveway", parkA[0], parkA[1], d0, d1, roadY + .012);
+		joints(parkA[0], parkA[1], d0, d1, roadY + .016);
 		const [h0, h1] = span(dIn, dBoundary - sgn * .02);
 		groundHoles.push([
 			toWorld(parkA[0], h0, gy),
@@ -51206,7 +53238,10 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 		wallBox(wallKey, parkA[0] - .15, parkA[0], dIn, dBoundary, roadY - .02, .05);
 		wallBox(wallKey, parkA[1], parkA[1] + .15, dIn, dBoundary, roadY - .02, .05);
 		wallBox(wallKey, parkA[0] - .15, parkA[1] + .15, dIn, dIn - sgn * .15, roadY - .02, .05);
-	} else rect("l.driveway", parkA[0], parkA[1], depthA - .3, depthB, .012);
+	} else {
+		rect("l.driveway", parkA[0], parkA[1], depthA - .3, depthB, .012);
+		joints(parkA[0], parkA[1], depthA - .3, depthB, .016);
+	}
 	const parking = {
 		center: toWorld(parkCenterAlong, (depthA + depthB) / 2, parkLow ? roadY : 0),
 		along
@@ -56088,7 +58123,7 @@ var FINISH_CATEGORIES = [
 		id: "pendant",
 		label: "ダイニングの照明",
 		part: "内部",
-		defaultFor: (d) => d.interiorId === "hl-standard" ? "pend.paper" : "pend.none",
+		defaultFor: (d) => `pend.${interiorById(d.interiorId).vocab?.pendant ?? "none"}`,
 		products: [
 			{
 				id: "pend.none",

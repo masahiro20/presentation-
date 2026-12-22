@@ -5,6 +5,7 @@
  * ダウンライト・クッション。docs/HOMELANDICK_STYLE.md 8 章）。お客様が最後に見るのは仕上げた写真なので、
  * 色は 3D の素材の色（#rrggbb と色の言葉・素材の名前）で、物の数は「下絵のとおり」で、説明文に書いて固定する。
  */
+import { dayLampsShown } from '../styles/presets';
 import type { InteriorStyle, TimeOfDay } from '../styles/presets';
 import type { MatSpec } from '../styles/textures';
 import type { StairBuild, StairLook } from '../core/types';
@@ -266,7 +267,8 @@ export function interiorLock(o: InteriorLockInput): Words {
     ja.push(`${bb.ja}。`);
     en.push(`${bb.en[0].toUpperCase()}${bb.en.slice(1)}.`);
     if (o.ldk) {
-      if (o.tod === 'evening' || o.tod === 'night') {
+      // 昼も、明るいテイストの 3D は器具（小さな丸）を見せる（2026-12-22 実物の家に寄せた）。説明文も 3D と同じにする
+      if (o.tod === 'evening' || o.tod === 'night' || dayLampsShown(i)) {
         ja.push('天井の照明は、下絵にある位置の小さな器具だけ（数を増やさない・等間隔の格子に並べない）。');
         en.push('Ceiling lights only where they are in the image (small recessed fixtures in tight groups); do not add more and do not arrange them in a grid.');
       } else {

@@ -9,7 +9,7 @@ window.addEventListener('unhandledrejection', () => ((window as unknown as { __f
 import * as THREE from 'three';
 import { buildRenderJob } from './scene/renderJob';
 import { Viewer } from './scene/viewer';
-import type { Shot } from './scene/shots';
+import { shotSize, type Shot } from './scene/shots';
 import { auditCorners, auditEnvelope, auditPartitions, type CornerAudit, type EnvelopeAudit, type PartitionAudit } from './scene/selfCheck';
 import { setModelRepaired, type ElevationRepairResult } from './scene/elevationRepair';
 import { applyShotPatches, inspectShot, inspectShotCanvas, planShotRepairs, shotProbeOf, type ShotImageCheck, type ShotRepairPlan } from './scene/shotRepair';
@@ -37,10 +37,16 @@ if (!payload?.model?.floors?.length) throw new Error('JSON に model があり�
 // 社内の画面と同じ札を点検したいときだけ render.html?...&staff=1
 const staffView = params.get('staff') === '1';
 if (!staffView) for (const f of payload.model.floors) if (f.notes) f.notes = designerNotes(f);
-const design: DesignOptions = { ...DEFAULT_DESIGN, ...(payload.design ?? {}) };
+// 点検用: 絵づくりの値・テイストを差し替えて見比べる（globalThis.__DESIGN = テイストの指定、__LOOK = viewer.look の値。ふだんは無い）
+const tryOut = globalThis as { __DESIGN?: Partial<DesignOptions>; __LOOK?: Record<string, number> };
+const design: DesignOptions = { ...DEFAULT_DESIGN, ...(payload.design ?? {}), ...(tryOut.__DESIGN ?? {}) };
 const viewer = new Viewer(document.getElementById('v')!, design);
 viewer.quality = 'high';
 viewer.viewMode = 'finish';
+if (tryOut.__LOOK) {
+  Object.assign(viewer.look, tryOut.__LOOK);
+  viewer.applyLook();
+}
 const sp = sunPosition(localDate(2026, 5, 10, 10), 35.68, 139.77);
 viewer.setSunDirection(sunDirectionWorld(sp.azimuth, sp.elevation, payload.model.northAngleDeg));
 // 成り立たない所は、直してから撮る（アプリ・体験リンクと同じ自動修正）。?norepair=1 は直さずに撮る（点検で、直す前の形を見るとき）
@@ -145,6 +151,7 @@ w.__shots = (aspect = 16 / 9) =>
     level: s.level ?? null,
     roomId: s.roomId ?? null,
     ...(s.subjects ? { subjects: s.subjects } : {}),
+    ...(s.portrait ? { portrait: true } : {}),
     ...(s.frame ? { frame: Object.fromEntries(Object.entries(s.frame).map(([k, v]) => [k, Math.round((v as number) * 100) / 100])) } : {}),
   }));
 /**
@@ -158,6 +165,8 @@ function applyForCustomer(s: Shot) {
 w.__renderShot = async (id, W, H, grade) => {
   const s = viewer.shots(W / H).find((x) => x.id === id);
   if (!s) throw new Error(`カット ${id} がありません`);
+  // 縦位置のカット（洗面・トイレ）は、横長の指定でも 3:4 で撮る（お客様に渡る絵と同じ）
+  ({ width: W, height: H } = shotSize(s, W, H));
   applyForCustomer(s);
   await viewer.ensurePhotoSky();
   await new Promise((r) => setTimeout(r, 400));

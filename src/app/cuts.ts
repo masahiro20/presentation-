@@ -11,7 +11,7 @@ import { renderPass, segmentLegend, type PassKind } from '../scene/passes';
 import type { StepCtx } from './app';
 import { state } from './state';
 import { progressModal, toast, download } from './dom';
-import type { Shot } from '../scene/shots';
+import { shotSize, type Shot } from '../scene/shots';
 import { renderStudio } from '../scene/studio';
 import { exteriorById, interiorById, type TimeOfDay } from '../styles/presets';
 import { exteriorFor, interiorFor, selectedProduct, stairBuildOf, stylesFor, woodTrimOf, type Product } from '../coordinate/catalog';
@@ -528,7 +528,9 @@ export async function exportCuts(ctx: StepCtx, shotsIn: Shot[], opts: { width: n
       await new Promise((r) => setTimeout(r, 40));
       try {
         const tod = shot.timeOfDay ?? v.design.timeOfDay;
-        const url = await renderStudio(v, { width: opts.width, height: opts.height, interior: shot.kind === 'interior', exposure: exposureFor(shot.kind, tod), rejectBlank: true });
+        // 縦位置のカット（洗面・トイレ）は 3:4 で書き出す
+        const sz = shotSize(shot, opts.width, opts.height);
+        const url = await renderStudio(v, { width: sz.width, height: sz.height, interior: shot.kind === 'interior', exposure: exposureFor(shot.kind, tod), rejectBlank: true });
         // 末尾の目印（__c-xxxx）は、仕上げた写真を取り込むときにどのカットかを見分けるため（ファイル名を残して保存すると確実）
         const base = `${String(i + 1).padStart(2, '0')}_${safe(shot.title)}__${cutToken(shot)}`;
         manifest.push({ no: i + 1, shot });
@@ -536,7 +538,7 @@ export async function exportCuts(ctx: StepCtx, shotsIn: Shot[], opts: { width: n
         entries.push({ name, data: dataUrlToBytes(url) });
         if (opts.passes) {
           // 同じ構図の条件画像（深度・法線・線画・素材ID）。AI に形を固定して渡す
-          for (const k of ['depth', 'normal', 'lines', 'segment'] as PassKind[]) entries.push({ name: `パス/${base}_${k}.png`, data: dataUrlToBytes(renderPass(v, k, opts.width, opts.height)) });
+          for (const k of ['depth', 'normal', 'lines', 'segment'] as PassKind[]) entries.push({ name: `パス/${base}_${k}.png`, data: dataUrlToBytes(renderPass(v, k, sz.width, sz.height)) });
         }
         const p = cutPrompt(shot, i);
         const vp = cutVideoPrompt(shot);

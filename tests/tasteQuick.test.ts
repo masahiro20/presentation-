@@ -308,9 +308,9 @@ describe('材料: 昼の LDK の器具の見え隠れ・テラスの床・外の
   });
   const reg = (interiorId: string, opts: ConstructorParameters<typeof MaterialRegistry>[2] = {}) => new MaterialRegistry(style, interiorById(interiorId), opts);
 
-  it('3: 昼・朝は LDK の器具と壁の光だまりを見せない。夕景・夜は見せる。個室の器具はいつも見せる', () => {
+  it('3: 昼・朝は LDK の壁の光だまりを見せない（器具は見せる。2026-12-22 実物の家に寄せた）。夕景・夜は見せる。個室の器具はいつも見せる', () => {
     const day = reg('hl-grey-oak');
-    for (const k of MAIN_LAMP_KEYS) expect(day.get(k).visible).toBe(false);
+    for (const k of MAIN_LAMP_KEYS) expect(day.get(k).visible, k).toBe(!/Scallop/.test(k));
     expect(day.get('f.downlight').visible).toBe(true);
     expect(day.get('f.downlightRing').visible).toBe(true);
     for (const opts of [{ evening: true }, { night: true }]) {
@@ -610,12 +610,15 @@ describe('4 写真仕上げの説明文で設計を固定する', () => {
     // 戸の色を選んでいなければ、壁と同じ色
     expect(p.en).toContain(`interior doors ${int.wall.color.toLowerCase()}`);
     expect(p.en).toMatch(/keep exactly, do not recolour/);
-    expect(p.en).toMatch(/No recessed downlights/);
+    // 昼も、明るいテイストは 3D に器具が出る（2026-12-22 実物の家に寄せた）ので「下絵にある位置だけ」。陰影のテイストは「描かない」のまま
+    expect(p.en).toMatch(/Ceiling lights only where they are in the image/);
+    expect(interiorLock({ int: interiorById('hl-dark-stone'), tod: 'day', ldk: true }).en).toMatch(/No recessed downlights/);
     expect(p.en).toMatch(/No rug\./);
     expect(p.en).toMatch(/kitchen worktop stays completely empty/);
     expect(p.en).toMatch(/no visible baseboard/i);
     expect(p.ja).toMatch(/ラグは敷かない/);
-    expect(p.ja).toMatch(/ダウンライトなどの器具を描かない/);
+    expect(p.ja).toMatch(/下絵にある位置の小さな器具だけ/);
+    expect(interiorLock({ int: interiorById('hl-dark-stone'), tod: 'day', ldk: true }).ja).toMatch(/ダウンライトなどの器具を描かない/);
     expect(p.ja).toMatch(/キッチンの天板の上には何も置かない/);
   });
 

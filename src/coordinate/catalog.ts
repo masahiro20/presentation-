@@ -305,8 +305,8 @@ export const FINISH_CATEGORIES: FinishCategory[] = [
     id: 'pendant',
     label: 'ダイニングの照明',
     part: '内部',
-    // 既定: 白い塗り壁 × オークの内観は和紙の球 1 灯、ほかはペンダントなし（御社のご提案パース）
-    defaultFor: (d) => (d.interiorId === 'hl-standard' ? 'pend.paper' : 'pend.none'),
+    // 既定: テイストの語彙のとおり（白い塗り壁 × オークは和紙の球 1 灯、御社のほかのテイストは白い PH 型。陰影のテイストはなし）
+    defaultFor: (d) => `pend.${interiorById(d.interiorId).vocab?.pendant ?? 'none'}`,
     products: [
       { id: 'pend.none', maker: '—', name: 'ペンダントなし（ダウンライトだけ）', code: '照明計画で決めるまで、パースには描きません', color: '—', swatch: ['#dcdad5'], apply: (s) => { s.int.vocab = { ...(s.int.vocab ?? {}), pendant: 'none' }; }, note: '最初のご提案のパースは、食卓の上に器具を下げずに、窓の外と部屋の奥行きを見せます' },
       { id: 'pend.paper', maker: '—', name: '和紙の球のペンダント（大・1 灯）', code: '照明計画の器具 ※品番は品番メモに', color: '白（和紙・布）', swatch: ['#f1ece3'], apply: (s) => { s.int.vocab = { ...(s.int.vocab ?? {}), pendant: 'paper' }; }, note: '白い内装の明るい LDK に、大きな球を 1 灯だけ下げます' },
@@ -503,6 +503,9 @@ export function stylesFor(d: DesignOptions): { ext: ExteriorStyle; int: Interior
     if (!raw) continue;
     const id = resolveProductId(raw);
     cat.products.find((p) => p.id === id)?.apply?.(s);
+    // 内壁・天井を選んだら、個室も家じゅうその色（テイストの「個室だけ白」は、選ぶ前の既定）
+    if (d.finishes?.[cat.id] && cat.id === 'wall') s.int.privateWall = undefined;
+    if (d.finishes?.[cat.id] && (cat.id === 'wall' || cat.id === 'ceiling')) s.int.privateCeiling = undefined;
   }
   return s;
 }

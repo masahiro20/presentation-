@@ -131,7 +131,7 @@ export interface FinishRequest {
   /** こだわりの参考画像（階段・キッチンなど。最大 3 枚）。name は説明文に出てくる名前、part は部位 */
   focus?: { url: string; name: string; part: string }[];
   /** 縦横比（下絵と同じに） */
-  aspectRatio?: '16:9' | '4:3' | '3:2' | '1:1' | '9:16';
+  aspectRatio?: '16:9' | '4:3' | '3:2' | '1:1' | '9:16' | '3:4';
   /** 大きさ（Pro だけ '2K'・'4K' が効く） */
   imageSize?: '1K' | '2K' | '4K';
 }

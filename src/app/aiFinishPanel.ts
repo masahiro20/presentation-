@@ -4,7 +4,7 @@
  * 下絵との照合（形が変わっていないか）を見せてから、外部で仕上げた写真と同じギャラリー（＝資料・体験リンク）に入れる
  */
 import type { StepCtx } from './app';
-import type { Shot } from '../scene/shots';
+import { shotSize, type Shot } from '../scene/shots';
 import { h, clear, modal, progressModal, section, toast } from './dom';
 import { state, emit } from './state';
 import { renderStudio } from '../scene/studio';
@@ -76,14 +76,15 @@ export async function finishShots(ctx: StepCtx, shots: Shot[], opts: { signal?: 
       await new Promise((r) => setTimeout(r, 40));
       try {
         const tod = shot.timeOfDay ?? v.design.timeOfDay;
-        const raw = await renderStudio(v, { width, height, interior: shot.kind === 'interior', exposure: exposureFor(shot.kind, tod) });
+        const sz = shotSize(shot, width, height);
+        const raw = await renderStudio(v, { width: sz.width, height: sz.height, interior: shot.kind === 'interior', exposure: exposureFor(shot.kind, tod) });
         const draft = await toJpegDataUrl(raw, 1600);
         const p = cutPrompt(shot, i);
         const refs = refsLoaded.filter((r) => r.kind === (shot.kind === 'interior' ? 'interior' : 'exterior')).slice(-3).map((r) => refUrls.get(r.id)!);
         opts.onProgress?.(i, shots.length, `${shot.title}: 写真に仕上げています（${model}）`, draft);
         // こだわりの参考画像（このカットに写る部位のもの。3 枚まで）
         const focus = focusForCut(shot).images;
-        const out = await generateFinish(key, model, { prompt: `${p.ja}\n\n${p.en}`, draft, board, refs, ...(focus.length ? { focus } : {}), aspectRatio: '16:9', imageSize }, { signal: opts.signal });
+        const out = await generateFinish(key, model, { prompt: `${p.ja}\n\n${p.en}`, draft, board, refs, ...(focus.length ? { focus } : {}), aspectRatio: shot.portrait ? '3:4' : '16:9', imageSize }, { signal: opts.signal });
         const cmp = await compareWithDraft(draft, out.url);
         done.push({ shot, draft, url: out.url, score: cmp.score, label: cmp.label, overlay: cmp.overlayUrl, model });
         opts.onProgress?.(i + 1, shots.length, `${shot.title}: ${cmp.label.text}`, out.url);

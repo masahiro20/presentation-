@@ -16,7 +16,9 @@ import { readSashMark, type SashMark } from './windowMarks';
 import { markWindowEvidence, settleWindowHeights } from './windowHeights';
 import { isWoodFillColor, joineryRectOf, readJoineryFills, type JoineryFill } from './joineryFills';
 import { readWallTvs } from './wallTv';
-import { readCounterSymbols } from './counterSymbols';
+import { readCounterSymbols, readKitchenettes } from './counterSymbols';
+import { readPillowBeds } from './pillowBeds';
+import { readXBoxes } from './xBoxes';
 import { applySymbolLabels } from './symbolLabels';
 import { applyThinSpans, classifyThinWalls, restoreTrimmedIntoVoid, trimmedSpansInOneRoom } from './thinLines';
 import { OUTDOOR_TYPES, excludedFromFloorArea, isExteriorWorks, type BuildingModel, type Floor, type FurnitureKind, type Opening, type PlanSide, type Room, type RoomType, type Stair, type Vec2, type Wall, type WindowStyle, type GarageKind, floorOffsetByName, type VoidGuard, type FloorFinish, type FloorAlignCheck } from '../core/types';
@@ -4367,6 +4369,10 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   // 大きな植物の記号（直径 760 以上）は、コの字階段の範囲の中でも残す（吹抜・階段ヌックのシンボルツリー。treesInStairWells が吹抜の中へ寄せる）
   const treeInWell = (s: (typeof symbols)[number]) => s.kind === 'plant' && Math.max(s.w, s.h) >= 760 && stairs.some((st) => st.kind === 'uOpen' && s.x > st.minX - 100 && s.x < st.maxX + 100 && s.y > st.minY - 100 && s.y < st.maxY + 100);
   const symbolsOut = symbols.filter((s) => s.kind === 'car' || !inStair({ x: s.x, y: s.y }) || treeInWell(s));
+  // 帖数との照合（開口付きの壁で分かれた LDK に、隣の小部屋の名前が付いたのを戻す）は、家具の記号を読む前に。
+  // 後で直すと、キッチン側の区画が「pantry（物入）」のまま記号を読むことになり、キッチン・食卓が読めなかった（3 階建ての LDK）。
+  // `__NO_EARLY_TATAMI` で以前の動き（家具を読んだ後）
+  const earlyTatami = !(globalThis as { __NO_EARLY_TATAMI?: boolean }).__NO_EARLY_TATAMI ? reconcileTatami(rooms, outWalls, openings, level) : null;
   const sym = plan.scan || plan.loose ? { items: [], exterior: { cars: [], trees: [] }, tableDining: [] as string[] } : symbolsToItems(symbolsOut, rooms, outWalls, outline, level, (globalThis as { __symTrace?: string[] }).__symTrace);
   // 文脈読み（部屋の種類・大きさ・壁からの位置・隣の物との関係）。同じ部屋で同じ種類を読めたら、形の決め打ちの結果より優先する
   const g = globalThis as { __symbolDict?: SymbolSignature[]; __ctxTrace?: string[]; __dashTrace?: string[] };
@@ -4434,6 +4440,17 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       if (g.__ctxTrace) g.__ctxTrace.push(...cs.trace);
     }
   }
+  if (ctx) {
+    // 壁沿いの小さなコンロ台（ホール・給湯室のミニキッチン）。parser/counterSymbols.ts
+    const kt = readKitchenettes(ctx.candidates, symbolsOut.filter((sy) => sy.kind === 'sink').map((sy) => ({ x: sy.x, y: sy.y })), rooms, mergedItems, level);
+    // 枕の帯が外形をまたぐベッド。parser/pillowBeds.ts
+    const pb = readPillowBeds(ctx.candidates, segsU, rooms, mergedItems, level);
+    mergedItems = [...mergedItems, ...kt.items, ...pb.items];
+    // ×印の四角（洗濯機・乾燥機・冷蔵庫）を、部屋の名前とキッチンからの近さで読む。parser/xBoxes.ts
+    const xb = readXBoxes(symbolsOut.filter((sy) => sy.kind === 'xbox').map((sy) => ({ cx: sy.x, cy: sy.y, w: sy.w, h: sy.h })), ctx.candidates, plan.segs, rooms, mergedItems, level);
+    mergedItems = xb.items;
+    if (g.__ctxTrace) g.__ctxTrace.push(...kt.trace, ...pb.trace, ...xb.trace);
+  }
   // 壁に平行な細長い四角 = 壁掛けテレビ（斜めの壁でも。大崎様邸の LDK）
   if (!plan.scan && !plan.loose && !(globalThis as { __NO_WALL_TV?: boolean }).__NO_WALL_TV) {
     const tv = readWallTvs(plan.segs, outWalls, openings, rooms, mergedItems, level, stairs);
@@ -4464,7 +4481,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   if (ensureGarageShutters(outWalls, openings, rooms, level, plan.scan || plan.loose ? undefined : plan.segs.filter((sg) => sg.source === 'stroke' && !sg.dashed))) warnings.push(`${level}階: ガレージの壁の無い辺にシャッターを置きました（違えば方眼の「シャッター」で直せます）`);
   // 帖数との照合: 開口付きの壁で分かれた LDK などを同じ部屋に（池本様邸の ＬＤＫ 24.7 帖 → 15.3 帖 ＋ pantry① 11.8 帖）
   {
-    const rec = reconcileTatami(rooms, outWalls, openings, level);
+    const late = reconcileTatami(rooms, outWalls, openings, level);
+    const rec = earlyTatami ? { warnings: [...earlyTatami.warnings, ...late.warnings], renamed: [...earlyTatami.renamed, ...late.renamed] } : late;
     warnings.push(...rec.warnings);
     // 分かれた LDK の区画に役割（キッチン側／リビング側）。図面のキッチンの記号がある方がキッチン側
     for (const t of assignLdkRoles(rooms, rec.renamed, mergedItems, plan.texts)) warnings.push(`${level}階 ${t}`);

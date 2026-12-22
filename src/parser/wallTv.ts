@@ -126,8 +126,10 @@ export function readWallTvs(segs: TvSeg[], walls: Wall[], openings: Opening[], r
     if (!pointInPolygon(probe, room.polygon)) continue;
     // 見る人: 同じ部屋のソファ・ベッドが、四角の正面（前へ 1.2〜6.5m・横へ 2.2m 以内）にあること
     const bn = best.n;
+    // ソファの無い部屋（ダイニングキッチン）は、食卓から見るテレビ。`__NO_TV_FROM_TABLE` で以前の動き（ソファ・ベッドだけ）
+    const tableWatch = !(globalThis as { __NO_TV_FROM_TABLE?: boolean }).__NO_TV_FROM_TABLE && !existing.some((it) => it.kind === 'sofa' && it.roomId === room.id);
     const watched = existing.some((it) => {
-      if ((it.kind !== 'sofa' && it.kind !== 'bed') || it.roomId !== room.id) return false;
+      if ((it.kind !== 'sofa' && it.kind !== 'bed' && !(tableWatch && it.kind === 'dining')) || it.roomId !== room.id) return false;
       const dx = it.x - r.c.x;
       const dy = it.y - r.c.y;
       const fwd = dx * bn.x + dy * bn.y;

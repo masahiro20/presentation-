@@ -22886,8 +22886,9 @@ function readWallTvs(segs, walls, openings, rooms, existing, level, stairs = [])
 			y: r.c.y + best.n.y * (r.S / 2 + 500)
 		}, room.polygon)) continue;
 		const bn = best.n;
+		const tableWatch = !globalThis.__NO_TV_FROM_TABLE && !existing.some((it) => it.kind === "sofa" && it.roomId === room.id);
 		if (!existing.some((it) => {
-			if (it.kind !== "sofa" && it.kind !== "bed" || it.roomId !== room.id) return false;
+			if (it.kind !== "sofa" && it.kind !== "bed" && !(tableWatch && it.kind === "dining") || it.roomId !== room.id) return false;
 			const dx = it.x - r.c.x;
 			const dy = it.y - r.c.y;
 			const fwd = dx * bn.x + dy * bn.y;
@@ -22941,6 +22942,8 @@ var DESK_ROOMS = [
 	"bedroom",
 	"japanese"
 ];
+/** ホールの机（階段ホールのスタディコーナー）は、洗面のボウルが無く、前に椅子があるとき。`__NO_HALL_DESK` で以前の動き */
+var hallDesk = () => !globalThis.__NO_HALL_DESK;
 /**
 * @param cands 文脈読みの長方形の候補（種類の付いたものは使わない）
 * @param segs 図面の線（ボウルの形を数える）
@@ -22975,7 +22978,8 @@ function readCounterSymbols(cands, segs, texts, rooms, chairs, existing, level) 
 		if (!room) continue;
 		const b = box(c);
 		if (used.some((u) => Math.abs(u.cx - c.cx) < 60 && Math.abs(u.cy - c.cy) < 60 && Math.abs(Math.max(u.w, u.h) - L) < 120)) continue;
-		if (texts.some((t) => t.x > b.minX && t.x < b.maxX && t.y > b.minY && t.y < b.maxY && !/^[\d,.\s]+$/.test(t.str))) continue;
+		const ownWord = (str) => !globalThis.__NO_COUNTER_WORDS && /洗面|手洗|カウンター|スタディ|デスク|机/.test(str.normalize("NFKC"));
+		if (texts.some((t) => t.x > b.minX && t.x < b.maxX && t.y > b.minY && t.y < b.maxY && !/^[\d,.\s]+$/.test(t.str) && !ownWord(t.str))) continue;
 		if (existing.some((it) => it.x > b.minX - 120 && it.x < b.maxX + 120 && it.y > b.minY - 120 && it.y < b.maxY + 120 && it.kind !== "plant" && it.kind !== "chair")) continue;
 		const longX = c.w >= c.h;
 		const edgeDist = (p) => {
@@ -23026,23 +23030,42 @@ function readCounterSymbols(cands, segs, texts, rooms, chairs, existing, level) 
 		const roundBowl = shortN >= 8 && closedLoops(innerSegs).some((lp) => lp.L >= 250 && lp.L <= 800 && lp.S >= S * .4 && lp.short >= 4);
 		const arcs = c.arcs ?? 0;
 		if (WASH_ROOMS.includes(room.type)) {
-			if (!(bowlRect || roundBowl) || arcs >= 2 || c.inner > 260) continue;
-			if ([...existing, ...items].some((it) => it.kind === "washstand" && it.roomId === room.id)) continue;
-			items.push({
-				id: `pw${level}_${++seq}`,
-				kind: "washstand",
-				washStyle: "custom",
-				x: Math.round(back.x),
-				y: Math.round(back.y),
-				rot,
-				roomId: room.id,
-				w: +(L / 1e3).toFixed(2)
-			});
-			used.push(c);
-			trace.push(`${level}F ${room.name}: 壁沿いの長方形 ${Math.round(S)}×${Math.round(L)}（中にボウル ${bowlRect ? "四角" : `丸い線 ${shortN}`}）→ 造作の洗面台`);
-			continue;
+			const isWash = (bowlRect || roundBowl) && arcs < 2 && c.inner <= 260;
+			if (!isWash && !(hallDesk() && room.type === "hall" && !bowlRect && !roundBowl)) continue;
+			if (isWash && [...existing, ...items].some((it) => it.kind === "washstand" && it.roomId === room.id)) continue;
+			if (isWash) {
+				let lo = -L / 2;
+				let hi = L / 2;
+				if (!globalThis.__NO_COUNTER_JOIN) for (const o of cands) {
+					if (o === c || o.kind || o.roomId !== c.roomId) continue;
+					const oS = longX ? o.h : o.w;
+					const oL = longX ? o.w : o.h;
+					if (Math.abs(oS - S) > 60 || Math.abs(longX ? o.cy - c.cy : o.cx - c.cx) > 60 || oL < 250 || oL > 1500) continue;
+					const t = longX ? o.cx - c.cx : o.cy - c.cy;
+					if (Math.abs(t - oL / 2 - hi) <= 60) hi = t + oL / 2;
+					else if (Math.abs(t + oL / 2 - lo) <= 60) lo = t - oL / 2;
+					else continue;
+					used.push(o);
+				}
+				const shift = (lo + hi) / 2;
+				const bx = back.x + (longX ? shift : 0);
+				const by = back.y + (longX ? 0 : shift);
+				items.push({
+					id: `pw${level}_${++seq}`,
+					kind: "washstand",
+					washStyle: "custom",
+					x: Math.round(bx),
+					y: Math.round(by),
+					rot,
+					roomId: room.id,
+					w: +(Math.min(3600, hi - lo) / 1e3).toFixed(2)
+				});
+				used.push(c);
+				trace.push(`${level}F ${room.name}: 壁沿いの長方形 ${Math.round(S)}×${Math.round(L)}（中にボウル ${bowlRect ? "四角" : `丸い線 ${shortN}`}）→ 造作の洗面台`);
+				continue;
+			}
 		}
-		if (DESK_ROOMS.includes(room.type)) {
+		if (DESK_ROOMS.includes(room.type) || hallDesk() && (room.type === "hall" || room.type === "other")) {
 			const backHalf = (p) => (p.x - back.x) * inward.x + (p.y - back.y) * inward.y < S * .6;
 			const sinkN = innerSegs.filter((sg) => backHalf(sg.a) && backHalf(sg.b) && Math.hypot(sg.b.x - sg.a.x, sg.b.y - sg.a.y) < 60).length;
 			if (bowlRect || sinkN >= 8 || arcs >= 1 || c.inner > 60) continue;
@@ -23131,6 +23154,424 @@ function closedLoops(segs) {
 		});
 	}
 	return out;
+}
+/**
+* 壁沿いの小さなコンロ台（ミニキッチン）: 奥行 550〜720・長さ 1.2〜2.7m の長方形の中に、コンロの輪が 2 つ以上。
+* ホール・物入（給湯室）・その他の部屋のもの（LDK のキッチンは文脈読みが読む）。2 世帯の上の階の住戸・事務所の給湯室で、
+* コンロと流しの台が読まれず、何も無い壁になっていた。
+* `__NO_KITCHENETTE` で以前の動き（読まない）
+*/
+function readKitchenettes(cands, sinks, rooms, existing, level) {
+	const items = [];
+	const trace = [];
+	if (globalThis.__NO_KITCHENETTE) return {
+		items,
+		trace
+	};
+	let seq = 0;
+	for (const c of cands) {
+		if (c.kind || (c.arcs ?? 0) < 2) continue;
+		const L = Math.max(c.w, c.h);
+		const S = Math.min(c.w, c.h);
+		if (L < 1200 || L > 2700 || S < 550 || S > 720) continue;
+		const room = rooms.find((r) => r.id === c.roomId);
+		if (!room || ![
+			"hall",
+			"storage",
+			"other"
+		].includes(room.type)) continue;
+		if ([...existing, ...items].some((it) => it.kind === "kitchen" && Math.hypot(it.x - c.cx, it.y - c.cy) < 2600)) continue;
+		const longX = c.w >= c.h;
+		const edgeDist = (p) => {
+			let d = Infinity;
+			for (let i = 0; i < room.polygon.length; i++) d = Math.min(d, distPointSegment(p, room.polygon[i], room.polygon[(i + 1) % room.polygon.length]));
+			return d;
+		};
+		const sideA = longX ? {
+			x: c.cx,
+			y: c.cy - c.h / 2
+		} : {
+			x: c.cx - c.w / 2,
+			y: c.cy
+		};
+		const sideB = longX ? {
+			x: c.cx,
+			y: c.cy + c.h / 2
+		} : {
+			x: c.cx + c.w / 2,
+			y: c.cy
+		};
+		const dA = edgeDist(sideA);
+		const dB = edgeDist(sideB);
+		if (Math.min(dA, dB) > 200) continue;
+		const back = dA <= dB ? sideA : sideB;
+		const front = dA <= dB ? sideB : sideA;
+		const inward = {
+			x: Math.sign(front.x - back.x),
+			y: Math.sign(front.y - back.y)
+		};
+		const along = {
+			x: inward.y,
+			y: -inward.x
+		};
+		const rot = Math.round((Math.atan2(along.y, along.x) * 180 / Math.PI + 360) % 360);
+		const sink = sinks.find((p) => Math.abs(p.x - c.cx) <= c.w / 2 + 60 && Math.abs(p.y - c.cy) <= c.h / 2 + 60);
+		const stoveSide = (sink ? (sink.x - c.cx) * along.x + (sink.y - c.cy) * along.y : 0) > 0 ? "left" : "right";
+		items.push({
+			id: `pk${level}_${++seq}`,
+			kind: "kitchen",
+			kitchenType: "wall",
+			x: Math.round(back.x),
+			y: Math.round(back.y),
+			rot,
+			roomId: room.id,
+			len: +Math.max(2.3, (L + 300) / 1e3).toFixed(2),
+			stoveSide,
+			fridge: "none",
+			hood: false
+		});
+		trace.push(`${level}F ${room.name}: 壁沿いの長方形 ${Math.round(S)}×${Math.round(L)}（コンロの輪 ${c.arcs}）→ 壁付けのミニキッチン`);
+	}
+	return {
+		items,
+		trace
+	};
+}
+//#endregion
+//#region src/parser/pillowBeds.ts
+var BED_ROOMS = [
+	"bedroom",
+	"kids",
+	"study",
+	"japanese",
+	"other"
+];
+function readPillowBeds(cands, segs, rooms, existing, level) {
+	const items = [];
+	const trace = [];
+	if (globalThis.__NO_PILLOW_BEDS) return {
+		items,
+		trace
+	};
+	let seq = 0;
+	const done = [];
+	for (const c of cands) {
+		if (c.kind) continue;
+		const L = Math.max(c.w, c.h);
+		const S = Math.min(c.w, c.h);
+		if (S < 250 || S > 420 || L < 900 || L > 1900) continue;
+		const room = rooms.find((r) => r.id === c.roomId) ?? rooms.find((r) => pointInPolygon({
+			x: c.cx,
+			y: c.cy
+		}, r.polygon));
+		if (!room || !BED_ROOMS.includes(room.type)) continue;
+		if (done.some((p) => Math.hypot(p.x - c.cx, p.y - c.cy) < 400)) continue;
+		const vertical = c.h >= c.w;
+		const U = (p) => vertical ? p.y - c.cy : p.x - c.cx;
+		const V = (p) => vertical ? p.x - c.cx : p.y - c.cy;
+		let foot = {
+			len: 0,
+			sign: 1
+		};
+		const reach = {
+			plus: [],
+			minus: []
+		};
+		for (const sg of segs) {
+			if (sg.dashed || sg.source === "fill") continue;
+			const ua = U(sg.a);
+			const ub = U(sg.b);
+			if (Math.abs(ua - ub) > 12 || Math.abs(ua) > L / 2 + 40) continue;
+			const va = V(sg.a);
+			const vb = V(sg.b);
+			const lo = Math.min(va, vb);
+			const hi = Math.max(va, vb);
+			if (Math.abs(lo - S / 2) <= 60 && hi - lo >= 80) reach.plus.push({
+				u: ua,
+				len: hi - lo
+			});
+			if (Math.abs(hi + S / 2) <= 60 && hi - lo >= 80) reach.minus.push({
+				u: ua,
+				len: hi - lo
+			});
+		}
+		const longest = (l) => l.reduce((m, o) => Math.max(m, o.len), 0);
+		foot = longest(reach.plus) >= longest(reach.minus) ? {
+			len: longest(reach.plus),
+			sign: 1
+		} : {
+			len: longest(reach.minus),
+			sign: -1
+		};
+		if (foot.len < 1200) continue;
+		const footSide = foot.sign > 0 ? reach.plus : reach.minus;
+		const headSide = foot.sign > 0 ? reach.minus : reach.plus;
+		const sides = footSide.filter((o) => o.len >= foot.len - 80);
+		const us = sides.map((o) => o.u);
+		const width = Math.max(...us) - Math.min(...us);
+		if (sides.length < 2 || width < 850 || width > 1900) continue;
+		const head = Math.min(500, longest(headSide.filter((o) => o.len <= 500)));
+		const total = head + S + foot.len;
+		if (total < 1850 || total > 2300) continue;
+		const uMid = (Math.max(...us) + Math.min(...us)) / 2;
+		const vHead = -foot.sign * (S / 2 + head);
+		const at = (u, v) => vertical ? {
+			x: c.cx + v,
+			y: c.cy + u
+		} : {
+			x: c.cx + u,
+			y: c.cy + v
+		};
+		const origin = at(uMid, vHead);
+		const inward = vertical ? {
+			x: foot.sign,
+			y: 0
+		} : {
+			x: 0,
+			y: foot.sign
+		};
+		const mid = at(uMid, vHead + foot.sign * total / 2);
+		if ([...existing, ...items].some((it) => it.kind === "bed" && it.roomId === room.id && Math.hypot(it.x - origin.x, it.y - origin.y) < 900)) continue;
+		if (!pointInPolygon(mid, room.polygon)) continue;
+		const along = {
+			x: inward.y,
+			y: -inward.x
+		};
+		const rot = Math.round((Math.atan2(along.y, along.x) * 180 / Math.PI + 360) % 360);
+		items.push({
+			id: `pb${level}_${++seq}`,
+			kind: "bed",
+			x: Math.round(origin.x),
+			y: Math.round(origin.y),
+			rot,
+			roomId: room.id,
+			w: +(width / 1e3).toFixed(2)
+		});
+		done.push({
+			x: c.cx,
+			y: c.cy
+		});
+		trace.push(`${level}F ${room.name}: 枕の帯 ${Math.round(S)}×${Math.round(L)} と足側の線 ${Math.round(foot.len)} → ベッド ${Math.round(width)}×${Math.round(total)}`);
+	}
+	return {
+		items,
+		trace
+	};
+}
+//#endregion
+//#region src/parser/xBoxes.ts
+var WASH_NAME = /ランドリ|洗濯|脱衣|洗面|リネン|ユーティリティ|家事/;
+var FOOD_NAME = /パントリ|pantry|食品|キッチン|給湯|LDK|DK|台所|厨房/i;
+/** 四角の中に、対角線が 2 本とも描かれているか（実線・破線。各対角線の 35% 以上が線で覆われている） */
+function hasCross(r, segs) {
+	const x0 = r.cx - r.w / 2;
+	const x1 = r.cx + r.w / 2;
+	const y0 = r.cy - r.h / 2;
+	const y1 = r.cy + r.h / 2;
+	const diag = Math.hypot(r.w, r.h);
+	const cover = (p, q) => {
+		const ux = (q.x - p.x) / diag;
+		const uy = (q.y - p.y) / diag;
+		let sum = 0;
+		for (const s of segs) {
+			if (s.source === "fill") continue;
+			if (Math.min(s.a.x, s.b.x) < x0 - 20 || Math.max(s.a.x, s.b.x) > x1 + 20 || Math.min(s.a.y, s.b.y) < y0 - 20 || Math.max(s.a.y, s.b.y) > y1 + 20) continue;
+			const da = Math.abs((s.a.x - p.x) * uy - (s.a.y - p.y) * ux);
+			const db = Math.abs((s.b.x - p.x) * uy - (s.b.y - p.y) * ux);
+			if (da > 35 || db > 35) continue;
+			sum += Math.abs((s.b.x - s.a.x) * ux + (s.b.y - s.a.y) * uy);
+		}
+		return sum;
+	};
+	return cover({
+		x: x0,
+		y: y0
+	}, {
+		x: x1,
+		y: y1
+	}) >= diag * .35 && cover({
+		x: x0,
+		y: y1
+	}, {
+		x: x1,
+		y: y0
+	}) >= diag * .35;
+}
+/**
+* @param boxes 形の読みで拾った×印の四角（symbols.ts の xbox）
+* @param cands 文脈読みの長方形の候補（種類の付いていない正方形のうち、対角線のあるものを足す）
+* @param existing 読めている家具（×印に重なる洗濯機・冷蔵庫は置き直す。×印の無い所の洗濯機・冷蔵庫は外す）
+*/
+function readXBoxes(boxes, cands, segs, rooms, existing, level) {
+	const trace = [];
+	if (globalThis.__NO_XBOX_ROOMS) return {
+		items: existing,
+		trace
+	};
+	const all = [];
+	const add = (r) => {
+		if (!all.some((o) => Math.hypot(o.cx - r.cx, o.cy - r.cy) < 300)) all.push(r);
+	};
+	for (const b of boxes) add(b);
+	for (const c of cands) {
+		const L = Math.max(c.w, c.h);
+		const S = Math.min(c.w, c.h);
+		if (c.kind && c.kind !== "washer" && c.kind !== "fridge") continue;
+		if (L < 550 || L > 950 || S / L < .7) continue;
+		if (hasCross(c, segs)) add(c);
+	}
+	if (!all.length) return {
+		items: existing,
+		trace
+	};
+	const roomAt = (p) => rooms.find((r) => pointInPolygon(p, r.polygon));
+	const kitchens = existing.filter((it) => it.kind === "kitchen");
+	const kitchenDist = (r) => Math.min(Infinity, ...kitchens.map((k) => Math.hypot(k.x - r.cx, k.y - r.cy)));
+	const hits = [];
+	for (const r of all) {
+		const room = roomAt({
+			x: r.cx,
+			y: r.cy
+		});
+		if (!room || [
+			"bath",
+			"balcony",
+			"terrace",
+			"porch",
+			"garage",
+			"void",
+			"stairs",
+			"toilet",
+			"entrance"
+		].includes(room.type)) continue;
+		const name = room.name.normalize("NFKC");
+		let kind = null;
+		if (WASH_NAME.test(name) || room.type === "washroom") kind = "washer";
+		else if (FOOD_NAME.test(name) || [
+			"ldk",
+			"kitchen",
+			"dining"
+		].includes(room.type)) kind = "fridge";
+		else if (kitchenDist(r) <= 3500) kind = "fridge";
+		if (!kind) continue;
+		hits.push({
+			r,
+			room,
+			kind
+		});
+	}
+	const fridges = hits.filter((h) => h.kind === "fridge");
+	const keep = /* @__PURE__ */ new Set();
+	for (const k of kitchens) {
+		const near = fridges.filter((h) => !keep.has(h) && Math.hypot(k.x - h.r.cx, k.y - h.r.cy) <= 5e3).sort((a, b) => Math.hypot(k.x - a.r.cx, k.y - a.r.cy) - Math.hypot(k.x - b.r.cx, k.y - b.r.cy))[0];
+		if (near) keep.add(near);
+	}
+	if (!kitchens.length && fridges.length) keep.add(fridges[0]);
+	const washByRoom = /* @__PURE__ */ new Map();
+	for (const h of hits) if (h.kind === "washer") washByRoom.set(h.room, [...washByRoom.get(h.room) ?? [], h]);
+	for (const list of washByRoom.values()) for (const h of list.slice(0, 2)) keep.add(h);
+	const onBox = (it) => all.some((r) => Math.abs(it.x - r.cx) <= r.w / 2 + 150 && Math.abs(it.y - r.cy) <= r.h / 2 + 150);
+	const boxRooms = /* @__PURE__ */ new Map();
+	for (const h of keep) boxRooms.set(h.room.id, /* @__PURE__ */ new Set([...boxRooms.get(h.room.id) ?? [], h.kind]));
+	const out = existing.filter((it) => {
+		if (it.kind !== "washer" && it.kind !== "fridge") return true;
+		if (onBox(it)) return false;
+		if (it.roomId && boxRooms.get(it.roomId)?.has(it.kind)) {
+			trace.push(`${level}F ×印の無い所の ${it.kind} を外した（同じ部屋に×印の四角がある）`);
+			return false;
+		}
+		return true;
+	});
+	const edgeOf = (room) => (p) => {
+		let d = Infinity;
+		for (let i = 0; i < room.polygon.length; i++) d = Math.min(d, distPointSegment(p, room.polygon[i], room.polygon[(i + 1) % room.polygon.length]));
+		return d;
+	};
+	const sidesOf = (h) => {
+		const { r } = h;
+		const edge = edgeOf(h.room);
+		return [
+			{
+				inward: {
+					x: 0,
+					y: 1
+				},
+				p: {
+					x: r.cx,
+					y: r.cy - r.h / 2
+				},
+				S: r.w
+			},
+			{
+				inward: {
+					x: 0,
+					y: -1
+				},
+				p: {
+					x: r.cx,
+					y: r.cy + r.h / 2
+				},
+				S: r.w
+			},
+			{
+				inward: {
+					x: 1,
+					y: 0
+				},
+				p: {
+					x: r.cx - r.w / 2,
+					y: r.cy
+				},
+				S: r.h
+			},
+			{
+				inward: {
+					x: -1,
+					y: 0
+				},
+				p: {
+					x: r.cx + r.w / 2,
+					y: r.cy
+				},
+				S: r.h
+			}
+		].map((s) => ({
+			...s,
+			d: edge(s.p)
+		})).sort((a, b) => a.d - b.d);
+	};
+	const kept = hits.filter((h) => keep.has(h));
+	let seq = 0;
+	for (const h of kept) {
+		const { r, room } = h;
+		const sides = sidesOf(h);
+		let s = sides[0];
+		const mate = kept.find((o) => o !== h && o.room === room && o.kind === h.kind);
+		if (mate) {
+			const ms = sidesOf(mate);
+			const common = sides.find((a) => a.d <= sides[0].d + 120 && ms.some((b) => b.inward.x === a.inward.x && b.inward.y === a.inward.y && b.d <= ms[0].d + 120));
+			if (common) s = common;
+		}
+		const along = {
+			x: s.inward.y,
+			y: -s.inward.x
+		};
+		const rot = Math.round((Math.atan2(along.y, along.x) * 180 / Math.PI + 360) % 360);
+		out.push({
+			id: `px${level}_${++seq}`,
+			kind: h.kind,
+			x: Math.round(s.p.x),
+			y: Math.round(s.p.y),
+			rot,
+			roomId: room.id,
+			w: +Math.min(.85, s.S / 1e3).toFixed(2)
+		});
+		trace.push(`${level}F ${room.name}: ×印の四角 ${Math.round(r.w)}×${Math.round(r.h)} → ${h.kind === "washer" ? "洗濯機" : "冷蔵庫"}`);
+	}
+	return {
+		items: out,
+		trace
+	};
 }
 //#endregion
 //#region src/parser/symbolLabels.ts
@@ -29298,22 +29739,23 @@ function readContextItems(segs, arcs, rooms, walls, level, dict, prior = [], ext
 			const h = r.maxY - r.minY;
 			if (w * h > roomArea * .75) continue;
 			if (r.minX < bb.minX - TOUCH || r.maxX > bb.maxX + TOUCH || r.minY < bb.minY - TOUCH || r.maxY > bb.maxY + TOUCH) continue;
+			const ins = r.dashed && !globalThis.__NO_DASH_BED_TOL ? 150 : 30;
 			if ([
 				{
-					x: r.minX + 30,
-					y: r.minY + 30
+					x: r.minX + ins,
+					y: r.minY + ins
 				},
 				{
-					x: r.maxX - 30,
-					y: r.minY + 30
+					x: r.maxX - ins,
+					y: r.minY + ins
 				},
 				{
-					x: r.minX + 30,
-					y: r.maxY - 30
+					x: r.minX + ins,
+					y: r.maxY - ins
 				},
 				{
-					x: r.maxX - 30,
-					y: r.maxY - 30
+					x: r.maxX - ins,
+					y: r.maxY - ins
 				}
 			].filter((c) => pointInPolygon(c, room.polygon)).length < 3) continue;
 			const touch = {
@@ -29643,6 +30085,35 @@ function readContextItems(segs, arcs, rooms, walls, level, dict, prior = [], ext
 			const nearHintTv = (c) => hintTvs.find((tv) => Math.hypot(tv.cx - c.cx, tv.cy - c.cy) <= 3800);
 			const sofaish = free().filter((c) => within(c.S, 700, 1150) && within(c.L, 1400, 3400) && !(within(c.S, 700, 1e3) && within(c.L, 1200, 2400) && c.rect.innerRects === 0 && !longAgainstWall(c) && dinnerChairs(c, cands).length >= 2));
 			const sofas = [...sofasL];
+			/**
+			* キッチン（壁付け・Ⅱ型の壁側）のカウンターと、同じ壁・同じ奥行で長手に続く台（続きの続きも）= 背面の収納・カウンターの並び。
+			* `__NO_KITCHEN_RUN` で以前の動き（ソファ・机と読む）
+			*/
+			const kitchenRun = /* @__PURE__ */ new Set();
+			if (!globalThis.__NO_KITCHEN_RUN) {
+				const adjoins = (c, k) => {
+					if (k.longX !== c.longX || Math.abs(k.S - c.S) > 150) return false;
+					const lat = c.longX ? Math.min(Math.abs(k.rect.minY - c.rect.minY), Math.abs(k.rect.maxY - c.rect.maxY)) : Math.min(Math.abs(k.rect.minX - c.rect.minX), Math.abs(k.rect.maxX - c.rect.maxX));
+					const gap = c.longX ? Math.max(k.rect.minX - c.rect.maxX, c.rect.minX - k.rect.maxX) : Math.max(k.rect.minY - c.rect.maxY, c.rect.minY - k.rect.maxY);
+					return lat <= 80 && gap <= 200 && gap >= -200;
+				};
+				const seeds = cands.filter((k) => (k.kind === "kitchen" || k.kind === "cupboard") && longAgainstWall(k));
+				for (let grew = true; grew;) {
+					grew = false;
+					for (const c of cands) {
+						if (kitchenRun.has(c) || c.kind || used.has(c) || c.S > 800 || c.L < 600 || !longAgainstWall(c)) continue;
+						if ([...seeds, ...kitchenRun].some((k) => adjoins(c, k)) || [...kitchenRun].some((k) => contains(k, c))) {
+							kitchenRun.add(c);
+							grew = true;
+						}
+					}
+				}
+				for (const c of kitchenRun) {
+					c.note = "キッチンの並びの収納";
+					used.add(c);
+					trace.push(`${Math.round(c.w)}x${Math.round(c.h)} @${Math.round(c.cx)},${Math.round(c.cy)} in ${c.room.name}: キッチンの壁側のカウンターの続き（ソファ・机にしない）`);
+				}
+			}
 			for (const c of sofaish) {
 				if (used.has(c)) continue;
 				const leg = sofaish.find((o) => o !== c && !used.has(o) && o.longX !== c.longX && Math.abs(Math.min(Math.abs(o.rect.minX - c.rect.minX), Math.abs(o.rect.maxX - c.rect.maxX))) < 50 && Math.abs(Math.min(Math.abs(o.rect.minY - c.rect.minY), Math.abs(o.rect.maxY - c.rect.maxY))) < 50);
@@ -29682,6 +30153,8 @@ function readContextItems(segs, arcs, rooms, walls, level, dict, prior = [], ext
 				if (!(within(c.S, 700, 1100) && within(c.L, 1200, 2600))) continue;
 				const chairs = dinnerChairs(c, cands);
 				const chairArcs = arcs.filter((a) => a.p0.x > c.rect.minX - 700 && a.p0.x < c.rect.maxX + 700 && a.p0.y > c.rect.minY - 700 && a.p0.y < c.rect.maxY + 700).length + ringsIn(c.rect, 700).filter((g) => Math.max(g.maxX - g.minX, g.maxY - g.minY) >= 300 && !((g.minX + g.maxX) / 2 > c.rect.minX && (g.minX + g.maxX) / 2 < c.rect.maxX && (g.minY + g.maxY) / 2 > c.rect.minY && (g.minY + g.maxY) / 2 < c.rect.maxY)).length * 4;
+				const noChairs = chairs.length < 2 && chairArcs < 4;
+				if (!globalThis.__NO_SMALL_TABLE && noChairs && t !== "dining" && (c.S <= 760 && c.L <= 1400 || t === "other")) continue;
 				if (chairs.length >= 2 || chairArcs >= 4 || t === "dining" && !longAgainstWall(c) || !longAgainstWall(c) && c.rect.innerRects === 0 && !anyWall(c) && t !== "japanese" && !c.rect.dashed) {
 					c.note = `椅子 ${chairs.length}・弧 ${chairArcs}`;
 					used.add(c);
@@ -29807,10 +30280,16 @@ function readContextItems(segs, arcs, rooms, walls, level, dict, prior = [], ext
 			}
 		}
 		if (t === "washroom") {
-			for (const c of free()) if (within(c.S, 420, 700) && within(c.L, 700, 1700) && longAgainstWall(c)) {
-				c.note = "壁沿いの洗面台";
+			const bowlPref = !globalThis.__NO_BOWL_WASH;
+			const bowlful = (c) => c.rect.innerRects >= 1 || c.rect.inner >= 3 || ringsIn(c.rect).length >= 1;
+			const anyBowl = bowlPref && free().some((c) => within(c.S, 420, 700) && within(c.L, 700, 2600) && longAgainstWall(c) && bowlful(c));
+			for (const c of free()) if (anyBowl ? within(c.S, 420, 700) && within(c.L, 700, 2600) && longAgainstWall(c) && bowlful(c) : within(c.S, 420, 700) && within(c.L, 700, 1700) && longAgainstWall(c)) {
+				c.note = anyBowl ? "壁沿いの洗面台（ボウルあり）" : "壁沿いの洗面台";
 				used.add(c);
-				push(c, "washstand", { w: +(c.L / 1e3).toFixed(2) });
+				push(c, "washstand", {
+					w: +(c.L / 1e3).toFixed(2),
+					...c.L > 1700 ? { washStyle: "custom" } : {}
+				});
 			} else if (within(c.S, 520, 720) && within(c.L, 520, 760) && anyWall(c)) {
 				c.note = "洗濯機";
 				used.add(c);
@@ -36649,6 +37128,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 		x: s.x,
 		y: s.y
 	}) || treeInWell(s));
+	const earlyTatami = !globalThis.__NO_EARLY_TATAMI ? reconcileTatami(rooms, outWalls, openings, level) : null;
 	const sym = plan.scan || plan.loose ? {
 		items: [],
 		exterior: {
@@ -36735,6 +37215,26 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 			if (g.__ctxTrace) g.__ctxTrace.push(...cs.trace);
 		}
 	}
+	if (ctx) {
+		const kt = readKitchenettes(ctx.candidates, symbolsOut.filter((sy) => sy.kind === "sink").map((sy) => ({
+			x: sy.x,
+			y: sy.y
+		})), rooms, mergedItems, level);
+		const pb = readPillowBeds(ctx.candidates, segsU, rooms, mergedItems, level);
+		mergedItems = [
+			...mergedItems,
+			...kt.items,
+			...pb.items
+		];
+		const xb = readXBoxes(symbolsOut.filter((sy) => sy.kind === "xbox").map((sy) => ({
+			cx: sy.x,
+			cy: sy.y,
+			w: sy.w,
+			h: sy.h
+		})), ctx.candidates, plan.segs, rooms, mergedItems, level);
+		mergedItems = xb.items;
+		if (g.__ctxTrace) g.__ctxTrace.push(...kt.trace, ...pb.trace, ...xb.trace);
+	}
 	if (!plan.scan && !plan.loose && !globalThis.__NO_WALL_TV) {
 		const tv = readWallTvs(plan.segs, outWalls, openings, rooms, mergedItems, level, stairs);
 		if (tv.items.length) {
@@ -36765,7 +37265,11 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 	}
 	if (ensureGarageShutters(outWalls, openings, rooms, level, plan.scan || plan.loose ? void 0 : plan.segs.filter((sg) => sg.source === "stroke" && !sg.dashed))) warnings.push(`${level}階: ガレージの壁の無い辺にシャッターを置きました（違えば方眼の「シャッター」で直せます）`);
 	{
-		const rec = reconcileTatami(rooms, outWalls, openings, level);
+		const late = reconcileTatami(rooms, outWalls, openings, level);
+		const rec = earlyTatami ? {
+			warnings: [...earlyTatami.warnings, ...late.warnings],
+			renamed: [...earlyTatami.renamed, ...late.renamed]
+		} : late;
 		warnings.push(...rec.warnings);
 		for (const t of assignLdkRoles(rooms, rec.renamed, mergedItems, plan.texts)) warnings.push(`${level}階 ${t}`);
 	}

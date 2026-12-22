@@ -55,17 +55,47 @@ interface Tread {
 
 export function detectStairs(segs: Seg[], within: { minX: number; minY: number; maxX: number; maxY: number }): StairCandidate[] {
   const treads: Tread[] = [];
+  const halves: Tread[] = [];
   for (const s of segs) {
     if (s.dashed) continue;
     const dx = s.b.x - s.a.x;
     const dy = s.b.y - s.a.y;
     const L = Math.hypot(dx, dy);
-    if (L < 450 || L > 1600) continue;
     const mx = (s.a.x + s.b.x) / 2;
     const my = (s.a.y + s.b.y) / 2;
     if (mx < within.minX || mx > within.maxX || my < within.minY || my > within.maxY) continue;
+    if (L >= 150 && L < 450 && s.source !== 'fill') {
+      if (Math.abs(dy) < L * 0.01) halves.push({ o: my, t0: Math.min(s.a.x, s.b.x), t1: Math.max(s.a.x, s.b.x), orient: 'h' });
+      else if (Math.abs(dx) < L * 0.01) halves.push({ o: mx, t0: Math.min(s.a.y, s.b.y), t1: Math.max(s.a.y, s.b.y), orient: 'v' });
+      continue;
+    }
+    if (L < 450 || L > 1600) continue;
     if (Math.abs(dy) < L * 0.01) treads.push({ o: my, t0: Math.min(s.a.x, s.b.x), t1: Math.max(s.a.x, s.b.x), orient: 'h' });
     else if (Math.abs(dx) < L * 0.01) treads.push({ o: mx, t0: Math.min(s.a.y, s.b.y), t1: Math.max(s.a.y, s.b.y), orient: 'v' });
+  }
+  // 歩行線の所を空けて描いた段の線: 同じ長さの短い線 2 本が、同じ直線の上に 40〜130mm 空けて並ぶ（合わせて段の幅）。
+  // 同じ両端・同じ空きの組が 3 段以上そろっているときだけ、1 本の段の線として数える
+  // （木の色で塗った回り階段の上の階の図: 段の線が 231＋空き 103＋231 で描かれ、どれも短くて段の線に数えられず、階段が読めなかった）。
+  // 元の動き（短い線は見ない）に戻す切り替え: globalThis.__NO_TREAD_GAP_JOIN
+  if (!(globalThis as { __NO_TREAD_GAP_JOIN?: boolean }).__NO_TREAD_GAP_JOIN && halves.length >= 6) {
+    halves.sort((a, b) => (a.orient === b.orient ? a.o - b.o || a.t0 - b.t0 : a.orient < b.orient ? -1 : 1));
+    const joined: Tread[] = [];
+    for (let i = 0; i + 1 < halves.length; i++) {
+      const a = halves[i];
+      const c = halves[i + 1];
+      if (a.orient !== c.orient || Math.abs(a.o - c.o) > 2) continue;
+      const gap = c.t0 - a.t1;
+      const la = a.t1 - a.t0;
+      const lc = c.t1 - c.t0;
+      if (gap < 40 || gap > 130 || Math.abs(la - lc) > Math.max(la, lc) * 0.15) continue;
+      if (c.t1 - a.t0 < 450 || c.t1 - a.t0 > 1600) continue;
+      joined.push({ o: (a.o + c.o) / 2, t0: a.t0, t1: c.t1, orient: a.orient, joined: true });
+      i++;
+    }
+    for (const t of joined) {
+      const same = joined.filter((q) => q.orient === t.orient && Math.abs(q.t0 - t.t0) <= 20 && Math.abs(q.t1 - t.t1) <= 20);
+      if (same.length >= 3) treads.push(t);
+    }
   }
   // 同じ直線上で端が接する段の線は 1 本にする。幅の広い直階段は、段の線が中央の矢印の線で 2 つに分かれて描かれ、
   // そのままだと「2 列の段」＝折り返し階段に見える（池本様邸: 幅 1.8m・5 段の直階段）。
@@ -194,6 +224,7 @@ export function detectStairs(segs: Seg[], within: { minX: number; minY: number; 
       return strong.some((c) => c.orient !== w.orient && c.n >= 4 && Math.abs(c.pitch - w.pitch) <= 40 && boxGap(c, w) < 350 && boxGap(c, b) < 350);
     });
   };
+  const leftWeak: Box[] = [];
   for (const w of weak.map(boxOf)) {
     if (isTileGrid(w, segs)) continue;
     const beside = boxes.some((b) => {
@@ -206,6 +237,36 @@ export function detectStairs(segs: Seg[], within: { minX: number; minY: number; 
     });
     if (beside) boxes.push(w);
     else if (!noClosure && oppositeSideRun(w, boxes)) boxes.push(w);
+    else leftWeak.push(w);
+  }
+  // 3 本だけの並びが 2 つ、手すり壁をはさんで横に並ぶ（同じ向き・同じ間隔・同じ幅・すき間 350 未満・段の並ぶ範囲が半分以上重なる）:
+  // 折り返し階段の往復の 2 列。昇り始めの列は切断線で、もう片方は回り段の手前で、どちらも 3 本ほどしか段の線が見えない図がある
+  // （木の色で塗った回り階段の 1 階: 列の最初と最後の段の線は塗りの縁と重なって壁の升目に入り、どちらの列も 3 本しか残らない）。
+  // 階段にするかは、呼び出し側が UP・DN の文字で決める。元の動き（どちらも捨てる）に戻す切り替え: globalThis.__NO_WEAK_TWIN_RUNS
+  if (!(globalThis as { __NO_WEAK_TWIN_RUNS?: boolean }).__NO_WEAK_TWIN_RUNS) {
+    const took = new Set<Box>();
+    for (const a of leftWeak) {
+      if (took.has(a)) continue;
+      const h = a.orient === 'h';
+      const wa = a.core[1] - a.core[0];
+      const al = h ? a.maxY - a.minY : a.maxX - a.minX;
+      const twin = leftWeak.find((c) => {
+        if (c === a || took.has(c) || c.orient !== a.orient || Math.abs(c.pitch - a.pitch) > 25) return false;
+        const wc = c.core[1] - c.core[0];
+        if (Math.abs(wa - wc) > Math.max(wa, wc) * 0.15) return false;
+        const ta = a.treadLen;
+        const tc = c.treadLen;
+        if (Math.min(ta, tc) < 450 || Math.max(ta, tc) > 1100) return false;
+        const cl = h ? c.maxY - c.minY : c.maxX - c.minX;
+        const ov = h ? Math.min(a.maxY, c.maxY) - Math.max(a.minY, c.minY) : Math.min(a.maxX, c.maxX) - Math.max(a.minX, c.minX);
+        const gap = h ? Math.max(c.minX - a.maxX, a.minX - c.maxX) : Math.max(c.minY - a.maxY, a.minY - c.maxY);
+        return ov >= Math.max(al, cl) * 0.5 && gap >= 40 && gap < 350;
+      });
+      if (!twin) continue;
+      took.add(a);
+      took.add(twin);
+      boxes.push(a, twin);
+    }
   }
   const dbgBoxes = (globalThis as { __stairBoxes?: unknown[] }).__stairBoxes;
   if (dbgBoxes) for (const b of boxes) dbgBoxes.push({ ...b, kind: weak.some((w) => boxOf(w).minX === b.minX && boxOf(w).minY === b.minY && boxOf(w).n === b.n) ? 'weak' : 'run' });
@@ -720,6 +781,61 @@ export function isTileGrid(b: { minX: number; minY: number; maxX: number; maxY: 
     if (mid / b.pitch < 0.7 || mid / b.pitch > 1.45) return false;
   }
   return true;
+}
+
+/**
+ * 塗りの四角が、階段の 1 列（段の線が並ぶ帯）か: 幅 600〜1,100・長さ 2.8m 以下の四角の中に、幅いっぱい（6 割以上）の実線が
+ * 150〜330mm の等間隔で 3 本以上並び、タイルの升目ではない。段の線の向き（'h' = 横線）を返す
+ */
+export function isStairFlightFill(bb: { minX: number; minY: number; maxX: number; maxY: number }, segs: Seg[]): 'h' | 'v' | null {
+  const w = bb.maxX - bb.minX;
+  const h = bb.maxY - bb.minY;
+  for (const orient of ['h', 'v'] as const) {
+    const across = orient === 'h' ? w : h;
+    const along = orient === 'h' ? h : w;
+    if (across < 600 || across > 1100 || along < 400 || along > 2800) continue;
+    const pos: number[] = [];
+    for (const s of segs) {
+      if (s.dashed || s.source !== 'stroke') continue;
+      const dx = Math.abs(s.b.x - s.a.x);
+      const dy = Math.abs(s.b.y - s.a.y);
+      const L = Math.hypot(dx, dy);
+      if (L < across * 0.6 || L > across + 30) continue;
+      if (orient === 'h' ? dy > L * 0.01 : dx > L * 0.01) continue;
+      const o = orient === 'h' ? (s.a.y + s.b.y) / 2 : (s.a.x + s.b.x) / 2;
+      const t0 = orient === 'h' ? Math.min(s.a.x, s.b.x) : Math.min(s.a.y, s.b.y);
+      const t1 = t0 + L;
+      const a0 = orient === 'h' ? bb.minX : bb.minY;
+      const a1 = orient === 'h' ? bb.maxX : bb.maxY;
+      const o0 = orient === 'h' ? bb.minY : bb.minX;
+      const o1 = orient === 'h' ? bb.maxY : bb.maxX;
+      if (t0 < a0 - 30 || t1 > a1 + 30 || o < o0 - 30 || o > o1 + 30) continue;
+      if (!pos.some((q) => Math.abs(q - o) < 20)) pos.push(o);
+    }
+    pos.sort((a, b) => a - b);
+    let best = 1;
+    let run = 1;
+    let pitch = 0;
+    let bestPitch = 0;
+    for (let i = 1; i < pos.length; i++) {
+      const sp = pos[i] - pos[i - 1];
+      if (sp >= 150 && sp <= 330 && (run === 1 || Math.abs(sp - pitch) <= 25)) {
+        run++;
+        pitch = sp;
+      } else {
+        run = sp >= 150 && sp <= 330 ? 2 : 1;
+        pitch = sp;
+      }
+      if (run > best) {
+        best = run;
+        bestPitch = pitch;
+      }
+    }
+    if (best < 3) continue;
+    if (isTileGrid({ ...bb, orient, pitch: bestPitch }, segs)) continue;
+    return orient;
+  }
+  return null;
 }
 
 /**

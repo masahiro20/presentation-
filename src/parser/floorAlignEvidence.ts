@@ -473,7 +473,12 @@ export function judgeFloorAlign(lower: AlignSide, upper: AlignSide, opts: AlignJ
   const far = (a: AlignCandidate, b: AlignCandidate) => Math.max(Math.abs(a.d.x - b.d.x), Math.abs(a.d.y - b.d.y)) > grid * 0.6;
   const strip = (c: AlignCandidate): AlignCandidate => ({ d: c.d, yes: c.yes, no: c.no, net: c.net, fit: c.fit, areaErr: c.areaErr });
   const here = sorted.filter((c) => !far(c, current))[0] ?? current;
-  const rivals = sorted.filter((c) => far(c, current) && c.net >= here.net);
+  // 今の位置で上下階の階段が重なっている（どちらの階の図からも読めた階段が 9 割以上重なる）のに、候補の位置では重ならないとき:
+  // 階段は上下でつながる物なので、根拠の数が同じだけでは相手にしない（1 つ以上多いときだけ）。
+  // 同じ間取りの 2 件で、壁の重なりの僅差（0.03 ちょうど）だけで片方が「決めきれない」になっていた。
+  // 元の動きに戻す切り替え: globalThis.__NO_ALIGN_STAIR_ANCHOR
+  const anchored = !(globalThis as { __NO_ALIGN_STAIR_ANCHOR?: boolean }).__NO_ALIGN_STAIR_ANCHOR && here.yes.includes('stairs');
+  const rivals = sorted.filter((c) => far(c, current) && c.net >= here.net + (anchored && !c.yes.includes('stairs') ? 1 : 0));
   if (!rivals.length) return { current: strip(current), best: strip(current), move: null, uncertain: false, available, rivals: [] };
   // いちばん多い候補が 1 つに決まる（同じ数の候補が離れた所に無い）・今の位置より 2 つ以上多い・成り立たない点が無い → 動かす。
   // 今の位置と同じ数・1 つ違いの候補が離れた所にあるときは、動かさずに要確認

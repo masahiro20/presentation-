@@ -15703,14 +15703,15 @@ function ensureOpenings(walls, openings, rooms, level) {
 		if (e.type !== "entrance") continue;
 		const mine = segsOf(e);
 		if (mine.some((s) => openings.some((o) => o.wallId === s.wall.id && o.kind === "entrance" && o.t1 > s.t0 && o.t0 < s.t1))) continue;
+		const court = (o) => !!o && !globalThis.__NO_COURT_ENTRANCE && (o.type === "balcony" || o.type === "terrace" || o.type === "deck");
 		const existing = mine.map((s) => ({
 			s,
 			o: other(s, e),
 			door: openings.find((op) => op.wallId === s.wall.id && (op.kind === "door" || op.kind === "sliding") && op.t1 > s.t0 + 50 && op.t0 < s.t1 - 50)
-		})).find(({ o, door }) => !!door && (!o || o.type === "porch" || o.type === "carport" || o.type === "garage" && (!o.garageKind || o.garageKind === "builtin")));
+		})).find(({ o, door }) => !!door && (!o || o.type === "porch" || o.type === "carport" || court(o) || o.type === "garage" && (!o.garageKind || o.garageKind === "builtin")));
 		if (existing) {
 			const { o, door } = existing;
-			if (door.kind === "door" && (!o || o.type === "porch" || o.type === "carport")) {
+			if (door.kind === "door" && (!o || o.type === "porch" || o.type === "carport" || court(o))) {
 				door.kind = "entrance";
 				door.height = Math.max(door.height, 2200);
 				delete door.service;
@@ -22898,6 +22899,21 @@ function voidInsideStairs(rooms, stairs) {
 	for (const r of rooms) {
 		if (!r.inferred || r.polygon.length < 3 || r.type === "stairs" || r.type === "void") continue;
 		if (!stairs.some((st) => r.polygon.every((p) => p.x >= st.minX - TOL && p.x <= st.maxX + TOL && p.y >= st.minY - TOL && p.y <= st.maxY + TOL))) continue;
+		const leg = globalThis.__NO_STAIR_LEG_ROOM ? void 0 : stairs.find((st) => "kind" in st && st.kind === "l" && stairFootprint(st).some((q) => {
+			const xs = r.polygon.map((p) => p.x);
+			const ys = r.polygon.map((p) => p.y);
+			const w = Math.min(q.maxX, Math.max(...xs)) - Math.max(q.minX, Math.min(...xs));
+			const h = Math.min(q.maxY, Math.max(...ys)) - Math.max(q.minY, Math.min(...ys));
+			return w > 0 && h > 0 && w * h >= (q.maxX - q.minX) * (q.maxY - q.minY) * .7;
+		}) && !rooms.some((o) => o.type === "stairs" && o.labelPos.x > st.minX && o.labelPos.x < st.maxX && o.labelPos.y > st.minY && o.labelPos.y < st.maxY));
+		if (leg) {
+			r.name = "階段";
+			r.type = "stairs";
+			r.stairDir = leg.goesUp ? "up" : "down";
+			delete r.inferred;
+			n++;
+			continue;
+		}
 		r.name = "吹抜";
 		r.type = "void";
 		n++;
@@ -23220,6 +23236,106 @@ function marksCrossing(marks, a, b, t0, t1, tol = 120) {
 	}
 	return count;
 }
+//#endregion
+//#region src/parser/closetFront.ts
+function restBeyondClosetFront(grid, labels, l, name, posts, doors) {
+	if (globalThis.__NO_CLOSET_FRONT || !doors.length) return null;
+	const { w, h, res } = grid;
+	const cells = [];
+	for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+		const i = y * w + x;
+		if (labels[i] === l) cells.push({
+			i,
+			...grid.centerOf(x, y)
+		});
+	}
+	if (!cells.length) return null;
+	const lab = (p) => {
+		const [x, y] = grid.cellOf(p);
+		return x >= 0 && y >= 0 && x < w && y < h ? labels[y * w + x] : 0;
+	};
+	let best = null;
+	for (let a = 0; a < posts.length; a++) for (let b = a + 1; b < posts.length; b++) {
+		const dx = Math.abs(posts[a].x - posts[b].x);
+		const dy = Math.abs(posts[a].y - posts[b].y);
+		const vert = dx <= 30;
+		const L = vert ? dy : dx;
+		if (!vert && dy > 30 || L < 1500) continue;
+		let ok = true;
+		for (let t = 150; t <= L - 150 && ok; t += 100) {
+			const f = t / L;
+			ok = lab({
+				x: posts[a].x + (posts[b].x - posts[a].x) * f,
+				y: posts[a].y + (posts[b].y - posts[a].y) * f
+			}) === l;
+		}
+		if (!ok) continue;
+		const at = vert ? (posts[a].x + posts[b].x) / 2 : (posts[a].y + posts[b].y) / 2;
+		const nm = vert ? name.x : name.y;
+		if (Math.abs(nm - at) < 60) continue;
+		const side = nm > at ? 1 : -1;
+		const rest = [];
+		let far = 0;
+		for (const c of cells) {
+			const v = ((vert ? c.x : c.y) - at) * side;
+			if (v > 0) far = Math.max(far, v);
+			else rest.push(c.i);
+		}
+		if (far < 350 || far > 1e3 || L < far * 1.8 || rest.length * res * res / 1e6 < 2) continue;
+		const onRest = doors.some((d) => ((vert ? d.x : d.y) - at) * side < 0 && lab(d) === l);
+		const onCloset = doors.some((d) => ((vert ? d.x : d.y) - at) * side > 0 && lab(d) === l);
+		if (!onRest || onCloset) continue;
+		if (!best || far < best.depth) best = {
+			depth: far,
+			rest
+		};
+	}
+	return best ? best.rest : null;
+}
+//#endregion
+//#region src/parser/sillBand.ts
+function sillBandSpan(w, t0, t1, bands) {
+	let best = null;
+	for (const poly of bands) {
+		let lo = Infinity;
+		let hi = -Infinity;
+		let off = 0;
+		for (const p of poly) {
+			const dx = p.x - w.a.x;
+			const dy = p.y - w.a.y;
+			const t = dx * w.u.x + dy * w.u.y;
+			lo = Math.min(lo, t);
+			hi = Math.max(hi, t);
+			off = Math.max(off, Math.abs(dx * w.n.x + dy * w.n.y));
+		}
+		if (off > w.d / 2 + 30) continue;
+		const a = Math.max(t0, lo);
+		const b = Math.min(t1, hi);
+		if (b - a < 900 || b - a < (t1 - t0) * .6) continue;
+		if (!best || b - a > best[1] - best[0]) best = [a, b];
+	}
+	if (!best) return null;
+	if (best[0] - t0 < 300) best[0] = t0;
+	if (t1 - best[1] < 300) best[1] = t1;
+	return best;
+}
+/** 区間 [t0, t1] のうち、ok が続くいちばん長い所（50mm きざみ） */
+function longestSpan(t0, t1, ok) {
+	const STEP = 50;
+	let best = [t0, t0];
+	let from = null;
+	for (let t = t0;; t += STEP) {
+		const end = t >= t1;
+		const good = !end && ok(Math.min(t + STEP / 2, t1));
+		if (good && from == null) from = t;
+		if (!good && from != null) {
+			const to = Math.min(t, t1);
+			if (to - from > best[1] - best[0]) best = [from, to];
+			from = null;
+		}
+		if (end) return best;
+	}
+}
 var Grid = class Grid {
 	w;
 	h;
@@ -23473,7 +23589,151 @@ function traceMask(mask, grid, simplifyTol) {
 	return loops.map((l) => simplifyClosed(removeCollinear(l, .01), tol)).filter((l) => l.length >= 3 && Math.abs(polygonArea$2(l)) > grid.res * grid.res * 4).sort((a, b) => Math.abs(polygonArea$2(b)) - Math.abs(polygonArea$2(a)));
 }
 //#endregion
+//#region src/parser/voidRails.ts
+var MAX_GAP = 1300;
+var MIN_M2 = 1.2;
+/** ラベル l（吹抜の区画）から、手すり壁の外に出ている升の集まりを返す（labels は書き換えない）。分けないときは [] */
+function cellsOutsideRails(grid, labels, l, voidAt, rails) {
+	if (globalThis.__NO_VOID_RAILS || !rails.length) return [];
+	const { w, h, res } = grid;
+	const idx = (p) => {
+		const [x, y] = grid.cellOf(p);
+		return x >= 0 && y >= 0 && x < w && y < h ? y * w + x : -1;
+	};
+	const bar = /* @__PURE__ */ new Set();
+	for (const r of rails) {
+		const L = Math.hypot(r.b.x - r.a.x, r.b.y - r.a.y);
+		if (L < 300) continue;
+		const u = {
+			x: (r.b.x - r.a.x) / L,
+			y: (r.b.y - r.a.y) / L
+		};
+		for (const [p, s] of [[r.a, -1], [r.b, 1]]) {
+			if (rails.some((o) => o !== r && distPointSegment(p, o.a, o.b) <= (r.d + o.d) / 2 + 40)) continue;
+			const out = {
+				x: u.x * s,
+				y: u.y * s
+			};
+			const dirs = [
+				out,
+				{
+					x: -out.y,
+					y: out.x
+				},
+				{
+					x: out.y,
+					y: -out.x
+				}
+			];
+			const ray = (dir) => {
+				const cells = [];
+				let left = false;
+				for (let d = 0; d <= MAX_GAP + r.d; d += res / 2) {
+					const i = idx({
+						x: p.x + dir.x * d,
+						y: p.y + dir.y * d
+					});
+					if (i < 0) return null;
+					if (grid.data[i] !== 0) {
+						if (left || d > r.d) return {
+							d,
+							cells
+						};
+						continue;
+					}
+					if (labels[i] !== l) return left ? {
+						d,
+						cells
+					} : null;
+					left = true;
+					cells.push(i);
+				}
+				return null;
+			};
+			const straight = ray(dirs[0]);
+			if (straight && straight.d <= r.d) continue;
+			const pick = straight ?? dirs.slice(1).map(ray).filter((q) => !!q && q.d > r.d).sort((x, y) => x.d - y.d)[0];
+			if (!pick) continue;
+			for (const i of pick.cells) for (const j of [
+				i,
+				i + 1,
+				i - 1,
+				i + w,
+				i - w
+			]) if (labels[j] === l) bar.add(j);
+		}
+	}
+	if (!bar.size) return [];
+	const seen = new Uint8Array(labels.length);
+	const flood = (s) => {
+		const out = [s];
+		seen[s] = 1;
+		for (let k = 0; k < out.length; k++) {
+			const i = out[k];
+			const x = i % w;
+			for (const j of [
+				x > 0 ? i - 1 : -1,
+				x < w - 1 ? i + 1 : -1,
+				i - w,
+				i + w
+			]) {
+				if (j < 0 || j >= labels.length || seen[j] || labels[j] !== l || bar.has(j)) continue;
+				seen[j] = 1;
+				out.push(j);
+			}
+		}
+		return out;
+	};
+	const s0 = idx(voidAt);
+	if (s0 < 0 || labels[s0] !== l || bar.has(s0)) return [];
+	const m2 = (n) => n * res * res / 1e6;
+	if (m2(flood(s0).length) < MIN_M2) return [];
+	bar.clear();
+	const parts = [];
+	for (let i = 0; i < labels.length; i++) if (labels[i] === l && !seen[i]) parts.push(flood(i));
+	return parts.filter((q) => m2(q.length) >= MIN_M2);
+}
+//#endregion
 //#region src/parser/stairRooms.ts
+/**
+* かね折れ階段の外接四角のうち、段の無い残りの四角。外へ向いた 2 辺は out（300）だけ広げて返す（階段の範囲と壁の間の細い帯まで含める）。
+* legs = 段のある 2 列の四角（core/stairs.ts の stairFootprint）
+*/
+function openQuarterOf(box, legs, out = 300) {
+	if (legs.length !== 2) return null;
+	const inLeg = (x, y) => legs.some((q) => x > q.minX && x < q.maxX && y > q.minY && y < q.maxY);
+	const xs = [.../* @__PURE__ */ new Set([
+		box.minX,
+		box.maxX,
+		...legs.flatMap((q) => [q.minX, q.maxX])
+	])].sort((a, b) => a - b);
+	const ys = [.../* @__PURE__ */ new Set([
+		box.minY,
+		box.maxY,
+		...legs.flatMap((q) => [q.minY, q.maxY])
+	])].sort((a, b) => a - b);
+	let r = null;
+	for (let i = 0; i + 1 < xs.length; i++) for (let j = 0; j + 1 < ys.length; j++) {
+		if (xs[i + 1] - xs[i] < 1 || ys[j + 1] - ys[j] < 1 || inLeg((xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2)) continue;
+		r = r ? {
+			minX: Math.min(r.minX, xs[i]),
+			minY: Math.min(r.minY, ys[j]),
+			maxX: Math.max(r.maxX, xs[i + 1]),
+			maxY: Math.max(r.maxY, ys[j + 1])
+		} : {
+			minX: xs[i],
+			minY: ys[j],
+			maxX: xs[i + 1],
+			maxY: ys[j + 1]
+		};
+	}
+	if (!r) return null;
+	if (r.minX <= box.minX + 1) r.minX -= out;
+	else if (r.maxX >= box.maxX - 1) r.maxX += out;
+	if (r.minY <= box.minY + 1) r.minY -= out;
+	else if (r.maxY >= box.maxY - 1) r.maxY += out;
+	return r;
+}
 /**
 * ラベル l の区画から、階段の範囲 box の中を新しい区画として切り出す。labels・sizes を書き換える。
 * 分けないとき（階段の範囲の半分以上がこの区画に無い・残りが狭い）は null
@@ -23532,8 +23792,16 @@ function carveStairRegion(grid, labels, sizes, l, box, opts) {
 		x1 += right;
 	}
 	const inBox = [];
-	for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (labels[y * w + x] === l) inBox.push(y * w + x);
-	const boxCells = (x1 - x0 + 1) * (y1 - y0 + 1);
+	const ko = opts.keepOut ?? null;
+	let boxCells = 0;
+	for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+		if (ko) {
+			const c = grid.centerOf(x, y);
+			if (c.x > ko.minX && c.x < ko.maxX && c.y > ko.minY && c.y < ko.maxY) continue;
+		}
+		boxCells++;
+		if (labels[y * w + x] === l) inBox.push(y * w + x);
+	}
 	if (inBox.length < boxCells * .5) return null;
 	const rest = (sizes[l] ?? 0) - inBox.length;
 	if (rest * cellM2 < (opts.minRestM2 ?? 1.5)) return null;
@@ -28380,6 +28648,39 @@ function detectWalls(allSegs, arcs, opts = {}, masks = []) {
 	};
 }
 /**
+* 開口の区間（両端の先 40mm まで）の両面が、塗りの輪郭（1 本ずつは開口より短くてよい）で切れ目なく覆われているか。
+* 直交する壁が取り付く所は、取り付く側の面だけ輪郭が壁の厚みぶん切れる: 片方の面の 200mm までの切れ目は、反対の面が続いていれば数えない
+*/
+function facesCovered(fills, grp, op) {
+	const from = op.t0 - 40;
+	const to = op.t1 + 40;
+	const gapsOf = (face) => {
+		const ivs = [];
+		for (const sg of fills) {
+			const oa = sg.a.x * grp.n.x + sg.a.y * grp.n.y - op.o - face;
+			const ob = sg.b.x * grp.n.x + sg.b.y * grp.n.y - op.o - face;
+			if (Math.abs(oa) > 15 || Math.abs(ob) > 15) continue;
+			const ta = sg.a.x * grp.u.x + sg.a.y * grp.u.y;
+			const tb = sg.b.x * grp.u.x + sg.b.y * grp.u.y;
+			ivs.push([Math.min(ta, tb), Math.max(ta, tb)]);
+		}
+		ivs.sort((a, b) => a[0] - b[0]);
+		const gaps = [];
+		let cur = from;
+		for (const [a, b] of ivs) {
+			if (b <= cur) continue;
+			if (a >= to) break;
+			if (a > cur + 20) gaps.push([cur, a]);
+			cur = Math.max(cur, b);
+		}
+		if (cur < to) gaps.push([cur, to]);
+		return gaps;
+	};
+	const ga = gapsOf(op.d / 2);
+	const gb = gapsOf(-op.d / 2);
+	return [...ga, ...gb].every(([a, b]) => b - a <= 200) && ga.every(([a, b]) => gb.every(([c, d]) => d <= a || c >= b));
+}
+/**
 * 壁の色の塗りが、開口の区間をそのまま通り抜けている「窓」。
 *
 * 壁を 1 本の長い塗り（灰色の帯）で描き、その上に柱の四角と、柱と柱の間の壁の面の線を重ねた図面がある（地下の車庫の、土に面した壁）。
@@ -28399,6 +28700,8 @@ function fillThroughWindows(groups, openings, segs, masks = []) {
 	};
 	const fills = segs.filter((sg) => sg.source === "fill" && dark(sg.color) && Math.hypot(sg.a.x - sg.b.x, sg.a.y - sg.b.y) >= 700);
 	if (!fills.length) return [];
+	const chained = !globalThis.__NO_FILL_CHAIN;
+	const faceFills = chained ? segs.filter((sg) => sg.source === "fill" && dark(sg.color) && Math.hypot(sg.a.x - sg.b.x, sg.a.y - sg.b.y) >= 40) : [];
 	const out = [];
 	for (const op of wins) {
 		const grp = groups[op.g];
@@ -28427,6 +28730,7 @@ function fillThroughWindows(groups, openings, segs, masks = []) {
 			}
 		}
 		if ([...sides.values()].some((v) => v.size === 2)) out.push(op);
+		else if (chained && op.t1 - op.t0 >= 600 && facesCovered(faceFills, grp, op)) out.push(op);
 	}
 	return out;
 }
@@ -29991,6 +30295,126 @@ function detectStairs(segs, within) {
 		});
 	});
 	return out;
+}
+/**
+* 壁 1 枚をはさんで並ぶ別々の階段を分ける。
+* 地下のある家の 1 階のように、昇る階段（かね折れ）のすぐ隣に、壁をはさんで降りる階段があると、列どうしのすき間が
+* 折り返しの中壁と同じくらいなので 1 つの階段にまとまる。向きの違う列を含む候補の中を、範囲の端から端まで壁が通り、
+* どの列もその壁をまたがないとき、壁の両側は別の階段（1 つの階段の中壁・手すり壁は、折り返す所で必ず切れる）。
+* 往復の 2 列だけの折り返しは、段の線の範囲いっぱいに中壁が通るのがふつうなので分けない。
+* 元の動き（分けない）に戻す切り替え: globalThis.__NO_WALLED_STAIRS
+*/
+function splitWalledStairs(cands, segs, isWall) {
+	if (globalThis.__NO_WALLED_STAIRS) return cands;
+	return cands.flatMap((c) => {
+		const runs = c.runs ?? [];
+		if (!c.mixed || runs.length < 3) return [c];
+		for (const horiz of [true, false]) {
+			const lo = (q) => horiz ? q.minY : q.minX;
+			const hi = (q) => horiz ? q.maxY : q.maxX;
+			for (const edge of runs.map(hi)) {
+				const first = runs.filter((q) => hi(q) <= edge + 1);
+				const rest = runs.filter((q) => hi(q) > edge + 1);
+				if (!rest.length) continue;
+				const next = Math.min(...rest.map(lo));
+				if (next - edge < 40) continue;
+				if (![first, rest].every((g) => g.some((q) => q.n >= 4))) continue;
+				if (![first, rest].some((g) => g.some((q) => q.orient === "h") && g.some((q) => q.orient === "v"))) continue;
+				const a0 = horiz ? c.minX : c.minY;
+				const a1 = horiz ? c.maxX : c.maxY;
+				const N = 16;
+				let hit = 0;
+				for (let i = 0; i < N; i++) {
+					const a = a0 + (a1 - a0) * (i + .5) / N;
+					if ([
+						.25,
+						.5,
+						.75
+					].some((f) => isWall(horiz ? {
+						x: a,
+						y: edge + (next - edge) * f
+					} : {
+						x: edge + (next - edge) * f,
+						y: a
+					}))) hit++;
+				}
+				if (hit < N * .95) continue;
+				const cut = (edge + next) / 2;
+				const box = (side) => horiz ? {
+					minX: c.minX - 60,
+					maxX: c.maxX + 60,
+					minY: side ? cut : c.minY - 60,
+					maxY: side ? c.maxY + 60 : cut
+				} : {
+					minY: c.minY - 60,
+					maxY: c.maxY + 60,
+					minX: side ? cut : c.minX - 60,
+					maxX: side ? c.maxX + 60 : cut
+				};
+				const parts = [detectStairs(segs, box(0)), detectStairs(segs, box(1))];
+				if (parts.every((p) => p.length === 1)) return parts.flat();
+			}
+		}
+		return [c];
+	});
+}
+/**
+* かね折れ（L 字）の 2 列: 直角に向き合う段の線の並びが 2 つだけあり、角の升をはさんで L 字につながる形。
+* 昇り口（降りる階段は降り口）は文字（mark）に近いほうの列の端で、そこから歩いてもう 1 列のほうへ曲がる。
+* T 字・十字・角の升から離れた列はかね折れではない。元の動き（読まない）に戻す切り替え: globalThis.__NO_CORNER_FLIGHT
+*/
+function cornerFlight(runs, mark) {
+	if (globalThis.__NO_CORNER_FLIGHT || !mark || runs.length !== 2) return null;
+	const V = runs.find((q) => q.orient === "h");
+	const H = runs.find((q) => q.orient === "v");
+	if (!V || !H) return null;
+	const wV = V.maxX - V.minX;
+	const wH = H.maxY - H.minY;
+	if ([wV, wH].some((w) => w < 600 || w > 1300) || Math.abs(wV - wH) > 250) return null;
+	const REACH = 380;
+	const up = Math.abs(V.maxY - H.minY) <= REACH && V.minY < H.minY - 200;
+	const down = Math.abs(V.minY - H.maxY) <= REACH && V.maxY > H.maxY + 200;
+	const right = Math.abs(H.minX - V.maxX) <= REACH && H.maxX > V.maxX + 200;
+	const left = Math.abs(H.maxX - V.minX) <= REACH && H.minX < V.minX - 200;
+	if (up === down || right === left) return null;
+	const endV = {
+		x: (V.minX + V.maxX) / 2,
+		y: up ? V.minY : V.maxY
+	};
+	const endH = {
+		x: right ? H.maxX : H.minX,
+		y: (H.minY + H.maxY) / 2
+	};
+	const dV = Math.hypot(mark.x - endV.x, mark.y - endV.y);
+	const dH = Math.hypot(mark.x - endH.x, mark.y - endH.y);
+	if (Math.min(dV, dH) > 1200 || Math.abs(dV - dH) < 200) return null;
+	const fromV = dV < dH;
+	const entry = fromV ? up ? "n" : "s" : right ? "e" : "w";
+	const go = fromV ? {
+		x: right ? 1 : -1,
+		y: 0
+	} : {
+		x: 0,
+		y: up ? -1 : 1
+	};
+	const r = entry === "n" ? {
+		x: -1,
+		y: 0
+	} : entry === "s" ? {
+		x: 1,
+		y: 0
+	} : entry === "w" ? {
+		x: 0,
+		y: 1
+	} : {
+		x: 0,
+		y: -1
+	};
+	return {
+		entry,
+		turn: go.x * r.x + go.y * r.y > 0 ? "right" : "left",
+		flightWidth: Math.round(Math.min(wV, wH))
+	};
 }
 /**
 * 1 つの階段の列の幅はそろう。向きの違う列を組んだ階段（コの字・かね折れ）で、1 つの列だけ段の線が長い（ほかの列より 250〜700）のは、
@@ -38494,8 +38918,72 @@ function curvedWallsFromFills(polys, existing) {
 	}
 	return out;
 }
+/**
+* R 壁の続きの真っすぐな区間: R の壁・手すり壁と同じ塗りの細長い四角で、端が R の端に接しているもの（もう片方は、別の R・壁の端か、袖壁の端のように開いていてもよい）。
+* 直線の壁の読み取り（detectWalls）は R を知らないので、両端が R にしかつながらない短い直線を「どこにもつながらない線」として落としていた
+* （2 階の S 字の手すり壁の真ん中 1.8m が無く、吹抜の縁に手すりの切れ目ができていた）。元に戻す切り替え: globalThis.__NO_CURVE_STRAIGHT
+*/
+function straightPartsOfCurves(polys, curved, existing) {
+	if (!curved.length || globalThis.__NO_CURVE_STRAIGHT) return [];
+	const ends = [...curved.filter((w) => !w.joinedA).map((w) => w.a), ...curved.filter((w) => !w.joinedB).map((w) => w.b)];
+	const out = [];
+	let idx = 0;
+	for (const raw of polys) {
+		const poly = raw.filter((q, i) => Math.hypot(q.x - raw[(i + 1) % raw.length].x, q.y - raw[(i + 1) % raw.length].y) > 5);
+		if (poly.length !== 4) continue;
+		const e = poly.map((q, i) => Math.hypot(poly[(i + 1) % 4].x - q.x, poly[(i + 1) % 4].y - q.y));
+		const i0 = e[0] >= e[1] ? 1 : 0;
+		const d = (e[i0] + e[i0 + 2]) / 2;
+		const L = (e[(i0 + 1) % 4] + e[(i0 + 3) % 4]) / 2;
+		if (d < 60 || d > 180 || L < 300 || L < d * 2.5 || Math.abs(e[i0] - e[i0 + 2]) > 20) continue;
+		const mid = (i) => ({
+			x: (poly[i].x + poly[(i + 1) % 4].x) / 2,
+			y: (poly[i].y + poly[(i + 1) % 4].y) / 2
+		});
+		const a = mid(i0);
+		const b = mid(i0 + 2);
+		const curveAt = (p) => ends.some((q) => Math.hypot(p.x - q.x, p.y - q.y) <= d / 2 + 60);
+		if (!curveAt(a) && !curveAt(b)) continue;
+		const at = (f) => ({
+			x: a.x + (b.x - a.x) * f,
+			y: a.y + (b.y - a.y) * f
+		});
+		if ([
+			.1,
+			.3,
+			.5,
+			.7,
+			.9
+		].filter((f) => existing.some((w) => distPointSegment(at(f), w.a, w.b) < w.d / 2 + 30)).length >= 3) continue;
+		const len = Math.hypot(b.x - a.x, b.y - a.y);
+		const u = {
+			x: (b.x - a.x) / len,
+			y: (b.y - a.y) / len
+		};
+		out.push({
+			a,
+			b,
+			u,
+			n: {
+				x: -u.y,
+				y: u.x
+			},
+			d: Math.round(d),
+			t0: 0,
+			t1: len,
+			o: 0,
+			g: -(5e3 + idx),
+			openings: [],
+			joinedA: curveAt(a),
+			joinedB: curveAt(b)
+		});
+		idx++;
+	}
+	return out;
+}
 function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 	const curved = curvedWallsFromFills(plan.wallPolys, plan.walls);
+	curved.push(...straightPartsOfCurves(plan.wallPolys, curved, plan.walls));
 	const walls = [...plan.walls, ...curved];
 	cutWeakWallsThroughNames(walls, plan.texts, plan.segs);
 	if (curved.length) globalThis.__curvedTrace = [...globalThis.__curvedTrace ?? [], curved.length];
@@ -39211,6 +39699,98 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 			globalThis.__roomTrace?.push(`${level}F 玄関の区画: 框の先の床（線の無い範囲 ${(found.length * res * res / 1e6).toFixed(2)}㎡）をホールに分けた`);
 		}
 	}
+	if (level >= 2 && plan.trimBands?.length && !plan.scan && !plan.loose) {
+		const labelAtPt = (p) => {
+			const [x, y] = grid.cellOf(p);
+			return x >= 0 && y >= 0 && x < grid.w && y < grid.h ? labels[y * grid.w + x] : 0;
+		};
+		const onBand = (p) => plan.trimBands.some((poly) => pointInPolygon(p, poly));
+		for (const t of plan.texts) {
+			const nm = cleanRoomName(t.str);
+			if (!nm || classifyRoomName(nm) !== "void") continue;
+			const l = labelAtPt(t);
+			if (!l) continue;
+			const rails = [];
+			const railWalls = [];
+			for (const wl of walls) {
+				if (wl.t1 - wl.t0 < 600 || wl.openings.length) continue;
+				let on = 0;
+				let both = 0;
+				let n = 0;
+				const off = wl.d / 2 + 2.5 * res;
+				for (let q = wl.t0 + 50; q <= wl.t1 - 50 + 1e-6; q += 100) {
+					const p = wallPoint(wl, q);
+					n++;
+					if (onBand(p)) on++;
+					if (labelAtPt({
+						x: p.x + wl.n.x * off,
+						y: p.y + wl.n.y * off
+					}) === l && labelAtPt({
+						x: p.x - wl.n.x * off,
+						y: p.y - wl.n.y * off
+					}) === l) both++;
+				}
+				if (on < n * .8 || both < n * .6) continue;
+				rails.push({
+					a: wl.a,
+					b: wl.b,
+					d: wl.d
+				});
+				railWalls.push(wl);
+			}
+			const parts = cellsOutsideRails(grid, labels, l, t, rails);
+			if (!parts.length) continue;
+			for (const part of parts) {
+				const nl = sizes.length;
+				sizes.push(part.length);
+				sizes[l] -= part.length;
+				for (const i of part) labels[i] = nl;
+				hallBeyondStep.add(nl);
+				for (const wl of [...walls]) {
+					if (!wl.weak) continue;
+					const off = wl.d / 2 + 2.5 * res;
+					const join = /* @__PURE__ */ new Map();
+					const drop = [];
+					for (let q = wl.t0 + 50; q <= wl.t1 - 50 + 1e-6; q += 100) {
+						const p = wallPoint(wl, q);
+						const la = labelAtPt({
+							x: p.x + wl.n.x * off,
+							y: p.y + wl.n.y * off
+						});
+						const lb = labelAtPt({
+							x: p.x - wl.n.x * off,
+							y: p.y - wl.n.y * off
+						});
+						const other = la === nl ? lb : lb === nl ? la : 0;
+						if (other && other !== nl && other !== l) join.set(other, [...join.get(other) ?? [], q]);
+						else if (la === l || lb === l) drop.push(q);
+					}
+					const best = [...join.entries()].sort((a, b) => b[1].length - a[1].length)[0];
+					const named = (lab) => plan.texts.some((q) => {
+						const nq = cleanRoomName(q.str);
+						const ty = nq ? classifyRoomName(nq) : null;
+						return ty != null && ty !== "hall" && ty !== "stairs" && labelAtPt(q) === lab;
+					});
+					if (!best || best[1].length < 4 || named(best[0])) continue;
+					const tmp = new Grid(grid.w, grid.h, grid.res, grid.ox, grid.oy);
+					tmp.fillThickSegment(wallPoint(wl, Math.min(...best[1])), wallPoint(wl, Math.max(...best[1])), wl.d, 1);
+					let moved = 0;
+					for (let i = 0; i < labels.length; i++) if (labels[i] === nl || tmp.data[i] === 1 && !labels[i] && grid.data[i] === 1) {
+						if (!labels[i]) grid.data[i] = 0;
+						labels[i] = best[0];
+						moved++;
+					}
+					sizes[best[0]] += moved;
+					sizes[nl] = 0;
+					hallBeyondStep.delete(nl);
+					cutWeakSpans(walls, wl, [[Math.min(...best[1], ...drop) - 50, Math.max(...best[1], ...drop) + 50]]);
+					break;
+				}
+				globalThis.__roomTrace?.push(`${level}F 吹抜の手すり壁の外の床 ${(part.length * res * res / 1e6).toFixed(2)}㎡ を吹抜から分けた`);
+			}
+			warnings.push(`${level}階: 吹抜は、手すり壁（帯で描かれた低い壁）の内側だけにしました（手すり壁の外はホールの床。違えば方眼で部屋の範囲を直せます）`);
+		}
+	}
 	globalThis.__DBG_GRID?.(grid, plan, level, labels);
 	const acc = /* @__PURE__ */ new Map();
 	const labelAt = (p) => {
@@ -39497,6 +40077,19 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 				n++;
 			}
 			labelPos = grid.centerOf(sx / n, sy / n);
+			if (n && !globalThis.__NO_LABEL_INSIDE) {
+				const [gx, gy] = grid.cellOf(labelPos);
+				if (labels[gy * grid.w + gx] && labels[gy * grid.w + gx] !== l) {
+					let best = -1;
+					let bd = Infinity;
+					for (let i = 0; i < labels.length; i++) {
+						if (labels[i] !== l) continue;
+						const d = (i % grid.w - gx) ** 2 + ((i / grid.w | 0) - gy) ** 2;
+						if (d < bd) [best, bd] = [i, d];
+					}
+					if (best >= 0) labelPos = grid.centerOf(best % grid.w, best / grid.w | 0);
+				}
+			}
 		}
 		labelOfRoom.set(rooms.length, l);
 		rooms.push({
@@ -40191,9 +40784,30 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 			...w.balconyEdge ? { balconyEdge: w.balconyEdge } : {}
 		});
 		for (const op of exterior ? w.openings : trimOutsideOfInnerOpenings(w)) {
-			const t0 = Math.max(0, op.t0 - w.t0);
-			const t1 = Math.min(L, op.t1 - w.t0);
+			let t0 = Math.max(0, op.t0 - w.t0);
+			let t1 = Math.min(L, op.t1 - w.t0);
 			if (t1 - t0 < 200) continue;
+			const band = !exterior && op.kind === "window" && usesMarks && plan.woodBands?.length && !opMarked(w, op) && !globalThis.__NO_SILL_BAND ? sillBandSpan(w, t0, t1, plan.woodBands) : null;
+			if (band) {
+				const closed = [
+					"bedroom",
+					"kids",
+					"study",
+					"japanese",
+					"toilet",
+					"bath",
+					"washroom"
+				];
+				const free = (t) => [1, -1].every((sg) => {
+					const r = roomAt({
+						x: w.a.x + w.u.x * t + w.n.x * sg * (w.d / 2 + 60),
+						y: w.a.y + w.u.y * t + w.n.y * sg * (w.d / 2 + 60)
+					});
+					return !r || !closed.includes(r.type);
+				});
+				[t0, t1] = longestSpan(band[0], band[1], free);
+				if (t1 - t0 < 600) continue;
+			}
 			if (isBlindBasementWindow(level, exterior, op)) {
 				const note = `${level}階: 柱と柱の間の、サッシの線の無い区間は、窓ではなく壁として読みました（地下の外壁。窓があるときは方眼の「窓」で足せます）`;
 				if (!warnings.includes(note)) warnings.push(note);
@@ -40251,6 +40865,27 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 					}
 					opOut = -inSign;
 				}
+			}
+			if (opOut == null && (!inRoom || !otherRoom) && unmarkedSet.has(op) && !globalThis.__NO_UNMARKED_SIDE_PROBE) for (const f of [
+				.25,
+				.75,
+				.1,
+				.9
+			]) {
+				const q = {
+					x: w.a.x + w.u.x * (t0 + (t1 - t0) * f),
+					y: w.a.y + w.u.y * (t0 + (t1 - t0) * f)
+				};
+				const ra = roomAt({
+					x: q.x + w.n.x * inSign * (w.d / 2 + 60),
+					y: q.y + w.n.y * inSign * (w.d / 2 + 60)
+				});
+				const rb = roomAt({
+					x: q.x - w.n.x * inSign * (w.d / 2 + 60),
+					y: q.y - w.n.y * inSign * (w.d / 2 + 60)
+				});
+				inRoom ??= ra;
+				otherRoom ??= rb;
 			}
 			const opExterior = opOut != null;
 			const width = t1 - t0;
@@ -40317,7 +40952,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 				if (op.kind === "door") kind = "door";
 				else if (op.kind === "window") kind = "sliding";
 				else kind = "open";
-				if (kind === "sliding" && unmarkedSet.has(op) && inRoom && otherRoom) kind = "open";
+				if (kind === "sliding" && (unmarkedSet.has(op) || band) && inRoom && otherRoom) kind = "open";
 				if (kind === "sliding" && plan.detail && op.kind === "window" && op.confidence <= .7 && width >= 1100 && !globalThis.__NO_DETAIL_SLIDE) kind = "open";
 				if (kind === "sliding" && !noteOpen && noteKind == null && usesMarks && plan.maskDrawn && op.confidence > .7 && op.inner != null && op.filledEnd && !opMarked(w, op) && !hasCrossTick(plan.segs, w.a, w.u, t0, t1) && inRoom && otherRoom && !globalThis.__NO_INTERIOR_WINDOWS) {
 					const glazable = (t) => INTERIOR_WINDOW_SIDES.includes(t);
@@ -40513,7 +41148,10 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 		return grid.get(x, y) === 0 || inFlightFill(s);
 	});
 	const stairMarks = plan.texts.filter((t) => parseStairMark(t.str) != null || /階段/.test(t.str));
-	const stairCands = detectStairs(nonWallSegs, plan.bbox);
+	const stairCands = splitWalledStairs(detectStairs(nonWallSegs, plan.bbox), nonWallSegs, (p) => {
+		const [x, y] = grid.cellOf(p);
+		return grid.get(x, y) === 1;
+	});
 	{
 		const tr = globalThis.__stairTrace;
 		if (tr) for (const t of stairMarks) tr.push(`${level}F mark "${t.str}" ${Math.round(t.x)},${Math.round(t.y)}`);
@@ -41113,6 +41751,17 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 				globalThis.__stairTrace?.push(`${level}F コの字（3 方回り）: 奥=${back} 奥の列=${midRun} 列の幅≒${ws.fw} 脇の列=${ws.sideEnd ?? "-"} 角=${ws.cornerSteps} 段 昇り口=${entry} 回り=${turn}${ws.flat ? "（脇の列なし）" : ""}${wideSteps ? ` 広い段=${wideSteps}${wideShape === "corner" ? "（角から 2 方向）" : ""}` : ""}${guardRail ? " 吹抜側=腰壁" : ""}`);
 			}
 		}
+		let flightWidth;
+		if (kindOut !== "l" && kindOut !== "uOpen") {
+			const cf = cornerFlight(c.runs ?? [], goesUp ? upMark : dnMark);
+			if (cf) {
+				kindOut = "l";
+				entry = cf.entry;
+				turn = cf.turn;
+				flightWidth = cf.flightWidth;
+				globalThis.__stairTrace?.push(`${level}F かね折れの 2 列: 昇り口=${entry} 回り=${turn} 列の幅=${flightWidth}`);
+			}
+		}
 		if (kindOut === "u" && turn == null && onAxis(entry) && !globalThis.__NO_UTURN_MARK_LANE) {
 			const first = uTurnFirstLane(r, entry, goesUp, upMark, dnMark);
 			if (first != null) {
@@ -41136,6 +41785,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 			goesUp,
 			...stepNote ? { steps: stepNote.n } : {},
 			...c.pitch ? { treadPitch: Math.round(c.pitch * 10) / 10 } : {},
+			...flightWidth ? { flightWidth } : {},
 			...midRun ? { midRun } : {},
 			...cornerSteps ? { cornerSteps } : {},
 			...wideSteps ? { wideSteps } : {},
@@ -41260,7 +41910,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 		* 階段の範囲の中の壁の升（折り返しの中壁・手すり・段の線を壁と読んだもの）は階段の一部。
 		* ほかの部屋・屋外との間の壁（8 升 = 160mm 以内に own 以外の区画がある）は入れない。範囲の升を carvedBox にも記す
 		*/
-		const stairInnerOf = (st, own) => {
+		const stairInnerOf = (st, own, keepOut = null) => {
 			const stairInner = new Uint8Array(grid.w * grid.h);
 			const [x0, y0] = grid.cellOf({
 				x: st.minX + res / 2,
@@ -41272,6 +41922,10 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 			});
 			for (let y = Math.max(0, y0); y <= Math.min(grid.h - 1, y1); y++) for (let x = Math.max(0, x0); x <= Math.min(grid.w - 1, x1); x++) {
 				const i = y * grid.w + x;
+				if (keepOut) {
+					const c = grid.centerOf(x, y);
+					if (c.x > keepOut.minX && c.x < keepOut.maxX && c.y > keepOut.minY && c.y < keepOut.maxY) continue;
+				}
 				carvedBox[i] = 1;
 				if (grid.data[i] !== 1) continue;
 				let foreign = false;
@@ -41460,6 +42114,67 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 			trace?.push(`${level}F 階段の区画: 昇り始めの段を階段に含めた（${taken.join("・")}）`);
 		};
 		const noFlight = !!globalThis.__NO_STAIR_FLIGHT;
+		if (plan.postMarks?.length) {
+			const sides = [];
+			for (const o of openings) {
+				if (o.kind !== "door" && o.kind !== "sliding" || (o.confidence ?? 1) < .7) continue;
+				const w = outWalls.find((x) => x.id === o.wallId);
+				if (!w) continue;
+				const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+				const u = {
+					x: (w.b.x - w.a.x) / L,
+					y: (w.b.y - w.a.y) / L
+				};
+				const c = {
+					x: w.a.x + u.x * ((o.t0 + o.t1) / 2),
+					y: w.a.y + u.y * ((o.t0 + o.t1) / 2)
+				};
+				const off = w.thickness / 2 + 150;
+				sides.push({
+					x: c.x - u.y * off,
+					y: c.y + u.x * off
+				}, {
+					x: c.x + u.y * off,
+					y: c.y - u.x * off
+				});
+			}
+			for (const [l, rm] of [...roomByLabel.entries()]) {
+				if (rm.type !== "storage" && rm.type !== "closet" || rm.inferred || rm.labeledTatami || rm.area < 2.6) continue;
+				const nm = acc.get(l)?.names;
+				if (nm?.length !== 1) continue;
+				const rest = restBeyondClosetFront(grid, labels, l, nm[0], plan.postMarks, sides);
+				if (!rest) continue;
+				const nl = sizes.length;
+				for (const i of rest) labels[i] = nl;
+				sizes.push(rest.length);
+				sizes[l] -= rest.length;
+				const tN = traceLabel(nl);
+				const t0 = traceLabel(l);
+				if (!tN || !t0) {
+					for (const i of rest) labels[i] = l;
+					sizes[l] += rest.length;
+					sizes[nl] = 0;
+					continue;
+				}
+				trace?.push(`${level}F 物入の前の面: ${rm.name}（${(rm.area / 1.62).toFixed(1)} 帖）→ ${rm.name}（${(t0.area / 1.62).toFixed(1)} 帖）＋ホール（${(tN.area / 1.62).toFixed(1)} 帖）`);
+				warnings.push(`${level}階 ${rm.name}: 向かい合う柱の位置を前の面として、手前の床（${(tN.area / 1.62).toFixed(1)} 帖）をホールに分けました。物入の戸は図面に描かれていません（要確認。違えば方眼で直せます）`);
+				rm.polygon = t0.poly;
+				rm.area = t0.area;
+				const hall = {
+					id: `F${level}-R${rooms.length + 1}`,
+					name: "ホール",
+					type: "hall",
+					polygon: tN.poly,
+					area: tN.area,
+					labelPos: insidePoint(nl) ?? tN.poly[0],
+					inferred: true
+				};
+				labelOfRoom.set(rooms.length, nl);
+				roomByLabel.set(nl, hall);
+				rooms.push(hall);
+			}
+		}
+		mergeInferredHalls(new Uint8Array(grid.w * grid.h));
 		for (const st of stairsNow) {
 			const boxM2 = (st.maxX - st.minX) * (st.maxY - st.minY) / 1e6;
 			if (boxM2 < 1.2 || boxM2 > 10) continue;
@@ -41487,7 +42202,10 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 			const l = [...count.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
 			if (!l) continue;
 			const rm = roomByLabel.get(l);
-			const a0 = acc.get(l);
+			const a0 = acc.get(l) ?? (rm?.type === "stairs" && !globalThis.__NO_STAIR_HALL_NAMED ? {
+				names: [],
+				others: []
+			} : void 0);
 			if (!rm || !a0) continue;
 			if (rm.type === "void" && level > 1 && !noFlight && !courtLabels.has(l)) {
 				const inBoxCells = (count.get(l) ?? 0) * 4;
@@ -41500,10 +42218,15 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 				}
 			}
 			if (OUTDOOR_TYPES.includes(rm.type) || rm.type === "void" || courtLabels.has(l)) continue;
-			const inBox = (p) => p.x > st.minX - 30 && p.x < st.maxX + 30 && p.y > st.minY - 30 && p.y < st.maxY + 30;
+			const quarter = st.kind === "l" && !globalThis.__NO_L_STAIR_QUARTER ? openQuarterOf(st, stairFootprint(st)) : null;
+			const inQuarter = (p) => !!quarter && p.x > quarter.minX && p.x < quarter.maxX && p.y > quarter.minY && p.y < quarter.maxY;
+			const keepOut = quarter && a0.names.some((n) => n.type !== "stairs" && n.type !== "void" && inQuarter(n)) ? quarter : null;
+			const inBox = (p) => p.x > st.minX - 30 && p.x < st.maxX + 30 && p.y > st.minY - 30 && p.y < st.maxY + 30 && !(keepOut && inQuarter(p));
 			const outNames = a0.names.filter((n) => n.type !== "stairs" && !inBox(n));
 			const outOthers = a0.names.length ? [] : a0.others.filter((o) => !inBox(o));
-			const hallToo = rm.type === "stairs" && !outNames.length && !outOthers.length && !a0.names.some((n) => /階段/.test(n.str)) && rm.area - boxM2 >= 3.3 && !globalThis.__NO_STAIR_HALL_SPLIT;
+			const namedInBox = rm.type === "stairs" && a0.names.length > 0 && a0.names.every((n) => n.str === "階段" && (inBox(n) || rm.area - boxM2 >= 4.5)) && !globalThis.__NO_STAIR_HALL_NAMED;
+			const hallToo = rm.type === "stairs" && !outNames.length && !outOthers.length && (namedInBox || !a0.names.some((n) => /階段/.test(n.str))) && rm.area - boxM2 >= (namedInBox ? 2.6 : 3.3) && !globalThis.__NO_STAIR_HALL_SPLIT;
+			const minRest = globalThis.__NO_STAIR_HALL_NAMED ? 1.5 : 1.2;
 			let restPoint = null;
 			if (!outNames.length && !outOthers.length && !hallToo && rm.type === "hall" && a0.names.some((n) => n.type === "hall" && inBox(n)) && !globalThis.__NO_STAIR_HALL_NAME_INSIDE) {
 				let sx = 0;
@@ -41519,7 +42242,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 					sy += c.y;
 					n++;
 				}
-				if (n * res * res / 1e6 >= 1.5) {
+				if (n * res * res / 1e6 >= minRest) {
 					let best = -1;
 					let bd = Infinity;
 					for (const i of outside) {
@@ -41599,7 +42322,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 					}
 					return all ? n / all : 0;
 				};
-				if (share(st) < .5) {
+				if (!keepOut && share(st) < .5) {
 					const leg = stairFootprint(st).map((q) => ({
 						q,
 						sh: share(q),
@@ -41614,7 +42337,9 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 					...outOthers,
 					...restPoint ? [restPoint] : []
 				],
-				mainPoint
+				mainPoint,
+				keepOut,
+				...restPoint ? { minRestM2: minRest } : {}
 			});
 			trace?.push(`${level}F 階段の区画: ${rm.name}（${(rm.area / 1.62).toFixed(1)} 帖） 範囲 ${Math.round(st.minX)},${Math.round(st.minY)}-${Math.round(st.maxX)},${Math.round(st.maxY)} 外の名前 ${[...outNames, ...outOthers].map((n) => `${n.str}@${Math.round(n.x)},${Math.round(n.y)}`).join(" ")} 全部の名前 ${a0.names.map((n) => `${n.str}:${n.type}@${Math.round(n.x)},${Math.round(n.y)}`).join(" ")} → ${carved ? "分ける" : "分けない"}`);
 			if (!carved) continue;
@@ -41625,9 +42350,10 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 			]);
 			{
 				const probe = traceLabel(l, null, null);
+				const legC = keepOut ? stairFootprint(st)[0] : st;
 				if (!probe || pointInPolygon({
-					x: (st.minX + st.maxX) / 2,
-					y: (st.minY + st.maxY) / 2
+					x: (legC.minX + legC.maxX) / 2,
+					y: (legC.minY + legC.maxY) / 2
 				}, probe.poly)) {
 					for (let i = 0; i < labels.length; i++) if (labels[i] !== l && affected.has(labels[i])) labels[i] = l;
 					for (const q of affected) if (q !== l) sizes[l] += sizes[q] ?? 0;
@@ -41637,7 +42363,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 				}
 			}
 			collectTexts(affected);
-			const stairInner = stairInnerOf(st, affected);
+			const stairInner = stairInnerOf(st, affected, keepOut);
 			const aS = acc.get(carved.stairLabel);
 			const isStairName = (n) => n.type === "stairs" || /階段/.test(n.str) && !/収納|物入|クローゼット|倉庫|トイレ/.test(n.str);
 			const stairNames = (aS?.names ?? []).filter(isStairName);
@@ -41693,6 +42419,11 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 						x: main.x,
 						y: main.y
 					};
+				}
+				if (hallToo && rm.type === "stairs") {
+					rm.name = "ホール";
+					rm.type = "hall";
+					rm.inferred = true;
 				}
 				rm.labeledTatami = a1.tatami;
 				delete rm.stairDir;
@@ -41817,6 +42548,86 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 			roomByLabel.set(nl, hall);
 			rooms.push(hall);
 			trace?.push(`${level}F 階段の口の前の床を分けた: ${rm.name}（${(before / 1.62).toFixed(1)} 帖）→ ${rm.name}（${(rm.area / 1.62).toFixed(1)} 帖）＋ホール（${(hall.area / 1.62).toFixed(1)} 帖）`);
+		}
+		mergeInferredHalls(carvedBox);
+	};
+	/**
+	* 名前の書かれていない通路・ホール（推定）が、となりのホールと、壁も戸も段も無しに 600mm 以上つながっていれば、ひと続きの同じホール。
+	* 帖数で部屋を分けた残り・階段を分けた残りが、線の無い所で別の「通路 1.0 帖?」「ホール?」になっていた。
+	* 線の無い所で 2 つに分かれた「階段」（コの字の階段の、段の列ごとの区画）も同じようにつなぐ。
+	* 元の動き（分けたまま）に戻す切り替え: globalThis.__NO_HALL_MERGE
+	*/
+	const mergeInferredHalls = (keepOff) => {
+		if (globalThis.__NO_HALL_MERGE) return;
+		for (let guard = 0; guard < 10; guard++) {
+			const halls = [...roomByLabel.entries()].filter(([l, r]) => (r.type === "hall" || r.type === "stairs" && r.name === "階段") && rooms.includes(r) && !courtLabels.has(l));
+			if (halls.length < 2) return;
+			const byL = new Map(halls);
+			const onWall = (i) => {
+				const c = grid.centerOf(i % grid.w, i / grid.w | 0);
+				return outWalls.some((w) => distPointSegment(c, w.a, w.b) <= w.thickness / 2 + 10);
+			};
+			const touch = /* @__PURE__ */ new Map();
+			for (let y = 0; y < grid.h; y++) for (let x = 0; x < grid.w; x++) {
+				const i = y * grid.w + x;
+				const a = labels[i];
+				if (!a || !byL.has(a)) continue;
+				for (const [step, room4] of [[1, grid.w - 1 - x], [grid.w, grid.h - 1 - y]]) {
+					const between = [];
+					for (let q = 1; q <= Math.min(8, room4); q++) {
+						const j = i + step * q;
+						const b = labels[j];
+						if (!b) {
+							between.push(j);
+							continue;
+						}
+						if (b !== a && byL.has(b) && !between.some(onWall)) {
+							const k = a < b ? `${a},${b}` : `${b},${a}`;
+							const t = touch.get(k) ?? {
+								n: 0,
+								between: []
+							};
+							t.n++;
+							t.between.push(...between);
+							touch.set(k, t);
+						}
+						break;
+					}
+				}
+			}
+			let done = false;
+			for (const [k, { n, between }] of [...touch.entries()].sort((p, q) => q[1].n - p[1].n)) {
+				const [la, lb] = k.split(",").map(Number);
+				const ra = byL.get(la);
+				const rb = byL.get(lb);
+				if (n * res < 600 || ra.type !== rb.type || ra.type === "hall" && !ra.inferred && !rb.inferred) continue;
+				const [keepL, goneL] = !ra.inferred || rb.inferred && ra.area >= rb.area ? [la, lb] : [lb, la];
+				const keep = byL.get(keepL);
+				const gone = byL.get(goneL);
+				const cells = [];
+				for (let i = 0; i < labels.length; i++) if (labels[i] === goneL) cells.push(i), labels[i] = keepL;
+				for (const i of between) labels[i] = keepL;
+				const t = traceLabel(keepL, null, keepOff);
+				if (!t || rooms.some((r) => r !== keep && r !== gone && pointInPolygon(r.labelPos, t.poly))) {
+					for (const i of cells) labels[i] = goneL;
+					for (const i of between) labels[i] = 0;
+					continue;
+				}
+				globalThis.__stairTrace?.push(`${level}F ひと続きの床をつないだ: ${keep.name}（${(keep.area / 1.62).toFixed(1)} 帖）＋${gone.name}（${(gone.area / 1.62).toFixed(1)} 帖）`);
+				keep.polygon = t.poly;
+				keep.area = t.area;
+				sizes[keepL] += cells.length + between.length;
+				sizes[goneL] = 0;
+				roomByLabel.delete(goneL);
+				const at = rooms.indexOf(gone);
+				rooms.splice(at, 1);
+				const moved = [...labelOfRoom.entries()].filter(([idx]) => idx !== at).map(([idx, l]) => [idx > at ? idx - 1 : idx, l]);
+				labelOfRoom.clear();
+				for (const [idx, l] of moved) labelOfRoom.set(idx, l);
+				done = true;
+				break;
+			}
+			if (!done) return;
 		}
 	};
 	if (!rooms.length) warnings.push(`${level}階: 部屋を検出できませんでした`);
@@ -42165,6 +42976,10 @@ function wallFillColors(fills, walls, labelPoints = []) {
 	}
 	const out = /* @__PURE__ */ new Set();
 	for (const [c, st] of stat) if (st.polys >= 5 && !st.room && st.on / st.n >= .6 && st.thin / st.polys >= .6) out.add(c);
+	if (!globalThis.__NO_WOOD_NOT_WALL) {
+		const solid = Math.max(0, ...[...out].filter((c) => !isWoodFillColor(c)).map((c) => stat.get(c).polys));
+		for (const c of [...out]) if (isWoodFillColor(c) && stat.get(c).polys <= solid) out.delete(c);
+	}
 	return out;
 }
 /**
@@ -42819,6 +43634,10 @@ function joinCornerStairs(floors, warnings) {
 		const upper = floors[i + 1];
 		for (const A of lower.stairs) {
 			const noFilled = !!globalThis.__NO_CORNER_JOIN_FILLED;
+			if (A.goesUp && A.kind === "l" && A.turn && !globalThis.__NO_CORNER_LEG_JOIN) {
+				extendCornerLeg(A, upper.stairs, lower.level);
+				continue;
+			}
 			const stubU = !noFilled && A.kind === "u" && !A.turn && Math.min(A.maxX - A.minX, A.maxY - A.minY) <= 1300 && Math.max(A.maxX - A.minX, A.maxY - A.minY) <= 2800;
 			if (!A.goesUp || A.kind !== "straight" && !stubU) continue;
 			const hA = horizOf(A);
@@ -42889,6 +43708,54 @@ function joinCornerStairs(floors, warnings) {
 				break;
 			}
 		}
+	}
+}
+var RIGHT_SIDE = {
+	n: "w",
+	s: "e",
+	w: "s",
+	e: "n"
+};
+var OPPOSITE_SIDE = {
+	n: "s",
+	s: "n",
+	e: "w",
+	w: "e"
+};
+/**
+* 下の階の図だけでかね折れ（昇り始めの列 → 角 → 切断線までの先の列）と読めた階段の、先の列の残り。
+* 上の階の図では、先の列だけが直階段として読める。先の列と同じ通り（列の幅の位置が 200 以内）で、曲がった先へ出る直階段なら、
+* 同じ階段の続きなので、降り口までを範囲にして両方の階を同じかね折れにする。元の動きに戻す切り替え: globalThis.__NO_CORNER_LEG_JOIN
+*/
+function extendCornerLeg(A, uppers, level) {
+	const topSide = A.turn === "right" ? RIGHT_SIDE[A.entry] : OPPOSITE_SIDE[RIGHT_SIDE[A.entry]];
+	const alongX = topSide === "e" || topSide === "w";
+	const fw = A.flightWidth ?? 910;
+	const lane = A.entry === "n" ? [A.maxY - fw, A.maxY] : A.entry === "s" ? [A.minY, A.minY + fw] : A.entry === "w" ? [A.maxX - fw, A.maxX] : [A.minX, A.minX + fw];
+	for (const B of uppers) {
+		if (B.goesUp || B.kind !== "straight" || B.entry !== topSide) continue;
+		const laneB = alongX ? [B.minY, B.maxY] : [B.minX, B.maxX];
+		if (Math.abs(laneB[0] - lane[0]) > 200 || Math.abs(laneB[1] - lane[1]) > 200) continue;
+		const far = topSide === "e" ? B.maxX - A.maxX : topSide === "w" ? A.minX - B.minX : topSide === "s" ? B.maxY - A.maxY : A.minY - B.minY;
+		const gap = topSide === "e" ? B.minX - A.maxX : topSide === "w" ? A.minX - B.maxX : topSide === "s" ? B.minY - A.maxY : A.minY - B.maxY;
+		if (far < -300 || far > 3e3 || gap > 300) continue;
+		if (far > 0) {
+			if (topSide === "e") A.maxX = B.maxX;
+			else if (topSide === "w") A.minX = B.minX;
+			else if (topSide === "s") A.maxY = B.maxY;
+			else A.minY = B.minY;
+		}
+		Object.assign(B, {
+			minX: A.minX,
+			minY: A.minY,
+			maxX: A.maxX,
+			maxY: A.maxY,
+			kind: "l",
+			turn: A.turn === "right" ? "left" : "right",
+			flightWidth: A.flightWidth
+		});
+		globalThis.__stairTrace?.push(`${level}F かね折れの先の列を上の階の図まで伸ばした: ${Math.round(A.minX)},${Math.round(A.minY)}-${Math.round(A.maxX)},${Math.round(A.maxY)}`);
+		return;
 	}
 }
 /** 折り返し階段の、昇る人から見た曲がる向き: 最初の列（lane = 幅の向きの範囲）が範囲のどちら側か（core/stairs.ts の stairFrame と同じ向き） */
@@ -45018,14 +45885,24 @@ function assembleModel(pages, name, warnings, opts = {}) {
 		}
 	}
 	if (floors.length >= 2 && !globalThis.__NO_TREE_COURT) {
+		const namedCourt = !globalThis.__NO_NAMED_COURT_ABOVE;
 		let courts = (treeCourtsOf.get(floors[0]) ?? []).filter((r) => floors[0].rooms.includes(r));
-		for (let k = 1; k < floors.length && courts.length; k++) {
+		for (let k = 1; k < floors.length; k++) {
+			if (namedCourt) {
+				for (const r of floors[k - 1].rooms) if (r.name === "中庭" && r.type === "balcony" && !r.inferred && r.area >= 3 && !courts.includes(r)) courts.push(r);
+			}
+			if (!courts.length) continue;
 			const f = floors[k];
+			const texts = planOf.get(f)?.texts ?? [];
+			const unnamedVoid = (r) => namedCourt && r.type === "void" && !texts.some((t) => /吹抜|吹き抜/.test(t.str) && pointInPolygon({
+				x: t.x,
+				y: t.y
+			}, r.polygon));
 			const pts = [];
 			const next = [];
 			for (const c of courts) {
 				const pt = interiorPoint(c.polygon);
-				if (f.rooms.find((r) => (r.name === "室" || r.inferred) && pointInPolygon(pt, r.polygon) && r.area > c.area * .6 && r.area < c.area * 1.6)) {
+				if (f.rooms.find((r) => (r.name === "室" || r.inferred || unnamedVoid(r)) && pointInPolygon(pt, r.polygon) && r.area > c.area * .6 && r.area < c.area * 1.6)) {
 					pts.push(pt);
 					next.push(c);
 				} else if (!f.outline.some((l) => pointInPolygon(pt, l))) next.push(c);
@@ -45039,7 +45916,7 @@ function assembleModel(pages, name, warnings, opts = {}) {
 				nf.elevation = f.elevation;
 				planOf.set(nf, p);
 				floors[k] = nf;
-				warnings.push(`${f.level}階: 下の階の庭（木の記号のある区画）の上にある室名の無い区画 ${pts.length} か所を、床の無い屋外として読みました。部屋があるときは、方眼で部屋を足してください`);
+				warnings.push(`${f.level}階: 下の階の庭（木の記号のある区画・「中庭」）の上にある室名の無い区画 ${pts.length} か所を、床の無い屋外として読みました。部屋があるときは、方眼で部屋を足してください`);
 			}
 			courts = next;
 		}

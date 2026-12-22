@@ -118,4 +118,23 @@ describe('ensureOpenings', () => {
     const notes2 = ensureOpenings(walls2, ops2, [ent, hall2, hall1, store], 1);
     expect(notes2.some((t) => /上がり框の位置に開口/.test(t))).toBe(true);
   });
+
+  it('中庭から入る玄関: 中庭に面した開き戸が玄関ドア。別の壁に玄関ドアを足さない', () => {
+    // 中庭 (0..3640) | 玄関 (3640..5005, 0..1365)。玄関の上は外
+    const mk = () => {
+      const walls = [wall(3640, 0, 3640, 1365, true), wall(3640, 0, 5005, 0, true), wall(5005, 0, 5005, 1365), wall(3640, 1365, 5005, 1365)];
+      const rooms = [room('中庭', 'balcony', rect(0, 0, 3640, 5460)), room('玄関', 'entrance', rect(3640, 0, 5005, 1365))];
+      const openings: Opening[] = [{ id: 'd', wallId: walls[0].id, kind: 'door', t0: 200, t1: 1040, sill: 0, height: 2000 }];
+      ensureOpenings(walls, openings, rooms, 1);
+      return openings.filter((o) => o.kind === 'entrance');
+    };
+    expect(mk().map((o) => o.id)).toEqual(['d']);
+    const g = globalThis as { __NO_COURT_ENTRANCE?: boolean };
+    g.__NO_COURT_ENTRANCE = true;
+    try {
+      expect(mk().map((o) => o.id)).not.toEqual(['d']);
+    } finally {
+      delete g.__NO_COURT_ENTRANCE;
+    }
+  });
 });

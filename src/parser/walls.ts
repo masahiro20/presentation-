@@ -1210,6 +1210,40 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
 }
 
 /**
+ * 開口の区間（両端の先 40mm まで）の両面が、塗りの輪郭（1 本ずつは開口より短くてよい）で切れ目なく覆われているか。
+ * 直交する壁が取り付く所は、取り付く側の面だけ輪郭が壁の厚みぶん切れる: 片方の面の 200mm までの切れ目は、反対の面が続いていれば数えない
+ */
+function facesCovered(fills: Seg[], grp: AngleGroup, op: { o: number; d: number; t0: number; t1: number }): boolean {
+  const from = op.t0 - 40;
+  const to = op.t1 + 40;
+  const gapsOf = (face: number): [number, number][] => {
+    const ivs: [number, number][] = [];
+    for (const sg of fills) {
+      const oa = sg.a.x * grp.n.x + sg.a.y * grp.n.y - op.o - face;
+      const ob = sg.b.x * grp.n.x + sg.b.y * grp.n.y - op.o - face;
+      if (Math.abs(oa) > 15 || Math.abs(ob) > 15) continue;
+      const ta = sg.a.x * grp.u.x + sg.a.y * grp.u.y;
+      const tb = sg.b.x * grp.u.x + sg.b.y * grp.u.y;
+      ivs.push([Math.min(ta, tb), Math.max(ta, tb)]);
+    }
+    ivs.sort((a, b) => a[0] - b[0]);
+    const gaps: [number, number][] = [];
+    let cur = from;
+    for (const [a, b] of ivs) {
+      if (b <= cur) continue;
+      if (a >= to) break;
+      if (a > cur + 20) gaps.push([cur, a]);
+      cur = Math.max(cur, b);
+    }
+    if (cur < to) gaps.push([cur, to]);
+    return gaps;
+  };
+  const ga = gapsOf(op.d / 2);
+  const gb = gapsOf(-op.d / 2);
+  return [...ga, ...gb].every(([a, b]) => b - a <= 200) && ga.every(([a, b]) => gb.every(([c, d]) => d <= a || c >= b));
+}
+
+/**
  * 壁の色の塗りが、開口の区間をそのまま通り抜けている「窓」。
  *
  * 壁を 1 本の長い塗り（灰色の帯）で描き、その上に柱の四角と、柱と柱の間の壁の面の線を重ねた図面がある（地下の車庫の、土に面した壁）。
@@ -1230,6 +1264,9 @@ export function fillThroughWindows(groups: AngleGroup[], openings: DetectedOpeni
   };
   const fills = segs.filter((sg) => sg.source === 'fill' && dark(sg.color) && Math.hypot(sg.a.x - sg.b.x, sg.a.y - sg.b.y) >= 700);
   if (!fills.length) return [];
+  // 1 本の壁の塗りが、柱の四角の所で分かれて描かれている図面もある: 同じ面の上の塗りの輪郭をつないで見る（すき間は 20mm まで）
+  const chained = !(globalThis as { __NO_FILL_CHAIN?: boolean }).__NO_FILL_CHAIN;
+  const faceFills = chained ? segs.filter((sg) => sg.source === 'fill' && dark(sg.color) && Math.hypot(sg.a.x - sg.b.x, sg.a.y - sg.b.y) >= 40) : [];
   const out: DetectedOpening[] = [];
   for (const op of wins) {
     const grp = groups[op.g];
@@ -1257,6 +1294,7 @@ export function fillThroughWindows(groups: AngleGroup[], openings: DetectedOpeni
       }
     }
     if ([...sides.values()].some((v) => v.size === 2)) out.push(op);
+    else if (chained && op.t1 - op.t0 >= 600 && facesCovered(faceFills, grp, op)) out.push(op);
   }
   return out;
 }

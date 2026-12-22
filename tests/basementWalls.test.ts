@@ -41,6 +41,19 @@ describe('壁の色の塗りが通り抜けている「窓」', () => {
     // 戸・引戸の開口は見ない
     expect(fillThroughWindows(groups, [{ ...win(2000, 3700), kind: 'door' }], through)).toEqual([]);
   });
+  it('塗りが柱の所で分かれていても、つないで切れ目が無ければ窓ではない。すき間があれば窓のまま', () => {
+    const parts = [...fillSegs(rect(0, -T / 2, 2500, T / 2)), ...fillSegs(rect(2500, -T / 2, 2606, T / 2), '#c0c0c0'), ...fillSegs(rect(2606, -T / 2, 10000, T / 2))];
+    const op = win(2000, 3700);
+    expect(fillThroughWindows(groups, [op], parts)).toEqual([op]);
+    G.__NO_FILL_CHAIN = true;
+    expect(fillThroughWindows(groups, [op], parts)).toEqual([]);
+    delete G.__NO_FILL_CHAIN;
+    const gap = [...fillSegs(rect(0, -T / 2, 2500, T / 2)), ...fillSegs(rect(2900, -T / 2, 10000, T / 2))];
+    expect(fillThroughWindows(groups, [op], gap)).toEqual([]);
+    // 直交する壁が下から取り付く所（下の面の輪郭だけ 120mm 切れる）は、切れ目に数えない
+    const tee = [...fillSegs([P(0, -T / 2), P(10000, -T / 2), P(10000, T / 2), P(2660, T / 2), P(2660, 900), P(2540, 900), P(2540, T / 2), P(0, T / 2)])];
+    expect(fillThroughWindows(groups, [op], tee)).toEqual([op]);
+  });
   it('決まりを切ると何も返さない', () => {
     G.__NO_FILL_THROUGH = true;
     expect(fillThroughWindows(groups, [win(2000, 3700)], fillSegs(rect(0, -T / 2, 10000, T / 2)))).toEqual([]);

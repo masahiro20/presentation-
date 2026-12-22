@@ -164,12 +164,14 @@ export function ensureOpenings(walls: Wall[], openings: Opening[], rooms: Room[]
       if (mine.some((s) => openings.some((o) => o.wallId === s.wall.id && o.kind === 'entrance' && o.t1 > s.t0 && o.t0 < s.t1))) continue;
       // 外・ポーチ・ビルトインガレージに面した区間に戸（開き戸・引戸）が読めていれば、それが玄関の戸。
       // 外・ポーチに面した開き戸は玄関ドアに（引戸の玄関はそのまま。ガレージから入る玄関はガレージとの戸が出入口）
+      // 中庭・テラス・デッキに面した戸も玄関の戸（中庭から入る離れの玄関）。元に戻す切り替え: globalThis.__NO_COURT_ENTRANCE
+      const court = (o: Room | null) => !!o && !(globalThis as { __NO_COURT_ENTRANCE?: boolean }).__NO_COURT_ENTRANCE && (o.type === 'balcony' || o.type === 'terrace' || o.type === 'deck');
       const existing = mine
         .map((s) => ({ s, o: other(s, e), door: openings.find((op) => op.wallId === s.wall.id && (op.kind === 'door' || op.kind === 'sliding') && op.t1 > s.t0 + 50 && op.t0 < s.t1 - 50) }))
-        .find(({ o, door }) => !!door && (!o || o.type === 'porch' || o.type === 'carport' || (o.type === 'garage' && (!o.garageKind || o.garageKind === 'builtin'))));
+        .find(({ o, door }) => !!door && (!o || o.type === 'porch' || o.type === 'carport' || court(o) || (o.type === 'garage' && (!o.garageKind || o.garageKind === 'builtin'))));
       if (existing) {
         const { o, door } = existing;
-        if (door!.kind === 'door' && (!o || o.type === 'porch' || o.type === 'carport')) {
+        if (door!.kind === 'door' && (!o || o.type === 'porch' || o.type === 'carport' || court(o))) {
           door!.kind = 'entrance';
           door!.height = Math.max(door!.height, 2200);
           delete door!.service;

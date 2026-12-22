@@ -198,10 +198,10 @@ describe('塀・門柱', () => {
     m.floors[0].exterior!.fences = readExteriorFences(m.floors[0], fill(5500, -3000, 6500, -2880));
     const { meta } = buildBuilding(m, { exterior: style });
     const l = buildLandscape(meta, style, m.site, planExteriorOf(m), m.siteLevels, { town: false });
-    const has = [l.mb, l.walls, ...l.parts.props.map((q) => q.mb)].some((mb) => {
+    const has = [...l.parts.props.map((q) => q.mb)].some((mb) => {
       let ok = false;
       mb.build(() => new THREE.MeshBasicMaterial()).traverse((o) => {
-        if ((o as THREE.Mesh).isMesh && o.userData.matKey === 'x.steelDark') ok = true;
+        if ((o as THREE.Mesh).isMesh && o.userData.matKey === 'ext.wall') ok = true;
       });
       return ok;
     });

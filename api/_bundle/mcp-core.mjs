@@ -60955,7 +60955,7 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 		const a = V(w.a.x, 0, w.a.z);
 		const c = V(w.b.x, 0, w.b.z);
 		const h = w.kind === "post" ? 1.4 : DRAWN_FENCE_H;
-		propAt(a, c, 0, h).box(w.kind === "post" ? "x.steelDark" : "ext.wall", a.clone().add(c).multiplyScalar(.5), c.clone().sub(a).normalize(), a.distanceTo(c), h, w.t);
+		propAt(a, c, 0, h).box("ext.wall", a.clone().add(c).multiplyScalar(.5), c.clone().sub(a).normalize(), a.distanceTo(c), h, w.t);
 		fences.push({
 			a,
 			b: c,

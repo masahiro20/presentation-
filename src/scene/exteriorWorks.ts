@@ -297,8 +297,8 @@ export function buildPlanCar(mb: MeshBuilder, c: THREE.Vector3, dir: THREE.Vecto
   const W = 1.76;
   const H = 1.5;
   const d = dir.clone().setY(0).normalize();
-  mb.roundedBox(PLAN_CAR_KEY, c.clone().setY(c.y + 0.22), d, L, 0.62, W, 0.14, 2);
-  mb.roundedBox(PLAN_CAR_KEY, c.clone().addScaledVector(d, -L * 0.06).setY(c.y + 0.8), d, L * 0.56, H - 0.84, W - 0.1, 0.16, 2);
+  mb.roundedBox(PLAN_CAR_KEY, c.clone().setY(c.y + 0.22), d, L, 0.62, W, 0.14, 1);
+  mb.roundedBox(PLAN_CAR_KEY, c.clone().addScaledVector(d, -L * 0.06).setY(c.y + 0.8), d, L * 0.56, H - 0.84, W - 0.1, 0.16, 1);
   mb.box('x.carGlass', c.clone().addScaledVector(d, -L * 0.06).setY(c.y + 0.9), d, L * 0.58, H - 1.12, W - 0.16);
   const side = V(d.z, 0, -d.x);
   for (const du of [-L * 0.31, L * 0.31]) for (const dv of [-W / 2 + 0.1, W / 2 - 0.1]) mb.box('x.tire', c.clone().addScaledVector(d, du).addScaledVector(side, dv).setY(c.y), d, 0.62, 0.62, 0.2);

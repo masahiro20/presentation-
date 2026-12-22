@@ -15100,6 +15100,13 @@ function reconcileBeforeFurniture(rooms, walls, openings, level) {
 //#region src/parser/readingScore.ts
 /** 読み取りミスの疑いとして点数に入れる木造チェックの項目（設計の注意は入れない） */
 var WALL_IDS = /^(stub|dup|merged|jog|narrow|ub|wc|door|offgrid)-\d/;
+var SHORT_DETAIL = [
+	[/^narrow-/, "壁が図面とずれていて狭くなっていないか見てください。図面でもこの幅なら「図面どおり」を押してください"],
+	[/^nowin-/, "図面に窓があれば、方眼の「窓」で置いてください。図面にも窓が無ければ「図面どおり」を押してください"],
+	[/^jog-/, "外まわりの壁が図面とずれていないか見てください。図面でも出入りしていれば「図面どおり」を押してください"],
+	[/^offgrid-/, "壁の端が図面と同じ所で止まっているか見てください。腰壁や造作の壁なら、このままで合っています"],
+	[/^live-reach-/, "図面にある戸が抜けていないか見て、方眼でその壁に戸を置いてください"]
+];
 /** 「図面どおり」と確認した所の記録（model.confirmed）のキー。見出しに数字が入っているので、直して数字が変われば、また出る */
 var okKey = (title) => `ok:${title}`;
 var r1$1 = (v) => Math.round(v * 10) / 10;
@@ -15568,6 +15575,10 @@ function compute(model, issues, legacy) {
 	}
 	const seen = /* @__PURE__ */ new Set();
 	const uniq = fixes.filter((f) => seen.has(f.title) ? false : (seen.add(f.title), true));
+	if (!legacy) for (const f of uniq) {
+		const short = f.issue && SHORT_DETAIL.find(([re]) => re.test(f.issue.id));
+		if (short) f.detail = short[1];
+	}
 	const isOk = (f) => !legacy && f.topic !== "floor" && !!model.confirmed?.[okKey(f.key ?? f.title)];
 	const settled = uniq.filter(isOk);
 	const open = uniq.filter((f) => !isOk(f));

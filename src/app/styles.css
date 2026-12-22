@@ -216,20 +216,41 @@ body.side-hidden .side { border-left: 0; }
 .sun-top-l { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
 .sun-top .view-tools, .sun-top .sun-badge { position: static; }
 .sun-top .sun-badge { flex: none; }
+/* 操作の列（回転・移動…）は、札と時刻の帯の間に収める */
+.stage:has(.sun-top) .nav-tools { gap: 0; top: calc(50% - 21px); }
 @media (max-width: 900px) {
-  /* 札は日付と太陽の高さの 2 行だけ（日の出・日の入は横の欄にもある） */
-  .sun-top .sun-badge { min-width: 0; padding: 7px 11px; font-size: 13px; }
+  /* タブレットの縦・スマホ: 札は日付と太陽の高さだけ（日の出・日の入は横の欄にもある）。視点のボタンは、横に送る 1 段にまとめる */
+  .sun-top { flex-direction: column-reverse; align-items: stretch; gap: 6px; }
+  .sun-top .sun-badge { align-self: flex-start; min-width: 0; padding: 4px 10px; font-size: 13px; }
+  .sun-top .sun-badge div { display: inline; margin-right: 8px; }
   .sun-top .sun-badge div:nth-child(n + 3) { display: none; }
+  .sun-top .sun-badge b { font-size: 14px; }
+  .sun-top-l { flex-direction: row; gap: 6px; overflow-x: auto; scrollbar-width: none; pointer-events: auto; }
+  .sun-top .view-tools { flex: none; flex-wrap: nowrap; align-items: center; box-shadow: none; }
+  .sun-top .view-tools .btn { padding: 9px 11px; white-space: nowrap; }
+  /* 日照で使わない道具（家具・外構・窓・戸・仕上げ・目線）は出さない。パースの画面にある */
+  .stage:has(.sun-top) .nav-tools > :not([data-nav]) { display: none; }
 }
 @media (max-width: 620px) {
-  /* スマホ: 札を上に 1 段、視点のボタンは横に送る 1 段ずつ（建物が隠れないように） */
-  .sun-top { flex-direction: column-reverse; align-items: stretch; gap: 6px; top: 8px; left: 8px; right: 8px; }
-  .sun-top .sun-badge { align-self: flex-start; padding: 4px 10px; }
-  .sun-top .sun-badge div { display: inline; margin-right: 8px; }
-  .sun-top .sun-badge b { font-size: 14px; }
-  .sun-top-l { gap: 6px; align-items: stretch; }
-  .sun-top .view-tools { flex-wrap: nowrap; overflow-x: auto; max-width: max-content; scrollbar-width: none; }
-  .sun-top .view-tools > * { flex: none; }
+  .main:has(.sun-top) { grid-template-rows: 62vh 1fr; }
+  .sun-top { top: 6px; left: 8px; right: 8px; }
+  .stage:has(.sun-top) .nav-tools { top: auto; bottom: 132px; right: 8px; transform: none; }
+  .stage:has(.sun-top) .nav-tools > [data-nav=zoom] { display: none; }
+  .stage:has(.sun-top) .nav-btn { width: 48px; padding: 5px 0 4px; }
+  /* 建物の帯は 1 段に */
+  .stage .sunpl-bar { left: 8px; right: 8px; max-width: none; width: auto; }
+  .stage .sunpl-bar > .pbar-row { flex-wrap: nowrap; justify-content: space-between; }
+  .stage .sunpl-bar > .pbar-row .pbar-btn { padding: 12px 7px; font-size: 12.5px; }
+  .stage .sunpl-bar .pbar-now { padding: 4px 10px; gap: 2px 8px; }
+  .stage .sunpl-bar .pbar-now .pbar-say:not(:only-child) { font-size: 12px; }
+  .stage .sunpl-bar .pstrip { flex-wrap: nowrap; }
+  /* 時刻の帯は 2 段に（季節のボタンは横に送る） */
+  .stage:has(.sun-top) .overlay-bar { left: 8px; right: 8px; bottom: 8px; padding: 8px 10px; gap: 6px 10px; }
+  .stage:has(.sun-top) .overlay-bar .time { font-size: 24px; min-width: 62px; }
+  .stage:has(.sun-top) .overlay-bar .sub { font-size: 12px; }
+  .stage:has(.sun-top) .overlay-bar input[type=range] { min-width: 90px; }
+  .stage:has(.sun-top) .overlay-bar > .sun-chips { flex: 1 1 100%; min-width: 0; flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; }
+  .stage:has(.sun-top) .overlay-bar > .sun-chips > * { flex: none; }
 }
 
 /* 表紙（図面を読む前）: 夕景のパースを敷いた暗い舞台に、見出しと置き場、見本の格子。作業パネルは「設定」で出す */

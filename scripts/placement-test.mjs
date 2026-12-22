@@ -286,6 +286,7 @@ async function touchPart(name, viewport) {
   await page.waitForFunction(() => location.hash === '#model' && !document.querySelector('.modal-back'), null, { timeout: 180000 });
   await t.wait(2500);
   await t.shot(`${name}-plan`);
+  await page.evaluate(() => (document.querySelector('.steps').scrollLeft = 0));
   const st = await page.evaluate(() => [...document.querySelectorAll('.steps .step')].map((b) => { const r = b.getBoundingClientRect(); const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { w: Math.round(r.width), h: Math.round(r.height), hit: !!e && (e === b || b.contains(e)) && r.left >= 0 && r.right <= innerWidth }; }));
   ok(`${name}: 建設地・建物・日照の切り替えが全部見えて押せる`, st.length === 3 && st.every((x) => x.hit && x.w >= 60 && x.h >= 36), st);
   const cdp = await page.context().newCDPSession(page);

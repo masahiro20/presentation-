@@ -628,7 +628,7 @@ export const sunStep: Step = {
 
     // ---- ステージ: 時刻バー ----
     const playBtn = h('button', { class: 'play', title: '再生' }, '▶');
-    const chips = h('div', { style: 'display:flex;gap:6px;flex-wrap:wrap' });
+    const chips = h('div', { class: 'sun-chips', style: 'display:flex;gap:6px;flex-wrap:wrap' });
     const renderChips = () => {
       clear(chips);
       const today = new Date();

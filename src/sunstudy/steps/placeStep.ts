@@ -1211,9 +1211,9 @@ export const placeStep: StudyStep = {
       warn: (p) => overlapWarning(p, buildingExclusionEN(), siteEN()),
       right: 64,
       onState: () => {
-        if (map && map.plannedSelection !== placer.selected) map.setPlannedSelection(placer.selected);
-        // 1 棟置いたら置く道具は外す（置いた家を選んだので、そのまま動かせる）
+        // 1 棟置いたら置く道具は外す（置いた家を選んだので、そのまま動かせる）。道具が付いている間の地図は家を選べないので、選ぶより先に外す
         if (toolMode === 'place' && !placer.armed) armTool(null);
+        if (map && map.plannedSelection !== placer.selected) map.setPlannedSelection(placer.selected);
         refreshPlannedPanel();
         refreshHint();
         syncBar();

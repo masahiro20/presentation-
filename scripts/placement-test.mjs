@@ -220,6 +220,11 @@ async function mainPart() {
   const t = tools(page);
   await t.wait(6000);
   await t.shot('main-start');
+  const hidden = await page.evaluate(() => {
+    const r = [...document.querySelectorAll('.pbar')].find((x) => x.offsetWidth).getBoundingClientRect();
+    return [...document.querySelectorAll('.stage button')].filter((b) => !b.closest('.pbar') && b.offsetWidth).filter((b) => { const q = b.getBoundingClientRect(); return q.left < r.right && q.right > r.left && q.top < r.bottom && q.bottom > r.top; }).map((b) => b.textContent);
+  });
+  ok('本体: 帯がほかのボタンを隠さない', !hidden.length, hidden);
   const dbg = (f, ...a) => page.evaluate(([f2, a2]) => window.__sunDebug.planned[f2](...a2), [f, a]);
   const list = () => dbg('list');
   const cv = await page.evaluate(() => { const r = [...document.querySelectorAll('canvas')].find((c) => c.offsetWidth > 400).getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });

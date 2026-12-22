@@ -2175,6 +2175,7 @@ export const sunStep: Step = {
       sc,
       stage: ctx.stage,
       bottomBar: bar,
+      topTools: [views, sunInside!.el],
       lots: lotStore,
       lotsGroup: lotsG,
       plan: () => ({ northDeg: state.model!.northAngleDeg, e: state.site.offsetE, n: state.site.offsetN }),

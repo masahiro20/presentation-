@@ -27,6 +27,8 @@ export interface SunPlaceOptions {
   sc: SunContext;
   stage: HTMLElement;
   bottomBar: HTMLElement;
+  /** 左上の部品（視点・室内の日なた）。帯はいつもこの下に置く */
+  topTools: HTMLElement[];
   /** 敷地の隣に並べた区画（家のキー → 区画） */
   lots: LotStore;
   /** 区画の破線（動かしている間、写真と一緒に見せる） */
@@ -107,6 +109,8 @@ export class SunPlace {
     this.planOverlay = new PlaceOverlay({
       view: this.planView,
       onDragging: (k) => {
+        // 動かしている間の数字は建物の上に出る。帯の数字（動かす前の値）は薄くして読み間違えないように
+        this.strip.el.classList.toggle('dim', !!k);
         if (k) v.controls.enabled = false;
         else setTimeout(this.free, 0);
       },
@@ -146,6 +150,15 @@ export class SunPlace {
     this.bar.el.classList.add('sunpl-bar');
     stage.append(this.placer.overlay.el, this.planOverlay.el, this.bar.el);
     this.off.push(this.history.onChange(() => this.bar.refresh()));
+    const under = () => {
+      const y0 = stage.getBoundingClientRect().top;
+      const y = Math.max(14, ...o.topTools.filter((t) => t.offsetHeight).map((t) => t.getBoundingClientRect().bottom - y0 + 8));
+      this.bar.el.style.top = `${Math.round(y)}px`;
+    };
+    const ro = new ResizeObserver(under);
+    for (const t of [stage, ...o.topTools]) ro.observe(t);
+    this.off.push(() => ro.disconnect());
+    under();
     const follow = () => {
       this.placer.overlay.update();
       this.planOverlay.update();

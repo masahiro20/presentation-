@@ -88,6 +88,7 @@
 
 /* 計画の建物の向き・位置の数字 */
 .pstrip { display: flex; align-items: center; justify-content: center; gap: 4px 14px; flex-wrap: wrap; background: rgba(255, 255, 255, 0.96); box-shadow: var(--shadow); padding: 4px 10px; font-size: 13px; pointer-events: auto; }
+.pstrip.dim { opacity: 0.35; }
 .pstrip-g { display: inline-flex; align-items: center; gap: 4px; }
 .pstrip-k { color: var(--ink2); margin: 0 2px; }
 .pstrip .pbar-btn { padding: 8px 9px; }

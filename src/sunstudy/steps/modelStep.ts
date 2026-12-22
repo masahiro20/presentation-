@@ -723,7 +723,7 @@ export const modelStep: StudyStep = {
       toWorld: (e, n, y) => new THREE.Vector3(e, y, -n),
       fromWorld: (v) => ({ e: v.x, n: -v.z }),
     });
-    const overlay = new PlaceOverlay({ view });
+    const overlay = new PlaceOverlay({ view, onDragging: (k) => stage.querySelector('.pstrip')?.classList.toggle('dim', !!k) });
     /** 建物の箱。向きは幅の軸（図面の横）で持つので、回すつまみが建物の「北」の側に出る */
     const planBox = (p: PlacedModel): PlaceBox => {
       const c = p.pivot.getWorldPosition(new THREE.Vector3());

@@ -1,0 +1,101 @@
+/* 建物の配置（動かす・回す・大きさ・足す）: 日照だけの画面（地図・3D）と本体の日照で同じ見た目。
+   角は立てる（丸いのは回すつまみだけ）。色は紙色・チャコール・選んだ物の橙だけ */
+.plo { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 3; --sel: #e5531f; }
+.plo-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.plo-outline { fill: rgba(229, 83, 31, 0.1); stroke: var(--sel); stroke-width: 2; }
+.plo-stem { fill: none; stroke: var(--sel); stroke-width: 2; }
+.plo-ring { fill: none; stroke: var(--sel); stroke-width: 1.5; stroke-dasharray: 3 5; opacity: 0.8; }
+.plo-guide { fill: none; stroke: #1c1d1f; stroke-width: 2; }
+.plo-ghost { fill: rgba(229, 83, 31, 0.12); stroke: var(--sel); stroke-width: 1.8; stroke-dasharray: 6 4; }
+/* 見えるつまみは小さく、押せる範囲は大きく（::before が見た目） */
+.plo-knob, .plo-corner { position: absolute; left: 0; top: 0; width: 34px; height: 34px; padding: 0; border: 0; background: none; pointer-events: auto; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; display: grid; place-items: center; }
+.plo-knob { cursor: grab; color: var(--sel); }
+.plo-knob::before { content: ''; grid-area: 1 / 1; width: 30px; height: 30px; border-radius: 50%; background: #fff; border: 2px solid var(--sel); box-shadow: 0 2px 8px rgba(30, 25, 20, 0.25); }
+.plo-knob svg { grid-area: 1 / 1; width: 18px; height: 18px; position: relative; }
+.plo-knob.on { cursor: grabbing; color: #fff; }
+.plo-knob:hover::before { background: #fdf3ee; }
+.plo-knob.on::before { background: var(--sel); }
+.plo-corner { cursor: move; }
+.plo-corner::before { content: ''; width: 13px; height: 13px; background: #fff; border: 2px solid var(--sel); box-shadow: 0 1px 5px rgba(30, 25, 20, 0.3); }
+.plo-corner:hover::before, .plo-corner.on::before { background: var(--sel); }
+.plo-read { position: absolute; left: 0; top: 0; padding: 6px 12px; background: #1c1d1f; color: #fff; font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.plo-read.snap { background: var(--sel); }
+.plo-ghost-tag { background: rgba(255, 255, 255, 0.95); color: var(--ink); box-shadow: var(--shadow); }
+@media (any-pointer: coarse) {
+  .plo-knob, .plo-corner { width: 48px; height: 48px; }
+  .plo-knob::before { width: 38px; height: 38px; }
+  .plo-knob svg { width: 22px; height: 22px; }
+  .plo-corner::before { width: 18px; height: 18px; }
+}
+
+/* 選んだ家の欄 */
+.pcard { position: absolute; left: 0; top: 0; width: 268px; background: #fff; box-shadow: var(--shadow); z-index: 6; padding: 10px 12px 8px; font-size: 13.5px; pointer-events: auto; transition: opacity 0.12s; }
+.pcard.dim { opacity: 0.25; pointer-events: none; }
+.pcard-head { display: flex; align-items: center; gap: 4px; }
+.pcard-name { flex: 1; min-width: 0; border: 0; border-bottom: 1px solid transparent; background: none; padding: 3px 0; font-size: 15px; font-weight: 600; color: var(--ink); }
+.pcard-name:hover, .pcard-name:focus { border-bottom-color: var(--line2); outline: none; }
+.pcard-x { flex: none; border: 0; background: none; font-size: 20px; line-height: 1; padding: 6px 8px; margin-right: -8px; color: var(--ink2); }
+.pcard-where { color: var(--ink2); font-size: 12px; line-height: 1.5; min-height: 18px; margin-bottom: 6px; }
+.pcard-main { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; }
+.pcard-num { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; color: var(--ink2); font-size: 12.5px; white-space: nowrap; }
+.pcard-num.wide { grid-column: 1 / -1; }
+.pcard-num select { width: 74px; }
+.pcard-num.wide select { width: auto; flex: 1; margin-left: 12px; }
+.pcard-box { display: inline-flex; align-items: center; border: 1px solid var(--line2); background: #fff; padding-right: 6px; }
+.pcard-box:focus-within { border-color: var(--ink); }
+.pcard-box input { width: 54px; border: 0; background: none; padding: 6px 2px 6px 7px; font-size: 14px; color: var(--ink); font-variant-numeric: tabular-nums; outline: none; text-align: right; appearance: textfield; -moz-appearance: textfield; }
+.pcard-box input::-webkit-inner-spin-button { display: none; }
+.pcard-box i { font-style: normal; font-size: 12px; color: var(--ink3); min-width: 12px; }
+.pcard-box input:disabled { color: var(--ink3); }
+.pcard select { border: 1px solid var(--line2); background: #fff; padding: 6px 4px; font-size: 13px; color: var(--ink); min-width: 0; }
+.pcard-acts { display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 6px; margin-top: 10px; }
+.pcard-btn { border: 1px solid var(--line2); background: #fff; padding: 8px 4px; font-size: 13px; color: var(--ink); }
+.pcard-btn:hover { background: #f6f3ee; border-color: var(--ink3); }
+.pcard-more { margin-top: 6px; }
+.pcard-more summary { cursor: pointer; color: var(--ink2); font-size: 12.5px; padding: 6px 0; }
+.pcard-more .pcard-main { padding: 2px 0 6px; }
+.pcard.dock { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; }
+.pcard.dock .pcard-main { grid-template-columns: repeat(2, 1fr); }
+.pcard.dock .pcard-box input { width: 64px; }
+@media (any-pointer: coarse) {
+  .pcard { width: 300px; }
+  .pcard-x { padding: 10px 12px; }
+  .pcard-box input { padding-top: 10px; padding-bottom: 10px; font-size: 16px; }
+  .pcard select { padding: 10px 4px; font-size: 16px; }
+  .pcard-num select { width: 92px; }
+  .pcard-btn { padding: 12px 4px; }
+  .pcard-more summary { padding: 10px 0; }
+}
+
+/* 配置の帯（今していること・取り消し） */
+.pbar { display: inline-flex; flex-direction: column; align-items: stretch; background: rgba(255, 255, 255, 0.96); box-shadow: var(--shadow); pointer-events: auto; width: max-content; max-width: 100%; }
+.pbar-row { display: flex; align-items: stretch; flex-wrap: wrap; }
+.pbar-btn { border: 0; background: none; padding: 9px 13px; font-size: 13.5px; color: var(--ink); white-space: nowrap; display: inline-flex; align-items: center; }
+.pbar-btn:hover:not(:disabled) { background: #f3efe8; }
+.pbar-btn.on, .pbar-btn.on:hover { background: var(--ink); color: #fff; }
+.pbar-btn.off { color: var(--ink3); }
+.pbar-btn:disabled { color: #c9c6bf; cursor: default; }
+.pbar-btn.icon { padding: 9px 11px; }
+.pbar-gap { width: 1px; background: var(--line); margin: 6px 2px; }
+.pbar-now { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border-top: 1px solid var(--line); padding: 7px 13px; font-size: 13px; line-height: 1.5; color: var(--ink2); }
+.pbar-now select { border: 1px solid var(--line2); background: #fff; padding: 5px 6px; font-size: 13px; color: var(--ink); max-width: 100%; }
+.pbar-now .pbar-quit { text-decoration: underline; border: 0; background: none; color: var(--ink); padding: 4px 0; font-size: 13px; }
+@media (any-pointer: coarse) {
+  .pbar-btn { padding: 13px 15px; }
+  .pbar-btn.icon { padding: 13px 14px; }
+  .pbar-now select { padding: 10px 6px; font-size: 16px; }
+}
+
+/* 計画の建物の向き・位置の数字 */
+.pstrip { display: flex; align-items: center; justify-content: center; gap: 4px 14px; flex-wrap: wrap; background: rgba(255, 255, 255, 0.96); box-shadow: var(--shadow); padding: 4px 10px; font-size: 13px; pointer-events: auto; }
+.pstrip-g { display: inline-flex; align-items: center; gap: 4px; }
+.pstrip-k { color: var(--ink2); margin: 0 2px; }
+.pstrip .pbar-btn { padding: 8px 9px; }
+.pstrip-note { color: #c2410c; font-size: 12.5px; }
+.pstrip-note:empty { display: none; }
+@media (any-pointer: coarse) {
+  .pstrip .pbar-btn { padding: 13px 12px; }
+  .pstrip .pcard-box input { font-size: 16px; }
+}
+body.presenting .plo, body.presenting .pcard, body.presenting .pbar, body.presenting .pstrip { display: none; }
+@media print { .plo, .pcard, .pbar, .pstrip { display: none; } }

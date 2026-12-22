@@ -1,39 +1,30 @@
 // 日照ツール: 想定の家（未建築の隣家）を置く・直す画面（steps/plannedEdit.ts）の判定と操作
-//  - クリックの判定（3 px）・置く向き（敷地の輪郭の主な辺／計画の建物の向き → 東西に近い軸を棟に）・名前の連番
+//  - 置く向き（敷地の輪郭の主な辺／計画の建物の向き → 東西に近い軸を棟に）・名前の連番
 //  - 回転・複製（棟の向きに 幅 + 2 m）・形（プリセット）・屋根・高さ・入力欄の値の解釈・計画の建物と同じ形の箱
-//  - 重なりの判定と注意の文・ドラッグの移動量
+//  - 重なりの判定と注意の文
 //  - 操作はすべて 'neighbors' を 1 回だけ発火し、日照ステップの古い解析結果（日照時間マップ・日影図・測定点の結果・比較画像）が捨てられる
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PLANNED_EAVE_OVERHANG, houseFromPreset, plannedFootprint, type PlannedHouse } from '../src/sun/plannedHouse';
-import { on, plannedHouses, study, updatePlannedHouse } from '../src/sunstudy/state';
+import { on, placeHistory, plannedHouses, setNeighborsHidden, hiddenNeighbors, emit, study, updatePlannedHouse } from '../src/sunstudy/state';
 import {
-  PLANNED_CLICK_PX,
   PLANNED_DUP_GAP,
-  draggedCenter,
   duplicatePlanned,
-  duplicatePlannedHouse,
   eastWestAxis,
-  editPlannedField,
   heightPatch,
-  isClickMove,
-  movePlanned,
   nextPlannedLabel,
-  nudgePlanned,
-  overlapWarning,
   pitchPatch,
-  placePlanned,
   plannedFieldPatch,
   plannedHeightText,
   plannedPlacementRotation,
   plannedSizeText,
   presetOptionText,
   presetPatch,
-  ringsOverlap,
   roofPatch,
-  rotatePlanned,
   rotatedPatch,
   sameShapeHouse,
-} from '../src/sunstudy/steps/plannedEdit';
+} from '../src/sun/plannedFields';
+import { overlapWarning, plannedLots, plannedStore, rememberLot, ringsOverlap, studyShape } from '../src/sunstudy/plannedPlace';
+import { recordEdit } from '../src/sun/editHistory';
 // 日照ステップのモジュール（'neighbors' で古い解析結果を捨てる処理をモジュールの読み込み時に登録する）
 import '../src/sunstudy/steps/simStep';
 import { frameFromLocal } from '../src/sunstudy/types';
@@ -61,6 +52,7 @@ beforeEach(() => {
   study.neighborOverrides = {};
   study.plannedEnabled = true;
   study.results = { images: [] };
+  placeHistory.clear();
   events = 0;
   off = on('neighbors', () => events++);
 });
@@ -69,15 +61,7 @@ afterEach(() => {
   off = null;
 });
 
-describe('クリックの判定・名前・向き', () => {
-  it('押してから 3 px 以内で離せばクリック（回転・移動のドラッグでは置かない・選ばない）', () => {
-    expect(PLANNED_CLICK_PX).toBe(3);
-    expect(isClickMove({ x: 10, y: 10 }, { x: 10, y: 10 })).toBe(true);
-    expect(isClickMove({ x: 10, y: 10 }, { x: 13, y: 10 })).toBe(true);
-    expect(isClickMove({ x: 10, y: 10 }, { x: 12, y: 12 })).toBe(true);
-    expect(isClickMove({ x: 10, y: 10 }, { x: 13, y: 11 })).toBe(false);
-  });
-
+describe('名前・向き', () => {
   it('名前は「想定の家 N」の使われていない一番小さい番号', () => {
     expect(nextPlannedLabel([])).toBe('想定の家 1');
     expect(nextPlannedLabel(['想定の家 1', '想定の家 3', undefined, '南隣', ' 想定の家 2 '])).toBe('想定の家 4');
@@ -219,7 +203,7 @@ describe('形を変える', () => {
   });
 });
 
-describe('重なり・ドラッグ', () => {
+describe('重なり', () => {
   const sq = (e0: number, n0: number, s: number): EN[] => [
     { e: e0, n: n0 },
     { e: e0 + s, n: n0 },
@@ -249,10 +233,6 @@ describe('重なり・ドラッグ', () => {
     expect(overlapWarning(h, sq(30, 30, 4), sq(-20, 10, 40))).toBeNull();
     expect(overlapWarning(h, null, null)).toBeNull();
   });
-
-  it('ドラッグ: 掴んだ点の水平の動き（x = 東、z = 南）だけ中心を動かす（0.01 m に丸める）', () => {
-    expect(draggedCenter({ ce: 1, cn: 2 }, { x: 10, z: 10 }, { x: 13.456, z: 6 })).toEqual({ ce: 4.46, cn: 6 });
-  });
 });
 
 describe('操作は state を通す（\'neighbors\' を 1 回・古い解析結果を捨てる）', () => {
@@ -266,96 +246,125 @@ describe('操作は state を通す（\'neighbors\' を 1 回・古い解析結�
   };
   const resultsGone = () => !study.results.heatmapUrl && !study.results.diagramSvg && study.results.images.length === 0 && study.points.every((p) => !p.results);
 
-  it('置く: 名前の連番・敷地の輪郭に揃えた向き・\'neighbors\' 1 回・結果を捨てる', () => {
+  const put = (c: Parameters<typeof studyShape>[0], e: number, n: number) => {
+    const id = recordEdit(placeHistory, plannedStore, '足す', () => plannedStore.add({ label: nextPlannedLabel(plannedHouses().map((x) => x.planned.label)), ...studyShape(c)!.make({ e, n }) }));
+    return plannedHouses().find((x) => x.id === id)!;
+  };
+  const edit = (id: string, patch: Partial<PlannedHouse>, merge?: string) => recordEdit(placeHistory, plannedStore, '直す', () => plannedStore.update(id, patch), merge);
+
+  it('置く: 敷地の輪郭に揃えた向き・\'neighbors\' 1 回・結果を捨てる。見本の大きさ・向きと、置いた家が同じ', () => {
     fakeResults();
-    // 主な辺が 20° の敷地（ピンの南東）
+    // 主な辺が 20° の敷地
     study.sitePolygon = rotRect(0, 0, 15, 12, 20).map((p) => frameFromLocal(FRAME, p.e, p.n));
-    const a = placePlanned({ kind: 'preset', id: 'gable2' }, 3, -20);
-    expect(a).not.toBeNull();
+    const sh = studyShape('gable2')!;
+    const a = put('gable2', 3, -20);
     expect(events).toBe(1);
     expect(resultsGone()).toBe(true);
-    expect(a!.planned).toMatchObject({ ce: 3, cn: -20, preset: 'gable2', label: '想定の家 1', width: 9.1, roof: 'gable' });
-    expect(a!.planned.rotDeg).toBeCloseTo(110, 1);
-    const b = placePlanned({ kind: 'preset', id: 'flat3' }, 20, -20);
-    expect(b!.planned).toMatchObject({ preset: 'flat3', label: '想定の家 2', roof: 'flat' });
-    expect(events).toBe(2);
+    expect(a.planned).toMatchObject({ ce: 3, cn: -20, preset: 'gable2', label: '想定の家 1', width: sh.width, depth: sh.depth, ridgeHeight: sh.height, rotDeg: sh.rotDeg, roof: 'gable' });
+    expect(a.planned.rotDeg).toBeCloseTo(110, 1);
+    expect(put('flat3', 20, -20).planned).toMatchObject({ preset: 'flat3', label: '想定の家 2', roof: 'flat' });
     // 敷地が無く計画の建物も無ければ真東西
     study.sitePolygon = [];
-    expect(placePlanned({ kind: 'preset', id: 'hiraya' }, 0, 30)!.planned.rotDeg).toBe(90);
-    expect(plannedHouses().map((n) => n.planned.label)).toEqual(['想定の家 1', '想定の家 2', '想定の家 3']);
+    expect(put('hiraya', 0, 30).planned.rotDeg).toBe(90);
   });
 
-  it('計画の建物が無ければ「同じ形」は置かない（イベントなし）', () => {
-    expect(placePlanned({ kind: 'same' }, 0, -20)).toBeNull();
-    expect(events).toBe(0);
-    expect(plannedHouses()).toHaveLength(0);
+  it('計画の建物が無ければ「同じ大きさ」は置けない', () => {
+    expect(studyShape('same')).toBeNull();
   });
 
-  it('動かす・ずらす・回す・複製・入力欄: どれも 1 回だけ発火して結果を捨てる。変わらない・受け付けない値は発火しない', () => {
-    const a = placePlanned({ kind: 'preset', id: 'gable2' }, 0, -15)!;
-    const id = a.id;
+  it('直す: 1 回だけ発火して結果を捨てる。変わらなければ発火も記録もしない', () => {
+    const id = put('gable2', 0, -15).id;
     events = 0;
-
     fakeResults();
-    expect(movePlanned(id, 5.004, -16)).toBe(true);
+    expect(edit(id, { ce: 5, cn: -16 })).toBe(true);
     expect(events).toBe(1);
     expect(resultsGone()).toBe(true);
-    expect(plannedHouses()[0].planned).toMatchObject({ ce: 5, cn: -16 });
     expect(plannedHouses()[0].ring).toEqual(plannedFootprint(plannedHouses()[0].planned));
-    expect(movePlanned(id, 5, -16)).toBe(false);
+    const label = placeHistory.undoSeq;
+    expect(edit(id, { ce: 5, cn: -16 })).toBe(false);
     expect(events).toBe(1);
+    expect(placeHistory.undoSeq).toBe(label);
+  });
 
-    fakeResults();
-    expect(nudgePlanned(id, 0, 0.1)).toBe(true);
-    expect(plannedHouses()[0].planned.cn).toBeCloseTo(-15.9, 6);
-    expect(events).toBe(2);
-    expect(resultsGone()).toBe(true);
+  it('取り消し・やり直し: 足す・動かす・消すを順に戻せて、家の id も値も同じに戻る', () => {
+    const id = put('gable2', 0, -15).id;
+    const p0 = plannedStore.snapshot();
+    edit(id, { ce: 5 });
+    const p1 = plannedStore.snapshot();
+    recordEdit(placeHistory, plannedStore, '消す', () => plannedStore.remove(id));
+    expect(plannedHouses()).toHaveLength(0);
+    placeHistory.undo();
+    expect(plannedStore.snapshot()).toEqual(p1);
+    placeHistory.undo();
+    expect(plannedStore.snapshot()).toEqual(p0);
+    expect(plannedHouses()[0].ring).toEqual(plannedFootprint(plannedHouses()[0].planned));
+    placeHistory.undo();
+    expect(plannedHouses()).toHaveLength(0);
+    expect(placeHistory.canUndo).toBe(false);
+    placeHistory.redo();
+    placeHistory.redo();
+    expect(plannedStore.snapshot()).toEqual(p1);
+  });
 
-    fakeResults();
-    expect(rotatePlanned(id, 90)).toBe(true);
-    expect(plannedHouses()[0].planned.rotDeg).toBe(180);
-    expect(rotatePlanned(id, -90)).toBe(true);
-    expect(plannedHouses()[0].planned.rotDeg).toBe(90);
-    expect(events).toBe(4);
-    expect(resultsGone()).toBe(true);
+  it('区画つきの家: 家を動かしても区画は地面に残り、取り消しで家も区画も元の所に戻る', () => {
+    const id = put('gable2', 0, -15).id;
+    const lot = rotRect(0, -15, 14, 12, 0);
+    rememberLot(id, lot);
+    const abs = () => {
+      const c = plannedHouses()[0].planned;
+      return plannedLots.get(id)!.map((q) => ({ e: q.e + c.ce, n: q.n + c.cn }));
+    };
+    const close = (a: EN[], b: EN[]) => a.forEach((q, i) => (expect(q.e).toBeCloseTo(b[i].e, 6), expect(q.n).toBeCloseTo(b[i].n, 6)));
+    edit(id, { ce: 4, cn: -20 });
+    close(abs(), lot);
+    recordEdit(placeHistory, plannedStore, '消す', () => plannedStore.remove(id));
+    expect(plannedLots.has(id)).toBe(false);
+    placeHistory.undo();
+    close(abs(), lot);
+    placeHistory.undo();
+    close(abs(), lot);
+    expect(plannedHouses()[0].planned.ce).toBe(0);
+  });
 
-    fakeResults();
-    const d = duplicatePlannedHouse(id)!;
-    expect(events).toBe(5);
-    expect(resultsGone()).toBe(true);
-    expect(d.planned.label).toBe('想定の家 2');
-    expect(d.planned.ce).toBeCloseTo(5 + 9.1 + 2, 6);
-    expect(d.id).not.toBe(id);
+  it('矢印キーで続けて動かした分は 1 回で戻る', () => {
+    const id = put('gable2', 0, -15).id;
+    for (let i = 1; i <= 5; i++) edit(id, { ce: i / 10 }, 'nudge');
+    placeHistory.undo();
+    expect(plannedHouses()[0].planned.ce).toBe(0);
+  });
 
-    fakeResults();
-    expect(editPlannedField(id, 'width', '11')).toBe(true);
-    expect(events).toBe(6);
-    expect(resultsGone()).toBe(true);
-    expect(editPlannedField(id, 'width', '-1')).toBe(false);
-    expect(editPlannedField(id, 'width', '11')).toBe(false);
-    expect(editPlannedField(id, 'roof', 'gable')).toBe(false);
-    expect(editPlannedField('planned:none', 'width', '5')).toBe(false);
-    expect(events).toBe(6);
-    expect(editPlannedField(id, 'roof', 'flat')).toBe(true);
-    expect(plannedHouses()[0].planned).toMatchObject({ roof: 'flat', eaveHeight: 6, ridgeHeight: 6 });
-    expect(plannedHouses()[0].height).toBe(6);
-    expect(editPlannedField(id, 'preset', 'gable2')).toBe(true);
-    expect(plannedHouses()[0].planned).toMatchObject({ preset: 'gable2', roof: 'gable', width: 9.1, ridgeHeight: 8.5, ce: 5, rotDeg: 90, label: '想定の家 1' });
-    expect(editPlannedField(id, 'label', '南隣')).toBe(true);
-    expect(plannedHouses()[0].label).toBe('南隣');
-    expect(events).toBe(9);
+  it('建物を隠す・戻すも取り消せる。家を戻しても、その間に隠した記録は残る', () => {
+    study.neighbors.push({ id: 'n1', ring: rotRect(30, 0, 8, 8, 0), height: 6, source: 'osm', heightKind: 'estimated' });
+    const id = put('gable2', 0, -15).id;
+    edit(id, { ce: 3 });
+    setNeighborsHidden(['n1', id], true, { mode: 'view', reason: 'demolish' });
+    expect(hiddenNeighbors().map((n) => n.id).sort()).toEqual(['n1', id].sort());
+    placeHistory.undo();
+    expect(hiddenNeighbors()).toHaveLength(0);
+    placeHistory.redo();
+    expect(hiddenNeighbors()).toHaveLength(2);
+    expect(hiddenNeighbors().every((n) => n.hideMode === 'view')).toBe(true);
+  });
+
+  it('建設地（ピン）を動かしたら記録を捨てる（同じ所の作り直しでは残す）', () => {
+    emit('frame');
+    put('gable2', 0, -15);
+    emit('frame');
+    expect(placeHistory.canUndo).toBe(true);
+    study.frame = { ...FRAME, lat: FRAME.lat + 0.001 };
+    emit('frame');
+    expect(placeHistory.canUndo).toBe(false);
   });
 
   it('含めない間に動かしても state は変わり（一覧に残る）、含めると新しい位置で戻る', () => {
-    const a = placePlanned({ kind: 'preset', id: 'gable2' }, 0, -15)!;
+    const id = put('gable2', 0, -15).id;
     study.plannedEnabled = false;
     events = 0;
-    expect(movePlanned(a.id, 1, -15)).toBe(true);
+    expect(edit(id, { ce: 1 })).toBe(true);
     expect(events).toBe(1);
-    expect(plannedHouses()[0].planned.ce).toBe(1);
     // ring・height を直接変えられても中心・高さが追従する（ピンの移動など）
     plannedHouses()[0].ring = plannedHouses()[0].ring.map((p) => ({ e: p.e + 2, n: p.n }));
-    expect(updatePlannedHouse(a.id, { rotDeg: 0 })).toBe(true);
+    expect(updatePlannedHouse(id, { rotDeg: 0 })).toBe(true);
     expect(plannedHouses()[0].planned.ce).toBeCloseTo(3, 6);
   });
 });

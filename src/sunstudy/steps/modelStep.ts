@@ -17,7 +17,7 @@ import * as THREE from 'three';
 import { h, clear, toast, progressModal, section, field, segmented, modal, fold } from '../../app/dom';
 import { localDate, sunDirectionWorld, sunPosition } from '../../sun/solar';
 import type { StudyStep, StudyCtx } from '../shell';
-import { emit, study } from '../state';
+import { emit, placeHistory, study } from '../state';
 import { DEFAULT_PLACEMENT, UNIT_LABEL, bearingName, frameFromLocal } from '../types';
 import type { AlignmentPair, EN, ImportedModel, LengthUnit, UpAxis } from '../types';
 import { ALIGN_COLORS, MIN_PAIR_DIST_M, TWO_POINT_CANCEL_HINT, TWO_POINT_STEPS } from '../../sun/align';
@@ -361,6 +361,7 @@ export const modelStep: StudyStep = {
     const applyImported = (m: ImportedModel) => {
       cancelPick();
       study.model = m;
+      placeHistory.clear();
       study.placement = { ...DEFAULT_PLACEMENT, unit: m.guessedUnit, upAxis: m.guessedUp, hiddenObjects: m.objects.filter((o) => o.autoHidden).map((o) => o.name) };
       ui.follow = true;
       ui.designGL = 0;

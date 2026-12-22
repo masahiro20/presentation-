@@ -13,9 +13,9 @@
  * 敷地を細かく描く: 地図はズーム 22 まで（18 より先は写真を引き伸ばす）。輪郭を描く・編集する間は辺の長さ（m, 小数 2 桁）と面積を地図に出し、
  * サイドの「辺の長さ」で辺ごとの長さを数値で直せる（辺の終点を辺の向きに動かす）。「寸法で区画を作る」は間口 × 奥行・向きの長方形をピン
  * （輪郭があればその重心）を中心に作る。Ctrl+Z / Shift+Ctrl+Z で輪郭の変更を取り消し／やり直し。
- * 想定の家（未建築の隣家）: 「＋ 想定の家を置く」（地図をクリックした所に）、「隣の区画に想定の家」（敷地の辺の向こうに同じ形の区画を並べて中に置く）、
- * 「区画を描いて家を置く」。どれも state の addPlannedHouse / updatePlannedHouse / removePlannedHouse を通す。地図で選んでドラッグ・R で回転・
- * 小さな編集欄で寸法・高さ・屋根を直す。生成した区画は地図に破線で出す（この画面だけの表示。保存はしない）。
+ * 想定の家（未建築の隣家）: 「家を足す」（地図を押した所に）、「敷地の隣に並べる」（敷地の辺の向こうに同じ形の区画を並べて中に置く）、
+ * 「区画を描いて置く」。選ぶ・つまみ・数字の欄・取り消しは src/app/place/housePlacer.ts（日照の 3D と同じ）。
+ * 生成した区画は地図に破線で出す（この画面だけの表示。保存はしない）。
  */
 import { h, clear, toast, progressModal, section, segmented, field, fold } from '../../app/dom';
 import { geocode, PRECISION_LABEL, parseDegrees, parseLatLonFields, formatDeg, formatDms } from '../../sun/geo';
@@ -31,12 +31,9 @@ import {
   restoreAllNeighbors,
   getHideDefaults,
   plannedHouses,
-  addPlannedHouse,
-  updatePlannedHouse,
-  removePlannedHouse,
   clearPlannedHouses,
+  placeHistory,
   setPlannedEnabled,
-  type PlannedNeighbor,
 } from '../state';
 import { hideOptionsControl, hideToastText } from './neighborHide';
 import type { GeoFrame, LatLon, NeighborSource } from '../types';
@@ -44,13 +41,8 @@ import { frameFromLocal, frameToLocal } from '../types';
 import { MapPicker, MAP_LAYER_LABEL, MAX_ZOOM, MIN_ZOOM, bearingDeg, edgeLengthsM, formatLength, polygonAreaM2, polygonCentroid, rectangleLot, type MapLayer, type MapPlannedHouse } from '../map';
 import {
   DEFAULT_PLANNED_PRESET,
-  PLANNED_PRESETS,
-  ROOF_LABEL,
-  ROOF_TYPES,
-  houseFromPreset,
+  PLANNED_DEFAULT_LABEL,
   houseInLot,
-  isPlannedPresetId,
-  isRoofType,
   plannedFootprint,
   plannedLocalToEN,
   plannedPreset,
@@ -58,9 +50,13 @@ import {
   type EN,
   type PlannedHouse,
   type PlannedPresetId,
-  type RoofType,
 } from '../../sun/plannedHouse';
-import { dominantAngleDeg, polygonArea } from '../../sun/align';
+import { presetOf, nextPlannedLabel } from '../../sun/plannedFields';
+import { PlaceBar } from '../../app/place/bar';
+import { HousePlacer, SAY_SELECTED } from '../../app/place/housePlacer';
+import { lotPreset, overlapWarning, plannedLots, plannedStore, rememberLot, shapeSelect, studyShape, studySnapTargets } from '../plannedPlace';
+import { neighborWhere } from '../disclosure';
+import { polygonArea } from '../../sun/align';
 import { loadEnvironment, NEIGHBOR_RADIUS, siteExcludedCount } from '../environment';
 import { DEM_LABEL, gridStats, sampleHeight } from '../terrain';
 import { buildingEavesOutlineEN, buildingExclusionEN, buildingFootprintEN, buildingOutlineEN, currentPlaced, ensurePlacedData } from '../building';
@@ -93,13 +89,6 @@ let fetchedThisSession = false;
 let drawCount = 0;
 /** 周辺環境を取得（復元）したときのピン位置。ここから ENV_SHIFT_MAX_M 以上離れたら周辺環境を捨てる（ドラッグの積算） */
 let envOrigin: LatLon | null = null;
-/** 想定の家を置くときの形（最後に選んだもの。画面を移っても覚えておく） */
-let plannedPresetChoice: PlannedPresetId = DEFAULT_PLANNED_PRESET;
-/**
- * 想定の家と一緒に作った区画（家の中心からの東・北 m）。地図に破線で出すだけで保存はしない。
- * 家の中心からの相対で持つので、ピンを動かして家がずれても区画は家に付いていく（家を手で動かしたときは区画をその場に残す）
- */
-const plannedLots = new Map<string, EN[]>();
 
 const fmtDeg = formatDeg;
 const coordAddress = (p: LatLon) => `緯度 ${fmtDeg(p.lat)}, 経度 ${fmtDeg(p.lon)} 付近`;
@@ -130,19 +119,6 @@ export function coordClipboardText(p: LatLon): string {
 }
 /** 角度を [0, 360) に */
 const norm360 = (d: number) => ((d % 360) + 360) % 360;
-
-/**
- * 想定の家を置く向き（width の軸 = 棟の方位）: 敷地の輪郭があれば、その主な向き（辺の長さで重み付け）と直角の向きのうち東西に近い方
- * （棟を東西に通して南の面を長くとる一般的な配置）。輪郭が無ければ計画の建物と平行（headingDeg + 90）、建物も無ければ 90（棟が東西）
- */
-export function plannedRotationFor(siteEN: EN[] | null, headingDeg?: number | null): number {
-  if (siteEN && siteEN.length >= 3 && Math.abs(polygonArea(siteEN)) > 1e-6) {
-    const a = dominantAngleDeg(siteEN); // [0, 90)
-    return a >= 45 ? a : a + 90;
-  }
-  if (headingDeg != null && Number.isFinite(headingDeg)) return norm360(headingDeg + 90);
-  return 90;
-}
 
 /** 敷地の辺 i（site[i] → site[i+1]）が外周の辺か（敷地全体がその辺の直線の片側にある = 向こう側に区画を並べても敷地と重ならない） */
 export function isOuterEdge(site: EN[], i: number, tol = 0.05): boolean {
@@ -378,12 +354,6 @@ export const placeStep: StudyStep = {
     let pickOn = false;
     /** 地図に付けている道具: 想定の家を置く・隣の区画・区画を描く・前面の向き（2 点）。無ければ null */
     let toolMode: 'place' | 'edge' | 'lot' | 'front' | null = null;
-    /** 地図で選んでいる想定の家 */
-    let selPlanned: string | null = null;
-    /** 編集欄を作った家（選択が変わったら作り直す） */
-    let popFor: string | null = null;
-    /** 選んでいる家の足元（ピンからの東・北 m。編集欄の位置合わせ用） */
-    let selRing: EN[] | null = null;
     // 保存データから周辺環境が復元されている場合は、今のピン位置を取得位置として扱う
     if (study.env.loaded && study.frame && !envOrigin) envOrigin = { lat: study.frame.lat, lon: study.frame.lon };
     if (study.frame && study.frame.address && !isCoordAddress(study.frame.address)) anchor = { lat: study.frame.lat, lon: study.frame.lon, address: study.frame.address };
@@ -401,16 +371,7 @@ export const placeStep: StudyStep = {
     const zoomLevel = h('div', { class: 'map-zoom-level', title: '地図のズーム' });
     const zoom = h('div', { class: 'map-zoom' }, zoomInBtn, zoomLevel, zoomOutBtn);
     const overzoomNote = h('div', { class: 'map-overzoom', style: 'display:none' }, '18 より先は写真を引き伸ばしています（点は細かく置けます）');
-    // 選んだ想定の家の小さな編集欄（地図の上、家の横に浮かべる）
-    const plannedPop = h('div', { class: 'map-planned-pop', style: 'display:none' });
-    // 編集欄の入力中でも Esc で閉じる（地図の Esc は入力欄では効かないので）
-    plannedPop.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        selectPlanned(null);
-      }
-    });
-    root.append(toolbar, zoom, overzoomNote, status, attrib, hint, plannedPop);
+    root.append(toolbar, zoom, overzoomNote, status, attrib, hint);
 
     // 地図レイヤー
     const layerSeg = segmented<MapLayer>(
@@ -646,8 +607,8 @@ export const placeStep: StudyStep = {
     const polyInfo = h('div', { class: 'info-box' });
     const footprintHint = h('p', { class: 'hint', style: 'margin:4px 0 0;display:none' }, '地図上の建物: 濃い線 = 壁、薄い面 = 軒先（航空写真で見えるのは軒先です）');
     // 取り消し・やり直し（輪郭の変更。Ctrl+Z / Shift+Ctrl+Z でも）
-    const undoBtn = h('button', { class: 'btn sm ghost', title: '輪郭の変更を元に戻す（Ctrl+Z）', onclick: () => map?.undo() }, '↶ 元に戻す');
-    const redoBtn = h('button', { class: 'btn sm ghost', title: '元に戻した変更をやり直す（Shift+Ctrl+Z）', onclick: () => map?.redo() }, '↷ やり直す');
+    const undoBtn = h('button', { class: 'btn sm ghost', title: '輪郭の変更を元に戻す', onclick: () => map?.undo() }, '↶ 元に戻す');
+    const redoBtn = h('button', { class: 'btn sm ghost', title: '元に戻した輪郭の変更をやり直す', onclick: () => map?.redo() }, '↷ やり直す');
     // 辺の長さ（数値で直す）
     const edgeBox = h('div', { class: 'edge-box' });
     // 寸法で区画を作る（間口 × 奥行・向き）
@@ -683,19 +644,6 @@ export const placeStep: StudyStep = {
     side.appendChild(section('周辺環境の読み込み', envBox));
 
     // 想定の家（未建築の隣家）
-    const plannedSel = h(
-      'select',
-      {
-        class: 'planned-preset',
-        onchange: () => {
-          if (isPlannedPresetId(plannedSel.value)) plannedPresetChoice = plannedSel.value;
-          // 置いている途中なら、次に置く家の形（カーソルの下見）を変える。隣の区画・区画はクリックした時の形で置く
-          if (toolMode === 'place') armTool('place', false);
-          else refreshHint();
-        },
-      },
-      PLANNED_PRESETS.map((pr) => h('option', { value: pr.id, selected: pr.id === plannedPresetChoice }, `${pr.label} ${pr.width}×${pr.depth} m・最高 ${pr.ridgeHeight} m`)),
-    ) as HTMLSelectElement;
     const plannedPlaceBtn = h('button', { class: 'btn sm', onclick: () => armTool(toolMode === 'place' ? null : 'place') });
     const plannedEdgeBtn = h('button', { class: 'btn sm', onclick: () => armTool(toolMode === 'edge' ? null : 'edge') });
     const plannedLotBtn = h('button', { class: 'btn sm', onclick: () => armTool(toolMode === 'lot' ? null : 'lot') });
@@ -707,10 +655,12 @@ export const placeStep: StudyStep = {
       {
         class: 'btn sm ghost',
         onclick: () => {
-          const k = clearPlannedHouses();
-          plannedLots.clear();
-          if (k) toast(`想定の家 ${k} 棟を消しました`, 'ok');
-          refreshPlanned();
+          placer.select(null);
+          const k = placer.edit('想定の家をすべて消す', () => {
+            plannedLots.clear();
+            return clearPlannedHouses();
+          });
+          if (k) toast(`想定の家 ${k} 棟を消しました（取り消しで戻せます）`, 'ok');
         },
       },
       '想定の家をすべて消す',
@@ -719,8 +669,7 @@ export const placeStep: StudyStep = {
       fold(
         '想定の家（未建築の隣家）',
         { meta: '分譲地で隣がまだ空き地のとき', cls: 'planned-section' },
-        h('p', { class: 'hint', style: 'margin:0 0 6px' }, '隣の家が未建築のとき「建った想定」で仮の家を置きます。影・日照・日影図に入り、レポートに「想定」と出ます。地図で選んでドラッグ移動・R で回転、編集欄で寸法・屋根を直せます。'),
-        field('置く家の形', plannedSel),
+        h('p', { class: 'hint', style: 'margin:0 0 6px' }, '隣の家が未建築のとき「建った想定」で仮の家を置きます。影・日照・日影図に入り、レポートに「想定」と出ます。'),
         h('div', { class: 'btn-row planned-tools', style: 'margin:4px 0' }, plannedPlaceBtn, plannedEdgeBtn, plannedLotBtn),
         plannedRule,
         plannedList,
@@ -830,7 +779,8 @@ export const placeStep: StudyStep = {
 
     const hintText = (): string => {
       const mode = !!map?.polygonMode;
-      if (toolMode === 'place') return `地図をクリックした所に想定の家（${plannedPreset(plannedPresetChoice).label}）を置きます。続けて置けます。Esc で終了`;
+      // 家を足す・動かすの案内は左上の帯に出す
+      if (toolMode === 'place' || placer.selected) return '';
       if (toolMode === 'edge') return '敷地の輪郭の辺をクリックすると、その向こうに同じ形の区画（青の破線）と想定の家を置きます。Esc で終了';
       if (toolMode === 'lot') {
         const k = map?.lotPointCount ?? 0;
@@ -846,13 +796,13 @@ export const placeStep: StudyStep = {
         return drawCount >= 3
           ? `頂点 ${drawCount} 点。最初の点をクリックするか「描き終える（完了）」で輪郭を閉じます。右クリック／Backspace で 1 点戻す。Shift で直前の辺に直角・平行`
           : '敷地の角を順にクリックしてください（3 点以上）。頂点はドラッグで動かせます。Shift で直前の辺に直角・平行。細かく描くときは拡大（22 まで）';
-      if (selPlanned) return '想定の家: ドラッグで移動・R / Shift+R で 90° 回転・矢印キーで 0.1 m（Shift で 1 m）・Delete で削除。空いている所をクリックで選択を外します';
       if (!study.frame) return '地図をクリックすると建設地のピンを置けます。ドラッグで地図を動かし、ホイールで拡大・縮小';
       return 'ピンはドラッグで微調整できます。「航空写真」に切り替えると建物や敷地の形が見えます';
     };
     const refreshHint = () => {
       const t = hintText();
       if (hint.textContent !== t) hint.textContent = t;
+      hint.style.display = t ? '' : 'none';
     };
 
     const refreshPolyUI = () => {
@@ -1017,6 +967,7 @@ export const placeStep: StudyStep = {
     const refreshUndo = () => {
       undoBtn.disabled = !map?.canUndo;
       redoBtn.disabled = !map?.canRedo;
+      bar.refresh();
     };
 
     /** 辺の長さの一覧（閉じた輪郭）。辺の数が同じなら入力中でない欄の値だけ直す（入力欄を移っても位置を失わない） */
@@ -1105,21 +1056,15 @@ export const placeStep: StudyStep = {
       const pts = study.sitePolygon.map((p) => frameToLocal(f, p));
       return Math.abs(polygonArea(pts)) > 1e-6 ? pts : null;
     };
-    const presetChoice = (): PlannedPresetId => (isPlannedPresetId(plannedSel.value) ? plannedSel.value : plannedPresetChoice);
-    const findPlanned = (id: string | null): PlannedNeighbor | null => (id ? (plannedHouses().find((n) => n.id === id) ?? null) : null);
     const meanEN = (pts: EN[]): EN => pts.reduce((s, p) => ({ e: s.e + p.e / pts.length, n: s.n + p.n / pts.length }), { e: 0, n: 0 });
-    /** 区画を家の中心からの相対で覚える */
-    const rememberLot = (nb: PlannedNeighbor, lot: EN[]) => plannedLots.set(nb.id, lot.map((q) => ({ e: q.e - nb.planned.ce, n: q.n - nb.planned.cn })));
-
-    const TOOL_GUIDE: Record<'place' | 'edge' | 'lot' | 'front', () => string> = {
-      place: () => `地図をクリックした所に「${plannedPreset(plannedPresetChoice).label}」を置きます（続けて置けます・Esc で終了）。置いた家はクリックで選んでドラッグで移動、R で回転、Delete で削除できます`,
+    const TOOL_GUIDE: Record<'edge' | 'lot' | 'front', () => string> = {
       edge: () => '敷地の輪郭の辺をクリックすると、その向こうに敷地と同じ形の区画（青の破線）を並べ、中に想定の家を置きます（続けて別の辺も・Esc で終了）',
       lot: () => '区画の角を順にクリックし、最初の点をクリックか Enter で閉じると、その中に想定の家を置きます。道路側の辺から描き始めてください（その辺から 2 m 離します）。Esc で終了',
       front: () => '前面の道路（間口の辺）に沿って 2 点をクリックすると、その向きを「向き」に入れます（Esc でやめる）',
     };
 
-    /** 地図の道具を付ける／外す。guide = false なら案内のトーストを出さない（形を変えて付け直すとき） */
-    const armTool = (mode: 'place' | 'edge' | 'lot' | 'front' | null, guide = true) => {
+    /** 地図の道具を付ける／外す */
+    const armTool = (mode: 'place' | 'edge' | 'lot' | 'front' | null) => {
       if (!map) return;
       if (mode && !study.frame) {
         toast('先に地図でピンを置いてください', 'error');
@@ -1129,36 +1074,34 @@ export const placeStep: StudyStep = {
         toast('先に敷地の輪郭を描いてください（隣の区画は敷地と同じ形で並べます）', 'error', 6000);
         return;
       }
-      if (mode && selPlanned) selectPlanned(null);
+      if (mode) placer.select(null);
       toolMode = mode;
+      const shape = mode === 'place' ? studyShape() : null;
+      if (shape || placer.armed) placer.arm(shape);
       if (mode === 'place') {
-        const rot = plannedRotationFor(siteEN(), study.model ? study.placement.headingDeg : null);
-        const pr = plannedPreset(presetChoice());
         map.setTool({
           kind: 'point',
-          onPick: (p) => placePlannedAt(p, rot),
-          preview: (p) => {
+          onPick: (p) => {
             const f = study.frame;
-            if (!f) return null;
-            const q = frameToLocal(f, p);
-            return plannedFootprint({ ce: q.e, cn: q.n, rotDeg: rot, width: pr.width, depth: pr.depth });
+            if (f) placer.placeAt(frameToLocal(f, p));
           },
         });
       } else if (mode === 'edge') map.setTool({ kind: 'edge', onPick: (i) => plannedFromEdge(i) });
       else if (mode === 'lot') map.setTool({ kind: 'lot', onPick: (poly) => plannedFromLot(poly) });
       else if (mode === 'front') map.setTool({ kind: 'line', onPick: (a, b) => frontFromLine(a, b) });
       else map.setTool(null);
-      if (mode && guide) toast(TOOL_GUIDE[mode](), 'info', 8000);
+      if (mode && mode !== 'place') toast(TOOL_GUIDE[mode](), 'info', 8000);
       refreshAll();
     };
 
-    const placePlannedAt = (p: LatLon, rot: number) => {
-      const f = study.frame;
-      if (!f) return;
-      const q = frameToLocal(f, p);
-      const preset = presetChoice();
-      addPlannedHouse(houseFromPreset(preset, q.e, q.n, rot));
-      toast(`想定の家（${plannedPreset(preset).label}）を置きました。続けてクリックで置けます（Esc で終了）`, 'ok');
+    /** 区画つきの家を足す（1 回の取り消しで両方戻る） */
+    const addWithLot = (hse: Partial<PlannedHouse>, lot: EN[]) => {
+      placer.edit('想定の家を足す', () => {
+        const label = nextPlannedLabel(plannedHouses().map((n) => n.planned.label));
+        const id = plannedStore.add({ ...hse, label });
+        rememberLot(id, lot);
+      });
+      refreshPlanned();
     };
 
     const plannedFromEdge = (i: number) => {
@@ -1167,7 +1110,7 @@ export const placeStep: StudyStep = {
         toast('先に敷地の輪郭を描いてください', 'error');
         return;
       }
-      const r = neighborLotPlan(site, i, presetChoice());
+      const r = neighborLotPlan(site, i, lotPreset());
       if (r === 'concave') {
         toast('この辺は敷地の凹んだ所にあるため、向こうに区画を並べられません。外周の辺をクリックしてください', 'error', 6000);
         return;
@@ -1187,10 +1130,9 @@ export const placeStep: StudyStep = {
           return;
         }
       }
-      const nb = addPlannedHouse(r.house);
-      rememberLot(nb, r.lot);
-      refreshPlanned();
-      toast(`辺${i + 1} の向こうに区画（${Math.abs(polygonArea(r.lot)).toFixed(1)}㎡）と想定の家（${nb.planned.width.toFixed(1)}×${nb.planned.depth.toFixed(1)} m）を置きました`, 'ok');
+      const nb = r.house;
+      addWithLot(nb, r.lot);
+      toast(`辺${i + 1} の向こうに区画（${Math.abs(polygonArea(r.lot)).toFixed(1)}㎡）と想定の家（${nb.width.toFixed(1)}×${nb.depth.toFixed(1)} m）を置きました`, 'ok');
     };
 
     const plannedFromLot = (poly: LatLon[]) => {
@@ -1202,14 +1144,12 @@ export const placeStep: StudyStep = {
         toast('区画の面積が小さすぎます。描き直してください', 'error');
         return;
       }
-      const hse = houseInLot(lot, { preset: presetChoice(), frontEdgeIndex: 0 });
+      const hse = houseInLot(lot, { preset: lotPreset(), frontEdgeIndex: 0 });
       if (!hse) {
         toast('区画が小さく、想定の家（3 m × 3 m 以上）が入りませんでした', 'error', 6000);
         return;
       }
-      const nb = addPlannedHouse(hse);
-      rememberLot(nb, lot);
-      refreshPlanned();
+      addWithLot(hse, lot);
       toast(`区画（${area.toFixed(1)}㎡）の中に想定の家を置きました。続けて次の区画を描けます（Esc で終了）`, 'ok');
     };
 
@@ -1221,33 +1161,6 @@ export const placeStep: StudyStep = {
       toast(`前面の向きを ${brg}° にしました（「この寸法で区画を作る」で作ります）`, 'ok');
     };
 
-    const movePlanned = (id: string, dE: number, dN: number) => {
-      const n = findPlanned(id);
-      if (!n) return;
-      // 区画は地面に残す（家だけ動かす）
-      const rel = plannedLots.get(id);
-      if (rel) plannedLots.set(id, rel.map((q) => ({ e: q.e - dE, n: q.n - dN })));
-      if (!updatePlannedHouse(id, { ce: n.planned.ce + dE, cn: n.planned.cn + dN }) && rel) plannedLots.set(id, rel);
-    };
-    const rotatePlanned = (id: string, d: number) => {
-      const n = findPlanned(id);
-      if (n) updatePlannedHouse(id, { rotDeg: norm360(n.planned.rotDeg + d) });
-    };
-    const deletePlanned = (id: string) => {
-      if (!removePlannedHouse(id)) return;
-      plannedLots.delete(id);
-      if (selPlanned === id) selectPlanned(null);
-      toast('想定の家を削除しました', 'ok');
-    };
-
-    /** 想定の家を選ぶ（地図の強調と編集欄）。道具が付いている間は選べない */
-    const selectPlanned = (id: string | null) => {
-      map?.setPlannedSelection(id);
-      selPlanned = map ? map.plannedSelection : null;
-      buildPop();
-      refreshPlannedPanel();
-      refreshHint();
-    };
     /** 一覧の「地図で選ぶ」: 道具・モードを外して選び、画面の外なら地図をその家へ */
     const focusPlanned = (id: string) => {
       if (toolMode) armTool(null);
@@ -1257,8 +1170,8 @@ export const placeStep: StudyStep = {
         map.setPolygonMode(false);
       }
       if (map?.polygonEditMode) map.setPolygonEditMode(false);
-      selectPlanned(id);
-      const n = findPlanned(id);
+      placer.select(id);
+      const n = plannedHouses().find((x) => x.id === id);
       const f = study.frame;
       if (map && n && f) {
         const s = map.screenOf(n.planned.ce, n.planned.cn);
@@ -1269,151 +1182,106 @@ export const placeStep: StudyStep = {
       refreshAll();
     };
 
-    // 編集欄（選んだ家の横に浮かべる）
-    const popInputs: { inp: HTMLInputElement | HTMLSelectElement; get: (p: PlannedHouse) => string }[] = [];
-    const fmt = (v: number, d = 2) => String(Math.round(v * 10 ** d) / 10 ** d);
-    /** プリセットのままの形ならその id（寸法・高さ・屋根が同じ）。変えていれば '' */
-    const presetOf = (p: PlannedHouse): string => {
-      if (!p.preset) return '';
-      const pr = plannedPreset(p.preset);
-      const eq = (a: number, b: number) => Math.abs(a - b) < 1e-6;
-      return eq(pr.width, p.width) && eq(pr.depth, p.depth) && eq(pr.eaveHeight, p.eaveHeight) && eq(pr.ridgeHeight, p.ridgeHeight) && pr.roof === p.roof ? p.preset : '';
-    };
-    const syncPop = () => {
-      const n = findPlanned(popFor);
-      if (!n) return;
-      for (const { inp, get } of popInputs) if (document.activeElement !== inp) inp.value = get(n.planned);
-      const head = plannedPop.querySelector('.pp-name');
-      if (head) head.textContent = n.label ?? '想定の家';
-    };
-    const buildPop = () => {
-      clear(plannedPop);
-      popInputs.length = 0;
-      const n = findPlanned(selPlanned);
-      popFor = n ? n.id : null;
-      selRing = n ? n.ring.map((q) => ({ e: q.e, n: q.n })) : null;
-      if (!n) {
-        plannedPop.style.display = 'none';
-        return;
-      }
-      const id = n.id;
-      const cur = () => findPlanned(id)?.planned ?? null;
-      const upd = (patch: Partial<Omit<PlannedHouse, 'id'>>) => {
-        if (!updatePlannedHouse(id, patch)) syncPop();
-      };
-      const numField = (label: string, cls: string, step: string, get: (p: PlannedHouse) => string, set: (v: number, p: PlannedHouse) => void) => {
-        const inp = h('input', {
-          type: 'number',
-          class: cls,
-          step,
-          onchange: () => {
-            const v = parseFloat(inp.value);
-            const p = cur();
-            if (!p || !Number.isFinite(v)) {
-              syncPop();
-              return;
-            }
-            set(v, p);
-          },
-        }) as HTMLInputElement;
-        popInputs.push({ inp, get });
-        return field(label, inp);
-      };
-      const presetSel = h(
-        'select',
-        {
-          class: 'pp-preset',
-          onchange: () => {
-            const v = presetSel.value;
-            if (!isPlannedPresetId(v)) {
-              syncPop();
-              return;
-            }
-            const pr = plannedPreset(v);
-            upd({ preset: v, width: pr.width, depth: pr.depth, eaveHeight: pr.eaveHeight, ridgeHeight: pr.ridgeHeight, roof: pr.roof });
-          },
+    // 選ぶ・動かす・回す・大きさ・取り消し（日照の 3D と同じ操作）
+    const canvasEl = () => root.querySelector('canvas');
+    const placer = new HousePlacer({
+      view: {
+        host: root,
+        project: (p) => map?.screenOf(p.e, p.n) ?? null,
+        unproject: (x, y) => {
+          const c = canvasEl();
+          if (!map || !c || !study.frame) return null;
+          const r = c.getBoundingClientRect();
+          return frameToLocal(study.frame, map.latLonAt(x - r.left, y - r.top));
         },
-        h('option', { value: '' }, '（寸法を変えた形）'),
-        PLANNED_PRESETS.map((pr) => h('option', { value: pr.id }, pr.label)),
-      ) as HTMLSelectElement;
-      popInputs.push({ inp: presetSel, get: presetOf });
-      const roofSel = h(
-        'select',
-        {
-          class: 'pp-roof',
-          onchange: () => {
-            const p = cur();
-            const r = roofSel.value;
-            if (!p || !isRoofType(r)) return;
-            const patch: Partial<PlannedHouse> = { roof: r as RoofType };
-            // 陸屋根から勾配屋根に変えたときは棟を軒より上げる
-            if (r !== 'flat' && p.ridgeHeight - p.eaveHeight < 0.5) patch.ridgeHeight = p.eaveHeight + (r === 'shed' ? 2 : 2.5);
-            upd(patch);
-          },
-        },
-        ROOF_TYPES.map((r) => h('option', { value: r }, ROOF_LABEL[r])),
-      ) as HTMLSelectElement;
-      popInputs.push({ inp: roofSel, get: (p) => p.roof });
-      plannedPop.append(
-        h(
-          'div',
-          { class: 'pp-head' },
-          h('b', { class: 'pp-name' }, n.label ?? '想定の家'),
-          h('span', { class: 'pp-tag' }, '想定・未建築'),
-          h('button', { class: 'pp-close', title: '閉じる（Esc）', onclick: () => selectPlanned(null) }, '×'),
-        ),
-        field('プリセット', presetSel),
-        h(
-          'div',
-          { class: 'pp-grid' },
-          numField('幅 (m)', 'pp-w', '0.1', (p) => fmt(p.width), (v) => upd({ width: v })),
-          numField('奥行 (m)', 'pp-d', '0.1', (p) => fmt(p.depth), (v) => upd({ depth: v })),
-          numField('向き (°)', 'pp-rot', '1', (p) => fmt(p.rotDeg, 1), (v) => upd({ rotDeg: norm360(v) })),
-          numField('軒高 (m)', 'pp-eave', '0.1', (p) => fmt(p.eaveHeight), (v, p) => upd(p.roof === 'flat' ? { eaveHeight: v, ridgeHeight: v } : { eaveHeight: v, ridgeHeight: Math.max(v, p.ridgeHeight) })),
-          numField('最高高さ (m)', 'pp-ridge', '0.1', (p) => fmt(p.ridgeHeight), (v, p) => upd(p.roof === 'flat' ? { eaveHeight: v, ridgeHeight: v } : { ridgeHeight: v, eaveHeight: Math.min(p.eaveHeight, v) })),
-          field('屋根', roofSel),
-        ),
-        h(
-          'div',
-          { class: 'btn-row', style: 'margin:6px 0 0' },
-          h('button', { class: 'btn sm pp-rot90', title: '上から見て時計回りに 90°（R。Shift+R で反対回り）', onclick: () => rotatePlanned(id, 90) }, '↻ 90°'),
-          h('button', { class: 'btn sm ghost pp-del', title: 'この想定の家を消す（Delete）', onclick: () => deletePlanned(id) }, '削除'),
-        ),
-        h('p', { class: 'hint', style: 'margin:4px 0 0' }, 'ドラッグで移動・R / Shift+R で 90° 回転・矢印キーで 0.1 m（Shift で 1 m）・Delete で削除'),
-      );
-      plannedPop.style.display = '';
-      syncPop();
-      positionPop();
-    };
-    /** 編集欄を選んだ家の横へ（地図を描くたびに） */
-    const positionPop = () => {
-      if (!map || !selRing || plannedPop.style.display === 'none') return;
-      let minX = Infinity;
-      let maxX = -Infinity;
-      let minY = Infinity;
-      let maxY = -Infinity;
-      for (const q of selRing) {
-        const s = map.screenOf(q.e, q.n);
-        if (!s) return;
-        minX = Math.min(minX, s.x);
-        maxX = Math.max(maxX, s.x);
-        minY = Math.min(minY, s.y);
-        maxY = Math.max(maxY, s.y);
+      },
+      store: plannedStore,
+      history: placeHistory,
+      targets: studySnapTargets,
+      preview: (id, _before, box) => {
+        const hs = placer.house(id);
+        map?.setPlannedPreview(box && hs ? { id, ring: plannedFootprint(box), lines: plannedRoofLines({ ...hs, ...box }) } : null);
+      },
+      where: (id) => {
+        const n = plannedHouses().find((x) => x.id === id);
+        return n ? neighborWhere(n, study.model ? buildingFootprintEN() : null, { e: 0, n: 0 }).text : '';
+      },
+      warn: (p) => overlapWarning(p, buildingExclusionEN(), siteEN()),
+      right: 64,
+      onState: () => {
+        if (map && map.plannedSelection !== placer.selected) map.setPlannedSelection(placer.selected);
+        // 1 棟置いたら置く道具は外す（置いた家を選んだので、そのまま動かせる）
+        if (toolMode === 'place' && !placer.armed) armTool(null);
+        refreshPlannedPanel();
+        refreshHint();
+        syncBar();
+      },
+    });
+    /** 家の配置と輪郭の、新しい方を戻す・やり直す */
+    const stepHistory = (dir: 'undo' | 'redo') => {
+      const a = dir === 'undo' ? placeHistory.undoSeq : placeHistory.redoSeq;
+      const b = (dir === 'undo' ? map?.undoSeq : map?.redoSeq) ?? null;
+      if (a != null && (b == null || (dir === 'undo' ? a > b : a < b))) placer[dir]();
+      else if (b != null) {
+        placer.overlay.cancel();
+        map![dir]();
+        toast(dir === 'undo' ? '取り消しました: 敷地の輪郭' : 'やり直しました: 敷地の輪郭', 'ok');
       }
-      const W = root.clientWidth;
-      const H = root.clientHeight;
-      const pw = plannedPop.offsetWidth || 250;
-      const ph = plannedPop.offsetHeight || 280;
-      let x = maxX + 16;
-      if (x + pw > W - 64) x = minX - 16 - pw;
-      x = Math.max(8, Math.min(W - pw - 64, x));
-      let y = (minY + maxY) / 2 - ph / 2;
-      y = Math.max(60, Math.min(H - ph - 48, y));
-      const l = `${Math.round(x)}px`;
-      const t = `${Math.round(y)}px`;
-      if (plannedPop.style.left !== l) plannedPop.style.left = l;
-      if (plannedPop.style.top !== t) plannedPop.style.top = t;
     };
+    const shapeSel = shapeSelect(() => {
+      if (toolMode === 'place') armTool('place');
+    });
+    const barTool = (mode: 'edge' | 'lot', text: string) => h('button', { type: 'button', class: 'pbar-quit', onclick: () => armTool(mode) }, text);
+    const barEdge = barTool('edge', '敷地の隣に並べる');
+    const addExtra = h('span', { style: 'display:inline-flex;gap:10px;align-items:center;flex-wrap:wrap' }, shapeSel, barEdge, barTool('lot', '区画を描いて置く'), h('button', { type: 'button', class: 'pbar-quit', onclick: () => armTool(null) }, 'やめる'));
+    const quitExtra = h('button', { type: 'button', class: 'pbar-quit', onclick: () => (pickOn ? setPick(false) : armTool(null)) }, 'やめる');
+    const bar = new PlaceBar({
+      modes: [
+        { id: 'select', label: '選ぶ・動かす', title: '想定の家をクリックで選んで、つまみで動かします' },
+        { id: 'add', label: '＋ 家を足す', title: '想定の家（未建築の隣家）を置きます', blocked: () => (study.frame ? null : '先に地図でピンを置いてください') },
+        { id: 'hide', label: '建物を隠す', title: '取り壊す家などを、地図で選んで隠します', blocked: () => (study.env.loaded ? null : '「周辺環境を読み込む」のあとで使えます') },
+      ],
+      onMode: (m) => {
+        if (pickOn && m !== 'hide') setPick(false);
+        if (m === 'hide') setPick(true);
+        else if (m === 'add') armTool('place');
+        else if (toolMode) armTool(null);
+        syncBar();
+      },
+      undo: () => stepHistory('undo'),
+      redo: () => stepHistory('redo'),
+      canUndo: () => (placeHistory.canUndo || map?.canUndo ? { label: (placeHistory.undoSeq ?? 0) > (map?.undoSeq ?? 0) ? placeHistory.undoLabel! : '敷地の輪郭' } : null),
+      canRedo: () => (placeHistory.canRedo || map?.canRedo ? { label: (placeHistory.redoSeq ?? Infinity) < (map?.redoSeq ?? Infinity) ? placeHistory.redoLabel! : '敷地の輪郭' } : null),
+    });
+    const syncBar = () => {
+      barEdge.style.display = siteEN() ? '' : 'none';
+      if (pickOn) bar.set('hide', '隠す建物を押してください', quitExtra);
+      else if (toolMode === 'place') bar.set('add', '置く所を押してください', addExtra);
+      else if (toolMode === 'edge') bar.set('add', '敷地の辺を押してください', quitExtra);
+      else if (toolMode === 'lot') bar.set('add', '区画の角を順に押してください', quitExtra);
+      else bar.set('select', placer.selected ? SAY_SELECTED : null);
+      bar.refresh();
+    };
+    toolbar.append(h('div', { style: 'flex-basis:100%;height:0' }), bar.el);
+    disposers.push(placeHistory.onChange(() => bar.refresh()));
+    // 置く前の見本をカーソルに付ける（指では出さない。押した所に置く）
+    const onGhost = (e: PointerEvent) => {
+      if (toolMode !== 'place' || e.pointerType === 'touch') return;
+      placer.ghostAt(!e.buttons && e.target === canvasEl() ? placer.unproject(e) : null);
+    };
+    const noGhost = () => placer.ghostAt(null);
+    root.addEventListener('pointermove', onGhost);
+    root.addEventListener('pointerleave', noGhost);
+    // 家のキー（輪郭・道具のキーは地図の側。Ctrl+Z は onUndoKey で両方の新しい方）
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || toolMode || pickOn || map?.polygonMode || map?.polygonEditMode) return;
+      if (placer.key(e, { history: false })) e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    disposers.push(() => {
+      window.removeEventListener('keydown', onKey);
+      placer.dispose();
+    });
 
     /** サイドの「想定の家」の欄（ボタンの状態・一覧・含めるか） */
     const refreshPlannedPanel = () => {
@@ -1424,22 +1292,20 @@ export const placeStep: StudyStep = {
         b.classList.toggle('dark', armed);
         b.disabled = disabled && !armed;
       };
-      btn(plannedPlaceBtn, toolMode === 'place', '想定の家を置くのをやめる（Esc）', '＋ 想定の家を置く', !has);
-      btn(plannedEdgeBtn, toolMode === 'edge', '辺をクリック…（Esc でやめる）', '隣の区画に想定の家', !has || !siteOk);
-      btn(plannedLotBtn, toolMode === 'lot', '区画を描いています…（Esc でやめる）', '区画を描いて家を置く', !has);
+      btn(plannedPlaceBtn, toolMode === 'place', '足すのをやめる（Esc）', '＋ 想定の家を足す', !has);
+      btn(plannedEdgeBtn, toolMode === 'edge', '辺をクリック…（Esc でやめる）', '敷地の隣に並べる', !has || !siteOk);
+      btn(plannedLotBtn, toolMode === 'lot', '区画を描いています…（Esc でやめる）', '区画を描いて置く', !has);
       plannedEdgeBtn.title = siteOk ? '敷地の輪郭の辺をクリックすると、その向こうに同じ形の区画と想定の家を置きます' : '先に敷地の輪郭を描いてください';
       plannedRule.textContent =
         toolMode === 'edge'
           ? '隣の区画: クリックした辺の向こうに、敷地と同じ形・同じ大きさの区画を並べ（地図に青の破線）、中に家を置きます。家はクリックした境界と横の境界から 1 m、向かいの辺（道路側とみなします）から 2 m 離し、建ぺい率 50% 以内で北側に寄せます。'
           : toolMode === 'lot'
             ? '区画: 角を順にクリックし、最初の点をクリックか Enter で閉じます。最初に描いた辺を道路側とみなして 2 m、ほかの辺から 1 m 離し、建ぺい率 50% 以内で北側に寄せて置きます。'
-            : toolMode === 'place'
-              ? 'クリックした所を中心に置きます（敷地の輪郭があればその向きにそろえ、棟は東西寄り）。'
-              : !study.frame
+            : !study.frame
                 ? 'まず地図でピンを置いてください。'
                 : siteOk
-                  ? '「隣の区画に想定の家」は敷地の辺をクリックして、隣に同じ形の区画を並べて家を置きます（分譲地向け）。'
-                  : '「隣の区画に想定の家」は敷地の輪郭を描くと使えます。';
+                  ? '「敷地の隣に並べる」は敷地の辺をクリックして、隣に同じ形の区画を並べて家を置きます（分譲地向け）。'
+                  : '「敷地の隣に並べる」は敷地の輪郭を描くと使えます。';
       if (plannedEnabledCb.checked !== study.plannedEnabled) plannedEnabledCb.checked = study.plannedEnabled;
       const list = plannedHouses();
       clear(plannedList);
@@ -1450,13 +1316,13 @@ export const placeStep: StudyStep = {
         plannedList.appendChild(
           h(
             'div',
-            { class: `nb-row planned-row${n.id === selPlanned ? ' sel' : ''}`, 'data-id': n.id },
-            h('div', null, h('b', null, n.label ?? '想定の家'), h('span', { class: 'meta' }, meta)),
+            { class: `nb-row planned-row${n.id === placer.selected ? ' sel' : ''}`, 'data-id': n.id },
+            h('div', null, h('b', null, n.label ?? PLANNED_DEFAULT_LABEL), h('span', { class: 'meta' }, meta)),
             h(
               'div',
               { class: 'btn-row', style: 'margin:4px 0 0' },
-              h('button', { class: 'btn sm', onclick: () => focusPlanned(n.id) }, n.id === selPlanned ? '選んでいます' : '地図で選ぶ'),
-              h('button', { class: 'btn sm ghost', onclick: () => deletePlanned(n.id) }, '削除'),
+              h('button', { class: 'btn sm', onclick: () => focusPlanned(n.id) }, n.id === placer.selected ? '選んでいます' : '地図で選ぶ'),
+              h('button', { class: 'btn sm ghost', onclick: () => placer.remove(n.id) }, '削除'),
             ),
           ),
         );
@@ -1480,17 +1346,7 @@ export const placeStep: StudyStep = {
           /* 地図未実装 */
         }
       }
-      if (selPlanned && !list.some((n) => n.id === selPlanned)) selPlanned = null;
-      if (map && map.plannedSelection !== selPlanned) selPlanned = map.plannedSelection;
-      if (popFor !== selPlanned) buildPop();
-      else {
-        const n = findPlanned(selPlanned);
-        selRing = n ? n.ring.map((q) => ({ e: q.e, n: q.n })) : null;
-        syncPop();
-        positionPop();
-      }
-      refreshPlannedPanel();
-      refreshHint();
+      placer.refresh();
     };
 
     /** ズームの表示（今のズーム・18 より先の案内・ボタンの上限） */
@@ -1506,7 +1362,7 @@ export const placeStep: StudyStep = {
     };
     /** 地図を描くたびに（編集欄の位置・ズームの表示・描いている区画の点数の案内） */
     const onMapDraw = () => {
-      positionPop();
+      placer.overlay.update();
       refreshZoomUI();
       if (toolMode === 'lot' || toolMode === 'front') {
         refreshHint();
@@ -1518,6 +1374,7 @@ export const placeStep: StudyStep = {
     };
 
     const refreshAll = () => {
+      syncBar();
       refreshStatus();
       refreshPolyUI();
       refreshEnv();
@@ -1635,7 +1492,10 @@ export const placeStep: StudyStep = {
         },
         onEditModeChange: () => refreshAll(),
         onToolChange: (kind) => {
-          if (!kind) toolMode = null;
+          if (!kind) {
+            toolMode = null;
+            if (placer.armed) placer.arm(null);
+          }
           refreshAll();
         },
         onHistoryChange: () => refreshUndo(),
@@ -1646,15 +1506,15 @@ export const placeStep: StudyStep = {
           pickOn = onOff;
           refreshAll();
         },
-        onPlannedSelect: (id) => {
-          selPlanned = id;
-          buildPop();
-          refreshPlannedPanel();
-          refreshHint();
+        onPlannedSelect: (id) => placer.select(id),
+        onPlannedGrab: (_id, e) => placer.overlay.startMove(e),
+        onUndoKey: (dir) => stepHistory(dir),
+        // 家を置いた後は、空いている所を押してもピン（建設地）を動かさない。ピンはつかんで動かす
+        canMovePin: () => {
+          if (!plannedHouses().length) return true;
+          toast('建設地のピンは、つかんで動かせます', 'info');
+          return false;
         },
-        onPlannedMove: (id, dE, dN) => movePlanned(id, dE, dN),
-        onPlannedRotate: (id, d) => rotatePlanned(id, d),
-        onPlannedDelete: (id) => deletePlanned(id),
         // 地図サーバー（国土地理院）に接続できない環境（社内の制限・オフライン・外部通信を遮断するホスティング）では
         // 地図が灰色のままになる。原因と回避策（同梱デモ／制限のない環境で開く）を地図の上に示す
         onTilesUnavailable: () => {

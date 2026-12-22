@@ -3,14 +3,16 @@
  *
  *  1. 認識の確からしさ … 読み取りの点数（帖数・面積表・上下階・戸と窓・壁・部屋名）
  *  2. 建築の整合性   … 建築の検証（buildCheck）の重大・要確認
- *  3. 未確定の情報   … 平面図に書かれていないので推定した値（高さ・屋根・窓の高さ・縮尺・方位・階段の段数）
+ *  3. 未確定の情報   … 平面図に書かれていないので推定した値（高さ・屋根・最上階のバルコニーの上・窓の高さ・縮尺・方位・階段の段数）
  *  4. 確認の状況     … 担当者が「確認した」を押した項目
  *
  * 読み取り 95 点でも、階段の踏面 81mm のような重大警告があれば「そのまま提案に使えます」とは出さない。
  * ただし社内の道具なので、編集・出力は止めない（何が未確認かを見せて、担当者が用途に応じて判断する）。
  */
 import type { BuildingModel } from './types';
-import { basementFloors, groundFloorOf, settleBasement } from './basement';
+import { isOpenSkyBalcony } from './balcony';
+import { basementFloors, floorName, groundFloorOf, settleBasement } from './basement';
+import { courtMarked } from './courtyard';
 import { buildCheck, type BuildIssue } from './buildCheck';
 import { readingScore } from '../parser/readingScore';
 
@@ -118,6 +120,23 @@ export function unknownsOf(model: BuildingModel): UnknownItem[] {
   const roofFromDrawing = (model.roofPatches ?? []).some((p) => p.source === 'elevation' || !p.source); // 立面図から読んだ塊か、3D の「屋根」の道具で直した塊
   if (!roofFromDrawing && floors.length)
     out.push({ key: 'roof', label: '屋根の形・勾配・軒の出', value: '外観テイストの既定（最上階）＋上の階に接する側が高い下屋', basis: `平面図に屋根が無いので推定（御社の実例は ${HL_HEIGHT_REFERENCE.roof}。どちら側が高いかは図面から決まらない）`, confidence: 0.45, impact: 'high', affects: '外観の第一印象・屋根と外壁の面積（見積）', howToFix: '立面図を足す、または 3D の「屋根」の道具で直して「確認した」を押す' });
+  // 最上階の「バルコニー」: 上に屋根が掛かるか（インナーバルコニー）、空に開いているか（ルーフバルコニー）は、平面図だけでは決まらない。
+  // 屋根の下として立ち上げているので、確かめてもらう。室名に「インナー」「ルーフ」「屋上」とあれば図面で決まっているので出さない
+  const top = floors[floors.length - 1];
+  if (top && top.level >= 2 && !(globalThis as { __NO_TOP_BALCONY_UNKNOWN?: boolean }).__NO_TOP_BALCONY_UNKNOWN) {
+    const assumed = top.rooms.filter((r) => r.type === 'balcony' && r.polygon.length >= 3 && !courtMarked(r) && !/インナー|ルーフ|屋上|スカイ|ROOF/i.test(r.name) && !isOpenSkyBalcony(floors, floors.length - 1, r));
+    if (assumed.length)
+      out.push({
+        key: 'topBalcony',
+        label: '最上階のバルコニーの上（屋根の有無）',
+        value: `${assumed.map((r) => `${floorName(top.level)} ${r.name} ${r.area.toFixed(1)}㎡`).join('・')}: 屋根の下（インナーバルコニー）として立ち上げ`,
+        basis: '平面図では、最上階のバルコニーの上に屋根が掛かるかどうかが決まらない（外壁の線に囲まれているので、大屋根の下と推定）',
+        confidence: 0.5,
+        impact: 'high',
+        affects: '外観（バルコニーの上の屋根）・屋根と軒天の面積（見積）',
+        howToFix: '空に開いたバルコニーなら、方眼で室名を「ルーフバルコニー」に直す。屋根の下で合っていれば「確認した」を押す（室名を「インナーバルコニー」にしても決まります）',
+      });
+  }
   const windows = floors.flatMap((f) => f.openings.filter((o) => o.kind === 'window'));
   if (windows.length) {
     const read = windows.filter((o) => o.heightFrom === 'elevation' || o.heightFrom === '3d').length;

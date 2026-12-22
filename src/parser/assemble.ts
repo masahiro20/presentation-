@@ -1149,6 +1149,15 @@ export function readAreaTable(pages: PageMm[]): Record<number, number> & { build
   return out;
 }
 
+/**
+ * 地下の階の外壁の「窓」のうち、サッシの線が 1 本も無いもの（= 柱と柱の間に引かれた壁の面の線。窓にしない）。
+ * sash は、開口の内に収まる線の位置の数（walls.ts）。地上の階・間仕切り・戸・サッシの線のある窓は対象外
+ */
+export function isBlindBasementWindow(level: number, exterior: boolean, op: { kind: string; sash?: number }): boolean {
+  if ((globalThis as { __NO_BASEMENT_BLIND_WALL?: boolean }).__NO_BASEMENT_BLIND_WALL) return false;
+  return level < 1 && exterior && op.kind === 'window' && op.sash === 0;
+}
+
 /** 文字の位置の区画。文字の中心が区切り線の上に乗っている場合は、周囲（±3セル）で最も多い区画 */
 function labelNear(grid: Grid, lb: Int32Array | number[], p: Vec2): number {
   const [cx, cy] = grid.cellOf(p);
@@ -2995,6 +3004,13 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       const t0 = Math.max(0, op.t0 - w.t0);
       const t1 = Math.min(L, op.t1 - w.t0);
       if (t1 - t0 < 200) continue;
+      // 地下の階の外壁: サッシの線（壁の両面より内側を通り、開口の内に収まる線）が 1 本も無い「窓」は、柱と柱の間に引かれた壁の面の線。
+      // 土に面した壁に窓は開けない（地下の車庫の上端・奥の壁に、図面に無い窓ができていた）。サッシの線のある窓（ドライエリアの窓）は今までどおり
+      if (isBlindBasementWindow(level, exterior, op)) {
+        const note = `${level}階: 柱と柱の間の、サッシの線の無い区間は、窓ではなく壁として読みました（地下の外壁。窓があるときは方眼の「窓」で足せます）`;
+        if (!warnings.includes(note)) warnings.push(note);
+        continue;
+      }
       const center = { x: w.a.x + w.u.x * ((t0 + t1) / 2), y: w.a.y + w.u.y * ((t0 + t1) / 2) };
       // 開口のそばに書かれた注記（サッシ記号・FL+・開口・FIX など）。壁に沿って開口幅+余裕、壁と直交方向に 900mm 以内
       const notes = plan.texts
@@ -7327,7 +7343,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   // 常識で補ったガレージのシャッターは、接道が分かれば道路側の辺へ置き直す
   const roadSide = site?.roads[0]?.side;
   const f1 = floors[0];
-  if (roadSide && f1 && relocateAutoShutters(f1.walls, f1.openings, f1.rooms, roadSide, f1.level)) warnings.push(`1階 車庫: シャッターを道路側（${{ top: '上', bottom: '下', left: '左', right: '右' }[roadSide]}）の辺に置き直しました`);
+  if (roadSide && f1 && relocateAutoShutters(f1.walls, f1.openings, f1.rooms, roadSide, f1.level, (site?.roads ?? []).map((r) => r.side))) warnings.push(`${floorName(f1.level)} 車庫: シャッターを道路側（${{ top: '上', bottom: '下', left: '左', right: '右' }[roadSide]}）の辺に置き直しました`);
   // 地下の車庫（掘り込み）は車の出入口が 1 面だけ: 常識で補ったシャッターが何面にも付いていたら、道路側の 1 面に絞る（ほかの面は土に面した壁）
   for (const f of floors) if (keepOneBasementGarageEntrance(f, (site?.roads ?? []).map((r) => r.side))) warnings.push(`${floorName(f.level)} 車庫: 車の出入口（シャッター）を${site?.roads.length ? '道路側の' : ''} 1 面にしました（ほかの面は土に面した壁。違えば方眼の「シャッター」で直せます）`);
   // （上下階の検算で階を組み立て直したあとにも、もう一度）

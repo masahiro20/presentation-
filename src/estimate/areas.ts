@@ -473,7 +473,32 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
   const porchRooms = floors.reduce((s, f) => s + roomsArea(f, ['porch']), 0);
   // バルコニーは 2 階以上の屋外の床だけ（1 階の中庭・テラスはバルコニーではない。堀様邸で中庭 16.56㎡ が防水・施工面積に入っていた）
   const isCourt = (name: string) => /中庭|坪庭|パティオ|ライトコート|テラス|ドッグラン/.test(name);
-  const balconyArea = r2(floors.filter((f) => f.level >= 2).reduce((s, f) => s + f.rooms.filter((r) => r.type === 'balcony' && !isCourt(r.name)).reduce((t, r) => t + r.area, 0), 0));
+  // 2 階以上の「中庭」「テラス」: 名前では決めず、真下で決める。真下が部屋・車庫・ポーチ（屋根として働く床）なら、下へ水を通せないので防水が要る
+  // = バルコニーと同じに数える（2 階の中庭のデッキが、名前に「中庭」が付くだけで防水にも施工面積にも入っていなかった）。
+  // 真下が地面の庭・中庭、または何も無い（下の階の外形の外）ときは、今までどおり入れない（すのこ・デッキで水を下へ落とせる。
+  // 中庭の真上の「床の無い区画」は countedModel で部屋から外してあるので、ここには来ない）
+  const overStructure = (f: Floor, r: Room): boolean => {
+    if ((globalThis as { __NO_COURT_DECK_WATERPROOF?: boolean }).__NO_COURT_DECK_WATERPROOF) return false;
+    const lower = fl(f.level - 1);
+    if (!lower) return false;
+    const solid = lower.rooms.filter((q) => q.polygon.length >= 3 && (q.type === 'porch' || q.type === 'garage' || !excludedFromFloorArea(q.type)));
+    const xs = r.polygon.map((p) => p.x);
+    const ys = r.polygon.map((p) => p.y);
+    const x0 = Math.min(...xs);
+    const y0 = Math.min(...ys);
+    const N = 8;
+    let inside = 0;
+    let over = 0;
+    for (let i = 0; i < N; i++)
+      for (let j = 0; j < N; j++) {
+        const pt = { x: x0 + ((Math.max(...xs) - x0) * (i + 0.5)) / N, y: y0 + ((Math.max(...ys) - y0) * (j + 0.5)) / N };
+        if (!pointInPolygon(pt, r.polygon)) continue;
+        inside++;
+        if (solid.some((q) => pointInPolygon(pt, q.polygon))) over++;
+      }
+    return inside > 0 && over >= inside * 0.5;
+  };
+  const balconyArea = r2(floors.filter((f) => f.level >= 2).reduce((s, f) => s + f.rooms.filter((r) => r.type === 'balcony' && (!isCourt(r.name) || overStructure(f, r))).reduce((t, r) => t + r.area, 0), 0));
   // 吹抜（内部足場・施工面積）: 階段室の吹抜は入れない（御社の積算でも 0）
   const voidArea = r2(floors.filter((f) => f.level >= 2).reduce((s, f) => s + f.rooms.filter((r) => r.type === 'void' && !isStairwell(f, r)).reduce((t, r) => t + r.area, 0), 0));
   // 各階の外形の重ね合わせ: 建築面積・屋根・ピロティ（上の階の下の屋外）

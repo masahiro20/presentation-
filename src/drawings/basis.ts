@@ -184,7 +184,7 @@ function areaSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetInfo, 
   rows.push(['＋ 2階の下の屋外', `${f2(ab.pilotis)} ㎡`, 'ピロティ・張り出しの下', '']);
   rows.push(['＋ ビルトインガレージ', `${f2(a.garageArea)} ㎡`, a.garageArea > 0 ? '床面積に入れず施工面積に' : 'なし', '']);
   rows.push(['　＝ 施工面積（追加分）', `${f2(a.extraArea)} ㎡`, '', ovNote(bo.overrides, 'extraArea', a.extraArea)]);
-  rows.push(['＋ バルコニー', `${f2(a.balconyArea)} ㎡`, '2 階以上・中庭を除く', ovNote(bo.overrides, 'balconyArea', a.balconyArea)]);
+  rows.push(['＋ バルコニー', `${f2(a.balconyArea)} ㎡`, '2 階以上。中庭・テラスは真下が部屋のときだけ', ovNote(bo.overrides, 'balconyArea', a.balconyArea)]);
   rows.push(['＋ 吹抜', `${f2(a.voidArea)} ㎡`, '2 階以上', ovNote(bo.overrides, 'voidArea', a.voidArea)]);
   rows.push(['施工面積', `${f2(a.constArea)} ㎡`, `${f2(a.constTsubo)} 坪`, '']);
   rows.push(['建築面積', `${f2(a.buildArea)} ㎡`, '各階の外形を真上から重ねた面積', ovNote(bo.overrides, 'buildArea', a.buildArea)]);

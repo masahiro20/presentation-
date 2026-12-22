@@ -550,7 +550,7 @@ function buildPageMap(pages: PageVectors[], floorPages: Record<number, number>, 
       .sort((a, b) => a - b);
     const { kind, title } = classifyPage(p.texts, p.segments.length, floors);
     let used: string | undefined;
-    if (floors.length) used = `${floors.join('・')}階の間取り`;
+    if (floors.length) used = `${floors.map(floorName).join('・')}の間取り`;
     else if (kind === 'elevation') {
       const onPage = views.filter((v) => v.pageIndex === p.pageIndex);
       const parts = [heightsRead ? '床・階高・屋根勾配' : '', onPage.length && ew?.matched ? `窓の高さ ${ew.matched} か所` : ''].filter(Boolean);

@@ -288,18 +288,27 @@ export function ensureOpenings(walls: Wall[], openings: Opening[], rooms: Room[]
 /**
  * 常識で補ったシャッター（id に ASH）を、敷地の道路側に面した辺へ置き直す。
  * 読み取りの時点では接道が分からないので「最も長い外の辺」に置いており、道路が分かったらこちらで直す。
+ * 道路が 2 面以上ある敷地（otherRoads）で、いまの辺がすでにどれかの道路に面しているときは動かさない
+ * （2 面道路の掘り込み車庫: 壁の無い辺 = 車の出入口に置けていたシャッターを、1 つ目の道路の側の、土に面した奥の壁へ動かしていた）
  */
-export function relocateAutoShutters(walls: Wall[], openings: Opening[], rooms: Room[], roadSide: 'top' | 'bottom' | 'left' | 'right', level: number): boolean {
+export function relocateAutoShutters(walls: Wall[], openings: Opening[], rooms: Room[], roadSide: 'top' | 'bottom' | 'left' | 'right', level: number, otherRoads: ('top' | 'bottom' | 'left' | 'right')[] = []): boolean {
   const auto = openings.filter((o) => o.kind === 'shutter' && /-ASH\d+$/.test(o.id));
   if (!auto.length) return false;
   const segs = sharedSegments(walls, rooms);
-  const want = roadSide === 'top' ? { x: 0, y: -1 } : roadSide === 'bottom' ? { x: 0, y: 1 } : roadSide === 'left' ? { x: -1, y: 0 } : { x: 1, y: 0 };
+  const vecOf = (sd: 'top' | 'bottom' | 'left' | 'right') => (sd === 'top' ? { x: 0, y: -1 } : sd === 'bottom' ? { x: 0, y: 1 } : sd === 'left' ? { x: -1, y: 0 } : { x: 1, y: 0 });
+  const want = vecOf(roadSide);
+  const others = (globalThis as { __NO_KEEP_ROAD_SHUTTER?: boolean }).__NO_KEEP_ROAD_SHUTTER ? [] : otherRoads.filter((sd) => sd !== roadSide).map(vecOf);
   let moved = false;
   for (const g of rooms) {
     if (g.type !== 'garage' || (g.garageKind && g.garageKind !== 'builtin')) continue;
     const mine = segs.filter((s) => (s.plus === g || s.minus === g) && !(s.plus === g ? s.minus : s.plus) && s.t1 - s.t0 >= 2500);
     const cur = auto.find((o) => mine.some((s) => s.wall.id === o.wallId));
     if (!cur) continue;
+    // いまの辺が、ほかの道路に面している → そのまま
+    const curSeg = mine.find((s) => s.wall.id === cur.wallId)!;
+    const cf = wallFrame(curSeg.wall);
+    const curOut = curSeg.plus === g ? { x: -cf.nx, y: -cf.ny } : { x: cf.nx, y: cf.ny };
+    if (others.some((v) => curOut.x * v.x + curOut.y * v.y > 0.7)) continue;
     // 外向き（ガレージの反対側）が道路の向きに合う区間
     const facing = mine
       .map((s) => {

@@ -6,6 +6,7 @@ import { ensureGarageShutters, fitGarageShutterWalls, keepOneBasementGarageEntra
 import { applyDoorLeaves, hasCrossTick } from './doorLeaves';
 import { ensureOpenings, relocateAutoShutters } from './ensureOpenings';
 import { chooseEntrance } from './entranceChoice';
+import { readFloorHeightNotes } from './heightNotes';
 import { applyCeilingNotes, assignLdkRoles, reconcileBeforeFurniture, reconcileTatami } from './tatamiCheck';
 import { extendWallsAlongFills } from './wallFillExtend';
 import { cutWeakWallsThroughNames } from './nameCrossWalls';
@@ -4841,6 +4842,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     const off = floorOffsetByName(r.name);
     if (off != null && r.floorOffset == null) r.floorOffset = off;
   }
+  const heightNotes = readFloorHeightNotes({ rooms, walls: outWalls, openings, stairs }, plan.texts, [...plan.segs, ...plan.siteSegs], plan.siteTexts);
+  for (const n of heightNotes) if (n.state === 'applied' && n.kind === 'level') notes.push({ text: `${n.rooms![0].name}: 床の高さ ${n.value! > 0 ? '+' : ''}${n.value} mm（図面の注記）`, x: n.rooms![0].x, y: n.rooms![0].y });
   for (const c of applyCeilingNotes(rooms, plan.texts)) {
     const r = rooms.find((x) => x.id === c.roomId)!;
     notes.push({ text: `${r.name}: 天井高 ${c.ch} mm（図面の注記）`, x: r.labelPos.x, y: r.labelPos.y, roomId: r.id });
@@ -4873,6 +4876,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     outline,
     planItems: mergedItems.length ? mergedItems : undefined,
     symbolCandidates: ctx?.candidates.length ? ctx.candidates : undefined,
+    ...(heightNotes.length ? { heightNotes } : {}),
     exterior: sym.exterior.cars.length || sym.exterior.trees.length ? sym.exterior : undefined,
     notes: notes.length ? notes : undefined,
   };
@@ -7808,6 +7812,7 @@ export function translateFloor(f: Floor, dx: number, dy: number) {
   f.outline = f.outline.map((l) => l.map(tr));
   if (f.planItems) for (const it of f.planItems) { it.x = Math.round(it.x + dx); it.y = Math.round(it.y + dy); }
   if (f.notes) for (const n of f.notes) { n.x = Math.round(n.x + dx); n.y = Math.round(n.y + dy); }
+  for (const n of f.heightNotes ?? []) for (const q of [n, ...(n.rooms ?? [])]) { q.x = Math.round(q.x + dx); q.y = Math.round(q.y + dy); }
   if (f.posts) for (const q of f.posts) { q.x = Math.round((q.x + dx) * 10) / 10; q.y = Math.round((q.y + dy) * 10) / 10; }
   if (f.exterior) {
     f.exterior.cars = f.exterior.cars.map((c) => ({ ...c, x: Math.round(c.x + dx), y: Math.round(c.y + dy) }));
@@ -8016,5 +8021,5 @@ export function rebuildFloor(f: Floor, labels: RoomLabel[], northAngleDeg: numbe
   // 図面から読んだ家具は、部屋が描き直されても同じ位置にあるものとして部屋を引き直す
   const planItems = f.planItems?.map((it) => ({ ...it, roomId: nf.rooms.find((r) => pointInPolygon({ x: it.x, y: it.y }, r.polygon))?.id ?? it.roomId }));
   const notes = f.notes?.map((n) => ({ ...n, roomId: nf.rooms.find((r) => pointInPolygon({ x: n.x, y: n.y }, r.polygon))?.id ?? n.roomId }));
-  return { ...nf, elevation: f.elevation, height: f.height, ceilingHeight: f.ceilingHeight, stairs: f.stairs, planItems, exterior: f.exterior, notes, ...(f.posts ? { posts: f.posts } : {}) };
+  return { ...nf, elevation: f.elevation, height: f.height, ceilingHeight: f.ceilingHeight, stairs: f.stairs, planItems, exterior: f.exterior, notes, ...(f.heightNotes ? { heightNotes: f.heightNotes } : {}), ...(f.posts ? { posts: f.posts } : {}) };
 }

@@ -313,6 +313,8 @@ export interface Floor {
   exterior?: { cars: { x: number; y: number; rot: number }[]; trees: { x: number; y: number; r: number }[] };
   /** 図面に書かれた設計士のメモ（吹き出しの説明文） */
   notes?: { text: string; x: number; y: number; roomId?: string }[];
+  /** 図面の高さの書き込み（CH・FL±・階高・段差など。parser/heightNotes.ts）。3D に入れたものと、図面だけでは決まらず確かめてもらうもの */
+  heightNotes?: HeightNote[];
   /**
    * 柱（修正画面で置いた柱）。その階の床から上の階の床（最上階は軒）まで立つ。
    * 2 階の張り出し（オーバーハング）の足元の柱は 1 階に置く。通し柱は 1 階に置き、2 階の上まで通る
@@ -325,6 +327,27 @@ export interface Floor {
    * self = この階の床面積の数え方が動いた分／upper = この階を作り直したことで、すぐ上の階の数え方（階段室の吹抜）が動いた分／garage = この階の車庫の面積が動いた分
    */
   areaDrift?: { self: number; upper?: number; garage?: number };
+}
+
+/** 図面の高さの書き込み 1 つ */
+export interface HeightNote {
+  /** ceiling = 部屋の天井高／lowCeiling = 天井が低い（高さか範囲が決まらない）／level = 床の高さ／step = 段差の印（UP・DN）／skip = スキップフロア／story = 階高／floor1 = 1 階の床／footing = 基礎を上げる／riser = 蹴上をそろえる */
+  kind: 'ceiling' | 'lowCeiling' | 'level' | 'step' | 'skip' | 'story' | 'floor1' | 'footing' | 'riser';
+  /** applied = 図面の書き込みどおりに 3D へ入れた／ask = 形は変えず、確かめてもらう */
+  state: 'applied' | 'ask';
+  /** 図面の文字 */
+  text: string;
+  /** 文字の位置（図面座標 mm。house のときは家のどこか） */
+  x: number;
+  y: number;
+  /** 高さ (mm)。書いてあるとき */
+  value?: number;
+  /** 読んだときの値（1 階の床・階高）。人が直したら要確認を消すため */
+  was?: number;
+  /** 関係する部屋（名前と、部屋の中の点。作り直しで id が変わるので点で引く） */
+  rooms?: { x: number; y: number; name: string }[];
+  /** 家ぜんたいの書き込み（場所は無い） */
+  house?: boolean;
 }
 
 /** 柱の種類: 管柱（その階だけ）・通し柱（1 階から 2 階の上まで）・独立柱（壁から離れて立つ柱。張り出しの足元・ポーチ・吹抜など） */

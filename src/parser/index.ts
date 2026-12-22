@@ -9,6 +9,7 @@ import { repairEnvelope, mergeStackedWalls } from './envelope';
 import { closeWallCorners } from '../core/wallCorners';
 import { clearStairWalls } from './stairWalls';
 import { settleThinWalls, thinWallNotes } from './thinLines';
+import { applyHouseHeightNotes, readHouseHeightNotes } from './heightNotes';
 import { readElevationHeights, applyElevationHeights, type ElevationHeights } from './elevationText';
 import { readElevationViews, applyElevationWindows, floorShiftsFromElevation, planScaleFromElevation, type ElevationView } from './elevationWindows';
 import { applyRoofHints, describeRoofHints, roofHintsFromElevation } from './elevationRoof';
@@ -348,6 +349,14 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
       else warnings.push(text);
     }
     warnings.push(`立面図の寸法から高さを読みました（${summary}）`);
+  }
+  // 平面図のページの高さの書き込み（「1階階高 3,000」「1FL=GL+600」「基礎を 200 上げる」「蹴上をそろえる」）
+  {
+    const words = applyHouseHeightNotes(res.floors, readHouseHeightNotes(pages.filter((p) => Object.values(res.floorPages).includes(p.pageIndex)).flatMap((p) => p.texts.map((t) => t.str))), !!elev);
+    if (words.length) {
+      settleBasement(res);
+      warnings.push(`図面の書き込みから高さを読みました（${words.join('・')}）`);
+    }
   }
   // 立面図の 4 面（窓の並び）: 上下階の重ね位置を確かめる（1 枚の立面図の中では 1 階と 2 階の窓の位置関係が正しい）
   let views: ElevationView[] = [];

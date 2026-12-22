@@ -2144,10 +2144,11 @@ function layoutLivingFree(ctx: RoomCtx, f: Floor): boolean {
     // 向かいの壁までの距離
     let dist = 0;
     while (dist < 8000 && pointInPolygon({ x: px + nx * (dist + 100), y: py + ny * (dist + 100) }, poly)) dist += 100;
-    if (dist < 2900) return;
+    // 幅 2.5〜2.7m の部屋は、ソファを向かいの壁に付ける（テレビまで 1.4〜1.6m）。それより狭い部屋には置かない
+    if (dist < (off('LIVING_NARROW') ? 2900 : 2300)) return;
     const ds = dist <= 4400 ? [dist - 900 - 100, 2800] : [3000, 2700, 3300, 2400];
     for (const d of ds) {
-      if (d < 1900 || d + 900 > dist) continue;
+      if (d < (dist < 2900 ? 1300 : 1900) || d + 900 > dist) continue;
       // ソファ（背が d + 900、テレビを向く）
       const sx = px + nx * (d + 900), sy = py + ny * (d + 900);
       const srot = Math.round(Math.atan2(-ay, -ax) * DEG);
@@ -2914,7 +2915,8 @@ function layoutJapanese(ctx: RoomCtx) {
   if (!off('SMALL_WASHITSU') && (ctx.room.area ?? 0) > 0 && ctx.room.area < 7.0) return;
   if (ctx.has.has('lowTable') || ctx.has.has('builtin')) return;
   const fr = new Frame(ctx.mb, V((R.minX + R.maxX) / 2, ctx.y, (R.minZ + R.maxZ) / 2), V(1, 0, 0), V(0, 0, 1));
-  place('lowTable', fr, 0, 0, ctx.env);
+  // 戸の前に掛かって収まらなければ、向きを 90 度変えて試す（座布団の並ぶ向きが戸からそれる）
+  if (!place('lowTable', fr, 0, 0, ctx.env)) place('lowTable', new Frame(ctx.mb, fr.origin.clone(), V(0, 0, 1), V(-1, 0, 0)), 0, 0, ctx.env);
 }
 
 function layoutBath(ctx: RoomCtx) {

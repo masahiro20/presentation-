@@ -9,7 +9,7 @@ import type { BuildingModel, Floor, FurnitureItem, Opening, Room, Vec2, Wall } f
 
 setModelsAvailable(false);
 const g = globalThis as Record<string, unknown>;
-const FLAGS = ['FURN_FIT', 'WASH_DEDUP', 'SMALL_WASHITSU', 'BATH_DOOR', 'KITCHEN_SIDE_NEAR', 'EV_CAR', 'FURN_LOOK', 'LIVING_FREE', 'LIVING_SIDE_TABLE', 'SECOND_LIVING', 'BED_CORNER', 'BED_NO_CHEST', 'KITCHEN_DOOR', 'DINING_SOFA_GAP'];
+const FLAGS = ['FURN_FIT', 'WASH_DEDUP', 'SMALL_WASHITSU', 'BATH_DOOR', 'KITCHEN_SIDE_NEAR', 'EV_CAR', 'FURN_LOOK', 'LIVING_FREE', 'LIVING_SIDE_TABLE', 'SECOND_LIVING', 'BED_CORNER', 'BED_NO_CHEST', 'KITCHEN_DOOR', 'DINING_SOFA_GAP', 'LIVING_NARROW'];
 afterEach(() => {
   for (const k of FLAGS) delete g[`__NO_${k}`];
 });
@@ -419,5 +419,25 @@ describe('浴室の鏡と浴槽', () => {
     const bad = faultsOf(m()).some((x) => x.itemKind === 'bath' && x.kind === 'door');
     const mr = itemsOf(m()).find((i) => i.kind === 'mirror');
     expect(bad || (mr != null && mr.x < 300)).toBe(true);
+  });
+});
+
+describe('幅 1.5 間の居間（多目的室）', () => {
+  // 1 階に LDK、2 階に 2,730 × 4,095（7 帖）の多目的室
+  const m = () =>
+    house(
+      floor(1, [room('l', 'ＬＤＫ', 'ldk', rect(0, 0, 8190, 4550))], box('l', 0, 0, 8190, 4550)),
+      floor(2, [room('t', '多目的室', 'living', rect(0, 0, 2730, 4095))], box('t', 0, 0, 2730, 4095)),
+    );
+  const up = (its: FurnitureItem[]) => its.filter((i) => i.roomId === 't');
+  it('空室にせず、長い壁にテレビ、向かいの壁にソファ', () => {
+    const its = up(itemsOf(m()));
+    expect(its.some((i) => i.kind === 'sofa')).toBe(true);
+    expect(its.some((i) => i.kind === 'tv')).toBe(true);
+    expect(faultsOf(m())).toEqual([]);
+  });
+  it('決まりを切ると、何も置かれない（以前の形）', () => {
+    g.__NO_LIVING_NARROW = true;
+    expect(up(itemsOf(m())).some((i) => i.kind === 'sofa')).toBe(false);
   });
 });

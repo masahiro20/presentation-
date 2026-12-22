@@ -48599,7 +48599,7 @@ function layoutLivingFree(ctx, f) {
 			x: px + nx * (dist + 100),
 			y: py + ny * (dist + 100)
 		}, poly)) dist += 100;
-		if (dist < 2900) return;
+		if (dist < (off("LIVING_NARROW") ? 2900 : 2300)) return;
 		const ds = dist <= 4400 ? [dist - 900 - 100, 2800] : [
 			3e3,
 			2700,
@@ -48607,7 +48607,7 @@ function layoutLivingFree(ctx, f) {
 			2400
 		];
 		for (const d of ds) {
-			if (d < 1900 || d + 900 > dist) continue;
+			if (d < (dist < 2900 ? 1300 : 1900) || d + 900 > dist) continue;
 			const sx = px + nx * (d + 900), sy = py + ny * (d + 900);
 			const srot = Math.round(Math.atan2(-ay, -ax) * DEG);
 			const fr = faultsAt({
@@ -49407,7 +49407,8 @@ function layoutJapanese(ctx) {
 	if ((ctx.room.floorOffset ?? 0) > 0 && (R.maxX - R.minX) * (R.maxZ - R.minZ) <= 7.6) return;
 	if (!off("SMALL_WASHITSU") && (ctx.room.area ?? 0) > 0 && ctx.room.area < 7) return;
 	if (ctx.has.has("lowTable") || ctx.has.has("builtin")) return;
-	place("lowTable", new Frame(ctx.mb, V((R.minX + R.maxX) / 2, ctx.y, (R.minZ + R.maxZ) / 2), V(1, 0, 0), V(0, 0, 1)), 0, 0, ctx.env);
+	const fr = new Frame(ctx.mb, V((R.minX + R.maxX) / 2, ctx.y, (R.minZ + R.maxZ) / 2), V(1, 0, 0), V(0, 0, 1));
+	if (!place("lowTable", fr, 0, 0, ctx.env)) place("lowTable", new Frame(ctx.mb, fr.origin.clone(), V(0, 0, 1), V(-1, 0, 0)), 0, 0, ctx.env);
 }
 function layoutBath(ctx) {
 	const { R } = ctx;

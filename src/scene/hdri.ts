@@ -82,6 +82,11 @@ export function moonGlow(k: number, deg: number): number {
   return k + (halo - k) * w;
 }
 
+/** 夕景の空の、太陽のまわりの白飛びを抑えるか（`globalThis.__NO_DUSK_SKY` で前に戻せる） */
+export const softDusk = () => !(globalThis as { __NO_DUSK_SKY?: boolean }).__NO_DUSK_SKY;
+/** 夕景の空の明るさ（空の地に対する倍率）: 1.5 倍までそのまま、それより明るい所はなだらかに抑える（空の 1/4 が真っ白に飛んでいた） */
+export const duskGlow = (k: number) => (k <= 1.5 ? k : 1.5 + 0.75 * Math.log(k / 1.5));
+
 const cache = new Map<SkyMode, Promise<Hdri | null>>();
 
 function hdriUrl(file: string): string {
@@ -196,7 +201,7 @@ const screenTex = new WeakMap<THREE.DataTexture, THREE.DataTexture>();
  * 半精度のテクスチャは WebGL2 ならどの GPU でもなめらかに拡大できる（単精度は拡張が無いと黒くなる）。
  * 球の UV は正距円筒の向きと左右が逆なので、左右反転して貼る。太陽の円盤の極端な値は頭打ちにする（光のにじみが暴れない）
  */
-export function hdriScreenTexture(h: Hdri, night = false): THREE.DataTexture {
+export function hdriScreenTexture(h: Hdri, mode: SkyMode = 'day'): THREE.DataTexture {
   let t = screenTex.get(h.texture);
   if (!t) {
     const img = h.texture.image as { data: Float32Array; width: number; height: number };
@@ -207,7 +212,8 @@ export function hdriScreenTexture(h: Hdri, night = false): THREE.DataTexture {
     // 青の彩度を少し抑える（絵はがきのような濃い青にしない。建築写真の落ち着いた空）
     const SAT = 0.78;
     // 夜: 月の中心の向き（いちばん明るい画素の仰角・方位）
-    const moon = night && smallMoon();
+    const moon = mode === 'night' && smallMoon();
+    const dusk = mode === 'evening' && softDusk();
     const ce = Math.cos(h.sunElevation);
     const mx = Math.cos(h.sunAzimuth) * ce;
     const my = Math.sin(h.sunElevation);
@@ -230,10 +236,24 @@ export function hdriScreenTexture(h: Hdri, night = false): THREE.DataTexture {
           b *= f;
         }
       }
-      const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      out[i * 4] = THREE.DataUtils.toHalfFloat(l + (r - l) * SAT);
-      out[i * 4 + 1] = THREE.DataUtils.toHalfFloat(l + (g - l) * SAT);
-      out[i * 4 + 2] = THREE.DataUtils.toHalfFloat(l + (b - l) * SAT);
+      let l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      let sat = SAT;
+      if (dusk && l > 1.5 * med) {
+        const f = (duskGlow(l / med) * med) / l;
+        r *= f;
+        g *= f;
+        b *= f;
+        // 明るい所ほど、夕日の色を残す（白ではなく、うすい橙に）
+        const w = Math.min(1, (l / med - 1.5) / 6);
+        l *= f;
+        r += (1.3 * l - r) * 0.6 * w;
+        g += (0.96 * l - g) * 0.6 * w;
+        b += (0.55 * l - b) * 0.6 * w;
+        sat = 1;
+      }
+      out[i * 4] = THREE.DataUtils.toHalfFloat(l + (r - l) * sat);
+      out[i * 4 + 1] = THREE.DataUtils.toHalfFloat(l + (g - l) * sat);
+      out[i * 4 + 2] = THREE.DataUtils.toHalfFloat(l + (b - l) * sat);
       out[i * 4 + 3] = one;
     }
     t = new THREE.DataTexture(out, img.width, img.height, THREE.RGBAFormat, THREE.HalfFloatType);

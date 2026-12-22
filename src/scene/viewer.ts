@@ -22,7 +22,7 @@ import { accentHintsOf, buildFurniture, setKitchenFinish, setFurnitureLighting, 
 import { contactShadows } from './contactShadow';
 import { placeModels } from './models';
 import { distantTreeBand, outsideDistantBand } from './distant';
-import { clearMorning, hdriScreenTexture, loadHdri, smallMoon, type Hdri } from './hdri';
+import { clearMorning, hdriScreenTexture, loadHdri, smallMoon, type Hdri, type SkyMode } from './hdri';
 import { retitleSection } from './sectionCut';
 import { exteriorFacts, extPickOn, gardenSpots, type ExteriorFacts, type ExteriorPick } from './exteriorPick';
 import { exteriorShots, sectionShots, interiorShots, facadeWindows, portraitFov, type Shot, type ShotPickProbe } from './shots';
@@ -3368,7 +3368,7 @@ export class Viewer {
   private installPhotoSky(h: Hdri, mode: string) {
     this.photoSkyToken++;
     this.removePhotoSky();
-    const tex = hdriScreenTexture(h, mode === 'night');
+    const tex = hdriScreenTexture(h, mode as SkyMode);
     const dome = new THREE.Mesh(new THREE.SphereGeometry(860, 64, 32), new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false }));
     dome.name = 'photoSky';
     // 空のかすみ（placePhotoSky が色と割合を入れる）: 写真の色 × 明るさ のあとで、明るい水色へ寄せる

@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
 import { compassOf, exteriorFacts, EXT_APART, sightOf, type ExteriorFacts } from '../src/scene/exteriorPick';
 import { exteriorShots, type FacadeWindow, type Shot } from '../src/scene/shots';
-import { moonGlow, skyPhoto } from '../src/scene/hdri';
+import { duskGlow, moonGlow, skyPhoto } from '../src/scene/hdri';
 import type { SiteInfo } from '../src/scene/landscape';
 import type { BuildingMeta } from '../src/scene/building';
 import type { BuildingModel } from '../src/core/types';
@@ -158,5 +158,10 @@ describe('朝と夜の光', () => {
     for (const d of [1, 3, 7]) expect(moonGlow(300, d)).toBeLessThan(3);
     expect(moonGlow(300, 7)).toBeLessThan(moonGlow(300, 2));
     expect(moonGlow(1.4, 60)).toBe(1.4);
+  });
+  it('夕景の空は、太陽のまわりを真っ白に飛ばさない', () => {
+    expect(duskGlow(1.2)).toBe(1.2);
+    expect(duskGlow(28)).toBeLessThan(4);
+    expect(duskGlow(10)).toBeGreaterThan(duskGlow(4));
   });
 });

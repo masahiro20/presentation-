@@ -926,7 +926,8 @@ export const sunStep: Step = {
       ...v.shots().filter((s) => s.kind === 'interior').slice(0, 5).map((s) => h('button', { class: 'btn', onclick: () => v.flyTo(s.view) }, s.title.replace(/内観パース|[（）]/g, ''))),
     );
     const attribution = h('div', { class: 'attribution' });
-    ctx.stage.append(views, sunInside.el, badge, bar, attribution);
+    // 視点のボタンと日時の札は 1 つの段に並べる（別々に浮かせると、幅 1,200px 前後で重なって日付が読めなかった）
+    ctx.stage.append(h('div', { class: 'sun-top' }, h('div', { class: 'sun-top-l' }, views, sunInside.el), badge), bar, attribution);
     if (!v.userData.sunViewed) {
       v.userData.sunViewed = true;
       v.applyView({ pos: c.clone().add(new THREE.Vector3(26, 30, 38)), target: c.clone().setY(2), fov: 45 });

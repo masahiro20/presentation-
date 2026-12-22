@@ -15,7 +15,7 @@ import { groundPaintSpecs, MAIN_LAMP_KEYS, MaterialRegistry, mirrorNoGlare } fro
 import { buildRoofs, FASCIA_LOW_KEY } from '../src/scene/roof';
 import { rootedOverBasement } from '../src/scene/plantSpace';
 import { rateFrame, type FrameStats } from '../src/scene/shotFrame';
-import { interiorShots, PORTRAIT_ASPECT, portraitFov, shotSize } from '../src/scene/shots';
+import { interiorShots, PORTRAIT_ASPECT, portraitFov, shotSize, toiletWhole } from '../src/scene/shots';
 import { wallToneBounce } from '../src/scene/viewer';
 import { FINISH_CATEGORIES, interiorFor } from '../src/coordinate/catalog';
 import { DEFAULT_DESIGN, exteriorById, interiorById } from '../src/styles/presets';
@@ -23,7 +23,7 @@ import type { BuildingModel, Floor, FurnitureItem, Opening, Room, Vec2, Wall } f
 import type { MeshBuilder } from '../src/scene/meshBuilder';
 
 const G = globalThis as Record<string, unknown>;
-const FLAGS = ['__NO_WOOD_ENTRANCE', '__NO_BASE_BAND', '__NO_WARM_OAK', '__NO_CEILING_TONE', '__NO_KITCHEN_BACK', '__NO_WHITE_BEDROOM', '__NO_WET_LOOK', '__NO_WET_SHOTS', '__NO_ENTRY_TALL', '__NO_GROUND_PAINT', '__NO_DAY_LAMPS', '__NO_TV_BOARD', '__NO_SUNNY', '__NO_WASH_CLEAR', '__NO_HALL_WASH', '__NO_MIRROR_PROUD', '__NO_MIRROR_CALM', '__NO_COUNTER_LEG', '__NO_TILE_SPAN', '__NO_WIDE_SLIDE_SPLIT', '__NO_PLANT_OVER_BASEMENT'];
+const FLAGS = ['__NO_WOOD_ENTRANCE', '__NO_BASE_BAND', '__NO_WARM_OAK', '__NO_CEILING_TONE', '__NO_KITCHEN_BACK', '__NO_WHITE_BEDROOM', '__NO_WET_LOOK', '__NO_WET_SHOTS', '__NO_ENTRY_TALL', '__NO_GROUND_PAINT', '__NO_DAY_LAMPS', '__NO_TV_BOARD', '__NO_SUNNY', '__NO_WASH_CLEAR', '__NO_HALL_WASH', '__NO_MIRROR_PROUD', '__NO_MIRROR_CALM', '__NO_COUNTER_LEG', '__NO_TILE_SPAN', '__NO_WIDE_SLIDE_SPLIT', '__NO_PLANT_OVER_BASEMENT', '__NO_TOILET_WHOLE', '__NO_PLANT_AT_DOOR', '__NO_SECOND_BEDROOM'];
 afterEach(() => {
   for (const f of FLAGS) delete G[f];
 });
@@ -625,5 +625,36 @@ describe('7 内観の残り: 洗面の選び・鏡・カウンターの支え・
     expect(rootedOverBasement({ x: 2, z: 2 }, { outlines: [{ level: 1, y: 0.5, polys: [sq] }] } as never)).toBe(false);
     G.__NO_PLANT_OVER_BASEMENT = true;
     expect(rootedOverBasement({ x: 2, z: 2 }, meta)).toBe(false);
+  });
+});
+
+describe('8 内観の残り: トイレの引き・玄関戸の前の鉢・もう一室の寝室', () => {
+  it('便器の手前が下の縁で切れるトイレ（奥行き 1.7m ほど）の絵は出さない。切ると出す', () => {
+    expect(toiletWhole(1.2, 1.3, 0.85, 77)).toBe(false);
+    expect(toiletWhole(1.8, 1.3, 0.85, 77)).toBe(true);
+    const m = home();
+    // トイレの奥行きを 1.7m に縮める
+    m.floors[0].rooms.find((r) => r.id === 'wc')!.polygon = rect(9500, 4300, 10500, 6000);
+    m.floors[0].walls.push(inner('p5', P(9500, 4300), P(10500, 4300)));
+    const ids = () => {
+      vocabOak();
+      const { meta } = buildBuilding(m, { exterior: exteriorById('hl-jolypat-grey') });
+      return interiorShots(m, meta, buildFurniture(m).occupancy, 16 / 9).map((s) => s.id);
+    };
+    expect(ids()).not.toContain('int-toilet-wc');
+    G.__NO_TOILET_WHOLE = true;
+    expect(ids()).toContain('int-toilet-wc');
+  });
+
+  it('玄関戸の通り道に立つ鉢植えは置かない。戸の脇・土間の奥の鉢は置く。切ると置く', () => {
+    const at = (x: number, y: number) => {
+      vocabOak();
+      const mb = buildFurniture(home([{ id: 'pl', kind: 'plant', x, y, rot: 0, roomId: 'ent', w: 0.9 }])).mb;
+      return [...keysOf(mb)].some((k) => /plant|leaf/i.test(k) && vertsIn(mb, k, x / 1000 - 0.5, x / 1000 + 0.5, y / 1000 - 0.5, y / 1000 + 0.5).length > 0);
+    };
+    expect(at(11750, 5600)).toBe(false);
+    expect(at(11000, 4000)).toBe(true);
+    G.__NO_PLANT_AT_DOOR = true;
+    expect(at(11750, 5600)).toBe(true);
   });
 });

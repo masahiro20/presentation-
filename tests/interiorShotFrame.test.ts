@@ -947,6 +947,38 @@ describe('寝室のカットを出さないとき', () => {
     expect(s!.caption).not.toMatch(/窓|光/);
   });
 
+  it('主寝室のほかの個室も、窓とベッドの全体が写れば 1 枚足す（同じ名前なら「もう一室」）。切ると主寝室だけ', () => {
+    const g = globalThis as { __NO_SECOND_BEDROOM?: boolean };
+    const m = house();
+    // 家を南へ 1m 広げ、納戸だった部屋（4m × 3.5m）を、東に窓のある寝室に。家具の並びは北の寝室と同じ
+    const f = m.floors[0];
+    const down = (p: Vec2) => (p.y === 6000 ? P(p.x, 7000) : p);
+    f.outline = f.outline.map((o) => o.map(down));
+    for (const w of f.walls) [w.a, w.b] = [down(w.a), down(w.b)];
+    for (const r of f.rooms) r.polygon = r.polygon.map(down);
+    const r = f.rooms.find((x) => x.id === 'nando')!;
+    r.type = 'bedroom';
+    r.name = '寝室';
+    r.area = 14;
+    f.openings.push({ id: 'w9', wallId: 'e', kind: 'window', t0: 4500, t1: 6100, sill: 900, height: 1100 } as Opening);
+    const occ = furniture();
+    occ.set('nando', [{ minX: 7.2, maxX: 8.8, minZ: 3.7, maxZ: 5.7, maxY: 0.5, baseY: 0.5, key: 'f.bedding' }]);
+    const ray: RayFn = (o, d, far) => {
+      const b = o.x < 6 ? [0, 6, 0, 7] : o.z < 3.5 ? [6, 10, 0, 3.5] : [6, 10, 3.5, 7];
+      const tx = Math.abs(d.x) < 1e-9 ? far : ((d.x > 0 ? b[1] : b[0]) - o.x) / d.x;
+      const tz = Math.abs(d.z) < 1e-9 ? far : ((d.z > 0 ? b[3] : b[2]) - o.z) / d.z;
+      return Math.max(0, Math.min(far, tx, tz));
+    };
+    const beds = () => interiorShots(m, buildBuilding(m, { exterior: exteriorById('hl-jolypat-grey') }).meta, occ, 16 / 9, ray).filter((s) => s.id === 'int-bed' || s.id === 'int-nando');
+    const on = beds();
+    expect(on.length).toBe(2);
+    expect(on.filter((s) => s.title.includes('もう一室'))).toHaveLength(1);
+    g.__NO_SECOND_BEDROOM = true;
+    const cut = beds();
+    delete g.__NO_SECOND_BEDROOM;
+    expect(cut.length).toBe(1);
+  });
+
   it('緩めても、壁ばかり・ベッドが切れる・すぐ横が壁の絵は出さない', () => {
     const st = { ...stats(scene(), eye(3, 0.8), S), bed: 0.1, wall: 0.55, win: 0, nearWall: 0, block: 0, glass: 0, cut: 0.2, crop: 0.05, stairsNear: 0, sanitary: 0, depth: 3 };
     expect(bedroomSecondOk(st, 0.9)).toBe(true);
@@ -1248,10 +1280,12 @@ describe('本番と同じ光線（3D の部品の材質キー）で数える・�
 // ---- 手前の大写し・上の縁で切れる照明・続きの部屋が写る玄関 ----
 
 describe('LDK の手前の大写しと、上の縁で切れる照明', () => {
-  const g = globalThis as { __NO_LDK_CLOSEUP?: boolean; __NO_ENTRY_BEYOND?: boolean };
+  const g = globalThis as { __NO_LDK_CLOSEUP?: boolean; __NO_ENTRY_BEYOND?: boolean; __NO_KITCHEN_PICK?: boolean; __NO_ENTRY_TALL_PICK?: boolean };
   afterEach(() => {
     delete g.__NO_LDK_CLOSEUP;
     delete g.__NO_ENTRY_BEYOND;
+    delete g.__NO_KITCHEN_PICK;
+    delete g.__NO_ENTRY_TALL_PICK;
   });
   /** 6m × 4m の部屋の床・天井・壁と、箱（key 付き）に当たる光線 */
   const keyed = (boxes: { b: THREE.Box3; key: string }[]): RayFn => {
@@ -1319,11 +1353,15 @@ describe('LDK の手前の大写しと、上の縁で切れる照明', () => {
     expect(kitchenViewBonus({ ...st, wood: 0.06, seat: 0.06 })).toBeGreaterThan(kitchenViewBonus({ ...st, wood: 0.12 }));
     expect(kitchenViewBonus({ ...st, topCrop: 0.3 })).toBeLessThan(kitchenViewBonus(st));
     expect(kitchenViewBonus({ ...st, wall: 0.6 })).toBeLessThan(kitchenViewBonus(st));
+    g.__NO_KITCHEN_PICK = true;
+    expect(kitchenViewBonus({ ...st, topCrop: 0.3, wall: 0.6 })).toBe(0);
   });
 
   it('縦位置の玄関: 目の高さをふさぐ物・ガラス戸ごし・隣の部屋の家具を引き、戸と土間を足す', () => {
     const st = { ...stats(scene(), eye(3, 0.8), S), block: 0, foreAll: 0, glass: 0, nearWall: 0, wood: 0, seat: 0, wall: 0.4, door: 0.1, floor: 0.2 };
     for (const bad of [{ block: 0.3 }, { glass: 0.3 }, { wood: 0.1, seat: 0.1 }, { foreAll: 0.3 }, { door: 0 }, { floor: 0 }]) expect(entryTallBonus({ ...st, ...bad }), JSON.stringify(bad)).toBeLessThan(entryTallBonus(st));
+    g.__NO_ENTRY_TALL_PICK = true;
+    expect(entryTallBonus(st)).toBe(0);
   });
 
   it('玄関に立っても写っているのが続きの LDK なら、その部屋を返す（題を合わせる）。切ると返さない', () => {

@@ -1530,6 +1530,9 @@ export function bedroomSecondOk(st: FrameStats, whole: number): boolean {
   return whole >= 0.75 && st.bed >= 0.07 && st.sanitary === 0 && st.wall <= (st.win >= 0.02 ? 0.66 : 0.56) && st.nearWall <= 0.12 && st.block <= 0.03 && st.glass <= 0.1 && st.cut <= 0.4 && st.crop <= 0.15 && st.stairsNear <= 0.05 && st.depth >= 1.9;
 }
 
+/** __NO_SECOND_BEDROOM を立てると、寝室のカットは主寝室の 1 枚だけ（以前のまま） */
+const noSecondBedroom = () => !!(globalThis as { __NO_SECOND_BEDROOM?: boolean }).__NO_SECOND_BEDROOM;
+
 /** 窓の光の言い方（窓が画面に写っているときだけ光の話をする） */
 function lightPhrase(st: FrameStats): string {
   return st.win >= 0.12 ? '大きな窓から光が入る、' : st.win >= 0.04 ? '窓からの光が届く、' : '';
@@ -1731,12 +1734,22 @@ export function interiorShots(model: BuildingModel, meta: BuildingMeta, occupanc
   const rest = meta.rooms.filter((r) => !used.has(r.room.id) && r !== bedDone && (isHabitable(r.room.type) || (r.room.type === 'other' && !isElevatorRoom(r.room))) && r.room.area >= 5 && !livings.includes(r));
   const extras: { ri: RI; c: Cand; v: ReturnType<typeof viewsOf> }[] = [];
   const seenNames = new Set<string>();
+  /** 主寝室のほかの寝室・子ども室（1 室だけ） */
+  let second: { ri: RI; c: Cand; v: ReturnType<typeof viewsOf> } | null = null;
   for (const ri of rest.sort((a, b) => b.room.area - a.room.area)) {
     // 同じ名前の部屋（洋室が 3 つ、仕事部屋が 2 つ）は、いちばん広い 1 室だけ
     const name = labelOf(ri);
     if (seenNames.has(name)) continue;
     // 寝室・子ども室は主寝室の 1 枚があれば足さない（ベッドと壁だけのカットが続いても見せ場にならない）
-    if ((ri.room.type === 'bedroom' || ri.room.type === 'kids') && bedDone) continue;
+    // （窓とベッドの全体がしっかり写る 1 室だけは、いちばん後ろに足す: 下の second）
+    if ((ri.room.type === 'bedroom' || ri.room.type === 'kids') && bedDone) {
+      if (!second && !noSecondBedroom() && !misplaced(ri)) {
+        const v = viewsOf(ri, 'bedroom');
+        const c = v.cands.find((x) => (x.rate.ok || bedroomSecondOk(x.st, x.whole)) && x.st.win >= 0.05 && x.whole >= 0.75 && x.st.wall <= 0.6);
+        if (c) second = { ri, c, v };
+      }
+      continue;
+    }
     if (misplaced(ri)) continue;
     const goal: FrameGoal = ri.room.type === 'bedroom' || ri.room.type === 'kids' ? 'bedroom' : ri.room.type === 'study' ? 'study' : LIVING_TYPES.includes(ri.room.type) || ri.room.type === 'kitchen' ? 'ldk' : 'room';
     const v = viewsOf(ri, goal);
@@ -1761,6 +1774,14 @@ export function interiorShots(model: BuildingModel, meta: BuildingMeta, occupanc
             ? `${t}帖の${label}。${lightPhrase(c.st)}家族が集まる空間です。`
             : `${t}帖の${label}。${lightPhrase(c.st).replace(/、$/, '') || '落ち着いた'}空間です。`;
     push(mkShot(`int-${ri.room.id}`, `内観パース（${label}）`, caption, ri, c, e.v));
+  }
+
+  // 主寝室のほかの個室を 1 枚（子ども室になる洋室など）。ご家族のほかの方の部屋が 1 枚も無いご提案にしない
+  const s2 = second as { ri: RI; c: Cand; v: ReturnType<typeof viewsOf> } | null;
+  if (s2 && shots.length < 8) {
+    const label = labelOf(s2.ri);
+    const same = !!bedDone && labelOf(bedDone) === label;
+    push(mkShot(`int-${s2.ri.room.id}`, `内観パース（${label}${same ? '・もう一室' : ''}）`, `${tatamiOf(s2.ri, meta.rooms)}帖の${label}。${lightPhrase(s2.c.st).replace(/、$/, '')}個室です。`, s2.ri, s2.c, s2.v));
   }
 
   // ---- 6. 洗面・トイレ（縦位置）: こだわりが出る所。器具の正面に立てる部屋だけ ----
@@ -1865,14 +1886,16 @@ function wetShots(ctx: ShotCtx, labelOf: (ri: RoomInfoT) => string): Shot[] {
       const kept: Tall[] = [];
       for (const t of list.slice().sort((p, q) => q.score - p.score)) {
         if (kept.length >= 24) break;
-        if (!kept.some((k) => k.pos.distanceTo(t.pos) < 0.4)) kept.push(t);
+        if (!kept.some((k) => k.pos.distanceTo(t.pos) < 0.4 && (k.target === doorAt) === (t.target === doorAt))) kept.push(t);
       }
       let top: { t: Tall; score: number } | null = null;
       for (const t of kept) {
         const target = t.target ?? doorAt;
         const dir = target.clone().sub(t.pos).setY(0).normalize();
         const st = frameStats(sceneOf(ctx, t.ri), t.pos, dir, (target.y - t.pos.y) / Math.max(0.5, t.d), vfov, PORTRAIT_ASPECT, 9, 12);
-        const score = t.score + entryTallBonus(st);
+        // 玄関戸が画面の端へ寄る・外れる向きは引く（壁と床だけの、何の部屋か分からない絵になる）
+        const toDoor = c.clone().sub(t.pos).setY(0).normalize();
+        const score = t.score + entryTallBonus(st) - Math.max(0, Math.acos(Math.min(1, dir.dot(toDoor))) - 0.12) * 4;
         if (!top || score > top.score + 1e-6) top = { t, score };
       }
       return top;
@@ -1898,6 +1921,10 @@ function wetShots(ctx: ShotCtx, labelOf: (ri: RoomInfoT) => string): Shot[] {
           const cand: Tall = { ri, pos: eye, d, score, target: g.clone().setY(er.floorY + 0.7) };
           second.push(cand);
           if (noTallPick() && (!b || score > b.score + 1e-6)) b = cand;
+          // 同じ所から、玄関戸そのものを真ん中に見る向きも比べる（土間の真ん中を見ると、戸が画面の端に寄って壁と床だけになる玄関がある）
+          const toC = c.clone().sub(p).setY(0);
+          const dc = toC.length();
+          if (!noTallPick() && ray(eye, toC.clone().normalize(), dc) >= dc - 0.35) second.push({ ri, pos: eye, d: dc, score, target: doorAt });
           if (noTallPick()) break;
         }
       }
@@ -1938,11 +1965,23 @@ function wetShots(ctx: ShotCtx, labelOf: (ri: RoomInfoT) => string): Shot[] {
       // 器具の背中に壁が無い部屋（読み取りで壁が欠けた・LDK に開いた手洗いの一角）は、隣の部屋まで写るので撮らない
       if (ray(c.clone().setY(ri.floorY + 1.7), inward.clone().negate(), 1.5) > 0.9) continue;
       let best: { pos: THREE.Vector3; d: number; eff: number } | null = null;
-      /** 洗濯機・収納が手前を埋める度合い（m に直した減点）。下がれる距離だけで決めると、洗濯機が画面の下 1/3 をふさぐ絵になる */
-      const inFront = (eye: THREE.Vector3, d: number) => {
-        if (j.kind !== 'washstand' || (globalThis as { __NO_WASH_CLEAR?: boolean }).__NO_WASH_CLEAR) return 0;
-        const st = frameStats(sceneOf(ctx, ri), eye, c.clone().sub(eye).setY(0).normalize(), (j.lookY - j.eyeH) / Math.max(0.5, d), vfov, PORTRAIT_ASPECT, 9, 12);
-        return Math.max(0, st.foreAll - 0.3) * 6;
+      /** 洗濯機が、洗面より手前で画面に入る向きか（m に直した減点）。下がれる距離だけで決めると、洗濯機が画面の下をふさぐ絵になる */
+      const washers = j.kind === 'washstand' && !(globalThis as { __NO_WASH_CLEAR?: boolean }).__NO_WASH_CLEAR ? its.filter((x) => x.kind === 'washer' && inPoly2(x.x * MM, x.y * MM, ri.poly)) : [];
+      const inFront = (eye: THREE.Vector3) => {
+        const f = c.clone().sub(eye).setY(0).normalize();
+        const D = eye.distanceTo(c.clone().setY(eye.y));
+        let pen = 0;
+        for (const w of washers) {
+          const a = (w.rot * Math.PI) / 180;
+          const dx = w.x * MM - Math.sin(a) * 0.3 - eye.x;
+          const dz = w.y * MM + Math.cos(a) * 0.3 - eye.z;
+          const fwd = dx * f.x + dz * f.z;
+          if (fwd < 0.1 || fwd > D - 0.1) continue;
+          // 画面に入る幅の割合 × 手前に出ている度合い
+          const inView = (fwd * Math.tan((vfov * Math.PI) / 360) * PORTRAIT_ASPECT - Math.abs(-dx * f.z + dz * f.x) + 0.35) / 0.7;
+          pen += Math.max(0, Math.min(1, inView)) * (1 - fwd / D) * 3.2;
+        }
+        return pen;
       };
       for (const deg of j.angs) {
         const a = (deg * Math.PI) / 180;
@@ -1956,7 +1995,8 @@ function wetShots(ctx: ShotCtx, labelOf: (ri: RoomInfoT) => string): Shot[] {
           // 洗面: 腰の高さでもカウンターまで見通せること（洗濯機・収納が手前をふさぐ向きは選ばない）
           if (j.kind === 'washstand' && ray(p.clone().setY(ri.floorY + 0.7), dir.clone().negate(), d) < d - 0.45) continue;
           // 先に試した向き（斜めから）を優先。あとの向きは、0.25m より多く下がれるときだけ
-          const eff = d - inFront(eye, d);
+          if (j.kind === 'toilet' && !toiletWhole(d, j.eyeH, j.lookY, vfov)) break;
+          const eff = d - inFront(eye);
           if (!best || eff > best.eff + 0.25) best = { pos: eye, d, eff };
           break;
         }
@@ -1971,6 +2011,18 @@ function wetShots(ctx: ShotCtx, labelOf: (ri: RoomInfoT) => string): Shot[] {
   return out;
 }
 
+/**
+ * 便器が、手前の床から上まで画面に入るか（d = 便器の少し手前の点からの距離 m）。奥行き 1.7m ほどのふつうのトイレでは、いちばん下がっても
+ * 便器の手前が下の縁で切れ、どの家も「便器を真上から見下ろす同じ絵」になる。その絵は出さない（トイレの絵は、引きの取れる家だけ）。
+ * __NO_TOILET_WHOLE で切る
+ */
+export function toiletWhole(d: number, eyeH: number, lookY: number, vfov: number): boolean {
+  if ((globalThis as { __NO_TOILET_WHOLE?: boolean }).__NO_TOILET_WHOLE) return true;
+  // 便器の手前の端は、基準の点から 0.5m 手前。その所で、画面の下の縁が見る高さ
+  const down = Math.tan((vfov * Math.PI) / 360) + (eyeH - lookY) / Math.max(0.5, d);
+  return eyeH - (d - 0.5) * down <= 0.12;
+}
+
 /** __NO_ENTRY_TALL_PICK を立てると、縦位置の玄関を以前のまま（下がれる距離だけで）選ぶ */
 const noTallPick = () => !!(globalThis as { __NO_ENTRY_TALL_PICK?: boolean }).__NO_ENTRY_TALL_PICK;
 
@@ -1980,6 +2032,7 @@ const noTallPick = () => !!(globalThis as { __NO_ENTRY_TALL_PICK?: boolean }).__
  * 以前は下がれる距離だけで決めていて、造作の側板が画面の 1/3 をふさぐ絵・ガラス戸の向こうのかすんだ玄関が選ばれていた
  */
 export function entryTallBonus(st: FrameStats): number {
+  if (noTallPick()) return 0;
   return Math.min(st.door, 0.16) * 6 + Math.min(st.floor, 0.25) * 3 - st.block * 14 - st.foreAll * 5 - st.glass * 5 - st.nearWall * 5 - (st.wood + st.seat) * 4 - Math.max(0, st.wall - 0.45) * 4;
 }
 
@@ -2206,6 +2259,7 @@ const noKitchenPick = () => !!(globalThis as { __NO_KITCHEN_PICK?: boolean }).__
  * 頭の上のレンジフードの板が上の縁に大きく掛かる向きは引く。天板の向こうに、食卓とソファがそろって見える向きは足す
  */
 export function kitchenViewBonus(st: FrameStats): number {
+  if (noKitchenPick()) return 0;
   const both = Math.min(1, st.wood / 0.05) + Math.min(1, st.seat / 0.05);
   return both * 2 - (st.topCrop ?? 0) * 16 - Math.max(0, st.wall - 0.35) * 12;
 }

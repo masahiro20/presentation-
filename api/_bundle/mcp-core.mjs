@@ -53241,6 +53241,7 @@ function emitItemBody(it, env) {
 				break;
 			}
 			if (under.some((o) => o.maxY > 1.15)) break;
+			if (inEntranceWay(it, env)) break;
 			if (under.length) branchVase(fr, Math.max(...under.map((o) => o.maxY)));
 			else plant(fr, 0, 0, it.w ?? 1);
 			addProp();
@@ -54214,6 +54215,23 @@ function books(fr, u, v, w, d, y, maxH, seed) {
 	}
 }
 /** 造作家具（形は variant）。奥行方向 v = 0 が壁 */
+/**
+* 玄関戸の通り道（戸の幅・戸の面から 0.9m 以内）に立つ鉢植えか。戸の外に描いた植栽・戸の軌跡の円を室内の鉢と読んだもので、
+* 置くと玄関戸をふさいで立つ
+*/
+function inEntranceWay(it, env) {
+	if (!env.openings || !env.walls || off("PLANT_AT_DOOR")) return false;
+	return env.openings.some((o) => {
+		if (o.kind !== "entrance") return false;
+		const w = env.walls.find((x) => x.id === o.wallId);
+		if (!w) return false;
+		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+		const ux = (w.b.x - w.a.x) / L;
+		const uy = (w.b.y - w.a.y) / L;
+		const t = (it.x - w.a.x) * ux + (it.y - w.a.y) * uy;
+		return t > o.t0 - 150 && t < o.t1 + 150 && Math.abs(-(it.x - w.a.x) * uy + (it.y - w.a.y) * ux) < 900;
+	});
+}
 /**
 * 造作のカウンターの左右の端のうち、壁に付いていない端（局所の向き −1 = 左・+1 = 右）。壁が分からないときは空。
 * 端の真ん中から 150mm 以内に壁の面があれば「壁に付いている」

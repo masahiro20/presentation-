@@ -559,6 +559,15 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
     const top = Math.max(0, ...pairLen.values());
     if (top > 0) merged.forEach((m, g) => { for (const [c, ls] of m) if ((pairLen.get(c) ?? 0) >= top * 0.8) wallFillLines[g].push(...ls); });
   }
+  // 床の塗り（壁の色でない塗り）の縁: 1m 以上の辺。壁の芯まで床の色を塗る図面では、壁の中を床の塗りの縁が通る。
+  // それは窓・引戸の線ではない（車庫と玄関の間の壁 5.9m が、床の縁と見切り線の 2 本で「広すぎる窓」になって消えていた）。
+  // 切り替え: globalThis.__NO_FLOOR_EDGE
+  const floorEdges: Line[][] = groups.map((_, g) => {
+    if ((globalThis as { __NO_FLOOR_EDGE?: boolean }).__NO_FLOOR_EDGE || !wallFillLines.some((ls) => ls.length)) return [];
+    const wall = new Set(wallFillLines[g]);
+    return [...fillByColor[g].values()].flatMap((ls) => mergeCollinear(ls.map((l) => ({ ...l })))).filter((l) => l.t1 - l.t0 >= 1000 && ![...wall].some((w) => Math.abs(w.o - l.o) <= 6 && Math.min(w.t1, l.t1) - Math.max(w.t0, l.t0) > 200));
+  });
+  const onFloorEdge = (g: number, o: number, t0: number, t1: number) => floorEdges[g].some((l) => Math.abs(l.o - o) <= 3 && Math.min(l.t1, t1) - Math.max(l.t0, t0) >= (t1 - t0) * 0.8);
   /** 軸 g の位置 o（±6mm）で、区間 [t0,t1] のうち「壁の色の塗り」の輪郭が通っている長さ */
   const wallFillCover = (g: number, o: number, t0: number, t1: number) =>
     intervalsLength(
@@ -825,7 +834,7 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
           // 区間の中の線が 1 本だけで、壁の塗り（グレーの塗り）が両面とも続いている所は、窓・引戸ではなく壁の芯線
           // （田中様 1 階: 芯線だけの 2.9m の壁が引戸になっていた）。
           // 塗りだけでは決めない: 塗りの上にサッシを描く図面（池本様邸）では、窓の所も塗りが続いている
-          const here = new Set(rel.filter((C) => Math.min(C.t1, t) - Math.max(C.t0, s0) >= 150).map((C) => Math.round(C.o)));
+          const here = new Set(rel.filter((C) => Math.min(C.t1, t) - Math.max(C.t0, s0) >= 150 && !onFloorEdge(p.g, C.o, s0, t)).map((C) => Math.round(C.o)));
           const fc = (oo: number) => fillCover(p.g, oo, s0, t);
           if (here.size < 2 && fc(A.o) >= (t - s0) * 0.8 && fc(B.o) >= (t - s0) * 0.8) continue;
           for (const part of subtractIntervals([s0, t], pk)) if (part[1] - part[0] >= 250) inf.push(part);

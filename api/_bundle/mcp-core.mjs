@@ -15664,6 +15664,54 @@ function placeDoor(f, s, span, kind, width, into, level) {
 	f.openings.push(op);
 	return op;
 }
+/** 部屋 r に戸を補うとき、隣の部屋 o の側に付けるよさ（大きいほどよい。負は付けない） */
+function doorPartnerRank(r, o) {
+	if (isCirculation(o.type)) return 10;
+	if (r.type === "closet" && (o.type === "bedroom" || o.type === "kids" || o.type === "japanese" || o.type === "washroom")) return 8;
+	if (r.type === "bath" && o.type === "washroom") return 9;
+	if (r.type === "storage" && (o.type === "entrance" || o.type === "ldk" || o.type === "kitchen")) return 8;
+	if (ROOM_KNOWLEDGE[r.type].adjacent.includes(o.type)) return 5;
+	if (o.type === "bath" || o.type === "toilet" || o.type === "closet" || o.type === "storage" || o.type === "void" || o.type === "stairs") return -1;
+	return 1;
+}
+/**
+* 補った戸（id が -A）のうち、階段の段へ直に開くものを、同じ部屋のほかの壁（ホール・洗面脱衣室の側）へ移す。
+* 戸を補うのは階段とホールを分ける前なので、「ホール」のつもりで置いた壁の向こうが、分けたあと階段の段になっていることがある
+* （シャワー室の戸が、洗面脱衣室ではなく階段の途中へ開いていた）。移す先が無ければそのまま。
+* 元に戻す切り替え: globalThis.__NO_STAIR_DOOR_MOVE
+*/
+function moveDoorsOffStairs(walls, openings, rooms, level) {
+	if (globalThis.__NO_STAIR_DOOR_MOVE || !rooms.some((r) => r.type === "stairs")) return [];
+	const auto = openings.filter((o) => /-A\d+$/.test(o.id) && (o.kind === "door" || o.kind === "sliding"));
+	if (!auto.length) return [];
+	const notes = [];
+	const segs = sharedSegments(walls, rooms);
+	for (const op of auto) {
+		const c = (op.t0 + op.t1) / 2;
+		const at = segs.find((s) => s.wall.id === op.wallId && c > s.t0 && c < s.t1 && s.plus && s.minus && s.plus.type === "stairs" !== (s.minus.type === "stairs"));
+		if (!at) continue;
+		const r = at.plus.type === "stairs" ? at.minus : at.plus;
+		const rest = openings.filter((o) => o !== op);
+		const width = op.t1 - op.t0;
+		const best = segs.filter((s) => (s.plus === r || s.minus === r) && s.plus && s.minus).map((s) => ({
+			s,
+			o: s.plus === r ? s.minus : s.plus
+		})).filter(({ o }) => o.type !== "stairs").map((x) => ({
+			...x,
+			rank: doorPartnerRank(r, x.o),
+			span: freeSpans(x.s, rest).find((sp) => sp.t1 - sp.t0 >= width + 120)
+		})).filter((x) => x.rank >= 5 && x.span).sort((a, b) => b.rank - a.rank || b.span.t1 - b.span.t0 - (a.span.t1 - a.span.t0))[0];
+		if (!best) continue;
+		openings.splice(openings.indexOf(op), 1);
+		const sw = doorSwingFor(r.type, best.o.type);
+		placeDoor({
+			walls,
+			openings
+		}, best.s, best.span, op.kind, width, sw === "b" ? best.o : r, level);
+		notes.push(`${level}階 ${r.name}: 補った戸が階段の段へ開く位置だったので、${best.o.name}との壁へ移しました（違えば方眼で直せます）`);
+	}
+	return notes;
+}
 /**
 * 戸・シャッター・玄関ドアの無い部屋に、常識の位置で補う。戻り値は注記（方眼で直してもらう文）
 */
@@ -15803,13 +15851,7 @@ function ensureOpenings(walls, openings, rooms, level) {
 		] : null;
 		const rank = (o) => {
 			if (want) return want.includes(o.type) ? 10 - want.indexOf(o.type) : -1;
-			if (isCirculation(o.type)) return 10;
-			if (r.type === "closet" && (o.type === "bedroom" || o.type === "kids" || o.type === "japanese" || o.type === "washroom")) return 8;
-			if (r.type === "bath" && o.type === "washroom") return 9;
-			if (r.type === "storage" && (o.type === "entrance" || o.type === "ldk" || o.type === "kitchen")) return 8;
-			if (ROOM_KNOWLEDGE[r.type].adjacent.includes(o.type)) return 5;
-			if (o.type === "bath" || o.type === "toilet" || o.type === "closet" || o.type === "storage" || o.type === "void" || o.type === "stairs") return -1;
-			return 1;
+			return doorPartnerRank(r, o);
 		};
 		const width = DOOR_W[r.type] ?? 780;
 		const best = partners.map(({ s, o }) => ({
@@ -23096,6 +23138,90 @@ function splitWallsByExposure(walls, sideAt, offOf, skip = () => false) {
 	return count;
 }
 //#endregion
+//#region src/parser/markBands.ts
+/** covered: その点がもう壁の上か */
+function bandsAtMarks(marks, segs, covered) {
+	if (globalThis.__NO_MARK_BAND) return [];
+	const out = [];
+	const free = marks.filter((k) => k.len >= 350 && !covered({
+		x: (k.a.x + k.b.x) / 2,
+		y: (k.a.y + k.b.y) / 2
+	}));
+	if (!free.length) return out;
+	const strokes = segs.filter((s) => s.source === "stroke" && !s.dashed && s.width >= .3 && Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) >= 500);
+	for (const k of free) {
+		const c = {
+			x: (k.a.x + k.b.x) / 2,
+			y: (k.a.y + k.b.y) / 2
+		};
+		const n = {
+			x: (k.b.x - k.a.x) / k.len,
+			y: (k.b.y - k.a.y) / k.len
+		};
+		const u = {
+			x: -n.y,
+			y: n.x
+		};
+		if (out.some((w) => distToBand(c, w) <= w.d / 2)) continue;
+		const lines = [];
+		for (const s of strokes) {
+			const oa = (s.a.x - c.x) * n.x + (s.a.y - c.y) * n.y;
+			const ob = (s.b.x - c.x) * n.x + (s.b.y - c.y) * n.y;
+			if (Math.abs(oa - ob) > 4 || Math.abs(oa) > 130) continue;
+			const ta = (s.a.x - c.x) * u.x + (s.a.y - c.y) * u.y;
+			const tb = (s.b.x - c.x) * u.x + (s.b.y - c.y) * u.y;
+			if (Math.min(ta, tb) > -400 || Math.max(ta, tb) < 400) continue;
+			lines.push({
+				o: (oa + ob) / 2,
+				t0: Math.min(ta, tb),
+				t1: Math.max(ta, tb)
+			});
+		}
+		let best = null;
+		for (const p of lines) for (const q of lines) {
+			const d = q.o - p.o;
+			if (p.o >= -25 || q.o <= 25 || d < 80 || d > 180) continue;
+			const t0 = Math.max(p.t0, q.t0);
+			const t1 = Math.min(p.t1, q.t1);
+			if (t1 - t0 < 1200 || t1 - t0 > 4e3 || t0 > -400 || t1 < 400) continue;
+			if (!best || t1 - t0 > best.t1 - best.t0 + 20 || t1 - t0 > best.t1 - best.t0 - 20 && d > best.d) best = {
+				o: (p.o + q.o) / 2,
+				d,
+				t0,
+				t1
+			};
+		}
+		if (!best) continue;
+		const at = (t) => ({
+			x: c.x + u.x * t + n.x * best.o,
+			y: c.y + u.y * t + n.y * best.o
+		});
+		const L = best.t1 - best.t0;
+		if ([
+			.2,
+			.35,
+			.5,
+			.65,
+			.8
+		].filter((f) => covered(at(best.t0 + L * f))).length >= 2) continue;
+		out.push({
+			a: at(best.t0),
+			b: at(best.t1),
+			d: best.d
+		});
+	}
+	return out;
+}
+function distToBand(p, w) {
+	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+	const u = {
+		x: (w.b.x - w.a.x) / L,
+		y: (w.b.y - w.a.y) / L
+	};
+	const t = Math.max(0, Math.min(L, (p.x - w.a.x) * u.x + (p.y - w.a.y) * u.y));
+	return Math.hypot(p.x - w.a.x - u.x * t, p.y - w.a.y - u.y * t);
+}
+//#endregion
 //#region src/parser/passMarks.ts
 /** 印の線の長さ（mm） */
 var MIN_LEN = 200;
@@ -27975,6 +28101,12 @@ function detectWalls(allSegs, arcs, opts = {}, masks = []) {
 			for (const [c, ls] of m) if ((pairLen.get(c) ?? 0) >= top * .8) wallFillLines[g].push(...ls);
 		});
 	}
+	const floorEdges = groups.map((_, g) => {
+		if (globalThis.__NO_FLOOR_EDGE || !wallFillLines.some((ls) => ls.length)) return [];
+		const wall = new Set(wallFillLines[g]);
+		return [...fillByColor[g].values()].flatMap((ls) => mergeCollinear$1(ls.map((l) => ({ ...l })))).filter((l) => l.t1 - l.t0 >= 1e3 && ![...wall].some((w) => Math.abs(w.o - l.o) <= 6 && Math.min(w.t1, l.t1) - Math.max(w.t0, l.t0) > 200));
+	});
+	const onFloorEdge = (g, o, t0, t1) => floorEdges[g].some((l) => Math.abs(l.o - o) <= 3 && Math.min(l.t1, t1) - Math.max(l.t0, t0) >= (t1 - t0) * .8);
 	/** 軸 g の位置 o（±6mm）で、区間 [t0,t1] のうち「壁の色の塗り」の輪郭が通っている長さ */
 	const wallFillCover = (g, o, t0, t1) => intervalsLength(mergeIntervals(wallFillLines[g].filter((l) => Math.abs(l.o - o) <= 6).map((l) => [Math.max(t0, l.t0), Math.min(t1, l.t1)]).filter(([a, b]) => b > a), 20));
 	const lines = groupLines.map(mergeCollinear$1);
@@ -28233,7 +28365,7 @@ function detectWalls(allSegs, arcs, opts = {}, masks = []) {
 					const s0 = Math.max(e[0], bm[0]);
 					const t = Math.min(e[1], bm[1]);
 					if (t - s0 < 250) continue;
-					const here = new Set(rel.filter((C) => Math.min(C.t1, t) - Math.max(C.t0, s0) >= 150).map((C) => Math.round(C.o)));
+					const here = new Set(rel.filter((C) => Math.min(C.t1, t) - Math.max(C.t0, s0) >= 150 && !onFloorEdge(p.g, C.o, s0, t)).map((C) => Math.round(C.o)));
 					const fc = (oo) => fillCover(p.g, oo, s0, t);
 					if (here.size < 2 && fc(A.o) >= (t - s0) * .8 && fc(B.o) >= (t - s0) * .8) continue;
 					for (const part of subtractIntervals([s0, t], pk)) if (part[1] - part[0] >= 250) inf.push(part);
@@ -35091,6 +35223,21 @@ function readWetSymbols(segs, rooms, cands, items, level) {
 			break;
 		}
 	}
+	if (!g.__NO_OPEN_TOILET) for (const room of rooms) {
+		if (room.type !== "toilet" || out.some((it) => it.kind === "toilet" && it.roomId === room.id)) continue;
+		const bb = bboxOf(room);
+		const it = openToilet(segs.filter((s) => !s.dashed && [s.a, s.b].every((p) => p.x >= bb.minX && p.x <= bb.maxX && p.y >= bb.minY && p.y <= bb.maxY)), bb);
+		if (!it) continue;
+		out = [...out, {
+			id: id(),
+			kind: "toilet",
+			x: Math.round(it.at.x),
+			y: Math.round(it.at.y),
+			rot: rotOf$1(it.inward),
+			roomId: room.id
+		}];
+		trace.push(`${level}F ${room.name}: 背の線 ${Math.round(it.width)} と丸い先（奥行 ${Math.round(it.depth)}）→ 便器`);
+	}
 	if (!g.__NO_UB_TUB) for (const room of rooms) {
 		if (room.type !== "bath" || out.some((it) => it.kind === "bath" && it.roomId === room.id)) continue;
 		const bb = bboxOf(room);
@@ -35164,6 +35311,50 @@ function readWetSymbols(segs, rooms, cands, items, level) {
 		items: out,
 		trace
 	};
+}
+/** 背の線と丸い先: 背の線の幅の中だけに、短い線の折れ線が奥行 560〜780mm まで続き、先が細くなっている形 */
+function openToilet(segs, bb) {
+	let best = null;
+	for (const s of segs) {
+		const L = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
+		if (L < 330 || L > 470) continue;
+		const u = {
+			x: (s.b.x - s.a.x) / L,
+			y: (s.b.y - s.a.y) / L
+		};
+		if (Math.min(Math.abs(u.x), Math.abs(u.y)) > .02) continue;
+		const c = {
+			x: (s.a.x + s.b.x) / 2,
+			y: (s.a.y + s.b.y) / 2
+		};
+		for (const sg of [1, -1]) {
+			const n = {
+				x: -u.y * sg,
+				y: u.x * sg
+			};
+			if ((n.x > .5 ? c.x - bb.minX : n.x < -.5 ? bb.maxX - c.x : n.y > .5 ? c.y - bb.minY : bb.maxY - c.y) > 450) continue;
+			const lat = (p) => (p.x - c.x) * u.x + (p.y - c.y) * u.y;
+			const dep = (p) => (p.x - c.x) * n.x + (p.y - c.y) * n.y;
+			const inside = segs.filter((q) => q !== s && [q.a, q.b].every((p) => Math.abs(lat(p)) <= L / 2 + 12 && dep(p) >= -5 && dep(p) <= 800));
+			const curve = inside.filter((q) => Math.hypot(q.b.x - q.a.x, q.b.y - q.a.y) < 200 && Math.abs(lat(q.a) - lat(q.b)) > 1 && Math.abs(dep(q.a) - dep(q.b)) > 1);
+			if (curve.length < 8) continue;
+			const depth = Math.max(...curve.flatMap((q) => [dep(q.a), dep(q.b)]));
+			if (depth < 560 || depth > 780) continue;
+			const side = (k) => inside.some((q) => [q.a, q.b].some((p) => dep(p) < 20 && Math.abs(lat(p) - k * L / 2) < 15) && Math.abs(dep(q.a) - dep(q.b)) > 60);
+			if (!side(1) || !side(-1)) continue;
+			const pts = curve.flatMap((q) => [q.a, q.b]);
+			if (pts.some((p) => dep(p) > depth - 30 && Math.abs(lat(p)) > L * .35)) continue;
+			if (!pts.some((p) => lat(p) > L * .25) || !pts.some((p) => lat(p) < -L * .25)) continue;
+			if (!best || curve.length > best.n) best = {
+				at: c,
+				inward: n,
+				width: L,
+				depth,
+				n: curve.length
+			};
+		}
+	}
+	return best;
 }
 //#endregion
 //#region src/parser/chairDesks.ts
@@ -38990,6 +39181,45 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 	const passMarks = plan.scan || plan.loose || globalThis.__NO_PASS_MARKS ? [] : detectPassMarks(plan.segs, plan.arcs);
 	/** 印を使う図面か（4 個以上あれば、印の有無を建具の判断に使う） */
 	const usesMarks = passMarks.length >= 4;
+	if (usesMarks) bandsAtMarks(passMarks, plan.segs, (p) => walls.some((w) => distPointSegment(p, w.a, w.b) <= w.d / 2 + 15)).forEach((q, i) => {
+		const L = Math.hypot(q.b.x - q.a.x, q.b.y - q.a.y);
+		const [a, b] = q.b.x - q.a.x + (q.b.y - q.a.y) >= 0 ? [q.a, q.b] : [q.b, q.a];
+		const u = {
+			x: (b.x - a.x) / L,
+			y: (b.y - a.y) / L
+		};
+		const n = {
+			x: -u.y,
+			y: u.x
+		};
+		const t0 = a.x * u.x + a.y * u.y;
+		const o = a.x * n.x + a.y * n.y;
+		const d = Math.round(q.d);
+		const g = -(7e3 + i);
+		walls.push({
+			a,
+			b,
+			u,
+			n,
+			d,
+			t0,
+			t1: t0 + L,
+			o,
+			g,
+			openings: [{
+				g,
+				o,
+				d,
+				t0: t0 + 30,
+				t1: t0 + L - 30,
+				kind: "window",
+				confidence: .8
+			}],
+			joinedA: true,
+			joinedB: true
+		});
+		globalThis.__markTrace?.push(`L${level} 枠の線の引戸 ${Math.round(L)}`);
+	});
 	const wallPoint = (w, t) => ({
 		x: w.u.x * t + w.n.x * w.o,
 		y: w.u.y * t + w.n.y * w.o
@@ -45945,6 +46175,7 @@ function assembleModel(pages, name, warnings, opts = {}) {
 	splitStackedStairs(floors, warnings);
 	reconcileStairs(floors, warnings);
 	for (const f of floors) splitStairRooms(f);
+	for (const f of floors) for (const t of moveDoorsOffStairs(f.walls, f.openings, f.rooms, f.level)) warnings.push(t);
 	bendStackedStairs(floors);
 	const markWalls = /* @__PURE__ */ new Map();
 	if (!globalThis.__NO_POST_MARKS) {

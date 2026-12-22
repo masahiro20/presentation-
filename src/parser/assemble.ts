@@ -4,7 +4,7 @@
 import { titleBlockKind, PAGE_KIND_LABEL } from './pageMap';
 import { ensureGarageShutters, fitGarageShutterWalls, keepOneBasementGarageEntrance } from './garageShutter';
 import { applyDoorLeaves, hasCrossTick } from './doorLeaves';
-import { ensureOpenings, relocateAutoShutters } from './ensureOpenings';
+import { moveDoorsOffStairs, ensureOpenings, relocateAutoShutters } from './ensureOpenings';
 import { chooseEntrance } from './entranceChoice';
 import { applyCeilingNotes, assignLdkRoles, reconcileBeforeFurniture, reconcileTatami } from './tatamiCheck';
 import { extendWallsAlongFills } from './wallFillExtend';
@@ -13,6 +13,7 @@ import { cutWeakSpans, linelessSpans, PATTERN_CROSS_MIN, patternCrossings } from
 import { splitRegionByTatami, type WallEnd } from './tatamiSplit';
 import { dropStrayNameParts, fixRoomReadings, voidInsideStairs } from './roomReadingFixes';
 import { splitWallsByExposure } from './exposureSplit';
+import { bandsAtMarks } from './markBands';
 import { detectPassMarks, marksCrossing } from './passMarks';
 import { restBeyondClosetFront } from './closetFront';
 import { longestSpan, sillBandSpan } from './sillBand';
@@ -1656,6 +1657,21 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   const passMarks = plan.scan || plan.loose || (globalThis as { __NO_PASS_MARKS?: boolean }).__NO_PASS_MARKS ? [] : detectPassMarks(plan.segs, plan.arcs);
   /** 印を使う図面か（4 個以上あれば、印の有無を建具の判断に使う） */
   const usesMarks = passMarks.length >= 4;
+  // 枠の線だけで描いた幅の広い引戸・引込戸（塗りの壁の図面で、壁ごと消えていた）。切り替え: globalThis.__NO_MARK_BAND
+  if (usesMarks)
+    bandsAtMarks(passMarks, plan.segs, (p) => walls.some((w) => distPointSegment(p, w.a, w.b) <= w.d / 2 + 15)).forEach((q, i) => {
+      const L = Math.hypot(q.b.x - q.a.x, q.b.y - q.a.y);
+      // 向きは左→右・上→下にそろえる（ほかの壁と同じ）
+      const [a, b] = q.b.x - q.a.x + (q.b.y - q.a.y) >= 0 ? [q.a, q.b] : [q.b, q.a];
+      const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+      const n = { x: -u.y, y: u.x };
+      const t0 = a.x * u.x + a.y * u.y;
+      const o = a.x * n.x + a.y * n.y;
+      const d = Math.round(q.d);
+      const g = -(7000 + i);
+      walls.push({ a, b, u, n, d, t0, t1: t0 + L, o, g, openings: [{ g, o, d, t0: t0 + 30, t1: t0 + L - 30, kind: 'window', confidence: 0.8 }], joinedA: true, joinedB: true });
+      (globalThis as { __markTrace?: string[] }).__markTrace?.push(`L${level} 枠の線の引戸 ${Math.round(L)}`);
+    });
   const wallPoint = (w: WWall, t: number): Vec2 => ({ x: w.u.x * t + w.n.x * w.o, y: w.u.y * t + w.n.y * w.o });
   const opMarked = (w: WWall, op: { t0: number; t1: number }) => marksCrossing(passMarks, wallPoint(w, op.t0), wallPoint(w, op.t1), 0, op.t1 - op.t0) > 0;
   /**
@@ -8036,6 +8052,8 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   splitStackedStairs(floors, warnings);
   reconcileStairs(floors, warnings);
   for (const f of floors) splitStairRooms(f);
+  // 補った戸が、分けたあとの階段の段へ開いていれば、ほかの壁へ移す
+  for (const f of floors) for (const t of moveDoorsOffStairs(f.walls, f.openings, f.rooms, f.level)) warnings.push(t);
   bendStackedStairs(floors);
   // 柱の印（壁の中の □）を読んだ短い壁を整理する: 壁の中の柱は壁の一部、壁から離れた柱は柱（posts）に。袖壁・控え壁は残す。
   // 格子へ寄せる前に行う: 長さ 10cm の柱の印は、端が半間の格子へ引かれて 455 に伸び、外壁の外へ「ひれ」になって出ていた

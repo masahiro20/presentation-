@@ -51,7 +51,7 @@ await page.waitForTimeout(1500);
 // 触らないボタン（破壊的・時間がかかる・外部）
 const SKIP = /3D パース|提案一式|別の PDF|再解析|保存|評価用|読み込む|取得|検索|動画|体験リンク|お客様に渡す|仕上げ（外部）|ZIP|PDF|印刷|ダウンロード|書き出|削除|やめる|消す|リセット|開く|3DS|点群|Google|API|ファイル|写真|ログ|送る|コピー|照合をやめる|比較をやめる|戻す/;
 /**
- * 進行モーダル（資料の自動作成・日照の解析など）は中止せず、終わるまで待つ（最長 300 秒）。
+ * 進行モーダル（資料の自動作成・日照の解析など）は中止せず、終わるまで待つ（最長 900 秒）。
  * 以前は 220ms 後に「中止」を押していたが、重い描画の間はクリックが届かず作成が続き、
  * 「ステップを往復」で 1 番目のボタンが 90 秒押せない原因になっていた。待てば本番の一気通貫の動作も点検できる
  */
@@ -59,9 +59,9 @@ const settleProgress = async (label) => {
   const prog = page.locator('.modal.progress');
   if (!(await prog.count().catch(() => 0))) return;
   const t0 = Date.now();
-  const done = await prog.first().waitFor({ state: 'detached', timeout: 300000 }).then(() => true).catch(() => false);
+  const done = await prog.first().waitFor({ state: 'detached', timeout: 900000 }).then(() => true).catch(() => false);
   const sec = Math.round((Date.now() - t0) / 1000);
-  log.push({ step: cur, kind: done ? 'progress' : 'check', msg: done ? `${label}: ${sec} 秒で完了` : `${label}: 300 秒たっても終わらない（中止して続ける）` });
+  log.push({ step: cur, kind: done ? 'progress' : 'check', msg: done ? `${label}: ${sec} 秒で完了` : `${label}: 900 秒たっても終わらない（中止して続ける）` });
 };
 const closeModals = async () => {
   const modal = page.locator('.modal-back').last();
@@ -96,8 +96,17 @@ const sweepIn = async (name, scope, { maxButtons = 120, skip = SKIP } = {}) => {
       await closeModals();
       if (log.length > before) log.push({ step: name, kind: 'after-click', msg: label });
     } catch (e) {
+      // 押せたが、始まった重い描画で返事が 5 秒に間に合わなかっただけのとき（資料の自動作成など）は、進行モーダルが出ている。
+      // 押せなかったと数えて先へ進むと、後のボタンが全部モーダルに隠れて「資料」の段が 1 つも点検できていなかった
+      await page.waitForTimeout(300).catch(() => {});
+      if (await page.locator('.modal.progress').count().catch(() => 0)) {
+        clicked++;
+        await settleProgress(label);
+        await closeModals();
+        continue;
+      }
       // 押せなかった（ほかの要素に隠れている・途中で作り直された）: エラーとは分けて数える
-      log.push({ step: name, kind: /Timeout/.test(String(e.message)) ? 'unclickable' : 'click-failed', msg: `${label}: ${String(e.message).split('\n')[0].slice(0, 120)}` });
+      log.push({ step: name, kind: /Timeout/.test(String(e.message)) ? 'unclickable' : 'click-failed', msg: `${label}: ${String(e.message).split('\n')[0].slice(0, 120)}${(String(e.message).match(/<[^\n]*intercepts pointer events|element is not (?:stable|visible|enabled)|scrolling into view/) ?? [''])[0].slice(0, 160).replace(/^(?=.)/, ' / ')}` });
     }
   }
   const sels = scope.locator('select');

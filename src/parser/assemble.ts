@@ -8,7 +8,8 @@ import { ensureOpenings, relocateAutoShutters } from './ensureOpenings';
 import { chooseEntrance } from './entranceChoice';
 import { extendWallsAlongFills } from './wallFillExtend';
 import { cutWeakWallsThroughNames } from './nameCrossWalls';
-import { fixRoomReadings } from './roomReadingFixes';
+import { cutWeakSpans, linelessSpans } from './weakWallLines';
+import { dropStrayNameParts, fixRoomReadings } from './roomReadingFixes';
 import { splitWallsByExposure } from './exposureSplit';
 import { applyCeilingNotes, assignLdkRoles, reconcileTatami } from './tatamiCheck';
 import { detectPassMarks, marksCrossing } from './passMarks';
@@ -2161,6 +2162,56 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         if (run) spans.push(run);
         const long = spans.filter(([a, b]) => b - a >= 300);
         if (long.length) cutWallSpans(walls, wl, long);
+      }
+      // 分けた床が、弱い壁の「線の無い区間」（階段の縁の線が階段の所で終わった先。図面には何も描かれていない）をはさんで
+      // ホールに接していれば、同じホールにして、その区間を壁から切り取る（1 つのホールが「ホール」2 室に分かれていた。weakWallLines.ts）
+      {
+        const hallLabels = new Set<number>();
+        for (const n of names) {
+          if (n.type !== 'hall') continue;
+          const i = cellAt(n);
+          if (i >= 0 && labels[i] && labels[i] !== nl) hallLabels.add(labels[i]);
+        }
+        for (const wl of [...walls]) {
+          if (!wl.weak || !hallLabels.size) continue;
+          const off = wl.d / 2 + 2.5 * res;
+          const hit: { span: [number, number]; to: number }[] = [];
+          for (const [g0, g1] of linelessSpans(wl, strokes)) {
+            const cnt = new Map<number, number>();
+            let n = 0;
+            for (let t = g0 + 50; t <= g1 - 50 + 1e-6; t += 100) {
+              const p = { x: wl.u.x * t + wl.n.x * wl.o, y: wl.u.y * t + wl.n.y * wl.o };
+              const la = at({ x: p.x + wl.n.x * off, y: p.y + wl.n.y * off });
+              const lb = at({ x: p.x - wl.n.x * off, y: p.y - wl.n.y * off });
+              n++;
+              const other = la === nl ? lb : lb === nl ? la : 0;
+              if (other && hallLabels.has(other)) cnt.set(other, (cnt.get(other) ?? 0) + 1);
+            }
+            const best = [...cnt.entries()].sort((p, q) => q[1] - p[1])[0];
+            if (best && best[1] >= n * 0.7) hit.push({ span: [g0, g1], to: best[0] });
+          }
+          if (!hit.length) continue;
+          const to = hit[0].to;
+          const tmp = new Grid(grid.w, grid.h, grid.res, grid.ox, grid.oy);
+          for (const h of hit) if (h.to === to) tmp.fillThickSegment(wallPoint(wl, h.span[0] + wl.d / 2), wallPoint(wl, h.span[1] - wl.d / 2), wl.d, WALL);
+          let moved = 0;
+          for (let i = 0; i < tmp.data.length; i++) {
+            if (tmp.data[i] === WALL && !labels[i]) {
+              grid.data[i] = FREE;
+              labels[i] = to;
+              moved++;
+            } else if (labels[i] === nl) {
+              labels[i] = to;
+              moved++;
+            }
+          }
+          sizes[to] += moved;
+          sizes[nl] = 0;
+          hallBeyondStep.delete(nl);
+          cutWeakSpans(walls, wl, hit.filter((h) => h.to === to).map((h) => h.span));
+          (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F 框の先の床を、線の無い弱い壁（${hit.map((h) => Math.round(h.span[1] - h.span[0])).join('・')}mm）の向こうのホールと同じ区画にした`);
+          break;
+        }
       }
       (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F 玄関の区画: 框の先の床（線の無い範囲 ${((found.length * res * res) / 1e6).toFixed(2)}㎡）をホールに分けた`);
     }
@@ -4512,7 +4563,11 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   if (treeCourtList.length) treeCourtsOf.set(floorOut, treeCourtList);
   stairRoomSplitters.set(floorOut, () => {
     // 部屋の一覧が差し替えられていたら（離れの統合など）触らない
-    if (floorOut.rooms === rooms) splitStairs(floorOut.stairs);
+    if (floorOut.rooms === rooms) {
+      splitStairs(floorOut.stairs);
+      // 階段を分けたあと、階段の上にしか文字の無い名前（ホール・吹抜 の「吹抜」）をホールから外す（roomReadingFixes.ts）
+      dropStrayNameParts(rooms, plan.texts);
+    }
     (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F 階段を分けた後: ${rooms.map((r) => `${r.name}:${(r.area / 1.62).toFixed(1)}[${r.polygon.map((q) => `${Math.round(q.x)},${Math.round(q.y)}`).join(' ')}]`).join(' | ')}`);
   });
   (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F buildFloor: ${rooms.map((r) => `${r.name}:${(r.area / 1.62).toFixed(1)}[${r.polygon.map((q) => `${Math.round(q.x)},${Math.round(q.y)}`).join(' ')}]`).join(' | ')}`);

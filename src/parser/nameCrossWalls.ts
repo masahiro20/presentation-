@@ -127,7 +127,7 @@ function stopsAlong(w: NameCrossWall, walls: NameCrossWall[], segs: { a: Vec2; b
 }
 
 /** 壁 w から spans を切り取った残り（80mm 未満の端は残さない）。開口は残りの範囲に切り詰める */
-function cutSpans<W extends NameCrossWall>(w: W, spans: [number, number][]): W[] {
+export function cutSpans<W extends NameCrossWall>(w: W, spans: [number, number][]): W[] {
   const sorted = spans.map(([a, b]) => [Math.max(w.t0, a), Math.min(w.t1, b)] as [number, number]).sort((p, q) => p[0] - q[0]);
   const keep: [number, number][] = [];
   let cur = w.t0;

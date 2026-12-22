@@ -50,6 +50,22 @@ function touches(a: Room, b: Room): boolean {
   return false;
 }
 
+/**
+ * 名前を「・」でつないだ区画から、文字が区画の外にしか無い後ろの名前を外す（決まり 4）。
+ * 階段を隣の部屋から分けたあとにも呼ぶ（分ける前は、階段の上の「吹抜」の文字がホールと同じ区画の中にある）
+ */
+export function dropStrayNameParts(rooms: Room[], texts: RoomText[]): void {
+  for (const r of rooms) if (r.polygon.length >= 3) dropStrayNamePart(r, texts, textsIn(r, texts));
+}
+
+function dropStrayNamePart(r: Room, texts: RoomText[], inside: RoomText[]): void {
+  if ((globalThis as { __NO_STRAY_NAME_PART?: boolean }).__NO_STRAY_NAME_PART || !r.name.includes('・')) return;
+  const parts = r.name.split('・');
+  const norm = (x: string) => normalizeText(x);
+  const keep = parts.filter((nm, i) => i === 0 || inside.some((t) => norm(t.str).includes(norm(nm))) || !texts.some((t) => norm(t.str).includes(norm(nm))));
+  if (keep.length < parts.length) r.name = keep.join('・');
+}
+
 /** 部屋の名前・帖数を図面の文字で直す。rooms を書き換え、注記（警告）の文を返す */
 export function fixRoomReadings(rooms: Room[], texts: RoomText[], level: number): string[] {
   const out: string[] = [];
@@ -58,12 +74,7 @@ export function fixRoomReadings(rooms: Room[], texts: RoomText[], level: number)
     if (r.polygon.length < 3) continue;
     const inside = textsIn(r, texts);
     // 4. 区画の外にしか文字の無い、つないだ名前の後ろの部分
-    if (!g.__NO_STRAY_NAME_PART && r.name.includes('・')) {
-      const parts = r.name.split('・');
-      const norm = (x: string) => normalizeText(x);
-      const keep = parts.filter((nm, i) => i === 0 || inside.some((t) => norm(t.str).includes(norm(nm))) || !texts.some((t) => norm(t.str).includes(norm(nm))));
-      if (keep.length < parts.length) r.name = keep.join('・');
-    }
+    dropStrayNamePart(r, texts, inside);
     // 1. ペットのトイレ
     if (!g.__NO_PET_TOILET && r.type === 'toilet') {
       const pet = inside.find((t) => PET.test(normalizeText(t.str)) && normalizeText(t.str).length <= 12);

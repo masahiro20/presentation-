@@ -590,7 +590,26 @@ body.presenting .main { grid-template-columns: 1fr; }
 .fix-item:first-of-type { border-top: none; }
 .fix-no { width: 22px; height: 22px; border-radius: 50%; background: #d9822b; color: #fff; font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; margin-top: 1px; }
 .fix-title { font-size: 14px; font-weight: 600; line-height: 1.5; color: #6b4714; }
-.fix-lost { font-size: 12.5px; font-weight: 500; color: #b4621e; margin-left: 6px; white-space: nowrap; }
+.fix-item.check .fix-no { background: #8b93a0; }
+.fix-item.check .fix-title { color: var(--ink); }
+.fix-kind { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 3px; font-size: 12px; font-weight: 600; line-height: 1.6; vertical-align: 1px; }
+.fix-kind.fix { background: #b4431f; color: #fff; }
+.fix-kind.check { background: #e9ecf0; color: #46505d; }
+.fix-also { font-size: 12.5px; line-height: 1.6; color: var(--ink2); margin: 0 0 4px; }
+.fix-item .check-actions { flex-direction: row; justify-content: flex-start; flex-wrap: wrap; }
+.fix-more { border-top: 1px dashed #ece6da; padding-top: 6px; margin-top: 4px; }
+.fix-more > summary, .check-more > summary { cursor: pointer; font-size: 14px; color: var(--ink2); padding: 4px 0; }
+.fix-done { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13.5px; padding: 4px 0; }
+.fix-done .btn { flex: none; }
+.check-more { border-top: 1px solid #f0ece5; }
+.check-more > summary { padding: 9px 12px; }
+.check-more > summary span { margin-left: 8px; font-size: 13px; color: var(--ink3); }
+/* 読み取りのメモ */
+.memo-line { display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; padding: 6px 0; border-top: 1px solid #f0ece5; font-size: 13.5px; line-height: 1.65; color: var(--ink2); }
+.memo-line.ask { color: #8a5a14; }
+.memo-line .btn { flex: none; white-space: nowrap; }
+.memo-line details { min-width: 0; }
+.memo-line summary { cursor: pointer; }
 .fix-detail { font-size: 13.5px; line-height: 1.6; color: var(--ink2); margin: 2px 0 4px; }
 .check-rows { display: flex; flex-direction: column; }
 .check-row { display: grid; grid-template-columns: 18px 76px 1fr auto; align-items: center; gap: 6px; padding: 7px 12px; border-top: 1px solid #f0ece5; font-size: 14px; }

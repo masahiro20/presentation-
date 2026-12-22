@@ -26,7 +26,9 @@ import { removeFloor } from '../../core/floors';
 import { clearSiteLines, siteAroundBuilding, siteSize } from '../../parser/site';
 import { openProjectFile, isProjectFile, saveProjectFile } from '../project';
 import { woodCheck, type WoodIssue } from '../../parser/woodCheck';
-import { GRADE_LABEL, readingScore } from '../../parser/readingScore';
+import { readingScore } from '../../parser/readingScore';
+import { groupNotes, readingTodo, todoHeadline } from '../../core/readingTodo';
+import { todoPanel } from '../readingTodoPanel';
 import { assessReadiness, applyHlHeightReference, HL_HEIGHT_REFERENCE } from '../../core/readiness';
 import { applyStairCandidate, diagnoseStair } from '../../core/stairDiagnosis';
 import { REPAIR_STAGE_LABEL } from '../../core/repair';
@@ -1122,6 +1124,15 @@ function renderResult(ctx: StepCtx) {
     if (lv != null) view.querySelector(`.sheet.level-${lv}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
   const openEditor = () => setMode('edit');
+  // 「方眼でこの場所を開く」: その階を出し、その場所を大きくして枠を光らせる。スマホ幅では方眼が上にあるので、見える所まで戻す
+  const focusAt = (level: number | undefined, rects: MarkRect[] | undefined) => {
+    setMode('edit');
+    if (level != null) {
+      if (rects?.length) editor.focusAt(level, rects);
+      else editor.showLevel(level);
+    }
+    ctx.stage.scrollIntoView({ block: 'nearest' });
+  };
 
   const rep = model.report;
   const scaleLabel = rep.scaleDenominator ? `1/${rep.scaleDenominator}` : `約1/${Math.round(rep.mmPerPt / 0.3528)}`;
@@ -1151,9 +1162,9 @@ function renderResult(ctx: StepCtx) {
           northFold.open = true;
           northInput?.focus();
         },
-        () => {
+        (msg = '読み取りを修正しました') => {
           emit('model');
-          toast('読み取りを修正しました', 'ok');
+          toast(msg, 'ok');
           ctx.app.go('import');
         },
         showMarks,
@@ -1161,6 +1172,7 @@ function renderResult(ctx: StepCtx) {
           setMode('edit');
           editor.showLevel(level);
         },
+        focusAt,
       ),
     );
   }
@@ -1195,9 +1207,16 @@ function renderResult(ctx: StepCtx) {
     side.append(
       fold(
         '読み取りのメモ',
-        { meta: `${rep.warnings.length} 件` },
+        { meta: `${groupNotes(rep.warnings).length} 件` },
         h('div', { style: 'font-size:12.5px;color:#5b6068;line-height:1.8' }, `縮尺 ${scaleLabel}（${srcLabel[rep.scaleSource]}）／壁厚 ${rep.wallThicknesses.slice(0, 4).join('・')}mm`),
-        ...rep.warnings.map((w) => h('div', { class: 'warn' }, w)),
+        ...groupNotes(rep.warnings).map((g) =>
+          h(
+            'div',
+            { class: `memo-line${g.ask ? ' ask' : ''}` },
+            g.items.length > 1 ? h('details', null, h('summary', null, `${g.text}（ほか同じもの ${g.items.length - 1} 件）`), ...g.items.slice(1).map((t) => h('div', null, t))) : g.text,
+            g.level != null ? h('button', { class: 'btn sm ghost', onclick: () => focusAt(g.level, undefined) }, `${floorName(g.level)}を方眼で開く`) : null,
+          ),
+        ),
       ),
     );
 
@@ -1541,7 +1560,9 @@ function numInput(v: number, onChange: (v: number) => void) {
  * 読み込み直後の確認カード: 階・玄関・方位・階段・部屋・窓ドアを一目で確認し、
  * 怪しい所は修正画面へ直接飛べるようにする
  */
-function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () => void, onFix: () => void, showMarks: (issue: WoodIssue | null) => void, openLevel: (level: number) => void): HTMLElement {
+type MarkRect = { minX: number; minY: number; maxX: number; maxY: number };
+
+function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () => void, onFix: (msg?: string) => void, showMarks: (issue: WoodIssue | null) => void, openLevel: (level: number) => void, focusAt: (level: number | undefined, rects: MarkRect[] | undefined) => void): HTMLElement {
   type Row = { ok: boolean | null; label: string; detail: string; action?: { label: string; fn: () => void }; action2?: { label: string; fn: () => void }; extra?: HTMLElement };
   const rows: Row[] = [];
   const floors = model.floors;
@@ -1703,12 +1724,12 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
 
   // 木造（在来軸組）の常識: 壁の端・直下率・梁のスパン・耐力壁・出入口・階段・UB の寸法
   const issues = woodCheck(model);
-  const shown = [...issues.filter((i) => i.severity === 'warn'), ...issues.filter((i) => i.severity === 'info')].slice(0, 6);
-  if (!shown.length) {
-    rows.push({ ok: true, label: '木造', detail: '壁の端・直下率・梁のスパン・出入口・階段の位置、玄関からの動線・戸の向き先に不自然な所はありません' });
-  }
   // 自動では直さなかった所（成り立たない所を自動で直す仕組み。理由つき）: 同じ指摘の行があれば、その行に理由を添える
   const allBuild = buildCheck(model);
+  // 直す所・見る所（点数の失った点・建築の検証・高さの書き込みを、同じ物ごとに 1 件へまとめて重い順）
+  const todo = readingTodo(model, { wood: issues, build: allBuild });
+  const designRows: Row[] = [];
+  const autoRows: Row[] = [];
   const liveIds = new Set([...issues.map((i) => i.id), ...allBuild.map((i) => i.id)]);
   const hasTarget = (l: { level?: number; targetId?: string }) => {
     if (!l.targetId || l.level == null) return true;
@@ -1726,10 +1747,10 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
     leftShown.add(id);
     return `（自動では直していません: ${l.reason}）`;
   };
-  for (const it of shown) {
+  for (const it of todo.design) {
     const fix = it.fix;
-    rows.push({
-      ok: it.severity === 'warn' ? false : null,
+    designRows.push({
+      ok: null,
       // live- は「住まいの成立」（動線・戸の向き先・階段の昇り口・窓）
       label: it.id.startsWith('live-') ? '住まい' : '木造',
       detail: `${it.title} — ${it.detail}${leftNote(it.id)}`,
@@ -1751,7 +1772,7 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
   // 自動で直した所（図面の読み込み・立面・パースの 3 つのタイミングをまとめて）: どのタイミングか・変更前→変更後・金額と面積・根拠を見せ、1 件ずつ取り消せる
   for (const fx of repairsOf(model).filter((f) => !f.undone)) {
     const lv = fx.level;
-    rows.push({
+    autoRows.push({
       ok: null,
       label: '自動で直した所',
       detail: repairLine(fx),
@@ -1767,7 +1788,7 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
   }
   for (const fx of elev.repairs.filter((f) => !f.undone)) {
     const lv = fx.level;
-    rows.push({
+    autoRows.push({
       ok: null,
       label: '自動で直した所',
       detail: repairLine(fx),
@@ -1781,11 +1802,11 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
       action2: { label: '方眼で確認', fn: () => (lv != null ? openLevel(lv) : openEditor()) },
     });
   }
-  for (const it of allBuild.filter((i) => i.severity !== 'note').slice(0, 6)) {
-    // 階段の重大警告は原因を切り分けて、修正案（B: 候補から選ぶ／C: 図面で確認）を出す
+  // 階段の重大な指摘は原因を切り分けて、修正案（B: 候補から選ぶ／C: 図面で確認）を出す
+  const stairFixes = (it: BuildIssue): HTMLElement | null => {
     const diag = it.target?.type === 'stair' && it.severity === 'critical' ? diagnoseStair(model, it.level, it.target.id) : null;
-    const candEl = diag
-      ? h(
+    if (!diag) return null;
+    return h(
           'div',
           { class: 'diag' },
           h('div', { class: 'diag-head' }, diag.fixClass === 'C' ? `修正案なし（C: 図面での確認が必要）: ${diag.needs ?? ''}` : `修正案（${diag.fixClass === 'A' ? 'A: 根拠が十分' : 'B: 候補から選んでください'}）。考えられる原因: ${diag.causes.join('／')}`),
@@ -1810,31 +1831,15 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
               ),
             ),
           ),
-        )
-      : null;
-    const mark: WoodIssue | null = it.at ? { id: it.id, level: it.level, severity: 'warn', title: it.title, detail: it.reason, marks: [{ level: it.level, rects: [{ minX: it.at.x - 400, minY: it.at.y - 400, maxX: it.at.x + 400, maxY: it.at.y + 400 }], label: SEV[it.severity] }] } : null;
-    rows.push({
-      ok: it.severity === 'critical' ? false : null,
-      label: '建築',
-      detail: `【${SEV[it.severity]}】${it.title} — ${it.reason} ${it.advice}（基準: ${it.basis.ref}／確からしさ ${Math.round(it.confidence * 100)}%）${leftNote(it.id)}`,
-      action: it.fix
-        ? {
-            label: it.fix.label,
-            fn: () => {
-              applyBuildFixes(model, [it]);
-              onFix();
-            },
-          }
-        : { label: '方眼で確認', fn: () => openLevel(it.level) },
-      action2: mark ? { label: '図面で見る', fn: () => showMarks(mark) } : undefined,
-      extra: candEl ?? undefined,
-    });
-  }
+        );
+  };
   // 自動では直さなかった所のうち、上の行に出ていないもの（理由つき。多いときは 5 件まで）
+  // 直す所の一覧に理由を添えた物は除く
+  for (const t of todo.todos) if (t.build ?? t.score?.issue) leftNote((t.build?.id ?? t.score?.issue?.id)!);
   const leftRest = lefts.filter((l) => !l.issueId || !leftShown.has(l.issueId));
   leftRest.slice(0, 5).forEach((l, i) => {
     const lv = l.level;
-    rows.push({
+    autoRows.push({
       ok: null,
       label: '自動では直さなかった所',
       detail: `【${REPAIR_STAGE_LABEL[l.stage]}】${l.label} — 理由: ${l.reason}${i === 4 && leftRest.length > 5 ? `（ほか ${leftRest.length - 5} 件）` : ''}`,
@@ -1844,7 +1849,7 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
   // 直前に選んだ修正案を取り消す
   const undoLast = lastStairUndo.get(model);
   if (undoLast)
-    rows.push({
+    autoRows.unshift({
       ok: null,
       label: '直前の修正',
       detail: '階段の修正案を当てました。違っていたら取り消せます',
@@ -1858,11 +1863,10 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
       },
     });
 
-  const ng = rows.filter((r) => r.ok === false).length;
   // 読み取りの点数（帖数・面積表・上下階・戸と窓・壁・階と部屋名）と「まず直す 3 つ」
-  const rs = readingScore(model, issues);
+  const rs = todo.score;
   // 点数（読み取りの出来）と「提案に使えるか」は別に出す: 重大な警告・外観に効く未確認の推定があれば、点数が高くても「使えます」と出さない
-  const rd = assessReadiness(model);
+  const rd = assessReadiness(model, allBuild);
   const VERDICT_CLASS = { ready: 'good', check: 'fair', fix: 'poor' } as const;
   const scoreEl = h(
     'div',
@@ -1875,19 +1879,19 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
     model.confirmed = { ...(model.confirmed ?? {}) };
     if (on) model.confirmed[key] = new Date().toISOString();
     else delete model.confirmed[key];
-    onFix();
+    onFix(on ? '確認した記録を残しました' : '確認の記録を取り消しました');
   };
   const pct = (v: number) => `${Math.round(v * 100)}%`;
   const IMPACT = { high: '外観に大きく効く', mid: '効く', low: '小さい' } as const;
   const readyPanel = h(
     'div',
     { class: 'ready-panel' },
-    h('div', { class: 'ready-row' }, h('span', { class: 'ready-k' }, '認識の確からしさ'), h('span', { class: 'ready-v' }, `読み取り ${rs.score} 点（${GRADE_LABEL[rs.grade]}）`)),
+    h('div', { class: 'ready-row' }, h('span', { class: 'ready-k' }, '読み取り'), h('span', { class: 'ready-v' }, `${rs.score} 点。${todoHeadline(todo)}`)),
     h(
       'div',
       { class: `ready-row ${rd.integrity.critical.length ? 'ng' : ''}` },
       h('span', { class: 'ready-k' }, '建築の整合性'),
-      h('span', { class: 'ready-v' }, rd.integrity.critical.length || rd.integrity.confirm.length ? `重大 ${rd.integrity.critical.length} 件・要確認 ${rd.integrity.confirm.length} 件（下の「建築」の行）` : '重大・要確認なし'),
+      h('span', { class: 'ready-v' }, rd.integrity.critical.length || rd.integrity.confirm.length ? `重大 ${rd.integrity.critical.length} 件・要確認 ${rd.integrity.confirm.length} 件（上の一覧に入れています）` : '重大・要確認なし'),
     ),
     h(
       'div',
@@ -1941,33 +1945,37 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
     ),
   );
   const parts = h('div', { class: 'score-parts' }, ...rs.parts.map((p) => h('span', { class: p.got >= p.max - 0.01 ? 'full' : p.got < p.max * 0.5 ? 'low' : '', title: p.note }, `${p.label} ${Math.round(p.got)}/${p.max}`)));
-  const top = rs.fixes.slice(0, 3);
-  const fixList = top.length
-    ? h(
-        'div',
-        { class: 'fix-list' },
-        h('div', { class: 'field-label' }, `まず直す ${top.length} つ（点数の戻りが大きい順）`),
-        ...top.map((fx, i) => {
-          const it = fx.issue;
-          const primary = it?.fix
-            ? h('button', { class: 'btn sm', onclick: () => { it.fix!.apply(model); onFix(); } }, it.fix.label)
-            : h('button', { class: 'btn sm', onclick: () => (fx.level != null ? openLevel(fx.level) : openEditor()) }, fx.level != null ? `${floorName(fx.level)}を方眼で直す` : '方眼で直す');
-          const secondary = it?.marks?.length ? h('button', { class: 'btn sm ghost', onclick: () => showMarks(it) }, '図面で見る') : null;
-          return h('div', { class: 'fix-item' }, h('span', { class: 'fix-no' }, `${i + 1}`), h('div', { class: 'fix-body' }, h('div', { class: 'fix-title' }, fx.title, h('span', { class: 'fix-lost' }, `＋${Math.round(fx.lost)} 点`)), h('div', { class: 'fix-detail' }, fx.detail), h('div', { class: 'check-actions' }, primary, secondary)));
-        }),
-      )
-    : null;
+  const fixList = todoPanel(model, todo, {
+    focus: focusAt,
+    showMarks,
+    onFix,
+    confirm: (keys, on) => {
+      model.confirmed = { ...(model.confirmed ?? {}) };
+      for (const k of keys) {
+        if (on) model.confirmed[k] = new Date().toISOString();
+        else delete model.confirmed[k];
+      }
+      onFix(on ? '確認した所に移しました' : '一覧に戻しました');
+    },
+    left: (t) => leftNote(t.build?.id ?? t.score?.issue?.id ?? ''),
+    extra: (t) => {
+      if (t.build) return stairFixes(t.build);
+      // 読み取りで余分にできた階（立面図・別案）のとき、その場で消せる
+      const lv = t.level;
+      return t.score?.topic === 'floor' && t.score.part === 'rooms' && lv != null && floors.length >= 2 ? h('div', null, h('button', { class: 'btn sm ghost', onclick: () => askRemoveFloor(lv) }, `${floorName(lv)}を消す（余分な階のとき）`)) : null;
+    },
+  });
   // 問題が無ければ 1 行に畳む（開くと項目ごとの結果）
   const head = h(
     'summary',
     { class: 'check-head' },
-    h('b', null, `読み取り ${rs.score} 点`, rd.verdict === 'fix' ? '　直すか確認が必要です' : rd.verdict === 'check' ? `　提案前に確認（${rd.integrity.confirm.length + rd.pending.filter((u) => u.impact === 'high').length + ng} 件）` : ng ? `　確認してください（${ng} 件）` : '　提案に使えます'),
+    h('b', null, `読み取り ${rs.score} 点　${rd.verdict === 'ready' ? '提案に使えます' : rd.verdict === 'fix' ? '直すか確認が必要です' : '提案前に確認'}`),
     h('span', null, rd.verdictLabel),
   );
-  const list = h(
+  const rowsEl = (list: Row[]) => h(
     'div',
     { class: 'check-rows' },
-    ...rows.map((r) =>
+    ...list.map((r) =>
       h(
         'div',
         { class: `check-row ${r.ok === false ? 'ng' : r.ok === null ? 'info' : 'ok'}${r.detail.length > 48 || r.action || r.action2 || r.extra ? ' long' : ''}` },
@@ -1981,7 +1989,22 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
       ),
     ),
   );
-  return h('details', { class: `check-card ${ng || rd.verdict === 'fix' ? 'has-ng' : ''}`, open: ng > 0 || rd.verdict !== 'ready' }, head, h('div', { class: 'score-box' }, scoreEl, parts), readyPanel, fixList, list, FEATURES.aiDesigner && aiDesignerSection(model, issues, openEditor));
+  const bad = rows.slice(1).filter((r) => r.ok === false).length;
+  const more = (title: string, list: Row[], meta: string) => (list.length ? h('details', { class: 'check-more' }, h('summary', null, title, h('span', null, meta)), rowsEl(list)) : null);
+  return h(
+    'details',
+    { class: `check-card ${rd.verdict === 'fix' ? 'has-ng' : ''}`, open: rd.verdict !== 'ready' },
+    head,
+    h('div', { class: 'score-box' }, scoreEl, parts),
+    fixList,
+    readyPanel,
+    // 階（余分な階を消す・地下にする）はいつも見えるように
+    rowsEl(rows.slice(0, 1)),
+    more('項目ごとの結果', rows.slice(1), bad ? `気になる所 ${bad}` : `${rows.length - 1} 項目`),
+    more('自動で直した所・直さなかった所', autoRows, `${autoRows.length} 件`),
+    more('設計で気をつける所', designRows, `${designRows.length} 件`),
+    FEATURES.aiDesigner && aiDesignerSection(model, issues, openEditor),
+  );
 }
 
 // ---- AI 設計士（Gemini）: 図面の画像と読み取りの要約を設計の目で見てもらう（docs/AI_DESIGNER.md） ----

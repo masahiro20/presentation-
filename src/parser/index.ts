@@ -487,6 +487,9 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
     // 仕上表が読めなくても読み取りはそのまま
   }
 
+  const nameKey = (t: string) => t.normalize('NFKC').replace(/[\s()（）]/g, '');
+  const pageStrs = new Set(pages.flatMap((p) => p.texts.filter((t) => /[・･]/.test(t.str)).map((t) => nameKey(t.str))));
+  const drawnNames = [...new Set(res.floors.flatMap((f) => f.rooms.map((r) => r.name)))].filter((n) => /[・･]/.test(n) && pageStrs.has(nameKey(n)));
   const { thicknesses, areaTable, floorPages: _fp, maskLevels, alignChecks, planRoofs: _pr, ...model } = res;
   const built: BuildingModel = {
     ...model,
@@ -510,6 +513,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
       ...(alignChecks.length ? { floorAlign: alignChecks } : {}),
       ...(floorShifted.length ? { floorShifts: floorShifted } : {}),
       ...(maskLevels.length ? { openingsByMask: maskLevels } : {}),
+      ...(drawnNames.length ? { drawnNames } : {}),
     },
   };
   // 建物として成り立たない所のうち、根拠が十分なものだけを自動で直す（docs/specs/auto-repair/spec.md の「図面の読み込み」のタイミング）。

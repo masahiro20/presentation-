@@ -1331,6 +1331,8 @@ function translateFloor$1(f, d) {
 	translateXY(f.posts, d);
 	translateXY(f.planItems, d);
 	translateXY(f.notes, d);
+	translateXY(f.heightNotes, d);
+	for (const n of f.heightNotes ?? []) translateXY(n.rooms, d);
 	if (f.symbolCandidates) for (const c of f.symbolCandidates) {
 		c.cx += d.x;
 		c.cy += d.y;
@@ -3104,7 +3106,7 @@ var segCross = (a, b, c, d) => {
 	const o = (p, q, r) => Math.sign((q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x));
 	return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0;
 };
-var roomAt$6 = (f, p) => f.rooms.find((r) => pointInPolygon(p, r.polygon)) ?? null;
+var roomAt$7 = (f, p) => f.rooms.find((r) => pointInPolygon(p, r.polygon)) ?? null;
 /** 人が立ち止まる所ではない部屋（口の先がここなら、階段の向きか範囲の読み違い） */
 var NOT_PASSABLE = [
 	"closet",
@@ -3132,7 +3134,7 @@ function passState(f, edge, dir, tolT, opts) {
 		const t = ((edge.x - w.a.x) * (w.b.x - w.a.x) + (edge.y - w.a.y) * (w.b.y - w.a.y)) / L;
 		return !f.openings.some((o) => o.wallId === w.id && o.kind !== "window" && t >= o.t0 - tolT && t <= o.t1 + tolT);
 	})) return "壁";
-	const r = roomAt$6(f, p);
+	const r = roomAt$7(f, p);
 	if (!r) return "外";
 	if (NOT_PASSABLE.includes(r.type)) return r.name;
 	if (opts?.voidBlocks && r.type === "void") return r.name || "吹抜";
@@ -4653,7 +4655,7 @@ function distToPolygon(p, poly) {
 	for (let i = 0; i < poly.length; i++) d = Math.min(d, distPointSegment(p, poly[i], poly[(i + 1) % poly.length]));
 	return d;
 }
-function roomAt$5(rooms, p) {
+function roomAt$6(rooms, p) {
 	return rooms.find((r) => pointInPolygon(p, r.polygon));
 }
 /** 開口の中点（図面座標 mm） */
@@ -4708,7 +4710,7 @@ function enclosedByWalls(f, q) {
 				x: a.x + ux * s,
 				y: a.y + uy * s
 			};
-			const other = roomAt$5(f.rooms, {
+			const other = roomAt$6(f.rooms, {
 				x: p.x + nx * 250,
 				y: p.y + ny * 250
 			});
@@ -5086,7 +5088,7 @@ function splitWallAtCourt(f, w, ops) {
 	if (!merged.some((r) => r.st === 1 || r.st === -1)) {
 		if (w.topMm != null || info.storeyMm <= 0) return whole;
 		const indoorAt = (s, side) => {
-			const r = roomAt$5(f.rooms, {
+			const r = roomAt$6(f.rooms, {
 				x: w.a.x + ux * s + nx * side * (off + 170),
 				y: w.a.y + uy * s + ny * side * (off + 170)
 			});
@@ -5117,7 +5119,7 @@ function splitWallAtCourt(f, w, ops) {
 	const patches = pieces.map((r) => {
 		if (r.st !== 1 && r.st !== -1) return {};
 		const mid = (r.a + r.b) / 2;
-		const other = roomAt$5(f.rooms, {
+		const other = roomAt$6(f.rooms, {
 			x: w.a.x + ux * mid - nx * r.st * (off + 170),
 			y: w.a.y + uy * mid - ny * r.st * (off + 170)
 		});
@@ -5139,10 +5141,10 @@ function splitWallAtCourt(f, w, ops) {
 			const mid = (r.a + r.b) / 2;
 			const x = w.a.x + ux * mid;
 			const y = w.a.y + uy * mid;
-			if (indoor(roomAt$5(f.rooms, {
+			if (indoor(roomAt$6(f.rooms, {
 				x: x + nx * (off + 170),
 				y: y + ny * (off + 170)
-			})) || indoor(roomAt$5(f.rooms, {
+			})) || indoor(roomAt$6(f.rooms, {
 				x: x - nx * (off + 170),
 				y: y - ny * (off + 170)
 			}))) return;
@@ -5493,7 +5495,7 @@ var centroid$1 = (poly) => {
 	};
 };
 var dist$3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-var roomAt$4 = (f, p) => f.rooms.find((r) => pointInPolygon(p, r.polygon)) ?? null;
+var roomAt$5 = (f, p) => f.rooms.find((r) => pointInPolygon(p, r.polygon)) ?? null;
 /** 部屋のつながり（同じ階は戸・開口で、階は階段の区画どうしで） */
 function roomGraph(model) {
 	const nodes = /* @__PURE__ */ new Map();
@@ -5533,11 +5535,11 @@ function roomGraph(model) {
 					x: w.a.x + ux * t,
 					y: w.a.y + uy * t
 				};
-				const ra = roomAt$4(f, {
+				const ra = roomAt$5(f, {
 					x: at.x - uy * off,
 					y: at.y + ux * off
 				});
-				const rb = roomAt$4(f, {
+				const rb = roomAt$5(f, {
 					x: at.x + uy * off,
 					y: at.y - ux * off
 				});
@@ -5612,7 +5614,7 @@ function roomGraph(model) {
 			if (stairsLo.some((r) => pointInPolygon(c, r.polygon))) continue;
 			if (stairsLo.length && st.goesUp === false) continue;
 			const landing = (f) => {
-				const r = roomAt$4(f, c);
+				const r = roomAt$5(f, c);
 				if (r && r.type !== "void") return r;
 				return f.rooms.filter((q) => q.type === "stairs" || q.type === "hall").sort((p, q) => dist$3(centroid$1(p.polygon), c) - dist$3(centroid$1(q.polygon), c))[0];
 			};
@@ -5723,7 +5725,7 @@ var rectOf = (poly) => ({
 	maxX: Math.max(...poly.map((p) => p.x)),
 	maxY: Math.max(...poly.map((p) => p.y))
 });
-var roomAt$3 = (f, p) => f.rooms.find((r) => pointInPolygon(p, r.polygon)) ?? null;
+var roomAt$4 = (f, p) => f.rooms.find((r) => pointInPolygon(p, r.polygon)) ?? null;
 /** 外・吹抜（部屋の間の窓・採光の判定で「外」とみなす） */
 var OUTSIDE$1 = [...OUTDOOR_TYPES, "void"];
 /** 個室（戸で閉じる部屋） */
@@ -5734,7 +5736,7 @@ var PRIVATE = [
 	"japanese"
 ];
 /** 居室・食事の場（トイレの戸が直接開くのは避ける） */
-var LIVING$1 = [
+var LIVING$2 = [
 	"ldk",
 	"living",
 	"dining",
@@ -5782,7 +5784,7 @@ function openingSides(f, w, o) {
 	});
 	const c = P((o.t0 + o.t1) / 2);
 	const off = w.thickness / 2 + 250;
-	const side = (p) => roomAt$3(f, p) ?? (insideOutline$2(f, p) ? void 0 : null);
+	const side = (p) => roomAt$4(f, p) ?? (insideOutline$2(f, p) ? void 0 : null);
 	return {
 		a: side({
 			x: c.x - uy * off,
@@ -5934,7 +5936,7 @@ function doorIssues(model) {
 			marks: mark("浴室の戸")
 		});
 		const wcOther = other("toilet");
-		if (wcOther && LIVING$1.includes(wcOther.type)) out.push({
+		if (wcOther && LIVING$2.includes(wcOther.type)) out.push({
 			id: `live-wc-${f.level}-${o.id}`,
 			level: f.level,
 			severity: "info",
@@ -13771,7 +13773,53 @@ function roomAccess(r, f) {
 		hasOpenEdge
 	};
 }
+/**
+* 木造チェック。読み取りは合っているのに出ていた 2 つを除く:
+*  - 階段の部屋の「幅が狭い」: 階段の寸法は階段の検証（core/stairCheck・buildCheck）が見る。折り返しの内側の壁を挟んだ幅を通路として測っていた
+*  - 「一続きに読めています」: 図面に「WIC・ランドリー」と 1 つの名前で書いてある部屋（report.drawnNames）
+* 読み方を選ぶ計算（readingGate・planRepair）は、選び方が変わらないように woodCheckRaw を使う。
+* globalThis.__NO_SCORE_TRUTH = true で元の動き
+*/
 function woodCheck(model) {
+	const raw = woodCheckRaw(model);
+	if (globalThis.__NO_SCORE_TRUTH) return raw;
+	const key = (s) => s.normalize("NFKC").replace(/[\s()（）]/g, "");
+	const drawn = new Set((model.report?.drawnNames ?? []).map(key));
+	return raw.filter((i) => {
+		const f = model.floors.find((x) => x.level === i.level);
+		if (!f) return true;
+		if (i.id.startsWith("narrow-")) {
+			const r = f.rooms.find((x) => i.id === `narrow-${f.level}-${x.id}`);
+			if (r?.type !== "stairs") return true;
+			const b = bboxOf$1(r.polygon);
+			return !f.stairs.some((s) => {
+				const w = Math.min(b.maxX, s.maxX) - Math.max(b.minX, s.minX);
+				const h = Math.min(b.maxY, s.maxY) - Math.max(b.minY, s.minY);
+				return w > 0 && h > 0 && w * h > .5 * Math.min((b.maxX - b.minX) * (b.maxY - b.minY), (s.maxX - s.minX) * (s.maxY - s.minY));
+			});
+		}
+		return true;
+	}).flatMap((i) => {
+		if (!i.id.startsWith("merged-") || !drawn.size) return [i];
+		const names = i.detail.split("。")[0].split("、");
+		const left = names.filter((n) => !drawn.has(key(n)));
+		if (left.length === names.length) return [i];
+		if (!left.length) return [];
+		const f = model.floors.find((x) => x.level === i.level);
+		const rects = f.rooms.filter((r) => left.includes(r.name)).map((r) => bboxOf$1(r.polygon));
+		return [{
+			...i,
+			title: i.title.replace(/（\d+ か所）/, `（${left.length} か所）`),
+			detail: left.join("、") + i.detail.slice(i.detail.indexOf("。")),
+			marks: [{
+				level: f.level,
+				rects,
+				label: "一続き"
+			}]
+		}];
+	});
+}
+function woodCheckRaw(model) {
 	const out = [];
 	const floors = model.floors;
 	const grid = model.module?.grid ?? 455;
@@ -15052,6 +15100,8 @@ function reconcileBeforeFurniture(rooms, walls, openings, level) {
 //#region src/parser/readingScore.ts
 /** 読み取りミスの疑いとして点数に入れる木造チェックの項目（設計の注意は入れない） */
 var WALL_IDS = /^(stub|dup|merged|jog|narrow|ub|wc|door|offgrid)-\d/;
+/** 「図面どおり」と確認した所の記録（model.confirmed）のキー。見出しに数字が入っているので、直して数字が変われば、また出る */
+var okKey = (title) => `ok:${title}`;
 var r1$1 = (v) => Math.round(v * 10) / 10;
 var tatamiOf = (r) => r.area / 1.62;
 var isLivingRoom = (r) => [
@@ -15065,14 +15115,36 @@ var isLivingRoom = (r) => [
 	"kids"
 ].includes(r.type);
 var floorArea = (f, floors) => floorAreaOf(f, floors);
-function readingScore(model, issuesIn) {
-	const issues = issuesIn ?? woodCheck(model);
+/**
+* 読み方を選ぶための点（readingGate）。点の付け方を変えても、どの読み方を選ぶか（= 間取りの形）は変えないように、元の計算のまま
+*/
+function gateScore(model) {
+	return compute(model, woodCheckRaw(model), true).score;
+}
+/** legacy = 元の計算（重大な所の上限・補った戸・推定名の隣・「図面どおり」の確認を見ない） */
+function compute(model, issues, legacy) {
 	const parts = [];
 	const fixes = [];
 	const floors = model.floors;
 	const rooms = floors.flatMap((f) => f.rooms.filter((r) => r.type !== "void"));
 	const readable = floors.length > 0 && rooms.length >= 3;
-	const hasLdk = rooms.some((r) => r.type === "ldk" || r.type === "living");
+	const hasLdk = rooms.some((r) => r.type === "ldk" || r.type === "living") || !legacy && rooms.some((r) => (r.type === "dining" || r.type === "kitchen") && r.area >= 8);
+	const roomRect = (r) => ({
+		minX: Math.min(...r.polygon.map((p) => p.x)),
+		maxX: Math.max(...r.polygon.map((p) => p.x)),
+		minY: Math.min(...r.polygon.map((p) => p.y)),
+		maxY: Math.max(...r.polygon.map((p) => p.y))
+	});
+	const issueRects = (it) => {
+		const m = it.marks?.find((x) => x.level === it.level);
+		const rs = [...m?.rects ?? [], ...(m?.lines ?? []).map((l) => ({
+			minX: Math.min(l.a.x, l.b.x),
+			maxX: Math.max(l.a.x, l.b.x),
+			minY: Math.min(l.a.y, l.b.y),
+			maxY: Math.max(l.a.y, l.b.y)
+		}))];
+		return rs.length ? rs : void 0;
+	};
 	const unverified = readable ? hasLdk ? 1 : .5 : 0;
 	{
 		const labeled = floors.flatMap((f) => f.rooms.filter((r) => r.labeledTatami && r.labeledTatami > 0).map((r) => ({
@@ -15083,10 +15155,22 @@ function readingScore(model, issuesIn) {
 		const partsOf = (f, r) => f.rooms.filter((o) => o !== r && !o.labeledTatami && o.type !== "void" && baseName(o.name) === baseName(r.name) && sharedEdges(r.polygon, o.polygon).length > 0);
 		const wholeTatami = /* @__PURE__ */ new Map();
 		for (const { f, r } of labeled) wholeTatami.set(r, tatamiOf(r) + partsOf(f, r).reduce((s0, o) => s0 + tatamiOf(o), 0));
-		const bad = labeled.filter(({ r }) => {
-			const t = wholeTatami.get(r);
-			return Math.abs(t - r.labeledTatami) > Math.max(.45, r.labeledTatami * .07);
-		});
+		const offBy = (t, r) => Math.abs(t - r.labeledTatami) > Math.max(.45, r.labeledTatami * .07);
+		const withNook = /* @__PURE__ */ new Set();
+		if (!legacy) for (const { f, r } of labeled) {
+			if (!offBy(wholeTatami.get(r), r) || wholeTatami.get(r) > r.labeledTatami) continue;
+			const nook = f.rooms.find((o) => o !== r && o.inferred && !o.labeledTatami && [
+				"closet",
+				"storage",
+				"wic",
+				"pantry"
+			].includes(o.type) && sharedEdges(r.polygon, o.polygon).length > 0 && !offBy(wholeTatami.get(r) + tatamiOf(o), r));
+			if (nook) {
+				wholeTatami.set(r, wholeTatami.get(r) + tatamiOf(nook));
+				withNook.add(r);
+			}
+		}
+		const bad = labeled.filter(({ r }) => offBy(wholeTatami.get(r), r));
 		let got;
 		let note;
 		if (!labeled.length) {
@@ -15095,7 +15179,7 @@ function readingScore(model, issuesIn) {
 		} else {
 			got = 25 * ((labeled.length - bad.length) / labeled.length);
 			if (!readable) got = Math.min(got, 5);
-			note = bad.length ? `帖数の表記 ${labeled.length} 室のうち ${labeled.length - bad.length} 室が一致。ずれ: ${bad.slice(0, 3).map(({ f, r }) => `${f.level}階 ${baseName(r.name)} ${r.labeledTatami.toFixed(1)}→${wholeTatami.get(r).toFixed(1)}帖`).join("、")}${bad.length > 3 ? "…" : ""}` : `帖数の表記 ${labeled.length} 室すべて一致`;
+			note = bad.length ? `帖数の表記 ${labeled.length} 室のうち ${labeled.length - bad.length} 室が一致。ずれ: ${bad.slice(0, 3).map(({ f, r }) => `${f.level}階 ${baseName(r.name)} ${r.labeledTatami.toFixed(1)}→${wholeTatami.get(r).toFixed(1)}帖`).join("、")}${bad.length > 3 ? "…" : ""}` : `帖数の表記 ${labeled.length} 室すべて一致${withNook.size ? `（${[...withNook].map((r) => baseName(r.name)).join("・")}は隣の収納を含めた広さ）` : ""}`;
 		}
 		parts.push({
 			id: "tatami",
@@ -15110,8 +15194,11 @@ function readingScore(model, issuesIn) {
 			fixes.push({
 				lost: r1$1(25 / labeled.length),
 				level: f.level,
+				part: "tatami",
+				topic: "room",
+				rects: [roomRect(r)],
 				title: `${f.level}階 ${baseName(r.name)}: 図面は ${r.labeledTatami.toFixed(1)} 帖、読み取りは ${whole.toFixed(1)} 帖（${diff > 0 ? "広い" : "狭い"}）`,
-				detail: diff > 0 ? "隣の部屋・収納と区画がつながっているか、壁を読み落としています。方眼でその部屋の壁を確認してください" : "壁を余分に読んでいるか、部屋名の位置の区画が違います。方眼で壁を消すか部屋名を動かしてください"
+				detail: diff > 0 ? "隣の部屋・収納との間の壁が抜けていないか、方眼で見てください。図面の数字のほうが古いこともあります" : "余分な壁で区切られていないか、帖数に収納を含めて書いていないか、方眼で見てください"
 			});
 		}
 	}
@@ -15143,8 +15230,11 @@ function readingScore(model, issuesIn) {
 				if (pt < 1) fixes.push({
 					lost: r1$1(15 / rows.length * (1 - pt)),
 					level: row.f.level,
+					part: "areaTable",
+					topic: "area",
+					critical: pt === 0,
 					title: `${row.f.level}階の床面積: 面積表 ${row.want.toFixed(2)} ㎡に対して読み取り ${row.got.toFixed(2)} ㎡（${Math.round(err * 100)}% の差）`,
-					detail: row.got > row.want ? "バルコニー・ポーチ・ガレージが床面積に入っているか、外形が広く読めています。部屋の種類と外周の壁を確認してください" : "外周の壁が欠けて部屋が読めていない可能性があります。方眼で外周を確認してください"
+					detail: row.got > row.want ? "バルコニー・ポーチ・車庫が室内の部屋になっていないか、外まわりの壁が外にずれていないかを見てください" : "抜けている部屋・外まわりの壁の欠け、吹抜にした所が部屋でないかを見てください"
 				});
 			}
 			got = 15 * s / rows.length;
@@ -15175,6 +15265,8 @@ function readingScore(model, issuesIn) {
 					notes.push(`${floors[i].level}階（${hi.toFixed(1)}㎡）が${floors[i - 1].level}階（${lo.toFixed(1)}㎡）より広い`);
 					fixes.push({
 						lost: 8,
+						part: "floors",
+						topic: "floor",
 						level: floors[i].level,
 						title: `${floors[i].level}階が${floors[i - 1].level}階より広く読めています`,
 						detail: "下の階の外周の壁の読み落とし（部屋が欠けている）か、上の階に屋外（バルコニー）が部屋として入っています。方眼で両方の階の外形を見比べてください"
@@ -15185,13 +15277,17 @@ function readingScore(model, issuesIn) {
 			if (!widerIssue && table.build != null && table.build > 5) {
 				const union = overlay(floors).union;
 				const err = Math.abs(union - table.build) / table.build;
-				if (err > .08) {
-					got -= 8;
+				const lost = err > .08 || !legacy && err >= .05 ? 8 : !legacy && err >= .03 ? 3 : 0;
+				if (lost) {
+					got -= lost;
 					notes.push(`建築面積が面積表 ${table.build.toFixed(2)}㎡ に対して ${union.toFixed(2)}㎡`);
 					fixes.push({
-						lost: 8,
+						lost,
+						part: "floors",
+						topic: "area",
+						critical: lost === 8,
 						title: `建築面積: 面積表 ${table.build.toFixed(2)} ㎡に対して読み取り ${union.toFixed(2)} ㎡（${Math.round(err * 100)}% の差）`,
-						detail: union > table.build ? "上の階と下の階の重ね位置がずれているか、上の階にバルコニー・屋根が部屋として入っています。3D で上下階のずれを確かめ、方眼で外形を見直してください。屋根・軒天・断熱の数量に効きます" : "外周の壁が欠けて外形が小さく読めている階があります。方眼で外周を確認してください"
+						detail: union > table.build ? "上下の階の重ね位置（方眼の「上下階」）と、外の部屋（ポーチ・バルコニー）の範囲を見てください。屋根・軒天・断熱の量が変わります" : "外まわりの壁の欠けと、屋根の掛かったポーチ・テラス・車庫の抜けを見てください。屋根・軒天の量が変わります"
 					});
 				}
 			}
@@ -15202,29 +15298,40 @@ function readingScore(model, issuesIn) {
 				notes.push("1階に上り階段が無い");
 				fixes.push({
 					lost: 7,
+					part: "floors",
+					topic: "stair",
+					critical: true,
 					level: f1.level,
 					title: "1階に上り階段が読めていません",
-					detail: "階段の記号（段割り・UP）が読めていないか、ホールと一緒になっています。方眼の「階段」で描いてください"
+					detail: "方眼の「階段」で、図面の階段の位置に描いてください"
 				});
 			} else {
-				const sc = stairCheck(model);
+				const sc = stairCheck(model).filter((x) => legacy || !model.confirmed?.[okKey(x.title)]);
 				const worst = sc.find((x) => x.severity === "critical") ?? sc[0];
 				const scLost = worst ? worst.severity === "critical" ? 7 : 3 : 0;
 				const wcLost = stairIssue ? stairIssue.severity === "warn" ? 7 : 3 : 0;
 				if (worst && scLost >= wcLost) {
 					got -= scLost;
 					notes.push(worst.title);
-					fixes.push({
-						lost: scLost,
-						level: worst.level,
-						title: worst.title,
-						detail: worst.detail
+					for (const x of legacy ? [worst] : [worst, ...sc.filter((q) => q !== worst)]) fixes.push({
+						lost: x === worst ? scLost : 0,
+						part: "floors",
+						topic: "stair",
+						critical: x.severity === "critical",
+						level: x.level,
+						rects: [x.rect],
+						title: x.title,
+						detail: x.detail
 					});
 				} else if (stairIssue) {
 					got -= wcLost;
 					notes.push(stairIssue.title);
 					fixes.push({
 						lost: wcLost,
+						part: "floors",
+						topic: "stair",
+						critical: stairIssue.severity === "warn",
+						rects: issueRects(stairIssue),
 						level: stairIssue.level,
 						title: stairIssue.title,
 						detail: stairIssue.detail,
@@ -15238,6 +15345,9 @@ function readingScore(model, issuesIn) {
 			notes.push(`${floors[0].level - 1}階が読めていません（読めたのは ${floors[0].level}階だけ）`);
 			fixes.push({
 				lost: 15,
+				part: "floors",
+				topic: "floor",
+				critical: true,
 				title: `${floors[0].level - 1}階の平面図が読めていません`,
 				detail: "下の階のページ・区画が平面図として読めていません（縮尺の違う詳細図・画像の図面など）。提案用の平面図（1/100）の PDF を読み込むか、方眼で下の階を描いてください"
 			});
@@ -15260,20 +15370,98 @@ function readingScore(model, issuesIn) {
 		const winPt = !readable ? 0 : living.length ? 7 * Math.max(0, 1 - nowin.length * 1.5 / living.length) : 7;
 		const entPt = hasEntrance ? 3 : 0;
 		const notes = [];
+		const guessed = legacy ? [] : floors.map((f) => ({
+			f,
+			ops: f.openings.filter((o) => o.kind !== "open" && o.confidence != null && o.confidence <= .5)
+		})).filter((x) => x.ops.length);
+		const guessFix = guessed.map(({ f, ops }) => {
+			const rects = ops.map((o) => {
+				const w = f.walls.find((x) => x.id === o.wallId);
+				if (!w) return null;
+				const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+				const p = (t) => ({
+					x: w.a.x + (w.b.x - w.a.x) * t / L,
+					y: w.a.y + (w.b.y - w.a.y) * t / L
+				});
+				const [a, b] = [p(o.t0), p(o.t1)];
+				return {
+					minX: Math.min(a.x, b.x),
+					maxX: Math.max(a.x, b.x),
+					minY: Math.min(a.y, b.y),
+					maxY: Math.max(a.y, b.y)
+				};
+			}).filter((x) => !!x);
+			const kinds = [
+				"entrance",
+				"shutter",
+				"door",
+				"sliding",
+				"window"
+			].map((k) => ({
+				k,
+				n: ops.filter((o) => k === "door" ? o.kind === "door" || o.kind === "sliding" : k !== "sliding" && o.kind === k).length
+			})).filter((x) => x.n);
+			const word = {
+				entrance: "玄関ドア",
+				shutter: "シャッター",
+				door: "戸",
+				sliding: "戸",
+				window: "窓"
+			};
+			const at = ops.map((o) => o.id).sort().join(",");
+			return {
+				lost: Math.min(5, ops.length),
+				part: "openings",
+				topic: "door",
+				level: f.level,
+				rects,
+				key: `guess-${f.level}-${at}`,
+				title: `${f.level}階: 図面から読めず、補って置いた所があります（${kinds.map((x) => `${word[x.k]} ${x.n}`).join("・")}）`,
+				detail: "位置と種類が図面と合っているか見てください。合っていれば「図面どおり」を押すと消えます"
+			};
+		});
+		const guessLost = Math.min(5, guessFix.filter((x) => !model.confirmed?.[okKey(x.key ?? x.title)]).reduce((s0, x) => s0 + x.lost, 0));
+		fixes.push(...guessFix);
+		const reach = legacy ? [] : issues.filter((i) => /^live-reach-/.test(i.id));
+		for (const it of reach) fixes.push({
+			lost: 0,
+			part: "openings",
+			topic: "door",
+			critical: true,
+			level: it.level,
+			title: it.title,
+			detail: it.detail,
+			issue: it,
+			rects: issueRects(it)
+		});
+		const blind = legacy ? [] : floors.filter((f) => f.level >= 1 && !f.openings.some((o) => o.kind === "window") && nowin.some((i) => i.level === f.level));
+		for (const f of blind) fixes.push({
+			lost: 0,
+			part: "openings",
+			topic: "window",
+			critical: true,
+			level: f.level,
+			title: `${f.level}階の窓が 1 つも読めていません`,
+			detail: "方眼の「窓」で、図面の窓の位置に置いてください"
+		});
 		if (nodoor.length) notes.push(`出入口の無い部屋 ${nodoor.length}`);
 		if (nowin.length) notes.push(`窓の無い居室 ${nowin.length}`);
 		if (!hasEntrance) notes.push("玄関ドアが無い");
 		if (!notes.length) notes.push(`戸・窓 ${floors.reduce((s, f) => s + f.openings.length, 0)} か所、玄関あり`);
 		if (nowinDrawn.length) notes.push(`図面に窓の無い居室 ${nowinDrawn.length}（図面どおり）`);
+		if (guessed.length) notes.push(`補って置いた戸・窓 ${guessed.reduce((s0, x) => s0 + x.ops.length, 0)} か所`);
 		parts.push({
 			id: "openings",
 			label: "戸・窓",
 			max: 20,
-			got: r1$1(doorPt + winPt + entPt),
+			got: r1$1(Math.max(0, doorPt + winPt + entPt - guessLost)),
 			note: notes.join("、")
 		});
 		for (const it of nodoor) fixes.push({
 			lost: r1$1(Math.min(10, 15 / Math.max(1, rooms.length))),
+			part: "openings",
+			topic: "door",
+			rects: issueRects(it),
 			level: it.level,
 			title: it.title,
 			detail: it.detail,
@@ -15281,6 +15469,9 @@ function readingScore(model, issuesIn) {
 		});
 		for (const it of nowin) fixes.push({
 			lost: r1$1(Math.min(7, 10.5 / Math.max(1, living.length))),
+			part: "openings",
+			topic: "window",
+			rects: issueRects(it),
 			level: it.level,
 			title: it.title,
 			detail: it.detail,
@@ -15288,8 +15479,12 @@ function readingScore(model, issuesIn) {
 		});
 		if (!hasEntrance) fixes.push({
 			lost: 3,
+			part: "openings",
+			topic: "door",
+			critical: true,
+			level: 1,
 			title: "玄関ドアが読めていません",
-			detail: "方眼の「開き戸」で外壁に置くと玄関ドアになります（道路側の外観・ポーチの位置に使います）"
+			detail: "方眼の「開き戸」で外壁に置くと玄関ドアになります"
 		});
 	}
 	{
@@ -15305,6 +15500,9 @@ function readingScore(model, issuesIn) {
 			got -= lost;
 			fixes.push({
 				lost,
+				part: "walls",
+				topic: it.id.startsWith("door") ? "door" : /^(narrow|ub|wc|merged)/.test(it.id) ? "room" : "wall",
+				rects: issueRects(it),
 				level: it.level,
 				title: it.title,
 				detail: it.detail,
@@ -15322,7 +15520,8 @@ function readingScore(model, issuesIn) {
 	{
 		const top = floors.length ? Math.max(...floors.map((f) => f.level)) : 0;
 		const isPenthouse = (f) => floors.length >= 2 && f.level === top && f.stairs.length > 0 && f.rooms.reduce((a, r) => a + r.area, 0) <= 12;
-		const thin = floors.filter((f) => f.rooms.filter((r) => r.type !== "void").length < 3 && !isPenthouse(f));
+		const isPit = (f) => !legacy && f.level < 1 && f.rooms.some((r) => r.type === "garage") && f.rooms.some((r) => r.type === "stairs");
+		const thin = floors.filter((f) => f.rooms.filter((r) => r.type !== "void").length < 3 && !isPenthouse(f) && !isPit(f));
 		const unnamed = rooms.filter((r) => r.type === "other" && !isSpecialRoomName(r.name) || /^室$|^部屋$/.test(r.name.trim()));
 		const got = readable ? (floors.length && !thin.length ? 5 : 0) + (unnamed.length ? Math.max(0, 3 - unnamed.length) : 3) + (hasLdk ? 2 : 0) : 0;
 		const notes = [];
@@ -15340,6 +15539,9 @@ function readingScore(model, issuesIn) {
 		});
 		for (const f of thin) fixes.push({
 			lost: 5,
+			part: "rooms",
+			topic: "floor",
+			critical: true,
 			level: f.level,
 			title: `${f.level}階の部屋がほとんど読めていません`,
 			detail: "縮尺か壁線の太さが合っていません。読み込みのやり直しで縮尺を指定するか、方眼で壁を描いてください"
@@ -15348,6 +15550,9 @@ function readingScore(model, issuesIn) {
 			const f = floors.find((x) => x.rooms.includes(r));
 			fixes.push({
 				lost: 1,
+				part: "rooms",
+				topic: "room",
+				rects: [roomRect(r)],
 				level: f?.level,
 				title: `${f?.level ?? ""}階 「${r.name}」の用途が分かりません`,
 				detail: "部屋名の文字が読めていないか、一般的でない名前です。方眼で部屋名を直してください（LDK・洋室・WIC など）"
@@ -15355,25 +15560,38 @@ function readingScore(model, issuesIn) {
 		}
 		if (!hasLdk) fixes.push({
 			lost: 2,
+			part: "rooms",
+			topic: "room",
 			title: "LDK／リビングが見つかりません",
-			detail: "部屋名の読み取りがずれています。方眼で部屋名を直してください"
+			detail: "方眼で部屋名を直してください"
 		});
 	}
-	const score = Math.max(0, Math.min(100, Math.round(parts.reduce((s, p) => s + p.got, 0))));
 	const seen = /* @__PURE__ */ new Set();
 	const uniq = fixes.filter((f) => seen.has(f.title) ? false : (seen.add(f.title), true));
-	uniq.sort((a, b) => b.lost - a.lost);
-	if (!readable) uniq.unshift({
+	const isOk = (f) => !legacy && f.topic !== "floor" && !!model.confirmed?.[okKey(f.key ?? f.title)];
+	const settled = uniq.filter(isOk);
+	const open = uniq.filter((f) => !isOk(f));
+	for (const f of settled) {
+		const p = parts.find((x) => x.id === f.part);
+		if (p && !f.key) p.got = r1$1(Math.min(p.max, p.got + f.lost));
+	}
+	const sum = Math.max(0, Math.min(100, Math.round(parts.reduce((s, p) => s + p.got, 0))));
+	open.sort((a, b) => (legacy ? 0 : Number(!!b.critical) - Number(!!a.critical)) || b.lost - a.lost);
+	if (!readable) open.unshift({
 		lost: 50,
+		critical: true,
 		title: "間取りがほとんど読めていません",
 		detail: "画像の図面（スキャン・写真）か、縮尺・壁線の太さが合っていません。ARCHITREND などの CAD から書き出した PDF を読み込むか、読み込みのやり直しで縮尺を指定してください"
 	});
 	basementIssueWords(model, parts);
-	basementIssueWords(model, uniq);
+	basementIssueWords(model, open);
+	basementIssueWords(model, settled);
+	const score = !legacy && open.some((f) => f.critical) ? Math.min(70, sum) : sum;
 	return {
 		score,
 		parts,
-		fixes: uniq,
+		fixes: open,
+		settled,
 		grade: score >= 80 ? "good" : score >= 60 ? "fair" : "poor"
 	};
 }
@@ -15411,9 +15629,9 @@ function readingStats(m) {
 		doors += f.openings.filter((o) => o.kind === "door" || o.kind === "sliding").length;
 	}
 	const critical = safe(() => buildCheck(m).filter((i) => i.severity === "critical").length);
-	const score = safe(() => readingScore(m).score);
+	const score = safe(() => gateScore(m));
 	const living = safe(() => livingCheck(m).length);
-	const woodSuspect = safe(() => woodCheck(m).filter((i) => WALL_SUSPECT.test(i.id)).length);
+	const woodSuspect = safe(() => woodCheckRaw(m).filter((i) => WALL_SUSPECT.test(i.id)).length);
 	const lo = Math.floor(indoorNamed * .5);
 	const hi = Math.ceil(indoorNamed * 1.6);
 	const doorExcess = doors < lo ? lo - doors : doors > hi ? doors - hi : 0;
@@ -16439,7 +16657,7 @@ function ensureDrafts(model, wood, d) {
 	};
 	const woodHas = (m, id) => {
 		try {
-			return woodCheck(m).some((i) => i.id === id);
+			return woodCheckRaw(m).some((i) => i.id === id);
 		} catch {
 			return false;
 		}
@@ -16552,7 +16770,7 @@ function propose(model) {
 	const issues = buildCheck(model);
 	let wood = [];
 	try {
-		wood = woodCheck(model);
+		wood = woodCheckRaw(model);
 	} catch {
 		wood = [];
 	}
@@ -16672,7 +16890,7 @@ function segDist$3(p, a, b) {
 	const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2));
 	return Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y);
 }
-function roomAt$2(rooms, p) {
+function roomAt$3(rooms, p) {
 	return rooms.find((r) => pointInPolygon(p, r.polygon));
 }
 function repairEnvelope(f) {
@@ -16918,7 +17136,7 @@ function repairEnvelope(f) {
 				x: pm.x + nx * 300,
 				y: pm.y + ny * 300
 			}, loops)) [nx, ny] = [-nx, -ny];
-			const room = roomAt$2(f.rooms, {
+			const room = roomAt$3(f.rooms, {
 				x: pm.x + nx * 450,
 				y: pm.y + ny * 450
 			});
@@ -17765,7 +17983,7 @@ function sealWallEnds(f) {
 //#region src/parser/stairWalls.ts
 /** 階段の空間とみなす部屋（この種類どうしを仕切る壁は切ってよい） */
 var STAIR_SPACE = /* @__PURE__ */ new Set(["stairs", "void"]);
-var roomAt$1 = (rooms, p) => rooms.find((r) => pointInPolygon(p, r.polygon));
+var roomAt$2 = (rooms, p) => rooms.find((r) => pointInPolygon(p, r.polygon));
 /** 壁 w の区間 [t0, t1]（a からの距離）を切り取る。残りは 1〜2 本の壁になり、切った区間の開口は消える。戻り値: 切ったか */
 function cutWallSegment(f, w, t0, t1) {
 	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
@@ -17888,8 +18106,8 @@ function clearStairWalls(f) {
 				x: mid,
 				y: pos + off
 			};
-			const ra = roomAt$1(f.rooms, pA);
-			const rb = roomAt$1(f.rooms, pB);
+			const ra = roomAt$2(f.rooms, pA);
+			const rb = roomAt$2(f.rooms, pB);
 			const ok = (r) => !r || STAIR_SPACE.has(r.type) || /階段|吹抜|吹き抜け/.test(r.name) || r.inferred && r.area < 2.5;
 			if (!ok(ra) || !ok(rb)) continue;
 			jobs.push({
@@ -18396,6 +18614,438 @@ function thinWallNotes(level, r) {
 	if (r.lowered) out.push(`${level}階: 階段の縁の、壁の色で塗られていない細い線 ${r.lowered} か所を、手すり壁（高さ ${LOW_WALL_TOP_MM.toLocaleString()}mm）として読みました。天井までの壁のときは、3D の「窓・戸」の道具で壁をクリックして高さを直してください`);
 	if (r.unknown.length) out.push(`${level}階: 壁の色で塗られていない細い線（${r.unknown.slice(0, 2).join("・")}${r.unknown.length > 2 ? " ほか" : ""}）は、天井までの壁ではない可能性があります（腰壁・見切り・建具の枠）。いまは壁のままにしています。図面を確かめて、違えば 3D の「窓・戸」の道具で高さを直すか、方眼の修正画面で壁を外してください`);
 	return out;
+}
+//#endregion
+//#region src/parser/heightNotes.ts
+/**
+* 図面の高さの書き込みを読む（CH=・天井高・FL±・+150・段差・小上がり H・階高・基礎を上げる・蹴上をそろえる・スキップ）。
+*
+* 決まり:
+*  - 高さと、どの部屋（どの階）の高さかが、どちらも図面の文字で決まるときだけ 3D に入れる（state: 'applied'）。
+*  - 高さが書いていない・どこまでの範囲か決まらない・「〜ほど」「もしくは」などの言い回しは、形を変えずに要確認にする（state: 'ask'）。
+*    高さか範囲の候補が図面の線から出せるときは、候補（value・rooms）だけ添える。入れるかどうかは人が決める。
+*  - 窓・戸のそばの「FL+900」は窓の腰高（assemble の parseFlOffset が使う）なので、床の高さとして読まない。GL からの高さも床の段差ではない。
+*
+* globalThis.__NO_HEIGHT_NOTES = true で読まない（元の動き）。
+*/
+var off$1 = () => globalThis.__NO_HEIGHT_NOTES === true;
+var normNote = (s) => s.normalize("NFKC").replace(/[−–—‐]/g, "-").replace(/(\d),(\d{3})/g, "$1$2").trim();
+var toMm = (v, unit) => Math.round(parseFloat(v) * (/^m$/i.test(unit ?? "") || /\./.test(v) && parseFloat(v) < 10 ? 1e3 : /^cm$/i.test(unit ?? "") ? 10 : 1));
+/** 床の段差として読める範囲（mm）。50 未満は見切り、1,500 超は階（中二階は名前で分かる）の高さ */
+var STEP_MIN = 50;
+var STEP_MAX = 1500;
+/** 段差を付ける理由のある部屋の名前（印だけの「+150」を、この名前の部屋なら床の高さと読む） */
+var RAISED_NAME = /小上|段上|スキップ|ダウン|ピット|中二階|畳コーナー|畳スペース|ステップ|ヌック/;
+var LIVING$1 = [
+	"ldk",
+	"living",
+	"dining",
+	"kitchen",
+	"bedroom",
+	"kids",
+	"study",
+	"japanese"
+];
+/** 床の高さの文字か。GL からの高さ・寸法・窓の記号は null */
+function parseLevelMark(str) {
+	const s = normNote(str).replace(/\s+/g, "");
+	if (/GL|KBM|BM/i.test(s)) return null;
+	let m = /^(?:[1-4]階?)?(?:床)?FL?(?:=)?([±+-])(\d{1,4})(?:mm)?$/i.exec(s);
+	if (m && /FL/i.test(s)) return {
+		value: m[1] === "±" ? 0 : (m[1] === "-" ? -1 : 1) * Number(m[2]),
+		strength: "fl",
+		signed: true
+	};
+	m = /^([±+-])(\d{1,4})(?:mm)?$/.exec(s);
+	if (m) return m[1] === "±" && Number(m[2]) !== 0 ? null : {
+		value: m[1] === "±" ? 0 : (m[1] === "-" ? -1 : 1) * Number(m[2]),
+		strength: "bare",
+		signed: true
+	};
+	m = /^(?:小上がり|小上り|床|段差)(?:高さ|高|の高さ)?[H=:]*([+-]?)(\d{2,4})(mm|cm)?(上がり|上げ|UP|下がり|下げ|DOWN)?$/i.exec(s);
+	if (m) {
+		const down = m[1] === "-" || /下|DOWN/i.test(m[4] ?? "");
+		const up = m[1] === "+" || /上|UP/i.test(m[4] ?? "") || /^小上/.test(s);
+		return {
+			value: (down ? -1 : 1) * toMm(m[2], m[3]),
+			strength: "word",
+			signed: down || up
+		};
+	}
+	m = /^(\d{2,4})(mm|cm)?(?:の)?(上がり|下がり|段差)$/.exec(s);
+	if (m) return {
+		value: (m[3] === "下がり" ? -1 : 1) * toMm(m[1], m[2]),
+		strength: "word",
+		signed: m[3] !== "段差"
+	};
+	return null;
+}
+/** 「天井低い」「下がり天井」「CH2400」「天井高 2.6m」。value が無ければ高さは書いていない */
+function parseCeilingMark(str) {
+	const s = normNote(str).replace(/\s+/g, "");
+	const m = /(?:天井高さ?|天井|CH)[=:]?(\d(?:\.\d+)?m|\d{4})(?!\d)/i.exec(s);
+	const value = m ? toMm(m[1].replace(/m$/i, ""), /m$/i.test(m[1]) ? "m" : void 0) : void 0;
+	const low = /天井(?:高さ?)?が?低い|下がり天井|下り天井|下げ天井|天井(?:を)?下げ/.test(s);
+	if (value == null && !low) return null;
+	return {
+		...value != null && value >= 1200 && value <= 6e3 ? { value } : {},
+		low
+	};
+}
+var roomAt$1 = (rooms, p) => rooms.find((r) => r.type !== "void" && r.polygon.length >= 3 && pointInPolygon(p, r.polygon));
+var indoor = (r) => r.type !== "void" && !OUTDOOR_TYPES.includes(r.type);
+var at$1 = (r) => ({
+	x: r.labelPos.x,
+	y: r.labelPos.y,
+	name: r.name
+});
+/** 窓・戸のそばの文字か（壁に沿って開口の幅＋350、壁から 900 以内。assemble の窓の注記と同じ見方） */
+function nearOpening(p, walls, openings) {
+	return openings.some((o) => {
+		const w = walls.find((x) => x.id === o.wallId);
+		if (!w || o.kind !== "window") return false;
+		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+		const u = {
+			x: (w.b.x - w.a.x) / L,
+			y: (w.b.y - w.a.y) / L
+		};
+		const t = (p.x - w.a.x) * u.x + (p.y - w.a.y) * u.y;
+		return Math.abs((p.x - w.a.x) * -u.y + (p.y - w.a.y) * u.x) <= 900 && t >= o.t0 - 350 && t <= o.t1 + 350;
+	});
+}
+/**
+* 範囲を示す線と矢印: 文字のそばの矢印（縦の線）が、家を横切る横の線（一点鎖線）から文字の側へ向いているとき、線より文字の側の部屋。
+* 線が 4m 以上続いていること。横向き（縦の線と横の矢印）も同じ
+*/
+function roomsBeyondLine(t, rooms, segs) {
+	for (const horiz of [true, false]) {
+		const P = (p) => horiz ? {
+			u: p.x,
+			v: p.y
+		} : {
+			u: p.y,
+			v: p.x
+		};
+		const T = P(t);
+		const S = segs.map((s) => ({
+			a: P(s.a),
+			b: P(s.b)
+		}));
+		for (const r of S) {
+			if (Math.abs(r.a.u - r.b.u) > 15) continue;
+			const len = Math.abs(r.a.v - r.b.v);
+			if (len < 300 || len > 2e3 || Math.abs(r.a.u - T.u) > 1800) continue;
+			const [near, far] = Math.abs(r.a.v - T.v) < Math.abs(r.b.v - T.v) ? [r.a, r.b] : [r.b, r.a];
+			if (Math.abs(near.v - T.v) > t.size * 3 || Math.sign(near.v - T.v) !== Math.sign(far.v - T.v)) continue;
+			const line = S.filter((q) => Math.abs(q.a.v - q.b.v) < 15 && Math.abs(q.a.v - far.v) < 40);
+			if (!line.some((q) => Math.min(q.a.u, q.b.u) <= far.u + 60 && Math.max(q.a.u, q.b.u) >= far.u - 60)) continue;
+			if (line.reduce((s, q) => s + Math.abs(q.a.u - q.b.u), 0) < 4e3) continue;
+			const side = Math.sign(T.v - far.v);
+			return rooms.filter((rm) => indoor(rm) && rm.type !== "stairs" && rm.polygon.every((p) => (P(p).v - far.v) * side >= -250));
+		}
+	}
+	return [];
+}
+/**
+* 1 つの階の書き込み。決まるものは部屋に入れ（ceilingHeight・floorOffset）、結果を返す。
+* すでに天井高の注記を読んだ部屋（applyCeilingNotes）の値は変えない
+*/
+function readFloorHeightNotes(f, inner, segs = [], around = []) {
+	if (off$1()) return [];
+	const out = [];
+	const { rooms } = f;
+	const ps = rooms.flatMap((r) => r.polygon);
+	const [x0, x1, y0, y1] = [
+		Math.min(...ps.map((p) => p.x)),
+		Math.max(...ps.map((p) => p.x)),
+		Math.min(...ps.map((p) => p.y)),
+		Math.max(...ps.map((p) => p.y))
+	];
+	const has = new Set(inner.map((t) => `${t.str}|${Math.round(t.x)}|${Math.round(t.y)}`));
+	const near = around.filter((t) => t.x > x0 - 3500 && t.x < x1 + 3500 && t.y > y0 - 3500 && t.y < y1 + 3500 && !has.has(`${t.str}|${Math.round(t.x)}|${Math.round(t.y)}`) && !roomAt$1(rooms, t));
+	const texts = [...inner, ...near];
+	const used = /* @__PURE__ */ new Set();
+	const explicit = /* @__PURE__ */ new Set();
+	const ceil = texts.map((t) => ({
+		t,
+		c: parseCeilingMark(t.str)
+	})).filter((x) => x.c);
+	for (const { t, c } of ceil.filter((x) => x.c.value != null)) {
+		const r = roomAt$1(rooms, t);
+		if (!r || !indoor(r)) continue;
+		explicit.add(r);
+		if (r.ceilingHeight == null) r.ceilingHeight = c.value;
+		out.push({
+			kind: "ceiling",
+			state: "applied",
+			text: normNote(t.str),
+			x: t.x,
+			y: t.y,
+			value: r.ceilingHeight,
+			rooms: [at$1(r)]
+		});
+	}
+	for (const { t, c } of ceil.filter((x) => x.c.value == null)) {
+		const h = texts.find((q) => q !== t && /^C?H[=:]?\d{4}$/i.test(normNote(q.str).replace(/\s+/g, "")) && Math.abs(q.y - t.y) < t.size * .8 && q.x > t.x && q.x - t.x < t.size * (t.str.length + 6));
+		const v = h ? Number(normNote(h.str).replace(/\D/g, "")) : void 0;
+		const value = v && v >= 1200 && v <= 6e3 ? v : void 0;
+		if (h) used.add(h);
+		const text = normNote(t.str) + (h ? ` ${normNote(h.str)}` : "");
+		const r = roomAt$1(rooms, t);
+		if (r && indoor(r) && value != null) {
+			if (r.ceilingHeight == null) r.ceilingHeight = value;
+			explicit.add(r);
+			out.push({
+				kind: "ceiling",
+				state: "applied",
+				text,
+				x: t.x,
+				y: t.y,
+				value: r.ceilingHeight,
+				rooms: [at$1(r)]
+			});
+			continue;
+		}
+		if (r && indoor(r)) {
+			out.push({
+				kind: "lowCeiling",
+				state: "ask",
+				text,
+				x: t.x,
+				y: t.y,
+				rooms: [at$1(r)]
+			});
+			continue;
+		}
+		const target = roomsBeyondLine(t, rooms, segs).filter((q) => !explicit.has(q) && q.ceilingHeight == null);
+		out.push({
+			kind: "lowCeiling",
+			state: "ask",
+			text,
+			x: t.x,
+			y: t.y,
+			...value != null ? { value } : {},
+			...target.length ? { rooms: target.map(at$1) } : {}
+		});
+	}
+	const marks = texts.map((t) => ({
+		t,
+		m: parseLevelMark(t.str),
+		r: roomAt$1(rooms, t)
+	})).filter((x) => !!x.m && !!x.r && !used.has(x.t)).filter((x) => !nearOpening(x.t, f.walls, f.openings) || x.m.value === 0);
+	const levelled = marks.some((x) => x.m.strength === "fl" || x.m.strength === "bare" && x.m.value === 0);
+	const byRoom = /* @__PURE__ */ new Map();
+	for (const x of marks) if (x.m.value !== 0) byRoom.set(x.r, [...byRoom.get(x.r) ?? [], x]);
+	const stepped = /* @__PURE__ */ new Set();
+	for (const [r, xs] of byRoom) {
+		const v = xs[0].m.value;
+		const same = xs.every((x) => x.m.value === v);
+		const strong = xs.some((x) => x.m.strength === "fl" || x.m.strength === "word" && x.m.signed || x.m.strength === "bare" && (levelled || RAISED_NAME.test(normNote(r.name))));
+		const inRange = Math.abs(v) >= STEP_MIN && Math.abs(v) <= STEP_MAX;
+		const base = {
+			text: xs.map((x) => normNote(x.t.str)).join("・"),
+			x: xs[0].t.x,
+			y: xs[0].t.y,
+			rooms: [at$1(r)]
+		};
+		if (!inRange) continue;
+		stepped.add(r);
+		if (same && strong && indoor(r) && r.type !== "stairs") {
+			r.floorOffset = v;
+			out.push({
+				...base,
+				kind: "level",
+				state: "applied",
+				value: v
+			});
+		} else if (indoor(r) && r.type !== "stairs") out.push({
+			...base,
+			kind: "level",
+			state: "ask",
+			...same ? { value: v } : {}
+		});
+	}
+	for (const t of texts) {
+		if (!/^(UP|DN|DOWN)$/i.test(normNote(t.str).replace(/[\s.]/g, ""))) continue;
+		const r = roomAt$1(rooms, t);
+		if (!r || !LIVING$1.includes(r.type) || stepped.has(r) || r.floorOffset) continue;
+		const gap = (s) => Math.hypot(Math.max(s.minX - t.x, 0, t.x - s.maxX), Math.max(s.minY - t.y, 0, t.y - s.maxY));
+		if (f.stairs.some((s) => gap(s) < 1500)) continue;
+		if (rooms.some((q) => q.type === "stairs" && q.polygon.some((p) => Math.hypot(p.x - t.x, p.y - t.y) < 1500))) continue;
+		stepped.add(r);
+		out.push({
+			kind: "step",
+			state: "ask",
+			text: normNote(t.str),
+			x: t.x,
+			y: t.y,
+			rooms: [at$1(r)]
+		});
+	}
+	for (const t of texts) {
+		if (!/スキップフロア|スキップ階|中二階|中2階/.test(normNote(t.str))) continue;
+		const r = roomAt$1(rooms, t);
+		if (r?.floorOffset) continue;
+		out.push({
+			kind: "skip",
+			state: "ask",
+			text: normNote(t.str).slice(0, 40),
+			x: t.x,
+			y: t.y,
+			...r ? { rooms: [at$1(r)] } : {}
+		});
+		break;
+	}
+	return out;
+}
+function readHouseHeightNotes(strs) {
+	const out = { story: /* @__PURE__ */ new Map() };
+	if (off$1()) return out;
+	for (const raw of strs) {
+		const s = normNote(raw).replace(/\s+/g, "");
+		let m = /^(?:([1-4])(?:階|F))?(?:の)?階高[=:は]?(\d(?:\.\d+)?m|\d{4})(?:mm)?$/i.exec(s);
+		if (m) {
+			const v = toMm(m[2].replace(/m$/i, ""), /m$/i.test(m[2]) ? "m" : void 0);
+			if (v >= 2e3 && v <= 4500) {
+				if (m[1]) out.story.set(Number(m[1]), {
+					value: v,
+					text: normNote(raw)
+				});
+				else out.storyAny ??= {
+					value: v,
+					text: normNote(raw)
+				};
+			}
+			continue;
+		}
+		m = /^(?:1(?:階|F)?(?:床高?)?FL|1階床高?|1階の?床)[=:は]?(?:設計)?GL\+(\d{3,4})(?:mm)?$/i.exec(s);
+		if (m) {
+			const v = Number(m[1]);
+			if (v >= 100 && v <= 1800) out.floor1 ??= {
+				value: v,
+				text: normNote(raw)
+			};
+			continue;
+		}
+		if (/基礎/.test(s) && /上げ|高く|嵩上げ|かさ上げ/.test(s)) {
+			const q = /(\d{2,4})(mm|cm)?(?:ほど|程度|くらい|ぐらい)?(?:上げ|高く)/i.exec(s);
+			const v = q ? toMm(q[1], q[2]) : void 0;
+			if (!out.footing || out.footing.value == null && v != null) out.footing = {
+				text: normNote(raw).replace(/^[・※*]+/, ""),
+				...v && v >= 50 && v <= 1500 ? { value: v } : {}
+			};
+			continue;
+		}
+		if (/蹴上/.test(s) && /そろえ|揃え|合わせ|同じ/.test(s)) out.riser ??= { text: normNote(raw) };
+	}
+	return out;
+}
+/**
+* 家ぜんたいの書き込みを当てる。階と高さがどちらも書いてある階高・「1FL=GL+600」は入れる。基礎を上げる・蹴上をそろえるは要確認。
+* hasElevation: 立面図から高さを読めている（立面図の値を優先し、食い違うときだけ要確認）
+*/
+function applyHouseHeightNotes(floors, notes, hasElevation) {
+	if (off$1()) return [];
+	const words = [];
+	const ups = floors.filter((f) => f.level >= 1).sort((a, b) => a.level - b.level);
+	const g = ups[0];
+	if (!g) return words;
+	const add = (f, n) => f.heightNotes = [...f.heightNotes ?? [], n];
+	const c = {
+		x: g.rooms[0]?.labelPos.x ?? 0,
+		y: g.rooms[0]?.labelPos.y ?? 0
+	};
+	let moved = false;
+	for (const [level, n] of notes.story) {
+		const f = ups.find((x) => x.level === level);
+		if (!f) continue;
+		if (hasElevation) {
+			if (Math.abs(f.height - n.value) > 30) add(f, {
+				kind: "story",
+				state: "ask",
+				house: true,
+				text: n.text,
+				...c,
+				value: n.value,
+				was: f.height
+			});
+			continue;
+		}
+		f.height = n.value;
+		moved = true;
+		add(f, {
+			kind: "story",
+			state: "applied",
+			house: true,
+			text: n.text,
+			...c,
+			value: n.value
+		});
+		words.push(`${level} 階の階高 ${n.value.toLocaleString()}`);
+	}
+	if (notes.storyAny && !hasElevation && !notes.story.size) {
+		if (ups.length === 1) {
+			g.height = notes.storyAny.value;
+			add(g, {
+				kind: "story",
+				state: "applied",
+				house: true,
+				text: notes.storyAny.text,
+				...c,
+				value: notes.storyAny.value
+			});
+			words.push(`階高 ${notes.storyAny.value.toLocaleString()}`);
+		} else add(g, {
+			kind: "story",
+			state: "ask",
+			house: true,
+			text: notes.storyAny.text,
+			...c,
+			value: notes.storyAny.value,
+			was: g.height
+		});
+	}
+	if (notes.floor1) {
+		if (!hasElevation) {
+			g.elevation = notes.floor1.value;
+			moved = true;
+			add(g, {
+				kind: "floor1",
+				state: "applied",
+				house: true,
+				text: notes.floor1.text,
+				...c,
+				value: notes.floor1.value
+			});
+			words.push(`1 階床 GL+${notes.floor1.value}`);
+		} else if (Math.abs(g.elevation - notes.floor1.value) > 30) add(g, {
+			kind: "floor1",
+			state: "ask",
+			house: true,
+			text: notes.floor1.text,
+			...c,
+			value: notes.floor1.value,
+			was: g.elevation
+		});
+	}
+	if (moved) for (let i = 1; i < ups.length; i++) ups[i].elevation = ups[i - 1].elevation + ups[i - 1].height;
+	if (notes.footing && !hasElevation && !notes.floor1) add(g, {
+		kind: "footing",
+		state: "ask",
+		house: true,
+		text: notes.footing.text,
+		...c,
+		was: g.elevation,
+		...notes.footing.value != null ? { value: notes.footing.value } : {}
+	});
+	if (notes.riser && !hasElevation) add(g, {
+		kind: "riser",
+		state: "ask",
+		house: true,
+		text: notes.riser.text,
+		...c
+	});
+	return words;
 }
 //#endregion
 //#region src/parser/elevationText.ts
@@ -42010,6 +42660,17 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 		const off = floorOffsetByName(r.name);
 		if (off != null && r.floorOffset == null) r.floorOffset = off;
 	}
+	const heightNotes = readFloorHeightNotes({
+		rooms,
+		walls: outWalls,
+		openings,
+		stairs
+	}, plan.texts, [...plan.segs, ...plan.siteSegs], plan.siteTexts);
+	for (const n of heightNotes) if (n.state === "applied" && n.kind === "level") notes.push({
+		text: `${n.rooms[0].name}: 床の高さ ${n.value > 0 ? "+" : ""}${n.value} mm（図面の注記）`,
+		x: n.rooms[0].x,
+		y: n.rooms[0].y
+	});
 	for (const c of applyCeilingNotes(rooms, plan.texts)) {
 		const r = rooms.find((x) => x.id === c.roomId);
 		notes.push({
@@ -42057,6 +42718,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 		outline,
 		planItems: mergedItems.length ? mergedItems : void 0,
 		symbolCandidates: ctx?.candidates.length ? ctx.candidates : void 0,
+		...heightNotes.length ? { heightNotes } : {},
 		exterior: sym.exterior.cars.length || sym.exterior.trees.length ? sym.exterior : void 0,
 		notes: notes.length ? notes : void 0
 	};
@@ -45240,6 +45902,10 @@ function translateFloor(f, dx, dy) {
 		n.x = Math.round(n.x + dx);
 		n.y = Math.round(n.y + dy);
 	}
+	for (const n of f.heightNotes ?? []) for (const q of [n, ...n.rooms ?? []]) {
+		q.x = Math.round(q.x + dx);
+		q.y = Math.round(q.y + dy);
+	}
 	if (f.posts) for (const q of f.posts) {
 		q.x = Math.round((q.x + dx) * 10) / 10;
 		q.y = Math.round((q.y + dy) * 10) / 10;
@@ -46000,6 +46666,13 @@ function modelFromVectorsOnce(pages, opts, detail) {
 		}
 		warnings.push(`立面図の寸法から高さを読みました（${summary}）`);
 	}
+	{
+		const words = applyHouseHeightNotes(res.floors, readHouseHeightNotes(pages.filter((p) => Object.values(res.floorPages).includes(p.pageIndex)).flatMap((p) => p.texts.map((t) => t.str))), !!elev);
+		if (words.length) {
+			settleBasement(res);
+			warnings.push(`図面の書き込みから高さを読みました（${words.join("・")}）`);
+		}
+	}
 	let views = [];
 	try {
 		views = res.floors.length ? readElevationViews(pages, sc.mmPerPt, elev) : [];
@@ -46136,6 +46809,9 @@ function modelFromVectorsOnce(pages, opts, detail) {
 			if (info) info.used = [info.used, "外部仕上表"].filter(Boolean).join("・");
 		}
 	} catch {}
+	const nameKey = (t) => t.normalize("NFKC").replace(/[\s()（）]/g, "");
+	const pageStrs = new Set(pages.flatMap((p) => p.texts.filter((t) => /[・･]/.test(t.str)).map((t) => nameKey(t.str))));
+	const drawnNames = [...new Set(res.floors.flatMap((f) => f.rooms.map((r) => r.name)))].filter((n) => /[・･]/.test(n) && pageStrs.has(nameKey(n)));
 	const { thicknesses, areaTable, floorPages: _fp, maskLevels, alignChecks, planRoofs: _pr, ...model } = res;
 	const built = {
 		...model,
@@ -46158,7 +46834,8 @@ function modelFromVectorsOnce(pages, opts, detail) {
 			...finishTable ? { finishTable } : {},
 			...alignChecks.length ? { floorAlign: alignChecks } : {},
 			...floorShifted.length ? { floorShifts: floorShifted } : {},
-			...maskLevels.length ? { openingsByMask: maskLevels } : {}
+			...maskLevels.length ? { openingsByMask: maskLevels } : {},
+			...drawnNames.length ? { drawnNames } : {}
 		}
 	};
 	if (!globalThis.__NO_AUTOFIX) {

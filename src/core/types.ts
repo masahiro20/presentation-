@@ -434,6 +434,8 @@ export interface ParseReport {
   wallThicknesses: number[];
   warnings: string[];
   timingsMs: Record<string, number>;
+  /** 図面に 1 つの文字として書かれた「・」入りの室名（「WIC・ランドリー」など）。一続きに読めた部屋の指摘から除く */
+  drawnNames?: string[];
   /** 方位記号が読み取れたか（false = 図面の上を北とみなした） */
   northDetected?: boolean;
   /** 図面の面積表（階 → ㎡。build = 建築面積、total = 延床面積）。読み取りの点数で階の広さ・上下階の重なりの検算に使う */

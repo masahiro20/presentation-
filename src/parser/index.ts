@@ -4,6 +4,7 @@
 import { repairPlan, repairWarnings } from './planRepair';
 import { areaCountOf } from '../core/floorArea';
 import { compareReadings } from './readingGate';
+import { guessedOf } from './readingScore';
 import { legacyOverhangPosts, overhangNotes, planOverhangPosts } from '../core/posts';
 import { repairEnvelope, mergeStackedWalls } from './envelope';
 import { closeWallCorners } from '../core/wallCorners';
@@ -531,6 +532,9 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   if (hasBasement(built)) built.report.warnings = built.report.warnings.map(basementWords);
   // 面積表が読めた図面: 読み込んだ時点で形から数えた床面積を残す（あとで形を変えた分だけ、面積表の値に足すため）
   if (built.report.areaTable) built.report.areaCountAtRead = areaCountOf(built.floors);
+  // 補って置いた戸・窓は、読んだ時の位置を残す（直したら「見る所」から外すため）
+  const guessed = guessedOf(built.floors);
+  if (Object.keys(guessed).length) built.report.guessed = guessed;
   return built;
 }
 

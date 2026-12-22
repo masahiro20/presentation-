@@ -15122,6 +15122,13 @@ var isLivingRoom = (r) => [
 	"kids"
 ].includes(r.type);
 var floorArea = (f, floors) => floorAreaOf(f, floors);
+/** 図から読めず、補って置いた戸・窓か */
+var isGuessed = (o) => o.kind !== "open" && o.confidence != null && o.confidence <= .5;
+var guessSig = (o) => `${o.kind}:${Math.round(o.t0)}:${Math.round(o.t1)}`;
+/** 補って置いた戸・窓の、読んだ時の種類と位置（report.guessed に残す） */
+function guessedOf(floors) {
+	return Object.fromEntries(floors.flatMap((f) => f.openings.filter(isGuessed).map((o) => [o.id, guessSig(o)])));
+}
 /**
 * 読み方を選ぶための点（readingGate）。点の付け方を変えても、どの読み方を選ぶか（= 間取りの形）は変えないように、元の計算のまま
 */
@@ -15379,7 +15386,7 @@ function compute(model, issues, legacy) {
 		const notes = [];
 		const guessed = legacy ? [] : floors.map((f) => ({
 			f,
-			ops: f.openings.filter((o) => o.kind !== "open" && o.confidence != null && o.confidence <= .5)
+			ops: f.openings.filter((o) => isGuessed(o) && (model.report?.guessed?.[o.id] ?? guessSig(o)) === guessSig(o))
 		})).filter((x) => x.ops.length);
 		const guessFix = guessed.map(({ f, ops }) => {
 			const rects = ops.map((o) => {
@@ -46858,6 +46865,8 @@ function modelFromVectorsOnce(pages, opts, detail) {
 	}
 	if (hasBasement(built)) built.report.warnings = built.report.warnings.map(basementWords);
 	if (built.report.areaTable) built.report.areaCountAtRead = areaCountOf(built.floors);
+	const guessed = guessedOf(built.floors);
+	if (Object.keys(guessed).length) built.report.guessed = guessed;
 	return built;
 }
 /** 立面図の面ごとの外形の幅（同じ向きが 2 つあれば広い方） */

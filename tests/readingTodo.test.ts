@@ -1,6 +1,6 @@
 /** 点数と「直す所・見る所」: 間違いが残っていれば「良好」と言わない／直っている所の警告を残さない／同じ物は 1 件に */
 import { afterEach, describe, expect, it } from 'vitest';
-import { BLOCKED_MAX, okKey, readingScore, gateScore } from '../src/parser/readingScore';
+import { BLOCKED_MAX, okKey, readingScore, gateScore, guessedOf } from '../src/parser/readingScore';
 import { groupNotes, readingTodo, todoHeadline } from '../src/core/readingTodo';
 import { heightTodos } from '../src/core/heightTodo';
 import { assessReadiness, unknownsOf } from '../src/core/readiness';
@@ -46,6 +46,19 @@ describe('間違いが残っているのに「良好」と言わない', () => {
     expect(readingScore(m).fixes.some((x) => /補って置いた/.test(x.title))).toBe(false);
     doors[2].confidence = 0.5;
     expect(readingScore(m).fixes.some((x) => /補って置いた/.test(x.title))).toBe(true);
+  });
+  it('補って置いた戸は、種類や位置を直すと一覧から消える（直していない戸は残る）', async () => {
+    const m = await load();
+    const doors = m.floors[0].openings.filter((o) => o.kind === 'door' || o.kind === 'sliding');
+    doors[0].confidence = doors[1].confidence = 0.5;
+    m.report.guessed = guessedOf(m.floors);
+    const hit = () => readingScore(m).fixes.filter((x) => /補って置いた/.test(x.title)).flatMap((x) => x.rects ?? []).length;
+    expect(hit()).toBe(2);
+    doors[0].t0 += 100;
+    doors[0].t1 += 100;
+    expect(hit()).toBe(1);
+    doors[1].kind = doors[1].kind === 'door' ? 'sliding' : 'door';
+    expect(hit()).toBe(0);
   });
   it('読み方を選ぶ点（gateScore）は、確認や補った戸で動かない', async () => {
     const m = await load();

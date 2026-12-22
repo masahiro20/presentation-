@@ -3,7 +3,7 @@
  * 図面に書いてある数字（帖数・面積表）と読み取った結果を突き合わせ、上下階の整合・戸と窓の有無・壁の読み取りの疑いを点にする。
  * 設計の注意（梁のスパン・直下率など）は点数に入れない（読み取りの出来だけを見る）。
  */
-import { type BuildingModel, type Floor, type Room } from '../core/types';
+import { type BuildingModel, type Floor, type Opening, type Room } from '../core/types';
 import { woodCheck, woodCheckRaw, type WoodIssue } from './woodCheck';
 import { basementIssueWords } from '../core/basement';
 import { stairCheck } from '../core/stairCheck';
@@ -70,6 +70,14 @@ const r1 = (v: number) => Math.round(v * 10) / 10;
 const tatamiOf = (r: Room) => r.area / 1.62;
 const isLivingRoom = (r: Room) => ['ldk', 'living', 'dining', 'kitchen', 'bedroom', 'japanese', 'study', 'kids'].includes(r.type);
 const floorArea = (f: Floor, floors: Floor[]) => floorAreaOf(f, floors);
+
+/** 図から読めず、補って置いた戸・窓か */
+const isGuessed = (o: Opening) => o.kind !== 'open' && o.confidence != null && o.confidence <= 0.5;
+const guessSig = (o: Opening) => `${o.kind}:${Math.round(o.t0)}:${Math.round(o.t1)}`;
+/** 補って置いた戸・窓の、読んだ時の種類と位置（report.guessed に残す） */
+export function guessedOf(floors: Floor[]): Record<string, string> {
+  return Object.fromEntries(floors.flatMap((f) => f.openings.filter(isGuessed).map((o) => [o.id, guessSig(o)])));
+}
 
 /**
  * 読み方を選ぶための点（readingGate）。点の付け方を変えても、どの読み方を選ぶか（= 間取りの形）は変えないように、元の計算のまま
@@ -273,7 +281,7 @@ function compute(model: BuildingModel, issues: WoodIssue[], legacy: boolean): Re
     const entPt = hasEntrance ? 3 : 0;
     const notes: string[] = [];
     // 図から読めず、補って置いた戸・窓（confidence 0.5 以下。ensureOpenings・envelope）。合っていることが多いが、図面で読めたわけではない
-    const guessed = legacy ? [] : floors.map((f) => ({ f, ops: f.openings.filter((o) => o.kind !== 'open' && o.confidence != null && o.confidence <= 0.5) })).filter((x) => x.ops.length);
+    const guessed = legacy ? [] : floors.map((f) => ({ f, ops: f.openings.filter((o) => isGuessed(o) && (model.report?.guessed?.[o.id] ?? guessSig(o)) === guessSig(o)) })).filter((x) => x.ops.length);
     const guessFix = guessed.map(({ f, ops }): ScoreFix => {
       const rects = ops.map((o) => {
         const w = f.walls.find((x) => x.id === o.wallId);

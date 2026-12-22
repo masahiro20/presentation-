@@ -4638,7 +4638,7 @@ function countedFloor(model, f) {
 function skyMarks(f) {
 	return courtInfo.get(f)?.above ?? [];
 }
-function overlapArea$1(a, b) {
+function overlapArea$2(a, b) {
 	let s = 0;
 	for (const p of a) for (const q of b) {
 		const w = Math.min(p.maxX, q.maxX) - Math.max(p.minX, q.minX);
@@ -4742,7 +4742,7 @@ function isOpenAbove(f, q, qr, free) {
 	const kind = aboveKind(q);
 	if (!kind) return false;
 	const a = areaOf(qr);
-	const ov = overlapArea$1(qr, free);
+	const ov = overlapArea$2(qr, free);
 	if (a <= 0 || ov < a * .85 || ov < areaOf(free) * .5) return false;
 	if (kind === "court") return true;
 	if (openingsFacing(f, q.polygon).some(({ o }) => o.kind === "door" || o.kind === "entrance" || o.kind === "open" || o.kind === "shutter")) return false;
@@ -4946,7 +4946,7 @@ function openCourtyards(model) {
 			const cands = fj.rooms.filter((q) => !edits[j].remove.has(q) && q.polygon.length >= 3).map((q) => ({
 				q,
 				qr: polygonToRects([q.polygon])
-			})).filter((x) => overlapArea$1(x.qr, col) > 2e5);
+			})).filter((x) => overlapArea$2(x.qr, col) > 2e5);
 			const free = rectsMinus(col, cands.filter((x) => !aboveKind(x.q)).flatMap((x) => x.qr));
 			for (const { q, qr } of cands) {
 				if (!isOpenAbove(fj, q, qr, free)) continue;
@@ -15544,7 +15544,7 @@ function bridgeCollinearGaps(f) {
 				x: e.x + dx * (gap / 2),
 				y: e.y + dy * (gap / 2)
 			};
-			if (gs.some((v, k) => k !== i && k !== best.j && v.ok && v.w.exterior && clip(v, mid, {
+			if (gs.some((v, k) => k !== i && k !== best.j && v.ok && v.w.exterior && clip$1(v, mid, {
 				x: mid.x + .001,
 				y: mid.y
 			}, 1))) continue;
@@ -15714,7 +15714,7 @@ function isLowWallAt(f, g, p) {
 	return false;
 }
 /** 線分 p→q のうち、壁の箱（tol だけ広げる）の中にある区間 */
-function clip(g, p, q, tol) {
+function clip$1(g, p, q, tol) {
 	const len = Math.hypot(q.x - p.x, q.y - p.y);
 	if (len < 1e-6) return null;
 	let s0 = 0;
@@ -15766,7 +15766,7 @@ function sealWallEnds(f) {
 				if (j === i) continue;
 				const v = gs[j];
 				if (v.L < Math.max(220, v.w.thickness * 1.6) && !isArcChord(v.w)) continue;
-				const c = clip(v, p, q, 1);
+				const c = clip$1(v, p, q, 1);
 				if (c && (lowSelf || !isLowWallAt(f, v, e))) iv.push(c);
 			}
 			iv.sort((x, y) => x[0] - y[0]);
@@ -40735,6 +40735,262 @@ function planDimTicks(f, side, minStep = 150) {
 	];
 }
 //#endregion
+//#region src/core/furnitureFit.ts
+/**
+* 家具の置き方の点検（形だけの計算。scene/furniture.ts の自動配置と、点検の道具・テストが使う）
+*
+* 数えるもの:
+*  - out: 家具の外形が、置いた部屋の壁の面より外へ出ている（壁にめり込む・外壁の外に浮く）
+*  - overlap: 家具どうしが重なる（ソファの上にベッド、食卓がキッチンに食い込む）。自動で置いた家具は、階段の範囲に掛かるのも数える
+*  - door: 戸の前（開き戸の板が回る所・引戸の通り口の前）をふさぐ
+*
+* 外形は家具の平面の外形（scene/furniture.ts の furnitureDims）を向きどおりに回した長方形。
+* ラグ・鏡・植物（天板の上の枝もの）は数えない。
+*/
+/** 数えない家具（床に置く物でない・ほかの物の上や下に重ねて置く物） */
+var FIT_SKIP = /* @__PURE__ */ new Set([
+	"rug",
+	"mirror",
+	"plant"
+]);
+/** 戸の前に置いても通り道をふさがない物（壁に掛ける・浮かせる・床に敷く） */
+var DOOR_SKIP = /* @__PURE__ */ new Set([
+	"rug",
+	"mirror",
+	"plant",
+	"hanger"
+]);
+/** ホームエレベーターの区画か（室名「EV」「ELV」「エレベーター」） */
+function isElevatorRoom(r) {
+	if (!r?.name) return false;
+	const n = r.name.normalize("NFKC").replace(/\s/g, "");
+	return /^(EV|ELV|E\.V\.?)$|エレベータ/i.test(n);
+}
+/** 家具の外形（mm の四隅）。外形を包む 1 つの長方形 */
+function itemCorners(it, dims) {
+	const { w, d, v0 } = dims(it);
+	return localRect(it, -w / 2, w / 2, v0, v0 + d);
+}
+/** 家具の外形の部分ごとの長方形（mm の四隅）。parts が無ければ itemCorners と同じ 1 つ */
+function itemParts(it, dims) {
+	const dm = dims(it);
+	if (!dm.parts?.length) return [itemCorners(it, dims)];
+	return dm.parts.map((p) => localRect(it, p.u0, p.u1, p.v0, p.v1));
+}
+function localRect(it, u0, u1, v0, v1) {
+	const r = it.rot * Math.PI / 180;
+	const ax = Math.cos(r), ay = Math.sin(r);
+	const nx = -Math.sin(r), ny = Math.cos(r);
+	return [
+		[u0, v0],
+		[u1, v0],
+		[u1, v1],
+		[u0, v1]
+	].map(([u, v]) => ({
+		x: it.x + (ax * u + nx * v) * 1e3,
+		y: it.y + (ay * u + ny * v) * 1e3
+	}));
+}
+/** 部分の集まりどうしの重なり（mm²） */
+function partsOverlap(a, b) {
+	let s = 0;
+	for (const p of a) for (const q of b) s += overlapArea$1(p, q);
+	return s;
+}
+function signedArea(p) {
+	let s = 0;
+	for (let i = 0; i < p.length; i++) {
+		const a = p[i], b = p[(i + 1) % p.length];
+		s += a.x * b.y - b.x * a.y;
+	}
+	return s / 2;
+}
+/** 凸多角形どうしの重なり（Sutherland–Hodgman） */
+function clip(subject, clipper) {
+	let out = subject;
+	const s0 = signedArea(clipper) >= 0 ? 1 : -1;
+	for (let i = 0; i < clipper.length && out.length; i++) {
+		const a = clipper[i], b = clipper[(i + 1) % clipper.length];
+		const side = (p) => s0 * ((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
+		const inp = out;
+		out = [];
+		for (let j = 0; j < inp.length; j++) {
+			const p = inp[j], q = inp[(j + 1) % inp.length];
+			const sp = side(p), sq = side(q);
+			if (sp >= 0) out.push(p);
+			if (sp >= 0 !== sq >= 0) {
+				const t = sp / (sp - sq);
+				out.push({
+					x: p.x + (q.x - p.x) * t,
+					y: p.y + (q.y - p.y) * t
+				});
+			}
+		}
+	}
+	return out;
+}
+/** 2 つの凸多角形の重なりの面積（mm²） */
+function overlapArea$1(a, b) {
+	const c = clip(a, b);
+	return c.length >= 3 ? Math.abs(signedArea(c)) : 0;
+}
+/**
+* 外形が部屋の壁の面より外へ出ている深さ（mm）。辺の上を 50mm おきにたどり、
+* 多角形（壁の芯）の外の点は「芯までの距離 + margin」、内側でも芯まで margin 未満の点は「margin − 距離」を、はみ出しとみなす
+*/
+function depthOutside(corners, poly, margin = 40) {
+	if (poly.length < 3) return 0;
+	let worst = 0;
+	for (let i = 0; i < corners.length; i++) {
+		const a = corners[i], b = corners[(i + 1) % corners.length];
+		const L = Math.hypot(b.x - a.x, b.y - a.y);
+		const n = Math.max(1, Math.ceil(L / 50));
+		for (let k = 0; k < n; k++) {
+			const p = {
+				x: a.x + (b.x - a.x) * k / n,
+				y: a.y + (b.y - a.y) * k / n
+			};
+			let d = Infinity;
+			for (let j = 0; j < poly.length; j++) d = Math.min(d, distPointSegment(p, poly[j], poly[(j + 1) % poly.length]));
+			const over = pointInPolygon(p, poly) ? margin - d : margin + d;
+			worst = Math.max(worst, over);
+		}
+	}
+	return worst;
+}
+/**
+* 戸の前の、家具を置いてはいけない所（mm の凸の四角形）:
+*  - 開き戸: 板が回る側に、戸の幅 × 戸の幅（板の円弧を囲む四角。両開きは半分）、反対側は通り口の前 450
+*  - 引戸・開口: 両側とも通り口の前 350（人が入ってすぐ向きを変える所）
+*/
+function doorZones(f, o) {
+	if (o.kind !== "door" && o.kind !== "sliding" && o.kind !== "open") return [];
+	const w = f.walls.find((x) => x.id === o.wallId);
+	if (!w) return [];
+	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+	if (L < 1) return [];
+	const ux = (w.b.x - w.a.x) / L, uy = (w.b.y - w.a.y) / L;
+	const nx = -uy, ny = ux;
+	const half = (w.thickness || 120) / 2;
+	const p0 = {
+		x: w.a.x + ux * o.t0,
+		y: w.a.y + uy * o.t0
+	};
+	const p1 = {
+		x: w.a.x + ux * o.t1,
+		y: w.a.y + uy * o.t1
+	};
+	const width = Math.abs(o.t1 - o.t0);
+	const quad = (sg, depth) => [
+		{
+			x: p0.x + nx * sg * half,
+			y: p0.y + ny * sg * half
+		},
+		{
+			x: p1.x + nx * sg * half,
+			y: p1.y + ny * sg * half
+		},
+		{
+			x: p1.x + nx * sg * (half + depth),
+			y: p1.y + ny * sg * (half + depth)
+		},
+		{
+			x: p0.x + nx * sg * (half + depth),
+			y: p0.y + ny * sg * (half + depth)
+		}
+	];
+	const APPROACH = 450;
+	if (o.kind === "door") {
+		const sw = o.swingSide ?? 1;
+		if (o.leaf === "fold") return [quad(sw, Math.max(APPROACH, Math.min(width / 2, 450))), quad(-sw, APPROACH)];
+		const sector = (h, toward, r) => {
+			const c = {
+				x: h.x + nx * sw * half,
+				y: h.y + ny * sw * half
+			};
+			const pts = [c];
+			for (let k = 0; k <= 6; k++) {
+				const a = Math.PI / 2 * (k / 6);
+				const dx = toward.x * Math.cos(a) + nx * sw * Math.sin(a);
+				const dy = toward.y * Math.cos(a) + ny * sw * Math.sin(a);
+				pts.push({
+					x: c.x + dx * r,
+					y: c.y + dy * r
+				});
+			}
+			return pts;
+		};
+		const fwd = {
+			x: ux,
+			y: uy
+		}, back = {
+			x: -ux,
+			y: -uy
+		};
+		return [
+			...o.leaf === "double" ? [sector(p0, fwd, width / 2), sector(p1, back, width / 2)] : [o.hingeAtStart === false ? sector(p1, back, Math.min(width, 1e3)) : sector(p0, fwd, Math.min(width, 1e3))],
+			quad(sw, APPROACH),
+			quad(-sw, APPROACH)
+		];
+	}
+	return [quad(1, 350), quad(-1, 350)];
+}
+var stairRect = (st) => [
+	{
+		x: st.minX,
+		y: st.minY
+	},
+	{
+		x: st.maxX,
+		y: st.minY
+	},
+	{
+		x: st.maxX,
+		y: st.maxY
+	},
+	{
+		x: st.minX,
+		y: st.maxY
+	}
+];
+/** 家具 1 つの崩れ（置く前の確かめ）。others = 同じ階にすでに置いた家具 */
+function itemFaults(it, f, others, dims, o = {}) {
+	const res = {
+		out: 0,
+		overlap: 0,
+		door: 0
+	};
+	if (FIT_SKIP.has(it.kind)) return res;
+	const c = itemParts(it, dims);
+	const room = o.room ?? f.rooms.find((r) => r.id === it.roomId);
+	if (room) res.out = Math.max(0, ...c.map((p) => depthOutside(p, room.polygon)));
+	for (const x of others) {
+		if (x === it || x.id === it.id || FIT_SKIP.has(x.kind)) continue;
+		const a = partsOverlap(c, itemParts(x, dims)) / 1e6;
+		if (a > res.overlap) {
+			res.overlap = a;
+			res.overlapWith = x.id;
+		}
+	}
+	if (o.stairs) for (const st of f.stairs ?? []) {
+		const a = partsOverlap(c, [stairRect(st)]) / 1e6;
+		if (a > res.overlap) {
+			res.overlap = a;
+			res.overlapWith = `stairs:${st.id}`;
+		}
+	}
+	if (o.doors !== false && !DOOR_SKIP.has(it.kind)) for (const op of f.openings) for (const z of doorZones(f, op)) {
+		const a = partsOverlap(c, [z]) / 1e6;
+		if (a > res.door) {
+			res.door = a;
+			res.doorId = op.id;
+		}
+	}
+	return res;
+}
+/** 崩れが許しの中か */
+var faultsOk = (r, o = {}) => r.out <= 0 && r.overlap <= .04 && (o.doors === false || r.door <= .03);
+//#endregion
 //#region src/scene/meshBuilder.ts
 /**
 * マテリアルキーごとに三角形を蓄積し、まとめて Mesh を作るビルダー。
@@ -46071,6 +46327,8 @@ var Frame = class {
 		return c;
 	}
 };
+/** 決まりを切る（点検・テスト用）: globalThis.__NO_<名前> = true */
+var off = (name) => !!globalThis[`__NO_${name}`];
 /** この階に置いた家具（手修正の初期値・平面図に使う） */
 var currentItems = null;
 var itemSeq = 0;
@@ -46132,6 +46390,165 @@ var BUILTIN_VARIANTS = {
 		note: "側板と棚板 5 段。扉なし"
 	}
 };
+/** 平面に描くときの外形 (m): 幅 w（並び方向）、奥行 d、基準点から奥行方向への始まり v0 */
+function furnitureDims(it) {
+	switch (it.kind) {
+		case "kitchen":
+			if (it.kitchenType === "l") return {
+				w: Math.max(1.8, (it.len ?? 3) - .3),
+				d: it.d ? Math.max(1.5, Math.min(2.8, it.d)) : 2.1,
+				v0: 0
+			};
+			return {
+				w: Math.max(1.5, (it.len ?? 3) - .3),
+				d: (it.kitchenType ?? "peninsula") === "wall" ? .7 : (it.d ? Math.max(1.2, Math.min(2.6, it.d)) : 1.52) + .45,
+				v0: 0
+			};
+		case "builtin": {
+			const b = BUILTIN_VARIANTS[it.variant ?? "wallShelf"];
+			return {
+				w: it.w ?? b.w,
+				d: it.d ?? b.d,
+				v0: 0
+			};
+		}
+		case "fridge": return {
+			w: .68,
+			d: .7,
+			v0: 0
+		};
+		case "cupboard": return {
+			w: it.w ?? 1.8,
+			d: it.shape === "l" ? Math.max(.9, it.leg ?? 1.8) : .45,
+			v0: 0
+		};
+		case "hanger": return {
+			w: it.w ?? 1.8,
+			d: .6,
+			v0: 0
+		};
+		case "dining": return {
+			w: it.w ?? 1.8,
+			d: 1.65,
+			v0: -.83
+		};
+		case "sofa": return {
+			w: it.w ?? 2.1,
+			d: it.shape === "l" ? Math.max(1.2, it.leg ?? 1.6) : .9,
+			v0: 0
+		};
+		case "coffeeTable": return {
+			w: 1,
+			d: .5,
+			v0: 0
+		};
+		case "tv": return {
+			w: it.w ?? 1.8,
+			d: .42,
+			v0: 0
+		};
+		case "rug": return {
+			w: it.w ?? 2.2,
+			d: it.d ?? 1.6,
+			v0: 0
+		};
+		case "plant": return {
+			w: .5 * (it.w ?? 1),
+			d: .5 * (it.w ?? 1),
+			v0: -.25 * (it.w ?? 1)
+		};
+		case "chair": return {
+			w: .75,
+			d: .8,
+			v0: -.4
+		};
+		case "bed": return {
+			w: (it.w ?? 1.4) + .06,
+			d: 2.04,
+			v0: -.04
+		};
+		case "nightstand": return {
+			w: .45,
+			d: .4,
+			v0: 0
+		};
+		case "desk": return {
+			w: Math.max(.9, Math.min(2.4, it.w ?? 1)),
+			d: 1.2,
+			v0: 0
+		};
+		case "cabinet": return {
+			w: 1.2,
+			d: .45,
+			v0: 0
+		};
+		case "bookshelf": return {
+			w: .9,
+			d: .32,
+			v0: 0
+		};
+		case "lowTable": return {
+			w: 1.2,
+			d: 2,
+			v0: -1
+		};
+		case "bath": return {
+			w: it.len ?? 1.6,
+			d: .8,
+			v0: 0
+		};
+		case "mirror": return {
+			w: .45,
+			d: .06,
+			v0: 0
+		};
+		case "washstand": return {
+			w: it.w ?? .77,
+			d: it.washStyle === "custom" ? .55 : .52,
+			v0: 0
+		};
+		case "washer": return {
+			w: .6,
+			d: .6,
+			v0: 0
+		};
+		case "toilet": return {
+			w: .4,
+			d: .75,
+			v0: 0
+		};
+		case "shoeCabinet": return {
+			w: 1.22,
+			d: .4,
+			v0: 0
+		};
+	}
+}
+/**
+* 置き方の確かめ（core/furnitureFit.ts）に使う外形。対面のキッチン（アイランド・ペニンシュラ・Ⅱ型）は、
+* 壁側の列（奥行 0.65）と、カウンターまでの通路＋カウンター（カウンターの幅だけ）の 2 つ。
+* 1 つの長方形で包むと、カウンターの端につないだ食卓が「キッチンに重なる」と見なされる
+*/
+function furnitureFootprint(it) {
+	const dm = furnitureDims(it);
+	if (it.kind !== "kitchen") return dm;
+	const c = counterOf(it);
+	if (!c) return dm;
+	return {
+		...dm,
+		parts: [{
+			u0: -dm.w / 2,
+			u1: dm.w / 2,
+			v0: 0,
+			v1: .65
+		}, {
+			u0: c.u0,
+			u1: c.u1,
+			v0: 0,
+			v1: c.v1
+		}]
+	};
+}
 function sideFrame(ctx, s, R = ctx.R) {
 	const { mb, y } = ctx;
 	const cx = (R.minX + R.maxX) / 2;
@@ -46206,8 +46623,10 @@ function buildFurniture(model, opts = {}) {
 			y: f.elevation * MM$1,
 			ceilingY: f.ceilingHeight * MM$1,
 			lights,
-			walls: f.walls
+			walls: f.walls,
+			floor: f
 		};
+		const wash = washRoomsOf(f);
 		for (const room of f.rooms) {
 			let inner = largestInnerRect(room.polygon, 5);
 			if (!inner) continue;
@@ -46233,10 +46652,11 @@ function buildFurniture(model, opts = {}) {
 			occupancy.set(room.id, currentOcc);
 			currentRoomId = room.id;
 			const offMm = roomFloorOffsetMm(room);
-			const roomEnv = offMm !== 0 ? {
+			const roomEnv = {
 				...env,
-				y: env.y + offMm * MM$1
-			} : env;
+				y: env.y + offMm * MM$1,
+				room
+			};
 			const ctx = {
 				mb,
 				R,
@@ -46256,11 +46676,21 @@ function buildFurniture(model, opts = {}) {
 				lights,
 				room,
 				env: roomEnv,
-				has: /* @__PURE__ */ new Set()
+				has: /* @__PURE__ */ new Set(),
+				wash
 			};
 			collectBlocked(ctx, f, inner);
 			const ceilingY = Math.max(1.8, ((room.ceilingHeight ?? f.ceilingHeight) - offMm) * MM$1);
 			const center = V((R.minX + R.maxX) / 2, ctx.y + ceilingY - .02, (R.minZ + R.maxZ) / 2);
+			if (isElevatorRoom(room) && !off("EV_CAR")) {
+				layoutElevator(ctx, model, f);
+				lights.push({
+					pos: center,
+					kind: "ceiling",
+					roomId: room.id
+				});
+				continue;
+			}
 			if (override) {
 				if (!excludedFromFloorArea(room.type) && (![
 					"other",
@@ -46274,14 +46704,39 @@ function buildFurniture(model, opts = {}) {
 				continue;
 			}
 			const planPlants = [];
-			for (const it of f.planItems ?? []) {
-				if (it.roomId !== room.id) continue;
+			const livingSide = room.type === "living" && /リビング側/.test(room.name) && f.rooms.some((r) => r !== room && r.type === "ldk");
+			const planHere = (f.planItems ?? []).filter((it) => it.roomId === room.id).sort((a, b) => planOrder(a.kind) - planOrder(b.kind));
+			for (const src of planHere) {
+				const it = { ...src };
+				if (it.kind === "dining" && livingSide && !off("LIVING_SIDE_TABLE")) {
+					const r = it.rot / DEG;
+					it.kind = "coffeeTable";
+					it.x = Math.round(it.x + Math.sin(r) * 250);
+					it.y = Math.round(it.y - Math.cos(r) * 250);
+					delete it.w;
+				}
 				if (it.kind === "plant") {
 					planPlants.push(it);
 					ctx.has.add(it.kind);
 					continue;
 				}
-				emitItem({ ...it }, roomEnv);
+				if (it.kind !== "tv") {
+					const drop = PLAN_DROP_KINDS.has(it.kind);
+					const x0 = it.x, y0 = it.y;
+					const fits = fitNear(it, roomEnv, {
+						along: [1, 0],
+						inward: [0, 1],
+						max: drop ? .5 : .3,
+						doors: false,
+						free: true
+					});
+					if (!fits && drop) continue;
+					if (!fits) {
+						it.x = x0;
+						it.y = y0;
+					}
+				}
+				emitItem(it, roomEnv);
 				ctx.has.add(it.kind);
 				if (it.kind === "kitchen") ctx.planKitchen = it;
 				if (it.kind === "sofa") (ctx.planSofas ??= []).push(it);
@@ -46412,18 +46867,185 @@ function sideOfRot(rot) {
 		"w"
 	][(Math.round(rot / 90) % 4 + 4) % 4];
 }
-/** 家具を置く: 位置・向きを記録してから形を作る（手修正の初期値・平面図・3D を同じ経路で） */
+/**
+* 置き直しても収まらないとき、それでも置く物（無いと部屋が成り立たない設備）。ほかの自動の家具は、
+* 部屋の外へ出る・ほかの家具と重なる・戸の前をふさぐなら置かない（第 4 部 種類 10）
+*/
+var KEEP_KINDS = /* @__PURE__ */ new Set([
+	"kitchen",
+	"bath",
+	"toilet",
+	"bed"
+]);
+/** 壁から離して置く家具（壁沿いだけでなく、部屋の奥・手前へもずらしてよい） */
+var FREE_KINDS = /* @__PURE__ */ new Set([
+	"dining",
+	"lowTable",
+	"coffeeTable"
+]);
+/** 図面の記号から置く家具か（自動で置く家具の id は fi…、確かめ用は ?） */
+var isPlanId = (id) => !id.startsWith("fi") && id !== "?";
+/** その位置に置いたときの崩れ（部屋の外・家具どうしの重なり・戸の前）。確かめられないとき（手修正の階など）は null */
+function faultsAt(it, env, o = {}) {
+	if (!env.floor || !currentItems || off("FURN_FIT")) return null;
+	return itemFaults(it, env.floor, currentItems, furnitureFootprint, {
+		room: env.room,
+		doors: o.doors,
+		stairs: !isPlanId(it.id)
+	});
+}
+/**
+* 収まる位置を探す: 元の位置から壁沿い（along）に ±max、壁から離せる家具は奥行き（inward）にも ±max、5cm 刻みで近い順に。
+* 見つかれば x・y を書き換えて true。見つからなければ、崩れの一番小さい位置に寄せて false
+*/
+function fitNear(it, env, o) {
+	const first = faultsAt(it, env, o);
+	if (!first || faultsOk(first, o)) return true;
+	const score = (r) => r.out / 1e3 + r.overlap + (o.doors === false ? 0 : r.door);
+	const x0 = it.x, y0 = it.y;
+	const step = o.max > .6 ? 100 : 50;
+	const n = Math.round(o.max * 1e3 / step);
+	const free = o.free || FREE_KINDS.has(it.kind);
+	const cands = [];
+	for (let i = -n; i <= n; i++) for (let j = free ? -n : 0; j <= (free ? n : Math.min(n, 2)); j++) if (i || j) cands.push([i * step, j * step]);
+	cands.sort((a, b) => Math.hypot(a[0], a[1]) - Math.hypot(b[0], b[1]));
+	let best = {
+		s: score(first),
+		x: x0,
+		y: y0
+	};
+	for (const [du, dv] of cands) {
+		it.x = Math.round(x0 + o.along[0] * du + o.inward[0] * dv);
+		it.y = Math.round(y0 + o.along[1] * du + o.inward[1] * dv);
+		const r = faultsAt(it, env, o);
+		if (faultsOk(r, o)) return true;
+		const sc = score(r);
+		if (sc < best.s - 1e-6) best = {
+			s: sc,
+			x: it.x,
+			y: it.y
+		};
+	}
+	it.x = best.x;
+	it.y = best.y;
+	return false;
+}
+/**
+* 家具を置く: 位置・向きを記録してから形を作る（手修正の初期値・平面図・3D を同じ経路で）。
+* 置く前に、部屋の外へ出ない・ほかの家具と重ならない・戸の前をふさがないかを確かめ、だめなら近くへずらす。
+* それでも収まらない物は置かない（KEEP_KINDS の設備だけは、いちばんましな位置に置く）。置いたら true
+*/
 function place(kind, fr, u, v, env, extra = {}) {
 	const p = fr.point(u, v, 0);
-	emitItem({
-		id: `fi${++itemSeq}`,
+	const it = {
+		id: `fi${itemSeq + 1}`,
 		kind,
 		x: Math.round(p.x / MM$1),
 		y: Math.round(p.z / MM$1),
 		rot: Math.round(Math.atan2(fr.along.z, fr.along.x) * DEG),
 		roomId: currentRoomId || void 0,
 		...extra
-	}, env);
+	};
+	if (!FIT_SKIP.has(kind)) {
+		if (!fitNear(it, env, {
+			along: [fr.along.x, fr.along.z],
+			inward: [fr.inward.x, fr.inward.z],
+			max: kind === "dining" ? 3 : FREE_KINDS.has(kind) ? 1.5 : .6
+		}) && !KEEP_KINDS.has(kind)) return false;
+	}
+	itemSeq++;
+	const s0 = snapOf(env);
+	emitItem(it, env);
+	const done = currentItems?.slice(s0.items).find((x) => x.id === it.id);
+	if (!FIT_SKIP.has(kind) && !KEEP_KINDS.has(kind) && done) {
+		const r = faultsAt(done, env);
+		if (r && !faultsOk(r)) {
+			restoreTo(env, s0);
+			itemSeq--;
+			return false;
+		}
+	}
+	return true;
+}
+/** 壁沿いに ±max ずらして収まる位置（u）。収まらなければ null */
+function fitAlong(kind, fr, u, v, env, extra = {}, o = {}, max = .6) {
+	for (let k = 0; k <= Math.round(max / .05); k++) for (const sg of k ? [1, -1] : [1]) {
+		const uu = u + sg * k * .05;
+		if (fitsAt(kind, fr, uu, v, env, extra, o)) return uu;
+	}
+	return null;
+}
+/** 図面の記号から置く順（設備・大きい物から） */
+var PLAN_ORDER = [
+	"kitchen",
+	"bath",
+	"toilet",
+	"washstand",
+	"washer",
+	"builtin",
+	"cupboard",
+	"fridge",
+	"bed",
+	"sofa",
+	"dining",
+	"desk"
+];
+var planOrder = (k) => {
+	const i = PLAN_ORDER.indexOf(k);
+	return i < 0 ? PLAN_ORDER.length : i;
+};
+/** 図面の記号の位置に収まらなければ置かない物（自動の配置が代わりに置く） */
+var PLAN_DROP_KINDS = /* @__PURE__ */ new Set([
+	"dining",
+	"sofa",
+	"coffeeTable",
+	"chair",
+	"nightstand",
+	"cabinet",
+	"bookshelf",
+	"lowTable",
+	"desk"
+]);
+function washRoomsOf(f) {
+	const rooms = f.rooms.filter((r) => r.type === "washroom");
+	if (off("WASH_DEDUP")) return {
+		washstand: "*",
+		washer: "*"
+	};
+	const planned = (k) => (f.planItems ?? []).some((it) => it.kind === k && f.rooms.find((r) => r.id === it.roomId)?.type !== "toilet");
+	const pick = (pats) => {
+		for (const re of pats) {
+			const r = rooms.find((x) => re.test(x.name.normalize("NFKC")));
+			if (r) return r.id;
+		}
+		return rooms[0]?.id ?? null;
+	};
+	return {
+		washstand: planned("washstand") ? null : pick([
+			/洗面/,
+			/脱衣/,
+			/ランドリー|家事/
+		]),
+		washer: planned("washer") ? null : pick([
+			/ランドリー|家事/,
+			/脱衣/,
+			/洗面/
+		])
+	};
+}
+/** その位置に置けるか（置かずに確かめるだけ） */
+function fitsAt(kind, fr, u, v, env, extra = {}, o = {}) {
+	const p = fr.point(u, v, 0);
+	const r = faultsAt({
+		id: "?",
+		kind,
+		x: Math.round(p.x / MM$1),
+		y: Math.round(p.z / MM$1),
+		rot: Math.round(Math.atan2(fr.along.z, fr.along.x) * DEG),
+		roomId: currentRoomId || void 0,
+		...extra
+	}, env, o);
+	return !r || faultsOk(r, o);
 }
 /** 大きい鉢（丸い鉢の細い株立ちの木）を置く。1 邸に 1 つ・1 室の小物 3 点まで。置けたらその部屋を覚える */
 function placePot(fr, u, v, env, scale) {
@@ -46485,6 +47107,26 @@ var OPTIONAL_KINDS = /* @__PURE__ */ new Set([
 	"lowTable",
 	"builtin"
 ]);
+function snapOf(env) {
+	return {
+		mb: env.mb.mark(),
+		occ: currentOcc?.length ?? 0,
+		items: currentItems?.length ?? 0,
+		lights: env.lights.length,
+		models: currentModels.length,
+		plan: currentPlan?.length ?? 0,
+		props: propCount()
+	};
+}
+function restoreTo(env, s) {
+	env.mb.restore(s.mb);
+	if (currentOcc) currentOcc.length = s.occ;
+	if (currentItems) currentItems.length = s.items;
+	env.lights.length = s.lights;
+	currentModels.length = s.models;
+	if (currentPlan) currentPlan.length = s.plan;
+	currentProps.set(currentRoomId, s.props);
+}
 /**
 * 記録した家具 1 つの形を作る。自動で置いた家具が壁を突き抜けていたら（図面の読み違い・狭い部屋）、
 * 壁から離れる向きに押し戻して置き直し、それでも突き抜ける小物は置かない
@@ -46494,24 +47136,8 @@ function emitItem(it, env) {
 		emitItemRaw(it, env);
 		return;
 	}
-	const snap = () => ({
-		mb: env.mb.mark(),
-		occ: currentOcc.length,
-		items: currentItems?.length ?? 0,
-		lights: env.lights.length,
-		models: currentModels.length,
-		plan: currentPlan?.length ?? 0,
-		props: propCount()
-	});
-	const back = (s) => {
-		env.mb.restore(s.mb);
-		currentOcc.length = s.occ;
-		if (currentItems) currentItems.length = s.items;
-		env.lights.length = s.lights;
-		currentModels.length = s.models;
-		if (currentPlan) currentPlan.length = s.plan;
-		currentProps.set(currentRoomId, s.props);
-	};
+	const snap = () => snapOf(env);
+	const back = (s) => restoreTo(env, s);
 	const s0 = snap();
 	emitItemRaw(it, env);
 	let res = wallIntrusion(currentOcc.slice(s0.occ), env.walls);
@@ -46740,11 +47366,10 @@ function emitItemBody(it, env) {
 			desk(fr, 0, 0, it.w);
 			break;
 		case "cabinet":
-			fr.box("f.cabinet", 0, 0, 1.2, .45, 0, .75);
+			chest(fr, 0, 0);
 			break;
 		case "bookshelf":
-			fr.box("f.cabinet", 0, 0, .9, .32, 0, 1.8);
-			for (let i = 1; i < 5; i++) fr.box("f.wood", 0, .01, .84, .3, i * .36, .02);
+			openShelf(fr, 0, 0, it.id);
 			break;
 		case "builtin":
 			builtinFurniture(fr, it, env.ceilingY);
@@ -46812,7 +47437,7 @@ function planFurniture(model) {
 function collectBlocked(ctx, f, inner) {
 	const tol = 400;
 	/** 壁の上の区間 p0–p1 を、部屋の辺ごとの「家具を付けられない区間」に入れる。win = 窓としての重み（0 = 窓でない） */
-	const span = (p0, p1, blocks, extra, win, low = false) => {
+	const span = (p0, p1, blocks, extra, win, low = false, door = false) => {
 		const dx = Math.abs(p1.x - p0.x);
 		const dy = Math.abs(p1.y - p0.y);
 		const L = Math.hypot(dx, dy) || 1;
@@ -46825,6 +47450,7 @@ function collectBlocked(ctx, f, inner) {
 			const b = (p1.x * MM$1 - fr.origin.x) * fr.along.x;
 			if (blocks) ctx.blocked[side].push([Math.min(a, b) - extra, Math.max(a, b) + extra]);
 			if (low) ((ctx.low ??= {})[side] ??= []).push([Math.min(a, b), Math.max(a, b)]);
+			if (door) ((ctx.doors ??= {})[side] ??= []).push([Math.min(a, b), Math.max(a, b)]);
 			if (win) ctx.windows[side] += Math.abs(b - a) * win;
 		};
 		const addV = (side, x) => {
@@ -46834,6 +47460,7 @@ function collectBlocked(ctx, f, inner) {
 			const b = (p1.y * MM$1 - fr.origin.z) * fr.along.z;
 			if (blocks) ctx.blocked[side].push([Math.min(a, b) - extra, Math.max(a, b) + extra]);
 			if (low) ((ctx.low ??= {})[side] ??= []).push([Math.min(a, b), Math.max(a, b)]);
+			if (door) ((ctx.doors ??= {})[side] ??= []).push([Math.min(a, b), Math.max(a, b)]);
 			if (win) ctx.windows[side] += Math.abs(b - a) * win;
 		};
 		const within = (v, a, b) => v > a - 200 && v < b + 200;
@@ -46858,7 +47485,7 @@ function collectBlocked(ctx, f, inner) {
 		}, {
 			x: w.a.x + ux * o.t1,
 			y: w.a.y + uy * o.t1
-		}, !(o.kind === "window" && o.sill >= 1100), o.kind === "door" ? .1 : .05, o.kind === "window" && !o.interior ? o.windowStyle === "hakidashi" ? 2 : 1 : 0);
+		}, !(o.kind === "window" && o.sill >= 1100), o.kind === "door" ? .1 : .05, o.kind === "window" && !o.interior ? o.windowStyle === "hakidashi" ? 2 : 1 : 0, false, o.kind === "door" || o.kind === "sliding" || o.kind === "open");
 	}
 	for (const w of f.walls) {
 		if (w.topMm == null || w.topMm >= 1500 || w.exterior) continue;
@@ -47892,7 +48519,223 @@ function kitchen(fr, len, ceilingY, opt = {}) {
 	ih(stoveU, cv - D / 2, D);
 	if (hood) ceilingHood(stoveU, cv);
 }
+/**
+* LDK・居間: まず K → D → L を部屋の内側の矩形に並べる（layoutLDKMain）。それでソファが置けなかった 8 帖以上の LDK・居間は、
+* 部屋の外形の壁を 1 枚ずつ当たって、テレビの壁とソファの置ける所を探す（layoutLivingFree）。
+* 以前は L 字の LDK・キッチンが矩形の外にある LDK で「居間の余地なし」となり、20〜30 帖の LDK にソファが無かった（第 4 部 種類 10）
+*/
 function layoutLDK(ctx, model, f) {
+	layoutLDKMain(ctx, model, f);
+	if (off("LIVING_FREE")) return;
+	if (ctx.room.type !== "ldk" && ctx.room.type !== "living") return;
+	if ((ctx.room.area ?? 0) < (ctx.room.type === "living" && !off("SECOND_LIVING") ? 9 : 13)) return;
+	if (currentItems?.some((it) => it.roomId === ctx.room.id && it.kind === "sofa")) return;
+	if (/キッチン側/.test(ctx.room.name) && f.rooms.some((r) => r !== ctx.room && r.type === "living" && /リビング側/.test(r.name))) return;
+	layoutLivingFree(ctx, f);
+}
+/** 四角形（基準点・向き・幅・奥行）が、部屋の中で空いているか（部屋の外・家具・階段・戸の前に掛からない） */
+function rectFree(ctx, x, y, rot, w, d, doors = true, ignore) {
+	if (!ctx.env.floor || !currentItems) return true;
+	const it = {
+		id: "?",
+		kind: "cabinet",
+		x: Math.round(x),
+		y: Math.round(y),
+		rot,
+		roomId: ctx.room.id
+	};
+	return faultsOk(itemFaults(it, ctx.env.floor, ignore ? currentItems.filter((q) => q.kind !== ignore) : currentItems, (q) => q === it ? {
+		w,
+		d,
+		v0: 0
+	} : furnitureFootprint(q), {
+		room: ctx.room,
+		doors,
+		stairs: true
+	}), { doors });
+}
+/**
+* 居間を、部屋の外形の壁から探して置く: 開口の無い壁（2m 以上・天井までの壁）にテレビ、その正面 2.6〜3.3m にソファ
+* （向かいの壁が近ければ壁に付ける）、間にローテーブル。キッチン・食卓から遠い所を選ぶ。
+* 図面に壁掛けのテレビが描いてあれば、その正面にソファを置く。置けたら true
+*/
+function layoutLivingFree(ctx, f) {
+	const poly = ctx.room.polygon;
+	const env = ctx.env;
+	if (!env.floor || !currentItems || poly.length < 3) return false;
+	const mine = currentItems.filter((it) => it.roomId === ctx.room.id);
+	const avoid = mine.filter((it) => it.kind === "kitchen" || it.kind === "dining").map((it) => {
+		const dm = furnitureDims(it);
+		const r = it.rot / DEG;
+		const vm = dm.v0 + dm.d / 2;
+		return {
+			x: it.x - Math.sin(r) * vm * 1e3,
+			y: it.y + Math.cos(r) * vm * 1e3
+		};
+	});
+	const rugs = mine.filter((it) => it.kind === "rug").map((it) => {
+		const dm = furnitureDims(it);
+		const r = it.rot / DEG;
+		const vm = dm.v0 + dm.d / 2;
+		return {
+			x: it.x - Math.sin(r) * vm * 1e3,
+			y: it.y + Math.cos(r) * vm * 1e3
+		};
+	});
+	const tables = mine.filter((it) => it.kind === "coffeeTable").map((it) => {
+		const r = it.rot / DEG;
+		return {
+			x: it.x - Math.sin(r) * 250,
+			y: it.y + Math.cos(r) * 250
+		};
+	});
+	const plants = (f.planItems ?? []).filter((it) => it.kind === "plant" && it.roomId === ctx.room.id);
+	const cands = [];
+	const SOFA_W = 2.1;
+	/** テレビの位置 P（壁の面）・壁沿いの向き a・室内への向き n から、ソファの置ける距離を試す */
+	const tryAt = (px, py, ax, ay, nx, ny, fixed) => {
+		let dist = 0;
+		while (dist < 8e3 && pointInPolygon({
+			x: px + nx * (dist + 100),
+			y: py + ny * (dist + 100)
+		}, poly)) dist += 100;
+		if (dist < (off("LIVING_NARROW") ? 2900 : 2300)) return;
+		const ds = dist <= 4400 ? [dist - 900 - 100, 2800] : [
+			3e3,
+			2700,
+			3300,
+			2400
+		];
+		for (const d of ds) {
+			if (d < (dist < 2900 ? 1300 : 1900) || d + 900 > dist) continue;
+			const sx = px + nx * (d + 900), sy = py + ny * (d + 900);
+			const srot = Math.round(Math.atan2(-ay, -ax) * DEG);
+			const fr = faultsAt({
+				id: "?",
+				kind: "sofa",
+				x: Math.round(sx),
+				y: Math.round(sy),
+				rot: srot,
+				roomId: ctx.room.id,
+				w: SOFA_W
+			}, env);
+			if (fr && !faultsOk(fr)) continue;
+			if (!rectFree(ctx, px + nx * 450, py + ny * 450, Math.round(Math.atan2(ay, ax) * DEG), 1.2, (d - 450) / 1e3 - .05, false, "coffeeTable")) continue;
+			const side = (sg) => rectFree(ctx, sx - ax * sg * 1370, sy - ay * sg * 1370, srot, .6, .9, false);
+			if (!side(1) && !side(-1)) continue;
+			const far = avoid.length ? Math.min(...avoid.map((k) => Math.hypot(k.x - (sx - nx * 450), k.y - (sy - ny * 450)))) / 1e3 : 3;
+			const backed = d + 900 + 200 >= dist;
+			const onRug = rugs.length ? Math.max(0, 2 - Math.min(...rugs.map((k) => Math.hypot(k.x - (sx - nx * 1500), k.y - (sy - ny * 1500)))) / 1e3) : 0;
+			let tableOff = 0;
+			if (tables.length) {
+				const fronts = tables.map((k) => ({
+					u: Math.abs((k.x - sx) * ax + (k.y - sy) * ay),
+					v: (sx - k.x) * nx + (sy - k.y) * ny - 900
+				})).filter((k) => k.u <= 800 && k.v >= 300 && k.v <= 1600);
+				if (!fronts.length) continue;
+				tableOff = Math.min(...fronts.map((k) => k.u)) / 300;
+			}
+			cands.push({
+				px,
+				py,
+				ax,
+				ay,
+				nx,
+				ny,
+				d,
+				fixed,
+				score: Math.min(far, 4.5) + (backed ? .4 : 0) - Math.abs(d - 3e3) / 2500 + onRug * 2 - tableOff
+			});
+			break;
+		}
+	};
+	const planTv = mine.find((it) => it.kind === "tv" || it.kind === "builtin" && it.variant === "floatTv");
+	if (planTv) {
+		const r = planTv.rot / DEG;
+		tryAt(planTv.x, planTv.y, Math.cos(r), Math.sin(r), -Math.sin(r), Math.cos(r), true);
+	} else for (let i = 0; i < poly.length; i++) {
+		const a = poly[i], b = poly[(i + 1) % poly.length];
+		const L = Math.hypot(b.x - a.x, b.y - a.y);
+		if (L < 2e3) continue;
+		const ux = (b.x - a.x) / L, uy = (b.y - a.y) / L;
+		if (Math.abs(ux) > .02 && Math.abs(uy) > .02) continue;
+		let ax = ux, ay = uy;
+		const mid = {
+			x: (a.x + b.x) / 2,
+			y: (a.y + b.y) / 2
+		};
+		if (!pointInPolygon({
+			x: mid.x - uy * 150,
+			y: mid.y + ux * 150
+		}, poly)) {
+			ax = -ux;
+			ay = -uy;
+		}
+		const nx = -ay, ny = ax;
+		const cover = [];
+		const blocked = [];
+		const tOf = (p) => (p.x - a.x) * ux + (p.y - a.y) * uy;
+		for (const w of f.walls) {
+			const wl = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+			if (Math.abs(((w.b.x - w.a.x) * uy - (w.b.y - w.a.y) * ux) / wl) > .05) continue;
+			if (Math.abs((w.a.x - a.x) * -uy + (w.a.y - a.y) * ux) > 300) continue;
+			const wx = (w.b.x - w.a.x) / wl, wy = (w.b.y - w.a.y) / wl;
+			for (const o of f.openings) {
+				if (o.wallId !== w.id) continue;
+				const t0 = tOf({
+					x: w.a.x + wx * o.t0,
+					y: w.a.y + wy * o.t0
+				}), t1 = tOf({
+					x: w.a.x + wx * o.t1,
+					y: w.a.y + wy * o.t1
+				});
+				blocked.push([Math.min(t0, t1) - 100, Math.max(t0, t1) + 100]);
+			}
+			if (w.topMm != null && w.topMm < 1500 && !w.exterior) continue;
+			const t0 = tOf(w.a), t1 = tOf(w.b);
+			cover.push([Math.min(t0, t1), Math.max(t0, t1)]);
+		}
+		const walls = mergeIntervals(cover, 150).map(([s0, s1]) => [Math.max(0, s0), Math.min(L, s1)]).filter(([s0, s1]) => s1 - s0 >= 2e3);
+		for (const seg of walls) for (const [t0, t1] of subtractIntervals(seg, mergeIntervals(blocked, 0))) {
+			if (t1 - t0 < 2e3) continue;
+			for (let t = t0 + 1e3; t <= t1 - 1e3 + 1; t += 250) {
+				const px = a.x + ux * t + nx * 80, py = a.y + uy * t + ny * 80;
+				const tr = faultsAt({
+					id: "?",
+					kind: "tv",
+					x: Math.round(px),
+					y: Math.round(py),
+					rot: Math.round(Math.atan2(ay, ax) * DEG),
+					roomId: ctx.room.id,
+					w: 1.8
+				}, env);
+				if (tr && !faultsOk(tr)) continue;
+				if (plants.some((k) => Math.abs((k.x - px) * ux + (k.y - py) * uy) < 1150 && Math.abs((k.x - px) * nx + (k.y - py) * ny) < 800)) continue;
+				tryAt(px, py, ax, ay, nx, ny, false);
+			}
+		}
+	}
+	cands.sort((p, q) => q.score - p.score);
+	for (const c of cands.slice(0, 6)) {
+		const s0 = snapOf(env);
+		const seq0 = itemSeq;
+		const tf = new Frame(ctx.mb, V(c.px * MM$1, ctx.y, c.py * MM$1), V(c.ax, 0, c.ay), V(c.nx, 0, c.ny));
+		const back = new Frame(ctx.mb, tf.point(0, (c.d + 900) * MM$1, 0), tf.along.clone().negate(), tf.inward.clone().negate());
+		if ((c.fixed || place("tv", tf, 0, 0, env, { w: 1.8 })) && place("sofa", back, 0, 0, env, { w: SOFA_W })) {
+			if (c.d >= 2400 && !tables.length) place("coffeeTable", back, 0, 1.65, env);
+			ctx.lights.push({
+				pos: tf.point(0, c.d * MM$1 / 2, env.ceilingY - .02),
+				kind: "ceiling",
+				roomId: ctx.room.id
+			});
+			return true;
+		}
+		restoreTo(env, s0);
+		itemSeq = seq0;
+	}
+	return false;
+}
+function layoutLDKMain(ctx, model, f) {
 	const { R } = ctx;
 	const W = R.maxX - R.minX;
 	const D = R.maxZ - R.minZ;
@@ -47916,7 +48759,7 @@ function layoutLDK(ctx, model, f) {
 		if (longX) kSide = wetC && wetC.x > (R.minX + R.maxX) / 2 ? "e" : "w";
 		else kSide = wetC && wetC.y > (R.minZ + R.maxZ) / 2 ? "s" : "n";
 	} else kSide = opposite[winSide];
-	if (ctx.planKitchen) kSide = sideOfRot(ctx.planKitchen.rot);
+	if (ctx.planKitchen) kSide = planKitchenSide(ctx, ctx.planKitchen);
 	const total = kSide === "e" || kSide === "w" ? W : D;
 	const kDepth = total >= 6.5 ? 2.5 : 2.3;
 	const dDepth = total >= 6.5 ? 2.4 : 2.1;
@@ -47938,15 +48781,61 @@ function layoutLDK(ctx, model, f) {
 	}
 	const hasLiving = (livStartPlan != null ? total - livStartPlan : total - kDepth - dDepth) >= 2.4 && ctx.room.type !== "dining" && ctx.room.type !== "kitchen";
 	if (!ctx.planKitchen && (klen < 1.8 || total < 2)) return;
-	const kitchenElsewhere = ctx.room.type !== "ldk" && ctx.room.type !== "kitchen" && model.floors.some((fl) => fl.rooms.some((r) => r !== ctx.room && (r.type === "ldk" || r.type === "kitchen")));
-	if (!ctx.has.has("kitchen") && !kitchenElsewhere) place("kitchen", kf, 0, 0, ctx.env, { len: +klen.toFixed(2) });
-	const diningElsewhere = ctx.room.type === "living" && /リビング側/.test(ctx.room.name) && f.rooms.some((r) => r !== ctx.room && r.type === "ldk");
+	const isDK = (r) => r.type === "dining" && /K|キッチン|台所/i.test(r.name.normalize("NFKC"));
+	const kitchenElsewhere = ctx.room.type !== "ldk" && ctx.room.type !== "kitchen" && model.floors.some((fl) => fl.rooms.some((r) => r !== ctx.room && (r.type === "ldk" || r.type === "kitchen" || isDK(r))));
+	if (!ctx.has.has("kitchen") && !kitchenElsewhere) {
+		let ku = 0;
+		let kl = klen;
+		const doors = off("KITCHEN_DOOR") ? [] : ctx.doors?.[kSide] ?? [];
+		if (doors.length) {
+			const free = subtractIntervals([-klen / 2, klen / 2], mergeIntervals(doors.map(([p, q]) => [p - .1, q + .1]), 0)).sort((p, q) => q[1] - q[0] - (p[1] - p[0]))[0];
+			if (free && free[1] - free[0] >= 2.4) {
+				ku = (free[0] + free[1]) / 2;
+				kl = free[1] - free[0];
+			}
+		}
+		place("kitchen", kf, ku, 0, ctx.env, { len: +kl.toFixed(2) });
+	}
+	const diningElsewhere = ctx.room.type === "living" && (/リビング側/.test(ctx.room.name) && f.rooms.some((r) => r !== ctx.room && r.type === "ldk") || !off("SECOND_LIVING") && model.floors.some((fl) => fl.rooms.some((r) => r !== ctx.room && (r.type === "ldk" || r.type === "dining"))));
 	let joinedFar = null;
 	if (!ctx.has.has("dining") && !diningElsewhere) {
 		const kit = ctx.planKitchen ?? currentItems?.find((it) => it.kind === "kitchen" && it.roomId === ctx.room.id);
 		const j = vocab.table !== "round" && kit && !globalThis.__NO_DINING_JOIN ? joinDining(ctx, f, kit, kf, hasLiving ? total - 2.4 - .8 : total) : null;
 		if (j) joinedFar = j.far;
-		else place("dining", kf, 0, kit ? kDepth + dDepth / 2 : Math.min(kDepth + dDepth / 2, Math.max(1, total - 1)), ctx.env);
+		else {
+			const dv = kit ? kDepth + dDepth / 2 : Math.min(kDepth + dDepth / 2, Math.max(1, total - 1));
+			const s0 = snapOf(ctx.env);
+			const seq0 = itemSeq;
+			place("dining", kf, 0, dv, ctx.env);
+			const dn = currentItems?.[currentItems.length - 1];
+			if (!off("DINING_SOFA_GAP") && dn?.kind === "dining" && currentItems.length > s0.items) {
+				const box = (it, pad) => {
+					const dm = furnitureDims(it);
+					const r = it.rot / DEG;
+					const ax = Math.cos(r), ay = Math.sin(r), ix = -Math.sin(r), iy = Math.cos(r);
+					const pts = [
+						[-dm.w / 2, dm.v0 - pad],
+						[dm.w / 2, dm.v0 - pad],
+						[dm.w / 2, dm.v0 + dm.d + pad],
+						[-dm.w / 2, dm.v0 + dm.d + pad]
+					].map(([u, v]) => [it.x + (ax * u + ix * v) * 1e3, it.y + (ay * u + iy * v) * 1e3]);
+					return {
+						x0: Math.min(...pts.map((q) => q[0])),
+						x1: Math.max(...pts.map((q) => q[0])),
+						y0: Math.min(...pts.map((q) => q[1])),
+						y1: Math.max(...pts.map((q) => q[1]))
+					};
+				};
+				const a = box(dn, .3);
+				if ((ctx.planSofas ?? []).some((sf) => {
+					const b = box(sf, 0);
+					return Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 50 && Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > 50;
+				})) {
+					restoreTo(ctx.env, s0);
+					itemSeq = seq0;
+				}
+			}
+		}
 	}
 	if (joinedFar != null) livStartPlan = Math.max(livStartPlan ?? 0, joinedFar + .8);
 	if (!hasLiving) return;
@@ -47964,11 +48853,18 @@ function layoutLDK(ctx, model, f) {
 	const endSide = opposite[kSide];
 	const { f: ef, len: elen } = sideFrame(ctx, endSide);
 	const tvU = findSpot(ctx, endSide, 2, elen, 0);
+	const s0 = snapOf(ctx.env);
+	const seq0 = itemSeq;
+	const undo = () => {
+		if (off("LIVING_FREE")) return;
+		restoreTo(ctx.env, s0);
+		itemSeq = seq0;
+	};
 	if (tvU != null && livDepth >= 3.2) {
 		place("tv", ef, tvU, .02, ctx.env, { w: 1.8 });
 		const sofaV = Math.min(livDepth - 1, 3);
 		place("coffeeTable", ef, tvU, 1.2, ctx.env);
-		place("sofa", new Frame(ctx.mb, ef.point(tvU, sofaV + .9, 0), ef.along.clone().negate(), ef.inward.clone().negate()), 0, 0, ctx.env, { w: 2.1 });
+		if (!place("sofa", new Frame(ctx.mb, ef.point(tvU, sofaV + .9, 0), ef.along.clone().negate(), ef.inward.clone().negate()), 0, 0, ctx.env, { w: 2.1 })) return undo();
 		placePot(ef, -elen / 2 + .35, .35, ctx.env, 1);
 		ctx.lights.push({
 			pos: ef.point(tvU, livDepth / 2, ceilingY - .02),
@@ -47993,12 +48889,35 @@ function layoutLDK(ctx, model, f) {
 	const across = tvSide === "n" || tvSide === "s" ? D : W;
 	const sofaV = Math.min(across - 1, 2.8);
 	place("coffeeTable", tf, tvU2, 1.25, ctx.env);
-	place("sofa", new Frame(ctx.mb, tf.point(tvU2, sofaV + .9, 0), tf.along.clone().negate(), tf.inward.clone().negate()), 0, 0, ctx.env, { w: 2.1 });
+	if (!place("sofa", new Frame(ctx.mb, tf.point(tvU2, sofaV + .9, 0), tf.along.clone().negate(), tf.inward.clone().negate()), 0, 0, ctx.env, { w: 2.1 })) return undo();
 	ctx.lights.push({
 		pos: tf.point(tvU2, across / 2, ceilingY - .02),
 		kind: "ceiling",
 		roomId: ctx.room.id
 	});
+}
+/**
+* 図面のキッチンが付く壁（部屋の内側の矩形の辺）。キッチンの向きから決めるが、向きの示す辺よりキッチンの外形の中心が
+* 反対の辺にずっと近ければ（記号の向きが 180° 逆に読めている）、近い方の辺にする。
+* 以前は向きだけで決め、西の壁のキッチンを東の壁と見て「居間の余地なし」とし、25 帖の LDK にソファが無かった（第 4 部 種類 10）
+*/
+function planKitchenSide(ctx, kit) {
+	const byRot = sideOfRot(kit.rot);
+	if (off("KITCHEN_SIDE_NEAR")) return byRot;
+	const { R } = ctx;
+	const { w, d, v0 } = furnitureDims(kit);
+	const r = kit.rot / DEG;
+	const vm = v0 + d / 2;
+	const cx = kit.x * MM$1 - Math.sin(r) * vm;
+	const cz = kit.y * MM$1 + Math.cos(r) * vm;
+	const dist = {
+		n: Math.abs(cz - R.minZ),
+		s: Math.abs(R.maxZ - cz),
+		w: Math.abs(cx - R.minX),
+		e: Math.abs(R.maxX - cx)
+	};
+	const opp = opposite[byRot];
+	return dist[opp] + 1 < dist[byRot] ? opp : byRot;
 }
 /** キッチンの間口の呼称（2,290・2,440・2,590） */
 var kitchenWidth = (avail) => avail >= 2.65 ? 2.59 : avail >= 2.5 ? 2.44 : 2.29;
@@ -48218,6 +49137,44 @@ function bed(fr, u, v, w) {
 		fr.soft("f.fabric2", pu, v + .2, pw - .06, .38, .495, .13, .06);
 	}
 }
+/**
+* 寝室の収納（チェスト 1.2 × 0.45 × H750）: 木の箱に引き出し 3 段の目地と、細い取手。奥に引いた台輪で床から浮かせて見せる。
+* 以前は扉も目地も無い 1 つの箱（キッチンの収納の色）で、黒いテイストでは「黒い無地の箱」に見えていた（第 4 部 種類 10）
+*/
+function chest(fr, u, v) {
+	if (off("FURN_LOOK")) {
+		fr.box("f.cabinet", u, v, 1.2, .45, 0, .75);
+		return;
+	}
+	fr.box("f.carcass", u, v + .04, 1.14, .37, 0, .06);
+	fr.box("f.wood", u, v, 1.2, .45, .06, .69);
+	for (let k = 1; k < 3; k++) fr.box("f.handle", u, v + .45, 1.16, .004, .06 + .69 / 3 * k - .002, .004);
+	for (let k = 0; k < 3; k++) fr.box("f.handle", u, v + .45, .28, .012, .06 + .69 / 3 * (k + 1) - .05, .012);
+}
+/**
+* 本棚（0.9 × 0.32 × H1,800）: 側板・天板・地板と棚板 4 枚のオープン棚に、本を数段。
+* 以前は箱の中に棚板を入れた形で、外から棚が見えず「黒い直方体」に見えていた（第 4 部 種類 10）
+*/
+function openShelf(fr, u, v, seedKey) {
+	if (off("FURN_LOOK")) {
+		fr.box("f.cabinet", u, v, .9, .32, 0, 1.8);
+		return;
+	}
+	const W = .9, D = .32, H = 1.8, t = .022;
+	for (const sg of [-1, 1]) fr.box("f.wood", u + sg * (W / 2 - t / 2), v, t, D, 0, H);
+	fr.box("f.wood", u, v, W - 2 * t, .012, .06, 1.74);
+	fr.box("f.wood", u, v, W - 2 * t, D, 0, .06);
+	fr.box("f.wood", u, v, W - 2 * t, D, 1.778, t);
+	const seed = [...seedKey].reduce((a, ch) => a + ch.charCodeAt(0), 0);
+	for (let i = 1; i < 5; i++) {
+		const y = .06 + i * (1.74 / 5);
+		fr.box("f.wood", u, v + .012, W - 2 * t, .308, y - t, t);
+	}
+	for (let i = 0; i < 3; i++) {
+		const y = .06 + i * (1.74 / 5);
+		books(fr, u, v + .03, W - 2 * t - .04, .24, y, 1.74 / 5 - .05, seed + i * 7);
+	}
+}
 function nightstand(fr, u, v, lights, roomId) {
 	fr.box("f.wood", u, v, .45, .4, 0, .5);
 	fr.cyl("f.metal", u, v + .2, .06, .5, .02);
@@ -48242,25 +49199,48 @@ function layoutBedroom(ctx, big) {
 		"w"
 	].sort((a, b) => ctx.windows[a] - ctx.windows[b]);
 	let placed = null;
+	let fallback = null;
 	for (const withStands of big ? [true, false] : [false]) {
 		for (const s of order) {
 			const { f, len } = sideFrame(ctx, s);
 			const depth = s === "n" || s === "s" ? D : W;
 			if (depth < 2.5) continue;
-			const u = findSpot(ctx, s, withStands ? bw + 1 : bw + .1, len, 0);
-			if (u == null) continue;
-			placed = {
-				s,
-				f,
-				len,
-				u,
-				depth,
-				withStands
-			};
-			break;
+			const corner = !big && !off("BED_CORNER") && ctx.env.floor ? cornerSign(ctx, ctx.env.floor, f) * (len / 2) : 0;
+			for (const pref of corner ? [
+				corner,
+				-corner,
+				0
+			] : [0]) {
+				const u = findSpot(ctx, s, withStands ? bw + 1 : bw + .1, len, pref);
+				if (u == null) continue;
+				const uf = fitAlong("bed", f, u, .02, ctx.env, { w: bw });
+				if (uf == null) {
+					const ud = fallback || pref ? null : fitAlong("bed", f, u, .02, ctx.env, { w: bw }, { doors: false });
+					if (ud != null) fallback = {
+						s,
+						f,
+						len,
+						u: ud,
+						depth,
+						withStands
+					};
+					continue;
+				}
+				placed = {
+					s,
+					f,
+					len,
+					u: uf,
+					depth,
+					withStands
+				};
+				break;
+			}
+			if (placed) break;
 		}
 		if (placed) break;
 	}
+	placed ??= fallback;
 	if (ctx.has.has("bed")) placed = null;
 	if (placed) {
 		const { s, f, u, depth } = placed;
@@ -48277,10 +49257,109 @@ function layoutBedroom(ctx, big) {
 		} else {
 			const { f: of, len: olen } = sideFrame(ctx, opposite[s]);
 			const du = findSpot(ctx, opposite[s], 1.2, olen, olen / 4);
-			if (du != null && depth > 3.4) place("cabinet", of, du, .02, ctx.env);
+			if (off("BED_NO_CHEST") && du != null && depth > 3.4) place("cabinet", of, du, .02, ctx.env);
 		}
 		return;
 	}
+}
+/** 壁沿いの枠 fr で、部屋の戸（戸・引戸・開口）から遠い方の端の向き（+1 = along の向き、−1 = 逆）。戸が無ければ −1 */
+function cornerSign(ctx, f, fr) {
+	const { R } = ctx;
+	let sum = 0;
+	for (const o of f.openings) {
+		if (o.kind === "window" || o.kind === "shutter") continue;
+		const wl = f.walls.find((w) => w.id === o.wallId);
+		if (!wl) continue;
+		const L = Math.hypot(wl.b.x - wl.a.x, wl.b.y - wl.a.y) || 1;
+		const tm = (o.t0 + o.t1) / 2;
+		const mx = (wl.a.x + (wl.b.x - wl.a.x) * tm / L) * MM$1;
+		const mz = (wl.a.y + (wl.b.y - wl.a.y) * tm / L) * MM$1;
+		if (mx < R.minX - .4 || mx > R.maxX + .4 || mz < R.minZ - .4 || mz > R.maxZ + .4) continue;
+		sum += V(mx, fr.origin.y, mz).sub(fr.origin).dot(fr.along);
+	}
+	return sum < -.05 ? 1 : -1;
+}
+/** 部屋の内側の矩形の辺のうち、通り口（戸・引戸・開口）がある辺と、その区間の中心（辺の u 座標）。無ければ null */
+function doorSideOf(ctx, f) {
+	const { R } = ctx;
+	let best = null;
+	for (const o of f.openings) {
+		if (o.kind === "window" || o.kind === "shutter") continue;
+		const wl = f.walls.find((w) => w.id === o.wallId);
+		if (!wl) continue;
+		const L = Math.hypot(wl.b.x - wl.a.x, wl.b.y - wl.a.y) || 1;
+		const tm = (o.t0 + o.t1) / 2;
+		const mx = (wl.a.x + (wl.b.x - wl.a.x) * tm / L) * MM$1;
+		const mz = (wl.a.y + (wl.b.y - wl.a.y) * tm / L) * MM$1;
+		const inX = mx > R.minX - .05 && mx < R.maxX + .05;
+		const inZ = mz > R.minZ - .05 && mz < R.maxZ + .05;
+		const cands = [];
+		if (inX) cands.push(["n", Math.abs(mz - R.minZ)], ["s", Math.abs(mz - R.maxZ)]);
+		if (inZ) cands.push(["w", Math.abs(mx - R.minX)], ["e", Math.abs(mx - R.maxX)]);
+		for (const [sd, d] of cands) {
+			if (d > .4 || best && best.d <= d) continue;
+			const { f: fr } = sideFrame(ctx, sd);
+			best = {
+				s: sd,
+				u: V(mx, fr.origin.y, mz).sub(fr.origin).dot(fr.along),
+				w: Math.abs(o.t1 - o.t0) * MM$1,
+				d
+			};
+		}
+	}
+	return best ? {
+		s: best.s,
+		u: best.u,
+		w: best.w
+	} : null;
+}
+/**
+* ホームエレベーター（家庭用・かご 1 坪弱）を区画の中に描く。かごは EV の区画がある一番下の階に置き、
+* 上の階は昇降路（暗い穴・案内のレール）と乗り場の戸だけ。戸は図面の通り口の側に付ける。
+* かご: 白い鋼板の壁 3 面（H2,100）、奥の壁に手すり、戸の脇に操作盤、ステンレスの戸（閉じた 2 枚引き）
+*/
+function layoutElevator(ctx, model, f) {
+	const { R } = ctx;
+	const cx = (R.minX + R.maxX) / 2 / MM$1;
+	const cz = (R.minZ + R.maxZ) / 2 / MM$1;
+	const lowest = !model.floors.some((g) => g.level < f.level && g.rooms.some((r) => isElevatorRoom(r) && pointInPolygon({
+		x: cx,
+		y: cz
+	}, r.polygon)));
+	const door = doorSideOf(ctx, f) ?? {
+		s: "n",
+		u: 0,
+		w: .8
+	};
+	const { f: df, len } = sideFrame(ctx, door.s);
+	const depth = door.s === "n" || door.s === "s" ? R.maxZ - R.minZ : R.maxX - R.minX;
+	const dw = Math.max(.7, Math.min(.9, door.w - .05));
+	const du = Math.max(-len / 2 + dw / 2 + .08, Math.min(len / 2 - dw / 2 - .08, door.u));
+	const H = Math.min(2.1, ctx.env.ceilingY - .05);
+	const doors = (v) => {
+		for (const sg of [-1, 1]) df.box("f.stainless", du + sg * (dw / 4 + .001), v, dw / 2 - .004, .025, 0, H);
+		for (const sg of [-1, 1]) df.box("f.stainless", du + sg * (dw / 2 + .03), v - .01, .06, .045, 0, H + .06);
+		df.box("f.stainless", du, v - .01, dw + .12, .045, H, .06);
+	};
+	doors(0);
+	if (!lowest) {
+		ctx.mb.aabb("f.carcass", V(R.minX - .02, ctx.y - .02, R.minZ - .02), V(R.maxX + .02, ctx.y + .004, R.maxZ + .02));
+		for (const sg of [-1, 1]) df.box("f.stainless", sg * Math.min(.45, len / 2 - .15), depth - .08, .05, .06, 0, ctx.env.ceilingY - .02);
+		return;
+	}
+	ctx.mb.aabb("f.carcass", V(R.minX, ctx.y - .005, R.minZ), V(R.maxX, ctx.y + .012, R.maxZ));
+	const t = .03;
+	const v0 = .06;
+	df.box("f.steelWhite", 0, depth - t, len, t, .012, H);
+	for (const sg of [-1, 1]) df.box("f.steelWhite", sg * (len / 2 - t / 2), v0, t, depth - v0, .012, H);
+	const left = du - dw / 2 - -len / 2;
+	const right = len / 2 - (du + dw / 2);
+	if (left > .02) df.box("f.steelWhite", -len / 2 + left / 2, v0, left, t, .012, H);
+	if (right > .02) df.box("f.steelWhite", len / 2 - right / 2, v0, right, t, .012, H);
+	for (const sg of [-1, 1]) df.box("f.stainless", du + sg * (dw / 4 + .001), .09, dw / 2 - .004, .02, .012, H - .02);
+	df.box("f.stainless", 0, depth - t - .06, Math.min(.8, len - .3), .03, .85, .03);
+	const pu = du + (right > .25 ? 1 : -1) * (dw / 2 + .12);
+	df.box("f.screen", pu, .09, .1, .012, .95, .3);
 }
 /** 机の幅（図面から読んだ幅。0.9〜2.4 m） */
 var deskWidth = (w) => Math.max(.9, Math.min(2.4, w ?? 1));
@@ -48315,7 +49394,7 @@ function layoutStudy(ctx) {
 		const { f, len } = sideFrame(ctx, s);
 		const u = findSpot(ctx, s, 1.1, len, 0);
 		if (u == null) continue;
-		place("desk", f, u, .02, ctx.env);
+		if (!place("desk", f, u, .02, ctx.env)) continue;
 		const o = opposite[s];
 		const { f: of, len: olen } = sideFrame(ctx, o);
 		const su = findSpot(ctx, o, .9, olen, 0);
@@ -48326,18 +49405,50 @@ function layoutStudy(ctx) {
 function layoutJapanese(ctx) {
 	const { R } = ctx;
 	if ((ctx.room.floorOffset ?? 0) > 0 && (R.maxX - R.minX) * (R.maxZ - R.minZ) <= 7.6) return;
+	if (!off("SMALL_WASHITSU") && (ctx.room.area ?? 0) > 0 && ctx.room.area < 7) return;
 	if (ctx.has.has("lowTable") || ctx.has.has("builtin")) return;
-	place("lowTable", new Frame(ctx.mb, V((R.minX + R.maxX) / 2, ctx.y, (R.minZ + R.maxZ) / 2), V(1, 0, 0), V(0, 0, 1)), 0, 0, ctx.env);
+	const fr = new Frame(ctx.mb, V((R.minX + R.maxX) / 2, ctx.y, (R.minZ + R.maxZ) / 2), V(1, 0, 0), V(0, 0, 1));
+	if (!place("lowTable", fr, 0, 0, ctx.env)) place("lowTable", new Frame(ctx.mb, fr.origin.clone(), V(0, 0, 1), V(-1, 0, 0)), 0, 0, ctx.env);
 }
 function layoutBath(ctx) {
 	const { R } = ctx;
-	const s = R.maxX - R.minX >= R.maxZ - R.minZ ? ctx.windows.n > ctx.windows.s ? "s" : "n" : ctx.windows.w > ctx.windows.e ? "e" : "w";
-	const { f, len } = sideFrame(ctx, s);
-	const tw = Math.min(len - .05, 1.6);
-	if (!ctx.has.has("bath")) place("bath", f, 0, 0, ctx.env, { len: +tw.toFixed(2) });
+	const pref = R.maxX - R.minX >= R.maxZ - R.minZ ? ctx.windows.n > ctx.windows.s ? "s" : "n" : ctx.windows.w > ctx.windows.e ? "e" : "w";
+	const tub = (sd) => {
+		const { len } = sideFrame(ctx, sd);
+		return { len: +Math.min(len - .05, 1.6).toFixed(2) };
+	};
+	const others = [
+		"n",
+		"s",
+		"e",
+		"w"
+	].filter((sd) => sd !== pref && sd !== opposite[pref] && sideFrame(ctx, sd).len >= 1.4);
+	const s = off("BATH_DOOR") ? pref : [
+		pref,
+		opposite[pref],
+		...others
+	].find((sd) => fitsAt("bath", sideFrame(ctx, sd).f, 0, 0, ctx.env, tub(sd))) ?? pref;
+	const { f } = sideFrame(ctx, s);
+	if (!ctx.has.has("bath")) place("bath", f, 0, 0, ctx.env, tub(s));
 	const o = opposite[s];
-	const { f: of } = sideFrame(ctx, o);
-	place("mirror", of, .3, 0, ctx.env);
+	const mirrorAt = (sd) => {
+		const { f: mf, len } = sideFrame(ctx, sd);
+		if (sd === o) return isFree(ctx, sd, 0, .6) ? .3 : isFree(ctx, sd, -.6, 0) ? -.3 : null;
+		const sf = sideFrame(ctx, s).f;
+		for (let u = -len / 2 + .3; u <= len / 2 - .3; u += .1) if (mf.point(u, 0, 0).sub(sf.origin).dot(sf.inward) > 1 && isFree(ctx, sd, u - .3, u + .3)) return u;
+		return null;
+	};
+	for (const sd of off("BATH_DOOR") ? [o] : [o, ...[
+		"n",
+		"s",
+		"e",
+		"w"
+	].filter((x) => x !== s && x !== o)]) {
+		const u = off("BATH_DOOR") ? .3 : mirrorAt(sd);
+		if (u == null) continue;
+		place("mirror", sideFrame(ctx, sd).f, u, 0, ctx.env);
+		break;
+	}
 }
 function layoutWash(ctx) {
 	const order = [
@@ -48346,24 +49457,25 @@ function layoutWash(ctx) {
 		"e",
 		"w"
 	].sort((a, b) => ctx.windows[a] - ctx.windows[b]);
+	const mine = (k) => !ctx.wash || ctx.wash[k] === "*" || ctx.wash[k] === ctx.room.id;
 	let used = null;
-	if (ctx.has.has("washstand")) used = sideOfRot(ctx.has.has("washstand") ? currentItems?.find((it) => it.roomId === ctx.room.id && it.kind === "washstand")?.rot ?? 0 : 0);
-	else for (const s of order) {
+	if (ctx.has.has("washstand")) used = sideOfRot(currentItems?.find((it) => it.roomId === ctx.room.id && it.kind === "washstand")?.rot ?? 0);
+	else if (mine("washstand")) for (const s of order) {
 		const { f, len } = sideFrame(ctx, s);
 		const u = findSpot(ctx, s, .8, len, -len / 4);
 		if (u == null) continue;
-		place("washstand", f, u, 0, ctx.env);
+		if (!place("washstand", f, u, 0, ctx.env)) continue;
 		used = s;
 		break;
 	}
-	if (!used) return;
+	if (ctx.has.has("washer") || !mine("washer")) return;
+	if (!used && ctx.wash && ctx.wash.washer !== ctx.room.id) return;
 	for (const s of order) {
 		if (s === used) continue;
 		const { f, len } = sideFrame(ctx, s);
 		const u = findSpot(ctx, s, .65, len, len / 4);
 		if (u == null) continue;
-		place("washer", f, u, .02, ctx.env);
-		return;
+		if (place("washer", f, u, .02, ctx.env)) return;
 	}
 }
 /**
@@ -48408,7 +49520,7 @@ function layoutEntrance(ctx, f0) {
 	const { f, len } = sideFrame(ctx, s);
 	const u = findSpot(ctx, s, 1.2, len, 0);
 	if (u == null) return;
-	place("shoeCabinet", f, u, 0, ctx.env);
+	if (!place("shoeCabinet", f, u, 0, ctx.env)) return;
 	const roomId = currentRoomId;
 	const occ = currentOcc;
 	const items = currentItems;

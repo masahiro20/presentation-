@@ -19,11 +19,12 @@ import type { BuildingModel, Floor, Opening, Room, SiteData, Vec2, Wall } from '
 const P = (x: number, y: number): Vec2 => ({ x, y });
 const S = (x0: number, y0: number, x1: number, y1: number, fill?: string): Seg => ({ a: P(x0, y0), b: P(x1, y1), width: 0.2, dashed: false, source: fill ? 'fill' : 'stroke', ...(fill ? { color: fill } : {}) });
 const box = (x0: number, y0: number, x1: number, y1: number): Seg[] => [S(x0, y0, x1, y0), S(x1, y0, x1, y1), S(x1, y1, x0, y1), S(x0, y1, x0, y0)];
-const flags = globalThis as { __NO_EXT_STEPS?: boolean; __NO_EXT_FENCES?: boolean; __NO_EXT_STEPS_UNKNOWN?: boolean };
+const flags = globalThis as { __NO_EXT_STEPS?: boolean; __NO_EXT_FENCES?: boolean; __NO_EXT_STEPS_UNKNOWN?: boolean; __NO_ROOF_CANOPY?: boolean };
 afterEach(() => {
   delete flags.__NO_EXT_STEPS;
   delete flags.__NO_EXT_FENCES;
   delete flags.__NO_EXT_STEPS_UNKNOWN;
+  delete flags.__NO_ROOF_CANOPY;
 });
 const report = { pages: 1, scaleDenominator: 100, mmPerPt: 0.3528, scaleSource: 'text' as const, wallThicknesses: [], warnings: [], timingsMs: {} };
 const SITE: SiteData = { roads: [{ side: 'top', source: 'manual', widthMm: 4000 }], bounds: { top: -7000, bottom: 11000, left: -3000, right: 11500 } };
@@ -120,6 +121,25 @@ describe('外の土間と段の 3D', () => {
     expect(land(model(PORCH)).plan.paving.filter((p) => p.key === 'l.porch')).toHaveLength(3);
     flags.__NO_EXT_STEPS = true;
     expect(land(model(PORCH)).plan.paving.filter((p) => p.key === 'l.porch')).toHaveLength(0);
+  });
+});
+
+describe('図面に描かれた屋根の下の玄関', () => {
+  const canopy = (loop: Vec2[]) => {
+    const m = model(PORCH);
+    m.roofPatches = [{ id: 'P1', level: 1, at: P(4000, 3000), loop, kind: 'flat', source: 'plan' } as never];
+    let n = 0;
+    buildBuilding(m, { exterior: style }).mb.build(() => new THREE.MeshBasicMaterial()).traverse((o) => { if (o.userData.matKey === 'ext.canopy') n++; });
+    return n;
+  };
+  const wide = [P(-500, -2200), P(8500, -2200), P(8500, 6500), P(-500, 6500)];
+  it('屋根が玄関の前まで掛かっていれば、標準の庇を重ねない。軒の出だけなら庇を付ける', () => {
+    expect(canopy(wide)).toBe(0);
+    expect(canopy([P(-500, -500), P(8500, -500), P(8500, 6500), P(-500, 6500)])).toBe(1);
+  });
+  it('__NO_ROOF_CANOPY で切ると、屋根の下にも庇が付く', () => {
+    flags.__NO_ROOF_CANOPY = true;
+    expect(canopy(wide)).toBe(1);
   });
 });
 

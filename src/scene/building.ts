@@ -199,6 +199,11 @@ function roomAt(f: Floor, x: number, y: number): Room | null {
   return null;
 }
 
+/** その階の屋根のうち、図面に線で描かれていて、玄関の前まで掛かるもの（この下には、標準の庇を重ねない） */
+function drawnRoofsOf(model: BuildingModel, f: Floor): { x: number; y: number }[][] {
+  if ((globalThis as { __NO_ROOF_CANOPY?: boolean }).__NO_ROOF_CANOPY) return [];
+  return (model.roofPatches ?? []).filter((p) => p.level === f.level && p.source === 'plan' && (p.loop?.length ?? 0) >= 3).map((p) => p.loop!);
+}
 /** この階より上の階の外形（玄関の庇が要るかの判定: 上階・下屋の下なら庇は要らない） */
 function upperOutlinesOf(model: BuildingModel, f: Floor): { x: number; y: number }[][] {
   return model.floors.filter((x) => x.level > f.level).flatMap((x) => x.outline.filter((l) => l.length >= 3 && !isHoleLoop(l, x.outline)));
@@ -742,7 +747,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
             (ext.accentRule === 'entrance' && w.exterior && isEntranceColumn(w, entranceRanges))));
       if (!(globalThis as { __NO_CARRY_WALLS?: boolean }).__NO_CARRY_WALLS && carriesUpperFloor(w, upperOutlinesOf(model, f))) carryingWalls.add(w);
       buildWall(mb, f, w, ops, fl, top, isBasementLevel(f.level) ? BASEMENT_WALL_KEY : accentHere ? 'ext.accent' : 'ext.wall', isTop, spec, accentSides.get(w));
-      for (const o of ops) buildOpening(mb, f, w, o, fl, meta, spec, upperOutlinesOf(model, f));
+      for (const o of ops) buildOpening(mb, f, w, o, fl, meta, spec, upperOutlinesOf(model, f), drawnRoofsOf(model, f));
     }
     // 吹抜の縁（壁の無い所）の落下防止
     buildVoidGuardsOnOpenEdges(mb, f, fl, spec);
@@ -2267,7 +2272,7 @@ function buildArcChord(mb: MeshBuilder, w: Wall, A: THREE.Vector3, B: THREE.Vect
   if (capB) flat(capB, [at(rB, ri, y0), at(rB, ro, y0), at(rB, ro, y1), at(rB, ri, y1)], dir);
 }
 
-function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number, meta: BuildingMeta, spec: BuilderSpec, upperOutlines?: { x: number; y: number }[][]) {
+function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number, meta: BuildingMeta, spec: BuilderSpec, upperOutlines?: { x: number; y: number }[][], drawnRoofs: { x: number; y: number }[][] = []) {
   const A = V(w.a.x * MM, 0, w.a.y * MM);
   const B = V(w.b.x * MM, 0, w.b.y * MM);
   const dir = new THREE.Vector3().subVectors(B, A).normalize();
@@ -2591,7 +2596,7 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
       const step = mid.clone().addScaledVector(outN, t / 2 + porchD + 0.2);
       mb.box('l.porch', step.clone().setY(0), dir, porchW, porchTop / 2, 0.4);
     }
-    const covered = (upperOutlines ?? []).some((l) => pointInPolygon({ x: outPt.x / MM, y: outPt.z / MM }, l)) || outRoom?.type === 'porch';
+    const covered = (upperOutlines ?? []).some((l) => pointInPolygon({ x: outPt.x / MM, y: outPt.z / MM }, l)) || outRoom?.type === 'porch' || drawnRoofs.some((l) => [0, 0.4].every((d) => pointInPolygon({ x: (outPt.x + outN.x * d) / MM, y: (outPt.z + outN.z * d) / MM }, l)));
     if (!covered) {
       // 庇: 奥行 1.2m・厚さ 120 の薄い箱（下面は木の板の軒天。以前は黒）。玄関を出た瞬間に雨に濡れないように必ず付ける
       const canopyD = 1.2;

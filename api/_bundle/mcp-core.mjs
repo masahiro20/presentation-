@@ -49409,6 +49409,11 @@ function roomAt(f, x, y) {
 	return null;
 }
 /** この階より上の階の外形（玄関の庇が要るかの判定: 上階・下屋の下なら庇は要らない） */
+/** その階の屋根のうち、図面に線で描かれていて、玄関の前まで掛かるもの（この下には、標準の庇を重ねない） */
+function drawnRoofsOf(model, f) {
+	if (globalThis.__NO_ROOF_CANOPY) return [];
+	return (model.roofPatches ?? []).filter((p) => p.level === f.level && p.source === "plan" && (p.loop?.length ?? 0) >= 3).map((p) => p.loop);
+}
 function upperOutlinesOf(model, f) {
 	return model.floors.filter((x) => x.level > f.level).flatMap((x) => x.outline.filter((l) => l.length >= 3 && !isHoleLoop(l, x.outline)));
 }
@@ -49976,7 +49981,7 @@ function buildBuilding(model, opts) {
 			const accentHere = w.accent ?? (!!ext.accent && (ext.accentRule === "upper" && f.level >= 2 || ext.accentRule === "lower" && f.level === 1 || ext.accentRule === "entrance" && w.exterior && isEntranceColumn(w, entranceRanges)));
 			if (!globalThis.__NO_CARRY_WALLS && carriesUpperFloor(w, upperOutlinesOf(model, f))) carryingWalls.add(w);
 			buildWall(mb, f, w, ops, fl, top, isBasementLevel(f.level) ? BASEMENT_WALL_KEY : accentHere ? "ext.accent" : "ext.wall", isTop, spec, accentSides.get(w));
-			for (const o of ops) buildOpening(mb, f, w, o, fl, meta, spec, upperOutlinesOf(model, f));
+			for (const o of ops) buildOpening(mb, f, w, o, fl, meta, spec, upperOutlinesOf(model, f), drawnRoofsOf(model, f));
 		}
 		buildVoidGuardsOnOpenEdges(mb, f, fl, spec);
 		flushGuards(mb);
@@ -51630,7 +51635,7 @@ function buildArcChord(mb, w, A, B, t, y0, y1, kPlus, kMinus, topKey, capA, capB
 		at(rB, ri, y1)
 	], dir);
 }
-function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines) {
+function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines, drawnRoofs = []) {
 	const A = V(w.a.x * MM$1, 0, w.a.y * MM$1);
 	const B = V(w.b.x * MM$1, 0, w.b.y * MM$1);
 	const dir = new THREE.Vector3().subVectors(B, A).normalize();
@@ -51959,7 +51964,10 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines) {
 		if (!((upperOutlines ?? []).some((l) => pointInPolygon({
 			x: outPt.x / .001,
 			y: outPt.z / .001
-		}, l)) || outRoom?.type === "porch")) {
+		}, l)) || outRoom?.type === "porch" || drawnRoofs.some((l) => [0, .4].every((d) => pointInPolygon({
+			x: (outPt.x + outN.x * d) / .001,
+			y: (outPt.z + outN.z * d) / .001
+		}, l))))) {
 			const canopyD = 1.2;
 			const canopy = mid.clone().addScaledVector(outN, t / 2 + canopyD / 2 - .05);
 			mb.box([

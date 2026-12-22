@@ -4,8 +4,10 @@ import { buildBuilding } from '../src/scene/building';
 import { sectionShots } from '../src/scene/shots';
 import { exteriorById } from '../src/styles/presets';
 import type { BuildingModel, Floor, Room, Wall } from '../src/core/types';
-import { sectionPocheBands } from '../src/scene/building';
-import { sectionBlankFace, sectionText, settleSection } from '../src/scene/sectionCut';
+import { buildSectionFigures, SECTION_FIGURE_HEIGHT, sectionFigures, sectionPocheBands } from '../src/scene/building';
+import { buildFurniture } from '../src/scene/furniture';
+import { verticalClip } from '../src/scene/meshBuilder';
+import { sectionBlankFace, sectionRooms, sectionShowpiece, sectionText, settleSection, showpieceSection, SHOWPIECE_WORTH } from '../src/scene/sectionCut';
 import { sectionAlongWalls } from '../src/scene/shotRepair';
 
 const X = 7280;
@@ -170,5 +172,161 @@ describe('立てていない階段', () => {
     expect(sectionShots(m, meta, road)[0].title).toBe('断面パース');
     (globalThis as { __NO_SECTION_SKIP_UNBUILT?: boolean }).__NO_SECTION_SKIP_UNBUILT = true;
     expect(sectionShots(m, meta, road)[0].title).toBe('断面パース（階段まわり）');
+  });
+});
+
+describe('断面パースの見せ場（主室・吹抜を通る位置へ移す）', () => {
+  afterEach(() => {
+    delete (globalThis as { __NO_SECTION_SHOWPIECE?: boolean }).__NO_SECTION_SHOWPIECE;
+  });
+
+  it('主室を通らない断面は、主室を長く通る位置へ移す', () => {
+    const m = split();
+    // d = 5.5 は東の寝室だけを切る
+    expect(sectionShowpiece(m, { ...ns, d: 5.5 })).toBe(0);
+    const d = showpieceSection(m, ns, 5.5, 0.9, X / 1000 - 0.9);
+    expect(d).toBeLessThan(3.64);
+    expect(sectionShowpiece(m, { ...ns, d })).toBeGreaterThanOrEqual(SHOWPIECE_WORTH);
+    expect(sectionAlongWalls(m, { ...ns, d })).toBe(0);
+    expect(sectionBlankFace(m, { ...ns, d })).toBe(0);
+  });
+
+  it('もう主室を通っている断面は動かさない', () => {
+    expect(showpieceSection(split(), ns, 1.5, 0.9, X / 1000 - 0.9)).toBe(1.5);
+  });
+
+  it('主室の無い家は動かさない', () => {
+    const m = split();
+    m.floors[0].rooms.forEach((r) => ((r as { type: string }).type = 'bedroom'));
+    expect(showpieceSection(m, ns, 5.5, 0.9, X / 1000 - 0.9)).toBe(5.5);
+  });
+
+  it('吹抜は半分の重みで数える。小さな「リビング」扱いの部屋だけでは見せ場にしない', () => {
+    const v = house({ void: true });
+    // x = 1.0 は 1 階の LDK（奥行き 5.46）と 2 階の吹抜（5.46 の半分）
+    expect(sectionShowpiece(v, { ...ns, d: 1.0 })).toBeCloseTo(Y / 1000 + Y / 2000, 1);
+    const m = split();
+    (m.floors[0].rooms[0] as { area: number }).area = 30;
+    (m.floors[0].rooms[1] as { type: string; area: number }).type = 'living';
+    (m.floors[0].rooms[1] as { area: number }).area = 10;
+    expect(sectionShowpiece(m, { ...ns, d: 5.5 })).toBe(0);
+  });
+
+  it('カットでは、直交方向の断面が主室を通る。切ると以前の位置（建物の真ん中）', () => {
+    // 北半分 = LDK、南半分 = 寝室（東西に走る間仕切り y = 2,730 の北 910 に寄せた LDK は真ん中の断面に掛からない）
+    const m = house();
+    const f = m.floors[0];
+    m.floors = [f];
+    const yw = 1820;
+    f.walls.push({ id: 'M', a: { x: 0, y: yw }, b: { x: X, y: yw }, thickness: 120, exterior: false } as Wall);
+    f.rooms = [
+      room('L', 'LDK', 'ldk', [{ x: 0, y: 0 }, { x: X, y: 0 }, { x: X, y: yw }, { x: 0, y: yw }]),
+      room('B', '寝室', 'bedroom', [{ x: 0, y: yw }, { x: X, y: yw }, { x: X, y: Y }, { x: 0, y: Y }]),
+    ];
+    const meta = buildBuilding(m, { exterior: exteriorById('hl-jolypat-grey') }).meta;
+    // 道路 = 東。1 枚目（階段なし）は東西に見る面、2 枚目は南北に並ぶ部屋を横に切る面（y = 一定）
+    const road = new THREE.Vector3(1, 0, 0);
+    const s2 = sectionShots(m, meta, road)[1];
+    expect(Math.abs(s2.section!.nz)).toBeCloseTo(1, 3);
+    expect(sectionShowpiece(m, s2.section!)).toBeGreaterThanOrEqual(SHOWPIECE_WORTH);
+    expect(s2.caption).toContain('LDK');
+    (globalThis as { __NO_SECTION_SHOWPIECE?: boolean }).__NO_SECTION_SHOWPIECE = true;
+    const old = sectionShots(m, meta, road)[1];
+    expect(sectionShowpiece(m, old.section!)).toBe(0);
+    expect(old.caption).not.toContain('LDK');
+  });
+});
+
+describe('断面パースに立たせる人の影絵（大きさの手がかり）', () => {
+  afterEach(() => {
+    delete (globalThis as { __NO_SECTION_FIGURE?: boolean }).__NO_SECTION_FIGURE;
+  });
+
+  it('階ごとに 1 人、床の上・壁の切り口から 0.5m 以上離れた所に立つ', () => {
+    const fs = sectionFigures(house(), sec);
+    expect(fs.map((f) => f.level)).toEqual([1, 2]);
+    // n = +z なので、切断線の向きは −x（t = −x）
+    for (const f of fs) {
+      expect(-f.t).toBeGreaterThanOrEqual(0.5);
+      expect(-f.t).toBeLessThanOrEqual(X / 1000 - 0.5);
+    }
+    expect(fs[0].y).toBeCloseTo(0.495, 3);
+    expect(fs[1].y).toBeCloseTo(3.395, 3);
+    expect(SECTION_FIGURE_HEIGHT).toBeLessThan(2.4 - 0.5);
+  });
+
+  it('吹抜・階段の範囲・車庫には立たせない', () => {
+    const m = house({ void: true, garage: true });
+    m.floors[0].stairs = [{ id: 'S', minX: 2400, maxX: 3400, minY: 1800, maxY: 3600, kind: 'straight', entry: 's', goesUp: true } as never];
+    const fs = sectionFigures(m, sec);
+    for (const f of fs) expect(-f.t).toBeGreaterThan(1.82 + 0.5 - 1e-6);
+    const f1 = fs.find((f) => f.level === 1)!;
+    expect(-f1.t < 2.4 - 0.3 + 1e-6 || -f1.t > 3.4 + 0.3 - 1e-6).toBe(true);
+  });
+
+  it('水まわり・収納だけを切る階には立たせない', () => {
+    const m = house();
+    (m.floors[1].rooms[0] as { type: string }).type = 'storage';
+    expect(sectionFigures(m, sec).map((f) => f.level)).toEqual([1]);
+  });
+
+  it('切断面のすぐ奥の家具に重ならない所に立つ。空いた所が無ければ立たせない', () => {
+    const m = house();
+    m.floors = [m.floors[0]];
+    // 切断面（z = 2.73）のすぐ奥（z = 2.0〜2.6）に、x = 0.5〜4.5 の家具
+    const sofa = { level: 1, minX: 0.5, maxX: 4.5, minZ: 2.0, maxZ: 2.6 };
+    const [f] = sectionFigures(m, sec, [sofa]);
+    expect(-f.t).toBeGreaterThanOrEqual(4.5 + 0.3 - 1e-6);
+    // 切断面から 0.9m より奥の家具・別の階の家具は気にしない
+    const free = sectionFigures(m, sec)[0].t;
+    expect(sectionFigures(m, sec, [{ ...sofa, minZ: 0.5, maxZ: 1.5 }])[0].t).toBe(free);
+    expect(sectionFigures(m, sec, [{ ...sofa, level: 2 }])[0].t).toBe(free);
+    expect(sectionFigures(m, sec, [{ ...sofa, minX: 0, maxX: X / 1000 }])).toEqual([]);
+  });
+
+  it('影絵の立体は断面だけ。切ると作らない。輪切りには作らない', () => {
+    const clip = verticalClip(sec.nx, sec.nz, sec.d);
+    expect(buildSectionFigures(house(), clip).has('cut.figure')).toBe(true);
+    expect(buildSectionFigures(house(), { n: new THREE.Vector3(0, 1, 0), d: 1.7, capKey: 'cut.face' }).isEmpty()).toBe(true);
+    (globalThis as { __NO_SECTION_FIGURE?: boolean }).__NO_SECTION_FIGURE = true;
+    expect(sectionFigures(house(), sec)).toEqual([]);
+    expect(buildSectionFigures(house(), clip).isEmpty()).toBe(true);
+  });
+});
+
+describe('断面で切った家具の切り口', () => {
+  afterEach(() => {
+    delete (globalThis as { __NO_SECTION_FURN_CAP?: boolean }).__NO_SECTION_FURN_CAP;
+  });
+  it('断面では家具の素材で閉じる（白い切り口にしない）。輪切りは以前のまま', () => {
+    const clip = verticalClip(sec.nx, sec.nz, sec.d);
+    expect(buildFurniture(house(), { clip }).mb.capSelf).toBe(true);
+    expect(buildFurniture(house(), { cut: { level: 1, y: 1.7 } }).mb.capSelf).toBe(false);
+    (globalThis as { __NO_SECTION_FURN_CAP?: boolean }).__NO_SECTION_FURN_CAP = true;
+    expect(buildFurniture(house(), { clip }).mb.capSelf).toBe(false);
+  });
+});
+
+describe('断面パースの説明文（室名の整え）', () => {
+  it('室名の末尾のかっこ書きを落として、同じ部屋を 2 回書かない', () => {
+    const m = split();
+    (m.floors[0].rooms[0] as { name: string }).name = 'LDK（リビング側）';
+    const k = room('K', 'LDK（キッチン側）', 'ldk', [{ x: 0, y: 0 }, { x: 3640, y: 0 }, { x: 3640, y: 2000 }, { x: 0, y: 2000 }]);
+    (m.floors[0].rooms[0] as { polygon: unknown }).polygon = [{ x: 0, y: 2000 }, { x: 3640, y: 2000 }, { x: 3640, y: Y }, { x: 0, y: Y }];
+    m.floors[0].rooms.push(k);
+    expect(sectionRooms(m, { ...ns, d: 1.5 })[0].names).toEqual(['LDK']);
+  });
+
+  it('3 階建て以上は、階ごとに 2 室まで', () => {
+    const m = house();
+    const third = (lv: number, el: number) => {
+      const f = floor(lv, el, []);
+      f.rooms = [0, 1, 2].map((i) => room(`R${lv}${i}`, `部屋${i}`, 'bedroom', [{ x: 0, y: i * 1820 }, { x: X, y: i * 1820 }, { x: X, y: (i + 1) * 1820 }, { x: 0, y: (i + 1) * 1820 }]));
+      return f;
+    };
+    m.floors = [third(1, 500), third(2, 3400), third(3, 6300)];
+    expect(sectionRooms(m, { ...ns, d: 3 }).every((r) => r.names.length === 2)).toBe(true);
+    m.floors = m.floors.slice(0, 2);
+    expect(sectionRooms(m, { ...ns, d: 3 }).every((r) => r.names.length === 3)).toBe(true);
   });
 });

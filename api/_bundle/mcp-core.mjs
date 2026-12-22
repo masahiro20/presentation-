@@ -45908,7 +45908,7 @@ var sectionDir = (sec) => ({
 * 家が地面から浮いて見えた）。吹抜・階段の穴、屋外の区画（バルコニー・ポーチ・外構）は閉じない。
 * globalThis.__NO_SECTION_POCHE で切る（以前の、床の切り口を閉じない見え方）
 */
-function sectionPocheBands(model, sec) {
+function sectionPocheBands(model, sec, spans) {
 	if (globalThis.__NO_SECTION_POCHE) return [];
 	const l = Math.hypot(sec.nx, sec.nz) || 1;
 	const n = {
@@ -45982,6 +45982,13 @@ function sectionPocheBands(model, sec) {
 			if (room && (room.type === "void" || outdoorRoom(room))) continue;
 			const garage = f === ground && isBuiltinGarage(room);
 			const top = garage ? GARAGE_FLOOR_Y : fl - .005 + (room ? roomFloorOffsetMm(room) * MM$1 : 0);
+			spans?.push({
+				level: f.level,
+				t0,
+				t1,
+				y: top,
+				room
+			});
 			const lowRoom = lower && inLoops(lower.outline, p) ? roomAt(lower, p.x, p.y) : null;
 			const covered = !!lower && inLoops(lower.outline, p) && !(lowRoom && outdoorRoom(lowRoom));
 			const push = (y0, y1, key) => {
@@ -46314,6 +46321,7 @@ function buildFurniture(model, opts = {}) {
 	const potPlan = opts.cut ? opts.potRoom !== void 0 ? opts.potRoom : buildFurniture(model).potRoom : void 0;
 	const mb = new MeshBuilder();
 	mb.clip = opts.clip ?? (opts.cut ? topClip(opts.cut.y) : null);
+	mb.capSelf = !!mb.clip && Math.abs(mb.clip.n.y) < .5 && !globalThis.__NO_SECTION_FURN_CAP;
 	itemSeq = 0;
 	currentModels = [];
 	currentProps = /* @__PURE__ */ new Map();

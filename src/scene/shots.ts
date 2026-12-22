@@ -19,7 +19,7 @@ import type { RoofInfo } from './roof';
 import { MM } from './building';
 import { effectiveStair, stairFrame } from '../core/stairs';
 import { planStairs } from '../core/stairPlan';
-import { retitleSection, settleSection } from './sectionCut';
+import { retitleSection, settleSection, showpieceSection } from './sectionCut';
 import { frameStats, frameStatsUnless, frameSubjects, furnClass, isBlankWallKey, rateFrame, shotCost, sureFailLimits, thinWindowShare, type FrameBox, type FrameGoal, type FrameRating, type FrameRect, type FrameScene, type FrameStats, type RayFn, type WinQuad } from './shotFrame';
 
 export interface Shot {
@@ -649,9 +649,14 @@ export function sectionShots(model: BuildingModel, meta: BuildingMeta, roadDir: 
     const half = (Math.max(...cs) - Math.min(...cs)) / 4;
     return [p.dot(n) - half, p.dot(n) + half];
   };
-  const settle = (n: THREE.Vector3, p: THREE.Vector3, [lo, hi]: [number, number]) => {
+  const settle = (n: THREE.Vector3, p: THREE.Vector3, [lo, hi]: [number, number], showpiece = false) => {
     const d0 = n.dot(p);
-    const d = settleSection(model, { nx: n.x, nz: n.z }, d0, lo, hi);
+    let d = settleSection(model, { nx: n.x, nz: n.z }, d0, lo, hi);
+    if (showpiece) {
+      // 見せ場（主室・吹抜）を通らない断面は、建物の端から 0.9m 入った中で、見せ場を長く通る位置へ移す
+      const cs = [b.min.x, b.max.x].flatMap((x) => [b.min.z, b.max.z].map((z) => x * n.x + z * n.z));
+      d = showpieceSection(model, { nx: n.x, nz: n.z }, d, Math.min(...cs) + 0.9, Math.max(...cs) - 0.9);
+    }
     return d === d0 ? p : p.clone().addScaledVector(n, d - d0);
   };
   let r1 = range(n1, through);
@@ -659,7 +664,7 @@ export function sectionShots(model: BuildingModel, meta: BuildingMeta, roadDir: 
     const cs = [stair.minX, stair.maxX].flatMap((x) => [stair.minY, stair.maxY].map((y) => x * MM * n1.x + y * MM * n1.z));
     r1 = [Math.min(...cs) + 0.15, Math.max(...cs) - 0.15];
   }
-  const p1 = settle(n1, through, r1);
+  const p1 = settle(n1, through, r1, !stair);
   const shots: Shot[] = [];
   shots.push(
     mk(
@@ -672,7 +677,7 @@ export function sectionShots(model: BuildingModel, meta: BuildingMeta, roadDir: 
   );
   const n2 = new THREE.Vector3(-n1.z, 0, n1.x);
   if (n2.dot(road) < -0.05) n2.negate();
-  shots.push(mk('section-2', '断面パース（直交方向）', '反対の向きに切った断面。LDK の奥行きと天井高、上下階の関係をご確認いただけます。', n2, settle(n2, c, range(n2, c))));
+  shots.push(mk('section-2', '断面パース（直交方向）', '反対の向きに切った断面。LDK の奥行きと天井高、上下階の関係をご確認いただけます。', n2, settle(n2, c, range(n2, c), true)));
   return shots.map((s) => retitleSection(model, s));
 }
 

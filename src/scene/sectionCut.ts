@@ -7,7 +7,12 @@
  * - 題・説明文: 実際に切った部屋の名前から組む（以前は「階段や吹抜のつながり」「LDK の奥行き」の決まり文で、
  *   LDK を通らない断面にも LDK と書いていた）。
  *
- * globalThis.__NO_SECTION_SETTLE で位置の見直しを、__NO_SECTION_TEXT で題・説明文の組み立てを切る（以前の振る舞い）。
+ * - 見せ場: 直交方向の断面（と、階段の無い家の 1 枚目）が主室（LDK など）も吹抜も通らないときは、
+ *   主室・吹抜をいちばん長く通る位置へ移す（断面が玄関・ホール・個室だけを切って、家の見せ場が 1 枚も写らないのを避ける）。
+ *   もう通っている断面は動かさない。
+ *
+ * globalThis.__NO_SECTION_SETTLE で位置の見直しを、__NO_SECTION_SHOWPIECE で見せ場への移動を、
+ * __NO_SECTION_TEXT で題・説明文の組み立てを切る（以前の振る舞い）。
  */
 import { floorName } from '../core/basement';
 import { pointInPolygon } from '../core/geometry';
@@ -67,6 +72,50 @@ export function settleSection(model: BuildingModel, n: { nx: number; nz: number 
   return best;
 }
 
+/** 主室（家族が集まる部屋）の種類 */
+const MAIN_TYPES = new Set(['ldk', 'living', 'dining', 'kitchen']);
+/** 見せ場をこれだけ通っていれば、その断面は動かさない（m） */
+export const SHOWPIECE_ENOUGH = 1.8;
+/** 移す先は、見せ場をこれ以上通ること（m） */
+export const SHOWPIECE_WORTH = 2.5;
+
+/**
+ * 切断線が見せ場を通る長さ（m）: 主室（いちばん広い主室の 6 割以上の広さのもの）を通る長さ + 吹抜を通る長さの半分。
+ * 小さな「リビング」扱いの部屋（多目的室など）だけを通っても見せ場にしない
+ */
+export function sectionShowpiece(model: BuildingModel, sec: SectionPlane): number {
+  const mains = model.floors.flatMap((f) => f.rooms.filter((r) => MAIN_TYPES.has(r.type)));
+  const big = Math.max(0, ...mains.map((r) => r.area || 0));
+  let L = 0;
+  for (const r of mains) if ((r.area || 0) >= big * 0.6) L += cutLength(r.polygon, sec);
+  for (const f of model.floors) for (const r of f.rooms) if (r.type === 'void') L += 0.5 * cutLength(r.polygon, sec);
+  return +L.toFixed(2);
+}
+
+/**
+ * 見せ場を通らない断面を、見せ場をいちばん長く通る位置へ移す（lo〜hi の中。壁に沿って切れず、すぐ奥に壁の面が立たない所）。
+ * d0 が見せ場を SHOWPIECE_ENOUGH 以上通っていれば d0 のまま。移す先が SHOWPIECE_WORTH に届かなければ d0 のまま
+ */
+export function showpieceSection(model: BuildingModel, n: { nx: number; nz: number }, d0: number, lo: number, hi: number): number {
+  if ((globalThis as { __NO_SECTION_SHOWPIECE?: boolean }).__NO_SECTION_SHOWPIECE) return d0;
+  const show = (d: number) => sectionShowpiece(model, { ...n, d });
+  if (show(d0) >= SHOWPIECE_ENOUGH) return d0;
+  const along = (d: number) => sectionAlongWalls(model, { ...n, d });
+  let best = d0;
+  let bestScore = -Infinity;
+  for (let d = Math.ceil(lo / 0.05) * 0.05; d <= hi + 1e-6; d = +(d + 0.05).toFixed(3)) {
+    if (along(d) > 0 || along(d - 0.05) > 0 || along(d + 0.05) > 0) continue;
+    const sh = show(d);
+    if (sh < SHOWPIECE_WORTH) continue;
+    const score = sh - 0.3 * sectionBlankFace(model, { ...n, d }) - 0.05 * Math.abs(d - d0);
+    if (score > bestScore + 1e-6) {
+      best = d;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
 /** 切断線が通る長さ（m）。多角形（mm）と、平面の直線 x·nx + y·nz = d（m） */
 function cutLength(poly: { x: number; y: number }[], sec: SectionPlane): number {
   const u = { x: -sec.nz, y: sec.nx };
@@ -92,7 +141,8 @@ function cutLength(poly: { x: number; y: number }[], sec: SectionPlane): number 
 
 /** 断面に写る部屋として説明文に出すか（収納・トイレ・機械室のような小部屋は出さない） */
 const SHOWN = (r: Room) => isHabitable(r.type) || r.type === 'entrance' || r.type === 'hall' || r.type === 'void';
-const roomWord = (r: Room) => (r.type === 'void' ? '吹抜' : (r.name || '').trim());
+/** 説明文に出す室名。「ＬＤＫ（リビング側）」「ＬＤＫ（キッチン側）」のような末尾のかっこ書きは落とす（同じ部屋を 2 回書かない） */
+const roomWord = (r: Room) => (r.type === 'void' ? '吹抜' : (r.name || '').trim().replace(/[（(][^（()）]*[）)]$/, '').trim());
 
 /** 切断面が階段（立てる形）を通るか（踏板の幅の中を、縁から 0.1m 以上入って） */
 export function sectionThroughStair(st: Pick<Stair, 'minX' | 'maxX' | 'minY' | 'maxY'>, sec: SectionPlane): boolean {
@@ -105,7 +155,7 @@ export function sectionThroughStair(st: Pick<Stair, 'minX' | 'maxX' | 'minY' | '
   return Math.min(...fs) < -0.1 && Math.max(...fs) > 0.1;
 }
 
-/** 実際に切った部屋（階ごと、通る長さの長い順に 3 つまで） */
+/** 実際に切った部屋（階ごと、通る長さの長い順に 3 つまで。3 階建て以上は 2 つまで） */
 export function sectionRooms(model: BuildingModel, sec: SectionPlane): { level: number; names: string[] }[] {
   const out: { level: number; names: string[] }[] = [];
   for (const f of model.floors) {
@@ -118,7 +168,8 @@ export function sectionRooms(model: BuildingModel, sec: SectionPlane): { level: 
     for (const h of hits) {
       const w = roomWord(h.r);
       if (!names.includes(w)) names.push(w);
-      if (names.length >= 3) break;
+      // 3 階建て以上は、階ごとに 2 つまで（説明文が長くなりすぎない）
+      if (names.length >= (model.floors.length >= 3 ? 2 : 3)) break;
     }
     if (names.length) out.push({ level: f.level, names });
   }

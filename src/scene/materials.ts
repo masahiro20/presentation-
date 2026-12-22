@@ -496,6 +496,8 @@ export class MaterialRegistry {
     // 駐車場の土間コンクリート: 金ごて仕上げの一様な面（型枠の割り・セパ穴は壁のもの。床には出ない）
     set('l.driveway', M(L.driveway.pattern === 'concrete' ? { ...(paint?.driveway ?? calmSpec(L.driveway, 0.28)), pattern: 'plaster', tile: 5, normalStrength: 0.12 } : calmSpec(L.driveway, 0.28)));
     set('l.drivewayJoint', color('#9a9892', 0.95));
+    // 図面の位置に置く車の量塊: 無彩色の明るいグレー（つやを抑える。建物より目立たせない）
+    set('l.planCar', color('#8e9093', 0.5, 0.2));
     set('l.approach', M(calmSpec(L.approach, 0.5)));
     set('l.porch', M(L.approach));
     // 塀のブロックはグレーに塗る（施工写真）。木ルーバーは黄味を抑えた落ち着いた茶（ウリンや塗装のアコヤ）

@@ -145,6 +145,41 @@ export function unknownsOf(model: BuildingModel): UnknownItem[] {
   }
   if (rep.northDetected === false)
     out.push({ key: 'north', label: '方位', value: '図面の上を北', basis: '方位記号が見つからなかった', confidence: 0.3, impact: 'mid', affects: '日照・影・外観の光の向き', howToFix: '日照のステップで方位を合わせる' });
+  // 外構: 図面に根拠が無く、標準の外構（道路の向き・敷地の広さ・駐車場の位置）で立ち上げた所。お客様に見せる前に確かめてもらう
+  if (!(globalThis as { __NO_SITE_UNKNOWN?: boolean }).__NO_SITE_UNKNOWN && floors.length) {
+    const site = model.site;
+    const roads = site?.roads ?? [];
+    const guess: string[] = [];
+    const why: string[] = [];
+    if (!roads.length) {
+      guess.push('道路の向き（図面の下側として）');
+      why.push('「道路」「道路境界線」の文字が見つからなかった');
+    } else if (roads.every((r) => r.source === 'inferred' || r.source === 'compass')) {
+      guess.push('道路の向き（玄関・車の向きから推定）');
+      why.push('「道路」「道路境界線」の文字が見つからなかった');
+    }
+    const sides = site ? (['top', 'bottom', 'left', 'right'] as const).filter((k) => site.bounds[k] != null).length : 0;
+    if (sides < 4 && !(site?.polygon && site.polygon.length >= 3)) {
+      guess.push(sides ? `敷地の広さ（${4 - sides} 方が標準の余白）` : '敷地の広さ（標準の余白）');
+      why.push(site?.warning ? '敷地境界線が建物に比べて広すぎた' : '敷地境界線がひと回り読めなかった');
+    }
+    const ground = groundFloorOf({ floors }) ?? floors[0];
+    if (!ground.exterior?.cars.length && !floors.some((f) => f.rooms.some((r) => r.type === 'garage'))) {
+      guess.push('駐車場の位置・台数（標準）');
+      why.push('図面に車の記号が見つからなかった');
+    }
+    if (guess.length)
+      out.push({
+        key: 'exterior',
+        label: '外構（道路・敷地・駐車場）',
+        value: guess.join('・'),
+        basis: [...new Set(why)].join('。'),
+        confidence: 0.5,
+        impact: 'mid',
+        affects: '外観パース・配置の見え方（駐車場とアプローチの向き、庭の広さ）',
+        howToFix: '図面読込の「接道・敷地」で道路の側と敷地の線を直す。車は配置図・1 階平面図に車の記号があればその位置に置かれる',
+      });
+  }
   const upStairs = floors.flatMap((f) => f.stairs.filter((s) => s.goesUp));
   const noSteps = upStairs.filter((s) => !s.steps && !s.treadPitch);
   if (noSteps.length)

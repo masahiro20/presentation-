@@ -43,7 +43,7 @@ import { cornerSquares, detectStairs, isStairFlightFill, stairEntryFromArrow,
 import { inferNamelessRoom, doorSwingFor, isCirculation, mustSeparate, ROOM_KNOWLEDGE } from './roomKnowledge';
 import { guessScanRooms, roomPaint, type ScanColor } from './scanColors';
 import { splitEntranceFloor } from './entranceFloor';
-import { detectSite, translateSite, nearestSide, SIDES } from './site';
+import { detectSite, translateSite, nearestSide, SIDES, keepOwnSiteMarks } from './site';
 import { detectSymbols, dashedOutlines, dashedCarSymbols, symbolsToItems, detectNotes } from './symbols';
 import { findLoops, memoHintKind, readContextItems } from './context';
 import { readLineSofas } from './lineSofas';
@@ -5382,6 +5382,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
     p.siteSegs = p.siteSegs.filter((s) => !(inOther(s.a) && inOther(s.b)));
     p.siteTexts = p.siteTexts.filter((t) => !inOther(t));
   }
+  keepOwnSiteMarks(plans);
   // どの図にも入らなかった壁片を、近くの図に預ける（上の階を受ける袖壁・控え壁の候補。重ね位置が決まってから採る）
   for (const [pi, all] of pageWallsOf) for (const [pl, st] of collectStrayWalls(all, plans.filter((p) => p.pageIndex === pi))) pl.strayWalls = st;
   return plans;

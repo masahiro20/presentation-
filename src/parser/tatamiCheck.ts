@@ -213,3 +213,13 @@ export function assignLdkRoles(rooms: Room[], renamed: { roomId: string; from: s
   }
   return out;
 }
+
+/**
+ * 家具の記号を読む前の、帖数との照合。
+ * 後で直すと、キッチン側の区画が「pantry（物入）」のまま記号を読むことになり、キッチン・食卓が読めない（開口付きの壁で分かれた LDK）。
+ * `__NO_EARLY_TATAMI` で以前の動き（家具を読んだ後にだけ照合する）= null
+ */
+export function reconcileBeforeFurniture(rooms: Room[], walls: Wall[], openings: Opening[], level: number): TatamiReconcile | null {
+  if ((globalThis as { __NO_EARLY_TATAMI?: boolean }).__NO_EARLY_TATAMI) return null;
+  return reconcileTatami(rooms, walls, openings, level);
+}

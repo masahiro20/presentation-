@@ -7,11 +7,12 @@ import { readPillowBeds } from '../src/parser/pillowBeds';
 import { readCounterSymbols, readKitchenettes, type CounterCand } from '../src/parser/counterSymbols';
 import { readContextItems } from '../src/parser/context';
 import { readWallTvs } from '../src/parser/wallTv';
+import { reconcileBeforeFurniture } from '../src/parser/tatamiCheck';
 import type { Seg } from '../src/parser/walls';
-import type { FurnitureItem, Room, Vec2, Wall } from '../src/core/types';
+import type { FurnitureItem, Opening, Room, Wall } from '../src/core/types';
 
 const g = globalThis as Record<string, unknown>;
-const FLAGS = ['__NO_XBOX_ROOMS', '__NO_PILLOW_BEDS', '__NO_KITCHENETTE', '__NO_COUNTER_JOIN', '__NO_HALL_DESK', '__NO_COUNTER_WORDS', '__NO_DASH_BED_TOL', '__NO_KITCHEN_RUN', '__NO_SMALL_TABLE', '__NO_BOWL_WASH', '__NO_TV_FROM_TABLE'];
+const FLAGS = ['__NO_XBOX_ROOMS', '__NO_PILLOW_BEDS', '__NO_KITCHENETTE', '__NO_COUNTER_JOIN', '__NO_HALL_DESK', '__NO_COUNTER_WORDS', '__NO_DASH_BED_TOL', '__NO_KITCHEN_RUN', '__NO_SMALL_TABLE', '__NO_BOWL_WASH', '__NO_TV_FROM_TABLE', '__NO_EARLY_TATAMI'];
 afterEach(() => {
   for (const k of FLAGS) delete g[k];
 });
@@ -185,6 +186,27 @@ describe('文脈読み（context.ts）', () => {
     expect(now.some((it) => it.kind === 'sofa')).toBe(false);
     g.__NO_KITCHEN_RUN = true;
     expect(read().some((it) => it.kind === 'sofa')).toBe(true);
+  });
+
+  it('キッチン側の区画に隣の物入の名前が付いた LDK: 記号を読む前に部屋の種類を直すので、キッチンが読める。__NO_EARLY_TATAMI で以前の動き（読めない）', () => {
+    // リビング側（24.7 帖と書いてある）は西、キッチン側の区画には「物入（2.6 帖）」の名前。間の壁に引戸
+    const read = () => {
+      const living = { ...room('A', 'ldk', -5010, 0, 0, 4960, 'ＬＤＫ'), labeledTatami: 24.7 } as Room;
+      const kside = { ...room('K', 'storage', 0, 0, 3190, 6370, '物入'), labeledTatami: 2.6 } as Room;
+      const mid = { id: 'M', a: { x: 0, y: 0 }, b: { x: 0, y: 6370 }, thickness: 130, exterior: false } as Wall;
+      const door = { id: 'o', wallId: 'M', kind: 'sliding', t0: 2500, t1: 4300, sill: 0, height: 2000 } as Opening;
+      const rooms = [living, kside];
+      reconcileBeforeFurniture(rooms, [mid], [door], 1);
+      const segs = [...rectSegs(2475, 3000, 3125, 4800), ...ring(2810, 3400), ...ring(2660, 3700), ...ring(2960, 3700), ...rectSegs(900, 2800, 1800, 5000), ...rectSegs(1100, 3800, 1600, 4600), ...ring(1350, 4200, 30)];
+      return { rooms, items: readContextItems(segs, [], rooms, wallsOf(0, 0, 3190, 6370), 1).items };
+    };
+    const now = read();
+    expect(now.rooms[1].type).toBe('ldk');
+    expect(now.items.some((it) => it.kind === 'kitchen' && it.roomId === 'K')).toBe(true);
+    g.__NO_EARLY_TATAMI = true;
+    const before = read();
+    expect(before.rooms[1].type).toBe('storage');
+    expect(before.items.some((it) => it.kind === 'kitchen')).toBe(false);
   });
 
   it('椅子の無い小さな台（700×1200）は食卓にしない。__NO_SMALL_TABLE で以前の動き（食卓）', () => {

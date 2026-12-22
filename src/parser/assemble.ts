@@ -6,7 +6,7 @@ import { ensureGarageShutters, fitGarageShutterWalls, keepOneBasementGarageEntra
 import { applyDoorLeaves, hasCrossTick } from './doorLeaves';
 import { ensureOpenings, relocateAutoShutters } from './ensureOpenings';
 import { chooseEntrance } from './entranceChoice';
-import { applyCeilingNotes, assignLdkRoles, reconcileTatami } from './tatamiCheck';
+import { applyCeilingNotes, assignLdkRoles, reconcileBeforeFurniture, reconcileTatami } from './tatamiCheck';
 import { detectPassMarks, marksCrossing } from './passMarks';
 import { absorbStairRing, carveStairRegion, splitRegionAtNeck, stairPartsInOtherRegions } from './stairRooms';
 import { findBalconyRails } from './balconyRails';
@@ -4372,7 +4372,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   // 帖数との照合（開口付きの壁で分かれた LDK に、隣の小部屋の名前が付いたのを戻す）は、家具の記号を読む前に。
   // 後で直すと、キッチン側の区画が「pantry（物入）」のまま記号を読むことになり、キッチン・食卓が読めなかった（3 階建ての LDK）。
   // `__NO_EARLY_TATAMI` で以前の動き（家具を読んだ後）
-  const earlyTatami = !(globalThis as { __NO_EARLY_TATAMI?: boolean }).__NO_EARLY_TATAMI ? reconcileTatami(rooms, outWalls, openings, level) : null;
+  const earlyTatami = reconcileBeforeFurniture(rooms, outWalls, openings, level);
   const sym = plan.scan || plan.loose ? { items: [], exterior: { cars: [], trees: [] }, tableDining: [] as string[] } : symbolsToItems(symbolsOut, rooms, outWalls, outline, level, (globalThis as { __symTrace?: string[] }).__symTrace);
   // 文脈読み（部屋の種類・大きさ・壁からの位置・隣の物との関係）。同じ部屋で同じ種類を読めたら、形の決め打ちの結果より優先する
   const g = globalThis as { __symbolDict?: SymbolSignature[]; __ctxTrace?: string[]; __dashTrace?: string[] };

@@ -13192,6 +13192,15 @@ function assignLdkRoles(rooms, renamed, items, texts = []) {
 	}
 	return out;
 }
+/**
+* 家具の記号を読む前の、帖数との照合。
+* 後で直すと、キッチン側の区画が「pantry（物入）」のまま記号を読むことになり、キッチン・食卓が読めない（開口付きの壁で分かれた LDK）。
+* `__NO_EARLY_TATAMI` で以前の動き（家具を読んだ後にだけ照合する）= null
+*/
+function reconcileBeforeFurniture(rooms, walls, openings, level) {
+	if (globalThis.__NO_EARLY_TATAMI) return null;
+	return reconcileTatami(rooms, walls, openings, level);
+}
 //#endregion
 //#region src/parser/readingScore.ts
 /** 読み取りミスの疑いとして点数に入れる木造チェックの項目（設計の注意は入れない） */
@@ -37128,7 +37137,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 		x: s.x,
 		y: s.y
 	}) || treeInWell(s));
-	const earlyTatami = !globalThis.__NO_EARLY_TATAMI ? reconcileTatami(rooms, outWalls, openings, level) : null;
+	const earlyTatami = reconcileBeforeFurniture(rooms, outWalls, openings, level);
 	const sym = plan.scan || plan.loose ? {
 		items: [],
 		exterior: {

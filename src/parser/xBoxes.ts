@@ -43,7 +43,7 @@ const WASH_NAME = /ランドリ|洗濯|脱衣|洗面|リネン|ユーティリ�
 const FOOD_NAME = /パントリ|pantry|食品|キッチン|給湯|LDK|DK|台所|厨房/i;
 
 /** 四角の中に、対角線が 2 本とも描かれているか（実線・破線。各対角線の 35% 以上が線で覆われている） */
-export function hasCross(r: XBoxRect, segs: XBoxSeg[]): boolean {
+export function hasCross(r: XBoxRect, segs: XBoxSeg[], ratio = 0.35): boolean {
   const x0 = r.cx - r.w / 2;
   const x1 = r.cx + r.w / 2;
   const y0 = r.cy - r.h / 2;
@@ -63,7 +63,7 @@ export function hasCross(r: XBoxRect, segs: XBoxSeg[]): boolean {
     }
     return sum;
   };
-  return cover({ x: x0, y: y0 }, { x: x1, y: y1 }) >= diag * 0.35 && cover({ x: x0, y: y1 }, { x: x1, y: y0 }) >= diag * 0.35;
+  return cover({ x: x0, y: y0 }, { x: x1, y: y1 }) >= diag * ratio && cover({ x: x0, y: y1 }, { x: x1, y: y0 }) >= diag * ratio;
 }
 
 /**
@@ -211,6 +211,8 @@ export function readXBoxes(boxes: XBoxRect[], cands: XBoxRect[], segs: XBoxSeg[]
   if (!(globalThis as { __NO_XBOX_NOTES?: boolean }).__NO_XBOX_NOTES) {
     for (const h of fridges) {
       const at = { x: Math.round(h.r.cx), y: Math.round(h.r.cy), roomId: h.room.id };
+      // 置かなかった方は、対角線が隅から隅まで通っているものだけ知らせる（鉢植えの葉の線などを×印と数えたものは知らせない）
+      if (!keep.has(h) && !hasCross(h.r, segs, 0.6)) continue;
       if (!keep.has(h)) notes.push({ text: `${h.room.name}の×印の四角（${Math.round(h.r.w)}×${Math.round(h.r.h)}）は、冷蔵庫を別の×印に置いたので何も置いていません（要確認）`, ...at });
       else if (weak.has(h.r)) notes.push({ text: `${h.room.name}の×印の四角（${Math.round(h.r.w)}×${Math.round(h.r.h)}）は、キッチンに近いので冷蔵庫としました（要確認）`, ...at });
     }

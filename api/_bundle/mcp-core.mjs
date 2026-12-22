@@ -24067,7 +24067,7 @@ function readLineSofas(segs, rooms, cands, existing, rounds, level) {
 var WASH_NAME = /ランドリ|洗濯|脱衣|洗面|リネン|ユーティリティ|家事/;
 var FOOD_NAME = /パントリ|pantry|食品|キッチン|給湯|LDK|DK|台所|厨房/i;
 /** 四角の中に、対角線が 2 本とも描かれているか（実線・破線。各対角線の 35% 以上が線で覆われている） */
-function hasCross(r, segs) {
+function hasCross(r, segs, ratio = .35) {
 	const x0 = r.cx - r.w / 2;
 	const x1 = r.cx + r.w / 2;
 	const y0 = r.cy - r.h / 2;
@@ -24093,13 +24093,13 @@ function hasCross(r, segs) {
 	}, {
 		x: x1,
 		y: y1
-	}) >= diag * .35 && cover({
+	}) >= diag * ratio && cover({
 		x: x0,
 		y: y1
 	}, {
 		x: x1,
 		y: y0
-	}) >= diag * .35;
+	}) >= diag * ratio;
 }
 /**
 * 辺の途中が切れている×印の四角（辺の中ほどに小さなすき間のある描き方）。長方形の候補にならず、形の読みも拾わないことがある。
@@ -24280,6 +24280,7 @@ function readXBoxes(boxes, cands, segs, rooms, existing, level) {
 			y: Math.round(h.r.cy),
 			roomId: h.room.id
 		};
+		if (!keep.has(h) && !hasCross(h.r, segs, .6)) continue;
 		if (!keep.has(h)) notes.push({
 			text: `${h.room.name}の×印の四角（${Math.round(h.r.w)}×${Math.round(h.r.h)}）は、冷蔵庫を別の×印に置いたので何も置いていません（要確認）`,
 			...at

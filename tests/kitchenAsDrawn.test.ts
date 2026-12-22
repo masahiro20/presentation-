@@ -12,7 +12,7 @@ import type { FurnitureItem, Room, Wall } from '../src/core/types';
 
 const g = globalThis as Record<string, unknown>;
 afterEach(() => {
-  for (const k of ['__NO_DRAWN_KITCHEN', '__NO_KITCHEN_ISLAND', '__NO_TABLE_CENTER']) delete g[k];
+  for (const k of ['__NO_DRAWN_KITCHEN', '__NO_KITCHEN_ISLAND', '__NO_TABLE_CENTER', '__NO_RECT_COFFEE_TABLE']) delete g[k];
 });
 
 const room = (id: string, type: Room['type'], x0: number, y0: number, x1: number, y1: number): Room =>
@@ -193,5 +193,21 @@ describe('食卓の基準点は卓の中心', () => {
     g.__NO_TABLE_CENTER = true;
     const d = dining();
     expect(Math.hypot(d.x - 2065, d.y - 2400)).toBeGreaterThan(400);
+  });
+});
+
+describe('図面に長方形で描いたローテーブル', () => {
+  const table: FurnitureItem = { id: 'pl1_3', kind: 'coffeeTable', x: 0, y: 0, rot: 0, w: 1.2, d: 0.7 };
+  it('3D の大きさは図面の縦横（中心は基準点から 0.3m 先のまま）', () => {
+    const dm = furnitureDims(table);
+    expect(dm.w).toBeCloseTo(1.2, 2);
+    expect(dm.d).toBeCloseTo(0.7, 2);
+    expect(dm.v0 + dm.d / 2).toBeCloseTo(0.3, 2);
+  });
+  it('規則を切ると既製の大きさ。丸いテーブル・奥行の無いものは今までどおり', () => {
+    expect(furnitureDims({ ...table, d: undefined })).toMatchObject({ w: 1.0, d: 0.5 });
+    expect(furnitureDims({ ...table, round: true })).toMatchObject({ w: 1.0, d: 0.5 });
+    g.__NO_RECT_COFFEE_TABLE = true;
+    expect(furnitureDims(table)).toMatchObject({ w: 1.0, d: 0.5 });
   });
 });

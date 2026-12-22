@@ -3,7 +3,8 @@
 //  - 重なる文字は、広い部屋を優先して残す
 // 以前は、白い札が水まわりの小さな部屋より大きく、部屋の中・階段・家具を隠していた
 import { describe, expect, it } from 'vitest';
-import { layoutPlanLabels, pickNorthCorner, planLabelSpecs, planLookClean, planTextLabels, roomSpanAt, wrapRoomName, PLAN_LABEL_MIN_SCALE, type PlanLabelItem } from '../src/scene/planLabels';
+import { readFileSync } from 'node:fs';
+import { layoutPlanLabels, pickNorthCorner, sightBlockedByBox, planLabelSpecs, planLookClean, planTextLabels, roomSpanAt, wrapRoomName, PLAN_LABEL_MIN_SCALE, type PlanLabelItem } from '../src/scene/planLabels';
 import { finishAmounts } from '../src/scene/photoFinish';
 
 const variants = [
@@ -142,5 +143,32 @@ describe('輪切り模型の方位の印を置く角', () => {
     } finally {
       delete g.__NO_NORTH_MARK_IN_FRAME;
     }
+  });
+});
+
+describe('方位の印を、建物の陰になる角に置かない（sightBlockedByBox）', () => {
+  const box = { min: { x: 0, y: 0, z: 0 }, max: { x: 10, y: 4, z: 8 } };
+  const eye = { x: 5, y: 20, z: 30 };
+  it('建物の向こう側の地面の点は、建物にさえぎられる', () => {
+    expect(sightBlockedByBox({ x: -10, y: 12, z: 25 }, { x: 11.6, y: 0, z: -1 }, box)).toBe(true);
+    expect(sightBlockedByBox(eye, { x: 5, y: 0, z: -1 }, box)).toBe(true);
+  });
+  it('手前・横の地面の点は見える', () => {
+    expect(sightBlockedByBox(eye, { x: 11.6, y: 0, z: 9 }, box)).toBe(false);
+    expect(sightBlockedByBox(eye, { x: -1.6, y: 0, z: 9 }, box)).toBe(false);
+    expect(sightBlockedByBox({ x: 30, y: 20, z: 4 }, { x: 11.6, y: 0, z: -1 }, box)).toBe(false);
+  });
+  it('真上から見れば、どの角も見える', () => {
+    expect(sightBlockedByBox({ x: 5, y: 60, z: 4.01 }, { x: 11.6, y: 0, z: -1 }, box)).toBe(false);
+  });
+});
+
+describe('3D 間取り図に光のにじみを掛けない（2 枚目からの白いかすみ）', () => {
+  it('光のにじみを入れる所は、どこも 3D 間取り図の間は切る', () => {
+    // 1 枚目は澄んでいたのに、階を替えた 2 枚目から白くかすんだ: 明るさを決め直す所（applyLook）だけが、3D 間取り図かどうかを見ずに入れ直していた
+    const src = readFileSync(new URL('../src/scene/viewer.ts', import.meta.url), 'utf8');
+    const sets = src.split('\n').filter((l) => /this\.bloom\.enabled\s*=/.test(l));
+    expect(sets.length).toBeGreaterThanOrEqual(3);
+    for (const l of sets) expect(l, l.trim()).toMatch(/!this\.planFlat\(\)/);
   });
 });

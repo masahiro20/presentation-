@@ -853,7 +853,13 @@ describe('LDK の 1 枚目・2 枚目の選び方（pickLivingPair）', () => {
     expect(foregroundPenalty(good({ crop: 0.14 }))).toBeGreaterThan(1.5);
     // 3 つのうちどれかが欠けると「そろって写る」分は付かない
     expect(ensembleBonus(good({ fit: 0.06, wood: 0.1, seat: 0.06, furnDist: 2 }))).toBeCloseTo(1.2, 5);
-    expect(ensembleBonus(good({ fit: 0.06, wood: 0.1, seat: 0, furnDist: 2 }))).toBe(0);
+    // 2 つ（キッチンと食卓）なら半分、1 つだけなら付かない
+    expect(ensembleBonus(good({ fit: 0.06, wood: 0.1, seat: 0, furnDist: 2 }))).toBeCloseTo(0.6, 5);
+    expect(ensembleBonus(good({ fit: 0, wood: 0.1, seat: 0, furnDist: 2 }))).toBe(0);
+    // キッチン側の狭い区画: 食卓と窓だけの絵より、手前が空いていてキッチンと食卓が写る絵
+    const tableOnly = cand(45, 4.21, { fit: 0, wood: 0.17, seat: 0, win: 0.13, crop: 0.11, cut: 0.4, mid: 0.44, furnDist: 1.7 });
+    const withKitchen = cand(-22, 3.6, { fit: 0.12, wood: 0.12, seat: 0, win: 0.13, crop: 0.07, cut: 0.2, mid: 0.44, furnDist: 2.3 });
+    expect(heroScore(withKitchen)).toBeGreaterThan(heroScore(tableOnly));
   });
 
   it('__NO_LDK_FOREGROUND_CLEAR で切ると、以前の選び方（点の高い大写しを選ぶ）に戻る', () => {

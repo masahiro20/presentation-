@@ -40,7 +40,7 @@ import { roomProbeUniforms } from './roomProbe';
 import { pointInPolygon } from '../core/geometry';
 import { roomsUnderSky } from '../core/courtyard';
 import { labelNotes, noteKind } from '../core/planNotes';
-import { layoutPlanLabels, pickNorthCorner, measurePlanLabel, planLabelCanvas, planLabelSpecs, planLookClean, planTextLabels, roomSpanAt, PLAN_LABEL_UNIT, type PlanLabelItem, type PlanLabelSpec } from './planLabels';
+import { layoutPlanLabels, pickNorthCorner, sightBlockedByBox, measurePlanLabel, planLabelCanvas, planLabelSpecs, planLookClean, planTextLabels, roomSpanAt, PLAN_LABEL_UNIT, type PlanLabelItem, type PlanLabelSpec } from './planLabels';
 import { makeNeutralEnvTexture, makeSkyTexture } from './sky';
 import { exteriorById, interiorById, type DesignOptions, type ExteriorStyle } from '../styles/presets';
 import { exteriorFor, interiorFor, stairBuildOf, stairStringerOf, woodTrimOf } from '../coordinate/catalog';
@@ -479,7 +479,7 @@ export class Viewer {
     // 光のにじみ: 屋外の昼は弱く（日なたの白い壁や隣家の箱まで光って見える）。室内と夕景・夜景は、窓・照明がにじむ
     const dusk = this.design.timeOfDay === 'evening' || night;
     this.bloom.strength = this.lowPower ? 0 : this.look.bloom * (outside && !dusk ? 0.35 : 1);
-    this.bloom.enabled = !this.lowPower && this.screenFinish;
+    this.bloom.enabled = !this.lowPower && this.screenFinish && !this.planFlat();
     // 室内の視点では空（青）の環境光をやめ、暖かい無彩色の環境光にする（グレーの壁・白い布が青くかぶらない）
     const indoorEnv = !outside && this.envIndoorRT ? this.envIndoorRT.texture : this.envRT?.texture ?? null;
     if (this.scene.environment !== indoorEnv) this.scene.environment = indoorEnv;
@@ -3544,7 +3544,7 @@ export class Viewer {
   private planRoofMat: THREE.MeshStandardMaterial | null = null;
   private tintPlanRoof() {
     const on = this.planFlat();
-    const pale = (this.planRoofMat ??= new THREE.MeshStandardMaterial({ color: '#dddcd8', roughness: 1, metalness: 0 }));
+    const pale = (this.planRoofMat ??= new THREE.MeshStandardMaterial({ color: '#cdccc8', roughness: 1, metalness: 0 }));
     this.groups.cut.getObjectByName('cut-roof')?.traverse((o) => {
       const m = o as THREE.Mesh;
       if (!m.isMesh) return;
@@ -4100,7 +4100,12 @@ export class Viewer {
       return;
     }
     this.camera.updateMatrixWorld();
-    const pick = pickNorthCorner(corners.map((c) => c.clone().project(this.camera)), nm.userData.corner as number);
+    // 建物の向こう側の角（地面の輪が建物に隠れて、N の字だけが部屋の上に浮く）には置かない
+    const box = nm.userData.box as { min: THREE.Vector3; max: THREE.Vector3 } | undefined;
+    const pick = pickNorthCorner(
+      corners.map((c) => (box && sightBlockedByBox(this.camera.position, c, box) ? new THREE.Vector3(0, 0, 2) : c.clone().project(this.camera))),
+      nm.userData.corner as number,
+    );
     nm.visible = pick >= 0;
     if (pick >= 0 && pick !== nm.userData.corner) {
       nm.userData.corner = pick;
@@ -4279,6 +4284,8 @@ export class Viewer {
         // 方位（真北）の印を敷地の角に置く（輪切りのみ。断面では壁越しに見えて邪魔になる）
         if (f) {
           const nm = northMarker(this.state!.meta.bbox, model.northAngleDeg, resolve);
+          const bb = this.state!.meta.bbox;
+          nm.userData.box = { min: new THREE.Vector3(bb.min.x, 0, bb.min.z), max: new THREE.Vector3(bb.max.x, cutY, bb.max.z) };
           this.groups.cut.add(nm);
           this.placeNorthMarker();
         }

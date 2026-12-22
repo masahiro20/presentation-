@@ -203,3 +203,25 @@ export function pickNorthCorner(ndc: { x: number; y: number; z: number }[], curr
   for (let i = 0; i < ndc.length; i++) if (inside(ndc[i]) && (best < 0 || ndc[i].y < ndc[best].y)) best = i;
   return best;
 }
+
+/**
+ * 視点から点までの見通しを、箱（建物の輪切りの下の塊）がさえぎるか。
+ * 建物の向こう側の角に置いた方位の印は、地面の輪が建物に隠れて「N」の字だけが部屋の上に浮いて見えた。そういう角には置かない
+ */
+export function sightBlockedByBox(eye: { x: number; y: number; z: number }, pt: { x: number; y: number; z: number }, box: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }): boolean {
+  let t0 = 0;
+  let t1 = 1;
+  for (const k of ['x', 'y', 'z'] as const) {
+    const d = pt[k] - eye[k];
+    if (Math.abs(d) < 1e-9) {
+      if (eye[k] < box.min[k] || eye[k] > box.max[k]) return false;
+      continue;
+    }
+    const a = (box.min[k] - eye[k]) / d;
+    const b = (box.max[k] - eye[k]) / d;
+    t0 = Math.max(t0, Math.min(a, b));
+    t1 = Math.min(t1, Math.max(a, b));
+    if (t0 > t1) return false;
+  }
+  return true;
+}

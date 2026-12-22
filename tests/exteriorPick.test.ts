@@ -4,7 +4,7 @@
 //  - 朝の空は晴れた朝（灰色の靄にしない）、夜の月は実物に近い大きさ
 import * as THREE from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
-import { compassOf, exteriorFacts, EXT_APART, sightOf, type ExteriorFacts } from '../src/scene/exteriorPick';
+import { compassOf, eaveCorners, exteriorFacts, EXT_APART, sightOf, type ExteriorFacts } from '../src/scene/exteriorPick';
 import { exteriorShots, type FacadeWindow, type Shot } from '../src/scene/shots';
 import { duskGlow, moonGlow, skyPhoto } from '../src/scene/hdri';
 import type { SiteInfo } from '../src/scene/landscape';
@@ -82,6 +82,23 @@ describe('外観の立ち位置', () => {
       const w = (Math.max(...u) - Math.min(...u)) / 2;
       expect(Math.max(w, (Math.max(...h) - Math.min(...h)) / 2), s.id).toBeGreaterThan(0.55);
       expect(Math.max(...u.map(Math.abs)), s.id).toBeLessThan(1);
+    }
+  });
+});
+
+describe('深い軒', () => {
+  it('壁から 2 m 出た軒の先まで、画面に入れる', () => {
+    const roofMesh = new THREE.Mesh(new THREE.BoxGeometry(14, 0.2, 12).translate(5, 6.6, 4));
+    const f = exteriorFacts(model, meta(), roof as never, site(), wins, lawn, undefined, [], eaveCorners(roofMesh));
+    for (const s of exteriorShots(meta(), site(), roof as never, 16 / 9, 0, wins, f).filter((x) => x.view.architectural && x.id !== 'ext-entry')) {
+      const v = s.view;
+      const fwd = v.target.clone().sub(v.pos).setY(0).normalize();
+      const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+      const t = Math.tan((((v.fov ?? 40) / 2) * Math.PI) / 180) * (16 / 9);
+      for (const [x, z] of [[-2, -2], [12, -2], [-2, 10], [12, 10]]) {
+        const p = V(x, z).sub(v.pos);
+        expect(Math.abs(p.dot(right) / p.dot(fwd)) / t, s.id).toBeLessThan(1);
+      }
     }
   });
 });

@@ -141,7 +141,7 @@ function townHidden(l: TownBlock, pos: THREE.Vector3, target: THREE.Vector3): bo
 }
 
 /** 3D と図面から、外観のカット選びに使う事実を集める。greens = 芝・デッキの三角形の重心と面積（gardenSpots） */
-export function exteriorFacts(model: BuildingModel, meta: BuildingMeta, roof: RoofInfo, site: SiteInfo, wins: FacadeWindow[], greens: ExteriorFacts['greens'] = [], ray?: RayFn, town: TownBlock[] = []): ExteriorFacts {
+export function exteriorFacts(model: BuildingModel, meta: BuildingMeta, roof: RoofInfo, site: SiteInfo, wins: FacadeWindow[], greens: ExteriorFacts['greens'] = [], ray?: RayFn, town: TownBlock[] = [], eaves: THREE.Vector3[] = []): ExteriorFacts {
   const openings: ExtOpening[] = wins
     .filter((w) => w.width && w.height)
     .map((w) => {
@@ -163,6 +163,8 @@ export function exteriorFacts(model: BuildingModel, meta: BuildingMeta, roof: Ro
     for (const p of convexHull(q)) for (const y of [y0, y1]) hull.push(new THREE.Vector3(p.x, y, p.y));
   });
   if (!hull.length) for (const x of [meta.bbox.min.x, meta.bbox.max.x]) for (const z of [meta.bbox.min.z, meta.bbox.max.z]) for (const y of [0, top]) hull.push(new THREE.Vector3(x, y, z));
+  // 深い軒・下屋の先まで画面に入れる
+  hull.push(...eaves);
   const at = (x: number, z: number) => (site.groundAt ? site.groundAt(x, z) : 0);
   // 車は、手で置いたものだけが 3D に立つ（図面の記号の車は平面図だけ）
   const cars = (model.exteriorItems ?? []).filter((t) => t.kind === 'car').map((t) => ({ x: t.x * MM, z: t.y * MM }));
@@ -173,6 +175,28 @@ export function exteriorFacts(model: BuildingModel, meta: BuildingMeta, roof: Ro
     ...town.flatMap((l) => l.trees.map((t) => ({ ...t, gone: (pos: THREE.Vector3, target: THREE.Vector3) => townHidden(l, pos, target) }))),
   ];
   return { openings, hull, greens, blockers, fences: site.fences ?? [], northAngleDeg: model.northAngleDeg, ray, outlines: meta.outlines };
+}
+
+/** 屋根の 3D から、軒の先の角（高さ 1.5 m ごとの、いちばん外の角）を拾う */
+export function eaveCorners(roof: THREE.Object3D): THREE.Vector3[] {
+  const bands = new Map<number, { q: THREE.Vector2[]; lo: number; hi: number }>();
+  const v = new THREE.Vector3();
+  roof.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    m.updateWorldMatrix(true, false);
+    const pos = m.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+      const k = Math.floor(v.y / 1.5);
+      const b = bands.get(k) ?? { q: [], lo: Infinity, hi: -Infinity };
+      bands.set(k, b);
+      b.q.push(new THREE.Vector2(v.x, v.z));
+      b.lo = Math.min(b.lo, v.y);
+      b.hi = Math.max(b.hi, v.y);
+    }
+  });
+  return [...bands.values()].flatMap((b) => convexHull(b.q).flatMap((p) => [new THREE.Vector3(p.x, b.lo, p.y), new THREE.Vector3(p.x, b.hi, p.y)]));
 }
 
 /** 外構の 3D から、敷地の庭（芝・デッキ）と建物のテラスの面を拾う。想定の街並みの庭は数えない */
@@ -451,7 +475,7 @@ export function pickExterior(f: ExteriorFacts, road: THREE.Vector3, ent: Buildin
   // 夕景・夜景: 灯りのともる窓と玄関がよく見える向き
   const evening = best((c) => c.road > 0 && c.pose.clear > 0.5 && (glass(c) >= 0.25 || entSee(c) >= 0.5), (c) => 1.1 * glass(c) + 0.7 * entSee(c) + 0.3 * c.road - bad(c), EXT_APART, 1, 0.45) ?? front;
   add('ext-evening', evening, '夕景パース', evening.see.windows >= 0.01 ? '夕暮れどき、室内の灯りがともる外観。帰宅したくなる佇まいです。' : '夕暮れどきの外観。やわらかい空の色に、建物の形が浮かびます。');
-  const night = best((c) => c.pose.clear > 0.5 && (glass(c) >= 0.25 || entSee(c) >= 0.5), (c) => 1.1 * glass(c) + 0.5 * entSee(c) + 0.15 * c.road - bad(c), EXT_APART, 1, 0.45) ?? front;
+  const night = best((c) => c.pose.clear > 0.5 && (glass(c) >= 0.25 || entSee(c) >= 0.5), (c) => 1.1 * glass(c) + 0.65 * entSee(c) + 0.15 * c.road - bad(c), EXT_APART, 1, 0.45) ?? front;
   add('ext-night', night, '夜景パース', night.see.windows >= 0.01 ? '夜の外観。窓からこぼれる灯りが、暮らしのぬくもりを伝えます。' : night.see.entrance >= ENTRANCE_MIN ? '夜の外観。玄関の灯りが、帰る人を迎えます。' : '夜の外観。静かな夜に、建物の形が浮かびます。');
 
   return { roles, entry: ent ? pickEntry(f, ent, aspect) : null, aerial: pickAerial(f, road, ent) };

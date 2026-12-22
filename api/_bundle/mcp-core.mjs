@@ -40741,7 +40741,7 @@ function planDimTicks(f, side, minStep = 150) {
 *
 * 数えるもの:
 *  - out: 家具の外形が、置いた部屋の壁の面より外へ出ている（壁にめり込む・外壁の外に浮く）
-*  - overlap: 家具どうしが重なる（ソファの上にベッド、食卓がキッチンに食い込む）
+*  - overlap: 家具どうしが重なる（ソファの上にベッド、食卓がキッチンに食い込む）。自動で置いた家具は、階段の範囲に掛かるのも数える
 *  - door: 戸の前（開き戸の板が回る所・引戸の通り口の前）をふさぐ
 *
 * 外形は家具の平面の外形（scene/furniture.ts の furnitureDims）を向きどおりに回した長方形。
@@ -40935,6 +40935,24 @@ function doorZones(f, o) {
 	}
 	return [quad(1, 350), quad(-1, 350)];
 }
+var stairRect = (st) => [
+	{
+		x: st.minX,
+		y: st.minY
+	},
+	{
+		x: st.maxX,
+		y: st.minY
+	},
+	{
+		x: st.maxX,
+		y: st.maxY
+	},
+	{
+		x: st.minX,
+		y: st.maxY
+	}
+];
 /** 家具 1 つの崩れ（置く前の確かめ）。others = 同じ階にすでに置いた家具 */
 function itemFaults(it, f, others, dims, o = {}) {
 	const res = {
@@ -40952,6 +40970,13 @@ function itemFaults(it, f, others, dims, o = {}) {
 		if (a > res.overlap) {
 			res.overlap = a;
 			res.overlapWith = x.id;
+		}
+	}
+	if (o.stairs) for (const st of f.stairs ?? []) {
+		const a = partsOverlap(c, [stairRect(st)]) / 1e6;
+		if (a > res.overlap) {
+			res.overlap = a;
+			res.overlapWith = `stairs:${st.id}`;
 		}
 	}
 	if (o.doors !== false && !DOOR_SKIP.has(it.kind)) for (const op of f.openings) for (const z of doorZones(f, op)) {
@@ -46679,9 +46704,17 @@ function buildFurniture(model, opts = {}) {
 				continue;
 			}
 			const planPlants = [];
+			const livingSide = room.type === "living" && /リビング側/.test(room.name) && f.rooms.some((r) => r !== room && r.type === "ldk");
 			const planHere = (f.planItems ?? []).filter((it) => it.roomId === room.id).sort((a, b) => planOrder(a.kind) - planOrder(b.kind));
 			for (const src of planHere) {
 				const it = { ...src };
+				if (it.kind === "dining" && livingSide && !off("LIVING_SIDE_TABLE")) {
+					const r = it.rot / DEG;
+					it.kind = "coffeeTable";
+					it.x = Math.round(it.x + Math.sin(r) * 250);
+					it.y = Math.round(it.y - Math.cos(r) * 250);
+					delete it.w;
+				}
 				if (it.kind === "plant") {
 					planPlants.push(it);
 					ctx.has.add(it.kind);
@@ -46841,12 +46874,15 @@ var FREE_KINDS = /* @__PURE__ */ new Set([
 	"lowTable",
 	"coffeeTable"
 ]);
+/** 図面の記号から置く家具か（自動で置く家具の id は fi…、確かめ用は ?） */
+var isPlanId = (id) => !id.startsWith("fi") && id !== "?";
 /** その位置に置いたときの崩れ（部屋の外・家具どうしの重なり・戸の前）。確かめられないとき（手修正の階など）は null */
 function faultsAt(it, env, o = {}) {
 	if (!env.floor || !currentItems || off("FURN_FIT")) return null;
 	return itemFaults(it, env.floor, currentItems, furnitureFootprint, {
 		room: env.room,
-		doors: o.doors
+		doors: o.doors,
+		stairs: !isPlanId(it.id)
 	});
 }
 /**
@@ -48473,7 +48509,221 @@ function kitchen(fr, len, ceilingY, opt = {}) {
 	ih(stoveU, cv - D / 2, D);
 	if (hood) ceilingHood(stoveU, cv);
 }
+/**
+* LDK・居間: まず K → D → L を部屋の内側の矩形に並べる（layoutLDKMain）。それでソファが置けなかった 8 帖以上の LDK・居間は、
+* 部屋の外形の壁を 1 枚ずつ当たって、テレビの壁とソファの置ける所を探す（layoutLivingFree）。
+* 以前は L 字の LDK・キッチンが矩形の外にある LDK で「居間の余地なし」となり、20〜30 帖の LDK にソファが無かった（第 4 部 種類 10）
+*/
 function layoutLDK(ctx, model, f) {
+	layoutLDKMain(ctx, model, f);
+	if (off("LIVING_FREE")) return;
+	if (ctx.room.type !== "ldk" && ctx.room.type !== "living") return;
+	if ((ctx.room.area ?? 0) < (ctx.room.type === "living" && !off("SECOND_LIVING") ? 9 : 13)) return;
+	if (currentItems?.some((it) => it.roomId === ctx.room.id && it.kind === "sofa")) return;
+	if (/キッチン側/.test(ctx.room.name) && f.rooms.some((r) => r !== ctx.room && r.type === "living" && /リビング側/.test(r.name))) return;
+	layoutLivingFree(ctx, f);
+}
+/** 四角形（基準点・向き・幅・奥行）が、部屋の中で空いているか（部屋の外・家具・階段・戸の前に掛からない） */
+function rectFree(ctx, x, y, rot, w, d, doors = true, ignore) {
+	if (!ctx.env.floor || !currentItems) return true;
+	const it = {
+		id: "?",
+		kind: "cabinet",
+		x: Math.round(x),
+		y: Math.round(y),
+		rot,
+		roomId: ctx.room.id
+	};
+	return faultsOk(itemFaults(it, ctx.env.floor, ignore ? currentItems.filter((q) => q.kind !== ignore) : currentItems, (q) => q === it ? {
+		w,
+		d,
+		v0: 0
+	} : furnitureFootprint(q), {
+		room: ctx.room,
+		doors,
+		stairs: true
+	}), { doors });
+}
+/**
+* 居間を、部屋の外形の壁から探して置く: 開口の無い壁（2m 以上・天井までの壁）にテレビ、その正面 2.6〜3.3m にソファ
+* （向かいの壁が近ければ壁に付ける）、間にローテーブル。キッチン・食卓から遠い所を選ぶ。
+* 図面に壁掛けのテレビが描いてあれば、その正面にソファを置く。置けたら true
+*/
+function layoutLivingFree(ctx, f) {
+	const poly = ctx.room.polygon;
+	const env = ctx.env;
+	if (!env.floor || !currentItems || poly.length < 3) return false;
+	const mine = currentItems.filter((it) => it.roomId === ctx.room.id);
+	const avoid = mine.filter((it) => it.kind === "kitchen" || it.kind === "dining").map((it) => {
+		const dm = furnitureDims(it);
+		const r = it.rot / DEG;
+		const vm = dm.v0 + dm.d / 2;
+		return {
+			x: it.x - Math.sin(r) * vm * 1e3,
+			y: it.y + Math.cos(r) * vm * 1e3
+		};
+	});
+	const rugs = mine.filter((it) => it.kind === "rug").map((it) => {
+		const dm = furnitureDims(it);
+		const r = it.rot / DEG;
+		const vm = dm.v0 + dm.d / 2;
+		return {
+			x: it.x - Math.sin(r) * vm * 1e3,
+			y: it.y + Math.cos(r) * vm * 1e3
+		};
+	});
+	const tables = mine.filter((it) => it.kind === "coffeeTable").map((it) => {
+		const r = it.rot / DEG;
+		return {
+			x: it.x - Math.sin(r) * 250,
+			y: it.y + Math.cos(r) * 250
+		};
+	});
+	const cands = [];
+	const SOFA_W = 2.1;
+	/** テレビの位置 P（壁の面）・壁沿いの向き a・室内への向き n から、ソファの置ける距離を試す */
+	const tryAt = (px, py, ax, ay, nx, ny, fixed) => {
+		let dist = 0;
+		while (dist < 8e3 && pointInPolygon({
+			x: px + nx * (dist + 100),
+			y: py + ny * (dist + 100)
+		}, poly)) dist += 100;
+		if (dist < 2900) return;
+		const ds = dist <= 4400 ? [dist - 900 - 100, 2800] : [
+			3e3,
+			2700,
+			3300,
+			2400
+		];
+		for (const d of ds) {
+			if (d < 1900 || d + 900 > dist) continue;
+			const sx = px + nx * (d + 900), sy = py + ny * (d + 900);
+			const srot = Math.round(Math.atan2(-ay, -ax) * DEG);
+			const fr = faultsAt({
+				id: "?",
+				kind: "sofa",
+				x: Math.round(sx),
+				y: Math.round(sy),
+				rot: srot,
+				roomId: ctx.room.id,
+				w: SOFA_W
+			}, env);
+			if (fr && !faultsOk(fr)) continue;
+			if (!rectFree(ctx, px + nx * 450, py + ny * 450, Math.round(Math.atan2(ay, ax) * DEG), 1.2, (d - 450) / 1e3 - .05, false, "coffeeTable")) continue;
+			const side = (sg) => rectFree(ctx, sx - ax * sg * 1370, sy - ay * sg * 1370, srot, .6, .9, false);
+			if (!side(1) && !side(-1)) continue;
+			const far = avoid.length ? Math.min(...avoid.map((k) => Math.hypot(k.x - (sx - nx * 450), k.y - (sy - ny * 450)))) / 1e3 : 3;
+			const backed = d + 900 + 200 >= dist;
+			const onRug = rugs.length ? Math.max(0, 2 - Math.min(...rugs.map((k) => Math.hypot(k.x - (sx - nx * 1500), k.y - (sy - ny * 1500)))) / 1e3) : 0;
+			let tableOff = 0;
+			if (tables.length) {
+				const fronts = tables.map((k) => ({
+					u: Math.abs((k.x - sx) * ax + (k.y - sy) * ay),
+					v: (sx - k.x) * nx + (sy - k.y) * ny - 900
+				})).filter((k) => k.u <= 800 && k.v >= 300 && k.v <= 1600);
+				if (!fronts.length) continue;
+				tableOff = Math.min(...fronts.map((k) => k.u)) / 300;
+			}
+			cands.push({
+				px,
+				py,
+				ax,
+				ay,
+				nx,
+				ny,
+				d,
+				fixed,
+				score: Math.min(far, 4.5) + (backed ? .4 : 0) - Math.abs(d - 3e3) / 2500 + onRug * 2 - tableOff
+			});
+			break;
+		}
+	};
+	const planTv = mine.find((it) => it.kind === "tv" || it.kind === "builtin" && it.variant === "floatTv");
+	if (planTv) {
+		const r = planTv.rot / DEG;
+		tryAt(planTv.x, planTv.y, Math.cos(r), Math.sin(r), -Math.sin(r), Math.cos(r), true);
+	} else for (let i = 0; i < poly.length; i++) {
+		const a = poly[i], b = poly[(i + 1) % poly.length];
+		const L = Math.hypot(b.x - a.x, b.y - a.y);
+		if (L < 2e3) continue;
+		const ux = (b.x - a.x) / L, uy = (b.y - a.y) / L;
+		if (Math.abs(ux) > .02 && Math.abs(uy) > .02) continue;
+		let ax = ux, ay = uy;
+		const mid = {
+			x: (a.x + b.x) / 2,
+			y: (a.y + b.y) / 2
+		};
+		if (!pointInPolygon({
+			x: mid.x - uy * 150,
+			y: mid.y + ux * 150
+		}, poly)) {
+			ax = -ux;
+			ay = -uy;
+		}
+		const nx = -ay, ny = ax;
+		const cover = [];
+		const blocked = [];
+		const tOf = (p) => (p.x - a.x) * ux + (p.y - a.y) * uy;
+		for (const w of f.walls) {
+			const wl = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+			if (Math.abs(((w.b.x - w.a.x) * uy - (w.b.y - w.a.y) * ux) / wl) > .05) continue;
+			if (Math.abs((w.a.x - a.x) * -uy + (w.a.y - a.y) * ux) > 300) continue;
+			const wx = (w.b.x - w.a.x) / wl, wy = (w.b.y - w.a.y) / wl;
+			for (const o of f.openings) {
+				if (o.wallId !== w.id) continue;
+				const t0 = tOf({
+					x: w.a.x + wx * o.t0,
+					y: w.a.y + wy * o.t0
+				}), t1 = tOf({
+					x: w.a.x + wx * o.t1,
+					y: w.a.y + wy * o.t1
+				});
+				blocked.push([Math.min(t0, t1) - 100, Math.max(t0, t1) + 100]);
+			}
+			if (w.topMm != null && w.topMm < 1500 && !w.exterior) continue;
+			const t0 = tOf(w.a), t1 = tOf(w.b);
+			cover.push([Math.min(t0, t1), Math.max(t0, t1)]);
+		}
+		const walls = mergeIntervals(cover, 150).map(([s0, s1]) => [Math.max(0, s0), Math.min(L, s1)]).filter(([s0, s1]) => s1 - s0 >= 2e3);
+		for (const seg of walls) for (const [t0, t1] of subtractIntervals(seg, mergeIntervals(blocked, 0))) {
+			if (t1 - t0 < 2e3) continue;
+			for (let t = t0 + 1e3; t <= t1 - 1e3 + 1; t += 250) {
+				const px = a.x + ux * t + nx * 80, py = a.y + uy * t + ny * 80;
+				const tr = faultsAt({
+					id: "?",
+					kind: "tv",
+					x: Math.round(px),
+					y: Math.round(py),
+					rot: Math.round(Math.atan2(ay, ax) * DEG),
+					roomId: ctx.room.id,
+					w: 1.8
+				}, env);
+				if (tr && !faultsOk(tr)) continue;
+				tryAt(px, py, ax, ay, nx, ny, false);
+			}
+		}
+	}
+	cands.sort((p, q) => q.score - p.score);
+	for (const c of cands.slice(0, 6)) {
+		const s0 = snapOf(env);
+		const seq0 = itemSeq;
+		const tf = new Frame(ctx.mb, V(c.px * MM$1, ctx.y, c.py * MM$1), V(c.ax, 0, c.ay), V(c.nx, 0, c.ny));
+		const back = new Frame(ctx.mb, tf.point(0, (c.d + 900) * MM$1, 0), tf.along.clone().negate(), tf.inward.clone().negate());
+		if ((c.fixed || place("tv", tf, 0, 0, env, { w: 1.8 })) && place("sofa", back, 0, 0, env, { w: SOFA_W })) {
+			if (c.d >= 2400 && !tables.length) place("coffeeTable", back, 0, 1.65, env);
+			ctx.lights.push({
+				pos: tf.point(0, c.d * MM$1 / 2, env.ceilingY - .02),
+				kind: "ceiling",
+				roomId: ctx.room.id
+			});
+			return true;
+		}
+		restoreTo(env, s0);
+		itemSeq = seq0;
+	}
+	return false;
+}
+function layoutLDKMain(ctx, model, f) {
 	const { R } = ctx;
 	const W = R.maxX - R.minX;
 	const D = R.maxZ - R.minZ;
@@ -48519,9 +48769,10 @@ function layoutLDK(ctx, model, f) {
 	}
 	const hasLiving = (livStartPlan != null ? total - livStartPlan : total - kDepth - dDepth) >= 2.4 && ctx.room.type !== "dining" && ctx.room.type !== "kitchen";
 	if (!ctx.planKitchen && (klen < 1.8 || total < 2)) return;
-	const kitchenElsewhere = ctx.room.type !== "ldk" && ctx.room.type !== "kitchen" && model.floors.some((fl) => fl.rooms.some((r) => r !== ctx.room && (r.type === "ldk" || r.type === "kitchen")));
+	const isDK = (r) => r.type === "dining" && /K|キッチン|台所/i.test(r.name.normalize("NFKC"));
+	const kitchenElsewhere = ctx.room.type !== "ldk" && ctx.room.type !== "kitchen" && model.floors.some((fl) => fl.rooms.some((r) => r !== ctx.room && (r.type === "ldk" || r.type === "kitchen" || isDK(r))));
 	if (!ctx.has.has("kitchen") && !kitchenElsewhere) place("kitchen", kf, 0, 0, ctx.env, { len: +klen.toFixed(2) });
-	const diningElsewhere = ctx.room.type === "living" && /リビング側/.test(ctx.room.name) && f.rooms.some((r) => r !== ctx.room && r.type === "ldk");
+	const diningElsewhere = ctx.room.type === "living" && (/リビング側/.test(ctx.room.name) && f.rooms.some((r) => r !== ctx.room && r.type === "ldk") || !off("SECOND_LIVING") && model.floors.some((fl) => fl.rooms.some((r) => r !== ctx.room && (r.type === "ldk" || r.type === "dining"))));
 	let joinedFar = null;
 	if (!ctx.has.has("dining") && !diningElsewhere) {
 		const kit = ctx.planKitchen ?? currentItems?.find((it) => it.kind === "kitchen" && it.roomId === ctx.room.id);
@@ -48545,11 +48796,18 @@ function layoutLDK(ctx, model, f) {
 	const endSide = opposite[kSide];
 	const { f: ef, len: elen } = sideFrame(ctx, endSide);
 	const tvU = findSpot(ctx, endSide, 2, elen, 0);
+	const s0 = snapOf(ctx.env);
+	const seq0 = itemSeq;
+	const undo = () => {
+		if (off("LIVING_FREE")) return;
+		restoreTo(ctx.env, s0);
+		itemSeq = seq0;
+	};
 	if (tvU != null && livDepth >= 3.2) {
 		place("tv", ef, tvU, .02, ctx.env, { w: 1.8 });
 		const sofaV = Math.min(livDepth - 1, 3);
 		place("coffeeTable", ef, tvU, 1.2, ctx.env);
-		place("sofa", new Frame(ctx.mb, ef.point(tvU, sofaV + .9, 0), ef.along.clone().negate(), ef.inward.clone().negate()), 0, 0, ctx.env, { w: 2.1 });
+		if (!place("sofa", new Frame(ctx.mb, ef.point(tvU, sofaV + .9, 0), ef.along.clone().negate(), ef.inward.clone().negate()), 0, 0, ctx.env, { w: 2.1 })) return undo();
 		placePot(ef, -elen / 2 + .35, .35, ctx.env, 1);
 		ctx.lights.push({
 			pos: ef.point(tvU, livDepth / 2, ceilingY - .02),
@@ -48574,7 +48832,7 @@ function layoutLDK(ctx, model, f) {
 	const across = tvSide === "n" || tvSide === "s" ? D : W;
 	const sofaV = Math.min(across - 1, 2.8);
 	place("coffeeTable", tf, tvU2, 1.25, ctx.env);
-	place("sofa", new Frame(ctx.mb, tf.point(tvU2, sofaV + .9, 0), tf.along.clone().negate(), tf.inward.clone().negate()), 0, 0, ctx.env, { w: 2.1 });
+	if (!place("sofa", new Frame(ctx.mb, tf.point(tvU2, sofaV + .9, 0), tf.along.clone().negate(), tf.inward.clone().negate()), 0, 0, ctx.env, { w: 2.1 })) return undo();
 	ctx.lights.push({
 		pos: tf.point(tvU2, across / 2, ceilingY - .02),
 		kind: "ceiling",
@@ -48890,30 +49148,38 @@ function layoutBedroom(ctx, big) {
 			const { f, len } = sideFrame(ctx, s);
 			const depth = s === "n" || s === "s" ? D : W;
 			if (depth < 2.5) continue;
-			const u = findSpot(ctx, s, withStands ? bw + 1 : bw + .1, len, 0);
-			if (u == null) continue;
-			const uf = fitAlong("bed", f, u, .02, ctx.env, { w: bw });
-			if (uf == null) {
-				const ud = fallback ? null : fitAlong("bed", f, u, .02, ctx.env, { w: bw }, { doors: false });
-				if (ud != null) fallback = {
+			const corner = !big && !off("BED_CORNER") && ctx.env.floor ? cornerSign(ctx, ctx.env.floor, f) * (len / 2) : 0;
+			for (const pref of corner ? [
+				corner,
+				-corner,
+				0
+			] : [0]) {
+				const u = findSpot(ctx, s, withStands ? bw + 1 : bw + .1, len, pref);
+				if (u == null) continue;
+				const uf = fitAlong("bed", f, u, .02, ctx.env, { w: bw });
+				if (uf == null) {
+					const ud = fallback || pref ? null : fitAlong("bed", f, u, .02, ctx.env, { w: bw }, { doors: false });
+					if (ud != null) fallback = {
+						s,
+						f,
+						len,
+						u: ud,
+						depth,
+						withStands
+					};
+					continue;
+				}
+				placed = {
 					s,
 					f,
 					len,
-					u: ud,
+					u: uf,
 					depth,
 					withStands
 				};
-				continue;
+				break;
 			}
-			placed = {
-				s,
-				f,
-				len,
-				u: uf,
-				depth,
-				withStands
-			};
-			break;
+			if (placed) break;
 		}
 		if (placed) break;
 	}
@@ -48934,10 +49200,27 @@ function layoutBedroom(ctx, big) {
 		} else {
 			const { f: of, len: olen } = sideFrame(ctx, opposite[s]);
 			const du = findSpot(ctx, opposite[s], 1.2, olen, olen / 4);
-			if (du != null && depth > 3.4) place("cabinet", of, du, .02, ctx.env);
+			if (off("BED_NO_CHEST") && du != null && depth > 3.4) place("cabinet", of, du, .02, ctx.env);
 		}
 		return;
 	}
+}
+/** 壁沿いの枠 fr で、部屋の戸（戸・引戸・開口）から遠い方の端の向き（+1 = along の向き、−1 = 逆）。戸が無ければ −1 */
+function cornerSign(ctx, f, fr) {
+	const { R } = ctx;
+	let sum = 0;
+	for (const o of f.openings) {
+		if (o.kind === "window" || o.kind === "shutter") continue;
+		const wl = f.walls.find((w) => w.id === o.wallId);
+		if (!wl) continue;
+		const L = Math.hypot(wl.b.x - wl.a.x, wl.b.y - wl.a.y) || 1;
+		const tm = (o.t0 + o.t1) / 2;
+		const mx = (wl.a.x + (wl.b.x - wl.a.x) * tm / L) * MM$1;
+		const mz = (wl.a.y + (wl.b.y - wl.a.y) * tm / L) * MM$1;
+		if (mx < R.minX - .4 || mx > R.maxX + .4 || mz < R.minZ - .4 || mz > R.maxZ + .4) continue;
+		sum += V(mx, fr.origin.y, mz).sub(fr.origin).dot(fr.along);
+	}
+	return sum < -.05 ? 1 : -1;
 }
 /** 部屋の内側の矩形の辺のうち、通り口（戸・引戸・開口）がある辺と、その区間の中心（辺の u 座標）。無ければ null */
 function doorSideOf(ctx, f) {

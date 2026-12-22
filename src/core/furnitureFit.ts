@@ -3,7 +3,7 @@
  *
  * 数えるもの:
  *  - out: 家具の外形が、置いた部屋の壁の面より外へ出ている（壁にめり込む・外壁の外に浮く）
- *  - overlap: 家具どうしが重なる（ソファの上にベッド、食卓がキッチンに食い込む）
+ *  - overlap: 家具どうしが重なる（ソファの上にベッド、食卓がキッチンに食い込む）。自動で置いた家具は、階段の範囲に掛かるのも数える
  *  - door: 戸の前（開き戸の板が回る所・引戸の通り口の前）をふさぐ
  *
  * 外形は家具の平面の外形（scene/furniture.ts の furnitureDims）を向きどおりに回した長方形。
@@ -175,13 +175,20 @@ export function doorZones(f: Floor, o: Opening): Vec2[][] {
   return [quad(1, 350), quad(-1, 350)];
 }
 
+const stairRect = (st: { minX: number; minY: number; maxX: number; maxY: number }): Vec2[] => [
+  { x: st.minX, y: st.minY },
+  { x: st.maxX, y: st.minY },
+  { x: st.maxX, y: st.maxY },
+  { x: st.minX, y: st.maxY },
+];
+
 /** 家具 1 つの崩れ（置く前の確かめ）。others = 同じ階にすでに置いた家具 */
 export function itemFaults(
   it: FurnitureItem,
   f: Floor,
   others: FurnitureItem[],
   dims: DimsFn,
-  o: { room?: Room | null; doors?: boolean } = {},
+  o: { room?: Room | null; doors?: boolean; stairs?: boolean } = {},
 ): { out: number; overlap: number; door: number; overlapWith?: string; doorId?: string } {
   const res: { out: number; overlap: number; door: number; overlapWith?: string; doorId?: string } = { out: 0, overlap: 0, door: 0 };
   if (FIT_SKIP.has(it.kind)) return res;
@@ -196,6 +203,15 @@ export function itemFaults(
       res.overlapWith = x.id;
     }
   }
+  // 階段の範囲（自動で置く家具だけ。図面の階段下の収納・トイレは図面どおり）
+  if (o.stairs)
+    for (const st of f.stairs ?? []) {
+      const a = partsOverlap(c, [stairRect(st)]) / 1e6;
+      if (a > res.overlap) {
+        res.overlap = a;
+        res.overlapWith = `stairs:${st.id}`;
+      }
+    }
   if (o.doors !== false && !DOOR_SKIP.has(it.kind))
     for (const op of f.openings)
       for (const z of doorZones(f, op)) {
@@ -235,7 +251,7 @@ export function furnitureFaults(floors: Floor[], items: Map<number, FurnitureIte
     for (let i = 0; i < its.length; i++) {
       const it = its[i];
       // 重なりは、後に置いた方で 1 回だけ数える
-      const r = itemFaults(it, f, its.slice(0, i), dims);
+      const r = itemFaults(it, f, its.slice(0, i), dims, { stairs: auto(it) });
       const base = { level: f.level, itemId: it.id, itemKind: it.kind, roomId: it.roomId, auto: auto(it) };
       if (r.out > 0) out.push({ ...base, kind: 'out', amount: Math.round(r.out) });
       if (r.overlap > OVERLAP_TOL) out.push({ ...base, kind: 'overlap', amount: +r.overlap.toFixed(2), other: r.overlapWith });

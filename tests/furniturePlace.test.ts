@@ -3,13 +3,13 @@
 //  図面の洗面台・洗濯機とは別にもう 1 組を足さない、浴槽で浴室の戸をふさがない、本棚・収納を黒い無地の箱にしない、
 //  ホームエレベーター（EV）を空き部屋にしない
 import { afterEach, describe, expect, it } from 'vitest';
-import { buildFurniture, furnitureDims, furnitureFootprint, setModelsAvailable } from '../src/scene/furniture';
+import { buildFurniture, furnitureCheck, furnitureDims, furnitureFootprint, setModelsAvailable } from '../src/scene/furniture';
 import { doorZones, furnitureFaults, isElevatorRoom, itemCorners, overlapArea } from '../src/core/furnitureFit';
 import type { BuildingModel, Floor, FurnitureItem, Opening, Room, Vec2, Wall } from '../src/core/types';
 
 setModelsAvailable(false);
 const g = globalThis as Record<string, unknown>;
-const FLAGS = ['FURN_FIT', 'WASH_DEDUP', 'SMALL_WASHITSU', 'BATH_DOOR', 'KITCHEN_SIDE_NEAR', 'EV_CAR', 'FURN_LOOK'];
+const FLAGS = ['FURN_FIT', 'WASH_DEDUP', 'SMALL_WASHITSU', 'BATH_DOOR', 'KITCHEN_SIDE_NEAR', 'EV_CAR', 'FURN_LOOK', 'LIVING_FREE', 'LIVING_SIDE_TABLE', 'SECOND_LIVING', 'BED_CORNER', 'BED_NO_CHEST'];
 afterEach(() => {
   for (const k of FLAGS) delete g[`__NO_${k}`];
 });
@@ -34,7 +34,7 @@ const floor = (level: number, rooms: Room[], walls: Wall[], openings: Opening[] 
   ({ level, height: 2900, ceilingHeight: 2400, elevation: 500 + (level - 1) * 2900, outline: [], rooms, walls, openings, stairs: [], planItems }) as unknown as Floor;
 const house = (...floors: Floor[]): BuildingModel => ({ floors, northAngleDeg: 0 }) as unknown as BuildingModel;
 const itemsOf = (m: BuildingModel) => [...buildFurniture(m).items.values()].flat();
-const faultsOf = (m: BuildingModel) => furnitureFaults(m.floors, buildFurniture(m).items, furnitureFootprint);
+const faultsOf = (m: BuildingModel) => furnitureCheck(m);
 
 describe('家具の外形と戸の前（furnitureFit）', () => {
   it('外形は向きどおりに回した長方形、重なりの面積が出る', () => {
@@ -170,6 +170,7 @@ describe('図面のキッチンの向きが逆に読めていても、居間を�
   });
   it('決まりを切ると、ソファが無い（以前の形）', () => {
     g.__NO_KITCHEN_SIDE_NEAR = true;
+    g.__NO_LIVING_FREE = true;
     expect(itemsOf(m()).some((i) => i.kind === 'sofa')).toBe(false);
   });
 });
@@ -205,5 +206,139 @@ describe('ホームエレベーター', () => {
   it('決まりを切ると、空き部屋のまま（以前の形）', () => {
     g.__NO_EV_CAR = true;
     expect(buildFurniture(house(ev(1))).mb.has('f.steelWhite')).toBe(false);
+  });
+});
+
+describe('矩形に K → D → L が並ばない LDK・居間にも、壁を探して居間を作る', () => {
+  // 分かれた LDK: キッチン側（西 3,640 × 5,460）とリビング側（東 5,005 × 4,550）。境は壁なし。
+  // リビング側の真ん中に「食卓」と読めた卓（実物はソファの前のローテーブル）
+  const m = () =>
+    house(
+      floor(
+        1,
+        [room('k', 'ＬＤＫ（キッチン側）', 'ldk', rect(0, 0, 3640, 5460)), room('l', 'ＬＤＫ（リビング側）', 'living', rect(3640, 0, 8645, 4550))],
+        [
+          wall('n', { x: 0, y: 0 }, { x: 8645, y: 0 }),
+          wall('e', { x: 8645, y: 0 }, { x: 8645, y: 4550 }),
+          wall('s1', { x: 8645, y: 4550 }, { x: 3640, y: 4550 }),
+          wall('s2', { x: 3640, y: 4550 }, { x: 3640, y: 5460 }),
+          wall('s3', { x: 3640, y: 5460 }, { x: 0, y: 5460 }),
+          wall('w', { x: 0, y: 5460 }, { x: 0, y: 0 }),
+        ],
+        [],
+        [{ id: 'pd', kind: 'dining', x: 6600, y: 2275, rot: 90, roomId: 'l', w: 1.2 }],
+      ),
+    );
+  const living = (its: FurnitureItem[]) => its.filter((i) => i.roomId === 'l');
+  it('リビング側の「食卓」はローテーブルにして、テレビの壁とその正面のソファを置く', () => {
+    const its = living(itemsOf(m()));
+    expect(its.some((i) => i.kind === 'dining')).toBe(false);
+    expect(its.some((i) => i.kind === 'coffeeTable')).toBe(true);
+    const sofa = its.find((i) => i.kind === 'sofa');
+    const tv = its.find((i) => i.kind === 'tv');
+    expect(sofa && tv).toBeTruthy();
+    // ソファはテレビを向く（向きが 180° 違い、同じ線の上）
+    expect((((sofa!.rot - tv!.rot) % 360) + 360) % 360).toBe(180);
+    const along = tv!.rot % 180 === 0 ? Math.abs(sofa!.x - tv!.x) : Math.abs(sofa!.y - tv!.y);
+    expect(along).toBeLessThan(60);
+    // ローテーブルはソファとテレビの間
+    const tb = its.find((i) => i.kind === 'coffeeTable')!;
+    const mid = (p: number, q: number, v: number) => v > Math.min(p, q) && v < Math.max(p, q);
+    expect(tv!.rot % 180 === 0 ? mid(sofa!.y, tv!.y, tb.y) : mid(sofa!.x, tv!.x, tb.x)).toBe(true);
+    expect(faultsOf(m()).filter((x) => x.roomId === 'l')).toEqual([]);
+  });
+  it('決まりを切ると、リビング側に食卓が残る／ソファが無い（以前の形）', () => {
+    g.__NO_LIVING_SIDE_TABLE = true;
+    expect(living(itemsOf(m())).some((i) => i.kind === 'dining')).toBe(true);
+    delete g.__NO_LIVING_SIDE_TABLE;
+    g.__NO_LIVING_FREE = true;
+    expect(living(itemsOf(m())).some((i) => i.kind === 'sofa')).toBe(false);
+  });
+  it('ソファが置けないときに、テレビとローテーブルだけを残さない', () => {
+    // 3,640 × 3,640（8 帖）の居間: テレビからソファまでの距離が取れない
+    const small = house(floor(1, [room('l', 'リビング', 'living', rect(0, 0, 3640, 3640)), room('k', 'ＬＤＫ', 'ldk', rect(3640, 0, 9100, 3640))], [...box('l', 0, 0, 3640, 3640), ...box('k', 3640, 0, 9100, 3640)]));
+    const its = itemsOf(small).filter((i) => i.roomId === 'l');
+    if (!its.some((i) => i.kind === 'sofa')) expect(its.some((i) => i.kind === 'tv' || i.kind === 'coffeeTable')).toBe(false);
+  });
+});
+
+describe('自動の家具を階段の範囲に置かない', () => {
+  // 寝室 3,640 角。北の壁沿いに階段（3,640 × 1,000）
+  const f = () => {
+    const fl = floor(1, [room('r', '寝室', 'bedroom', rect(0, 0, 3640, 3640))], box('r', 0, 0, 3640, 3640));
+    fl.stairs = [{ id: 'S1', minX: 0, minY: 0, maxX: 3640, maxY: 1000, kind: 'straight', entry: 'w', goesUp: true }];
+    return fl;
+  };
+  const at = (id: string): Map<number, FurnitureItem[]> => new Map([[1, [{ id, kind: 'cabinet', x: 1820, y: 80, rot: 0, roomId: 'r' }]]]);
+  it('自動で置いた家具が階段に掛かれば、重なりに数える', () => {
+    const r = furnitureFaults([f()], at('fi1'), furnitureFootprint);
+    expect(r.some((x) => x.kind === 'overlap' && x.other === 'stairs:S1')).toBe(true);
+  });
+  it('図面の階段下の収納は、図面どおり（数えない）', () => {
+    expect(furnitureFaults([f()], at('pj1_1'), furnitureFootprint).filter((x) => x.kind === 'overlap')).toEqual([]);
+  });
+  it('部屋に置く家具は階段を避ける', () => {
+    expect(itemsOf(house(f())).some((i) => i.kind === 'bed')).toBe(true);
+    expect(faultsOf(house(f()))).toEqual([]);
+  });
+});
+
+describe('居間だけの部屋（セカンドリビング・多目的室）に食卓を並べない', () => {
+  // 1 階に LDK、2 階に 4,550 × 3,640（10 帖）の多目的室（type living）
+  const m = () =>
+    house(
+      floor(1, [room('l', 'ＬＤＫ', 'ldk', rect(0, 0, 8190, 4550))], box('l', 0, 0, 8190, 4550)),
+      floor(2, [room('t', '多目的室', 'living', rect(0, 0, 4550, 3640))], box('t', 0, 0, 4550, 3640)),
+    );
+  const upstairs = (its: FurnitureItem[]) => its.filter((i) => i.roomId === 't');
+  it('食卓は置かず、テレビとその正面のソファ', () => {
+    const its = upstairs(itemsOf(m()));
+    expect(its.some((i) => i.kind === 'dining' || i.kind === 'kitchen')).toBe(false);
+    expect(its.some((i) => i.kind === 'sofa')).toBe(true);
+    expect(its.some((i) => i.kind === 'tv')).toBe(true);
+    expect(faultsOf(m())).toEqual([]);
+  });
+  it('決まりを切ると、食卓と椅子が出る（以前の形）', () => {
+    g.__NO_SECOND_LIVING = true;
+    expect(upstairs(itemsOf(m())).some((i) => i.kind === 'dining')).toBe(true);
+  });
+});
+
+describe('寝室', () => {
+  // 子ども室 3,640 × 2,730。南の壁の西寄りに戸
+  const kids = () =>
+    house(
+      floor(1, [room('c', '子供室', 'kids', rect(0, 0, 3640, 2730))], box('c', 0, 0, 3640, 2730), [
+        { id: 'd', wallId: 'cs', kind: 'door', t0: 2700, t1: 3500, sill: 0, height: 2000, swingSide: 1, hingeAtStart: true } as Opening,
+      ]),
+    );
+  it('1 人用のベッドは、戸から遠い隅に寄せる（壁の真ん中に置かない）', () => {
+    const bed = itemsOf(kids()).find((i) => i.kind === 'bed')!;
+    expect(bed).toBeTruthy();
+    // 戸は西寄り（x = 140〜940）。ベッドの外形の東の端が、東の壁から 20cm 以内
+    const xs = itemCorners(bed, furnitureDims).map((p) => p.x);
+    const ys = itemCorners(bed, furnitureDims).map((p) => p.y);
+    const gaps = [Math.min(...xs), 3640 - Math.max(...xs), Math.min(...ys), 2730 - Math.max(...ys)].filter((v) => v < 200);
+    expect(gaps.length).toBeGreaterThanOrEqual(2);
+    expect(faultsOf(kids())).toEqual([]);
+  });
+  it('決まりを切ると、壁の真ん中（以前の形）', () => {
+    g.__NO_BED_CORNER = true;
+    const bed = itemsOf(kids()).find((i) => i.kind === 'bed')!;
+    const xs = itemCorners(bed, furnitureDims).map((p) => p.x);
+    const ys = itemCorners(bed, furnitureDims).map((p) => p.y);
+    const gaps = [Math.min(...xs), 3640 - Math.max(...xs), Math.min(...ys), 2730 - Math.max(...ys)].filter((v) => v < 200);
+    expect(gaps.length).toBe(1);
+  });
+  // 主寝室 4,550 × 3,640
+  const main = () => house(floor(1, [room('b', '主寝室', 'bedroom', rect(0, 0, 4550, 3640))], box('b', 0, 0, 4550, 3640)));
+  it('主寝室はベッドと枕元の台だけ（収納の箱を足さない）', () => {
+    const kinds = itemsOf(main()).map((i) => i.kind);
+    expect(kinds).toContain('bed');
+    expect(kinds).not.toContain('cabinet');
+  });
+  it('決まりを切ると、向かいの壁にチェスト（以前の形）', () => {
+    g.__NO_BED_NO_CHEST = true;
+    expect(itemsOf(main()).map((i) => i.kind)).toContain('cabinet');
   });
 });

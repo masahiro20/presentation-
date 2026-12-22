@@ -730,7 +730,7 @@ body.cinema .main { grid-template-columns: 1fr; }
 .sun-src-notes:empty { display: none; }
 .sun-src-notes .src { color: var(--ink2); }
 .sun-diagram-opts .check { font-size: 14px; margin: 2px 0 6px; }
-/* 日照: 想定の家（未建築の隣家）のブロック・一覧・クリックで開く編集の案内（名前は sunpl- で分ける） */
+/* 日照: 想定の家（未建築の隣家）のブロック・一覧（名前は sunpl- で分ける） */
 .sunpl-block { margin: 12px 0 6px; padding: 10px 10px 6px; border: 1px solid #d6e1ee; border-radius: 10px; background: #f6f9fd; }
 .sunpl-title { font-size: 14.5px; font-weight: 600; color: var(--ink); margin-bottom: 4px; }
 .sunpl-block .field { margin: 6px 0; }
@@ -752,14 +752,6 @@ body.cinema .main { grid-template-columns: 1fr; }
 .sunpl-row-name .hint { margin-top: 1px; }
 .sunpl-row-acts { display: flex; gap: 4px; flex: none; }
 .sunpl-row-acts .btn.sm { padding: 3px 8px; font-size: 14px; }
-.sunpl-pop { width: 300px; max-width: 300px; box-sizing: border-box; }
-.sunpl-pop .field { margin: 5px 0 0; }
-.sunpl-pop .field-label { font-size: 14px; margin-bottom: 2px; }
-.sunpl-pop .field input[type=text], .sunpl-pop .field input[type=number], .sunpl-pop .field select { width: 100%; box-sizing: border-box; border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; font-size: 14px; background: #fff; }
-.sunpl-pop .field input:disabled { background: #f3f1ec; color: var(--ink3); }
-.sunpl-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
-.sunpl-pop .row { margin-top: 8px; }
-.sunpl-pop .row .btn.sm { padding: 4px 9px; }
 .acc-tag { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 9px; font-size: 12.5px; line-height: 1.5; background: #eee; color: #444; }
 .acc-tag.acc-confirmed { background: #d9f0dc; color: #1d5b2a; }
 .acc-tag.acc-measured { background: #e3eefb; color: #1f4a80; }

@@ -600,6 +600,12 @@ export interface LoadTerrainResult {
   horizon: boolean;
 }
 
+/** 想定の家 1 棟の控え（取り消し用） */
+export interface PlannedSnapshot {
+  house: PlannedHouse;
+  hide: HideRecord | null;
+}
+
 export class SunContext {
   readonly group = new THREE.Group();
   private aerial = new THREE.Group();
@@ -901,6 +907,11 @@ export class SunContext {
   private streetsSeq = 0;
   /** 街路の読み込み済みの内訳（説明文・案内用） */
   streetCounts: { roads: number; greens: number; trees: number } | null = null;
+
+  /** 道路の中心線（東・北 m）。建物の向きを道路にそろえるときに使う */
+  roadLines(): EN[][] {
+    return this.streetsData?.roads.map((r) => r.pts) ?? [];
+  }
 
   hasStreets(): boolean {
     return !!this.streetsData;
@@ -1296,8 +1307,73 @@ export class SunContext {
     return gone.length;
   }
 
+  /** 想定の家の控え（取り消し用。隠している記録も含む） */
+  plannedSnapshot(): PlannedSnapshot[] {
+    return this.plannedList().map((b) => ({ house: structuredClone(b.planned), hide: b.hidden ? structuredClone(this.hideRecord(this.keyOf(b)) ?? LEGACY_HIDE_RECORD) : null }));
+  }
+
+  /** 控えのとおりに戻す（番号 = キーも同じ。ほかの建物には触らない） */
+  restorePlanned(list: readonly PlannedSnapshot[]): void {
+    for (const b of this.state.neighbors) if (b.planned) this.forgetKey(this.keyOf(b), false);
+    const back = list.map(({ house, hide }) => {
+      const b: NeighborBuilding = { ring: [], height: 0, source: 'manual', id: house.id };
+      this.applyPlanned(b, structuredClone(house));
+      if (hide) {
+        const k = this.keyOf(b);
+        b.hidden = true;
+        this.edits.hidden.add(k);
+        this.edits.hideInfo.set(k, structuredClone(hide));
+      }
+      return b;
+    });
+    this.state.neighbors = [...this.state.neighbors.filter((b) => !b.planned), ...back];
+    const keys = new Set(back.map((b) => this.keyOf(b)));
+    for (const k of [...this.highlightKeys]) if (k.startsWith('manual:planned-') && !keys.has(k)) this.highlightKeys.delete(k);
+    this.buildNeighbors();
+  }
+
+  /**
+   * 建物を実際の敷地で東へ de・北へ dn 動かした（site は動かした後の建設地）。読み込んである周辺（写真・地形・隣家・道路・想定の家）を
+   * 通信なしでその分ずらす。建物は図面のまま動かないので、周辺の座標（建物の中心からの東・北）が −de, −dn になる
+   */
+  moveBuilding(de: number, dn: number, site: SiteLocation): void {
+    // 建物のキーは取得した地点から測るので、ずらす前に決めておく（直した高さ・隠した記録が外れない）
+    for (const b of this.state.neighbors) this.keyOf(b);
+    // 進行中の取得は前の位置のもの: 結果を捨てる
+    this.loadSeq++;
+    this.terrainSeq++;
+    this.streetsSeq++;
+    this.state.site = site;
+    const mv = (p: EN): EN => ({ e: p.e - de, n: p.n - dn });
+    for (const b of this.state.neighbors) {
+      if (b.planned) {
+        const p = this.currentPlanned(b as PlannedBuilding);
+        b.planned = { ...p, ce: p.ce - de, cn: p.cn - dn };
+      }
+      b.ring = b.ring.map(mv);
+      if (b.holes) b.holes = b.holes.map((r) => r.map(mv));
+    }
+    const at = siteLatLon(site);
+    if (this.neighborsOrigin) this.neighborsOrigin = at;
+    const box = <T extends { west: number; east: number; south: number; north: number }>(g: T): T => ({ ...g, west: g.west - de, east: g.east - de, south: g.south - dn, north: g.north - dn });
+    if (this.aerialInfo) {
+      this.aerialInfo = box(this.aerialInfo);
+      this.placeAerial();
+    }
+    if (this.terrain) {
+      this.terrain = { ...this.terrain, grid: box(this.terrain.grid), origin: at };
+      this.reflattenTerrain();
+    }
+    if (this.streetsData) {
+      const d = this.streetsData;
+      this.streetsData = { roads: d.roads.map((r) => ({ ...r, pts: r.pts.map(mv) })), greens: d.greens.map((g) => ({ ...g, ring: g.ring.map(mv) })), trees: d.trees.map((t) => ({ ...t, ...mv(t) })) };
+    }
+    this.buildNeighbors();
+    this.rebuildStreets();
+  }
+
   /** キーの記録（隠す・高さ・外形・選択）を消す */
-  private forgetKey(key: string) {
+  private forgetKey(key: string, unselect = true) {
     this.edits.hidden.delete(key);
     this.edits.hideInfo.delete(key);
     this.edits.heights.delete(key);
@@ -1305,6 +1381,7 @@ export class SunContext {
     this.edits.confirmed.delete(key);
     this.edits.footprints.delete(key);
     this.edits.keepVisible.delete(key);
+    if (!unselect) return;
     this.highlightKeys.delete(key);
     if (this.previewKey === key) this.previewKey = null;
   }
@@ -1677,20 +1754,16 @@ export class SunContext {
     return this.viewer.state!.meta.bbox.getCenter(new THREE.Vector3()).setY(0);
   }
 
-  async loadAerial(kind: 'photo' | 'map' = 'photo') {
-    const { lat, lon } = siteLatLon(this.state.site);
-    // 地形を出すときは地形の端（±TERRAIN_RADIUS_M）まで写真を貼るので広く取る
-    const radius = this.state.showTerrain ? TERRAIN_AERIAL_RADIUS_M : 220;
-    const img = await fetchAerial(lat, lon, radius, kind === 'photo' ? 18 : 17, kind);
+  /** 読み込んだ航空写真を、今の向き・位置で地面に置く（取り直さない） */
+  placeAerial() {
+    const ai = this.aerialInfo;
+    if (!ai) return;
     clearGroup(this.aerial);
-    const tex = new THREE.CanvasTexture(img.canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = 8;
     const geo = new THREE.BufferGeometry();
-    const nw = this.toWorld(img.west, img.north, -0.03);
-    const ne = this.toWorld(img.east, img.north, -0.03);
-    const se = this.toWorld(img.east, img.south, -0.03);
-    const sw = this.toWorld(img.west, img.south, -0.03);
+    const nw = this.toWorld(ai.west, ai.north, -0.03);
+    const ne = this.toWorld(ai.east, ai.north, -0.03);
+    const se = this.toWorld(ai.east, ai.south, -0.03);
+    const sw = this.toWorld(ai.west, ai.south, -0.03);
     geo.setAttribute('position', new THREE.Float32BufferAttribute([...sw.toArray(), ...se.toArray(), ...ne.toArray(), ...sw.toArray(), ...ne.toArray(), ...nw.toArray()], 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 1], 2));
     geo.computeVertexNormals();
@@ -1698,18 +1771,32 @@ export class SunContext {
     const n = geo.getAttribute('normal');
     for (let i = 0; i < n.count; i++) n.setXYZ(i, 0, 1, 0);
     // 写真は撮影時の光を含むので、こちらの太陽で照らすと白く飛ぶ。少し暗い倍率で受ける（外観の光の配分に合わせた値）
-    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: tex, color: new THREE.Color().setScalar(0.74), roughness: 0.95, side: THREE.DoubleSide }));
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: ai.tex, color: new THREE.Color().setScalar(0.74), roughness: 0.95, side: THREE.DoubleSide }));
     mesh.receiveShadow = true;
     mesh.name = 'aerial';
     this.aerial.add(mesh);
+  }
+
+  async loadAerial(kind: 'photo' | 'map' = 'photo'): Promise<string> {
+    const { lat, lon } = siteLatLon(this.state.site);
+    // 地形を出すときは地形の端（±TERRAIN_RADIUS_M）まで写真を貼るので広く取る
+    const radius = this.state.showTerrain ? TERRAIN_AERIAL_RADIUS_M : 220;
+    const img = await fetchAerial(lat, lon, radius, kind === 'photo' ? 18 : 17, kind);
+    // 待っている間に建物を動かした: 古い位置の写真は使わず、今の位置で取り直す
+    const now = siteLatLon(this.state.site);
+    if (Math.abs(now.lat - lat) > 1e-9 || Math.abs(now.lon - lon) > 1e-9) return this.loadAerial(kind);
+    const tex = new THREE.CanvasTexture(img.canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
     this.state.aerialLoaded = true;
     this.aerialInfo = { west: img.west, east: img.east, south: img.south, north: img.north, tex };
+    this.placeAerial();
     this.aerialAttribution = img.attribution ?? '';
     // 地形の面にも貼り直す
     if (this.terrain) this.rebuildTerrain();
     this.buildNeighbors();
     this.applyVisibility();
-    return img.attribution;
+    return this.aerialAttribution;
   }
 
   /**

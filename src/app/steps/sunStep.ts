@@ -19,7 +19,9 @@ import { sunPosition, sunDirectionWorld, localDate, sunriseSunset, formatHM, key
 import { analyzeRooms, buildOccluder, disposeOccluder, groundSunHours, heatmapMesh, shadowDiagram, sunSamplesForDay, SHADOW_REGULATION_PRESETS, SHADOW_REGION_HOURS, shadowRegulationPreset, type ShadowDiagramOptions, type ShadowDiagramSummary, type SunDay } from '../../sun/analysis';
 import { horizonFromGrid } from '../../sunstudy/terrain';
 import { sunHighlights, sunTimelineSvg, type SeasonResult } from '../../sun/report';
-import { clearGroup } from '../../scene/viewer';
+import { clearGroup, type Viewer } from '../../scene/viewer';
+import { SunPlace, type LotStore } from './sunPlace';
+import type { PlaceShape } from '../place/housePlacer';
 import { normDeg180 } from '../../sun/align';
 import { externalController, externalSampleY } from '../externalBuilding';
 import { createExternalPanel, twoPointBlock, isClick, type ExternalPanel } from './sunExternal';
@@ -28,8 +30,7 @@ import { pointInPolygon } from '../../core/geometry';
 import { NEIGHBOR_SOURCE_LABEL, appendSvgFootnote, collectDisclosure, disclosureLines, heightKindOf, neighborTitle, neighborWhere, plateauYearLod, type SunDisclosure } from '../sunDisclosure';
 import { ACCURACY_LABEL, accuracyOf, basisSummary } from '../../sun/keyNeighbors';
 import { createRoofEditor } from '../roofEditor';
-import { DEFAULT_PLANNED_PRESET, PITCH_MAX_SUN, PLANNED_DEFAULT_LABEL, PLANNED_LABEL_MAX, PLANNED_PRESETS, ROOF_LABEL, ROOF_TYPES, houseFromPreset, houseInLot, isPlannedPresetId, isRoofType, pitchSun, plannedAxes, plannedPreset, ridgeFromPitch, type PlannedHouse, type PlannedPresetId, type RoofType } from '../../sun/plannedHouse';
-import type { EN } from '../../sun/align';
+import { DEFAULT_PLANNED_PRESET, PLANNED_DEFAULT_LABEL, PLANNED_PRESETS, ROOF_LABEL, houseFromPreset, houseInLot, isPlannedPresetId, plannedPreset, type PlannedHouse, type PlannedPresetId } from '../../sun/plannedHouse';
 import type { PlanSide } from '../../core/types';
 import { GoogleEarthLayer, type EarthFrame, type EarthStatus } from '../../sun/googleEarth';
 import { eraseDrawActive, ringAreaEN, startEraseDraw } from '../../sun/earthEraseDraw';
@@ -60,6 +61,11 @@ const diagramChoice = { regulationId: '', halfHour: false };
 /** 想定の家の選択（置く形・敷地の隣に並べる辺。ステップを出入りしても覚える。sides が null なら既定 = 道路ではない辺） */
 const plannedChoice: { preset: PlannedPresetId; sides: PlanSide[] | null } = { preset: DEFAULT_PLANNED_PRESET, sides: null };
 
+/** 敷地の隣に並べた区画（家のキー → 区画）。ステップを出入りしても残るよう viewer に持つ（家を消すと区画も消える） */
+function plannedLotsOf(v: Viewer): LotStore {
+  return ((v.userData.plannedLots as LotStore | undefined) ?? (v.userData.plannedLots = new Map() as LotStore));
+}
+
 /** Google 実写 3D（日照ステップを離れるときに止める） */
 let cleanupEarth: (() => void) | null = null;
 let cleanupKey: (() => void) | null = null;
@@ -89,6 +95,7 @@ function sunDay(): SunDay {
 }
 
 let cleanupPlace: (() => void) | null = null;
+let reloadTimer = 0;
 /** 周辺建物のクリック（案内・選んで隠す）の後始末 */
 let cleanupNeighborUI: (() => void) | null = null;
 let extPanel: ExternalPanel | null = null;
@@ -242,17 +249,13 @@ export function diagramSummaryText(summary: ShadowDiagramSummary[]): string {
 
 export const PLANNED_BLOCK_TITLE = '想定の家（未建築の隣家）';
 export const PLANNED_MODE_LABEL = '＋ 想定の家を置く';
-export const PLANNED_MODE_ARMED = '航空写真の上で、想定の家を置く所をクリックしてください（続けて置けます。もう一度押すと終了・Esc でも終了）';
-export const PLANNED_MODE_GUIDE = 'クリックした所に、選んだ形の想定の家を計画の建物と平行に置きます（続けて置けます）。置いた家をクリックすると大きさ・向き・高さ・屋根を直せます（選んだ家はドラッグで移動、R / Shift+R で 90° 回転、Delete で削除）';
+export const PLANNED_MODE_ARMED = '置くのをやめる（Esc）';
 export const PLANNED_INCLUDE_LABEL = '想定の建物を含める（影・解析）';
 export const PLANNED_SIDES_BUTTON = '敷地の隣に想定の家';
-export const PLANNED_EDITOR_HINT = '選んだ家はドラッグで移動・R / Shift+R で 90° 回転・Delete で削除・Esc で閉じる';
 export const PLANNED_ENABLED_ON_MSG = '「想定の建物を含める」をオンにしました（置いた家は影・解析に入ります）';
 export const PLANNED_NO_SIDES_MSG = '想定の家を置く側（北側・南側など）を選んでください';
 /** 敷地の隣に並べた区画の破線の色（航空写真の上で見える明るい青） */
 export const PLANNED_LOT_COLOR = '#8cc8ff';
-/** クリックで置ける建物の中心からの距離 (m)（航空写真の範囲 220 m の外・空をクリックしたときは置かない） */
-export const PLANNED_MAX_DIST = 400;
 /** 一覧の見出し */
 export function plannedListTitle(n: number): string {
   return `置いた想定の家（${n} 棟）`;
@@ -412,42 +415,6 @@ export function plannedPresetOption(id: PlannedPresetId): string {
   return `${p.label} ${p.width}×${p.depth} m・高さ ${p.ridgeHeight} m`;
 }
 
-/** プリセットに替える値（位置・向き・名前はそのまま） */
-export function presetPatch(id: PlannedPresetId): Partial<PlannedHouse> {
-  const p = plannedPreset(id);
-  return { width: p.width, depth: p.depth, eaveHeight: p.eaveHeight, ridgeHeight: p.ridgeHeight, roof: p.roof, preset: p.id };
-}
-
-/** 陸屋根から勾配屋根にするときに軒から上げる棟の高さ (m) */
-export const ROOF_RISE: Readonly<Record<RoofType, number>> = { gable: 2.5, hip: 2.0, shed: 2.0, flat: 0 };
-/** 屋根の形を替える値: 棟 = 軒（陸屋根だった家）を勾配屋根にするときは棟を軒 + ROOF_RISE に上げる（そのままでは平らに見える） */
-export function roofPatch(cur: Pick<PlannedHouse, 'eaveHeight' | 'ridgeHeight'>, roof: RoofType): Partial<PlannedHouse> {
-  if (roof !== 'flat' && cur.ridgeHeight <= cur.eaveHeight + 0.05) return { roof, ridgeHeight: cur.eaveHeight + ROOF_RISE[roof] };
-  return { roof };
-}
-
-/** 向きを d 度回す（R = +90 = 上から見て時計回り、Shift+R = −90）。[0, 360) */
-export function rotatedDeg(rot: number, d: number): number {
-  const r = (((rot + d) % 360) + 360) % 360;
-  return r >= 360 - 1e-9 ? 0 : r;
-}
-
-/** 複製: 棟の向き（width の軸）に 幅 + gap だけずらした同じ家（分譲地の並び。id は付けない） */
-export function duplicatePlanned(p: PlannedHouse, gap = 1): Partial<PlannedHouse> {
-  const { u } = plannedAxes(p.rotDeg);
-  const s = p.width + gap;
-  const { id: _id, ...rest } = p;
-  return { ...rest, ce: p.ce + u.e * s, cn: p.cn + u.n * s };
-}
-
-/** 数字の欄の値（全角の数字・空白も読む）。読めなければ null */
-export function parseFieldNumber(text: string): number | null {
-  const t = text.normalize('NFKC').trim();
-  if (!t) return null;
-  const v = Number(t);
-  return Number.isFinite(v) ? v : null;
-}
-
 /** 建設地の位置・向きを変えたときに、待ち受け中の 2 点合わせを中止する案内（指した角の座標はワールドなので古くなる） */
 const TWO_POINT_ABORT_SITE = '位置・向きを変えたので 2 点合わせを中止しました';
 /** 撮影済みの季節比較画像も捨てたときの案内 */
@@ -552,6 +519,7 @@ export const sunStep: Step = {
     cleanupKey?.();
     cleanupKey = null;
     document.querySelectorAll('.sun-side').forEach((e) => e.classList.remove('sun-side'));
+    window.clearTimeout(reloadTimer);
     cleanupPlace?.();
     cleanupPlace = null;
     cleanupNeighborUI?.();
@@ -1014,7 +982,26 @@ export const sunStep: Step = {
     let stopNeighborUI: () => void = () => {};
     // 建設地を新しい地点にする（住所検索の結果・座標の直接指定で共通）: 待ち受け中の 2 点合わせを中止し、前の地点の解析結果を捨て、
     // 航空写真・周辺建物を読み込んで、建物と周りが見渡せる広域の視点へ
+    let moved = 0;
+    let terrainAgain = false;
+    const reloadSoon = (de: number, dn: number) => {
+      moved += Math.hypot(de, dn);
+      if (terrainCurrent) terrainAgain = true;
+      window.clearTimeout(reloadTimer);
+      reloadTimer = window.setTimeout(() => {
+        void (async () => {
+          const far = moved > 30;
+          if ((far && sc.state.terrainLoaded) || terrainAgain) await loadTerrain();
+          if (far && sc.state.aerialLoaded) await loadAerial();
+          if (surroundingsDeps.hasAutoNeighbors()) await loadNeighbors(sc.lastSource, true);
+          moved = 0;
+          terrainAgain = false;
+        })();
+      }, 900);
+    };
     const setSite = async (lat: number, lon: number, address: string) => {
+      plan?.history.clear();
+      window.clearTimeout(reloadTimer);
       extPanel?.cancelTwoPoint(TWO_POINT_ABORT_SITE);
       state.site = { lat, lon, address, offsetE: 0, offsetN: 0 };
       clear(results);
@@ -1099,83 +1086,19 @@ export const sunStep: Step = {
         h('p', { class: 'hint' }, 'Google マップで建設地を右クリックし、いちばん上の数字（35.21058, 136.93831 のような座標）をクリックするとコピーされます。それを上の欄に貼り付けるだけで建設地になります。Google マップの URL や度分秒（35°12′38.1″）でも読めます。'),
       ),
     );
+    /** 建物を実際の敷地で動かす。読み込んである周辺はその場でずらし、範囲の端・重なる建物は手が止まってから黙って読み直す */
     const nudge = (de: number, dn: number) => {
       extPanel?.cancelTwoPoint(TWO_POINT_ABORT_SITE);
       state.site = { ...state.site, offsetE: state.site.offsetE + de, offsetN: state.site.offsetN + dn };
+      for (const r of plannedLotsOf(v).values()) r.lot = r.lot.map((p) => ({ e: p.e - de, n: p.n - dn }));
+      sc.moveBuilding(de, dn, state.site);
+      sc.buildSunPath();
       showLoc();
       invalidateResults();
-      reloadContext();
+      apply(true);
+      reloadSoon(de, dn);
     };
-    /** 微調整の 1 歩（m）と角度（°）。以前は 2 m・2° 固定で、敷地に合わせ込むには粗すぎた */
-    let nudgeStep = 0.5;
-    let rotStep = 1;
-    // ---- 建物をドラッグで動かす（航空写真の上で、建物をつかんで置き直す） ----
-    // 動かすのは site の offset（＝写真・方位のほう）。ドラッグ中は周辺（写真・隣家・道路）のグループをずらして見せ、離したときに確定して取り直す
-    let dragging = false;
-    let dragStart: { world: THREE.Vector3; en: { e: number; n: number } } | null = null;
-    const groundHit = (e: PointerEvent): THREE.Vector3 | null => {
-      const r = canvasEl.getBoundingClientRect();
-      const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-      const hit = sc.pickAerial(ndc);
-      if (hit) return hit;
-      const rc = new THREE.Raycaster();
-      rc.setFromCamera(ndc, v.camera);
-      const p = new THREE.Vector3();
-      return rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), p) ? p : null;
-    };
-    const onDragDown = (e: PointerEvent) => {
-      if (!dragging || e.button !== 0) return;
-      const hit = groundHit(e);
-      if (!hit) return;
-      // 建物の近く（外形から 3 m 以内）をつかんだときだけ
-      const bb = v.state!.meta.bbox;
-      if (hit.x < bb.min.x - 3 || hit.x > bb.max.x + 3 || hit.z < bb.min.z - 3 || hit.z > bb.max.z + 3) return;
-      dragStart = { world: hit.clone(), en: sc.fromWorld(hit) };
-      v.controls.enabled = false;
-      canvasEl.setPointerCapture(e.pointerId);
-      e.stopPropagation();
-    };
-    const onDragMove = (e: PointerEvent) => {
-      if (!dragging || !dragStart) return;
-      const hit = groundHit(e);
-      if (!hit) return;
-      // 建物を hit まで動かす ＝ 周辺のほうを逆に動かして見せる
-      sc.group.position.set(dragStart.world.x - hit.x, 0, dragStart.world.z - hit.z);
-      v.invalidate();
-    };
-    const onDragUp = (e: PointerEvent) => {
-      if (!dragging || !dragStart) return;
-      const hit = groundHit(e) ?? dragStart.world;
-      const en = sc.fromWorld(hit);
-      const d = { e: en.e - dragStart.en.e, n: en.n - dragStart.en.n };
-      dragStart = null;
-      sc.group.position.set(0, 0, 0);
-      v.controls.enabled = true;
-      try {
-        canvasEl.releasePointerCapture(e.pointerId);
-      } catch {
-        /* 取得していなければ無視 */
-      }
-      if (Math.hypot(d.e, d.n) < 0.05) {
-        v.invalidate();
-        return;
-      }
-      nudge(d.e, d.n);
-      toast(`建物を ${Math.abs(d.n).toFixed(1)} m ${d.n >= 0 ? '北' : '南'}・${Math.abs(d.e).toFixed(1)} m ${d.e >= 0 ? '東' : '西'} へ動かしました`, 'ok');
-    };
-    const dragBtn = h('button', { class: 'btn sm block', style: 'margin-top:6px', title: '航空写真の上で建物をつかんでドラッグすると、その場所に置き直します（視点の回転は止まります。もう一度押すと終了）' }, '建物をドラッグで動かす') as HTMLButtonElement;
-    const setDragging = (on: boolean) => {
-      dragging = on;
-      dragBtn.classList.toggle('dark', on);
-      dragBtn.textContent = on ? '建物をつかんでドラッグ（もう一度押すと終了）' : '建物をドラッグで動かす';
-      canvasEl.style.cursor = on ? 'grab' : '';
-      if (!on) {
-        dragStart = null;
-        sc.group.position.set(0, 0, 0);
-        v.controls.enabled = true;
-      }
-    };
-    dragBtn.addEventListener('click', () => setDragging(!dragging));
+    let plan: SunPlace | null = null;
     const rotate = (d: number) => {
       extPanel?.cancelTwoPoint(TWO_POINT_ABORT_SITE);
       state.model!.northAngleDeg = normDeg180(state.model!.northAngleDeg + d);
@@ -1183,17 +1106,17 @@ export const sunStep: Step = {
       ctx.app.ensureScene();
       // PDF の建物を作り直したので、3DS（external）を再同期（影の範囲・隠す設定）
       extPanel?.afterModelRebuilt();
+      sc.placeAerial();
       sc.buildSunPath();
       sc.buildNeighbors();
       sc.rebuildStreets();
-      if (sc.state.aerialLoaded) loadAerial();
       invalidateResults();
       apply(true);
     };
+    const canvasEl = v.renderer.domElement;
     // 航空写真をクリックして、建物を実際の敷地の位置に置く（住所検索は町・丁目の代表点になることが多いため）
     let placing = false;
     const placeBtn = h('button', { class: 'btn sm block', style: 'margin-top:8px' }, '航空写真の上で敷地をクリックして位置を合わせる') as HTMLButtonElement;
-    const canvasEl = v.renderer.domElement;
     const setPlacing = (on: boolean) => {
       placing = on;
       placeBtn.classList.toggle('dark', on);
@@ -1206,7 +1129,7 @@ export const sunStep: Step = {
       if (!placing || e.button !== 0) return;
       placeDown = { x: e.clientX, y: e.clientY };
     };
-    const onPlaceUp = async (e: PointerEvent) => {
+    const onPlaceUp = (e: PointerEvent) => {
       if (!placing || e.button !== 0 || !placeDown) return;
       const down = placeDown;
       placeDown = null;
@@ -1222,149 +1145,17 @@ export const sunStep: Step = {
       // ボタンを離した後のマウス移動だけで視点が回ってしまう。クリックの判定は isClick で済んでいる
       const d = sc.fromWorld(hit);
       setPlacing(false);
-      extPanel?.cancelTwoPoint(TWO_POINT_ABORT_SITE);
-      state.site = { ...state.site, offsetE: state.site.offsetE + d.e, offsetN: state.site.offsetN + d.n };
-      showLoc();
-      invalidateResults();
-      await reloadContext();
+      plan?.move(d.e, d.n);
       v.flyTo({ pos: c.clone().add(new THREE.Vector3(0.01, R * 4.2, 0.02)), target: c.clone(), fov: 40 });
-      toast('建物の位置を合わせました（細かいずれは「建物をドラッグで動かす」か下の微調整で）', 'ok');
-    };
-    // ---- 回転のつまみ（建物のまわりのオレンジの輪。つまみか輪をドラッグして回す。Shift で 15° ずつ） ----
-    // 以前は ↺ ↻ のボタン 1 回ごとに 1° 回すだけで、合わせ込むのに何十回も押す必要があった。
-    // このツールでは建物は図面のまま動かず、航空写真・方位のほうが回る。ドラッグ中は周辺（sc.group）と視点を一緒に回して、
-    // 画面の上では写真が止まって建物が回るように見せ、離したときに方位（northAngleDeg）に確定する
-    const gizmo = new THREE.Group();
-    gizmo.name = 'rotate-gizmo';
-    gizmo.visible = false;
-    const gzMat = new THREE.MeshBasicMaterial({ color: '#e5531f', transparent: true, opacity: 0.55, depthTest: false });
-    const gzKnobMat = new THREE.MeshBasicMaterial({ color: '#e5531f', depthTest: false });
-    const gzR = Math.hypot(size.x, size.z) / 2 + 1.5;
-    const gzRing = new THREE.Mesh(new THREE.TorusGeometry(gzR, Math.max(0.12, gzR * 0.012), 8, 120).rotateX(Math.PI / 2), gzMat);
-    const gzKnob = new THREE.Mesh(new THREE.SphereGeometry(Math.max(0.5, gzR * 0.07), 20, 14), gzKnobMat);
-    for (const m of [gzRing, gzKnob]) m.renderOrder = 20;
-    gizmo.add(gzRing, gzKnob);
-    gizmo.position.set(c.x, v.state!.meta.bbox.min.y + 0.15, c.z);
-    // つまみは画面の上での「建物の北」。向き 0 で図面の上（-z）
-    gzKnob.position.set(0, 0, -gzR);
-    v.scene.add(gizmo);
-    const gzPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -gizmo.position.y);
-    let gzDrag: { id: number; cam: THREE.Camera; a0: number; deg: number; pos0: THREE.Vector3; tgt0: THREE.Vector3 } | null = null;
-    const gzNdc = (e: PointerEvent) => {
-      const r = canvasEl.getBoundingClientRect();
-      return new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-    };
-    const gzAngle = (e: PointerEvent, cam: THREE.Camera): number | null => {
-      const rc = new THREE.Raycaster();
-      rc.setFromCamera(gzNdc(e), cam);
-      const p = rc.ray.intersectPlane(gzPlane, new THREE.Vector3());
-      return p ? Math.atan2(p.z - gizmo.position.z, p.x - gizmo.position.x) : null;
-    };
-    const gzHit = (e: PointerEvent) => {
-      if (!gizmo.visible) return false;
-      const rc = new THREE.Raycaster();
-      rc.setFromCamera(gzNdc(e), v.camera);
-      if (rc.intersectObject(gzKnob, false).length) return true;
-      const p = rc.ray.intersectPlane(gzPlane, new THREE.Vector3());
-      if (!p) return false;
-      const d = Math.hypot(p.x - gizmo.position.x, p.z - gizmo.position.z);
-      return Math.abs(d - gzR) < Math.max(0.5, gzR * 0.07);
-    };
-    /** 周辺と視点を、建物の中心のまわりに rad（上から見て反時計回りが +）回して見せる */
-    const gzPreview = (deg: number) => {
-      if (!gzDrag) return;
-      const rad = (deg * Math.PI) / 180;
-      const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rad);
-      const cc = new THREE.Vector3(c.x, 0, c.z);
-      sc.group.quaternion.copy(q);
-      sc.group.position.copy(cc.clone().sub(cc.clone().applyQuaternion(q)));
-      v.camera.position.copy(gzDrag.pos0.clone().sub(cc).applyQuaternion(q).add(cc));
-      v.controls.target.copy(gzDrag.tgt0.clone().sub(cc).applyQuaternion(q).add(cc));
-      v.camera.lookAt(v.controls.target);
-      // つまみ・輪は建物と一緒に止めておく（視点が回るので、画面では建物と一緒に回って見える）
-      v.invalidate();
-    };
-    const gzDown = (e: PointerEvent) => {
-      if (e.button !== 0 || placing || !gzHit(e)) return;
-      const a0 = gzAngle(e, v.camera);
-      if (a0 == null) return;
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      v.controls.enabled = false;
-      gzDrag = { id: e.pointerId, cam: v.camera.clone(), a0, deg: 0, pos0: v.camera.position.clone(), tgt0: v.controls.target.clone() };
-      canvasEl.style.cursor = 'grabbing';
-      try {
-        canvasEl.setPointerCapture(e.pointerId);
-      } catch {
-        /* 古い環境 */
-      }
-    };
-    const gzMove = (e: PointerEvent) => {
-      if (!gzDrag) {
-        if (gizmo.visible && !placing && !dragStart) canvasEl.style.cursor = gzHit(e) ? 'grab' : dragging ? 'grab' : '';
-        return;
-      }
-      if (e.pointerId !== gzDrag.id) return;
-      const a = gzAngle(e, gzDrag.cam);
-      if (a == null) return;
-      // ドラッグの始めの視点で角度を測る（視点も回すので、今の視点で測ると回り続けてしまう）。atan2(z, x) が増える = 上から見て時計回り
-      let d = ((a - gzDrag.a0) * 180) / Math.PI;
-      d = ((((d + 180) % 360) + 360) % 360) - 180;
-      d = e.shiftKey ? Math.round(d / 15) * 15 : Math.round(d * 2) / 2;
-      gzDrag.deg = d;
-      // 建物を時計回りに d ＝ 写真・方位を反時計回りに d
-      gzPreview(d);
-      e.stopImmediatePropagation();
-    };
-    const gzUp = (e: PointerEvent) => {
-      if (!gzDrag || e.pointerId !== gzDrag.id) return;
-      const d = gzDrag.deg;
-      gzDrag = null;
-      try {
-        canvasEl.releasePointerCapture(e.pointerId);
-      } catch {
-        /* 既に解放 */
-      }
-      sc.group.quaternion.identity();
-      sc.group.position.set(0, 0, 0);
-      v.controls.enabled = true;
-      v.controls.update();
-      canvasEl.style.cursor = dragging ? 'grab' : '';
-      e.stopImmediatePropagation();
-      if (Math.abs(d) < 0.25) {
-        v.invalidate();
-        return;
-      }
-      // 建物を時計回りに d ＝ 写真・方位を反時計回りに d（rotate の + は写真を時計回り）
-      rotate(-d);
-      toast(`建物を写真に対して ${Math.abs(d).toFixed(1)}° ${d > 0 ? '時計回り' : '反時計回り'}に回しました（Shift を押しながらで 15° ずつ）`, 'ok');
-    };
-    const setGizmo = (on: boolean) => {
-      gizmo.visible = on;
-      v.invalidate();
+      plan?.setPlan(true);
+      toast('建物の位置を合わせました。続けてつまみで直せます', 'ok');
     };
     cleanupPlace?.();
-    canvasEl.addEventListener('pointerdown', gzDown, true);
-    canvasEl.addEventListener('pointermove', gzMove, true);
-    canvasEl.addEventListener('pointerup', gzUp, true);
     canvasEl.addEventListener('pointerdown', onPlaceDown, true);
     canvasEl.addEventListener('pointerup', onPlaceUp, true);
-    canvasEl.addEventListener('pointerdown', onDragDown, true);
-    canvasEl.addEventListener('pointermove', onDragMove, true);
-    canvasEl.addEventListener('pointerup', onDragUp, true);
     cleanupPlace = () => {
       canvasEl.removeEventListener('pointerdown', onPlaceDown, true);
       canvasEl.removeEventListener('pointerup', onPlaceUp, true);
-      canvasEl.removeEventListener('pointerdown', onDragDown, true);
-      canvasEl.removeEventListener('pointermove', onDragMove, true);
-      canvasEl.removeEventListener('pointerup', onDragUp, true);
-      canvasEl.removeEventListener('pointerdown', gzDown, true);
-      canvasEl.removeEventListener('pointermove', gzMove, true);
-      canvasEl.removeEventListener('pointerup', gzUp, true);
-      gizmo.removeFromParent();
-      gzRing.geometry.dispose();
-      gzKnob.geometry.dispose();
-      setDragging(false);
       canvasEl.style.cursor = '';
     };
     const ensureAerial = async () => {
@@ -1387,7 +1178,11 @@ export const sunStep: Step = {
       sc,
       center: c,
       R,
-      reloadContext,
+      reloadContext: () => {
+        // 2 点合わせで位置・向きを決め直した: 前の位置での取り消しはできない
+        plan?.history.clear();
+        return reloadContext();
+      },
       applySun: () => apply(true),
       invalidateResults: () => invalidateResults(),
       showLoc,
@@ -1416,47 +1211,11 @@ export const sunStep: Step = {
         locEl,
         h(
           'details',
-          {
-            class: 'sub-fold',
-            ontoggle: (e: Event) => {
-              // 開いている間は、建物をつかんで動かせて、オレンジの輪で回せる（ボタンを押してから、の手間をなくす）
-              const open = (e.currentTarget as HTMLDetailsElement).open;
-              setDragging(open);
-              setGizmo(open);
-            },
-          },
-          h('summary', null, '位置・向きを合わせる（建物をつかんで動かす・オレンジの輪で回す）'),
-          h('p', { class: 'hint', style: 'margin:4px 0 6px' }, 'この欄を開いている間は、3D の建物をつかんでドラッグで動かせます。建物のまわりのオレンジの輪（つまみ）をドラッグすると回せます（Shift を押しながらで 15° ずつ）。'),
+          { class: 'sub-fold plan-fold', ontoggle: (e: Event) => plan?.setPlan((e.currentTarget as HTMLDetailsElement).open) },
+          h('summary', null, '計画の建物の位置・向きを合わせる'),
+          h('p', { class: 'hint', style: 'margin:4px 0 6px' }, '3D の建物をつかんで動かし、丸いつまみで回します。数字は 3D の上の帯で入れられます。'),
           placeBtn,
-          dragBtn,
           ...twoPointBlock(extPanel),
-          h('div', { class: 'field-label', style: 'margin-top:10px' }, '微調整（航空写真と方位のほうを動かします）'),
-          h(
-            'div',
-            { class: 'btn-row', style: 'align-items:center' },
-            h('span', { class: 'hint keep', style: 'margin:0' }, '1 歩'),
-            h(
-              'div',
-              { class: 'segmented' },
-              ...[0.1, 0.5, 2].map((st) => h('button', { class: st === nudgeStep ? 'on' : '', onclick: (e: Event) => { nudgeStep = st; for (const b of (e.currentTarget as HTMLElement).parentElement!.children) b.classList.toggle('on', b === e.currentTarget); } }, `${st} m`)),
-            ),
-            h(
-              'div',
-              { class: 'segmented' },
-              ...[0.5, 1, 2].map((st) => h('button', { class: st === rotStep ? 'on' : '', onclick: (e: Event) => { rotStep = st; for (const b of (e.currentTarget as HTMLElement).parentElement!.children) b.classList.toggle('on', b === e.currentTarget); } }, `${st}°`)),
-            ),
-          ),
-          h(
-            'div',
-            { class: 'btn-row' },
-            h('button', { class: 'btn sm', title: '建物を実際の敷地で北へ動かします（画面では航空写真が南へずれます）', onclick: () => nudge(0, nudgeStep) }, '北へ'),
-            h('button', { class: 'btn sm', title: '建物を実際の敷地で南へ動かします（画面では航空写真が北へずれます）', onclick: () => nudge(0, -nudgeStep) }, '南へ'),
-            h('button', { class: 'btn sm', title: '建物を実際の敷地で東へ動かします（画面では航空写真が西へずれます）', onclick: () => nudge(nudgeStep, 0) }, '東へ'),
-            h('button', { class: 'btn sm', title: '建物を実際の敷地で西へ動かします（画面では航空写真が東へずれます）', onclick: () => nudge(-nudgeStep, 0) }, '西へ'),
-            // 向き: 回るのは航空写真・方位（太陽の通り道・周辺建物）。建物は図面のまま動かないので、写真に対しては建物が逆向きに回って見える
-            h('button', { class: 'btn sm', title: '航空写真と方位（太陽の通り道・周辺建物）を上から見て反時計回りに回します。建物は図面のまま動かないので、写真に対して建物は時計回りに回って見えます', onclick: () => rotate(-rotStep) }, '↺'),
-            h('button', { class: 'btn sm', title: '航空写真と方位（太陽の通り道・周辺建物）を上から見て時計回りに回します。建物は図面のまま動かないので、写真に対して建物は反時計回りに回って見えます', onclick: () => rotate(rotStep) }, '↻'),
-          ),
         ),
       ),
       keyFold,
@@ -1626,7 +1385,7 @@ export const sunStep: Step = {
      * 未整備・通信エラーで国土地理院に落ちたときは、その旨を案内する。
      * 前の取得が進行中なら中止して置き換える（古いピンで始めた取得が後から終わって一覧を上書きしないように。置き換えの中止は案内を出さない）
      */
-    const loadNeighbors = async (src: NeighborSourceChoice) => {
+    const loadNeighbors = async (src: NeighborSourceChoice, quiet = false) => {
       // 地形を出す設定なら先に地形（高台の建物を遠くまで取るか・足元の高さに使う）
       await ensureTerrain();
       if (nbCurrent) {
@@ -1634,7 +1393,8 @@ export const sunStep: Step = {
         nbCurrent.ac.abort(supersededError());
       }
       const ac = new AbortController();
-      const pm = progressModal('周辺の建物を取得しています', src === 'plateau');
+      // quiet: 建物を少し動かした後の読み直し。周辺はもう出ているので、待ち画面もお知らせも出さない
+      const pm: ProgressHandle = quiet ? { set: () => {}, close: () => {}, signal: new AbortController().signal, finish: new AbortController().signal } : progressModal('周辺の建物を取得しています', src === 'plateau');
       // 進捗モーダルの「中止」も同じ signal に束ねる
       pm.signal.addEventListener('abort', () => ac.abort(pm.signal.reason), { once: true });
       const me = { ac, pm };
@@ -1645,16 +1405,16 @@ export const sunStep: Step = {
         invalidateResults();
         const kept = sc.hiddenList().length;
         const fell = !!r.plateau && r.plateau.status !== 'covered';
-        toast(neighborsLoadedToast(r, kept), fell ? 'info' : 'ok', fell ? 8000 : undefined);
+        if (!quiet) toast(neighborsLoadedToast(r, kept), fell ? 'info' : 'ok', fell ? 8000 : undefined);
         renderKeyList();
         refreshSightlines();
         void loadStreets();
         // 一部タイルの失敗・データ量の上限・補完などの注記（落ちた理由はトーストで案内済み）
         const extra = r.notes.filter((t) => !/^この地域は PLATEAU|^PLATEAU のデータを取得できなかった/.test(t));
-        if (extra.length) toast(extra.join(' '), 'info', 8000);
+        if (extra.length && !quiet) toast(extra.join(' '), 'info', 8000);
       } catch (e) {
         if (pm.signal.aborted) toast('周辺建物の取得を中止しました', 'info');
-        else if (!ac.signal.aborted && !isAbortError(e)) toast(`周辺建物の取得に失敗しました: ${(e as Error).message}`, 'error');
+        else if (!quiet && !ac.signal.aborted && !isAbortError(e)) toast(`周辺建物の取得に失敗しました: ${(e as Error).message}`, 'error');
         // 新しい取得で置き換えた中止（ac.abort(supersededError()) / SunContext の世代番号）は何も出さない
       } finally {
         pm.close();
@@ -1961,16 +1721,14 @@ export const sunStep: Step = {
     let pop: HTMLElement | null = null;
     let popKey: string | null = null;
     let hiddenOpen = false;
-    // 想定の家: 編集の案内を開いている家（選択）と、一覧で指している家のキー。どちらもオレンジで表示する
-    let plKey: string | null = null;
+    // 一覧で指している想定の家のキー（選んだ家と同じくオレンジで表示する）
     let plHover: string | null = null;
     // 想定の家の操作（置くモード・編集の案内・ドラッグ）を終える／一覧と案内を今の値に合わせる（実体は想定の家のブロックで入れる）
     let stopPlannedUI: () => void = () => {};
     let refreshPlanned: () => void = () => {};
     // 要確認の建物の一覧を今の値に合わせる（実体は要確認のブロックで入れる）
     let renderKeyList: () => void = () => {};
-    let closePlannedEditor: () => void = () => {};
-    const syncHighlight = () => sc.setHighlight([...selected, ...[popKey, plKey, plHover].filter((k): k is string => !!k)]);
+    const syncHighlight = () => sc.setHighlight([...selected, ...[popKey, plan?.selected ?? null, plHover].filter((k): k is string => !!k)]);
     const afterEdit = () => {
       invalidateResults();
       apply(true);
@@ -2083,7 +1841,7 @@ export const sunStep: Step = {
     /** 建物の案内（出典・高さを直す・隠す）。クリックした所の近くに出す */
     const openPop = (key: string, cx: number, cy: number) => {
       closePop();
-      closePlannedEditor();
+      plan?.select(null);
       const b = sc.findByKey(key);
       if (!b) return;
       popKey = key;
@@ -2270,6 +2028,7 @@ export const sunStep: Step = {
         hideBtn.textContent = HIDE_MODE_LABEL;
         canvasEl.style.cursor = '';
       }
+      plan?.syncBar();
       renderBar();
     };
     stopNeighborUI = () => {
@@ -2325,9 +2084,9 @@ export const sunStep: Step = {
     };
     const pickAt = (x: number, y: number) => sc.pickNeighbor(ndcAt(x, y), [v.groups.building, v.groups.roof, v.groups.external]);
 
-    // ---- 想定の家（未建築の隣家）: 置くモード・敷地の隣に並べる・一覧・クリックで開く編集の案内・ドラッグで移動・R で回転・Delete で削除 ----
-    // 家の値は SunContext（addPlanned / updatePlanned / removePlanned。座標は建物の中心からの東・北）に持つ。変えるたびに解析結果を捨て（afterEdit）、
-    // 周辺建物を作り直した通知（onNeighborsChange → refreshPlanned）で一覧・案内・区画の破線を合わせる
+    // ---- 想定の家（未建築の隣家）と計画の建物の配置: 操作は sunPlace.ts。ここは一覧・敷地の隣に並べる・含める だけ ----
+    // 家の値は SunContext（座標は建物の中心からの東・北）に持つ。変えるたびに解析結果を捨て（afterEdit）、
+    // 周辺建物を作り直した通知（onNeighborsChange → refreshPlanned）で一覧・つまみ・区画の破線を合わせる
     /** 計画の建物と平行に置く向き（PDF の建物の長手に棟を合わせる。真北の角度を変えた後も合う） */
     const planRot = () => {
       const b = v.state!.meta.bbox;
@@ -2336,8 +2095,7 @@ export const sunStep: Step = {
     const plannedByKey = (k: string): PlannedBuilding | undefined => sc.plannedList().find((b) => sc.keyOf(b) === k);
     const currentPresetId = (): PlannedPresetId => (isPlannedPresetId(plPresetSel.value) ? plPresetSel.value : DEFAULT_PLANNED_PRESET);
     // 敷地の隣に並べた区画（家のキー → 区画）。ステップを出入りしても残るよう viewer に持つ（家を消すと区画も消える）
-    const lotStore: Map<string, { side: PlanSide; lot: EN[] }> = (v.userData.plannedLots as Map<string, { side: PlanSide; lot: EN[] }> | undefined) ?? new Map();
-    v.userData.plannedLots = lotStore;
+    const lotStore = plannedLotsOf(v);
     const lotsG = new THREE.Group();
     lotsG.name = 'planned-lots';
     v.groups.overlay.add(lotsG);
@@ -2350,6 +2108,8 @@ export const sunStep: Step = {
     const drawLots = () => {
       for (const o of lotsG.children) (o as THREE.Line).geometry.dispose();
       lotsG.clear();
+      // 向きを変えると 3D を作り直すので、入れ直す
+      if (lotsG.parent !== v.groups.overlay) v.groups.overlay.add(lotsG);
       const present = new Set(sc.plannedList().map((b) => sc.keyOf(b)));
       for (const k of [...lotStore.keys()]) if (!present.has(k)) lotStore.delete(k);
       for (const [k, { lot }] of lotStore) {
@@ -2365,20 +2125,27 @@ export const sunStep: Step = {
       }
       syncPlannedVisual();
     };
-    const plPresetSel = h(
-      'select',
-      { class: 'sunpl-preset', title: '置く家の形（寸法は一般的な建売・分譲住宅の目安。置いた後で家をクリックすると直せます）' },
-      ...PLANNED_PRESETS.map((p) => h('option', { value: p.id, selected: p.id === plannedChoice.preset }, plannedPresetOption(p.id))),
-    ) as HTMLSelectElement;
-    plPresetSel.addEventListener('change', () => {
-      if (isPlannedPresetId(plPresetSel.value)) plannedChoice.preset = plPresetSel.value;
-    });
+    const presetSelect = (cls: string) => {
+      const sel = h('select', { class: cls, 'aria-label': '置く家の形' }, ...PLANNED_PRESETS.map((p) => h('option', { value: p.id, selected: p.id === plannedChoice.preset }, plannedPresetOption(p.id)))) as HTMLSelectElement;
+      sel.addEventListener('change', () => {
+        if (!isPlannedPresetId(sel.value)) return;
+        plannedChoice.preset = sel.value;
+        plPresetSel.value = barPresetSel.value = sel.value;
+        if (plan?.placer.armed) plan.placer.arm(shapeNow());
+        sel.blur();
+      });
+      return sel;
+    };
+    const plPresetSel = presetSelect('sunpl-preset');
+    const barPresetSel = presetSelect('pbar-shape');
+    const shapeNow = (): PlaceShape => {
+      const p = plannedPreset(currentPresetId());
+      const rot = planRot();
+      return { label: p.label, width: p.width, depth: p.depth, height: p.ridgeHeight, rotDeg: rot, make: (q) => houseFromPreset(p.id, q.e, q.n, rot) };
+    };
     const plBtn = h('button', { class: 'btn sm block sunpl-arm', style: 'margin-top:2px' }, PLANNED_MODE_LABEL) as HTMLButtonElement;
     const plIncl = h('input', { type: 'checkbox', class: 'sunpl-include', checked: sc.plannedEnabled }) as HTMLInputElement;
     const plList = h('div', { class: 'sunpl-list' });
-    let plArmed = false;
-    let plPop: HTMLElement | null = null;
-    let plFill: (() => void) | null = null;
     /** 想定の家を置く・並べるときは「想定の建物を含める」をオンにする（置いた家が見えないと分からない） */
     const ensurePlannedOn = () => {
       if (sc.plannedEnabled) return;
@@ -2394,85 +2161,65 @@ export const sunStep: Step = {
       sc.applyVisibility();
       syncPlannedVisual();
     };
-    const setPlannedArmed = (on: boolean) => {
-      if (on === plArmed) return;
-      if (on) {
-        // 敷地をクリック・2 点合わせ・建物を選んで隠すと同時に有効にしない（1 クリックが両方に効いてしまう）
-        setPlacing(false);
-        extPanel?.cancelTwoPoint();
-        setHideMode(false);
-        closePop();
-        closePlannedEditor();
-        ensurePlannedOn();
-        ensureNeighborsShown();
-      }
-      plArmed = on;
-      plBtn.classList.toggle('dark', on);
-      plBtn.textContent = on ? PLANNED_MODE_ARMED : PLANNED_MODE_LABEL;
-      canvasEl.style.cursor = on ? 'crosshair' : '';
-      if (on) toast(PLANNED_MODE_GUIDE, 'info', 8000);
+    /** ほかの待ち受けをやめる（1 クリックが両方に効いてしまう） */
+    const quitOthers = () => {
+      setPlacing(false);
+      extPanel?.cancelTwoPoint();
+      setHideMode(false);
+      closePop();
     };
-    plBtn.addEventListener('click', async () => {
-      if (plArmed) {
-        setPlannedArmed(false);
-        return;
-      }
-      // 航空写真の上で置く（読めなくても地面には置ける）
-      if (!sc.state.aerialLoaded) await ensureAerial();
-      setPlannedArmed(true);
+    plan = new SunPlace({
+      v,
+      sc,
+      stage: ctx.stage,
+      bottomBar: bar,
+      lots: lotStore,
+      lotsGroup: lotsG,
+      plan: () => ({ northDeg: state.model!.northAngleDeg, e: state.site.offsetE, n: state.site.offsetN }),
+      movePlan: nudge,
+      turnPlan: (d) => rotate(-d),
+      planRotDeg: () => worldBearingDeg(1, 0, state.model!.northAngleDeg),
+      shape: shapeNow,
+      shapeSelect: barPresetSel,
+      where: (k) => {
+        const b = plannedByKey(k);
+        return b ? neighborWhere(b) : '';
+      },
+      afterEdit,
+      onState: () => {
+        if (plan?.selected) closePop();
+        plBtn.classList.toggle('dark', !!plan?.placer.armed);
+        plBtn.textContent = plan?.placer.armed ? PLANNED_MODE_ARMED : PLANNED_MODE_LABEL;
+        plList.querySelectorAll<HTMLElement>('.sunpl-row').forEach((r) => r.classList.toggle('on', r.dataset.key === plan?.selected));
+        syncHighlight();
+      },
+      onEnter: (m) => {
+        quitOthers();
+        if (m === 'add') {
+          ensurePlannedOn();
+          ensureNeighborsShown();
+        }
+        // 写真の上で合わせる・置く（読めなくても地面には置ける）
+        if (!sc.state.aerialLoaded) void ensureAerial();
+      },
+      hide: { active: () => hideMode, set: (on) => setHideMode(on) },
+      blocked: () => hideMode || otherModeArmed(),
     });
-    /** 画面の点の、水平な面（既定は地面 y = 0）の上の点 */
-    const groundPoint = (x: number, y: number, plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)): THREE.Vector3 | null => {
-      const rc = new THREE.Raycaster();
-      rc.setFromCamera(ndcAt(x, y), v.camera);
-      return rc.ray.intersectPlane(plane, new THREE.Vector3());
-    };
-    /** クリックした所（航空写真、無ければ地面）に、選んだ形の家を計画の建物と平行に置く */
-    const placePlannedAt = (x: number, y: number) => {
-      const hit = sc.pickAerial(ndcAt(x, y)) ?? groundPoint(x, y);
-      const en = hit ? sc.fromWorld(hit) : null;
-      if (!en || Math.hypot(en.e, en.n) > PLANNED_MAX_DIST) {
-        toast('建物のまわりの地面（航空写真）の上をクリックしてください');
-        return;
-      }
-      const id = currentPresetId();
-      sc.addPlanned(houseFromPreset(id, en.e, en.n, planRot()));
-      afterEdit();
-      toast(`想定の家「${plannedPreset(id).label}」を置きました（続けて置けます。置いた家をクリックすると直せます）`, 'ok');
-    };
-    const editPlanned = (key: string, patch: Partial<Omit<PlannedHouse, 'id'>>, msg?: string): boolean => {
-      if (!sc.updatePlanned(key, patch)) {
-        plFill?.();
-        return false;
-      }
-      afterEdit();
-      if (msg) toast(msg, 'ok');
-      return true;
-    };
-    const removePlannedKey = (key: string) => {
-      const name = plannedByKey(key)?.label ?? PLANNED_DEFAULT_LABEL;
-      if (key === plKey) closePlannedEditor();
-      if (!sc.removePlanned(key)) return;
-      lotStore.delete(key);
-      drawLots();
-      afterEdit();
-      toast(`「${name}」を削除しました`, 'ok');
-    };
-    const rotatePlanned = (key: string, d: number) => {
-      const p = plannedByKey(key)?.planned;
-      if (p) editPlanned(key, { rotDeg: rotatedDeg(p.rotDeg, d) });
-    };
+    const place = plan;
+    plBtn.addEventListener('click', () => place.arm(!place.placer.armed));
     const clearAllPlanned = () => {
-      endDrag(false);
-      closePlannedEditor();
-      const n = sc.clearPlanned();
+      place.select(null);
+      const n = place.placer.edit('想定の家をすべて消す', () => {
+        const k = sc.clearPlanned();
+        lotStore.clear();
+        return k;
+      });
       if (!n) return;
-      lotStore.clear();
       drawLots();
       afterEdit();
-      toast(`想定の家を ${n} 棟消しました`, 'ok');
+      toast(`想定の家を ${n} 棟消しました（取り消しで戻せます）`, 'ok');
     };
-    /** 家の中ほどの画面の位置（画面の外・カメラの後ろなら null） */
+    /** 家の中ほどの画面の位置（検証用。画面の外・カメラの後ろなら null） */
     const screenOfPlanned = (b: PlannedBuilding): { x: number; y: number } | null => {
       const p = b.planned;
       const w = sc.toWorld(p.ce, p.cn, p.ridgeHeight / 2).project(v.camera);
@@ -2480,248 +2227,6 @@ export const sunStep: Step = {
       const r = canvasEl.getBoundingClientRect();
       return { x: r.left + ((w.x + 1) / 2) * r.width, y: r.top + ((1 - w.y) / 2) * r.height };
     };
-    const markPlannedRows = () => plList.querySelectorAll<HTMLElement>('.sunpl-row').forEach((r) => r.classList.toggle('on', r.dataset.key === plKey));
-    closePlannedEditor = () => {
-      if (!plPop && !plKey) return;
-      plPop?.remove();
-      plPop = null;
-      plFill = null;
-      plKey = null;
-      if (canvasEl.style.cursor === 'move') canvasEl.style.cursor = '';
-      syncHighlight();
-      markPlannedRows();
-    };
-    /**
-     * 想定の家の編集の案内（名前・形・幅・奥行・向き・屋根・軒高・最高高さ・勾配（寸）・回転・複製・削除）。at の近く（無ければ家の上）に出す。
-     * 欄は変更（change）で確定し、値は clampHouse で整えて欄に戻す
-     */
-    const openPlannedEditor = (key: string, at?: { x: number; y: number }) => {
-      closePop();
-      closePlannedEditor();
-      const b = plannedByKey(key);
-      if (!b) return;
-      plKey = key;
-      syncHighlight();
-      markPlannedRows();
-      const s = ctx.stage.getBoundingClientRect();
-      const pos = at ?? screenOfPlanned(b) ?? { x: s.left + 16, y: s.top + 64 };
-      const left = Math.max(8, Math.min(s.width - 316, pos.x - s.left + 14));
-      const top = Math.max(8, Math.min(s.height - 470, pos.y - s.top + 14));
-      const title = h('h5');
-      const where = h('div', { class: 'hint' });
-      const nameIn = h('input', { type: 'text', class: 'sunpl-name', maxlength: PLANNED_LABEL_MAX, placeholder: PLANNED_DEFAULT_LABEL }) as HTMLInputElement;
-      const presetSel = h('select', { class: 'sunpl-ed-preset' }, h('option', { value: '' }, '—（手入力）'), ...PLANNED_PRESETS.map((p) => h('option', { value: p.id }, p.label))) as HTMLSelectElement;
-      const num = (cls: string, min: number, max: number, step: number) => h('input', { type: 'number', class: cls, min, max, step }) as HTMLInputElement;
-      const wIn = num('sunpl-w', 1, 300, 0.1);
-      const dIn = num('sunpl-d', 1, 300, 0.1);
-      const rotIn = num('sunpl-rot', 0, 359, 1);
-      const eaveIn = num('sunpl-eave', 1, 300, 0.1);
-      const ridgeIn = num('sunpl-ridge', 1, 300, 0.1);
-      const pitchIn = num('sunpl-pitch', 0, PITCH_MAX_SUN, 0.5);
-      pitchIn.title = '屋根の勾配（寸 = 水平 10 に対する立ち上がり。4 寸 ≈ 21.8°）。入れると最高高さを計算します（切妻・寄棟は奥行の半分、片流れは奥行＋軒の出が水平距離）';
-      const roofSel = h('select', { class: 'sunpl-roof' }, ...ROOF_TYPES.map((r) => h('option', { value: r }, ROOF_LABEL[r]))) as HTMLSelectElement;
-      const fill = () => {
-        const cur = plannedByKey(key);
-        if (!cur) return;
-        const p = cur.planned;
-        title.textContent = cur.label ?? PLANNED_DEFAULT_LABEL;
-        where.textContent = `${neighborWhere(cur)}・未建築（仮の形状）${sc.plannedEnabled ? '' : '・今は影・解析に含めていません'}`;
-        nameIn.value = p.label ?? '';
-        presetSel.value = p.preset ?? '';
-        wIn.value = m1(p.width);
-        dIn.value = m1(p.depth);
-        rotIn.value = String(Math.round(p.rotDeg * 10) / 10);
-        roofSel.value = p.roof;
-        eaveIn.value = m1(p.eaveHeight);
-        ridgeIn.value = m1(p.ridgeHeight);
-        pitchIn.value = String(pitchSun(p));
-        // 陸屋根は最高高さ = 軒高（軒高の欄で変える）。勾配も無い
-        ridgeIn.disabled = p.roof === 'flat';
-        pitchIn.disabled = p.roof === 'flat';
-      };
-      const commitNum = (inp: HTMLInputElement, name: 'width' | 'depth' | 'rotDeg' | 'eaveHeight' | 'ridgeHeight') =>
-        inp.addEventListener('change', () => {
-          const val = parseFieldNumber(inp.value);
-          const cur = plannedByKey(key)?.planned;
-          if (!cur) return;
-          if (val == null) {
-            toast('数字で入力してください', 'error');
-            fill();
-            return;
-          }
-          const patch: Partial<PlannedHouse> = { [name]: val };
-          // 最高高さを軒より低くしたら、軒も同じ比で下げる（棟 = 軒の勾配屋根は平らに見える）
-          if (name === 'ridgeHeight' && val < cur.eaveHeight && cur.ridgeHeight > 0) patch.eaveHeight = (cur.eaveHeight * val) / cur.ridgeHeight;
-          editPlanned(key, patch);
-        });
-      commitNum(wIn, 'width');
-      commitNum(dIn, 'depth');
-      commitNum(rotIn, 'rotDeg');
-      commitNum(eaveIn, 'eaveHeight');
-      commitNum(ridgeIn, 'ridgeHeight');
-      // 勾配（寸）→ 最高高さ（軒高はそのまま）
-      pitchIn.addEventListener('change', () => {
-        const val = parseFieldNumber(pitchIn.value);
-        const cur = plannedByKey(key)?.planned;
-        if (!cur) return;
-        const ridge = val == null ? null : ridgeFromPitch(cur, val);
-        if (ridge == null) {
-          toast('勾配は 0 以上の数（寸）で入力してください', 'error');
-          fill();
-          return;
-        }
-        editPlanned(key, { ridgeHeight: ridge });
-      });
-      nameIn.addEventListener('change', () => editPlanned(key, { label: nameIn.value }));
-      presetSel.addEventListener('change', () => {
-        if (!isPlannedPresetId(presetSel.value)) {
-          fill();
-          return;
-        }
-        editPlanned(key, presetPatch(presetSel.value), `「${plannedPreset(presetSel.value).label}」の形にしました`);
-      });
-      roofSel.addEventListener('change', () => {
-        const cur = plannedByKey(key)?.planned;
-        if (cur && isRoofType(roofSel.value)) editPlanned(key, roofPatch(cur, roofSel.value));
-      });
-      // Enter で確定（欄から外れるので change が来る）。Esc は入力中の値を捨てて閉じる（閉じるのは onNbKey）。
-      // 欄の中の R・Delete は家に効かせない（onPlannedKey が欄を除く）
-      for (const inp of [nameIn, wIn, dIn, rotIn, eaveIn, ridgeIn, pitchIn])
-        inp.addEventListener('keydown', (ev) => {
-          if (ev.key === 'Enter') {
-            ev.preventDefault();
-            inp.blur();
-          } else if (ev.key === 'Escape') fill();
-        });
-      plPop = h(
-        'div',
-        { class: 'pop sunnb-pop sunpl-pop', style: `left:${left}px;top:${top}px`, 'data-key': key },
-        h('div', { class: 'sunnb-pop-head' }, title, h('button', { class: 'icon-btn', title: '閉じる（Esc）', onclick: () => closePlannedEditor() }, '×')),
-        where,
-        field('名前', nameIn),
-        field('形（プリセット）', presetSel),
-        h('div', { class: 'sunpl-grid' }, field('幅（棟の向き）m', wIn), field('奥行 m', dIn), field('向き（棟の方位 °）', rotIn), field('屋根', roofSel), field('軒高 m', eaveIn), field('最高高さ m', ridgeIn), field('勾配 寸', pitchIn)),
-        h(
-          'div',
-          { class: 'row' },
-          h('button', { class: 'btn sm', title: '上から見て時計回りに 90° 回します（R。Shift+R で反時計回り）', onclick: () => rotatePlanned(key, 90) }, '↻ 90°'),
-          h(
-            'button',
-            {
-              class: 'btn sm',
-              title: '同じ家を棟の向きに隣へ並べて置きます（分譲地の並び）',
-              onclick: () => {
-                const p = plannedByKey(key)?.planned;
-                if (!p) return;
-                const r = plPop?.getBoundingClientRect();
-                const k2 = sc.addPlanned(duplicatePlanned(p));
-                afterEdit();
-                toast('想定の家を複製しました（棟の向きに隣へ並べています）', 'ok');
-                openPlannedEditor(k2, r ? { x: r.left - 14, y: r.top - 14 } : undefined);
-              },
-            },
-            '複製',
-          ),
-          h('button', { class: 'btn sm ghost', title: 'この家を消します（Delete）', onclick: () => removePlannedKey(key) }, '削除'),
-        ),
-        h('div', { class: 'hint' }, PLANNED_EDITOR_HINT),
-      );
-      plFill = fill;
-      fill();
-      ctx.stage.appendChild(plPop);
-      placeFloating(plPop, ctx.stage, pos.x, pos.y, { bottomBar: bar });
-    };
-
-    // ---- 選んだ想定の家のドラッグ（地面の上で動かす。押した所から 3 px 動かしたら移動、それまではクリック）
-    let drag: { key: string; pointerId: number; x: number; y: number; plane: THREE.Plane; start: THREE.Vector3; delta: THREE.Vector3; moved: boolean; controls: boolean } | null = null;
-    const plannedMeshes = (key: string) => [...sc.neighborGroup.children, ...sc.ghostGroup.children].filter((o) => o.userData.neighborKey === key);
-    /** つかんだ所の高さ（屋根をつかめば屋根の高さの面で動かすので、カーソルの下の点が付いてくる） */
-    const grabHeight = (key: string, x: number, y: number): number => {
-      const rc = new THREE.Raycaster();
-      rc.setFromCamera(ndcAt(x, y), v.camera);
-      const hit = rc.intersectObjects(plannedMeshes(key).filter((o) => !o.userData.shadowOnly), false)[0];
-      return hit ? hit.point.y : 0;
-    };
-    const startDrag = (e: PointerEvent): boolean => {
-      if (!plKey || plArmed || hideMode || otherModeArmed() || e.shiftKey) return false;
-      const hit = pickAt(e.clientX, e.clientY);
-      if (!hit || hit.hidden || hit.key !== plKey) return false;
-      const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -grabHeight(plKey, e.clientX, e.clientY));
-      const start = groundPoint(e.clientX, e.clientY, plane);
-      if (!start) return false;
-      drag = { key: plKey, pointerId: e.pointerId, x: e.clientX, y: e.clientY, plane, start, delta: new THREE.Vector3(), moved: false, controls: v.controls.enabled };
-      // 視点を動かさない（OrbitControls はこの後の pointerdown で enabled を見る）
-      v.controls.enabled = false;
-      try {
-        canvasEl.setPointerCapture(e.pointerId);
-      } catch {
-        // 合成イベントなど
-      }
-      return true;
-    };
-    const moveDrag = (e: PointerEvent): boolean => {
-      if (!drag || e.pointerId !== drag.pointerId) return false;
-      if (!drag.moved && isClick(drag, { x: e.clientX, y: e.clientY })) return true;
-      const p = groundPoint(e.clientX, e.clientY, drag.plane);
-      if (!p) return true;
-      drag.moved = true;
-      drag.delta.copy(p).sub(drag.start).setY(0);
-      // 動かしている間はメッシュだけずらす（離したときに一度だけ作り直す）
-      for (const o of plannedMeshes(drag.key)) o.position.copy(drag.delta);
-      canvasEl.style.cursor = 'move';
-      v.invalidate();
-      return true;
-    };
-    /** ドラッグを終える（commit: 動かしたなら家の位置を確定）。戻り値: ドラッグ中だったか・動かしたか */
-    function endDrag(commit: boolean): { moved: boolean } | null {
-      const dg = drag;
-      if (!dg) return null;
-      drag = null;
-      try {
-        canvasEl.releasePointerCapture(dg.pointerId);
-      } catch {
-        // 既に外れている
-      }
-      v.controls.enabled = dg.controls;
-      for (const o of plannedMeshes(dg.key)) o.position.set(0, 0, 0);
-      v.invalidate();
-      if (dg.moved && commit) {
-        const a = sc.fromWorld(dg.start);
-        const b = sc.fromWorld(dg.start.clone().add(dg.delta));
-        const p = plannedByKey(dg.key)?.planned;
-        if (p) editPlanned(dg.key, { ce: p.ce + b.e - a.e, cn: p.cn + b.n - a.n });
-      }
-      return { moved: dg.moved };
-    }
-    /** 選んだ家の上ではカーソルを「移動」に（他のモードの間は触らない） */
-    let hoverT = 0;
-    const plannedHover = (e: PointerEvent) => {
-      if (!plKey || plArmed || hideMode || otherModeArmed() || drag || e.buttons) return;
-      const now = performance.now();
-      if (now - hoverT < 60) return;
-      hoverT = now;
-      const cur = canvasEl.style.cursor;
-      if (cur !== '' && cur !== 'move') return;
-      const hit = pickAt(e.clientX, e.clientY);
-      canvasEl.style.cursor = hit && hit.key === plKey ? 'move' : '';
-    };
-    // R / Shift+R で 90° 回転・Delete で削除（選んだ想定の家。欄に入力中は効かせない）。3DS の R（sunExternal）より先に受けて止める
-    const onPlannedKey = (e: KeyboardEvent) => {
-      if (!plKey || e.ctrlKey || e.metaKey || e.altKey) return;
-      const t = e.target as HTMLElement | null;
-      if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
-      if (e.key === 'r' || e.key === 'R') {
-        e.preventDefault();
-        e.stopPropagation();
-        if (!drag) rotatePlanned(plKey, e.shiftKey ? -90 : 90);
-      } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        e.preventDefault();
-        e.stopPropagation();
-        endDrag(false);
-        removePlannedKey(plKey);
-      }
-    };
-    window.addEventListener('keydown', onPlannedKey, true);
 
     // ---- 敷地の隣に並べる（PDF の敷地の長方形と同じ大きさの区画を、選んだ辺の側に。道路の辺は道路の向かい）
     const sideChecks: Partial<Record<PlanSide, HTMLInputElement>> = {};
@@ -2759,9 +2264,7 @@ export const sunStep: Step = {
         toast(PLANNED_NO_SIDES_MSG, 'info', 8000);
         return;
       }
-      endDrag(false);
-      setPlannedArmed(false);
-      closePlannedEditor();
+      place.stop();
       ensurePlannedOn();
       ensureNeighborsShown();
       const roads = currentRoads();
@@ -2770,6 +2273,7 @@ export const sunStep: Step = {
       const placed: string[] = [];
       const failed: string[] = [];
       let replaced = 0;
+      place.placer.edit('敷地の隣に家を並べる', () => {
       for (const L of siteSideLots(v.state!.site, sides, roads)) {
         // 同じ側に前に並べた家は置き直す（2 回押しても重ならない）
         for (const [k, rec] of [...lotStore]) {
@@ -2790,6 +2294,7 @@ export const sunStep: Step = {
         lotStore.set(sc.addPlanned(house), { side: L.side, lot });
         placed.push(label);
       }
+      });
       drawLots();
       if (placed.length || replaced) afterEdit();
       if (placed.length)
@@ -2805,9 +2310,7 @@ export const sunStep: Step = {
     plIncl.addEventListener('change', () => {
       const on = plIncl.checked;
       if (!on) {
-        endDrag(false);
-        setPlannedArmed(false);
-        closePlannedEditor();
+        place.stop();
       }
       if (!sc.setPlannedEnabled(on)) return;
       afterEdit();
@@ -2834,7 +2337,7 @@ export const sunStep: Step = {
           return h(
             'div',
             {
-              class: `sunpl-row${k === plKey ? ' on' : ''}${on ? '' : ' off'}`,
+              class: `sunpl-row${k === place.selected ? ' on' : ''}${on ? '' : ' off'}`,
               'data-key': k,
               onmouseenter: () => {
                 plHover = k;
@@ -2856,22 +2359,19 @@ export const sunStep: Step = {
             h(
               'div',
               { class: 'sunpl-row-acts' },
-              h('button', { class: 'btn sm', title: '大きさ・向き・高さ・屋根を直します', onclick: () => openPlannedEditor(k) }, '編集'),
-              h('button', { class: 'btn sm ghost', onclick: () => removePlannedKey(k) }, '削除'),
+              h('button', { class: 'btn sm', title: '3D で選んで、つまみと数字の欄を出します', onclick: () => place.select(k) }, '選ぶ'),
+              h('button', { class: 'btn sm ghost', onclick: () => place.placer.remove(k) }, '削除'),
             ),
           );
         }),
       );
     };
     stopPlannedUI = () => {
-      endDrag(false);
-      setPlannedArmed(false);
-      closePlannedEditor();
+      place.stop();
     };
     refreshPlanned = () => {
-      if (plKey && !plannedByKey(plKey)) closePlannedEditor();
       renderPlannedList();
-      plFill?.();
+      place.refresh();
       drawLots();
       renderLotSides();
     };
@@ -2982,8 +2482,10 @@ export const sunStep: Step = {
         return;
       }
       nbDown = { x: e.clientX, y: e.clientY, busy: otherModeArmed() };
-      // 選んだ想定の家の上で押したら、動かしたときにドラッグで移動（視点は動かさない）
-      if (startDrag(e)) return;
+      if (place.onPointerDown(e)) {
+        nbDown = null;
+        return;
+      }
       if (hideMode && e.shiftKey) {
         // Shift+ドラッグは範囲選択（視点の移動にしない: OrbitControls はこの後の pointerdown で enabled を見る）
         rect = { x0: e.clientX, y0: e.clientY, x1: e.clientX, y1: e.clientY, pointerId: e.pointerId, controls: v.controls.enabled };
@@ -2997,22 +2499,14 @@ export const sunStep: Step = {
       }
     };
     const onNbMove = (e: PointerEvent) => {
-      if (moveDrag(e)) return;
-      if (!rect || e.pointerId !== rect.pointerId) {
-        plannedHover(e);
-        return;
-      }
+      if (!rect || e.pointerId !== rect.pointerId) return;
       rect.x1 = e.clientX;
       rect.y1 = e.clientY;
       drawRect();
     };
     const onNbUp = (e: PointerEvent) => {
       if (e.button !== 0) return;
-      // 想定の家のドラッグ: 動かしたら位置を確定して終わり。動かさなければふつうのクリック（同じ家の案内を開き直す）
-      if (drag && e.pointerId === drag.pointerId && endDrag(true)?.moved) {
-        nbDown = null;
-        return;
-      }
+      if (place.onPointerUp(e)) return;
       const d = nbDown;
       nbDown = null;
       const up = { x: e.clientX, y: e.clientY };
@@ -3024,11 +2518,6 @@ export const sunStep: Step = {
           return;
         }
       }
-      // 想定の家を置くモード: クリックした所に置く（ドラッグは視点の操作）
-      if (plArmed) {
-        if (d && !d.busy && isClick(d, up)) placePlannedAt(up.x, up.y);
-        return;
-      }
       if (!d || d.busy || otherModeArmed() || !isClick(d, up)) return;
       const hit = pickAt(up.x, up.y);
       if (hideMode) {
@@ -3036,23 +2525,17 @@ export const sunStep: Step = {
         return;
       }
       if (hit && !hit.hidden) {
-        // 想定の家は編集の案内（形・大きさ・向き・高さ）、ほかの建物は出典・高さ・隠す の案内
-        if (sc.findByKey(hit.key)?.planned) openPlannedEditor(hit.key, up);
-        else openPop(hit.key, up.x, up.y);
+        openPop(hit.key, up.x, up.y);
       } else {
         closePop();
-        closePlannedEditor();
+        place.select(null);
       }
     };
-    const onNbCancel = () => {
-      cancelRect();
-      endDrag(false);
-    };
+    const onNbCancel = () => cancelRect();
     const onNbKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       closePop();
       setHideMode(false);
-      stopPlannedUI();
     };
     canvasEl.addEventListener('pointerdown', onNbDown, true);
     canvasEl.addEventListener('pointermove', onNbMove, true);
@@ -3065,9 +2548,9 @@ export const sunStep: Step = {
       canvasEl.removeEventListener('pointerup', onNbUp, true);
       canvasEl.removeEventListener('pointercancel', onNbCancel, true);
       window.removeEventListener('keydown', onNbKey);
-      window.removeEventListener('keydown', onPlannedKey, true);
       cancelRect();
-      stopPlannedUI();
+      place.dispose();
+      plan = null;
       for (const o of lotsG.children) (o as THREE.Line).geometry.dispose();
       lotsG.clear();
       lotsG.removeFromParent();
@@ -3159,9 +2642,12 @@ export const sunStep: Step = {
       };
     if (dbg)
       dbg.planned = {
-        armed: () => plArmed,
-        editKey: () => plKey,
-        dragging: () => !!drag,
+        armed: () => !!place.placer.armed,
+        editKey: () => place.selected,
+        dragging: () => place.placer.overlay.holding,
+        plan: () => place.planActive,
+        list: () => sc.plannedList().map((b) => b.planned),
+        site: () => ({ ...state.site, north: state.model!.northAngleDeg }),
         lots: () => [...lotStore.entries()].map(([key, r]) => ({ key, side: r.side, lot: r.lot })),
         /** 家の中ほどの画面の位置（クリック・ドラッグの検証用） */
         screen: (key: string) => {

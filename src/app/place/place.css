@@ -97,6 +97,9 @@
 .pstrip-stage { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 6; width: max-content; max-width: calc(100% - 28px); }
 .pstrip .pbar { box-shadow: none; background: none; }
 .pstrip .pbar-gap { margin: 4px 6px; }
+/* 帯の中に入れるとき（本体の日照） */
+.pbar .pstrip { box-shadow: none; background: none; padding: 0; justify-content: flex-start; }
+.sunpl-bar { position: absolute; left: 14px; top: 62px; z-index: 5; max-width: min(640px, calc(100% - 28px)); }
 @media (any-pointer: coarse) {
   .pstrip .pbar-btn { padding: 13px 12px; }
   .pstrip .pcard-box input { font-size: 16px; }

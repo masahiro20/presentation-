@@ -297,9 +297,11 @@ export function buildPlanCar(mb: MeshBuilder, c: THREE.Vector3, dir: THREE.Vecto
   const W = 1.76;
   const H = 1.5;
   const d = dir.clone().setY(0).normalize();
-  mb.roundedBox(PLAN_CAR_KEY, c.clone().setY(c.y + 0.22), d, L, 0.62, W, 0.14, 1);
+  mb.roundedBox(PLAN_CAR_KEY, c.clone().setY(c.y + 0.2), d, L, 0.64, W, 0.14, 1);
   mb.roundedBox(PLAN_CAR_KEY, c.clone().addScaledVector(d, -L * 0.06).setY(c.y + 0.8), d, L * 0.56, H - 0.84, W - 0.1, 0.16, 1);
-  mb.box('x.carGlass', c.clone().addScaledVector(d, -L * 0.06).setY(c.y + 0.9), d, L * 0.58, H - 1.12, W - 0.16);
+  // 窓の帯: 前後（キャビンより少し長く、幅は内側）と、両横（キャビンより少し幅広く、長さは内側）。横から見ても車と分かる
+  mb.box('x.carGlass', c.clone().addScaledVector(d, -L * 0.06).setY(c.y + 0.9), d, L * 0.58, H - 1.12, W - 0.34);
+  mb.box('x.carGlass', c.clone().addScaledVector(d, -L * 0.06).setY(c.y + 0.9), d, L * 0.48, H - 1.12, W - 0.06);
   const side = V(d.z, 0, -d.x);
-  for (const du of [-L * 0.31, L * 0.31]) for (const dv of [-W / 2 + 0.1, W / 2 - 0.1]) mb.box('x.tire', c.clone().addScaledVector(d, du).addScaledVector(side, dv).setY(c.y), d, 0.62, 0.62, 0.2);
+  for (const du of [-L * 0.31, L * 0.31]) for (const dv of [-W / 2 + 0.1, W / 2 - 0.1]) mb.box('x.tire', c.clone().addScaledVector(d, du).addScaledVector(side, dv).setY(c.y), d, 0.6, 0.5, 0.2);
 }

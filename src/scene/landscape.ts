@@ -928,10 +928,10 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
           return Math.min(...xs) < Math.max(...px) && Math.max(...xs) > Math.min(...px) && Math.min(...zs) < Math.max(...pz) && Math.max(...zs) > Math.min(...pz);
         });
       };
-      // 庭のしつらえは、玄関・勝手口の前（ポーチとアプローチの出る所）をふさがず、敷地の形の外へ出ない
+      // 庭のしつらえは、玄関の前（ポーチとアプローチの出る所）をふさがず、敷地の形の外へ出ない。庭への戸の前のデッキはそのまま（戸からデッキへ出る）
       const clearOf = (pts: THREE.Vector3[]) => {
         const r = rectOfPts(pts);
-        if (zoneHit(r.x0, r.x1, r.z0, r.z1, PORCH_REACH, ['entrance', 'door']) > 0.1) return false;
+        if (zoneHit(r.x0, r.x1, r.z0, r.z1, PORCH_REACH, ['entrance']) > 0.1) return false;
         return sw.__NO_SITE_CLIP || !poly || poly.length < 3 || pts.every((q) => inPoly(q.x * 0.97 + ((r.x0 + r.x1) / 2) * 0.03, q.z * 0.97 + ((r.z0 + r.z1) / 2) * 0.03, poly));
       };
       if (deckD0 >= 1.2 && free(rect(0.02, deckD0, u0, u1, 0)) && clearOf(rect(0.02, deckD0, u0, u1, 0))) {

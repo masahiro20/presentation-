@@ -497,7 +497,7 @@ export class MaterialRegistry {
     set('l.driveway', M(L.driveway.pattern === 'concrete' ? { ...(paint?.driveway ?? calmSpec(L.driveway, 0.28)), pattern: 'plaster', tile: 5, normalStrength: 0.12 } : calmSpec(L.driveway, 0.28)));
     set('l.drivewayJoint', color('#9a9892', 0.95));
     // 図面の位置に置く車の量塊: 無彩色の明るいグレー（つやを抑える。建物より目立たせない）
-    set('l.planCar', color('#b4b5b6', 0.55, 0.15));
+    set('l.planCar', color('#8e9093', 0.5, 0.2));
     set('l.approach', M(calmSpec(L.approach, 0.5)));
     set('l.porch', M(L.approach));
     // 塀のブロックはグレーに塗る（施工写真）。木ルーバーは黄味を抑えた落ち着いた茶（ウリンや塗装のアコヤ）

@@ -37,7 +37,7 @@ Status: done（2026-12-22。残りは末尾）
 | 図面に車の記号があるとき、駐車場はその区画（5.4 × 2.7m、目地つき）と道路までの乗り入れだけ。標準の駐車場は重ねない。乗り入れは 6m 以内・敷地の線の中・ほかの区画や建物に重ならないときだけ | `__NO_PLAN_STALLS` | `src/scene/landscape.ts` |
 | 図面の車の位置・向きに、明るいグレーの車の量塊を置く（1 台 約 280 面。建物より目立たせない） | `__NO_PLAN_CARS` | `src/scene/exteriorWorks.ts` `buildPlanCar` |
 | 玄関アプローチは、玄関の前（ポーチの先）から建物をよけて道路の際まで続く道筋（幅 1.3m、直角に折れる、曲がりは少なく、駐車の区画はなるべく通らない、敷地の線の外は通らない）。道が見つからなければ今までの 1 本の帯 | `__NO_APPROACH_ROUTE` | `exteriorWorks.ts` `routeApproach`・`routeRects` |
-| 標準の駐車場は、1 階の掃き出し窓・勝手口の前（奥行 2m）に掛からない位置へ寄せる。庭のデッキ・芝は玄関・勝手口の前に出さない | `__NO_OPENING_CLEAR` | `exteriorWorks.ts` `groundOpenings`、`landscape.ts` |
+| 標準の駐車場は、1 階の掃き出し窓・勝手口の前（奥行 2m）に掛からない位置へ寄せる。庭のデッキ・芝は玄関の前に出さない | `__NO_OPENING_CLEAR` | `exteriorWorks.ts` `groundOpenings`、`landscape.ts` |
 | 庭のデッキ・芝は、敷地の線（多角形）の中に収まるときだけ | `__NO_SITE_CLIP` | `landscape.ts` |
 | 標準にした外構（道路の向きが推定／読めない・敷地の線がひと回り読めない・車の記号が無い）を、要確認「外構（道路・敷地・駐車場）」1 件にまとめて出す。影響は中（提案に使えるかの判定は変えない）。「確認した」で消える | `__NO_SITE_UNKNOWN` | `src/core/readiness.ts` |
 

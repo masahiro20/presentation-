@@ -56363,11 +56363,12 @@ function buildPlanCar(mb, c, dir) {
 	const L = 4.5;
 	const W = 1.76;
 	const d = dir.clone().setY(0).normalize();
-	mb.roundedBox(PLAN_CAR_KEY, c.clone().setY(c.y + .22), d, L, .62, W, .14, 1);
+	mb.roundedBox(PLAN_CAR_KEY, c.clone().setY(c.y + .2), d, L, .64, W, .14, 1);
 	mb.roundedBox(PLAN_CAR_KEY, c.clone().addScaledVector(d, -.27).setY(c.y + .8), d, L * .56, .66, 1.66, .16, 1);
-	mb.box("x.carGlass", c.clone().addScaledVector(d, -.27).setY(c.y + .9), d, L * .58, .3799999999999999, 1.6);
+	mb.box("x.carGlass", c.clone().addScaledVector(d, -.27).setY(c.y + .9), d, L * .58, .3799999999999999, 1.42);
+	mb.box("x.carGlass", c.clone().addScaledVector(d, -.27).setY(c.y + .9), d, L * .48, .3799999999999999, 1.7);
 	const side = V(d.z, 0, -d.x);
-	for (const du of [-1.395, L * .31]) for (const dv of [-.78, W / 2 - .1]) mb.box("x.tire", c.clone().addScaledVector(d, du).addScaledVector(side, dv).setY(c.y), d, .62, .62, .2);
+	for (const du of [-1.395, L * .31]) for (const dv of [-.78, W / 2 - .1]) mb.box("x.tire", c.clone().addScaledVector(d, du).addScaledVector(side, dv).setY(c.y), d, .6, .5, .2);
 }
 //#endregion
 //#region src/scene/landscape.ts
@@ -57290,7 +57291,7 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 			};
 			const clearOf = (pts) => {
 				const r = rectOfPts(pts);
-				if (zoneHit(r.x0, r.x1, r.z0, r.z1, 1.75, ["entrance", "door"]) > .1) return false;
+				if (zoneHit(r.x0, r.x1, r.z0, r.z1, 1.75, ["entrance"]) > .1) return false;
 				return sw.__NO_SITE_CLIP || !poly || poly.length < 3 || pts.every((q) => inPoly(q.x * .97 + (r.x0 + r.x1) / 2 * .03, q.z * .97 + (r.z0 + r.z1) / 2 * .03, poly));
 			};
 			if (deckD0 >= 1.2 && free(rect(.02, deckD0, u0, u1, 0)) && clearOf(rect(.02, deckD0, u0, u1, 0))) {

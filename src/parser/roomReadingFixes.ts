@@ -58,6 +58,26 @@ export function dropStrayNameParts(rooms: Room[], texts: RoomText[]): void {
   for (const r of rooms) if (r.polygon.length >= 3) dropStrayNamePart(r, texts, textsIn(r, texts));
 }
 
+/**
+ * 名前を推定で付けた区画（図面の文字が割り当たらなかった区画）が、読み取った階段の範囲の中にすっぽり入っていれば、階段の吹抜にする（決まり 5）。
+ * 折り返し階段の、下の階から昇ってくる列の上（図面は「吹抜」。入れ子の四角の線で囲まれている）が名前の無い区画になり、
+ * キッチンの隣なので「パントリー」と推定していた（階段の吹抜に床が張られていた）。切り替え: globalThis.__NO_STAIR_WELL_VOID
+ */
+export function voidInsideStairs(rooms: Room[], stairs: { minX: number; minY: number; maxX: number; maxY: number }[]): number {
+  if ((globalThis as { __NO_STAIR_WELL_VOID?: boolean }).__NO_STAIR_WELL_VOID) return 0;
+  const TOL = 150;
+  let n = 0;
+  for (const r of rooms) {
+    if (!r.inferred || r.polygon.length < 3 || r.type === 'stairs' || r.type === 'void') continue;
+    const inside = stairs.some((st) => r.polygon.every((p) => p.x >= st.minX - TOL && p.x <= st.maxX + TOL && p.y >= st.minY - TOL && p.y <= st.maxY + TOL));
+    if (!inside) continue;
+    r.name = '吹抜';
+    r.type = 'void';
+    n++;
+  }
+  return n;
+}
+
 function dropStrayNamePart(r: Room, texts: RoomText[], inside: RoomText[]): void {
   if ((globalThis as { __NO_STRAY_NAME_PART?: boolean }).__NO_STRAY_NAME_PART || !r.name.includes('・')) return;
   const parts = r.name.split('・');

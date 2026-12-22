@@ -9,7 +9,8 @@ import { chooseEntrance } from './entranceChoice';
 import { extendWallsAlongFills } from './wallFillExtend';
 import { cutWeakWallsThroughNames } from './nameCrossWalls';
 import { cutWeakSpans, linelessSpans } from './weakWallLines';
-import { dropStrayNameParts, fixRoomReadings } from './roomReadingFixes';
+import { splitRegionByTatami, type WallEnd } from './tatamiSplit';
+import { dropStrayNameParts, fixRoomReadings, voidInsideStairs } from './roomReadingFixes';
 import { splitWallsByExposure } from './exposureSplit';
 import { applyCeilingNotes, assignLdkRoles, reconcileTatami } from './tatamiCheck';
 import { detectPassMarks, marksCrossing } from './passMarks';
@@ -2315,6 +2316,38 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     if (!loops.length) return null;
     return { poly: loops[0], area: Math.abs(polygonArea(loops[0])) / 1e6, mask };
   };
+  // 図面の帖数よりずっと広く読んだ区画は、帖数に合う「壁の続きの線」で分ける（袖壁の間が口のパントリー・廊下の突き当たりの FC。tatamiSplit.ts）
+  if (!plan.scan && !plan.loose) {
+    const ends: WallEnd[] = [];
+    for (const wl of walls) {
+      if (wl.topMm != null) continue;
+      ends.push({ p: wallPoint(wl, wl.t1), dir: wl.u, d: wl.d }, { p: wallPoint(wl, wl.t0), dir: { x: -wl.u.x, y: -wl.u.y }, d: wl.d });
+    }
+    const nLabels = sizes.length;
+    for (let l = 1; l < nLabels; l++) {
+      const a = acc.get(l);
+      if (!a?.tatami || tooSmall(l) || hallBeyondStep.has(l)) continue;
+      const ref = mainName(a.names) ?? a.others[0];
+      if (!ref) continue;
+      const rtype = 'type' in ref ? (ref as { type: RoomType }).type : null;
+      if (rtype && (['stairs', 'void', 'garage', 'entrance'] as RoomType[]).concat(OUTDOOR_TYPES).includes(rtype)) continue;
+      const traced = traceLabel(l);
+      if (!traced) continue;
+      const near = a.areas.slice().sort((p, q) => Math.hypot(p.x - ref.x, p.y - ref.y) - Math.hypot(q.x - ref.x, q.y - ref.y))[0];
+      const sp = splitRegionByTatami(grid, labels, l, a.tatami, traced.area, [{ x: ref.x, y: ref.y }, { x: near.x, y: near.y }], ends);
+      if (!sp) continue;
+      const touched = new Set<number>([l]);
+      for (const part of sp.parts) {
+        const nl = sizes.length;
+        sizes.push(part.length);
+        sizes[l] -= part.length;
+        for (const i of part) labels[i] = nl;
+        touched.add(nl);
+      }
+      collectTexts(touched);
+      (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F 帖数で分けた: ${ref.str}（図面 ${a.tatami} 帖・読み取り ${(traced.area / 1.62).toFixed(1)} 帖）を、壁の続きの線 ${Math.round(sp.cutLen)}mm で ${(sp.keptM2 / 1.62).toFixed(1)} 帖＋残り ${sp.parts.length} 区画に`);
+    }
+  }
   for (let l = 1; l < sizes.length; l++) {
     if (tooSmall(l)) continue;
     const traced = traceLabel(l);
@@ -4567,6 +4600,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       splitStairs(floorOut.stairs);
       // 階段を分けたあと、階段の上にしか文字の無い名前（ホール・吹抜 の「吹抜」）をホールから外す（roomReadingFixes.ts）
       dropStrayNameParts(rooms, plan.texts);
+      // 階段の範囲の中に残った名前の無い区画は、階段の吹抜（roomReadingFixes.ts）
+      voidInsideStairs(rooms, floorOut.stairs);
     }
     (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F 階段を分けた後: ${rooms.map((r) => `${r.name}:${(r.area / 1.62).toFixed(1)}[${r.polygon.map((q) => `${Math.round(q.x)},${Math.round(q.y)}`).join(' ')}]`).join(' | ')}`);
   });

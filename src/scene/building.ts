@@ -24,6 +24,7 @@ import { closeWallCorners, sealWallEnds, startShift } from '../core/wallCorners'
 import type { ExteriorStyle } from '../styles/presets';
 import { BUILDER_SPECS, effectiveOpening, type BuilderSpec } from '../styles/spec';
 import { ldkEntryPair } from '../core/doorFinish';
+import { buildStepSolids, stepSolidsOf, stepsCover, stepTopAt, type StepSolid } from './exteriorSteps3d';
 import { DOOR_FINISH_KEYS, finishLeaf, finishPull, jambKeyFor, slideLeafWidth } from './doorFinish';
 
 export const MM = 0.001;
@@ -99,6 +100,8 @@ export interface BuildingMeta {
   sashes: SashInfo[];
   /** 天井のダウンライトのまとまり（3 灯一列・1 灯）の中心。夕景・夜の下向きの光を、見えている器具の位置に置く */
   downlights: { pos: THREE.Vector3; roomId: string; lamps: number }[];
+  /** 図面から読んで立てた外の土間・段・スロープ（exteriorSteps3d.ts）。外構・植栽・アプローチはこれをよける／ここから始める */
+  steps?: StepSolid[];
 }
 
 export interface SashInfo {
@@ -666,6 +669,8 @@ function outlineStub(f: Floor, w: Wall): boolean {
 }
 
 export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: MeshBuilder; meta: BuildingMeta } {
+  // 図面に描かれた外の土間・段・スロープ（あれば、標準のポーチ・踏み段は作らない）
+  const drawnSteps = stepSolidsOf(model);
   model = modelForBuild(model);
   underStairWallTop = underStairWallTops(model);
   const mb = new MeshBuilder();
@@ -688,6 +693,9 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
           entranceRanges.push({ a: new THREE.Vector2(w.a.x, w.a.y), b: new THREE.Vector2(w.b.x, w.b.y) });
         }
       }
+
+  meta.steps = drawnSteps;
+  buildStepSolids(mb, meta.steps, model);
 
   for (const f of model.floors) {
     // 輪切りでは切った階より上は作らない
@@ -779,6 +787,8 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
         emitFlat(mb, 'ext.concrete', r.polygon, voids, GARAGE_FLOOR_Y, true);
         continue;
       }
+      // 図面の線から立てた土間・スロープが覆うポーチには、床の高さの平らな床を重ねない
+      if (r.type === 'porch' && f.level === 1 && meta.steps!.length && stepsCover(meta.steps!, r.polygon) > 0.6) continue;
       const key = floorKeyFor(r);
       const offMm = roomFloorOffsetMm(r);
       if (offMm !== 0) {
@@ -970,8 +980,8 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
           const pb = p1.clone().setY(y - dripH);
           const ta = p0.clone().setY(y + 0.005);
           const tb = p1.clone().setY(y + 0.005);
-          if (inside) mb.quad('ext.frame', pa, pb, tb, ta);
-          else mb.quad('ext.frame', pb, pa, ta, tb);
+          if (inside) mb.quad('ext.drip', pa, pb, tb, ta);
+          else mb.quad('ext.drip', pb, pa, ta, tb);
         }
       }
     }
@@ -2560,9 +2570,11 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
     }
     const outPt = mid.clone().addScaledVector(outN, t / 2 + 0.6);
     const outRoom = roomAt(f, outPt.x / MM, outPt.z / MM);
+    // 図面から読んだ土間が戸の前にあれば、標準の土間・踏み段は作らない
+    const drawnPorch = f.level === 1 && stepTopAt(meta.steps, outPt.x, outPt.z) > 0;
     if (serviceDoor) {
       // 勝手口は踏み段だけ（庇・ポーチは付けない）。戸の下端が地面から 15cm 以上あるとき
-      if (!outRoom && base > 0.15) {
+      if (!outRoom && !drawnPorch && base > 0.15) {
         const sc = mid.clone().addScaledVector(outN, t / 2 + 0.2);
         mb.box('l.porch', sc.clone().setY(0), dir, Math.max(0.6, width), Math.max(0.1, base - 0.18), 0.4);
       }
@@ -2571,7 +2583,7 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
     // ポーチと庇。外側がポーチの区画なら床は区画のものを使い、上階・下屋・ポーチの天井の下なら庇は付けない
     const porchW = Math.max(1.6, width + 0.8);
     const porchD = 1.3;
-    if (!outRoom) {
+    if (!outRoom && !drawnPorch) {
       // ポーチは土間（玄関ドアの基準）より 30 下。その先に半分の高さの段
       const porchTop = Math.max(0.1, base - 0.03);
       const pc = mid.clone().addScaledVector(outN, t / 2 + porchD / 2);

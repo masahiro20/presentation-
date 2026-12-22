@@ -16,7 +16,9 @@ import { buildTerrainLandscape, type Rect } from './terrainLandscape';
 import { parkingAtRoadOf } from '../core/siteTerrain';
 import { basementSite } from './basementGround';
 import { nearestOnPolygon, plantSpaceOf } from './plantSpace';
-import { APPROACH_W, DRIVE_GAP_MAX, PORCH_REACH, STALL_L, STALL_W, buildPlanCar, groundOpenings, inPoly, routeApproach, routeRects, zoneOverlap } from './exteriorWorks';
+import { APPROACH_W, DRIVE_GAP_MAX, PORCH_REACH, STALL_L, STALL_W, groundOpenings, inPoly, routeApproach, routeRects, zoneOverlap } from './exteriorWorks';
+import { buildPlanCar } from './planCar3d';
+import { stepExits, stepTopAt } from './exteriorSteps3d';
 
 /** 駐車場の土間コンクリートの目地（materials.ts） */
 export const DRIVEWAY_JOINT_KEY = 'l.drivewayJoint';
@@ -118,11 +120,16 @@ export const UNDER_DEEP = 1.0;
 /** 壁の前に植える株立ちの、壁芯からの距離 (m)。御社の決まり: 壁から 1m 以内 */
 export const WALL_TREE_OFFSET = 0.85;
 
+/** 図面に描かれた独立した塀の高さ (m)。御社の目隠し壁は 1.5〜1.8m・笠木なし */
+const DRAWN_FENCE_H = 1.6;
+
 /** 図面の記号から読んだ外構（ワールド座標 m）と、手で置いた物 */
 export interface PlanExterior {
   cars: { x: number; z: number; dirX: number; dirZ: number }[];
   trees: { x: number; z: number; r: number }[];
   items?: ExteriorItem[];
+  /** 図面から読んだ、離れて立つ塀・門柱（m） */
+  fences?: { a: { x: number; z: number }; b: { x: number; z: number }; t: number; kind: 'fence' | 'post' }[];
 }
 
 /** 建物モデルから、外構に渡す「図面の記号の車・植栽」と「手で置いた物」をまとめる（3D と平面図で同じ） */
@@ -134,6 +141,7 @@ export function planExteriorOf(model: BuildingModel): PlanExterior | undefined {
     cars: (ex0?.cars ?? []).map((c) => ({ x: c.x / 1000, z: c.y / 1000, dirX: Math.cos((c.rot * Math.PI) / 180), dirZ: Math.sin((c.rot * Math.PI) / 180) })),
     trees: (ex0?.trees ?? []).map((t) => ({ x: t.x / 1000, z: t.y / 1000, r: t.r / 1000 })),
     items,
+    ...(ex0?.fences?.length ? { fences: ex0.fences.map((w) => ({ a: { x: w.a.x / 1000, z: w.a.y / 1000 }, b: { x: w.b.x / 1000, z: w.b.y / 1000 }, t: w.thickness / 1000, kind: w.kind })) } : {}),
   };
 }
 
@@ -289,15 +297,18 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
   const alongMin = road.x !== 0 ? min.y : min.x;
   const alongMax = road.x !== 0 ? max.y : max.x;
   // 玄関から遠い側に駐車場
-  const parkW = 5.4;
+  let parkW = 5.4;
   const room1 = entAlong - alongMin;
   const room2 = alongMax - entAlong;
   let parkSign = room1 > room2 ? -1 : 1;
   let parkCenterAlong = parkSign < 0 ? Math.max(alongMin + parkW / 2 + 0.3, entAlong - 1.4 - parkW / 2) : Math.min(alongMax - parkW / 2 - 0.3, entAlong + 1.4 + parkW / 2);
   const depthA = Math.min(frontEdge, siteEdge) + 0.3;
   const depthB = Math.max(frontEdge, siteEdge);
+  /** 標準の駐車場の奥行の範囲（建物側の端は、窓の前・図面の区画に合わせて動く） */
+  let pd0 = depthA - 0.3;
+  let pd1 = depthB;
   const toWorld = (a: number, d: number, y: number) => (road.x !== 0 ? V(d, y, a) : V(a, y, d));
-  const sw = globalThis as { __NO_OPENING_CLEAR?: boolean; __NO_PLAN_STALLS?: boolean; __PLAN_CARS?: boolean; __NO_APPROACH_ROUTE?: boolean; __NO_SITE_CLIP?: boolean };
+  const sw = globalThis as { __NO_OPENING_CLEAR?: boolean; __NO_PLAN_STALLS?: boolean; __PLAN_CARS?: boolean; __NO_APPROACH_ROUTE?: boolean; __NO_SITE_CLIP?: boolean; __NO_STALL_FIT?: boolean; __NO_STALL_DRIVE?: boolean };
   /** 地面から出入りする開口（玄関・勝手口・掃き出し窓）の前の帯。標準の駐車場・デッキは、ここをふさがない */
   const zones = sw.__NO_OPENING_CLEAR ? [] : groundOpenings(meta);
   /** 四角が、掃き出し窓・勝手口の前（奥行 depth）に掛かる長さの合計 */
@@ -306,17 +317,50 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
     // 標準の駐車場（図面に車が無いとき）は、掃き出し窓・勝手口の前を避けて、道路側の空いている所へ寄せる。
     // 候補: 玄関アプローチに掛からない位置を 0.3m ごと。窓の前に掛かる長さが最小で、今の位置にいちばん近い所
     const hitAt = (c: number) => {
-      const p0 = toWorld(c - parkW / 2, depthA - 0.3, 0);
-      const p1 = toWorld(c + parkW / 2, depthB, 0);
-      return zoneHit(Math.min(p0.x, p1.x), Math.max(p0.x, p1.x), Math.min(p0.z, p1.z), Math.max(p0.z, p1.z), 2.0);
+      const p0 = toWorld(c - parkW / 2, pd0, 0);
+      const p1 = toWorld(c + parkW / 2, pd1, 0);
+      const [x0, x1, z0, z1] = [Math.min(p0.x, p1.x), Math.max(p0.x, p1.x), Math.min(p0.z, p1.z), Math.max(p0.z, p1.z)];
+      // 図面の土間・段の上にも停めない
+      const onSteps = (meta.steps ?? []).reduce((t, s) => {
+        const r = rectOfPts(s.poly.map((q) => V(q.x, 0, q.z)));
+        const ox = Math.min(x1, r.x1) - Math.max(x0, r.x0);
+        const oz = Math.min(z1, r.z1) - Math.max(z0, r.z0);
+        return t + (ox > 0.05 && oz > 0.05 ? Math.min(ox, oz) + 0.5 : 0);
+      }, 0);
+      return zoneHit(x0, x1, z0, z1, 2.0) + onSteps;
     };
-    let best = { c: parkCenterAlong, hit: hitAt(parkCenterAlong) };
-    if (best.hit > 0.3) {
-      for (let c = alongMin + parkW / 2 + 0.3; c <= alongMax - parkW / 2 - 0.3 + 1e-6; c += 0.3) {
-        if (ent && Math.abs(c - entAlong) < parkW / 2 + 1.4) continue;
-        const h = hitAt(c);
-        if (h < best.hit - 0.2 || (h <= best.hit && best.c !== parkCenterAlong && Math.abs(c - parkCenterAlong) < Math.abs(best.c - parkCenterAlong))) best = { c, hit: h };
+    const start = parkCenterAlong;
+    /** 今の幅・奥行で、いちばん掛からない位置 */
+    const search = () => {
+      let best = { c: start, hit: hitAt(start) };
+      if (best.hit > 0.3)
+        for (let c = alongMin + parkW / 2 + 0.3; c <= alongMax - parkW / 2 - 0.3 + 1e-6; c += 0.3) {
+          if (ent && Math.abs(c - entAlong) < parkW / 2 + 1.4) continue;
+          const h = hitAt(c);
+          if (h < best.hit - 0.2 || (h <= best.hit && best.c !== start && Math.abs(c - start) < Math.abs(best.c - start))) best = { c, hit: h };
+        }
+      return best;
+    };
+    let best = search();
+    if (best.hit > 0.3 && !sw.__NO_STALL_FIT) {
+      // 横に寄せても窓の前に残る（窓が道路側いっぱいの家）: まず建物から 2m 離して道路側へ寄せる（奥行 5m が取れるとき）、
+      // だめなら 1 台分の幅にして、いちばん掛からない所へ
+      const keep = { best, pd0, pd1, parkW };
+      if (depthB - depthA + 0.3 >= 2.05 + 5.0) {
+        if (road.x + road.z > 0) pd0 += 2.05;
+        else pd1 -= 2.05;
+        const b2 = search();
+        if (b2.hit < best.hit - 0.5) best = b2;
+        else ({ pd0, pd1 } = keep);
       }
+      if (best.hit > 0.3) {
+        parkW = STALL_W;
+        const b1 = search();
+        if (b1.hit < best.hit - 0.5) best = b1;
+        else parkW = keep.parkW;
+      }
+    }
+    if (best.c !== start || parkW !== 5.4) {
       parkCenterAlong = best.c;
       if (ent) parkSign = parkCenterAlong < entAlong ? -1 : 1;
     }
@@ -358,8 +402,39 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
   /** 図面の車の位置を駐車場にする（標準の駐車場を作らない）。高低差・傾斜のある敷地は、今までどおり標準の駐車場も作る（擁壁・地形の決まりがそれに合わせてある） */
   const planStalls = !sw.__NO_PLAN_STALLS && !!planExt?.cars.length && !hasDiff && !terrain;
   const sgn0 = road.x + road.z;
+  /**
+   * 高低差・地形のある敷地（地下のある家を含む）: 擁壁の口・車の入る平らな所は「標準の駐車場」の四角で作る。
+   * 図面に車が描かれていれば、その四角を図面の区画に合わせる（道路の向きに並んだ、道路まで届く区画のまとまり）
+   */
+  const stallGroup: NonNullable<PlanExterior['cars']> = [];
+  if (!planStalls && !sw.__NO_STALL_DRIVE && !sw.__NO_PLAN_STALLS && (hasDiff || terrain) && planExt?.cars.length) {
+    const fit = planExt.cars
+      .filter((c) => Math.abs(c.dirX * road.x + c.dirZ * road.z) > 0.7)
+      .map((c) => ({ c, t: c.x * along.x + c.z * along.z, reach: c.x * road.x + c.z * road.z + STALL_L / 2 }))
+      .filter((o) => Math.abs(siteEdge * sgn - o.reach) <= DRIVE_GAP_MAX && !(meta.outlines.find((l) => l.level === 1)?.polys ?? []).some((pl) => inPoly(o.c.x, o.c.z, pl.map((q) => ({ x: q.x, z: q.y })))))
+      .sort((p, q) => p.t - q.t);
+    let run: typeof fit = [];
+    let bestRun: typeof fit = [];
+    for (const o of fit) {
+      if (run.length && o.t - run[run.length - 1].t > STALL_W + 0.9) run = [];
+      run = [...run, o];
+      if (run.length > bestRun.length) bestRun = run;
+    }
+    if (bestRun.length) {
+      parkW = bestRun[bestRun.length - 1].t - bestRun[0].t + STALL_W;
+      parkCenterAlong = (bestRun[bestRun.length - 1].t + bestRun[0].t) / 2;
+      if (ent) parkSign = parkCenterAlong < entAlong ? -1 : 1;
+      const back = (Math.min(...bestRun.map((o) => o.reach)) - STALL_L) * sgn;
+      if (sgn > 0) pd0 = Math.max(pd0, back);
+      else pd1 = Math.min(pd1, back);
+      stallGroup.push(...bestRun.map((o) => o.c));
+    }
+  }
   /** 建物の最下階の外形（x・z） */
   const groundPolys = (meta.outlines.find((o) => o.level === Math.min(1, ...meta.outlines.map((t) => t.level)))?.polys ?? []).filter((pl) => pl.length >= 3).map((pl) => pl.map((t) => ({ x: t.x, z: t.y })));
+  /** 図面から読んで立てた土間・段・スロープ（building.ts）。舗装として数え、植栽・デッキ・アプローチはこれをよける */
+  const steps = meta.steps ?? [];
+  for (const s of steps) plan.paving.push({ key: 'l.porch', pts: s.poly.map((q) => V(q.x, 0.012, q.z)) });
   const parkA: [number, number] = [parkCenterAlong - parkW / 2, parkCenterAlong + parkW / 2];
   /** 四隅（along・depth）の軸平行の直方体を walls に */
   const wallBox = (key: string, a0: number, a1: number, dd0: number, dd1: number, y0: number, y1: number) => {
@@ -367,9 +442,15 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
     const p1 = toWorld(a1, dd1, 0);
     walls.aabb(key, V(Math.min(p0.x, p1.x), y0, Math.min(p0.z, p1.z)), V(Math.max(p0.x, p1.x), y1, Math.max(p0.z, p1.z)));
   };
+  /** 図面の区画の先から道路までを斜めの土間にする長さ（0 = しない）。勾配 1/6 まで */
+  const rampLen = (() => {
+    if (!stallGroup.length || !hasDiff || terrain || parkLow) return 0;
+    const gap = Math.min(...stallGroup.map((c) => siteEdge * sgn - (c.x * road.x + c.z * road.z) - STALL_L / 2));
+    return gap > 0.3 && Math.abs(roadY) / gap <= 1 / 6 ? gap : 0;
+  })();
   if (parkLow) {
     // 駐車場を道路の高さに: 建物の 1 m 手前までを路面の高さにし、3 方を擁壁で留める（車は道路からそのまま入る）
-    const dIn = dBuilding + sgn * 1.0;
+    const dIn = stallGroup.length ? (sgn > 0 ? Math.max(pd0, dBuilding + 1.0) : Math.min(pd1, dBuilding - 1.0)) : dBuilding + sgn * 1.0;
     const [d0, d1] = span(dIn, dBoundary);
     rect('l.driveway', parkA[0], parkA[1], d0, d1, roadY + 0.012);
     joints(parkA[0], parkA[1], d0, d1, roadY + 0.016);
@@ -379,10 +460,27 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
     wallBox(wallKey, parkA[1], parkA[1] + 0.15, dIn, dBoundary, roadY - 0.02, 0.05);
     wallBox(wallKey, parkA[0] - 0.15, parkA[1] + 0.15, dIn, dIn - sgn * 0.15, roadY - 0.02, 0.05);
   } else if (!planStalls) {
-    rect('l.driveway', parkA[0], parkA[1], depthA - 0.3, depthB, 0.012);
-    joints(parkA[0], parkA[1], depthA - 0.3, depthB, 0.016);
+    if (rampLen > 0) {
+      // 図面の区画と道路の段差が小さい: 区画は GL のまま、道路の際までの間を斜めの土間でつなぐ（擁壁はここを空ける）
+      const front = dBoundary - sgn * rampLen;
+      const [d0, d1] = span(sgn > 0 ? pd0 : pd1, front);
+      rect('l.driveway', parkA[0], parkA[1], d0, d1, 0.012);
+      joints(parkA[0], parkA[1], d0, d1, 0.016);
+      const p = [toWorld(parkA[0], front, 0.012), toWorld(parkA[1], front, 0.012), toWorld(parkA[1], dBoundary, roadY + 0.012), toWorld(parkA[0], dBoundary, roadY + 0.012)];
+      plan.paving.push({ key: 'l.driveway', pts: p });
+      const n = new THREE.Vector3().subVectors(p[1], p[0]).cross(new THREE.Vector3().subVectors(p[2], p[0]));
+      if (n.y < 0) mb.quad('l.driveway', p[0], p[3], p[2], p[1], V(1, 0, 0), V(0, 0, 1));
+      else mb.quad('l.driveway', p[0], p[1], p[2], p[3], V(1, 0, 0), V(0, 0, 1));
+      const yLo = Math.min(roadY, 0) - 0.02;
+      const yHi = Math.max(roadY, 0) + 0.05;
+      for (const [w0, w1] of [[parkA[0] - 0.15, parkA[0]], [parkA[1], parkA[1] + 0.15]]) wallBox(wallKey, w0, w1, front, dBoundary, yLo, yHi);
+      if (roadY < 0) groundHoles.push([toWorld(parkA[0], front, gy), toWorld(parkA[1], front, gy), toWorld(parkA[1], dBoundary - sgn * 0.02, gy), toWorld(parkA[0], dBoundary - sgn * 0.02, gy)]);
+    } else {
+      rect('l.driveway', parkA[0], parkA[1], pd0, pd1, 0.012);
+      joints(parkA[0], parkA[1], pd0, pd1, 0.016);
+    }
   }
-  const parking = { center: toWorld(parkCenterAlong, (depthA + depthB) / 2, parkLow ? roadY : 0), along };
+  const parking = { center: toWorld(parkCenterAlong, (pd0 + pd1) / 2, parkLow ? roadY : 0), along };
   /** 図面の位置に置いた車（外観のカットの手がかり） */
   const siteCars: NonNullable<SiteInfo['cars']> = [];
   // 図面に車が描かれていれば、その位置・向きに駐車場（舗装）を取り、車の量塊を置く。
@@ -403,9 +501,11 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
       const hl = STALL_L / 2;
       const hw = STALL_W / 2;
       const p = [at(-hl, -hw, 0.012), at(hl, -hw, 0.012), at(hl, hw, 0.012), at(-hl, hw, 0.012)];
-      plan.paving.push({ key: 'l.driveway', pts: p });
-      up4('l.driveway', p);
-      if (planStalls) {
+      if (!stallGroup.includes(c)) {
+        plan.paving.push({ key: 'l.driveway', pts: p });
+        up4('l.driveway', p);
+      }
+      if (planStalls || (terrain && !sw.__NO_STALL_DRIVE && !stallGroup.includes(c))) {
         // 区画の線（長い辺の両側に目地）: 並んだ区画が 1 枚の土間に見えず、何台分かが鳥瞰で読める
         if (!(globalThis as { __NO_GROUND_PAINT?: boolean }).__NO_GROUND_PAINT) for (const v of [-hw, hw]) up4(DRIVEWAY_JOINT_KEY, [at(-hl, v - 0.02, 0.016), at(hl, v - 0.02, 0.016), at(hl, v + 0.02, 0.016), at(-hl, v + 0.02, 0.016)]);
         // 道路の際までの乗り入れ: 車の前後が道路の向きなら区画を道路へ延ばし、横向きなら区画の横を道路まで埋める
@@ -442,7 +542,12 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
           });
           if (okSite && !crosses && !onStall) {
             plan.paving.push({ key: 'l.driveway', pts: ap });
-            up4('l.driveway', ap);
+            // 地形のある敷地では、あとで地面の高さに載せる（頂点ごと）ので、1m ほどごとに割っておく
+            const cuts = terrain ? Math.max(1, Math.ceil(gap)) : 1;
+            for (let i = 0; i < cuts; i++) {
+              const [e0, e1] = [reach + (gap * i) / cuts, reach + (gap * (i + 1)) / cuts];
+              up4('l.driveway', [q(e0, cs - w2), q(e1, cs - w2), q(e1, cs + w2), q(e0, cs + w2)]);
+            }
             // 乗り入れの目地: 区画との境と、両脇（区画の目地の続き）
             if (!(globalThis as { __NO_GROUND_PAINT?: boolean }).__NO_GROUND_PAINT) {
               const j = (d0: number, d1: number, t0: number, t1: number) => up4(DRIVEWAY_JOINT_KEY, [q(d0, t0), q(d1, t0), q(d1, t1), q(d0, t1)].map((t) => t.setY(0.016)));
@@ -456,16 +561,16 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
       // お客様の絵として良くならなかった（前後の絵を並べて確かめた）。駐車の位置は、区画と目地・乗り入れの土間で伝える。
       // 高低差のある敷地・地形を作る邸では、旗を立てても置かない（地面の高さが場所ごとに違い、浮く・埋まる）
       if (sw.__PLAN_CARS && !hasDiff && !terrain) {
-        buildPlanCar(propAt(at(-2.3, 0, 0), at(2.3, 0, 0), 0, 1.5, 0.95), V(c.x, 0.012, c.z), a);
+        buildPlanCar(propAt(at(-2.3, 0, 0), at(2.3, 0, 0), 0, 1.5, 0.95), V(c.x, 0.012, c.z), a.x * road.x + a.z * road.z < -0.3 ? a.clone().negate() : a);
         siteCars.push({ x: c.x, z: c.z, dirX: a.x, dirZ: a.z });
       }
     }
-  } else if (depthB - depthA > 4.8) {
+  } else if (pd1 - pd0 > 4.5 + 0.3) {
     // 駐車場の車（奥行が足りるときだけ。道路に向けて前進駐車）
     const nCar = parkW >= 5.0 ? 2 : 1;
     for (let i = 0; i < nCar; i++) {
       const a = parkCenterAlong + (nCar === 2 ? (i - 0.5) * 2.6 : 0);
-      const c = toWorld(a, (depthA + depthB) / 2, 0);
+      const c = toWorld(a, (pd0 + pd1) / 2, 0);
       plan.cars.push({ x: c.x, z: c.z, dirX: road.x, dirZ: road.z });
     }
   }
@@ -486,19 +591,45 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
       const st = V(ent.pos.x, 0, ent.pos.z).addScaledVector(en, inPorch(V(ent.pos.x, 0, ent.pos.z).addScaledVector(en, 0.6)) ? 0.75 : PORCH_REACH);
       // 入隅・ポーチの奥の玄関: 始点が建物の中なら、外へ出る所まで進める（4m まで）
       for (let k = 0; k < 16 && blocked.some((pl) => inPoly(st.x, st.z, pl)); k++) st.addScaledVector(en, 0.25);
-      const pts = routeApproach({
-        start: { x: st.x, z: st.z },
-        startDir: { x: en.x, z: en.z },
+      // 図面の土間・段・スロープが玄関の前にあるときは、下りきった所から（出口が複数あれば、道路までがいちばん短い所）
+      const front = V(ent.pos.x, 0, ent.pos.z).addScaledVector(en, 0.6);
+      const exits = stepTopAt(steps, front.x, front.z) > 0 ? stepExits(steps, { inHouse: (q) => blocked.some((pl) => inPoly(q.x, q.z, pl)) }) : [];
+      const stalls = plan.paving.filter((pv) => pv.key === 'l.driveway').map((pv) => rectOfPts(pv.pts));
+      const route = (start: { x: number; z: number }, startDir: { x: number; z: number }) => routeApproach({
+        start,
+        startDir,
         min: { x: min.x, z: min.y },
         max: { x: max.x, z: max.y },
         road: { x: road.x, z: road.z },
         site: sw.__NO_SITE_CLIP ? null : poly?.map((q) => ({ x: q.x, z: q.z })),
+        tightStart: exits.length > 0,
         blocked,
-        slow: plan.paving.filter((pv) => pv.key === 'l.driveway').map((pv) => rectOfPts(pv.pts)),
+        ...(exits.length ? { steps: steps.map((s) => s.poly) } : {}),
+        slow: stalls,
       });
+      // 道の長さ（曲がり角は 0.6m 分。車の区画の中は 6 倍に数える）
+      const lenOf = (q: { x: number; z: number }[]) =>
+        q.reduce((t, p, i) => {
+          if (!i) return t;
+          const o = q[i - 1];
+          const L = Math.hypot(p.x - o.x, p.z - o.z);
+          const n = Math.max(1, Math.ceil(L / 0.25));
+          let on = 0;
+          for (let k = 0; k < n; k++) {
+            const [x, z] = [o.x + ((p.x - o.x) * (k + 0.5)) / n, o.z + ((p.z - o.z) * (k + 0.5)) / n];
+            if (stalls.some((r) => x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1)) on++;
+          }
+          return t + L * (1 + (5 * on) / n) + 0.6;
+        }, 0);
+      const tried = exits.map((e) => ({ e, pts: route({ x: e.p.x + e.n.x * 0.7, z: e.p.z + e.n.z * 0.7 }, e.n) })).filter((t) => t.pts && t.pts.length >= 2).sort((s, t) => lenOf(s.pts!) - lenOf(t.pts!))[0];
+      const pts = exits.length ? tried?.pts ?? null : route({ x: st.x, z: st.z }, { x: en.x, z: en.z });
+      if (exits.length && !tried) routed = true; // 段の先から道路への道が取れない: 段を横切る帯は敷かない
+      if (pts && tried) pts[0] = { x: tried.e.p.x, z: tried.e.p.z };
       if (pts && pts.length >= 2) {
         // ポーチの段の下から（始点を 0.35m 手前へ）
-        if (pts.length > 2 || Math.abs(pts[1].x - pts[0].x) * Math.abs(en.x) + Math.abs(pts[1].z - pts[0].z) * Math.abs(en.z) > 0.5) pts[0] = { x: pts[0].x - en.x * 0.35, z: pts[0].z - en.z * 0.35 };
+        if (tried) {
+          // 段の際から
+        } else if (pts.length > 2 || Math.abs(pts[1].x - pts[0].x) * Math.abs(en.x) + Math.abs(pts[1].z - pts[0].z) * Math.abs(en.z) > 0.5) pts[0] = { x: pts[0].x - en.x * 0.35, z: pts[0].z - en.z * 0.35 };
         for (const r of routeRects(pts, APPROACH_W)) {
           const q = [V(r.x0, 0.018, r.z0), V(r.x0, 0.018, r.z1), V(r.x1, 0.018, r.z1), V(r.x1, 0.018, r.z0)];
           plan.paving.push({ key: 'l.approach', pts: q });
@@ -547,7 +678,7 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
   // 道路側の境界: 段差があれば擁壁（アプローチ・道路の高さの駐車場の口は空ける）。法面なら芝の斜面
   if (hasDiff) {
     const openings: [number, number][] = [...approachOpen];
-    if (parkLow) openings.push([parkA[0] - 0.15, parkA[1] + 0.15]);
+    if (parkLow || rampLen > 0) openings.push([parkA[0] - 0.15, parkA[1] + 0.15]);
     const segs = subtractIntervals([alongMin, alongMax], openings);
     const yLo = Math.min(roadY, 0);
     const yHi = Math.max(roadY, 0);
@@ -634,6 +765,15 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
     pm.box('l.gardenWall', mid.clone().setY(0), dir, L + 0.15, GARDEN_WALL_H, 0.15);
     pm.box('l.gardenWallCap', mid.clone().setY(GARDEN_WALL_H), dir, L + 0.19, 0.03, 0.19);
     fences.push({ a: a.clone(), b: c.clone(), top: GARDEN_WALL_H + 0.03 });
+  }
+  // 図面に描かれた、離れて立つ塀・門柱（parser/exteriorFences.ts）。高さは平面図に無いので標準: 塀は外壁と同じ仕上げの 1.6m（笠木なし）、門柱は黒い板 1.4m
+  for (const w of planExt?.fences ?? []) {
+    if (terrain) break;
+    const a = V(w.a.x, 0, w.a.z);
+    const c = V(w.b.x, 0, w.b.z);
+    const h = w.kind === 'post' ? 1.4 : DRAWN_FENCE_H;
+    propAt(a, c, 0, h).box(w.kind === 'post' ? 'x.steelDark' : 'ext.wall', a.clone().add(c).multiplyScalar(0.5), c.clone().sub(a).normalize(), a.distanceTo(c), h, w.t);
+    fences.push({ a, b: c, top: h });
   }
   // フェンス・生垣（道路側以外の3辺）
   const rnd = mulberry32(42);
@@ -926,11 +1066,12 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
       const u1 = bestG.u1 + 0.35;
       const deckD0 = Math.min(1.8, room - 0.5);
       const rect = (v0: number, v1: number, a0: number, a1: number, y: number) => [at(a0, v0, y), at(a1, v0, y), at(a1, v1, y), at(a0, v1, y)];
-      const free = (pts: THREE.Vector3[]) => {
+      const free = (pts: THREE.Vector3[], skipSteps = false) => {
         // 駐車場・アプローチ（舗装）と重ならない
         const xs = pts.map((q) => q.x);
         const zs = pts.map((q) => q.z);
         return !plan.paving.some((pv) => {
+          if (skipSteps && pv.key === 'l.porch') return false;
           const px = pv.pts.map((q) => q.x);
           const pz = pv.pts.map((q) => q.z);
           return Math.min(...xs) < Math.max(...px) && Math.max(...xs) > Math.min(...px) && Math.min(...zs) < Math.max(...pz) && Math.max(...zs) > Math.min(...pz);
@@ -942,15 +1083,20 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
         if (zoneHit(r.x0, r.x1, r.z0, r.z1, PORCH_REACH, ['entrance']) > 0.1) return false;
         return sw.__NO_SITE_CLIP || !poly || poly.length < 3 || pts.every((q) => inPoly(q.x * 0.97 + ((r.x0 + r.x1) / 2) * 0.03, q.z * 0.97 + ((r.z0 + r.z1) / 2) * 0.03, poly));
       };
-      if (deckD0 >= 1.2 && free(rect(0.02, deckD0, u0, u1, 0)) && clearOf(rect(0.02, deckD0, u0, u1, 0))) {
+      // 図面の土間のテラスが窓の前にある: デッキは敷かず、土間の先から芝・株立ち・塀を始める
+      const terrace = steps.filter((s) => s.kind === 'slab' && [0.25, 0.5, 0.75].some((t) => { const q = at(bestG!.u0 + (bestG!.u1 - bestG!.u0) * t, 0.5, 0); return inPoly(q.x, q.z, s.poly); }));
+      const terraceD = terrace.length ? Math.max(...steps.filter((s) => s.poly.some((q) => { const t = uAx.x * q.x + uAx.z * q.z; return t > bestG!.u0 && t < bestG!.u1; }) || terrace.includes(s)).flatMap((s) => s.poly.map((q) => n.x * q.x + n.z * q.z - d))) : 0;
+      if ((terrace.length ? terraceD > 0.5 : deckD0 >= 1.2) && free(rect(0.02, deckD0, u0, u1, 0), !!terrace.length) && clearOf(rect(0.02, deckD0, u0, u1, 0))) {
         // 図面で、窓のすぐ前に植栽が描かれている庭には、デッキを敷かない（図面は植え込み。デッキを敷くと、木がデッキから生える）。
         // デッキの場所は芝の植え込みにする。その先の芝・目隠しの塀を作るかどうかは、デッキがあるときと同じに決める
         // （デッキの奥行きを 0 として決め直すと、狭い庭に芝と塀が新しく出来て、庭側の外観のカメラまで動いていた）。
         // globalThis.__NO_PLANT_BED で、元の振る舞い（図面の木があってもデッキを敷く）に戻す
         const dr = rectOfPts(rect(0.02, deckD0, u0, u1, 0));
         const planted = !(globalThis as { __NO_PLANT_BED?: boolean }).__NO_PLANT_BED && drawnAll.some((t) => t.x > dr.x0 - 0.3 && t.x < dr.x1 + 0.3 && t.z > dr.z0 - 0.3 && t.z < dr.z1 + 0.3 && !roomAt(V(t.x, 0, t.z)));
-        const deckD = deckD0;
-        if (!planted) {
+        const deckD = terrace.length ? terraceD : deckD0;
+        if (terrace.length) {
+          // 土間は building.ts で立ててある
+        } else if (!planted) {
           // ウッドデッキ: 室内の床から 30 下がり。幕板で地面まで塞ぐ
           const top = fy - 0.03;
           mb.box('l.deck', at((u0 + u1) / 2, 0.02 + deckD / 2, 0), uAx, u1 - u0, top, deckD - 0.02);
@@ -1470,6 +1616,13 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
     plants.push(part);
   }
   for (const job of shrubJobs) plants.push(growShrub(job.p, job.s, job.clip));
+  // 図面の土間（テラス）の上に描かれた植栽は、土間の高さから生やす
+  for (const pl of steps.length ? plants : []) {
+    const y = stepTopAt(steps, pl.x, pl.z);
+    if (y <= 0.02) continue;
+    pl.mb.shiftY(y);
+    pl.top += y;
+  }
   // 外観のカメラ・夜の照明が見る木（根もとと枝張り）は今までどおり。平面図の記号だけ、壁にかぶらない形を足す
   const siteTrees = plan.trees.map((t) => ({ x: t.x, z: t.z, r: t.r }));
   if (fitOn)
@@ -1488,7 +1641,7 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
     const roadWidths: Partial<Record<PlanSide, number>> = {};
     for (const sd of roadSides) roadWidths[sd] = sd === roadSide ? roadW : clampW(siteData?.roads.find((r) => r.side === sd)?.widthMm, roadW);
     const approachRect = ent ? rectOfPts([toWorld(entAlong - 0.65, frontEdge, 0), toWorld(entAlong + 0.65, siteEdge, 0)]) : null;
-    const parkingRect = rectOfPts([toWorld(parkA[0], depthA - 0.3, 0), toWorld(parkA[1], depthB, 0)]);
+    const parkingRect = rectOfPts([toWorld(parkA[0], pd0, 0), toWorld(parkA[1], pd1, 0)]);
     const terrainMb = new MeshBuilder();
     tl = buildTerrainLandscape(
       {

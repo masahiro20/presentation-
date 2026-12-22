@@ -697,6 +697,8 @@ export class MeshBuilder {
       m.userData.matKey = key;
       m.castShadow = opts.castShadow ?? true;
       m.receiveShadow = opts.receiveShadow ?? true;
+      // 基礎の上の水切り（出 2.5cm）は影を落とさない: 影の絵の 1 画素より細い影が、基礎の境目に点線になって出る（線そのものは黒い帯で見える）
+      if (key === 'ext.drip' && !(globalThis as { __NO_DRIP_CLEAN?: boolean }).__NO_DRIP_CLEAN) m.castShadow = false;
       // 間接照明の光の帯（加算の薄い面）は物ではない: 影を落とさず、クリック・歩行の当たり判定にも掛からない
       if (key.startsWith('f.coveGlow')) {
         m.castShadow = false;

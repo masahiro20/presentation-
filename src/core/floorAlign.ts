@@ -46,6 +46,8 @@ export function translateFloor(f: Floor, d: Vec2): void {
   if (f.exterior) {
     translateXY(f.exterior.cars, d);
     translateXY(f.exterior.trees, d);
+    if (f.exterior.steps) f.exterior.steps = f.exterior.steps.map((s) => ({ ...s, polygon: s.polygon.map((p) => mv(p, d)) }));
+    if (f.exterior.fences) f.exterior.fences = f.exterior.fences.map((w) => ({ ...w, a: mv(w.a, d), b: mv(w.b, d) }));
   }
 }
 

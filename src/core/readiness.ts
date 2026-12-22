@@ -13,6 +13,7 @@ import type { BuildingModel } from './types';
 import { isOpenSkyBalcony } from './balcony';
 import { basementFloors, floorName, groundFloorOf, settleBasement } from './basement';
 import { courtMarked } from './courtyard';
+import { exteriorStepUnknowns } from './exteriorUnknown';
 import { buildCheck, type BuildIssue } from './buildCheck';
 import { readingScore } from '../parser/readingScore';
 
@@ -180,6 +181,7 @@ export function unknownsOf(model: BuildingModel): UnknownItem[] {
         howToFix: '図面読込の「接道・敷地」で道路の側と敷地の線を直す。車は配置図・1 階平面図に車の記号があればその位置に置かれる',
       });
   }
+  out.push(...exteriorStepUnknowns(model));
   const upStairs = floors.flatMap((f) => f.stairs.filter((s) => s.goesUp));
   const noSteps = upStairs.filter((s) => !s.steps && !s.treadPitch);
   if (noSteps.length)

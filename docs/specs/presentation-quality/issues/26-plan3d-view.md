@@ -40,7 +40,7 @@ Status: done（2026-12-22）
 | 室名は板なしの文字（白い縁どり）にして、部屋の床に収まる大きさ・折り返しを部屋ごとに選ぶ。収まらない部屋は帖数を省く → 2 行に折る → 縮める。重なるときは広い部屋を優先 | `planLabels.ts` `layoutPlanLabels`、`viewer.ts` `layoutPlanText` | `__NO_PLAN3D_TEXT_LABELS` |
 | 3D 間取り図で見える下の階の屋根は、淡い色にする | `viewer.ts` `tintPlanRoof` | `__NO_PLAN3D_CLEAN` |
 | 輪切り模型の方位記号は、建物の四隅のうち、画面の中に収まり、建物の陰にならない隅へ置く（どの隅も駄目なら出さない）。「N」の字は記号と一緒に動かし、札の重なり除けで消さない | `planLabels.ts` `pickNorthCorner`・`sightBlockedByBox`、`viewer.ts` `placeNorthMarker` | `__NO_NORTH_MARK_IN_FRAME` |
-| LDK の 1 枚目・2 枚目: 下の縁から続く手前の家具が画面の 6% を超える分・下の縁の 4 割を超えて家具が切れる分を引く。キッチン・食卓・ソファのうち 2 つ写る絵に半分、3 つとも写る絵に満点を足し、家具まで距離のある（引いた）絵を足す。2 枚目は、1 枚目に写っていないソファ・食卓が写る絵を足す | `shots.ts` `foregroundPenalty`・`ensembleBonus`・`heroScore`・`pickLivingPair` | `__NO_LDK_FOREGROUND_CLEAR` |
+| LDK の 1 枚目・2 枚目: 下の縁から続く手前の家具が画面の 6% を超える分・下の縁の 4 割を超えて家具が切れる分・テレビが画面の 1 割を超える分（壁掛けテレビのすぐ脇に立った絵）を引く。キッチン・食卓・ソファのうち 2 つ写る絵に半分、3 つとも写る絵に満点を足し、家具まで距離のある（引いた）絵を足す。2 枚目は、1 枚目に写っていないソファ・食卓が写る絵を足す | `shots.ts` `foregroundPenalty`・`ensembleBonus`・`heroScore`・`pickLivingPair` | `__NO_LDK_FOREGROUND_CLEAR` |
 | 「キッチンを望む」の説明文: 窓が大きく写る絵には、光の話を添える | `shots.ts` | — |
 
 内観のカットの「候補の足し方」（立てる点・向きの刻み）は変えていない。変えたのは、出せる候補の中からの選び方だけ。

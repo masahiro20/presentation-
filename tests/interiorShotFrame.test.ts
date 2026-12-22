@@ -851,6 +851,9 @@ describe('LDK の 1 枚目・2 枚目の選び方（pickLivingPair）', () => {
     // 手前に低い家具が少し入るだけ（6% まで）なら引かない: 御社の構図
     expect(foregroundPenalty(good({ crop: 0.06, cut: 0.3 }))).toBe(0);
     expect(foregroundPenalty(good({ crop: 0.14 }))).toBeGreaterThan(1.5);
+    // 壁掛けテレビのすぐ脇に立った絵（テレビが画面の 2 割）は、ソファが少し切れる絵より下
+    expect(foregroundPenalty(good({ crop: 0.07, cut: 0.33, tv: 0.2 }))).toBeGreaterThan(foregroundPenalty(good({ crop: 0.14, cut: 0.53, tv: 0.09 })));
+    expect(foregroundPenalty(good({ crop: 0.03, tv: 0.1 }))).toBe(0);
     // 3 つのうちどれかが欠けると「そろって写る」分は付かない
     expect(ensembleBonus(good({ fit: 0.06, wood: 0.1, seat: 0.06, furnDist: 2 }))).toBeCloseTo(1.2, 5);
     // 2 つ（キッチンと食卓）なら半分、1 つだけなら付かない

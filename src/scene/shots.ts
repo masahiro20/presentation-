@@ -1404,10 +1404,11 @@ const noForegroundClear = () => !!(globalThis as { __NO_LDK_FOREGROUND_CLEAR?: b
  *  - 下の縁から続く手前（2.6m 以内）の家具のかたまりが、画面の 6% を超えた分（背面収納・天板・食卓のすぐ後ろに立った絵。
  *    手前に低い家具が「少し」入るのは御社の構図なので、6% までは引かない）
  *  - 下の縁の横幅の 4 割を超えて、手前の家具で切れている分（家具の真上・すぐ後ろから撮ったように見える）
+ *  - テレビが画面の 1 割を超えた分（壁掛けテレビのすぐ脇に立った絵。黒い面が画面の 1/3 を占める）
  * 家具の置き方が良くなって家具が増えた居間で、黒い背面収納や食卓が画面の下 1/3 をふさぐ絵が選ばれていた
  */
 export function foregroundPenalty(st: FrameStats): number {
-  return Math.max(0, st.crop - 0.06) * 22 + Math.max(0, st.cut - 0.4) * 3;
+  return Math.max(0, st.crop - 0.06) * 22 + Math.max(0, st.cut - 0.4) * 3 + Math.max(0, st.tv - 0.1) * 25;
 }
 
 /**

@@ -381,8 +381,8 @@ interface FailLimits {
 export function sureFailLimits(goal: FrameGoal): FailLimits {
   const entry = goal === 'entry';
   const atrium = goal === 'atrium';
-  // 何も無い壁は、主役がどれだけ写っていても 0.55 + 0.13 を超えたら落ちる
-  return { sanitary: 0, nearWall: entry || atrium ? 0.12 : 0.2, block: 0.07, win: 0.58, foreAll: 0.36, glass: 0.3, wall: entry ? 0.45 : atrium ? 0.55 : 0.55 + 0.13 };
+  // 何も無い壁は、主役がどれだけ写っていても 0.55 + 0.13 を超えたら落ちる（寝室の低いベッドは、頭板の分 +0.05。rateFrame と同じ）
+  return { sanitary: 0, nearWall: entry || atrium ? 0.12 : 0.2, block: 0.07, win: 0.58, foreAll: 0.36, glass: 0.3, wall: entry ? 0.45 : atrium ? 0.55 : 0.55 + 0.13 + (goal === 'bedroom' && !(globalThis as { __NO_WHITE_BEDROOM?: boolean }).__NO_WHITE_BEDROOM ? 0.05 : 0) };
 }
 
 /** 画面の内訳を数える作業用の入れ物（1 本ごとの小数の足し分。行の順を変えて飛ばしても、足す順は上の行からにするため） */
@@ -841,7 +841,10 @@ export function rateFrame(st: FrameStats, goal: FrameGoal): FrameRating {
   if (st.sanitary > 0) fail('便器・浴槽が写る');
   if (content < 0.1) fail('主役なし');
   // 小さな部屋は壁が多くなる。主役がしっかり写っていれば、壁は 7 割近くまで許す
-  if (st.wall > 0.55 + Math.min(0.13, Math.max(0, content - 0.15) * 0.9)) fail('何も無い壁が大半');
+  // 寝室の低いベッド（頭板なし。御社の建った家の形）は、頭板の分だけ壁が広く写る。ベッドがしっかり写っていれば、その分（5%）だけ壁を許す
+  // （頭板のあるベッドのときに撮れていた寝室が、形を変えただけで撮れなくならないように）
+  const lowBed = goal === 'bedroom' && st.bed >= 0.06 && !(globalThis as { __NO_WHITE_BEDROOM?: boolean }).__NO_WHITE_BEDROOM ? 0.05 : 0;
+  if (st.wall > 0.55 + lowBed + Math.min(0.13, Math.max(0, content - 0.15) * 0.9)) fail('何も無い壁が大半');
   if (st.nearWall > 0.2) fail('壁に張り付き');
   // 画面の左右どちらかの 1/3 の半分より多くを、近い壁（2m 以内）が占め、何も無い壁が全体の 4 割を超える絵（壁のへりで片側が埋まり、主役が細いすき間に押し込まれる）
   if (st.sideWall > 0.5 && st.wall > 0.4) fail('画面の片側が壁');

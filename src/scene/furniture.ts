@@ -213,6 +213,8 @@ interface ItemEnv {
   /** この階と部屋（置く前に、部屋の外へ出ない・ほかの家具と重ならない・戸の前をふさがないかを確かめる。core/furnitureFit.ts） */
   floor?: Floor;
   room?: Room;
+  /** この階の開口（キッチンの背面のタイルを、窓・戸のある壁に張らない） */
+  openings?: Floor['openings'];
 }
 
 /** 決まりを切る（点検・テスト用）: globalThis.__NO_<名前> = true */
@@ -450,7 +452,7 @@ export function buildFurniture(
     items.set(f.level, currentItems);
     // 手で置き直した階は、その家具だけを置く（天井の照明は自動のまま）
     const override = model.furniture?.find((o) => o.level === f.level);
-    const env: ItemEnv = { mb, y: f.elevation * MM, ceilingY: f.ceilingHeight * MM, lights, walls: f.walls, floor: f };
+    const env: ItemEnv = { mb, y: f.elevation * MM, ceilingY: f.ceilingHeight * MM, lights, walls: f.walls, floor: f, openings: f.openings };
     // 洗面台・洗濯機は、図面に描いてあればその分だけ。無ければ階に 1 組（洗面室・ランドリー・脱衣室のどれか 1 室ずつ）
     const wash = washRoomsOf(f);
     for (const room of f.rooms) {
@@ -902,6 +904,32 @@ export function finishKeyMap(it: Pick<FurnitureItem, 'woodTone' | 'fabricColor'>
   return Object.keys(m).length ? m : null;
 }
 
+/**
+ * キッチンの背面の壁（家具の基準の線）に、カウンターの天端から上 600 の帯に掛かる窓・戸が無いか。
+ * あればタイルを張らない（窓をタイルの面でふさがない）。開口が分からないとき（手で置いた家具の描き直しなど）は張らない
+ */
+function backWallClear(it: FurnitureItem, env: ItemEnv): boolean {
+  if (!env.openings || !env.walls) return false;
+  const r = it.rot / DEG;
+  const ax = Math.cos(r);
+  const ay = Math.sin(r);
+  const half = ((it.len ?? 3) * 1000) / 2 + 200;
+  for (const o of env.openings) {
+    if (o.kind === 'window' && (o.sill >= 1500 || o.sill + o.height <= 850)) continue;
+    const w = env.walls.find((x) => x.id === o.wallId);
+    if (!w) continue;
+    const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+    for (const t of [o.t0, (o.t0 + o.t1) / 2, o.t1]) {
+      const px = w.a.x + ((w.b.x - w.a.x) / L) * t - it.x;
+      const py = w.a.y + ((w.b.y - w.a.y) / L) * t - it.y;
+      const u = px * ax + py * ay;
+      const v = -px * ay + py * ax;
+      if (Math.abs(u) < half && v > -450 && v < 300) return false;
+    }
+  }
+  return true;
+}
+
 function emitItemRaw(it: FurnitureItem, env: ItemEnv) {
   // この家具の素材（木の色味・張地）を部品の材料キーに掛ける（Frame は元のキーで角丸などを判断する）
   const prev = env.mb.keyMap;
@@ -920,7 +948,7 @@ function emitItemBody(it: FurnitureItem, env: ItemEnv) {
   const roomId = it.roomId ?? currentRoomId;
   switch (it.kind) {
     case 'kitchen':
-      kitchen(fr, it.len ?? 3, env.ceilingY, it);
+      kitchen(fr, it.len ?? 3, env.ceilingY, { ...it, backTile: backWallClear(it, env) });
       kitchenSides.set(roomId, sideOfRot(it.rot));
       env.lights.push({ pos: fr.point(0, (it.kitchenType ?? 'peninsula') === 'wall' ? 1.0 : 1.3, env.ceilingY - 0.02), kind: 'ceiling', roomId });
       break;
@@ -1026,13 +1054,36 @@ function emitItemBody(it: FurnitureItem, env: ItemEnv) {
       fr.box('f.chrome', 0, 0.02, 0.2, 0.08, 0.7, 0.05);
       break;
     case 'washstand':
-      washstand(fr, it.w ?? 0.77, it.washStyle ?? 'unit');
+      // 作りを選んでいない洗面は、御社の建った家の造作カウンター（選んだ「ユニット」「造作」はそのまま）
+      washstand(fr, it.w ?? 0.77, it.washStyle ?? 'unit', it.washStyle == null && wetLook() ? { span: backWallSpan(it, env, 840, 1440) } : undefined);
       break;
     case 'washer':
       fr.box('f.white', 0, 0, 0.6, 0.6, 0, 0.9);
       fr.cyl('f.screen', 0, 0.61, 0.17, 0.35, 0.3, 20);
       break;
     case 'toilet':
+      if (wetLook()) {
+        // 御社の建った家のトイレ: 奥の壁 1 面だけ色（濃いグレー・木目）、小さなペンダント 1 灯 7/9、細い棚板 7/9（事例ライブラリ）。便器はタンクレス。
+        // 灯りは形と発光色だけ（光源は足さない）。奥の壁の面は、壁の入隅から入隅まで（窓のある壁には張らない）
+        const span = backWallSpan(it, env, 0, 2400);
+        if (span) fr.box(WET_ACCENT_KEY, (span.u0 + span.u1) / 2, 0, span.u1 - span.u0, 0.008, 0, Math.max(1, env.ceilingY - 0.002));
+        fr.box('f.white', 0, 0.02, 0.36, 0.2, 0, 0.5);
+        fr.box('f.white', 0, 0.2, 0.36, 0.4, 0, 0.4);
+        fr.cyl('f.white', 0, 0.55, 0.19, 0, 0.4, 20);
+        // ふたは、前を丸く（四角い板だと、上から見て箱に見えた）
+        fr.box('f.white', 0, 0.2, 0.38, 0.35, 0.4, 0.04);
+        fr.cyl('f.white', 0, 0.55, 0.19, 0.4, 0.04, 20);
+        const sw = span ? Math.min(0.7, span.u1 - span.u0 - 0.1) : 0.6;
+        const su = span ? (span.u0 + span.u1) / 2 : 0;
+        fr.box('f.wood', su, 0.008, sw, 0.12, 1.05, 0.025);
+        fr.box('f.wood', su, 0.008, sw, 0.12, 1.4, 0.025);
+        const lu = span ? Math.max(span.u0 + 0.14, Math.min(span.u1 - 0.14, su + (span.u1 - span.u0) * 0.28)) : 0.25;
+        const top = env.ceilingY;
+        fr.cyl('f.lamp', lu, 0.24, 0.055, 1.66, 0.1, 14);
+        fr.cyl('f.handle', lu, 0.24, 0.016, 1.76, 0.04, 10);
+        fr.cyl('f.handle', lu, 0.24, 0.003, 1.8, Math.max(0.05, top - 1.8), 6);
+        break;
+      }
       fr.box('f.white', 0, 0.02, 0.38, 0.2, 0.45, 0.35); // タンク
       fr.box('f.white', 0, 0.2, 0.36, 0.4, 0, 0.4);
       fr.cyl('f.white', 0, 0.55, 0.19, 0, 0.4, 20);
@@ -1160,7 +1211,77 @@ function onLowWall(ctx: RoomCtx, s: Side, u0: number, u1: number): boolean {
  * 洗面台: ユニット（既定の 750〜1,200 の既製品）か、造作（カウンター＋置き型ボウル＋オープン棚＋壁いっぱいの鏡。
  * ホームランディックの事例で多い、モルタル調の天板と木の棚板）
  */
-function washstand(fr: Frame, w: number, style: 'unit' | 'custom') {
+/** 洗面・トイレを御社の建った家に寄せる（造作カウンター＋丸い鏡＋タイル、タンクレス＋奥の壁の色＋棚板＋小さな灯り）。__NO_WET_LOOK で元の形 */
+const wetLook = () => !(globalThis as { __NO_WET_LOOK?: boolean }).__NO_WET_LOOK;
+/** トイレの奥の壁の色の面（materials.ts） */
+export const WET_ACCENT_KEY = 'f.wetAccent';
+
+/**
+ * 家具の背の壁が、左右どこまで続くか（家具の基準点からの距離 m。左は負）。壁の入隅から入隅までの面を張るのに使う。
+ * 背の壁から 150 入った所から左右へ線を伸ばし、最初に当たる壁の面まで。壁が分からない・3m 以内に当たらない・背の壁に窓や戸があるときは null
+ */
+function backWallSpan(it: FurnitureItem, env: ItemEnv, y0Mm: number, y1Mm: number): { u0: number; u1: number } | null {
+  if (!env.walls || !env.openings) return null;
+  const r = it.rot / DEG;
+  const ax = Math.cos(r);
+  const ay = Math.sin(r);
+  const px = it.x - ay * 150;
+  const py = it.y + ax * 150;
+  const hit = (sx: number, sy: number): number | null => {
+    let best: number | null = null;
+    for (const w of env.walls!) {
+      const ex = w.b.x - w.a.x;
+      const ey = w.b.y - w.a.y;
+      const den = sx * ey - sy * ex;
+      if (Math.abs(den) < 1e-6) continue;
+      const t = ((w.a.x - px) * ey - (w.a.y - py) * ex) / den;
+      const k = ((w.a.x - px) * sy - (w.a.y - py) * sx) / den;
+      if (t <= 0 || k < -0.02 || k > 1.02) continue;
+      const d = t - w.thickness / 2 / Math.max(0.2, Math.abs(den) / Math.hypot(ex, ey));
+      if (best == null || d < best) best = d;
+    }
+    return best != null && best > 50 && best < 3000 ? best : null;
+  };
+  const right = hit(ax, ay);
+  const left = hit(-ax, -ay);
+  if (right == null || left == null) return null;
+  for (const o of env.openings) {
+    if (o.kind === 'window' && (o.sill >= y1Mm || o.sill + o.height <= y0Mm)) continue;
+    const w = env.walls.find((x) => x.id === o.wallId);
+    if (!w) continue;
+    const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+    for (const t of [o.t0, (o.t0 + o.t1) / 2, o.t1]) {
+      const qx = w.a.x + ((w.b.x - w.a.x) / L) * t - it.x;
+      const qy = w.a.y + ((w.b.y - w.a.y) / L) * t - it.y;
+      const u = qx * ax + qy * ay;
+      const v = -qx * ay + qy * ax;
+      if (u > -left - 100 && u < right + 100 && v > -400 && v < 120) return null;
+    }
+  }
+  return { u0: -(left - 4) / 1000, u1: (right - 4) / 1000 };
+}
+
+function washstand(fr: Frame, w: number, style: 'unit' | 'custom', real?: { span: { u0: number; u1: number } | null }) {
+  if (real) {
+    // 御社の建った家の洗面: 造作のカウンター 10/12（木かグレーの天板・下は開けて棚板）、置き型のボウル 8、丸い鏡、タイルの壁（事例ライブラリ）。
+    // 木の天板（厚 40）を壁から持ち出し、下に棚板 1 枚。丸い鏡 φ550（中心 1.5m）。タイルはカウンターの上 600 を、壁の入隅から入隅まで
+    const d = 0.5;
+    fr.box('f.wood', 0, 0, w, d, 0.8, 0.04);
+    fr.box('f.wood', 0, 0, w - 0.06, d - 0.1, 0.36, 0.025);
+    for (const du of [-w / 2 + 0.015, w / 2 - 0.015]) fr.box('f.wood', du, 0, 0.03, d - 0.1, 0.36, 0.44);
+    if (real.span) fr.box(KITCHEN_TILE_KEY, (real.span.u0 + real.span.u1) / 2, 0, real.span.u1 - real.span.u0, 0.01, 0.84, 0.6);
+    const bowls = w >= 1.5 ? [-w / 4, w / 4] : [0];
+    for (const bu of bowls) {
+      fr.cyl('f.white', bu, d * 0.55, 0.18, 0.84, 0.11, 24);
+      fr.cyl('f.handle', bu, 0.03, 0.012, 0.98, 0.16, 10);
+      fr.box('f.handle', bu, 0.1, 0.02, 0.16, 1.12, 0.02);
+      // 鏡は壁から 45 持ち出す（器具の位置が壁の面より少し奥に読めた家でも、壁に埋もれない）
+      fr.mb.tube('f.handle', fr.point(bu, 0, 1.5), fr.point(bu, 0.045, 1.5), 0.287, 0.287, 32);
+      fr.mb.tube('f.mirror', fr.point(bu, 0.041, 1.5), fr.point(bu, 0.045, 1.5), 0.275, 0.002, 32);
+    }
+    fr.box('f.fabric2', -w / 2 + 0.2, 0.1, 0.26, 0.2, 0.385, 0.08);
+    return;
+  }
   if (style === 'custom') {
     const d = 0.55;
     // 壁から持ち出したカウンター（天板 H850、t40）と、その下の木のオープン棚（H400）
@@ -1328,7 +1449,41 @@ function underGlow(fr: Frame, u: number, v: number, w: number, d: number, y: num
   fr.mb.glowPlane('f.coveGlow', fr.point(u, v + 0.004, (y - 0.02) / 2), fr.along, new THREE.Vector3(0, 1, 0), w - 0.06, y - 0.02);
 }
 
+/** テレビをやめて、浮かせた木のボードと額にする（__NO_TV_BOARD で元の壁掛けテレビ） */
+const tvBoard = () => !(globalThis as { __NO_TV_BOARD?: boolean }).__NO_TV_BOARD;
+export const ART_KEY = 'f.art';
+export const ART_FRAME_KEY = 'f.artFrame';
+
+/**
+ * 浮かせた低い木のボード（高さ 350・床から 200・奥行 380）と、その上の壁の額 1 枚（ボードの中心から少し寄せる）。
+ * 御社の建った家: 浮かせた木のテレビボード 6/18・額 4/18、テレビそのものが写るのは 1/18（事例ライブラリ）。
+ * 形は箱 3 つ（ボード・額の縁・額の中）。onFloor = 足元の影・平面図の外形に数えるか（斜めの壁では数えない）
+ */
+function woodBoardWithArt(fr: Frame, u: number, v: number, w: number, onFloor: boolean) {
+  const bw = Math.max(1.2, Math.min(2.4, w));
+  if (onFloor) {
+    fr.box('f.wood', u, v, bw, 0.38, 0.2, 0.35);
+    underGlow(fr, u, v, bw, 0.38, 0.2);
+  } else {
+    const c = fr.origin.clone().addScaledVector(fr.along, u).addScaledVector(fr.inward, v + 0.02 + 0.19);
+    c.y = fr.origin.y + 0.2;
+    fr.mb.box('f.wood', c, fr.along, bw, 0.35, 0.38);
+  }
+  const au = u - bw * 0.18;
+  const at = (key: string, aw: number, ah: number, t: number) => {
+    const c = fr.origin.clone().addScaledVector(fr.along, au).addScaledVector(fr.inward, v + 0.012 + t / 2);
+    c.y = fr.origin.y + 1.38 - ah / 2;
+    fr.mb.box(key, c, fr.along, aw, ah, t);
+  };
+  at(ART_FRAME_KEY, 0.62, 0.82, 0.02);
+  at(ART_KEY, 0.58, 0.78, 0.024);
+}
+
 function tvSet(fr: Frame, u: number, v: number, w = 1.8) {
+  if (tvBoard()) {
+    woodBoardWithArt(fr, u, v, w, true);
+    return;
+  }
   // 壁付けの浮いた薄いボードと、壁掛けのテレビ（脚や台座を見せない）
   fr.box('f.cabinet', u, v, w, 0.38, 0.28, 0.3);
   underGlow(fr, u, v, w, 0.38, 0.28);
@@ -1341,6 +1496,10 @@ function tvSet(fr: Frame, u: number, v: number, w = 1.8) {
  * 御社のご提案（大崎様邸）は、LDK の斜めの壁に黒い画面だけを掛け、下に台を置かない
  */
 function wallTv(fr: Frame, u: number, v: number, w = 1.45) {
+  if (tvBoard()) {
+    woodBoardWithArt(fr, u, v, w * 1.25, false);
+    return;
+  }
   const sw = Math.max(0.9, Math.min(2.0, w));
   const sh = sw * 0.5625 + 0.02;
   // 画面の板だけ（床に置く家具ではないので、足元の影・平面図の外形には数えない。
@@ -1576,9 +1735,14 @@ function diningSet(fr: Frame, u: number, v: number, lights: LightPoint[], roomId
   }
 }
 
+/** キッチンの背面の壁のタイル（materials.ts。色の面 1 枚） */
+export const KITCHEN_TILE_KEY = 'f.kitchenTile';
+
 /** キッチンの仕上げ（扉が暗い色か）。レンジフードの色（シルバー／ブラック）を扉に合わせるために、組み立て前に設定する */
-let kitchenFinish = { dark: false };
-export function setKitchenFinish(f: { dark: boolean }) {
+let kitchenFinish: { dark: boolean; black?: boolean } = { dark: false };
+/** 御社の建った家に寄せたキッチン（銀の薄いフード・背面のタイル）を切る点検用の口 */
+const kitchenReal = () => !(globalThis as { __NO_KITCHEN_BACK?: boolean }).__NO_KITCHEN_BACK;
+export function setKitchenFinish(f: { dark: boolean; black?: boolean }) {
   kitchenFinish = f;
 }
 
@@ -1833,12 +1997,14 @@ function builtinFurniture(fr: Frame, it: FurnitureItem, ceilingY: number) {
   }
 }
 
-function kitchen(fr: Frame, len: number, ceilingY: number, opt: Pick<FurnitureItem, 'kitchenType' | 'stoveSide' | 'fridge' | 'hood' | 'd'> = {}) {
+function kitchen(fr: Frame, len: number, ceilingY: number, opt: Pick<FurnitureItem, 'kitchenType' | 'stoveSide' | 'fridge' | 'hood' | 'd'> & { backTile?: boolean } = {}) {
   const type = opt.kitchenType ?? 'peninsula';
   const stoveSign = (opt.stoveSide ?? 'right') === 'right' ? 1 : -1;
   const fridge = opt.fridge ?? 'right';
   const hood = opt.hood !== false;
-  const hoodKey = kitchenFinish.dark ? 'f.hoodDark' : 'f.hoodSilver';
+  // フードは銀のステンレスが基本（御社の建った家: 銀の薄型 9/14・黒 3・白 2。濃いグレーの面材でも銀）。真っ黒な面材のときだけ黒
+  const real = kitchenReal();
+  const hoodKey = (real ? kitchenFinish.black : kitchenFinish.dark) ? 'f.hoodDark' : 'f.hoodSilver';
   const H = 0.85;
   const TOP = 0.02;
   const KICK = 0.1;
@@ -1922,6 +2088,11 @@ function kitchen(fr: Frame, len: number, ceilingY: number, opt: Pick<FurnitureIt
     // 薄い板のフード（W900 D550 厚 45）の上に、ひと回り小さい箱と細いダクトカバー。
     // 以前は厚み 220 の箱で、対面キッチンの上に重い塊が下がって見えていた（御社のご提案は、薄い板が浮いて見えるフード）
     fr.box(hoodKey, u, v - 0.275, 0.9, 0.55, 1.62, 0.045);
+    // 御社の建った家のフードは、薄い板 1 枚と細いダクトだけ（中段の箱は無い）
+    if (real) {
+      fr.box(hoodKey, u, v - 0.1, 0.2, 0.2, 1.665, Math.max(0.05, ceilingY - 1.665));
+      return;
+    }
     fr.box(hoodKey, u, v - 0.2, 0.62, 0.4, 1.665, 0.1);
     fr.box(hoodKey, u, v - 0.1, 0.2, 0.2, 1.765, Math.max(0.05, ceilingY - 1.765));
   };
@@ -1948,8 +2119,16 @@ function kitchen(fr: Frame, len: number, ceilingY: number, opt: Pick<FurnitureIt
       const n = Math.max(2, Math.round(cupW / 0.9));
       cabinet(cu, 0.02, cupW, 0.45, Array.from({ length: n }, () => ({ w: cupW / n, rows: 2 })), 1);
       const sw = Math.min(1.5, cupW * 0.56);
-      fr.box('f.wood', cu - cupW / 2 + sw / 2 + 0.08, 0, sw, 0.24, 1.52, 0.03);
-      fr.box('f.wood', cu + cupW / 2 - sw / 2 - 0.08, 0, sw, 0.24, 1.3, 0.03);
+      if (real && opt.backTile) {
+        // 背面の壁はタイル（カウンターの天端から 600）と、その上に木の棚板 1 枚（御社の建った家: 背面のタイル 8/18・木の棚板 6/18）。
+        // タイルは色の面 1 枚（目地は同色）。背面の壁に窓・戸がある所には張らない（emitItemBody で確かめた backTile）
+        fr.box(KITCHEN_TILE_KEY, cu, 0, cupW, 0.012, H, 0.6);
+        const sl = Math.min(1.8, Math.max(0.9, cupW * 0.7));
+        fr.box('f.wood', cu, 0, sl, 0.25, 1.5, 0.03);
+      } else {
+        fr.box('f.wood', cu - cupW / 2 + sw / 2 + 0.08, 0, sw, 0.24, 1.52, 0.03);
+        fr.box('f.wood', cu + cupW / 2 - sw / 2 - 0.08, 0, sw, 0.24, 1.3, 0.03);
+      }
       if (fw0) fridgeBox(cu + fs * (cupW / 2 + fw0 / 2));
       return;
     }
@@ -2629,12 +2808,20 @@ function dressLiving(ctx: RoomCtx) {
 
 function bed(fr: Frame, u: number, v: number, w: number) {
   const L = 2.0;
-  // 低い台のフレームとヘッドボード
-  fr.box('f.wood', u, v, w + 0.06, L + 0.04, 0.08, 0.2);
-  fr.box('f.wood', u, v - 0.04, w + 0.06, 0.05, 0.08, 0.82); // ヘッドボード
-  // マットレス
-  fr.box('f.bedding', u, v + 0.02, w, L, 0.28, 0.22);
-  const top = 0.5;
+  // 御社の建った家の寝室: 頭板なしの低いマットレス 7/7（事例ライブラリ）。台は奥に引いた低い箱（高さ 250）、その上に厚 200 のマットレス。
+  // 以前は木の枠と高さ 900 の木の頭板で、白い部屋の中で木の板が目立っていた。__NO_WHITE_BEDROOM で元の形
+  const low = !(globalThis as { __NO_WHITE_BEDROOM?: boolean }).__NO_WHITE_BEDROOM;
+  if (low) {
+    fr.box('f.fabric2', u, v + 0.04, w - 0.04, L - 0.06, 0.03, 0.22);
+    fr.box('f.bedding', u, v + 0.02, w, L, 0.25, 0.2);
+  } else {
+    // 低い台のフレームとヘッドボード
+    fr.box('f.wood', u, v, w + 0.06, L + 0.04, 0.08, 0.2);
+    fr.box('f.wood', u, v - 0.04, w + 0.06, 0.05, 0.08, 0.82); // ヘッドボード
+    // マットレス
+    fr.box('f.bedding', u, v + 0.02, w, L, 0.28, 0.22);
+  }
+  const top = low ? 0.45 : 0.5;
   // 掛け布団: ふくらみのある厚い 1 枚が、両脇と足元へ垂れる。枕元は折り返して、裏の白が帯に見える
   // （以前は薄い板を載せた形で、板のように硬く見えていた）
   const d0 = 0.66;

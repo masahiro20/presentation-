@@ -35,7 +35,9 @@ const PHOTO: Partial<Record<Pattern, PhotoDef>> = {
   concrete: { id: 'concrete_floor_02', tile: 4, detail: 0.7 },
   // 床のフローリング: 写真は幅 220 の板が 9 枚（2.0m で貼ると幅広で、板目の濃い筋が強く出る）。
   // 御社のご提案パース（大崎様邸の Twinmotion）の床は、幅 150 前後・色むらの少ない淡いオーク。1.4m で貼って幅 155 に、模様は 6 割に弱める
-  woodFloor: { id: 'wood_floor', tile: 1.4, detail: 0.6, roughDetail: 0.6 },
+  // 2026-12-22: 建った家の写真（ルームツアーの事例）の床は、幅広（190 前後）で、板 1 枚ごとの濃淡と木目が見える。1.7m で貼って幅 190 に、模様は 8 割に
+  // （__NO_WARM_OAK で元の 1.4m・6 割）
+  woodFloor: (globalThis as { __NO_WARM_OAK?: boolean }).__NO_WARM_OAK ? { id: 'wood_floor', tile: 1.4, detail: 0.6, roughDetail: 0.6 } : { id: 'wood_floor', tile: 1.7, detail: 0.8, roughDetail: 0.6 },
   woodSiding: { id: 'wood_planks', tile: 2.0 },
   tileFloor: { id: 'large_floor_tiles_02', tile: 2.4 },
   marble: { id: 'marble_01', tile: 2.4 },

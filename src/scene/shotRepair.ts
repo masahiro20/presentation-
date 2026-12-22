@@ -624,6 +624,8 @@ export function planShotRepairs(shots: Shot[], probe: ShotProbe, aspect = 16 / 9
   const firstInterior = shots.find((s) => s.kind === 'interior')?.id;
   for (const shot of shots) {
     if (shot.kind !== 'interior' && shot.kind !== 'section' && shot.kind !== 'exterior') continue;
+    // 縦位置のカット（洗面・トイレ）は、立ち位置を決めるときに見通しを確かめてある（shots.ts の wetShots）。横長の画面の物差しでは点検しない
+    if (shot.portrait) continue;
     plan.inspected++;
     const orig = inspectShot(shot, probe, aspect);
     if (!orig.issues.length) continue;

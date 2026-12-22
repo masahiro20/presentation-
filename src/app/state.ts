@@ -20,6 +20,8 @@ export interface GalleryItem {
   kind: 'exterior' | 'interior' | 'aerial' | 'cutaway' | 'section' | 'sun' | 'other';
   quality: 'realtime' | 'photoreal';
   shotId?: string;
+  /** 縦位置（3:4）の絵。資料では全面に引き伸ばさず、縦のまま置く */
+  portrait?: boolean;
   /** AI で仕上げたとき: 下絵の輪郭がどれだけ残っているか（0〜1。低いと窓・屋根が変わっている可能性） */
   aiScore?: number;
   /** AI で仕上げたモデル名 */

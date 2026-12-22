@@ -24,7 +24,7 @@ import { placeModels } from './models';
 import { distantTreeBand, outsideDistantBand } from './distant';
 import { hdriScreenTexture, loadHdri, type Hdri } from './hdri';
 import { retitleSection } from './sectionCut';
-import { exteriorShots, sectionShots, interiorShots, facadeWindows, type Shot, type ShotPickProbe } from './shots';
+import { exteriorShots, sectionShots, interiorShots, facadeWindows, portraitFov, type Shot, type ShotPickProbe } from './shots';
 import { applyShotPatches, declinedShotKey, planShotRepairs, recordShotRepairs, shotProbeOf, type ShotRepairPlan } from './shotRepair';
 import { isRepairDeclined } from '../core/repairLog';
 import type { RepairRecord } from '../core/repair';
@@ -64,6 +64,22 @@ function isDarkColor(hex: string): boolean {
   return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b < 0.3;
 }
 
+/** キッチンの仕上げ: dark = 濃い色の扉、black = 真っ黒に近い扉（フードも黒にする。御社の建った家は、濃いグレーの面材でも銀のフード 9/14） */
+function kitchenFinishOf(hex: string): { dark: boolean; black: boolean } {
+  const c = new THREE.Color(hex);
+  return { dark: isDarkColor(hex), black: 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b < 0.02 };
+}
+
+/**
+ * 壁の色に合わせた、床 → 天井への照り返しの倍率: 壁の明るさ（線形の輝度）0.4 以下は grey、0.65 以上は white、間はなめらかにつなぐ
+ */
+export function wallToneBounce(wallHex: string, white: number, grey: number): number {
+  const c = new THREE.Color(wallHex);
+  const lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+  const t = Math.min(1, Math.max(0, (lum - 0.4) / 0.25));
+  return grey + (white - grey) * t * t * (3 - 2 * t);
+}
+
 /** 窓からの空の光（面の光）: 同時に使う数・窓の明るさ（輝度）／昼の室内の補助光（部屋の真ん中の点の光）の強さ */
 /** 窓からの空の光（面の光）を同時に使う数（数を変えるとシェーダーを作り直すので固定） */
 const PORTAL_MAX = 4;
@@ -72,6 +88,9 @@ const PORTAL_MAX = 4;
  * 絵づくりの値（光の配分・にじみ・階調）。1 か所にまとめて、点検のときは実行中に差し替えて見比べられるようにする
  * （viewer.look を書き換えて applyLook()）
  */
+/** 外観の昼の光を、晴れの日に寄せるか（点検用の切り替え __NO_SUNNY で薄曇りに戻す） */
+const SUNNY = !(globalThis as { __NO_SUNNY?: boolean }).__NO_SUNNY;
+
 export const DEFAULT_LOOK = {
   /**
    * 室内（昼・仕上げ表示）の均一な光の倍率: 空の拡散光・床の照り返し・無地の環境光。
@@ -82,6 +101,12 @@ export const DEFAULT_LOOK = {
   hemi: 0.22,
   bounce: 0.28,
   env: 0.32,
+  /**
+   * グレー〜濃い壁の内装（壁の明るさ 0.4 以下）での、床 → 天井への照り返しの倍率。白い壁（0.65 以上）は bounce のまま、間はなめらかにつなぐ。
+   * 2026-12-22: 御社の建った家の写真では、グレーの壁の家は天井も壁と同じ調子か少し暗い。ツールは壁と同じ色の天井が
+   * 照り返しで白く飛び（天井 235・壁 135）、「天井は壁と同じ色」に見えなかった。__NO_CEILING_TONE で元の配分
+   */
+  bounceGrey: 0.16,
   /**
    * 窓の明るさ（面の光の輝度）・室内側へ出す距離 (m)・下へ傾ける量。
    * 傾けると、窓の脇の壁に光の境目が斜めの線で出るので 0 にしている
@@ -125,9 +150,12 @@ export const DEFAULT_LOOK = {
    * 2026-11-15: 日差し 1.25 → 0.85、空の拡散光 0.5 → 2.2、環境光 0.7 → 1.0、露出 1 → 0.92。
    * 以前は日なたと日陰の差が 4.5 倍あり、日の当たる地面と外壁が白く飛び、空だけが濃い青に沈む「真夏の正午」の絵だった。
    * 御社スタッフの Twinmotion の外観は、薄曇りのやわらかい光（日なたと日陰の差が小さく、空は明るく、地面は中間のグレー）
+   * 2026-12-22: 局長の判断で、建った家の写真（事例ライブラリ。外観は晴れの日の光が大半）に寄せて、日差しを少し戻した
+   * （日差し 0.85 → 1.1、空の拡散光 2.2 → 1.6、空のかすみ 0.4 → 0.3）。影の形ははっきり、日陰は沈ませない（真夏の正午には戻さない）。
+   * 点検用の切り替え globalThis.__NO_SUNNY で元の薄曇り
    */
-  extSun: 0.85,
-  extHemi: 2.2,
+  extSun: SUNNY ? 1.1 : 0.85,
+  extHemi: SUNNY ? 1.6 : 2.2,
   extBounce: 0.3,
   extEnv: 1.0,
   extExposure: 0.92,
@@ -139,7 +167,7 @@ export const DEFAULT_LOOK = {
    * 昼の空のかすみ: 空の写真を、明るい水色へこの割合だけ寄せる（濃い青は明るい水色に、雲の白はやわらかく）。
    * 御社スタッフの外観パースの空は、薄くかすんだ明るい水色で、雲の輪郭がやわらかい
    */
-  skyWash: 0.4,
+  skyWash: SUNNY ? 0.3 : 0.4,
   /** かすみの色（空の地の明るさに掛ける。階調を通すと青は紫へ寄るので、赤を抑えた水色にしておく） */
   skyWashTint: [0.5, 1.02, 1.4] as [number, number, number],
   /**
@@ -457,7 +485,7 @@ export class Viewer {
       // 上からの拡散光（床を照らす）: 空の明るさ（b.hemi は夜明け 0.08 〜 昼 0.2）に合わせて足す。夕景は弱く、照明の雰囲気を残す
       const dayK = Math.min(1, Math.max(0, (b.hemi - 0.08) / 0.12));
       this.hemi.intensity = b.hemi * (cut ? this.look.hemi : 0.8) + this.look.floorFill * dayK * (this.design.timeOfDay === 'evening' ? 0.35 : 1);
-      this.bounce.intensity = b.bounce * (cut ? this.look.bounce : 0.72);
+      this.bounce.intensity = b.bounce * (cut ? this.ceilingBounce() : 0.72);
       this.scene.environmentIntensity = b.env * (cut ? this.look.env : 0.9);
     } else if (outside) {
       // 夜の外観: 空の残光と街の明かりの分だけ周囲光を足す（建物が真っ黒な影にならず、外壁の形が読める）
@@ -483,6 +511,14 @@ export class Viewer {
     if (this.scene.environment !== indoorEnv) this.scene.environment = indoorEnv;
     this.hemi.color.set(outside || lowKey ? '#dbe8ff' : '#efeae2');
     this._dirty = true;
+  }
+  /**
+   * 床 → 天井への照り返しの倍率（昼の室内）。白い壁の内装は look.bounce、グレー〜濃い壁の内装は look.bounceGrey
+   * （天井を壁と同じ調子に見せる。白模型は白い壁の扱い）
+   */
+  private ceilingBounce(): number {
+    if (this.design.clay || (globalThis as { __NO_CEILING_TONE?: boolean }).__NO_CEILING_TONE) return this.look.bounce;
+    return wallToneBounce(interiorFor(this.design).wall.color, this.look.bounce, this.look.bounceGrey);
   }
   /** 陰影のテイストか（白模型では使わない） */
   private lowKey(): boolean {
@@ -1535,7 +1571,7 @@ export class Viewer {
     if (!this.state) return;
     clearGroup(this.groups.furniture);
     const resolve = (k: string) => this.registry.get(k);
-    setKitchenFinish({ dark: isDarkColor(interiorFor(this.design).furniture.cabinet.color) });
+    setKitchenFinish(kitchenFinishOf(interiorFor(this.design).furniture.cabinet.color));
     setFurnitureVocab(interiorFor(this.design));
     setFurnitureLighting({ indirect: resolveSpec(this.design.specId, this.design.specPatch).indirectLighting });
     const fur = buildFurniture(model);
@@ -2807,7 +2843,7 @@ export class Viewer {
     const ch = this.design.specPatch?.ceilingHeight;
     if (ch) for (const f of model.floors) f.ceilingHeight = Math.min(ch, f.height - 200);
     // 家具を先に置く: アクセントの壁（1 室 1 面）は、テレビを置いた壁を先に選ぶ（建物より前に、家具の位置が要る）
-    setKitchenFinish({ dark: isDarkColor(interiorFor(this.design).furniture.cabinet.color) });
+    setKitchenFinish(kitchenFinishOf(interiorFor(this.design).furniture.cabinet.color));
     setFurnitureVocab(interiorFor(this.design));
     setFurnitureLighting({ indirect: resolveSpec(this.design.specId, this.design.specPatch).indirectLighting });
     const fur = buildFurniture(model);
@@ -3920,9 +3956,15 @@ export class Viewer {
     if (shot.sunDir) this.setSunDirection(shot.sunDir);
     this.setCut(shot.cutaway != null ? { level: shot.cutaway } : shot.section ? { section: shot.section } : null);
     this.setPlanLook(!!shot.plan);
-    if (animate) this.flyTo(shot.view);
-    else this.applyView(shot.view);
+    // 縦位置のカット（3:4 の縦の画角）: 横長の画面では、横の画角を保って縦の画角を狭める（広角でゆがんだ絵にしない）。
+    // 書き出すとき（capture）は、書き出す縦横比でもう一度合わせる
+    const view = shot.portrait ? { ...shot.view, fov: portraitFov(shot.view.fov, this.camera.aspect) } : shot.view;
+    if (animate) this.flyTo(view);
+    else this.applyView(view);
+    this.portraitShot = shot.portrait ? { fov: shot.view.fov, pos: shot.view.pos.clone() } : null;
   }
+  /** いま当てている縦位置のカット（書き出すときに画角を合わせる）。カメラが動いたら無効 */
+  private portraitShot: { fov: number; pos: THREE.Vector3 } | null = null;
 
   currentView(): CameraView {
     return { pos: this.camera.position.clone(), target: this.controls.target.clone(), fov: this.camera.fov, architectural: this.camera.shiftY !== 0 };
@@ -4149,7 +4191,7 @@ export class Viewer {
         // 方位（真北）の印を敷地の角に置く（輪切りのみ。断面では壁越しに見えて邪魔になる）
         if (f) this.groups.cut.add(northMarker(this.state!.meta.bbox, model.northAngleDeg, resolve));
         if (this.design.furniture) {
-          setKitchenFinish({ dark: isDarkColor(interiorFor(this.design).furniture.cabinet.color) });
+          setKitchenFinish(kitchenFinishOf(interiorFor(this.design).furniture.cabinet.color));
     setFurnitureVocab(interiorFor(this.design));
     setFurnitureLighting({ indirect: resolveSpec(this.design.specId, this.design.specPatch).indirectLighting });
           const fur = buildFurniture(model, { cut: f ? { level: level!, y: cutY } : undefined, clip: sec ? clip : undefined, potRoom: this.furPlan?.potRoom });
@@ -4230,6 +4272,13 @@ export class Viewer {
     this.composer.setPixelRatio(1);
     this.composer.setSize(width, height);
     this.camera.aspect = width / height;
+    const fovPrev = this.camera.fov;
+    const shiftPrev = this.camera.shiftY;
+    if (this.portraitShot && this.portraitShot.pos.distanceTo(this.camera.position) < 0.01) {
+      this.camera.fov = portraitFov(this.portraitShot.fov, width / height);
+      // 縦線補正のずらし量は画角の半分の正接に反比例（applyView と同じ決め方）
+      this.camera.shiftY = Math.max(-0.9, Math.min(0.9, (shiftPrev * Math.tan((fovPrev * Math.PI) / 360)) / Math.tan((this.camera.fov * Math.PI) / 360)));
+    }
     this.camera.updateProjectionMatrix();
     const qPrev = this.quality;
     this.quality = 'high';
@@ -4243,6 +4292,8 @@ export class Viewer {
     this.handleGroup.visible = selVis;
     this.quality = qPrev;
     this.motionPR = false;
+    this.camera.fov = fovPrev;
+    this.camera.shiftY = shiftPrev;
     this.renderer.setPixelRatio(prev.pr);
     this.resize();
     return url;

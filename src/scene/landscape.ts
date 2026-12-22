@@ -17,6 +17,9 @@ import { parkingAtRoadOf } from '../core/siteTerrain';
 import { basementSite } from './basementGround';
 import { nearestOnPolygon, plantSpaceOf } from './plantSpace';
 
+/** 駐車場の土間コンクリートの目地（materials.ts） */
+export const DRIVEWAY_JOINT_KEY = 'l.drivewayJoint';
+
 export interface SiteInfo {
   /** 敷地の範囲（ワールド） */
   min: THREE.Vector2;
@@ -298,6 +301,26 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
     if (n.y < 0) mb.quad(key, p[0], p[3], p[2], p[1], V(1, 0, 0), V(0, 0, 1));
     else mb.quad(key, p[0], p[1], p[2], p[3], V(1, 0, 0), V(0, 0, 1));
   };
+  /**
+   * 駐車場の土間コンクリートの目地（幅 40 の細い筋）: 幅の真ん中に 1 本と、奥行 2.5m ほどごとに横の筋。
+   * 御社の建った家の駐車場は、白っぽい土間コンを目地・砂利の筋で割る 12/18（事例ライブラリ）。形は薄い面を数枚だけ（平面図の舗装には数えない）
+   */
+  const joints = (a0: number, a1: number, d0: number, d1: number, y: number) => {
+    if ((globalThis as { __NO_GROUND_PAINT?: boolean }).__NO_GROUND_PAINT) return;
+    const strip = (p: THREE.Vector3[]) => {
+      const n = new THREE.Vector3().subVectors(p[1], p[0]).cross(new THREE.Vector3().subVectors(p[2], p[0]));
+      if (n.y < 0) mb.quad(DRIVEWAY_JOINT_KEY, p[0], p[3], p[2], p[1], V(1, 0, 0), V(0, 0, 1));
+      else mb.quad(DRIVEWAY_JOINT_KEY, p[0], p[1], p[2], p[3], V(1, 0, 0), V(0, 0, 1));
+    };
+    const w = 0.02;
+    const am = (a0 + a1) / 2;
+    if (a1 - a0 > 3.6) strip([toWorld(am - w, d0, y), toWorld(am + w, d0, y), toWorld(am + w, d1, y), toWorld(am - w, d1, y)]);
+    const nd = Math.min(4, Math.round((d1 - d0) / 2.5));
+    for (let i = 1; i < nd; i++) {
+      const dm = d0 + ((d1 - d0) * i) / nd;
+      strip([toWorld(a0, dm - w, y), toWorld(a1, dm - w, y), toWorld(a1, dm + w, y), toWorld(a0, dm + w, y)]);
+    }
+  };
   // 道路との段差: 境界線（siteEdge）と建物の面（frontEdge）。境界 → 建物 の向きは −sgn
   const sgn = road.x + road.z;
   const dBoundary = siteEdge;
@@ -317,12 +340,16 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
     const dIn = dBuilding + sgn * 1.0;
     const [d0, d1] = span(dIn, dBoundary);
     rect('l.driveway', parkA[0], parkA[1], d0, d1, roadY + 0.012);
+    joints(parkA[0], parkA[1], d0, d1, roadY + 0.016);
     const [h0, h1] = span(dIn, dBoundary - sgn * 0.02);
     groundHoles.push([toWorld(parkA[0], h0, gy), toWorld(parkA[1], h0, gy), toWorld(parkA[1], h1, gy), toWorld(parkA[0], h1, gy)]);
     wallBox(wallKey, parkA[0] - 0.15, parkA[0], dIn, dBoundary, roadY - 0.02, 0.05);
     wallBox(wallKey, parkA[1], parkA[1] + 0.15, dIn, dBoundary, roadY - 0.02, 0.05);
     wallBox(wallKey, parkA[0] - 0.15, parkA[1] + 0.15, dIn, dIn - sgn * 0.15, roadY - 0.02, 0.05);
-  } else rect('l.driveway', parkA[0], parkA[1], depthA - 0.3, depthB, 0.012);
+  } else {
+    rect('l.driveway', parkA[0], parkA[1], depthA - 0.3, depthB, 0.012);
+    joints(parkA[0], parkA[1], depthA - 0.3, depthB, 0.016);
+  }
   const parking = { center: toWorld(parkCenterAlong, (depthA + depthB) / 2, parkLow ? roadY : 0), along };
   // 図面に車が描かれていれば、その位置・向きに駐車場（舗装）を取る。車そのものは平面図にだけ描く（3D の外観パースは建物を主役に）
   if (planExt?.cars.length) {

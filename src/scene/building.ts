@@ -838,7 +838,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
         continue;
       }
       // LDK の天井は別の素材にできる（コーディネートの「天井」で板張りを選ぶと LDK だけに張る）
-      emitFlat(mb, MAIN_CEILING_ROOMS.has(r.type) ? 'int.ceilingMain' : 'int.ceiling', r.polygon, ceilVoids, fl + roomCeilingMm(f, r) * MM, false, ceilExact);
+      emitFlat(mb, MAIN_CEILING_ROOMS.has(r.type) ? 'int.ceilingMain' : PRIVATE_ROOMS.has(r.type) ? PRIVATE_CEILING_KEY : 'int.ceiling', r.polygon, ceilVoids, fl + roomCeilingMm(f, r) * MM, false, ceilExact);
     }
     // ---- 天井の設備（ダウンライト・間接照明） ----
     buildCeilingDetails(mb, f, fl, spec, ceilVoids, meta.downlights);
@@ -950,7 +950,8 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
           else mb.quad('ext.foundation', pb, pa, ta, tb);
         }
       }
-      // 水切り（基礎天端の帯）
+      // 水切り（基礎天端の帯）: 黒い細い線 1 本（見付け 20。御社の建った家は、明るい基礎の帯の上に細い水切り。以前は 35 で、足もとに太い黒い線が走っていた）
+      const dripH = (globalThis as { __NO_BASE_BAND?: boolean }).__NO_BASE_BAND ? 0.03 : 0.015;
       const w2 = offsetPolygon(poly.map((p) => ({ x: p.x * MM, y: p.y * MM })), extT / 2 + 0.01);
       const y = f1.elevation * MM - 0.1;
       for (let i = 0; i < w2.length; i++) {
@@ -965,8 +966,8 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
         for (const [s0, s1] of splitByGaps(A, B)) {
           const p0 = A.clone().addScaledVector(dir, s0);
           const p1 = A.clone().addScaledVector(dir, s1);
-          const pa = p0.clone().setY(y - 0.03);
-          const pb = p1.clone().setY(y - 0.03);
+          const pa = p0.clone().setY(y - dripH);
+          const pb = p1.clone().setY(y - dripH);
           const ta = p0.clone().setY(y + 0.005);
           const tb = p1.clone().setY(y + 0.005);
           if (inside) mb.quad('ext.frame', pa, pb, tb, ta);
@@ -2130,6 +2131,7 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
     if (!w.exterior && w.accent !== undefined) return w.accent ? 'int.accent' : 'int.wall';
     // （腰壁・手すり壁はアクセントにしない: 低い壁だけ色が変わると、造作の箱のように見える）
     if (accentSides?.has(sign)) return 'int.accent';
+    if (PRIVATE_ROOMS.has(r.type)) return PRIVATE_WALL_KEY;
     return 'int.wall';
   };
   const kPlus = sideKey(1);
@@ -2923,6 +2925,10 @@ function lampScallops(mb: MeshBuilder, f: Floor, r: Room, x: number, z: number, 
 }
 
 /** 主室（LDK）: 天井を別の素材にできる部屋 */
+/** 個室（壁と天井を LDK と別の色にできる。presets.ts の privateWall・privateCeiling） */
+export const PRIVATE_ROOMS = new Set<Room['type']>(['bedroom', 'kids']);
+export const PRIVATE_WALL_KEY = 'int.wall:private';
+export const PRIVATE_CEILING_KEY = 'int.ceiling:private';
 const MAIN_CEILING_ROOMS = new Set<Room['type']>(['ldk', 'living', 'dining', 'kitchen']);
 /**
  * 主室（LDK）の天井の器具・壁に落ちる光の、材料の鍵の添え字。昼・朝は材料の側で見えなくする（materials.ts）。

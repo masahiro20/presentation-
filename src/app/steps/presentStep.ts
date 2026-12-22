@@ -75,7 +75,9 @@ export async function autoGenerate(ctx: StepCtx) {
     const interiors = all.filter((s) => s.kind === 'interior').sort((a, b) => roomRank(a.title) - roomRank(b.title));
     const pick = [
       ...all.filter((s) => ['ext-front', 'ext-garden', 'ext-evening', 'aerial'].includes(s.id)),
-      ...interiors.filter((s, i) => i < 2 || roomRank(s.title) < 3).slice(0, 4),
+      ...interiors.filter((s) => !s.portrait).filter((s, i) => i < 2 || roomRank(s.title) < 3).slice(0, 4),
+      // 縦位置の洗面・トイレ（2 枚まで。資料では 1 ページに並べる）
+      ...interiors.filter((s) => s.portrait).slice(0, 2),
       // 3D 間取り図（階ごと）: 間取りのページの次に載せる
       ...all.filter((s) => s.plan),
     ].filter((s) => !hasFinished(s.id) && !state.gallery.some((g) => g.shotId === s.id));
@@ -329,7 +331,10 @@ export function buildDeckAll(opts: { disclosure?: SunDisclosure | null } = {}): 
   const { ext, int } = stylesFor(state.design);
   const extAll = pick('exterior');
   const exts = extAll.filter((g) => !/夕景|夜景/.test(g.title)).concat(extAll.filter((g) => /夕景|夜景/.test(g.title)));
-  const ints = pick('interior');
+  // 縦位置の内観（洗面・トイレ）は、全面のページ・見出しのページの画には使わず、縦のまま 2 枚並べる 1 ページに
+  const intsAll = pick('interior');
+  const ints = intsAll.filter((g) => !g.portrait);
+  const tallInts = intsAll.filter((g) => g.portrait);
   const aerial = pick('aerial')[0];
   // 輪切りの模型・断面パースは資料に載せない（作りかけに見える。間取りは平面図のページで伝える）
   const hero = exts[0] ?? aerial ?? ints[0];
@@ -438,6 +443,11 @@ export function buildDeckAll(opts: { disclosure?: SunDisclosure | null } = {}): 
   const full = (g: GalleryItem) => slide('hl full', photo(g));
   [...exts, ...(aerial ? [aerial] : [])].forEach((g, i) => add(`photo-ext-${i}`, `外観パース: ${g.title}`, full(g)));
   ints.forEach((g, i) => add(`photo-int-${i}`, `内観パース: ${g.title}`, full(g)));
+  // 縦位置の内観: 1 ページに 2 枚まで、縦のまま並べる（御社の建った家の写真も、洗面・トイレは縦位置）
+  for (let i = 0; i < tallInts.length; i += 2) {
+    const pair = tallInts.slice(i, i + 2);
+    add(`photo-int-tall-${i / 2}`, `内観パース: ${pair.map((g) => g.title.replace(/内観パース|[（）]/g, '')).join('・')}`, slide('hl tall', h('div', { class: 'tall-pair' }, ...pair.map((g) => h('img', { src: g.url, alt: g.title })))));
+  }
   // 間取り: 1 階ずつ 1 枚に、図面を大きく。左に階の部屋と広さ
   if (state.plans.length) {
     const n = no('Floor Plan');

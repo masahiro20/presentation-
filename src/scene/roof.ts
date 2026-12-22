@@ -80,6 +80,8 @@ function rectAttached(r: Rect, xs: number[], zs: number[], nx: number, nz: numbe
 interface RoofCtx {
   mb: MeshBuilder;
   T: number; // 屋根厚
+  /** 屋根の際に見せる笠木の見付け (m)。あれば、小口の上のこの幅だけ鼻隠しの色、下は外壁の色（ExteriorStyle.roof.fasciaBand） */
+  fasciaBand?: number;
   eaves: number;
   verge: number;
   /** 辺ごとの軒の出 (m)。屋根を片側だけ伸ばすとき。無い辺は eaves（軒側）／verge（けらば側） */
@@ -181,6 +183,7 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
     const ctx: RoofCtx = {
       mb,
       T: 0.16,
+      fasciaBand: style.roof.fasciaBand ? style.roof.fasciaBand * MM : undefined,
       eaves: style.roof.eaves * MM,
       verge: style.roof.verge * MM,
       slope: (pitchOverride ?? style.roof.pitch) / 10,
@@ -581,9 +584,33 @@ function roofPlane(ctx: RoofCtx, topIn: V3[], eaveEdgesIn: number[], downhill: V
     const cen = top.reduce((s, p) => s.add(p), new THREE.Vector3()).multiplyScalar(1 / top.length);
     const out = mid.clone().sub(cen).setY(0);
     const qn = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(a2, a));
-    if (qn.dot(out) >= 0) mb.quad('ext.fascia', a, b, b2, a2);
-    else mb.quad('ext.fascia', b, a, a2, b2);
+    fasciaQuad(ctx, a, b, a2, b2, qn.dot(out) >= 0, out);
   }
+}
+
+/** 屋根の小口の下の部分（笠木の下）の鍵: 外壁の色（materials.ts）。鍵が無い材料表では 'ext.fascia' に落ちる */
+export const FASCIA_LOW_KEY = 'ext.fascia:low';
+
+/**
+ * 屋根の小口（a-b が上の辺、a2-b2 が下の辺）。笠木の見付けが決まっていれば、上の細い帯だけ鼻隠しの色にし、下は外壁の色にする
+ * （御社の建った家: 屋根の際は見付け 30〜60 の細い笠木。厚み 160 の小口を全部黒くすると、太い黒い帯に見えていた）
+ */
+function fasciaQuad(ctx: RoofCtx, a: V3, b: V3, a2: V3, b2: V3, front: boolean, out: V3) {
+  const q = (key: string, p0: V3, p1: V3, p2: V3, p3: V3) => (front ? ctx.mb.quad(key, p0, p1, p2, p3) : ctx.mb.quad(key, p1, p0, p3, p2));
+  const band = ctx.fasciaBand ?? 0;
+  const k = band > 0 ? band / Math.max(band, a.distanceTo(a2)) : 1;
+  if (k >= 0.999) {
+    q('ext.fascia', a, b, b2, a2);
+    return;
+  }
+  const am = a.clone().lerp(a2, k);
+  const bm = b.clone().lerp(b2, k);
+  q('ext.fascia', a, b, bm, am);
+  // 笠木の下は外壁の色（屋根の際の出はプリセットで 8mm ほどにしてあり、外壁とほぼ同じ面に見える）
+  // 下の辺は屋根の下面より 40 下まで垂らす（外壁の天端との継ぎ目を覆う。継ぎ目には影の粗さの暗い点々が出る）
+  const drop = new THREE.Vector3(0, -0.04, 0);
+  q(FASCIA_LOW_KEY, am, bm, b2.clone().add(drop), a2.clone().add(drop));
+  void out;
 }
 
 /** 鉛直面内の多角形を厚み t で押し出す（妻壁など） */
@@ -1052,8 +1079,7 @@ function shedRoofComp(
       maxY = Math.max(maxY, A.y, B.y);
       const out = V(ox, 0, oy);
       const qn = new THREE.Vector3().subVectors(B, A).cross(new THREE.Vector3().subVectors(A2, A));
-      if (qn.dot(out) >= 0) mb.quad('ext.fascia', A, B, B2, A2);
-      else mb.quad('ext.fascia', B, A, A2, B2);
+      fasciaQuad(ctx, A, B, A2, B2, qn.dot(out) >= 0, out);
       // 軒樋: 低い側に面する辺
       if (out.dot(dh) > 0.99 && L * MM >= 0.3) gutter(ctx, A, B, dh);
     }

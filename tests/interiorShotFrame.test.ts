@@ -1158,7 +1158,10 @@ describe('本番と同じ光線（3D の部品の材質キー）で数える・�
       }
     }
     expect(seen).toBeGreaterThanOrEqual(5);
-    const list = interiorShots(m, h.meta, h.occupancy, 16 / 9, h.ray);
+    // トイレを見せる縦位置のカット（2026-12-22 から。便器を写すのはこの 1 枚だけ）は、ここでは別にする
+    const all = interiorShots(m, h.meta, h.occupancy, 16 / 9, h.ray);
+    expect(all.filter((s) => s.roomId === 'wc').every((s) => s.portrait && s.id === 'int-toilet-wc')).toBe(true);
+    const list = all.filter((s) => !s.portrait);
     expect(list.some((s) => s.id === 'int-ldk')).toBe(true);
     expect(list.some((s) => s.roomId === 'wc')).toBe(false);
     for (const s of list) {

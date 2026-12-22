@@ -123,15 +123,17 @@ describe('腰壁の天端は壁と同じ仕上げ', () => {
   });
 });
 
-describe('食卓のペンダントは既定では描かない', () => {
-  it('御社のテイスト（hl-）の家具の語彙は、ペンダントなしが既定。白い塗り壁 × オークだけ、和紙の球を 1 灯', () => {
+describe('食卓のペンダントは、明るいテイストでは白い PH 型を 1 灯（2026-12-22 実物の家に寄せた。以前は描かないのが既定）', () => {
+  it('御社のテイスト（hl-）の家具の語彙: 明るいテイストは白い PH 型、陰影のテイストはペンダントなし。白い塗り壁 × オークは和紙の球を 1 灯', () => {
     // 白い内装の明るい LDK のご提案（大崎様邸・堀様邸）は、食卓の上に和紙の球のペンダントを 1 灯下げる
-    for (const s of INTERIOR_STYLES.filter((x) => x.id.startsWith('hl-') && x.vocab)) expect(s.vocab!.pendant, s.id).toBe(s.id === 'hl-standard' ? 'paper' : 'none');
-    expect(interiorFor(DEFAULT_DESIGN).vocab?.pendant).toBe('none');
+    const bright = ['hl-grey-oak', 'hl-slate-cedar', 'hl-greige-hotel'];
+    for (const s of INTERIOR_STYLES.filter((x) => x.id.startsWith('hl-') && x.vocab)) expect(s.vocab!.pendant, s.id).toBe(s.id === 'hl-standard' ? 'paper' : bright.includes(s.id) ? 'ph5' : 'none');
+    expect(interiorFor(DEFAULT_DESIGN).vocab?.pendant).toBe('ph5');
   });
-  it('コーディネートの「ダイニングの照明」の先頭は「ペンダントなし」。器具を選ぶと語彙が変わる', () => {
+  it('コーディネートの「ダイニングの照明」は「ペンダントなし」も選べる。既定はテイストの語彙のとおり。器具を選ぶと語彙が変わる', () => {
     const cat = FINISH_CATEGORIES.find((c) => c.id === 'pendant')!;
     expect(cat.products[0].id).toBe('pend.none');
+    expect(cat.defaultFor!(DEFAULT_DESIGN)).toBe('pend.ph5');
     expect(interiorFor({ ...DEFAULT_DESIGN, finishes: { pendant: 'pend.dome' } }).vocab?.pendant).toBe('dome');
     expect(interiorFor({ ...DEFAULT_DESIGN, finishes: { pendant: 'pend.none' } }).vocab?.pendant).toBe('none');
   });

@@ -15,7 +15,7 @@ import { sunDirectionWorld } from '../sun/solar';
 import type { BuildingMeta } from './building';
 import type { SiteFence, SiteInfo } from './landscape';
 import type { CameraView } from './viewer';
-import type { Footprint } from './furniture';
+import { furnitureItems, type Footprint } from './furniture';
 import type { RoofInfo } from './roof';
 import { MM } from './building';
 import { effectiveStair, stairFrame } from '../core/stairs';
@@ -44,6 +44,26 @@ export interface Shot {
   frame?: FrameStats;
   /** 内観: 画面の主役（割合の大きい順） */
   subjects?: string[];
+  /**
+   * 縦位置（3:4）で撮るカット（洗面・トイレなど狭い部屋。御社の建った家の写真は、洗面 11/12・トイレ全部が縦位置）。
+   * view.fov は 3:4 の画面の縦の画角。横長の画面に出すときは、横の画角を保って縦を切る（viewer の applyShot。shotSize・portraitFov）
+   */
+  portrait?: boolean;
+}
+
+/** 縦位置のカットの縦横比（幅 ÷ 高さ） */
+export const PORTRAIT_ASPECT = 3 / 4;
+
+/** カットを書き出す大きさ: 縦位置のカットは、高さをそのままに 3:4 にする（横長の指定のとき） */
+export function shotSize(shot: Pick<Shot, 'portrait'>, width: number, height: number): { width: number; height: number } {
+  return shot.portrait && width > height ? { width: Math.round(height * PORTRAIT_ASPECT), height } : { width, height };
+}
+
+/** 縦位置のカットを、縦横比 aspect の画面に出すときの縦の画角（横の画角を保つ。3:4 より縦長なら元の画角） */
+export function portraitFov(fov: number, aspect: number): number {
+  if (aspect <= PORTRAIT_ASPECT + 0.01) return fov;
+  const tanH = Math.tan((fov * Math.PI) / 360) * PORTRAIT_ASPECT;
+  return (Math.atan(tanH / aspect) * 360) / Math.PI;
 }
 
 /** 斜め上から見下ろすカメラで、点群が収まる距離を探す */
@@ -1657,6 +1677,9 @@ export function interiorShots(model: BuildingModel, meta: BuildingMeta, occupanc
     push(mkShot(`int-${ri.room.id}`, `内観パース（${label}）`, caption, ri, c, e.v));
   }
 
+  // ---- 6. 洗面・トイレ（縦位置）: こだわりが出る所。器具の正面に立てる部屋だけ ----
+  for (const s of wetShots(ctx, labelOf)) shots.push(s);
+
   // 内観の光: 部屋の窓から日が斜めに差し込む向きを選ぶ（写真家が時間を選ぶのと同じ）
   for (const sh of shots) {
     if (sh.kind !== 'interior' || sh.sunDir || !sh.roomId) continue;
@@ -1693,6 +1716,133 @@ function roomsTouch(a: RoomInfoT, b: RoomInfoT): boolean {
     }
   }
   return n >= 4;
+}
+
+/**
+ * 洗面・トイレのカット（縦位置 3:4）。洗面（1.5 帖以上）とトイレ（いちばん下の階）を 1 枚ずつ。
+ * 御社の建った家の写真は、洗面・お風呂 98 枚・トイレ 35 枚（事例ライブラリ）。造作の洗面・奥の壁の色・小さな灯りが見える所で、
+ * 以前は 1 枚も出していなかった。洗面台・便器の正面（洗面は斜め 30° まで）に、部屋の中で下がれるだけ下がって立つ。
+ * 立てる所が無い（0.9m 下がれない・間に物がある）部屋は出さない。__NO_WET_SHOTS で出さない。
+ * 同じ縦位置で、玄関の土間と上がり框のカットも 1 枚（__NO_ENTRY_TALL で出さない）
+ */
+function wetShots(ctx: ShotCtx, labelOf: (ri: RoomInfoT) => string): Shot[] {
+  const flags = globalThis as { __NO_WET_SHOTS?: boolean; __NO_ENTRY_TALL?: boolean };
+  const { model, meta, occupancy, ray } = ctx;
+  const out: Shot[] = [];
+  const hfov = 62;
+  const vfov = (Math.atan(Math.tan((hfov * Math.PI) / 360) / PORTRAIT_ASPECT) * 360) / Math.PI;
+  const blocked = (ri: RoomInfoT, p: THREE.Vector3) => (occupancy.get(ri.room.id) ?? []).some((f) => f.maxY - ri.floorY > 0.3 && p.x > f.minX - 0.1 && p.x < f.maxX + 0.1 && p.z > f.minZ - 0.1 && p.z < f.maxZ + 0.1);
+  const mk = (id: string, ri: RoomInfoT, title: string, caption: string, pos: THREE.Vector3, target: THREE.Vector3, d: number): Shot => {
+    const dir = target.clone().sub(pos).setY(0).normalize();
+    const st = frameStats(sceneOf(ctx, ri), pos, dir, (target.y - pos.y) / Math.max(0.5, d), vfov, PORTRAIT_ASPECT, 9, 12);
+    return { id, kind: 'interior', title, caption, view: { pos, target, fov: vfov, architectural: true }, sunDir: null, roomId: ri.room.id, level: ri.floor.level, frame: st, subjects: frameSubjects(st, 'other'), portrait: true };
+  };
+
+  // ---- 玄関（土間と上がり框）: 玄関の戸の正面、ホールの側に下がって立つ。土間と框が画面の下に入る ----
+  // 御社の建った家の玄関の写真は、縦位置 6/12・土間はグレーのタイルかモルタル 10/10 で、框の線が写る（事例ライブラリ）。
+  // 横長の玄関のカットは、階段・造作が見える向きを選ぶので、土間が写らないことが多かった
+  const e = meta.entrance;
+  if (e && !flags.__NO_ENTRY_TALL) {
+    const inward = e.outward.clone().setY(0).normalize().negate();
+    const along = new THREE.Vector3(-inward.z, 0, inward.x);
+    const c = new THREE.Vector3(e.pos.x, 0, e.pos.z);
+    const rooms = meta.rooms.filter((r) => r.floor.level === e.level && r.poly.length >= 3 && !SANITARY_TYPES.includes(r.room.type) && r.room.type !== 'void');
+    let best: { ri: RoomInfoT; pos: THREE.Vector3; d: number; score: number } | null = null;
+    // 戸の正面から左右へ振った向きごとに、いちばん下がれる所を探す。奥行きの浅い玄関（戸の正面がすぐ壁）は、斜めのホールの側から撮る。
+    // 点数 = 下がれた距離（3.2m で頭打ち）− 斜めの度合い − 土間の中に立つ分（框が写らない）
+    for (const deg of [0, 10, -10, 20, -20, 32, -32, 44, -44]) {
+      const a = (deg * Math.PI) / 180;
+      const dir = inward.clone().multiplyScalar(Math.cos(a)).addScaledVector(along, Math.sin(a));
+      for (let d = 4.0; d >= 1.5 - 1e-6; d -= 0.1) {
+        const p = c.clone().addScaledVector(dir, d);
+        const ri = rooms.find((r) => inPoly2(p.x, p.z, r.poly));
+        if (!ri || distToPoly2(p, ri.poly) < 0.25 || blocked(ri, p)) continue;
+        const eye = p.clone().setY(ri.floorY + 1.45);
+        if (ray(eye, dir.clone().negate(), d) < d - 0.35) continue;
+        // 腰の高さでも戸まで見通せること（下足入れ・カウンターが手前をふさぐ向きは選ばない）
+        if (ray(p.clone().setY(ri.floorY + 0.6), dir.clone().negate(), d) < d - 0.35) continue;
+        const score = Math.min(d, 3.2) - Math.abs(deg) / 40 - (ri.room.type === 'entrance' ? 0.8 : 0);
+        if (!best || score > best.score + 1e-6) best = { ri, pos: eye, d, score };
+        if (ri.room.type !== 'entrance') break;
+      }
+    }
+    const er = meta.rooms.find((r) => r.room.type === 'entrance' && r.floor.level === e.level && distToPoly2(c, r.poly) < 0.6);
+    let b = best as { ri: RoomInfoT; pos: THREE.Vector3; d: number; score: number; target?: THREE.Vector3 } | null;
+    // 戸の正面に下がれない玄関（奥行きが 1 間ほどで、ホールが横へ続く）: 土間の真ん中を、まわりの部屋から見る。戸の側を向ける所を優先
+    if ((!b || b.ri.room.type === 'entrance') && er) {
+      const g = new THREE.Vector3(er.center.x, 0, er.center.z);
+      for (let deg = 0; deg < 360; deg += 15) {
+        const a = (deg * Math.PI) / 180;
+        const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+        for (let d = 3.4; d >= 1.6 - 1e-6; d -= 0.1) {
+          const p = g.clone().addScaledVector(dir, d);
+          const ri = rooms.find((r) => r.room.type !== 'entrance' && inPoly2(p.x, p.z, r.poly));
+          if (!ri || distToPoly2(p, ri.poly) < 0.25 || blocked(ri, p)) continue;
+          const eye = p.clone().setY(ri.floorY + 1.45);
+          if (ray(eye, dir.clone().negate(), d) < d - 0.1) continue;
+          if (ray(p.clone().setY(ri.floorY + 0.6), dir.clone().negate(), d) < d - 0.6) continue;
+          // 戸の側を向く（dir は土間から立つ所への向き = 内向きに近いほど、戸が正面に来る）
+          const score = Math.min(d, 3) + 0.8 * dir.dot(inward) - 0.4;
+          if (!b || score > b.score + 1e-6) b = { ri, pos: eye, d, score, target: g.clone().setY(er.floorY + 0.7) };
+          break;
+        }
+      }
+    }
+    if (b) {
+      out.push(mk('int-entry-tall', b.ri, '内観パース（玄関・土間）', '玄関の土間と上がり框。靴を脱ぐ所と、家の床との段差が分かります。', b.pos, b.target ?? c.clone().setY((er ?? b.ri).floorY + 0.95), b.d));
+    }
+  }
+
+  // ---- 洗面・トイレ ----
+  if (flags.__NO_WET_SHOTS) return out;
+  const roomsOf = (type: Room['type'], minArea: number) =>
+    meta.rooms.filter((r) => r.room.type === type && r.room.area >= minArea && r.poly.length >= 3).sort((a, b) => a.floor.level - b.floor.level || b.room.area - a.room.area);
+  const jobs: { rooms: RoomInfoT[]; kind: 'washstand' | 'toilet'; angs: number[]; eyeH: number; lookY: number; minD: number; idp: string; cap: (label: string) => string }[] = [
+    { rooms: roomsOf('washroom', 2.4), kind: 'washstand', angs: [30, -30, 15, -15, 0], eyeH: 1.35, lookY: 1.2, minD: 1.0, idp: 'int-wash', cap: (l) => `${l}。カウンターと鏡、壁のタイルの納まりが分かります。` },
+    { rooms: roomsOf('toilet', 0.8), kind: 'toilet', angs: [0, 12, -12, 22, -22], eyeH: 1.3, lookY: 0.85, minD: 0.9, idp: 'int-toilet', cap: (l) => `${l}。奥の壁の色と小さな灯りで、落ち着いた個室にします。` },
+  ];
+  if (!jobs.some((j) => j.rooms.length)) return out;
+  const items = furnitureItems(model);
+  for (const j of jobs) {
+    for (const ri of j.rooms) {
+      const its = items.get(ri.floor.level) ?? [];
+      const it = its.find((x) => x.kind === j.kind && x.roomId === ri.room.id) ?? its.find((x) => x.kind === j.kind && inPoly2(x.x * MM, x.y * MM, ri.poly));
+      if (!it) continue;
+      const r = (it.rot * Math.PI) / 180;
+      const along = new THREE.Vector3(Math.cos(r), 0, Math.sin(r));
+      const inward = new THREE.Vector3(-Math.sin(r), 0, Math.cos(r));
+      const c = new THREE.Vector3(it.x * MM, 0, it.y * MM).addScaledVector(inward, 0.25);
+      // 便器のすぐそばに手洗いカウンターが重なって読めたトイレは、形が確かでないので撮らない
+      if (j.kind === 'toilet' && its.some((x) => x.kind === 'washstand' && Math.hypot(x.x - it.x, x.y - it.y) < 900)) continue;
+      // 洗面のカウンターに洗濯機が重なって読めた部屋は、カウンターが隠れるので撮らない
+      if (j.kind === 'washstand' && its.some((x) => x.kind === 'washer' && inPoly2(x.x * MM, x.y * MM, ri.poly) && Math.hypot(x.x - it.x, x.y - it.y) < 700)) continue;
+      // 器具の背中に壁が無い部屋（読み取りで壁が欠けた・LDK に開いた手洗いの一角）は、隣の部屋まで写るので撮らない
+      if (ray(c.clone().setY(ri.floorY + 1.7), inward.clone().negate(), 1.5) > 0.9) continue;
+      let best: { pos: THREE.Vector3; d: number } | null = null;
+      for (const deg of j.angs) {
+        const a = (deg * Math.PI) / 180;
+        const dir = inward.clone().multiplyScalar(Math.cos(a)).addScaledVector(along, Math.sin(a));
+        for (let d = 2.4; d >= j.minD - 1e-6; d -= 0.1) {
+          const p = c.clone().addScaledVector(dir, d);
+          if (!inPoly2(p.x, p.z, ri.poly) || distToPoly2(p, ri.poly) < 0.2 || blocked(ri, p)) continue;
+          const eye = p.clone().setY(ri.floorY + j.eyeH);
+          // 器具までの間に、壁・戸・ほかの物が無いこと（器具の 0.45m 手前まで見通せる）
+          if (ray(eye, dir.clone().negate(), d) < d - 0.45) continue;
+          // 洗面: 腰の高さでもカウンターまで見通せること（洗濯機・収納が手前をふさぐ向きは選ばない）
+          if (j.kind === 'washstand' && ray(p.clone().setY(ri.floorY + 0.7), dir.clone().negate(), d) < d - 0.45) continue;
+          // 先に試した向き（斜めから）を優先。あとの向きは、0.25m より多く下がれるときだけ
+          if (!best || d > best.d + 0.25) best = { pos: eye, d };
+          break;
+        }
+      }
+      const b = best as { pos: THREE.Vector3; d: number } | null;
+      if (!b) continue;
+      const label = labelOf(ri);
+      out.push(mk(`${j.idp}-${ri.room.id}`, ri, `内観パース（${label}）`, j.cap(label), b.pos, c.clone().setY(ri.floorY + j.lookY), b.d));
+      break;
+    }
+  }
+  return out;
 }
 
 /**

@@ -6,7 +6,7 @@ import { ensureGarageShutters, fitGarageShutterWalls, keepOneBasementGarageEntra
 import { applyDoorLeaves, hasCrossTick } from './doorLeaves';
 import { ensureOpenings, relocateAutoShutters } from './ensureOpenings';
 import { chooseEntrance } from './entranceChoice';
-import { applyCeilingNotes, assignLdkRoles, reconcileTatami } from './tatamiCheck';
+import { applyCeilingNotes, assignLdkRoles, reconcileBeforeFurniture, reconcileTatami } from './tatamiCheck';
 import { detectPassMarks, marksCrossing } from './passMarks';
 import { absorbStairRing, carveStairRegion, splitRegionAtNeck, stairPartsInOtherRegions } from './stairRooms';
 import { findBalconyRails } from './balconyRails';
@@ -16,6 +16,10 @@ import { readSashMark, type SashMark } from './windowMarks';
 import { markWindowEvidence, settleWindowHeights } from './windowHeights';
 import { isWoodFillColor, joineryRectOf, readJoineryFills, type JoineryFill } from './joineryFills';
 import { readWallTvs } from './wallTv';
+import { readCounterSymbols, readKitchenettes } from './counterSymbols';
+import { readPillowBeds } from './pillowBeds';
+import { readXBoxes } from './xBoxes';
+import { applySymbolLabels } from './symbolLabels';
 import { applyThinSpans, classifyThinWalls, restoreTrimmedIntoVoid, trimmedSpansInOneRoom } from './thinLines';
 import { OUTDOOR_TYPES, excludedFromFloorArea, isExteriorWorks, type BuildingModel, type Floor, type FurnitureKind, type Opening, type PlanSide, type Room, type RoomType, type Stair, type Vec2, type Wall, type WindowStyle, type GarageKind, floorOffsetByName, type VoidGuard, type FloorFinish, type FloorAlignCheck } from '../core/types';
 import { bboxGap, bboxOf, distPointSegment, pointInPolygon, polygonArea, polygonCentroid, type BBox } from '../core/geometry';
@@ -4365,7 +4369,11 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   // 大きな植物の記号（直径 760 以上）は、コの字階段の範囲の中でも残す（吹抜・階段ヌックのシンボルツリー。treesInStairWells が吹抜の中へ寄せる）
   const treeInWell = (s: (typeof symbols)[number]) => s.kind === 'plant' && Math.max(s.w, s.h) >= 760 && stairs.some((st) => st.kind === 'uOpen' && s.x > st.minX - 100 && s.x < st.maxX + 100 && s.y > st.minY - 100 && s.y < st.maxY + 100);
   const symbolsOut = symbols.filter((s) => s.kind === 'car' || !inStair({ x: s.x, y: s.y }) || treeInWell(s));
-  const sym = plan.scan || plan.loose ? { items: [], exterior: { cars: [], trees: [] } } : symbolsToItems(symbolsOut, rooms, outWalls, outline, level, (globalThis as { __symTrace?: string[] }).__symTrace);
+  // 帖数との照合（開口付きの壁で分かれた LDK に、隣の小部屋の名前が付いたのを戻す）は、家具の記号を読む前に。
+  // 後で直すと、キッチン側の区画が「pantry（物入）」のまま記号を読むことになり、キッチン・食卓が読めなかった（3 階建ての LDK）。
+  // `__NO_EARLY_TATAMI` で以前の動き（家具を読んだ後）
+  const earlyTatami = reconcileBeforeFurniture(rooms, outWalls, openings, level);
+  const sym = plan.scan || plan.loose ? { items: [], exterior: { cars: [], trees: [] }, tableDining: [] as string[] } : symbolsToItems(symbolsOut, rooms, outWalls, outline, level, (globalThis as { __symTrace?: string[] }).__symTrace);
   // 文脈読み（部屋の種類・大きさ・壁からの位置・隣の物との関係）。同じ部屋で同じ種類を読めたら、形の決め打ちの結果より優先する
   const g = globalThis as { __symbolDict?: SymbolSignature[]; __ctxTrace?: string[]; __dashTrace?: string[] };
   const dashRects = dashed
@@ -4388,12 +4396,15 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   }
   if (ctx && g.__ctxTrace) g.__ctxTrace.push(...ctx.trace.map((t) => `${level}F ${t}`));
   // 同じ部屋で同じ種類を文脈読みが読めたら、形の決め打ちの方は外す（食卓はキッチンと兼ねて読むことがあるので、キッチンを読んだ部屋の食卓も）
+  // 椅子に囲まれた天板の形から読んだ食卓（symbols.ts の table）がある部屋は、文脈読みの食卓（長方形の大きさだけで決めたもの）より形を信じる
+  const tableRooms = new Set(sym.items.filter((it) => sym.tableDining.includes(it.id)).map((it) => it.roomId));
+  if (ctx && tableRooms.size) ctx.items = ctx.items.filter((it) => !(it.kind === 'dining' && tableRooms.has(it.roomId)));
   const taken = new Set((ctx?.items ?? []).flatMap((it) => (it.kind === 'kitchen' ? [`${it.roomId}:kitchen`, `${it.roomId}:dining`] : [`${it.roomId}:${it.kind}`])));
   // 文脈読みが丸テーブル・食卓と読んだ円を、形の決め打ちが「植物」とも読んでいたら、植物の方は外す
   // （伊藤様邸の LDK: ソファの前の丸いローテーブルの上に、幅 1.3 m の木が立っていた）
   const tables = (ctx?.items ?? []).filter((it) => it.kind === 'coffeeTable' || it.kind === 'dining' || it.kind === 'lowTable');
   const onTable = (it: { kind: FurnitureKind; x: number; y: number; roomId?: string }) => it.kind === 'plant' && tables.some((tb) => tb.roomId === it.roomId && Math.hypot(tb.x - it.x, tb.y - it.y) <= 650);
-  const merged0 = [...(ctx?.items ?? []), ...sym.items.filter((it) => !(it.roomId && taken.has(`${it.roomId}:${it.kind}`)) && !onTable(it))];
+  const merged0 = [...(ctx?.items ?? []), ...sym.items.filter((it) => (sym.tableDining.includes(it.id) || !(it.roomId && taken.has(`${it.roomId}:${it.kind}`))) && !onTable(it))];
   // 常識で整理（LDK に食卓 2 つ、玄関に便器…は読み違い）
   const sensed = senseFurniture(merged0, rooms);
   if (sensed.removed.length && g.__ctxTrace) g.__ctxTrace.push(...sensed.removed.map((t) => `${level}F 整理: ${t}`));
@@ -4408,6 +4419,37 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       mergedItems = [...mergedItems.filter((it) => !drop.has(it.id)), ...jn.items];
       if (g.__ctxTrace) g.__ctxTrace.push(...jn.trace);
     }
+  }
+  // 記号の枠の中の字（本棚・AC・猫…）で種類を正す。字と形が合わない物は置かずに要確認（parser/symbolLabels.ts）
+  if (ctx) {
+    const lb = applySymbolLabels(mergedItems, ctx.candidates, plan.texts, level);
+    mergedItems = lb.items;
+    notes.push(...lb.notes);
+    for (const n of lb.notes) warnings.push(`${level}階 ${n.text}`);
+    if (g.__ctxTrace) g.__ctxTrace.push(...lb.trace);
+  }
+  // 壁沿いの細長い長方形 = 造作の洗面カウンター（中にボウル）・スタディカウンター（前に椅子）。parser/counterSymbols.ts
+  if (ctx) {
+    const chairPts = [
+      ...symbolsOut.filter((s) => (s.kind === 'chair' || s.kind === 'chairBack' || s.kind === 'sofaModule') && Math.max(s.w, s.h) >= 280 && Math.max(s.w, s.h) <= 720).map((s) => ({ x: s.x, y: s.y })),
+      ...ctx.candidates.filter((cd) => !cd.kind && cd.w >= 350 && cd.w <= 720 && cd.h >= 350 && cd.h <= 720 && Math.abs(cd.w - cd.h) <= 200).map((cd) => ({ x: cd.cx, y: cd.cy })),
+    ];
+    const cs = readCounterSymbols(ctx.candidates, segsU, plan.texts, rooms, chairPts, mergedItems, level);
+    if (cs.items.length) {
+      mergedItems = [...mergedItems, ...cs.items];
+      if (g.__ctxTrace) g.__ctxTrace.push(...cs.trace);
+    }
+  }
+  if (ctx) {
+    // 壁沿いの小さなコンロ台（ホール・給湯室のミニキッチン）。parser/counterSymbols.ts
+    const kt = readKitchenettes(ctx.candidates, symbolsOut.filter((sy) => sy.kind === 'sink').map((sy) => ({ x: sy.x, y: sy.y })), rooms, mergedItems, level);
+    // 枕の帯が外形をまたぐベッド。parser/pillowBeds.ts
+    const pb = readPillowBeds(ctx.candidates, segsU, rooms, mergedItems, level);
+    mergedItems = [...mergedItems.filter((it) => !pb.drop.includes(it.id)), ...kt.items, ...pb.items];
+    // ×印の四角（洗濯機・乾燥機・冷蔵庫）を、部屋の名前とキッチンからの近さで読む。parser/xBoxes.ts
+    const xb = readXBoxes(symbolsOut.filter((sy) => sy.kind === 'xbox').map((sy) => ({ cx: sy.x, cy: sy.y, w: sy.w, h: sy.h })), ctx.candidates, plan.segs, rooms, mergedItems, level);
+    mergedItems = xb.items;
+    if (g.__ctxTrace) g.__ctxTrace.push(...kt.trace, ...pb.trace, ...xb.trace);
   }
   // 壁に平行な細長い四角 = 壁掛けテレビ（斜めの壁でも。大崎様邸の LDK）
   if (!plan.scan && !plan.loose && !(globalThis as { __NO_WALL_TV?: boolean }).__NO_WALL_TV) {
@@ -4439,7 +4481,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   if (ensureGarageShutters(outWalls, openings, rooms, level, plan.scan || plan.loose ? undefined : plan.segs.filter((sg) => sg.source === 'stroke' && !sg.dashed))) warnings.push(`${level}階: ガレージの壁の無い辺にシャッターを置きました（違えば方眼の「シャッター」で直せます）`);
   // 帖数との照合: 開口付きの壁で分かれた LDK などを同じ部屋に（池本様邸の ＬＤＫ 24.7 帖 → 15.3 帖 ＋ pantry① 11.8 帖）
   {
-    const rec = reconcileTatami(rooms, outWalls, openings, level);
+    const late = reconcileTatami(rooms, outWalls, openings, level);
+    const rec = earlyTatami ? { warnings: [...earlyTatami.warnings, ...late.warnings], renamed: [...earlyTatami.renamed, ...late.renamed] } : late;
     warnings.push(...rec.warnings);
     // 分かれた LDK の区画に役割（キッチン側／リビング側）。図面のキッチンの記号がある方がキッチン側
     for (const t of assignLdkRoles(rooms, rec.renamed, mergedItems, plan.texts)) warnings.push(`${level}階 ${t}`);
@@ -4469,6 +4512,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       (globalThis as { __zoneTrace?: string[] }).__zoneTrace?.push(`L${level} 戸の無いポーチを外へ ${gone.area.toFixed(2)}㎡`);
     }
   }
+  if ((globalThis as any).__DBG_FURN) (globalThis as any).__DBG_FURN.push(structuredClone({ level, texts: plan.texts, items: mergedItems, candidates: ctx?.candidates ?? [], rooms, segs: segsU, symbols }));
   const floorOut: Floor = {
     level,
     elevation: 0,

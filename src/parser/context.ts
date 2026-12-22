@@ -355,11 +355,14 @@ export function readContextItems(segs: Seg[], arcs: Arc[], rooms: Room[], walls:
       if (w * h > roomArea * 0.75) continue;
       if (r.minX < bb.minX - TOUCH || r.maxX > bb.maxX + TOUCH || r.minY < bb.minY - TOUCH || r.maxY > bb.maxY + TOUCH) continue;
       // 四隅が部屋の中（壁の厚み分の余裕）
+      // 破線の輪郭（置き家具の位置の案）は、線をつないだ分だけ外形が外へふくらむ（壁際のベッドの角が壁芯の外に出る）。
+      // 余裕を 150 に広げる。`__NO_DASH_BED_TOL` で以前の動き（30）
+      const ins = r.dashed && !(globalThis as { __NO_DASH_BED_TOL?: boolean }).__NO_DASH_BED_TOL ? 150 : 30;
       const corners = [
-        { x: r.minX + 30, y: r.minY + 30 },
-        { x: r.maxX - 30, y: r.minY + 30 },
-        { x: r.minX + 30, y: r.maxY - 30 },
-        { x: r.maxX - 30, y: r.maxY - 30 },
+        { x: r.minX + ins, y: r.minY + ins },
+        { x: r.maxX - ins, y: r.minY + ins },
+        { x: r.minX + ins, y: r.maxY - ins },
+        { x: r.maxX - ins, y: r.maxY - ins },
       ];
       if (corners.filter((c) => pointInPolygon(c, room.polygon)).length < 3) continue;
       const touch = {
@@ -604,6 +607,35 @@ export function readContextItems(segs: Seg[], arcs: Arc[], rooms: Room[], walls:
       // --- ソファ: 奥行 750〜1,100・長さ 1,500〜3,400。壁沿い、または L 字（2 本が角を共有） ---
       const sofaish = free().filter((c) => within(c.S, 700, 1150) && within(c.L, 1400, 3400) && !(within(c.S, 700, 1000) && within(c.L, 1200, 2400) && c.rect.innerRects === 0 && !longAgainstWall(c) && dinnerChairs(c, cands).length >= 2));
       const sofas: Cand[] = [...sofasL];
+      /**
+       * キッチン（壁付け・Ⅱ型の壁側）のカウンターと、同じ壁・同じ奥行で長手に続く台（続きの続きも）= 背面の収納・カウンターの並び。
+       * `__NO_KITCHEN_RUN` で以前の動き（ソファ・机と読む）
+       */
+      const kitchenRun = new Set<Cand>();
+      if (!(globalThis as { __NO_KITCHEN_RUN?: boolean }).__NO_KITCHEN_RUN) {
+        const adjoins = (c: Cand, k: Cand) => {
+          if (k.longX !== c.longX || Math.abs(k.S - c.S) > 150) return false;
+          const lat = c.longX ? Math.min(Math.abs(k.rect.minY - c.rect.minY), Math.abs(k.rect.maxY - c.rect.maxY)) : Math.min(Math.abs(k.rect.minX - c.rect.minX), Math.abs(k.rect.maxX - c.rect.maxX));
+          const gap = c.longX ? Math.max(k.rect.minX - c.rect.maxX, c.rect.minX - k.rect.maxX) : Math.max(k.rect.minY - c.rect.maxY, c.rect.minY - k.rect.maxY);
+          return lat <= 80 && gap <= 200 && gap >= -200;
+        };
+        const seeds = cands.filter((k) => (k.kind === 'kitchen' || k.kind === 'cupboard') && longAgainstWall(k));
+        for (let grew = true; grew; ) {
+          grew = false;
+          for (const c of cands) {
+            if (kitchenRun.has(c) || c.kind || used.has(c) || c.S > 800 || c.L < 600 || !longAgainstWall(c)) continue;
+            if ([...seeds, ...kitchenRun].some((k) => adjoins(c, k)) || [...kitchenRun].some((k) => contains(k, c))) {
+              kitchenRun.add(c);
+              grew = true;
+            }
+          }
+        }
+        for (const c of kitchenRun) {
+          c.note = 'キッチンの並びの収納';
+          used.add(c);
+          trace.push(`${Math.round(c.w)}x${Math.round(c.h)} @${Math.round(c.cx)},${Math.round(c.cy)} in ${c.room.name}: キッチンの壁側のカウンターの続き（ソファ・机にしない）`);
+        }
+      }
       for (const c of sofaish) {
         if (used.has(c)) continue;
         const leg = sofaish.find((o) => o !== c && !used.has(o) && o.longX !== c.longX && Math.abs(Math.min(Math.abs(o.rect.minX - c.rect.minX), Math.abs(o.rect.maxX - c.rect.maxX))) < EPS * 2 && Math.abs(Math.min(Math.abs(o.rect.minY - c.rect.minY), Math.abs(o.rect.maxY - c.rect.maxY))) < EPS * 2);
@@ -644,6 +676,10 @@ export function readContextItems(segs: Seg[], arcs: Arc[], rooms: Room[], walls:
         const chairs = dinnerChairs(c, cands);
         // 椅子を丸い線で描く図面: テーブルの周り（辺から 700mm 以内）の円弧の数
         const chairArcs = arcs.filter((a) => a.p0.x > c.rect.minX - 700 && a.p0.x < c.rect.maxX + 700 && a.p0.y > c.rect.minY - 700 && a.p0.y < c.rect.maxY + 700).length + ringsIn(c.rect, 700).filter((g) => Math.max(g.maxX - g.minX, g.maxY - g.minY) >= 300 && !((g.minX + g.maxX) / 2 > c.rect.minX && (g.minX + g.maxX) / 2 < c.rect.maxX && (g.minY + g.maxY) / 2 > c.rect.minY && (g.minY + g.maxY) / 2 < c.rect.maxY)).length * 4;
+        // 椅子の無い小さな台（0.76×1.4m まで。ソファの前のローテーブル）・居室でない広い部屋（ジム・ホール）の椅子の無い台は、食卓にしない。
+        // `__NO_SMALL_TABLE` で以前の動き
+        const noChairs = chairs.length < 2 && chairArcs < 4;
+        if (!(globalThis as { __NO_SMALL_TABLE?: boolean }).__NO_SMALL_TABLE && noChairs && t !== 'dining' && ((c.S <= 760 && c.L <= 1400) || t === 'other')) continue;
         if (chairs.length >= 2 || chairArcs >= 4 || (t === 'dining' && !longAgainstWall(c)) || (!longAgainstWall(c) && c.rect.innerRects === 0 && !anyWall(c) && t !== 'japanese' && !c.rect.dashed)) {
           c.note = `椅子 ${chairs.length}・弧 ${chairArcs}`;
           used.add(c);
@@ -716,11 +752,16 @@ export function readContextItems(segs: Seg[], arcs: Arc[], rooms: Room[], walls:
       }
     }
     if (t === 'washroom') {
+      // ボウル（中の四角・丸・水栓の線）のある台があれば、それが洗面台。何も描いていない四角（収納・台）は洗面台にしない。
+      // ボウルのある台は長さ 2.6m まで（造作の洗面カウンター）。`__NO_BOWL_WASH` で以前の動き（壁沿いの四角はどれも洗面台・1.7m まで）
+      const bowlPref = !(globalThis as { __NO_BOWL_WASH?: boolean }).__NO_BOWL_WASH;
+      const bowlful = (c: Cand) => c.rect.innerRects >= 1 || c.rect.inner >= 3 || ringsIn(c.rect).length >= 1;
+      const anyBowl = bowlPref && free().some((c) => within(c.S, 420, 700) && within(c.L, 700, 2600) && longAgainstWall(c) && bowlful(c));
       for (const c of free()) {
-        if (within(c.S, 420, 700) && within(c.L, 700, 1700) && longAgainstWall(c)) {
-          c.note = '壁沿いの洗面台';
+        if (anyBowl ? within(c.S, 420, 700) && within(c.L, 700, 2600) && longAgainstWall(c) && bowlful(c) : within(c.S, 420, 700) && within(c.L, 700, 1700) && longAgainstWall(c)) {
+          c.note = anyBowl ? '壁沿いの洗面台（ボウルあり）' : '壁沿いの洗面台';
           used.add(c);
-          push(c, 'washstand', { w: +(c.L / 1000).toFixed(2) });
+          push(c, 'washstand', { w: +(c.L / 1000).toFixed(2), ...(c.L > 1700 ? { washStyle: 'custom' as const } : {}) });
         } else if (within(c.S, 520, 720) && within(c.L, 520, 760) && anyWall(c)) {
           c.note = '洗濯機';
           used.add(c);

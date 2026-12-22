@@ -578,7 +578,7 @@ function pointInPolygon(p, poly) {
 	}
 	return inside;
 }
-function bboxOf$2(points) {
+function bboxOf$3(points) {
 	const b = {
 		minX: Infinity,
 		minY: Infinity,
@@ -5730,7 +5730,7 @@ var PRIVATE = [
 	"japanese"
 ];
 /** 居室・食事の場（トイレの戸が直接開くのは避ける） */
-var LIVING = [
+var LIVING$1 = [
 	"ldk",
 	"living",
 	"dining",
@@ -5930,7 +5930,7 @@ function doorIssues(model) {
 			marks: mark("浴室の戸")
 		});
 		const wcOther = other("toilet");
-		if (wcOther && LIVING.includes(wcOther.type)) out.push({
+		if (wcOther && LIVING$1.includes(wcOther.type)) out.push({
 			id: `live-wc-${f.level}-${o.id}`,
 			level: f.level,
 			severity: "info",
@@ -6498,7 +6498,7 @@ function isBuiltinGarage$1(r) {
 /** 多角形のうち、上の階の外形に覆われていない面積 (㎡)（50mm 格子）: ガレージの上が屋根（天井の断熱の対象外）かどうか */
 function uncoveredArea(poly, uppers, step = 50) {
 	if (poly.length < 3) return 0;
-	const bb = bboxOf$1(poly);
+	const bb = bboxOf$2(poly);
 	const cell = step * step / 1e6;
 	let area = 0;
 	for (let x = bb.minX + step / 2; x < bb.maxX; x += step) for (let y = bb.minY + step / 2; y < bb.maxY; y += step) {
@@ -6650,7 +6650,7 @@ function takeoff(model, opts) {
 	const slope = opts.roofType === "flat" ? 1 : Math.sqrt(1 + (opts.pitch / 10) ** 2);
 	const roofArea = r2$1((roofPlan + (topPerim + lowerEdges) * eaveOut) * slope);
 	const overhang = exposedFloors;
-	const bb = top ? bboxOf$1(top.outline.flat()) : null;
+	const bb = top ? bboxOf$2(top.outline.flat()) : null;
 	const longSide = bb ? Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY) / 1e3 : 0;
 	const shortSide = bb ? Math.min(bb.maxX - bb.minX, bb.maxY - bb.minY) / 1e3 : 0;
 	let lowerShort = 0;
@@ -6658,7 +6658,7 @@ function takeoff(model, opts) {
 		if (loop.length < 3) continue;
 		const area = Math.abs(polygonArea$2(loop)) / 1e6;
 		if (area < 6 || uncoveredArea(loop, floors.slice(i + 1)) < area * .5) continue;
-		const lb = bboxOf$1(loop);
+		const lb = bboxOf$2(loop);
 		lowerShort += Math.min(lb.maxX - lb.minX, lb.maxY - lb.minY) / 1e3;
 	}
 	const eaveLen = r2$1(opts.roofType === "gable" ? longSide * 2 + 2 * eaveOut * 2 : opts.roofType === "shed" ? shortSide + 2 * eaveOut + lowerShort : topPerim + 8 * eaveOut);
@@ -6784,7 +6784,7 @@ function takeoff(model, opts) {
 }
 /** 切妻の妻壁の三角 1 面の面積 (㎡): 底辺 = 最上階の短辺、高さ = 短辺の半分 × 勾配 */
 function gableTriangleArea(top, pitch) {
-	const tb = bboxOf$1(top.outline.flat());
+	const tb = bboxOf$2(top.outline.flat());
 	const shortSide = Math.min(tb.maxX - tb.minX, tb.maxY - tb.minY) / 1e3;
 	return shortSide / 2 * (shortSide / 2 * (pitch / 10));
 }
@@ -6837,7 +6837,7 @@ function interiorDoors(f) {
 		return true;
 	});
 }
-function bboxOf$1(pts) {
+function bboxOf$2(pts) {
 	let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
 	for (const p of pts) {
 		if (p.x < minX) minX = p.x;
@@ -13694,7 +13694,7 @@ function narrowestWidth(poly) {
 	}
 	return best;
 }
-function bboxOf(poly) {
+function bboxOf$1(poly) {
 	const xs = poly.map((p) => p.x);
 	const ys = poly.map((p) => p.y);
 	return {
@@ -14027,7 +14027,7 @@ function woodCheck(model) {
 			detail: "壁に囲まれていて戸が見つかりません。引戸・開き戸の記号が読めなかったか、壁を読みすぎています。修正画面で戸を置くか壁を消してください",
 			marks: [{
 				level: f.level,
-				rects: [bboxOf(r.polygon)],
+				rects: [bboxOf$1(r.polygon)],
 				label: "出入口なし"
 			}]
 		});
@@ -14412,7 +14412,7 @@ function woodCheck(model) {
 			detail: `${bad.map((r) => r.name).join("、")}。収納・トイレ・浴室・個室は壁か戸で区切られているのが普通です。間の壁が細い線で描かれているか、戸の記号が読めていない可能性があります。修正画面で壁を足すか、部屋を分けてください`,
 			marks: [{
 				level: f.level,
-				rects: bad.map((r) => bboxOf(r.polygon)),
+				rects: bad.map((r) => bboxOf$1(r.polygon)),
 				label: "一続き"
 			}]
 		});
@@ -14550,7 +14550,7 @@ function livabilityChecks(model) {
 	const out = [];
 	const floors = model.floors;
 	const tatami = (a) => (a / 1.62).toFixed(1);
-	const rectOf = (r) => bboxOf(r.polygon);
+	const rectOf = (r) => bboxOf$1(r.polygon);
 	const centerOf = (r) => ({
 		x: (rectOf(r).minX + rectOf(r).maxX) / 2,
 		y: (rectOf(r).minY + rectOf(r).maxY) / 2
@@ -18538,7 +18538,7 @@ function longHorizontals(segs, box) {
 * 区間 [a0,a1] を横線（または縦線）の集まりがどれだけ覆うか (0..1)。
 * 両端（角）が覆われていなければ 0（隣の窓の辺を借りた「窓 2 つにまたがる四角」を作らない）
 */
-function coverage(spans, a0, a1) {
+function coverage$1(spans, a0, a1) {
 	const L = a1 - a0;
 	if (L <= 0) return 0;
 	const end = Math.min(.8, L * .1);
@@ -18611,7 +18611,7 @@ function findRects(segs, minSide, ext = Infinity) {
 		if (Math.abs(a.lo - b.lo) > tol || Math.abs(a.hi - b.hi) > tol) continue;
 		const x0 = (a.lo + b.lo) / 2;
 		const x1 = (a.hi + b.hi) / 2;
-		if (coverage(vAt(x0), a.y, b.y) < .96 || coverage(vAt(x1), a.y, b.y) < .96) continue;
+		if (coverage$1(vAt(x0), a.y, b.y) < .96 || coverage$1(vAt(x1), a.y, b.y) < .96) continue;
 		if (single(vAt(x0), a.y, b.y) < .93 || single(vAt(x1), a.y, b.y) < .93) continue;
 		push({
 			x0,
@@ -18628,7 +18628,7 @@ function findRects(segs, minSide, ext = Infinity) {
 		if (Math.abs(a.lo - b.lo) > tol || Math.abs(a.hi - b.hi) > tol) continue;
 		const y0 = (a.lo + b.lo) / 2;
 		const y1 = (a.hi + b.hi) / 2;
-		if (coverage(hAt(y0), a.x, b.x) < .96 || coverage(hAt(y1), a.x, b.x) < .96) continue;
+		if (coverage$1(hAt(y0), a.x, b.x) < .96 || coverage$1(hAt(y1), a.x, b.x) < .96) continue;
 		if (single(hAt(y0), a.x, b.x) < .93 || single(hAt(y1), a.x, b.x) < .93) continue;
 		push({
 			x0: a.x,
@@ -25155,7 +25155,41 @@ var SKIP_ROOMS = [
 * @param existing すでに読めている家具（椅子・植物は席の手がかり、机・本棚は置き換え）
 * @param seats 椅子らしい記号の中心（図面の四角の候補のうち、350〜700 角のもの）
 */
-function readJoineryFills(fills, rooms, stairs, existing, seats, level) {
+/**
+* 木の色の四角が階段の段か: 短い辺に平行な線（踏面の線）が、長い辺に沿って 4 本以上、150〜400 の間隔で並んでいる。
+* 階段と読めなかった折り返しの上の段（ホール・階段の中）を「造作のカウンター」にしない
+*/
+function isTreadRun(f, segs) {
+	const w = f.maxX - f.minX;
+	const h = f.maxY - f.minY;
+	const longX = w >= h;
+	const S = Math.min(w, h);
+	const pos = [];
+	for (const s of segs) {
+		const dx = Math.abs(s.b.x - s.a.x);
+		const dy = Math.abs(s.b.y - s.a.y);
+		if (longX ? dx > 3 || dy < S * .8 : dy > 3 || dx < S * .8) continue;
+		const c = longX ? (s.a.x + s.b.x) / 2 : (s.a.y + s.b.y) / 2;
+		const lo = longX ? Math.min(s.a.y, s.b.y) : Math.min(s.a.x, s.b.x);
+		const hi = longX ? Math.max(s.a.y, s.b.y) : Math.max(s.a.x, s.b.x);
+		const f0 = longX ? f.minY : f.minX;
+		const f1 = longX ? f.maxY : f.maxX;
+		if (Math.min(hi, f1) - Math.max(lo, f0) < S * .8) continue;
+		const c0 = longX ? f.minX : f.minY;
+		const c1 = longX ? f.maxX : f.maxY;
+		if (c < c0 + 60 || c > c1 - 60) continue;
+		if (!pos.some((p) => Math.abs(p - c) < 40)) pos.push(c);
+	}
+	pos.sort((p, q) => p - q);
+	let run = 1;
+	for (let i = 1; i < pos.length; i++) {
+		const d = pos[i] - pos[i - 1];
+		run = d >= 150 && d <= 400 ? run + 1 : 1;
+		if (run >= 4) return true;
+	}
+	return false;
+}
+function readJoineryFills(fills, rooms, stairs, existing, seats, level, segs = []) {
 	const items = [];
 	const consumed = [];
 	const replaced = [];
@@ -25177,6 +25211,10 @@ function readJoineryFills(fills, rooms, stairs, existing, seats, level) {
 		if (stairs.some((st) => c.x > st.minX - 60 && c.x < st.maxX + 60 && c.y > st.minY - 60 && c.y < st.maxY + 60)) continue;
 		const room = rooms.find((r) => pointInPolygon(c, r.polygon));
 		if (!room || SKIP_ROOMS.includes(room.type)) continue;
+		if (segs.length && (room.type === "hall" || room.type === "stairs" || /階段/.test(room.name)) && !globalThis.__NO_TREAD_FILL && isTreadRun(f, segs)) {
+			trace.push(`${level}F ${room.name}: 木の色の四角 ${Math.round(w)}×${Math.round(h)} は踏面の線が並ぶ → 階段の段（カウンターにしない）`);
+			continue;
+		}
 		if (w * h > room.area * 1e6 * .6) continue;
 		const longX = w >= h;
 		const edgeDist = (p) => {
@@ -25737,6 +25775,7 @@ function readKitchenettes(cands, sinks, rooms, existing, level) {
 			rot,
 			roomId: room.id,
 			len: +Math.max(2.3, (L + 300) / 1e3).toFixed(2),
+			...globalThis.__NO_DRAWN_KITCHEN ? {} : { drawnLen: +(L / 1e3).toFixed(2) },
 			stoveSide,
 			fridge: "none",
 			hood: false
@@ -25884,11 +25923,653 @@ function readPillowBeds(cands, segs, rooms, existing, level) {
 	};
 }
 //#endregion
+//#region src/parser/lineSofas.ts
+/** 同じ線上で、隙間 gap 以内に続く線分を 1 本につなぐ（丸い角・座の割りの線で分かれた辺を 1 辺に戻す） */
+function mergeAxisLines(segs, minLen = 40, gap = 80, tolC = 8) {
+	const hs = [];
+	const vs = [];
+	for (const s of segs) {
+		if (s.dashed || s.source === "fill") continue;
+		const dx = Math.abs(s.b.x - s.a.x);
+		const dy = Math.abs(s.b.y - s.a.y);
+		if (dy < 3 && dx >= minLen) hs.push({
+			c: (s.a.y + s.b.y) / 2,
+			a: Math.min(s.a.x, s.b.x),
+			b: Math.max(s.a.x, s.b.x)
+		});
+		else if (dx < 3 && dy >= minLen) vs.push({
+			c: (s.a.x + s.b.x) / 2,
+			a: Math.min(s.a.y, s.b.y),
+			b: Math.max(s.a.y, s.b.y)
+		});
+	}
+	const merge = (ls) => {
+		ls.sort((p, q) => p.c - q.c || p.a - q.a);
+		const out = [];
+		const open = [];
+		for (const l of ls) {
+			let hit = null;
+			for (let i = open.length - 1; i >= 0; i--) {
+				const o = open[i];
+				if (l.c - o.c > tolC) {
+					open.splice(i, 1);
+					continue;
+				}
+				if (l.a <= o.b + gap && l.b >= o.a - gap) {
+					hit = o;
+					break;
+				}
+			}
+			if (hit) {
+				hit.a = Math.min(hit.a, l.a);
+				hit.b = Math.max(hit.b, l.b);
+			} else {
+				const n = { ...l };
+				open.push(n);
+				out.push(n);
+			}
+		}
+		return out;
+	};
+	return {
+		h: merge(hs),
+		v: merge(vs)
+	};
+}
+/** 線 c 上の区間 a〜b が、線でどれだけ覆われているか（0〜1） */
+function coverage(lines, c, a, b, tolC = 35) {
+	const lo = Math.min(a, b);
+	const hi = Math.max(a, b);
+	if (hi - lo < 1) return 0;
+	const parts = [];
+	for (const l of lines) {
+		if (Math.abs(l.c - c) > tolC) continue;
+		const p = Math.max(lo, l.a);
+		const q = Math.min(hi, l.b);
+		if (q > p) parts.push([p, q]);
+	}
+	parts.sort((p, q) => p[0] - q[0]);
+	let sum = 0;
+	let end = lo;
+	for (const [p, q] of parts) {
+		if (q <= end) continue;
+		sum += q - Math.max(p, end);
+		end = q;
+	}
+	return sum / (hi - lo);
+}
+var LIVING = [
+	"ldk",
+	"living",
+	"dining"
+];
+/** L 字の外形 ＋ 背の帯 */
+function findLSofas(h, v) {
+	const out = [];
+	const len = (l) => l.b - l.a;
+	const NEAR = 90;
+	const Hs = h.filter((l) => len(l) >= 1200 && len(l) <= 3900);
+	const Vs = v.filter((l) => len(l) >= 1200 && len(l) <= 3900);
+	for (const V of Vs) for (const H of Hs) {
+		if (Math.max(len(V), len(H)) < 1500) continue;
+		for (const vy of [V.a, V.b]) {
+			if (Math.abs(vy - H.c) > NEAR) continue;
+			for (const hx of [H.a, H.b]) {
+				if (Math.abs(hx - V.c) > NEAR) continue;
+				const C = {
+					x: V.c,
+					y: H.c
+				};
+				const sx = hx === H.a ? 1 : -1;
+				const sy = vy === V.a ? 1 : -1;
+				const Lh = len(H);
+				const Lv = len(V);
+				const farX = sx > 0 ? H.b : H.a;
+				const farY = sy > 0 ? V.b : V.a;
+				const d2s = v.filter((l) => (l.c - C.x) * sx >= 550 && (l.c - C.x) * sx <= 1300 && (l.c - C.x) * sx <= Lh - 400).map((l) => Math.abs(l.c - C.x));
+				const d1s = h.filter((l) => (l.c - C.y) * sy >= 550 && (l.c - C.y) * sy <= 1300 && (l.c - C.y) * sy <= Lv - 400).map((l) => Math.abs(l.c - C.y));
+				let best = null;
+				for (const d1 of d1s) for (const d2 of d2s) {
+					const e3 = coverage(v, farX, C.y, C.y + sy * d1);
+					const e4 = coverage(h, C.y + sy * d1, C.x + sx * d2, farX);
+					const e5 = coverage(v, C.x + sx * d2, C.y + sy * d1, farY);
+					const e6 = coverage(h, farY, C.x, C.x + sx * d2);
+					if (e4 < .7 || e5 < .7) continue;
+					if (!(e3 >= .7 && e6 >= .2 || e6 >= .7 && e3 >= .2)) continue;
+					const score = e3 + e4 + e5 + e6;
+					if (!best || score > best.score) best = {
+						d1,
+						d2,
+						score
+					};
+				}
+				if (!best) continue;
+				const stripV = v.some((l) => (l.c - C.x) * sx >= 180 && (l.c - C.x) * sx <= 360 && Math.min(l.b, Math.max(V.a, V.b)) - Math.max(l.a, Math.min(V.a, V.b)) >= Lv * .4);
+				const stripH = h.some((l) => (l.c - C.y) * sy >= 180 && (l.c - C.y) * sy <= 360 && Math.min(l.b, H.b) - Math.max(l.a, H.a) >= Lh * .4);
+				if (!stripV && !stripH) continue;
+				const minX = Math.min(C.x, farX);
+				const maxX = Math.max(C.x, farX);
+				const minY = Math.min(C.y, farY);
+				const maxY = Math.max(C.y, farY);
+				if (out.some((o) => Math.abs(o.minX - minX) < 100 && Math.abs(o.maxX - maxX) < 100 && Math.abs(o.minY - minY) < 100 && Math.abs(o.maxY - maxY) < 100)) continue;
+				const mainV = Lv > Lh + 50 ? true : Lh > Lv + 50 ? false : stripV;
+				const parts = [{
+					minX: Math.min(C.x, C.x + sx * best.d2),
+					maxX: Math.max(C.x, C.x + sx * best.d2),
+					minY,
+					maxY
+				}, {
+					minX,
+					maxX,
+					minY: Math.min(C.y, C.y + sy * best.d1),
+					maxY: Math.max(C.y, C.y + sy * best.d1)
+				}];
+				if (mainV) out.push({
+					minX,
+					minY,
+					maxX,
+					maxY,
+					x: C.x,
+					y: (C.y + farY) / 2,
+					inward: {
+						x: sx,
+						y: 0
+					},
+					w: Lv,
+					leg: Lh,
+					legDir: {
+						x: 0,
+						y: -sy
+					},
+					parts
+				});
+				else out.push({
+					minX,
+					minY,
+					maxX,
+					maxY,
+					x: (C.x + farX) / 2,
+					y: C.y,
+					inward: {
+						x: 0,
+						y: sy
+					},
+					w: Lh,
+					leg: Lv,
+					legDir: {
+						x: -sx,
+						y: 0
+					},
+					parts
+				});
+			}
+		}
+	}
+	return out;
+}
+/** 長方形の外形 ＋ 背の帯 ＋ 両肘 */
+function findArmSofas(h, v) {
+	const out = [];
+	const len = (l) => l.b - l.a;
+	const scan = (long, cross, vertical) => {
+		for (const B of long) {
+			const L = len(B);
+			if (L < 1500 || L > 3200) continue;
+			for (const s of [1, -1]) {
+				const fronts = [...new Set(long.filter((l) => (l.c - B.c) * s >= 750 && (l.c - B.c) * s <= 1150).map((l) => Math.round(l.c)))];
+				for (const fc of fronts) {
+					const D = Math.abs(fc - B.c);
+					if (coverage(long, fc, B.a, B.b, 40) < .85) continue;
+					if (coverage(cross, B.a, B.c, fc, 40) < .85 || coverage(cross, B.b, B.c, fc, 40) < .85) continue;
+					const strip = long.find((l) => (l.c - B.c) * s >= 180 && (l.c - B.c) * s <= 360 && Math.min(l.b, B.b) - Math.max(l.a, B.a) >= L * .6);
+					if (!strip) continue;
+					const sd = Math.abs(strip.c - B.c);
+					if (long.some((l) => (fc - l.c) * s >= 120 && (fc - l.c) * s <= 360 && Math.min(l.b, B.b) - Math.max(l.a, B.a) >= L * .6)) continue;
+					const arm = (end, dir) => cross.some((l) => (l.c - end) * dir >= 150 && (l.c - end) * dir <= 360 && Math.min(l.b, Math.max(B.c + s * sd, fc)) - Math.max(l.a, Math.min(B.c + s * sd, fc)) >= (D - sd) * .6);
+					if (!arm(B.a, 1) || !arm(B.b, -1)) continue;
+					const lo = Math.min(B.c, fc);
+					const hi = Math.max(B.c, fc);
+					const r = vertical ? {
+						minX: lo,
+						maxX: hi,
+						minY: B.a,
+						maxY: B.b
+					} : {
+						minX: B.a,
+						maxX: B.b,
+						minY: lo,
+						maxY: hi
+					};
+					if (out.some((o) => Math.abs(o.minX - r.minX) < 100 && Math.abs(o.maxX - r.maxX) < 100 && Math.abs(o.minY - r.minY) < 100 && Math.abs(o.maxY - r.maxY) < 100)) continue;
+					out.push({
+						...r,
+						x: vertical ? B.c : (B.a + B.b) / 2,
+						y: vertical ? (B.a + B.b) / 2 : B.c,
+						inward: vertical ? {
+							x: s,
+							y: 0
+						} : {
+							x: 0,
+							y: s
+						},
+						w: L,
+						parts: [r]
+					});
+				}
+			}
+		}
+	};
+	scan(v, h, true);
+	scan(h, v, false);
+	return out;
+}
+/** 45° に振って置いた 1 人掛け: 斜めの正方形（1 辺 600〜950）の 4 辺 ＋ 1 辺に平行な背の帯。中心・背から座への向き・幅 */
+function findTiltedChairs(segs) {
+	const diag = [];
+	for (const s of segs) {
+		if (s.dashed || s.source === "fill") continue;
+		const dx = s.b.x - s.a.x;
+		const dy = s.b.y - s.a.y;
+		const L = Math.hypot(dx, dy);
+		if (L < 450 || L > 1e3) continue;
+		const ang = Math.abs(Math.atan2(dy, dx) * 180) / Math.PI;
+		if (Math.min(Math.abs(ang - 45), Math.abs(ang - 135)) > 20) continue;
+		diag.push({
+			a: s.a,
+			b: s.b,
+			u: {
+				x: dx / L,
+				y: dy / L
+			},
+			L
+		});
+	}
+	const out = [];
+	const near = (p, q) => Math.hypot(p.x - q.x, p.y - q.y) <= 45;
+	for (let i = 0; i < diag.length; i++) {
+		const A = diag[i];
+		if (A.L < 600 || A.L > 950) continue;
+		const sides = diag.filter((o) => o !== A && Math.abs(o.u.x * A.u.x + o.u.y * A.u.y) < .05 && Math.abs(o.L - A.L) <= 60);
+		const sa = sides.find((o) => near(o.a, A.a) || near(o.b, A.a));
+		const sb = sides.find((o) => near(o.a, A.b) || near(o.b, A.b));
+		if (!sa || !sb) continue;
+		const farA = near(sa.a, A.a) ? sa.b : sa.a;
+		const farB = near(sb.a, A.b) ? sb.b : sb.a;
+		if (!diag.find((o) => o !== A && Math.abs(o.u.x * A.u.y - o.u.y * A.u.x) < .05 && (near(o.a, farA) && near(o.b, farB) || near(o.b, farA) && near(o.a, farB)))) continue;
+		const c = {
+			x: (A.a.x + A.b.x + farA.x + farB.x) / 4,
+			y: (A.a.y + A.b.y + farA.y + farB.y) / 4
+		};
+		if (out.some((o) => Math.hypot(o.x - c.x, o.y - c.y) < 300)) continue;
+		const edges = [
+			{
+				p: A.a,
+				q: A.b
+			},
+			{
+				p: farA,
+				q: farB
+			},
+			{
+				p: A.a,
+				q: farA
+			},
+			{
+				p: A.b,
+				q: farB
+			}
+		];
+		let back = null;
+		for (const e of edges) {
+			const L = Math.hypot(e.q.x - e.p.x, e.q.y - e.p.y);
+			const u = {
+				x: (e.q.x - e.p.x) / L,
+				y: (e.q.y - e.p.y) / L
+			};
+			const m = {
+				x: (e.p.x + e.q.x) / 2,
+				y: (e.p.y + e.q.y) / 2
+			};
+			const n0 = {
+				x: c.x - m.x,
+				y: c.y - m.y
+			};
+			const nl = Math.hypot(n0.x, n0.y) || 1;
+			const n = {
+				x: n0.x / nl,
+				y: n0.y / nl
+			};
+			if (diag.some((o) => {
+				if (Math.abs(o.u.x * u.y - o.u.y * u.x) > .05 || o.L < L * .6) return false;
+				const om = {
+					x: (o.a.x + o.b.x) / 2,
+					y: (o.a.y + o.b.y) / 2
+				};
+				const dn = (om.x - m.x) * n.x + (om.y - m.y) * n.y;
+				const du = Math.abs((om.x - m.x) * u.x + (om.y - m.y) * u.y);
+				return dn >= 60 && dn <= 260 && du <= 120;
+			})) {
+				if (back) {
+					back = null;
+					break;
+				}
+				back = n;
+			}
+		}
+		if (!back) continue;
+		out.push({
+			x: c.x,
+			y: c.y,
+			inward: back,
+			w: A.L
+		});
+	}
+	return out;
+}
+/**
+* ソファの正面の壁際の、ソファの背に平行な薄い板（厚み 60〜160・長さ 1.0〜2.4m。4 辺が線で覆われている）= 壁掛けのテレビ。
+* その後ろに奥行 200〜560 の台（テレビボード）が続いていれば、台の長さと奥の面も返す
+*/
+function findFacingTv(h, v, sofa) {
+	const vertical = Math.abs(sofa.inward.x) > .5;
+	const long = vertical ? v : h;
+	const cross = vertical ? h : v;
+	const s = vertical ? sofa.inward.x : sofa.inward.y;
+	const pos = vertical ? sofa.x : sofa.y;
+	const mid = vertical ? sofa.y : sofa.x;
+	let best = null;
+	for (const A of long) {
+		const L = A.b - A.a;
+		if (L < 1e3 || L > 2400) continue;
+		const f = (A.c - pos) * s;
+		if (f < 1800 || f > 6e3) continue;
+		if (Math.min(A.b, mid + sofa.w / 2 + 600) - Math.max(A.a, mid - sofa.w / 2 - 600) < L * .5) continue;
+		const B = long.find((l) => (l.c - A.c) * s >= 60 && (l.c - A.c) * s <= 160 && l.a <= A.a + 60 && l.b >= A.b - 60);
+		if (!B) continue;
+		if (coverage(cross, A.a, A.c, B.c, 40) < .7 || coverage(cross, A.b, A.c, B.c, 40) < .7) continue;
+		let board;
+		let back = B.c;
+		const K = long.filter((l) => (l.c - B.c) * s >= 150 && (l.c - B.c) * s <= 620 && l.a <= A.a + 60 && l.b >= A.b - 60).sort((p, q) => (p.c - q.c) * s)[0];
+		if (K) {
+			const fronts = long.filter((l) => (l.c - B.c) * s >= 0 && (l.c - K.c) * s < 0 && l.a <= A.a + 60 && l.b >= A.b - 60 && l.b - l.a >= L + 200);
+			board = fronts.length ? Math.max(...fronts.map((l) => l.b - l.a)) : L + 600;
+			back = K.c;
+		}
+		if (!best || f < best.f) best = {
+			c: vertical ? {
+				x: (A.c + B.c) / 2,
+				y: (A.a + A.b) / 2
+			} : {
+				x: (A.a + A.b) / 2,
+				y: (A.c + B.c) / 2
+			},
+			L,
+			back,
+			board,
+			f
+		};
+	}
+	return best;
+}
+/**
+* @param cands 文脈読みの長方形の候補（種類の付いていないもの = ローテーブルの候補）
+* @param existing 読めている家具（ソファのある所は読まない。そばの丸い鉢植えは丸いローテーブルに）
+* @param rounds 実線でひと続きに描いた丸（中心と直径）。点線の丸（植栽）は入れない
+*/
+function readLineSofas(segs, rooms, cands, existing, rounds, level) {
+	const res = {
+		items: [],
+		drop: [],
+		trace: []
+	};
+	const g = globalThis;
+	let seq = 0;
+	const id = () => `pl${level}_${++seq}`;
+	const rotOf = (inward) => {
+		const along = {
+			x: inward.y,
+			y: -inward.x
+		};
+		return Math.round((Math.atan2(along.y, along.x) * 180 / Math.PI % 360 + 360) % 360);
+	};
+	const sofaRects = [];
+	const livingRooms = rooms.filter((r) => LIVING.includes(r.type) || r.type === "other" && Math.abs(polygonArea$2(r.polygon)) >= 12e6);
+	if (!g.__NO_LINE_SOFAS && livingRooms.length) for (const room of livingRooms) {
+		const xs = room.polygon.map((p) => p.x);
+		const ys = room.polygon.map((p) => p.y);
+		const bb = {
+			minX: Math.min(...xs),
+			maxX: Math.max(...xs),
+			minY: Math.min(...ys),
+			maxY: Math.max(...ys)
+		};
+		const inBB = (p) => p.x >= bb.minX - 50 && p.x <= bb.maxX + 50 && p.y >= bb.minY - 50 && p.y <= bb.maxY + 50;
+		const { h, v } = mergeAxisLines(segs.filter((s) => inBB(s.a) && inBB(s.b)));
+		const roomArea = Math.abs(polygonArea$2(room.polygon));
+		const found = [...findLSofas(h, v), ...findArmSofas(h, v)];
+		for (const sf of found) {
+			if (![
+				{
+					x: sf.minX + 60,
+					y: sf.minY + 60
+				},
+				{
+					x: sf.maxX - 60,
+					y: sf.minY + 60
+				},
+				{
+					x: sf.minX + 60,
+					y: sf.maxY - 60
+				},
+				{
+					x: sf.maxX - 60,
+					y: sf.maxY - 60
+				}
+			].every((c) => pointInPolygon(c, room.polygon))) continue;
+			if ((sf.maxX - sf.minX) * (sf.maxY - sf.minY) > roomArea * .4) continue;
+			const hitsItem = (it) => it.x > sf.minX - 150 && it.x < sf.maxX + 150 && it.y > sf.minY - 150 && it.y < sf.maxY + 150;
+			if (existing.some((it) => it.roomId === room.id && [
+				"sofa",
+				"kitchen",
+				"bed",
+				"dining",
+				"builtin",
+				"washstand",
+				"desk"
+			].includes(it.kind) && hitsItem(it))) continue;
+			if (sofaRects.some((o) => o.minX < sf.maxX && o.maxX > sf.minX && o.minY < sf.maxY && o.maxY > sf.minY)) continue;
+			const along = {
+				x: sf.inward.y,
+				y: -sf.inward.x
+			};
+			const it = {
+				id: id(),
+				kind: "sofa",
+				x: Math.round(sf.x),
+				y: Math.round(sf.y),
+				rot: rotOf(sf.inward),
+				roomId: room.id,
+				w: +Math.min(3.6, Math.max(1.5, sf.w / 1e3)).toFixed(2)
+			};
+			if (sf.leg && sf.legDir) {
+				it.shape = "l";
+				it.legSide = sf.legDir.x * along.x + sf.legDir.y * along.y > 0 ? "right" : "left";
+				it.leg = +Math.min(2.4, Math.max(1.2, sf.leg / 1e3)).toFixed(2);
+			}
+			res.items.push(it);
+			if (!g.__NO_FACING_TV && !existing.some((o) => o.kind === "tv" && o.roomId === room.id) && !res.items.some((o) => o.kind === "tv" && o.roomId === room.id)) {
+				const tv = findFacingTv(h, v, sf);
+				if (tv) {
+					const tin = {
+						x: -sf.inward.x,
+						y: -sf.inward.y
+					};
+					const origin = Math.abs(sf.inward.x) > .5 ? {
+						x: tv.back,
+						y: tv.c.y
+					} : {
+						x: tv.c.x,
+						y: tv.back
+					};
+					if (tv.board) res.items.push({
+						id: id(),
+						kind: "tv",
+						x: Math.round(origin.x),
+						y: Math.round(origin.y),
+						rot: rotOf(tin),
+						roomId: room.id,
+						w: +Math.min(3.6, Math.max(1.6, tv.board / 1e3)).toFixed(2)
+					});
+					else res.items.push({
+						id: id(),
+						kind: "tv",
+						mount: "wall",
+						x: Math.round(origin.x),
+						y: Math.round(origin.y),
+						rot: rotOf(tin),
+						roomId: room.id,
+						w: +(tv.L / 1e3).toFixed(2)
+					});
+					res.trace.push(`${level}F ${room.name}: ソファの正面の薄い板 ${Math.round(tv.L)}${tv.board ? `（後ろに台 ${Math.round(tv.board)}）→ テレビボード` : " → 壁掛けテレビ"}`);
+				}
+			}
+			sofaRects.push({
+				minX: sf.minX,
+				minY: sf.minY,
+				maxX: sf.maxX,
+				maxY: sf.maxY,
+				roomId: room.id,
+				inward: sf.inward,
+				x: sf.x,
+				y: sf.y,
+				parts: sf.parts,
+				room
+			});
+			res.trace.push(`${level}F ${room.name}: ${sf.leg ? `L 字の外形 ${Math.round(sf.w)}×${Math.round(sf.leg)}` : `背と両肘のある長方形 ${Math.round(sf.w)}`}（背の帯あり）→ ${sf.leg ? "L 型ソファ" : "ソファ"}`);
+		}
+	}
+	const allSofas = [...sofaRects.map((s) => ({
+		x: s.x,
+		y: s.y,
+		roomId: s.roomId,
+		cx: (s.minX + s.maxX) / 2,
+		cy: (s.minY + s.maxY) / 2
+	})), ...existing.filter((it) => it.kind === "sofa").map((it) => ({
+		x: it.x,
+		y: it.y,
+		roomId: it.roomId,
+		cx: it.x,
+		cy: it.y
+	}))];
+	const roomAt = (p) => rooms.find((r) => pointInPolygon(p, r.polygon));
+	/** 四角の外形から部屋の輪郭（壁芯）までの距離 */
+	const edgeDist = (room, cd) => {
+		let d = Infinity;
+		const pts = [
+			{
+				x: cd.cx - cd.w / 2,
+				y: cd.cy
+			},
+			{
+				x: cd.cx + cd.w / 2,
+				y: cd.cy
+			},
+			{
+				x: cd.cx,
+				y: cd.cy - cd.h / 2
+			},
+			{
+				x: cd.cx,
+				y: cd.cy + cd.h / 2
+			}
+		];
+		for (const p of pts) for (let i = 0; i < room.polygon.length; i++) d = Math.min(d, distPointSegment(p, room.polygon[i], room.polygon[(i + 1) % room.polygon.length]));
+		return d;
+	};
+	for (const s of sofaRects) {
+		if (existing.some((it) => it.kind === "coffeeTable" && it.roomId === s.roomId) || res.items.some((it) => it.kind === "coffeeTable" && it.roomId === s.roomId)) continue;
+		const c = cands.filter((cd) => !cd.kind && cd.inner <= 2).filter((cd) => {
+			const L = Math.max(cd.w, cd.h);
+			const S = Math.min(cd.w, cd.h);
+			if (!(S >= 380 && S <= 1100 && L >= 700 && L <= 1400)) return false;
+			if (s.parts.some((p) => cd.cx > p.minX && cd.cx < p.maxX && cd.cy > p.minY && cd.cy < p.maxY)) return false;
+			if (edgeDist(s.room, cd) < 250) return false;
+			const f = (cd.cx - s.x) * s.inward.x + (cd.cy - s.y) * s.inward.y;
+			return f >= 600 && f <= 2600 && Math.hypot(cd.cx - (s.minX + s.maxX) / 2, cd.cy - (s.minY + s.maxY) / 2) <= 2600 && roomAt({
+				x: cd.cx,
+				y: cd.cy
+			})?.id === s.roomId;
+		}).sort((p, q) => Math.hypot(p.cx - s.x, p.cy - s.y) - Math.hypot(q.cx - s.x, q.cy - s.y))[0];
+		if (!c) continue;
+		const inward = (c.w >= c.h ? Math.abs(s.inward.y) > .5 : Math.abs(s.inward.x) > .5) ? s.inward : {
+			x: -s.inward.y,
+			y: s.inward.x
+		};
+		res.items.push({
+			id: id(),
+			kind: "coffeeTable",
+			x: Math.round(c.cx - inward.x * 300),
+			y: Math.round(c.cy - inward.y * 300),
+			rot: rotOf(inward),
+			roomId: s.roomId,
+			w: +(Math.max(c.w, c.h) / 1e3).toFixed(2),
+			d: +(Math.min(c.w, c.h) / 1e3).toFixed(2)
+		});
+		res.trace.push(`${level}F ソファの前の四角 ${Math.round(c.w)}×${Math.round(c.h)} → ローテーブル`);
+	}
+	if (!g.__NO_ROUND_TABLE) for (const it of existing) {
+		if (it.kind !== "plant") continue;
+		const rd = rounds.find((r) => Math.hypot(r.x - it.x, r.y - it.y) <= Math.max(150, r.d * .2) && r.d >= 550 && r.d <= 1300);
+		if (!rd) continue;
+		const room = roomAt({
+			x: rd.x,
+			y: rd.y
+		});
+		if (!room || !(LIVING.includes(room.type) || room.type === "other" || room.type === "japanese")) continue;
+		if (!allSofas.find((s) => s.roomId === room.id && Math.hypot(s.cx - rd.x, s.cy - rd.y) <= 2600)) continue;
+		res.drop.push(it.id);
+		if (existing.some((o) => o.kind === "coffeeTable" && o.roomId === room.id && Math.hypot(o.x - rd.x, o.y - rd.y) < 700) || res.items.some((o) => o.kind === "coffeeTable" && o.roomId === room.id)) continue;
+		res.items.push({
+			id: id(),
+			kind: "coffeeTable",
+			x: Math.round(rd.x),
+			y: Math.round(rd.y - 300),
+			rot: 0,
+			roomId: room.id,
+			w: +(rd.d / 1e3).toFixed(2)
+		});
+		res.trace.push(`${level}F ${room.name}: ソファのそばの実線の丸（直径 ${Math.round(rd.d)}）→ 丸いテーブル（鉢植えにしない）`);
+	}
+	if (!g.__NO_TILT_CHAIR && allSofas.length) for (const ch of findTiltedChairs(segs)) {
+		const room = roomAt({
+			x: ch.x,
+			y: ch.y
+		});
+		if (!room || !allSofas.some((s) => s.roomId === room.id && Math.hypot(s.cx - ch.x, s.cy - ch.y) <= 4500)) continue;
+		const along = {
+			x: ch.inward.y,
+			y: -ch.inward.x
+		};
+		const rot = Math.round((Math.atan2(along.y, along.x) * 180 / Math.PI % 360 + 360) % 360);
+		res.items.push({
+			id: id(),
+			kind: "chair",
+			x: Math.round(ch.x),
+			y: Math.round(ch.y),
+			rot,
+			roomId: room.id,
+			w: +(ch.w / 1e3).toFixed(2)
+		});
+		res.trace.push(`${level}F ${room.name}: 斜めに置いた正方形 ${Math.round(ch.w)}（背の帯あり）→ 1 人掛け`);
+	}
+	return res;
+}
+//#endregion
 //#region src/parser/xBoxes.ts
 var WASH_NAME = /ランドリ|洗濯|脱衣|洗面|リネン|ユーティリティ|家事/;
 var FOOD_NAME = /パントリ|pantry|食品|キッチン|給湯|LDK|DK|台所|厨房/i;
 /** 四角の中に、対角線が 2 本とも描かれているか（実線・破線。各対角線の 35% 以上が線で覆われている） */
-function hasCross(r, segs) {
+function hasCross(r, segs, ratio = .35) {
 	const x0 = r.cx - r.w / 2;
 	const x1 = r.cx + r.w / 2;
 	const y0 = r.cy - r.h / 2;
@@ -25914,13 +26595,106 @@ function hasCross(r, segs) {
 	}, {
 		x: x1,
 		y: y1
-	}) >= diag * .35 && cover({
+	}) >= diag * ratio && cover({
 		x: x0,
 		y: y1
 	}, {
 		x: x1,
 		y: y0
-	}) >= diag * .35;
+	}) >= diag * ratio;
+}
+/**
+* 辺の途中が切れている×印の四角（辺の中ほどに小さなすき間のある描き方）。長方形の候補にならず、形の読みも拾わないことがある。
+* 0.55〜0.95m の正方形の 4 辺が（すき間 80 までをつないで）線で覆われていて、対角線が 2 本ある
+*/
+function findBrokenXBoxes(segs) {
+	const out = [];
+	const raw = /* @__PURE__ */ new Map();
+	let nRaw = 0;
+	for (const s of segs) {
+		if (s.source === "fill") continue;
+		const dx = s.b.x - s.a.x;
+		const dy = s.b.y - s.a.y;
+		const L = Math.hypot(dx, dy);
+		if (L < 15 || L > 1400 || Math.abs(Math.abs(dx) - Math.abs(dy)) > Math.max(4, L * .06)) continue;
+		const up = dx * dy < 0;
+		const k = up ? (s.a.y + s.a.x + s.b.y + s.b.x) / 2 : (s.a.y - s.a.x + s.b.y - s.b.x) / 2;
+		const key = `${up ? "u" : "d"}${Math.round(k / 12)}`;
+		if (!raw.has(key)) raw.set(key, []);
+		raw.get(key).push({
+			x0: Math.min(s.a.x, s.b.x),
+			x1: Math.max(s.a.x, s.b.x),
+			k,
+			up
+		});
+		if (++nRaw > 2e4) return out;
+	}
+	const diag = [];
+	for (const list of raw.values()) {
+		list.sort((p, q) => p.x0 - q.x0);
+		let cur = { ...list[0] };
+		const flush = () => {
+			if ((cur.x1 - cur.x0) * Math.SQRT2 < 200) return;
+			const y = (x) => cur.up ? cur.k - x : cur.k + x;
+			diag.push({
+				a: {
+					x: cur.x0,
+					y: y(cur.x0)
+				},
+				b: {
+					x: cur.x1,
+					y: y(cur.x1)
+				},
+				up: cur.up
+			});
+		};
+		for (const t of list.slice(1)) if (t.x0 - cur.x1 <= 60) cur.x1 = Math.max(cur.x1, t.x1);
+		else {
+			flush();
+			cur = { ...t };
+		}
+		flush();
+	}
+	if (diag.length > 3e3) return out;
+	const { h, v } = mergeAxisLines(segs);
+	const ups = diag.filter((d) => d.up);
+	const downs = diag.filter((d) => !d.up);
+	const tried = [];
+	for (const p of downs) for (const q of ups) {
+		if (Math.abs(p.a.x - q.a.x) > 1e3 || Math.abs(p.a.y - q.a.y) > 1e3) continue;
+		const kp = p.a.y - p.a.x;
+		const kq = q.a.y + q.a.x;
+		const c = {
+			x: (kq - kp) / 2,
+			y: (kq + kp) / 2
+		};
+		if (tried.some((t) => Math.hypot(t.x - c.x, t.y - c.y) < 60)) continue;
+		tried.push(c);
+		const mine = diag.filter((d) => {
+			return (d.up ? Math.abs(d.a.y + d.a.x - (c.y + c.x)) : Math.abs(d.a.y - d.a.x - (c.y - c.x))) <= 45 && Math.hypot((d.a.x + d.b.x) / 2 - c.x, (d.a.y + d.b.y) / 2 - c.y) <= 700;
+		});
+		if (!mine.some((d) => d.up) || !mine.some((d) => !d.up)) continue;
+		const xs = mine.flatMap((d) => [d.a.x, d.b.x]);
+		const ys = mine.flatMap((d) => [d.a.y, d.b.y]);
+		const x0 = Math.min(...xs);
+		const x1 = Math.max(...xs);
+		const y0 = Math.min(...ys);
+		const y1 = Math.max(...ys);
+		const w = x1 - x0;
+		const hh = y1 - y0;
+		if (w < 550 || w > 950 || hh < 550 || hh > 950 || Math.abs(w - hh) > Math.max(w, hh) * .25) continue;
+		if (Math.abs((x0 + x1) / 2 - c.x) > 60 || Math.abs((y0 + y1) / 2 - c.y) > 60) continue;
+		if (coverage(h, y0, x0, x1, 30) < .85 || coverage(h, y1, x0, x1, 30) < .85 || coverage(v, x0, y0, y1, 30) < .85 || coverage(v, x1, y0, y1, 30) < .85) continue;
+		const r = {
+			cx: (x0 + x1) / 2,
+			cy: (y0 + y1) / 2,
+			w,
+			h: hh
+		};
+		if (out.some((o) => Math.hypot(o.cx - r.cx, o.cy - r.cy) < 300)) continue;
+		if (hasCross(r, segs)) out.push(r);
+	}
+	return out;
 }
 /**
 * @param boxes 形の読みで拾った×印の四角（symbols.ts の xbox）
@@ -25945,6 +26719,7 @@ function readXBoxes(boxes, cands, segs, rooms, existing, level) {
 		if (L < 550 || L > 950 || S / L < .7) continue;
 		if (hasCross(c, segs)) add(c);
 	}
+	if (!globalThis.__NO_XBOX_BROKEN) for (const r of findBrokenXBoxes(segs)) add(r);
 	if (!all.length) return {
 		items: existing,
 		trace
@@ -25953,6 +26728,8 @@ function readXBoxes(boxes, cands, segs, rooms, existing, level) {
 	const kitchens = existing.filter((it) => it.kind === "kitchen");
 	const kitchenDist = (r) => Math.min(Infinity, ...kitchens.map((k) => Math.hypot(k.x - r.cx, k.y - r.cy)));
 	const hits = [];
+	/** 部屋の名前では決まらず、キッチンに近いことだけで冷蔵庫とした×印 */
+	const weak = /* @__PURE__ */ new Set();
 	for (const r of all) {
 		const room = roomAt({
 			x: r.cx,
@@ -25977,7 +26754,10 @@ function readXBoxes(boxes, cands, segs, rooms, existing, level) {
 			"kitchen",
 			"dining"
 		].includes(room.type)) kind = "fridge";
-		else if (kitchenDist(r) <= 3500) kind = "fridge";
+		else if (kitchenDist(r) <= 3500) {
+			kind = "fridge";
+			weak.add(r);
+		}
 		if (!kind) continue;
 		hits.push({
 			r,
@@ -25995,6 +26775,23 @@ function readXBoxes(boxes, cands, segs, rooms, existing, level) {
 	const washByRoom = /* @__PURE__ */ new Map();
 	for (const h of hits) if (h.kind === "washer") washByRoom.set(h.room, [...washByRoom.get(h.room) ?? [], h]);
 	for (const list of washByRoom.values()) for (const h of list.slice(0, 2)) keep.add(h);
+	const notes = [];
+	if (!globalThis.__NO_XBOX_NOTES) for (const h of fridges) {
+		const at = {
+			x: Math.round(h.r.cx),
+			y: Math.round(h.r.cy),
+			roomId: h.room.id
+		};
+		if (!keep.has(h) && !hasCross(h.r, segs, .6)) continue;
+		if (!keep.has(h)) notes.push({
+			text: `${h.room.name}の×印の四角（${Math.round(h.r.w)}×${Math.round(h.r.h)}）は、冷蔵庫を別の×印に置いたので何も置いていません（要確認）`,
+			...at
+		});
+		else if (weak.has(h.r)) notes.push({
+			text: `${h.room.name}の×印の四角（${Math.round(h.r.w)}×${Math.round(h.r.h)}）は、キッチンに近いので冷蔵庫としました（要確認）`,
+			...at
+		});
+	}
 	const onBox = (it) => all.some((r) => Math.abs(it.x - r.cx) <= r.w / 2 + 150 && Math.abs(it.y - r.cy) <= r.h / 2 + 150);
 	const boxRooms = /* @__PURE__ */ new Map();
 	for (const h of keep) boxRooms.set(h.room.id, /* @__PURE__ */ new Set([...boxRooms.get(h.room.id) ?? [], h.kind]));
@@ -26095,7 +26892,8 @@ function readXBoxes(boxes, cands, segs, rooms, existing, level) {
 	}
 	return {
 		items: out,
-		trace
+		trace,
+		notes
 	};
 }
 //#endregion
@@ -32582,7 +33380,9 @@ function readContextItems(segs, arcs, rooms, walls, level, dict, prior = [], ext
 	};
 	const push = (c, kind, extra = {}, alongLong = true, faceTo) => {
 		consume(c);
-		const { along, inward, back } = wallSideOf(c, alongLong, faceTo);
+		const { along, inward, back: back0 } = wallSideOf(c, alongLong, faceTo);
+		const centred = !globalThis.__NO_TABLE_CENTER;
+		const back = centred && kind === "dining" ? 0 : centred && kind === "coffeeTable" ? 300 : back0;
 		const origin = {
 			x: c.cx - inward.x * back,
 			y: c.cy - inward.y * back
@@ -32821,6 +33621,7 @@ function readContextItems(segs, arcs, rooms, walls, level, dict, prior = [], ext
 				}, room.polygon) || t === "japanese") continue;
 				if (items.some((it) => it.roomId === room.id && it.kind === "dining")) continue;
 				if (ci.r < 450 || ci.r > 800) continue;
+				if (t === "other" && /ジム|トレーニング|スタジオ|gym/i.test(room.name.normalize("NFKC")) && !globalThis.__NO_GYM_ROUND) continue;
 				const bb = roomBBox(room);
 				push({
 					rect: {
@@ -33166,6 +33967,17 @@ function readContextItems(segs, arcs, rooms, walls, level, dict, prior = [], ext
 		const stoveSide = stoveSign > 0 ? "right" : "left";
 		const rot = Math.round((Math.atan2(along.y, along.x) * DEG$1 % 360 + 360) % 360);
 		const len = +Math.min(3.4, Math.max(2.3, (c.L + 500) / 1e3)).toFixed(2);
+		const drawn = {};
+		if (!globalThis.__NO_DRAWN_KITCHEN) {
+			if (type === "wall") drawn.drawnLen = +(c.L / 1e3).toFixed(2);
+			if (type === "two" && back) {
+				drawn.drawnLen = +(c.L / 1e3).toFixed(2);
+				drawn.backLen = +(back.L / 1e3).toFixed(2);
+				drawn.backOff = +(((back.cx - c.cx) * along.x + (back.cy - c.cy) * along.y) / 1e3).toFixed(2);
+				const burners = ringsIn(back.rect).filter((g) => Math.max(g.maxX - g.minX, g.maxY - g.minY) <= 320);
+				if (burners.length) drawn.stoveOff = +(burners.reduce((sum, g) => sum + ((g.minX + g.maxX) / 2 - c.cx) * along.x + ((g.minY + g.maxY) / 2 - c.cy) * along.y, 0) / burners.length / 1e3).toFixed(2);
+			}
+		}
 		items.push({
 			id: id(),
 			kind: "kitchen",
@@ -33177,7 +33989,8 @@ function readContextItems(segs, arcs, rooms, walls, level, dict, prior = [], ext
 			kitchenType: type,
 			stoveSide,
 			fridge: "none",
-			d
+			d,
+			...drawn
 		});
 		c.kind = "kitchen";
 		consume(c);
@@ -33187,6 +34000,605 @@ function readContextItems(segs, arcs, rooms, walls, level, dict, prior = [], ext
 		}
 		trace.push(`kitchen(${type}) ${Math.round(c.w)}x${Math.round(c.h)} @${Math.round(c.cx)},${Math.round(c.cy)} in ${c.room.name} (${c.note ?? ""}) stove=${stoveSide}`);
 	}
+}
+//#endregion
+//#region src/parser/kitchenIslands.ts
+function readKitchenIslands(segs, rooms, cands, items, burners, level) {
+	const trace = [];
+	if (globalThis.__NO_KITCHEN_ISLAND) return {
+		items,
+		trace
+	};
+	let out = items;
+	for (const k of items) {
+		if (k.kind !== "kitchen" || k.kitchenType !== "wall" || !k.id.startsWith("pc") || !k.drawnLen || k.rot % 90 !== 0) continue;
+		const room = rooms.find((r) => r.id === k.roomId);
+		if (!room || ![
+			"ldk",
+			"kitchen",
+			"dining",
+			"living"
+		].includes(room.type)) continue;
+		const r = k.rot * Math.PI / 180;
+		const a0 = {
+			x: Math.round(Math.cos(r)),
+			y: Math.round(Math.sin(r))
+		};
+		const n0 = {
+			x: -a0.y,
+			y: a0.x
+		};
+		const vertical = Math.abs(a0.y) > .5;
+		const centreC = (vertical ? k.x : k.y) + (vertical ? n0.x : n0.y) * 325;
+		const xs = room.polygon.map((p) => p.x);
+		const ys = room.polygon.map((p) => p.y);
+		const bb = {
+			minX: Math.min(...xs) - 50,
+			maxX: Math.max(...xs) + 50,
+			minY: Math.min(...ys) - 50,
+			maxY: Math.max(...ys) + 50
+		};
+		const inBB = (p) => p.x >= bb.minX && p.x <= bb.maxX && p.y >= bb.minY && p.y <= bb.maxY;
+		const { h, v } = mergeAxisLines(segs.filter((s) => inBB(s.a) && inBB(s.b)));
+		const long = vertical ? v : h;
+		const cross = vertical ? h : v;
+		const mid = vertical ? k.y : k.x;
+		const Lb = k.drawnLen * 1e3;
+		let best = null;
+		for (const sg of [1, -1]) {
+			const pos = (c) => (c - centreC) * sg + 325;
+			for (const A of long) {
+				const pA = pos(A.c);
+				if (pA < 1150 || pA > 2600 || A.b - A.a < 1400) continue;
+				for (const B of long) {
+					const depth = pos(B.c) - pA;
+					if (depth < 650 || depth > 1150) continue;
+					const t0 = Math.max(A.a, B.a);
+					const t1 = Math.min(A.b, B.b);
+					if (t1 - t0 < 1400 || t1 - t0 > 4200) continue;
+					if (Math.abs(A.a - B.a) > 120 || Math.abs(A.b - B.b) > 120) continue;
+					if (Math.min(t1, mid + Lb / 2 + 800) - Math.max(t0, mid - Lb / 2 - 800) < 1e3) continue;
+					const lo = Math.min(A.c, B.c);
+					const hi = Math.max(A.c, B.c);
+					if (coverage(cross, t0, lo, hi, 40) < .7 || coverage(cross, t1, lo, hi, 40) < .7) continue;
+					if (!best || pA < best.p) best = {
+						cA: lo,
+						cB: hi,
+						t0,
+						t1,
+						p: pA,
+						sgn: sg
+					};
+				}
+			}
+		}
+		if (!best) continue;
+		const { cA, cB, t0, t1 } = best;
+		const sgn = best.sgn;
+		const wallC = centreC - sgn * 325;
+		const pos = (c) => (c - wallC) * sgn;
+		const n = vertical ? {
+			x: sgn,
+			y: 0
+		} : {
+			x: 0,
+			y: sgn
+		};
+		const a = {
+			x: n.y,
+			y: -n.x
+		};
+		const rot = Math.round((Math.atan2(a.y, a.x) * 180 / Math.PI % 360 + 360) % 360);
+		const backMid = vertical ? {
+			x: wallC,
+			y: mid
+		} : {
+			x: mid,
+			y: wallC
+		};
+		const cuts = [t0];
+		for (const c of cross.map((l) => l.c).sort((p, q) => p - q)) {
+			if (c < t0 + 900 || c > t1 - 900 || c - cuts[cuts.length - 1] < 900) continue;
+			if (coverage(cross, c, cA, cB, 40) >= .9) cuts.push(c);
+		}
+		cuts.push(t1);
+		const parts = cuts.slice(0, -1).map((c, i) => ({
+			t0: c,
+			t1: cuts[i + 1]
+		}));
+		const boxOf = (p) => vertical ? {
+			minX: cA,
+			maxX: cB,
+			minY: p.t0,
+			maxY: p.t1
+		} : {
+			minX: p.t0,
+			maxX: p.t1,
+			minY: cA,
+			maxY: cB
+		};
+		const inBox = (b, x, y, m = 0) => x > b.minX - m && x < b.maxX + m && y > b.minY - m && y < b.maxY + m;
+		const sinkIn = (p) => {
+			const b = boxOf(p);
+			const area = (b.maxX - b.minX) * (b.maxY - b.minY);
+			return cands.some((c) => inBox(b, c.cx, c.cy) && Math.min(c.w, c.h) >= 250 && Math.max(c.w, c.h) <= 1100 && c.w * c.h < area * .6);
+		};
+		const chairsBy = (p) => {
+			const b = boxOf(p);
+			const lo = p.t0 === t0 ? p.t0 - 500 : p.t0;
+			const hi = p.t1 === t1 ? p.t1 + 500 : p.t1;
+			return cands.filter((c) => {
+				const t = vertical ? c.cy : c.cx;
+				return Math.min(c.w, c.h) >= 300 && Math.max(c.w, c.h) <= 700 && !inBox(b, c.cx, c.cy) && inBox(b, c.cx, c.cy, 500) && t >= lo && t <= hi;
+			}).length;
+		};
+		const isl = parts.find((p) => p.t1 - p.t0 >= 1400 && p.t1 - p.t0 <= 3400 && sinkIn(p) && chairsBy(p) < 2);
+		if (!isl) continue;
+		const full = boxOf({
+			t0,
+			t1
+		});
+		const ib = boxOf(isl);
+		const ic = {
+			x: (ib.minX + ib.maxX) / 2,
+			y: (ib.minY + ib.maxY) / 2
+		};
+		const Li = isl.t1 - isl.t0;
+		const dist = pos(vertical ? ic.x : ic.y);
+		const origin = vertical ? {
+			x: wallC,
+			y: ic.y
+		} : {
+			x: ic.x,
+			y: wallC
+		};
+		const backBox = vertical ? {
+			minX: Math.min(wallC, wallC + sgn * 800),
+			maxX: Math.max(wallC, wallC + sgn * 800),
+			minY: mid - Lb / 2,
+			maxY: mid + Lb / 2
+		} : {
+			minX: mid - Lb / 2,
+			maxX: mid + Lb / 2,
+			minY: Math.min(wallC, wallC + sgn * 800),
+			maxY: Math.max(wallC, wallC + sgn * 800)
+		};
+		const rings = burners.filter((g) => inBox(backBox, (g.minX + g.maxX) / 2, (g.minY + g.maxY) / 2));
+		const two = rings.length >= 1;
+		const along = (x, y) => ((x - origin.x) * a.x + (y - origin.y) * a.y) / 1e3;
+		const next = {
+			...k,
+			x: Math.round(origin.x),
+			y: Math.round(origin.y),
+			rot,
+			kitchenType: two ? "two" : "island",
+			d: +(dist / 1e3).toFixed(2),
+			len: +Math.min(3.4, Math.max(2.3, (Li + 500) / 1e3)).toFixed(2),
+			drawnLen: +(Li / 1e3).toFixed(2)
+		};
+		if (two) {
+			next.backLen = +(Lb / 1e3).toFixed(2);
+			next.backOff = +along(backMid.x, backMid.y).toFixed(2);
+			next.stoveOff = +(rings.reduce((s, g) => s + along((g.minX + g.maxX) / 2, (g.minY + g.maxY) / 2), 0) / rings.length).toFixed(2);
+			next.stoveSide = next.stoveOff >= next.backOff ? "right" : "left";
+		}
+		trace.push(`${level}F ${room.name}: 壁側の台の前に、線で描いた台 ${Math.round(cB - cA)}×${Math.round(Li)}（中にシンク）→ ${two ? "Ⅱ型（壁側にコンロの丸）" : "アイランド（壁側は背面の収納）"}`);
+		out = out.map((it) => it === k ? next : it);
+		const rest = parts.filter((p) => p !== isl && p.t1 - p.t0 >= 1e3).sort((p, q) => q.t1 - q.t0 - (p.t1 - p.t0))[0];
+		for (const dn of out.filter((it) => it.kind === "dining" && it.roomId === k.roomId && inBox(full, it.x, it.y, 50))) {
+			if (!rest) {
+				out = out.filter((it) => it !== dn);
+				trace.push(`${level}F ${room.name}: 島を食卓と読んでいた分は外す`);
+				continue;
+			}
+			const tc = (rest.t0 + rest.t1) / 2;
+			const moved = {
+				...dn,
+				...vertical ? { y: Math.round(tc) } : { x: Math.round(tc) },
+				w: +Math.min(2.6, Math.max(1.2, (rest.t1 - rest.t0) / 1e3)).toFixed(2)
+			};
+			const nChairs = chairsBy(rest);
+			if (nChairs >= 2) moved.seats = Math.min(8, nChairs);
+			out = out.map((it) => it === dn ? moved : it);
+			trace.push(`${level}F ${room.name}: 食卓は、島につながった残りの台（長さ ${Math.round(rest.t1 - rest.t0)}・椅子 ${nChairs}）`);
+		}
+	}
+	return {
+		items: out,
+		trace
+	};
+}
+//#endregion
+//#region src/parser/wetSymbols.ts
+var rotOf$1 = (inward) => {
+	const along = {
+		x: inward.y,
+		y: -inward.x
+	};
+	return Math.round((Math.atan2(along.y, along.x) * 180 / Math.PI % 360 + 360) % 360);
+};
+var bboxOf = (r) => {
+	const xs = r.polygon.map((p) => p.x);
+	const ys = r.polygon.map((p) => p.y);
+	return {
+		minX: Math.min(...xs),
+		maxX: Math.max(...xs),
+		minY: Math.min(...ys),
+		maxY: Math.max(...ys)
+	};
+};
+function readWetSymbols(segs, rooms, cands, items, level) {
+	const g = globalThis;
+	const trace = [];
+	let out = items;
+	let seq = 0;
+	const id = () => `pu${level}_${++seq}`;
+	const linesIn = (room, pad = 80) => {
+		const bb = bboxOf(room);
+		const inBB = (p) => p.x >= bb.minX - pad && p.x <= bb.maxX + pad && p.y >= bb.minY - pad && p.y <= bb.maxY + pad;
+		return mergeAxisLines(segs.filter((s) => !s.dashed && inBB(s.a) && inBB(s.b)));
+	};
+	if (!g.__NO_BOWL_NOT_TOILET) for (const t of out.filter((it) => it.kind === "toilet")) {
+		const room = rooms.find((r) => r.id === t.roomId);
+		if (!room || room.type !== "washroom" || /トイレ|便所|WC/i.test(room.name.normalize("NFKC"))) continue;
+		if (!out.find((w) => {
+			if (w.kind !== "washstand" || w.roomId !== t.roomId) return false;
+			const r = w.rot * Math.PI / 180;
+			const a = {
+				x: Math.cos(r),
+				y: Math.sin(r)
+			};
+			const n = {
+				x: -a.y,
+				y: a.x
+			};
+			const tr = t.rot * Math.PI / 180;
+			const tn = {
+				x: -Math.sin(tr),
+				y: Math.cos(tr)
+			};
+			return [{
+				x: t.x,
+				y: t.y
+			}, {
+				x: t.x + tn.x * 350,
+				y: t.y + tn.y * 350
+			}].some((p) => {
+				const u = (p.x - w.x) * a.x + (p.y - w.y) * a.y;
+				const v = (p.x - w.x) * n.x + (p.y - w.y) * n.y;
+				return Math.abs(u) <= (w.w ?? .9) * 1e3 / 2 + 150 && v >= -150 && v <= 750;
+			});
+		})) continue;
+		out = out.filter((it) => it !== t);
+		trace.push(`${level}F ${room.name}: 洗面台に重なる便器は洗面ボウルの読み違い → 外す`);
+	}
+	if (!g.__NO_TANK_TOILET) for (const room of rooms) {
+		if (room.type !== "toilet" || out.some((it) => it.kind === "toilet" && it.roomId === room.id)) continue;
+		const { h, v } = linesIn(room);
+		for (const c of cands) {
+			if (c.roomId !== room.id || c.kind) continue;
+			if (Math.min(c.w, c.h) < 320 || Math.max(c.w, c.h) > 560) continue;
+			const b = {
+				minX: c.cx - c.w / 2,
+				maxX: c.cx + c.w / 2,
+				minY: c.cy - c.h / 2,
+				maxY: c.cy + c.h / 2
+			};
+			let found = null;
+			for (const dir of [
+				{
+					x: 1,
+					y: 0
+				},
+				{
+					x: -1,
+					y: 0
+				},
+				{
+					x: 0,
+					y: 1
+				},
+				{
+					x: 0,
+					y: -1
+				}
+			]) {
+				const horiz = dir.x !== 0;
+				const edge = horiz ? dir.x > 0 ? b.maxX : b.minX : dir.y > 0 ? b.maxY : b.minY;
+				const lo = horiz ? b.minY : b.minX;
+				const hi = horiz ? b.maxY : b.maxX;
+				const par = horiz ? v : h;
+				const side = horiz ? h : v;
+				const sgn = horiz ? dir.x : dir.y;
+				for (const l of par) {
+					const T = (l.c - edge) * sgn;
+					if (T < 180 || T > 420) continue;
+					if (coverage(par, l.c, lo, hi, 20) < .8) continue;
+					const s0 = Math.min(edge, l.c);
+					const s1 = Math.max(edge, l.c);
+					if (coverage(side, lo, s0, s1, 45) < .7 || coverage(side, hi, s0, s1, 45) < .7) continue;
+					if (!found || T < found.T) found = {
+						dir,
+						T
+					};
+				}
+			}
+			if (!found) continue;
+			const { dir, T } = found;
+			const origin = {
+				x: c.cx + dir.x * ((dir.x ? c.w / 2 : 0) + T),
+				y: c.cy + dir.y * ((dir.y ? c.h / 2 : 0) + T)
+			};
+			out = [...out, {
+				id: id(),
+				kind: "toilet",
+				x: Math.round(origin.x),
+				y: Math.round(origin.y),
+				rot: rotOf$1({
+					x: -dir.x,
+					y: -dir.y
+				}),
+				roomId: room.id
+			}];
+			trace.push(`${level}F ${room.name}: D 形の便座 ${Math.round(c.w)}×${Math.round(c.h)} ＋ 後ろのタンクの四角（奥行 ${Math.round(T)}）→ 便器`);
+			break;
+		}
+	}
+	if (!g.__NO_UB_TUB) for (const room of rooms) {
+		if (room.type !== "bath" || out.some((it) => it.kind === "bath" && it.roomId === room.id)) continue;
+		const bb = bboxOf(room);
+		const W = bb.maxX - bb.minX;
+		const H = bb.maxY - bb.minY;
+		if (W < 1100 || H < 1100 || W > 2400 || H > 2400) continue;
+		const { h, v } = linesIn(room, 0);
+		const zones = [];
+		for (const vertical of [true, false]) {
+			const split = vertical ? v : h;
+			const span = vertical ? H : W;
+			const lo = vertical ? bb.minY : bb.minX;
+			const hi = vertical ? bb.maxY : bb.maxX;
+			const w0 = vertical ? bb.minX : bb.minY;
+			const w1 = vertical ? bb.maxX : bb.maxY;
+			for (const s of split) {
+				if (s.b - s.a < span * .72 || s.c - w0 < 550 || w1 - s.c < 550) continue;
+				for (const wall of [w0, w1]) {
+					const depth = Math.abs(s.c - wall);
+					if (depth < 600 || depth > 980) continue;
+					const z0 = Math.min(wall, s.c);
+					const z1 = Math.max(wall, s.c);
+					const inset = (edge, dir) => split.some((l) => (l.c - edge) * dir >= 40 && (l.c - edge) * dir <= 200 && l.b - l.a >= span * .42 && l.b - l.a <= span * .8 && l.c > z0 && l.c < z1);
+					const score = (inset(s.c, wall > s.c ? 1 : -1) ? 1 : 0) + (inset(wall, wall > s.c ? -1 : 1) ? 1 : 0);
+					zones.push({
+						vertical,
+						wall,
+						split: s.c,
+						lo,
+						hi,
+						score,
+						depth
+					});
+				}
+			}
+		}
+		zones.sort((p, q) => q.score - p.score);
+		const top = zones[0];
+		const best = top && top.score >= 1 && !zones.some((z) => z.score === top.score && (z.vertical !== top.vertical || Math.abs(z.wall - top.wall) > 1)) ? top : void 0;
+		if (!best) continue;
+		const mid = (best.lo + best.hi) / 2;
+		const sgn = best.split > best.wall ? 1 : -1;
+		const face = best.wall + sgn * 60;
+		const origin = best.vertical ? {
+			x: face,
+			y: mid
+		} : {
+			x: mid,
+			y: face
+		};
+		const inward = best.vertical ? {
+			x: sgn,
+			y: 0
+		} : {
+			x: 0,
+			y: sgn
+		};
+		const len = +Math.min(1.8, Math.max(1.2, (best.hi - best.lo - 200) / 1e3)).toFixed(2);
+		out = [...out, {
+			id: id(),
+			kind: "bath",
+			x: Math.round(origin.x),
+			y: Math.round(origin.y),
+			rot: rotOf$1(inward),
+			roomId: room.id,
+			len
+		}];
+		trace.push(`${level}F ${room.name}: ユニットバスを分ける線の片側（奥行 ${Math.round(best.depth)}）に浴槽の縁の線 → 浴槽`);
+	}
+	return {
+		items: out,
+		trace
+	};
+}
+//#endregion
+//#region src/parser/chairDesks.ts
+var ROOMS = [
+	"hall",
+	"study",
+	"bedroom",
+	"kids",
+	"ldk",
+	"living",
+	"dining",
+	"other"
+];
+var TABLE_KINDS = [
+	"desk",
+	"dining",
+	"builtin",
+	"kitchen",
+	"washstand",
+	"lowTable",
+	"coffeeTable"
+];
+var rotOf = (inward) => {
+	const along = {
+		x: inward.y,
+		y: -inward.x
+	};
+	return Math.round((Math.atan2(along.y, along.x) * 180 / Math.PI % 360 + 360) % 360);
+};
+function readChairDesks(segs, rooms, cands, existing, level) {
+	const items = [];
+	const trace = [];
+	if (globalThis.__NO_CHAIR_DESK) return {
+		items,
+		trace
+	};
+	let seq = 0;
+	const id = () => `pd${level}_${++seq}`;
+	const isChair = (c) => Math.min(c.w, c.h) >= 380 && Math.max(c.w, c.h) <= 720 && Math.abs(c.w - c.h) <= 250;
+	/** もう読めている卓・台のそば（その席）か */
+	const served = (p, roomId) => [...existing, ...items].some((it) => {
+		if (!TABLE_KINDS.includes(it.kind) || it.roomId && it.roomId !== roomId) return false;
+		const r = it.rot * Math.PI / 180;
+		const a = {
+			x: Math.cos(r),
+			y: Math.sin(r)
+		};
+		const n = {
+			x: -a.y,
+			y: a.x
+		};
+		const u = (p.x - it.x) * a.x + (p.y - it.y) * a.y;
+		const v = (p.x - it.x) * n.x + (p.y - it.y) * n.y;
+		const half = (it.w ?? it.len ?? 1.2) * 1e3 / 2;
+		return Math.abs(u) <= half + 500 && v >= -1400 && v <= 1400;
+	}) || cands.some((c) => c.kind && c.roomId === roomId && Math.abs(p.x - c.cx) <= c.w / 2 + 400 && Math.abs(p.y - c.cy) <= c.h / 2 + 400);
+	for (const room of rooms) {
+		if (!ROOMS.includes(room.type)) continue;
+		const chairs = cands.filter((c) => c.roomId === room.id && !c.kind && isChair(c));
+		if (!chairs.length) continue;
+		const xs = room.polygon.map((p) => p.x);
+		const ys = room.polygon.map((p) => p.y);
+		const bb = {
+			minX: Math.min(...xs) - 80,
+			maxX: Math.max(...xs) + 80,
+			minY: Math.min(...ys) - 80,
+			maxY: Math.max(...ys) + 80
+		};
+		const inBB = (p) => p.x >= bb.minX && p.x <= bb.maxX && p.y >= bb.minY && p.y <= bb.maxY;
+		let lines = null;
+		const wallDist = (p) => {
+			let d = Infinity;
+			for (let i = 0; i < room.polygon.length; i++) d = Math.min(d, distPointSegment(p, room.polygon[i], room.polygon[(i + 1) % room.polygon.length]));
+			return d;
+		};
+		for (const ch of chairs) {
+			const p = {
+				x: ch.cx,
+				y: ch.cy
+			};
+			if (served(p, room.id)) continue;
+			if (cands.some((c) => c !== ch && c.w * c.h > ch.w * ch.h * 1.5 && Math.abs(p.x - c.cx) < c.w / 2 - 60 && Math.abs(p.y - c.cy) < c.h / 2 - 60)) continue;
+			const rect = cands.filter((c) => c.roomId === room.id && !c.kind && !isChair(c) && Math.min(c.w, c.h) >= 350 && Math.min(c.w, c.h) <= 800 && Math.max(c.w, c.h) >= 800 && Math.max(c.w, c.h) <= 3e3).filter((c) => Math.abs(p.x - c.cx) <= c.w / 2 + 420 && Math.abs(p.y - c.cy) <= c.h / 2 + 420 && !(Math.abs(p.x - c.cx) < c.w / 2 - 60 && Math.abs(p.y - c.cy) < c.h / 2 - 60)).sort((a, b) => Math.hypot(a.cx - p.x, a.cy - p.y) - Math.hypot(b.cx - p.x, b.cy - p.y))[0];
+			if (rect) {
+				const dx = (p.x - rect.cx) / (rect.w / 2);
+				const dy = (p.y - rect.cy) / (rect.h / 2);
+				const inward = Math.abs(dx) > Math.abs(dy) ? {
+					x: Math.sign(dx),
+					y: 0
+				} : {
+					x: 0,
+					y: Math.sign(dy)
+				};
+				const W = inward.x ? rect.h : rect.w;
+				const D = inward.x ? rect.w : rect.h;
+				if (W >= 800 && D <= 900) {
+					items.push({
+						id: id(),
+						kind: "builtin",
+						variant: "counter",
+						x: Math.round(rect.cx - inward.x * (D / 2)),
+						y: Math.round(rect.cy - inward.y * (D / 2)),
+						rot: rotOf(inward),
+						roomId: room.id,
+						w: +(W / 1e3).toFixed(2),
+						d: +(D / 1e3).toFixed(2),
+						seats: 1
+					});
+					trace.push(`${level}F ${room.name}: 椅子の付いた長方形 ${Math.round(W)}×${Math.round(D)} → 造作のカウンター（席 1）`);
+					continue;
+				}
+			}
+			lines ??= mergeAxisLines(segs.filter((s) => inBB(s.a) && inBB(s.b)));
+			let best = null;
+			for (const vertical of [false, true]) {
+				const long = vertical ? lines.v : lines.h;
+				const cross = vertical ? lines.h : lines.v;
+				const pc = vertical ? p.x : p.y;
+				const pt = vertical ? p.y : p.x;
+				const half = (vertical ? ch.w : ch.h) / 2;
+				for (const F of long) {
+					const W = F.b - F.a;
+					if (W < 1200 || W > 4e3 || Math.abs(F.c - pc) > half + 120 || pt < F.a + 150 || pt > F.b - 150) continue;
+					for (const dir of [1, -1]) {
+						let hit = null;
+						for (let D = 350; D <= 800; D += 10) {
+							const end = F.c + dir * D;
+							const m = vertical ? {
+								x: end,
+								y: (F.a + F.b) / 2
+							} : {
+								x: (F.a + F.b) / 2,
+								y: end
+							};
+							const wd = wallDist(m);
+							if (wd <= 150 && (!hit || wd < hit.wd)) hit = {
+								m,
+								D,
+								wd
+							};
+						}
+						if (!hit) continue;
+						const lo = Math.min(F.c, hit.m.x * (vertical ? 1 : 0) + hit.m.y * (vertical ? 0 : 1));
+						const hi = Math.max(F.c, hit.m.x * (vertical ? 1 : 0) + hit.m.y * (vertical ? 0 : 1));
+						if (coverage(cross, F.a, lo, hi, 40) < .85 || coverage(cross, F.b, lo, hi, 40) < .85) continue;
+						const inward = vertical ? {
+							x: -dir,
+							y: 0
+						} : {
+							x: 0,
+							y: -dir
+						};
+						if (!best || W > best.W) best = {
+							origin: hit.m,
+							inward,
+							W,
+							D: hit.D
+						};
+					}
+				}
+			}
+			if (best) {
+				items.push({
+					id: id(),
+					kind: "builtin",
+					variant: "counter",
+					x: Math.round(best.origin.x),
+					y: Math.round(best.origin.y),
+					rot: rotOf(best.inward),
+					roomId: room.id,
+					w: +(best.W / 1e3).toFixed(2),
+					d: +(best.D / 1e3).toFixed(2),
+					seats: 1
+				});
+				trace.push(`${level}F ${room.name}: 3 辺の線＋壁の台 ${Math.round(best.W)}×${Math.round(best.D)}（縁に椅子）→ 造作のカウンター（席 1）`);
+			}
+		}
+	}
+	return {
+		items,
+		trace
+	};
 }
 //#endregion
 //#region src/parser/north.ts
@@ -35791,7 +37203,7 @@ function voidRectangles(plan, level) {
 			B.a,
 			B.b
 		];
-		const bb = bboxOf$2(pts);
+		const bb = bboxOf$3(pts);
 		if (bb.maxX - bb.minX < 1200 || bb.maxY - bb.minY < 1200) continue;
 		const tol = 200;
 		if ([
@@ -36162,7 +37574,7 @@ function rasterWallDetection(page) {
 	const hT = heavyWidthThreshold(segs);
 	const heavy = hT == null ? segs : segs.filter((sg) => sg.width >= hT);
 	if (heavy.length < 100) return null;
-	const bb = bboxOf$2(heavy.flatMap((sg) => [sg.a, sg.b]));
+	const bb = bboxOf$3(heavy.flatMap((sg) => [sg.a, sg.b]));
 	const res = 20;
 	const cells = (bb.maxX - bb.minX) / res * ((bb.maxY - bb.minY) / res);
 	const r = cells > 6e6 ? res * Math.sqrt(cells / 6e6) : res;
@@ -37823,7 +39235,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 			if (own) continue;
 			for (const o of rooms) {
 				if (o === r || marked.has(o) || !/吹抜|吹き抜け/.test(o.name)) continue;
-				const ob = bboxOf$2(o.polygon);
+				const ob = bboxOf$3(o.polygon);
 				if (ob.minX > vr.maxX + 400 || ob.maxX < vr.minX - 400 || ob.minY > vr.maxY + 400 || ob.maxY < vr.minY - 400) continue;
 				const rest = o.name.split("・").filter((n) => !/吹抜|吹き抜け/.test(n));
 				if (rest.length) o.name = rest.join("・");
@@ -38017,7 +39429,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 		const rm = rooms[idx];
 		if (rm.name !== "室" && rm.name !== "収納") continue;
 		const neighbors = rooms.filter((o, j) => j !== idx && !autoNamed.has(j) && polysAdjacent(rm.polygon, o.polygon)).map((o) => o.type);
-		const bb = bboxOf$2(rm.polygon);
+		const bb = bboxOf$3(rm.polygon);
 		const bw = bb.maxX - bb.minX;
 		const bh = bb.maxY - bb.minY;
 		if (rm.name === "室" && rm.area >= 10 && neighbors.includes("garage")) {
@@ -39101,7 +40513,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 		for (const rm of rooms) {
 			if (rm.type !== "stairs" && !(rm.type === "void" && level > 1)) continue;
 			if (rm.area > 5.5) continue;
-			const bx = bboxOf$2(rm.polygon);
+			const bx = bboxOf$3(rm.polygon);
 			const ix = Math.min(r.maxX, bx.maxX) - Math.max(r.minX, bx.minX);
 			const iy = Math.min(r.maxY, bx.maxY) - Math.max(r.minY, bx.minY);
 			if (ix <= 0 || iy <= 0 || ix * iy / Math.max(1, (bx.maxX - bx.minX) * (bx.maxY - bx.minY)) < .4) continue;
@@ -39741,7 +41153,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 			if (!rm || !a0) continue;
 			if (rm.type === "void" && level > 1 && !noFlight && !courtLabels.has(l)) {
 				const inBoxCells = (count.get(l) ?? 0) * 4;
-				const rb = bboxOf$2(rm.polygon);
+				const rb = bboxOf$3(rm.polygon);
 				if (!voidRects.some((vr) => !vr.byText && Math.min(vr.maxX, rb.maxX) - Math.max(vr.minX, rb.minX) > (rb.maxX - rb.minX) * .5 && Math.min(vr.maxY, rb.maxY) - Math.max(vr.minY, rb.minY) > (rb.maxY - rb.minY) * .5) && inBoxCells >= (sizes[l] ?? 0) * .7 && inBoxCells >= (st.maxX - st.minX) * (st.maxY - st.minY) * .5 / 400) {
 					rm.type = "stairs";
 					rm.name = "階段";
@@ -40139,8 +41551,8 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 			x: cd.cx,
 			y: cd.cy
 		}));
-		const jn = readJoineryFills(plan.joineryFills, rooms, stairs, mergedItems, seatPts, level);
-		if (jn.items.length) {
+		const jn = readJoineryFills(plan.joineryFills, rooms, stairs, mergedItems, seatPts, level, uniqueSegs(plan.segs));
+		if (jn.items.length || jn.trace.length) {
 			const drop = /* @__PURE__ */ new Set([...jn.consumed, ...jn.replaced]);
 			mergedItems = [...mergedItems.filter((it) => !drop.has(it.id)), ...jn.items];
 			if (g.__ctxTrace) g.__ctxTrace.push(...jn.trace);
@@ -40185,7 +41597,37 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 			h: sy.h
 		})), ctx.candidates, plan.segs, rooms, mergedItems, level);
 		mergedItems = xb.items;
+		if (xb.notes?.length) {
+			notes.push(...xb.notes);
+			for (const n of xb.notes) warnings.push(`${level}階 ${n.text}`);
+		}
 		if (g.__ctxTrace) g.__ctxTrace.push(...kt.trace, ...pb.trace, ...xb.trace);
+	}
+	if (ctx) {
+		const wet = readWetSymbols(segsU, rooms, ctx.candidates, mergedItems, level);
+		mergedItems = wet.items;
+		if (g.__ctxTrace) g.__ctxTrace.push(...wet.trace);
+	}
+	if (ctx) {
+		const cd = readChairDesks(segsU, rooms, ctx.candidates, mergedItems, level);
+		if (cd.items.length) mergedItems = [...mergedItems, ...cd.items];
+		if (g.__ctxTrace) g.__ctxTrace.push(...cd.trace);
+	}
+	if (ctx) {
+		const burners = findLoops(segsU, 120, 330, 200);
+		const isl = readKitchenIslands(segsU, rooms, ctx.candidates, mergedItems, burners, level);
+		mergedItems = isl.items;
+		if (g.__ctxTrace) g.__ctxTrace.push(...isl.trace);
+	}
+	if (ctx) {
+		const rounds = findLoops(segsU, 550, 1300, 400).filter((lp) => lp.round >= .6).map((lp) => ({
+			x: (lp.minX + lp.maxX) / 2,
+			y: (lp.minY + lp.maxY) / 2,
+			d: Math.max(lp.maxX - lp.minX, lp.maxY - lp.minY)
+		}));
+		const ls = readLineSofas(segsU, rooms, ctx.candidates, mergedItems, rounds, level);
+		if (ls.items.length || ls.drop.length) mergedItems = [...mergedItems.filter((it) => !ls.drop.includes(it.id)), ...ls.items];
+		if (g.__ctxTrace) g.__ctxTrace.push(...ls.trace);
 	}
 	if (!plan.scan && !plan.loose && !globalThis.__NO_WALL_TV) {
 		const tv = readWallTvs(plan.segs, outWalls, openings, rooms, mergedItems, level, stairs);
@@ -40262,6 +41704,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 		candidates: ctx?.candidates ?? [],
 		rooms,
 		segs: segsU,
+		arcs: plan.arcs,
 		symbols
 	}));
 	const floorOut = {
@@ -40373,7 +41816,7 @@ function wallFillColors(fills, walls, labelPoints = []) {
 		const wd = fillWidth(f.poly);
 		if (wd > 0 && wd <= WALL_FILL_MAX_W) st.thin++;
 		else if (!st.room && wd > WALL_FILL_MAX_W && labelPoints.length) {
-			const bb = bboxOf$2(f.poly);
+			const bb = bboxOf$3(f.poly);
 			if (labelPoints.some((t) => t.x > bb.minX && t.x < bb.maxX && t.y > bb.minY && t.y < bb.maxY && pointInPolygon(t, f.poly))) st.room = true;
 		}
 		for (const q of f.poly) {
@@ -40518,7 +41961,7 @@ function detectPlans(pages, warnings, dopts = {}) {
 			warnings.push(`${page.pageIndex + 1}ページ目: 室名の無いページ（表・図面枠・配置図など）は平面図としては読みません`);
 			continue;
 		}
-		const pageExt = page.segs.length >= 50 || !page.rasterMask ? bboxOf$2(page.segs.flatMap((sg) => [sg.a, sg.b])) : {
+		const pageExt = page.segs.length >= 50 || !page.rasterMask ? bboxOf$3(page.segs.flatMap((sg) => [sg.a, sg.b])) : {
 			minX: 0,
 			minY: 0,
 			maxX: page.rasterMask.w * page.rasterMask.res,
@@ -40638,14 +42081,14 @@ function detectPlans(pages, warnings, dopts = {}) {
 			const softC = softFillColors(page.colorFills, wallColors);
 			for (const f of page.colorFills) {
 				if (wallColors.has(f.color) || !isStripFill(f.poly)) continue;
-				const bb = bboxOf$2(f.poly);
+				const bb = bboxOf$3(f.poly);
 				stripTrace.push(`p${page.pageIndex + 1} ${f.color}${softC.has(f.color) ? "(soft)" : ""} 幅 ${Math.round(fillWidth(f.poly))} 範囲 ${Math.round(bb.maxX - bb.minX)}×${Math.round(bb.maxY - bb.minY)} @${Math.round(bb.minX)},${Math.round(bb.minY)} 頂点 ${f.poly.length}`);
 			}
 		}
 		if (!groups.length && !page.rasterMask) warnings.push(`${page.pageIndex + 1}ページ目: 平面図の壁を検出できませんでした`);
 		if (!loose && !scan) pageWallsOf.set(page.pageIndex, ww);
 		const pageHasRooms = page.texts.some(isRoomText);
-		const boxes = groups.map((g) => bboxOf$2(g.flatMap((w) => [w.a, w.b])));
+		const boxes = groups.map((g) => bboxOf$3(g.flatMap((w) => [w.a, w.b])));
 		const ext = pageExt;
 		const inside = (a, b) => a.minX >= b.minX - 50 && a.maxX <= b.maxX + 50 && a.minY >= b.minY - 50 && a.maxY <= b.maxY + 50;
 		for (let gi = 0; gi < groups.length; gi++) {
@@ -40679,7 +42122,7 @@ function detectPlans(pages, warnings, dopts = {}) {
 			const cutPolys = page.colorFills.filter((f) => wallColors.has(f.color) && fillWidth(f.poly) <= WALL_FILL_FAT_W && f.poly.every((q) => inBox(q.x, q.y, margin)) && !inSkin(f.poly)).map((f) => f.poly);
 			const sashPolys = page.masks.filter((poly) => {
 				if (!poly.every((q) => inBox(q.x, q.y, margin)) || inSkin(poly)) return false;
-				const b = bboxOf$2(poly);
+				const b = bboxOf$3(poly);
 				const w = b.maxX - b.minX;
 				const h = b.maxY - b.minY;
 				const thin = Math.min(w, h);
@@ -40693,7 +42136,7 @@ function detectPlans(pages, warnings, dopts = {}) {
 			const cand = page.colorFills.filter((f) => !wallColors.has(f.color) && !isStripFill(f.poly) && f.poly.every((q) => inBox(q.x, q.y, margin))).map((f) => ({
 				poly: f.poly,
 				area: Math.abs(polygonArea$2(f.poly)) / 1e6,
-				bb: bboxOf$2(f.poly)
+				bb: bboxOf$3(f.poly)
 			})).filter((c) => c.area >= .6 && c.area <= 150 && isRoomShaped(c.poly)).map((c) => ({
 				...c,
 				labels: labelTexts.filter((t) => pointInPolygon({
@@ -40711,7 +42154,7 @@ function detectPlans(pages, warnings, dopts = {}) {
 				if (wallColors.has(f.color) || !isStripFill(f.poly) || !f.poly.every((q) => inBox(q.x, q.y, margin))) return false;
 				const wd = fillWidth(f.poly);
 				if (wd < 60 || wd > 135) return false;
-				const bb = bboxOf$2(f.poly);
+				const bb = bboxOf$3(f.poly);
 				return Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY) >= 900;
 			}).map((f) => f.poly) : [];
 			const woodBands = trimBands.filter((poly) => page.colorFills.some((f) => f.poly === poly && isWoodFillColor(f.color)));
@@ -41006,7 +42449,7 @@ function finishTopFloorStairs(floors, marksOf = (st) => stairMarkSides.get(st), 
 						const servedElsewhere = f.stairs.some((o) => o !== st && overlaps(o, below.stairs));
 						const signBelow = below.rooms.some((rm) => {
 							if (rm.type !== "stairs") return false;
-							const b = bboxOf$2(rm.polygon);
+							const b = bboxOf$3(rm.polygon);
 							const ix = Math.min(st.maxX, b.maxX) - Math.max(st.minX, b.minX);
 							const iy = Math.min(st.maxY, b.maxY) - Math.max(st.minY, b.minY);
 							return ix > 0 && iy > 0 && ix * iy / area(st) >= .3;
@@ -41222,7 +42665,7 @@ function inferUTurnBelow(floors, warnings, marksOf = (f) => floorStairMarks.get(
 				const iy = Math.min(st.maxY, u.maxY) - Math.max(st.minY, u.minY);
 				return ix > 0 && iy > 0 && ix * iy / Math.min(area(st), area(u)) > .2;
 			})) continue;
-			const roomBox = [lower, upper].flatMap((f) => f.rooms.filter((r) => r.type === "stairs").map((r) => bboxOf$2(r.polygon))).find((b) => b.minX <= u.minX + 200 && b.maxX >= u.maxX - 200 && b.minY <= u.minY + 200 && b.maxY >= u.maxY - 200);
+			const roomBox = [lower, upper].flatMap((f) => f.rooms.filter((r) => r.type === "stairs").map((r) => bboxOf$3(r.polygon))).find((b) => b.minX <= u.minX + 200 && b.maxX >= u.maxX - 200 && b.minY <= u.minY + 200 && b.maxY >= u.maxY - 200);
 			if (!roomBox) continue;
 			if (lower.outline.length && !globalThis.__NO_UTURN_BELOW_OUTLINE) {
 				if (![
@@ -41700,7 +43143,7 @@ function roomsUnderStairs(floors) {
 		if (st.kind !== "uOpen" || st.midRun == null) continue;
 		for (const rm of f.rooms) {
 			if (rm.type === "stairs" || rm.area > 6.48) continue;
-			const bx = bboxOf$2(rm.polygon);
+			const bx = bboxOf$3(rm.polygon);
 			const ix = Math.min(bx.maxX, st.maxX) - Math.max(bx.minX, st.minX);
 			const iy = Math.min(bx.maxY, st.maxY) - Math.max(bx.minY, st.minY);
 			if (ix <= 0 || iy <= 0) continue;
@@ -43099,7 +44542,7 @@ function assembleModel(pages, name, warnings, opts = {}) {
 			};
 			const fills = (pages.find((pg) => pg.pageIndex === p.pageIndex)?.colorFills ?? []).map((c) => ({
 				poly: c.poly,
-				bb: bboxOf$2(c.poly)
+				bb: bboxOf$3(c.poly)
 			})).filter((c) => c.bb.maxX - c.bb.minX > 2e3 && c.bb.maxY - c.bb.minY > 2e3 && c.bb.minX < box.maxX && c.bb.maxX > box.minX && c.bb.minY < box.maxY && c.bb.maxY > box.minY).map((c) => c.poly.map((q) => ({
 				x: q.x + shift.x,
 				y: q.y + shift.y
@@ -46411,9 +47854,9 @@ function exactVoidsFor(model, f) {
 /** 多角形の範囲に、斜め・曲線の吹抜が掛かるなら、形どおりに引いた残り（台形の集まり）。掛からなければ null（長方形で分ける今までの道） */
 function exactPieces(polyMm, exact) {
 	if (!exact) return null;
-	const bb = bboxOf$2(polyMm);
+	const bb = bboxOf$3(polyMm);
 	if (!exact.polys.some((h) => {
-		const hb = bboxOf$2(h);
+		const hb = bboxOf$3(h);
 		return Math.min(bb.maxX, hb.maxX) - Math.max(bb.minX, hb.minX) > 1 && Math.min(bb.maxY, hb.maxY) - Math.max(bb.minY, hb.minY) > 1;
 	})) return null;
 	const toPoly = (r) => [
@@ -46944,7 +48387,7 @@ function buildBuilding(model, opts) {
 				if (courtMarked(r)) continue;
 				if (isOpenSkyBalcony(model.floors, model.floors.indexOf(f), r)) {
 					const above = polygonToRects(model.floors.slice(model.floors.indexOf(f) + 1).flatMap((h) => h.outline.filter((l) => !isHoleLoop(l, h.outline))));
-					const bb = bboxOf$2(r.polygon);
+					const bb = bboxOf$3(r.polygon);
 					if (above.some((a) => Math.min(a.maxX, bb.maxX) - Math.max(a.minX, bb.minX) > 50 && Math.min(a.maxY, bb.maxY) - Math.max(a.minY, bb.minY) > 50)) emitFlat(mb, "ext.soffit", r.polygon, rectsMinus([{
 						minX: bb.minX,
 						minY: bb.minY,
@@ -50440,6 +51883,20 @@ function furnitureDims(it) {
 				d: it.d ? Math.max(1.5, Math.min(2.8, it.d)) : 2.1,
 				v0: 0
 			};
+			{
+				const dw = drawnWallWidth(it);
+				if (dw) return {
+					w: dw,
+					d: .7,
+					v0: 0
+				};
+				const tw = twoDrawn(it);
+				if (tw) return {
+					w: 2 * Math.max(Math.abs(tw.backOff) + tw.backLen / 2, tw.islandLen / 2),
+					d: (it.d ? Math.max(1.2, Math.min(2.6, it.d)) : 1.52) + .45,
+					v0: 0
+				};
+			}
 			return {
 				w: Math.max(1.5, (it.len ?? 3) - .3),
 				d: (it.kitchenType ?? "peninsula") === "wall" ? .7 : (it.d ? Math.max(1.2, Math.min(2.6, it.d)) : 1.52) + .45,
@@ -50478,11 +51935,17 @@ function furnitureDims(it) {
 			d: it.shape === "l" ? Math.max(1.2, it.leg ?? 1.6) : .9,
 			v0: 0
 		};
-		case "coffeeTable": return {
-			w: 1,
-			d: .5,
-			v0: 0
-		};
+		case "coffeeTable":
+			if (it.w && it.d && !it.round && !off("RECT_COFFEE_TABLE")) return {
+				w: Math.max(.5, Math.min(1.6, it.w)),
+				d: Math.max(.4, Math.min(1, it.d)),
+				v0: .3 - Math.max(.4, Math.min(1, it.d)) / 2
+			};
+			return {
+				w: 1,
+				d: .5,
+				v0: 0
+			};
 		case "tv": return {
 			w: it.w ?? 1.8,
 			d: .42,
@@ -50575,6 +52038,21 @@ function furnitureFootprint(it) {
 	if (it.kind !== "kitchen") return dm;
 	const c = counterOf(it);
 	if (!c) return dm;
+	const tw = twoDrawn(it);
+	if (tw) return {
+		...dm,
+		parts: [{
+			u0: tw.backOff - tw.backLen / 2,
+			u1: tw.backOff + tw.backLen / 2,
+			v0: 0,
+			v1: .65
+		}, {
+			u0: c.u0,
+			u1: c.u1,
+			v0: 0,
+			v1: c.v1
+		}]
+	};
 	return {
 		...dm,
 		parts: [{
@@ -51377,7 +52855,10 @@ function emitItemBody(it, env) {
 			} : void 0);
 			break;
 		case "coffeeTable":
-			coffeeTable(fr, 0, 0);
+			coffeeTable(fr, 0, 0, it.w && it.d && !it.round ? {
+				w: it.w,
+				d: it.d
+			} : void 0);
 			break;
 		case "tv":
 			if (it.mount === "wall") wallTv(fr, 0, 0, it.w ?? 1.45);
@@ -51817,7 +53298,24 @@ function sofa(fr, u, v, w, chaise) {
 		});
 	}
 }
-function coffeeTable(fr, u, v) {
+function coffeeTable(fr, u, v, rect) {
+	if (rect && !off("RECT_COFFEE_TABLE")) {
+		const w = Math.max(.5, Math.min(1.6, rect.w));
+		const d = Math.max(.4, Math.min(1, rect.d));
+		const c = fr.point(u, v + .3, 0);
+		const hw = Math.max(w, d) / 2;
+		if (currentOcc) currentOcc.push({
+			minX: c.x - hw,
+			maxX: c.x + hw,
+			minZ: c.z - hw,
+			maxZ: c.z + hw,
+			maxY: c.y + .4,
+			baseY: c.y
+		});
+		fr.box("f.stoneTop", u, v + .3 - d / 2, w, d, .316, .024);
+		for (const su of [-1, 1]) for (const sv of [-1, 1]) fr.box("f.metal", u + su * (w / 2 - .06), v + .3 + sv * (d / 2 - .06) - .009, .018, .018, 0, .316);
+		return;
+	}
 	const p = fr.point(u, v + .3, 0);
 	const cv = v + .3;
 	if (currentPlan) currentPlan.push({
@@ -52627,8 +54125,9 @@ function kitchen(fr, len, ceilingY, opt = {}) {
 	};
 	if (type === "wall") {
 		const fw = fridge === "none" ? 0 : .72;
-		const { W, secs, sinkU, stoveU } = sizing(Math.min(len - .3, 3.2) - fw);
-		const cu = fridge === "none" ? 0 : (fridge === "right" ? -1 : 1) * (fw / 2);
+		const drawnW = drawnWallWidth(opt);
+		const { W, secs, sinkU, stoveU } = drawnW ? drawnSizing(drawnW, stoveSign) : sizing(Math.min(len - .3, 3.2) - fw);
+		const cu = fridge === "none" || drawnW ? 0 : (fridge === "right" ? -1 : 1) * (fw / 2);
 		cabinet(cu, .02, W, D, secs, 1);
 		sink(cu + sinkU, .02, D, .1);
 		ih(cu + stoveU, .02, D);
@@ -52673,6 +54172,30 @@ function kitchen(fr, len, ceilingY, opt = {}) {
 		return;
 	}
 	if (type === "two") {
+		const tw = twoDrawn(opt);
+		if (tw) {
+			const n = Math.max(2, Math.round(tw.backLen / .9));
+			cabinet(tw.backOff, .02, tw.backLen, D, Array.from({ length: n }, () => ({
+				w: tw.backLen / n,
+				rows: 3
+			})), 1);
+			ih(tw.stoveU, .02, D);
+			if (hood) wallHood(tw.stoveU);
+			const cv = counterCenterV("two", opt.d);
+			const iw = tw.islandLen;
+			cabinet(0, cv - D / 2, iw, D, iw >= 1.7 ? [{
+				w: iw - .84,
+				rows: 2
+			}, {
+				w: .84,
+				rows: 1
+			}] : [{
+				w: iw,
+				rows: 2
+			}], -1, .75, .05);
+			sink(iw >= 2 ? -stoveSign * .3 : 0, cv - D / 2 + .1, .65, cv + .3);
+			return;
+		}
 		const su = twoCenterU(len, stoveSign);
 		cabinet(su, .02, 1.84, D, [{
 			w: .9,
@@ -53138,6 +54661,52 @@ function planKitchenSide(ctx, kit) {
 }
 /** キッチンの間口の呼称（2,290・2,440・2,590） */
 var kitchenWidth = (avail) => avail >= 2.65 ? 2.59 : avail >= 2.5 ? 2.44 : 2.29;
+/** 壁付け I 型を図面の長さで作るときの間口（1.65〜3.6m）。図面の長さが無ければ null（製品の間口） */
+var drawnWallWidth = (it) => it.kitchenType === "wall" && it.drawnLen && it.drawnLen <= 3.6 && !off("DRAWN_KITCHEN") ? Math.max(1.5, Math.min(3.6, it.drawnLen)) : null;
+/** 図面の長さの壁付け I 型の割り（シンク・加熱機器と、余りの引出し）。sizing() と同じ形の値 */
+var drawnSizing = (W, stoveSign) => {
+	const stoveW = W >= 2 ? 1.05 : W >= 1.5 ? .75 : .6;
+	const dishW = W >= 2.29 ? .45 : 0;
+	const sinkW = Math.min(1.05, Math.max(.6, W - stoveW - dishW));
+	const extra = Math.max(0, W - stoveW - dishW - sinkW);
+	const secs = [
+		...extra > .05 ? [{
+			w: extra,
+			rows: 3
+		}] : [],
+		{
+			w: sinkW,
+			rows: 2
+		},
+		...dishW ? [{
+			w: dishW,
+			rows: 1
+		}] : [],
+		{
+			w: stoveW,
+			rows: 3
+		}
+	];
+	return {
+		W,
+		secs: stoveSign > 0 ? secs : secs.slice().reverse(),
+		sinkU: stoveSign * -(W / 2 - extra - sinkW / 2),
+		stoveU: stoveSign * (W / 2 - Math.max(stoveW / 2, .36))
+	};
+};
+/** 図面どおりのⅡ型（壁側の列の長さ・ずれ、コンロの位置、対面の台の長さ）。図面の値が無ければ null */
+var twoDrawn = (it) => {
+	if (it.kitchenType !== "two" || !it.backLen || off("DRAWN_KITCHEN")) return null;
+	const backLen = Math.max(1.2, Math.min(6, it.backLen));
+	const backOff = it.backOff ?? 0;
+	const half = backLen / 2 - .45;
+	return {
+		backLen,
+		backOff,
+		stoveU: Math.max(backOff - half, Math.min(backOff + half, it.stoveOff ?? backOff)),
+		islandLen: Math.max(1.2, Math.min(3.6, it.drawnLen ?? 1.84))
+	};
+};
 /** 対面のカウンターの芯までの距離（壁から）。kitchen() と同じ式 */
 var counterCenterV = (type, d) => d ? Math.max(1.3, Math.min(2.6, d)) : type === "two" ? 1.65 + .325 : 1.775;
 /** Ⅱ型: 加熱機器キャビネット・シンクキャビネットの中心（u） */
@@ -53150,6 +54719,15 @@ function counterOf(it) {
 	const len = it.len ?? 3;
 	const cv = counterCenterV(type, it.d);
 	const sinkSign = stoveSign > 0 ? -1 : 1;
+	const tw = twoDrawn(it);
+	if (tw) return {
+		type: "two",
+		u0: -tw.islandLen / 2,
+		u1: tw.islandLen / 2,
+		v0: cv - .325 + .05,
+		v1: cv - .325 + .05 + .75,
+		sinkSign
+	};
 	if (type === "two") {
 		const su = twoCenterU(len, stoveSign);
 		return {

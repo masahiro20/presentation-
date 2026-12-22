@@ -323,6 +323,7 @@ export function readKitchenettes(cands: CounterCand[], sinks: Vec2[], rooms: Roo
       rot,
       roomId: room.id,
       len: +Math.max(2.3, (L + 300) / 1000).toFixed(2),
+      ...((globalThis as { __NO_DRAWN_KITCHEN?: boolean }).__NO_DRAWN_KITCHEN ? {} : { drawnLen: +(L / 1000).toFixed(2) }),
       stoveSide,
       fridge: 'none',
       hood: false,

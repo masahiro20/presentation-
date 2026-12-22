@@ -292,6 +292,12 @@ export function furnitureDims(it: FurnitureItem): { w: number; d: number; v0: nu
   switch (it.kind) {
     case 'kitchen':
       if (it.kitchenType === 'l') return { w: Math.max(1.8, (it.len ?? 3) - 0.3), d: it.d ? Math.max(1.5, Math.min(2.8, it.d)) : 2.1, v0: 0 };
+      {
+        const dw = drawnWallWidth(it);
+        if (dw) return { w: dw, d: 0.7, v0: 0 };
+        const tw = twoDrawn(it);
+        if (tw) return { w: 2 * Math.max(Math.abs(tw.backOff) + tw.backLen / 2, tw.islandLen / 2), d: (it.d ? Math.max(1.2, Math.min(2.6, it.d)) : 1.52) + 0.45, v0: 0 };
+      }
       return { w: Math.max(1.5, (it.len ?? 3) - 0.3), d: (it.kitchenType ?? 'peninsula') === 'wall' ? 0.7 : (it.d ? Math.max(1.2, Math.min(2.6, it.d)) : 1.52) + 0.45, v0: 0 };
     case 'builtin': {
       const b = BUILTIN_VARIANTS[it.variant ?? 'wallShelf'];
@@ -308,6 +314,7 @@ export function furnitureDims(it: FurnitureItem): { w: number; d: number; v0: nu
     case 'sofa':
       return { w: it.w ?? 2.1, d: it.shape === 'l' ? Math.max(1.2, it.leg ?? 1.6) : 0.9, v0: 0 };
     case 'coffeeTable':
+      if (it.w && it.d && !it.round && !off('RECT_COFFEE_TABLE')) return { w: Math.max(0.5, Math.min(1.6, it.w)), d: Math.max(0.4, Math.min(1.0, it.d)), v0: 0.3 - Math.max(0.4, Math.min(1.0, it.d)) / 2 };
       return { w: 1.0, d: 0.5, v0: 0 };
     case 'tv':
       return { w: it.w ?? 1.8, d: 0.42, v0: 0 };
@@ -354,6 +361,8 @@ export function furnitureFootprint(it: FurnitureItem): ReturnType<typeof furnitu
   if (it.kind !== 'kitchen') return dm;
   const c = counterOf(it);
   if (!c) return dm;
+  const tw = twoDrawn(it);
+  if (tw) return { ...dm, parts: [{ u0: tw.backOff - tw.backLen / 2, u1: tw.backOff + tw.backLen / 2, v0: 0, v1: 0.65 }, { u0: c.u0, u1: c.u1, v0: 0, v1: c.v1 }] };
   return { ...dm, parts: [{ u0: -dm.w / 2, u1: dm.w / 2, v0: 0, v1: 0.65 }, { u0: c.u0, u1: c.u1, v0: 0, v1: c.v1 }] };
 }
 
@@ -981,7 +990,7 @@ function emitItemBody(it: FurnitureItem, env: ItemEnv) {
       sofa(fr, 0, 0, it.w ?? 2.1, it.shape === 'l' ? { side: it.legSide ?? 'right', depth: Math.max(1.2, it.leg ?? 1.6) } : undefined);
       break;
     case 'coffeeTable':
-      coffeeTable(fr, 0, 0);
+      coffeeTable(fr, 0, 0, it.w && it.d && !it.round ? { w: it.w, d: it.d } : undefined);
       break;
     case 'tv':
       if (it.mount === 'wall') wallTv(fr, 0, 0, it.w ?? 1.45);
@@ -1405,7 +1414,18 @@ function sofa(fr: Frame, u: number, v: number, w: number, chaise?: { side: 'left
   // 手前のソファの横に茶色い台が大きく写っていた）
 }
 
-function coffeeTable(fr: Frame, u: number, v: number) {
+function coffeeTable(fr: Frame, u: number, v: number, rect?: { w: number; d: number }) {
+  if (rect && !off('RECT_COFFEE_TABLE')) {
+    // 図面に長方形で描いてあるローテーブル: 図面の大きさの石の天板（厚 24）を細い黒の鉄脚 4 本で受ける。上には何も置かない
+    const w = Math.max(0.5, Math.min(1.6, rect.w));
+    const d = Math.max(0.4, Math.min(1.0, rect.d));
+    const c = fr.point(u, v + 0.3, 0);
+    const hw = Math.max(w, d) / 2;
+    if (currentOcc) currentOcc.push({ minX: c.x - hw, maxX: c.x + hw, minZ: c.z - hw, maxZ: c.z + hw, maxY: c.y + 0.4, baseY: c.y });
+    fr.box('f.stoneTop', u, v + 0.3 - d / 2, w, d, 0.34 - 0.024, 0.024);
+    for (const su of [-1, 1]) for (const sv of [-1, 1]) fr.box('f.metal', u + su * (w / 2 - 0.06), v + 0.3 + sv * (d / 2 - 0.06) - 0.009, 0.018, 0.018, 0, 0.34 - 0.024);
+    return;
+  }
   // 石の丸天板（φ900・厚 24）を細い黒の鉄脚 3 本で受けるローテーブル 1 台だけ。天板の上には何も置かない
   // （御社のご提案パース: ローテーブルは「低い 1 台」か「置かない」。本・器は 0。以前は小さな黒いサイドテーブルを重ね、
   //  本 2 冊と花器を載せていた。STYLE 8 章「物を減らす」）。
@@ -1997,7 +2017,7 @@ function builtinFurniture(fr: Frame, it: FurnitureItem, ceilingY: number) {
   }
 }
 
-function kitchen(fr: Frame, len: number, ceilingY: number, opt: Pick<FurnitureItem, 'kitchenType' | 'stoveSide' | 'fridge' | 'hood' | 'd'> & { backTile?: boolean } = {}) {
+function kitchen(fr: Frame, len: number, ceilingY: number, opt: Pick<FurnitureItem, 'kitchenType' | 'stoveSide' | 'fridge' | 'hood' | 'd' | 'drawnLen' | 'backLen' | 'backOff' | 'stoveOff'> & { backTile?: boolean } = {}) {
   const type = opt.kitchenType ?? 'peninsula';
   const stoveSign = (opt.stoveSide ?? 'right') === 'right' ? 1 : -1;
   const fridge = opt.fridge ?? 'right';
@@ -2166,8 +2186,9 @@ function kitchen(fr: Frame, len: number, ceilingY: number, opt: Pick<FurnitureIt
   if (type === 'wall') {
     // 壁付け I 型: 壁沿いにキッチン、その端に冷蔵庫。吊戸は加熱機器側がフィラー
     const fw = fridge === 'none' ? 0 : 0.72;
-    const { W, secs, sinkU, stoveU } = sizing(Math.min(len - 0.3, 3.2) - fw);
-    const cu = fridge === 'none' ? 0 : (fridge === 'right' ? -1 : 1) * (fw / 2);
+    const drawnW = drawnWallWidth(opt);
+    const { W, secs, sinkU, stoveU } = drawnW ? drawnSizing(drawnW, stoveSign) : sizing(Math.min(len - 0.3, 3.2) - fw);
+    const cu = fridge === 'none' || drawnW ? 0 : (fridge === 'right' ? -1 : 1) * (fw / 2);
     cabinet(cu, 0.02, W, D, secs, 1);
     sink(cu + sinkU, 0.02, D, 0.02 + 0.08);
     ih(cu + stoveU, 0.02, D);
@@ -2213,6 +2234,20 @@ function kitchen(fr: Frame, len: number, ceilingY: number, opt: Pick<FurnitureIt
     return;
   }
   if (type === 'two') {
+    const tw = twoDrawn(opt);
+    if (tw) {
+      // 図面どおりのⅡ型: 壁側は図面の長さの 1 列（コンロは図面の位置）、対面は図面の長さのシンクの台（基準点の正面）。
+      // 以前はどちらも W1,840 の箱で、壁側が 3.5m ある・島が壁側の端に寄っている図面を表せなかった
+      const n = Math.max(2, Math.round(tw.backLen / 0.9));
+      cabinet(tw.backOff, 0.02, tw.backLen, D, Array.from({ length: n }, () => ({ w: tw.backLen / n, rows: 3 })), 1);
+      ih(tw.stoveU, 0.02, D);
+      if (hood) wallHood(tw.stoveU);
+      const cv = counterCenterV('two', opt.d);
+      const iw = tw.islandLen;
+      cabinet(0, cv - D / 2, iw, D, iw >= 1.7 ? [{ w: iw - 0.84, rows: 2 }, { w: 0.84, rows: 1 }] : [{ w: iw, rows: 2 }], -1, 0.75, 0.05);
+      sink(iw >= 2.0 ? -stoveSign * 0.3 : 0, cv - D / 2 + 0.1, 0.65, cv + 0.3);
+      return;
+    }
     // Ⅱ型: 壁に加熱機器キャビネット W1840、対面にシンクキャビネット W1840（カウンタースタイル D750）
     const su = twoCenterU(len, stoveSign);
     cabinet(su, 0.02, 1.84, D, [{ w: 0.9, rows: 3 }, { w: 0.9, rows: 3 }], 1);
@@ -2638,6 +2673,38 @@ export interface CounterRect {
 /** キッチンの間口の呼称（2,290・2,440・2,590） */
 const kitchenWidth = (avail: number) => (avail >= 2.65 ? 2.59 : avail >= 2.5 ? 2.44 : 2.29);
 
+/** 手でキッチンの型・長さを変えたら、図面どおりの寸法（drawnLen ほか）を外して製品の寸法に戻す */
+export function clearDrawnKitchen(it: FurnitureItem): void {
+  delete it.drawnLen;
+  delete it.backLen;
+  delete it.backOff;
+  delete it.stoveOff;
+}
+
+/** 壁付け I 型を図面の長さで作るときの間口（1.65〜3.6m）。図面の長さが無ければ null（製品の間口） */
+const drawnWallWidth = (it: Pick<FurnitureItem, 'kitchenType' | 'drawnLen'>): number | null =>
+  it.kitchenType === 'wall' && it.drawnLen && it.drawnLen <= 3.6 && !off('DRAWN_KITCHEN') ? Math.max(1.5, Math.min(3.6, it.drawnLen)) : null;
+
+/** 図面の長さの壁付け I 型の割り（シンク・加熱機器と、余りの引出し）。sizing() と同じ形の値 */
+const drawnSizing = (W: number, stoveSign: number) => {
+  const stoveW = W >= 2.0 ? 1.05 : W >= 1.5 ? 0.75 : 0.6;
+  const dishW = W >= 2.29 ? 0.45 : 0;
+  const sinkW = Math.min(1.05, Math.max(0.6, W - stoveW - dishW));
+  const extra = Math.max(0, W - stoveW - dishW - sinkW);
+  const secs = [...(extra > 0.05 ? [{ w: extra, rows: 3 }] : []), { w: sinkW, rows: 2 }, ...(dishW ? [{ w: dishW, rows: 1 }] : []), { w: stoveW, rows: 3 }];
+  return { W, secs: stoveSign > 0 ? secs : secs.slice().reverse(), sinkU: stoveSign * -(W / 2 - extra - sinkW / 2), stoveU: stoveSign * (W / 2 - Math.max(stoveW / 2, 0.36)) };
+};
+
+/** 図面どおりのⅡ型（壁側の列の長さ・ずれ、コンロの位置、対面の台の長さ）。図面の値が無ければ null */
+const twoDrawn = (it: Pick<FurnitureItem, 'kitchenType' | 'drawnLen' | 'backLen' | 'backOff' | 'stoveOff'>): { backLen: number; backOff: number; stoveU: number; islandLen: number } | null => {
+  if (it.kitchenType !== 'two' || !it.backLen || off('DRAWN_KITCHEN')) return null;
+  const backLen = Math.max(1.2, Math.min(6, it.backLen));
+  const backOff = it.backOff ?? 0;
+  const half = backLen / 2 - 0.45;
+  const stoveU = Math.max(backOff - half, Math.min(backOff + half, it.stoveOff ?? backOff));
+  return { backLen, backOff, stoveU, islandLen: Math.max(1.2, Math.min(3.6, it.drawnLen ?? 1.84)) };
+};
+
 /** 対面のカウンターの芯までの距離（壁から）。kitchen() と同じ式 */
 const counterCenterV = (type: 'peninsula' | 'island' | 'two', d?: number) => (d ? Math.max(1.3, Math.min(2.6, d)) : type === 'two' ? 0.65 + 1.0 + 0.325 : 0.45 + 1.0 + 0.325);
 
@@ -2645,13 +2712,15 @@ const counterCenterV = (type: 'peninsula' | 'island' | 'two', d?: number) => (d 
 const twoCenterU = (len: number, stoveSign: number) => stoveSign * (Math.min(len - 0.3, 3.4) / 2 - 0.92);
 
 /** 対面のカウンターの天板の範囲（壁付け・L 型は対面のカウンターが無いので null）。kitchen() の形と同じ寸法 */
-export function counterOf(it: Pick<FurnitureItem, 'kitchenType' | 'stoveSide' | 'len' | 'd'>): CounterRect | null {
+export function counterOf(it: Pick<FurnitureItem, 'kitchenType' | 'stoveSide' | 'len' | 'd' | 'drawnLen' | 'backLen' | 'backOff' | 'stoveOff'>): CounterRect | null {
   const type = it.kitchenType ?? 'peninsula';
   if (type !== 'peninsula' && type !== 'island' && type !== 'two') return null;
   const stoveSign = (it.stoveSide ?? 'right') === 'right' ? 1 : -1;
   const len = it.len ?? 3;
   const cv = counterCenterV(type, it.d);
   const sinkSign = (stoveSign > 0 ? -1 : 1) as 1 | -1;
+  const tw = twoDrawn(it);
+  if (tw) return { type: 'two', u0: -tw.islandLen / 2, u1: tw.islandLen / 2, v0: cv - 0.325 + 0.05, v1: cv - 0.325 + 0.05 + 0.75, sinkSign };
   if (type === 'two') {
     const su = twoCenterU(len, stoveSign);
     return { type, u0: su - 0.92, u1: su + 0.92, v0: cv - 0.325 + 0.05, v1: cv - 0.325 + 0.05 + 0.75, sinkSign };

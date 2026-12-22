@@ -80,7 +80,43 @@ export interface JoineryResult {
  * @param existing すでに読めている家具（椅子・植物は席の手がかり、机・本棚は置き換え）
  * @param seats 椅子らしい記号の中心（図面の四角の候補のうち、350〜700 角のもの）
  */
-export function readJoineryFills(fills: JoineryFill[], rooms: Room[], stairs: Pick<Stair, 'minX' | 'minY' | 'maxX' | 'maxY'>[], existing: FurnitureItem[], seats: Vec2[], level: number): JoineryResult {
+/**
+ * 木の色の四角が階段の段か: 短い辺に平行な線（踏面の線）が、長い辺に沿って 4 本以上、150〜400 の間隔で並んでいる。
+ * 階段と読めなかった折り返しの上の段（ホール・階段の中）を「造作のカウンター」にしない
+ */
+export function isTreadRun(f: Pick<JoineryFill, 'minX' | 'minY' | 'maxX' | 'maxY'>, segs: { a: Vec2; b: Vec2 }[]): boolean {
+  const w = f.maxX - f.minX;
+  const h = f.maxY - f.minY;
+  const longX = w >= h;
+  const S = Math.min(w, h);
+  const pos: number[] = [];
+  for (const s of segs) {
+    const dx = Math.abs(s.b.x - s.a.x);
+    const dy = Math.abs(s.b.y - s.a.y);
+    // 短い辺に平行で、短い辺の 8 割以上を渡る線
+    if (longX ? dx > 3 || dy < S * 0.8 : dy > 3 || dx < S * 0.8) continue;
+    const c = longX ? (s.a.x + s.b.x) / 2 : (s.a.y + s.b.y) / 2;
+    const lo = longX ? Math.min(s.a.y, s.b.y) : Math.min(s.a.x, s.b.x);
+    const hi = longX ? Math.max(s.a.y, s.b.y) : Math.max(s.a.x, s.b.x);
+    const f0 = longX ? f.minY : f.minX;
+    const f1 = longX ? f.maxY : f.maxX;
+    if (Math.min(hi, f1) - Math.max(lo, f0) < S * 0.8) continue;
+    const c0 = longX ? f.minX : f.minY;
+    const c1 = longX ? f.maxX : f.maxY;
+    if (c < c0 + 60 || c > c1 - 60) continue;
+    if (!pos.some((p) => Math.abs(p - c) < 40)) pos.push(c);
+  }
+  pos.sort((p, q) => p - q);
+  let run = 1;
+  for (let i = 1; i < pos.length; i++) {
+    const d = pos[i] - pos[i - 1];
+    run = d >= 150 && d <= 400 ? run + 1 : 1;
+    if (run >= 4) return true;
+  }
+  return false;
+}
+
+export function readJoineryFills(fills: JoineryFill[], rooms: Room[], stairs: Pick<Stair, 'minX' | 'minY' | 'maxX' | 'maxY'>[], existing: FurnitureItem[], seats: Vec2[], level: number, segs: { a: Vec2; b: Vec2 }[] = []): JoineryResult {
   const items: FurnitureItem[] = [];
   const consumed: string[] = [];
   const replaced: string[] = [];
@@ -101,6 +137,11 @@ export function readJoineryFills(fills: JoineryFill[], rooms: Room[], stairs: Pi
     if (stairs.some((st) => c.x > st.minX - 60 && c.x < st.maxX + 60 && c.y > st.minY - 60 && c.y < st.maxY + 60)) continue;
     const room = rooms.find((r) => pointInPolygon(c, r.polygon));
     if (!room || SKIP_ROOMS.includes(room.type)) continue;
+    // 階段・ホールの中の、踏面の線が並ぶ塗りは階段の段
+    if (segs.length && (room.type === 'hall' || room.type === 'stairs' || /階段/.test(room.name)) && !(globalThis as { __NO_TREAD_FILL?: boolean }).__NO_TREAD_FILL && isTreadRun(f, segs)) {
+      trace.push(`${level}F ${room.name}: 木の色の四角 ${Math.round(w)}×${Math.round(h)} は踏面の線が並ぶ → 階段の段（カウンターにしない）`);
+      continue;
+    }
     // 部屋の大半を占める塗りは、床の塗り（部屋の色分け）
     if (w * h > room.area * 1e6 * 0.6) continue;
     const longX = w >= h;

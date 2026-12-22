@@ -458,7 +458,12 @@ export function readContextItems(segs: Seg[], arcs: Arc[], rooms: Room[], walls:
   };
   const push = (c: Cand, kind: FurnitureKind, extra: Partial<FurnitureItem> = {}, alongLong = true, faceTo?: Vec2) => {
     consume(c);
-    const { along, inward, back } = wallSideOf(c, alongLong, faceTo);
+    const { along, inward, back: back0 } = wallSideOf(c, alongLong, faceTo);
+    // 卓の基準点は 3D の作りに合わせる: 食卓は卓の中心、ローテーブルは中心から 0.3m 手前。
+    // 以前はどちらも長方形の長い辺の上（中心から奥行の半分ずれた所）で、3D の食卓が図面より 45cm ほど片側へ寄り、
+    // キッチンとの通路（90cm）に食い込んで「収まらない」と外されていた
+    const centred = !(globalThis as { __NO_TABLE_CENTER?: boolean }).__NO_TABLE_CENTER;
+    const back = centred && kind === 'dining' ? 0 : centred && kind === 'coffeeTable' ? 300 : back0;
     const origin = { x: c.cx - inward.x * back, y: c.cy - inward.y * back };
     let rot = Math.atan2(along.y, along.x) * DEG;
     rot = Math.round(((rot % 360) + 360) % 360);
@@ -692,6 +697,8 @@ export function readContextItems(segs: Seg[], arcs: Arc[], rooms: Room[], walls:
         if (!pointInPolygon({ x: ci.x, y: ci.y }, room.polygon) || t === 'japanese') continue;
         if (items.some((it) => it.roomId === room.id && it.kind === 'dining')) continue;
         if (ci.r < 450 || ci.r > 800) continue;
+        // ジム・トレーニングルームなどの「その他」の部屋の丸は、食卓と決める根拠が無い（運動器具・マットのことがある）
+        if (t === 'other' && /ジム|トレーニング|スタジオ|gym/i.test(room.name.normalize('NFKC')) && !(globalThis as { __NO_GYM_ROUND?: boolean }).__NO_GYM_ROUND) continue;
         const bb = roomBBox(room);
         const fake: Cand = { rect: { id: -1, minX: ci.x - ci.r, maxX: ci.x + ci.r, minY: ci.y - ci.r, maxY: ci.y + ci.r, inner: 0, innerRects: 0, arcs: 0, width: 0, dashed: false }, room, cx: ci.x, cy: ci.y, w: ci.r * 2, h: ci.r * 2, L: ci.r * 2, S: ci.r * 2, longX: bb.maxX - bb.minX >= bb.maxY - bb.minY, touch: { top: false, bottom: false, left: false, right: false }, note: '丸テーブル' };
         push(fake, 'dining', { w: +((ci.r * 2) / 1000).toFixed(2), round: true });
@@ -914,7 +921,20 @@ export function readContextItems(segs: Seg[], arcs: Arc[], rooms: Room[], walls:
     const stoveSide: 'left' | 'right' = stoveSign > 0 ? 'right' : 'left';
     const rot = Math.round((((Math.atan2(along.y, along.x) * DEG) % 360) + 360) % 360);
     const len = +Math.min(3.4, Math.max(2.3, (c.L + 500) / 1000)).toFixed(2);
-    items.push({ id: id(), kind: 'kitchen', x: Math.round(origin.x), y: Math.round(origin.y), rot, roomId: c.room.id, len, kitchenType: type, stoveSide, fridge: 'none', d });
+    // 図面どおりの寸法（製品の間口に丸めない）: 壁付け I 型は台の長さ、Ⅱ型は壁側の列の長さ・ずれ・コンロの位置と、対面の台の長さ
+    const drawn: Partial<FurnitureItem> = {};
+    if (!(globalThis as { __NO_DRAWN_KITCHEN?: boolean }).__NO_DRAWN_KITCHEN) {
+      // 3.6m を超える台（壁一面の収納カウンター）は、3D では今までどおり製品の間口で作る（scene/furniture.ts の drawnWallWidth）
+      if (type === 'wall') drawn.drawnLen = +(c.L / 1000).toFixed(2);
+      if (type === 'two' && back) {
+        drawn.drawnLen = +(c.L / 1000).toFixed(2);
+        drawn.backLen = +(back.L / 1000).toFixed(2);
+        drawn.backOff = +(((back.cx - c.cx) * along.x + (back.cy - c.cy) * along.y) / 1000).toFixed(2);
+        const burners = ringsIn(back.rect).filter((g) => Math.max(g.maxX - g.minX, g.maxY - g.minY) <= 320);
+        if (burners.length) drawn.stoveOff = +(burners.reduce((sum, g) => sum + ((g.minX + g.maxX) / 2 - c.cx) * along.x + ((g.minY + g.maxY) / 2 - c.cy) * along.y, 0) / burners.length / 1000).toFixed(2);
+      }
+    }
+    items.push({ id: id(), kind: 'kitchen', x: Math.round(origin.x), y: Math.round(origin.y), rot, roomId: c.room.id, len, kitchenType: type, stoveSide, fridge: 'none', d, ...drawn });
     c.kind = 'kitchen';
     consume(c);
     if (back) {

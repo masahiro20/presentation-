@@ -33289,7 +33289,8 @@ function judgeFloorAlign(lower, upper, opts = {}) {
 		areaErr: c.areaErr
 	});
 	const here = sorted.filter((c) => !far(c, current))[0] ?? current;
-	const rivals = sorted.filter((c) => far(c, current) && c.net >= here.net);
+	const anchored = !globalThis.__NO_ALIGN_STAIR_ANCHOR && here.yes.includes("stairs");
+	const rivals = sorted.filter((c) => far(c, current) && c.net >= here.net + (anchored && !c.yes.includes("stairs") ? 1 : 0));
 	if (!rivals.length) return {
 		current: strip(current),
 		best: strip(current),

@@ -155,6 +155,27 @@ describe('動かす決め手の条件（根拠の差・候補が 1 つに決ま�
     expect(v.uncertain).toBe(true);
   });
 
+  it('今の位置で上下階の階段が重なっているとき、階段の重ならない位置は、根拠の数が同じだけでは「決めきれない」の相手にしない', () => {
+    const lower = LOWER();
+    const upper = UPPER(TRUE_AT);
+    const judge = () => judgeFloorAlign(side(lower, { texts: [at(2000, 2000, 'EV')] }), side(upper, { texts: [at(2910, 2000, 'EV')] }), { buildArea: NO_AREA });
+    const v = judge();
+    expect(v.current.yes).toContain('stairs');
+    expect(v.uncertain).toBe(false);
+    expect(v.move).toBeNull();
+    // 切り替えを入れると、文字だけがそろう位置（階段は重ならない）が同じ数の相手になり、要確認になる
+    (globalThis as { __NO_ALIGN_STAIR_ANCHOR?: boolean }).__NO_ALIGN_STAIR_ANCHOR = true;
+    try {
+      const w = judge();
+      const t = w.rivals.find((c) => c.d.x === -910 && c.d.y === 0);
+      expect(t && !t.yes.includes('stairs')).toBe(true);
+      expect(t!.net).toBe(w.current.net);
+      expect(w.uncertain).toBe(true);
+    } finally {
+      delete (globalThis as { __NO_ALIGN_STAIR_ANCHOR?: boolean }).__NO_ALIGN_STAIR_ANCHOR;
+    }
+  });
+
   it('根拠のいちばん多い候補が離れた所に 2 つあるときは動かさない', () => {
     const lower = { ...LOWER(), stairs: [] };
     const upper = { ...UPPER({ x: 0, y: 0 }), stairs: [] };

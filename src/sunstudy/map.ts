@@ -16,7 +16,7 @@
  *  - 道具（setTool）: 'point' クリックした地点、'line' 2 回のクリック（向き）、'edge' 敷地の輪郭の辺、'lot' 区画の多角形（敷地の輪郭とは別に描く）。
  *    道具が付いている間はクリックでピンを動かさない。Esc で外れる（onToolChange(null)）
  *  - 想定の家（setPlannedHouses）: 水色の足元に「想定」の札（含めない設定のときは薄い破線）。どのモードでもないときクリックで選び（onPlannedSelect）、
- *    ドラッグで動かす（onPlannedMove）、R / Shift+R で 90° 回す（onPlannedRotate）、矢印キーで 0.1 m（Shift で 1 m）、Delete で消す（onPlannedDelete）。
+ *    選んだ家をつかむと onPlannedGrab（動かす・回す・大きさ・キーは src/app/place の操作。ここは動かしている間の形 setPlannedPreview を描くだけ）。
  *    生成した区画（setLotOutlines）は青の破線
  *  - 建物の足跡（e/n）・周辺建物の輪郭・解析半径の円・スケールバー・方位（北が上）の描画
  *  - 周辺建物を選ぶモード（setNeighborPickMode）: クリックした輪郭の id を onNeighborClick に渡す（ピンは動かさない）。
@@ -29,6 +29,7 @@
 import type { LatLon } from './types';
 import { frameFromLocal, frameToLocal } from './types';
 import { lonLatToTile, tileToLonLat, metersPerDegree } from '../sun/geo';
+import { EditHistory } from '../sun/editHistory';
 import { hitRingAt, segmentDistance } from './neighborSelect';
 
 export type MapLayer = 'std' | 'pale' | 'photo';
@@ -81,11 +82,11 @@ const TILE_PATH: Record<MapLayer, { dir: string; ext: string }> = {
 export type MapToolKind = 'point' | 'line' | 'edge' | 'lot';
 
 /**
- * 道具: 'point' = クリックした地点（preview があればカーソルの所にその形を破線で）、'line' = 2 回のクリック（a → b）、
+ * 道具: 'point' = クリックした地点、'line' = 2 回のクリック（a → b）、
  * 'edge' = 敷地の輪郭の辺（辺 i = poly[i] → poly[i+1]）、'lot' = 区画の多角形（最初の点・Enter で閉じる。3 点以上）
  */
 export type MapTool =
-  | { kind: 'point'; onPick: (p: LatLon) => void; preview?: (p: LatLon) => { e: number; n: number }[] | null }
+  | { kind: 'point'; onPick: (p: LatLon) => void }
   | { kind: 'line'; onPick: (a: LatLon, b: LatLon) => void }
   | { kind: 'edge'; onPick: (index: number) => void }
   | { kind: 'lot'; onPick: (poly: LatLon[]) => void };
@@ -127,12 +128,12 @@ export interface MapPickerOptions {
   onNeighborPickModeChange?: (on: boolean) => void;
   /** 想定の家をクリックで選んだ／選択を外した（null） */
   onPlannedSelect?: (id: string | null) => void;
-  /** 想定の家をドラッグ・矢印キーで動かした（東・北 m の移動量。ドラッグは指を離したときに 1 回） */
-  onPlannedMove?: (id: string, dE: number, dN: number) => void;
-  /** 選んだ想定の家を R（+90 = 上から見て時計回り）/ Shift+R（−90）で回した */
-  onPlannedRotate?: (id: string, deltaDeg: number) => void;
-  /** 選んだ想定の家を Delete で消す */
-  onPlannedDelete?: (id: string) => void;
+  /** 選んだ想定の家をつかんだ（動かすのは呼び出し側。つかめたら true。地図は動かさない） */
+  onPlannedGrab?: (id: string, e: PointerEvent) => boolean;
+  /** Ctrl+Z / Ctrl+Shift+Z（家の配置と輪郭の新しい方を戻す）。無ければ輪郭だけを戻す */
+  onUndoKey?: (dir: 'undo' | 'redo') => void;
+  /** 空いている所のクリックでピンを動かしてよいか（false なら動かさない） */
+  canMovePin?: () => boolean;
 }
 
 /** 地図に描く周辺建物の輪郭（ピンからの東・北 m）。hidden = 隠した建物（灰色の破線）、hidden + viewOnly = 表示だけ隠した建物（青の破線） */
@@ -449,8 +450,7 @@ type Drag =
   /** 辺の中点の「＋」: クリックで中点に、動かしたらその場所に頂点を足して頂点のドラッグに変わる */
   | (DragBase & { kind: 'mid'; edge: number })
   /** 輪郭全体を動かす（面積の札） */
-  | (DragBase & { kind: 'move'; start: LatLon; base: LatLon[]; lastFire: number; recorded: boolean })
-  | (DragBase & { kind: 'planned'; plannedId: string; start: LatLon });
+  | (DragBase & { kind: 'move'; start: LatLon; base: LatLon[]; lastFire: number; recorded: boolean });
 
 interface Pinch {
   startDist: number;
@@ -461,6 +461,8 @@ interface Pinch {
 interface PolySnapshot {
   poly: LatLon[];
   closed: boolean;
+  /** 家の配置の記録（EditHistory）と新しい順を比べる通し番号 */
+  seq: number;
 }
 
 interface Rect {
@@ -512,8 +514,8 @@ export class MapPicker {
 
   private planned: MapPlannedHouse[] = [];
   private _plannedSel: string | null = null;
-  /** ドラッグ中の想定の家のずれ（東・北 m） */
-  private plannedPreview: { id: string; dE: number; dN: number } | null = null;
+  /** 動かしている間の想定の家の形（東・北 m） */
+  private plannedPreview: { id: string; ring: { e: number; n: number }[]; lines: { e: number; n: number }[][] } | null = null;
   private hoverPlanned: string | null = null;
   private lots: { e: number; n: number }[][] = [];
 
@@ -813,11 +815,18 @@ export class MapPicker {
   get canRedo(): boolean {
     return this.redoStack.length > 0;
   }
+  /** 次に取り消す・やり直す輪郭の変更の通し番号（無ければ null） */
+  get undoSeq(): number | null {
+    return this.undoStack[this.undoStack.length - 1]?.seq ?? null;
+  }
+  get redoSeq(): number | null {
+    return this.redoStack[this.redoStack.length - 1]?.seq ?? null;
+  }
   /** 輪郭の変更を 1 つ取り消す（できなければ false） */
   undo(): boolean {
     const s = this.undoStack.pop();
     if (!s) return false;
-    this.redoStack.push(this.snapshotPoly());
+    this.redoStack.push({ ...this.snapshotPoly(), seq: s.seq });
     this.restore(s);
     return true;
   }
@@ -825,7 +834,7 @@ export class MapPicker {
   redo(): boolean {
     const s = this.redoStack.pop();
     if (!s) return false;
-    this.undoStack.push(this.snapshotPoly());
+    this.undoStack.push({ ...this.snapshotPoly(), seq: s.seq });
     this.restore(s);
     return true;
   }
@@ -872,6 +881,11 @@ export class MapPicker {
   /** 生成した区画（ピンからの東・北 m）を破線で表示 */
   setLotOutlines(lots: { e: number; n: number }[][] | null): void {
     this.lots = (lots ?? []).filter((l) => l.length >= 3).map((l) => l.map((q) => ({ e: q.e, n: q.n })));
+    this.requestDraw();
+  }
+  /** 動かしている間の家の形（null で元の形） */
+  setPlannedPreview(p: { id: string; ring: { e: number; n: number }[]; lines: { e: number; n: number }[][] } | null): void {
+    this.plannedPreview = p;
     this.requestDraw();
   }
   /** 画面上の点（キャンバス内 px）にある想定の家の id（無ければ null） */
@@ -1065,7 +1079,7 @@ export class MapPicker {
   // ----- 取り消し ---------------------------------------------------------
 
   private snapshotPoly(): PolySnapshot {
-    return { poly: this.polygon, closed: this._polyClosed };
+    return { poly: this.polygon, closed: this._polyClosed, seq: EditHistory.nextSeq() };
   }
 
   /** 輪郭を変える直前に呼ぶ（取り消しの記録） */
@@ -1172,7 +1186,6 @@ export class MapPicker {
       const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       this.pinch = { startDist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), startZoom: this._zoom, anchor: this.unproject(mid.x, mid.y) };
       this.drag = null;
-      this.plannedPreview = null;
       this.canvas.classList.remove('dragging');
       return;
     }
@@ -1216,15 +1229,10 @@ export class MapPicker {
       this.drag = { kind: 'pin', ...base, offX: pt.x - pp.x, offY: pt.y - pp.y, lastFire: 0 };
       return;
     }
-    if (this.plannedInteractive()) {
-      const id = this.plannedAt(pt.x, pt.y);
-      if (id) {
-        if (id !== this._plannedSel) {
-          this._plannedSel = id;
-          this.requestDraw();
-          this.opts.onPlannedSelect?.(id);
-        }
-        this.drag = { kind: 'planned', ...base, plannedId: id, start: this.unproject(pt.x, pt.y) };
+    if (this._plannedSel && this.plannedInteractive() && this.plannedAt(pt.x, pt.y) === this._plannedSel) {
+      // 選んだ家: 呼び出し側に渡す（離すまでのイベントは地図に来ない）。選んでいない家の上では地図が動く（家は動かない）
+      if (this.opts.onPlannedGrab?.(this._plannedSel, e)) {
+        this.pointers.delete(e.pointerId);
         return;
       }
     }
@@ -1322,16 +1330,6 @@ export class MapPicker {
         }
         break;
       }
-      case 'planned': {
-        const pin = this._pin;
-        if (!pin) break;
-        const a = frameToLocal(pin, d.start);
-        const b = frameToLocal(pin, this.unproject(pt.x, pt.y));
-        this.plannedPreview = { id: d.plannedId, dE: b.e - a.e, dN: b.n - a.n };
-        this.canvas.style.cursor = 'grabbing';
-        this.requestDraw();
-        break;
-      }
     }
   };
 
@@ -1390,13 +1388,6 @@ export class MapPicker {
       case 'move':
         if (d.moved) this.firePolygon();
         break;
-      case 'planned': {
-        const p = this.plannedPreview;
-        this.plannedPreview = null;
-        if (d.moved && p && e.type !== 'pointercancel' && (Math.abs(p.dE) > 1e-6 || Math.abs(p.dN) > 1e-6)) this.opts.onPlannedMove?.(p.id, p.dE, p.dN);
-        this.requestDraw();
-        break;
-      }
     }
     this.updateHoverCursor(pt);
   };
@@ -1459,19 +1450,19 @@ export class MapPicker {
     // 輪郭の取り消し・やり直し（道具が付いている間は輪郭を変えない。区画を描いているときは最後の点を戻す）
     if ((e.ctrlKey || e.metaKey) && !e.altKey) {
       const k = e.key.toLowerCase();
-      if (this._tool) {
-        if (k === 'z' && !e.shiftKey && this._tool.kind === 'lot' && this.lotPts.length) {
+      if (this._tool?.kind === 'lot' && this.lotPts.length) {
+        if (k === 'z' && !e.shiftKey) {
           e.preventDefault();
           this.lotPts.pop();
           this.requestDraw();
         }
         return;
       }
-      if (k === 'z' && !e.shiftKey) {
-        if (this.undo()) e.preventDefault();
-      } else if ((k === 'z' && e.shiftKey) || k === 'y') {
-        if (this.redo()) e.preventDefault();
-      }
+      const dir = k === 'z' ? (e.shiftKey ? 'redo' : 'undo') : k === 'y' ? 'redo' : null;
+      if (!dir) return;
+      e.preventDefault();
+      if (this.opts.onUndoKey) this.opts.onUndoKey(dir);
+      else this[dir]();
       return;
     }
     if (e.key === 'Escape') {
@@ -1496,13 +1487,6 @@ export class MapPicker {
       if (this._polyEdit) {
         e.preventDefault();
         this.setEditInternal(false, true);
-        return;
-      }
-      if (this._plannedSel) {
-        e.preventDefault();
-        this._plannedSel = null;
-        this.requestDraw();
-        this.opts.onPlannedSelect?.(null);
       }
       return;
     }
@@ -1540,26 +1524,6 @@ export class MapPicker {
         }
         return;
       }
-      if (this._plannedSel && !this._tool && !this._neighborPick) {
-        e.preventDefault();
-        this.opts.onPlannedDelete?.(this._plannedSel);
-      }
-      return;
-    }
-    // 選んだ想定の家: R / Shift+R で 90° 回す、矢印キーで動かす（0.1 m、Shift で 1 m。建物を置くステップと同じ）
-    const sel = this._plannedSel;
-    if (!sel || !this.plannedInteractive()) return;
-    if (e.key === 'r' || e.key === 'R') {
-      e.preventDefault();
-      this.opts.onPlannedRotate?.(sel, e.shiftKey ? -90 : 90);
-      return;
-    }
-    const step = e.shiftKey ? 1 : 0.1;
-    const mv: Record<string, [number, number]> = { ArrowUp: [0, step], ArrowDown: [0, -step], ArrowLeft: [-step, 0], ArrowRight: [step, 0] };
-    const m = mv[e.key];
-    if (m) {
-      e.preventDefault();
-      this.opts.onPlannedMove?.(sel, m[0], m[1]);
     }
   };
 
@@ -1582,7 +1546,7 @@ export class MapPicker {
     if (this._polyMode && !this._polyClosed && this._polygon.length) return true;
     const t = this._tool;
     if (!t) return false;
-    return t.kind === 'point' ? !!t.preview : t.kind === 'line' ? !!this.lineA : t.kind === 'lot' ? this.lotPts.length > 0 : false;
+    return t.kind === 'line' ? !!this.lineA : t.kind === 'lot' ? this.lotPts.length > 0 : false;
   }
 
   private updateHoverCursor(pt: { x: number; y: number }): void {
@@ -1627,7 +1591,7 @@ export class MapPicker {
       this.hoverPlanned = hp;
       this.requestDraw();
     }
-    this.canvas.style.cursor = hp ? 'move' : '';
+    this.canvas.style.cursor = hp ? (hp === this._plannedSel ? 'move' : 'pointer') : '';
   }
 
   /** 左クリック（移動なし）: 道具・周辺建物を選ぶ・輪郭を描く・編集・想定の家の選択の解除、どれでもなければピンを置く */
@@ -1685,6 +1649,13 @@ export class MapPicker {
       }
       return;
     }
+    const hp = this.plannedInteractive() ? this.plannedAt(pt.x, pt.y) : null;
+    if (hp) {
+      this._plannedSel = hp;
+      this.requestDraw();
+      this.opts.onPlannedSelect?.(hp);
+      return;
+    }
     if (this._plannedSel) {
       // 想定の家を選んでいるときは、空いている所のクリックで選択を外すだけ（ピンは動かさない）
       this._plannedSel = null;
@@ -1692,6 +1663,7 @@ export class MapPicker {
       this.opts.onPlannedSelect?.(null);
       return;
     }
+    if (this._pin && this.opts.canMovePin && !this.opts.canMovePin()) return;
     const ll = this.unproject(pt.x, pt.y);
     this._pin = ll;
     this.requestDraw();
@@ -2087,9 +2059,9 @@ export class MapPicker {
 
     // 想定の家: 水色の足元 + 「想定」の札（含めない設定のときは薄い破線）。選んだ家は橙の線
     for (const p of this.planned) {
-      const off = this.plannedPreview && this.plannedPreview.id === p.id ? this.plannedPreview : null;
-      const shift = (q: { e: number; n: number }) => (off ? { e: q.e + off.dE, n: q.n + off.dN } : q);
-      const ring = p.ring.map(shift);
+      const moving = this.plannedPreview?.id === p.id ? this.plannedPreview : null;
+      const ring = moving?.ring ?? p.ring;
+      const lines = moving?.lines ?? p.lines;
       const sel = p.id === this._plannedSel;
       const hov = !sel && p.id === this.hoverPlanned;
       path(ring);
@@ -2100,12 +2072,12 @@ export class MapPicker {
       ctx.lineWidth = sel ? 2.5 : hov ? 2 : 1.5;
       ctx.stroke();
       ctx.setLineDash([]);
-      if (p.lines) {
+      if (lines) {
         ctx.strokeStyle = p.inactive ? 'rgba(47,79,107,0.35)' : 'rgba(31,58,92,0.75)';
         ctx.lineWidth = 1;
-        for (const l of p.lines) {
+        for (const l of lines) {
           if (l.length < 2) continue;
-          path(l.map(shift), false);
+          path(l, false);
           ctx.stroke();
         }
       }
@@ -2365,26 +2337,6 @@ export class MapPicker {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     const blue = '#2f6096';
-    if (tool.kind === 'point' && tool.preview && this.hover && !this.drag && this._pin) {
-      const ring = tool.preview(this.unproject(this.hover.x, this.hover.y));
-      if (ring && ring.length >= 3) {
-        const pin = this._pin;
-        ctx.beginPath();
-        ring.forEach((q, i) => {
-          const s = this.project(frameFromLocal(pin, q.e, q.n));
-          if (i === 0) ctx.moveTo(s.x, s.y);
-          else ctx.lineTo(s.x, s.y);
-        });
-        ctx.closePath();
-        ctx.fillStyle = 'rgba(126,170,222,0.35)';
-        ctx.fill();
-        ctx.setLineDash([5, 4]);
-        ctx.strokeStyle = blue;
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-    }
     if (tool.kind === 'line' && this.lineA) {
       const a = this.project(this.lineA);
       ctx.beginPath();

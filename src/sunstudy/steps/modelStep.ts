@@ -17,9 +17,9 @@ import * as THREE from 'three';
 import { h, clear, toast, progressModal, section, field, segmented, modal, fold } from '../../app/dom';
 import { localDate, sunDirectionWorld, sunPosition } from '../../sun/solar';
 import type { StudyStep, StudyCtx } from '../shell';
-import { emit, study } from '../state';
+import { emit, on, placeHistory, study } from '../state';
 import { DEFAULT_PLACEMENT, UNIT_LABEL, bearingName, frameFromLocal } from '../types';
-import type { AlignmentPair, EN, ImportedModel, LengthUnit, UpAxis } from '../types';
+import type { AlignmentPair, EN, ImportedModel, LengthUnit, ModelPlacement, UpAxis } from '../types';
 import { ALIGN_COLORS, MIN_PAIR_DIST_M, TWO_POINT_CANCEL_HINT, TWO_POINT_STEPS } from '../../sun/align';
 import { ACCEPT_EXT, importModelFile, isSiteObjectName, loadSampleModel, unitScale } from '../importModel';
 import type { PlacedModel } from '../importModel';
@@ -28,6 +28,12 @@ import { buildingCenter, buildingExclusionEN, buildingExtent, currentPlaced, ens
 import { groundY, rebuildEnvironment, sitePolygonEN } from '../environment';
 import { saveRecent } from '../project';
 import { clearGroup } from '../scene';
+import { DRAG_START_PX, alignedLabel, type PlaceBox } from '../../sun/placeMath';
+import { PlaceOverlay } from '../../app/place/overlay';
+import { PlaceBar, runHistory, typingIn, undoKey } from '../../app/place/bar';
+import { PlanStrip } from '../../app/place/planStrip';
+import { view3d } from '../../app/place/view3d';
+import { studySnapTargets } from '../plannedPlace';
 import { createGlassPick, type GlassPickUi } from '../glassPick';
 import { withGlassOverride } from '../glass';
 import type { StudyScene } from '../scene';
@@ -219,6 +225,33 @@ function markManual() {
   notePivot();
 }
 
+/** 位置・向き・位置合わせの記録（取り消し・やり直し用の控え） */
+type PlaceSnap = Pick<ModelPlacement, 'headingDeg' | 'offsetE' | 'offsetN' | 'alignment'>;
+const placeSnap = (): PlaceSnap => {
+  const { headingDeg, offsetE, offsetN, alignment } = study.placement;
+  return structuredClone({ headingDeg, offsetE, offsetN, alignment });
+};
+/** 開いている画面の描き直し（ほかのステップから取り消したときは null） */
+let onRestored: (() => void) | null = null;
+function restorePlace(s: PlaceSnap) {
+  const pl = study.placement;
+  Object.assign(pl, structuredClone(s));
+  // 控えの後で上方向・反転を変えていたら、指した角の座標はもう使えない
+  if (pl.alignment?.kind === 'twoPoint' && !alignmentContextOk(pl)) pl.alignment = { at: stamp(), pivotLatLon: pl.alignment.pivotLatLon };
+  if (onRestored) {
+    onRestored();
+    return;
+  }
+  const p = currentPlaced();
+  if (p) {
+    p.applyTransform();
+    applyGL(p);
+    p.applyTransform();
+  }
+  emit('placement');
+  saveRecent();
+}
+
 // ---------------------------------------------------------------------------
 // 位置合わせの目印（align グループ。影を落とさない・解析から除く）
 // ---------------------------------------------------------------------------
@@ -361,16 +394,19 @@ export const modelStep: StudyStep = {
     const applyImported = (m: ImportedModel) => {
       cancelPick();
       study.model = m;
+      placeHistory.clear();
       study.placement = { ...DEFAULT_PLACEMENT, unit: m.guessedUnit, upAxis: m.guessedUp, hiddenObjects: m.objects.filter((o) => o.autoHidden).map((o) => o.name) };
       ui.follow = true;
       ui.designGL = 0;
       ui.modelRef = m;
       confirmed = false;
+      selected = true;
       emit('model');
       const p = ensurePlaced(scene);
       if (!p) return;
       applyGL(p);
       p.applyTransform();
+      last = placeSnap();
       emit('placement');
       saveRecent();
       flyQuarter(scene, p);
@@ -382,7 +418,16 @@ export const modelStep: StudyStep = {
 
     // ---- 変更後の共通処理 ----
     let refreshers: (() => void)[] = [];
-    /** 回転のつまみ・道具の帯の表示を合わせる（下で差し替える） */
+    /** 前の位置・向き（変わったら取り消しの記録に積む） */
+    let last = placeSnap();
+    const recordPlace = (label: string, merge?: string) => {
+      const before = last;
+      const after = placeSnap();
+      last = after;
+      if (before.headingDeg === after.headingDeg && before.offsetE === after.offsetE && before.offsetN === after.offsetN) return;
+      placeHistory.push({ label, merge, undo: () => restorePlace(before), redo: () => restorePlace(after) });
+    };
+    /** つまみ・道具の帯の表示を合わせる（下で差し替える） */
     let gizmoRefresh: () => void = () => {};
     const refreshAll = () => {
       for (const f of refreshers) f();
@@ -420,6 +465,8 @@ export const modelStep: StudyStep = {
       // pivot の緯度経度は位置合わせ・手で動かした記録がある建物だけ更新する。単位・表示だけの変更で記録を作ると、
       // 読み込んだだけの建物がピンに付いて動かなくなる（followPinMove の 'pin'）
       if (study.placement.alignment) notePivot();
+      // 単位・形を変えたときの置き直しは取り消しの対象にしない
+      last = placeSnap();
       emit('placement');
       saveRecent();
       scheduleEnv(scene, 0);
@@ -427,7 +474,7 @@ export const modelStep: StudyStep = {
       refreshAll();
     };
     /** 方位・位置・高さの変更 */
-    const afterTransform = (immediateEnv = false) => {
+    const afterTransform = (immediateEnv = false, label = '建物の配置を変える', merge?: string) => {
       const p = currentPlaced();
       if (!p) return;
       if (pick) {
@@ -441,6 +488,7 @@ export const modelStep: StudyStep = {
       // 位置を決める経路（markManual・2 点合わせ・敷地の輪郭）は先に記録を作っているのでここで緯度経度が入る。
       // GL・床の高さだけの変更では記録を作らない（読み込んだだけの建物はピンに付いて動く）
       if (study.placement.alignment) notePivot();
+      recordPlace(label, merge);
       emit('placement');
       saveRecent();
       scheduleEnv(scene, immediateEnv ? 0 : ENV_DEBOUNCE_MS);
@@ -453,15 +501,17 @@ export const modelStep: StudyStep = {
       pl.offsetE = r2(pl.offsetE + de);
       pl.offsetN = r2(pl.offsetN + dn);
       markManual();
-      afterTransform(false);
+      afterTransform(false, '建物を動かす', 'plan-nudge');
     };
     /** 手で向きを回す（+ は上から見て時計回り） */
     const rotateBy = (deltaDeg: number) => {
       const pl = study.placement;
       pl.headingDeg = r2(pl.headingDeg + deltaDeg);
       markManual();
-      afterTransform(false);
+      afterTransform(false, '建物を回す', 'plan-rot');
     };
+    onRestored = () => afterTransform(true);
+    cleanup.push(() => (onRestored = null));
 
     // ---- 2 点合わせ（角の指定） ----
     const canvas = scene.renderer.domElement;
@@ -470,19 +520,23 @@ export const modelStep: StudyStep = {
     cleanup.push(() => glassUi?.dispose());
     let pick: PickState | null = null;
     let pickDown: { x: number; y: number } | null = null;
+    /** 建物を選んでいるか（つまみを出して、つかんで動かせる） */
+    let selected = true;
     /** サイドの表示を更新する関数（renderSide が差し替える） */
     let refreshAlign: () => void = () => {};
-    /** ステージ上部の案内（renderStage が作る）。2 点合わせ中は手順に差し替える。キー操作の案内はタッチ端末では隠す（CSS .keys） */
+    /** ステージ上部の案内（renderStage が作る）。2 点合わせの手順か、選んでいないときの一言 */
     let stageNote: HTMLElement | null = null;
     const refreshStageNote = () => {
       if (!stageNote) return;
       clear(stageNote);
       if (pick) stageNote.append(`${TWO_POINT_STEPS[pick.stage]}　／　${TWO_POINT_CANCEL_HINT}`);
-      else stageNote.append('建物をドラッグ: 動かす　輪のつまみ: 回す（Shift で 15° ずつ）　', h('span', { class: 'keys' }, '矢印キー: 0.1 m　R: 90°　'), '／　空いた所: 視点');
+      else if (!selected) stageNote.append('建物を押すと、つまみが出ます');
+      stageNote.style.display = stageNote.textContent ? '' : 'none';
     };
     const baseCursor = () => (scene.navMode === 'pan' ? 'grab' : '');
     const syncPickUI = () => {
       canvas.style.cursor = pick ? 'crosshair' : baseCursor();
+      showHandles();
       refreshStageNote();
       refreshAlign();
     };
@@ -658,104 +712,84 @@ export const modelStep: StudyStep = {
       handlePick(ev);
     };
 
-    // ---- 3D 上で建物をドラッグ（3 px 動いてから移動とみなす） ----
-    let drag: { start: THREE.Vector3; origE: number; origN: number; plane: THREE.Plane; id: number; sx: number; sy: number; active: boolean } | null = null;
-
-    // ---- 回転のつまみ（建物のまわりの輪と丸いつまみ。つまみか輪をドラッグして回す。Shift で 15° ずつ） ----
-    // 以前は回すのが右のパネルの数字と ±ボタンだけで、3D の上で直接回せなかった
-    const gizmo = new THREE.Group();
-    gizmo.name = 'rotate-gizmo';
-    gizmo.renderOrder = 20;
-    const ringMat = new THREE.MeshBasicMaterial({ color: '#e5531f', transparent: true, opacity: 0.5, depthTest: false });
-    const knobMat = new THREE.MeshBasicMaterial({ color: '#e5531f', depthTest: false });
-    let ringMesh: THREE.Mesh | null = null;
-    let knobMesh: THREE.Mesh | null = null;
-    let gizmoR = 0;
-    scene.scene.add(gizmo);
-    const updateGizmo = () => {
-      const p = currentPlaced();
-      gizmo.visible = !!p && !pick;
-      if (!p) {
-        scene.invalidate();
-        return;
-      }
-      const b = p.worldBox();
-      // 輪の中心 = 建物が回る軸（pivot。建物の水平の中心）
+    // ---- 3D で建物を動かす・回す（つまみは src/app/place/overlay.ts。想定の家と同じ操作） ----
+    // このステップでは計画の建物が主役なので、はじめから選んでおく。空いた所を押す・Esc で外すと、建物の上のドラッグでも視点が動く
+    let gy = 0;
+    const view = view3d({
+      host: stage,
+      canvas,
+      camera: () => scene.camera,
+      groundY: () => gy,
+      toWorld: (e, n, y) => new THREE.Vector3(e, y, -n),
+      fromWorld: (v) => ({ e: v.x, n: -v.z }),
+    });
+    const overlay = new PlaceOverlay({ view, onDragging: (k) => stage.querySelector('.pstrip')?.classList.toggle('dim', !!k) });
+    /** 建物の箱。向きは幅の軸（図面の横）で持つので、回すつまみが建物の「北」の側に出る */
+    const planBox = (p: PlacedModel): PlaceBox => {
       const c = p.pivot.getWorldPosition(new THREE.Vector3());
-      // 回しても輪の大きさが変わらないように、建物そのものの大きさ（回す前）から
-      const R = Math.round((Math.hypot(p.size.x, p.size.z) / 2 + 1.2) * 10) / 10;
-      if (!ringMesh || Math.abs(R - gizmoR) > 0.05) {
-        for (const ch of [...gizmo.children]) {
-          gizmo.remove(ch);
-          (ch as THREE.Mesh).geometry.dispose();
-        }
-        const tg = new THREE.TorusGeometry(R, 0.14, 8, 120);
-        tg.rotateX(Math.PI / 2);
-        ringMesh = new THREE.Mesh(tg, ringMat);
-        knobMesh = new THREE.Mesh(new THREE.SphereGeometry(Math.max(0.5, R * 0.07), 20, 14), knobMat);
-        for (const m of [ringMesh, knobMesh]) {
-          m.renderOrder = 20;
-          m.userData.noShadow = true;
-        }
-        gizmo.add(ringMesh, knobMesh);
-        gizmoR = R;
-      }
-      gizmo.position.set(c.x, b.min.y + 0.2, c.z);
-      // つまみは建物の「北」の向き（向き 0° で真北、時計回りに回る）
-      const a = (study.placement.headingDeg * Math.PI) / 180;
-      knobMesh!.position.set(Math.sin(a) * R, 0, -Math.cos(a) * R);
-      scene.invalidate();
+      return { ce: c.x, cn: -c.z, rotDeg: study.placement.headingDeg + 90, width: p.size.x, depth: p.size.z };
     };
-    gizmoRefresh = () => {
-      updateGizmo();
-      refreshTools();
-    };
-    cleanup.push(() => gizmo.removeFromParent());
-    let rot: { id: number; c: THREE.Vector3; plane: THREE.Plane; a0: number; h0: number } | null = null;
-    const gizmoHit = (ev: PointerEvent) => {
-      if (!gizmo.visible || !ringMesh || !knobMesh) return false;
-      const rc = new THREE.Raycaster();
-      rc.setFromCamera(scene.ndcFromEvent(ev), scene.camera);
-      // 輪は細いので、輪の太さの 3 倍まで当たりにする
-      if (rc.intersectObject(knobMesh, false).length) return true;
-      const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -gizmo.position.y);
-      const pt = rc.ray.intersectPlane(plane, new THREE.Vector3());
-      if (!pt) return false;
-      const d = Math.hypot(pt.x - gizmo.position.x, pt.z - gizmo.position.z);
-      return Math.abs(d - gizmoR) < Math.max(0.45, gizmoR * 0.06);
-    };
-    // 道具の帯の表示（renderStage が作る）
-    let refreshTools: () => void = () => {};
-    const planePoint = (ev: PointerEvent, plane: THREE.Plane): THREE.Vector3 | null => {
-      const rc = new THREE.Raycaster();
-      rc.setFromCamera(scene.ndcFromEvent(ev), scene.camera);
-      const out = new THREE.Vector3();
-      return rc.ray.intersectPlane(plane, out) ? out : null;
-    };
-    /** 建物のドラッグを取り消して元の位置に戻す（2 本目の指が触れた = ピンチなど） */
-    const cancelDrag = () => {
-      if (!drag) return;
-      study.placement.offsetE = drag.origE;
-      study.placement.offsetN = drag.origN;
-      try {
-        canvas.releasePointerCapture(drag.id);
-      } catch {
-        /* 既に解放 */
-      }
-      drag = null;
-      scene.controls.enabled = true;
-      canvas.style.cursor = baseCursor();
+    const snapTo = () => studySnapTargets().filter((t) => t.label !== '計画の建物');
+    const moveTo = (b: PlaceBox, from: PlaceBox, o: PlaceSnap) => {
+      const pl = study.placement;
+      pl.offsetE = r2(o.offsetE + b.ce - from.ce);
+      pl.offsetN = r2(o.offsetN + b.cn - from.cn);
+      // 回した分だけ足す（元の向きに戻ったとき・やめたときは、ちょうど元の値になる）
+      pl.headingDeg = b.rotDeg === from.rotDeg ? o.headingDeg : r2((((o.headingDeg + b.rotDeg - from.rotDeg) % 360) + 360) % 360);
       currentPlaced()?.applyTransform();
       scene.invalidate();
       refreshPos();
+      refreshTools();
     };
-    const onDown = (ev: PointerEvent) => {
-      if (ev.button !== 0) return;
-      if (drag) {
-        // 2 本目のポインタ（タッチのピンチ）: 建物を動かさず、視点操作に任せる
-        cancelDrag();
+    let box0: PlaceBox | null = null;
+    const showHandles = () => {
+      const p = currentPlaced();
+      if (!p || pick || !selected) {
+        overlay.show(null);
         return;
       }
+      p.pivot.updateMatrixWorld(true);
+      gy = p.worldBox().min.y;
+      const box = (box0 = planBox(p));
+      overlay.show({
+        box,
+        resizable: false,
+        targets: snapTo,
+        shownDeg: (r) => r - 90,
+        onPreview: (b) => moveTo(b, box0!, last),
+        onCancel: () => moveTo(box0!, box0!, last),
+        onCommit: (b, from, kind) => {
+          moveTo(b, from, last);
+          markManual();
+          afterTransform(true, kind === 'rotate' ? '建物を回す' : '建物を動かす');
+        },
+      });
+    };
+    const select = (v: boolean) => {
+      if (v === selected) return;
+      selected = v;
+      showHandles();
+      refreshStageNote();
+    };
+    cleanup.push(() => overlay.dispose());
+    const follow = () => {
+      overlay.update();
+      return false;
+    };
+    scene.frameHooks.add(follow);
+    cleanup.push(() => scene.frameHooks.delete(follow));
+    // 道具の帯の表示（renderStage が作る）
+    let refreshTools: () => void = () => {};
+    gizmoRefresh = () => {
+      showHandles();
+      refreshTools();
+    };
+    const freeControls = () => {
+      if (!overlay.holding) scene.controls.enabled = true;
+    };
+    let down: { x: number; y: number; id: number; touch: boolean; hit: boolean } | null = null;
+    const onDown = (ev: PointerEvent) => {
+      if (ev.button !== 0) return;
       if (pick) {
         // 位置合わせ中はクリックで角を指す。視点の操作（OrbitControls）はそのまま通す
         pickDown = { x: ev.clientX, y: ev.clientY };
@@ -763,173 +797,106 @@ export const modelStep: StudyStep = {
       }
       // ガラスの指定中は、クリックで窓を指す（建物は動かさない。視点の操作はそのまま通す）
       if (glassUi?.armed()) return;
-      const p = currentPlaced();
-      if (!p) return;
-      if (gizmoHit(ev)) {
-        const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -gizmo.position.y);
-        const pt = planePoint(ev, plane);
-        if (!pt) return;
+      if (down) {
+        down = null;
+        return;
+      }
+      if (!currentPlaced()) return;
+      const hit = scene.pick(scene.ndcFromEvent(ev), [scene.groups.building]);
+      // つかんだ高さの面で動かすので、つかんだ所がカーソルに付いてくる
+      if ((hit || overlay.over(ev)) && selected && overlay.startMove(ev, (x, y) => view.at(x, y, hit?.point.y ?? gy))) {
         ev.preventDefault();
         ev.stopImmediatePropagation();
         scene.controls.enabled = false;
-        const c = gizmo.position.clone();
-        rot = { id: ev.pointerId, c, plane, a0: Math.atan2(pt.z - c.z, pt.x - c.x), h0: study.placement.headingDeg };
-        canvas.style.cursor = 'grabbing';
-        try {
-          canvas.setPointerCapture(ev.pointerId);
-        } catch {
-          /* 古い環境 */
-        }
+        const end = () => {
+          window.removeEventListener('pointerup', end);
+          window.removeEventListener('pointercancel', end);
+          setTimeout(freeControls, 0);
+        };
+        window.addEventListener('pointerup', end);
+        window.addEventListener('pointercancel', end);
         return;
       }
-      const hit = scene.pick(scene.ndcFromEvent(ev), [scene.groups.building]);
-      if (!hit) return;
-      // 水平面 y = baseY（法線 (0,1,0)、定数 -baseY）上でポインタの移動量を測る
-      const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -study.placement.baseY);
-      const start = planePoint(ev, plane);
-      if (!start) return;
-      ev.preventDefault();
-      ev.stopImmediatePropagation();
-      scene.controls.enabled = false;
-      drag = { start, origE: study.placement.offsetE, origN: study.placement.offsetN, plane, id: ev.pointerId, sx: ev.clientX, sy: ev.clientY, active: false };
-      try {
-        canvas.setPointerCapture(ev.pointerId);
-      } catch {
-        /* 古い環境 */
-      }
+      down = { x: ev.clientX, y: ev.clientY, id: ev.pointerId, touch: ev.pointerType !== 'mouse', hit: !!hit };
     };
-    const onMove = (ev: PointerEvent) => {
-      if (rot && ev.pointerId === rot.id) {
-        const pt = planePoint(ev, rot.plane);
-        const p = currentPlaced();
-        if (!pt || !p) return;
-        // 上から見て時計回り（東 → 南）が + 。ワールド x = 東・z = 南なので atan2(z, x) の増える向き
-        let d = ((Math.atan2(pt.z - rot.c.z, pt.x - rot.c.x) - rot.a0) * 180) / Math.PI;
-        d = ((((d + 180) % 360) + 360) % 360) - 180;
-        let hd = rot.h0 + d;
-        hd = ev.shiftKey ? Math.round(hd / 15) * 15 : Math.round(hd * 2) / 2;
-        study.placement.headingDeg = r2(hd);
-        p.applyTransform();
-        updateGizmo();
-        refreshTools();
-        return;
-      }
-      if (!drag || ev.pointerId !== drag.id) return;
-      const p = currentPlaced();
-      if (!p) return;
-      if (!drag.active) {
-        if (Math.hypot(ev.clientX - drag.sx, ev.clientY - drag.sy) < DRAG_THRESHOLD_PX) return;
-        drag.active = true;
-        canvas.style.cursor = 'move';
-      }
-      const pt = planePoint(ev, drag.plane);
-      if (!pt) return;
-      // ワールド x → 東、z → 南（n = -z）
-      study.placement.offsetE = r2(drag.origE + (pt.x - drag.start.x));
-      study.placement.offsetN = r2(drag.origN - (pt.z - drag.start.z));
-      p.applyTransform();
-      scene.invalidate();
-      refreshPos();
+    const onUp = (ev: PointerEvent) => {
+      const d = down;
+      if (!d || ev.pointerId !== d.id) return;
+      down = null;
+      if (Math.hypot(ev.clientX - d.x, ev.clientY - d.y) <= (d.touch ? DRAG_START_PX.touch : DRAG_START_PX.mouse)) select(d.hit);
     };
-    const endDrag = (ev?: PointerEvent) => {
-      if (rot && (!ev || ev.pointerId === rot.id)) {
-        try {
-          canvas.releasePointerCapture(rot.id);
-        } catch {
-          /* 既に解放 */
-        }
-        const changed = Math.abs(study.placement.headingDeg - rot.h0) > 1e-6;
-        rot = null;
-        scene.controls.enabled = true;
-        canvas.style.cursor = baseCursor();
-        if (changed) {
-          markManual();
-          afterTransform(true);
-        }
-        return;
-      }
-      if (!drag) return;
-      if (ev && ev.pointerId !== drag.id) return;
-      if (ev) {
-        try {
-          canvas.releasePointerCapture(drag.id);
-        } catch {
-          /* 既に解放 */
-        }
-      }
-      const moved = drag.active;
-      drag = null;
-      scene.controls.enabled = true;
-      canvas.style.cursor = baseCursor();
-      if (moved) {
-        markManual();
-        afterTransform(true);
-      }
+    const onCancel = (ev: PointerEvent) => {
+      if (down?.id === ev.pointerId) down = null;
     };
-    // つまみ・輪の上ではつかめるカーソルに
+    // 建物の上ではつかめる（選ぶ前は押せる）カーソルに
+    let hoverAt = 0;
     const onHover = (ev: PointerEvent) => {
-      if (drag || rot || pick) return;
-      canvas.style.cursor = gizmoHit(ev) ? 'grab' : baseCursor();
+      if (ev.buttons || ev.pointerType === 'touch' || pick || glassUi?.armed() || overlay.holding) return;
+      const now = performance.now();
+      if (now - hoverAt < 80) return;
+      hoverAt = now;
+      const hit = currentPlaced() && (scene.pick(scene.ndcFromEvent(ev), [scene.groups.building]) || overlay.over(ev));
+      const want = hit ? (selected ? 'move' : 'pointer') : baseCursor();
+      if (canvas.style.cursor !== want) canvas.style.cursor = want;
     };
     canvas.addEventListener('pointermove', onHover);
-    cleanup.push(() => canvas.removeEventListener('pointermove', onHover));
     canvas.addEventListener('pointerdown', onDown, { capture: true });
-    canvas.addEventListener('pointermove', onMove);
-    canvas.addEventListener('pointerup', endDrag);
+    canvas.addEventListener('pointerup', onUp);
     canvas.addEventListener('pointerup', pickUp);
-    canvas.addEventListener('pointercancel', endDrag);
+    canvas.addEventListener('pointercancel', onCancel);
     cleanup.push(() => {
+      canvas.removeEventListener('pointermove', onHover);
       canvas.removeEventListener('pointerdown', onDown, { capture: true });
-      canvas.removeEventListener('pointermove', onMove);
-      canvas.removeEventListener('pointerup', endDrag);
+      canvas.removeEventListener('pointerup', onUp);
       canvas.removeEventListener('pointerup', pickUp);
-      canvas.removeEventListener('pointercancel', endDrag);
-      if (drag) {
-        try {
-          canvas.releasePointerCapture(drag.id);
-        } catch {
-          /* 既に解放 */
-        }
-        drag = null;
-      }
+      canvas.removeEventListener('pointercancel', onCancel);
       cancelPick();
       scene.controls.enabled = true;
       canvas.style.cursor = baseCursor();
     });
+    // 想定の家の操作をここで取り消したとき
+    cleanup.push(on('neighbors', () => scheduleEnv(scene, 0)));
 
-    // ---- キー操作（ポインタが 3D の上にあり、入力欄にフォーカスが無いとき）----
-    let hover = false;
-    const onEnter = () => (hover = true);
-    const onLeave = () => (hover = false);
-    canvas.addEventListener('pointerenter', onEnter);
-    canvas.addEventListener('pointerleave', onLeave);
-    const typing = (e: KeyboardEvent) => /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement)?.tagName ?? '');
+    // ---- キー操作（入力欄の外） ----
+    const step = (dir: 'undo' | 'redo') => {
+      overlay.cancel();
+      freeControls();
+      runHistory(placeHistory, dir);
+    };
     const onKey = (e: KeyboardEvent) => {
+      if (typingIn(e.target)) return;
       if (e.key === 'Escape') {
         if (pick) {
-          e.preventDefault();
           cancelPick();
           toast('2 点合わせを中止しました');
-        }
+        } else if (overlay.cancel()) freeControls();
+        else if (selected && currentPlaced()) select(false);
+        else return;
+        e.preventDefault();
         return;
       }
-      if (typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
+      const u = undoKey(e);
       // 2 点合わせ中は移動・回転しない（指した角の目印が建物から離れる）
-      if (pick) return;
-      if (!currentPlaced() || !hover) return;
-      const step = e.shiftKey ? 1 : 0.1;
+      if (pick || (!u && (e.ctrlKey || e.metaKey || e.altKey))) return;
+      if (u) {
+        e.preventDefault();
+        step(u);
+        return;
+      }
+      if (!currentPlaced() || !selected || overlay.holding) return;
+      const m = e.shiftKey ? 1 : 0.1;
       switch (e.key) {
         case 'ArrowUp':
-          nudge(0, step);
+          nudge(0, m);
           break;
         case 'ArrowDown':
-          nudge(0, -step);
+          nudge(0, -m);
           break;
         case 'ArrowLeft':
-          nudge(-step, 0);
+          nudge(-m, 0);
           break;
         case 'ArrowRight':
-          nudge(step, 0);
+          nudge(m, 0);
           break;
         case 'r':
         case 'R':
@@ -941,16 +908,14 @@ export const modelStep: StudyStep = {
       e.preventDefault();
     };
     window.addEventListener('keydown', onKey);
-    cleanup.push(() => {
-      window.removeEventListener('keydown', onKey);
-      canvas.removeEventListener('pointerenter', onEnter);
-      canvas.removeEventListener('pointerleave', onLeave);
-    });
+    cleanup.push(() => window.removeEventListener('keydown', onKey));
 
     // ---- 位置の表示（ドラッグ中にも更新） ----
     let refreshPos: () => void = () => {};
 
     // ---- ステージ ----
+    let offBar: (() => void) | null = null;
+    cleanup.push(() => offBar?.());
     const renderStage = () => {
       clear(stage);
       stageNote = null;
@@ -958,30 +923,44 @@ export const modelStep: StudyStep = {
         stageNote = h('div', { class: 'stage-note' });
         refreshStageNote();
         stage.appendChild(stageNote);
-        // 配置の道具の帯（3D の上に、回す・動かす・視点を 1 か所に）
-        const headOut = h('b', { class: 'pt-head' });
-        const tb = h(
-          'div',
-          { class: 'place-tools' },
-          h('span', { class: 'pt-label' }, '回す'),
-          h('button', { class: 'btn sm', title: '上から見て反時計回りに 15°', onclick: () => rotateBy(-15) }, '⟲15°'),
-          h('button', { class: 'btn sm', title: '反時計回りに 1°', onclick: () => rotateBy(-1) }, '⟲1°'),
-          headOut,
-          h('button', { class: 'btn sm', title: '時計回りに 1°', onclick: () => rotateBy(1) }, '1°⟳'),
-          h('button', { class: 'btn sm', title: '時計回りに 15°', onclick: () => rotateBy(15) }, '15°⟳'),
-          h('button', { class: 'btn sm', title: '90° 回す', onclick: () => rotateBy(90) }, '90°'),
-          h('span', { class: 'pt-sep' }),
-          h('span', { class: 'pt-label' }, '見る'),
-          h('button', { class: 'btn sm', onclick: () => { const p = currentPlaced(); if (p) flyTop(scene, p); } }, '真上'),
-          h('button', { class: 'btn sm', onclick: () => { const p = currentPlaced(); if (p) flyQuarter(scene, p); } }, '斜め'),
-        );
-        refreshTools = () => {
-          const hd = ((study.placement.headingDeg % 360) + 360) % 360;
-          headOut.textContent = `${hd.toFixed(1)}°`;
-        };
-        refreshTools();
-        stage.appendChild(tb);
-        updateGizmo();
+        // 配置の道具の帯（3D の上に、向き・位置の数字、視点、取り消しを 1 か所に）
+        const btn = (t: string, title: string, fn: () => void) => h('button', { type: 'button', class: 'pbar-btn', title, onclick: fn }, t);
+        const bar = new PlaceBar({
+          modes: [],
+          onMode: () => {},
+          undo: () => step('undo'),
+          redo: () => step('redo'),
+          canUndo: () => (placeHistory.undoLabel ? { label: placeHistory.undoLabel } : null),
+          canRedo: () => (placeHistory.redoLabel ? { label: placeHistory.redoLabel } : null),
+        });
+        offBar?.();
+        offBar = placeHistory.onChange(() => bar.refresh());
+        const strip = new PlanStrip({
+          get: () => ({ deg: study.placement.headingDeg, e: study.placement.offsetE, n: study.placement.offsetN, aligned: alignedLabel(study.placement.headingDeg, snapTo()) }),
+          rotate: rotateBy,
+          setDeg: (d) => rotateBy(d - study.placement.headingDeg),
+          setPos: (e, n) => nudge(e - study.placement.offsetE, n - study.placement.offsetN),
+          extra: [
+            h(
+              'span',
+              { class: 'pstrip-g pstrip-pos' },
+              h('span', { class: 'pstrip-k' }, '見る'),
+              btn('真上', '真上から見る', () => {
+                const p = currentPlaced();
+                if (p) flyTop(scene, p);
+              }),
+              btn('斜め', '斜めから見る', () => {
+                const p = currentPlaced();
+                if (p) flyQuarter(scene, p);
+              }),
+            ),
+            bar.el,
+          ],
+        });
+        strip.el.classList.add('pstrip-stage');
+        refreshTools = () => strip.sync();
+        stage.append(strip.el, overlay.el);
+        showHandles();
         return;
       }
       const zone = h(

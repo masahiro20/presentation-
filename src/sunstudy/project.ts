@@ -16,7 +16,7 @@ import { download, toast } from '../app/dom';
 import { base64ToArrayBuffer, importModelFile } from './importModel';
 import { sanitizeGlassOverrides } from './glass';
 import { resetPlaced } from './building';
-import { emit, normalizeHideInfo, plannedToNeighbor, study } from './state';
+import { emit, normalizeHideInfo, placeHistory, plannedToNeighbor, study } from './state';
 import { PLANNED_DEFAULT_LABEL, clampHouse, syncPlannedHouse } from '../sun/plannedHouse';
 import { QUANTIZE_LIMIT_M, dequantizeMesh, quantizeMesh } from '../sun/plateau';
 import type { PlateauAttrs, PlateauDatasetInfo } from '../sun/plateau';
@@ -584,6 +584,8 @@ export async function applyProject(p: ProjectJson): Promise<void> {
   }
 
   for (const ev of ['frame', 'site', 'model', 'placement', 'neighbors', 'project', 'env']) emit(ev);
+  // 前の案件の操作には戻せない
+  placeHistory.clear();
   // 測定点（解析結果込み）は配置・周辺環境のイベントの後で入れる。
   // 注意: その後に「建設地」で周辺環境を再取得すると（地形が変わるので）結果は捨てられる（loadEnvironment の 'frame'）
   study.points = points;

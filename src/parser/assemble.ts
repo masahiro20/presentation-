@@ -43,7 +43,7 @@ import { cornerSquares, detectStairs, stairEntryFromArrow,
 import { inferNamelessRoom, doorSwingFor, isCirculation, mustSeparate, ROOM_KNOWLEDGE } from './roomKnowledge';
 import { guessScanRooms, roomPaint, type ScanColor } from './scanColors';
 import { splitEntranceFloor } from './entranceFloor';
-import { detectSite, translateSite, nearestSide, SIDES } from './site';
+import { detectSite, translateSite, nearestSide, SIDES, keepOwnSiteMarks } from './site';
 import { detectSymbols, dashedOutlines, dashedCarSymbols, symbolsToItems, detectNotes } from './symbols';
 import { memoHintKind, readContextItems } from './context';
 import { northCandidates, pickNorth } from './north';
@@ -5190,28 +5190,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
     p.siteSegs = p.siteSegs.filter((s) => !(inOther(s.a) && inOther(s.b)));
     p.siteTexts = p.siteTexts.filter((t) => !inOther(t));
   }
-  // 階ごとに敷地の線を描いてある図面（1 階・2 階・3 階の図のそれぞれに道路境界線・隣地境界線）: 別の階の図に近い線と文字は、
-  // その図の敷地線。混ぜると、隣の図の「道路境界線」を横の道路と読み、敷地が図 3 つ分の幅になって捨てられていた。
-  // 根拠: この図にも隣の図にも、境界線の文字が 3 方以上に付いている（敷地の線がひと回りずつ描いてある）。
-  // 1 つの敷地の線の中に 1 階と 2 階の図を並べた図面（文字は敷地のまわりに 1 組だけ）では、何もしない。
-  // 近さは図の外形までの距離（中にあれば 0）。この図のほうが近いか同じものだけ残す
-  if (!(globalThis as { __NO_SITE_OWN?: boolean }).__NO_SITE_OWN) {
-    const dTo = (b: BBox, q: Vec2) => Math.hypot(Math.max(b.minX - q.x, 0, q.x - b.maxX), Math.max(b.minY - q.y, 0, q.y - b.maxY));
-    const pick: { p: (typeof plans)[number]; mine: (q: Vec2) => boolean }[] = [];
-    for (const p of plans) {
-      const others = plans.filter((q) => q !== p && q.pageIndex === p.pageIndex);
-      if (!others.length) continue;
-      const owner = (q: Vec2) => [p, ...others].reduce((best, o) => (dTo(o.bbox, q) < dTo(best.bbox, q) ? o : best), p);
-      const labels = new Map<string, MmText>();
-      for (const o of [p, ...others]) for (const t of o.siteTexts) if (/道路境界|隣地境界|敷地境界/.test(normalizeText(t.str))) labels.set(`${Math.round(t.x)},${Math.round(t.y)}`, t);
-      const sidesOf = (o: (typeof plans)[number]) => new Set([...labels.values()].filter((t) => owner(t) === o).map((t) => nearestSide({ x: t.x - (o.bbox.minX + o.bbox.maxX) / 2, y: t.y - (o.bbox.minY + o.bbox.maxY) / 2 }))).size;
-      if (sidesOf(p) >= 3 && others.some((o) => sidesOf(o) >= 3)) pick.push({ p, mine: (q) => owner(q) === p });
-    }
-    for (const { p, mine } of pick) {
-      p.siteSegs = p.siteSegs.filter((s) => mine({ x: (s.a.x + s.b.x) / 2, y: (s.a.y + s.b.y) / 2 }));
-      p.siteTexts = p.siteTexts.filter((t) => mine(t));
-    }
-  }
+  keepOwnSiteMarks(plans);
   // どの図にも入らなかった壁片を、近くの図に預ける（上の階を受ける袖壁・控え壁の候補。重ね位置が決まってから採る）
   for (const [pi, all] of pageWallsOf) for (const [pl, st] of collectStrayWalls(all, plans.filter((p) => p.pageIndex === pi))) pl.strayWalls = st;
   return plans;

@@ -43,7 +43,7 @@ const read = (pg: PageMm): Floor => {
 const boxOf = (s: Stair) => [s.minX, s.minY, s.maxX, s.maxY].map((v) => Math.round((v - O) / 10) * 10);
 
 const g = globalThis as Record<string, unknown>;
-const SWITCHES = ['__NO_TREAD_GAP_JOIN', '__NO_WEAK_TWIN_RUNS', '__NO_STAIR_FILL_ROOM', '__NO_STAIR_FILL_TREADS', '__NO_STAIR_FILL_RANGE', '__NO_CORNER_JOIN_FILLED'];
+const SWITCHES = ['__NO_TREAD_GAP_JOIN', '__NO_WEAK_TWIN_RUNS', '__NO_STAIR_FILL_ROOM', '__NO_STAIR_FILL_TREADS', '__NO_STAIR_FILL_RANGE', '__NO_CORNER_JOIN_FILLED', '__NO_L_STAIR_LEGS'];
 afterEach(() => {
   for (const k of SWITCHES) delete g[k];
 });
@@ -178,5 +178,32 @@ describe('かね折れ階段: 下の階の図で角の升まで塗ってある�
     joinCornerStairs(floors, []);
     expect(floors[0].stairs[0].kind).toBe('u');
     expect(floors[1].stairs[0].kind).toBe('straight');
+  });
+});
+
+describe('かね折れ階段: 片方の列と残りの 1/4 が吹抜の区画に入っているとき、ホールに入っている列だけを「階段」として切り出す', () => {
+  // 西の壁に沿って北へ昇る列（ホールとつながっている）。北の列と残りの 1/4 は壁で仕切られた「吹抜」
+  const house = () => {
+    const strokes: Seg[] = [];
+    for (let k = 1; k <= 7; k++) strokes.push(stroke(53, 910 + 227.5 * k, 857, 910 + 227.5 * k));
+    for (let k = 1; k <= 3; k++) strokes.push(stroke(910 + 227.5 * k, 53, 910 + 227.5 * k, 857));
+    const pg = page([...outer(), wallPoly(1820, 0, 1820, 2730), wallPoly(910, 0, 910, 2730), wallPoly(910, 2730, 1820, 2730)], [], strokes, [text('ホール', 4600, 3200), text('吹抜', 1365, 1800, 200)]);
+    const f = buildFloor(detectPlans([pg], [])[0], 1, 0, []);
+    // 上下の階の図をまとめたあとの形（joinCornerStairs の結果）を入れる
+    f.stairs = [{ id: 'F1-S1', minX: O, minY: O, maxX: O + 1820, maxY: O + 2730, kind: 'l', entry: 's', turn: 'right', goesUp: true } as Stair];
+    splitStairRooms(f);
+    return f;
+  };
+  it('「階段」の区画が 1 列ぶん（約 1.6 帖）でき、吹抜はそのまま', () => {
+    const f = house();
+    const st = f.rooms.find((r) => r.type === 'stairs');
+    expect(st).toBeTruthy();
+    expect(st!.area / 1.62).toBeGreaterThan(1.2);
+    expect(st!.area / 1.62).toBeLessThan(2.0);
+    expect(f.rooms.some((r) => r.type === 'void')).toBe(true);
+  });
+  it('切り替え __NO_L_STAIR_LEGS を入れると、外接四角の半分がホールに無いので切り出せない', () => {
+    g.__NO_L_STAIR_LEGS = true;
+    expect(house().rooms.some((r) => r.type === 'stairs')).toBe(false);
   });
 });

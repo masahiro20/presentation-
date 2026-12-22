@@ -186,6 +186,8 @@ interface RoomCtx {
   low?: Partial<Record<Side, [number, number][]>>;
   /** 壁の無い区間（L 字の部屋の続き・間仕切りの無い境）: 壁付けの家具は、壁のある所を先に探す */
   open?: Partial<Record<Side, [number, number][]>>;
+  /** 通り口（戸・引戸・開口）の区間: 自動のキッチンは、戸に掛からない区間に収める */
+  doors?: Partial<Record<Side, [number, number][]>>;
   windows: Record<Side, number>;
   lights: LightPoint[];
   room: Room;
@@ -511,8 +513,18 @@ export function buildFurniture(
         }
         // 図面の記号の位置が、部屋の外（外壁の芯・隣の部屋）や先に置いた家具の上にあれば、50cm までずらして収める。
         // 収まらない食卓・ソファ・小物は、記号の読み違いとして置かず、自動の配置に任せる（第 4 部 種類 10。戸の前は図面どおり）
-        const fits = fitNear(it, roomEnv, { along: [1, 0], inward: [0, 1], max: 0.5, doors: false, free: true });
-        if (!fits && PLAN_DROP_KINDS.has(it.kind)) continue;
+        // 設備・造作・ベッドは 30cm まで（壁の芯の上に読めた物を、壁の面まで戻す程度）。収まらなければ図面の位置のまま。
+        // 壁掛けのテレビは図面の壁の線から読んでいるので動かさない（階段の横の壁など、部屋の外形の外にあることがある）
+        if (it.kind !== 'tv') {
+          const drop = PLAN_DROP_KINDS.has(it.kind);
+          const x0 = it.x, y0 = it.y;
+          const fits = fitNear(it, roomEnv, { along: [1, 0], inward: [0, 1], max: drop ? 0.5 : 0.3, doors: false, free: true });
+          if (!fits && drop) continue;
+          if (!fits) {
+            it.x = x0;
+            it.y = y0;
+          }
+        }
         emitItem(it, roomEnv);
         ctx.has.add(it.kind);
         if (it.kind === 'kitchen') ctx.planKitchen = it;
@@ -713,7 +725,7 @@ const planOrder = (k: FurnitureKind) => {
   return i < 0 ? PLAN_ORDER.length : i;
 };
 /** 図面の記号の位置に収まらなければ置かない物（自動の配置が代わりに置く） */
-const PLAN_DROP_KINDS = new Set<FurnitureKind>(['dining', 'sofa', 'tv', 'coffeeTable', 'chair', 'nightstand', 'cabinet', 'bookshelf', 'lowTable', 'desk']);
+const PLAN_DROP_KINDS = new Set<FurnitureKind>(['dining', 'sofa', 'coffeeTable', 'chair', 'nightstand', 'cabinet', 'bookshelf', 'lowTable', 'desk']);
 
 /** 階ごとの洗面台・洗濯機を置く部屋（自動）。図面に描いてあれば自動では足さない */
 interface WashPlan {
@@ -1058,7 +1070,7 @@ export function planFurniture(model: BuildingModel): Map<number, PlanItem[]> {
 function collectBlocked(ctx: RoomCtx, f: Floor, inner: Rect) {
   const tol = 400; // mm
   /** 壁の上の区間 p0–p1 を、部屋の辺ごとの「家具を付けられない区間」に入れる。win = 窓としての重み（0 = 窓でない） */
-  const span = (p0: Vec2, p1: Vec2, blocks: boolean, extra: number, win: number, low = false) => {
+  const span = (p0: Vec2, p1: Vec2, blocks: boolean, extra: number, win: number, low = false, door = false) => {
     const dx = Math.abs(p1.x - p0.x);
     const dy = Math.abs(p1.y - p0.y);
     const L = Math.hypot(dx, dy) || 1;
@@ -1071,6 +1083,7 @@ function collectBlocked(ctx: RoomCtx, f: Floor, inner: Rect) {
       const b = (p1.x * MM - fr.origin.x) * fr.along.x;
       if (blocks) ctx.blocked[side].push([Math.min(a, b) - extra, Math.max(a, b) + extra]);
       if (low) ((ctx.low ??= {})[side] ??= []).push([Math.min(a, b), Math.max(a, b)]);
+      if (door) ((ctx.doors ??= {})[side] ??= []).push([Math.min(a, b), Math.max(a, b)]);
       if (win) ctx.windows[side] += Math.abs(b - a) * win;
     };
     const addV = (side: Side, x: number) => {
@@ -1080,6 +1093,7 @@ function collectBlocked(ctx: RoomCtx, f: Floor, inner: Rect) {
       const b = (p1.y * MM - fr.origin.z) * fr.along.z;
       if (blocks) ctx.blocked[side].push([Math.min(a, b) - extra, Math.max(a, b) + extra]);
       if (low) ((ctx.low ??= {})[side] ??= []).push([Math.min(a, b), Math.max(a, b)]);
+      if (door) ((ctx.doors ??= {})[side] ??= []).push([Math.min(a, b), Math.max(a, b)]);
       if (win) ctx.windows[side] += Math.abs(b - a) * win;
     };
     const within = (v: number, a: number, b: number) => v > a - 200 && v < b + 200;
@@ -1102,7 +1116,7 @@ function collectBlocked(ctx: RoomCtx, f: Floor, inner: Rect) {
     const p1 = { x: w.a.x + ux * o.t1, y: w.a.y + uy * o.t1 };
     // 低い窓（腰高 > 1.1m）は家具の妨げにならない
     const blocks = !(o.kind === 'window' && o.sill >= 1100);
-    span(p0, p1, blocks, o.kind === 'door' ? 0.1 : 0.05, o.kind === 'window' && !o.interior ? (o.windowStyle === 'hakidashi' ? 2 : 1) : 0);
+    span(p0, p1, blocks, o.kind === 'door' ? 0.1 : 0.05, o.kind === 'window' && !o.interior ? (o.windowStyle === 'hakidashi' ? 2 : 1) : 0, false, o.kind === 'door' || o.kind === 'sliding' || o.kind === 'open');
   }
   // 腰壁・手すり壁（天端が 1.5m 未満の壁）: 壁掛けのテレビや背の高い家具を付けると壁の上にはみ出すので、開口と同じに避ける
   for (const w of f.walls) {
@@ -2121,6 +2135,7 @@ function layoutLivingFree(ctx: RoomCtx, f: Floor): boolean {
     const r = it.rot / DEG;
     return { x: it.x - Math.sin(r) * 250, y: it.y + Math.cos(r) * 250 };
   });
+  const plants = (f.planItems ?? []).filter((it) => it.kind === 'plant' && it.roomId === ctx.room.id);
   type Cand = { px: number; py: number; ax: number; ay: number; nx: number; ny: number; d: number; score: number; fixed: boolean };
   const cands: Cand[] = [];
   const SOFA_W = 2.1;
@@ -2206,6 +2221,8 @@ function layoutLivingFree(ctx: RoomCtx, f: Floor): boolean {
             const tvIt: FurnitureItem = { id: '?', kind: 'tv', x: Math.round(px), y: Math.round(py), rot: Math.round(Math.atan2(ay, ax) * DEG), roomId: ctx.room.id, w: 1.8 };
             const tr = faultsAt(tvIt, env);
             if (tr && !faultsOk(tr)) continue;
+            // 図面の植物の記号のある所にはテレビを付けない（枝ものが画面の前に立つ）
+            if (plants.some((k) => Math.abs((k.x - px) * ux + (k.y - py) * uy) < 1150 && Math.abs((k.x - px) * nx + (k.y - py) * ny) < 800)) continue;
             tryAt(px, py, ax, ay, nx, ny, false);
           }
         }
@@ -2283,7 +2300,21 @@ function layoutLDKMain(ctx: RoomCtx, model: BuildingModel, f: Floor) {
   // （DK = 食堂とキッチンの部屋も、キッチンのある部屋に数える）
   const isDK = (r: Room) => r.type === 'dining' && /K|キッチン|台所/i.test(r.name.normalize('NFKC'));
   const kitchenElsewhere = ctx.room.type !== 'ldk' && ctx.room.type !== 'kitchen' && model.floors.some((fl) => fl.rooms.some((r) => r !== ctx.room && (r.type === 'ldk' || r.type === 'kitchen' || isDK(r))));
-  if (!ctx.has.has('kitchen') && !kitchenElsewhere) place('kitchen', kf, 0, 0, ctx.env, { len: +klen.toFixed(2) });
+  if (!ctx.has.has('kitchen') && !kitchenElsewhere) {
+    // キッチンの壁に戸（通り口）があれば、戸に掛からない一番長い区間に収める（2.4m 以上あるとき）。
+    // 以前は壁の端から端まで置き、隣の部屋からの引戸の前をキッチンがふさいでいた（第 4 部 種類 10）
+    let ku = 0;
+    let kl = klen;
+    const doors = off('KITCHEN_DOOR') ? [] : (ctx.doors?.[kSide] ?? []);
+    if (doors.length) {
+      const free = subtractIntervals([-klen / 2, klen / 2], mergeIntervals(doors.map(([p, q]) => [p - 0.1, q + 0.1] as [number, number]), 0)).sort((p, q) => q[1] - q[0] - (p[1] - p[0]))[0];
+      if (free && free[1] - free[0] >= 2.4) {
+        ku = (free[0] + free[1]) / 2;
+        kl = free[1] - free[0];
+      }
+    }
+    place('kitchen', kf, ku, 0, ctx.env, { len: +kl.toFixed(2) });
+  }
   // ダイニング（LDK のリビング側の区画には、キッチン側に食卓があるので置かない）
   // 居間だけの部屋（リビング・セカンドリビング・多目的室）も、家に LDK・DK があれば食卓は置かない: 食卓と椅子 4 脚が、
   // 用途の違う 6 帖の部屋ごとに並んでいた（第 4 部 種類 10）。居間の家具は layoutLivingFree が置く
@@ -2301,7 +2332,30 @@ function layoutLDKMain(ctx: RoomCtx, model: BuildingModel, f: Floor) {
     else {
       // 離して置く。キッチンの無い浅い部屋（奥行 4.3m 未満の居間・食堂）では、食卓が奥の壁の向こう（隣の部屋）へ出ないよう手前に寄せる
       const dv = kit ? kDepth + dDepth / 2 : Math.min(kDepth + dDepth / 2, Math.max(1.0, total - 1.0));
+      const s0 = snapOf(ctx.env);
+      const seq0 = itemSeq;
       place('dining', kf, 0, dv, ctx.env);
+      // 収まる所を探して 3m まで動くので、図面のソファの背と壁の間に椅子ごと押し込むことがあった（椅子を引けない）。
+      // 椅子の出（450）と引く余地（300）が図面のソファに掛かるなら取り消す。置き直す根拠が無いので食卓なし（第 4 部 種類 10）
+      const dn = currentItems?.[currentItems.length - 1];
+      if (!off('DINING_SOFA_GAP') && dn?.kind === 'dining' && currentItems!.length > s0.items) {
+        const box = (it: FurnitureItem, pad: number) => {
+          const dm = furnitureDims(it);
+          const r = it.rot / DEG;
+          const ax = Math.cos(r), ay = Math.sin(r), ix = -Math.sin(r), iy = Math.cos(r);
+          const pts = [[-dm.w / 2, dm.v0 - pad], [dm.w / 2, dm.v0 - pad], [dm.w / 2, dm.v0 + dm.d + pad], [-dm.w / 2, dm.v0 + dm.d + pad]].map(([u, v]) => [it.x + (ax * u + ix * v) * 1000, it.y + (ay * u + iy * v) * 1000]);
+          return { x0: Math.min(...pts.map((q) => q[0])), x1: Math.max(...pts.map((q) => q[0])), y0: Math.min(...pts.map((q) => q[1])), y1: Math.max(...pts.map((q) => q[1])) };
+        };
+        const a = box(dn, 0.3);
+        const hit = (ctx.planSofas ?? []).some((sf) => {
+          const b = box(sf, 0);
+          return Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 50 && Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > 50;
+        });
+        if (hit) {
+          restoreTo(ctx.env, s0);
+          itemSeq = seq0;
+        }
+      }
     }
   }
   if (joinedFar != null) livStartPlan = Math.max(livStartPlan ?? 0, joinedFar + 0.8);
@@ -2873,13 +2927,31 @@ function layoutBath(ctx: RoomCtx) {
     const { len } = sideFrame(ctx, sd);
     return { len: +Math.min(len - 0.05, 1.6).toFixed(2) };
   };
-  const s = off('BATH_DOOR') || fitsAt('bath', sideFrame(ctx, pref).f, 0, 0, ctx.env, tub(pref)) || !fitsAt('bath', sideFrame(ctx, opposite[pref]).f, 0, 0, ctx.env, tub(opposite[pref])) ? pref : opposite[pref];
+  // 向かいの長辺も戸の前なら、短辺（戸の向かいの壁）も試す
+  const others = (['n', 's', 'e', 'w'] as Side[]).filter((sd) => sd !== pref && sd !== opposite[pref] && sideFrame(ctx, sd).len >= 1.4);
+  const s = off('BATH_DOOR') ? pref : ([pref, opposite[pref], ...others].find((sd) => fitsAt('bath', sideFrame(ctx, sd).f, 0, 0, ctx.env, tub(sd))) ?? pref);
   const { f } = sideFrame(ctx, s);
   if (!ctx.has.has('bath')) place('bath', f, 0, 0, ctx.env, tub(s));
   // 水栓・鏡
+  // 浴槽の向かいの壁。そこが戸・窓なら、開口の無い隣の壁の、浴槽から離れた側へ（鏡が戸の上に掛かっていた）
   const o = opposite[s];
-  const { f: of } = sideFrame(ctx, o);
-  place('mirror', of, 0.3, 0, ctx.env);
+  const mirrorAt = (sd: Side): number | null => {
+    const { f: mf, len } = sideFrame(ctx, sd);
+    if (sd === o) return isFree(ctx, sd, 0.3 - 0.3, 0.3 + 0.3) ? 0.3 : isFree(ctx, sd, -0.6, 0) ? -0.3 : null;
+    // 隣の壁: 浴槽（奥行 0.8）の先の区間で、開口の無い所
+    const sf = sideFrame(ctx, s).f;
+    for (let u = -len / 2 + 0.3; u <= len / 2 - 0.3; u += 0.1) {
+      const v = mf.point(u, 0, 0).sub(sf.origin).dot(sf.inward);
+      if (v > 1.0 && isFree(ctx, sd, u - 0.3, u + 0.3)) return u;
+    }
+    return null;
+  };
+  for (const sd of off('BATH_DOOR') ? [o] : [o, ...(['n', 's', 'e', 'w'] as Side[]).filter((x) => x !== s && x !== o)]) {
+    const u = off('BATH_DOOR') ? 0.3 : mirrorAt(sd);
+    if (u == null) continue;
+    place('mirror', sideFrame(ctx, sd).f, u, 0, ctx.env);
+    break;
+  }
 }
 
 function layoutWash(ctx: RoomCtx) {

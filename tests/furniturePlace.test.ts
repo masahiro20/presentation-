@@ -9,7 +9,7 @@ import type { BuildingModel, Floor, FurnitureItem, Opening, Room, Vec2, Wall } f
 
 setModelsAvailable(false);
 const g = globalThis as Record<string, unknown>;
-const FLAGS = ['FURN_FIT', 'WASH_DEDUP', 'SMALL_WASHITSU', 'BATH_DOOR', 'KITCHEN_SIDE_NEAR', 'EV_CAR', 'FURN_LOOK', 'LIVING_FREE', 'LIVING_SIDE_TABLE', 'SECOND_LIVING', 'BED_CORNER', 'BED_NO_CHEST'];
+const FLAGS = ['FURN_FIT', 'WASH_DEDUP', 'SMALL_WASHITSU', 'BATH_DOOR', 'KITCHEN_SIDE_NEAR', 'EV_CAR', 'FURN_LOOK', 'LIVING_FREE', 'LIVING_SIDE_TABLE', 'SECOND_LIVING', 'BED_CORNER', 'BED_NO_CHEST', 'KITCHEN_DOOR', 'DINING_SOFA_GAP'];
 afterEach(() => {
   for (const k of FLAGS) delete g[`__NO_${k}`];
 });
@@ -340,5 +340,84 @@ describe('寝室', () => {
   it('決まりを切ると、向かいの壁にチェスト（以前の形）', () => {
     g.__NO_BED_NO_CHEST = true;
     expect(itemsOf(main()).map((i) => i.kind)).toContain('cabinet');
+  });
+});
+
+describe('自動のキッチンで、隣の部屋からの戸をふさがない', () => {
+  // LDK 7,280 × 4,550。キッチンの付く西の壁の北寄りに引戸
+  const m = () =>
+    house(
+      floor(1, [room('l', 'ＬＤＫ', 'ldk', rect(0, 0, 7280, 4550))], box('l', 0, 0, 7280, 4550), [
+        { id: 'd', wallId: 'lw', kind: 'sliding', t0: 3400, t1: 4300, sill: 0, height: 2000 } as Opening,
+      ]),
+    );
+  it('キッチンは戸に掛からない区間に収める', () => {
+    expect(itemsOf(m()).some((i) => i.kind === 'kitchen')).toBe(true);
+    expect(faultsOf(m()).filter((x) => x.itemKind === 'kitchen')).toEqual([]);
+  });
+  it('決まりを切ると、キッチンが戸の前に来る（以前の形）', () => {
+    g.__NO_KITCHEN_DOOR = true;
+    expect(faultsOf(m()).some((x) => x.itemKind === 'kitchen' && x.kind === 'door')).toBe(true);
+  });
+});
+
+describe('図面の食卓が収まらない LDK で、置き直した食卓を図面のソファに押し付けない', () => {
+  // LDK 6,370 × 5,460。図面のキッチン（Ⅱ型）が東の壁、図面の食卓がキッチンに食い込む（落ちる）、図面のソファが西寄りで東向き
+  const m = () =>
+    house(
+      floor(1, [room('l', 'ＬＤＫ', 'ldk', rect(0, 0, 6370, 5460))], box('l', 0, 0, 6370, 5460), [], [
+        { id: 'pk', kind: 'kitchen', x: 6264, y: 3378, rot: 90, roomId: 'l', len: 3.23, kitchenType: 'two', fridge: 'none', d: 2.1 },
+        { id: 'pd', kind: 'dining', x: 6370, y: 2061, rot: 90, roomId: 'l', w: 1.4 },
+        { id: 'ps', kind: 'sofa', x: 1964, y: 3384, rot: 270, roomId: 'l', w: 1.91 },
+      ]),
+    );
+  // 食卓の椅子の側（天板から 450 + 300）が、ソファの外形に掛かるか
+  const crowd = (its: FurnitureItem[]) => {
+    const d = its.find((i) => i.kind === 'dining');
+    const sf = its.find((i) => i.kind === 'sofa')!;
+    if (!d) return false;
+    const pad = { ...d, w: (furnitureDims(d).w ?? 1.8) + 0 };
+    const a = itemCorners(pad, (it) => ({ ...furnitureDims(it), d: furnitureDims(it).d + 0.6, v0: furnitureDims(it).v0 - 0.3 }));
+    return overlapArea(a, itemCorners(sf, furnitureDims)) / 1e6 > 0.02;
+  };
+  it('ソファのすぐ脇（椅子を引けない所）に食卓を置かない', () => {
+    expect(crowd(itemsOf(m()))).toBe(false);
+  });
+  it('決まりを切ると、ソファの背と壁の間に食卓が入る（以前の形）', () => {
+    g.__NO_DINING_SOFA_GAP = true;
+    expect(crowd(itemsOf(m()))).toBe(true);
+  });
+});
+
+describe('図面の壁掛けテレビは、部屋の外形の外（階段の横の壁など）にあっても落とさない', () => {
+  const m = () =>
+    house(
+      floor(1, [room('l', 'ＬＤＫ', 'ldk', rect(0, 0, 7280, 4550))], box('l', 0, 0, 7280, 4550), [], [{ id: 'pt', kind: 'tv', x: 3000, y: -900, rot: 0, roomId: 'l', w: 1.8 }]),
+    );
+  it('図面の位置のまま置く', () => {
+    const t = itemsOf(m()).find((i) => i.id === 'pt');
+    expect(t && [t.x, t.y]).toEqual([3000, -900]);
+  });
+});
+
+describe('浴室の鏡と浴槽', () => {
+  // 1,820 × 1,820。西の壁の真ん中に戸。浴槽は戸の向かい（東）の壁へ、鏡は戸の上に掛けない
+  const m = () =>
+    house(
+      floor(1, [room('b', 'ＵＢ', 'bath', rect(0, 0, 1820, 1820))], box('b', 0, 0, 1820, 1820), [
+        { id: 'd', wallId: 'bw', kind: 'door', t0: 585, t1: 1235, sill: 0, height: 2000, swingSide: -1, hingeAtStart: true, leaf: 'fold' } as Opening,
+      ]),
+    );
+  it('浴槽は戸の前をふさがず、鏡は戸のある壁に付けない', () => {
+    expect(faultsOf(m()).filter((x) => x.itemKind === 'bath')).toEqual([]);
+    const mr = itemsOf(m()).find((i) => i.kind === 'mirror');
+    expect(mr).toBeTruthy();
+    expect(mr!.x).toBeGreaterThan(300);
+  });
+  it('決まりを切ると、浴槽が戸の前か、鏡が戸の壁（以前の形）', () => {
+    g.__NO_BATH_DOOR = true;
+    const bad = faultsOf(m()).some((x) => x.itemKind === 'bath' && x.kind === 'door');
+    const mr = itemsOf(m()).find((i) => i.kind === 'mirror');
+    expect(bad || (mr != null && mr.x < 300)).toBe(true);
   });
 });

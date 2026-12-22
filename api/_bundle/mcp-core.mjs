@@ -46720,13 +46720,22 @@ function buildFurniture(model, opts = {}) {
 					ctx.has.add(it.kind);
 					continue;
 				}
-				if (!fitNear(it, roomEnv, {
-					along: [1, 0],
-					inward: [0, 1],
-					max: .5,
-					doors: false,
-					free: true
-				}) && PLAN_DROP_KINDS.has(it.kind)) continue;
+				if (it.kind !== "tv") {
+					const drop = PLAN_DROP_KINDS.has(it.kind);
+					const x0 = it.x, y0 = it.y;
+					const fits = fitNear(it, roomEnv, {
+						along: [1, 0],
+						inward: [0, 1],
+						max: drop ? .5 : .3,
+						doors: false,
+						free: true
+					});
+					if (!fits && drop) continue;
+					if (!fits) {
+						it.x = x0;
+						it.y = y0;
+					}
+				}
 				emitItem(it, roomEnv);
 				ctx.has.add(it.kind);
 				if (it.kind === "kitchen") ctx.planKitchen = it;
@@ -46989,7 +46998,6 @@ var planOrder = (k) => {
 var PLAN_DROP_KINDS = /* @__PURE__ */ new Set([
 	"dining",
 	"sofa",
-	"tv",
 	"coffeeTable",
 	"chair",
 	"nightstand",
@@ -47429,7 +47437,7 @@ function planFurniture(model) {
 function collectBlocked(ctx, f, inner) {
 	const tol = 400;
 	/** 壁の上の区間 p0–p1 を、部屋の辺ごとの「家具を付けられない区間」に入れる。win = 窓としての重み（0 = 窓でない） */
-	const span = (p0, p1, blocks, extra, win, low = false) => {
+	const span = (p0, p1, blocks, extra, win, low = false, door = false) => {
 		const dx = Math.abs(p1.x - p0.x);
 		const dy = Math.abs(p1.y - p0.y);
 		const L = Math.hypot(dx, dy) || 1;
@@ -47442,6 +47450,7 @@ function collectBlocked(ctx, f, inner) {
 			const b = (p1.x * MM$1 - fr.origin.x) * fr.along.x;
 			if (blocks) ctx.blocked[side].push([Math.min(a, b) - extra, Math.max(a, b) + extra]);
 			if (low) ((ctx.low ??= {})[side] ??= []).push([Math.min(a, b), Math.max(a, b)]);
+			if (door) ((ctx.doors ??= {})[side] ??= []).push([Math.min(a, b), Math.max(a, b)]);
 			if (win) ctx.windows[side] += Math.abs(b - a) * win;
 		};
 		const addV = (side, x) => {
@@ -47451,6 +47460,7 @@ function collectBlocked(ctx, f, inner) {
 			const b = (p1.y * MM$1 - fr.origin.z) * fr.along.z;
 			if (blocks) ctx.blocked[side].push([Math.min(a, b) - extra, Math.max(a, b) + extra]);
 			if (low) ((ctx.low ??= {})[side] ??= []).push([Math.min(a, b), Math.max(a, b)]);
+			if (door) ((ctx.doors ??= {})[side] ??= []).push([Math.min(a, b), Math.max(a, b)]);
 			if (win) ctx.windows[side] += Math.abs(b - a) * win;
 		};
 		const within = (v, a, b) => v > a - 200 && v < b + 200;
@@ -47475,7 +47485,7 @@ function collectBlocked(ctx, f, inner) {
 		}, {
 			x: w.a.x + ux * o.t1,
 			y: w.a.y + uy * o.t1
-		}, !(o.kind === "window" && o.sill >= 1100), o.kind === "door" ? .1 : .05, o.kind === "window" && !o.interior ? o.windowStyle === "hakidashi" ? 2 : 1 : 0);
+		}, !(o.kind === "window" && o.sill >= 1100), o.kind === "door" ? .1 : .05, o.kind === "window" && !o.interior ? o.windowStyle === "hakidashi" ? 2 : 1 : 0, false, o.kind === "door" || o.kind === "sliding" || o.kind === "open");
 	}
 	for (const w of f.walls) {
 		if (w.topMm == null || w.topMm >= 1500 || w.exterior) continue;
@@ -48579,6 +48589,7 @@ function layoutLivingFree(ctx, f) {
 			y: it.y + Math.cos(r) * 250
 		};
 	});
+	const plants = (f.planItems ?? []).filter((it) => it.kind === "plant" && it.roomId === ctx.room.id);
 	const cands = [];
 	const SOFA_W = 2.1;
 	/** テレビの位置 P（壁の面）・壁沿いの向き a・室内への向き n から、ソファの置ける距離を試す */
@@ -48699,6 +48710,7 @@ function layoutLivingFree(ctx, f) {
 					w: 1.8
 				}, env);
 				if (tr && !faultsOk(tr)) continue;
+				if (plants.some((k) => Math.abs((k.x - px) * ux + (k.y - py) * uy) < 1150 && Math.abs((k.x - px) * nx + (k.y - py) * ny) < 800)) continue;
 				tryAt(px, py, ax, ay, nx, ny, false);
 			}
 		}
@@ -48771,14 +48783,59 @@ function layoutLDKMain(ctx, model, f) {
 	if (!ctx.planKitchen && (klen < 1.8 || total < 2)) return;
 	const isDK = (r) => r.type === "dining" && /K|キッチン|台所/i.test(r.name.normalize("NFKC"));
 	const kitchenElsewhere = ctx.room.type !== "ldk" && ctx.room.type !== "kitchen" && model.floors.some((fl) => fl.rooms.some((r) => r !== ctx.room && (r.type === "ldk" || r.type === "kitchen" || isDK(r))));
-	if (!ctx.has.has("kitchen") && !kitchenElsewhere) place("kitchen", kf, 0, 0, ctx.env, { len: +klen.toFixed(2) });
+	if (!ctx.has.has("kitchen") && !kitchenElsewhere) {
+		let ku = 0;
+		let kl = klen;
+		const doors = off("KITCHEN_DOOR") ? [] : ctx.doors?.[kSide] ?? [];
+		if (doors.length) {
+			const free = subtractIntervals([-klen / 2, klen / 2], mergeIntervals(doors.map(([p, q]) => [p - .1, q + .1]), 0)).sort((p, q) => q[1] - q[0] - (p[1] - p[0]))[0];
+			if (free && free[1] - free[0] >= 2.4) {
+				ku = (free[0] + free[1]) / 2;
+				kl = free[1] - free[0];
+			}
+		}
+		place("kitchen", kf, ku, 0, ctx.env, { len: +kl.toFixed(2) });
+	}
 	const diningElsewhere = ctx.room.type === "living" && (/リビング側/.test(ctx.room.name) && f.rooms.some((r) => r !== ctx.room && r.type === "ldk") || !off("SECOND_LIVING") && model.floors.some((fl) => fl.rooms.some((r) => r !== ctx.room && (r.type === "ldk" || r.type === "dining"))));
 	let joinedFar = null;
 	if (!ctx.has.has("dining") && !diningElsewhere) {
 		const kit = ctx.planKitchen ?? currentItems?.find((it) => it.kind === "kitchen" && it.roomId === ctx.room.id);
 		const j = vocab.table !== "round" && kit && !globalThis.__NO_DINING_JOIN ? joinDining(ctx, f, kit, kf, hasLiving ? total - 2.4 - .8 : total) : null;
 		if (j) joinedFar = j.far;
-		else place("dining", kf, 0, kit ? kDepth + dDepth / 2 : Math.min(kDepth + dDepth / 2, Math.max(1, total - 1)), ctx.env);
+		else {
+			const dv = kit ? kDepth + dDepth / 2 : Math.min(kDepth + dDepth / 2, Math.max(1, total - 1));
+			const s0 = snapOf(ctx.env);
+			const seq0 = itemSeq;
+			place("dining", kf, 0, dv, ctx.env);
+			const dn = currentItems?.[currentItems.length - 1];
+			if (!off("DINING_SOFA_GAP") && dn?.kind === "dining" && currentItems.length > s0.items) {
+				const box = (it, pad) => {
+					const dm = furnitureDims(it);
+					const r = it.rot / DEG;
+					const ax = Math.cos(r), ay = Math.sin(r), ix = -Math.sin(r), iy = Math.cos(r);
+					const pts = [
+						[-dm.w / 2, dm.v0 - pad],
+						[dm.w / 2, dm.v0 - pad],
+						[dm.w / 2, dm.v0 + dm.d + pad],
+						[-dm.w / 2, dm.v0 + dm.d + pad]
+					].map(([u, v]) => [it.x + (ax * u + ix * v) * 1e3, it.y + (ay * u + iy * v) * 1e3]);
+					return {
+						x0: Math.min(...pts.map((q) => q[0])),
+						x1: Math.max(...pts.map((q) => q[0])),
+						y0: Math.min(...pts.map((q) => q[1])),
+						y1: Math.max(...pts.map((q) => q[1]))
+					};
+				};
+				const a = box(dn, .3);
+				if ((ctx.planSofas ?? []).some((sf) => {
+					const b = box(sf, 0);
+					return Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) > 50 && Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > 50;
+				})) {
+					restoreTo(ctx.env, s0);
+					itemSeq = seq0;
+				}
+			}
+		}
 	}
 	if (joinedFar != null) livStartPlan = Math.max(livStartPlan ?? 0, joinedFar + .8);
 	if (!hasLiving) return;
@@ -49359,12 +49416,38 @@ function layoutBath(ctx) {
 		const { len } = sideFrame(ctx, sd);
 		return { len: +Math.min(len - .05, 1.6).toFixed(2) };
 	};
-	const s = off("BATH_DOOR") || fitsAt("bath", sideFrame(ctx, pref).f, 0, 0, ctx.env, tub(pref)) || !fitsAt("bath", sideFrame(ctx, opposite[pref]).f, 0, 0, ctx.env, tub(opposite[pref])) ? pref : opposite[pref];
+	const others = [
+		"n",
+		"s",
+		"e",
+		"w"
+	].filter((sd) => sd !== pref && sd !== opposite[pref] && sideFrame(ctx, sd).len >= 1.4);
+	const s = off("BATH_DOOR") ? pref : [
+		pref,
+		opposite[pref],
+		...others
+	].find((sd) => fitsAt("bath", sideFrame(ctx, sd).f, 0, 0, ctx.env, tub(sd))) ?? pref;
 	const { f } = sideFrame(ctx, s);
 	if (!ctx.has.has("bath")) place("bath", f, 0, 0, ctx.env, tub(s));
 	const o = opposite[s];
-	const { f: of } = sideFrame(ctx, o);
-	place("mirror", of, .3, 0, ctx.env);
+	const mirrorAt = (sd) => {
+		const { f: mf, len } = sideFrame(ctx, sd);
+		if (sd === o) return isFree(ctx, sd, 0, .6) ? .3 : isFree(ctx, sd, -.6, 0) ? -.3 : null;
+		const sf = sideFrame(ctx, s).f;
+		for (let u = -len / 2 + .3; u <= len / 2 - .3; u += .1) if (mf.point(u, 0, 0).sub(sf.origin).dot(sf.inward) > 1 && isFree(ctx, sd, u - .3, u + .3)) return u;
+		return null;
+	};
+	for (const sd of off("BATH_DOOR") ? [o] : [o, ...[
+		"n",
+		"s",
+		"e",
+		"w"
+	].filter((x) => x !== s && x !== o)]) {
+		const u = off("BATH_DOOR") ? .3 : mirrorAt(sd);
+		if (u == null) continue;
+		place("mirror", sideFrame(ctx, sd).f, u, 0, ctx.env);
+		break;
+	}
 }
 function layoutWash(ctx) {
 	const order = [

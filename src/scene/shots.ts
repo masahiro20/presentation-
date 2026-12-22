@@ -106,12 +106,38 @@ function sunForView(pos: THREE.Vector3, target: THREE.Vector3, sideSign = -1, el
 }
 
 /**
+ * 食卓の天板に落ちた日が、カメラへ照り返して白く飛ぶか。天板（t.maxY = 天板の高さ。ワールド）の上の 9 点のうち、(1) 画面の中で (2) 太陽へ向かう線が窓を通り
+ * (3) 太陽とカメラの真ん中の向きが、ほぼ真上（32° 以内 = 塗装の木のつやで強く返る）の点があるとき。__NO_TABLE_GLARE で切る
+ */
+export function tableGlare(sun: THREE.Vector3, pos: THREE.Vector3, view: THREE.Vector3, t: Footprint, wins: Pick<WinInfo, 'center' | 'inward' | 'width'>[]): boolean {
+  if ((globalThis as { __NO_TABLE_GLARE?: boolean }).__NO_TABLE_GLARE) return false;
+  for (const i of [0.1, 0.5, 0.9])
+    for (const k of [0.1, 0.5, 0.9]) {
+      const p = new THREE.Vector3(t.minX + (t.maxX - t.minX) * i, t.maxY, t.minZ + (t.maxZ - t.minZ) * k);
+      const toCam = pos.clone().sub(p);
+      const flat = toCam.clone().setY(0);
+      if (flat.length() > 5 || flat.length() < 0.2 || -flat.normalize().dot(view) < 0.6) continue;
+      if (toCam.normalize().add(sun).normalize().y < Math.cos((32 * Math.PI) / 180)) continue;
+      for (const w of wins) {
+        // 太陽へ向かう線が窓の面を通る所（窓の幅の中・真ん中から上下 1.2m まで）
+        const den = -sun.dot(w.inward);
+        if (den < 0.1) continue;
+        const d = p.clone().sub(w.center).dot(w.inward) / den;
+        if (d <= 0) continue;
+        const q = p.clone().addScaledVector(sun, d).sub(w.center);
+        if (Math.abs(q.y) < 1.2 && Math.hypot(q.x, q.z) < Math.max(0.6, w.width / 2)) return true;
+      }
+    }
+  return false;
+}
+
+/**
  * 内観の日差しの向き。部屋の窓から、斜めに日が差し込む向きを選ぶ（床と壁に日なたの帯が落ち、庭の木の影がまだらに映る）。
  *  - 太陽が実際に通る方位（東〜南〜西）だけから選ぶ。北向きの窓しか無い部屋は null（直射は入らない。今の光のまま）
  *  - 窓に対して斜め（正面すぎず、壁に平行すぎず）、日なたがカメラの前に落ちる向きを優先する
  * @returns 太陽へ向かう単位ベクトル（setSunDirection に渡す向き）
  */
-function sunForInterior(pos: THREE.Vector3, target: THREE.Vector3, wins: WinInfo[], northAngleDeg: number): THREE.Vector3 | null {
+export function sunForInterior(pos: THREE.Vector3, target: THREE.Vector3, wins: WinInfo[], northAngleDeg: number, tables: Footprint[] = []): THREE.Vector3 | null {
   if (!wins.length) return null;
   const view = new THREE.Vector3().subVectors(target, pos).setY(0);
   if (view.lengthSq() < 1e-6) return null;
@@ -138,6 +164,8 @@ function sunForInterior(pos: THREE.Vector3, target: THREE.Vector3, wins: WinInfo
     }
     // 真南に近い（昼の高い日差しに近い）ほうを、わずかに優先
     score *= 1 - Math.abs(az - 180) / 600;
+    // 食卓の天板が日を照り返して真っ白に飛ぶ向きは、ほかに無いときだけ
+    if (tables.some((t) => tableGlare(sun, pos, view, t, wins))) score *= 0.3;
     if (score > 0 && (!best || score > best.score)) best = { dir: sun, score };
   }
   return best ? best.dir : null;
@@ -1793,12 +1821,14 @@ export function interiorShots(model: BuildingModel, meta: BuildingMeta, occupanc
     const ri = meta.rooms.find((r) => r.room.id === sh.roomId);
     if (!ri) continue;
     const wins = windowsOf(model, ri.floor.level, ri.room, ri.floorY);
+    // 食卓（高さ 0.6〜0.8m の木の天板で、大きさ 0.7m 以上）
+    const tables = (occupancy.get(ri.room.id) ?? []).filter((o) => /wood|table/i.test(o.key ?? '') && o.maxY > 0.6 && o.maxY < 0.8 && Math.min(o.maxX - o.minX, o.maxZ - o.minZ) >= 0.7).map((o) => ({ ...o, maxY: o.maxY + ri.floorY }));
     // 吹抜の下の部屋は、上の階の窓（ハイサイド）からも日が入る
     for (const v of meta.rooms) {
       if (v.room.type !== 'void' || v.floor.level !== ri.floor.level + 1 || !pointInPolygon({ x: v.center.x, y: v.center.z }, ri.poly)) continue;
       wins.push(...windowsOf(model, v.floor.level, v.room, v.floorY));
     }
-    sh.sunDir = sunForInterior(sh.view.pos, sh.view.target, wins, model.northAngleDeg ?? 0);
+    sh.sunDir = sunForInterior(sh.view.pos, sh.view.target, wins, model.northAngleDeg ?? 0, tables);
   }
   return shots;
 }

@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
 import { frameStats, frameStatsUnless, rateFrame, frameSubjects, furnClass, withBoxes, shotCost, resetShotCost, sureFailLimits, thinWindowShare, isBlankWallKey, topCutShare, type FrameBox, type FrameGoal, type FrameScene, type FrameStats, type RayFn } from '../src/scene/shotFrame';
-import { boxInFrame, interiorShots, furnitureOutsideRoom, heroScore, foregroundPenalty, bedroomSecondOk, closeUpPenalty, entryTallBonus, kitchenViewBonus, roomInView, ensembleBonus, pickLivingPair, tatamiOf, SECOND_MID_MIN, type LivingCand, type ShotPickProbe } from '../src/scene/shots';
+import { boxInFrame, interiorShots, furnitureOutsideRoom, heroScore, foregroundPenalty, bedroomSecondOk, closeUpPenalty, entryTallBonus, kitchenViewBonus, roomInView, sunForInterior, tableGlare, ensembleBonus, pickLivingPair, tatamiOf, SECOND_MID_MIN, type LivingCand, type ShotPickProbe } from '../src/scene/shots';
 import { keyedRay, shotRayParts } from '../src/scene/shotRay';
 import { buildBuilding } from '../src/scene/building';
 import { buildRoofs } from '../src/scene/roof';
@@ -1375,5 +1375,41 @@ describe('LDK の手前の大写しと、上の縁で切れる照明', () => {
     expect(roomInView(ctx, ent as never, at(-1))).toBeNull();
     g.__NO_ENTRY_BEYOND = true;
     expect(roomInView(ctx, ent as never, at(1))).toBeNull();
+  });
+});
+
+describe('内観の日差し: 食卓の天板を白く飛ばさない', () => {
+  const g = globalThis as { __NO_TABLE_GLARE?: boolean };
+  afterEach(() => {
+    delete g.__NO_TABLE_GLARE;
+  });
+  // 南（+z）に幅 1.7m の掃き出し窓。その手前に食卓。カメラは北から南を見る（窓の日が、天板でカメラへ照り返す）
+  const win = { center: new THREE.Vector3(3, 1.1, 6), width: 1.7, weight: 3.7, inward: new THREE.Vector3(0, 0, -1), sill: 0 };
+  const table: Footprint = { minX: 2, maxX: 4, minZ: 3.8, maxZ: 4.8, maxY: 0.72, baseY: 0.68, key: 'f.wood' };
+  const pos = new THREE.Vector3(3, 1.2, 2);
+  const view = new THREE.Vector3(0, 0, 1);
+  const el = (38 * Math.PI) / 180;
+  const sun = (deg: number) => new THREE.Vector3(Math.sin((deg * Math.PI) / 180) * Math.cos(el), Math.sin(el), Math.cos((deg * Math.PI) / 180) * Math.cos(el));
+
+  it('真正面の日は照り返す。横からの日・カメラの後ろの食卓・窓の日が届かない食卓は照り返さない', () => {
+    expect(tableGlare(sun(0), pos, view, table, [win])).toBe(true);
+    expect(tableGlare(sun(75), pos, view, table, [win])).toBe(false);
+    expect(tableGlare(sun(0), pos, view.clone().negate(), table, [win])).toBe(false);
+    expect(tableGlare(sun(0), pos, view, { ...table, minX: 5, maxX: 6 }, [win])).toBe(false);
+  });
+
+  it('食卓が照り返さない日の向きを選ぶ。切ると照り返す向きに戻る', () => {
+    // カメラが、斜め前の窓のほうを向く部屋。日も斜めに入るので、選んだ日の向きと視線がそろう
+    const from = new THREE.Vector3(0, 1.2, 0);
+    const w = { ...win, center: new THREE.Vector3(2.4, 1.1, 3.2) };
+    const to = w.center.clone();
+    const v = to.clone().sub(from).setY(0).normalize();
+    const t: Footprint = { ...table, minX: 0.6, maxX: 2.4, minZ: 1, maxZ: 2 };
+    const at = (tables: Footprint[]) => sunForInterior(from, to, [w], 0, tables)!;
+    const free = at([]);
+    expect(tableGlare(free, from, v, t, [w])).toBe(true);
+    expect(tableGlare(at([t]), from, v, t, [w])).toBe(false);
+    g.__NO_TABLE_GLARE = true;
+    expect(at([t]).distanceTo(free)).toBeLessThan(1e-9);
   });
 });

@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { FABRIC_COLORS, WOOD_TONES, roomFloorOffsetMm, type BuildingModel, type BuiltinVariant, type FabricColor, type Floor, type FurnitureItem, type FurnitureKind, type Vec2 } from '../core/types';
 import { distPointSegment, pointInPolygon } from '../core/geometry';
-import { BUILTIN_VARIANTS, FURNITURE_LABEL, KITCHEN_TYPES, SOFA_SHAPES, LEG_SIDES, WASH_STYLES, furnitureDims, furnitureItems } from '../scene/furniture';
+import { BUILTIN_VARIANTS, FURNITURE_LABEL, KITCHEN_TYPES, SOFA_SHAPES, LEG_SIDES, WASH_STYLES, clearDrawnKitchen, furnitureDims, furnitureItems } from '../scene/furniture';
 import { furnitureGaps, mmText } from '../core/dims';
 import { fitAlongWall, placeForMemo, relatedItem, viewpointFor } from '../core/memoPlace';
 import type { DimLine3D, Handle3D, Viewer } from '../scene/viewer';
@@ -499,11 +499,11 @@ export function createFurnitureTool(v: Viewer, host: HTMLElement, onModelEdited:
       );
       if (it.kind === 'kitchen') {
         box.append(
-          pick('キッチンの型', KITCHEN_TYPES, it.kitchenType ?? 'peninsula', (x, val) => (x.kitchenType = val)),
+          pick('キッチンの型', KITCHEN_TYPES, it.kitchenType ?? 'peninsula', (x, val) => { x.kitchenType = val; clearDrawnKitchen(x); }),
           pick('コンロの位置（部屋側から見て）', [['right', '右'], ['left', '左']], it.stoveSide ?? 'right', (x, val) => (x.stoveSide = val)),
           pick('冷蔵庫', [['right', '右端'], ['left', '左端'], ['none', '置かない']], it.fridge ?? 'right', (x, val) => (x.fridge = val)),
           pick('レンジフード', [['on', 'あり'], ['off', 'なし']], it.hood === false ? 'off' : 'on', (x, val) => (x.hood = val === 'on')),
-          num('長さ (m)', it.len ?? 3, 0.1, 1.5, 6, (x, val) => (x.len = val)),
+          num('長さ (m)', it.len ?? 3, 0.1, 1.5, 6, (x, val) => { x.len = val; clearDrawnKitchen(x); }),
         );
         if (it.kitchenType === 'l') box.append(num('袖の長さ (m)', it.d ?? 2.1, 0.1, 1.5, 2.8, (x, val) => (x.d = val)));
       }

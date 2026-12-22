@@ -39,7 +39,11 @@ import { guessScanRooms, roomPaint, type ScanColor } from './scanColors';
 import { splitEntranceFloor } from './entranceFloor';
 import { detectSite, translateSite, nearestSide, SIDES } from './site';
 import { detectSymbols, dashedOutlines, dashedCarSymbols, symbolsToItems, detectNotes } from './symbols';
-import { memoHintKind, readContextItems } from './context';
+import { findLoops, memoHintKind, readContextItems } from './context';
+import { readLineSofas } from './lineSofas';
+import { readKitchenIslands } from './kitchenIslands';
+import { readWetSymbols } from './wetSymbols';
+import { readChairDesks } from './chairDesks';
 import { northCandidates, pickNorth } from './north';
 import { withAreaLegendNames } from './areaLegend';
 import { senseFurniture } from './furnitureSense';
@@ -4413,8 +4417,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   // 木の色で塗られた四角 = 造作のカウンター・可動棚（図面の色が意味を持つ。大崎様邸のスタディコーナー・収納・シューズクローク）
   if (plan.joineryFills?.length && !(globalThis as { __NO_JOINERY_FILLS?: boolean }).__NO_JOINERY_FILLS) {
     const seatPts = (ctx?.candidates ?? []).filter((cd) => !cd.kind && cd.w >= 350 && cd.w <= 720 && cd.h >= 350 && cd.h <= 720 && Math.abs(cd.w - cd.h) <= 200).map((cd) => ({ x: cd.cx, y: cd.cy }));
-    const jn = readJoineryFills(plan.joineryFills, rooms, stairs, mergedItems, seatPts, level);
-    if (jn.items.length) {
+    const jn = readJoineryFills(plan.joineryFills, rooms, stairs, mergedItems, seatPts, level, uniqueSegs(plan.segs));
+    if (jn.items.length || jn.trace.length) {
       const drop = new Set([...jn.consumed, ...jn.replaced]);
       mergedItems = [...mergedItems.filter((it) => !drop.has(it.id)), ...jn.items];
       if (g.__ctxTrace) g.__ctxTrace.push(...jn.trace);
@@ -4449,7 +4453,38 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     // ×印の四角（洗濯機・乾燥機・冷蔵庫）を、部屋の名前とキッチンからの近さで読む。parser/xBoxes.ts
     const xb = readXBoxes(symbolsOut.filter((sy) => sy.kind === 'xbox').map((sy) => ({ cx: sy.x, cy: sy.y, w: sy.w, h: sy.h })), ctx.candidates, plan.segs, rooms, mergedItems, level);
     mergedItems = xb.items;
+    if (xb.notes?.length) {
+      notes.push(...xb.notes);
+      for (const n of xb.notes) warnings.push(`${level}階 ${n.text}`);
+    }
     if (g.__ctxTrace) g.__ctxTrace.push(...kt.trace, ...pb.trace, ...xb.trace);
+  }
+  // 水まわりの記号: タンクを別の四角で描いた便器、ユニットバスの中の浴槽、洗面ボウルを便器に読んだもの（parser/wetSymbols.ts）
+  if (ctx) {
+    const wet = readWetSymbols(segsU, rooms, ctx.candidates, mergedItems, level);
+    mergedItems = wet.items;
+    if (g.__ctxTrace) g.__ctxTrace.push(...wet.trace);
+  }
+  // 椅子の前の、まだ読めていない台（浅いカウンター・小さな机・3 辺＋壁で描いた台）。parser/chairDesks.ts
+  if (ctx) {
+    const cd = readChairDesks(segsU, rooms, ctx.candidates, mergedItems, level);
+    if (cd.items.length) mergedItems = [...mergedItems, ...cd.items];
+    if (g.__ctxTrace) g.__ctxTrace.push(...cd.trace);
+  }
+  // 壁付け I 型と読んだキッチンの前に、線で描いた島（シンクの台）があるとき → アイランド／Ⅱ型に読み直す（parser/kitchenIslands.ts）
+  if (ctx) {
+    const burners = findLoops(segsU, 120, 330, 200);
+    const isl = readKitchenIslands(segsU, rooms, ctx.candidates, mergedItems, burners, level);
+    mergedItems = isl.items;
+    if (g.__ctxTrace) g.__ctxTrace.push(...isl.trace);
+  }
+  // まっすぐな線だけで描いたソファ（L 字の外形＋背の帯、背と両肘のある長方形）と、そのまわり（ローテーブル・丸いテーブル・斜めの 1 人掛け）。
+  // parser/lineSofas.ts。壁掛けテレビ（ソファから見る壁）より先に読む
+  if (ctx) {
+    const rounds = findLoops(segsU, 550, 1300, 400).filter((lp) => lp.round >= 0.6).map((lp) => ({ x: (lp.minX + lp.maxX) / 2, y: (lp.minY + lp.maxY) / 2, d: Math.max(lp.maxX - lp.minX, lp.maxY - lp.minY) }));
+    const ls = readLineSofas(segsU, rooms, ctx.candidates, mergedItems, rounds, level);
+    if (ls.items.length || ls.drop.length) mergedItems = [...mergedItems.filter((it) => !ls.drop.includes(it.id)), ...ls.items];
+    if (g.__ctxTrace) g.__ctxTrace.push(...ls.trace);
   }
   // 壁に平行な細長い四角 = 壁掛けテレビ（斜めの壁でも。大崎様邸の LDK）
   if (!plan.scan && !plan.loose && !(globalThis as { __NO_WALL_TV?: boolean }).__NO_WALL_TV) {
@@ -4512,7 +4547,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       (globalThis as { __zoneTrace?: string[] }).__zoneTrace?.push(`L${level} 戸の無いポーチを外へ ${gone.area.toFixed(2)}㎡`);
     }
   }
-  if ((globalThis as any).__DBG_FURN) (globalThis as any).__DBG_FURN.push(structuredClone({ level, texts: plan.texts, items: mergedItems, candidates: ctx?.candidates ?? [], rooms, segs: segsU, symbols }));
+  if ((globalThis as any).__DBG_FURN) (globalThis as any).__DBG_FURN.push(structuredClone({ level, texts: plan.texts, items: mergedItems, candidates: ctx?.candidates ?? [], rooms, segs: segsU, arcs: plan.arcs, symbols }));
   const floorOut: Floor = {
     level,
     elevation: 0,

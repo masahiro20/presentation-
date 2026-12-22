@@ -562,5 +562,5 @@ function pickAerial(f: ExteriorFacts, road: THREE.Vector3, ent: BuildingMeta['en
     const s = green * Math.min(1, total / 6) + 0.6 * dir.dot(road) + 0.5 * e + 0.15 * Math.abs(Math.sin(2 * a));
     if (s > hit.s) hit = { dir, s, green: g };
   }
-  return { dir: hit.dir, caption: `上空から見た建物と敷地。屋根の形と、${hit.green > 3 ? '庭・駐車スペース・道路との' : '道路や敷地との'}位置関係を一目でご確認いただけます。` };
+  return { dir: hit.dir, caption: `上空から見た建物と敷地。屋根の形と、${hit.green > 8 && hit.green > 0.35 * total ? '庭・駐車スペース・道路との' : '道路や敷地との'}位置関係を一目でご確認いただけます。` };
 }

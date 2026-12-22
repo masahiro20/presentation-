@@ -69,6 +69,8 @@ export interface ExtSight {
   mid: number;
   /** 建物の手前に、塀・庭の壁が立つ割合 */
   wall: number;
+  /** 建物が画面の幅に占める割合 */
+  width: number;
 }
 
 export interface ExtPose {
@@ -288,7 +290,7 @@ export function sightOf(f0: ExteriorFacts, view: { pos: THREE.Vector3; target: T
   const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
   const tanV = Math.tan((view.fov * Math.PI) / 360);
   const frame = 4 * tanV * tanV * aspect;
-  const out: ExtSight = { entrance: 0, entFace: 0, windows: 0, bigWindow: 0, shutter: 0, green: 0, mid: 0, wall: 0 };
+  const out: ExtSight = { entrance: 0, entFace: 0, windows: 0, bigWindow: 0, shutter: 0, green: 0, mid: 0, wall: 0, width: 0 };
   const inX = (p: THREE.Vector3) => {
     const z = (p.x - pos.x) * fwd.x + (p.z - pos.z) * fwd.z;
     return z > 0.5 && Math.abs((p.x - pos.x) * right.x + (p.z - pos.z) * right.z) / z < tanV * aspect ? z : 0;
@@ -340,6 +342,7 @@ export function sightOf(f0: ExteriorFacts, view: { pos: THREE.Vector3; target: T
   }
   if (nz) {
     zc /= nz;
+    out.width = (hi - lo) / (2 * tanV * aspect);
     let n = 0;
     for (const u of [-0.4, -0.3, -0.2, -0.1, 0, 0.1, 0.2, 0.3, 0.4])
       for (const y of [1, 2, 3]) {
@@ -416,6 +419,8 @@ export function pickExterior(f: ExteriorFacts, road: THREE.Vector3, ent: Buildin
   /** 窓か玄関が見える向き（無地の壁だけの絵にしない） */
   const face = (c: C) => win(c) >= 0.25 || entSee(c) >= 0.5;
   const bad = (c: C) => 1.5 * c.see.mid + 0.8 * c.see.wall + 1.2 * (1 - c.pose.clear);
+  /** 建物の見える大きさ（間口の狭い 3 階建てを真正面から撮ると、画面の幅の 3 割しか無い。幅の半分までを数える） */
+  const big = (c: C) => Math.min(1, c.see.width / 0.5);
   const taken: THREE.Vector3[] = [];
   /** 使える向きの中で、いちばん良いもの。share = 立ち位置が重なってもよい枚数（夕景・夜景は、昼の 1 枚と重なってよい） */
   const best = (ok: (c: C) => boolean, score: (c: C) => number, apart = EXT_APART, share = 0, cost = 0.6): C | null => {
@@ -437,7 +442,7 @@ export function pickExterior(f: ExteriorFacts, road: THREE.Vector3, ent: Buildin
   const front =
     best(
       (c) => c.road > 0.64,
-      (c) => 0.9 * win(c) * (0.5 + 0.5 * c.road) + entSee(c) * (0.6 + 0.8 * Math.max(0, entOut ? entOut.dot(c.dir) : 0)) + 0.35 * c.road - bad(c),
+      (c) => 0.9 * win(c) * (0.5 + 0.5 * c.road) + entSee(c) * (0.6 + 0.8 * Math.max(0, entOut ? entOut.dot(c.dir) : 0)) + 0.35 * c.road + 1.2 * big(c) - bad(c),
     ) ?? cands[0];
   add(
     'ext-front',

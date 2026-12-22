@@ -15,6 +15,7 @@ const outsideAt = (p: Vec2): SideKind => (p.x > 8645 && p.y > 7280 ? 'out' : 'ro
 
 afterEach(() => {
   delete (globalThis as { __NO_EXPOSURE_SPLIT?: boolean }).__NO_EXPOSURE_SPLIT;
+  delete (globalThis as { __NO_EXPOSURE_SIDE_SPLIT?: boolean }).__NO_EXPOSURE_SIDE_SPLIT;
 });
 
 describe('屋外に面する所と面しない所で壁を分ける', () => {
@@ -48,5 +49,30 @@ describe('屋外に面する所と面しない所で壁を分ける', () => {
     (globalThis as { __NO_EXPOSURE_SPLIT?: boolean }).__NO_EXPOSURE_SPLIT = true;
     const walls = [vwall(8645, 3640, 13500), hwall(7280, 0, 8645)];
     expect(splitWallsByExposure(walls, outsideAt, (w) => w.d / 2 + 60)).toBe(0);
+  });
+});
+
+describe('屋外に面する側が入れ替わる所で壁を分ける', () => {
+  // x = 7,280 の壁（y = 0〜14,500）: 北の 1,365 は西が屋外（東は土間）、y 4,095 から先は東が中庭（西は LDK）。
+  // 間（1,365〜4,095）の西は、屋外とも部屋とも読めない（あとで階段に分ける区画）
+  const side = (p: Vec2): SideKind => {
+    if (p.x < 7280) return p.y < 1365 ? 'out' : p.y < 4095 ? 'other' : 'room';
+    return p.y > 4095 ? 'out' : 'room';
+  };
+  const make = () => [vwall(7280, 0, 14500), hwall(1365, 0, 7280), hwall(4095, 7280, 12740)];
+  it('屋外が西の区間と東の区間を分ける（1 本のままだと、外壁の仕上げの向きが片方の区間で裏返る）', () => {
+    const walls = make();
+    expect(splitWallsByExposure(walls, side, (w) => w.d / 2 + 60)).toBe(1);
+    const parts = walls.filter((w) => w.o === 7280 && w.u.y === 1);
+    expect(parts.length).toBe(2);
+    expect(parts[0].t0).toBe(0);
+    expect(parts[1].t1).toBe(14500);
+    // 境は直交する壁の芯
+    expect([1365, 4095]).toContain(parts[0].t1);
+  });
+  it('切り替え（__NO_EXPOSURE_SIDE_SPLIT）で元の動き: 全長が「屋外に面する」ので分けない', () => {
+    (globalThis as { __NO_EXPOSURE_SIDE_SPLIT?: boolean }).__NO_EXPOSURE_SIDE_SPLIT = true;
+    const walls = make();
+    expect(splitWallsByExposure(walls, side, (w) => w.d / 2 + 60)).toBe(0);
   });
 });

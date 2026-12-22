@@ -40,19 +40,26 @@ export function exposureSplitPoints(w: SplittableWall, walls: SplittableWall[], 
   if (L < MIN_RUN * 2) return [];
   const at = (t: number): Vec2 => ({ x: w.u.x * t + w.n.x * w.o, y: w.u.y * t + w.n.y * w.o });
   // 屋外に面する（片側が屋外）・面しない（両側とも部屋の中）。どちらとも言えない点（壁・線の上）は数えない
-  const exposed: boolean[] = [];
+  // 屋外に面する側が途中で入れ替わる壁（北の端は西が屋外・その先は東が中庭）も、そこで分ける: 1 本のままだと外壁の仕上げの向きが
+  // 片側に決まり、もう片方の区間は外から見て内壁の面になる。+1 = n の側が屋外、-1 = 反対の側が屋外、0 = 面しない。
+  // 両側とも屋外の点（袖壁・塀のような区間）は、向きを決められないので数えない。元の動き（面する・面しないだけ）は globalThis.__NO_EXPOSURE_SIDE_SPLIT
+  const bySide = !(globalThis as { __NO_EXPOSURE_SIDE_SPLIT?: boolean }).__NO_EXPOSURE_SIDE_SPLIT;
+  const exposed: number[] = [];
   const ts: number[] = [];
   for (let t = w.t0 + STEP / 2; t < w.t1; t += STEP) {
     const p = at(t);
     const s1 = sideAt({ x: p.x + w.n.x * off, y: p.y + w.n.y * off });
     const s2 = sideAt({ x: p.x - w.n.x * off, y: p.y - w.n.y * off });
-    if (s1 === 'out' || s2 === 'out') exposed.push(true);
-    else if (s1 === 'room' && s2 === 'room') exposed.push(false);
+    if (s1 === 'out' || s2 === 'out') {
+      if (!bySide) exposed.push(1);
+      else if (s1 === 'out' && s2 === 'out') continue;
+      else exposed.push(s1 === 'out' ? 1 : -1);
+    } else if (s1 === 'room' && s2 === 'room') exposed.push(0);
     else continue;
     ts.push(t);
   }
   // 続き（run）にまとめ、短い run（600mm 未満: 柱・戸の脇の升）は前の run に混ぜる
-  const runs: { e: boolean; s: number; t: number }[] = [];
+  const runs: { e: number; s: number; t: number }[] = [];
   for (let i = 0; i < ts.length; i++) {
     const last = runs[runs.length - 1];
     if (last && last.e === exposed[i]) last.t = ts[i] + STEP / 2;
@@ -69,7 +76,8 @@ export function exposureSplitPoints(w: SplittableWall, walls: SplittableWall[], 
     } else i++;
   }
   if (runs.length < 2) return [];
-  if (!runs.some((r) => r.e && r.t - r.s >= MIN_RUN) || !runs.some((r) => !r.e && r.t - r.s >= MIN_RUN)) return [];
+  // 900mm 以上続く区間が、2 通り以上あること
+  if (new Set(runs.filter((r) => r.t - r.s >= MIN_RUN).map((r) => r.e)).size < 2) return [];
   // 境を直交する壁の芯に合わせる
   const out: number[] = [];
   for (let i = 1; i < runs.length; i++) {

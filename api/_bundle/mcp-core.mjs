@@ -20892,6 +20892,7 @@ function exposureSplitPoints(w, walls, sideAt, off) {
 		x: w.u.x * t + w.n.x * w.o,
 		y: w.u.y * t + w.n.y * w.o
 	});
+	const bySide = !globalThis.__NO_EXPOSURE_SIDE_SPLIT;
 	const exposed = [];
 	const ts = [];
 	for (let t = w.t0 + STEP$1 / 2; t < w.t1; t += STEP$1) {
@@ -20904,8 +20905,11 @@ function exposureSplitPoints(w, walls, sideAt, off) {
 			x: p.x - w.n.x * off,
 			y: p.y - w.n.y * off
 		});
-		if (s1 === "out" || s2 === "out") exposed.push(true);
-		else if (s1 === "room" && s2 === "room") exposed.push(false);
+		if (s1 === "out" || s2 === "out") {
+			if (!bySide) exposed.push(1);
+			else if (s1 === "out" && s2 === "out") continue;
+			else exposed.push(s1 === "out" ? 1 : -1);
+		} else if (s1 === "room" && s2 === "room") exposed.push(0);
 		else continue;
 		ts.push(t);
 	}
@@ -20928,7 +20932,7 @@ function exposureSplitPoints(w, walls, sideAt, off) {
 		}
 	} else i++;
 	if (runs.length < 2) return [];
-	if (!runs.some((r) => r.e && r.t - r.s >= MIN_RUN) || !runs.some((r) => !r.e && r.t - r.s >= MIN_RUN)) return [];
+	if (new Set(runs.filter((r) => r.t - r.s >= MIN_RUN).map((r) => r.e)).size < 2) return [];
 	const out = [];
 	for (let i = 1; i < runs.length; i++) {
 		const tb = runs[i].s;

@@ -346,6 +346,22 @@ describe('断面パースの説明文（室名の整え）', () => {
     expect(sectionRooms(m, { ...ns, d: 1.5 })[0].names).toEqual(['LDK']);
   });
 
+  it('居室を切っている階では、玄関・ホールを書かない。玄関・ホールだけの階は書く', () => {
+    const m = split();
+    (m.floors[0].rooms[1] as { type: string; name: string }).type = 'hall';
+    (m.floors[0].rooms[1] as { name: string }).name = 'ホール';
+    // 東西に切る（y = 2.73）: 西の LDK と東のホールの両方を通る
+    expect(sectionRooms(m, sec)[0].names).toEqual(['LDK']);
+    // 南北に切る（x = 5.5）: ホールだけ
+    expect(sectionRooms(m, { ...ns, d: 5.5 })[0].names).toEqual(['ホール']);
+    (globalThis as { __NO_SECTION_TEXT_SHORT?: boolean }).__NO_SECTION_TEXT_SHORT = true;
+    try {
+      expect(sectionRooms(m, sec)[0].names.sort()).toEqual(['LDK', 'ホール'].sort());
+    } finally {
+      delete (globalThis as { __NO_SECTION_TEXT_SHORT?: boolean }).__NO_SECTION_TEXT_SHORT;
+    }
+  });
+
   it('3 階建て以上は、階ごとに 2 室まで', () => {
     const m = house();
     const third = (lv: number, el: number) => {

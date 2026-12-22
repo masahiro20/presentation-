@@ -159,11 +159,14 @@ export function sectionThroughStair(st: Pick<Stair, 'minX' | 'maxX' | 'minY' | '
 export function sectionRooms(model: BuildingModel, sec: SectionPlane): { level: number; names: string[] }[] {
   const out: { level: number; names: string[] }[] = [];
   for (const f of model.floors) {
-    const hits = f.rooms
+    let hits = f.rooms
       .filter(SHOWN)
       .map((r) => ({ r, L: cutLength(r.polygon, sec) }))
       .filter((h) => h.L >= 0.9 && roomWord(h.r))
       .sort((a, b) => b.L - a.L);
+    // 居室・吹抜を切っている階では、玄関・ホールは書かない（説明文が長くなり、見せたい部屋が埋もれる）
+    const main = hits.filter((h) => h.r.type !== 'hall' && h.r.type !== 'entrance');
+    if (main.length && !(globalThis as { __NO_SECTION_TEXT_SHORT?: boolean }).__NO_SECTION_TEXT_SHORT) hits = main;
     const names: string[] = [];
     for (const h of hits) {
       const w = roomWord(h.r);
@@ -186,12 +189,12 @@ export function sectionText(model: BuildingModel, sec: SectionPlane, id: string,
   const where = rooms.map((r) => `${floorName(r.level)}の${r.names.join('・')}`).join('、');
   const multi = model.floors.length > 1;
   const tail = stair
-    ? '各階の天井の高さと、階段でつながる上下の階の関係が一目でわかります。'
+    ? '天井の高さと、階段でつながる上下の階の関係がわかります。'
     : atrium
-      ? '各階の天井の高さと、吹抜でつながる上下の階の関係が一目でわかります。'
+      ? '天井の高さと、吹抜でつながる上下の階の関係がわかります。'
       : multi
-        ? '各階の天井の高さと、上下の階の重なりがご確認いただけます。'
-        : '天井の高さと、部屋の奥行きがご確認いただけます。';
+        ? '天井の高さと、上下の階の重なりがわかります。'
+        : '天井の高さと、部屋の奥行きがわかります。';
   const title = id === 'section-2' ? '断面パース（直交方向）' : stair ? '断面パース（階段まわり）' : '断面パース';
   return { title, caption: `${stair ? '階段と、' : ''}${where}を縦に切った断面。${tail}` };
 }

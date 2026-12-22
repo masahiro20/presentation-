@@ -56274,6 +56274,13 @@ function addTree(mb, p, h, rnd, leafKey) {
 		const q = crown.clone().add(V(Math.cos(az) * Math.cos(el) * rx * r, Math.sin(el) * ry * r, Math.sin(az) * Math.cos(el) * rx * r));
 		mb.card(leafKey, q, h * (.26 + rnd() * .12), new THREE.Euler((rnd() - .5) * 1.6, rnd() * Math.PI * 2, (rnd() - .5) * 1.6));
 	}
+	return {
+		x: p.x,
+		z: p.z,
+		r: h * .36,
+		lo: p.y + h * .34,
+		hi: p.y + h * 1.02
+	};
 }
 /** 生垣（a → b。高さ h） */
 function addHedge(mb, a, b, h, rnd) {
@@ -56355,6 +56362,7 @@ function addLot(town, f, L, rnd) {
 	const hd = Math.min(D - houseT0 - (1.4 + rnd() * 1.6), stories === 1 ? 8.6 : 7.9);
 	let ridge = 0;
 	let solid = null;
+	const trees = [];
 	if (hw >= 4.2 && hd >= 4.2) {
 		const hc0 = ha0 + (ha1 - ha0 - hw) * (parkLeft ? 1 : 0) * .5 + (ha1 - ha0 - hw) * .25;
 		const ca = hc0 + hw / 2;
@@ -56380,9 +56388,9 @@ function addLot(town, f, L, rnd) {
 		}
 		if (!f.light) {
 			const rearT = houseT0 + hd + (D - houseT0 - hd) * .5;
-			if (D - houseT0 - hd > 1.6 && rnd() < .7) addTree(mb, P(L.a0 + 1.2 + rnd() * (W - 2.4), fq(rearT)), 3.2 + rnd() * 1.8, rnd, rnd() < .5 ? "l.leafCardSoft" : "l.leafCard");
+			if (D - houseT0 - hd > 1.6 && rnd() < .7) trees.push(addTree(mb, P(L.a0 + 1.2 + rnd() * (W - 2.4), fq(rearT)), 3.2 + rnd() * 1.8, rnd, rnd() < .5 ? "l.leafCardSoft" : "l.leafCard"));
 			const freeA = parkLeft ? L.a1 - 1.3 : L.a0 + 1.3;
-			if (houseT0 > 2.4 && rnd() < .55) addTree(mb, P(freeA, fq(Math.min(houseT0 - 1, 1.4 + rnd()))), 2.6 + rnd() * 1.4, rnd, "l.leafCardSoft");
+			if (houseT0 > 2.4 && rnd() < .55) trees.push(addTree(mb, P(freeA, fq(Math.min(houseT0 - 1, 1.4 + rnd()))), 2.6 + rnd() * 1.4, rnd, "l.leafCardSoft"));
 			for (let i = 0; i < 2; i++) addShrub(mb, P(L.a0 + .9 + rnd() * (W - 1.8), fq(rearT + (rnd() - .5))), .3 + rnd() * .25, rnd);
 		}
 		if (parkW > 2.4 && Math.abs(y) < .03 && rnd() < .5) addCar(mb, P(pa0 + (twoCars ? parkW * .27 : parkW / 2), fq(parkDepth / 2 + .2), y + .012), front, rnd);
@@ -56412,7 +56420,8 @@ function addLot(town, f, L, rnd) {
 		mb,
 		flat,
 		box,
-		solid
+		solid,
+		trees
 	});
 }
 /**
@@ -59272,6 +59281,10 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 			lot.mb.shiftY(dy);
 			lot.box.translate(V(0, dy, 0));
 			lot.solid?.translate(V(0, dy, 0));
+			for (const t of lot.trees) {
+				t.lo += dy;
+				t.hi += dy;
+			}
 		}
 		town.roads.offsetY(outer);
 	}

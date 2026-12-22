@@ -22,6 +22,7 @@ import { accentHintsOf, buildFurniture, setKitchenFinish, setFurnitureLighting, 
 import { contactShadows } from './contactShadow';
 import { placeModels } from './models';
 import { distantTreeBand, outsideDistantBand } from './distant';
+import type { TownTree } from './town';
 import { clearMorning, hdriScreenTexture, loadHdri, smallMoon, type Hdri, type SkyMode } from './hdri';
 import { retitleSection } from './sectionCut';
 import { exteriorFacts, extPickOn, gardenSpots, type ExteriorFacts, type ExteriorPick } from './exteriorPick';
@@ -1541,7 +1542,7 @@ export class Viewer {
       const g = t.mb.build(resolve, { name: 'town', castShadow: false });
       const flat = t.flat.build(resolve, { name: 'townFlat', castShadow: false });
       this.groups.landscape.add(g, flat);
-      this.town.push({ g, flat, box: t.box, solid: t.solid, cast: false });
+      this.town.push({ g, flat, box: t.box, solid: t.solid, trees: t.trees, cast: false });
     }
     if (!land.town.roads.isEmpty()) {
       this.townRoads = land.town.roads.build(resolve, { name: 'townRoads', castShadow: false });
@@ -3469,7 +3470,7 @@ export class Viewer {
   // ------------------------------------------------------------------
   private revealToken = 0;
   /** g = 影を落とす物（家・塀・生垣・木・車）、flat = 区画の地面（家を隠しても残す = 空き地に見える）、cast = いま影を落としているか */
-  private town: { g: THREE.Group; flat: THREE.Group; box: THREE.Box3; solid: THREE.Box3 | null; cast: boolean }[] = [];
+  private town: { g: THREE.Group; flat: THREE.Group; box: THREE.Box3; solid: THREE.Box3 | null; trees: TownTree[]; cast: boolean }[] = [];
   /** 街並みの道路（裏の道・横の道・向かいの縁石）。街並みと一緒に出し入れする */
   private townRoads: THREE.Group | null = null;
   private townVisible = true;
@@ -3913,7 +3914,7 @@ export class Viewer {
       // 外観のカットの向きも、同じ光線で「何が写るか」を確かめて、ここで 1 回だけ決める（exteriorPick.ts）
       if (extPickOn()) {
         const wins = facadeWindows(s.model);
-        const facts = exteriorFacts(s.model, s.meta, s.roof, s.site, wins, gardenSpots([this.groups.landscape, this.groups.building]), fn);
+        const facts = exteriorFacts(s.model, s.meta, s.roof, s.site, wins, gardenSpots([this.groups.landscape, this.groups.building]), fn, this.town);
         // 画面の形（スマホの縦長など）で向きが変わらないように、横長の画面で決める
         const t1 = performance.now();
         exteriorShots(s.meta, s.site, s.roof, 16 / 9, s.model.northAngleDeg, wins, facts, this.shotCache.ext);

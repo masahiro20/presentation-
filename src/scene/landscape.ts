@@ -1431,6 +1431,10 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
       lot.mb.shiftY(dy);
       lot.box.translate(V(0, dy, 0));
       lot.solid?.translate(V(0, dy, 0));
+      for (const t of lot.trees) {
+        t.lo += dy;
+        t.hi += dy;
+      }
     }
     town.roads.offsetY(outer);
   }

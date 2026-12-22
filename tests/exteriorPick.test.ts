@@ -137,6 +137,17 @@ describe('手前の木', () => {
   });
 });
 
+describe('想定の街並みの木', () => {
+  it('隣の区画の木が目の前に来る向きを避ける。カメラの入る区画は描かれないので、数えない', () => {
+    const base = by(shots(), 'ext-front')!;
+    const p = base.view.pos.clone().add(base.view.target.clone().sub(base.view.pos).setY(0).normalize().multiplyScalar(4));
+    const box = (g: number) => new THREE.Box3(new THREE.Vector3(p.x - g, 0, p.z - g), new THREE.Vector3(p.x + g, 8, p.z + g));
+    const mid = (g: number) => sightOf(exteriorFacts(model, meta(), roof as never, site(), wins, [], undefined, [{ box: box(g), solid: null, trees: [{ x: p.x, z: p.z, r: 1.4, lo: 1, hi: 4 }] }]), { pos: base.view.pos, target: base.view.target, fov: 40 }).mid;
+    expect(mid(1.5)).toBeGreaterThan(0.3);
+    expect(mid(6)).toBeLessThan(0.05);
+  });
+});
+
 describe('朝と夜の光', () => {
   it('朝は、見えている面に朝日（東〜南東・低い）が当たる', () => {
     const m = by(shots(), 'ext-morning')!;

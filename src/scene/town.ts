@@ -42,6 +42,14 @@ export interface TownFrame {
   light?: boolean;
 }
 
+export interface TownTree {
+  x: number;
+  z: number;
+  r: number;
+  lo: number;
+  hi: number;
+}
+
 export interface TownLot {
   /** 影を落とす物（家・塀・生垣・木・車） */
   mb: MeshBuilder;
@@ -51,6 +59,8 @@ export interface TownLot {
   box: THREE.Box3;
   /** 家の範囲（軒の出まで）。視線を遮るかどうかの判定に使う。家の無い区画は null */
   solid: THREE.Box3 | null;
+  /** 庭木（樹冠の中心・半径・下端と上端）。外観のカットが、目の前の木に隠れない立ち位置を選ぶのに使う */
+  trees: TownTree[];
 }
 
 export interface Town {
@@ -168,7 +178,7 @@ function addHouse(mb: MeshBuilder, s: HouseSpec, rnd: () => number): number {
 }
 
 /** 庭木（背景用の軽い作り: 幹と枝、葉のカードの樹冠） */
-function addTree(mb: MeshBuilder, p: THREE.Vector3, h: number, rnd: () => number, leafKey: string) {
+function addTree(mb: MeshBuilder, p: THREE.Vector3, h: number, rnd: () => number, leafKey: string): TownTree {
   const top = p.clone().setY(p.y + h * 0.52);
   mb.tube('l.trunk', p, top, 0.035 * h + 0.03, 0.02 * h + 0.015, 6);
   const crown = p.clone().setY(p.y + h * 0.68);
@@ -188,6 +198,7 @@ function addTree(mb: MeshBuilder, p: THREE.Vector3, h: number, rnd: () => number
     const q = crown.clone().add(V(Math.cos(az) * Math.cos(el) * rx * r, Math.sin(el) * ry * r, Math.sin(az) * Math.cos(el) * rx * r));
     mb.card(leafKey, q, h * (0.26 + rnd() * 0.12), new THREE.Euler((rnd() - 0.5) * 1.6, rnd() * Math.PI * 2, (rnd() - 0.5) * 1.6));
   }
+  return { x: p.x, z: p.z, r: h * 0.36, lo: p.y + h * 0.34, hi: p.y + h * 1.02 };
 }
 
 /** 生垣（a → b。高さ h） */
@@ -290,6 +301,7 @@ function addLot(town: Town, f: TownFrame, L: LotSpec, rnd: () => number) {
   const hd = Math.min(D - houseT0 - (1.4 + rnd() * 1.6), stories === 1 ? 8.6 : 7.9);
   let ridge = 0;
   let solid: THREE.Box3 | null = null;
+  const trees: TownTree[] = [];
   if (hw >= 4.2 && hd >= 4.2) {
     const hc0 = ha0 + (ha1 - ha0 - hw) * (parkLeft ? 1 : 0) * 0.5 + (ha1 - ha0 - hw) * 0.25;
     const ca = hc0 + hw / 2;
@@ -320,9 +332,9 @@ function addLot(town: Town, f: TownFrame, L: LotSpec, rnd: () => number) {
     // 庭木と低木: 家の裏の庭と、道路側の空いた所
     if (!f.light) {
       const rearT = houseT0 + hd + (D - houseT0 - hd) * 0.5;
-      if (D - houseT0 - hd > 1.6 && rnd() < 0.7) addTree(mb, P(L.a0 + 1.2 + rnd() * (W - 2.4), fq(rearT)), 3.2 + rnd() * 1.8, rnd, rnd() < 0.5 ? 'l.leafCardSoft' : 'l.leafCard');
+      if (D - houseT0 - hd > 1.6 && rnd() < 0.7) trees.push(addTree(mb, P(L.a0 + 1.2 + rnd() * (W - 2.4), fq(rearT)), 3.2 + rnd() * 1.8, rnd, rnd() < 0.5 ? 'l.leafCardSoft' : 'l.leafCard'));
       const freeA = parkLeft ? L.a1 - 1.3 : L.a0 + 1.3;
-      if (houseT0 > 2.4 && rnd() < 0.55) addTree(mb, P(freeA, fq(Math.min(houseT0 - 1.0, 1.4 + rnd()))), 2.6 + rnd() * 1.4, rnd, 'l.leafCardSoft');
+      if (houseT0 > 2.4 && rnd() < 0.55) trees.push(addTree(mb, P(freeA, fq(Math.min(houseT0 - 1.0, 1.4 + rnd()))), 2.6 + rnd() * 1.4, rnd, 'l.leafCardSoft'));
       for (let i = 0; i < 2; i++) addShrub(mb, P(L.a0 + 0.9 + rnd() * (W - 1.8), fq(rearT + (rnd() - 0.5))), 0.3 + rnd() * 0.25, rnd);
     }
     if (parkW > 2.4 && Math.abs(y) < 0.03 && rnd() < 0.5) addCar(mb, P(pa0 + (twoCars ? parkW * 0.27 : parkW / 2), fq(parkDepth / 2 + 0.2), y + 0.012), front, rnd);
@@ -353,7 +365,7 @@ function addLot(town: Town, f: TownFrame, L: LotSpec, rnd: () => number) {
   const c0 = P(L.a0, L.q0);
   const c1 = P(L.a1, L.q1);
   const box = new THREE.Box3(V(Math.min(c0.x, c1.x), y, Math.min(c0.z, c1.z)), V(Math.max(c0.x, c1.x), y + Math.max(ridge, 2.2) + 0.3, Math.max(c0.z, c1.z)));
-  town.lots.push({ mb, flat, box, solid });
+  town.lots.push({ mb, flat, box, solid, trees });
 }
 
 /**

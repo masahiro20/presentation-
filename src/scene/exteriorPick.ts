@@ -36,6 +36,8 @@ export interface ExtBlocker {
   r: number;
   lo: number;
   hi: number;
+  /** その立ち位置では描かれない（想定の街並みは、カメラの入る区画・家を塞ぐ区画を丸ごと隠す） */
+  gone?: (pos: THREE.Vector3, target: THREE.Vector3) => boolean;
 }
 
 export interface ExteriorFacts {
@@ -122,8 +124,24 @@ function convexHull(pts: THREE.Vector2[]): THREE.Vector2[] {
   return [...half(p), ...half(p.reverse())];
 }
 
+/** 想定の街並みの 1 区画（viewer の town） */
+export interface TownBlock {
+  box: THREE.Box3;
+  solid: THREE.Box3 | null;
+  trees: { x: number; z: number; r: number; lo: number; hi: number }[];
+}
+/** 置いた構図で、その区画が隠れるか（viewer の cullTown と同じ決まり: カメラが区画の中・家を塞ぐ） */
+function townHidden(l: TownBlock, pos: THREE.Vector3, target: THREE.Vector3): boolean {
+  if (l.box.clone().expandByScalar(1).containsPoint(pos)) return true;
+  if (!l.solid) return false;
+  const d = target.clone().sub(pos);
+  const L = d.length();
+  const hit = new THREE.Ray(pos, d.divideScalar(L)).intersectBox(l.solid.clone().expandByScalar(3), new THREE.Vector3());
+  return !!hit && hit.distanceTo(pos) < L - 1;
+}
+
 /** 3D と図面から、外観のカット選びに使う事実を集める。greens = 芝・デッキの三角形の重心と面積（gardenSpots） */
-export function exteriorFacts(model: BuildingModel, meta: BuildingMeta, roof: RoofInfo, site: SiteInfo, wins: FacadeWindow[], greens: ExteriorFacts['greens'] = [], ray?: RayFn): ExteriorFacts {
+export function exteriorFacts(model: BuildingModel, meta: BuildingMeta, roof: RoofInfo, site: SiteInfo, wins: FacadeWindow[], greens: ExteriorFacts['greens'] = [], ray?: RayFn, town: TownBlock[] = []): ExteriorFacts {
   const openings: ExtOpening[] = wins
     .filter((w) => w.width && w.height)
     .map((w) => {
@@ -151,6 +169,7 @@ export function exteriorFacts(model: BuildingModel, meta: BuildingMeta, roof: Ro
   const blockers: ExtBlocker[] = [
     ...(site.trees ?? []).map((t) => ({ x: t.x, z: t.z, r: t.r * 0.75, lo: at(t.x, t.z) + 0.5, hi: at(t.x, t.z) + 4 })),
     ...cars.map((c) => ({ x: c.x, z: c.z, r: 1.6, lo: at(c.x, c.z), hi: at(c.x, c.z) + 1.5 })),
+    ...town.flatMap((l) => l.trees.map((t) => ({ ...t, gone: (pos: THREE.Vector3, target: THREE.Vector3) => townHidden(l, pos, target) }))),
   ];
   return { openings, hull, greens, blockers, fences: site.fences ?? [], northAngleDeg: model.northAngleDeg, ray, outlines: meta.outlines };
 }
@@ -233,9 +252,13 @@ function screened(f: ExteriorFacts, from: THREE.Vector3, p: THREE.Vector3): numb
   return 1 - open;
 }
 
+/** その立ち位置で描かれる木・車だけにする */
+const drawn = (f: ExteriorFacts, pos: THREE.Vector3, target: THREE.Vector3): ExteriorFacts => ({ ...f, blockers: f.blockers.filter((b) => !b.gone?.(pos, target)) });
+
 /** その立ち位置から、何がどれだけ写るか */
-export function sightOf(f: ExteriorFacts, view: { pos: THREE.Vector3; target: THREE.Vector3; fov: number }, aspect = 16 / 9): ExtSight {
+export function sightOf(f0: ExteriorFacts, view: { pos: THREE.Vector3; target: THREE.Vector3; fov: number }, aspect = 16 / 9): ExtSight {
   const { pos } = view;
+  const f = drawn(f0, pos, view.target);
   const fwd = view.target.clone().sub(pos).setY(0).normalize();
   const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
   const tanV = Math.tan((view.fov * Math.PI) / 360);
@@ -311,7 +334,7 @@ export function sightOf(f: ExteriorFacts, view: { pos: THREE.Vector3; target: TH
       const u = Math.abs((b.x - pos.x) * right.x + (b.z - pos.z) * right.z) / z;
       const half = b.r / 0.75 / z;
       const W = tanV * aspect;
-      out.mid += (0.6 * Math.max(0, Math.min(W, u + half) - Math.max(-W, u - half))) / (2 * W);
+      out.mid += (1.5 * Math.max(0, Math.min(W, u + half) - Math.max(-W, u - half))) / (2 * W);
     }
   }
   return out;
@@ -457,8 +480,9 @@ export function pickEntry(f: ExteriorFacts, ent: NonNullable<BuildingMeta['entra
       if (see.entrance < ENTRANCE_MIN) continue;
       // 手前の木・車が画面をふさぐ割合
       const right = new THREE.Vector3(-dir.z, 0, dir.x);
+      const g = drawn(f, pos, target);
       let veil = 0;
-      for (const u of [-0.6, -0.45, -0.3, -0.15, 0, 0.15, 0.3, 0.45, 0.6]) for (const y of [0.3, 1.5, 2.8]) veil += screened(f, pos, c.clone().addScaledVector(right, u * d).setY(base + y)) / 27;
+      for (const u of [-0.6, -0.45, -0.3, -0.15, 0, 0.15, 0.3, 0.45, 0.6]) for (const y of [0.3, 1.5, 2.8]) veil += screened(g, pos, c.clone().addScaledVector(right, u * d).setY(base + y)) / 27;
       const s = see.entrance + 0.2 * Math.min(1, see.windows / 0.03) - 1.5 * veil - Math.abs(Math.abs(a) - 25) / 90 - Math.abs(d - 7.5) / 10;
       if (!hit || s > hit.s) hit = { pos, target, s, a };
     }

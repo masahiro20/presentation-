@@ -37,6 +37,8 @@ export interface PlanSymbol {
   lEmpty?: { x: 1 | -1; y: 1 | -1 };
   /** ソファの背の側（記号の中心から見た向きの単位ベクトル）。背のクッションを丸く描く記号で、丸い線の集まっている側 */
   back?: Vec2;
+  /** 椅子が脇に並ぶ「ソファの大きさの形」= 食卓の天板（半円・D 形の食卓など）。kind は counter */
+  table?: boolean;
 }
 
 /** 線のまとまりの主方向（長さ加重・90° 周期）。-45°〜45° の rad */
@@ -323,6 +325,8 @@ export function dottedRings(segs: Seg[]): PlanSymbol[] {
 /** 線のまとまりを記号として分類する（部屋の情報は使わず形だけで） */
 export function detectSymbols(segs: Seg[]): PlanSymbol[] {
   const noDetailSofa = !!(globalThis as { __NO_DETAIL_SOFA?: boolean }).__NO_DETAIL_SOFA;
+  /** 椅子の記号を植物と読む決まり（以前の動き）に戻す */
+  const noChairPlant = !!(globalThis as { __NO_CHAIR_NOT_PLANT?: boolean }).__NO_CHAIR_NOT_PLANT;
   // 線 3 本のまとまりも拾う（×印の小さな正方形の部品は、辺の 1 本がハッチ扱いで抜けて 3 本になることがある）
   const clusters = assembleCars(clusterSegments(segs, 3400, 3));
   const out: PlanSymbol[] = [];
@@ -459,7 +463,9 @@ export function detectSymbols(segs: Seg[]): PlanSymbol[] {
       out.push({ kind: 'sofa', ...base, ...(back ? { back } : {}), bump: +bump.toFixed(3), shortFrac: +shortFrac.toFixed(2), longLen: Math.round(longLen) });
       continue;
     }
-    else if (n >= 80 && within(L, 300, 2800) && S / L >= 0.7 && shortFrac > 0.7 && within(bump, 0.03, 0.5)) kind = 'plant';
+    // 植物: ぎざぎざの丸。端から端まで通るまっすぐな線（座面・背の縁）があるものは椅子（バルコニーのラウンジチェア 0.7×0.78m
+    // が白い鉢の木になっていた）。植物の記号のいちばん長い線は外形の 3 割ほど（長い線があっても、ぎざぎざの大きいものは植物）
+    else if (n >= 80 && within(L, 300, 2800) && S / L >= 0.7 && shortFrac > 0.7 && within(bump, 0.03, 0.5)) kind = !noChairPlant && longLen >= L * 0.4 && within(L, 400, 950) && bump < 0.25 ? 'chair' : 'plant';
     if (!kind) continue;
     void longCount;
     out.push({ kind, ...base, bump: +bump.toFixed(3), shortFrac: +shortFrac.toFixed(2), longLen: Math.round(longLen) } as PlanSymbol);
@@ -480,8 +486,13 @@ export function detectSymbols(segs: Seg[]): PlanSymbol[] {
     const adjacent = same.some((o) => Math.hypot(o.x - s.x, o.y - s.y) < size + 120);
     const grouped = same.some((o) => Math.hypot(o.x - s.x, o.y - s.y) < 1500);
     if (adjacent) s.kind = 'sofaModule';
-    else if (!grouped) s.kind = s.n >= 130 ? 'plant' : 'chairBack';
+    // 1 脚だけの椅子: 線の多い丸い形は植物。座面の縁のまっすぐな線（外形の 4 割以上）があり、ぎざぎざの少ないものは椅子のまま
+    // （机の前の椅子・食卓から離れた椅子が、部屋の真ん中の鉢植えになっていた）。並びが無いので家具にはしない
+    else if (!grouped) s.kind = s.n >= 130 && (noChairPlant || !((s.longLen ?? 0) >= size * 0.4 && (s.bump ?? 1) < 0.25)) ? 'plant' : 'chairBack';
   }
+  // ソファの大きさの形の長い辺のすぐ外に、椅子が 2 脚以上こちらを向いて並ぶ → 食卓の天板（半円・D 形の食卓）。
+  // ソファの脇に食卓の椅子を付けて置くことは無い（D 形の食卓がソファと読まれ、椅子 2 脚が宙に浮いていた）
+  markTableShapes(out);
   // 「植物」に回したものは、ぎざぎざ（でこぼこ）が無ければ捨てる
   for (const s of out) if (s.kind === 'plant' && (s.bump ?? 0) < 0.03) s.kind = 'chairBack';
   // ×印の小さな正方形を 2×2 にまとめて洗濯機・冷蔵庫の記号に（部品どうしの隙間 100mm 以内、全体 0.6〜0.9m 角）
@@ -521,6 +532,29 @@ export function detectSymbols(segs: Seg[]): PlanSymbol[] {
   // 車の外形の中にある部品（タイヤなど）は捨てる
   const cars = out.filter((s) => s.kind === 'car');
   return out.filter((s) => s.kind === 'car' || !cars.some((car) => Math.abs(s.x - car.x) < car.w / 2 && Math.abs(s.y - car.y) < car.h / 2));
+}
+
+/**
+ * ソファの大きさの形の長い辺のすぐ外に椅子が 2 脚以上並ぶもの → 食卓の天板（kind: counter・table）。
+ * `__NO_TABLE_NOT_SOFA` で以前の動き（ソファのまま）
+ */
+export function markTableShapes(out: PlanSymbol[]) {
+  if ((globalThis as { __NO_TABLE_NOT_SOFA?: boolean }).__NO_TABLE_NOT_SOFA) return;
+  for (const sf of out) {
+    if (sf.kind !== 'sofa' || sf.lEmpty || sf.back || sf.rot) continue;
+    const longX = sf.w >= sf.h;
+    const L = Math.max(sf.w, sf.h);
+    const S = Math.min(sf.w, sf.h);
+    const near = out.filter((c) => {
+      if (c.kind !== 'chair') return false;
+      const u = longX ? c.x - sf.x : c.y - sf.y;
+      const v = Math.abs(longX ? c.y - sf.y : c.x - sf.x) - S / 2;
+      return Math.abs(u) <= L / 2 && v >= -350 && v <= 450;
+    });
+    if (near.length < 2) continue;
+    sf.kind = 'counter';
+    sf.table = true;
+  }
 }
 
 /**
@@ -846,7 +880,7 @@ const DEG = 180 / Math.PI;
  * 記号 → 家具（図面どおりの位置と向き）と外構。
  * 家具の基準点は「壁側の辺の中央」（FurnitureItem の決まり）なので、記号の中心から奥行き分だけ戻して求める。
  */
-export function symbolsToItems(symbols: PlanSymbol[], rooms: Room[], walls: Wall[], outline: Vec2[][], level: number, trace?: string[]): { items: FurnitureItem[]; exterior: ExteriorSymbols } {
+export function symbolsToItems(symbols: PlanSymbol[], rooms: Room[], walls: Wall[], outline: Vec2[][], level: number, trace?: string[]): { items: FurnitureItem[]; exterior: ExteriorSymbols; tableDining: string[] } {
   const items: FurnitureItem[] = [];
   const exterior: ExteriorSymbols = { cars: [], trees: [] };
   let seq = 0;
@@ -986,6 +1020,8 @@ export function symbolsToItems(symbols: PlanSymbol[], rooms: Room[], walls: Wall
     return { along, toWall: sides[0].toWall, dist: sides[0].dist, span: ts[ts.length - 1] - ts[0], endGaps: [endGap(ts[0], -1), endGap(ts[ts.length - 1], 1)] };
   };
 
+  /** 椅子に囲まれた天板の形から読んだ食卓（文脈読みの食卓より確か） */
+  const tableDining: string[] = [];
   // 食卓: 椅子の集まり（互いに 1.4m 以内）→ 中心に食卓、並び方向は椅子の広がる方向
   const chairs = symbols.filter((s) => s.kind === 'chair');
   const usedChair = new Set<PlanSymbol>();
@@ -1024,10 +1060,12 @@ export function symbolsToItems(symbols: PlanSymbol[], rooms: Room[], walls: Wall
     // 椅子 2 脚だけなら、食卓として扱うのは LDK・ダイニングに限る（書斎の机の椅子などを食卓にしない）
     if (group.length < 3 && !['ldk', 'dining', 'kitchen', 'living'].includes(roomAt({ x: cx, y: cy })?.type ?? 'other')) continue;
     // 椅子に囲まれた長方形（テーブル）があれば、その中心と向き・長さを使う
-    const table = symbols.find((s) => s.kind === 'counter' && Math.abs(s.x - cx) < 700 && Math.abs(s.y - cy) < 700 && Math.min(s.w, s.h) < 1100);
+    // 椅子が脇に並ぶ D 形の天板（table）は、椅子の中心から 1m まで・幅 1.4m まで
+    const table = symbols.find((s) => s.kind === 'counter' && (s.table ? Math.hypot(s.x - cx, s.y - cy) < 1000 && Math.min(s.w, s.h) < 1400 : Math.abs(s.x - cx) < 700 && Math.abs(s.y - cy) < 700 && Math.min(s.w, s.h) < 1100));
     if (table) {
       const a = axisLong(table);
-      push('dining', { x: table.x, y: table.y }, a, perp(a), 0, { w: +Math.min(2.6, Math.max(1.4, Math.max(table.w, table.h) / 1000)).toFixed(2) });
+      const it = push('dining', { x: table.x, y: table.y }, a, perp(a), 0, { w: +Math.min(2.6, Math.max(1.4, Math.max(table.w, table.h) / 1000)).toFixed(2) });
+      if (it && table.table) tableDining.push(it.id);
       usedChair.add(table); // 使用済み（キッチンのカウンターとして使わない）
       continue;
     }
@@ -1239,7 +1277,7 @@ export function symbolsToItems(symbols: PlanSymbol[], rooms: Room[], walls: Wall
     }
     push('kitchen', { x: ct.x, y: ct.y }, along, inward, back, { len, kitchenType: found ? 'peninsula' : 'island', stoveSide, fridge: 'none', d: +(back / 1000).toFixed(2) }, c);
   }
-  return { items, exterior };
+  return { items, exterior, tableDining };
 }
 
 /** 図面の設計士のメモ（吹き出しの説明文: 「東から光を取り込みます」「R壁を使ったニッチ」など） */

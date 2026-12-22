@@ -90,7 +90,9 @@ export interface WallTvResult {
 export function readWallTvs(segs: TvSeg[], walls: Wall[], openings: Opening[], rooms: Room[], existing: FurnitureItem[], level: number, stairs: Pick<Stair, 'minX' | 'minY' | 'maxX' | 'maxY'>[] = []): WallTvResult {
   const items: FurnitureItem[] = [];
   const trace: string[] = [];
-  const rects = findThinRects(segs);
+  // 厚み 81〜115 の板（壁の面にじかに描いたテレビ・浮かせた薄い板）も読む。`__NO_THICK_TV` で以前の動き（80 まで）
+  const thick = !(globalThis as { __NO_THICK_TV?: boolean }).__NO_THICK_TV;
+  const rects = findThinRects(segs, 1000, 2200, 20, thick ? 115 : 80);
   let seq = 0;
   for (const r of rects) {
     const room = rooms.find((rm) => pointInPolygon(r.c, rm.polygon));
@@ -111,7 +113,8 @@ export function readWallTvs(segs: TvSeg[], walls: Wall[], openings: Opening[], r
       const off = (r.c.x - w.a.x) * -wu.y + (r.c.y - w.a.y) * wu.x;
       const gap = Math.abs(off) - w.thickness / 2 - r.S / 2;
       // 壁の面にぴったり付いた細い四角は、壁の脇を走る引戸（アウトセット）・見切りの線
-      if (gap < 40 || gap > 320) continue;
+      // 厚い板（81 以上）は、引戸・見切りの線（厚み 20〜60）と違うので、壁の面に付いていてもよい
+      if (gap < (r.S > 80 ? -15 : 40) || gap > 320) continue;
       const sgn = off > 0 ? 1 : -1;
       if (!best || gap < best.gap) best = { w, n: { x: -wu.y * sgn, y: wu.x * sgn }, gap, t, L };
     }
@@ -132,6 +135,8 @@ export function readWallTvs(segs: TvSeg[], walls: Wall[], openings: Opening[], r
       return fwd >= 1200 && fwd <= 6500 && lat <= 2200;
     });
     if (!watched) continue;
+    // 厚い板のすぐ前（600 以内）にベッド・ソファの背がある → ヘッドボード・ソファの背の板（テレビではない）
+    if (r.S > 80 && existing.some((it) => (it.kind === 'bed' || it.kind === 'sofa') && it.roomId === room.id && Math.hypot(it.x - r.c.x, it.y - r.c.y) < 600 + ((it.w ?? 1) * 1000) / 2)) continue;
     // 壁の面の上の点（テレビの背）と、家具の向き（inward = 壁から部屋へ。along は inward を −90° 回した向き）
     const face = best.gap + r.S / 2;
     const back = { x: r.c.x - best.n.x * face, y: r.c.y - best.n.y * face };

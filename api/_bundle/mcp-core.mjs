@@ -5681,7 +5681,7 @@ function openStretch(edges, walls) {
 		let run = 0;
 		for (let i = 0; i < n; i++) {
 			const p = at((i + .5) / n);
-			if (walls.some((w) => distToSeg(p, w.a, w.b) < near)) {
+			if (walls.some((w) => distToSeg$1(p, w.a, w.b) < near)) {
 				run = 0;
 				continue;
 			}
@@ -5691,7 +5691,7 @@ function openStretch(edges, walls) {
 	}
 	return null;
 }
-function distToSeg(p, a, b) {
+function distToSeg$1(p, a, b) {
 	const dx = b.x - a.x;
 	const dy = b.y - a.y;
 	const L2 = dx * dx + dy * dy || 1;
@@ -10962,7 +10962,7 @@ function insideOutline$1(p, loops) {
 	return loops.some((l) => l.length >= 3 && pointInPolygon(p, l));
 }
 /** 上の階の輪が下の階の外形と重なるか（頂点のどちらかが相手の内側か、辺どうしが近い） */
-function touches(loop, low) {
+function touches$1(loop, low) {
 	if (loop.some((p) => insideOutline$1(p, low) || distToOutline(p, low) <= 100)) return true;
 	return low.some((l) => l.some((p) => pointInPolygon(p, loop)));
 }
@@ -10981,7 +10981,7 @@ function overhangPoints(lower, upper) {
 	const outside = (p) => off(p) && !onWall(p);
 	for (const loop of upper.outline) {
 		const n = loop.length;
-		if (n < 3 || !touches(loop, low)) continue;
+		if (n < 3 || !touches$1(loop, low)) continue;
 		for (let i = 0; i < n; i++) {
 			const a = loop[i];
 			const b = loop[(i + 1) % n];
@@ -11156,7 +11156,7 @@ function planOverhangPosts(lower, upper, ctx = {}) {
 		});
 		return true;
 	};
-	const loops = upper.outline.filter((l) => l.length >= 3 && touches(l, low));
+	const loops = upper.outline.filter((l) => l.length >= 3 && touches$1(l, low));
 	const drawn = (lower.posts ?? []).some((q) => !q.auto && !insideOutline$1(q, low) && distToOutline(q, low) > 100 && (insideOutline$1(q, loops) || distToOutline(q, loops) <= 250));
 	const add = !(ctx.trustDrawn && drawn);
 	if (add) {
@@ -11277,8 +11277,8 @@ function shutterSpans(L, layout) {
 //#endregion
 //#region src/parser/roomAccess.ts
 /** 通り口とみなす、壁の無い区間の最小の長さ（mm）。人が通れる幅 */
-var MIN_RUN = 600;
-var STEP$1 = 100;
+var MIN_RUN$1 = 600;
+var STEP$3 = 100;
 /**
 * room の辺のうち、反対側が other で、壁の無い区間が MIN_RUN 以上続く所があるか（= 壁の切れ目・通り口でつながっている）。
 * 辺に沿って 100mm ごとに調べる（辺の中点だけを見ると、辺の途中の通り口を見落とす）
@@ -11299,7 +11299,7 @@ function openRun(room, other, walls, rooms) {
 		const a = poly[i];
 		const b = poly[(i + 1) % poly.length];
 		const L = Math.hypot(b.x - a.x, b.y - a.y);
-		if (L < MIN_RUN) continue;
+		if (L < MIN_RUN$1) continue;
 		const ux = (b.x - a.x) / L;
 		const uy = (b.y - a.y) / L;
 		const along = frames.filter((f) => {
@@ -11311,7 +11311,7 @@ function openRun(room, other, walls, rooms) {
 			return Math.abs(-(m.x - f.w.a.x) * f.uy + (m.y - f.w.a.y) * f.ux) < 150 + L * .06;
 		});
 		let run = 0;
-		for (let t = STEP$1 / 2; t <= L - STEP$1 / 2; t += STEP$1) {
+		for (let t = STEP$3 / 2; t <= L - STEP$3 / 2; t += STEP$3) {
 			const m = {
 				x: a.x + ux * t,
 				y: a.y + uy * t
@@ -11331,8 +11331,8 @@ function openRun(room, other, walls, rooms) {
 				return Math.abs(-(m.x - f.w.a.x) * f.uy + (m.y - f.w.a.y) * f.ux) < 150;
 			});
 			if (between && !wallHere) {
-				run += STEP$1;
-				if (run >= MIN_RUN) return true;
+				run += STEP$3;
+				if (run >= MIN_RUN$1) return true;
 			} else run = 0;
 		}
 	}
@@ -12956,7 +12956,7 @@ function entranceDoorOf(f) {
 }
 //#endregion
 //#region src/parser/tatamiCheck.ts
-var TATAMI_M2 = 1.62;
+var TATAMI_M2$2 = 1.62;
 /** 部屋として一続きになり得ない種類 */
 var NEVER_JOIN = [
 	"toilet",
@@ -13051,7 +13051,7 @@ function reconcileTatami(rooms, walls, openings, level) {
 		renamed: [],
 		warnings: []
 	};
-	const tatamiOf = (r) => r.area / TATAMI_M2;
+	const tatamiOf = (r) => r.area / TATAMI_M2$2;
 	for (const r of rooms) {
 		const labeled = r.labeledTatami;
 		if (!labeled || labeled < 3 || NEVER_JOIN.includes(r.type)) continue;
@@ -13188,7 +13188,7 @@ function assignLdkRoles(rooms, renamed, items, texts = []) {
 		kitchen.type = "ldk";
 		living.name = `${base}（リビング側）`;
 		living.type = "living";
-		out.push(`${base}: キッチン側（${(kitchen.area / TATAMI_M2).toFixed(1)} 帖）とリビング側（${(living.area / TATAMI_M2).toFixed(1)} 帖）に分けました`);
+		out.push(`${base}: キッチン側（${(kitchen.area / TATAMI_M2$2).toFixed(1)} 帖）とリビング側（${(living.area / TATAMI_M2$2).toFixed(1)} 帖）に分けました`);
 	}
 	return out;
 }
@@ -20317,6 +20317,696 @@ function chooseEntrance(f) {
 		out.service++;
 	}
 	return out;
+}
+//#endregion
+//#region src/parser/wallFillExtend.ts
+/** 伸ばす長さの上限（mm）。これより長く塗りが続くなら、別の壁の塗りとつながっている */
+var MAX_EXTEND = 1500;
+/** これより短い伸びは、柱の塗り・角の重なりなので触らない */
+var MIN_EXTEND = 60;
+var STEP$2 = 10;
+/**
+* 端がほかの壁とつながっていない壁を、壁の色の塗りの中で伸ばす。伸ばした壁の数を返す（壁は書き換える）。
+* fills はページの塗り（多角形と色。白抜き・黒も含む）、wallColors は壁の色（黒は含まない）、masks は白抜きの多角形。
+* 壁を黒で塗る図面は、黒の塗りの多くが壁の面に沿っているときだけ、黒を壁の色として使う
+*/
+function extendWallsAlongFills(walls, fills, wallColors, masks = []) {
+	if (globalThis.__NO_WALL_FILL_EXTEND) return 0;
+	const colors = new Set(wallColors);
+	const black = fills.filter((f) => f.color === "#000000" && f.polygon.length >= 3);
+	if (black.length >= 5 && blackIsWall(black, walls)) colors.add("#000000");
+	const wallFills = fills.filter((f) => !!f.color && colors.has(f.color) && f.polygon.length >= 3 && f.polygon.length < 12).map((f) => ({ poly: f.polygon }));
+	if (!wallFills.length) return 0;
+	const boxes = wallFills.map((f) => bbox(f.poly));
+	const maskBoxes = masks.map(bbox);
+	const inFill = (p, k) => {
+		const b = boxes[k];
+		return p.x >= b.minX && p.x <= b.maxX && p.y >= b.minY && p.y <= b.maxY && pointInPolygon(p, wallFills[k].poly);
+	};
+	const inMask = (p) => masks.some((m, i) => {
+		const b = maskBoxes[i];
+		return p.x >= b.minX && p.x <= b.maxX && p.y >= b.minY && p.y <= b.maxY && pointInPolygon(p, m);
+	});
+	const at = (w, t) => ({
+		x: w.u.x * t + w.n.x * w.o,
+		y: w.u.y * t + w.n.y * w.o
+	});
+	let count = 0;
+	for (const w of walls) {
+		const len = w.t1 - w.t0;
+		if (len < 200) continue;
+		let changed = false;
+		for (const end of [0, 1]) {
+			if (end === 0 ? w.joinedA : w.joinedB) continue;
+			const dir = end === 0 ? -1 : 1;
+			const tEnd = end === 0 ? w.t0 : w.t1;
+			const inner = at(w, tEnd - dir * Math.min(40, len / 4));
+			const k = wallFills.findIndex((_, i) => inFill(inner, i));
+			if (k < 0) continue;
+			let s = 0;
+			while (s + STEP$2 <= MAX_EXTEND) {
+				const q = at(w, tEnd + dir * (s + STEP$2));
+				if (!inFill(q, k) || inMask(q)) break;
+				s += STEP$2;
+			}
+			if (s >= MAX_EXTEND || s < MIN_EXTEND) continue;
+			if (end === 0) w.t0 -= s;
+			else w.t1 += s;
+			changed = true;
+		}
+		if (changed) {
+			w.a = at(w, w.t0);
+			w.b = at(w, w.t1);
+			count++;
+		}
+	}
+	return count;
+}
+/** 黒の塗りの頂点の 6 割以上が壁の面の近く（壁の厚みの半分＋40mm 以内）にある（多い図面は 2,000 点に間引いて数える） */
+function blackIsWall(black, walls) {
+	const pts = black.flatMap((f) => f.polygon);
+	if (!pts.length || !walls.length) return false;
+	const step = Math.max(1, Math.floor(pts.length / 2e3));
+	const boxes = walls.map((w) => ({
+		minX: Math.min(w.a.x, w.b.x) - w.d / 2 - 40,
+		maxX: Math.max(w.a.x, w.b.x) + w.d / 2 + 40,
+		minY: Math.min(w.a.y, w.b.y) - w.d / 2 - 40,
+		maxY: Math.max(w.a.y, w.b.y) + w.d / 2 + 40
+	}));
+	let n = 0;
+	let on = 0;
+	for (let i = 0; i < pts.length; i += step) {
+		const q = pts[i];
+		n++;
+		if (walls.some((w, k) => q.x >= boxes[k].minX && q.x <= boxes[k].maxX && q.y >= boxes[k].minY && q.y <= boxes[k].maxY && distToSeg(q, w.a, w.b) <= w.d / 2 + 40)) on++;
+	}
+	return on / n >= .6;
+}
+function distToSeg(p, a, b) {
+	const dx = b.x - a.x;
+	const dy = b.y - a.y;
+	const L2 = dx * dx + dy * dy;
+	const t = L2 > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2)) : 0;
+	return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+}
+function bbox(poly) {
+	let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+	for (const p of poly) {
+		if (p.x < minX) minX = p.x;
+		if (p.y < minY) minY = p.y;
+		if (p.x > maxX) maxX = p.x;
+		if (p.y > maxY) maxY = p.y;
+	}
+	return {
+		minX,
+		minY,
+		maxX,
+		maxY
+	};
+}
+//#endregion
+//#region src/parser/nameCrossWalls.ts
+/** 文字列の幅（文字の高さを 1 とした目安。半角は 0.55） */
+function textWidth$1(t) {
+	let w = 0;
+	for (const c of t.str.trim()) w += /[\u0020-\u007e\uff61-\uff9f]/.test(c) ? .55 : 1;
+	return w * t.size;
+}
+/** 弱い壁 w を横切る室名の文字の、壁の軸の上の位置（t）。横切らなければ null */
+function crossingAt(w, t) {
+	const len = w.t1 - w.t0;
+	const vert = Math.abs(w.u.x) < .02;
+	const horz = Math.abs(w.u.y) < .02;
+	if (!vert && !horz) return null;
+	const half = textWidth$1(t) / 2;
+	const tc = t.x * w.u.x + t.y * w.u.y;
+	if (tc <= w.t0 || tc >= w.t1 || len <= 0) return null;
+	const across = t.x * w.n.x + t.y * w.n.y - w.o;
+	if (vert ? Math.abs(across) < half * .3 : Math.abs(across) < t.size * .3) return tc;
+	return null;
+}
+/**
+* 室名の文字を横切る弱い壁を、その部屋の範囲だけ切り取る。切り取った壁の数を返す（walls を書き換える）。
+* segs は図面の線（壁の軸に突き当たる線を探す）
+*/
+function cutWeakWallsThroughNames(walls, texts, segs, isRoomName = (s) => classifyRoomName(s) != null) {
+	if (globalThis.__NO_NAME_CROSS_WALL) return 0;
+	const names = texts.filter((t) => Math.abs(Math.sin(t.angle)) < .1 && normalizeText(t.str).length >= 2 && isRoomName(t.str));
+	let count = 0;
+	for (let i = 0; i < walls.length; i++) {
+		const w = walls[i];
+		if (!w.weak) continue;
+		const hits = names.map((t) => crossingAt(w, t)).filter((v) => v != null);
+		if (!hits.length) continue;
+		const stops = stopsAlong(w, walls, segs);
+		const parts = cutSpans(w, hits.map((tc) => {
+			return [Math.max(w.t0, ...stops.filter((s) => s < tc - 50)), Math.min(w.t1, ...stops.filter((s) => s > tc + 50))];
+		}));
+		walls.splice(i, 1, ...parts);
+		i += parts.length - 1;
+		count++;
+	}
+	return count;
+}
+/** 壁 w の軸の上で、止まる位置（直交する壁との交点、軸に突き当たる線の端） */
+function stopsAlong(w, walls, segs) {
+	const out = [];
+	const reach = w.d / 2 + 40;
+	for (const v of walls) {
+		if (v === w) continue;
+		const den = w.u.x * v.n.x + w.u.y * v.n.y;
+		if (Math.abs(den) < .9) continue;
+		const nwv = w.n.x * v.n.x + w.n.y * v.n.y;
+		const t = (v.o - nwv * w.o) / den;
+		const p = {
+			x: w.u.x * t + w.n.x * w.o,
+			y: w.u.y * t + w.n.y * w.o
+		};
+		const tv = p.x * v.u.x + p.y * v.u.y;
+		if (tv < v.t0 - v.d - w.d || tv > v.t1 + v.d + w.d) continue;
+		out.push(t);
+	}
+	for (const s of segs) {
+		const dx = s.b.x - s.a.x;
+		const dy = s.b.y - s.a.y;
+		const L = Math.hypot(dx, dy);
+		if (L < 300 || Math.abs((dx * w.u.x + dy * w.u.y) / L) > .17) continue;
+		const na = s.a.x * w.n.x + s.a.y * w.n.y - w.o;
+		const nb = s.b.x * w.n.x + s.b.y * w.n.y - w.o;
+		const aIn = Math.abs(na) <= reach;
+		if (aIn === Math.abs(nb) <= reach) continue;
+		const pe = aIn ? s.a : s.b;
+		const t = pe.x * w.u.x + pe.y * w.u.y;
+		if (t > w.t0 && t < w.t1) out.push(t);
+	}
+	return out;
+}
+/** 壁 w から spans を切り取った残り（80mm 未満の端は残さない）。開口は残りの範囲に切り詰める */
+function cutSpans(w, spans) {
+	const sorted = spans.map(([a, b]) => [Math.max(w.t0, a), Math.min(w.t1, b)]).sort((p, q) => p[0] - q[0]);
+	const keep = [];
+	let cur = w.t0;
+	for (const [a, b] of sorted) {
+		if (a - cur >= 80) keep.push([cur, a]);
+		cur = Math.max(cur, b);
+	}
+	if (w.t1 - cur >= 80) keep.push([cur, w.t1]);
+	const at = (t) => ({
+		x: w.u.x * t + w.n.x * w.o,
+		y: w.u.y * t + w.n.y * w.o
+	});
+	return keep.map(([lo, hi]) => ({
+		...w,
+		t0: lo,
+		t1: hi,
+		a: at(lo),
+		b: at(hi),
+		openings: w.openings.map((op) => ({
+			...op,
+			t0: Math.max(op.t0, lo),
+			t1: Math.min(op.t1, hi)
+		})).filter((op) => op.t1 - op.t0 >= 100),
+		joinedA: lo > w.t0 + 1 ? false : w.joinedA,
+		joinedB: hi < w.t1 - 1 ? false : w.joinedB
+	}));
+}
+//#endregion
+//#region src/parser/weakWallLines.ts
+/** 線の無い区間がこれ以上続いたら切り取る（mm） */
+var MIN_GAP = 600;
+/** 線の切れ目がこれ以下なら続きとして数える（mm。直交する線・柱の印をまたぐ） */
+var JOIN = 150;
+/** 弱い壁 w の軸の上で、帯の中に平行な線がある区間（[t0, t1] の並び。つないで昇順） */
+function lineCoverAlong(w, segs) {
+	const reach = w.d / 2 + 30;
+	const ivs = [];
+	for (const s of segs) {
+		const na = s.a.x * w.n.x + s.a.y * w.n.y - w.o;
+		const nb = s.b.x * w.n.x + s.b.y * w.n.y - w.o;
+		if (Math.abs(na) > reach || Math.abs(nb) > reach) continue;
+		const ta = s.a.x * w.u.x + s.a.y * w.u.y;
+		const tb = s.b.x * w.u.x + s.b.y * w.u.y;
+		const lo = Math.min(ta, tb);
+		const hi = Math.max(ta, tb);
+		if (hi - lo < 30 || hi <= w.t0 || lo >= w.t1) continue;
+		ivs.push([lo, hi]);
+	}
+	ivs.sort((p, q) => p[0] - q[0]);
+	const out = [];
+	for (const iv of ivs) {
+		const last = out[out.length - 1];
+		if (last && iv[0] <= last[1] + JOIN) last[1] = Math.max(last[1], iv[1]);
+		else out.push([iv[0], iv[1]]);
+	}
+	return out;
+}
+/** 弱い壁 w の、帯の中に平行な線が 600mm 以上続けて無い区間 */
+function linelessSpans(w, segs) {
+	if (globalThis.__NO_WEAK_WALL_LINES) return [];
+	const gaps = [];
+	let cur = w.t0;
+	for (const [a, b] of lineCoverAlong(w, segs)) {
+		if (a - cur >= MIN_GAP) gaps.push([cur, a]);
+		cur = Math.max(cur, b);
+	}
+	if (w.t1 - cur >= MIN_GAP) gaps.push([cur, w.t1]);
+	return gaps;
+}
+/**
+* 壁 w から spans を切り取った残りに置き換える（walls を書き換える）。
+* 開口は残りの範囲に切り詰める。開口の物（オブジェクト）は最初の残りでそのまま使う（「印の無い開口」などの覚えが、物で引かれているため）
+*/
+function cutWeakSpans(walls, w, spans) {
+	const i = walls.indexOf(w);
+	if (i < 0 || !spans.length) return;
+	const orig = w.openings.map((op) => ({
+		op,
+		t0: op.t0,
+		t1: op.t1
+	}));
+	const used = /* @__PURE__ */ new Set();
+	const parts = cutSpans(w, spans);
+	for (const part of parts) part.openings = orig.map(({ op, t0, t1 }) => {
+		const lo = Math.max(t0, part.t0);
+		const hi = Math.min(t1, part.t1);
+		if (hi - lo < 100) return null;
+		if (used.has(op)) return {
+			...op,
+			t0: lo,
+			t1: hi
+		};
+		used.add(op);
+		op.t0 = lo;
+		op.t1 = hi;
+		return op;
+	}).filter((op) => op != null);
+	walls.splice(i, 1, ...parts);
+}
+/**
+* 壁 w の区間 [t0, t1] を、壁と直交してまっすぐ横切る線（両側へ 300mm 以上はみ出す）の本数（位置 50mm 刻みで数える）。
+*
+* 床の目地（タイルの升目）は、壁・建具のある所では止まる。印の無い弱い開口（柱の印の間に細い線が通っているだけ）を
+* 目地の線が何本も横切って両側へ続いていれば、そこは壁でも建具でもなく、ひと続きの床（土間）に描かれた目地の 1 本を拾ったもの
+* （ひと続きの土間が「土間」と名前の無い「室」に分かれていた）。4 本以上で床の目地とみる。
+* 元の動きは globalThis.__NO_FLOOR_PATTERN_CROSS
+*/
+function patternCrossings(w, t0, t1, segs) {
+	if (globalThis.__NO_FLOOR_PATTERN_CROSS) return 0;
+	const REACH = 300;
+	const at = /* @__PURE__ */ new Set();
+	for (const s of segs) {
+		const dx = s.b.x - s.a.x;
+		const dy = s.b.y - s.a.y;
+		const L = Math.hypot(dx, dy);
+		if (L < 2 * REACH) continue;
+		if (Math.abs((dx * w.u.x + dy * w.u.y) / L) > .035) continue;
+		const na = s.a.x * w.n.x + s.a.y * w.n.y - w.o;
+		const nb = s.b.x * w.n.x + s.b.y * w.n.y - w.o;
+		if (Math.min(na, nb) > -300 || Math.max(na, nb) < REACH) continue;
+		const t = (s.a.x + s.b.x) / 2 * w.u.x + (s.a.y + s.b.y) / 2 * w.u.y;
+		if (t < t0 + 30 || t > t1 - 30) continue;
+		at.add(Math.round(t / 50));
+	}
+	return at.size;
+}
+//#endregion
+//#region src/parser/tatamiSplit.ts
+var MAX_CUT = 1900;
+var MIN_CUT = 300;
+var TATAMI_M2$1 = 1.62;
+/**
+* 区画 label を、帖数 tatami に合う「壁の続きの線」で分ける。分けないときは null。
+* @param areaM2 区画の今の面積（壁芯まで。㎡）
+* @param anchors 室名・帖数の文字の位置（すべて同じ側に残ること）
+* @param ends 壁の端（切る線の出どころ）。切る線は壁（ラベルの無い升）で終わること
+*/
+function splitRegionByTatami(grid, labels, label, tatami, areaM2, anchors, ends) {
+	if (globalThis.__NO_TATAMI_SPLIT) return null;
+	const target = tatami * TATAMI_M2$1;
+	if (!(tatami >= 1) || areaM2 < target * 1.15 || areaM2 - target < 1 || !anchors.length) return null;
+	const { w, h, res } = grid;
+	const N = w * h;
+	const idx = (p) => {
+		const [x, y] = grid.cellOf(p);
+		return x < 0 || y < 0 || x >= w || y >= h ? -1 : y * w + x;
+	};
+	let total = 0;
+	for (let i = 0; i < N; i++) if (labels[i] === label) total++;
+	if (!total) return null;
+	const anchorCells = anchors.map(idx).filter((i) => i >= 0 && labels[i] === label);
+	if (!anchorCells.length) return null;
+	const tol = Math.max(.35, target * .06);
+	let best = null;
+	const seen = /* @__PURE__ */ new Set();
+	for (const e of ends) {
+		if (Math.abs(e.dir.x) > .02 && Math.abs(e.dir.y) > .02) continue;
+		const nrm = {
+			x: -e.dir.y,
+			y: e.dir.x
+		};
+		const skipMax = e.d + 3 * res;
+		let s = 0;
+		let i = -1;
+		for (; s <= skipMax; s += res / 2) {
+			i = idx({
+				x: e.p.x + e.dir.x * s,
+				y: e.p.y + e.dir.y * s
+			});
+			if (i >= 0 && labels[i] === label) break;
+		}
+		if (i < 0 || labels[i] !== label) continue;
+		const s0 = s;
+		const cut = [];
+		let endsAtWall = false;
+		for (; s - s0 <= MAX_CUT + res; s += res / 2) {
+			const c = {
+				x: e.p.x + e.dir.x * s,
+				y: e.p.y + e.dir.y * s
+			};
+			const k = idx(c);
+			if (k < 0) break;
+			if (labels[k] !== label) {
+				endsAtWall = labels[k] === 0;
+				break;
+			}
+			for (const off of [
+				-res / 2,
+				0,
+				res / 2
+			]) {
+				const q = idx({
+					x: c.x + nrm.x * off,
+					y: c.y + nrm.y * off
+				});
+				if (q >= 0 && labels[q] === label) cut.push(q);
+			}
+		}
+		const cutLen = s - s0;
+		if (!endsAtWall || cutLen < MIN_CUT || cutLen > MAX_CUT) continue;
+		const key = [...new Set(cut)].sort((a, b) => a - b).slice(0, 4).join(",") + ":" + Math.round(cutLen / res);
+		if (seen.has(key)) continue;
+		seen.add(key);
+		const blocked = new Uint8Array(N);
+		for (const k of cut) blocked[k] = 1;
+		const side = new Uint8Array(N);
+		const stack = [];
+		for (const a of anchorCells) {
+			if (blocked[a] || side[a]) continue;
+			side[a] = 1;
+			stack.push(a);
+		}
+		if (!stack.length) continue;
+		let kept = 0;
+		while (stack.length) {
+			const c = stack.pop();
+			kept++;
+			const x = c % w;
+			for (const d of [
+				x > 0 ? c - 1 : -1,
+				x < w - 1 ? c + 1 : -1,
+				c - w,
+				c + w
+			]) {
+				if (d < 0 || d >= N || labels[d] !== label || blocked[d] || side[d]) continue;
+				side[d] = 1;
+				stack.push(d);
+			}
+		}
+		if (anchorCells.some((a) => !side[a] && !blocked[a])) continue;
+		const cutCells = new Set(cut).size;
+		if (total - kept - cutCells <= 0) continue;
+		const keptM2 = areaM2 * (kept + cutCells) / total;
+		const err = Math.abs(keptM2 - target);
+		if (err > tol || areaM2 - keptM2 < .8) continue;
+		if (best && (best.err < err - 1e-6 || Math.abs(best.err - err) <= 1e-6 && best.cutLen <= cutLen)) continue;
+		const minCells = 4e5 / (res * res);
+		const done = new Uint8Array(N);
+		const parts = [];
+		for (let k = 0; k < N; k++) {
+			if (labels[k] !== label || side[k] || blocked[k] || done[k]) continue;
+			const part = [];
+			const st = [k];
+			done[k] = 1;
+			while (st.length) {
+				const c = st.pop();
+				part.push(c);
+				const x = c % w;
+				for (const d of [
+					x > 0 ? c - 1 : -1,
+					x < w - 1 ? c + 1 : -1,
+					c - w,
+					c + w
+				]) {
+					if (d < 0 || d >= N || labels[d] !== label || side[d] || blocked[d] || done[d]) continue;
+					done[d] = 1;
+					st.push(d);
+				}
+			}
+			if (part.length >= minCells) parts.push(part);
+		}
+		if (!parts.length) continue;
+		best = {
+			parts,
+			cutLen,
+			keptM2,
+			err
+		};
+	}
+	return best ? {
+		parts: best.parts,
+		cutLen: best.cutLen,
+		keptM2: best.keptM2
+	} : null;
+}
+//#endregion
+//#region src/parser/roomReadingFixes.ts
+var PET = /猫|ネコ|キャット|ペット|犬|ドッグ/;
+var TATAMI_M2 = 1.62;
+/** 区画の中の文字 */
+function textsIn(r, texts) {
+	return texts.filter((t) => pointInPolygon({
+		x: t.x,
+		y: t.y
+	}, r.polygon));
+}
+/** 軸平行の 2 多角形が辺を共有する（60mm 以内の同じ線上で 300mm 以上重なる） */
+function touches(a, b) {
+	const pa = a.polygon;
+	const pb = b.polygon;
+	for (let i = 0; i < pa.length; i++) {
+		const a0 = pa[i];
+		const a1 = pa[(i + 1) % pa.length];
+		for (let j = 0; j < pb.length; j++) {
+			const b0 = pb[j];
+			const b1 = pb[(j + 1) % pb.length];
+			if (Math.abs(a0.x - a1.x) < 60 && Math.abs(b0.x - b1.x) < 60 && Math.abs(a0.x - b0.x) < 60) {
+				if (Math.min(Math.max(a0.y, a1.y), Math.max(b0.y, b1.y)) - Math.max(Math.min(a0.y, a1.y), Math.min(b0.y, b1.y)) > 300) return true;
+			} else if (Math.abs(a0.y - a1.y) < 60 && Math.abs(b0.y - b1.y) < 60 && Math.abs(a0.y - b0.y) < 60) {
+				if (Math.min(Math.max(a0.x, a1.x), Math.max(b0.x, b1.x)) - Math.max(Math.min(a0.x, a1.x), Math.min(b0.x, b1.x)) > 300) return true;
+			}
+		}
+	}
+	return false;
+}
+/**
+* 名前を「・」でつないだ区画から、文字が区画の外にしか無い後ろの名前を外す（決まり 4）。
+* 階段を隣の部屋から分けたあとにも呼ぶ（分ける前は、階段の上の「吹抜」の文字がホールと同じ区画の中にある）
+*/
+function dropStrayNameParts(rooms, texts) {
+	for (const r of rooms) if (r.polygon.length >= 3) dropStrayNamePart(r, texts, textsIn(r, texts));
+}
+/**
+* 名前を推定で付けた区画（図面の文字が割り当たらなかった区画）が、読み取った階段の範囲の中にすっぽり入っていれば、階段の吹抜にする（決まり 5）。
+* 折り返し階段の、下の階から昇ってくる列の上（図面は「吹抜」。入れ子の四角の線で囲まれている）が名前の無い区画になり、
+* キッチンの隣なので「パントリー」と推定していた（階段の吹抜に床が張られていた）。切り替え: globalThis.__NO_STAIR_WELL_VOID
+*/
+function voidInsideStairs(rooms, stairs) {
+	if (globalThis.__NO_STAIR_WELL_VOID) return 0;
+	const TOL = 150;
+	let n = 0;
+	for (const r of rooms) {
+		if (!r.inferred || r.polygon.length < 3 || r.type === "stairs" || r.type === "void") continue;
+		if (!stairs.some((st) => r.polygon.every((p) => p.x >= st.minX - TOL && p.x <= st.maxX + TOL && p.y >= st.minY - TOL && p.y <= st.maxY + TOL))) continue;
+		r.name = "吹抜";
+		r.type = "void";
+		n++;
+	}
+	return n;
+}
+function dropStrayNamePart(r, texts, inside) {
+	if (globalThis.__NO_STRAY_NAME_PART || !r.name.includes("・")) return;
+	const parts = r.name.split("・");
+	const norm = (x) => normalizeText(x);
+	const keep = parts.filter((nm, i) => i === 0 || inside.some((t) => norm(t.str).includes(norm(nm))) || !texts.some((t) => norm(t.str).includes(norm(nm))));
+	if (keep.length < parts.length) r.name = keep.join("・");
+}
+/** 部屋の名前・帖数を図面の文字で直す。rooms を書き換え、注記（警告）の文を返す */
+function fixRoomReadings(rooms, texts, level) {
+	const out = [];
+	const g = globalThis;
+	for (const r of rooms) {
+		if (r.polygon.length < 3) continue;
+		const inside = textsIn(r, texts);
+		dropStrayNamePart(r, texts, inside);
+		if (!g.__NO_PET_TOILET && r.type === "toilet") {
+			const pet = inside.find((t) => PET.test(normalizeText(t.str)) && normalizeText(t.str).length <= 12);
+			if (pet) {
+				const from = r.name;
+				r.name = pet.str.normalize("NFKC").trim();
+				r.type = "other";
+				r.inferred = false;
+				out.push(`${level}階: 「${from}」の文字は「${r.name}」と同じ区画にあるので、ペット用（人のトイレではない）として読みました。違うときは、方眼で部屋の用途を直してください`);
+				continue;
+			}
+		}
+		if (!g.__NO_LONE_P_PANTRY && (r.inferred || r.name === "室" || r.name === "収納") && r.area <= 6) {
+			const lone = inside.some((t) => normalizeText(t.str) === "P");
+			const kitchenSide = [
+				"ldk",
+				"kitchen",
+				"dining"
+			];
+			if (lone && rooms.some((o) => o !== r && kitchenSide.includes(o.type) && touches(r, o))) {
+				const from = r.name;
+				r.name = "パントリー";
+				r.type = "storage";
+				r.inferred = false;
+				out.push(`${level}階: 「P」の文字の区画（${from} と推定していた）は、キッチンに接するのでパントリーとして読みました`);
+				continue;
+			}
+		}
+		if (!g.__NO_TWIN_LABEL_TATAMI && r.labeledTatami) {
+			const tats = inside.map((t) => parseAreaLabel(t.str)).map((a) => a?.tatami ?? (a?.m2 ? a.m2 / TATAMI_M2 : void 0)).filter((v) => !!v);
+			const names = inside.filter((t) => classifyRoomName(t.str) != null);
+			if (names.length >= 2 && names.every((t) => normalizeText(t.str) === normalizeText(names[0].str)) && tats.length === names.length) {
+				const sum = tats.reduce((s, v) => s + v, 0);
+				const got = r.area / TATAMI_M2;
+				if (Math.abs(sum - got) < Math.abs(r.labeledTatami - got)) {
+					out.push(`${level}階 ${r.name}: 壁の無い 1 つの区画に「${r.name}」が ${names.length} つ（${tats.map((v) => `${v}帖`).join("・")}）あるので、合わせて ${Math.round(sum * 10) / 10} 帖の 1 室として読みました（将来仕切る部屋など）`);
+					r.labeledTatami = Math.round(sum * 100) / 100;
+				}
+			}
+		}
+	}
+	return out;
+}
+//#endregion
+//#region src/parser/exposureSplit.ts
+var STEP$1 = 100;
+var MIN_RUN = 900;
+var SNAP = 300;
+function exposureSplitPoints(w, walls, sideAt, off) {
+	if (w.t1 - w.t0 < MIN_RUN * 2) return [];
+	const at = (t) => ({
+		x: w.u.x * t + w.n.x * w.o,
+		y: w.u.y * t + w.n.y * w.o
+	});
+	const bySide = !globalThis.__NO_EXPOSURE_SIDE_SPLIT;
+	const exposed = [];
+	const ts = [];
+	for (let t = w.t0 + STEP$1 / 2; t < w.t1; t += STEP$1) {
+		const p = at(t);
+		const s1 = sideAt({
+			x: p.x + w.n.x * off,
+			y: p.y + w.n.y * off
+		});
+		const s2 = sideAt({
+			x: p.x - w.n.x * off,
+			y: p.y - w.n.y * off
+		});
+		if (s1 === "out" || s2 === "out") {
+			if (!bySide) exposed.push(1);
+			else if (s1 === "out" && s2 === "out") continue;
+			else exposed.push(s1 === "out" ? 1 : -1);
+		} else if (s1 === "room" && s2 === "room") exposed.push(0);
+		else continue;
+		ts.push(t);
+	}
+	const runs = [];
+	for (let i = 0; i < ts.length; i++) {
+		const last = runs[runs.length - 1];
+		if (last && last.e === exposed[i]) last.t = ts[i] + STEP$1 / 2;
+		else runs.push({
+			e: exposed[i],
+			s: ts[i] - STEP$1 / 2,
+			t: ts[i] + STEP$1 / 2
+		});
+	}
+	for (let i = 1; i < runs.length;) if (runs[i].t - runs[i].s < 600) {
+		runs[i - 1].t = runs[i].t;
+		runs.splice(i, 1);
+		if (i < runs.length && runs[i].e === runs[i - 1].e) {
+			runs[i - 1].t = runs[i].t;
+			runs.splice(i, 1);
+		}
+	} else i++;
+	if (runs.length < 2) return [];
+	if (new Set(runs.filter((r) => r.t - r.s >= MIN_RUN).map((r) => r.e)).size < 2) return [];
+	const out = [];
+	for (let i = 1; i < runs.length; i++) {
+		const tb = runs[i].s;
+		let best = null;
+		for (const v of walls) {
+			if (v === w) continue;
+			const den = w.u.x * v.n.x + w.u.y * v.n.y;
+			if (Math.abs(den) < .9) continue;
+			const nwv = w.n.x * v.n.x + w.n.y * v.n.y;
+			const t = (v.o - nwv * w.o) / den;
+			if (Math.abs(t - tb) > SNAP) continue;
+			const p = at(t);
+			const tv = p.x * v.u.x + p.y * v.u.y;
+			if (tv < v.t0 - v.d - w.d || tv > v.t1 + v.d + w.d) continue;
+			if (best == null || Math.abs(t - tb) < Math.abs(best - tb)) best = t;
+		}
+		if (best == null || best - w.t0 < 600 || w.t1 - best < 600) continue;
+		if (w.openings.some((op) => op.t0 < best && op.t1 > best)) continue;
+		out.push(best);
+	}
+	return out;
+}
+/**
+* 屋外に面する所と面しない所が混じった長い壁を分ける。分けた壁の数を返す（walls を書き換える）。
+* 腰壁・手すり壁（topMm）とバルコニーの縁の壁は分けない
+*/
+function splitWallsByExposure(walls, sideAt, offOf, skip = () => false) {
+	if (globalThis.__NO_EXPOSURE_SPLIT) return 0;
+	let count = 0;
+	for (let i = 0; i < walls.length; i++) {
+		const w = walls[i];
+		if (w.topMm != null || w.balconyEdge || skip(w)) continue;
+		const cuts = exposureSplitPoints(w, walls, sideAt, offOf(w));
+		if (!cuts.length) continue;
+		const bounds = [
+			w.t0,
+			...cuts.sort((p, q) => p - q),
+			w.t1
+		];
+		const parts = [];
+		for (let k = 0; k + 1 < bounds.length; k++) {
+			const t0 = bounds[k];
+			const t1 = bounds[k + 1];
+			parts.push({
+				...w,
+				t0,
+				t1,
+				a: {
+					x: w.u.x * t0 + w.n.x * w.o,
+					y: w.u.y * t0 + w.n.y * w.o
+				},
+				b: {
+					x: w.u.x * t1 + w.n.x * w.o,
+					y: w.u.y * t1 + w.n.y * w.o
+				},
+				openings: w.openings.filter((op) => (op.t0 + op.t1) / 2 >= t0 && (op.t0 + op.t1) / 2 < t1),
+				joinedA: k === 0 ? w.joinedA : true,
+				joinedB: k + 2 === bounds.length ? w.joinedB : true
+			});
+		}
+		walls.splice(i, 1, ...parts);
+		i += parts.length - 1;
+		count++;
+	}
+	return count;
 }
 //#endregion
 //#region src/parser/passMarks.ts
@@ -32535,7 +33225,10 @@ function pageToMm(p, k) {
 			size: t.size * k,
 			angle: t.angle
 		})),
-		fills: p.fills.map((f) => ({ polygon: f.polygon.map(sc) })),
+		fills: p.fills.map((f) => ({
+			polygon: f.polygon.map(sc),
+			color: f.color.toLowerCase()
+		})),
 		masks: p.fills.filter((f) => /^#f[a-f0-9]f[a-f0-9]f[a-f0-9]$/i.test(f.color) && f.polygon.length >= 4 && f.polygon.length <= 12).map((f) => f.polygon.map(sc)),
 		colorFills: p.fills.filter((f) => f.polygon.length >= 3 && !/^#f[a-f0-9]f[a-f0-9]f[a-f0-9]$/i.test(f.color) && f.color.toLowerCase() !== "#000000").map((f) => ({
 			poly: f.polygon.map(sc),
@@ -32635,7 +33328,10 @@ function rotatePageMm(p, deg) {
 			}),
 			angle: t.angle + th
 		})),
-		fills: p.fills.map((f) => ({ polygon: f.polygon.map(R) })),
+		fills: p.fills.map((f) => ({
+			...f,
+			polygon: f.polygon.map(R)
+		})),
 		masks: p.masks.map((m) => m.map(R)),
 		colorFills: p.colorFills.map((f) => ({
 			...f,
@@ -33089,6 +33785,7 @@ function looksLikeRoomName(raw) {
 	if (/[。、，,：:！!？?「」『』]/.test(s)) return false;
 	if (/^[\d.,+\-×XW*＊()（）]+$/.test(s)) return false;
 	if (/\d{3,}/.test(s)) return false;
+	if (!globalThis.__NO_UNIT_NOTE_NAME && /^\d+(\.\d+)?(度|°|寸|段|階|帖|畳|坪|m|mm|㎡)$/.test(s)) return false;
 	if (/^(UP|DN|FIX|FL|GL|CH|H=|W=|PS|MB|SK|冷|W\d)/.test(s)) return false;
 	if (/境界|道路|隣地|通り芯|芯|^GL|天井|床補強|予定|参考|将来|スロープ|想定|程度|ライン|シャッター/.test(s)) return false;
 	if (/^※/.test(raw.trim())) return false;
@@ -34118,6 +34815,7 @@ function curvedWallsFromFills(polys, existing) {
 function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 	const curved = curvedWallsFromFills(plan.wallPolys, plan.walls);
 	const walls = [...plan.walls, ...curved];
+	cutWeakWallsThroughNames(walls, plan.texts, plan.segs);
 	if (curved.length) globalThis.__curvedTrace = [...globalThis.__curvedTrace ?? [], curved.length];
 	const passMarks = plan.scan || plan.loose || globalThis.__NO_PASS_MARKS ? [] : detectPassMarks(plan.segs, plan.arcs);
 	/** 印を使う図面か（4 個以上あれば、印の有無を建具の判断に使う） */
@@ -34453,6 +35151,11 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 	/** 弱い壁（壁ごと）の升。印の無い弱い開口の升は unmarkedCellOp（両方に入る升もある） */
 	const weakWallCells = new Set(weakCells);
 	const unmarkedCellOp = /* @__PURE__ */ new Map();
+	/** 床の目地（タイルの升目）が何本も横切っている「印の無い弱い開口」（unmarkedOps の添字）: 壁でも建具でもなく、ひと続きの床 */
+	const patternOps = /* @__PURE__ */ new Set();
+	unmarkedOps.slice(0, 250).forEach((uo, k) => {
+		if (patternCrossings(uo.w, uo.op.t0, uo.op.t1, plan.segs) >= 4) patternOps.add(k);
+	});
 	if (unmarkedOps.length) {
 		const tmp = new Grid(grid.w, grid.h, grid.res, grid.ox, grid.oy);
 		unmarkedOps.slice(0, 250).forEach((uo, k) => tmp.fillThickSegment(wallPoint(uo.w, uo.op.t0), wallPoint(uo.w, uo.op.t1), uo.w.d, k + 2));
@@ -34618,7 +35321,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 				cellSides.set(i, sd);
 				for (const [u, v] of [sd, [sd[1], sd[0]]]) {
 					if (hasName.has(u)) continue;
-					if (weakCells.has(i) && !(unmarkedCellOp.has(i) && unmarkedMergeOk(u, v)) && !(weakWallCells.has(i) && weakMergeOk(u))) continue;
+					if (weakCells.has(i) && !(unmarkedCellOp.has(i) && (unmarkedMergeOk(u, v) || patternOps.has(unmarkedCellOp.get(i)))) && !(weakWallCells.has(i) && weakMergeOk(u))) continue;
 					if (!weakCells.has(i) && overTatami(u, v)) continue;
 					const m = contact.get(u) ?? /* @__PURE__ */ new Map();
 					m.set(v, (m.get(v) ?? 0) + 1);
@@ -34765,6 +35468,64 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 				const long = spans.filter(([a, b]) => b - a >= 300);
 				if (long.length) cutWallSpans(walls, wl, long);
 			}
+			{
+				const hallLabels = /* @__PURE__ */ new Set();
+				for (const n of names) {
+					if (n.type !== "hall") continue;
+					const i = cellAt(n);
+					if (i >= 0 && labels[i] && labels[i] !== nl) hallLabels.add(labels[i]);
+				}
+				for (const wl of [...walls]) {
+					if (!wl.weak || !hallLabels.size) continue;
+					const off = wl.d / 2 + 2.5 * res;
+					const hit = [];
+					for (const [g0, g1] of linelessSpans(wl, strokes)) {
+						const cnt = /* @__PURE__ */ new Map();
+						let n = 0;
+						for (let t = g0 + 50; t <= g1 - 50 + 1e-6; t += 100) {
+							const p = {
+								x: wl.u.x * t + wl.n.x * wl.o,
+								y: wl.u.y * t + wl.n.y * wl.o
+							};
+							const la = at({
+								x: p.x + wl.n.x * off,
+								y: p.y + wl.n.y * off
+							});
+							const lb = at({
+								x: p.x - wl.n.x * off,
+								y: p.y - wl.n.y * off
+							});
+							n++;
+							const other = la === nl ? lb : lb === nl ? la : 0;
+							if (other && hallLabels.has(other)) cnt.set(other, (cnt.get(other) ?? 0) + 1);
+						}
+						const best = [...cnt.entries()].sort((p, q) => q[1] - p[1])[0];
+						if (best && best[1] >= n * .7) hit.push({
+							span: [g0, g1],
+							to: best[0]
+						});
+					}
+					if (!hit.length) continue;
+					const to = hit[0].to;
+					const tmp = new Grid(grid.w, grid.h, grid.res, grid.ox, grid.oy);
+					for (const h of hit) if (h.to === to) tmp.fillThickSegment(wallPoint(wl, h.span[0] + wl.d / 2), wallPoint(wl, h.span[1] - wl.d / 2), wl.d, 1);
+					let moved = 0;
+					for (let i = 0; i < tmp.data.length; i++) if (tmp.data[i] === 1 && !labels[i]) {
+						grid.data[i] = 0;
+						labels[i] = to;
+						moved++;
+					} else if (labels[i] === nl) {
+						labels[i] = to;
+						moved++;
+					}
+					sizes[to] += moved;
+					sizes[nl] = 0;
+					hallBeyondStep.delete(nl);
+					cutWeakSpans(walls, wl, hit.filter((h) => h.to === to).map((h) => h.span));
+					globalThis.__roomTrace?.push(`${level}F 框の先の床を、線の無い弱い壁（${hit.map((h) => Math.round(h.span[1] - h.span[0])).join("・")}mm）の向こうのホールと同じ区画にした`);
+					break;
+				}
+			}
 			globalThis.__roomTrace?.push(`${level}F 玄関の区画: 框の先の床（線の無い範囲 ${(found.length * res * res / 1e6).toFixed(2)}㎡）をホールに分けた`);
 		}
 	}
@@ -34870,6 +35631,111 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 			mask
 		};
 	};
+	if (!plan.scan && !plan.loose) {
+		const ends = [];
+		for (const wl of walls) {
+			if (wl.topMm != null) continue;
+			ends.push({
+				p: wallPoint(wl, wl.t1),
+				dir: wl.u,
+				d: wl.d
+			}, {
+				p: wallPoint(wl, wl.t0),
+				dir: {
+					x: -wl.u.x,
+					y: -wl.u.y
+				},
+				d: wl.d
+			});
+		}
+		const nLabels = sizes.length;
+		for (let l = 1; l < nLabels; l++) {
+			const a = acc.get(l);
+			if (!a?.tatami || a.stair || tooSmall(l) || hallBeyondStep.has(l)) continue;
+			const ref = mainName(a.names) ?? a.others[0];
+			if (!ref) continue;
+			const rtype = "type" in ref ? ref.type : null;
+			if (rtype && [
+				"stairs",
+				"void",
+				"garage",
+				"entrance"
+			].concat(OUTDOOR_TYPES).includes(rtype)) continue;
+			const traced = traceLabel(l);
+			if (!traced) continue;
+			const near = a.areas.slice().sort((p, q) => Math.hypot(p.x - ref.x, p.y - ref.y) - Math.hypot(q.x - ref.x, q.y - ref.y))[0];
+			const anchors = [{
+				x: ref.x,
+				y: ref.y
+			}, {
+				x: near.x,
+				y: near.y
+			}];
+			let sp = splitRegionByTatami(grid, labels, l, a.tatami, traced.area, anchors, ends);
+			let soft = null;
+			if (!sp) for (const { w: wl, op } of unmarkedOps) {
+				if (!walls.includes(wl) || wl.openings.length !== 1 || wl.t1 - wl.t0 - (op.t1 - op.t0) > 2 * wl.d + 60) continue;
+				const off = wl.d / 2 + 2.5 * res;
+				const cnt = /* @__PURE__ */ new Map();
+				let n = 0;
+				for (let t = op.t0 + 50; t <= op.t1 - 50 + 1e-6; t += 100) {
+					const p = wallPoint(wl, t);
+					const la = labelNear(grid, labels, {
+						x: p.x + wl.n.x * off,
+						y: p.y + wl.n.y * off
+					});
+					const lb = labelNear(grid, labels, {
+						x: p.x - wl.n.x * off,
+						y: p.y - wl.n.y * off
+					});
+					n++;
+					const other = la === l ? lb : lb === l ? la : 0;
+					if (other && other !== l) cnt.set(other, (cnt.get(other) ?? 0) + 1);
+				}
+				const top = [...cnt.entries()].sort((p, q) => q[1] - p[1])[0];
+				if (!top || top[1] < n * .7) continue;
+				const nb = top[0];
+				const na = acc.get(nb);
+				if (na?.names.length || na?.others.length || na?.areas.length || na?.stair || hallBeyondStep.has(nb) || courtLabels.has(nb)) continue;
+				const nt = traceLabel(nb);
+				if (!nt || nt.area >= a.tatami * 1.62 * .5) continue;
+				const sp2 = splitRegionByTatami(grid, labels, l, a.tatami - nt.area / 1.62, traced.area, anchors, ends);
+				if (!sp2) continue;
+				sp = sp2;
+				soft = {
+					wl,
+					op,
+					nb,
+					area: nt.area
+				};
+				break;
+			}
+			if (!sp) continue;
+			if (soft) {
+				const tmp = new Grid(grid.w, grid.h, grid.res, grid.ox, grid.oy);
+				tmp.fillThickSegment(wallPoint(soft.wl, soft.op.t0), wallPoint(soft.wl, soft.op.t1), soft.wl.d, 1);
+				let moved = 0;
+				for (let i = 0; i < tmp.data.length; i++) if (tmp.data[i] === 1 && !labels[i] || labels[i] === soft.nb) {
+					if (!labels[i]) grid.data[i] = 0;
+					labels[i] = l;
+					moved++;
+				}
+				sizes[l] += moved;
+				sizes[soft.nb] = 0;
+				walls.splice(walls.indexOf(soft.wl), 1);
+			}
+			const touched = /* @__PURE__ */ new Set([l]);
+			for (const part of sp.parts) {
+				const nl = sizes.length;
+				sizes.push(part.length);
+				sizes[l] -= part.length;
+				for (const i of part) labels[i] = nl;
+				touched.add(nl);
+			}
+			collectTexts(touched);
+			globalThis.__roomTrace?.push(`${level}F 帖数で分けた: ${ref.str}（図面 ${a.tatami} 帖・読み取り ${(traced.area / 1.62).toFixed(1)} 帖）を、壁の続きの線 ${Math.round(sp.cutLen)}mm で ${(sp.keptM2 / 1.62).toFixed(1)} 帖＋残り ${sp.parts.length} 区画に${soft ? `（細い線 1 本だけの壁の向こうの名前の無い区画 ${(soft.area / 1.62).toFixed(1)} 帖は同じ部屋に）` : ""}`);
+		}
+	}
 	for (let l = 1; l < sizes.length; l++) {
 		if (tooSmall(l)) continue;
 		const traced = traceLabel(l);
@@ -35599,6 +36465,12 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 			});
 		});
 	};
+	splitWallsByExposure(walls, (p) => {
+		if (sideState(p) === 2) return "out";
+		const [x, y] = grid.cellOf(p);
+		const l = x >= 0 && y >= 0 && x < grid.w && y < grid.h ? labels[y * grid.w + x] : 0;
+		return l && roomByLabel.has(l) ? "room" : "other";
+	}, (w) => w.d / 2 + 60, (w) => gapWalls.has(w) || notFloorRooms.size > 0);
 	walls.forEach((w, wi) => {
 		(w.a.x + w.b.x) / 2, (w.a.y + w.b.y) / 2;
 		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
@@ -37287,6 +38159,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 		r.garageKind = d <= 600 ? "attached" : "detached";
 	}
 	if (ensureGarageShutters(outWalls, openings, rooms, level, plan.scan || plan.loose ? void 0 : plan.segs.filter((sg) => sg.source === "stroke" && !sg.dashed))) warnings.push(`${level}階: ガレージの壁の無い辺にシャッターを置きました（違えば方眼の「シャッター」で直せます）`);
+	for (const t of fixRoomReadings(rooms, plan.texts, level)) warnings.push(t);
 	{
 		const late = reconcileTatami(rooms, outWalls, openings, level);
 		const rec = earlyTatami ? {
@@ -37361,7 +38234,11 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 	});
 	if (treeCourtList.length) treeCourtsOf.set(floorOut, treeCourtList);
 	stairRoomSplitters.set(floorOut, () => {
-		if (floorOut.rooms === rooms) splitStairs(floorOut.stairs);
+		if (floorOut.rooms === rooms) {
+			splitStairs(floorOut.stairs);
+			dropStrayNameParts(rooms, plan.texts);
+			voidInsideStairs(rooms, floorOut.stairs);
+		}
 		globalThis.__roomTrace?.push(`${level}F 階段を分けた後: ${rooms.map((r) => `${r.name}:${(r.area / 1.62).toFixed(1)}[${r.polygon.map((q) => `${Math.round(q.x)},${Math.round(q.y)}`).join(" ")}]`).join(" | ")}`);
 	});
 	globalThis.__roomTrace?.push(`${level}F buildFloor: ${rooms.map((r) => `${r.name}:${(r.area / 1.62).toFixed(1)}[${r.polygon.map((q) => `${Math.round(q.x)},${Math.round(q.y)}`).join(" ")}]`).join(" | ")}`);
@@ -37698,6 +38575,7 @@ function detectPlans(pages, warnings, dopts = {}) {
 				}
 			}
 		}
+		if (!loose && !scan && extendWallsAlongFills(ww, page.fills, wallColors, page.masks)) joinWalls(ww);
 		const stripTrace = globalThis.__stripTrace;
 		if (stripTrace) {
 			const softC = softFillColors(page.colorFills, wallColors);

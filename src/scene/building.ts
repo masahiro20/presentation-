@@ -861,6 +861,9 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
     }
   }
 
+  // 断面: 床の厚みと 1 階の床下（基礎）の切り口を閉じる（床が薄い板 1 枚に見え、家が浮いて見えないように）
+  if (mb.clip && Math.abs(mb.clip.n.y) < 0.5) emitSectionPoche(mb, model, mb.clip);
+
   // ---- 基礎 ----
   // 地下階のある建物も、基礎は 1 階のもの（地下の外壁がそのまま基礎になる所では、地下の壁の中に隠れる）
   const f1 = groundFloorOf(model);
@@ -3737,4 +3740,112 @@ function stairRunDetails(mb: MeshBuilder, lay: ReturnType<typeof stairLayout>, r
       }
     }
   }
+}
+
+// ---------------------------------------------------------------------------
+// 断面パースの切り口（床・基礎）
+// ---------------------------------------------------------------------------
+
+/** 断面の切り口の帯 1 本: 切断線に沿った区間（t0〜t1, m）と高さ（y0〜y1, m）。key = 素材 */
+export interface PocheBand {
+  t0: number;
+  t1: number;
+  y0: number;
+  y1: number;
+  key: 'cut.face' | 'ext.foundation';
+}
+
+/** 切断線（平面で x·nx + y·nz = d, m）の向き。t はこの向きに測る */
+const sectionDir = (sec: { nx: number; nz: number }) => ({ x: -sec.nz, y: sec.nx });
+
+/**
+ * 鉛直に切る断面で、床の厚み（床懐）と 1 階の床下（基礎）の切り口を帯で求める。
+ * 床の切り口は壁と同じ白い断面、1 階の床下は地面まで基礎の色で閉じる（以前は床が薄い板 1 枚で、その下が暗い空洞になり、
+ * 家が地面から浮いて見えた）。吹抜・階段の穴、屋外の区画（バルコニー・ポーチ・外構）は閉じない。
+ * globalThis.__NO_SECTION_POCHE で切る（以前の、床の切り口を閉じない見え方）
+ */
+export function sectionPocheBands(model: BuildingModel, sec: { nx: number; nz: number; d: number }): PocheBand[] {
+  if ((globalThis as { __NO_SECTION_POCHE?: boolean }).__NO_SECTION_POCHE) return [];
+  const l = Math.hypot(sec.nx, sec.nz) || 1;
+  const n = { x: sec.nx / l, y: sec.nz / l };
+  const u = sectionDir({ nx: n.x, nz: n.y });
+  const d = sec.d;
+  const ground = groundFloorOf(model);
+  const out: PocheBand[] = [];
+  const at = (t: number) => ({ x: (n.x * d + u.x * t) / MM, y: (n.y * d + u.y * t) / MM });
+  /** 多角形（mm）の辺が切断線と交わる所の t */
+  const cross = (poly: Vec2[], ts: number[]) => {
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i];
+      const b = poly[(i + 1) % poly.length];
+      const fa = (a.x * n.x + a.y * n.y) * MM - d;
+      const fb = (b.x * n.x + b.y * n.y) * MM - d;
+      if ((fa < 0) === (fb < 0)) continue;
+      const k = fa / (fa - fb);
+      ts.push(((a.x + (b.x - a.x) * k) * u.x + (a.y + (b.y - a.y) * k) * u.y) * MM);
+    }
+  };
+  const rectPoly = (r: Rect): Vec2[] => [
+    { x: r.minX, y: r.minY },
+    { x: r.maxX, y: r.minY },
+    { x: r.maxX, y: r.maxY },
+    { x: r.minX, y: r.maxY },
+  ];
+  const inLoops = (loops: Vec2[][], p: Vec2) => loops.filter((lp) => lp.length >= 3 && pointInPolygon(p, lp)).length % 2 === 1;
+  const inRects = (rs: Rect[], p: Vec2) => rs.some((r) => p.x > r.minX && p.x < r.maxX && p.y > r.minY && p.y < r.maxY);
+  for (let i = 0; i < model.floors.length; i++) {
+    const f = model.floors[i];
+    const lower = model.floors[i - 1];
+    const fl = f.elevation * MM;
+    const voids = stairVoidsFor(model, f);
+    const ts: number[] = [];
+    for (const lp of f.outline) cross(lp, ts);
+    if (!ts.length) continue;
+    for (const lp of lower?.outline ?? []) cross(lp, ts);
+    for (const r of voids) cross(rectPoly(r), ts);
+    for (const r of f.rooms) cross(r.polygon, ts);
+    for (const r of lower?.rooms ?? []) cross(r.polygon, ts);
+    ts.sort((a, b) => a - b);
+    const segs: PocheBand[] = [];
+    for (let k = 0; k + 1 < ts.length; k++) {
+      const t0 = ts[k];
+      const t1 = ts[k + 1];
+      if (t1 - t0 < 0.01) continue;
+      const p = at((t0 + t1) / 2);
+      if (!inLoops(f.outline, p) || inRects(voids, p)) continue;
+      const room = roomAt(f, p.x, p.y);
+      if (room && (room.type === 'void' || outdoorRoom(room))) continue;
+      const garage = f === ground && isBuiltinGarage(room);
+      const top = garage ? GARAGE_FLOOR_Y : fl - 0.005 + (room ? roomFloorOffsetMm(room) * MM : 0);
+      const lowRoom = lower && inLoops(lower.outline, p) ? roomAt(lower, p.x, p.y) : null;
+      const covered = !!lower && inLoops(lower.outline, p) && !(lowRoom && outdoorRoom(lowRoom));
+      const push = (y0: number, y1: number, key: PocheBand['key']) => {
+        if (y1 - y0 < 0.01) return;
+        const last = segs[segs.length - 1];
+        if (last && last.key === key && Math.abs(last.t1 - t0) < 1e-6 && Math.abs(last.y0 - y0) < 1e-6 && Math.abs(last.y1 - y1) < 1e-6) last.t1 = t1;
+        else segs.push({ t0, t1, y0, y1, key });
+      };
+      if (garage) push(-0.1, top, 'ext.foundation');
+      else if (covered) {
+        // 下の階の天井から、この階の床まで（床懐）
+        const ceil = lower.elevation * MM + (lowRoom?.ceilingHeight ?? lower.ceilingHeight) * MM;
+        push(Math.min(fl - 0.24, ceil), top, 'cut.face');
+      } else if (f === ground) {
+        push(-0.1, fl - 0.24, 'ext.foundation');
+        push(fl - 0.24, top, 'cut.face');
+      } else push(fl - 0.25, top, 'cut.face');
+    }
+    out.push(...segs);
+  }
+  return out;
+}
+
+/** 断面の切り口の帯を、切断面のすぐ奥（壁・部材の切り口より 5mm 奥）にカメラ向きの面で張る */
+function emitSectionPoche(mb: MeshBuilder, model: BuildingModel, clip: ClipPlane) {
+  const bands = sectionPocheBands(model, { nx: clip.n.x, nz: clip.n.z, d: clip.d });
+  if (!bands.length) return;
+  const u = sectionDir({ nx: clip.n.x, nz: clip.n.z });
+  const base = clip.n.clone().multiplyScalar(clip.d - 0.005);
+  const P = (t: number, y: number) => new THREE.Vector3(base.x + u.x * t, y, base.z + u.y * t);
+  for (const b of bands) mb.quad(b.key === 'cut.face' ? clip.capKey : b.key, P(b.t0, b.y0), P(b.t0, b.y1), P(b.t1, b.y1), P(b.t1, b.y0));
 }

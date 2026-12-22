@@ -23,6 +23,7 @@ import { contactShadows } from './contactShadow';
 import { placeModels } from './models';
 import { distantTreeBand, outsideDistantBand } from './distant';
 import { hdriScreenTexture, loadHdri, type Hdri } from './hdri';
+import { retitleSection } from './sectionCut';
 import { exteriorShots, sectionShots, interiorShots, facadeWindows, type Shot, type ShotPickProbe } from './shots';
 import { applyShotPatches, declinedShotKey, planShotRepairs, recordShotRepairs, shotProbeOf, type ShotRepairPlan } from './shotRepair';
 import { isRepairDeclined } from '../core/repairLog';
@@ -3908,7 +3909,8 @@ export class Viewer {
       this.shotFix = { state: s, key, plan };
       if (fresh.length || plan.left.length) this.onShotRepair?.(fresh, plan);
     }
-    return applyShotPatches(raw, this.shotFix.plan.patches);
+    // 切る位置をずらした断面は、ずらした先で切った部屋から題・説明文を組み直す
+    return applyShotPatches(raw, this.shotFix.plan.patches).map((x) => (x.kind === 'section' && raw.find((r) => r.id === x.id)?.section?.d !== x.section?.d ? retitleSection(s.model, x) : x));
   }
 
   /** ショットを適用（時間帯・パース用の太陽も切り替え） */

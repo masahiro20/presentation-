@@ -346,12 +346,15 @@ describe('断面パース（階段まわり）の切る位置', () => {
     expect(Math.abs(x1 - x0)).toBeGreaterThanOrEqual(0.099);
     expect(Math.abs(x1 - x0)).toBeLessThanOrEqual(0.31);
     expect(Math.abs(x1 - 0.985)).toBeGreaterThan(0.15);
-    const g = globalThis as { __NO_SECTION_WALL_NUDGE?: boolean };
+    // 切る位置の見直し（sectionCut.ts の settleSection）も、壁の中を切らないようにずらすので、両方を切ると元の位置に戻る
+    const g = globalThis as { __NO_SECTION_WALL_NUDGE?: boolean; __NO_SECTION_SETTLE?: boolean };
     g.__NO_SECTION_WALL_NUDGE = true;
+    g.__NO_SECTION_SETTLE = true;
     try {
       expect(xOf(mk([onPlane]))).toBeCloseTo(x0, 3);
     } finally {
       delete g.__NO_SECTION_WALL_NUDGE;
+      delete g.__NO_SECTION_SETTLE;
     }
   });
 

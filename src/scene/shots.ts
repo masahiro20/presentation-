@@ -19,6 +19,7 @@ import type { RoofInfo } from './roof';
 import { MM } from './building';
 import { effectiveStair, stairFrame } from '../core/stairs';
 import { planStairs } from '../core/stairPlan';
+import { retitleSection, settleSection } from './sectionCut';
 import { frameStats, frameStatsUnless, frameSubjects, furnClass, isBlankWallKey, rateFrame, shotCost, sureFailLimits, thinWindowShare, type FrameBox, type FrameGoal, type FrameRating, type FrameRect, type FrameScene, type FrameStats, type RayFn, type WinQuad } from './shotFrame';
 
 export interface Shot {
@@ -576,7 +577,9 @@ export function sectionShots(model: BuildingModel, meta: BuildingMeta, roadDir: 
   // 階段は、3D に実際に立てる形（core/stairPlan.ts。上の階の図から立てた階段・成り立つ形に直した階段も含む）で見る
   const noPlan = !!(globalThis as { __NO_SECTION_STAIR_PLAN?: boolean }).__NO_SECTION_STAIR_PLAN;
   const planned = noPlan ? [] : planStairs(model).stairs;
-  const stair = (planned.find((p) => p.level === model.floors[0]?.level) ?? planned[0])?.stair ?? model.floors[0]?.stairs.find((s) => s.goesUp) ?? model.floors.flatMap((f) => f.stairs)[0];
+  // 立てていない階段（成り立つ形が無い）は、図面の階段の形で「階段まわり」を切らない（成り立たない階段をお客様の断面に出さない）
+  const rawStair = () => model.floors[0]?.stairs.find((s) => s.goesUp) ?? model.floors.flatMap((f) => f.stairs)[0];
+  const stair = (planned.find((p) => p.level === model.floors[0]?.level) ?? planned[0])?.stair ?? (noPlan || (globalThis as { __NO_SECTION_SKIP_UNBUILT?: boolean }).__NO_SECTION_SKIP_UNBUILT ? rawStair() : undefined);
   // 1 枚目の切断面の法線（取り除く側 = カメラ側）。階段があれば階段の進行方向を含む面
   let n1: THREE.Vector3;
   let through: THREE.Vector3;
@@ -639,6 +642,24 @@ export function sectionShots(model: BuildingModel, meta: BuildingMeta, roadDir: 
     const pos = tgt.clone().addScaledVector(n, dist * Math.cos(elev)).add(new THREE.Vector3(0, dist * Math.sin(elev), 0));
     return { id, kind: 'section', title, caption, view: { pos, target: tgt, fov }, sunDir: sunForView(pos, tgt, -1, 42), timeOfDay: 'day', section: { nx: n.x, nz: n.z, d } };
   };
+  // 切る位置の見直し（sectionCut.ts）: 壁に沿って切れる所・すぐ奥に壁が立つ所を避ける。階段を通る断面は階段の幅の中で、
+  // ほかは建物の中ほど（奥行きの 1/4 まで）で
+  const range = (n: THREE.Vector3, p: THREE.Vector3): [number, number] => {
+    const cs = [b.min.x, b.max.x].flatMap((x) => [b.min.z, b.max.z].map((z) => x * n.x + z * n.z));
+    const half = (Math.max(...cs) - Math.min(...cs)) / 4;
+    return [p.dot(n) - half, p.dot(n) + half];
+  };
+  const settle = (n: THREE.Vector3, p: THREE.Vector3, [lo, hi]: [number, number]) => {
+    const d0 = n.dot(p);
+    const d = settleSection(model, { nx: n.x, nz: n.z }, d0, lo, hi);
+    return d === d0 ? p : p.clone().addScaledVector(n, d - d0);
+  };
+  let r1 = range(n1, through);
+  if (stair) {
+    const cs = [stair.minX, stair.maxX].flatMap((x) => [stair.minY, stair.maxY].map((y) => x * MM * n1.x + y * MM * n1.z));
+    r1 = [Math.min(...cs) + 0.15, Math.max(...cs) - 0.15];
+  }
+  const p1 = settle(n1, through, r1);
   const shots: Shot[] = [];
   shots.push(
     mk(
@@ -646,13 +667,13 @@ export function sectionShots(model: BuildingModel, meta: BuildingMeta, roadDir: 
       stair ? '断面パース（階段まわり）' : '断面パース',
       '建物を縦に切った断面。各階の天井の高さ、階段や吹抜のつながり、窓の高さの関係が一目でわかります。',
       n1,
-      through,
+      p1,
     ),
   );
   const n2 = new THREE.Vector3(-n1.z, 0, n1.x);
   if (n2.dot(road) < -0.05) n2.negate();
-  shots.push(mk('section-2', '断面パース（直交方向）', '反対の向きに切った断面。LDK の奥行きと天井高、上下階の関係をご確認いただけます。', n2, c));
-  return shots;
+  shots.push(mk('section-2', '断面パース（直交方向）', '反対の向きに切った断面。LDK の奥行きと天井高、上下階の関係をご確認いただけます。', n2, settle(n2, c, range(n2, c))));
+  return shots.map((s) => retitleSection(model, s));
 }
 
 interface WinInfo {

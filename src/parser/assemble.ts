@@ -39,7 +39,7 @@ import { Grid, WALL, OUTSIDE, FREE, dilateMask, erodeMask, traceMask } from './r
 import { classifyRoomName, parseAreaLabel, parseFloorTitle, parseStairMark, normalizeText, parseSashCode, parseFlOffset, parseStepCount, isOpenMark, parseSashKind, withBasementPrefix, isGarageFloorTitle } from './labels';
 import { floorName, groundFloorOf, settleBasement } from '../core/basement';
 import { cornerSquares, detectStairs, isStairFlightFill, stairEntryFromArrow,
-  stairSideOf, stairMarkDist, stairMarkReach, STAIR_MARK_RANGE, wrapShape } from './stairs';
+  stairSideOf, stairMarkDist, stairMarkReach, STAIR_MARK_RANGE, cornerFlight, splitWalledStairs, wrapShape } from './stairs';
 import { inferNamelessRoom, doorSwingFor, isCirculation, mustSeparate, ROOM_KNOWLEDGE } from './roomKnowledge';
 import { guessScanRooms, roomPaint, type ScanColor } from './scanColors';
 import { splitEntranceFloor } from './entranceFloor';
@@ -3465,7 +3465,10 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     return grid.get(x, y) === FREE || inFlightFill(s);
   });
   const stairMarks = plan.texts.filter((t) => parseStairMark(t.str) != null || /階段/.test(t.str));
-  const stairCands = detectStairs(nonWallSegs, plan.bbox);
+  const stairCands = splitWalledStairs(detectStairs(nonWallSegs, plan.bbox), nonWallSegs, (p) => {
+    const [x, y] = grid.cellOf(p);
+    return grid.get(x, y) === WALL;
+  });
   {
     const tr = (globalThis as { __stairTrace?: string[] }).__stairTrace;
     if (tr) for (const t of stairMarks) tr.push(`${level}F mark "${t.str}" ${Math.round(t.x)},${Math.round(t.y)}`);
@@ -4060,6 +4063,18 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         (globalThis as { __stairTrace?: string[] }).__stairTrace?.push(`${level}F コの字（3 方回り）: 奥=${back} 奥の列=${midRun} 列の幅≒${ws.fw} 脇の列=${ws.sideEnd ?? '-'} 角=${ws.cornerSteps} 段 昇り口=${entry} 回り=${turn}${ws.flat ? '（脇の列なし）' : ''}${wideSteps ? ` 広い段=${wideSteps}${wideShape === 'corner' ? '（角から 2 方向）' : ''}` : ''}${guardRail ? ' 吹抜側=腰壁' : ''}`);
       }
     }
+    // かね折れ（直角に向き合う 2 列だけ）: 文字のある列の端から入り、角の升でもう 1 列のほうへ曲がる
+    let flightWidth: number | undefined;
+    if (kindOut !== 'l' && kindOut !== 'uOpen') {
+      const cf = cornerFlight(c.runs ?? [], goesUp ? upMark : dnMark);
+      if (cf) {
+        kindOut = 'l';
+        entry = cf.entry;
+        turn = cf.turn;
+        flightWidth = cf.flightWidth;
+        (globalThis as { __stairTrace?: string[] }).__stairTrace?.push(`${level}F かね折れの 2 列: 昇り口=${entry} 回り=${turn} 列の幅=${flightWidth}`);
+      }
+    }
     // 折り返し階段の最初の列（昇り始める列）: UP の文字は昇り始める列の前、DN の文字は昇り切る列（降り始める列）の前に書かれる。
     // 文字が昇り口の辺にあり、幅のどちらかの列にはっきり寄っていれば、その列から回る向きを決める。
     // 以前は読まずに「左に折り返す」と決めていて、昇り始めの 1 段目が壁の前・手すりの裏になる階段があった
@@ -4087,6 +4102,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       goesUp,
       ...(stepNote ? { steps: stepNote.n! } : {}),
       ...(c.pitch ? { treadPitch: Math.round(c.pitch * 10) / 10 } : {}),
+      ...(flightWidth ? { flightWidth } : {}),
       ...(midRun ? { midRun } : {}),
       ...(cornerSteps ? { cornerSteps } : {}),
       ...(wideSteps ? { wideSteps } : {}),
@@ -5621,6 +5637,10 @@ export function joinCornerStairs(floors: Floor[], warnings?: string[]): void {
     for (const A of lower.stairs) {
       // 1 列の幅しかない「折り返し」（縦横の比・歩行線の描き方からそう読んだだけの切れ端）も、昇り始めの列として見る
       const noFilled = !!(globalThis as { __NO_CORNER_JOIN_FILLED?: boolean }).__NO_CORNER_JOIN_FILLED;
+      if (A.goesUp && A.kind === 'l' && A.turn && !(globalThis as { __NO_CORNER_LEG_JOIN?: boolean }).__NO_CORNER_LEG_JOIN) {
+        extendCornerLeg(A, upper.stairs, lower.level);
+        continue;
+      }
       const stubU = !noFilled && A.kind === 'u' && !A.turn && Math.min(A.maxX - A.minX, A.maxY - A.minY) <= 1300 && Math.max(A.maxX - A.minX, A.maxY - A.minY) <= 2800;
       if (!A.goesUp || (A.kind !== 'straight' && !stubU)) continue;
       const hA = horizOf(A);
@@ -5682,6 +5702,39 @@ export function joinCornerStairs(floors: Floor[], warnings?: string[]): void {
         break;
       }
     }
+  }
+}
+
+const RIGHT_SIDE: Record<Stair['entry'], Stair['entry']> = { n: 'w', s: 'e', w: 's', e: 'n' };
+const OPPOSITE_SIDE: Record<Stair['entry'], Stair['entry']> = { n: 's', s: 'n', e: 'w', w: 'e' };
+
+/**
+ * 下の階の図だけでかね折れ（昇り始めの列 → 角 → 切断線までの先の列）と読めた階段の、先の列の残り。
+ * 上の階の図では、先の列だけが直階段として読める。先の列と同じ通り（列の幅の位置が 200 以内）で、曲がった先へ出る直階段なら、
+ * 同じ階段の続きなので、降り口までを範囲にして両方の階を同じかね折れにする。元の動きに戻す切り替え: globalThis.__NO_CORNER_LEG_JOIN
+ */
+function extendCornerLeg(A: Stair, uppers: Stair[], level: number): void {
+  const topSide = A.turn === 'right' ? RIGHT_SIDE[A.entry] : OPPOSITE_SIDE[RIGHT_SIDE[A.entry]];
+  const alongX = topSide === 'e' || topSide === 'w';
+  const fw = A.flightWidth ?? 910;
+  // 先の列の通り: 昇り口の反対の辺に沿う、列の幅ぶん
+  const lane: [number, number] = A.entry === 'n' ? [A.maxY - fw, A.maxY] : A.entry === 's' ? [A.minY, A.minY + fw] : A.entry === 'w' ? [A.maxX - fw, A.maxX] : [A.minX, A.minX + fw];
+  for (const B of uppers) {
+    if (B.goesUp || B.kind !== 'straight' || B.entry !== topSide) continue;
+    const laneB: [number, number] = alongX ? [B.minY, B.maxY] : [B.minX, B.maxX];
+    if (Math.abs(laneB[0] - lane[0]) > 200 || Math.abs(laneB[1] - lane[1]) > 200) continue;
+    const far = topSide === 'e' ? B.maxX - A.maxX : topSide === 'w' ? A.minX - B.minX : topSide === 's' ? B.maxY - A.maxY : A.minY - B.minY;
+    const gap = topSide === 'e' ? B.minX - A.maxX : topSide === 'w' ? A.minX - B.maxX : topSide === 's' ? B.minY - A.maxY : A.minY - B.maxY;
+    if (far < -300 || far > 3000 || gap > 300) continue;
+    if (far > 0) {
+      if (topSide === 'e') A.maxX = B.maxX;
+      else if (topSide === 'w') A.minX = B.minX;
+      else if (topSide === 's') A.maxY = B.maxY;
+      else A.minY = B.minY;
+    }
+    Object.assign(B, { minX: A.minX, minY: A.minY, maxX: A.maxX, maxY: A.maxY, kind: 'l', turn: A.turn === 'right' ? 'left' : 'right', flightWidth: A.flightWidth });
+    (globalThis as { __stairTrace?: string[] }).__stairTrace?.push(`${level}F かね折れの先の列を上の階の図まで伸ばした: ${Math.round(A.minX)},${Math.round(A.minY)}-${Math.round(A.maxX)},${Math.round(A.maxY)}`);
+    return;
   }
 }
 

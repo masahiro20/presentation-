@@ -187,6 +187,12 @@ describe('朝と夜の光', () => {
     expect(moonGlow(300, 7)).toBeLessThan(moonGlow(300, 2));
     expect(moonGlow(1.4, 60)).toBe(1.4);
   });
+  it('窓がごく小さい家の夜は、玄関の灯りが見える向きから撮る（窓の少ない大きな壁を撮らない）', () => {
+    // 窓は、玄関の反対側（北）に小さなすべり出しが 2 つだけ
+    const few = [door, win(3, 0, 0, -1, 0.7, 0.4, 1.5, 4.8), win(6, 0, 0, -1, 0.7, 0.4, 1.5, 4.8)];
+    const n = by(shots({ wins: few }), 'ext-night')!;
+    expect(sightOf(facts({ wins: few }), { pos: n.view.pos, target: n.view.target, fov: n.view.fov ?? 40 }).entrance).toBeGreaterThanOrEqual(0.6);
+  });
   it('夕景の空は、太陽のまわりを真っ白に飛ばさない', () => {
     expect(duskGlow(1.2)).toBe(1.2);
     expect(duskGlow(28)).toBeLessThan(4);

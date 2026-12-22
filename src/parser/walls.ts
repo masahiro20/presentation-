@@ -691,22 +691,11 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
         bracket.get(key)!.push([q.t0, q.t1, qi]);
       }
     }
-    /** 組の両面に、壁の色の塗りの輪郭が組の長さの 8 割以上通っている（図面に壁として塗られている） */
-    const filledWall = (p: Pair) => {
-      const A = lines[p.g][p.i];
-      const B = lines[p.g][p.j];
-      const L = p.t1 - p.t0;
-      return L >= 300 && wallFillCover(p.g, A.o, p.t0, p.t1) >= L * 0.8 && wallFillCover(p.g, B.o, p.t0, p.t1) >= L * 0.8;
-    };
     const keep = pairs.filter((p) => {
       const ls = lines[p.g];
       const nearDom = domT > 0 && Math.abs(p.d - domT) <= Math.max(10, domT * 0.1);
       const lenOf = (k: number) => ls[k].t1 - ls[k].t0;
-      // 壁の色の塗りで両面が描かれた壁（主要な壁厚）は、入れ子にしない: 壁に接する階段の段の線・塗りの縁が壁と平行に並ぶと、
-      // 「その線と向こうの壁面の組」が壁の線をはさむ形になり、描かれた壁が丸ごと捨てられていた
-      // （寝室と階段の間の灰色の壁 1,365 が無く、寝室が階段の吹抜に筒抜け）。元の動きは globalThis.__NO_FILLED_WALL_NEST
-      if (nearDom && !(globalThis as { __NO_FILLED_WALL_NEST?: boolean }).__NO_FILLED_WALL_NEST && filledWall(p)) return true;
-      const ivs =[...(bracket.get(`${p.g}:${p.i}`) ?? []), ...(bracket.get(`${p.g}:${p.j}`) ?? [])].filter(([, , qi]) => {
+      const ivs = [...(bracket.get(`${p.g}:${p.i}`) ?? []), ...(bracket.get(`${p.g}:${p.j}`) ?? [])].filter(([, , qi]) => {
         if (!nearDom) return true;
         // 主要な壁厚のペアは、壁面を共有して相手の線が壁面より短い組（壁面と、接する階段の塗り・家具の輪郭）では入れ子にしない
         const q = pairs[qi];

@@ -22,7 +22,7 @@ import { accentHintsOf, buildFurniture, setKitchenFinish, setFurnitureLighting, 
 import { contactShadows } from './contactShadow';
 import { placeModels } from './models';
 import { distantTreeBand, outsideDistantBand } from './distant';
-import { hdriScreenTexture, loadHdri, type Hdri } from './hdri';
+import { clearMorning, hdriScreenTexture, loadHdri, smallMoon, type Hdri } from './hdri';
 import { retitleSection } from './sectionCut';
 import { exteriorFacts, extPickOn, gardenSpots, type ExteriorFacts, type ExteriorPick } from './exteriorPick';
 import { exteriorShots, sectionShots, interiorShots, facadeWindows, portraitFov, type Shot, type ShotPickProbe } from './shots';
@@ -3268,6 +3268,12 @@ export class Viewer {
       const cap = mode === 'night' ? 0.06 : 0.82;
       if (l > cap) col.multiplyScalar(cap / l);
       d = mode === 'night' ? 0.004 : mode === 'morning' ? 0.0075 : 0.0058;
+      if (mode === 'morning' && clearMorning()) {
+        // 朝: 地平線の近くが、朝日でうすい桃色〜クリーム色に染まる
+        const l1 = 0.2126 * col.r + 0.7152 * col.g + 0.0722 * col.b;
+        col.lerp(new THREE.Color(1.24 * l1, 0.95 * l1, 0.76 * l1), 0.75);
+        d = 0.0062;
+      }
       ps.haze.material.color.copy(col);
     }
     // 実在の街は遠く（300m 先の高台の建物）まで見せる: 100m で 2%、300m で 2 割だけ空に溶かす
@@ -3292,7 +3298,7 @@ export class Viewer {
    */
   private photoSkyIntensity(h: Hdri): number {
     const tod = this.design.timeOfDay;
-    const target = tod === 'night' ? 0.03 : tod === 'evening' ? 0.24 : tod === 'morning' ? 0.4 : 0.34 * this.look.skyGain;
+    const target = tod === 'night' ? 0.03 : tod === 'evening' ? 0.24 : tod === 'morning' && !clearMorning() ? 0.4 : 0.34 * this.look.skyGain;
     return Math.min(6, target / Math.max(0.002, h.skyMedian));
   }
 
@@ -3362,7 +3368,7 @@ export class Viewer {
   private installPhotoSky(h: Hdri, mode: string) {
     this.photoSkyToken++;
     this.removePhotoSky();
-    const tex = hdriScreenTexture(h);
+    const tex = hdriScreenTexture(h, mode === 'night');
     const dome = new THREE.Mesh(new THREE.SphereGeometry(860, 64, 32), new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, fog: false, depthWrite: false }));
     dome.name = 'photoSky';
     // 空のかすみ（placePhotoSky が色と割合を入れる）: 写真の色 × 明るさ のあとで、明るい水色へ寄せる
@@ -3439,17 +3445,20 @@ export class Viewer {
     const ps = this.photoSky;
     if (!ps) return;
     const sd = this.sunDir;
-    ps.dome.rotation.y = ps.hdri.sunAzimuth - (this.design.timeOfDay === 'night' ? 0 : Math.atan2(sd.z, sd.x));
+    ps.dome.rotation.y = ps.hdri.sunAzimuth - (this.design.timeOfDay === 'night' && !smallMoon() ? 0 : Math.atan2(sd.z, sd.x));
     const si = this.photoSkyIntensity(ps.hdri);
     // 昼の空: 写真の濃い青は、階調（ACES）を通すと紫がかって暗く沈む。赤みを少し引いて、明るい水色の空に
     ps.dome.material.color.setScalar(si);
     const tint = (ps.dome.userData.tint as { value: THREE.Vector3 }).value;
-    if (this.design.timeOfDay === 'day') tint.set(this.look.skyTint[0], this.look.skyTint[1], this.look.skyTint[2]);
+    const morning = this.design.timeOfDay === 'morning' && clearMorning();
+    if (this.design.timeOfDay === 'day' || morning) tint.set(this.look.skyTint[0], this.look.skyTint[1], this.look.skyTint[2]);
     else tint.set(1, 1, 1);
     // かすみの色: 空の地の明るさ（中央値をそろえた目標）の、少し明るい水色
     const wash = (ps.dome.userData.wash as { value: THREE.Vector4 }).value;
     const sky = 0.34 * this.look.skyGain;
     if (this.design.timeOfDay === 'day') wash.set(sky * this.look.skyWashTint[0], sky * this.look.skyWashTint[1], sky * this.look.skyWashTint[2], this.look.skyWash);
+    // 朝: 昼より淡く、うすい水色の空（まだ日が低い）
+    else if (morning) wash.set(sky * 0.98, sky * 1.16, sky * 1.34, 0.5);
     else wash.set(0, 0, 0, 0);
     ps.dome.position.copy(this.camera.position);
     ps.haze.position.copy(this.camera.position);

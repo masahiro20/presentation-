@@ -56,6 +56,32 @@ export function equirectIrradiance(data: ArrayLike<number>, W: number, H: number
   return E;
 }
 
+/**
+ * 朝の空を晴れた朝にするか（`globalThis.__NO_MORNING_SKY` で前の靄の空に戻せる）。
+ * 前の朝の写真は一面の灰色の靄で、雲も青空も無く、曇りの日に見えていた。昼の写真（晴れ・雲）を使い、
+ * 色と地平線のかすみを朝の色にする（viewer の placePhotoSky・applyHaze）。昼と同じ写真なので、読み込む量は増えない
+ */
+export const clearMorning = () => !(globalThis as { __NO_MORNING_SKY?: boolean }).__NO_MORNING_SKY;
+/** その時間帯に使う写真 */
+export const skyPhoto = (mode: SkyMode): SkyMode => (mode === 'morning' && clearMorning() ? 'day' : mode);
+
+/** 夜の写真の月を、実物に近い大きさに直すか（`globalThis.__NO_SMALL_MOON` で前に戻せる） */
+export const smallMoon = () => !(globalThis as { __NO_SMALL_MOON?: boolean }).__NO_SMALL_MOON;
+/**
+ * 月のまわりの明るさ（空の地の明るさ m に対する倍率で返す）。
+ * 長い露出の星空の写真なので、月が直径 15° の白い円に写っている（実物は 0.5°）。
+ * まわり 40° の光を、淡い暈（かさ）に抑え、まん中に直径 1° ほどの月だけを残す。
+ * @param k   もとの明るさ ÷ 空の地の明るさ
+ * @param deg 月の中心からの角度
+ */
+export function moonGlow(k: number, deg: number): number {
+  if (deg >= 40) return k;
+  if (deg < 0.45) return 40;
+  const halo = Math.min(k, 1 + 1.6 * Math.exp(-deg / 7));
+  const w = Math.min(1, (40 - deg) / 12);
+  return k + (halo - k) * w;
+}
+
 const cache = new Map<SkyMode, Promise<Hdri | null>>();
 
 function hdriUrl(file: string): string {
@@ -73,7 +99,8 @@ export async function b64BlobUrl(url: string): Promise<string> {
   return URL.createObjectURL(new Blob([bytes]));
 }
 
-export function loadHdri(mode: SkyMode): Promise<Hdri | null> {
+export function loadHdri(tod: SkyMode): Promise<Hdri | null> {
+  const mode = skyPhoto(tod);
   let p = cache.get(mode);
   if (!p) {
     p = (async () => {
@@ -169,7 +196,7 @@ const screenTex = new WeakMap<THREE.DataTexture, THREE.DataTexture>();
  * 半精度のテクスチャは WebGL2 ならどの GPU でもなめらかに拡大できる（単精度は拡張が無いと黒くなる）。
  * 球の UV は正距円筒の向きと左右が逆なので、左右反転して貼る。太陽の円盤の極端な値は頭打ちにする（光のにじみが暴れない）
  */
-export function hdriScreenTexture(h: Hdri): THREE.DataTexture {
+export function hdriScreenTexture(h: Hdri, night = false): THREE.DataTexture {
   let t = screenTex.get(h.texture);
   if (!t) {
     const img = h.texture.image as { data: Float32Array; width: number; height: number };
@@ -179,10 +206,30 @@ export function hdriScreenTexture(h: Hdri): THREE.DataTexture {
     const one = THREE.DataUtils.toHalfFloat(1);
     // 青の彩度を少し抑える（絵はがきのような濃い青にしない。建築写真の落ち着いた空）
     const SAT = 0.78;
+    // 夜: 月の中心の向き（いちばん明るい画素の仰角・方位）
+    const moon = night && smallMoon();
+    const ce = Math.cos(h.sunElevation);
+    const mx = Math.cos(h.sunAzimuth) * ce;
+    const my = Math.sin(h.sunElevation);
+    const mz = Math.sin(h.sunAzimuth) * ce;
+    const med = Math.max(1e-6, h.skyMedian);
     for (let i = 0; i < n; i++) {
-      const r = Math.min(img.data[i * ch], 48);
-      const g = Math.min(img.data[i * ch + 1], 48);
-      const b = Math.min(img.data[i * ch + 2], 48);
+      let r = Math.min(img.data[i * ch], 48);
+      let g = Math.min(img.data[i * ch + 1], 48);
+      let b = Math.min(img.data[i * ch + 2], 48);
+      if (moon) {
+        const lat = ((Math.floor(i / img.width) + 0.5) / img.height - 0.5) * Math.PI;
+        const a = (((i % img.width) + 0.5) / img.width - 0.5) * Math.PI * 2;
+        const dot = (Math.cos(a) * mx + Math.sin(a) * mz) * Math.cos(lat) + Math.sin(lat) * my;
+        if (dot > 0.766) {
+          const deg = (Math.acos(Math.min(1, dot)) * 180) / Math.PI;
+          const l0 = Math.max(1e-6, 0.2126 * r + 0.7152 * g + 0.0722 * b);
+          const f = (moonGlow(l0 / med, deg) * med) / l0;
+          r *= f;
+          g *= f;
+          b *= f;
+        }
+      }
       const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
       out[i * 4] = THREE.DataUtils.toHalfFloat(l + (r - l) * SAT);
       out[i * 4 + 1] = THREE.DataUtils.toHalfFloat(l + (g - l) * SAT);

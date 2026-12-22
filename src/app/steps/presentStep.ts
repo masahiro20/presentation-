@@ -73,8 +73,10 @@ export async function autoGenerate(ctx: StepCtx) {
     // 内観は暮らしの中心（LDK）→ 迎える場所（玄関・ホール・階段）→ 水まわり → 個室の順に。何もない個室の角は資料に向かない
     const roomRank = (t: string) => (/LDK|ＬＤＫ|リビング|ダイニング|キッチン/.test(t) ? 0 : /玄関|ホール|階段|吹抜/.test(t) ? 1 : /洗面|浴室|脱衣/.test(t) ? 2 : 3);
     const interiors = all.filter((s) => s.kind === 'interior').sort((a, b) => roomRank(a.title) - roomRank(b.title));
+    // 外観の 2 枚目: 庭側。庭が写らない家では庭側のカットが無いので、別の向きの外観
+    const second = ['ext-garden', 'ext-side', 'ext-front2'].find((id) => all.some((s) => s.id === id)) ?? '';
     const pick = [
-      ...all.filter((s) => ['ext-front', 'ext-garden', 'ext-evening', 'aerial'].includes(s.id)),
+      ...all.filter((s) => ['ext-front', second, 'ext-evening', 'aerial'].includes(s.id)),
       ...interiors.filter((s) => !s.portrait).filter((s, i) => i < 2 || roomRank(s.title) < 3).slice(0, 4),
       // 縦位置の洗面・トイレ（2 枚まで。資料では 1 ページに並べる）
       ...interiors.filter((s) => s.portrait).slice(0, 2),

@@ -54901,7 +54901,22 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 						const clampSite = (q) => q.set(Math.min(max.x - .1, Math.max(min.x + .1, q.x)), q.y, Math.min(max.y - .1, Math.max(min.y + .1, q.z)));
 						const f0 = clampSite(at(u0 - 1.6, far, 0));
 						const f1 = clampSite(at(u1 + 1.6, far, 0));
-						if (f0.distanceTo(f1) >= 2 && free([
+						const eye = at((u0 + u1) / 2, .4, 0);
+						const tgt = at((u0 + u1) / 2, far - .3, 0);
+						const cross = (ax, az, bx, bz, cx, cz) => (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+						const f1Walls = meta.rooms.find((ri) => ri.floor.level === 1)?.floor.walls ?? [];
+						if (!(!globalThis.__NO_GARDEN_WALL_SCREENED && f1Walls.some((w) => {
+							const ax = w.a.x / 1e3;
+							const az = w.a.y / 1e3;
+							const bx = w.b.x / 1e3;
+							const bz = w.b.y / 1e3;
+							if (Math.hypot(bx - ax, bz - az) < 1.5) return false;
+							const d1 = cross(eye.x, eye.z, tgt.x, tgt.z, ax, az);
+							const d2 = cross(eye.x, eye.z, tgt.x, tgt.z, bx, bz);
+							const d3 = cross(ax, az, bx, bz, eye.x, eye.z);
+							const d4 = cross(ax, az, bx, bz, tgt.x, tgt.z);
+							return d1 * d2 < 0 && d3 * d4 < 0;
+						})) && f0.distanceTo(f1) >= 2 && free([
 							f0,
 							f1,
 							f1.clone().addScaledVector(n, .2),

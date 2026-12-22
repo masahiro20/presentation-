@@ -835,7 +835,27 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
             const f0 = clampSite(at(u0 - 1.6, far, 0));
             const f1 = clampSite(at(u1 + 1.6, far, 0));
             // 1 枚の壁として立てる（両端を建物の側へ折り返すと、外から見て白い箱が庭に置いてあるように見える）
-            if (f0.distanceTo(f1) >= 2 && free([f0, f1, f1.clone().addScaledVector(n, 0.2), f0.clone().addScaledVector(n, 0.2)])) gardenWall(f0, f1);
+            // 窓と塀の位置の間に、図面に描かれた壁（中庭の向こうの棟の壁・庭の囲いの壁）が立っているときは、その壁が目隠しなので塀を足さない
+            // （壁の向こう＝屋根だけの自転車置き場の外の縁に、白い塀が 1 枚ぽつんと立っていた）。元の動きに戻す切り替え: globalThis.__NO_GARDEN_WALL_SCREENED
+            const eye = at((u0 + u1) / 2, 0.4, 0);
+            const tgt = at((u0 + u1) / 2, far - 0.3, 0);
+            const cross = (ax: number, az: number, bx: number, bz: number, cx: number, cz: number) => (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
+            const f1Walls = meta.rooms.find((ri) => ri.floor.level === 1)?.floor.walls ?? [];
+            const screened =
+              !(globalThis as { __NO_GARDEN_WALL_SCREENED?: boolean }).__NO_GARDEN_WALL_SCREENED &&
+              f1Walls.some((w) => {
+                const ax = w.a.x / 1000;
+                const az = w.a.y / 1000;
+                const bx = w.b.x / 1000;
+                const bz = w.b.y / 1000;
+                if (Math.hypot(bx - ax, bz - az) < 1.5) return false;
+                const d1 = cross(eye.x, eye.z, tgt.x, tgt.z, ax, az);
+                const d2 = cross(eye.x, eye.z, tgt.x, tgt.z, bx, bz);
+                const d3 = cross(ax, az, bx, bz, eye.x, eye.z);
+                const d4 = cross(ax, az, bx, bz, tgt.x, tgt.z);
+                return d1 * d2 < 0 && d3 * d4 < 0;
+              });
+            if (!screened && f0.distanceTo(f1) >= 2 && free([f0, f1, f1.clone().addScaledVector(n, 0.2), f0.clone().addScaledVector(n, 0.2)])) gardenWall(f0, f1);
           }
         }
       }

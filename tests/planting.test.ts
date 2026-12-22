@@ -400,6 +400,25 @@ describe('切断表示で出し入れする単位', () => {
     expect(wall.box.max.y).toBeCloseTo(1.93, 2);
   });
 
+  it('窓と塀の位置の間に図面の壁が立っているときは、目隠しの塀を足さない（切り替え __NO_GARDEN_WALL_SCREENED で元に戻る）', () => {
+    const screenedHouse = () => {
+      const m = house();
+      // 南の掃き出し窓（x 3.0〜5.5m）の 2m 先に、庭の囲いの壁（図面に描かれた壁）
+      m.floors[0].walls.push({ id: 'g1', a: P(1000, 8000), b: P(7000, 8000), thickness: 150, exterior: false });
+      return m;
+    };
+    const hasWall = (m: BuildingModel) => land(m).parts.props.some((p) => p.mb.has('l.gardenWall'));
+    expect(hasWall(house())).toBe(true);
+    expect(hasWall(screenedHouse())).toBe(false);
+    const g = globalThis as { __NO_GARDEN_WALL_SCREENED?: boolean };
+    g.__NO_GARDEN_WALL_SCREENED = true;
+    try {
+      expect(hasWall(screenedHouse())).toBe(true);
+    } finally {
+      delete g.__NO_GARDEN_WALL_SCREENED;
+    }
+  });
+
   it('断面: 切断面より取り除く側に掛かる木・塀は描かない。残す側の奥の木は描く', () => {
     // z = 3 で切って、+z の側（カメラの側）を取り除く
     const sec = { nx: 0, nz: 1, d: 3 };

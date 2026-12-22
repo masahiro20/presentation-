@@ -57,6 +57,27 @@ export interface FinishOptions {
   clarity?: number;
   /** 影を少し青く、ハイライトを少し暖かく（0〜255 の量） */
   splitTone?: number;
+  /**
+   * 図面のような絵（3D 間取り図）: 光のにじみ・局所コントラスト・粒子・周辺減光・色かぶりを掛けない。
+   * 白い台の上の絵は画面の大半が「明るい所」なので、にじみを掛けると全体が白くかすみ、室名の文字が二重にぶれる
+   */
+  flat?: boolean;
+}
+
+/** 仕上げの強さ（指定が無い項目の既定値）。flat（3D 間取り図）は、階調をごく弱く締めるだけ */
+export function finishAmounts(opts: FinishOptions = {}): Required<Omit<FinishOptions, 'interior' | 'tod' | 'flat'>> {
+  const interior = opts.interior ?? false;
+  const dusk = opts.tod === 'night' || opts.tod === 'evening';
+  const flat = !!opts.flat;
+  return {
+    bloom: opts.bloom ?? (flat ? 0 : dusk ? 0.14 : interior ? 0.1 : 0.06),
+    clarity: opts.clarity ?? (flat ? 0 : interior ? 0.12 : 0.18),
+    contrast: opts.contrast ?? (flat ? 0.05 : interior ? 0.07 : 0.1),
+    grain: opts.grain ?? (flat ? 0 : 0.008),
+    vibrance: opts.vibrance ?? (flat ? 0.1 : interior ? 0.08 : 0.14),
+    splitTone: opts.splitTone ?? (flat || dusk ? 0 : 5),
+    vignette: opts.vignette ?? (flat ? 0 : interior ? 0.14 : 0.18),
+  };
 }
 
 /**
@@ -67,16 +88,14 @@ export interface FinishOptions {
 export function finishPhoto(src: HTMLCanvasElement, opts: FinishOptions = {}): string {
   const w = src.width;
   const h = src.height;
-  const interior = opts.interior ?? false;
-  const tod = opts.tod ?? 'day';
-  const dusk = tod === 'night' || tod === 'evening';
+  const amt = finishAmounts(opts);
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
   const ctx = c.getContext('2d')!;
   ctx.drawImage(src, 0, 0);
   // ブルーム: 明るい部分（空・窓・照明）だけを取り出してぼかし、薄く重ねる（レンズのにじみ）
-  const bloom = opts.bloom ?? (dusk ? 0.14 : interior ? 0.1 : 0.06);
+  const bloom = amt.bloom;
   if (bloom > 0) {
     const s = Math.max(1, Math.round(Math.max(w, h) / 240));
     const bw = Math.max(1, Math.floor(w / s));
@@ -104,7 +123,7 @@ export function finishPhoto(src: HTMLCanvasElement, opts: FinishOptions = {}): s
     ctx.restore();
   }
   // クラリティ: 大きくぼかした画像との差を少し足す（局所コントラスト。塗り壁・石・木の質感が立ち、写真の「抜け」が出る）
-  const clarity = opts.clarity ?? (interior ? 0.12 : 0.18);
+  const clarity = amt.clarity;
   let blur: Uint8ClampedArray | null = null;
   if (clarity > 0) {
     const s = 6;
@@ -127,10 +146,10 @@ export function finishPhoto(src: HTMLCanvasElement, opts: FinishOptions = {}): s
   }
   const img = ctx.getImageData(0, 0, w, h);
   const d = img.data;
-  const k = opts.contrast ?? (interior ? 0.07 : 0.1);
-  const grain = (opts.grain ?? 0.008) * 255;
-  const vib = opts.vibrance ?? (interior ? 0.08 : 0.14);
-  const st = opts.splitTone ?? (dusk ? 0 : 5);
+  const k = amt.contrast;
+  const grain = amt.grain * 255;
+  const vib = amt.vibrance;
+  const st = amt.splitTone;
   let seed = 1234567;
   const rnd = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -190,11 +209,13 @@ export function finishPhoto(src: HTMLCanvasElement, opts: FinishOptions = {}): s
     d[i + 2] = clamp(b + gn);
   }
   ctx.putImageData(img, 0, 0);
-  const v = opts.vignette ?? (interior ? 0.14 : 0.18);
-  const gr = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.38, w / 2, h / 2, Math.hypot(w, h) * 0.64);
-  gr.addColorStop(0, 'rgba(0,0,0,0)');
-  gr.addColorStop(1, `rgba(0,0,0,${v})`);
-  ctx.fillStyle = gr;
-  ctx.fillRect(0, 0, w, h);
+  const v = amt.vignette;
+  if (v > 0) {
+    const gr = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.38, w / 2, h / 2, Math.hypot(w, h) * 0.64);
+    gr.addColorStop(0, 'rgba(0,0,0,0)');
+    gr.addColorStop(1, `rgba(0,0,0,${v})`);
+    ctx.fillStyle = gr;
+    ctx.fillRect(0, 0, w, h);
+  }
   return c.toDataURL('image/jpeg', 0.95);
 }

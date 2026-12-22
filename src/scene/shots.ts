@@ -551,13 +551,10 @@ export function exteriorShots(meta: BuildingMeta, site: SiteInfo, roof: RoofInfo
       cutaway: o.level,
     });
   }
-  // 3D 間取り図（階ごと）: 海外の 3D フロアプランの見せ方。真上に近い角度・狭い画角（遠近の歪みが少なく図面のように読める）で、
-  // 建物の向きは壁に揃える（道路側に最も近い軸から見る）。周りは消して無地の台の上に置く（Viewer.setPlanLook）
-  const axis = (() => {
-    const f = frontDir.clone().setY(0).normalize();
-    const cands = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1)];
-    return cands.reduce((a, b) => (b.dot(f) > a.dot(f) ? b : a));
-  })();
+  // 3D 間取り図（階ごと）: 海外の 3D フロアプランの見せ方。真上に近い角度・狭い画角（遠近の歪みが少なく図面のように読める）。
+  // 向きは図面と同じ（図面の上 = 画面の上。図面の下側 = +Z から見る）: お客様は平面図と見比べるので、道路の向きで回すと
+  // 部屋の位置が左右・上下で入れ替わって見えた。周りは消して無地の台の上に置く（Viewer.setPlanLook）
+  const axis = plan3dAxis(frontDir);
   for (const o of meta.outlines) {
     const bb = new THREE.Box2();
     for (const poly of o.polys) for (const p of poly) bb.expandByPoint(p);
@@ -584,6 +581,17 @@ export function exteriorShots(meta: BuildingMeta, site: SiteInfo, roof: RoofInfo
     });
   }
   return shots;
+}
+
+/**
+ * 3D 間取り図を見る向き（建物からカメラへ。水平）。図面の下側（+Z）から見るので、図面の上が画面の上になる。
+ * __NO_PLAN3D_DRAWING_UP を立てると以前の向き（道路側に最も近い壁の軸）
+ */
+export function plan3dAxis(frontDir: THREE.Vector3): THREE.Vector3 {
+  if (!(globalThis as { __NO_PLAN3D_DRAWING_UP?: boolean }).__NO_PLAN3D_DRAWING_UP) return new THREE.Vector3(0, 0, 1);
+  const f = frontDir.clone().setY(0).normalize();
+  const cands = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1)];
+  return cands.reduce((a, b) => (b.dot(f) > a.dot(f) ? b : a));
 }
 
 /**
@@ -1404,7 +1412,36 @@ export function tatamiOf(ri: RoomInfoT, rooms: RoomInfoT[] = []): string {
 export function heroScore(c: { score: number; st: FrameStats }): number {
   const st = c.st;
   const group = Math.min(st.win, 0.3) * 3 * Math.min(1, st.seat / 0.04) * Math.min(1, st.wood / 0.04);
-  return c.score + group + Math.min(st.mid, 0.6) * 1.5 - Math.max(0, st.crop - 0.15) * 14 - Math.max(0, st.cut - 0.6) * 3;
+  if (noForegroundClear()) return c.score + group + Math.min(st.mid, 0.6) * 1.5 - Math.max(0, st.crop - 0.15) * 14 - Math.max(0, st.cut - 0.6) * 3;
+  return c.score + group + Math.min(st.mid, 0.6) * 1.5 - foregroundPenalty(st) + ensembleBonus(st);
+}
+
+/** __NO_LDK_FOREGROUND_CLEAR を立てると、LDK のカット選びを以前のまま（2 枚目は手前の家具を見ない・1 枚目は 15% まで許す） */
+const noForegroundClear = () => !!(globalThis as { __NO_LDK_FOREGROUND_CLEAR?: boolean }).__NO_LDK_FOREGROUND_CLEAR;
+
+/**
+ * LDK のカットの減点: 手前の家具が画面をふさぐ分。
+ *  - 下の縁から続く手前（2.6m 以内）の家具のかたまりが、画面の 6% を超えた分（背面収納・天板・食卓のすぐ後ろに立った絵。
+ *    手前に低い家具が「少し」入るのは御社の構図なので、6% までは引かない）
+ *  - 下の縁の横幅の 4 割を超えて、手前の家具で切れている分（家具の真上・すぐ後ろから撮ったように見える）
+ *  - テレビが画面の 1 割を超えた分（壁掛けテレビのすぐ脇に立った絵。黒い面が画面の 1/3 を占める）
+ * 家具の置き方が良くなって家具が増えた居間で、黒い背面収納や食卓が画面の下 1/3 をふさぐ絵が選ばれていた
+ */
+export function foregroundPenalty(st: FrameStats): number {
+  return Math.max(0, st.crop - 0.06) * 22 + Math.max(0, st.cut - 0.4) * 3 + Math.max(0, st.tv - 0.1) * 25;
+}
+
+/**
+ * LDK のカットの加点: 暮らしの全体が写る分。
+ *  - 主な家具（キッチン・食卓・ソファ）が 2 つ写れば半分、3 つとも写れば満点（1 つだけの絵には付かない。食卓だけの絵より、キッチンまで入る絵。
+ *    キッチン側の区画で、食卓と窓だけの絵が選ばれて、その家のどのカットにもキッチンが写らなくなった）
+ *  - 家具から一歩引いている（家具までの距離の平均が 2.6m を超えた分。4.2m で頭打ち）: 家具の全体が、縁で切れずに入る
+ * 採点（rateFrame）は家具が画面に大きく写るほど高いので、これが無いと、家具のすぐ脇に立った大写しが、部屋を見渡す絵に勝つ
+ */
+export function ensembleBonus(st: FrameStats): number {
+  // それぞれが「写っている」度合い（0〜1）。小さい方から 2 つ目までの合計 = 2 つ写れば 1、3 つとも写れば 2
+  const seen = [st.fit / 0.03, st.wood / 0.04, st.seat / 0.04].map((v) => Math.min(1, v)).sort((p, q) => p - q);
+  return (seen[0] + seen[1]) * 0.6 + Math.min(Math.max(0, st.furnDist - 2.6), 1.6);
 }
 
 /** LDK の 2 枚目に出せる下限: 画面の真ん中 1/3 のうち、主役（家具・窓・階段・吹抜）が写る割合。これ未満は、真ん中が何も無い壁の絵 */
@@ -1440,8 +1477,15 @@ export function pickLivingPair<C extends LivingCand>(ok: C[], taken: Pose[]): { 
   if (!a) return { a: null, b: null };
   const all = [...taken, a];
   const sep = (c: C) => Math.min(...all.map((t) => (Math.hypot(t.pos.x - c.pos.x, t.pos.z - c.pos.z) > 6 || Math.abs(t.pos.y - c.pos.y) > 1.5 ? 180 : angleBetween(t.dir, c.dir))), 180);
+  // 2 枚目も、手前の家具が画面をふさぐ絵は避ける。1 枚目に写っていない主な家具（ソファ・食卓）が写るほど良い（キッチン・窓と同じ扱い）
+  const clear = !noForegroundClear();
   const bScore = (c: C) =>
-    c.score + (c.frontal && !a.frontal ? 1.6 : 0) + (a.st.fit < 0.04 ? Math.min(c.st.fit, 0.12) * 14 : 0) + (a.st.win < 0.05 ? Math.min(c.st.win, 0.2) * 6 : 0) + (Math.min(sep(c), 150) / 150) * 1.5;
+    c.score +
+    (c.frontal && !a.frontal ? 1.6 : 0) +
+    (a.st.fit < 0.04 ? Math.min(c.st.fit, 0.12) * 14 : 0) +
+    (a.st.win < 0.05 ? Math.min(c.st.win, 0.2) * 6 : 0) +
+    (Math.min(sep(c), 150) / 150) * 1.5 +
+    (clear ? (a.st.seat < 0.03 ? Math.min(c.st.seat, 0.1) * 10 : 0) + (a.st.wood < 0.03 ? Math.min(c.st.wood, 0.1) * 8 : 0) - foregroundPenalty(c.st) + ensembleBonus(c.st) : 0);
   // 向きは 60° 以上違えば別の絵になる（75° 以上を条件にすると、見せ場が窓の側に寄った LDK で 2 枚目が無くなった）
   const b = ok.filter((c) => c !== a && differsFrom(all, c, 60) && c.st.mid >= SECOND_MID_MIN).sort((p, q) => bScore(q) - bScore(p))[0] ?? null;
   return { a, b };
@@ -1599,9 +1643,11 @@ export function interiorShots(model: BuildingModel, meta: BuildingMeta, occupanc
     const cap =
       what === 'キッチンを望む'
         ? // 食卓の話は、食卓が写っているときだけ
-          b.st.wood >= 0.03
-          ? `${label}をキッチンの方へ見たところ。食卓からキッチンまでがひと続きで、配膳も片づけも短い動きで済みます。`
-          : `${label}をキッチンの方へ見たところ。調理台のまわりの広さと、収納の並びが分かります。`
+          (b.st.wood >= 0.03
+            ? `${label}をキッチンの方へ見たところ。食卓からキッチンまでがひと続きで、配膳も片づけも短い動きで済みます。`
+            : `${label}をキッチンの方へ見たところ。調理台のまわりの広さと、収納の並びが分かります。`) +
+          // 窓が大きく写る絵なら、光の話も添える（窓が写っているのに、光に触れない説明文にしない）
+          (b.st.win >= 0.12 ? '窓からの光が、手もとまで届きます。' : '')
         : what === '窓の方を望む'
           ? `${label}を窓の方へ見たところ。室内から外の緑と空へ、視線が抜けます。`
           : `${label}を別の向きから見たところ。${lightPhrase(b.st)}ひと続きの広がりが分かります。`;

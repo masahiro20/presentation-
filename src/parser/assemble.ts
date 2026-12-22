@@ -8,7 +8,7 @@ import { ensureOpenings, relocateAutoShutters } from './ensureOpenings';
 import { chooseEntrance } from './entranceChoice';
 import { extendWallsAlongFills } from './wallFillExtend';
 import { cutWeakWallsThroughNames } from './nameCrossWalls';
-import { cutWeakSpans, linelessSpans } from './weakWallLines';
+import { cutWeakSpans, linelessSpans, PATTERN_CROSS_MIN, patternCrossings } from './weakWallLines';
 import { splitRegionByTatami, type WallEnd } from './tatamiSplit';
 import { dropStrayNameParts, fixRoomReadings, voidInsideStairs } from './roomReadingFixes';
 import { splitWallsByExposure } from './exposureSplit';
@@ -631,6 +631,8 @@ export function looksLikeRoomName(raw: string): boolean {
   if (/[。、，,：:！!？?「」『』]/.test(s)) return false;
   if (/^[\d.,+\-×XW*＊()（）]+$/.test(s)) return false;
   if (/\d{3,}/.test(s)) return false;
+  // 数字＋単位だけ（「16度」＝建物の振れ角・勾配、「2階」「3段」）は寸法・注記で、室名ではない（globalThis.__NO_UNIT_NOTE_NAME で元の動き）
+  if (!(globalThis as { __NO_UNIT_NOTE_NAME?: boolean }).__NO_UNIT_NOTE_NAME && /^\d+(\.\d+)?(度|°|寸|段|階|帖|畳|坪|m|mm|㎡)$/.test(s)) return false;
   if (/^(UP|DN|FIX|FL|GL|CH|H=|W=|PS|MB|SK|冷|W\d)/.test(s)) return false;
   if (/境界|道路|隣地|通り芯|芯|^GL|天井|床補強|予定|参考|将来|スロープ|想定|程度|ライン|シャッター/.test(s)) return false;
   // 日本語を含む語、または英字のみの略称
@@ -1855,6 +1857,11 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   const weakWallCells = new Set(weakCells);
   // 印の無い弱い開口の区間も「戻せる区切り」に入れる（升 → どの開口か）
   const unmarkedCellOp = new Map<number, number>();
+  /** 床の目地（タイルの升目）が何本も横切っている「印の無い弱い開口」（unmarkedOps の添字）: 壁でも建具でもなく、ひと続きの床 */
+  const patternOps = new Set<number>();
+  unmarkedOps.slice(0, 250).forEach((uo, k) => {
+    if (patternCrossings(uo.w, uo.op.t0, uo.op.t1, plan.segs) >= PATTERN_CROSS_MIN) patternOps.add(k);
+  });
   if (unmarkedOps.length) {
     const tmp = new Grid(grid.w, grid.h, grid.res, grid.ox, grid.oy);
     unmarkedOps.slice(0, 250).forEach((uo, k) => tmp.fillThickSegment(wallPoint(uo.w, uo.op.t0), wallPoint(uo.w, uo.op.t1), uo.w.d, k + 2));
@@ -2028,7 +2035,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         cellSides.set(i, sd);
         for (const [u, v] of [sd, [sd[1], sd[0]]]) {
           if (hasName.has(u)) continue;
-          if (weakCells.has(i) && !(unmarkedCellOp.has(i) && unmarkedMergeOk(u, v)) && !(weakWallCells.has(i) && weakMergeOk(u))) continue;
+          if (weakCells.has(i) && !(unmarkedCellOp.has(i) && (unmarkedMergeOk(u, v) || patternOps.has(unmarkedCellOp.get(i)!))) && !(weakWallCells.has(i) && weakMergeOk(u))) continue;
           if (!weakCells.has(i) && overTatami(u, v)) continue;
           const m = contact.get(u) ?? new Map<number, number>();
           m.set(v, (m.get(v) ?? 0) + 1);
@@ -2326,7 +2333,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     const nLabels = sizes.length;
     for (let l = 1; l < nLabels; l++) {
       const a = acc.get(l);
-      if (!a?.tatami || tooSmall(l) || hallBeyondStep.has(l)) continue;
+      // 階段の印（UP・DN）のある区画は、あとで階段の範囲を別の区画に分ける（広いのは階段の分。ここでは切らない）
+      if (!a?.tatami || a.stair || tooSmall(l) || hallBeyondStep.has(l)) continue;
       const ref = mainName(a.names) ?? a.others[0];
       if (!ref) continue;
       const rtype = 'type' in ref ? (ref as { type: RoomType }).type : null;
@@ -2334,8 +2342,55 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       const traced = traceLabel(l);
       if (!traced) continue;
       const near = a.areas.slice().sort((p, q) => Math.hypot(p.x - ref.x, p.y - ref.y) - Math.hypot(q.x - ref.x, q.y - ref.y))[0];
-      const sp = splitRegionByTatami(grid, labels, l, a.tatami, traced.area, [{ x: ref.x, y: ref.y }, { x: near.x, y: near.y }], ends);
+      const anchors = [{ x: ref.x, y: ref.y }, { x: near.x, y: near.y }];
+      let sp = splitRegionByTatami(grid, labels, l, a.tatami, traced.area, anchors, ends);
+      // 合う切り方が無いとき: 隣の名前の無い区画が「細い線 1 本だけの壁」（壁の端から端まで、印の無い弱い開口。棚・造作の枠の線）で
+      // 分かれているなら、その区画も同じ部屋とみて、合わせて帖数に合う切り方を探す（パントリーの中の造作の枠が別の区画になっていた）
+      let soft: { wl: WWall; op: DetectedOpening; nb: number; area: number } | null = null;
+      if (!sp) {
+        for (const { w: wl, op } of unmarkedOps) {
+          if (!walls.includes(wl) || wl.openings.length !== 1 || wl.t1 - wl.t0 - (op.t1 - op.t0) > 2 * wl.d + 60) continue;
+          const off = wl.d / 2 + 2.5 * res;
+          const cnt = new Map<number, number>();
+          let n = 0;
+          for (let t = op.t0 + 50; t <= op.t1 - 50 + 1e-6; t += 100) {
+            const p = wallPoint(wl, t);
+            const la = labelNear(grid, labels, { x: p.x + wl.n.x * off, y: p.y + wl.n.y * off });
+            const lb = labelNear(grid, labels, { x: p.x - wl.n.x * off, y: p.y - wl.n.y * off });
+            n++;
+            const other = la === l ? lb : lb === l ? la : 0;
+            if (other && other !== l) cnt.set(other, (cnt.get(other) ?? 0) + 1);
+          }
+          const top = [...cnt.entries()].sort((p, q) => q[1] - p[1])[0];
+          if (!top || top[1] < n * 0.7) continue;
+          const nb = top[0];
+          const na = acc.get(nb);
+          if (na?.names.length || na?.others.length || na?.areas.length || na?.stair || hallBeyondStep.has(nb) || courtLabels.has(nb)) continue;
+          const nt = traceLabel(nb);
+          if (!nt || nt.area >= a.tatami * 1.62 * 0.5) continue;
+          const sp2 = splitRegionByTatami(grid, labels, l, a.tatami - nt.area / 1.62, traced.area, anchors, ends);
+          if (!sp2) continue;
+          sp = sp2;
+          soft = { wl, op, nb, area: nt.area };
+          break;
+        }
+      }
       if (!sp) continue;
+      if (soft) {
+        const tmp = new Grid(grid.w, grid.h, grid.res, grid.ox, grid.oy);
+        tmp.fillThickSegment(wallPoint(soft.wl, soft.op.t0), wallPoint(soft.wl, soft.op.t1), soft.wl.d, WALL);
+        let moved = 0;
+        for (let i = 0; i < tmp.data.length; i++) {
+          if ((tmp.data[i] === WALL && !labels[i]) || labels[i] === soft.nb) {
+            if (!labels[i]) grid.data[i] = FREE;
+            labels[i] = l;
+            moved++;
+          }
+        }
+        sizes[l] += moved;
+        sizes[soft.nb] = 0;
+        walls.splice(walls.indexOf(soft.wl), 1);
+      }
       const touched = new Set<number>([l]);
       for (const part of sp.parts) {
         const nl = sizes.length;
@@ -2345,7 +2400,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         touched.add(nl);
       }
       collectTexts(touched);
-      (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F 帖数で分けた: ${ref.str}（図面 ${a.tatami} 帖・読み取り ${(traced.area / 1.62).toFixed(1)} 帖）を、壁の続きの線 ${Math.round(sp.cutLen)}mm で ${(sp.keptM2 / 1.62).toFixed(1)} 帖＋残り ${sp.parts.length} 区画に`);
+      (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F 帖数で分けた: ${ref.str}（図面 ${a.tatami} 帖・読み取り ${(traced.area / 1.62).toFixed(1)} 帖）を、壁の続きの線 ${Math.round(sp.cutLen)}mm で ${(sp.keptM2 / 1.62).toFixed(1)} 帖＋残り ${sp.parts.length} 区画に${soft ? `（細い線 1 本だけの壁の向こうの名前の無い区画 ${(soft.area / 1.62).toFixed(1)} 帖は同じ部屋に）` : ''}`);
     }
   }
   for (let l = 1; l < sizes.length; l++) {

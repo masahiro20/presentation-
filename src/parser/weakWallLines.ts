@@ -82,3 +82,35 @@ export function cutWeakSpans<W extends NameCrossWall>(walls: W[], w: W, spans: [
   }
   walls.splice(i, 1, ...parts);
 }
+
+/**
+ * 壁 w の区間 [t0, t1] を、壁と直交してまっすぐ横切る線（両側へ 300mm 以上はみ出す）の本数（位置 50mm 刻みで数える）。
+ *
+ * 床の目地（タイルの升目）は、壁・建具のある所では止まる。印の無い弱い開口（柱の印の間に細い線が通っているだけ）を
+ * 目地の線が何本も横切って両側へ続いていれば、そこは壁でも建具でもなく、ひと続きの床（土間）に描かれた目地の 1 本を拾ったもの
+ * （ひと続きの土間が「土間」と名前の無い「室」に分かれていた）。4 本以上で床の目地とみる。
+ * 元の動きは globalThis.__NO_FLOOR_PATTERN_CROSS
+ */
+export function patternCrossings(w: NameCrossWall, t0: number, t1: number, segs: { a: Vec2; b: Vec2 }[]): number {
+  if ((globalThis as { __NO_FLOOR_PATTERN_CROSS?: boolean }).__NO_FLOOR_PATTERN_CROSS) return 0;
+  const REACH = 300;
+  const at = new Set<number>();
+  for (const s of segs) {
+    const dx = s.b.x - s.a.x;
+    const dy = s.b.y - s.a.y;
+    const L = Math.hypot(dx, dy);
+    if (L < 2 * REACH) continue;
+    // 壁と直交（2° 以内）
+    if (Math.abs((dx * w.u.x + dy * w.u.y) / L) > 0.035) continue;
+    const na = s.a.x * w.n.x + s.a.y * w.n.y - w.o;
+    const nb = s.b.x * w.n.x + s.b.y * w.n.y - w.o;
+    if (Math.min(na, nb) > -REACH || Math.max(na, nb) < REACH) continue;
+    const t = ((s.a.x + s.b.x) / 2) * w.u.x + ((s.a.y + s.b.y) / 2) * w.u.y;
+    if (t < t0 + 30 || t > t1 - 30) continue;
+    at.add(Math.round(t / 50));
+  }
+  return at.size;
+}
+
+/** 床の目地とみる本数 */
+export const PATTERN_CROSS_MIN = 4;

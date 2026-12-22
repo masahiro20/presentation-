@@ -1,6 +1,6 @@
 // 部屋の名前・帖数を図面の文字で直す（roomReadingFixes.ts）
 import { afterEach, describe, expect, it } from 'vitest';
-import { fixRoomReadings } from '../src/parser/roomReadingFixes';
+import { dropStrayNameParts, fixRoomReadings, voidInsideStairs } from '../src/parser/roomReadingFixes';
 import type { Room, RoomType, Vec2 } from '../src/core/types';
 
 const P = (x: number, y: number): Vec2 => ({ x, y });
@@ -8,7 +8,7 @@ const room = (id: string, name: string, type: RoomType, x0: number, y0: number, 
   id, name, type, polygon: [P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1)], area: ((x1 - x0) * (y1 - y0)) / 1e6, labelPos: P((x0 + x1) / 2, (y0 + y1) / 2), ...extra,
 });
 const t = (str: string, x: number, y: number) => ({ str, x, y });
-const FLAGS = ['__NO_PET_TOILET', '__NO_LONE_P_PANTRY', '__NO_TWIN_LABEL_TATAMI', '__NO_STRAY_NAME_PART'] as const;
+const FLAGS = ['__NO_PET_TOILET', '__NO_LONE_P_PANTRY', '__NO_TWIN_LABEL_TATAMI', '__NO_STRAY_NAME_PART', '__NO_STAIR_WELL_VOID'] as const;
 afterEach(() => {
   for (const f of FLAGS) delete (globalThis as Record<string, unknown>)[f];
 });
@@ -109,5 +109,43 @@ describe('つないだ名前の、区画の外にしか文字の無い部分', (
     const rs = make();
     fixRoomReadings(rs, texts, 2);
     expect(rs[0].name).toBe('ホール・吹抜');
+  });
+});
+
+describe('階段を分けたあとの名前', () => {
+  // 階段を別の区画に分ける前は「ホール・吹抜」（吹抜の文字は階段の範囲の中）。分けたあとのホールに「吹抜」の文字は無い
+  it('分けたあとの区画に文字の無い名前（吹抜）は外す', () => {
+    const rs = [room('R1', 'ホール・吹抜', 'hall', 0, 0, 1820, 910), room('R2', '階段', 'stairs', 0, 910, 1820, 2730)];
+    dropStrayNameParts(rs, [t('ホール', 900, 450), t('吹抜', 900, 1800)]);
+    expect(rs[0].name).toBe('ホール');
+  });
+  it('切り替え（__NO_STRAY_NAME_PART）で元の動き', () => {
+    (globalThis as Record<string, unknown>).__NO_STRAY_NAME_PART = true;
+    const rs = [room('R1', 'ホール・吹抜', 'hall', 0, 0, 1820, 910)];
+    dropStrayNameParts(rs, [t('ホール', 900, 450), t('吹抜', 900, 1800)]);
+    expect(rs[0].name).toBe('ホール・吹抜');
+  });
+});
+
+describe('階段の範囲の中の名前の無い区画', () => {
+  const stairs = [{ minX: 3000, minY: 1000, maxX: 4820, maxY: 3730 }];
+  const make = () => [
+    room('R1', 'パントリー', 'storage', 3910, 1000, 4820, 2800, { inferred: true }),
+    room('R2', 'パントリー', 'storage', 4820, 1000, 6000, 2800, { inferred: true }),
+    room('R3', '物入', 'storage', 3000, 2800, 3910, 3730),
+  ];
+  it('推定の名前の区画が階段の範囲にすっぽり入れば吹抜（範囲の外・図面に名前のある区画は変えない）', () => {
+    const rs = make();
+    expect(voidInsideStairs(rs, stairs)).toBe(1);
+    expect(rs[0].name).toBe('吹抜');
+    expect(rs[0].type).toBe('void');
+    expect(rs[1].type).toBe('storage');
+    expect(rs[2].type).toBe('storage');
+  });
+  it('切り替え（__NO_STAIR_WELL_VOID）で元の動き', () => {
+    (globalThis as Record<string, unknown>).__NO_STAIR_WELL_VOID = true;
+    const rs = make();
+    expect(voidInsideStairs(rs, stairs)).toBe(0);
+    expect(rs[0].type).toBe('storage');
   });
 });

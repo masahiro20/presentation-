@@ -14,7 +14,7 @@ import { splitRegionByTatami, type WallEnd } from './tatamiSplit';
 import { dropStrayNameParts, fixRoomReadings, voidInsideStairs } from './roomReadingFixes';
 import { splitWallsByExposure } from './exposureSplit';
 import { detectPassMarks, marksCrossing } from './passMarks';
-import { absorbStairRing, carveStairRegion, splitRegionAtNeck, stairPartsInOtherRegions } from './stairRooms';
+import { absorbStairRing, carveStairRegion, openQuarterOf, splitRegionAtNeck, stairPartsInOtherRegions } from './stairRooms';
 import { findBalconyRails } from './balconyRails';
 import { doorlessInferredPorches, findBalconyGaps, looksLikeTreeCourt, markCourtWallsContinuingUp, refineBalconyEdges } from './outdoorZones';
 import { matchStairs, overhangArea, stairIoU, wallFitRatio } from '../core/floorAlign';
@@ -4211,13 +4211,17 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
      * 階段の範囲の中の壁の升（折り返しの中壁・手すり・段の線を壁と読んだもの）は階段の一部。
      * ほかの部屋・屋外との間の壁（8 升 = 160mm 以内に own 以外の区画がある）は入れない。範囲の升を carvedBox にも記す
      */
-    const stairInnerOf = (st: Stair, own: Set<number>): Uint8Array => {
+    const stairInnerOf = (st: Stair, own: Set<number>, keepOut: ReturnType<typeof openQuarterOf> = null): Uint8Array => {
       const stairInner = new Uint8Array(grid.w * grid.h);
       const [x0, y0] = grid.cellOf({ x: st.minX + res / 2, y: st.minY + res / 2 });
       const [x1, y1] = grid.cellOf({ x: st.maxX - res / 2, y: st.maxY - res / 2 });
       for (let y = Math.max(0, y0); y <= Math.min(grid.h - 1, y1); y++)
         for (let x = Math.max(0, x0); x <= Math.min(grid.w - 1, x1); x++) {
           const i = y * grid.w + x;
+          if (keepOut) {
+            const c = grid.centerOf(x, y);
+            if (c.x > keepOut.minX && c.x < keepOut.maxX && c.y > keepOut.minY && c.y < keepOut.maxY) continue;
+          }
           carvedBox[i] = 1;
           if (grid.data[i] !== WALL) continue;
           let foreign = false;
@@ -4429,7 +4433,12 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         }
       }
       if (OUTDOOR_TYPES.includes(rm.type) || rm.type === 'void' || courtLabels.has(l)) continue;
-      const inBox = (p: Vec2) => p.x > st.minX - 30 && p.x < st.maxX + 30 && p.y > st.minY - 30 && p.y < st.maxY + 30;
+      // かね折れ階段の外接四角の残りの 1/4 に部屋の名前（ホールなど）が書いてあれば、そこは階段ではなく、その部屋の床。
+      // 元の動き（外接四角をまるごと階段にする）に戻す切り替え: globalThis.__NO_L_STAIR_QUARTER
+      const quarter = st.kind === 'l' && !(globalThis as { __NO_L_STAIR_QUARTER?: boolean }).__NO_L_STAIR_QUARTER ? openQuarterOf(st, stairFootprint(st)) : null;
+      const inQuarter = (p: Vec2) => !!quarter && p.x > quarter.minX && p.x < quarter.maxX && p.y > quarter.minY && p.y < quarter.maxY;
+      const keepOut = quarter && a0.names.some((n) => n.type !== 'stairs' && n.type !== 'void' && inQuarter(n)) ? quarter : null;
+      const inBox = (p: Vec2) => p.x > st.minX - 30 && p.x < st.maxX + 30 && p.y > st.minY - 30 && p.y < st.maxY + 30 && !(keepOut && inQuarter(p));
       // 階段の範囲の外に、階段以外の室名があること（階段だけの区画・名前の無い区画は分けない）
       const outNames = a0.names.filter((n) => n.type !== 'stairs' && !inBox(n));
       const outOthers = a0.names.length ? [] : a0.others.filter((o) => !inBox(o));
@@ -4526,7 +4535,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
             }
           return all ? n / all : 0;
         };
-        if (share(st) < 0.5) {
+        if (!keepOut && share(st) < 0.5) {
           const leg = stairFootprint(st)
             .map((q) => ({ q, sh: share(q), a: (q.maxX - q.minX) * (q.maxY - q.minY) }))
             .filter((o) => o.sh >= 0.6 && o.a >= 1e6)
@@ -4534,7 +4543,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
           if (leg) carveBox = leg.q;
         }
       }
-      const carved = carveStairRegion(grid, labels, sizes, l, carveBox, { namedPoints: [...outNames, ...outOthers, ...(restPoint ? [restPoint] : [])], mainPoint });
+      const carved = carveStairRegion(grid, labels, sizes, l, carveBox, { namedPoints: [...outNames, ...outOthers, ...(restPoint ? [restPoint] : [])], mainPoint, keepOut });
       trace?.push(`${level}F 階段の区画: ${rm.name}（${(rm.area / 1.62).toFixed(1)} 帖） 範囲 ${Math.round(st.minX)},${Math.round(st.minY)}-${Math.round(st.maxX)},${Math.round(st.maxY)} 外の名前 ${[...outNames, ...outOthers].map((n) => `${n.str}@${Math.round(n.x)},${Math.round(n.y)}`).join(' ')} 全部の名前 ${a0.names.map((n) => `${n.str}:${n.type}@${Math.round(n.x)},${Math.round(n.y)}`).join(' ')} → ${carved ? '分ける' : '分けない'}`);
       if (!carved) continue;
       const affected = new Set<number>([l, carved.stairLabel, ...carved.extraLabels]);
@@ -4542,7 +4551,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       // 残りの輪郭が階段ごと囲み、面積が二重になる
       {
         const probe = traceLabel(l, null, null);
-        if (!probe || pointInPolygon({ x: (st.minX + st.maxX) / 2, y: (st.minY + st.maxY) / 2 }, probe.poly)) {
+        const legC = keepOut ? stairFootprint(st)[0] : st;
+        if (!probe || pointInPolygon({ x: (legC.minX + legC.maxX) / 2, y: (legC.minY + legC.maxY) / 2 }, probe.poly)) {
           for (let i = 0; i < labels.length; i++) if (labels[i] !== l && affected.has(labels[i])) labels[i] = l;
           for (const q of affected) if (q !== l) sizes[l] += sizes[q] ?? 0;
           sizes.length = carved.stairLabel;
@@ -4551,7 +4561,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         }
       }
       collectTexts(affected);
-      const stairInner = stairInnerOf(st, affected);
+      const stairInner = stairInnerOf(st, affected, keepOut);
       // 階段の区画（名前に「階段」が入るもの＝「階段ヌック」なども階段の名前。階段下収納は別）
       const aS = acc.get(carved.stairLabel);
       const isStairName = (n: { str: string; type: RoomType }) => n.type === 'stairs' || (/階段/.test(n.str) && !/収納|物入|クローゼット|倉庫|トイレ/.test(n.str));

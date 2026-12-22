@@ -54,7 +54,7 @@
 .pcard-more { margin-top: 6px; }
 .pcard-more summary { cursor: pointer; color: var(--ink2); font-size: 12.5px; padding: 6px 0; }
 .pcard-more .pcard-main { padding: 2px 0 6px; }
-.pcard.dock { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; }
+.pcard.dock { position: fixed; left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; }
 .pcard.dock .pcard-main { grid-template-columns: repeat(2, 1fr); }
 .pcard.dock .pcard-box input { width: 64px; }
 @media (any-pointer: coarse) {
@@ -103,6 +103,12 @@
 @media (any-pointer: coarse) {
   .pstrip .pbar-btn { padding: 13px 12px; }
   .pstrip .pcard-box input { font-size: 16px; }
+}
+/* 狭い画面: 帯が建物とつまみを隠さないように 1 段に（位置は指で動かす。数字は横の欄・矢印にもある） */
+@media (max-width: 620px) {
+  .pstrip-pos { display: none; }
+  .pstrip-stage { bottom: 8px; padding: 0 4px; flex-wrap: nowrap; }
+  .pstrip .pcard-box input { width: 44px; }
 }
 body.presenting .plo, body.presenting .pcard, body.presenting .pbar, body.presenting .pstrip { display: none; }
 @media print { .plo, .pcard, .pbar, .pstrip { display: none; } }

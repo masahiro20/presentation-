@@ -44,7 +44,7 @@ export class PlanStrip {
       'div',
       { class: 'pstrip' },
       h('span', { class: 'pstrip-g' }, h('span', { class: 'pstrip-k' }, '向き'), btn('−1°', '反時計回りに 1°', -1), h('span', { class: 'pcard-box' }, this.deg, h('i', null, '°')), btn('+1°', '時計回りに 1°', 1), btn('90°', '時計回りに 90°（R）', 90)),
-      h('span', { class: 'pstrip-g' }, h('span', { class: 'pstrip-k' }, '東へ'), h('span', { class: 'pcard-box' }, this.e, h('i', null, 'm')), h('span', { class: 'pstrip-k' }, '北へ'), h('span', { class: 'pcard-box' }, this.n, h('i', null, 'm'))),
+      h('span', { class: 'pstrip-g pstrip-pos' }, h('span', { class: 'pstrip-k' }, '東へ'), h('span', { class: 'pcard-box' }, this.e, h('i', null, 'm')), h('span', { class: 'pstrip-k' }, '北へ'), h('span', { class: 'pcard-box' }, this.n, h('i', null, 'm'))),
       ...(o.extra ?? []),
       this.note,
     );

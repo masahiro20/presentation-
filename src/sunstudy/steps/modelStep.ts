@@ -734,7 +734,8 @@ export const modelStep: StudyStep = {
       const pl = study.placement;
       pl.offsetE = r2(o.offsetE + b.ce - from.ce);
       pl.offsetN = r2(o.offsetN + b.cn - from.cn);
-      if (b.rotDeg !== from.rotDeg) pl.headingDeg = r2((((b.rotDeg - 90) % 360) + 360) % 360);
+      // 回した分だけ足す（元の向きに戻ったとき・やめたときは、ちょうど元の値になる）
+      pl.headingDeg = b.rotDeg === from.rotDeg ? o.headingDeg : r2((((o.headingDeg + b.rotDeg - from.rotDeg) % 360) + 360) % 360);
       currentPlaced()?.applyTransform();
       scene.invalidate();
       refreshPos();
@@ -942,7 +943,7 @@ export const modelStep: StudyStep = {
           extra: [
             h(
               'span',
-              { class: 'pstrip-g' },
+              { class: 'pstrip-g pstrip-pos' },
               h('span', { class: 'pstrip-k' }, '見る'),
               btn('真上', '真上から見る', () => {
                 const p = currentPlaced();

@@ -1079,6 +1079,8 @@ export const placeStep: StudyStep = {
       const shape = mode === 'place' ? studyShape() : null;
       if (shape || placer.armed) placer.arm(shape);
       if (mode === 'place') {
+        // 引いた地図では家が点になって置けない・つかめないので、敷地のまわりへ寄る
+        if (map.zoom < 20 && map.pin) map.setCenter(map.pin, 20);
         map.setTool({
           kind: 'point',
           onPick: (p) => {

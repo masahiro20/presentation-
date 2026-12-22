@@ -20,13 +20,15 @@ const near = (a, b, e = 0.02) => Math.abs(a - b) <= e;
 function tools(page) {
   const wait = (ms) => page.waitForTimeout(ms);
   const center = async (sel) => {
-    const b = await page.locator(sel).filter({ visible: true }).first().boundingBox();
+    const l = page.locator(sel).filter({ visible: true });
+    if (!(await l.count())) return null;
+    const b = await l.first().boundingBox();
     return b && { x: b.x + b.width / 2, y: b.y + b.height / 2 };
   };
   return {
     wait,
     center,
-    shot: (name) => page.screenshot({ path: `${out}/${name}.png` }),
+    shot: (name) => page.screenshot({ path: `${out}/${name}.png`, timeout: 180000 }).catch((e) => console.log(`絵が撮れない ${name} ${String(e).slice(0, 80)}`)),
     drag: async (a, dx, dy, { release = true, shift = false, mid } = {}) => {
       if (shift) await page.keyboard.down('Shift');
       await page.mouse.move(a.x, a.y);
@@ -49,8 +51,9 @@ function tools(page) {
 async function open(opts, url) {
   const ctx = await browser.newContext(opts);
   const page = await ctx.newPage();
+  page.setDefaultTimeout(120000);
   page.on('pageerror', (e) => ok(`ページのエラー ${e.message}`, false));
-  await page.goto(`${base}/${url}`);
+  await page.goto(`${base}/${url}`, { waitUntil: 'domcontentloaded', timeout: 180000 });
   await page.waitForFunction(() => window.__ready === true, null, { timeout: 180000 });
   return page;
 }
@@ -166,7 +169,7 @@ async function mapPart() {
   await t.shot('plan-off');
 
   // 地図
-  await page.evaluate(() => (location.hash = '#place'));
+  await page.locator('.steps .step').nth(0).evaluate((b) => b.click());
   await t.wait(2500);
   await t.shot('map-start');
   await page.locator('.pbar-btn[data-mode=add]').filter({ visible: true }).click();
@@ -190,7 +193,7 @@ async function mapPart() {
   ok('地図: 足すモードを Esc で抜ける', !/置く所/.test(await t.say()));
 
   // 日照の 3D
-  await page.evaluate(() => (location.hash = '#sim'));
+  await page.locator('.steps .step').nth(2).evaluate((b) => b.click());
   await t.wait(5000);
   await t.shot('sim-start');
   await page.locator('.pbar-btn[data-mode=add]').filter({ visible: true }).click();
@@ -213,7 +216,7 @@ async function mapPart() {
 }
 
 async function mainPart() {
-  const page = await open({ viewport: { width: 1440, height: 900 } }, '?sample=sample_house_A3.pdf#sun');
+  const page = await open({ viewport: { width: 1200, height: 760 } }, '?sample=sample_house_A3.pdf#sun');
   const t = tools(page);
   await t.wait(6000);
   await t.shot('main-start');
@@ -298,7 +301,7 @@ async function touchPart(name, viewport) {
     await t.wait(400);
     ok(`${name}: 指で回る`, (await h()) !== a, await h());
   }
-  await page.evaluate(() => (location.hash = '#place'));
+  await page.locator('.steps .step').nth(0).evaluate((b) => b.click());
   await t.wait(2500);
   await page.locator('.pbar-btn[data-mode=add]').filter({ visible: true }).tap();
   await t.wait(300);

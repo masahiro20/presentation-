@@ -258,8 +258,10 @@ export class PlaceOverlay {
     if (this.drag && e.pointerId === this.drag.id) this.cancel();
   };
   private onSecond = (e: PointerEvent): void => {
-    // 2 本目の指（広げる・縮める）: 家は動かさずに元へ戻す
-    if (this.drag && e.pointerId !== this.drag.id) this.cancel();
+    // 2 本目の指（広げる・縮める）: 家は動かさずに元へ戻す。その指は下の地図・3D に渡さない（空いた所を押した扱いで選択が外れない）
+    if (!this.drag || e.pointerId === this.drag.id) return;
+    e.stopImmediatePropagation();
+    this.cancel();
   };
   private onBlur = (): void => {
     this.cancel();

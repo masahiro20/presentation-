@@ -161,7 +161,10 @@ export class HouseCard {
     const bar = this.o.bottomBar;
     if (bar && bar.offsetHeight) bottom = Math.min(bottom, bar.getBoundingClientRect().top - host.getBoundingClientRect().top - 8);
     if (narrow) {
-      const y = `${Math.max(8, H - bottom)}px`;
+      // スマホ: 3D・地図の下に説明の欄が続く画面では、画面のいちばん下に出す（家とつまみを隠さない）。続かなければ時刻のバーの上
+      const hr = host.getBoundingClientRect();
+      const below = window.innerHeight - hr.bottom;
+      const y = `${Math.round(below > this.el.offsetHeight * 0.6 ? 8 : Math.max(8, window.innerHeight - hr.top - bottom))}px`;
       if (this.last !== y) {
         this.el.style.transform = '';
         this.el.style.bottom = this.last = y;
@@ -180,7 +183,16 @@ export class HouseCard {
       x = side === 'left' ? r.x0 - 14 - w : side === 'right' ? r.x1 + 14 : rightEdge - w;
     } else x = rightEdge - w;
     x = Math.max(8, Math.min(rightEdge - w, x));
-    const y = Math.max(8, Math.min(bottom - hh, r ? (r.y0 + r.y1) / 2 - hh / 2 : 80));
+    // 上の帯（今のモード・取り消し）に重ねない。下に入りきらないときだけ重ねる
+    let top = 8;
+    for (const b of host.querySelectorAll<HTMLElement>('.pbar')) {
+      if (!b.offsetWidth || b.closest('.pstrip-stage')) continue;
+      const br = b.getBoundingClientRect();
+      const s = host.getBoundingClientRect();
+      if (x < br.right - s.left + 8 && x + w > br.left - s.left - 8) top = Math.max(top, br.bottom - s.top + 8);
+    }
+    if (top > bottom - hh) top = 8;
+    const y = Math.max(top, Math.min(bottom - hh, r ? (r.y0 + r.y1) / 2 - hh / 2 : 80));
     const t = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
     if (this.last === t) return;
     this.last = t;

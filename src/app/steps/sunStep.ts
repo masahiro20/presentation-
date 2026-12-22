@@ -980,9 +980,9 @@ export const sunStep: Step = {
     let invalidateResults: () => void = () => {};
     // 「建物を選んで隠す」を終える・建物の案内を閉じる（実体は周辺環境のセクションで入れる。敷地をクリック・2 点合わせと同時に効かせない）
     let stopNeighborUI: () => void = () => {};
-    // 建設地を新しい地点にする（住所検索の結果・座標の直接指定で共通）: 待ち受け中の 2 点合わせを中止し、前の地点の解析結果を捨て、
-    // 航空写真・周辺建物を読み込んで、建物と周りが見渡せる広域の視点へ
+    /** 動かした距離の合計 (m)。大きく動かしたら写真・地形も取り直す */
     let moved = 0;
+    /** 地形の取得の途中で動かした（途中のものは捨てたので、もう一度取る） */
     let terrainAgain = false;
     const reloadSoon = (de: number, dn: number) => {
       moved += Math.hypot(de, dn);
@@ -999,6 +999,8 @@ export const sunStep: Step = {
         })();
       }, 900);
     };
+    // 建設地を新しい地点にする（住所検索の結果・座標の直接指定で共通）: 待ち受け中の 2 点合わせを中止し、前の地点の解析結果を捨て、
+    // 航空写真・周辺建物を読み込んで、建物と周りが見渡せる広域の視点へ
     const setSite = async (lat: number, lon: number, address: string) => {
       plan?.history.clear();
       window.clearTimeout(reloadTimer);
@@ -2274,26 +2276,26 @@ export const sunStep: Step = {
       const failed: string[] = [];
       let replaced = 0;
       place.placer.edit('敷地の隣に家を並べる', () => {
-      for (const L of siteSideLots(v.state!.site, sides, roads)) {
-        // 同じ側に前に並べた家は置き直す（2 回押しても重ならない）
-        for (const [k, rec] of [...lotStore]) {
-          if (rec.side !== L.side) continue;
-          if (sc.removePlanned(k)) replaced++;
-          lotStore.delete(k);
+        for (const L of siteSideLots(v.state!.site, sides, roads)) {
+          // 同じ側に前に並べた家は置き直す（2 回押しても重ならない）
+          for (const [k, rec] of [...lotStore]) {
+            if (rec.side !== L.side) continue;
+            if (sc.removePlanned(k)) replaced++;
+            lotStore.delete(k);
+          }
+          const lot = L.corners.map((c) => {
+            const p = sc.fromWorld(new THREE.Vector3(c.x, 0, c.z));
+            return { e: p.e, n: p.n };
+          });
+          const label = sideLotLabel(L, na);
+          const house = houseInLot(lot, { preset: id, frontEdgeIndex: L.frontEdge, label });
+          if (!house) {
+            failed.push(planSideCompass(L.side, na));
+            continue;
+          }
+          lotStore.set(sc.addPlanned(house), { side: L.side, lot });
+          placed.push(label);
         }
-        const lot = L.corners.map((c) => {
-          const p = sc.fromWorld(new THREE.Vector3(c.x, 0, c.z));
-          return { e: p.e, n: p.n };
-        });
-        const label = sideLotLabel(L, na);
-        const house = houseInLot(lot, { preset: id, frontEdgeIndex: L.frontEdge, label });
-        if (!house) {
-          failed.push(planSideCompass(L.side, na));
-          continue;
-        }
-        lotStore.set(sc.addPlanned(house), { side: L.side, lot });
-        placed.push(label);
-      }
       });
       drawLots();
       if (placed.length || replaced) afterEdit();
@@ -2309,9 +2311,7 @@ export const sunStep: Step = {
     // ---- 一覧（編集・削除）と「想定の建物を含める」
     plIncl.addEventListener('change', () => {
       const on = plIncl.checked;
-      if (!on) {
-        place.stop();
-      }
+      if (!on) place.stop();
       if (!sc.setPlannedEnabled(on)) return;
       afterEdit();
       toast(on ? '想定の家を影・解析に含めました' : '想定の家を影・解析から外しました（一覧には残しています。チェックで戻せます）', 'ok');
@@ -2366,9 +2366,7 @@ export const sunStep: Step = {
         }),
       );
     };
-    stopPlannedUI = () => {
-      place.stop();
-    };
+    stopPlannedUI = () => place.stop();
     refreshPlanned = () => {
       renderPlannedList();
       place.refresh();

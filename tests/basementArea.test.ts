@@ -279,7 +279,11 @@ describe('地下の階高を立面図の地盤の線から読む', () => {
     expect(b.elevation).toBe(600 - 3640);
     expect(b.ceilingHeight).toBeGreaterThanOrEqual(3140);
     expect(summary).toContain('地下の階高 3640');
-    expect(describeElevationHeights(elev)).toContain('地下の階高 3640');
+    expect(describeElevationHeights(elev, true)).toContain('地下の階高 3640');
+    // 地下の無い家に当てたときの要約には出さない
+    const flat = house();
+    flat.floors = flat.floors.filter((f) => f.level >= 1);
+    expect(applyElevationHeights(flat.floors, elev)).not.toContain('地下');
     const u = unknownsOf(m).find((x) => x.key === 'basement')!;
     expect(u.basis).toContain('立面図');
     expect(u.confidence).toBeGreaterThan(0.5);

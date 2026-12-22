@@ -14895,8 +14895,102 @@ function repairEnvelope(f) {
 		return plusOut ? 1 : -1;
 	};
 	const walls = [];
+	/**
+	* 外壁のうち、外の向きが途中で反対になる壁を分ける。1 本の長い壁が、ある区間では西が外、別の区間では東（中庭）が外、
+	* その間は両側とも部屋、ということがある（棟と棟の間の中庭に面した壁が、離れの外壁まで 1 本で続く家）。
+	* 外の向きは壁 1 本に 1 つなので、向きが反対の区間では室内の仕上げの面が外を向き、外から見ると外壁が抜けて見えた。
+	* 反対向きの区間（半間以上）がある壁だけ、向きごと・両側とも部屋の区間（内壁）ごとに分ける。無ければ何もしない（false）
+	*/
+	const splitFlippedExterior = (w, L) => {
+		if (globalThis.__NO_SPLIT_FLIPPED_EXTERIOR) return false;
+		const own = w.outsideSign;
+		const ux = (w.b.x - w.a.x) / L;
+		const uy = (w.b.y - w.a.y) / L;
+		const off = w.thickness / 2 + 120;
+		const kindAt = (t) => {
+			const p = {
+				x: w.a.x + ux * t,
+				y: w.a.y + uy * t
+			};
+			const plusOut = !insideOutline({
+				x: p.x - uy * off,
+				y: p.y + ux * off
+			}, loops);
+			const minusOut = !insideOutline({
+				x: p.x + uy * off,
+				y: p.y - ux * off
+			}, loops);
+			if (plusOut && minusOut) return "own";
+			if (!plusOut && !minusOut) return "in";
+			return (plusOut ? 1 : -1) === own ? "own" : "opp";
+		};
+		const step = 100;
+		const runs = [];
+		for (let t0 = 0; t0 < L; t0 += step) {
+			const k = kindAt(Math.min(L, t0 + step / 2));
+			const last = runs[runs.length - 1];
+			if (last && last.k === k) last.t1 = Math.min(L, t0 + step);
+			else runs.push({
+				t0,
+				t1: Math.min(L, t0 + step),
+				k
+			});
+		}
+		for (const r of runs) if (r.k !== "own" && r.t1 - r.t0 < 455) r.k = "own";
+		const merged = [];
+		for (const r of runs) {
+			const last = merged[merged.length - 1];
+			if (last && last.k === r.k) last.t1 = r.t1;
+			else merged.push({ ...r });
+		}
+		if (!merged.some((r) => r.k === "opp")) return false;
+		for (let i = 0; i < merged.length; i++) {
+			const r = merged[i];
+			if (r.k !== "own" || r.t1 - r.t0 >= 455) continue;
+			const nb = [merged[i - 1], merged[i + 1]].filter(Boolean);
+			const to = nb.find((x) => x.k === "opp") ?? nb[0];
+			if (to) r.k = to.k;
+		}
+		for (let i = merged.length - 1; i > 0; i--) if (merged[i].k === merged[i - 1].k) {
+			merged[i - 1].t1 = merged[i].t1;
+			merged.splice(i, 1);
+		}
+		const ops = f.openings.filter((o) => o.wallId === w.id);
+		for (let i = 1; i < merged.length; i++) {
+			let t = merged[i].t0;
+			for (const o of ops) if (t > o.t0 && t < o.t1) t = t - o.t0 < o.t1 - t ? o.t0 : o.t1;
+			merged[i - 1].t1 = t;
+			merged[i].t0 = t;
+		}
+		const at = (t) => ({
+			x: Math.round(w.a.x + ux * t),
+			y: Math.round(w.a.y + uy * t)
+		});
+		merged.filter((r) => r.t1 - r.t0 > 1).forEach((r, i, arr) => {
+			const id = i === 0 ? w.id : newId();
+			const piece = {
+				...w,
+				id,
+				a: at(r.t0),
+				b: at(r.t1),
+				exterior: r.k !== "in",
+				outsideSign: r.k === "in" ? void 0 : r.k === "own" ? own : own === 1 ? -1 : 1,
+				joinedA: i === 0 ? w.joinedA : true,
+				joinedB: i === arr.length - 1 ? w.joinedB : true
+			};
+			walls.push(piece);
+			for (const o of ops) if (o.t0 >= r.t0 - 1 && o.t1 <= r.t1 + 1) {
+				o.wallId = id;
+				o.t0 -= r.t0;
+				o.t1 -= r.t0;
+			}
+		});
+		rep.split++;
+		return true;
+	};
 	for (const w of f.walls) {
 		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+		if (w.exterior && L >= 900 && w.outsideSign != null && splitFlippedExterior(w, L)) continue;
 		if (w.exterior || L < 900) {
 			walls.push(w);
 			continue;
@@ -16686,16 +16780,17 @@ function applyElevationHeights(floors, elev) {
 		if (h && h > 2900) fl[i].ceilingHeight = Math.max(fl[i].ceilingHeight, h - 500);
 		if (i > 0 && elev.storyHeights[i - 1]) fl[i].elevation = fl[i - 1].elevation + elev.storyHeights[i - 1];
 	}
-	return describeElevationHeights(elev);
+	return describeElevationHeights(elev, !!elev.basementHeight && below.length === 1);
 }
-function describeElevationHeights(elev) {
+/** withBasement: 地下の階高も書く（地下の階に当てたときだけ。地下の無い家の要約に「地下の階高」と出さない） */
+function describeElevationHeights(elev, withBasement = false) {
 	return [
 		elev.floor1 ? `1 階床 GL+${elev.floor1}` : "",
 		elev.storyHeights.length ? `階高 ${elev.storyHeights.join(" / ")}` : "",
 		elev.maxHeight ? `最高高さ ${elev.maxHeight}` : "",
 		elev.maxEave ? `最高軒高 ${elev.maxEave}` : "",
 		elev.roofPitch != null ? `屋根 ${elev.roofPitch} 寸` : "",
-		elev.basementHeight ? `地下の階高 ${elev.basementHeight}` : ""
+		withBasement && elev.basementHeight ? `地下の階高 ${elev.basementHeight}` : ""
 	].filter(Boolean).join("・");
 }
 function dist$2(a, b) {

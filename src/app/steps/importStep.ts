@@ -84,8 +84,8 @@ async function loadPdf(ctx: StepCtx, data: Uint8Array, name: string, scaleDenomi
       if (kind === 'pdf' && state.model) {
         const elev = await readElevationPdfInBrowser(data.slice()).catch(() => null);
         if (elev) {
-          applyElevationToModel(elev);
-          toast(`${name} は立面図として読み、高さを反映しました（${describeElevationHeights(elev)}）`, 'ok', 9000);
+          const applied = applyElevationToModel(elev);
+          toast(`${name} は立面図として読み、高さを反映しました（${applied}）`, 'ok', 9000);
           ctx.app.go('import');
           return;
         }
@@ -301,7 +301,7 @@ function askFloorShift(shifts: { level: number; dx: number; dy: number; evidence
 export function heightsSourceLabel(model: BuildingModel): string {
   const hs = model.heights;
   if (hs) {
-    const d = describeElevationHeights({ storyHeights: hs.storyHeights ?? [], floor1: hs.floor1, maxHeight: hs.maxHeight, maxEave: hs.maxEave, roofPitch: hs.roofPitch });
+    const d = describeElevationHeights({ storyHeights: hs.storyHeights ?? [], floor1: hs.floor1, maxHeight: hs.maxHeight, maxEave: hs.maxEave, roofPitch: hs.roofPitch, basementHeight: hs.basementHeight }, hs.source === 'elevation' && model.floors.some((f) => isBasementLevel(f.level) && f.height === hs.basementHeight));
     return `${hs.source === 'elevation' ? '立面図の寸法' : '設計の 3D データ'}${d ? `（${d}）` : ''}`;
   }
   const f1 = groundFloorOf(model);

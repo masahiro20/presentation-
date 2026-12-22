@@ -209,17 +209,18 @@ export function applyElevationHeights(floors: { level: number; elevation: number
     if (h && h > 2900) fl[i].ceilingHeight = Math.max(fl[i].ceilingHeight, h - 500);
     if (i > 0 && elev.storyHeights[i - 1]) fl[i].elevation = fl[i - 1].elevation + elev.storyHeights[i - 1];
   }
-  return describeElevationHeights(elev);
+  return describeElevationHeights(elev, !!elev.basementHeight && below.length === 1);
 }
 
-export function describeElevationHeights(elev: ElevationHeights): string {
+/** withBasement: 地下の階高も書く（地下の階に当てたときだけ。地下の無い家の要約に「地下の階高」と出さない） */
+export function describeElevationHeights(elev: ElevationHeights, withBasement = false): string {
   return [
     elev.floor1 ? `1 階床 GL+${elev.floor1}` : '',
     elev.storyHeights.length ? `階高 ${elev.storyHeights.join(' / ')}` : '',
     elev.maxHeight ? `最高高さ ${elev.maxHeight}` : '',
     elev.maxEave ? `最高軒高 ${elev.maxEave}` : '',
     elev.roofPitch != null ? `屋根 ${elev.roofPitch} 寸` : '',
-    elev.basementHeight ? `地下の階高 ${elev.basementHeight}` : '',
+    withBasement && elev.basementHeight ? `地下の階高 ${elev.basementHeight}` : '',
   ]
     .filter(Boolean)
     .join('・');

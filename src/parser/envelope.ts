@@ -66,8 +66,86 @@ export function repairEnvelope(f: Floor): EnvelopeReport {
 
   // 1. 一部だけ外に面する内壁を分ける
   const walls: Wall[] = [];
+  /**
+   * 外壁のうち、外の向きが途中で反対になる壁を分ける。1 本の長い壁が、ある区間では西が外、別の区間では東（中庭）が外、
+   * その間は両側とも部屋、ということがある（棟と棟の間の中庭に面した壁が、離れの外壁まで 1 本で続く家）。
+   * 外の向きは壁 1 本に 1 つなので、向きが反対の区間では室内の仕上げの面が外を向き、外から見ると外壁が抜けて見えた。
+   * 反対向きの区間（半間以上）がある壁だけ、向きごと・両側とも部屋の区間（内壁）ごとに分ける。無ければ何もしない（false）
+   */
+  const splitFlippedExterior = (w: Wall, L: number): boolean => {
+    if ((globalThis as { __NO_SPLIT_FLIPPED_EXTERIOR?: boolean }).__NO_SPLIT_FLIPPED_EXTERIOR) return false;
+    const own = w.outsideSign!;
+    type Kind = 'own' | 'opp' | 'in';
+    const ux = (w.b.x - w.a.x) / L;
+    const uy = (w.b.y - w.a.y) / L;
+    const off = w.thickness / 2 + 120;
+    const kindAt = (t: number): Kind => {
+      const p = { x: w.a.x + ux * t, y: w.a.y + uy * t };
+      const plusOut = !insideOutline({ x: p.x - uy * off, y: p.y + ux * off }, loops);
+      const minusOut = !insideOutline({ x: p.x + uy * off, y: p.y - ux * off }, loops);
+      // 両側とも外（ポーチ・ピロティの囲い）は、今までどおりその壁の向きの外壁
+      if (plusOut && minusOut) return 'own';
+      if (!plusOut && !minusOut) return 'in';
+      return (plusOut ? 1 : -1) === own ? 'own' : 'opp';
+    };
+    const step = 100;
+    const runs: { t0: number; t1: number; k: Kind }[] = [];
+    for (let t0 = 0; t0 < L; t0 += step) {
+      const k = kindAt(Math.min(L, t0 + step / 2));
+      const last = runs[runs.length - 1];
+      if (last && last.k === k) last.t1 = Math.min(L, t0 + step);
+      else runs.push({ t0, t1: Math.min(L, t0 + step), k });
+    }
+    // 半間未満の区間は、その壁の向きのまま
+    for (const r of runs) if (r.k !== 'own' && r.t1 - r.t0 < 455) r.k = 'own';
+    const merged: typeof runs = [];
+    for (const r of runs) {
+      const last = merged[merged.length - 1];
+      if (last && last.k === r.k) last.t1 = r.t1;
+      else merged.push({ ...r });
+    }
+    if (!merged.some((r) => r.k === 'opp')) return false;
+    // 壁の端の短い切れはし（角の壁の厚みのぶん、両側とも外に出た 100mm ほど）は、隣の区間に含める
+    for (let i = 0; i < merged.length; i++) {
+      const r = merged[i];
+      if (r.k !== 'own' || r.t1 - r.t0 >= 455) continue;
+      const nb = [merged[i - 1], merged[i + 1]].filter(Boolean);
+      const to = nb.find((x) => x.k === 'opp') ?? nb[0];
+      if (to) r.k = to.k;
+    }
+    for (let i = merged.length - 1; i > 0; i--)
+      if (merged[i].k === merged[i - 1].k) {
+        merged[i - 1].t1 = merged[i].t1;
+        merged.splice(i, 1);
+      }
+    // 開口をまたいで切らない
+    const ops = f.openings.filter((o) => o.wallId === w.id);
+    for (let i = 1; i < merged.length; i++) {
+      let t = merged[i].t0;
+      for (const o of ops) if (t > o.t0 && t < o.t1) t = t - o.t0 < o.t1 - t ? o.t0 : o.t1;
+      merged[i - 1].t1 = t;
+      merged[i].t0 = t;
+    }
+    const at = (t: number) => ({ x: Math.round(w.a.x + ux * t), y: Math.round(w.a.y + uy * t) });
+    merged
+      .filter((r) => r.t1 - r.t0 > 1)
+      .forEach((r, i, arr) => {
+        const id = i === 0 ? w.id : newId();
+        const piece: Wall = { ...w, id, a: at(r.t0), b: at(r.t1), exterior: r.k !== 'in', outsideSign: r.k === 'in' ? undefined : r.k === 'own' ? own : own === 1 ? -1 : 1, joinedA: i === 0 ? w.joinedA : true, joinedB: i === arr.length - 1 ? w.joinedB : true };
+        walls.push(piece);
+        for (const o of ops)
+          if (o.t0 >= r.t0 - 1 && o.t1 <= r.t1 + 1) {
+            o.wallId = id;
+            o.t0 -= r.t0;
+            o.t1 -= r.t0;
+          }
+      });
+    rep.split++;
+    return true;
+  };
   for (const w of f.walls) {
     const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+    if (w.exterior && L >= 900 && w.outsideSign != null && splitFlippedExterior(w, L)) continue;
     if (w.exterior || L < 900) {
       walls.push(w);
       continue;

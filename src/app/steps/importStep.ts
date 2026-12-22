@@ -27,7 +27,7 @@ import { clearSiteLines, siteAroundBuilding, siteSize } from '../../parser/site'
 import { openProjectFile, isProjectFile, saveProjectFile } from '../project';
 import { woodCheck, type WoodIssue } from '../../parser/woodCheck';
 import { readingScore } from '../../parser/readingScore';
-import { groupNotes, readingTodo, todoHeadline } from '../../core/readingTodo';
+import { groupNotes, readingTodo } from '../../core/readingTodo';
 import { todoPanel } from '../readingTodoPanel';
 import { assessReadiness, applyHlHeightReference, HL_HEIGHT_REFERENCE } from '../../core/readiness';
 import { applyStairCandidate, diagnoseStair } from '../../core/stairDiagnosis';
@@ -1803,6 +1803,7 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
     });
   }
   // 階段の重大な指摘は原因を切り分けて、修正案（B: 候補から選ぶ／C: 図面で確認）を出す
+  const foldRest = (els: HTMLElement[]): HTMLElement[] => (els.length > 1 ? [els[0], h('details', { class: 'fix-also' }, h('summary', null, `ほかの案 ${els.length - 1} つ`), ...els.slice(1))] : els);
   const stairFixes = (it: BuildIssue): HTMLElement | null => {
     const diag = it.target?.type === 'stair' && it.severity === 'critical' ? diagnoseStair(model, it.level, it.target.id) : null;
     if (!diag) return null;
@@ -1810,7 +1811,7 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
           'div',
           { class: 'diag' },
           h('div', { class: 'diag-head' }, diag.fixClass === 'C' ? `修正案なし（C: 図面での確認が必要）: ${diag.needs ?? ''}` : `修正案（${diag.fixClass === 'A' ? 'A: 根拠が十分' : 'B: 候補から選んでください'}）。考えられる原因: ${diag.causes.join('／')}`),
-          ...diag.candidates.map((c) =>
+          ...foldRest(diag.candidates.map((c) =>
             h(
               'div',
               { class: 'diag-cand' },
@@ -1830,7 +1831,7 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
                 'この案で直す',
               ),
             ),
-          ),
+          )),
         );
   };
   // 自動では直さなかった所のうち、上の行に出ていないもの（理由つき。多いときは 5 件まで）
@@ -1873,7 +1874,6 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
     { class: `score-line ${VERDICT_CLASS[rd.verdict]}` },
     h('b', { class: 'score-num' }, `${rs.score}`, h('small', null, ' 点')),
     h('div', { class: 'score-bar' }, h('i', { style: `width:${rs.score}%` })),
-    h('span', { class: 'score-grade' }, rd.verdictLabel),
   );
   const confirmNow = (key: string, on: boolean) => {
     model.confirmed = { ...(model.confirmed ?? {}) };
@@ -1886,7 +1886,6 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
   const readyPanel = h(
     'div',
     { class: 'ready-panel' },
-    h('div', { class: 'ready-row' }, h('span', { class: 'ready-k' }, '読み取り'), h('span', { class: 'ready-v' }, `${rs.score} 点。${todoHeadline(todo)}`)),
     h(
       'div',
       { class: `ready-row ${rd.integrity.critical.length ? 'ng' : ''}` },

@@ -899,7 +899,7 @@ export const sunStep: Step = {
           { label: 'やめる' },
         ],
       );
-    const movieBtn = h('button', { class: 'chip', title: '動画を書き出す（日影: この日だけ／4 季節、街並みの下絵: 動画 AI 用）', onclick: movieMenu }, '🎬 動画');
+    const movieBtn = h('button', { class: 'chip sun-movie', title: '動画を書き出す（日影: この日だけ／4 季節、街並みの下絵: 動画 AI 用）', onclick: movieMenu }, '🎬 動画');
     const bar = h(
       'div',
       { class: 'overlay-bar', style: 'pointer-events:auto' },

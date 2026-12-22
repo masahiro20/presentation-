@@ -37,14 +37,14 @@ function todoItem(model: BuildingModel, t: Todo, no: number, on: TodoHandlers): 
   const left = on.left?.(t) ?? '';
   return h(
     'div',
-    { class: `fix-item ${t.sev}` },
+    { class: `fix-item ${t.sev === 'fix' ? 'must' : 'look'}` },
     h('span', { class: 'fix-no' }, `${no}`),
     h(
       'div',
       { class: 'fix-body' },
-      h('div', { class: 'fix-title' }, h('span', { class: `fix-kind ${t.sev}` }, t.sev === 'fix' ? '直す' : '見る'), t.title),
+      h('div', { class: 'fix-title' }, h('span', { class: `fix-kind ${t.sev === 'fix' ? 'must' : 'look'}` }, t.sev === 'fix' ? '直す' : '見る'), t.title),
       h('div', { class: 'fix-detail' }, `${why}${t.detail}${left}`),
-      t.also.length ? h('div', { class: 'fix-also' }, `同じ所: ${t.also.join('／')}`) : null,
+      t.also.length ? h('details', { class: 'fix-also' }, h('summary', null, `同じ所の指摘 ${t.also.length} 件`), ...t.also.map((x) => h('div', null, x))) : null,
       on.extra?.(t) ?? null,
       h(
         'div',

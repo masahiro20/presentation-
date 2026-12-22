@@ -1813,7 +1813,7 @@ export function interiorShots(model: BuildingModel, meta: BuildingMeta, occupanc
   }
 
   // ---- 6. 洗面・トイレ（縦位置）: こだわりが出る所。器具の正面に立てる部屋だけ ----
-  for (const s of wetShots(ctx, labelOf)) shots.push(s);
+  for (const s of wetShots(ctx, labelOf)) if (!(s.id === 'int-entry-tall' && s.frame && weakEntryTall(s.frame, shots))) shots.push(s);
 
   // 内観の光: 部屋の窓から日が斜めに差し込む向きを選ぶ（写真家が時間を選ぶのと同じ）
   for (const sh of shots) {
@@ -2064,6 +2064,14 @@ const noTallPick = () => !!(globalThis as { __NO_ENTRY_TALL_PICK?: boolean }).__
 export function entryTallBonus(st: FrameStats): number {
   if (noTallPick()) return 0;
   return Math.min(st.door, 0.16) * 6 + Math.min(st.floor, 0.25) * 3 - st.block * 14 - st.foreAll * 5 - st.glass * 5 - st.nearWall * 5 - (st.wood + st.seat) * 4 - Math.max(0, st.wall - 0.45) * 4;
+}
+
+/**
+ * 縦位置の玄関を出さないか。画面の半分より多くが壁で、横長の玄関のカット（題に「玄関」）がもうある家（壁と床ばかりの絵を足さない）。
+ * ほかに玄関の絵が無い家では出す。__NO_ENTRY_TALL_PICK で切る
+ */
+export function weakEntryTall(st: Pick<FrameStats, 'wall'>, shots: Pick<Shot, 'title'>[]): boolean {
+  return !noTallPick() && st.wall > 0.5 && shots.some((x) => x.title.includes('玄関'));
 }
 
 /**

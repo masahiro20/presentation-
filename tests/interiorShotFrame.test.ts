@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
 import { frameStats, frameStatsUnless, rateFrame, frameSubjects, furnClass, withBoxes, shotCost, resetShotCost, sureFailLimits, thinWindowShare, isBlankWallKey, topCutShare, type FrameBox, type FrameGoal, type FrameScene, type FrameStats, type RayFn } from '../src/scene/shotFrame';
-import { boxInFrame, interiorShots, furnitureOutsideRoom, heroScore, foregroundPenalty, bedroomSecondOk, closeUpPenalty, entryTallBonus, kitchenViewBonus, roomInView, sunForInterior, tableGlare, ensembleBonus, pickLivingPair, tatamiOf, SECOND_MID_MIN, type LivingCand, type ShotPickProbe } from '../src/scene/shots';
+import { boxInFrame, interiorShots, furnitureOutsideRoom, heroScore, foregroundPenalty, bedroomSecondOk, closeUpPenalty, entryTallBonus, weakEntryTall, kitchenViewBonus, roomInView, sunForInterior, tableGlare, ensembleBonus, pickLivingPair, tatamiOf, SECOND_MID_MIN, type LivingCand, type ShotPickProbe } from '../src/scene/shots';
 import { keyedRay, shotRayParts } from '../src/scene/shotRay';
 import { buildBuilding } from '../src/scene/building';
 import { buildRoofs } from '../src/scene/roof';
@@ -1362,6 +1362,15 @@ describe('LDK の手前の大写しと、上の縁で切れる照明', () => {
     for (const bad of [{ block: 0.3 }, { glass: 0.3 }, { wood: 0.1, seat: 0.1 }, { foreAll: 0.3 }, { door: 0 }, { floor: 0 }]) expect(entryTallBonus({ ...st, ...bad }), JSON.stringify(bad)).toBeLessThan(entryTallBonus(st));
     g.__NO_ENTRY_TALL_PICK = true;
     expect(entryTallBonus(st)).toBe(0);
+  });
+
+  it('縦位置の玄関が壁ばかりなら、ほかに玄関の絵がある家では出さない。無い家では出す。切ると出す', () => {
+    const entry = [{ title: '内観パース（玄関）' }];
+    expect(weakEntryTall({ wall: 0.55 }, entry)).toBe(true);
+    expect(weakEntryTall({ wall: 0.45 }, entry)).toBe(false);
+    expect(weakEntryTall({ wall: 0.55 }, [{ title: '内観パース（ＬＤＫ）' }])).toBe(false);
+    g.__NO_ENTRY_TALL_PICK = true;
+    expect(weakEntryTall({ wall: 0.55 }, entry)).toBe(false);
   });
 
   it('玄関に立っても写っているのが続きの LDK なら、その部屋を返す（題を合わせる）。切ると返さない', () => {

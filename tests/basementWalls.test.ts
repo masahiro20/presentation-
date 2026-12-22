@@ -21,7 +21,7 @@ const T = 106;
 
 describe('壁の色の塗りが通り抜けている「窓」', () => {
   const groups: AngleGroup[] = [{ theta: 0, u: P(1, 0), n: P(0, 1) }];
-  const win = (t0: number, t1: number): DetectedOpening => ({ g: 0, o: 0, d: T, t0, t1, kind: 'window', confidence: 0.85 });
+  const win = (t0: number, t1: number, sash = 0): DetectedOpening => ({ g: 0, o: 0, d: T, t0, t1, kind: 'window', confidence: 0.85, inner: sash, sash });
   it('1 本の長い塗りが開口の両端の先まで両面とも続いていれば、窓ではない', () => {
     const segs = fillSegs(rect(0, -T / 2, 10000, T / 2));
     const ops = [win(2000, 3700), win(8200, 9950)];
@@ -36,6 +36,8 @@ describe('壁の色の塗りが通り抜けている「窓」', () => {
     expect(fillThroughWindows(groups, [win(2000, 3700)], white)).toEqual([]);
     const through = fillSegs(rect(0, -T / 2, 10000, T / 2));
     expect(fillThroughWindows(groups, [win(2000, 3700)], through, [rect(2000, -T / 2, 3700, T / 2)])).toEqual([]);
+    // サッシの線のある窓（塗りを切らずに、塗りの上へサッシを描く図面）は窓のまま
+    expect(fillThroughWindows(groups, [win(2000, 3700, 2)], through)).toEqual([]);
     // 戸・引戸の開口は見ない
     expect(fillThroughWindows(groups, [{ ...win(2000, 3700), kind: 'door' }], through)).toEqual([]);
   });

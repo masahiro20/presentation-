@@ -297,7 +297,7 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
   const depthA = Math.min(frontEdge, siteEdge) + 0.3;
   const depthB = Math.max(frontEdge, siteEdge);
   const toWorld = (a: number, d: number, y: number) => (road.x !== 0 ? V(d, y, a) : V(a, y, d));
-  const sw = globalThis as { __NO_OPENING_CLEAR?: boolean; __NO_PLAN_STALLS?: boolean; __NO_PLAN_CARS?: boolean; __NO_APPROACH_ROUTE?: boolean; __NO_SITE_CLIP?: boolean };
+  const sw = globalThis as { __NO_OPENING_CLEAR?: boolean; __NO_PLAN_STALLS?: boolean; __PLAN_CARS?: boolean; __NO_APPROACH_ROUTE?: boolean; __NO_SITE_CLIP?: boolean };
   /** 地面から出入りする開口（玄関・勝手口・掃き出し窓）の前の帯。標準の駐車場・デッキは、ここをふさがない */
   const zones = sw.__NO_OPENING_CLEAR ? [] : groundOpenings(meta);
   /** 四角が、掃き出し窓・勝手口の前（奥行 depth）に掛かる長さの合計 */
@@ -443,11 +443,19 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
           if (okSite && !crosses && !onStall) {
             plan.paving.push({ key: 'l.driveway', pts: ap });
             up4('l.driveway', ap);
+            // 乗り入れの目地: 区画との境と、両脇（区画の目地の続き）
+            if (!(globalThis as { __NO_GROUND_PAINT?: boolean }).__NO_GROUND_PAINT) {
+              const j = (d0: number, d1: number, t0: number, t1: number) => up4(DRIVEWAY_JOINT_KEY, [q(d0, t0), q(d1, t0), q(d1, t1), q(d0, t1)].map((t) => t.setY(0.016)));
+              j(reach - 0.02, reach + 0.02, cs - w2, cs + w2);
+              for (const t of [cs - w2, cs + w2]) j(reach, edge, t - 0.02, t + 0.02);
+            }
           }
         }
       }
-      // 高低差のある敷地・地形を作る邸では置かない（地面の高さが場所ごとに違い、浮く・埋まる）
-      if (!sw.__NO_PLAN_CARS && !hasDiff && !terrain) {
+      // 車の量塊は、既定では置かない（globalThis.__PLAN_CARS = true で置く）。箱を組んだ形では、玄関の前に置くと建物より目に付き、
+      // お客様の絵として良くならなかった（建った家の写真でも車は写していない）。駐車の位置は、区画と目地・乗り入れの土間で伝える。
+      // 高低差のある敷地・地形を作る邸では、旗を立てても置かない（地面の高さが場所ごとに違い、浮く・埋まる）
+      if (sw.__PLAN_CARS && !hasDiff && !terrain) {
         buildPlanCar(propAt(at(-2.3, 0, 0), at(2.3, 0, 0), 0, 1.5, 0.95), V(c.x, 0.012, c.z), a);
         siteCars.push({ x: c.x, z: c.z, dirX: a.x, dirZ: a.z });
       }

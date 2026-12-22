@@ -1,5 +1,5 @@
 // 外構（2026-12-22。お客様の図面の点検から）:
-//  - 図面に車の記号があるとき、駐車場はその区画だけ（標準の駐車場を重ねない）。車はその位置・向きに置く
+//  - 図面に車の記号があるとき、駐車場はその区画だけ（標準の駐車場を重ねない）。車の量塊は既定では置かない（__PLAN_CARS で置く）
 //  - 玄関アプローチは、玄関から建物をよけて道路まで続く（横向き・奥まった玄関でも、建物の中を通らない）
 //  - 標準の駐車場は、掃き出し窓・勝手口の前をふさがない
 //  - 庭のしつらえ（デッキ・芝）は、敷地の線の外へ出ない
@@ -20,9 +20,9 @@ import type { BuildingModel, Floor, Opening, Room, SiteData, Vec2, Wall } from '
 const P = (x: number, y: number): Vec2 => ({ x, y });
 const report = { pages: 1, scaleDenominator: 100, mmPerPt: 0.3528, scaleSource: 'text' as const, wallThicknesses: [], warnings: [], timingsMs: {} };
 const wallsOf = (O: Vec2[]): Wall[] => O.map((a, i) => ({ id: `w${i}`, a, b: O[(i + 1) % O.length], thickness: 150, exterior: true, outsideSign: 1 as const }));
-const flags = globalThis as { __NO_OPENING_CLEAR?: boolean; __NO_PLAN_STALLS?: boolean; __NO_PLAN_CARS?: boolean; __NO_APPROACH_ROUTE?: boolean; __NO_SITE_CLIP?: boolean; __NO_SITE_OWN?: boolean; __NO_SITE_UNKNOWN?: boolean };
+const flags = globalThis as { __NO_OPENING_CLEAR?: boolean; __NO_PLAN_STALLS?: boolean; __PLAN_CARS?: boolean; __NO_APPROACH_ROUTE?: boolean; __NO_SITE_CLIP?: boolean; __NO_SITE_OWN?: boolean; __NO_SITE_UNKNOWN?: boolean };
 afterEach(() => {
-  for (const k of ['__NO_OPENING_CLEAR', '__NO_PLAN_STALLS', '__NO_PLAN_CARS', '__NO_APPROACH_ROUTE', '__NO_SITE_CLIP', '__NO_SITE_OWN', '__NO_SITE_UNKNOWN'] as const) delete flags[k];
+  for (const k of ['__NO_OPENING_CLEAR', '__NO_PLAN_STALLS', '__PLAN_CARS', '__NO_APPROACH_ROUTE', '__NO_SITE_CLIP', '__NO_SITE_OWN', '__NO_SITE_UNKNOWN'] as const) delete flags[k];
 });
 
 const SITE: SiteData = { roads: [{ side: 'top', source: 'manual', widthMm: 4000 }], bounds: { top: -7000, bottom: 11000, left: -3000, right: 11500 } };
@@ -74,7 +74,14 @@ describe('図面の車の記号があるとき', () => {
     flags.__NO_PLAN_STALLS = true;
     expect(paving(land(m()), 'l.driveway').some((b) => b.x1 - b.x0 > STALL_W + 1)).toBe(true);
   });
-  it('車がその位置・向きに置かれ、外観の手がかり（site.cars）にも入る', () => {
+  it('車の量塊は、既定では置かない（駐車の位置は区画と目地で伝える）', () => {
+    const l = land(m());
+    expect(l.site.cars ?? []).toHaveLength(0);
+    expect(hasKey(l, PLAN_CAR_KEY)).toBe(0);
+    expect(hasKey(l, 'l.drivewayJoint')).toBeGreaterThan(0);
+  });
+  it('__PLAN_CARS を立てると、車がその位置・向きに置かれ、外観の手がかり（site.cars）にも入る', () => {
+    flags.__PLAN_CARS = true;
     const l = land(m());
     expect(l.site.cars).toHaveLength(1);
     expect(l.site.cars![0].x).toBeCloseTo(5.5, 2);
@@ -82,13 +89,8 @@ describe('図面の車の記号があるとき', () => {
     expect(Math.abs(l.site.cars![0].dirZ)).toBeCloseTo(1, 3);
     expect(hasKey(l, PLAN_CAR_KEY)).toBeGreaterThan(0);
   });
-  it('__NO_PLAN_CARS で切ると、車は置かれない', () => {
-    flags.__NO_PLAN_CARS = true;
-    const l = land(m());
-    expect(l.site.cars ?? []).toHaveLength(0);
-    expect(hasKey(l, PLAN_CAR_KEY)).toBe(0);
-  });
-  it('高低差のある敷地では、今までどおり（車は置かない。浮く・埋まるのを避ける）', () => {
+  it('高低差のある敷地では、旗を立てても車は置かない（浮く・埋まるのを避ける）', () => {
+    flags.__PLAN_CARS = true;
     const mm = m();
     mm.siteLevels = { roadMm: -600 };
     const l = land(mm);

@@ -56768,10 +56768,20 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 							pts: ap
 						});
 						up4("l.driveway", ap);
+						if (!globalThis.__NO_GROUND_PAINT) {
+							const j = (d0, d1, t0, t1) => up4(DRIVEWAY_JOINT_KEY, [
+								q(d0, t0),
+								q(d1, t0),
+								q(d1, t1),
+								q(d0, t1)
+							].map((t) => t.setY(.016)));
+							j(reach - .02, reach + .02, cs - w2, cs + w2);
+							for (const t of [cs - w2, cs + w2]) j(reach, edge, t - .02, t + .02);
+						}
 					}
 				}
 			}
-			if (!sw.__NO_PLAN_CARS && !hasDiff && !terrain) {
+			if (sw.__PLAN_CARS && !hasDiff && !terrain) {
 				buildPlanCar(propAt(at(-2.3, 0, 0), at(2.3, 0, 0), 0, 1.5, .95), V(c.x, .012, c.z), a);
 				siteCars.push({
 					x: c.x,

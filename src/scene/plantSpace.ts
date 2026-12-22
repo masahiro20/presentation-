@@ -234,6 +234,15 @@ export function plantSpaceOf(meta: BuildingMeta, eaveM: number, fences: PlantFen
   return { clearance, away, ceilingAt, wallDistance };
 }
 
+/**
+ * 植栽の根もとが、地下の階（地面より下の躯体）の真上に来ているか。3D には描かない:
+ * 根もとは地面の高さから生やすので、幹が地下の部屋の天井から突き出して見えた。__NO_PLANT_OVER_BASEMENT で切る
+ */
+export function rootedOverBasement(pl: { x: number; z: number }, meta: Pick<BuildingMeta, 'outlines'>): boolean {
+  if ((globalThis as { __NO_PLANT_OVER_BASEMENT?: boolean }).__NO_PLANT_OVER_BASEMENT) return false;
+  return meta.outlines.some((o) => o.level <= 0 && o.y < -0.5 && o.polys.some((p) => p.length >= 3 && nearestOnPolygon(pl.x, pl.z, p).inside));
+}
+
 // ---- 切断表示（断面・輪切り）で、切った手前の植栽・添景を隠す判定 ----
 // 切断面は (nx, 0, nz) の向きの側を取り除く。d = 面上の点·n（ワールド m）
 

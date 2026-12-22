@@ -304,10 +304,17 @@ export function inspectInterior(view: CameraView, room: RoomInfo | null, level: 
   let near = 0;
   let front = 0;
   let minHit = Infinity;
+  /** 吹抜へ抜けた視線（この部屋の天井より上・床より下の面に当たった分） */
+  let atrium = 0;
+  const y0 = room?.floorY ?? view.pos.y - 1.35;
+  const y1 = y0 + (room ? (room.room.ceilingHeight ?? room.floor.ceilingHeight) * MM : 2.4);
   for (let i = 0; i < nx; i++)
     for (let j = 0; j < ny; j++) {
-      const h = look(probe, view.pos, dirAt(((i + 0.5) / nx) * 2 - 1, ((j + 0.5) / ny) * 2 - 1), FAR);
+      const dir = dirAt(((i + 0.5) / nx) * 2 - 1, ((j + 0.5) / ny) * 2 - 1);
+      const h = look(probe, view.pos, dir, FAR);
       n[h.cls]++;
+      const hy = view.pos.y + dir.y * h.dist;
+      if (h.cls !== 'outside' && h.cls !== 'thing' && (hy > y1 + 0.3 || hy < y0 - 0.3)) atrium++;
       // ガラスのすぐ内側に立つのは普通（窓ぎわ）。外へ抜けた光線は遠いものとして数える
       const d = h.cls === 'outside' ? FAR : h.dist;
       dists.push(d);
@@ -316,7 +323,7 @@ export function inspectInterior(view: CameraView, room: RoomInfo | null, level: 
       if (h.cls !== 'outside') minHit = Math.min(minHit, h.dist);
     }
   const rays = nx * ny;
-  const floorY = room?.floorY ?? view.pos.y - 1.35;
+  const floorY = y0;
   const lv = level ?? room?.floor.level;
   const m: ShotMetrics = {
     rays,
@@ -341,7 +348,10 @@ export function inspectInterior(view: CameraView, room: RoomInfo | null, level: 
   if (m.minHit < SHOT_LIMITS.tooClose) issues.push('camera-too-close');
   if (m.near >= SHOT_LIMITS.near) issues.push('view-blocked');
   if (Math.max(m.wall + m.other, m.thing) >= SHOT_LIMITS.oneSurface) issues.push('view-one-surface');
-  if (m.floor + m.ceiling < SHOT_LIMITS.space) issues.push('view-no-space');
+  // 吹抜の下の部屋は、天井の代わりに上の階まで続く壁・高窓が写る。その分も「空間の形が読める」に数える
+  // （食卓・キッチン・窓・高い天井が写る良い絵が、床も天井も写らないとして外れていた）
+  const tall = (globalThis as { __NO_ATRIUM_SPACE?: boolean }).__NO_ATRIUM_SPACE ? 0 : atrium / rays;
+  if (m.floor + m.ceiling + tall < SHOT_LIMITS.space) issues.push('view-no-space');
   // 物差し: 奥行きがあり、床・天井・窓が写り、目の前がふさがれていないほど良い
   const score = Math.min(m.depth, 6) / 6 + 1.5 * Math.min(m.floor, 0.25) + Math.min(m.ceiling, 0.2) + Math.min(m.outside, 0.3) - 2 * m.near - Math.max(0, Math.max(m.wall + m.other, m.thing) - 0.5);
   return { metrics: m, issues, score: +score.toFixed(4) };

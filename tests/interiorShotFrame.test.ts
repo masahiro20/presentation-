@@ -10,9 +10,9 @@
 // 速さ（カットの一覧を作る手間）: 候補の 9 割は出せない向きなので、そこに光線を使わない。
 // 時間は機械の混み具合でぶれるので、光線の本数・数えた構図の数の上限で固定する（下の「カットの一覧を作る手間」）
 import * as THREE from 'three';
-import { describe, expect, it } from 'vitest';
-import { frameStats, frameStatsUnless, rateFrame, frameSubjects, furnClass, withBoxes, shotCost, resetShotCost, sureFailLimits, thinWindowShare, isBlankWallKey, type FrameBox, type FrameGoal, type FrameScene, type FrameStats, type RayFn } from '../src/scene/shotFrame';
-import { boxInFrame, interiorShots, furnitureOutsideRoom, heroScore, foregroundPenalty, ensembleBonus, pickLivingPair, tatamiOf, SECOND_MID_MIN, type LivingCand, type ShotPickProbe } from '../src/scene/shots';
+import { afterEach, describe, expect, it } from 'vitest';
+import { frameStats, frameStatsUnless, rateFrame, frameSubjects, furnClass, withBoxes, shotCost, resetShotCost, sureFailLimits, thinWindowShare, isBlankWallKey, topCutShare, type FrameBox, type FrameGoal, type FrameScene, type FrameStats, type RayFn } from '../src/scene/shotFrame';
+import { boxInFrame, interiorShots, furnitureOutsideRoom, heroScore, foregroundPenalty, bedroomSecondOk, closeUpPenalty, entryTallBonus, kitchenViewBonus, roomInView, ensembleBonus, pickLivingPair, tatamiOf, SECOND_MID_MIN, type LivingCand, type ShotPickProbe } from '../src/scene/shots';
 import { keyedRay, shotRayParts } from '../src/scene/shotRay';
 import { buildBuilding } from '../src/scene/building';
 import { buildRoofs } from '../src/scene/roof';
@@ -934,7 +934,31 @@ describe('LDK の 1 枚目・2 枚目の選び方（pickLivingPair）', () => {
 // ---- カットを出さないとき（良い構図が無い部屋は、無理に出さない） ----
 
 describe('寝室のカットを出さないとき', () => {
-  it('窓の無い寝室で、どの向きも壁が半分を超えるなら、カットを出さない（ベッドと壁だけの絵は出さない）', () => {
+  afterEach(() => {
+    delete (globalThis as { __NO_BEDROOM_SECOND_TRY?: boolean }).__NO_BEDROOM_SECOND_TRY;
+  });
+
+  it('寝室のカットが 1 枚も無い家は、壁の広さの決まりだけ少し緩めて、ベッドの全体が写る 1 枚を出す（主寝室の無いご提案にしない）', () => {
+    const s = shotsOf(house({ bedroomWindow: false })).find((x) => x.id === 'int-bed');
+    expect(s).toBeDefined();
+    expect(s!.frame!.wall).toBeLessThanOrEqual(0.56);
+    expect(s!.frame!.bed).toBeGreaterThanOrEqual(0.07);
+    // 窓が写っていないので、光の話はしない
+    expect(s!.caption).not.toMatch(/窓|光/);
+  });
+
+  it('緩めても、壁ばかり・ベッドが切れる・すぐ横が壁の絵は出さない', () => {
+    const st = { ...stats(scene(), eye(3, 0.8), S), bed: 0.1, wall: 0.55, win: 0, nearWall: 0, block: 0, glass: 0, cut: 0.2, crop: 0.05, stairsNear: 0, sanitary: 0, depth: 3 };
+    expect(bedroomSecondOk(st, 0.9)).toBe(true);
+    expect(bedroomSecondOk({ ...st, wall: 0.6 }, 0.9)).toBe(false);
+    expect(bedroomSecondOk({ ...st, wall: 0.6, win: 0.03 }, 0.9)).toBe(true);
+    expect(bedroomSecondOk({ ...st, wall: 0.7, win: 0.03 }, 0.9)).toBe(false);
+    expect(bedroomSecondOk(st, 0.6)).toBe(false);
+    expect(bedroomSecondOk({ ...st, nearWall: 0.2 }, 0.9)).toBe(false);
+  });
+
+  it('緩める決まりを切ると、窓の無い寝室で、どの向きも壁が半分を超えるなら、カットを出さない', () => {
+    (globalThis as { __NO_BEDROOM_SECOND_TRY?: boolean }).__NO_BEDROOM_SECOND_TRY = true;
     const m = house({ bedroomWindow: false });
     const { meta } = buildBuilding(m, { exterior: exteriorById('hl-jolypat-grey') });
     const probe: ShotPickProbe = { keep: 48, rooms: {} };
@@ -1218,5 +1242,100 @@ describe('本番と同じ光線（3D の部品の材質キー）で数える・�
       expect(fine.sanitary, s.id).toBe(0);
     }
     h.dispose();
+  });
+});
+
+// ---- 手前の大写し・上の縁で切れる照明・続きの部屋が写る玄関 ----
+
+describe('LDK の手前の大写しと、上の縁で切れる照明', () => {
+  const g = globalThis as { __NO_LDK_CLOSEUP?: boolean; __NO_ENTRY_BEYOND?: boolean };
+  afterEach(() => {
+    delete g.__NO_LDK_CLOSEUP;
+    delete g.__NO_ENTRY_BEYOND;
+  });
+  /** 6m × 4m の部屋の床・天井・壁と、箱（key 付き）に当たる光線 */
+  const keyed = (boxes: { b: THREE.Box3; key: string }[]): RayFn => {
+    const hit = (o: THREE.Vector3, d: THREE.Vector3, far: number) => {
+      const ray = new THREE.Ray(o.clone(), d.clone());
+      let best = { dist: far, key: '' };
+      const p = new THREE.Vector3();
+      for (const x of boxes) {
+        const q = ray.intersectBox(x.b, p);
+        if (q && q.distanceTo(o) < best.dist) best = { dist: q.distanceTo(o), key: x.key };
+      }
+      const wallAt = roomRay(o, d, far);
+      const fl = d.y < 0 ? -o.y / d.y : Infinity;
+      const cl = d.y > 0 ? (2.4 - o.y) / d.y : Infinity;
+      for (const [t, key] of [[wallAt, 'int.wall'], [fl, 'int.floor'], [cl, 'int.ceiling']] as const) if (t < best.dist) best = { dist: t, key };
+      return best;
+    };
+    const f = ((o, d, far) => hit(o, d, far).dist) as RayFn;
+    f.hit = hit as RayFn['hit'];
+    return f;
+  };
+  const withRay = (ray: RayFn): FrameScene => ({ ...scene(), ray });
+  const box = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, key: string) => ({ b: new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1)), key });
+
+  it('手前の天板の面・冷蔵庫を数える。離れた物は大写しに数えない', () => {
+    const near = stats(withRay(keyed([box(1.8, 0.68, 1.6, 4.2, 0.72, 2.8, 'f:f.wood')])), eye(3, 0.3), S);
+    expect(near.slab!).toBeGreaterThan(0.08);
+    expect(stats(withRay(keyed([])), eye(3, 0.3), S).slab).toBe(0);
+    const fr = [box(3.2, 0, 1.6, 3.9, 1.82, 2.3, 'f:f.fridge')];
+    expect(stats(withRay(keyed(fr)), eye(3, 0.3), S).fridge!).toBeGreaterThan(0.03);
+    expect(stats(withRay(keyed([box(3.2, 0, 3.95, 3.9, 1.82, 4, 'f:f.fridge')])), eye(3, 0.3), S).fridge).toBe(0);
+  });
+
+  it('大写しの分だけ点を引く。切ると引かない', () => {
+    const st = stats(scene(), eye(3, 0.8), S);
+    expect(closeUpPenalty({ ...st, slab: 0.08, fridge: 0.03, topCrop: 0 })).toBe(0);
+    const big = { ...st, slab: 0.2, fridge: 0.12, topCrop: 0.2 };
+    expect(closeUpPenalty(big)).toBeGreaterThan(8);
+    expect(foregroundPenalty(big) - foregroundPenalty(st)).toBeCloseTo(closeUpPenalty(big), 6);
+    g.__NO_LDK_CLOSEUP = true;
+    expect(closeUpPenalty(big)).toBe(0);
+  });
+
+  it('先のカットと違う向きが大写ししか無いときは、向きが近くても手前の空いた絵を選ぶ。切ると大写しを選ぶ', () => {
+    const c = (yaw: number, score: number, st: Partial<FrameStats>): LivingCand => {
+      const a = (yaw * Math.PI) / 180;
+      return { pos: new THREE.Vector3(3, 1.2, 3), dir: new THREE.Vector3(Math.cos(a), 0, Math.sin(a)), st: { ...stats(scene(), eye(3, 0.8), S), cut: 0, crop: 0, tv: 0, ...st }, score };
+    };
+    const kitchen = { pos: new THREE.Vector3(3, 1.4, 3), dir: new THREE.Vector3(1, 0, 0) };
+    const close = c(120, 10, { slab: 0.3 });
+    const open = c(30, 9.5, { slab: 0 });
+    expect(pickLivingPair([close, open], [kitchen]).a).toBe(open);
+    g.__NO_LDK_CLOSEUP = true;
+    expect(pickLivingPair([close, open], [kitchen]).a).toBe(close);
+  });
+
+  it('上の縁で切れる笠の幅を数える（コードだけ・全部が画面に入る笠は数えない）', () => {
+    const share = (b: { b: THREE.Box3; key: string }[]) => topCutShare(withRay(keyed(b)), eye(3, 0.3), S, 0, 56, 16 / 9);
+    expect(share([box(2.7, 1.6, 1.5, 3.3, 2.1, 2.1, 'f:f.shade')])).toBeGreaterThan(0.1);
+    expect(share([box(2.7, 1.3, 1.5, 3.3, 1.6, 2.1, 'f:f.shade'), box(2.99, 1.6, 1.79, 3.01, 2.4, 1.81, 'f:f.metal')])).toBe(0);
+  });
+
+  it('キッチンからのカット: 食卓とソファがそろう向きを足し、フードが上の縁に掛かる向きと壁ばかりの向きを引く', () => {
+    const st = { ...stats(scene(), eye(3, 0.8), S), wood: 0, seat: 0, topCrop: 0, wall: 0.3 };
+    expect(kitchenViewBonus({ ...st, wood: 0.06, seat: 0.06 })).toBeGreaterThan(kitchenViewBonus({ ...st, wood: 0.12 }));
+    expect(kitchenViewBonus({ ...st, topCrop: 0.3 })).toBeLessThan(kitchenViewBonus(st));
+    expect(kitchenViewBonus({ ...st, wall: 0.6 })).toBeLessThan(kitchenViewBonus(st));
+  });
+
+  it('縦位置の玄関: 目の高さをふさぐ物・ガラス戸ごし・隣の部屋の家具を引き、戸と土間を足す', () => {
+    const st = { ...stats(scene(), eye(3, 0.8), S), block: 0, foreAll: 0, glass: 0, nearWall: 0, wood: 0, seat: 0, wall: 0.4, door: 0.1, floor: 0.2 };
+    for (const bad of [{ block: 0.3 }, { glass: 0.3 }, { wood: 0.1, seat: 0.1 }, { foreAll: 0.3 }, { door: 0 }, { floor: 0 }]) expect(entryTallBonus({ ...st, ...bad }), JSON.stringify(bad)).toBeLessThan(entryTallBonus(st));
+  });
+
+  it('玄関に立っても写っているのが続きの LDK なら、その部屋を返す（題を合わせる）。切ると返さない', () => {
+    // 玄関（x 0〜2m）と LDK（x 2〜6m）が続いている
+    const rm = (id: string, type: string, x0: number, x1: number) => ({ room: { id, type, area: (x1 - x0) * 4 }, floor: { level: 1 }, floorY: 0, poly: [new THREE.Vector2(x0, 0), new THREE.Vector2(x1, 0), new THREE.Vector2(x1, 4), new THREE.Vector2(x0, 4)] });
+    const ent = rm('e', 'entrance', 0, 2);
+    const ldk = rm('l', 'ldk', 2, 6);
+    const ctx = { meta: { rooms: [ent, ldk] }, ray: roomRay } as never;
+    const at = (x: number) => ({ pos: new THREE.Vector3(0.5, 1.2, 2), dir: new THREE.Vector3(x, 0, 0) });
+    expect(roomInView(ctx, ent as never, at(1))).toBe(ldk);
+    expect(roomInView(ctx, ent as never, at(-1))).toBeNull();
+    g.__NO_ENTRY_BEYOND = true;
+    expect(roomInView(ctx, ent as never, at(1))).toBeNull();
   });
 });

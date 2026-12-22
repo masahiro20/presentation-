@@ -14,7 +14,7 @@ import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import type { BuildingModel, Room } from '../core/types';
-import { buildBuilding, buildSectionFigures, CUT_HEIGHT, MM, type BuildingMeta, type DoorInfo, type RoomInfo } from './building';
+import { buildBuilding, buildSectionFigures, buildSectionRoofBand, CUT_HEIGHT, MM, type BuildingMeta, type DoorInfo, type RoomInfo } from './building';
 import { MeshBuilder, topClip, verticalClip } from './meshBuilder';
 import { cutGround } from './basementCut';
 import { buildRoofs, type RoofInfo } from './roof';
@@ -32,7 +32,7 @@ import { resetShotCost, shotCost, withBoxes, type FrameBox } from './shotFrame';
 import { keyedRay, shotRayParts } from './shotRay';
 import { bakeWorldTriangles, buildOccluder, externalHasVisibleMesh, occluderFromTriangles } from '../sun/analysis';
 import { buildLandscape, planExteriorOf, type SiteInfo, type LandscapePlan } from './landscape';
-import { hiddenForCut } from './plantSpace';
+import { hiddenForCut, rootedOverBasement } from './plantSpace';
 import { buildExteriorLights, windowPortals, type WindowPortal } from './interiorLights';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { MaterialRegistry, deepEavesWood, lampTint } from './materials';
@@ -1529,6 +1529,7 @@ export class Viewer {
     treesG.name = 'trees';
     this.plants = [];
     for (const pl of land.parts.plants) {
+      if (rootedOverBasement(pl, meta)) continue;
       if (pl.mb.isEmpty()) continue;
       const g = pl.mb.build(resolve, { name: 'plant' });
       treesG.add(g);
@@ -4263,7 +4264,13 @@ export class Viewer {
         // 切断面より低い屋根（下屋・ポーチ屋根）／断面では切った屋根を残す
         const cutRoof = buildRoofs(model, ext, this.design.roofOverride, this.design.roofPitch, clip);
         // 下の階の屋根（下屋）は 3D 間取り図でも残す（消すと、上の階より張り出した下の階の部屋が上から透けて見える）
-        this.groups.cut.add(cutRoof.mb.build(resolve, { name: 'cut-roof' }));
+        const cutRoofGroup = cutRoof.mb.build(resolve, { name: 'cut-roof' });
+        this.groups.cut.add(cutRoofGroup);
+        // 断面: 屋根の切り口に、壁・床と同じ白い帯（屋根の厚み）を張る
+        if (sec) {
+          const band = buildSectionRoofBand(cutRoofGroup, clip);
+          if (!band.isEmpty()) this.groups.cut.add(band.build(resolve, { name: 'cut-roof-band', castShadow: false }));
+        }
         this.tintPlanRoof();
         // 扉は少し開いた状態で固定（間取りのつながりが見える）
         for (const info of meta.doors) {
@@ -4340,7 +4347,7 @@ export class Viewer {
           // 断面: 大きさの手がかりに、家具に重ならない所へ人の影絵を立てる
           if (sec) {
             const lvOf = new Map(model.floors.flatMap((fl) => fl.rooms.map((r) => [r.id, fl.level] as const)));
-            const obstacles = [...fur.occupancy].flatMap(([rid, fps]) => (lvOf.has(rid) ? fps.map((fp) => ({ level: lvOf.get(rid)!, minX: fp.minX, maxX: fp.maxX, minZ: fp.minZ, maxZ: fp.maxZ })) : []));
+            const obstacles = [...fur.occupancy].flatMap(([rid, fps]) => (lvOf.has(rid) ? fps.map((fp) => ({ level: lvOf.get(rid)!, minX: fp.minX, maxX: fp.maxX, minZ: fp.minZ, maxZ: fp.maxZ, show: /counter|cabinet|fridge|screen/.test(fp.key ?? '') })) : []));
             const fig = buildSectionFigures(model, clip, obstacles);
             if (!fig.isEmpty()) this.groups.cut.add(fig.build(resolve, { name: 'cut-figures', castShadow: false }));
           }

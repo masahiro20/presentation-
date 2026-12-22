@@ -4,7 +4,7 @@ import { buildBuilding } from '../src/scene/building';
 import { sectionShots } from '../src/scene/shots';
 import { exteriorById } from '../src/styles/presets';
 import type { BuildingModel, Floor, Room, Wall } from '../src/core/types';
-import { buildSectionFigures, SECTION_FIGURE_HEIGHT, sectionFigures, sectionPocheBands } from '../src/scene/building';
+import { buildSectionFigures, buildSectionRoofBand, SECTION_FIGURE_HEIGHT, SECTION_ROOF_T, sectionFigures, sectionPocheBands } from '../src/scene/building';
 import { buildFurniture } from '../src/scene/furniture';
 import { verticalClip } from '../src/scene/meshBuilder';
 import { sectionBlankFace, sectionRooms, sectionShowpiece, sectionText, settleSection, showpieceSection, SHOWPIECE_WORTH } from '../src/scene/sectionCut';
@@ -266,6 +266,21 @@ describe('断面パースの見せ場（主室・吹抜を通る位置へ移す�
 describe('断面パースに立たせる人の影絵（大きさの手がかり）', () => {
   afterEach(() => {
     delete (globalThis as { __NO_SECTION_FIGURE?: boolean }).__NO_SECTION_FIGURE;
+    delete (globalThis as { __NO_SECTION_FIGURE_SHOW?: boolean }).__NO_SECTION_FIGURE_SHOW;
+  });
+
+  it('キッチン・テレビの前には立たせない（奥 5m まで）。空いた所が無い階には立たせず、ほかの階に立つ', () => {
+    // 切断面（z = 2.73）の 2.2m 奥の壁ぎわに、x = 0.5〜4.5 のキッチン（画面では影絵のすぐ後ろに写る）
+    const k = { level: 1, minX: 0.5, maxX: 4.5, minZ: 0.1, maxZ: 0.5, show: true };
+    const lv1 = (o: (typeof k)[]) => sectionFigures(house(), sec, o).find((f) => f.level === 1);
+    expect(-lv1([k])!.t).toBeGreaterThanOrEqual(4.5 + 0.3 - 1e-6);
+    expect(sectionFigures(house(), sec, [{ ...k, minX: 0, maxX: X / 1000 }]).map((f) => f.level)).toEqual([2]);
+    // どの階にも立てなくなるときは、大きさの手がかりを残す
+    const one = house();
+    one.floors = [one.floors[0]];
+    expect(sectionFigures(one, sec, [{ ...k, minX: 0, maxX: X / 1000 }])).toHaveLength(1);
+    (globalThis as { __NO_SECTION_FIGURE_SHOW?: boolean }).__NO_SECTION_FIGURE_SHOW = true;
+    expect(lv1([k])!.t).toBe(sectionFigures(house(), sec)[0].t);
   });
 
   it('階ごとに 1 人、床の上・壁の切り口から 0.5m 以上離れた所に立つ', () => {
@@ -373,5 +388,62 @@ describe('断面パースの説明文（室名の整え）', () => {
     expect(sectionRooms(m, { ...ns, d: 3 }).every((r) => r.names.length === 2)).toBe(true);
     m.floors = m.floors.slice(0, 2);
     expect(sectionRooms(m, { ...ns, d: 3 }).every((r) => r.names.length === 3)).toBe(true);
+  });
+});
+
+describe('断面で切った屋根の切り口', () => {
+  const g = globalThis as { __NO_SECTION_ROOF_BAND?: boolean };
+  afterEach(() => {
+    delete g.__NO_SECTION_ROOF_BAND;
+  });
+  /** 東西に下る片流れ（x = 0 で高さ 6.5、x = 7.28 で 5.5）と、離れた下屋（高さ 3）、下を向いた軒裏 */
+  const roof = () => {
+    const root = new THREE.Group();
+    const add = (pts: number[], key: string) => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      geo.computeVertexNormals();
+      const m = new THREE.Mesh(geo);
+      m.userData.matKey = key;
+      root.add(m);
+    };
+    const slab = (x0: number, y0: number, x1: number, y1: number, up = true) => {
+      const a = [x0, y0, 0];
+      const b = [x0, y0, 5.46];
+      const c = [x1, y1, 5.46];
+      const d = [x1, y1, 0];
+      return up ? [...a, ...b, ...c, ...a, ...c, ...d] : [...a, ...c, ...b, ...a, ...d, ...c];
+    };
+    add(slab(0, 6.5, 7.28, 5.5), 'ext.roof');
+    add(slab(0, 6.4, 7.28, 5.4, false), 'ext.roof');
+    add(slab(8, 3, 9, 3), 'ext.roof');
+    add(slab(0, 9, 7.28, 9), 'ext.wall');
+    return root;
+  };
+  const verts = (mb: ReturnType<typeof buildSectionRoofBand>) => {
+    const out: THREE.Vector3[] = [];
+    for (const m of mb.build(() => new THREE.MeshBasicMaterial()).children as THREE.Mesh[]) {
+      const p = m.geometry.getAttribute('position');
+      for (let i = 0; i < p.count; i++) out.push(new THREE.Vector3().fromBufferAttribute(p, i));
+    }
+    return out;
+  };
+  it('屋根の上の面に沿って、厚み 160 の切り口の帯を張る（離れた下屋とはつながない。壁・軒裏には張らない）', () => {
+    const vs = verts(buildSectionRoofBand(roof(), verticalClip(sec.nx, sec.nz, sec.d)));
+    expect(vs.length).toBeGreaterThan(0);
+    for (const v of vs) {
+      expect(v.z).toBeCloseTo(sec.d, 1);
+      const top = v.x < 7.5 ? 6.5 - v.x / 7.28 : 3;
+      const dy = top - v.y;
+      expect(Math.min(Math.abs(dy), Math.abs(dy - SECTION_ROOF_T))).toBeLessThan(0.01);
+    }
+    expect(vs.some((v) => v.x < 0.01)).toBe(true);
+    expect(vs.some((v) => v.x > 8.9)).toBe(true);
+    expect(vs.some((v) => v.x > 7.3 && v.x < 7.99)).toBe(false);
+  });
+  it('輪切りには張らない。切ると張らない', () => {
+    expect(buildSectionRoofBand(roof(), { n: new THREE.Vector3(0, 1, 0), d: 1.7, capKey: 'cut.face' }).isEmpty()).toBe(true);
+    g.__NO_SECTION_ROOF_BAND = true;
+    expect(buildSectionRoofBand(roof(), verticalClip(sec.nx, sec.nz, sec.d)).isEmpty()).toBe(true);
   });
 });

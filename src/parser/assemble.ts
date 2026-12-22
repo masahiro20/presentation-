@@ -29,7 +29,7 @@ import { applySymbolLabels } from './symbolLabels';
 import { applyThinSpans, classifyThinWalls, restoreTrimmedIntoVoid, trimmedSpansInOneRoom } from './thinLines';
 import { OUTDOOR_TYPES, excludedFromFloorArea, isExteriorWorks, type BuildingModel, type Floor, type FurnitureKind, type Opening, type PlanSide, type Room, type RoomType, type Stair, type Vec2, type Wall, type WindowStyle, type GarageKind, floorOffsetByName, type VoidGuard, type FloorFinish, type FloorAlignCheck } from '../core/types';
 import { bboxGap, bboxOf, distPointSegment, pointInPolygon, polygonArea, polygonCentroid, type BBox } from '../core/geometry';
-import { effectiveStepCount, stairLayout } from '../core/stairs';
+import { effectiveStepCount, stairFootprint, stairLayout } from '../core/stairs';
 import { stairMouthBlock } from '../core/stairCheck';
 import { smoothArcWalls } from '../core/arcWalls';
 import type { PageVectors } from './pdfExtract';
@@ -38,7 +38,7 @@ import { rasterizeSegments, dominantAngles, detectWallsRaster, detectWallsRaster
 import { Grid, WALL, OUTSIDE, FREE, dilateMask, erodeMask, traceMask } from './raster';
 import { classifyRoomName, parseAreaLabel, parseFloorTitle, parseStairMark, normalizeText, parseSashCode, parseFlOffset, parseStepCount, isOpenMark, parseSashKind, withBasementPrefix, isGarageFloorTitle } from './labels';
 import { floorName, groundFloorOf, settleBasement } from '../core/basement';
-import { cornerSquares, detectStairs, stairEntryFromArrow,
+import { cornerSquares, detectStairs, isStairFlightFill, stairEntryFromArrow,
   stairSideOf, stairMarkDist, stairMarkReach, STAIR_MARK_RANGE, wrapShape } from './stairs';
 import { inferNamelessRoom, doorSwingFor, isCirculation, mustSeparate, ROOM_KNOWLEDGE } from './roomKnowledge';
 import { guessScanRooms, roomPaint, type ScanColor } from './scanColors';
@@ -3412,10 +3412,31 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
 
   // ---- 階段 ----
   const stairs: Stair[] = [];
+  // 木の色で塗った階段の列（段の線が等間隔に並ぶ四角の塗り）。列の最初・最後の段の線は塗りの縁と重なり、塗りが部屋の区切り
+  // （「階段」の塗り）になっていると壁の升目に入る。列と分かった塗りの中の線は、升目に入っていても段の線として読む
+  // （木の色で塗った回り階段: 5 本の段の線のうち 3 本しか残らず、階段が読めなかった）。元の動きに戻す切り替え: globalThis.__NO_STAIR_FILL_TREADS
+  const flightFills = (globalThis as { __NO_STAIR_FILL_TREADS?: boolean }).__NO_STAIR_FILL_TREADS
+    ? []
+    : (plan.joineryFills ?? []).map((f) => ({ f, orient: isStairFlightFill(f, plan.segs) })).filter((q): q is { f: JoineryFill; orient: 'h' | 'v' } => q.orient != null);
+  const inFlightFill = (s: Seg): boolean => {
+    if (s.dashed || s.source !== 'stroke' || !flightFills.length) return false;
+    const horiz = Math.abs(s.a.y - s.b.y) < 5;
+    const vert = Math.abs(s.a.x - s.b.x) < 5;
+    if (!horiz && !vert) return false;
+    const mx = (s.a.x + s.b.x) / 2;
+    const my = (s.a.y + s.b.y) / 2;
+    const L = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
+    return flightFills.some(({ f, orient }) => {
+      // 段の線（列の幅いっぱいまでの、段の向きの線）だけ。列に沿う線（ささら・手すり・歩行線）は足さない
+      if ((orient === 'h') !== horiz) return false;
+      if (mx < f.minX - 20 || mx > f.maxX + 20 || my < f.minY - 20 || my > f.maxY + 20) return false;
+      return L <= (orient === 'h' ? f.maxX - f.minX : f.maxY - f.minY) + 30;
+    });
+  };
   const nonWallSegs = plan.segs.filter((s) => {
     const m = { x: (s.a.x + s.b.x) / 2, y: (s.a.y + s.b.y) / 2 };
     const [x, y] = grid.cellOf(m);
-    return grid.get(x, y) === FREE;
+    return grid.get(x, y) === FREE || inFlightFill(s);
   });
   const stairMarks = plan.texts.filter((t) => parseStairMark(t.str) != null || /階段/.test(t.str));
   const stairCands = detectStairs(nonWallSegs, plan.bbox);
@@ -3680,6 +3701,86 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       growBy(sd, d);
       (globalThis as { __stairTrace?: string[] }).__stairTrace?.push(`${level}F grow(${sd}) +${Math.round(d)} 切断線の先の列`);
     }
+    // 木の色で塗った階段: 段・回り段・踊り場を、列ごと・升ごとの四角の塗りで描く図がある。候補に重なる塗りから、
+    // 手すり壁の幅（130 以内）で接していく同じ仲間の四角（どちらかの辺が段の幅と同じ・もう一方が 600 以上）をたどり、その外接の四角までを階段にする
+    // （回り段の升は段の線が等間隔でなく、列の最初・最後の段の線は塗りの縁に重なるので、線だけでは範囲が 1 段〜半間ぶん短く読める）。
+    // 奥行 600 未満の塗り（階段の脇の本棚・カウンター）や、段の幅と合わない塗りは仲間にしない。
+    // 元の動き（線と壁だけで範囲を決める）に戻す切り替え: globalThis.__NO_STAIR_FILL_RANGE
+    let fillTwoCols = false;
+    let fillRanged = false;
+    // UP・DN の文字がそばに無い候補（「階段」の室名だけ。最上階の着く側の切れ端など）は、塗りのどこまでがこの階段かの手がかりが無いので合わせない
+    const fillMarked = plan.texts.some((t) => parseStairMark(t.str) != null && stairMarkReach(r, t) <= STAIR_MARK_RANGE);
+    if (fillMarked && plan.joineryFills?.length && (c.treadLen ?? 0) >= 600 && !(globalThis as { __NO_STAIR_FILL_RANGE?: boolean }).__NO_STAIR_FILL_RANGE) {
+      const tw = c.treadLen ?? 0;
+      const fits = (f: JoineryFill) => {
+        const fw = f.maxX - f.minX;
+        const fh = f.maxY - f.minY;
+        return (Math.abs(fw - tw) <= 90 && fh >= 600) || (Math.abs(fh - tw) <= 90 && fw >= 600);
+      };
+      // 隣の別の階段（3 階建ての 2 階: 壁 1 枚をはさんで昇る階段と降りる階段が並ぶ）の塗りは仲間にしない
+      const others = stairCands.filter((o) => o !== c && (!stairMarks.length || supported.has(o)));
+      const ovRect = (a: { minX: number; minY: number; maxX: number; maxY: number }, b: { minX: number; minY: number; maxX: number; maxY: number }) =>
+        Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX)) * Math.max(0, Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY));
+      const foreign: JoineryFill[] = [];
+      const pool = plan.joineryFills.filter(fits).filter((f) => {
+        const fa = (f.maxX - f.minX) * (f.maxY - f.minY);
+        const mine = ovRect(c, f);
+        const theirs = others.some((o) => ovRect(o, f) > Math.max(mine, fa * 0.2));
+        if (theirs) foreign.push(f);
+        return !theirs;
+      });
+      const gapOf = (a: { minX: number; minY: number; maxX: number; maxY: number }, b: JoineryFill) => Math.max(0, b.minX - a.maxX, a.minX - b.maxX, b.minY - a.maxY, a.minY - b.maxY);
+      const ovArea = (a: { minX: number; minY: number; maxX: number; maxY: number }, b: JoineryFill) => Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX)) * Math.max(0, Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY));
+      const group = pool.filter((f) => ovArea(c, f) >= (f.maxX - f.minX) * (f.maxY - f.minY) * 0.3);
+      if (group.length) {
+        for (let grew = true; grew; ) {
+          grew = false;
+          for (const f of pool) {
+            if (group.includes(f) || !group.some((g) => gapOf(g, f) <= 130)) continue;
+            // 1 つの階段は 2 列まで: 段の幅の向きに 2 列ぶんを超える塗りは、壁 1 枚をはさんだ隣の階段
+            if (!c.mixed) {
+              const h = c.treadOrient === 'h';
+              const lo = Math.min(h ? f.minX : f.minY, ...group.map((g) => (h ? g.minX : g.minY)));
+              const hi = Math.max(h ? f.maxX : f.maxY, ...group.map((g) => (h ? g.maxX : g.maxY)));
+              if (hi - lo > tw * 2 + 250) continue;
+            }
+            group.push(f);
+            grew = true;
+          }
+        }
+        const fb = { minX: Math.min(...group.map((f) => f.minX)), minY: Math.min(...group.map((f) => f.minY)), maxX: Math.max(...group.map((f) => f.maxX)), maxY: Math.max(...group.map((f) => f.maxY)) };
+        // ほかの候補の塗りと同じ列に続いているとき（1 本の列が段の線の切れ目で 2 つの候補に分かれて読めた）は、塗りをどちらの物とも決められないので合わせない
+        const sameColumn = foreign.some((f) => group.some((g) => gapOf(g, f) <= 130 && (c.treadOrient === 'h' ? Math.min(g.maxX, f.maxX) - Math.max(g.minX, f.minX) : Math.min(g.maxY, f.maxY) - Math.max(g.minY, f.minY)) >= tw * 0.6));
+        // 塗りの集まりが階段の大きさ（どちらの辺も 2 間以内）で、候補がその中にほぼ納まっているときだけ
+        if (sameColumn) (globalThis as { __stairTrace?: string[] }).__stairTrace?.push(`${level}F 木の色の塗り: ほかの候補と同じ列なので合わせない`);
+        else if (fb.maxX - fb.minX <= 3700 && fb.maxY - fb.minY <= 3700 && c.minX >= fb.minX - 150 && c.maxX <= fb.maxX + 150 && c.minY >= fb.minY - 150 && c.maxY <= fb.maxY + 150) {
+          const before = `${Math.round(r.minX)},${Math.round(r.minY)}-${Math.round(r.maxX)},${Math.round(r.maxY)}`;
+          // 広げるだけ（線・壁から読めた範囲を、塗りで狭めない）
+          // 200mm 未満の差は、塗りが壁の芯まで入っているだけ（階段は壁の面まで）なので動かさない
+          if (r.minX - fb.minX >= 200) r.minX = fb.minX;
+          if (r.minY - fb.minY >= 200) r.minY = fb.minY;
+          if (fb.maxX - r.maxX >= 200) r.maxX = fb.maxX;
+          if (fb.maxY - r.maxY >= 200) r.maxY = fb.maxY;
+          // 伸ばした辺が壁の中（塗りが壁の芯まで入っている）なら、壁の面まで戻す（160mm まで）
+          const inWall = (x0: number, y0: number, x1: number, y1: number) => {
+            let wl = 0;
+            const N = 9;
+            for (let i = 1; i < N; i++) if (sideState({ x: x0 + ((x1 - x0) * i) / N, y: y0 + ((y1 - y0) * i) / N }) !== FREE) wl++;
+            return wl >= (N - 1) * 0.6;
+          };
+          for (let k = 0; k < 8 && r.minX === fb.minX + k * res && inWall(r.minX + res / 2, r.minY + 100, r.minX + res / 2, r.maxY - 100); k++) r.minX += res;
+          for (let k = 0; k < 8 && r.maxX === fb.maxX - k * res && inWall(r.maxX - res / 2, r.minY + 100, r.maxX - res / 2, r.maxY - 100); k++) r.maxX -= res;
+          for (let k = 0; k < 8 && r.minY === fb.minY + k * res && inWall(r.minX + 100, r.minY + res / 2, r.maxX - 100, r.minY + res / 2); k++) r.minY += res;
+          for (let k = 0; k < 8 && r.maxY === fb.maxY - k * res && inWall(r.minX + 100, r.maxY - res / 2, r.maxX - 100, r.maxY - res / 2); k++) r.maxY -= res;
+          // 段の線は 1 列ぶんしか読めていなくても、塗りが段の幅の 1.7 倍以上に並んでいれば 2 列（折り返し）
+          const acrossNow = c.treadOrient === 'h' ? r.maxX - r.minX : r.maxY - r.minY;
+          if (c.flights === 1 && !c.mixed && acrossNow >= tw * 1.7) fillTwoCols = true;
+          // 塗りが 2 列ぶん（折り返した先まで）あるときは、塗りの縁が階段の縁。1 列だけの塗りは、その先の踊り場・回り段を今までどおり壁まで探す
+          fillRanged = group.length >= 2 && (!!c.mixed || acrossNow >= tw * 1.7);
+          (globalThis as { __stairTrace?: string[] }).__stairTrace?.push(`${level}F 木の色の塗り ${group.length} 枚の範囲に合わせた: ${before} → ${Math.round(r.minX)},${Math.round(r.minY)}-${Math.round(r.maxX)},${Math.round(r.maxY)}`);
+        }
+      }
+    }
     // 回り階段の回る部分（段の線が等間隔でない）は候補に入らない。階段・吹抜（下階の階段の上）と読めた小さな区画に
     // 候補が 4 割以上重なっていれば、その区画いっぱいまでを階段にする（舟橋様邸 2 階: 上 910mm の回り段が欠けていた）
     for (const rm of rooms) {
@@ -3745,7 +3846,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     const fullWidth = c.flights === 1 && !c.mixed && c.walk !== 'columns' && (c.treadLen ?? 0) >= across * 0.8 && !((c.treadLen ?? 0) >= 1600 && runLen > 1500);
     // 左右の列にそれぞれ歩行線（矢印）がある＝昇る列と降りる列が並ぶ折り返し階段。範囲が短く読めて縦横比が 1.5 を超えても折り返し
     // （サンプル住宅: 段の線の範囲だけが範囲になり 1,820×1,047 → 直階段と読んで踏面 81mm の重大警告になっていた）
-    const kind: Stair['kind'] = !fullWidth && (c.flights >= 2 || c.walk === 'columns' || Math.max(w, h) / Math.min(w, h) < 1.5) ? 'u' : 'straight';
+    const kind: Stair['kind'] = !fullWidth && (c.flights >= 2 || fillTwoCols || c.walk === 'columns' || Math.max(w, h) / Math.min(w, h) < 1.5) ? 'u' : 'straight';
     // 階段のそばの UP／DN の文字（矢印の始点の横。昇り口の 1 段手前に置かれるので矩形から 900mm まで見る）
     const nearMark = (dir: 'up' | 'down') =>
       plan.texts
@@ -3834,7 +3935,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     }
     // 階段の「奥」（踊り場・回り段。段の線が等間隔でないので候補に入らない）: 昇り口の反対側で、
     // 300〜1,200mm 先に壁があればそこまでを階段にする（舟橋様邸 1 階: 奥の 857mm が欠けていた）
-    if (kindOut === 'u' && !c.mixed && onAxis(entry)) {
+    // 木の色の塗りで範囲が決まった階段は、塗りの縁が階段の縁（その先の壁までは別の部屋・階段下の収納）
+    if (kindOut === 'u' && !c.mixed && onAxis(entry) && !fillRanged) {
       const far: Sd = entry === 'n' ? 's' : entry === 's' ? 'n' : entry === 'e' ? 'w' : 'e';
       const d = wallAhead(far, 1200);
       if (d != null && d >= 300) growBy(far, d);
@@ -4253,9 +4355,15 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       {
         const [x0, y0] = grid.cellOf({ x: st.minX, y: st.minY });
         const [x1, y1] = grid.cellOf({ x: st.maxX, y: st.maxY });
+        // かね折れ階段は、外接四角の残りの 1/4（吹抜・ホール）を数えない（段のある 2 列だけ）
+        const legs = st.kind === 'l' && !(globalThis as { __NO_L_STAIR_LEGS?: boolean }).__NO_L_STAIR_LEGS ? stairFootprint(st) : null;
         for (let y = Math.max(0, y0); y <= Math.min(grid.h - 1, y1); y += 2)
           for (let x = Math.max(0, x0); x <= Math.min(grid.w - 1, x1); x += 2) {
             const l = labels[y * grid.w + x];
+            if (l && legs) {
+              const c = grid.centerOf(x, y);
+              if (!legs.some((q) => c.x >= q.minX && c.x <= q.maxX && c.y >= q.minY && c.y <= q.maxY)) continue;
+            }
             if (l) count.set(l, (count.get(l) ?? 0) + 1);
           }
       }
@@ -4361,7 +4469,30 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       const untouched = parts.every((q) => before.has(q));
       const mainOut = mainName(outNames) ?? outOthers.slice().sort((p, q) => q.size - p.size)[0];
       const mainPoint = !inBox(rm.labelPos) ? rm.labelPos : mainOut ? { x: mainOut.x, y: mainOut.y } : restPoint;
-      const carved = carveStairRegion(grid, labels, sizes, l, st, { namedPoints: [...outNames, ...outOthers, ...(restPoint ? [restPoint] : [])], mainPoint });
+      // かね折れ階段で、外接四角の半分がこの区画に無いとき（残りの 1/4 と片方の列は吹抜・別の区画）は、この区画に入っている列だけを切り出す
+      let carveBox: { minX: number; minY: number; maxX: number; maxY: number } = st;
+      if (st.kind === 'l' && !(globalThis as { __NO_L_STAIR_LEGS?: boolean }).__NO_L_STAIR_LEGS) {
+        const share = (q: { minX: number; minY: number; maxX: number; maxY: number }) => {
+          const [qx0, qy0] = grid.cellOf({ x: q.minX + res / 2, y: q.minY + res / 2 });
+          const [qx1, qy1] = grid.cellOf({ x: q.maxX - res / 2, y: q.maxY - res / 2 });
+          let n = 0;
+          let all = 0;
+          for (let y = Math.max(0, qy0); y <= Math.min(grid.h - 1, qy1); y++)
+            for (let x = Math.max(0, qx0); x <= Math.min(grid.w - 1, qx1); x++) {
+              all++;
+              if (labels[y * grid.w + x] === l) n++;
+            }
+          return all ? n / all : 0;
+        };
+        if (share(st) < 0.5) {
+          const leg = stairFootprint(st)
+            .map((q) => ({ q, sh: share(q), a: (q.maxX - q.minX) * (q.maxY - q.minY) }))
+            .filter((o) => o.sh >= 0.6 && o.a >= 1e6)
+            .sort((a, b) => b.a * b.sh - a.a * a.sh)[0];
+          if (leg) carveBox = leg.q;
+        }
+      }
+      const carved = carveStairRegion(grid, labels, sizes, l, carveBox, { namedPoints: [...outNames, ...outOthers, ...(restPoint ? [restPoint] : [])], mainPoint });
       trace?.push(`${level}F 階段の区画: ${rm.name}（${(rm.area / 1.62).toFixed(1)} 帖） 範囲 ${Math.round(st.minX)},${Math.round(st.minY)}-${Math.round(st.maxX)},${Math.round(st.maxY)} 外の名前 ${[...outNames, ...outOthers].map((n) => `${n.str}@${Math.round(n.x)},${Math.round(n.y)}`).join(' ')} 全部の名前 ${a0.names.map((n) => `${n.str}:${n.type}@${Math.round(n.x)},${Math.round(n.y)}`).join(' ')} → ${carved ? '分ける' : '分けない'}`);
       if (!carved) continue;
       const affected = new Set<number>([l, carved.stairLabel, ...carved.extraLabels]);
@@ -5087,6 +5218,10 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
         .map((c) => ({ ...c, labels: labelTexts.filter((t) => pointInPolygon({ x: t.x, y: t.y }, c.poly)) }))
         // 80㎡ を超える塗りは車庫・カーポートだけ
         .filter((c) => c.labels.length && (c.area <= 80 || c.labels.some((t) => classifyRoomName(t.str) === 'garage')))
+        // 段の線が並ぶ小さな塗りは、階段の 1 列を塗った物。「階段」のほかの室名（隣のホールなど）の文字が列の上に掛かって書かれていても、
+        // その部屋の塗りではないので、輪郭を部屋の区切りにしない（木の色で塗った回り階段: 昇り始めの列が「ホール 0.4 帖」になり、段の線が区切りの升目に入って階段が読めなかった）。
+        // 元の動きに戻す切り替え: globalThis.__NO_STAIR_FILL_ROOM
+        .filter((c) => (globalThis as { __NO_STAIR_FILL_ROOM?: boolean }).__NO_STAIR_FILL_ROOM || c.labels.some((t) => /階段/.test(t.str)) || !isStairFlightFill(c.bb, page.segs))
         .sort((a, b) => b.area - a.area);
       const kept: typeof cand = [];
       for (const c of cand) {
@@ -5427,7 +5562,10 @@ export function joinCornerStairs(floors: Floor[], warnings?: string[]): void {
     const lower = floors[i];
     const upper = floors[i + 1];
     for (const A of lower.stairs) {
-      if (!A.goesUp || A.kind !== 'straight') continue;
+      // 1 列の幅しかない「折り返し」（縦横の比・歩行線の描き方からそう読んだだけの切れ端）も、昇り始めの列として見る
+      const noFilled = !!(globalThis as { __NO_CORNER_JOIN_FILLED?: boolean }).__NO_CORNER_JOIN_FILLED;
+      const stubU = !noFilled && A.kind === 'u' && !A.turn && Math.min(A.maxX - A.minX, A.maxY - A.minY) <= 1300 && Math.max(A.maxX - A.minX, A.maxY - A.minY) <= 2800;
+      if (!A.goesUp || (A.kind !== 'straight' && !stubU)) continue;
       const hA = horizOf(A);
       // 列の幅（昇る向きと直交）と、昇る向きの範囲
       const laneA: [number, number] = hA ? [A.minY, A.maxY] : [A.minX, A.maxX];
@@ -5445,7 +5583,10 @@ export function joinCornerStairs(floors: Floor[], warnings?: string[]): void {
         // 升は下の列の先にある（下の階の図は切断線で短いことがあるので、列の先との間は 1.9m まで）
         const nearB = fwd > 0 ? laneB[0] : laneB[1];
         const gap = (nearB - topA) * fwd;
-        if (gap < -150 || gap > 1900) continue;
+        // 下の階の図で角の升まで塗ってあるとき（塗りの範囲に合わせた列）は、列の先が升の向こうの縁にある
+        const farB = fwd > 0 ? laneB[1] : laneB[0];
+        const filledCorner = !noFilled && Math.abs(farB - topA) <= 150;
+        if (!filledCorner && (gap < -150 || gap > 1900)) continue;
         // 上の列は、升の横（下の列の幅のどちらかの縁）から出て、降り口は升の反対の端
         const runB: [number, number] = hA ? [B.minY, B.maxY] : [B.minX, B.maxX];
         const entryLow = B.entry === 'n' || B.entry === 'w';

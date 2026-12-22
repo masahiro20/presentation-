@@ -26726,15 +26726,31 @@ function detectWallsRasterAuto(img, opts = {}) {
 //#region src/parser/stairs.ts
 function detectStairs(segs, within) {
 	const treads = [];
+	const halves = [];
 	for (const s of segs) {
 		if (s.dashed) continue;
 		const dx = s.b.x - s.a.x;
 		const dy = s.b.y - s.a.y;
 		const L = Math.hypot(dx, dy);
-		if (L < 450 || L > 1600) continue;
 		const mx = (s.a.x + s.b.x) / 2;
 		const my = (s.a.y + s.b.y) / 2;
 		if (mx < within.minX || mx > within.maxX || my < within.minY || my > within.maxY) continue;
+		if (L >= 150 && L < 450 && s.source !== "fill") {
+			if (Math.abs(dy) < L * .01) halves.push({
+				o: my,
+				t0: Math.min(s.a.x, s.b.x),
+				t1: Math.max(s.a.x, s.b.x),
+				orient: "h"
+			});
+			else if (Math.abs(dx) < L * .01) halves.push({
+				o: mx,
+				t0: Math.min(s.a.y, s.b.y),
+				t1: Math.max(s.a.y, s.b.y),
+				orient: "v"
+			});
+			continue;
+		}
+		if (L < 450 || L > 1600) continue;
 		if (Math.abs(dy) < L * .01) treads.push({
 			o: my,
 			t0: Math.min(s.a.x, s.b.x),
@@ -26747,6 +26763,29 @@ function detectStairs(segs, within) {
 			t1: Math.max(s.a.y, s.b.y),
 			orient: "v"
 		});
+	}
+	if (!globalThis.__NO_TREAD_GAP_JOIN && halves.length >= 6) {
+		halves.sort((a, b) => a.orient === b.orient ? a.o - b.o || a.t0 - b.t0 : a.orient < b.orient ? -1 : 1);
+		const joined = [];
+		for (let i = 0; i + 1 < halves.length; i++) {
+			const a = halves[i];
+			const c = halves[i + 1];
+			if (a.orient !== c.orient || Math.abs(a.o - c.o) > 2) continue;
+			const gap = c.t0 - a.t1;
+			const la = a.t1 - a.t0;
+			const lc = c.t1 - c.t0;
+			if (gap < 40 || gap > 130 || Math.abs(la - lc) > Math.max(la, lc) * .15) continue;
+			if (c.t1 - a.t0 < 450 || c.t1 - a.t0 > 1600) continue;
+			joined.push({
+				o: (a.o + c.o) / 2,
+				t0: a.t0,
+				t1: c.t1,
+				orient: a.orient,
+				joined: true
+			});
+			i++;
+		}
+		for (const t of joined) if (joined.filter((q) => q.orient === t.orient && Math.abs(q.t0 - t.t0) <= 20 && Math.abs(q.t1 - t.t1) <= 20).length >= 3) treads.push(t);
 	}
 	{
 		treads.sort((a, b) => a.orient === b.orient ? a.o - b.o || a.t0 - b.t0 : a.orient < b.orient ? -1 : 1);
@@ -26879,6 +26918,7 @@ function detectStairs(segs, within) {
 			return strong.some((c) => c.orient !== w.orient && c.n >= 4 && Math.abs(c.pitch - w.pitch) <= 40 && boxGap(c, w) < 350 && boxGap(c, b) < 350);
 		});
 	};
+	const leftWeak = [];
 	for (const w of weak.map(boxOf)) {
 		if (isTileGrid(w, segs)) continue;
 		if (boxes.some((b) => {
@@ -26890,6 +26930,32 @@ function detectStairs(segs, within) {
 			return ov >= wl * .5 && gap < 350;
 		})) boxes.push(w);
 		else if (!noClosure && oppositeSideRun(w, boxes)) boxes.push(w);
+		else leftWeak.push(w);
+	}
+	if (!globalThis.__NO_WEAK_TWIN_RUNS) {
+		const took = /* @__PURE__ */ new Set();
+		for (const a of leftWeak) {
+			if (took.has(a)) continue;
+			const h = a.orient === "h";
+			const wa = a.core[1] - a.core[0];
+			const al = h ? a.maxY - a.minY : a.maxX - a.minX;
+			const twin = leftWeak.find((c) => {
+				if (c === a || took.has(c) || c.orient !== a.orient || Math.abs(c.pitch - a.pitch) > 25) return false;
+				const wc = c.core[1] - c.core[0];
+				if (Math.abs(wa - wc) > Math.max(wa, wc) * .15) return false;
+				const ta = a.treadLen;
+				const tc = c.treadLen;
+				if (Math.min(ta, tc) < 450 || Math.max(ta, tc) > 1100) return false;
+				const cl = h ? c.maxY - c.minY : c.maxX - c.minX;
+				const ov = h ? Math.min(a.maxY, c.maxY) - Math.max(a.minY, c.minY) : Math.min(a.maxX, c.maxX) - Math.max(a.minX, c.minX);
+				const gap = h ? Math.max(c.minX - a.maxX, a.minX - c.maxX) : Math.max(c.minY - a.maxY, a.minY - c.maxY);
+				return ov >= Math.max(al, cl) * .5 && gap >= 40 && gap < 350;
+			});
+			if (!twin) continue;
+			took.add(a);
+			took.add(twin);
+			boxes.push(a, twin);
+		}
 	}
 	const dbgBoxes = globalThis.__stairBoxes;
 	if (dbgBoxes) for (const b of boxes) dbgBoxes.push({
@@ -27386,6 +27452,64 @@ function isTileGrid(b, segs) {
 		if (mid / b.pitch < .7 || mid / b.pitch > 1.45) return false;
 	}
 	return true;
+}
+/**
+* 塗りの四角が、階段の 1 列（段の線が並ぶ帯）か: 幅 600〜1,100・長さ 2.8m 以下の四角の中に、幅いっぱい（6 割以上）の実線が
+* 150〜330mm の等間隔で 3 本以上並び、タイルの升目ではない。段の線の向き（'h' = 横線）を返す
+*/
+function isStairFlightFill(bb, segs) {
+	const w = bb.maxX - bb.minX;
+	const h = bb.maxY - bb.minY;
+	for (const orient of ["h", "v"]) {
+		const across = orient === "h" ? w : h;
+		const along = orient === "h" ? h : w;
+		if (across < 600 || across > 1100 || along < 400 || along > 2800) continue;
+		const pos = [];
+		for (const s of segs) {
+			if (s.dashed || s.source !== "stroke") continue;
+			const dx = Math.abs(s.b.x - s.a.x);
+			const dy = Math.abs(s.b.y - s.a.y);
+			const L = Math.hypot(dx, dy);
+			if (L < across * .6 || L > across + 30) continue;
+			if (orient === "h" ? dy > L * .01 : dx > L * .01) continue;
+			const o = orient === "h" ? (s.a.y + s.b.y) / 2 : (s.a.x + s.b.x) / 2;
+			const t0 = orient === "h" ? Math.min(s.a.x, s.b.x) : Math.min(s.a.y, s.b.y);
+			const t1 = t0 + L;
+			const a0 = orient === "h" ? bb.minX : bb.minY;
+			const a1 = orient === "h" ? bb.maxX : bb.maxY;
+			const o0 = orient === "h" ? bb.minY : bb.minX;
+			const o1 = orient === "h" ? bb.maxY : bb.maxX;
+			if (t0 < a0 - 30 || t1 > a1 + 30 || o < o0 - 30 || o > o1 + 30) continue;
+			if (!pos.some((q) => Math.abs(q - o) < 20)) pos.push(o);
+		}
+		pos.sort((a, b) => a - b);
+		let best = 1;
+		let run = 1;
+		let pitch = 0;
+		let bestPitch = 0;
+		for (let i = 1; i < pos.length; i++) {
+			const sp = pos[i] - pos[i - 1];
+			if (sp >= 150 && sp <= 330 && (run === 1 || Math.abs(sp - pitch) <= 25)) {
+				run++;
+				pitch = sp;
+			} else {
+				run = sp >= 150 && sp <= 330 ? 2 : 1;
+				pitch = sp;
+			}
+			if (run > best) {
+				best = run;
+				bestPitch = pitch;
+			}
+		}
+		if (best < 3) continue;
+		if (isTileGrid({
+			...bb,
+			orient,
+			pitch: bestPitch
+		}, segs)) continue;
+		return orient;
+	}
+	return null;
 }
 /**
 * 階段の中を段の並ぶ向きに通る長い線（歩行線・中央の線）の位置から、列の数を見る。
@@ -36799,13 +36923,31 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 		outline
 	});
 	const stairs = [];
+	const flightFills = globalThis.__NO_STAIR_FILL_TREADS ? [] : (plan.joineryFills ?? []).map((f) => ({
+		f,
+		orient: isStairFlightFill(f, plan.segs)
+	})).filter((q) => q.orient != null);
+	const inFlightFill = (s) => {
+		if (s.dashed || s.source !== "stroke" || !flightFills.length) return false;
+		const horiz = Math.abs(s.a.y - s.b.y) < 5;
+		const vert = Math.abs(s.a.x - s.b.x) < 5;
+		if (!horiz && !vert) return false;
+		const mx = (s.a.x + s.b.x) / 2;
+		const my = (s.a.y + s.b.y) / 2;
+		const L = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
+		return flightFills.some(({ f, orient }) => {
+			if (orient === "h" !== horiz) return false;
+			if (mx < f.minX - 20 || mx > f.maxX + 20 || my < f.minY - 20 || my > f.maxY + 20) return false;
+			return L <= (orient === "h" ? f.maxX - f.minX : f.maxY - f.minY) + 30;
+		});
+	};
 	const nonWallSegs = plan.segs.filter((s) => {
 		const m = {
 			x: (s.a.x + s.b.x) / 2,
 			y: (s.a.y + s.b.y) / 2
 		};
 		const [x, y] = grid.cellOf(m);
-		return grid.get(x, y) === 0;
+		return grid.get(x, y) === 0 || inFlightFill(s);
 	});
 	const stairMarks = plan.texts.filter((t) => parseStairMark(t.str) != null || /階段/.test(t.str));
 	const stairCands = detectStairs(nonWallSegs, plan.bbox);
@@ -37074,6 +37216,75 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 			growBy(sd, d);
 			globalThis.__stairTrace?.push(`${level}F grow(${sd}) +${Math.round(d)} 切断線の先の列`);
 		}
+		let fillTwoCols = false;
+		let fillRanged = false;
+		if (plan.texts.some((t) => parseStairMark(t.str) != null && stairMarkReach(r, t) <= 900) && plan.joineryFills?.length && (c.treadLen ?? 0) >= 600 && !globalThis.__NO_STAIR_FILL_RANGE) {
+			const tw = c.treadLen ?? 0;
+			const fits = (f) => {
+				const fw = f.maxX - f.minX;
+				const fh = f.maxY - f.minY;
+				return Math.abs(fw - tw) <= 90 && fh >= 600 || Math.abs(fh - tw) <= 90 && fw >= 600;
+			};
+			const others = stairCands.filter((o) => o !== c && (!stairMarks.length || supported.has(o)));
+			const ovRect = (a, b) => Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX)) * Math.max(0, Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY));
+			const foreign = [];
+			const pool = plan.joineryFills.filter(fits).filter((f) => {
+				const fa = (f.maxX - f.minX) * (f.maxY - f.minY);
+				const mine = ovRect(c, f);
+				const theirs = others.some((o) => ovRect(o, f) > Math.max(mine, fa * .2));
+				if (theirs) foreign.push(f);
+				return !theirs;
+			});
+			const gapOf = (a, b) => Math.max(0, b.minX - a.maxX, a.minX - b.maxX, b.minY - a.maxY, a.minY - b.maxY);
+			const ovArea = (a, b) => Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX)) * Math.max(0, Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY));
+			const group = pool.filter((f) => ovArea(c, f) >= (f.maxX - f.minX) * (f.maxY - f.minY) * .3);
+			if (group.length) {
+				for (let grew = true; grew;) {
+					grew = false;
+					for (const f of pool) {
+						if (group.includes(f) || !group.some((g) => gapOf(g, f) <= 130)) continue;
+						if (!c.mixed) {
+							const h = c.treadOrient === "h";
+							const lo = Math.min(h ? f.minX : f.minY, ...group.map((g) => h ? g.minX : g.minY));
+							if (Math.max(h ? f.maxX : f.maxY, ...group.map((g) => h ? g.maxX : g.maxY)) - lo > tw * 2 + 250) continue;
+						}
+						group.push(f);
+						grew = true;
+					}
+				}
+				const fb = {
+					minX: Math.min(...group.map((f) => f.minX)),
+					minY: Math.min(...group.map((f) => f.minY)),
+					maxX: Math.max(...group.map((f) => f.maxX)),
+					maxY: Math.max(...group.map((f) => f.maxY))
+				};
+				if (foreign.some((f) => group.some((g) => gapOf(g, f) <= 130 && (c.treadOrient === "h" ? Math.min(g.maxX, f.maxX) - Math.max(g.minX, f.minX) : Math.min(g.maxY, f.maxY) - Math.max(g.minY, f.minY)) >= tw * .6))) globalThis.__stairTrace?.push(`${level}F 木の色の塗り: ほかの候補と同じ列なので合わせない`);
+				else if (fb.maxX - fb.minX <= 3700 && fb.maxY - fb.minY <= 3700 && c.minX >= fb.minX - 150 && c.maxX <= fb.maxX + 150 && c.minY >= fb.minY - 150 && c.maxY <= fb.maxY + 150) {
+					const before = `${Math.round(r.minX)},${Math.round(r.minY)}-${Math.round(r.maxX)},${Math.round(r.maxY)}`;
+					if (r.minX - fb.minX >= 200) r.minX = fb.minX;
+					if (r.minY - fb.minY >= 200) r.minY = fb.minY;
+					if (fb.maxX - r.maxX >= 200) r.maxX = fb.maxX;
+					if (fb.maxY - r.maxY >= 200) r.maxY = fb.maxY;
+					const inWall = (x0, y0, x1, y1) => {
+						let wl = 0;
+						const N = 9;
+						for (let i = 1; i < N; i++) if (sideState({
+							x: x0 + (x1 - x0) * i / N,
+							y: y0 + (y1 - y0) * i / N
+						}) !== 0) wl++;
+						return wl >= 4.8;
+					};
+					for (let k = 0; k < 8 && r.minX === fb.minX + k * res && inWall(r.minX + res / 2, r.minY + 100, r.minX + res / 2, r.maxY - 100); k++) r.minX += res;
+					for (let k = 0; k < 8 && r.maxX === fb.maxX - k * res && inWall(r.maxX - res / 2, r.minY + 100, r.maxX - res / 2, r.maxY - 100); k++) r.maxX -= res;
+					for (let k = 0; k < 8 && r.minY === fb.minY + k * res && inWall(r.minX + 100, r.minY + res / 2, r.maxX - 100, r.minY + res / 2); k++) r.minY += res;
+					for (let k = 0; k < 8 && r.maxY === fb.maxY - k * res && inWall(r.minX + 100, r.maxY - res / 2, r.maxX - 100, r.maxY - res / 2); k++) r.maxY -= res;
+					const acrossNow = c.treadOrient === "h" ? r.maxX - r.minX : r.maxY - r.minY;
+					if (c.flights === 1 && !c.mixed && acrossNow >= tw * 1.7) fillTwoCols = true;
+					fillRanged = group.length >= 2 && (!!c.mixed || acrossNow >= tw * 1.7);
+					globalThis.__stairTrace?.push(`${level}F 木の色の塗り ${group.length} 枚の範囲に合わせた: ${before} → ${Math.round(r.minX)},${Math.round(r.minY)}-${Math.round(r.maxX)},${Math.round(r.maxY)}`);
+				}
+			}
+		}
 		for (const rm of rooms) {
 			if (rm.type !== "stairs" && !(rm.type === "void" && level > 1)) continue;
 			if (rm.area > 5.5) continue;
@@ -37143,7 +37354,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 		const h = r.maxY - r.minY;
 		const across = c.treadOrient === "h" ? w : h;
 		const runLen = c.treadOrient === "h" ? c.maxY - c.minY : c.maxX - c.minX;
-		const kind = !(c.flights === 1 && !c.mixed && c.walk !== "columns" && (c.treadLen ?? 0) >= across * .8 && !((c.treadLen ?? 0) >= 1600 && runLen > 1500)) && (c.flights >= 2 || c.walk === "columns" || Math.max(w, h) / Math.min(w, h) < 1.5) ? "u" : "straight";
+		const kind = !(c.flights === 1 && !c.mixed && c.walk !== "columns" && (c.treadLen ?? 0) >= across * .8 && !((c.treadLen ?? 0) >= 1600 && runLen > 1500)) && (c.flights >= 2 || fillTwoCols || c.walk === "columns" || Math.max(w, h) / Math.min(w, h) < 1.5) ? "u" : "straight";
 		const nearMark = (dir) => plan.texts.filter((t) => parseStairMark(t.str) === dir).map((t) => ({
 			t,
 			d: stairMarkDist(r, t)
@@ -37247,7 +37458,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 				growBy(rawSide, Math.max(0, Math.min(800, stairMarkDist(r, mark) - 100)));
 			}
 		}
-		if (kindOut === "u" && !c.mixed && onAxis(entry)) {
+		if (kindOut === "u" && !c.mixed && onAxis(entry) && !fillRanged) {
 			const far = entry === "n" ? "s" : entry === "s" ? "n" : entry === "e" ? "w" : "e";
 			const d = wallAhead(far, 1200);
 			if (d != null && d >= 300) growBy(far, d);
@@ -37700,8 +37911,13 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 					x: st.maxX,
 					y: st.maxY
 				});
+				const legs = st.kind === "l" && !globalThis.__NO_L_STAIR_LEGS ? stairFootprint(st) : null;
 				for (let y = Math.max(0, y0); y <= Math.min(grid.h - 1, y1); y += 2) for (let x = Math.max(0, x0); x <= Math.min(grid.w - 1, x1); x += 2) {
 					const l = labels[y * grid.w + x];
+					if (l && legs) {
+						const c = grid.centerOf(x, y);
+						if (!legs.some((q) => c.x >= q.minX && c.x <= q.maxX && c.y >= q.minY && c.y <= q.maxY)) continue;
+					}
 					if (l) count.set(l, (count.get(l) ?? 0) + 1);
 				}
 			}
@@ -37801,7 +38017,35 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 				x: mainOut.x,
 				y: mainOut.y
 			} : restPoint;
-			const carved = carveStairRegion(grid, labels, sizes, l, st, {
+			let carveBox = st;
+			if (st.kind === "l" && !globalThis.__NO_L_STAIR_LEGS) {
+				const share = (q) => {
+					const [qx0, qy0] = grid.cellOf({
+						x: q.minX + res / 2,
+						y: q.minY + res / 2
+					});
+					const [qx1, qy1] = grid.cellOf({
+						x: q.maxX - res / 2,
+						y: q.maxY - res / 2
+					});
+					let n = 0;
+					let all = 0;
+					for (let y = Math.max(0, qy0); y <= Math.min(grid.h - 1, qy1); y++) for (let x = Math.max(0, qx0); x <= Math.min(grid.w - 1, qx1); x++) {
+						all++;
+						if (labels[y * grid.w + x] === l) n++;
+					}
+					return all ? n / all : 0;
+				};
+				if (share(st) < .5) {
+					const leg = stairFootprint(st).map((q) => ({
+						q,
+						sh: share(q),
+						a: (q.maxX - q.minX) * (q.maxY - q.minY)
+					})).filter((o) => o.sh >= .6 && o.a >= 1e6).sort((a, b) => b.a * b.sh - a.a * a.sh)[0];
+					if (leg) carveBox = leg.q;
+				}
+			}
+			const carved = carveStairRegion(grid, labels, sizes, l, carveBox, {
 				namedPoints: [
 					...outNames,
 					...outOthers,
@@ -38643,7 +38887,7 @@ function detectPlans(pages, warnings, dopts = {}) {
 					x: t.x,
 					y: t.y
 				}, c.poly))
-			})).filter((c) => c.labels.length && (c.area <= 80 || c.labels.some((t) => classifyRoomName(t.str) === "garage"))).sort((a, b) => b.area - a.area);
+			})).filter((c) => c.labels.length && (c.area <= 80 || c.labels.some((t) => classifyRoomName(t.str) === "garage"))).filter((c) => globalThis.__NO_STAIR_FILL_ROOM || c.labels.some((t) => /階段/.test(t.str)) || !isStairFlightFill(c.bb, page.segs)).sort((a, b) => b.area - a.area);
 			const kept = [];
 			for (const c of cand) {
 				if (kept.some((k) => c.bb.minX >= k.bb.minX - 60 && c.bb.maxX <= k.bb.maxX + 60 && c.bb.minY >= k.bb.minY - 60 && c.bb.maxY <= k.bb.maxY + 60 && c.labels.every((t) => k.labels.includes(t)))) continue;
@@ -38980,7 +39224,9 @@ function joinCornerStairs(floors, warnings) {
 		const lower = floors[i];
 		const upper = floors[i + 1];
 		for (const A of lower.stairs) {
-			if (!A.goesUp || A.kind !== "straight") continue;
+			const noFilled = !!globalThis.__NO_CORNER_JOIN_FILLED;
+			const stubU = !noFilled && A.kind === "u" && !A.turn && Math.min(A.maxX - A.minX, A.maxY - A.minY) <= 1300 && Math.max(A.maxX - A.minX, A.maxY - A.minY) <= 2800;
+			if (!A.goesUp || A.kind !== "straight" && !stubU) continue;
 			const hA = horizOf(A);
 			const laneA = hA ? [A.minY, A.maxY] : [A.minX, A.maxX];
 			const wA = laneA[1] - laneA[0];
@@ -38994,7 +39240,8 @@ function joinCornerStairs(floors, warnings) {
 				const wB = laneB[1] - laneB[0];
 				if (wB < 700 || wB > 1300) continue;
 				const gap = ((fwd > 0 ? laneB[0] : laneB[1]) - topA) * fwd;
-				if (gap < -150 || gap > 1900) continue;
+				const farB = fwd > 0 ? laneB[1] : laneB[0];
+				if (!(!noFilled && Math.abs(farB - topA) <= 150) && (gap < -150 || gap > 1900)) continue;
 				const runB = hA ? [B.minY, B.maxY] : [B.minX, B.maxX];
 				const entryLow = B.entry === "n" || B.entry === "w";
 				const footB = entryLow ? runB[1] : runB[0];

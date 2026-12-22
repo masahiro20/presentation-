@@ -804,7 +804,7 @@ export const modelStep: StudyStep = {
       if (!currentPlaced()) return;
       const hit = scene.pick(scene.ndcFromEvent(ev), [scene.groups.building]);
       // つかんだ高さの面で動かすので、つかんだ所がカーソルに付いてくる
-      if (hit && selected && overlay.startMove(ev, (x, y) => view.at(x, y, hit.point.y))) {
+      if ((hit || overlay.over(ev)) && selected && overlay.startMove(ev, (x, y) => view.at(x, y, hit?.point.y ?? gy))) {
         ev.preventDefault();
         ev.stopImmediatePropagation();
         scene.controls.enabled = false;
@@ -835,7 +835,7 @@ export const modelStep: StudyStep = {
       const now = performance.now();
       if (now - hoverAt < 80) return;
       hoverAt = now;
-      const hit = currentPlaced() && scene.pick(scene.ndcFromEvent(ev), [scene.groups.building]);
+      const hit = currentPlaced() && (scene.pick(scene.ndcFromEvent(ev), [scene.groups.building]) || overlay.over(ev));
       const want = hit ? (selected ? 'move' : 'pointer') : baseCursor();
       if (canvas.style.cursor !== want) canvas.style.cursor = want;
     };

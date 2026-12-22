@@ -444,9 +444,9 @@ export class SunPlace {
       return;
     }
     let want = '';
-    if (this.planOn) want = this.hit(e, this.planParts()) ? 'move' : '';
+    if (this.planOn) want = this.hit(e, this.planParts()) || this.planOverlay.over(e) ? 'move' : '';
     else {
-      const k = this.pickHouse(e);
+      const k = this.pickHouse(e) ?? (this.placer.overlay.over(e) ? this.placer.selected : null);
       if (k) want = k === this.placer.selected ? 'move' : 'pointer';
     }
     const cur = this.o.v.renderer.domElement.style;
@@ -480,13 +480,13 @@ export class SunPlace {
     };
     if (this.planOn) {
       const p = this.hit(e, this.planParts());
-      if (p) {
+      if (p || this.planOverlay.over(e)) {
         this.grabPlan();
-        grab(this.planOverlay, this.planView, p.y);
+        grab(this.planOverlay, this.planView, p?.y ?? 0);
       }
       return true;
     }
-    const key = this.pickHouse(e);
+    const key = this.pickHouse(e) ?? (this.placer.overlay.over(e) ? this.placer.selected : null);
     if (key && !this.placer.armed && key === this.placer.selected) {
       const y = this.hit(e, this.meshesOf(key))?.y ?? this.gy;
       if (grab(this.placer.overlay, this.view, y)) return true;

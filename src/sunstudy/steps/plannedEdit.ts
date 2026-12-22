@@ -248,7 +248,7 @@ export function createPlannedEdit(opts: PlannedEditOptions): PlannedEdit {
       placer.ghostAt(placePoint(e));
       return;
     }
-    const id = pickHouse(e)?.id;
+    const id = pickHouse(e)?.id ?? (placer.overlay.over(e) ? placer.selected : null);
     const want = id ? (id === placer.selected ? 'move' : 'pointer') : baseCursor();
     if (canvas.style.cursor !== want) canvas.style.cursor = want;
   };
@@ -271,9 +271,10 @@ export function createPlannedEdit(opts: PlannedEditOptions): PlannedEdit {
     }
     if (e.button !== 0) return false;
     const hit = pickHouse(e);
-    if (hit && !placer.armed && hit.id === placer.selected) {
+    const y = hit ? (hit.id === placer.selected ? hit.y : null) : placer.overlay.over(e) ? gy : null;
+    if (y !== null && !placer.armed && placer.selected) {
       // 選んだ家: つかんで動かす。つかんだ高さの面で動かすので、つかんだ所がカーソルに付いてくる
-      if (placer.overlay.startMove(e, (x, y) => view.at(x, y, hit.y))) {
+      if (placer.overlay.startMove(e, (px, py) => view.at(px, py, y))) {
         e.preventDefault();
         e.stopImmediatePropagation();
         scene.controls.enabled = false;

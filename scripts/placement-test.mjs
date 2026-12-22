@@ -74,6 +74,7 @@ async function houseOps(page, where, list, bodyPoint, camera) {
   // 途中で Esc
   at = await bodyPoint();
   await t.drag(at, 50, 0, { release: false });
+  ok(`${where}: 動かしている間は数字が出る`, await page.locator('.plo-read').filter({ visible: true }).count() > 0);
   await t.key('Escape');
   await page.mouse.up();
   await t.wait(300);

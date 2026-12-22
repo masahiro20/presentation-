@@ -9,6 +9,7 @@
  */
 import { h } from '../dom';
 import type { EN } from '../../sun/plannedHouse';
+import { pointInPolygon } from '../../core/geometry';
 import {
   DRAG_START_PX,
   alignedLabel,
@@ -122,6 +123,7 @@ export class PlaceOverlay {
   private side: 1 | -1 = 1;
   private sig = '';
   private rect: Rect | null = null;
+  private quad: XY[] | null = null;
 
   constructor(private readonly o: PlaceOverlayOptions) {
     this.svg.append(this.ring, this.guide, this.outline, this.stem, this.ghostLines);
@@ -183,6 +185,13 @@ export class PlaceOverlay {
    */
   startMove(e: PointerEvent, un?: (x: number, y: number) => EN | null, onTap?: (e: PointerEvent) => void): boolean {
     return this.begin(e, 'move', -1, un ?? ((x, y) => this.o.view.unproject(x, y)), onTap);
+  }
+
+  /** 選んだ建物の足元の枠の中か。手前の建物に隠れていても、見えている枠をつかめば動かせる */
+  over(e: { clientX: number; clientY: number }): boolean {
+    if (!this.target || !this.quad) return false;
+    const r = this.o.view.host.getBoundingClientRect();
+    return pointInPolygon({ x: e.clientX - r.left, y: e.clientY - r.top }, this.quad);
   }
 
   private begin(e: PointerEvent, kind: PlaceDragKind, corner: number, un: Drag['un'], onTap?: Drag['onTap']): boolean {
@@ -290,6 +299,7 @@ export class PlaceOverlay {
   }
 
   private hideAll(): void {
+    this.quad = null;
     for (const e of [this.knob, ...this.corners, this.read]) e.style.display = 'none';
     for (const s of [this.ring, this.guide, this.stem, this.outline]) s.setAttribute('points', '');
   }
@@ -312,7 +322,7 @@ export class PlaceOverlay {
       this.layout(null);
       return;
     }
-    const q = cs as XY[];
+    const q = (this.quad = cs as XY[]);
     this.outline.setAttribute('points', q.map(fmt).join(' '));
     // 回すつまみ: 画面で壁から KNOB_GAP_PX 離れるように、その向きの 1 m が何 px かを測って決める
     const knobAt = (side: 1 | -1): { p: XY; wall: XY; gap: number } | null => {

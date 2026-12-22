@@ -531,13 +531,10 @@ export function exteriorShots(meta: BuildingMeta, site: SiteInfo, roof: RoofInfo
       cutaway: o.level,
     });
   }
-  // 3D 間取り図（階ごと）: 海外の 3D フロアプランの見せ方。真上に近い角度・狭い画角（遠近の歪みが少なく図面のように読める）で、
-  // 建物の向きは壁に揃える（道路側に最も近い軸から見る）。周りは消して無地の台の上に置く（Viewer.setPlanLook）
-  const axis = (() => {
-    const f = frontDir.clone().setY(0).normalize();
-    const cands = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1)];
-    return cands.reduce((a, b) => (b.dot(f) > a.dot(f) ? b : a));
-  })();
+  // 3D 間取り図（階ごと）: 海外の 3D フロアプランの見せ方。真上に近い角度・狭い画角（遠近の歪みが少なく図面のように読める）。
+  // 向きは図面と同じ（図面の上 = 画面の上。図面の下側 = +Z から見る）: お客様は平面図と見比べるので、道路の向きで回すと
+  // 部屋の位置が左右・上下で入れ替わって見えた。周りは消して無地の台の上に置く（Viewer.setPlanLook）
+  const axis = plan3dAxis(frontDir);
   for (const o of meta.outlines) {
     const bb = new THREE.Box2();
     for (const poly of o.polys) for (const p of poly) bb.expandByPoint(p);
@@ -564,6 +561,17 @@ export function exteriorShots(meta: BuildingMeta, site: SiteInfo, roof: RoofInfo
     });
   }
   return shots;
+}
+
+/**
+ * 3D 間取り図を見る向き（建物からカメラへ。水平）。図面の下側（+Z）から見るので、図面の上が画面の上になる。
+ * __NO_PLAN3D_DRAWING_UP を立てると以前の向き（道路側に最も近い壁の軸）
+ */
+export function plan3dAxis(frontDir: THREE.Vector3): THREE.Vector3 {
+  if (!(globalThis as { __NO_PLAN3D_DRAWING_UP?: boolean }).__NO_PLAN3D_DRAWING_UP) return new THREE.Vector3(0, 0, 1);
+  const f = frontDir.clone().setY(0).normalize();
+  const cands = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1)];
+  return cands.reduce((a, b) => (b.dot(f) > a.dot(f) ? b : a));
 }
 
 /**

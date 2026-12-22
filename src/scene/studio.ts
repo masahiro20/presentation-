@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import type { Viewer } from './viewer';
 import { loadHdri } from './hdri';
 import { finishPhoto } from './photoFinish';
+import { planLookClean } from './planLabels';
 import { inspectShotCanvas, SHOT_IMAGE_LABEL, type ShotImageCheck } from './shotRepair';
 
 export interface StudioOptions {
@@ -143,7 +144,7 @@ async function renderStudioOnce(viewer: Viewer, opts: StudioOptions): Promise<{ 
     g.imageSmoothingQuality = 'high';
     g.drawImage(img, 0, 0, opts.width, opts.height);
     const check = inspectShotCanvas(c);
-    return { url: finishPhoto(c, { interior: !!opts.interior, tod: viewer.design.timeOfDay }), check };
+    return { url: finishPhoto(c, { interior: !!opts.interior, tod: viewer.design.timeOfDay, flat: viewer.planLookOn() && planLookClean() }), check };
   } finally {
     if (skyMesh) scene.remove(skyMesh);
     if (hadDome && !viewer.hasSkyDome()) viewer.useSkyDome(true);

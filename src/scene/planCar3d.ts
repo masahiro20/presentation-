@@ -103,9 +103,13 @@ export function buildPlanCar(mb: MeshBuilder, c: THREE.Vector3, dir: THREE.Vecto
     grid(PLAN_CAR_KEY, [mir(0.63, 1.0, 1.125, 0.85, 1.0), mir(0.7, 1.0, 1.125, 0.85, 1.0), mir(0.76, 1.03, 1.1, 0.86, 0.96), mir(0.765, 1.06, 1.07, 0.9, 0.92)], sg < 0);
     grid(GLASS, [[P(0.63, 1.0, 0.85 * sg), P(0.63, 1.0, 1.0 * sg)], [P(0.63, 1.125, 0.85 * sg), P(0.63, 1.125, 1.0 * sg)]], sg < 0);
   }
-  // 前後のガラス
-  grid(GLASS, [[P(1.02, BELT, 0.7), P(1.08, BELT, 0), P(1.02, BELT, -0.7)], [P(0.22, 1.43, 0.53), P(0.27, 1.445, 0), P(0.22, 1.43, -0.53)]], true);
-  grid(GLASS, [[P(-1.92, 1.04, 0.72), P(-1.97, 1.04, 0), P(-1.92, 1.04, -0.72)], [P(-1.65, 1.37, 0.56), P(-1.69, 1.38, 0), P(-1.65, 1.37, -0.56)]]);
+  // 前後のガラス（表と裏: 斜め後ろから見たとき、向こう側の柱が素通しに見えないように）
+  const wind = [[P(1.02, BELT, 0.7), P(1.08, BELT, 0), P(1.02, BELT, -0.7)], [P(0.22, 1.43, 0.53), P(0.27, 1.445, 0), P(0.22, 1.43, -0.53)]];
+  const rear = [[P(-1.92, 1.04, 0.72), P(-1.97, 1.04, 0), P(-1.92, 1.04, -0.72)], [P(-1.65, 1.37, 0.56), P(-1.69, 1.38, 0), P(-1.65, 1.37, -0.56)]];
+  for (const f of [true, false]) {
+    grid(GLASS, wind, f);
+    grid(GLASS, rear, f);
+  }
   // 屋根: ガラスの上端より少し外へ、中央がわずかに高い
   const roof = high.map(([x, z, y], i) => {
     const xx = i === 0 ? x + 0.03 : i === high.length - 1 ? x - 0.12 : x;
@@ -120,14 +124,14 @@ export function buildPlanCar(mb: MeshBuilder, c: THREE.Vector3, dir: THREE.Vecto
     // 裾の黒い帯
     box(DARK, 0, 0.2, 0.845 * sg, 2.0, 0.13, 0.1);
     for (const x of [1.36, -1.34]) {
-      disc(DARK, x, 0.335, 0.897 * sg, 0.4, 0.02, sg, 18);
-      disc(DARK, x, 0.325, 0.915 * sg, 0.325, 0.2, sg, 18);
-      disc(METAL, x, 0.325, 0.919 * sg, 0.215, 0.012, sg, 14);
-      disc(DARK, x, 0.325, 0.922 * sg, 0.055, 0.006, sg, 8);
+      disc(DARK, x, 0.335, 0.906 * sg, 0.4, 0.02, sg, 18);
+      disc(DARK, x, 0.325, 0.918 * sg, 0.325, 0.2, sg, 18);
+      disc(METAL, x, 0.325, 0.922 * sg, 0.215, 0.012, sg, 14);
+      disc(DARK, x, 0.325, 0.926 * sg, 0.055, 0.006, sg, 8);
       for (let k = 0; k < 5; k++) {
         const a = (k / 5) * Math.PI * 2 + 0.3;
         const [r0, r1, h] = [0.07, 0.2, 0.034];
-        const q = (r: number, t: number) => P(x + Math.cos(a) * r - Math.sin(a) * t, 0.325 + Math.sin(a) * r + Math.cos(a) * t, 0.9205 * sg);
+        const q = (r: number, t: number) => P(x + Math.cos(a) * r - Math.sin(a) * t, 0.325 + Math.sin(a) * r + Math.cos(a) * t, 0.924 * sg);
         const v = [q(r0, -h * 0.5), q(r1, -h * 1.5), q(r1, h * 1.5), q(r0, h * 0.5)];
         grid(DARK, [[v[0], v[1]], [v[3], v[2]]], sg > 0);
       }
@@ -160,7 +164,7 @@ export function buildPlanCar(mb: MeshBuilder, c: THREE.Vector3, dir: THREE.Vecto
 
   /** 車の横向きの円盤（外の面と縁だけ） */
   function disc(key: string, x: number, y: number, z: number, r: number, t: number, sg: number, n: number) {
-    const rim = (rr: number, zz: number) => Array.from({ length: n + 1 }, (_, i) => P(x + Math.cos((i / n) * Math.PI * 2) * rr, Math.max(0, y + Math.sin((i / n) * Math.PI * 2) * rr), zz));
+    const rim = (rr: number, zz: number) => Array.from({ length: n + 1 }, (_, i) => P(x + Math.cos((i / n) * Math.PI * 2) * rr, Math.max(r > 0.35 ? 0.2 : 0, y + Math.sin((i / n) * Math.PI * 2) * rr), zz));
     grid(key, [rim(0, z), rim(r, z)], sg < 0);
     if (t > 0.05) grid(key, [rim(r, z), rim(r, z - t * sg)], sg < 0);
   }

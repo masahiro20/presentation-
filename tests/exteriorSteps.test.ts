@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { readExteriorSteps, findTilePatches } from '../src/parser/exteriorSteps';
 import { readExteriorFences } from '../src/parser/exteriorFences';
 import { buildBuilding } from '../src/scene/building';
+import { buildFurniture } from '../src/scene/furniture';
 import { buildLandscape, planExteriorOf } from '../src/scene/landscape';
 import { stepSolidsOf } from '../src/scene/exteriorSteps3d';
 import { unknownsOf } from '../src/core/readiness';
@@ -140,6 +141,24 @@ describe('図面に描かれた屋根の下の玄関', () => {
   it('__NO_ROOF_CANOPY で切ると、屋根の下にも庇が付く', () => {
     flags.__NO_ROOF_CANOPY = true;
     expect(canopy(wide)).toBe(1);
+  });
+});
+
+describe('狭い玄関の鉢', () => {
+  const plants = () => {
+    const m = model([]);
+    const E = [P(3000, 0), P(4800, 0), P(4800, 1365), P(3000, 1365)];
+    m.floors[0].rooms = [{ id: 'g1', name: '玄関', type: 'entrance', polygon: E, labelPos: P(3900, 700), area: 2.5 }];
+    return (buildFurniture(m).items.get(1) ?? []).filter((i) => i.kind === 'plant');
+  };
+  it('壁の外（玄関の戸の外）には立てない', () => {
+    for (const p of plants()) expect(p.x > 3000 && p.x < 4800 && p.y > 0 && p.y < 1365).toBe(true);
+  });
+  it('__NO_ENTRANCE_POT_FIT で切ると、壁の外に出る', () => {
+    (globalThis as { __NO_ENTRANCE_POT_FIT?: boolean }).__NO_ENTRANCE_POT_FIT = true;
+    const out = plants().some((p) => p.x <= 3000 || p.x >= 4800 || p.y <= 0 || p.y >= 1365);
+    delete (globalThis as { __NO_ENTRANCE_POT_FIT?: boolean }).__NO_ENTRANCE_POT_FIT;
+    expect(out).toBe(true);
   });
 });
 

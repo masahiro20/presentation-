@@ -12,7 +12,7 @@ import { buildBuilding } from '../src/scene/building';
 import { buildLandscape, planExteriorOf } from '../src/scene/landscape';
 import { groundOpenings, inPoly, routeApproach, STALL_L, STALL_W } from '../src/scene/exteriorWorks';
 import { PLAN_CAR_KEY, buildPlanCar } from '../src/scene/planCar3d';
-import { applyGroundMix } from '../src/scene/groundMix';
+import { applyGroundMix, applyThinLineFade } from '../src/scene/groundMix';
 import { MeshBuilder } from '../src/scene/meshBuilder';
 import { keepOwnSiteMarks, type SiteText } from '../src/parser/site';
 import { unknownsOf } from '../src/core/readiness';
@@ -304,19 +304,22 @@ describe('高低差のある敷地の、図面の駐車区画', () => {
 });
 
 describe('地面と基礎の見え方', () => {
-  it('水切りは影を落とさない（基礎の境目の点線の影を消す）。__NO_DRIP_CLEAN で元どおり', () => {
-    const drip = () => {
-      const mb = new MeshBuilder();
-      mb.box('ext.drip', new THREE.Vector3(), new THREE.Vector3(1, 0, 0), 1, 0.02, 0.02);
-      return (mb.build(() => new THREE.MeshBasicMaterial()).children[0] as THREE.Mesh).castShadow;
+  it('水切りの細い線は、1 画素より細く写る所で壁の色になじむ（点線に見えない）。__NO_DRIP_CLEAN で元の線', () => {
+    const src = () => {
+      const m = new THREE.MeshStandardMaterial();
+      applyThinLineFade(m, 0.02, '#aaaaaa');
+      const sh = { fragmentShader: THREE.ShaderLib.standard.fragmentShader, vertexShader: '', uniforms: {} };
+      m.onBeforeCompile(sh as never, undefined as never);
+      return sh.fragmentShader;
     };
-    expect(drip()).toBe(false);
+    expect(src()).toContain('metalnessFactor *= 1.0 - tlFade');
+    expect(src()).toContain('diffuseColor.rgb = mix(');
     flags.__NO_DRIP_CLEAN = true;
-    expect(drip()).toBe(true);
-    const { meta: _m, ...b } = buildBuilding(house([ENT_N]), { exterior: style });
-    expect(_m).toBeDefined();
+    expect(src()).not.toContain('tlFade');
+  });
+  it('基礎の上の水切りは、窓枠と別の材料（なじませるのは水切りだけ）', () => {
     let n = 0;
-    (b as unknown as { mb: MeshBuilder }).mb.build(() => new THREE.MeshBasicMaterial()).traverse((o) => { if (o.userData.matKey === 'ext.drip') n++; });
+    buildBuilding(house([ENT_N]), { exterior: style }).mb.build(() => new THREE.MeshBasicMaterial()).traverse((o) => { if (o.userData.matKey === 'ext.drip') n++; });
     expect(n).toBe(1);
   });
   it('広い地面の素材は、2 枚を混ぜてくり返しを消す。2 度足さない。__NO_GROUND_MIX で足さない', () => {

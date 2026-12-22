@@ -3301,7 +3301,10 @@ function layoutEntrance(ctx: RoomCtx, f0?: Floor) {
       currentRoomId = roomId;
       currentOcc = occ;
       currentItems = items;
-      placePot(f, u + 0.95, 0.3, ctx.env, 0.9);
+      // 狭い玄関では、脇（芯から 0.95m）が壁の外に出て、鉢が玄関の戸の外に立っていた: 部屋の幅に収まる側だけ。無ければ置かない
+      const fits = (v: number) => Math.abs(v) + 0.2 <= len / 2 || (globalThis as { __NO_ENTRANCE_POT_FIT?: boolean }).__NO_ENTRANCE_POT_FIT;
+      const at = [u + 0.95, u - 0.95].find(fits);
+      if (at != null) placePot(f, at, 0.3, ctx.env, 0.9);
     },
   };
 }

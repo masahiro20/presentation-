@@ -48440,7 +48440,6 @@ var MeshBuilder = class {
 			m.userData.matKey = key;
 			m.castShadow = opts.castShadow ?? true;
 			m.receiveShadow = opts.receiveShadow ?? true;
-			if (key === "ext.drip" && !globalThis.__NO_DRIP_CLEAN) m.castShadow = false;
 			if (key.startsWith("f.coveGlow")) {
 				m.castShadow = false;
 				m.receiveShadow = false;
@@ -49408,12 +49407,12 @@ function roomAt(f, x, y) {
 	}, r.polygon)) return r;
 	return null;
 }
-/** この階より上の階の外形（玄関の庇が要るかの判定: 上階・下屋の下なら庇は要らない） */
 /** その階の屋根のうち、図面に線で描かれていて、玄関の前まで掛かるもの（この下には、標準の庇を重ねない） */
 function drawnRoofsOf(model, f) {
 	if (globalThis.__NO_ROOF_CANOPY) return [];
 	return (model.roofPatches ?? []).filter((p) => p.level === f.level && p.source === "plan" && (p.loop?.length ?? 0) >= 3).map((p) => p.loop);
 }
+/** この階より上の階の外形（玄関の庇が要るかの判定: 上階・下屋の下なら庇は要らない） */
 function upperOutlinesOf(model, f) {
 	return model.floors.filter((x) => x.level > f.level).flatMap((x) => x.outline.filter((l) => l.length >= 3 && !isHoleLoop(l, x.outline)));
 }
@@ -57025,7 +57024,9 @@ function layoutEntrance(ctx, f0) {
 			currentRoomId = roomId;
 			currentOcc = occ;
 			currentItems = items;
-			placePot(f, u + .95, .3, ctx.env, .9);
+			const fits = (v) => Math.abs(v) + .2 <= len / 2 || globalThis.__NO_ENTRANCE_POT_FIT;
+			const at = [u + .95, u - .95].find(fits);
+			if (at != null) placePot(f, at, .3, ctx.env, .9);
 		}
 	};
 }
@@ -60049,7 +60050,7 @@ function buildPlanCar(mb, c, dir) {
 		], sg < 0);
 		grid(GLASS, [[P(.63, 1, .85 * sg), P(.63, 1, 1 * sg)], [P(.63, 1.125, .85 * sg), P(.63, 1.125, 1 * sg)]], sg < 0);
 	}
-	grid(GLASS, [[
+	const wind = [[
 		P(1.02, BELT, .7),
 		P(1.08, BELT, 0),
 		P(1.02, BELT, -.7)
@@ -60057,8 +60058,8 @@ function buildPlanCar(mb, c, dir) {
 		P(.22, 1.43, .53),
 		P(.27, 1.445, 0),
 		P(.22, 1.43, -.53)
-	]], true);
-	grid(GLASS, [[
+	]];
+	const rear = [[
 		P(-1.92, 1.04, .72),
 		P(-1.97, 1.04, 0),
 		P(-1.92, 1.04, -.72)
@@ -60066,7 +60067,11 @@ function buildPlanCar(mb, c, dir) {
 		P(-1.65, 1.37, .56),
 		P(-1.69, 1.38, 0),
 		P(-1.65, 1.37, -.56)
-	]]);
+	]];
+	for (const f of [true, false]) {
+		grid(GLASS, wind, f);
+		grid(GLASS, rear, f);
+	}
 	const roof = high.map(([x, z, y], i) => {
 		const xx = i === 0 ? x + .03 : i === high.length - 1 ? x - .12 : x;
 		return [
@@ -60089,10 +60094,10 @@ function buildPlanCar(mb, c, dir) {
 	for (const sg of [1, -1]) {
 		box(DARK, 0, .2, .845 * sg, 2, .13, .1);
 		for (const x of [1.36, -1.34]) {
-			disc(DARK, x, .335, .897 * sg, .4, .02, sg, 18);
-			disc(DARK, x, .325, .915 * sg, .325, .2, sg, 18);
-			disc(METAL, x, .325, .919 * sg, .215, .012, sg, 14);
-			disc(DARK, x, .325, .922 * sg, .055, .006, sg, 8);
+			disc(DARK, x, .335, .906 * sg, .4, .02, sg, 18);
+			disc(DARK, x, .325, .918 * sg, .325, .2, sg, 18);
+			disc(METAL, x, .325, .922 * sg, .215, .012, sg, 14);
+			disc(DARK, x, .325, .926 * sg, .055, .006, sg, 8);
 			for (let k = 0; k < 5; k++) {
 				const a = k / 5 * Math.PI * 2 + .3;
 				const [r0, r1, h] = [
@@ -60100,7 +60105,7 @@ function buildPlanCar(mb, c, dir) {
 					.2,
 					.034
 				];
-				const q = (r, t) => P(x + Math.cos(a) * r - Math.sin(a) * t, .325 + Math.sin(a) * r + Math.cos(a) * t, .9205 * sg);
+				const q = (r, t) => P(x + Math.cos(a) * r - Math.sin(a) * t, .325 + Math.sin(a) * r + Math.cos(a) * t, .924 * sg);
 				const v = [
 					q(r0, -h * .5),
 					q(r1, -h * 1.5),
@@ -60142,7 +60147,7 @@ function buildPlanCar(mb, c, dir) {
 	}
 	/** 車の横向きの円盤（外の面と縁だけ） */
 	function disc(key, x, y, z, r, t, sg, n) {
-		const rim = (rr, zz) => Array.from({ length: n + 1 }, (_, i) => P(x + Math.cos(i / n * Math.PI * 2) * rr, Math.max(0, y + Math.sin(i / n * Math.PI * 2) * rr), zz));
+		const rim = (rr, zz) => Array.from({ length: n + 1 }, (_, i) => P(x + Math.cos(i / n * Math.PI * 2) * rr, Math.max(r > .35 ? .2 : 0, y + Math.sin(i / n * Math.PI * 2) * rr), zz));
 		grid(key, [rim(0, z), rim(r, z)], sg < 0);
 		if (t > .05) grid(key, [rim(r, z), rim(r, z - t * sg)], sg < 0);
 	}

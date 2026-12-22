@@ -1,7 +1,7 @@
 /**
  * マテリアルキー → マテリアル。テイスト変更時はここを差し替えるだけで即座に反映される。
  */
-import { GROUND_MIX_KEYS, applyGroundMix } from './groundMix';
+import { GROUND_MIX_KEYS, applyGroundMix, applyThinLineFade } from './groundMix';
 import * as THREE from 'three';
 import { makeMaterial, leafCardTexture, leafSprayTexture, type MatSpec } from '../styles/textures';
 import { dayLampsShown, TATAMI, type ExteriorStyle, type InteriorStyle } from '../styles/presets';
@@ -499,7 +499,7 @@ export class MaterialRegistry {
     set('l.driveway', M(L.driveway.pattern === 'concrete' ? { ...(paint?.driveway ?? calmSpec(L.driveway, 0.28)), pattern: 'plaster', tile: 5, normalStrength: 0.12 } : calmSpec(L.driveway, 0.28)));
     set('l.drivewayJoint', color('#9a9892', 0.95));
     // 図面の位置に置く車（planCar3d.ts）: 落ち着いた濃いグレーの塗装。街並みの白い車とは別の色で、建物より目立たせない
-    set('l.planCar', color('#5c6064', 0.34, 0.35));
+    set('l.planCar', color('#5c6064', 0.48, 0.2));
     set('l.approach', M(calmSpec(L.approach, 0.5)));
     set('l.porch', M(L.approach));
     // 塀のブロックはグレーに塗る（施工写真）。木ルーバーは黄味を抑えた落ち着いた茶（ウリンや塗装のアコヤ）
@@ -541,6 +541,7 @@ export class MaterialRegistry {
     set('x.carLamp', color('#c9ced2', 0.15, 0.3));
     set('x.carTail', color('#6a1512', 0.25, 0.1));
     set('x.steel', color('#9a9c9e', 0.35, 0.8));
+    applyThinLineFade(this.get('ext.drip'), 0.02, wall.color);
     for (const k of GROUND_MIX_KEYS) applyGroundMix(this.get(k));
     set('x.steelDark', color('#2b2d30', 0.55, 0.4));
     set('x.shed', color('#8d9094', 0.6, 0.3));

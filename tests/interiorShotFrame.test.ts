@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { frameStats, frameStatsUnless, rateFrame, frameSubjects, furnClass, withBoxes, shotCost, resetShotCost, sureFailLimits, thinWindowShare, isBlankWallKey, type FrameBox, type FrameGoal, type FrameScene, type FrameStats, type RayFn } from '../src/scene/shotFrame';
-import { boxInFrame, interiorShots, furnitureOutsideRoom, heroScore, pickLivingPair, tatamiOf, SECOND_MID_MIN, type LivingCand, type ShotPickProbe } from '../src/scene/shots';
+import { boxInFrame, interiorShots, furnitureOutsideRoom, heroScore, foregroundPenalty, ensembleBonus, pickLivingPair, tatamiOf, SECOND_MID_MIN, type LivingCand, type ShotPickProbe } from '../src/scene/shots';
 import { keyedRay, shotRayParts } from '../src/scene/shotRay';
 import { buildBuilding } from '../src/scene/building';
 import { buildRoofs } from '../src/scene/roof';
@@ -834,6 +834,42 @@ describe('LDK の 1 枚目・2 枚目の選び方（pickLivingPair）', () => {
     const clean = cand(90, 9.8, { crop: 0.1, cut: 0.4 });
     expect(heroScore(clean)).toBeGreaterThan(heroScore(cropped));
     expect(pickLivingPair([cropped, clean], []).a).toBe(clean);
+  });
+
+  it('1 枚目・2 枚目: 手前の家具（背面収納・天板・食卓）が画面をふさぐ大写しより、一歩引いて主な家具が切れずに入る絵を選ぶ', () => {
+    // 家具のすぐ脇に立った大写し: 家具が大きく写るので点は高いが、下の縁から続く手前の家具が画面の 14% を占める
+    const closeUp = cand(0, 11.1, { fit: 0.23, wood: 0.07, seat: 0, furnW: 0.27, furnDist: 2.7, crop: 0.14, cut: 0.2, mid: 0.44 });
+    // 一歩引いた絵: キッチン・食卓・ソファが 3 つとも入り、どれも縁で切れない（家具は小さく写るので点は低い）
+    const wide = cand(90, 9.0, { fit: 0.06, wood: 0.1, seat: 0.06, furnW: 0.15, furnDist: 4.4, crop: 0.02, cut: 0, mid: 0.3 });
+    expect(heroScore(wide)).toBeGreaterThan(heroScore(closeUp));
+    expect(pickLivingPair([closeUp, wide], []).a).toBe(wide);
+    // 2 枚目も同じ: 1 枚目と向きの違う候補のうち、手前が食卓で埋まる絵（crop 15%・下の縁の半分が家具）より、切れない絵
+    const first = cand(0, 12, { crop: 0.03 });
+    const tableBack = cand(180, 10.6, { wood: 0.17, seat: 0.05, crop: 0.15, cut: 0.53, furnDist: 2.6 });
+    const clear = cand(120, 9.6, { wood: 0.12, seat: 0.06, fit: 0.05, crop: 0.04, cut: 0.1, furnDist: 3.6 });
+    expect(pickLivingPair([first, tableBack, clear], []).b).toBe(clear);
+    // 手前に低い家具が少し入るだけ（6% まで）なら引かない: 御社の構図
+    expect(foregroundPenalty(good({ crop: 0.06, cut: 0.3 }))).toBe(0);
+    expect(foregroundPenalty(good({ crop: 0.14 }))).toBeGreaterThan(1.5);
+    // 3 つのうちどれかが欠けると「そろって写る」分は付かない
+    expect(ensembleBonus(good({ fit: 0.06, wood: 0.1, seat: 0.06, furnDist: 2 }))).toBeCloseTo(1.2, 5);
+    expect(ensembleBonus(good({ fit: 0.06, wood: 0.1, seat: 0, furnDist: 2 }))).toBe(0);
+  });
+
+  it('__NO_LDK_FOREGROUND_CLEAR で切ると、以前の選び方（点の高い大写しを選ぶ）に戻る', () => {
+    const g = globalThis as { __NO_LDK_FOREGROUND_CLEAR?: boolean };
+    const closeUp = cand(0, 11.1, { fit: 0.23, wood: 0.07, seat: 0, furnW: 0.27, furnDist: 2.7, crop: 0.14, cut: 0.2, mid: 0.44 });
+    const wide = cand(90, 9.0, { fit: 0.06, wood: 0.1, seat: 0.06, furnW: 0.15, furnDist: 4.4, crop: 0.02, cut: 0, mid: 0.3 });
+    const first = cand(0, 12, { crop: 0.03 });
+    const tableBack = cand(180, 10.6, { wood: 0.17, seat: 0.05, crop: 0.15, cut: 0.53, furnDist: 2.6 });
+    const clear = cand(120, 9.6, { wood: 0.12, seat: 0.06, fit: 0.05, crop: 0.04, cut: 0.1, furnDist: 3.6 });
+    g.__NO_LDK_FOREGROUND_CLEAR = true;
+    try {
+      expect(pickLivingPair([closeUp, wide], []).a).toBe(closeUp);
+      expect(pickLivingPair([first, tableBack, clear], []).b).toBe(tableBack);
+    } finally {
+      delete g.__NO_LDK_FOREGROUND_CLEAR;
+    }
   });
 
   it('1 枚目: 窓の外とソファ・食卓がそろって写る絵を、キッチンと食卓だけの絵より優先する。真ん中に主役がある方が良い', () => {

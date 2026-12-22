@@ -187,3 +187,19 @@ export function planLookClean(): boolean {
 export function planTextLabels(): boolean {
   return !(globalThis as { __NO_PLAN3D_TEXT_LABELS?: boolean }).__NO_PLAN3D_TEXT_LABELS;
 }
+
+/**
+ * 輪切り模型の方位の印を置く角を選ぶ。印は建物の箱の 4 つの角の外に置ける。
+ * いまの角が画面にすっぽり入っていればそのまま（カメラを回すたびに印が飛び回らない）。入っていなければ、すっぽり入る角のうち
+ * 画面のいちばん下（手前。壁の陰にならない）の角へ移す。どの角も入らなければ出さない（-1）。画面の縁で半分に切れた印は出さない
+ * @param ndc 4 つの角の、画面上の位置（-1〜1。z > 1 はカメラの後ろ）
+ * __NO_NORTH_MARK_IN_FRAME を立てると、いつも最初の角（以前の置き方）
+ */
+export function pickNorthCorner(ndc: { x: number; y: number; z: number }[], current: number, marginX = 0.1, marginY = 0.16): number {
+  if ((globalThis as { __NO_NORTH_MARK_IN_FRAME?: boolean }).__NO_NORTH_MARK_IN_FRAME) return 0;
+  const inside = (q: { x: number; y: number; z: number } | undefined) => !!q && q.z < 1 && Math.abs(q.x) < 1 - marginX && Math.abs(q.y) < 1 - marginY;
+  if (inside(ndc[current])) return current;
+  let best = -1;
+  for (let i = 0; i < ndc.length; i++) if (inside(ndc[i]) && (best < 0 || ndc[i].y < ndc[best].y)) best = i;
+  return best;
+}

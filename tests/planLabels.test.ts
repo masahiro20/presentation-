@@ -3,7 +3,7 @@
 //  - 重なる文字は、広い部屋を優先して残す
 // 以前は、白い札が水まわりの小さな部屋より大きく、部屋の中・階段・家具を隠していた
 import { describe, expect, it } from 'vitest';
-import { layoutPlanLabels, planLabelSpecs, planLookClean, planTextLabels, roomSpanAt, wrapRoomName, PLAN_LABEL_MIN_SCALE, type PlanLabelItem } from '../src/scene/planLabels';
+import { layoutPlanLabels, pickNorthCorner, planLabelSpecs, planLookClean, planTextLabels, roomSpanAt, wrapRoomName, PLAN_LABEL_MIN_SCALE, type PlanLabelItem } from '../src/scene/planLabels';
 import { finishAmounts } from '../src/scene/photoFinish';
 
 const variants = [
@@ -117,6 +117,30 @@ describe('3D 間取り図は図面のように澄んだ絵（白いかすみ・�
       expect(planTextLabels()).toBe(false);
     } finally {
       delete g.__NO_PLAN3D_TEXT_LABELS;
+    }
+  });
+});
+
+describe('輪切り模型の方位の印を置く角', () => {
+  const at = (x: number, y: number, z = 0.5) => ({ x, y, z });
+  it('いまの角が画面にすっぽり入っていれば動かさない', () => {
+    expect(pickNorthCorner([at(0.5, 0.2), at(0.1, -0.5), at(-0.4, 0), at(0, 0.6)], 0)).toBe(0);
+    expect(pickNorthCorner([at(0.5, 0.2), at(0.1, -0.5), at(-0.4, 0), at(0, 0.6)], 3)).toBe(3);
+  });
+  it('いまの角が画面の縁に掛かる・外なら、すっぽり入る角のうち画面のいちばん下（手前）の角へ', () => {
+    expect(pickNorthCorner([at(0.2, -0.95), at(0.6, -0.3), at(-0.5, -0.6), at(0, 0.5)], 0)).toBe(2);
+    expect(pickNorthCorner([at(1.4, 0), at(0.6, 0.3), at(0.2, 2, 1.2), at(0, 0.5)], 0)).toBe(1);
+  });
+  it('どの角も入らなければ出さない（縁で半分に切れた印を出さない）', () => {
+    expect(pickNorthCorner([at(0.2, -0.95), at(1.2, 0), at(-1.3, 0), at(0, 0.97)], 0)).toBe(-1);
+  });
+  it('__NO_NORTH_MARK_IN_FRAME で切ると、いつも最初の角', () => {
+    const g = globalThis as { __NO_NORTH_MARK_IN_FRAME?: boolean };
+    g.__NO_NORTH_MARK_IN_FRAME = true;
+    try {
+      expect(pickNorthCorner([at(0.2, -0.95), at(0.6, -0.3), at(-0.5, -0.6), at(0, 0.5)], 0)).toBe(0);
+    } finally {
+      delete g.__NO_NORTH_MARK_IN_FRAME;
     }
   });
 });

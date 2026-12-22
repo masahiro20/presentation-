@@ -40,7 +40,7 @@ import { roomProbeUniforms } from './roomProbe';
 import { pointInPolygon } from '../core/geometry';
 import { roomsUnderSky } from '../core/courtyard';
 import { labelNotes, noteKind } from '../core/planNotes';
-import { layoutPlanLabels, measurePlanLabel, planLabelCanvas, planLabelSpecs, planLookClean, planTextLabels, roomSpanAt, PLAN_LABEL_UNIT, type PlanLabelItem, type PlanLabelSpec } from './planLabels';
+import { layoutPlanLabels, pickNorthCorner, measurePlanLabel, planLabelCanvas, planLabelSpecs, planLookClean, planTextLabels, roomSpanAt, PLAN_LABEL_UNIT, type PlanLabelItem, type PlanLabelSpec } from './planLabels';
 import { makeNeutralEnvTexture, makeSkyTexture } from './sky';
 import { exteriorById, interiorById, type DesignOptions, type ExteriorStyle } from '../styles/presets';
 import { exteriorFor, interiorFor, stairBuildOf, stairStringerOf, woodTrimOf } from '../coordinate/catalog';
@@ -373,6 +373,7 @@ export class Viewer {
   private camMoved() {
     this.cullTown();
     this.syncDayLights();
+    this.placeNorthMarker();
     this.declutterLabels();
     this._dirty = true;
     this.lastMove = performance.now();
@@ -3527,8 +3528,7 @@ export class Viewer {
     }
     // 図面のように澄んだ絵に: 方位の印（リングと円盤。N の文字は札と一緒に消えて、灰色の円盤だけが建物の外に残っていた）を出さず、
     // 光のにじみ・周辺減光を掛けない（白い台の上では全体が白くかすむ）
-    const nm = this.groups.cut.getObjectByName('north-marker');
-    if (nm) nm.visible = !this.planFlat();
+    this.placeNorthMarker();
     this.tintPlanRoof();
     this.bloom.enabled = this.screenFinish && !this.lowPower && !this.planFlat();
     (this.grade.uniforms as Record<string, { value: number }>).vignette.value = this.planFlat() ? 0 : this.look.vignette;
@@ -4016,7 +4016,8 @@ export class Viewer {
   setRoomLabels(on: boolean) {
     this.roomLabels = on;
     this.groups.cut.traverse((o) => {
-      if (o.userData.roomLabel) o.visible = o.userData.note ? this.noteShown(o) : on;
+      // 方位の印の N は札ではない（札を消しても、印と一緒に残す。N だけ消えると、灰色の円盤だけが残って何の印か分からない）
+      if (o.userData.roomLabel && !o.userData.northTag) o.visible = o.userData.note ? this.noteShown(o) : on;
     });
     this.declutterLabels();
     this.dirty = true;
@@ -4046,7 +4047,7 @@ export class Viewer {
     if (!this.roomLabels) return;
     const labels: THREE.Sprite[] = [];
     this.groups.cut.traverse((o) => {
-      if (o.userData.roomLabel) labels.push(o as THREE.Sprite);
+      if (o.userData.roomLabel && !o.userData.northTag) labels.push(o as THREE.Sprite);
     });
     if (!labels.length) return;
     const W = this.renderer.domElement.clientWidth || 1;
@@ -4086,6 +4087,26 @@ export class Viewer {
       const hit = placed.some((q) => r.x0 < q.x1 && r.x1 > q.x0 && r.y0 < q.y1 && r.y1 > q.y0);
       sp.visible = !hit;
       if (!hit) placed.push(r);
+    }
+  }
+
+  /** 輪切り模型の方位の印を、画面にすっぽり入る角へ置く（どの角も入らなければ出さない。縁で半分に切れた印を出さない） */
+  private placeNorthMarker() {
+    const nm = this.groups.cut.visible ? this.groups.cut.getObjectByName('north-marker') : undefined;
+    const corners = nm?.userData.corners as THREE.Vector3[] | undefined;
+    if (!nm || !corners) return;
+    if (this.planFlat()) {
+      nm.visible = false;
+      return;
+    }
+    this.camera.updateMatrixWorld();
+    const pick = pickNorthCorner(corners.map((c) => c.clone().project(this.camera)), nm.userData.corner as number);
+    nm.visible = pick >= 0;
+    if (pick >= 0 && pick !== nm.userData.corner) {
+      nm.userData.corner = pick;
+      nm.position.copy(corners[pick]);
+      nm.updateMatrixWorld(true);
+      this.dirty = true;
     }
   }
 
@@ -4258,8 +4279,8 @@ export class Viewer {
         // 方位（真北）の印を敷地の角に置く（輪切りのみ。断面では壁越しに見えて邪魔になる）
         if (f) {
           const nm = northMarker(this.state!.meta.bbox, model.northAngleDeg, resolve);
-          nm.visible = !this.planFlat();
           this.groups.cut.add(nm);
+          this.placeNorthMarker();
         }
         if (this.design.furniture) {
           setKitchenFinish({ dark: isDarkColor(interiorFor(this.design).furniture.cabinet.color) });
@@ -4587,7 +4608,16 @@ function northMarker(bbox: THREE.Box3, northAngleDeg: number, resolve: (k: strin
   const na = (northAngleDeg * Math.PI) / 180;
   const nv = new THREE.Vector3(Math.sin(na), 0, -Math.cos(na));
   const pv = new THREE.Vector3(-nv.z, 0, nv.x);
-  const base = new THREE.Vector3(bbox.max.x + 1.6, 0.03, bbox.min.z - 1.0);
+  // 形は原点のまわりに作り、置く角へ group ごと動かす（Viewer.placeNorthMarker が、画面に入る角へ移す）
+  const base = new THREE.Vector3(0, 0.03, 0);
+  g.userData.corners = [
+    new THREE.Vector3(bbox.max.x + 1.6, 0, bbox.min.z - 1.0),
+    new THREE.Vector3(bbox.max.x + 1.6, 0, bbox.max.z + 1.0),
+    new THREE.Vector3(bbox.min.x - 1.6, 0, bbox.max.z + 1.0),
+    new THREE.Vector3(bbox.min.x - 1.6, 0, bbox.min.z - 1.0),
+  ];
+  g.userData.corner = 0;
+  g.position.copy(g.userData.corners[0]);
   const mb = new MeshBuilder();
   const up = new THREE.Vector3(0, 1, 0);
   const tip = base.clone().addScaledVector(nv, 0.9);
@@ -4602,6 +4632,7 @@ function northMarker(bbox: THREE.Box3, northAngleDeg: number, resolve: (k: strin
   g.add(mb.build(resolve, { name: 'north', castShadow: false }));
   const sp = tagSprite('N', '', 0.55);
   if (sp) {
+    sp.userData.northTag = true;
     sp.position.copy(tip).addScaledVector(nv, 0.45).setY(0.3);
     g.add(sp);
   }

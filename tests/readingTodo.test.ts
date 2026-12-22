@@ -84,7 +84,7 @@ describe('直っているのに警告を残さない', () => {
 });
 
 describe('一覧', () => {
-  it('同じ階段の話は 1 件にまとまり、重い順。残りが 0 のときだけ「図面どおり」', async () => {
+  it('同じ階段の話は 1 件にまとまり、重い順。残りが 0 のときだけ「見つかっていません」', async () => {
     const m = await load();
     const s = m.floors[0].stairs[0];
     s.maxY = s.minY + 700;
@@ -93,7 +93,7 @@ describe('一覧', () => {
     expect(r.todos[0].sev).toBe('fix');
     expect(r.todos[0].rects?.length).toBeGreaterThan(0);
     expect(todoHeadline(r)).toMatch(/直す所が/);
-    expect(todoHeadline({ score: r.score, todos: [] })).toBe('図面どおりに読めています');
+    expect(todoHeadline({ score: r.score, todos: [] })).toMatch(/見つかっていません/);
   });
   it('読み取りのメモ: 部屋と寸法だけ違う同じ文は 1 行にまとめ、確かめるものを先に', () => {
     const n = groupNotes([

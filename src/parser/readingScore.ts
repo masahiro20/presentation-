@@ -55,6 +55,13 @@ export interface ReadingScore {
 
 /** 読み取りミスの疑いとして点数に入れる木造チェックの項目（設計の注意は入れない） */
 const WALL_IDS = /^(stub|dup|merged|jog|narrow|ub|wc|door|offgrid)-\d/;
+const SHORT_DETAIL: [RegExp, string][] = [
+  [/^narrow-/, '壁が図面とずれていて狭くなっていないか見てください。図面でもこの幅なら「図面どおり」を押してください'],
+  [/^nowin-/, '図面に窓があれば、方眼の「窓」で置いてください。図面にも窓が無ければ「図面どおり」を押してください'],
+  [/^jog-/, '外まわりの壁が図面とずれていないか見てください。図面でも出入りしていれば「図面どおり」を押してください'],
+  [/^offgrid-/, '壁の端が図面と同じ所で止まっているか見てください。腰壁や造作の壁なら、このままで合っています'],
+  [/^live-reach-/, '図面にある戸が抜けていないか見て、方眼でその壁に戸を置いてください'],
+];
 /** 重大な所が 1 つでも残っているときの点の上限 */
 export const BLOCKED_MAX = 70;
 /** 「図面どおり」と確認した所の記録（model.confirmed）のキー。見出しに数字が入っているので、直して数字が変われば、また出る */
@@ -346,6 +353,12 @@ function compute(model: BuildingModel, issues: WoodIssue[], legacy: boolean): Re
   // 同じ見出し（同じ部屋名の UB が 3 つなど）は 1 つに
   const seen = new Set<string>();
   const uniq = fixes.filter((f) => (seen.has(f.title) ? false : (seen.add(f.title), true)));
+  // 木造チェックの長い説明は、直す人向けの短い文に（設計の理屈は「設計で気をつける所」の側に残る）
+  if (!legacy)
+    for (const f of uniq) {
+      const short = f.issue && SHORT_DETAIL.find(([re]) => re.test(f.issue!.id));
+      if (short) f.detail = short[1];
+    }
   // 「図面どおり」と確認した所は一覧から外し、その分の点を戻す（どの項目の点かは part で決まる）
   const isOk = (f: ScoreFix) => !legacy && f.topic !== 'floor' && !!model.confirmed?.[okKey(f.key ?? f.title)];
   const settled = uniq.filter(isOk);

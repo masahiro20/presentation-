@@ -175,7 +175,7 @@ export function assessReadiness(model: BuildingModel, issues?: BuildIssue[]): Re
   let verdictLabel: string;
   const fixes = todo.todos.filter((t) => t.sev === 'fix').length;
   const checks = todo.todos.length - fixes;
-  const guess = highPending.length ? `図面に無くて推定した ${highPending.map((u) => u.label).join('・')}` : '';
+  const guess = highPending.length ? `図面に無いので推定した所（${highPending.map((u) => u.label).join('、')}）` : '';
   if (rs.grade === 'poor') {
     verdict = 'fix';
     verdictLabel = 'このままでは使えません。PDF の種類と縮尺を確かめて読み直すか、方眼で直してください';

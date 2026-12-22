@@ -67,7 +67,7 @@ export function readingTodo(model: BuildingModel, opts: { wood?: WoodIssue[]; bu
       list.push(t);
       return;
     }
-    same.also.push(t.title);
+    if (t.title !== same.title && !same.also.includes(t.title)) same.also.push(t.title);
     same.lost += t.lost;
     if (t.sev === 'fix') same.sev = 'fix';
     same.okKeys = same.okKeys && t.okKeys ? [...same.okKeys, ...t.okKeys] : undefined;
@@ -100,7 +100,7 @@ export function todoHeadline(r: Pick<ReadingTodoResult, 'score' | 'todos'>): str
   if (r.score.grade === 'poor' && r.score.score < 30) return '間取りがほとんど読めていません';
   if (fix) return `直す所が ${fix} 件あります${check ? `（ほかに見る所 ${check} 件）` : ''}`;
   if (check) return `だいたい読めています。見る所が ${check} 件あります`;
-  return '図面どおりに読めています';
+  return '図面と食い違う所は見つかっていません';
 }
 
 /**

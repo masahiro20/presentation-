@@ -24024,8 +24024,7 @@ function readLineSofas(segs, rooms, cands, existing, rounds, level) {
 			y: rd.y
 		});
 		if (!room || !(LIVING.includes(room.type) || room.type === "other" || room.type === "japanese")) continue;
-		const sofa = allSofas.find((s) => s.roomId === room.id && Math.hypot(s.cx - rd.x, s.cy - rd.y) <= 2600);
-		if (!sofa && !LIVING.includes(room.type)) continue;
+		if (!allSofas.find((s) => s.roomId === room.id && Math.hypot(s.cx - rd.x, s.cy - rd.y) <= 2600)) continue;
 		res.drop.push(it.id);
 		if (existing.some((o) => o.kind === "coffeeTable" && o.roomId === room.id && Math.hypot(o.x - rd.x, o.y - rd.y) < 700) || res.items.some((o) => o.kind === "coffeeTable" && o.roomId === room.id)) continue;
 		res.items.push({
@@ -24037,7 +24036,7 @@ function readLineSofas(segs, rooms, cands, existing, rounds, level) {
 			roomId: room.id,
 			w: +(rd.d / 1e3).toFixed(2)
 		});
-		res.trace.push(`${level}F ${room.name}: 実線の丸（直径 ${Math.round(rd.d)}）→ 丸いテーブル${sofa ? "（ソファのそば）" : ""}（鉢植えにしない）`);
+		res.trace.push(`${level}F ${room.name}: ソファのそばの実線の丸（直径 ${Math.round(rd.d)}）→ 丸いテーブル（鉢植えにしない）`);
 	}
 	if (!g.__NO_TILT_CHAIR && allSofas.length) for (const ch of findTiltedChairs(segs)) {
 		const room = roomAt({

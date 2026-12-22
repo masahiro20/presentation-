@@ -456,12 +456,13 @@ export function readLineSofas(
       const room = roomAt({ x: rd.x, y: rd.y });
       if (!room || !(LIVING.includes(room.type) || room.type === 'other' || room.type === 'japanese')) continue;
       const sofa = allSofas.find((s) => s.roomId === room.id && Math.hypot(s.cx - rd.x, s.cy - rd.y) <= 2600);
-      // 居間でもソファのそばでもない実線の丸は、鉢かテーブルか決め手が無いのでそのまま
-      if (!sofa && !LIVING.includes(room.type)) continue;
+      // ソファのそばでない実線の丸は、鉢かテーブルか決め手が無いのでそのまま
+      // （階段わきの丸に「ツリー」と引き出し線で書いた図面がある。居間の中というだけでは決めない）
+      if (!sofa) continue;
       res.drop.push(it.id);
       if (existing.some((o) => o.kind === 'coffeeTable' && o.roomId === room.id && Math.hypot(o.x - rd.x, o.y - rd.y) < 700) || res.items.some((o) => o.kind === 'coffeeTable' && o.roomId === room.id)) continue;
       res.items.push({ id: id(), kind: 'coffeeTable', x: Math.round(rd.x), y: Math.round(rd.y - 300), rot: 0, roomId: room.id, w: +(rd.d / 1000).toFixed(2) });
-      res.trace.push(`${level}F ${room.name}: 実線の丸（直径 ${Math.round(rd.d)}）→ 丸いテーブル${sofa ? '（ソファのそば）' : ''}（鉢植えにしない）`);
+      res.trace.push(`${level}F ${room.name}: ソファのそばの実線の丸（直径 ${Math.round(rd.d)}）→ 丸いテーブル（鉢植えにしない）`);
     }
   }
   // --- 45° に振った 1 人掛け（ソファのある部屋だけ）---

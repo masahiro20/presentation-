@@ -110,6 +110,13 @@ describe('ソファのそばの丸・斜めの椅子・正面の板', () => {
     expect(Math.hypot(t.x - 3200, t.y + 300 - 2700)).toBeLessThan(5);
   });
 
+  it('ソファから離れた実線の丸（3m 先の階段わき など）は鉢植えのまま', () => {
+    const far: FurnitureItem = { ...plant, x: 3200 + 3400, y: 2700 + 2600 };
+    const r = readLineSofas(lSofa(), [{ ...ldk, polygon: [{ x: 0, y: 0 }, { x: 9100, y: 0 }, { x: 9100, y: 7280 }, { x: 0, y: 7280 }] }], [], [far], [{ x: far.x, y: far.y, d: 900 }], 1);
+    expect(r.drop).toHaveLength(0);
+    expect(r.items.filter((i) => i.kind === 'coffeeTable')).toHaveLength(0);
+  });
+
   it('規則を切ると鉢植えのまま', () => {
     g.__NO_ROUND_TABLE = true;
     const r = readLineSofas(lSofa(), [ldk], [], [plant], rounds, 1);

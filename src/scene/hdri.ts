@@ -75,7 +75,8 @@ export const smallMoon = () => !(globalThis as { __NO_SMALL_MOON?: boolean }).__
  * @param deg 月の中心からの角度
  */
 export function moonGlow(k: number, deg: number): number {
-  if (deg >= 40) return k;
+  // 星は、粗い写しを拡大すると大きな粒に見えるので、明るさを抑える
+  if (deg >= 40) return k <= 1.6 ? k : 1.6 + (k - 1.6) * 0.35;
   if (deg < 0.45) return 40;
   const halo = Math.min(k, 1 + 1.6 * Math.exp(-deg / 7));
   const w = Math.min(1, (40 - deg) / 12);
@@ -227,9 +228,9 @@ export function hdriScreenTexture(h: Hdri, mode: SkyMode = 'day'): THREE.DataTex
         const lat = ((Math.floor(i / img.width) + 0.5) / img.height - 0.5) * Math.PI;
         const a = (((i % img.width) + 0.5) / img.width - 0.5) * Math.PI * 2;
         const dot = (Math.cos(a) * mx + Math.sin(a) * mz) * Math.cos(lat) + Math.sin(lat) * my;
-        if (dot > 0.766) {
-          const deg = (Math.acos(Math.min(1, dot)) * 180) / Math.PI;
-          const l0 = Math.max(1e-6, 0.2126 * r + 0.7152 * g + 0.0722 * b);
+        const l0 = Math.max(1e-6, 0.2126 * r + 0.7152 * g + 0.0722 * b);
+        if (dot > 0.766 || l0 > 1.6 * med) {
+          const deg = dot > 0.766 ? (Math.acos(Math.min(1, dot)) * 180) / Math.PI : 90;
           const f = (moonGlow(l0 / med, deg) * med) / l0;
           r *= f;
           g *= f;

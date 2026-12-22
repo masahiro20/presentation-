@@ -325,17 +325,21 @@ export function compassOf(dir: THREE.Vector3, northAngleDeg: number): string {
   return COMPASS[best];
 }
 
-/** 朝日（東〜南東・仰角 24°）のうち、見えている面によく当たる向きと、その当たり方（0〜1） */
-function morningSun(dir: THREE.Vector3, northAngleDeg: number): { sun: THREE.Vector3; lit: number } {
-  let best = { sun: sunDirectionWorld(110, 24, northAngleDeg), lit: -1 };
+/** 朝日（東〜南東・仰角 24°）のうち、見えている面によく当たる向き。lit = 当たり方（0〜1）、look = 朝らしく見えるか（斜めから当たるほど・陰の面も写るほど高い） */
+function morningSun(dir: THREE.Vector3, northAngleDeg: number): { sun: THREE.Vector3; lit: number; look: number } {
+  let best = { sun: sunDirectionWorld(110, 24, northAngleDeg), lit: -1, look: -1 };
   const faces = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1)].filter((n) => n.dot(dir) > 0.12);
   const all = faces.reduce((s, n) => s + n.dot(dir), 0) || 1;
-  for (const az of [100, 110, 120, 130]) {
+  for (const az of [95, 105, 115, 125, 135]) {
     const sun = sunDirectionWorld(az, 24, northAngleDeg);
     const lit = faces.reduce((s, n) => s + n.dot(dir) * Math.min(1, Math.max(0, n.dot(sun) - 0.1) / 0.45), 0) / all;
-    // カメラの真後ろからの光は、影が建物に隠れて平らに見える
-    const side = 1 - 0.35 * Math.max(0, sun.clone().setY(0).normalize().dot(dir) - 0.75) * 4;
-    if (lit * side > best.lit) best = { sun, lit: lit * side };
+    // カメラの後ろからの光は、影が建物に隠れて平らに見える。横から当てる
+    const side = 1 - 1.1 * Math.max(0, sun.clone().setY(0).normalize().dot(dir) - 0.45);
+    // 日の当たる面と陰の面が両方写ると、形が立つ
+    const shade = Math.min(1, faces.reduce((s, n) => s + (n.dot(sun) < 0.1 ? n.dot(dir) : 0), 0) / all / 0.3);
+    const look = lit * side + 0.3 * shade;
+    if (lit >= 0.5 && (best.lit < 0.5 || look > best.look)) best = { sun, lit, look };
+    else if (best.lit < 0.5 && lit > best.lit) best = { sun, lit, look };
   }
   return best;
 }
@@ -418,8 +422,8 @@ export function pickExterior(f: ExteriorFacts, road: THREE.Vector3, ent: Buildin
   if (low) add('ext-low', low, '外観パース（見上げ）', '低い目線から見上げた外観。壁の面と空の広がりが際立ちます。');
   // 朝: 見えている面に朝日が当たる向きだけ（北向きの面ばかりの向きからは、朝の光は写らない）
   const am = new Map(cands.map((c) => [c, morningSun(c.dir, f.northAngleDeg)]));
-  const morning = best((c) => am.get(c)!.lit >= 0.55 && c.pose.clear > 0.6 && win(c) > 0.25, (c) => am.get(c)!.lit + win(c) + 0.4 * entSee(c) + 0.2 * c.road - bad(c), EXT_APART, 1);
-  if (morning) add('ext-morning', morning, '朝のパース', '朝の光が横から差し込む外観。長い影が、塗り壁の質感を引き立てます。', am.get(morning)!.sun);
+  const morning = best((c) => am.get(c)!.lit >= 0.5 && c.pose.clear > 0.6 && win(c) > 0.25, (c) => 1.3 * am.get(c)!.look + win(c) + 0.4 * entSee(c) + 0.2 * c.road - bad(c), EXT_APART, 1);
+  if (morning) add('ext-morning', morning, '朝のパース', '朝の光が差し込む外観。低い日差しが、壁の表情を引き立てます。', am.get(morning)!.sun);
   // 夕景・夜景: 灯りのともる窓と玄関がよく見える向き
   const evening = best((c) => c.road > 0 && c.pose.clear > 0.5 && (glass(c) >= 0.25 || entSee(c) >= 0.5), (c) => 1.1 * glass(c) + 0.7 * entSee(c) + 0.3 * c.road - bad(c), EXT_APART, 1, 0.45) ?? front;
   add('ext-evening', evening, '夕景パース', evening.see.windows >= 0.01 ? '夕暮れどき、室内の灯りがともる外観。帰宅したくなる佇まいです。' : '夕暮れどきの外観。やわらかい空の色に、建物の形が浮かびます。');

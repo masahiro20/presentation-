@@ -1,5 +1,5 @@
 import { applyBuildFixes, buildCheck, type BuildIssue } from '../../core/buildCheck';
-import { clearBasement, floorName, groundFloorOf, hasBasement, isBasementLevel, markBasement, settleBasement } from '../../core/basement';
+import { clearBasement, floorCountLabel, storeysLabel, floorName, groundFloorOf, hasBasement, isBasementLevel, markBasement, settleBasement } from '../../core/basement';
 import { h, clear, toast, progressModal, section, field, segmented, fold, download, modal } from '../dom';
 import { FEATURES } from '../features';
 import { focusChips, focusNotes, onFocusChange, openFocusDialog, pendingMemoIntents } from '../focusNotes';
@@ -84,8 +84,8 @@ async function loadPdf(ctx: StepCtx, data: Uint8Array, name: string, scaleDenomi
       if (kind === 'pdf' && state.model) {
         const elev = await readElevationPdfInBrowser(data.slice()).catch(() => null);
         if (elev) {
-          applyElevationToModel(elev);
-          toast(`${name} は立面図として読み、高さを反映しました（${describeElevationHeights(elev)}）`, 'ok', 9000);
+          const applied = applyElevationToModel(elev);
+          toast(`${name} は立面図として読み、高さを反映しました（${applied}）`, 'ok', 9000);
           ctx.app.go('import');
           return;
         }
@@ -112,7 +112,7 @@ async function loadPdf(ctx: StepCtx, data: Uint8Array, name: string, scaleDenomi
     state.pdfName = name;
     lastPdf = { data, name, kind, moduleMode, drawing };
     emit('model');
-    toast(`${model.floors.length}階分・${rooms}室を認識しました`, 'ok');
+    toast(`${floorCountLabel(model)}分・${rooms}室を認識しました`, 'ok');
     ctx.app.go('import');
   } catch (e) {
     console.error(e);
@@ -301,7 +301,7 @@ function askFloorShift(shifts: { level: number; dx: number; dy: number; evidence
 export function heightsSourceLabel(model: BuildingModel): string {
   const hs = model.heights;
   if (hs) {
-    const d = describeElevationHeights({ storyHeights: hs.storyHeights ?? [], floor1: hs.floor1, maxHeight: hs.maxHeight, maxEave: hs.maxEave, roofPitch: hs.roofPitch });
+    const d = describeElevationHeights({ storyHeights: hs.storyHeights ?? [], floor1: hs.floor1, maxHeight: hs.maxHeight, maxEave: hs.maxEave, roofPitch: hs.roofPitch, basementHeight: hs.basementHeight }, hs.source === 'elevation' && model.floors.some((f) => isBasementLevel(f.level) && f.height === hs.basementHeight));
     return `${hs.source === 'elevation' ? '立面図の寸法' : '設計の 3D データ'}${d ? `（${d}）` : ''}`;
   }
   const f1 = groundFloorOf(model);
@@ -562,7 +562,7 @@ function revisionFold(model: BuildingModel): HTMLElement | null {
   const changes = diffPlans(prev, planSummary(model, state.pdfName ?? '今回', grand));
   const body = h('div', { class: 'check-rows diff' });
   if (!changes.length) body.appendChild(h('p', { class: 'hint', style: 'margin:6px 12px' }, '部屋・帖数・窓・階段・延床に変わりはありません。'));
-  for (const c of changes) body.appendChild(h('div', { class: `check-row long ${c.delta != null && c.delta < 0 ? 'info' : 'ok'}` }, h('span', { class: 'ic' }, c.kind === 'cost' ? '￥' : c.delta == null ? '・' : c.delta > 0 ? '＋' : '－'), h('span', { class: 'lb' }, c.kind === 'cost' ? '概算' : c.kind === 'area' ? '延床' : `${c.level ?? ''}階`), h('span', { class: 'dt' }, c.text.replace(/^\d階\s?/, ''))));
+  for (const c of changes) body.appendChild(h('div', { class: `check-row long ${c.delta != null && c.delta < 0 ? 'info' : 'ok'}` }, h('span', { class: 'ic' }, c.kind === 'cost' ? '￥' : c.delta == null ? '・' : c.delta > 0 ? '＋' : '－'), h('span', { class: 'lb' }, c.kind === 'cost' ? '概算' : c.kind === 'area' ? '延床' : c.level != null ? floorName(c.level) : '階'), h('span', { class: 'dt' }, c.text.replace(/^(地下)?\d階\s?/, ''))));
   const el = fold(`前回からの変更（${prev.name.replace(/\.pdf$/i, '')} → 今回）`, { open: changes.length > 0, meta: changes.length ? `${changes.length} 件` : '変更なし' }, h('p', { class: 'hint', style: 'margin:0 0 4px' }, '読み直す前のプランと比べた変更です。資料の「前回からの変更」のページと議事録に同じ内容が入ります。'), body, h('div', { class: 'btn-row' }, h('button', { class: 'btn xs ghost', onclick: () => { state.revisions = []; el.remove(); } }, '比較をやめる')));
   return el;
 }
@@ -1139,7 +1139,7 @@ function renderResult(ctx: StepCtx) {
     const area = floorAreaSummary(model);
     clear(summary);
     summary.append(
-      h('b', null, `${model.floors.length}階・${rooms}部屋・窓とドア ${openings}`),
+      h('b', null, `${floorCountLabel(model)}・${rooms}部屋・窓とドア ${openings}`),
       h('span', null, `${totalAreaLine(area)}／縮尺 ${scaleLabel}／${moduleLabel(model).replace(/（.*$/, '')}`),
     );
     clear(checkHost);
@@ -1562,7 +1562,7 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
           primary: true,
           onClick: () => {
             if (!removeFloor(model, level)) return;
-            toast(`${floorName(level)}を消しました（${model.floors.length} 階建て）`, 'ok');
+            toast(`${floorName(level)}を消しました（${storeysLabel(model, ' ')}）`, 'ok');
             onFix();
           },
         },

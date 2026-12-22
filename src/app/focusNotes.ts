@@ -5,6 +5,7 @@
  * 入口は 3 つ: 読み込みの画面（PDF と一緒に）・3D の階段のパネル（選んだ階段に）・パースの仕上げ（カット集）。
  * 登録した指定は、階段のつくり・手すり・段数として 3D と図面に入り、仕上げの説明文と同梱の参考画像にもなる（core/focus.ts）。
  */
+import { floorName } from '../core/basement';
 import { clear, h, modal, segmented, toast } from './dom';
 import { beforeModelEmit, emit, on, state, uid } from './state';
 import {
@@ -263,7 +264,7 @@ export function openFocusDialog(opts: FocusDialogOpts = {}): void {
           'div',
           { class: 'focus-text' },
           h('div', { class: 'focus-note' }, `「${it.text}」`),
-          h('div', { class: 'focus-look' }, h('span', { class: 'focus-where' }, `${it.level} 階 ${FOCUS_PART_LABEL[it.part]}`), ` ${it.reading}`),
+          h('div', { class: 'focus-look' }, h('span', { class: 'focus-where' }, `${floorName(it.level)} ${FOCUS_PART_LABEL[it.part]}`), ` ${it.reading}`),
         ),
         h(
           'div',
@@ -437,8 +438,8 @@ export function openFocusDialog(opts: FocusDialogOpts = {}): void {
               },
             },
             h('option', { value: '', selected: draft.level == null }, 'すべての階段'),
-            ...levels.map((lv) => h('option', { value: String(lv), selected: draft.level === lv }, `${lv} 階から上がる階段`)),
-            ...(draft.level != null && !levels.includes(draft.level) ? [h('option', { value: String(draft.level), selected: true }, `${draft.level} 階から上がる階段`)] : []),
+            ...levels.map((lv) => h('option', { value: String(lv), selected: draft.level === lv }, `${floorName(lv)}から上がる階段`)),
+            ...(draft.level != null && !levels.includes(draft.level) ? [h('option', { value: String(draft.level), selected: true }, `${floorName(draft.level)}から上がる階段`)] : []),
           )
         : null;
       // 参考画像

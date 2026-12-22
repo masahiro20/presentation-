@@ -507,7 +507,7 @@ export const designStep: Step = {
         return {
           id: active?.id ?? uid('custom'),
           kind: cutLv != null ? 'cutaway' : sec ? 'section' : (active?.kind ?? 'exterior'),
-          title: active?.title ?? (cutLv != null ? `${cutLv}階 輪切り模型` : sec ? '断面パース' : 'パース'),
+          title: active?.title ?? (cutLv != null ? `${floorName(cutLv)} 輪切り模型` : sec ? '断面パース' : 'パース'),
           caption: active?.caption ?? '',
           view: cur,
           sunDir: null,

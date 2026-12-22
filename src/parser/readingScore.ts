@@ -8,7 +8,7 @@ import { woodCheck, type WoodIssue } from './woodCheck';
 import { basementIssueWords } from '../core/basement';
 import { stairCheck } from '../core/stairCheck';
 import { entranceDoorOf } from '../core/entrance';
-import { floorAreaOf } from '../core/floorArea';
+import { builtinGarageArea, floorAreaOf } from '../core/floorArea';
 import { overlay } from '../estimate/areas';
 import { isSpecialRoomName } from './labels';
 import { sharedEdges } from './tatamiCheck';
@@ -97,7 +97,14 @@ export function readingScore(model: BuildingModel, issuesIn?: WoodIssue[]): Read
   // 2. 面積表との照合（15）: 階ごとの床面積（±3% で満点、±8% で半分）
   {
     const table = model.report.areaTable ?? {};
-    const rows = floors.filter((f) => table[f.level] > 5).map((f) => ({ f, want: table[f.level], got: floorArea(f, floors) }));
+    // 地下の階の行は、車庫を床面積に入れた値（地下 1 階 55.48 = 車庫 49.69 ＋ 階段・玄関）のことがある。
+    // 入れた値・入れない値のうち面積表に近い方と比べる（core/floorArea.ts の表示と同じ決め方）
+    const gotOf = (f: Floor): number => {
+      const base = floorArea(f, floors);
+      const g = f.level < 1 ? builtinGarageArea(f) : 0;
+      return g > 0.5 && Math.abs(base + g - table[f.level]) < Math.abs(base - table[f.level]) ? base + g : base;
+    };
+    const rows = floors.filter((f) => table[f.level] > 5).map((f) => ({ f, want: table[f.level], got: gotOf(f) }));
     let got: number;
     let note: string;
     if (!rows.length) {

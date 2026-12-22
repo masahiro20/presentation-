@@ -8,6 +8,7 @@
  * 「社内の設計ルール帳」: 設計士・コーディネーターの経験則や「ここは御社ではこうする」を文章で貯め、毎回 AI 設計士に渡す。
  * AI の指摘に納得できないときは「ルールに加える」で書き足す → 次回から守る（文句がそのまま学習になる）。
  */
+import { floorName } from '../core/basement';
 import type { BuildingModel, Floor, Opening, Room } from '../core/types';
 import { ROOM_TYPE_LABEL } from '../core/types';
 import { pointInPolygon } from '../core/geometry';
@@ -74,7 +75,7 @@ function sidesOf(f: Floor, o: Opening): [string, string] | null {
 export function buildDigest(model: BuildingModel, issues: WoodIssue[] = []): string {
   const lines: string[] = [];
   for (const f of model.floors.slice().sort((a, b) => a.level - b.level)) {
-    lines.push(`【${f.level}階】`);
+    lines.push(`【${floorName(f.level)}】`);
     for (const r of f.rooms) {
       if (r.type === 'void' && r.area < 1) continue;
       const ops: string[] = [];

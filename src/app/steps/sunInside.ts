@@ -12,6 +12,7 @@
  * 3DS の形からその階の床と屋根を見分け（externalCut.ts）、床 + CUT_HEIGHT より上を表示から外す（影は落とし続ける）。
  * 何を見分けて何を外したか・見分けられなかったことは、案内の文で出す
  */
+import { floorName } from '../../core/basement';
 import * as THREE from 'three';
 import { h, toast } from '../dom';
 import type { Viewer } from '../../scene/viewer';
@@ -258,7 +259,7 @@ export function createSunInside(v: Viewer): SunInside {
       if (level !== p.floor.level) on(p.floor.level, false);
       const top = p.center.y + CUT_HEIGHT;
       v.flyTo({ pos: new THREE.Vector3(p.center.x, top + 9, p.center.z + 4.2), target: new THREE.Vector3(p.center.x, p.center.y, p.center.z + 0.9), fov: 45 });
-      toast(`${p.floor.level}階 ${p.room.name}：窓から入った日が床に落ちています（およそ ${p.area < 1 ? p.area.toFixed(1) : Math.round(p.area)} ㎡）`, 'ok', 4000);
+      toast(`${floorName(p.floor.level)} ${p.room.name}：窓から入った日が床に落ちています（およそ ${p.area < 1 ? p.area.toFixed(1) : Math.round(p.area)} ㎡）`, 'ok', 4000);
     } finally {
       disposeOccluder(occ);
       sy?.dispose();
@@ -268,7 +269,7 @@ export function createSunInside(v: Viewer): SunInside {
   const multi = floors().length > 1;
   const buttons: HTMLElement[] = [h('span', { style: 'align-self:center;margin:0 4px 0 8px;font-size:12.5px;color:#6b7079' }, '室内の日なた')];
   for (const f of floors()) {
-    const b = h('button', { class: 'btn', title: '屋根と上の階を見えなくして、室内の床に落ちる日なたを上から見ます（見えなくした屋根・壁も影は落とします）。もう一度押すと戻ります', onclick: () => (level === f.level ? off() : on(f.level)) }, multi ? `屋根を外す（${f.level}階）` : '屋根を外す') as HTMLButtonElement;
+    const b = h('button', { class: 'btn', title: '屋根と上の階を見えなくして、室内の床に落ちる日なたを上から見ます（見えなくした屋根・壁も影は落とします）。もう一度押すと戻ります', onclick: () => (level === f.level ? off() : on(f.level)) }, multi ? `屋根を外す（${floorName(f.level)}）` : '屋根を外す') as HTMLButtonElement;
     btns.set(f.level, b);
     buttons.push(b);
   }

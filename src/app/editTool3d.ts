@@ -4,6 +4,7 @@
  *  - シャッター: ガレージの外壁をクリックして、その壁いっぱいのシャッターを置く（もう一度クリックで外す）
  * 方眼の修正画面（planEditor）にも同じ道具がある。ここは「見ながら」用。
  */
+import { floorName } from '../core/basement';
 import * as THREE from 'three';
 import { h, clear, toast } from './dom';
 import { state } from './state';
@@ -211,7 +212,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     opSpot = null;
     canopySel = null;
     render();
-    toast(`${sr.f.level}階の${STAIR_SHORT[sr.st.kind]}を選びました（ドラッグで移動・R で 90° 回す）`, 'ok', 2500);
+    toast(`${floorName(sr.f.level)}の${STAIR_SHORT[sr.st.kind]}を選びました（ドラッグで移動・R で 90° 回す）`, 'ok', 2500);
   };
   /** 動かした・回した後: 階段の中を通る壁があれば知らせる */
   const afterStairEdit = (s: StairRef, msg: string) => {
@@ -431,7 +432,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     s.f.stairs = s.f.stairs.filter((x) => x.id !== s.st.id);
     for (const l of linked) l.f.stairs = l.f.stairs.filter((x) => x.id !== l.st.id);
     stairSel = null;
-    toast(`${s.f.level}階の${STAIR_SHORT[s.st.kind]}を消しました${linked.length ? `（${linked.map((l) => `${l.f.level}階`).join('・')}の同じ階段も）` : ''}`, 'ok', 3000);
+    toast(`${floorName(s.f.level)}の${STAIR_SHORT[s.st.kind]}を消しました${linked.length ? `（${linked.map((l) => `${floorName(l.f.level)}`).join('・')}の同じ階段も）` : ''}`, 'ok', 3000);
     commit();
   };
   window.addEventListener('keydown', onKey, true);
@@ -565,7 +566,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
       const dy = d.preview.minY - d.o.minY;
       placeStair(d.st, d.preview.minX, d.preview.minY);
       for (const l of d.linked) placeStair(l.st, l.st.minX + dx, l.st.minY + dy);
-      afterStairEdit(d, `階段を動かしました${d.linked.length ? `（${d.linked.map((l) => `${l.f.level}階`).join('・')}の同じ階段も）` : ''}`);
+      afterStairEdit(d, `階段を動かしました${d.linked.length ? `（${d.linked.map((l) => `${floorName(l.f.level)}`).join('・')}の同じ階段も）` : ''}`);
       return;
     }
     if (stairRot) {
@@ -788,7 +789,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     const p: RoofPatch = { id: `R${f.level}-${Date.now().toString(36)}`, level: f.level, at: { x: (rect.minX + rect.maxX) / 2, y: (rect.minY + rect.maxY) / 2 }, rect };
     (m.roofPatches ??= []).push(p);
     roofSel = { level: f.level, at: { ...p.at } };
-    toast(`${f.level}階に屋根を足しました（${((rect.maxX - rect.minX) / 1000).toFixed(1)} × ${((rect.maxY - rect.minY) / 1000).toFixed(1)} m）。右で掛け方・向き・勾配・高さを直せます`, 'ok', 3500);
+    toast(`${floorName(f.level)}に屋根を足しました（${((rect.maxX - rect.minX) / 1000).toFixed(1)} × ${((rect.maxY - rect.minY) / 1000).toFixed(1)} m）。右で掛け方・向き・勾配・高さを直せます`, 'ok', 3500);
     return true;
   };
   const selectMassAt = (p: { x: number; y: number }): RoofMass | null => {
@@ -873,7 +874,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
         }
       }
     }
-    toast(`${f.level}階に${exterior ? '外壁' : '間仕切り'}を足しました（${(L / 1000).toFixed(2)} m。部屋の区画は方眼の修正画面で作り直されます）`, 'ok', 3500);
+    toast(`${floorName(f.level)}に${exterior ? '外壁' : '間仕切り'}を足しました（${(L / 1000).toFixed(2)} m。部屋の区画は方眼の修正画面で作り直されます）`, 'ok', 3500);
     return true;
   };
 
@@ -956,7 +957,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
       const snap = snapWallPoint(f, { x: fp.x * 1000, y: fp.z * 1000 });
       if (!wallDraw.a || wallDraw.level !== f.level) {
         wallDraw = { on: true, level: f.level, a: snap.p };
-        toast(`${f.level}階 1 点目（${snap.joined ? '壁の端' : '格子'}）。次に 2 点目の床をクリック`, 'info', 2500);
+        toast(`${floorName(f.level)} 1 点目（${snap.joined ? '壁の端' : '格子'}）。次に 2 点目の床をクリック`, 'info', 2500);
         showWallDrawMark();
         render();
         return;
@@ -979,7 +980,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
       const snap = snapWallPoint(f, { x: fp.x * 1000, y: fp.z * 1000 });
       if (!roofDraw.a || roofDraw.level !== f.level) {
         roofDraw = { on: true, level: f.level, a: snap.p };
-        toast(`${f.level}階 屋根の 1 つ目の角（${snap.joined ? '壁の端' : '格子'}）。次に対角の角の床をクリック`, 'info', 2500);
+        toast(`${floorName(f.level)} 屋根の 1 つ目の角（${snap.joined ? '壁の端' : '格子'}）。次に対角の角の床をクリック`, 'info', 2500);
         showRoofDrawMark();
         render();
         return;
@@ -1215,10 +1216,10 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     }
     if (mode === 'ceiling') {
       const rs = roomsSelected();
-      const custom = m ? m.floors.flatMap((f) => f.rooms.filter((r) => r.ceilingHeight).map((r) => `${f.level}階 ${r.name} ${r.ceilingHeight}`)) : [];
+      const custom = m ? m.floors.flatMap((f) => f.rooms.filter((r) => r.ceilingHeight).map((r) => `${floorName(f.level)} ${r.name} ${r.ceilingHeight}`)) : [];
       panel.append(
         h('p', { class: 'hint', style: 'margin:0 0 6px' }, '部屋の床をクリックして選びます（複数可。もう一度で外す）。選んだ部屋だけの天井高・床の仕上げ・床の段差（小上がり・ダウンリビング）になります。吹抜を選ぶと落下防止の種類を選べます。'),
-        h('div', { class: 'furn-sel' }, rs.length ? rs.map(({ f, r }) => h('div', null, `${f.level}階 ${r.name || r.type}${r.ceilingHeight ? `（天井 ${r.ceilingHeight}）` : ''}${r.floorFinish ? `（床: ${FLOOR_FINISH_LABEL[r.floorFinish]}）` : ''}`)) : h('div', { class: 'hint' }, 'まだ選んでいません')),
+        h('div', { class: 'furn-sel' }, rs.length ? rs.map(({ f, r }) => h('div', null, `${floorName(f.level)} ${r.name || r.type}${r.ceilingHeight ? `（天井 ${r.ceilingHeight}）` : ''}${r.floorFinish ? `（床: ${FLOOR_FINISH_LABEL[r.floorFinish]}）` : ''}`)) : h('div', { class: 'hint' }, 'まだ選んでいません')),
         h('label', { class: 'field' }, h('span', { class: 'field-label' }, '天井高 (mm)'), h('input', { type: 'number', step: 50, min: 2000, max: 6000, value: ceilH, onchange: (e: Event) => (ceilH = +(e.target as HTMLInputElement).value || 3500) })),
         h('div', { class: 'btn-row' }, h('button', { class: 'btn sm primary', onclick: applyCeiling }, '選んだ部屋に適用'), ...(rs.some(({ r }) => r.ceilingHeight) ? [h('button', { class: 'btn sm ghost', onclick: resetCeiling }, '階の天井高に戻す')] : [])),
       );
@@ -1314,7 +1315,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
       panel.append(
         h('p', { class: 'hint', style: 'margin:0 0 6px' }, '階段の段をクリックして選びます。選んだ階段はドラッグで移動、回すハンドル（または R キー）で 90° ずつ回せます。上の階の同じ位置の階段（DN）も一緒に動きます。'),
         all.length
-          ? h('div', { class: 'btn-row' }, ...all.map(({ f, st }) => h('button', { class: 'btn sm', onclick: () => selectStair({ f, st }) }, `${f.level}階 ${STAIR_SHORT[st.kind]}`)))
+          ? h('div', { class: 'btn-row' }, ...all.map(({ f, st }) => h('button', { class: 'btn sm', onclick: () => selectStair({ f, st }) }, `${floorName(f.level)} ${STAIR_SHORT[st.kind]}`)))
           : h('p', { class: 'hint' }, '上の階へ上る階段がありません（方眼の「階段」で描けます）'),
       );
       return;
@@ -1326,7 +1327,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     const num = (label: string, get: () => number, set: (val: number) => void) =>
       h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), h('input', { type: 'number', step: 5, value: Math.round(get()), onchange: (e: Event) => { const val = Number((e.target as HTMLInputElement).value); if (val > 0) set(val); } }));
     panel.append(
-      h('div', { class: 'furn-sel' }, h('div', null, h('b', null, `${f.level}階 ${STAIR_SHORT[st.kind]}`), `（${w.toLocaleString()} × ${d.toLocaleString()}・昇り口: ${STAIR_ENTRY_LABEL[st.entry]}）`), linked.length ? h('div', { class: 'hint', style: 'margin:2px 0 0' }, `${linked.map((l) => `${l.f.level}階`).join('・')}の同じ位置の階段（${linked[0].st.goesUp ? 'UP' : 'DN'}）も一緒に動きます`) : null),
+      h('div', { class: 'furn-sel' }, h('div', null, h('b', null, `${floorName(f.level)} ${STAIR_SHORT[st.kind]}`), `（${w.toLocaleString()} × ${d.toLocaleString()}・昇り口: ${STAIR_ENTRY_LABEL[st.entry]}）`), linked.length ? h('div', { class: 'hint', style: 'margin:2px 0 0' }, `${linked.map((l) => `${floorName(l.f.level)}`).join('・')}の同じ位置の階段（${linked[0].st.goesUp ? 'UP' : 'DN'}）も一緒に動きます`) : null),
       h('div', { class: 'field-label', style: 'margin-top:6px' }, '向き'),
       h(
         'div',
@@ -1415,7 +1416,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
             segButtons(
               STAIR_STRINGERS.map((k) => ({ v: k, label: STAIR_STRINGER_LABEL[k] })),
               st.look?.stringer ?? stairStringerOf(state.design),
-              (val) => changeLook(f.level, { stringer: val as StairStringer }, `${f.level}階の階段の桁を「${STAIR_STRINGER_LABEL[val as StairStringer]}」にしました`),
+              (val) => changeLook(f.level, { stringer: val as StairStringer }, `${floorName(f.level)}の階段の桁を「${STAIR_STRINGER_LABEL[val as StairStringer]}」にしました`),
             ),
           ]
         : []),
@@ -1423,19 +1424,19 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
       segButtons(
         STAIR_RAILS.map((k) => ({ v: k, label: STAIR_RAIL_LABEL[k].replace(/（.*）/, ''), title: STAIR_RAIL_LABEL[k] })),
         st.look?.rail ?? st.rail ?? 'bar',
-        (val) => changeLook(f.level, { rail: val as StairRail }, `${f.level}階の階段の手すりを「${STAIR_RAIL_LABEL[val as StairRail].replace(/（.*）/, '')}」にしました`),
+        (val) => changeLook(f.level, { rail: val as StairRail }, `${floorName(f.level)}の階段の手すりを「${STAIR_RAIL_LABEL[val as StairRail].replace(/（.*）/, '')}」にしました`),
       ),
       h('div', { class: 'field-label', style: 'margin-top:8px' }, '踏板の色'),
       segButtons(
         STAIR_TREADS.map((k) => ({ v: k, label: STAIR_TREAD_LABEL[k].replace(/（.*）/, ''), title: STAIR_TREAD_LABEL[k] })),
         st.look?.tread ?? 'floor',
-        (val) => changeLook(f.level, { tread: val as StairTread }, `${f.level}階の階段の踏板を「${STAIR_TREAD_LABEL[val as StairTread]}」にしました`),
+        (val) => changeLook(f.level, { tread: val as StairTread }, `${floorName(f.level)}の階段の踏板を「${STAIR_TREAD_LABEL[val as StairTread]}」にしました`),
       ),
       h('div', { class: 'field-label', style: 'margin-top:8px' }, '鉄の色（桁・アイアンの手すり）'),
       segButtons(
         STAIR_FRAMES.map((k) => ({ v: k, label: STAIR_FRAME_LABEL[k] })),
         st.look?.frame ?? 'black',
-        (val) => changeLook(f.level, { frame: val as StairFrame }, `${f.level}階の階段の鉄の色を「${STAIR_FRAME_LABEL[val as StairFrame]}」にしました`),
+        (val) => changeLook(f.level, { frame: val as StairFrame }, `${floorName(f.level)}の階段の鉄の色を「${STAIR_FRAME_LABEL[val as StairFrame]}」にしました`),
       ),
       (() => {
         const notes = focusNotes();
@@ -1490,7 +1491,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     // 足す: 屋根（抜けている所・ポーチ・カーポート）と壁（抜けている所）
     if (roofDraw.on) {
       panel.append(
-        h('div', { class: 'furn-sel', style: 'margin-top:8px' }, h('div', { class: 'field-label' }, '屋根を足す'), h('div', { class: 'hint' }, roofDraw.a ? `${roofDraw.level}階 1 つ目の角を取りました（橙）。対角の角の床をクリックすると四角形の屋根になります。` : '屋根を掛けたい範囲の床を、四角形の対角の 2 点でクリックします（壁の端に吸着、無ければ半間の格子）。屋根の高さはその階の壁の天端。')),
+        h('div', { class: 'furn-sel', style: 'margin-top:8px' }, h('div', { class: 'field-label' }, '屋根を足す'), h('div', { class: 'hint' }, roofDraw.a ? `${floorName(roofDraw.level ?? 1)} 1 つ目の角を取りました（橙）。対角の角の床をクリックすると四角形の屋根になります。` : '屋根を掛けたい範囲の床を、四角形の対角の 2 点でクリックします（壁の端に吸着、無ければ半間の格子）。屋根の高さはその階の壁の天端。')),
         h('div', { class: 'btn-row' }, roofDraw.a ? h('button', { class: 'btn sm', onclick: () => { roofDraw = { on: true, level: null, a: null }; v.setSelection(null); render(); } }, '1 つ目を取り直す') : null, h('button', { class: 'btn sm ghost', onclick: () => { roofDraw = { on: false, level: null, a: null }; v.setSelection(null); render(); } }, '屋根を足すのをやめる')),
         h('p', { class: 'hint' }, '屋根が抜けている所を塞ぐ・ポーチやカーポートに屋根を掛けるときに。足した屋根は 3D でクリックすると掛け方・向き・勾配・高さを直せ、消せます。'),
       );
@@ -1544,7 +1545,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     const op = f?.openings.find((o) => o.id === opSel!.id);
     if (wallDraw.on) {
       panel.append(
-        h('div', { class: 'furn-sel' }, h('div', { class: 'field-label' }, '壁を足す'), h('div', { class: 'hint' }, wallDraw.a ? `${wallDraw.level}階 1 点目を取りました（橙）。2 点目の床をクリックすると壁になります。続けてクリックすると次の壁。` : '床を 2 回クリックします（壁の端に吸着、無ければ半間の格子）。外形の線上なら外壁、そうでなければ間仕切りになります。')),
+        h('div', { class: 'furn-sel' }, h('div', { class: 'field-label' }, '壁を足す'), h('div', { class: 'hint' }, wallDraw.a ? `${floorName(wallDraw.level ?? 1)} 1 点目を取りました（橙）。2 点目の床をクリックすると壁になります。続けてクリックすると次の壁。` : '床を 2 回クリックします（壁の端に吸着、無ければ半間の格子）。外形の線上なら外壁、そうでなければ間仕切りになります。')),
         h('div', { class: 'btn-row' }, wallDraw.a ? h('button', { class: 'btn sm', onclick: () => { wallDraw = { on: true, level: null, a: null }; v.setSelection(null); render(); } }, '1 点目を取り直す') : null, h('button', { class: 'btn sm ghost', onclick: () => { wallDraw = { on: false, level: null, a: null }; v.setSelection(null); render(); } }, '壁を足すのをやめる')),
         h('p', { class: 'hint' }, '壁の抜け（外から室内が見える所）を塞ぐときに。部屋の区画や平面図は、方眼の修正画面で作り直されます。'),
       );
@@ -1567,7 +1568,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
         const segN = (items: number[], cur: number, fmt: (x: number) => string, set: (x: number) => void) => h('div', { class: 'segmented' }, ...items.map((x) => h('button', { class: Math.abs(cur - x) < 0.01 ? 'on' : '', onclick: () => upd(() => set(x)) }, fmt(x))));
         const num = (label: string, get: () => number, set: (v: number) => void, step = 10) => h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), h('input', { type: 'number', value: Math.round(get()), step, onchange: (e: Event) => upd(() => set(+(e.target as HTMLInputElement).value)) }));
         panel.append(
-          h('div', { class: 'furn-sel' }, h('div', { class: 'field-label' }, `${cf.level}階 庇（幅 ${Math.round(c.t1 - c.t0).toLocaleString()}・出 ${c.depth.toLocaleString()}・下端 FL+${c.bottomMm.toLocaleString()}）`), h('div', { class: 'hint' }, '壁の外面から出る薄い板。先端がわずかに下がります（勾配）。窓の上なら下端は窓の上端＋100 が目安。')),
+          h('div', { class: 'furn-sel' }, h('div', { class: 'field-label' }, `${floorName(cf.level)} 庇（幅 ${Math.round(c.t1 - c.t0).toLocaleString()}・出 ${c.depth.toLocaleString()}・下端 FL+${c.bottomMm.toLocaleString()}）`), h('div', { class: 'hint' }, '壁の外面から出る薄い板。先端がわずかに下がります（勾配）。窓の上なら下端は窓の上端＋100 が目安。')),
           h('div', { class: 'field-label' }, '出 (mm)'),
           segN([450, 600, 900, 1200, 1500, 1820], c.depth, (x) => x.toLocaleString(), (x) => (c.depth = x)),
           h('div', { style: 'display:grid;grid-template-columns:1fr 1fr;gap:0 8px' }, num('下端の高さ FL+ (mm)', () => c.bottomMm, (v) => (c.bottomMm = Math.max(1500, v)), 50), num('幅 (mm)', () => c.t1 - c.t0, (v) => { const mid = (c.t0 + c.t1) / 2; const w2 = Math.max(300, v) / 2; c.t0 = mid - w2; c.t1 = mid + w2; }, 50)),
@@ -1591,7 +1592,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
       };
       const numField = (label: string, get: () => number, set: (v: number) => void, step = 10) => h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), h('input', { type: 'number', value: Math.round(get()), step, onchange: (e: Event) => change(() => set(+(e.target as HTMLInputElement).value)) }));
       panel.append(
-        h('div', { class: 'furn-sel' }, h('div', { class: 'field-label' }, `${f.level}階 ${wall && isGardenWall(f, wall) && (op.kind === 'window' || op.kind === 'open') ? (op.kind === 'window' ? '外の壁の窓（ガラス入り）' : '外の壁の窓（素通し）') : openingLabel(op)}`), h('div', { class: 'hint' }, wall && isGardenWall(f, wall) ? gardenSummary(openingSummary(op)) : openingSummary(op))),
+        h('div', { class: 'furn-sel' }, h('div', { class: 'field-label' }, `${floorName(f.level)} ${wall && isGardenWall(f, wall) && (op.kind === 'window' || op.kind === 'open') ? (op.kind === 'window' ? '外の壁の窓（ガラス入り）' : '外の壁の窓（素通し）') : openingLabel(op)}`), h('div', { class: 'hint' }, wall && isGardenWall(f, wall) ? gardenSummary(openingSummary(op)) : openingSummary(op))),
         h('label', { class: 'field' }, h('span', { class: 'field-label' }, '種類'), h('select', { onchange: (e: Event) => change(() => applyOpeningKind(op, (e.target as HTMLSelectElement).value as Opening['kind'], f.ceilingHeight)) }, OPENING_KINDS.map((k) => h('option', { value: k, selected: k === op.kind }, OPENING_LABEL[k])))),
       );
       // 家の外に立つ壁（庭・中庭の独立壁）の窓: ガラス入り／素通しを選ぶ（どちらも日が通る）
@@ -1703,7 +1704,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
           commit();
         };
         panel.append(
-          h('div', { class: 'furn-sel' }, h('div', { class: 'field-label' }, `${fl.level}階 ${w.exterior ? '外壁' : isGardenWall(fl, w) ? '外の壁（庭・中庭に立つ壁）' : '内壁'}（長さ ${Math.round(L).toLocaleString()}${w.topMm != null ? `・天端 FL+${w.topMm.toLocaleString()}` : ''}）`)),
+          h('div', { class: 'furn-sel' }, h('div', { class: 'field-label' }, `${floorName(fl.level)} ${w.exterior ? '外壁' : isGardenWall(fl, w) ? '外の壁（庭・中庭に立つ壁）' : '内壁'}（長さ ${Math.round(L).toLocaleString()}${w.topMm != null ? `・天端 FL+${w.topMm.toLocaleString()}` : ''}）`)),
           h('div', { class: 'field-label' }, 'ここに置く'),
           h('div', { class: 'btn-row' }, h('button', { class: 'btn sm', onclick: () => put('window') }, '窓'), h('button', { class: 'btn sm', onclick: () => put('door') }, w.exterior && fl.level === 1 ? '玄関ドア' : '開き戸'), h('button', { class: 'btn sm', onclick: () => put('sliding') }, '引戸'), w.exterior ? h('button', { class: 'btn sm', title: 'ここに幅 1,820・出 900 の庇を付けます（勝手口や掃き出し窓の上、ウッドデッキの屋根に）', onclick: () => addCanopy(fl, w, opSpot!.t - 910, opSpot!.t + 910, 2200, 900) }, '庇を付ける') : null),
           h('div', { class: 'field-label', style: 'margin-top:8px' }, '壁の高さ（天端）'),
@@ -1775,7 +1776,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
         selected.add(vr.id);
         paintOverlay();
         render();
-        toast(`${fv.level}階の吹抜を選びました（落下防止: 鉄骨手すり・腰壁・ガラス手すり から選べます）`, 'ok', 3500);
+        toast(`${floorName(fv.level)}の吹抜を選びました（落下防止: 鉄骨手すり・腰壁・ガラス手すり から選べます）`, 'ok', 3500);
         return true;
       }
     }
@@ -1802,7 +1803,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
       selected.add(room.id);
       paintOverlay();
       render();
-      toast(`${f.level}階 ${room.name || room.type} を選びました（天井高・床の仕上げ）`, 'ok', 2500);
+      toast(`${floorName(f.level)} ${room.name || room.type} を選びました（天井高・床の仕上げ）`, 'ok', 2500);
       return true;
     }
     if (WALL_KEYS.test(hit.matKey)) {

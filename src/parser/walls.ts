@@ -90,6 +90,8 @@ export interface DetectedOpening {
    * 0 = 建具の線が無い（白抜きだけ = 建具なしの開口）、1 = 芯に 1 本（FIX）、2 = 引違い、3 以上 = 格子の入った建具など
    */
   inner?: number;
+  /** inner のうち、開口の内に収まる線（両端が開口の端から 150mm 以内）の位置の数。0 = サッシ・戸の線が無い */
+  sash?: number;
   /**
    * 窓・引戸の記号の開口: 開口の端（どちらか）に、壁の色の塗りが接している = 塗りの壁に開けた開口。
    * 塗りの無い壁（白い「アート壁」など）の横の線を窓と読んだものは false
@@ -1151,13 +1153,18 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
     if (op.kind !== 'window') continue;
     const w = op.t1 - op.t0;
     const offs = new Set<number>();
+    const own = new Set<number>();
     for (const l of lines[op.g]) {
       const off = l.o - op.o;
       if (Math.abs(off) > op.d / 2 - 8) continue;
       if (Math.min(l.t1, op.t1) - Math.max(l.t0, op.t0) < Math.min(200, w * 0.3)) continue;
       offs.add(Math.round(off / 4));
+      // 開口の内に収まる線だけ（開口の外へ長く続く線は、床の塗りの縁・面積を拾う領域の線で、建具の線ではない）。
+      // 壁の面の線は数えない: 壁の芯が数 mm ずれて読めていると、面の線が「両面より内側」に入ることがあるので、面から 14mm 以上内側の線だけ
+      if (l.t0 > op.t0 - 150 && l.t1 < op.t1 + 150 && Math.abs(off) <= op.d / 2 - 14) own.add(Math.round(off / 4));
     }
     op.inner = offs.size;
+    op.sash = own.size;
     // 開口の端から 15cm の区間に、壁の色の塗りの輪郭が（どちらかの面で）半分以上通っているか
     const touch = (a: number, b: number) => [-1, 1].some((sd) => wallFillCover(op.g, op.o + (sd * op.d) / 2, a, b) >= (b - a) * 0.5);
     op.filledEnd = touch(op.t0 - 150, op.t0) || touch(op.t1, op.t1 + 150);
@@ -1192,9 +1199,66 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       }
     }
   }
+  // 壁の色の塗りが開口の区間をそのまま通り抜けている「窓」は、窓ではなく壁（柱と柱の間の壁の面の線を、サッシの線と読んだもの）
+  for (const op of fillThroughWindows(groups, openings, allSegs, masks)) {
+    openings.splice(openings.indexOf(op), 1);
+    finalPieces.push({ g: op.g, o: op.o, d: op.d, t0: op.t0, t1: op.t1 });
+  }
   // 外壁の外側に重ねて描いた帯（ふかし）は壁を 2 枚にせず、窓だけを通り芯の壁へ移す
   const folded = (globalThis as { __NO_SKIN_FOLD?: boolean }).__NO_SKIN_FOLD ? { pieces: finalPieces, openings, skins: [] } : foldSkinLayers(groups, finalPieces, openings);
   return { groups, pieces: folded.pieces, openings: folded.openings, thicknessPeaks: peaks, heavyThreshold: heavyT, heavyPairedFrac, ...(maskStyle ? { maskStyle, maskMissed } : {}), ...(folded.skins.length ? { skinBands: folded.skins } : {}) };
+}
+
+/**
+ * 壁の色の塗りが、開口の区間をそのまま通り抜けている「窓」。
+ *
+ * 壁を 1 本の長い塗り（灰色の帯）で描き、その上に柱の四角と、柱と柱の間の壁の面の線を重ねた図面がある（地下の車庫の、土に面した壁）。
+ * 柱の四角だけが壁片になり、柱と柱の間の 2 本の面の線がサッシの線に見えて、壁のままの区間が「窓」になっていた
+ * （地下の車庫の奥の壁に高窓 2 つ。図面では端から端まで灰色の壁）。
+ *
+ * 見分け: サッシの線（開口の内に収まる線）が 1 本も無く、同じ色（白でない）の塗りの輪郭が、壁の両面（芯から ±厚み/2）それぞれにあり、どちらも開口の両端より先（40mm 以上）まで
+ * 1 本で続いていること。塗りの壁に開けた窓は、塗りが窓の所で切れる（輪郭が開口の端で終わる）か、白い塗りを重ねて抜いてある（masks）ので当たらない
+ */
+export function fillThroughWindows(groups: AngleGroup[], openings: DetectedOpening[], segs: Seg[], masks: Vec2[][] = []): DetectedOpening[] {
+  if ((globalThis as { __NO_FILL_THROUGH?: boolean }).__NO_FILL_THROUGH) return [];
+  // サッシの線（開口の内に収まる線）のある窓は見ない: 壁の塗りを切らずに、塗りの上へサッシを描く図面がある
+  const wins = openings.filter((o) => o.kind === 'window' && o.sash === 0);
+  if (!wins.length) return [];
+  const dark = (c?: string) => {
+    const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(c ?? '');
+    return !!m && Math.max(parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)) < 0xd0;
+  };
+  const fills = segs.filter((sg) => sg.source === 'fill' && dark(sg.color) && Math.hypot(sg.a.x - sg.b.x, sg.a.y - sg.b.y) >= 700);
+  if (!fills.length) return [];
+  const out: DetectedOpening[] = [];
+  for (const op of wins) {
+    const grp = groups[op.g];
+    if (!grp) continue;
+    // 開口の区間に白い塗り（抜き）が掛かっていれば、塗りの下の壁を抜いた窓
+    const mid = { x: grp.u.x * ((op.t0 + op.t1) / 2) + grp.n.x * op.o, y: grp.u.y * ((op.t0 + op.t1) / 2) + grp.n.y * op.o };
+    if (masks.some((poly) => pointInPolygon(mid, poly))) continue;
+    const sides = new Map<string, Set<number>>();
+    for (const sg of fills) {
+      const ta = sg.a.x * grp.u.x + sg.a.y * grp.u.y;
+      const tb = sg.b.x * grp.u.x + sg.b.y * grp.u.y;
+      const oa = sg.a.x * grp.n.x + sg.a.y * grp.n.y - op.o;
+      const ob = sg.b.x * grp.n.x + sg.b.y * grp.n.y - op.o;
+      if (Math.min(ta, tb) > op.t0 - 40 || Math.max(ta, tb) < op.t1 + 40) continue;
+      // 開口の区間での、芯からの距離（塗りの輪郭は壁の向きとわずかに振れていることがある）
+      const at = (t: number) => oa + ((ob - oa) * (t - ta)) / (tb - ta || 1);
+      const o0 = at(op.t0);
+      const o1 = at(op.t1);
+      for (const side of [1, -1]) {
+        const face = (side * op.d) / 2;
+        if (Math.abs(o0 - face) <= 15 && Math.abs(o1 - face) <= 15) {
+          if (!sides.has(sg.color!)) sides.set(sg.color!, new Set());
+          sides.get(sg.color!)!.add(side);
+        }
+      }
+    }
+    if ([...sides.values()].some((v) => v.size === 2)) out.push(op);
+  }
+  return out;
 }
 
 /**

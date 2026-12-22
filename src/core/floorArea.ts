@@ -3,6 +3,7 @@
  * 吹抜・バルコニー・ポーチ・車庫は床面積に入れない。ただし「階段室の吹抜」（下の階の階段の真上にある小さな吹抜 ＝ 上の階で階段が着く所）は、
  * 図面の面積表でも床に数えられている（有元様邸の 3 階: 階段の上 8.28 ㎡ を吹抜と読んでいたが、面積表の 65.33 ㎡ はそれを含む）ので床に数える。
  */
+import { floorName } from './basement';
 import { openCourtyards } from './courtyard';
 import { pointInPolygon } from './geometry';
 import { excludedFromFloorArea, isSeparateGarage, type BuildingModel, type Floor, type Room } from './types';
@@ -144,17 +145,22 @@ export function floorAreaSummary(model: AreaModel): FloorAreaSummary {
   const floors = openCourtyards({ floors: model.floors.slice().sort((a, b) => a.level - b.level) } as BuildingModel).floors;
   const table = model.report?.areaTable ?? {};
   const atRead = model.report?.areaCountAtRead ?? {};
-  const levelVals = Object.keys(table)
-    .filter((k) => /^\d+$/.test(k))
-    .map((k) => table[Number(k)])
-    .filter((v) => v > 5);
+  const noSmall = !!(globalThis as { __NO_BASEMENT_AREA_ROW?: boolean }).__NO_BASEMENT_AREA_ROW;
+  const levelKeys = Object.keys(table).filter((k) => /^-?\d+$/.test(k));
+  // 階別の行の値は 5㎡ を超えるものだけ使う（別の小さな数字の読み違いを拾わない）。ただし地下の階は、車庫を床面積に入れない面積表だと
+  // 階段まわりの数㎡だけになる（地下 1 階 4.17㎡ ＋ 1 階 ＋ 2 階 = 延床面積）。小さい値も足して表の足し算が合うときは、小さい値も設計者の数字として使う
+  const sumAll = levelKeys.map((k) => table[Number(k)]).filter((v) => v > 0.5).reduce((s, v) => s + v, 0);
+  const smallOk = !noSmall && table.total != null && levelKeys.some((k) => table[Number(k)] > 0.5 && table[Number(k)] <= 5) && Math.abs(sumAll - table.total) <= 0.03 + 0.01 * levelKeys.length;
+  const minRow = smallOk ? 0.5 : 5;
+  const levelVals = levelKeys.map((k) => table[Number(k)]).filter((v) => v > minRow);
   const selfConsistent = table.total != null && levelVals.length > 0 && Math.abs(levelVals.reduce((s, v) => s + v, 0) - table.total) <= 0.03 + 0.01 * levelVals.length;
-  // 階別の行が 1 つだけ欠けている: 延床面積 − ほかの階 で補う（形から数えた値と 15% 以内のときだけ使う。下の trusted）
-  const missing = floors.filter((f) => !(table[f.level] > 5));
+  // 階別の行が 1 つだけ欠けている: 延床面積 − ほかの階 で補う（形から数えた値と 15% 以内のときだけ使う。下の trusted）。
+  // 欠けているのが地下の階なら、補った値が小さくても使う（車庫を入れない面積表の地下は階段まわりだけ）
+  const missing = floors.filter((f) => !(table[f.level] > minRow));
   const filled = new Map<number, number>();
   if (floors.length >= 2 && missing.length === 1 && table.total != null && table.total > 5) {
     const rest = round2(table.total - floors.filter((f) => f !== missing[0]).reduce((s, f) => s + table[f.level], 0));
-    if (rest > 5) filled.set(missing[0].level, rest);
+    if (rest > (!noSmall && missing[0].level < 1 ? 0.5 : 5)) filled.set(missing[0].level, rest);
   }
   const parts = floors.map((f) => {
     const below = floors.find((x) => x.level === f.level - 1);
@@ -180,7 +186,7 @@ export function floorAreaSummary(model: AreaModel): FloorAreaSummary {
   }
   const rows = parts.map(({ f, base, garage, voids, outdoor }): FloorAreaRow => {
     // 平屋で階別の行が無く「延床面積」だけの面積表は、その値を 1 階の値として使う
-    const raw = table[f.level] > 5 ? table[f.level] : filled.has(f.level) ? filled.get(f.level) : floors.length === 1 && table.total != null && table.total > 5 ? table.total : undefined;
+    const raw = table[f.level] > minRow ? table[f.level] : filled.has(f.level) ? filled.get(f.level) : floors.length === 1 && table.total != null && table.total > 5 ? table.total : undefined;
     if (raw == null) {
       // 面積表が無い: 形から数える。ビルトイン車庫は延床に入れる（内訳に「うち車庫」）。
       // 延床面積だけ読めた面積表が車庫を入れていないときは、階別にも入れない
@@ -290,14 +296,14 @@ export function totalAreaLine(s: FloorAreaSummary): string {
 export function areaMismatchLines(s: FloorAreaSummary): { level: number; text: string; kind: 'mismatch' | 'rejected' | 'edit-ignored' }[] {
   const out: { level: number; text: string; kind: 'mismatch' | 'rejected' | 'edit-ignored' }[] = [];
   for (const r of s.floors) {
-    if (r.tableRejected != null) out.push({ level: r.level, kind: 'rejected', text: `${r.level}階: 面積表の ${r.tableRejected.toFixed(2)}㎡ は、形から数えた ${r.counted.toFixed(2)}㎡ と大きく違うので使っていません（別の数字を読んだか、外形が読めていません）` });
+    if (r.tableRejected != null) out.push({ level: r.level, kind: 'rejected', text: `${floorName(r.level)}: 面積表の ${r.tableRejected.toFixed(2)}㎡ は、形から数えた ${r.counted.toFixed(2)}㎡ と大きく違うので使っていません（別の数字を読んだか、外形が読めていません）` });
     if (r.mismatch) {
       const left: string[] = [];
       if (r.garage > 0.05 && !r.garageIncluded) left.push(`車庫 ${r.garage.toFixed(1)}㎡`);
       if (r.voids > 0.05) left.push(`吹抜 ${r.voids.toFixed(1)}㎡`);
       if (r.outdoor > 0.05) left.push(`屋外 ${r.outdoor.toFixed(1)}㎡`);
       const pct = Math.round((Math.abs(r.diff) / r.area) * 100);
-      const head = `${r.level}階: 面積表 ${r.area.toFixed(2)}㎡ に対して、形から数えると ${r.counted.toFixed(2)}㎡（${r.diff > 0 ? '＋' : '－'}${Math.abs(r.diff).toFixed(2)}㎡・${pct}%）`;
+      const head = `${floorName(r.level)}: 面積表 ${r.area.toFixed(2)}㎡ に対して、形から数えると ${r.counted.toFixed(2)}㎡（${r.diff > 0 ? '＋' : '－'}${Math.abs(r.diff).toFixed(2)}㎡・${pct}%）`;
       const tail = `${left.length ? `床面積に数えていない所: ${left.join('・')}` : '床面積に数えていない吹抜・屋外・車庫はありません'}${r.garageIncluded ? `／車庫 ${r.garage.toFixed(1)}㎡ は床面積に入れています` : ''}`;
       out.push({ level: r.level, kind: 'mismatch', text: `${head}。${tail}` });
     }
@@ -306,7 +312,7 @@ export function areaMismatchLines(s: FloorAreaSummary): { level: number; text: s
       out.push({
         level: r.level,
         kind: 'edit-ignored',
-        text: `${r.level}階: 読み込んだあと、形を ${d > 0 ? '＋' : '－'}${Math.abs(d).toFixed(2)}㎡ 変えています。読み込んだときに面積表と 3% 以上違っていた階なので、読み違いの直しとみなして、延床は面積表の ${r.area.toFixed(2)}㎡ のままです（間取りそのものを変えたときは、変えた分は延床に入っていません）`,
+        text: `${floorName(r.level)}: 読み込んだあと、形を ${d > 0 ? '＋' : '－'}${Math.abs(d).toFixed(2)}㎡ 変えています。読み込んだときに面積表と 3% 以上違っていた階なので、読み違いの直しとみなして、延床は面積表の ${r.area.toFixed(2)}㎡ のままです（間取りそのものを変えたときは、変えた分は延床に入っていません）`,
       });
     }
   }

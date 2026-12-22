@@ -3,464 +3,6 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
-//#region src/core/types.ts
-/** 室名から分かる床の段差（小上がり → +400、ダウンリビング・ダウンフロア → −400）。分からなければ undefined */
-function floorOffsetByName(name) {
-	const n = (name ?? "").normalize("NFKC");
-	if (/小上がり|小上り|小上|段上がり/.test(n)) return 400;
-	if (/ダウンリビング|ダウンフロア|ピットリビング|ダウンダイニング/.test(n)) return -400;
-}
-var ROOM_TYPE_LABEL = {
-	ldk: "LDK",
-	living: "リビング",
-	dining: "ダイニング",
-	kitchen: "キッチン",
-	japanese: "和室",
-	bedroom: "寝室",
-	kids: "子ども室",
-	study: "書斎",
-	bath: "浴室",
-	washroom: "洗面室",
-	toilet: "トイレ",
-	entrance: "玄関",
-	hall: "ホール",
-	stairs: "階段",
-	closet: "クローゼット",
-	storage: "収納",
-	balcony: "バルコニー",
-	porch: "ポーチ",
-	garage: "ガレージ",
-	carport: "カーポート",
-	parking: "駐車場",
-	deck: "ウッドデッキ",
-	terrace: "テラス",
-	shed: "物置",
-	void: "吹抜",
-	other: "居室"
-};
-/** 家の外の区画（バルコニー・ポーチ・中庭・ガレージ・外構）。延床面積に入らない */
-var OUTDOOR_TYPES = [
-	"balcony",
-	"porch",
-	"garage",
-	"carport",
-	"parking",
-	"deck",
-	"terrace",
-	"shed"
-];
-/** 外構（敷地の上に作るもの。屋根・壁は家と別） */
-var EXTERIOR_WORKS = [
-	"carport",
-	"parking",
-	"deck",
-	"terrace",
-	"shed"
-];
-/** 延床面積に入らない区画か（吹抜・バルコニー・ポーチ・ガレージ・外構） */
-function excludedFromFloorArea(t) {
-	return t === "void" || OUTDOOR_TYPES.includes(t);
-}
-/** 外構の区画か（カーポート・駐車場・デッキ・テラス・物置） */
-function isExteriorWorks(t) {
-	return EXTERIOR_WORKS.includes(t);
-}
-/** 家とは別に建つガレージ（後付け・離れ）か */
-function isSeparateGarage(r) {
-	return r.type === "garage" && (r.garageKind === "attached" || r.garageKind === "detached");
-}
-/** 土間の部屋（玄関、土間収納、「土間」の名の付く区画）。床は FL − 180 で、家の床との境に上がり框が付く */
-/** 部屋の床の FL からの段差 (mm): 指定があればそれ、無ければ玄関・土間収納の土間は −180、ほかは 0 */
-function roomFloorOffsetMm(r) {
-	if (!r) return 0;
-	if (r.floorOffset != null && r.floorOffset !== 0) return r.floorOffset;
-	return isDomaRoom(r) ? -180 : 0;
-}
-function isDomaRoom(r) {
-	if (!r) return false;
-	if (r.type === "entrance") return true;
-	return (r.type === "storage" || r.type === "other" || r.type === "hall") && /土間|ＳＩＣ|SIC|シューズクローク|シューズクローゼット/.test(r.name ?? "");
-}
-//#endregion
-//#region src/core/repair.ts
-var REPAIR_STAGE_LABEL = {
-	plan: "図面の読み込み",
-	elevation: "立面・3D",
-	perspective: "パース"
-};
-//#endregion
-//#region src/core/repairLog.ts
-var clone = (v) => v === void 0 ? v : JSON.parse(JSON.stringify(v));
-var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-var TOP_SKIP = /* @__PURE__ */ new Set(["floors", "report"]);
-function snapshotModel(model) {
-	const top = {};
-	for (const [k, v] of Object.entries(model)) if (!TOP_SKIP.has(k)) top[k] = clone(v);
-	return {
-		floors: clone(model.floors),
-		top
-	};
-}
-/** 写しの時点へ、跡を残さず戻す（採らなかった直しを元に戻す） */
-function restoreModel(model, snap) {
-	model.floors = clone(snap.floors);
-	const m = model;
-	for (const k of Object.keys(m)) if (!TOP_SKIP.has(k) && !(k in snap.top)) delete m[k];
-	for (const [k, v] of Object.entries(snap.top)) m[k] = clone(v);
-}
-var hasId = (v) => !!v && typeof v === "object" && typeof v.id === "string";
-var isEntityList = (v) => Array.isArray(v) && v.length > 0 && v.every(hasId);
-/** 写しと今のモデルを比べ、変わった所だけの「変更前」を作る（取り消しに使う） */
-function diffUndo(snap, model) {
-	const undo = [];
-	for (const before of snap.floors) {
-		const now = model.floors.find((f) => f.level === before.level);
-		if (!now) continue;
-		const items = [];
-		const props = {};
-		const b = before;
-		const n = now;
-		for (const key of /* @__PURE__ */ new Set([...Object.keys(b), ...Object.keys(n)])) {
-			if (key === "level" || same(b[key], n[key])) continue;
-			const bl = b[key];
-			const nl = n[key];
-			if ((isEntityList(bl) || Array.isArray(bl) && !bl.length) && (isEntityList(nl) || Array.isArray(nl) && !nl.length)) {
-				const bList = bl;
-				const nList = nl;
-				bList.forEach((e, index) => {
-					const cur = nList.find((x) => x.id === e.id);
-					if (!cur || !same(cur, e)) items.push({
-						list: key,
-						id: e.id,
-						index,
-						before: clone(e)
-					});
-				});
-				for (const e of nList) if (!bList.some((x) => x.id === e.id)) items.push({
-					list: key,
-					id: e.id,
-					index: -1,
-					before: null
-				});
-			} else props[key] = bl === void 0 ? null : clone(bl);
-		}
-		if (items.length || Object.keys(props).length) undo.push({
-			level: before.level,
-			...items.length ? { items } : {},
-			...Object.keys(props).length ? { props } : {}
-		});
-	}
-	const undoModel = [];
-	const m = model;
-	for (const key of /* @__PURE__ */ new Set([...Object.keys(snap.top), ...Object.keys(m)])) {
-		if (TOP_SKIP.has(key) || same(snap.top[key], m[key])) continue;
-		undoModel.push(key in snap.top && snap.top[key] !== void 0 ? {
-			key,
-			value: clone(snap.top[key])
-		} : {
-			key,
-			absent: true
-		});
-	}
-	return {
-		undo,
-		undoModel
-	};
-}
-/** まだ使っていない id（同じ所をもう一度直したときに、前の記録と区別する） */
-function freeId(model, id) {
-	const used = new Set((model.report.autoFixes ?? []).map((f) => f.id));
-	if (!used.has(id)) return id;
-	let k = 2;
-	while (used.has(`${id}#${k}`)) k++;
-	return `${id}#${k}`;
-}
-/**
-* 直した記録を残す（どのタイミングの直しも、この入口から同じ並びへ）。
-* snap = 直す前の写し（snapshotModel）。あれば、今のモデルとの違いを「変更前の形」として持ち、あとで取り消せる。
-* モデルを変えない直し（パースのカメラ）は snap なしで、記録だけ残す。
-*/
-function recordRepair(model, rec, snap) {
-	const d = snap ? diffUndo(snap, model) : {
-		undo: [],
-		undoModel: []
-	};
-	const fx = {
-		id: freeId(model, rec.id),
-		kind: rec.kind,
-		stage: rec.stage,
-		...rec.level != null ? { level: rec.level } : {},
-		...rec.targetId != null ? { targetId: rec.targetId } : {},
-		label: rec.label,
-		evidence: rec.evidence,
-		before: rec.before,
-		after: rec.after,
-		...rec.effect ? { effect: rec.effect } : {},
-		undo: d.undo,
-		...d.undoModel.length ? { undoModel: d.undoModel } : {}
-	};
-	model.report.autoFixes = [...model.report.autoFixes ?? [], fx];
-	return fx;
-}
-/** 自動で直した所の一覧（タイミングの無い以前の記録は「図面の読み込み」）。取り消したものも入る（undone） */
-function repairsOf(model) {
-	return (model.report?.autoFixes ?? []).map((f) => ({
-		...f,
-		stage: f.stage ?? "plan"
-	}));
-}
-/** 設計士が取り消した直しか（同じモデルの中では、勝手に直し直さない） */
-function isRepairDeclined(model, id) {
-	return (model.report?.autoFixes ?? []).some((f) => f.undone && (f.id === id || f.id.startsWith(`${id}#`)));
-}
-/** 直さなかった・直せなかった所を入れ替える（そのタイミングのぶんだけ） */
-function setRepairLeft(model, stage, left) {
-	const next = [...(model.report.repairLeft ?? []).filter((l) => l.stage !== stage), ...left];
-	if (next.length) model.report.repairLeft = next;
-	else delete model.report.repairLeft;
-}
-function repairLeftOf(model) {
-	return model.report?.repairLeft ?? [];
-}
-//#endregion
-//#region src/core/repairLoop.ts
-var noAutoFix = () => !!globalThis.__NO_AUTOFIX;
-function runRepairLoop(model, stage, opts) {
-	const done = [];
-	if (noAutoFix()) return {
-		done,
-		left: [],
-		rounds: 0
-	};
-	const maxRounds = opts.maxRounds ?? 3;
-	const rejected = /* @__PURE__ */ new Map();
-	const adopted = /* @__PURE__ */ new Set();
-	const usable = (p) => !rejected.has(p.id) && !adopted.has(p.id) && !isRepairDeclined(model, p.id);
-	let stats = opts.measure(model);
-	let rounds = 0;
-	while (rounds < maxRounds) {
-		const proposals = opts.propose(model, rounds).proposals.filter(usable);
-		if (!proposals.length) break;
-		rounds++;
-		let adoptedNow = 0;
-		for (const p of proposals) {
-			const snap = snapshotModel(model);
-			const toLeft = (reason) => rejected.set(p.id, {
-				stage,
-				kind: p.kind,
-				...p.level != null ? { level: p.level } : {},
-				...p.targetId ? { targetId: p.targetId } : {},
-				label: p.label,
-				reason,
-				...p.issueId ? { issueId: p.issueId } : {}
-			});
-			let reason = null;
-			let after = stats;
-			try {
-				p.apply(model);
-				if (!p.solved(model)) reason = "直しても、同じ点検でその問題が消えませんでした";
-				else {
-					after = opts.measure(model);
-					const w = opts.worse(stats, after);
-					if (w) reason = `直すと、ほかの数字が悪くなります（${w}）`;
-				}
-			} catch (e) {
-				reason = `直しの途中で失敗しました（${e.message}）`;
-			}
-			if (reason) {
-				restoreModel(model, snap);
-				toLeft(reason);
-				continue;
-			}
-			let effect;
-			try {
-				effect = opts.effect?.({
-					...model,
-					floors: snap.floors,
-					...snap.top
-				}, model);
-			} catch {
-				effect = void 0;
-			}
-			done.push(recordRepair(model, {
-				id: p.id,
-				stage,
-				kind: p.kind,
-				level: p.level,
-				targetId: p.targetId,
-				label: p.label,
-				evidence: p.evidence,
-				before: p.before,
-				after: p.after,
-				...effect ? { effect } : {}
-			}, snap));
-			adopted.add(p.id);
-			stats = after;
-			adoptedNow++;
-		}
-		if (!adoptedNow) break;
-	}
-	const last = opts.propose(model, rounds);
-	const left = [...last.left, ...rejected.values()];
-	for (const p of last.proposals) {
-		if (rejected.has(p.id)) continue;
-		if (isRepairDeclined(model, p.id)) continue;
-		left.push({
-			stage,
-			kind: p.kind,
-			...p.level != null ? { level: p.level } : {},
-			...p.targetId ? { targetId: p.targetId } : {},
-			label: p.label,
-			reason: `直す→確かめるを ${maxRounds} 回繰り返しても残りました`,
-			...p.issueId ? { issueId: p.issueId } : {}
-		});
-	}
-	setRepairLeft(model, stage, left);
-	return {
-		done,
-		left,
-		rounds
-	};
-}
-//#endregion
-//#region src/core/doorLeaf.ts
-/** 開き戸の板の形。開き戸・玄関ドア以外（引戸・窓・開口）と、片開きは null */
-function leafOf(o) {
-	return (o.kind === "door" || o.kind === "entrance") && o.leaf ? o.leaf : null;
-}
-/** 折れ戸の板の枚数 [始点側に畳む枚数, 終点側に畳む枚数]。指定が無ければ、幅 1.2m 以上は両側 2 枚ずつ、それ未満は吊元の側に 2 枚 */
-function foldPanelsOf(o) {
-	const p = o.foldPanels;
-	if (p && Number.isFinite(p[0]) && Number.isFinite(p[1])) {
-		const a = Math.max(0, Math.min(6, Math.round(p[0])));
-		const b = Math.max(0, Math.min(6, Math.round(p[1])));
-		if (a + b >= 2) return [a, b];
-	}
-	if (o.t1 - o.t0 >= 1200) return [2, 2];
-	return o.hingeAtStart !== false ? [2, 0] : [0, 2];
-}
-/** 親子ドアの子扉（小さい方）の幅 mm。指定が無ければ開口幅の 1/3。開口幅の 15〜45% に収める */
-function subLeafOf(o) {
-	const w = o.t1 - o.t0;
-	const s = o.subLeaf != null && Number.isFinite(o.subLeaf) ? o.subLeaf : w / 3;
-	return Math.max(w * .15, Math.min(w * .45, s));
-}
-/** 開いた板が壁から出る長さ mm（片開きは開口幅。戸の先の壁との当たり・家具の逃げに使う） */
-function doorReach(o) {
-	const w = o.t1 - o.t0;
-	switch (leafOf(o)) {
-		case "double": return w / 2;
-		case "oyako": return w - subLeafOf(o);
-		case "fold": {
-			const [a, b] = foldPanelsOf(o);
-			return w / (a + b);
-		}
-		default: return w;
-	}
-}
-/** 折れ戸を畳んだときの、板と壁のなす角（図面の「くの字」は 70〜80°で描かれる） */
-var FOLD_ANGLE = 75 * Math.PI / 180;
-/**
-* 板 1 枚ずつの閉じた位置・開いた位置。片開きは板 1 枚（吊元は hingeAtStart の側）。
-* swingDeg = 開き戸の板を開く角度（平面図の記号は 90、3D は 80）。width = 開口の幅 mm（枠の分を引いた幅を渡してもよい）
-*/
-function leafPanels(o, swingDeg = 90, width = o.t1 - o.t0) {
-	const w = width;
-	const scale = w / Math.max(1, o.t1 - o.t0);
-	const th = swingDeg * Math.PI / 180;
-	const cs = Math.cos(th);
-	const sn = Math.sin(th);
-	/** 吊元 h から dir（+1 = 終点の向き）へ長さ len の開き戸の板 */
-	const swing = (h, dir, len, handle = true) => ({
-		c0: {
-			t: h,
-			n: 0
-		},
-		c1: {
-			t: h + dir * len,
-			n: 0
-		},
-		o0: {
-			t: h,
-			n: 0
-		},
-		o1: {
-			t: h + dir * len * cs,
-			n: len * sn
-		},
-		hinged: true,
-		handle
-	});
-	const leaf = leafOf(o);
-	if (leaf === "double") return [swing(0, 1, w / 2), swing(w, -1, w / 2)];
-	if (leaf === "oyako") {
-		const sub = subLeafOf(o) * scale;
-		return o.hingeAtStart !== false ? [swing(0, 1, w - sub), swing(w, -1, sub, false)] : [swing(0, 1, sub, false), swing(w, -1, w - sub)];
-	}
-	if (leaf === "fold") {
-		const [na, nb] = foldPanelsOf(o);
-		const p = w / (na + nb);
-		const fc = Math.cos(FOLD_ANGLE);
-		const fs = Math.sin(FOLD_ANGLE);
-		const out = [];
-		/** 端 h から dir の向きへ k 枚。畳むと、折れ目が壁から離れる側と壁の線の上を交互に通るジグザグになる */
-		const side = (h, dir, k) => {
-			for (let i = 0; i < k; i++) out.push({
-				c0: {
-					t: h + dir * i * p,
-					n: 0
-				},
-				c1: {
-					t: h + dir * (i + 1) * p,
-					n: 0
-				},
-				o0: {
-					t: h + dir * i * p * fc,
-					n: i % 2 ? p * fs : 0
-				},
-				o1: {
-					t: h + dir * (i + 1) * p * fc,
-					n: (i + 1) % 2 ? p * fs : 0
-				},
-				hinged: i === 0,
-				handle: i === k - 1
-			});
-		};
-		side(0, 1, na);
-		side(w, -1, nb);
-		return out;
-	}
-	return [o.hingeAtStart !== false ? swing(0, 1, w) : swing(w, -1, w)];
-}
-/**
-* 平面図の記号（両開き・親子・折れ戸）: 開いた位置の板の線と、開き戸の戸先の軌跡（1/4 円の点列）。座標は (t, n)。
-* 両開き・親子は「向かい合う 1/4 円 2 つ」、折れ戸は「くの字」（図面の記号と同じ形）
-*/
-function leafSymbol(o, width = o.t1 - o.t0, arcSteps = 12) {
-	const fold = leafOf(o) === "fold";
-	const leaves = [];
-	const arcs = [];
-	for (const p of leafPanels(o, 90, width)) {
-		leaves.push([p.o0, p.o1]);
-		if (fold) continue;
-		const r = Math.abs(p.c1.t - p.c0.t);
-		const dir = p.c1.t >= p.c0.t ? 1 : -1;
-		const arc = [];
-		for (let k = 0; k <= arcSteps; k++) {
-			const a = Math.PI / 2 * (k / arcSteps);
-			arc.push({
-				t: p.c0.t + dir * r * Math.sin(a),
-				n: r * Math.cos(a)
-			});
-		}
-		arcs.push(arc);
-	}
-	return {
-		leaves,
-		arcs
-	};
-}
-//#endregion
 //#region src/core/geometry.ts
 var v = (x, y) => ({
 	x,
@@ -1295,6 +837,464 @@ function basementTerrain(shape) {
 		roads,
 		padMm: 0,
 		datum: "低い側（車の出入口の前）の地面"
+	};
+}
+//#endregion
+//#region src/core/types.ts
+/** 室名から分かる床の段差（小上がり → +400、ダウンリビング・ダウンフロア → −400）。分からなければ undefined */
+function floorOffsetByName(name) {
+	const n = (name ?? "").normalize("NFKC");
+	if (/小上がり|小上り|小上|段上がり/.test(n)) return 400;
+	if (/ダウンリビング|ダウンフロア|ピットリビング|ダウンダイニング/.test(n)) return -400;
+}
+var ROOM_TYPE_LABEL = {
+	ldk: "LDK",
+	living: "リビング",
+	dining: "ダイニング",
+	kitchen: "キッチン",
+	japanese: "和室",
+	bedroom: "寝室",
+	kids: "子ども室",
+	study: "書斎",
+	bath: "浴室",
+	washroom: "洗面室",
+	toilet: "トイレ",
+	entrance: "玄関",
+	hall: "ホール",
+	stairs: "階段",
+	closet: "クローゼット",
+	storage: "収納",
+	balcony: "バルコニー",
+	porch: "ポーチ",
+	garage: "ガレージ",
+	carport: "カーポート",
+	parking: "駐車場",
+	deck: "ウッドデッキ",
+	terrace: "テラス",
+	shed: "物置",
+	void: "吹抜",
+	other: "居室"
+};
+/** 家の外の区画（バルコニー・ポーチ・中庭・ガレージ・外構）。延床面積に入らない */
+var OUTDOOR_TYPES = [
+	"balcony",
+	"porch",
+	"garage",
+	"carport",
+	"parking",
+	"deck",
+	"terrace",
+	"shed"
+];
+/** 外構（敷地の上に作るもの。屋根・壁は家と別） */
+var EXTERIOR_WORKS = [
+	"carport",
+	"parking",
+	"deck",
+	"terrace",
+	"shed"
+];
+/** 延床面積に入らない区画か（吹抜・バルコニー・ポーチ・ガレージ・外構） */
+function excludedFromFloorArea(t) {
+	return t === "void" || OUTDOOR_TYPES.includes(t);
+}
+/** 外構の区画か（カーポート・駐車場・デッキ・テラス・物置） */
+function isExteriorWorks(t) {
+	return EXTERIOR_WORKS.includes(t);
+}
+/** 家とは別に建つガレージ（後付け・離れ）か */
+function isSeparateGarage(r) {
+	return r.type === "garage" && (r.garageKind === "attached" || r.garageKind === "detached");
+}
+/** 土間の部屋（玄関、土間収納、「土間」の名の付く区画）。床は FL − 180 で、家の床との境に上がり框が付く */
+/** 部屋の床の FL からの段差 (mm): 指定があればそれ、無ければ玄関・土間収納の土間は −180、ほかは 0 */
+function roomFloorOffsetMm(r) {
+	if (!r) return 0;
+	if (r.floorOffset != null && r.floorOffset !== 0) return r.floorOffset;
+	return isDomaRoom(r) ? -180 : 0;
+}
+function isDomaRoom(r) {
+	if (!r) return false;
+	if (r.type === "entrance") return true;
+	return (r.type === "storage" || r.type === "other" || r.type === "hall") && /土間|ＳＩＣ|SIC|シューズクローク|シューズクローゼット/.test(r.name ?? "");
+}
+//#endregion
+//#region src/core/repair.ts
+var REPAIR_STAGE_LABEL = {
+	plan: "図面の読み込み",
+	elevation: "立面・3D",
+	perspective: "パース"
+};
+//#endregion
+//#region src/core/repairLog.ts
+var clone = (v) => v === void 0 ? v : JSON.parse(JSON.stringify(v));
+var same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+var TOP_SKIP = /* @__PURE__ */ new Set(["floors", "report"]);
+function snapshotModel(model) {
+	const top = {};
+	for (const [k, v] of Object.entries(model)) if (!TOP_SKIP.has(k)) top[k] = clone(v);
+	return {
+		floors: clone(model.floors),
+		top
+	};
+}
+/** 写しの時点へ、跡を残さず戻す（採らなかった直しを元に戻す） */
+function restoreModel(model, snap) {
+	model.floors = clone(snap.floors);
+	const m = model;
+	for (const k of Object.keys(m)) if (!TOP_SKIP.has(k) && !(k in snap.top)) delete m[k];
+	for (const [k, v] of Object.entries(snap.top)) m[k] = clone(v);
+}
+var hasId = (v) => !!v && typeof v === "object" && typeof v.id === "string";
+var isEntityList = (v) => Array.isArray(v) && v.length > 0 && v.every(hasId);
+/** 写しと今のモデルを比べ、変わった所だけの「変更前」を作る（取り消しに使う） */
+function diffUndo(snap, model) {
+	const undo = [];
+	for (const before of snap.floors) {
+		const now = model.floors.find((f) => f.level === before.level);
+		if (!now) continue;
+		const items = [];
+		const props = {};
+		const b = before;
+		const n = now;
+		for (const key of /* @__PURE__ */ new Set([...Object.keys(b), ...Object.keys(n)])) {
+			if (key === "level" || same(b[key], n[key])) continue;
+			const bl = b[key];
+			const nl = n[key];
+			if ((isEntityList(bl) || Array.isArray(bl) && !bl.length) && (isEntityList(nl) || Array.isArray(nl) && !nl.length)) {
+				const bList = bl;
+				const nList = nl;
+				bList.forEach((e, index) => {
+					const cur = nList.find((x) => x.id === e.id);
+					if (!cur || !same(cur, e)) items.push({
+						list: key,
+						id: e.id,
+						index,
+						before: clone(e)
+					});
+				});
+				for (const e of nList) if (!bList.some((x) => x.id === e.id)) items.push({
+					list: key,
+					id: e.id,
+					index: -1,
+					before: null
+				});
+			} else props[key] = bl === void 0 ? null : clone(bl);
+		}
+		if (items.length || Object.keys(props).length) undo.push({
+			level: before.level,
+			...items.length ? { items } : {},
+			...Object.keys(props).length ? { props } : {}
+		});
+	}
+	const undoModel = [];
+	const m = model;
+	for (const key of /* @__PURE__ */ new Set([...Object.keys(snap.top), ...Object.keys(m)])) {
+		if (TOP_SKIP.has(key) || same(snap.top[key], m[key])) continue;
+		undoModel.push(key in snap.top && snap.top[key] !== void 0 ? {
+			key,
+			value: clone(snap.top[key])
+		} : {
+			key,
+			absent: true
+		});
+	}
+	return {
+		undo,
+		undoModel
+	};
+}
+/** まだ使っていない id（同じ所をもう一度直したときに、前の記録と区別する） */
+function freeId(model, id) {
+	const used = new Set((model.report.autoFixes ?? []).map((f) => f.id));
+	if (!used.has(id)) return id;
+	let k = 2;
+	while (used.has(`${id}#${k}`)) k++;
+	return `${id}#${k}`;
+}
+/**
+* 直した記録を残す（どのタイミングの直しも、この入口から同じ並びへ）。
+* snap = 直す前の写し（snapshotModel）。あれば、今のモデルとの違いを「変更前の形」として持ち、あとで取り消せる。
+* モデルを変えない直し（パースのカメラ）は snap なしで、記録だけ残す。
+*/
+function recordRepair(model, rec, snap) {
+	const d = snap ? diffUndo(snap, model) : {
+		undo: [],
+		undoModel: []
+	};
+	const fx = {
+		id: freeId(model, rec.id),
+		kind: rec.kind,
+		stage: rec.stage,
+		...rec.level != null ? { level: rec.level } : {},
+		...rec.targetId != null ? { targetId: rec.targetId } : {},
+		label: rec.label,
+		evidence: rec.evidence,
+		before: rec.before,
+		after: rec.after,
+		...rec.effect ? { effect: rec.effect } : {},
+		undo: d.undo,
+		...d.undoModel.length ? { undoModel: d.undoModel } : {}
+	};
+	model.report.autoFixes = [...model.report.autoFixes ?? [], fx];
+	return fx;
+}
+/** 自動で直した所の一覧（タイミングの無い以前の記録は「図面の読み込み」）。取り消したものも入る（undone） */
+function repairsOf(model) {
+	return (model.report?.autoFixes ?? []).map((f) => ({
+		...f,
+		stage: f.stage ?? "plan"
+	}));
+}
+/** 設計士が取り消した直しか（同じモデルの中では、勝手に直し直さない） */
+function isRepairDeclined(model, id) {
+	return (model.report?.autoFixes ?? []).some((f) => f.undone && (f.id === id || f.id.startsWith(`${id}#`)));
+}
+/** 直さなかった・直せなかった所を入れ替える（そのタイミングのぶんだけ） */
+function setRepairLeft(model, stage, left) {
+	const next = [...(model.report.repairLeft ?? []).filter((l) => l.stage !== stage), ...left];
+	if (next.length) model.report.repairLeft = next;
+	else delete model.report.repairLeft;
+}
+function repairLeftOf(model) {
+	return model.report?.repairLeft ?? [];
+}
+//#endregion
+//#region src/core/repairLoop.ts
+var noAutoFix = () => !!globalThis.__NO_AUTOFIX;
+function runRepairLoop(model, stage, opts) {
+	const done = [];
+	if (noAutoFix()) return {
+		done,
+		left: [],
+		rounds: 0
+	};
+	const maxRounds = opts.maxRounds ?? 3;
+	const rejected = /* @__PURE__ */ new Map();
+	const adopted = /* @__PURE__ */ new Set();
+	const usable = (p) => !rejected.has(p.id) && !adopted.has(p.id) && !isRepairDeclined(model, p.id);
+	let stats = opts.measure(model);
+	let rounds = 0;
+	while (rounds < maxRounds) {
+		const proposals = opts.propose(model, rounds).proposals.filter(usable);
+		if (!proposals.length) break;
+		rounds++;
+		let adoptedNow = 0;
+		for (const p of proposals) {
+			const snap = snapshotModel(model);
+			const toLeft = (reason) => rejected.set(p.id, {
+				stage,
+				kind: p.kind,
+				...p.level != null ? { level: p.level } : {},
+				...p.targetId ? { targetId: p.targetId } : {},
+				label: p.label,
+				reason,
+				...p.issueId ? { issueId: p.issueId } : {}
+			});
+			let reason = null;
+			let after = stats;
+			try {
+				p.apply(model);
+				if (!p.solved(model)) reason = "直しても、同じ点検でその問題が消えませんでした";
+				else {
+					after = opts.measure(model);
+					const w = opts.worse(stats, after);
+					if (w) reason = `直すと、ほかの数字が悪くなります（${w}）`;
+				}
+			} catch (e) {
+				reason = `直しの途中で失敗しました（${e.message}）`;
+			}
+			if (reason) {
+				restoreModel(model, snap);
+				toLeft(reason);
+				continue;
+			}
+			let effect;
+			try {
+				effect = opts.effect?.({
+					...model,
+					floors: snap.floors,
+					...snap.top
+				}, model);
+			} catch {
+				effect = void 0;
+			}
+			done.push(recordRepair(model, {
+				id: p.id,
+				stage,
+				kind: p.kind,
+				level: p.level,
+				targetId: p.targetId,
+				label: p.label,
+				evidence: p.evidence,
+				before: p.before,
+				after: p.after,
+				...effect ? { effect } : {}
+			}, snap));
+			adopted.add(p.id);
+			stats = after;
+			adoptedNow++;
+		}
+		if (!adoptedNow) break;
+	}
+	const last = opts.propose(model, rounds);
+	const left = [...last.left, ...rejected.values()];
+	for (const p of last.proposals) {
+		if (rejected.has(p.id)) continue;
+		if (isRepairDeclined(model, p.id)) continue;
+		left.push({
+			stage,
+			kind: p.kind,
+			...p.level != null ? { level: p.level } : {},
+			...p.targetId ? { targetId: p.targetId } : {},
+			label: p.label,
+			reason: `直す→確かめるを ${maxRounds} 回繰り返しても残りました`,
+			...p.issueId ? { issueId: p.issueId } : {}
+		});
+	}
+	setRepairLeft(model, stage, left);
+	return {
+		done,
+		left,
+		rounds
+	};
+}
+//#endregion
+//#region src/core/doorLeaf.ts
+/** 開き戸の板の形。開き戸・玄関ドア以外（引戸・窓・開口）と、片開きは null */
+function leafOf(o) {
+	return (o.kind === "door" || o.kind === "entrance") && o.leaf ? o.leaf : null;
+}
+/** 折れ戸の板の枚数 [始点側に畳む枚数, 終点側に畳む枚数]。指定が無ければ、幅 1.2m 以上は両側 2 枚ずつ、それ未満は吊元の側に 2 枚 */
+function foldPanelsOf(o) {
+	const p = o.foldPanels;
+	if (p && Number.isFinite(p[0]) && Number.isFinite(p[1])) {
+		const a = Math.max(0, Math.min(6, Math.round(p[0])));
+		const b = Math.max(0, Math.min(6, Math.round(p[1])));
+		if (a + b >= 2) return [a, b];
+	}
+	if (o.t1 - o.t0 >= 1200) return [2, 2];
+	return o.hingeAtStart !== false ? [2, 0] : [0, 2];
+}
+/** 親子ドアの子扉（小さい方）の幅 mm。指定が無ければ開口幅の 1/3。開口幅の 15〜45% に収める */
+function subLeafOf(o) {
+	const w = o.t1 - o.t0;
+	const s = o.subLeaf != null && Number.isFinite(o.subLeaf) ? o.subLeaf : w / 3;
+	return Math.max(w * .15, Math.min(w * .45, s));
+}
+/** 開いた板が壁から出る長さ mm（片開きは開口幅。戸の先の壁との当たり・家具の逃げに使う） */
+function doorReach(o) {
+	const w = o.t1 - o.t0;
+	switch (leafOf(o)) {
+		case "double": return w / 2;
+		case "oyako": return w - subLeafOf(o);
+		case "fold": {
+			const [a, b] = foldPanelsOf(o);
+			return w / (a + b);
+		}
+		default: return w;
+	}
+}
+/** 折れ戸を畳んだときの、板と壁のなす角（図面の「くの字」は 70〜80°で描かれる） */
+var FOLD_ANGLE = 75 * Math.PI / 180;
+/**
+* 板 1 枚ずつの閉じた位置・開いた位置。片開きは板 1 枚（吊元は hingeAtStart の側）。
+* swingDeg = 開き戸の板を開く角度（平面図の記号は 90、3D は 80）。width = 開口の幅 mm（枠の分を引いた幅を渡してもよい）
+*/
+function leafPanels(o, swingDeg = 90, width = o.t1 - o.t0) {
+	const w = width;
+	const scale = w / Math.max(1, o.t1 - o.t0);
+	const th = swingDeg * Math.PI / 180;
+	const cs = Math.cos(th);
+	const sn = Math.sin(th);
+	/** 吊元 h から dir（+1 = 終点の向き）へ長さ len の開き戸の板 */
+	const swing = (h, dir, len, handle = true) => ({
+		c0: {
+			t: h,
+			n: 0
+		},
+		c1: {
+			t: h + dir * len,
+			n: 0
+		},
+		o0: {
+			t: h,
+			n: 0
+		},
+		o1: {
+			t: h + dir * len * cs,
+			n: len * sn
+		},
+		hinged: true,
+		handle
+	});
+	const leaf = leafOf(o);
+	if (leaf === "double") return [swing(0, 1, w / 2), swing(w, -1, w / 2)];
+	if (leaf === "oyako") {
+		const sub = subLeafOf(o) * scale;
+		return o.hingeAtStart !== false ? [swing(0, 1, w - sub), swing(w, -1, sub, false)] : [swing(0, 1, sub, false), swing(w, -1, w - sub)];
+	}
+	if (leaf === "fold") {
+		const [na, nb] = foldPanelsOf(o);
+		const p = w / (na + nb);
+		const fc = Math.cos(FOLD_ANGLE);
+		const fs = Math.sin(FOLD_ANGLE);
+		const out = [];
+		/** 端 h から dir の向きへ k 枚。畳むと、折れ目が壁から離れる側と壁の線の上を交互に通るジグザグになる */
+		const side = (h, dir, k) => {
+			for (let i = 0; i < k; i++) out.push({
+				c0: {
+					t: h + dir * i * p,
+					n: 0
+				},
+				c1: {
+					t: h + dir * (i + 1) * p,
+					n: 0
+				},
+				o0: {
+					t: h + dir * i * p * fc,
+					n: i % 2 ? p * fs : 0
+				},
+				o1: {
+					t: h + dir * (i + 1) * p * fc,
+					n: (i + 1) % 2 ? p * fs : 0
+				},
+				hinged: i === 0,
+				handle: i === k - 1
+			});
+		};
+		side(0, 1, na);
+		side(w, -1, nb);
+		return out;
+	}
+	return [o.hingeAtStart !== false ? swing(0, 1, w) : swing(w, -1, w)];
+}
+/**
+* 平面図の記号（両開き・親子・折れ戸）: 開いた位置の板の線と、開き戸の戸先の軌跡（1/4 円の点列）。座標は (t, n)。
+* 両開き・親子は「向かい合う 1/4 円 2 つ」、折れ戸は「くの字」（図面の記号と同じ形）
+*/
+function leafSymbol(o, width = o.t1 - o.t0, arcSteps = 12) {
+	const fold = leafOf(o) === "fold";
+	const leaves = [];
+	const arcs = [];
+	for (const p of leafPanels(o, 90, width)) {
+		leaves.push([p.o0, p.o1]);
+		if (fold) continue;
+		const r = Math.abs(p.c1.t - p.c0.t);
+		const dir = p.c1.t >= p.c0.t ? 1 : -1;
+		const arc = [];
+		for (let k = 0; k <= arcSteps; k++) {
+			const a = Math.PI / 2 * (k / arcSteps);
+			arc.push({
+				t: p.c0.t + dir * r * Math.sin(a),
+				n: r * Math.cos(a)
+			});
+		}
+		arcs.push(arc);
+	}
+	return {
+		leaves,
+		arcs
 	};
 }
 //#endregion
@@ -5246,13 +5246,17 @@ function floorAreaSummary(model) {
 	const floors = openCourtyards({ floors: model.floors.slice().sort((a, b) => a.level - b.level) }).floors;
 	const table = model.report?.areaTable ?? {};
 	const atRead = model.report?.areaCountAtRead ?? {};
-	const levelVals = Object.keys(table).filter((k) => /^\d+$/.test(k)).map((k) => table[Number(k)]).filter((v) => v > 5);
+	const noSmall = !!globalThis.__NO_BASEMENT_AREA_ROW;
+	const levelKeys = Object.keys(table).filter((k) => /^-?\d+$/.test(k));
+	const sumAll = levelKeys.map((k) => table[Number(k)]).filter((v) => v > .5).reduce((s, v) => s + v, 0);
+	const minRow = !noSmall && table.total != null && levelKeys.some((k) => table[Number(k)] > .5 && table[Number(k)] <= 5) && Math.abs(sumAll - table.total) <= .03 + .01 * levelKeys.length ? .5 : 5;
+	const levelVals = levelKeys.map((k) => table[Number(k)]).filter((v) => v > minRow);
 	const selfConsistent = table.total != null && levelVals.length > 0 && Math.abs(levelVals.reduce((s, v) => s + v, 0) - table.total) <= .03 + .01 * levelVals.length;
-	const missing = floors.filter((f) => !(table[f.level] > 5));
+	const missing = floors.filter((f) => !(table[f.level] > minRow));
 	const filled = /* @__PURE__ */ new Map();
 	if (floors.length >= 2 && missing.length === 1 && table.total != null && table.total > 5) {
 		const rest = round2(table.total - floors.filter((f) => f !== missing[0]).reduce((s, f) => s + table[f.level], 0));
-		if (rest > 5) filled.set(missing[0].level, rest);
+		if (rest > (!noSmall && missing[0].level < 1 ? .5 : 5)) filled.set(missing[0].level, rest);
 	}
 	const parts = floors.map((f) => {
 		const below = floors.find((x) => x.level === f.level - 1);
@@ -5277,7 +5281,7 @@ function floorAreaSummary(model) {
 		};
 	}
 	const rows = parts.map(({ f, base, garage, voids, outdoor }) => {
-		const raw = table[f.level] > 5 ? table[f.level] : filled.has(f.level) ? filled.get(f.level) : floors.length === 1 && table.total != null && table.total > 5 ? table.total : void 0;
+		const raw = table[f.level] > minRow ? table[f.level] : filled.has(f.level) ? filled.get(f.level) : floors.length === 1 && table.total != null && table.total > 5 ? table.total : void 0;
 		if (raw == null) {
 			const garageIncluded = garage > 0 && (totalOnly?.garageIn ?? true);
 			const counted = base + (garageIncluded ? garage : 0);
@@ -5389,7 +5393,7 @@ function areaMismatchLines(s) {
 		if (r.tableRejected != null) out.push({
 			level: r.level,
 			kind: "rejected",
-			text: `${r.level}階: 面積表の ${r.tableRejected.toFixed(2)}㎡ は、形から数えた ${r.counted.toFixed(2)}㎡ と大きく違うので使っていません（別の数字を読んだか、外形が読めていません）`
+			text: `${floorName(r.level)}: 面積表の ${r.tableRejected.toFixed(2)}㎡ は、形から数えた ${r.counted.toFixed(2)}㎡ と大きく違うので使っていません（別の数字を読んだか、外形が読めていません）`
 		});
 		if (r.mismatch) {
 			const left = [];
@@ -5397,7 +5401,7 @@ function areaMismatchLines(s) {
 			if (r.voids > .05) left.push(`吹抜 ${r.voids.toFixed(1)}㎡`);
 			if (r.outdoor > .05) left.push(`屋外 ${r.outdoor.toFixed(1)}㎡`);
 			const pct = Math.round(Math.abs(r.diff) / r.area * 100);
-			const head = `${r.level}階: 面積表 ${r.area.toFixed(2)}㎡ に対して、形から数えると ${r.counted.toFixed(2)}㎡（${r.diff > 0 ? "＋" : "－"}${Math.abs(r.diff).toFixed(2)}㎡・${pct}%）`;
+			const head = `${floorName(r.level)}: 面積表 ${r.area.toFixed(2)}㎡ に対して、形から数えると ${r.counted.toFixed(2)}㎡（${r.diff > 0 ? "＋" : "－"}${Math.abs(r.diff).toFixed(2)}㎡・${pct}%）`;
 			const tail = `${left.length ? `床面積に数えていない所: ${left.join("・")}` : "床面積に数えていない吹抜・屋外・車庫はありません"}${r.garageIncluded ? `／車庫 ${r.garage.toFixed(1)}㎡ は床面積に入れています` : ""}`;
 			out.push({
 				level: r.level,
@@ -5410,7 +5414,7 @@ function areaMismatchLines(s) {
 			out.push({
 				level: r.level,
 				kind: "edit-ignored",
-				text: `${r.level}階: 読み込んだあと、形を ${d > 0 ? "＋" : "－"}${Math.abs(d).toFixed(2)}㎡ 変えています。読み込んだときに面積表と 3% 以上違っていた階なので、読み違いの直しとみなして、延床は面積表の ${r.area.toFixed(2)}㎡ のままです（間取りそのものを変えたときは、変えた分は延床に入っていません）`
+				text: `${floorName(r.level)}: 読み込んだあと、形を ${d > 0 ? "＋" : "－"}${Math.abs(d).toFixed(2)}㎡ 変えています。読み込んだときに面積表と 3% 以上違っていた階なので、読み違いの直しとみなして、延床は面積表の ${r.area.toFixed(2)}㎡ のままです（間取りそのものを変えたときは、変えた分は延床に入っていません）`
 			});
 		}
 	}
@@ -6070,6 +6074,12 @@ var AREA_FIELDS = [
 		group: "面積"
 	},
 	{
+		key: "floorB",
+		label: "地下階床面積 ※車庫は施工面積に",
+		unit: "㎡",
+		group: "面積"
+	},
+	{
 		key: "porchOut",
 		label: "外部ポーチ・テラス面積",
 		unit: "㎡",
@@ -6613,10 +6623,34 @@ function takeoff(model, opts) {
 	const floor1 = floorOf(1);
 	const floor2 = floorOf(2);
 	const floor3 = floorOf(3);
-	const totalArea = r2$1(floor1 + floor2 + floor3);
+	const floorB = globalThis.__NO_BASEMENT_FLOOR_AREA ? 0 : r2$1(floors.filter((f) => f.level < 1).reduce((s, f) => s + floorOf(f.level), 0));
+	const totalArea = r2$1(floor1 + floor2 + floor3 + floorB);
 	const porchRooms = floors.reduce((s, f) => s + roomsArea(f, ["porch"]), 0);
 	const isCourt = (name) => /中庭|坪庭|パティオ|ライトコート|テラス|ドッグラン/.test(name);
-	const balconyArea = r2$1(floors.filter((f) => f.level >= 2).reduce((s, f) => s + f.rooms.filter((r) => r.type === "balcony" && !isCourt(r.name)).reduce((t, r) => t + r.area, 0), 0));
+	const overStructure = (f, r) => {
+		if (globalThis.__NO_COURT_DECK_WATERPROOF) return false;
+		const lower = fl(f.level - 1);
+		if (!lower) return false;
+		const solid = lower.rooms.filter((q) => q.polygon.length >= 3 && (q.type === "porch" || q.type === "garage" || !excludedFromFloorArea(q.type)));
+		const xs = r.polygon.map((p) => p.x);
+		const ys = r.polygon.map((p) => p.y);
+		const x0 = Math.min(...xs);
+		const y0 = Math.min(...ys);
+		const N = 8;
+		let inside = 0;
+		let over = 0;
+		for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+			const pt = {
+				x: x0 + (Math.max(...xs) - x0) * (i + .5) / N,
+				y: y0 + (Math.max(...ys) - y0) * (j + .5) / N
+			};
+			if (!pointInPolygon(pt, r.polygon)) continue;
+			inside++;
+			if (solid.some((q) => pointInPolygon(pt, q.polygon))) over++;
+		}
+		return inside > 0 && over >= inside * .5;
+	};
+	const balconyArea = r2$1(floors.filter((f) => f.level >= 2).reduce((s, f) => s + f.rooms.filter((r) => r.type === "balcony" && (!isCourt(r.name) || overStructure(f, r))).reduce((t, r) => t + r.area, 0), 0));
 	const voidArea = r2$1(floors.filter((f) => f.level >= 2).reduce((s, f) => s + f.rooms.filter((r) => r.type === "void" && !isStairwell(f, r)).reduce((t, r) => t + r.area, 0), 0));
 	const ov = overlay(floors);
 	const pilotis = ov.exposedBelow[1] ?? 0;
@@ -6711,6 +6745,7 @@ function takeoff(model, opts) {
 		floor1,
 		floor2,
 		floor3,
+		floorB,
 		totalArea,
 		totalTsubo,
 		porchOut,
@@ -15082,10 +15117,15 @@ function readingScore(model, issuesIn) {
 	}
 	{
 		const table = model.report.areaTable ?? {};
+		const gotOf = (f) => {
+			const base = floorArea(f, floors);
+			const g = f.level < 1 ? builtinGarageArea(f) : 0;
+			return g > .5 && Math.abs(base + g - table[f.level]) < Math.abs(base - table[f.level]) ? base + g : base;
+		};
 		const rows = floors.filter((f) => table[f.level] > 5).map((f) => ({
 			f,
 			want: table[f.level],
-			got: floorArea(f, floors)
+			got: gotOf(f)
 		}));
 		let got;
 		let note;
@@ -15790,30 +15830,44 @@ function ensureOpenings(walls, openings, rooms, level) {
 /**
 * 常識で補ったシャッター（id に ASH）を、敷地の道路側に面した辺へ置き直す。
 * 読み取りの時点では接道が分からないので「最も長い外の辺」に置いており、道路が分かったらこちらで直す。
+* 道路が 2 面以上ある敷地（otherRoads）で、いまの辺がすでにどれかの道路に面しているときは動かさない
+* （2 面道路の掘り込み車庫: 壁の無い辺 = 車の出入口に置けていたシャッターを、1 つ目の道路の側の、土に面した奥の壁へ動かしていた）
 */
-function relocateAutoShutters(walls, openings, rooms, roadSide, level) {
+function relocateAutoShutters(walls, openings, rooms, roadSide, level, otherRoads = []) {
 	const auto = openings.filter((o) => o.kind === "shutter" && /-ASH\d+$/.test(o.id));
 	if (!auto.length) return false;
 	const segs = sharedSegments(walls, rooms);
-	const want = roadSide === "top" ? {
+	const vecOf = (sd) => sd === "top" ? {
 		x: 0,
 		y: -1
-	} : roadSide === "bottom" ? {
+	} : sd === "bottom" ? {
 		x: 0,
 		y: 1
-	} : roadSide === "left" ? {
+	} : sd === "left" ? {
 		x: -1,
 		y: 0
 	} : {
 		x: 1,
 		y: 0
 	};
+	const want = vecOf(roadSide);
+	const others = globalThis.__NO_KEEP_ROAD_SHUTTER ? [] : otherRoads.filter((sd) => sd !== roadSide).map(vecOf);
 	let moved = false;
 	for (const g of rooms) {
 		if (g.type !== "garage" || g.garageKind && g.garageKind !== "builtin") continue;
 		const mine = segs.filter((s) => (s.plus === g || s.minus === g) && !(s.plus === g ? s.minus : s.plus) && s.t1 - s.t0 >= 2500);
 		const cur = auto.find((o) => mine.some((s) => s.wall.id === o.wallId));
 		if (!cur) continue;
+		const curSeg = mine.find((s) => s.wall.id === cur.wallId);
+		const cf = wallFrame(curSeg.wall);
+		const curOut = curSeg.plus === g ? {
+			x: -cf.nx,
+			y: -cf.ny
+		} : {
+			x: cf.nx,
+			y: cf.ny
+		};
+		if (others.some((v) => curOut.x * v.x + curOut.y * v.y > .7)) continue;
 		const facing = mine.map((s) => {
 			const { nx, ny } = wallFrame(s.wall);
 			const out = s.plus === g ? {
@@ -16662,8 +16716,102 @@ function repairEnvelope(f) {
 		return plusOut ? 1 : -1;
 	};
 	const walls = [];
+	/**
+	* 外壁のうち、外の向きが途中で反対になる壁を分ける。1 本の長い壁が、ある区間では西が外、別の区間では東（中庭）が外、
+	* その間は両側とも部屋、ということがある（棟と棟の間の中庭に面した壁が、離れの外壁まで 1 本で続く家）。
+	* 外の向きは壁 1 本に 1 つなので、向きが反対の区間では室内の仕上げの面が外を向き、外から見ると外壁が抜けて見えた。
+	* 反対向きの区間（半間以上）がある壁だけ、向きごと・両側とも部屋の区間（内壁）ごとに分ける。無ければ何もしない（false）
+	*/
+	const splitFlippedExterior = (w, L) => {
+		if (globalThis.__NO_SPLIT_FLIPPED_EXTERIOR) return false;
+		const own = w.outsideSign;
+		const ux = (w.b.x - w.a.x) / L;
+		const uy = (w.b.y - w.a.y) / L;
+		const off = w.thickness / 2 + 120;
+		const kindAt = (t) => {
+			const p = {
+				x: w.a.x + ux * t,
+				y: w.a.y + uy * t
+			};
+			const plusOut = !insideOutline({
+				x: p.x - uy * off,
+				y: p.y + ux * off
+			}, loops);
+			const minusOut = !insideOutline({
+				x: p.x + uy * off,
+				y: p.y - ux * off
+			}, loops);
+			if (plusOut && minusOut) return "own";
+			if (!plusOut && !minusOut) return "in";
+			return (plusOut ? 1 : -1) === own ? "own" : "opp";
+		};
+		const step = 100;
+		const runs = [];
+		for (let t0 = 0; t0 < L; t0 += step) {
+			const k = kindAt(Math.min(L, t0 + step / 2));
+			const last = runs[runs.length - 1];
+			if (last && last.k === k) last.t1 = Math.min(L, t0 + step);
+			else runs.push({
+				t0,
+				t1: Math.min(L, t0 + step),
+				k
+			});
+		}
+		for (const r of runs) if (r.k !== "own" && r.t1 - r.t0 < 455) r.k = "own";
+		const merged = [];
+		for (const r of runs) {
+			const last = merged[merged.length - 1];
+			if (last && last.k === r.k) last.t1 = r.t1;
+			else merged.push({ ...r });
+		}
+		if (!merged.some((r) => r.k === "opp")) return false;
+		for (let i = 0; i < merged.length; i++) {
+			const r = merged[i];
+			if (r.k !== "own" || r.t1 - r.t0 >= 455) continue;
+			const nb = [merged[i - 1], merged[i + 1]].filter(Boolean);
+			const to = nb.find((x) => x.k === "opp") ?? nb[0];
+			if (to) r.k = to.k;
+		}
+		for (let i = merged.length - 1; i > 0; i--) if (merged[i].k === merged[i - 1].k) {
+			merged[i - 1].t1 = merged[i].t1;
+			merged.splice(i, 1);
+		}
+		const ops = f.openings.filter((o) => o.wallId === w.id);
+		for (let i = 1; i < merged.length; i++) {
+			let t = merged[i].t0;
+			for (const o of ops) if (t > o.t0 && t < o.t1) t = t - o.t0 < o.t1 - t ? o.t0 : o.t1;
+			merged[i - 1].t1 = t;
+			merged[i].t0 = t;
+		}
+		const at = (t) => ({
+			x: Math.round(w.a.x + ux * t),
+			y: Math.round(w.a.y + uy * t)
+		});
+		merged.filter((r) => r.t1 - r.t0 > 1).forEach((r, i, arr) => {
+			const id = i === 0 ? w.id : newId();
+			const piece = {
+				...w,
+				id,
+				a: at(r.t0),
+				b: at(r.t1),
+				exterior: r.k !== "in",
+				outsideSign: r.k === "in" ? void 0 : r.k === "own" ? own : own === 1 ? -1 : 1,
+				joinedA: i === 0 ? w.joinedA : true,
+				joinedB: i === arr.length - 1 ? w.joinedB : true
+			};
+			walls.push(piece);
+			for (const o of ops) if (o.t0 >= r.t0 - 1 && o.t1 <= r.t1 + 1) {
+				o.wallId = id;
+				o.t0 -= r.t0;
+				o.t1 -= r.t0;
+			}
+		});
+		rep.split++;
+		return true;
+	};
 	for (const w of f.walls) {
 		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+		if (w.exterior && L >= 900 && w.outsideSign != null && splitFlippedExterior(w, L)) continue;
 		if (w.exterior || L < 900) {
 			walls.push(w);
 			continue;
@@ -18331,9 +18479,109 @@ function readElevationHeights(pages) {
 		}
 		const pitch = [...votes.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0])[0]?.[0];
 		if (pitch != null) best.roofPitch = pitch;
-		if (best.storyHeights.length || best.floor1 || best.maxHeight || best.roofPitch != null) return best;
+		if (best.storyHeights.length || best.floor1 || best.maxHeight || best.roofPitch != null) {
+			const b = readBasementHeight(pages, best);
+			if (b) best.basementHeight = b.height;
+			return best;
+		}
 	}
 	return null;
+}
+/** 黒に近い線（塗りの輪郭・灰色の寸法線ではない） */
+var isDark = (c) => {
+	const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(c);
+	return !m || Math.max(parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)) <= 96;
+};
+/**
+* 地下 1 階の階高を立面図から読む。平面図にも立面図の文字にも地下の高さは書かれていないが、傾斜地・掘り込みの車庫の立面図には、
+* GL の線より下に「低い側の地面の線」（車庫の前の地面 = 地下の床の高さ）が描かれ、地下の外壁の線がそこから GL まで立ち上がる。
+*
+* 読み方:
+*  - 縮尺: 「1階FL」「2階FL」の文字の間隔 = 1 階の階高
+*  - 1 階の床の線の高さ: 「1階FL」の文字の下線（高さの印）。「GL」の文字しか無い図は、GL の下線から 1 階床の高さぶん上
+*  - 地盤の線: 1 階の床から 1.5〜5.5m 下の、長さ 3m 以上の黒い横線で、そこから GL の高さ（±0.3m）まで届く黒い縦線が立っているもの。
+*    その中でいちばん低い線（図の下に置かれた面積表・図面枠の線には、GL まで届く縦線が無い）
+*  - 別々の線 2 本以上（2 面以上）で 80mm 以内にそろったときだけ採る。10mm 単位に丸める。2,200〜4,800mm の外は採らない
+* 読めなければ null（地下の階高は既定値のまま、確かめてもらう）
+*/
+function readBasementHeight(pages, elev) {
+	if (globalThis.__NO_ELEV_BASEMENT) return null;
+	const h1 = elev.storyHeights[0];
+	if (!h1) return null;
+	const votes = [];
+	pages.forEach((page, pi) => {
+		const segs = page.segments;
+		if (!segs?.length) return;
+		const texts = page.texts.map((t) => ({
+			...t,
+			s: z2h$1(t.str).replace(/\s+/g, "").replace(/ＧＬ/g, "GL")
+		}));
+		if (!texts.some((t) => /立面図/.test(t.s))) return;
+		const fl1 = texts.filter((t) => /^1階FL$/.test(t.s));
+		const fl2 = texts.filter((t) => /^2階FL$/.test(t.s));
+		const ks = [];
+		for (const a of fl1) {
+			const b = fl2.filter((q) => Math.abs(q.cx - a.cx) < 30 && a.cy - q.cy > 20).sort((p, q) => q.cy - p.cy)[0];
+			if (b) ks.push(h1 / (a.cy - b.cy));
+		}
+		ks.sort((a, b) => a - b);
+		const k = ks[Math.floor(ks.length / 2)];
+		if (!k || k < 8 || k > 150) return;
+		const hs = segs.filter((sg) => Math.abs(sg.a.y - sg.b.y) < .25 && !sg.dashed && sg.source !== "fill" && isDark(sg.color)).map((sg) => ({
+			y: (sg.a.y + sg.b.y) / 2,
+			x0: Math.min(sg.a.x, sg.b.x),
+			x1: Math.max(sg.a.x, sg.b.x)
+		}));
+		const vsAll = segs.filter((sg) => Math.abs(sg.a.x - sg.b.x) < .25 && !sg.dashed && sg.source !== "fill" && isDark(sg.color)).map((sg) => ({
+			x: (sg.a.x + sg.b.x) / 2,
+			top: Math.min(sg.a.y, sg.b.y),
+			bottom: Math.max(sg.a.y, sg.b.y)
+		}));
+		const markOf = (t) => {
+			const u = hs.filter((l) => l.x1 - l.x0 >= 6 && l.x1 - l.x0 <= 120 && l.y > t.cy + .5 && l.y < t.cy + Math.max(7, t.size) && l.x0 < t.cx + 30 && l.x1 > t.cx - 30).sort((p, q) => p.y - q.y)[0];
+			return u ? u.y : t.cy + t.size * .48;
+		};
+		const y1s = fl1.map(markOf);
+		if (elev.floor1) for (const g of texts.filter((t) => /^(設計)?GL$/.test(t.s))) y1s.push(markOf(g) - elev.floor1 / k);
+		const merged = [];
+		for (const l of hs.filter((q) => q.x1 - q.x0 > 2).sort((p, q) => p.y - q.y || p.x0 - q.x0)) {
+			const m = merged.find((q) => Math.abs(q.y - l.y) < .6 && l.x0 <= q.x1 + 3 && l.x1 >= q.x0 - 3);
+			if (m) {
+				m.x0 = Math.min(m.x0, l.x0);
+				m.x1 = Math.max(m.x1, l.x1);
+			} else merged.push({ ...l });
+		}
+		for (const y1 of y1s) {
+			const yGl = y1 + (elev.floor1 ?? 500) / k;
+			const yTop = y1 - (elev.maxHeight ?? 12e3) / k - 600 / k;
+			const cands = merged.filter((l) => l.y > y1 + 1500 / k && l.y < y1 + 5500 / k && (l.x1 - l.x0) * k >= 3e3 && vsAll.some((v) => Math.abs(v.bottom - l.y) < 1.5 && v.x > l.x0 - 1 && v.x < l.x1 + 1 && v.top <= yGl + 300 / k && v.top > yTop && (v.bottom - v.top) * k >= 1e3));
+			const lowY = Math.max(...cands.map((l) => l.y));
+			for (const low of cands.filter((l) => lowY - l.y < .6)) {
+				if (votes.some((v) => v.page === pi && Math.abs(v.y - low.y) < .6 && low.x0 < v.x1 && low.x1 > v.x0)) continue;
+				votes.push({
+					h: (low.y - y1) * k,
+					page: pi,
+					y: low.y,
+					x0: low.x0,
+					x1: low.x1
+				});
+			}
+		}
+	});
+	if (votes.length < 2) return null;
+	let best = [];
+	for (const v of votes) {
+		const near = votes.filter((q) => Math.abs(q.h - v.h) <= 80).map((q) => q.h);
+		if (near.length > best.length) best = near;
+	}
+	if (best.length < 2) return null;
+	best.sort((a, b) => a - b);
+	const height = Math.round(best[Math.floor(best.length / 2)] / 10) * 10;
+	if (height < 2200 || height > 4800) return null;
+	return {
+		height,
+		lines: best.length
+	};
 }
 /**
 * 読めた高さを間取りに当てる（1 階床・各階の階高・天井高・上の階の床の高さ）。読み取り直後と、別ファイルの立面図を後から足したときの両方で使う。
@@ -18341,6 +18589,11 @@ function readElevationHeights(pages) {
 */
 function applyElevationHeights(floors, elev) {
 	const fl = [...floors].filter((f) => f.level >= 1).sort((a, b) => a.level - b.level);
+	const below = floors.filter((f) => f.level < 1);
+	if (elev.basementHeight && below.length === 1) {
+		below[0].height = elev.basementHeight;
+		if (elev.basementHeight > 2900) below[0].ceilingHeight = Math.max(below[0].ceilingHeight, elev.basementHeight - 500);
+	}
 	if (fl.length && elev.floor1) fl[0].elevation = elev.floor1;
 	for (let i = 0; i < fl.length; i++) {
 		const h = elev.storyHeights[i];
@@ -18348,15 +18601,17 @@ function applyElevationHeights(floors, elev) {
 		if (h && h > 2900) fl[i].ceilingHeight = Math.max(fl[i].ceilingHeight, h - 500);
 		if (i > 0 && elev.storyHeights[i - 1]) fl[i].elevation = fl[i - 1].elevation + elev.storyHeights[i - 1];
 	}
-	return describeElevationHeights(elev);
+	return describeElevationHeights(elev, !!elev.basementHeight && below.length === 1);
 }
-function describeElevationHeights(elev) {
+/** withBasement: 地下の階高も書く（地下の階に当てたときだけ。地下の無い家の要約に「地下の階高」と出さない） */
+function describeElevationHeights(elev, withBasement = false) {
 	return [
 		elev.floor1 ? `1 階床 GL+${elev.floor1}` : "",
 		elev.storyHeights.length ? `階高 ${elev.storyHeights.join(" / ")}` : "",
 		elev.maxHeight ? `最高高さ ${elev.maxHeight}` : "",
 		elev.maxEave ? `最高軒高 ${elev.maxEave}` : "",
-		elev.roofPitch != null ? `屋根 ${elev.roofPitch} 寸` : ""
+		elev.roofPitch != null ? `屋根 ${elev.roofPitch} 寸` : "",
+		withBasement && elev.basementHeight ? `地下の階高 ${elev.basementHeight}` : ""
 	].filter(Boolean).join("・");
 }
 function dist$2(a, b) {
@@ -22093,6 +22348,10 @@ function exteriorDoorRole(f, w, o) {
 	else if (width < 700) score -= 10;
 	if ([s.plus, s.minus].some((r) => r?.type === "porch")) score += 15;
 	score += (o.confidence ?? .5) * 5;
+	if (!globalThis.__NO_COURT_ENTRANCE_RANK) {
+		if (o.leaf === "oyako") score += 15;
+		if ([s.plus, s.minus].some((r) => r?.type === "balcony" && /庭|コート|パティオ/.test(r.name))) score = Math.min(score, 45);
+	}
 	return {
 		role: score >= 30 ? "entrance" : "service",
 		score
@@ -28054,13 +28313,16 @@ function detectWalls(allSegs, arcs, opts = {}, masks = []) {
 		if (op.kind !== "window") continue;
 		const w = op.t1 - op.t0;
 		const offs = /* @__PURE__ */ new Set();
+		const own = /* @__PURE__ */ new Set();
 		for (const l of lines[op.g]) {
 			const off = l.o - op.o;
 			if (Math.abs(off) > op.d / 2 - 8) continue;
 			if (Math.min(l.t1, op.t1) - Math.max(l.t0, op.t0) < Math.min(200, w * .3)) continue;
 			offs.add(Math.round(off / 4));
+			if (l.t0 > op.t0 - 150 && l.t1 < op.t1 + 150 && Math.abs(off) <= op.d / 2 - 14) own.add(Math.round(off / 4));
 		}
 		op.inner = offs.size;
+		op.sash = own.size;
 		const touch = (a, b) => [-1, 1].some((sd) => wallFillCover(op.g, op.o + sd * op.d / 2, a, b) >= (b - a) * .5);
 		op.filledEnd = touch(op.t0 - 150, op.t0) || touch(op.t1, op.t1 + 150);
 	}
@@ -28088,6 +28350,16 @@ function detectWalls(allSegs, arcs, opts = {}, masks = []) {
 			});
 		}
 	}
+	for (const op of fillThroughWindows(groups, openings, allSegs, masks)) {
+		openings.splice(openings.indexOf(op), 1);
+		finalPieces.push({
+			g: op.g,
+			o: op.o,
+			d: op.d,
+			t0: op.t0,
+			t1: op.t1
+		});
+	}
 	const folded = globalThis.__NO_SKIN_FOLD ? {
 		pieces: finalPieces,
 		openings,
@@ -28106,6 +28378,57 @@ function detectWalls(allSegs, arcs, opts = {}, masks = []) {
 		} : {},
 		...folded.skins.length ? { skinBands: folded.skins } : {}
 	};
+}
+/**
+* 壁の色の塗りが、開口の区間をそのまま通り抜けている「窓」。
+*
+* 壁を 1 本の長い塗り（灰色の帯）で描き、その上に柱の四角と、柱と柱の間の壁の面の線を重ねた図面がある（地下の車庫の、土に面した壁）。
+* 柱の四角だけが壁片になり、柱と柱の間の 2 本の面の線がサッシの線に見えて、壁のままの区間が「窓」になっていた
+* （地下の車庫の奥の壁に高窓 2 つ。図面では端から端まで灰色の壁）。
+*
+* 見分け: サッシの線（開口の内に収まる線）が 1 本も無く、同じ色（白でない）の塗りの輪郭が、壁の両面（芯から ±厚み/2）それぞれにあり、どちらも開口の両端より先（40mm 以上）まで
+* 1 本で続いていること。塗りの壁に開けた窓は、塗りが窓の所で切れる（輪郭が開口の端で終わる）か、白い塗りを重ねて抜いてある（masks）ので当たらない
+*/
+function fillThroughWindows(groups, openings, segs, masks = []) {
+	if (globalThis.__NO_FILL_THROUGH) return [];
+	const wins = openings.filter((o) => o.kind === "window" && o.sash === 0);
+	if (!wins.length) return [];
+	const dark = (c) => {
+		const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(c ?? "");
+		return !!m && Math.max(parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)) < 208;
+	};
+	const fills = segs.filter((sg) => sg.source === "fill" && dark(sg.color) && Math.hypot(sg.a.x - sg.b.x, sg.a.y - sg.b.y) >= 700);
+	if (!fills.length) return [];
+	const out = [];
+	for (const op of wins) {
+		const grp = groups[op.g];
+		if (!grp) continue;
+		const mid = {
+			x: grp.u.x * ((op.t0 + op.t1) / 2) + grp.n.x * op.o,
+			y: grp.u.y * ((op.t0 + op.t1) / 2) + grp.n.y * op.o
+		};
+		if (masks.some((poly) => pointInPolygon(mid, poly))) continue;
+		const sides = /* @__PURE__ */ new Map();
+		for (const sg of fills) {
+			const ta = sg.a.x * grp.u.x + sg.a.y * grp.u.y;
+			const tb = sg.b.x * grp.u.x + sg.b.y * grp.u.y;
+			const oa = sg.a.x * grp.n.x + sg.a.y * grp.n.y - op.o;
+			const ob = sg.b.x * grp.n.x + sg.b.y * grp.n.y - op.o;
+			if (Math.min(ta, tb) > op.t0 - 40 || Math.max(ta, tb) < op.t1 + 40) continue;
+			const at = (t) => oa + (ob - oa) * (t - ta) / (tb - ta || 1);
+			const o0 = at(op.t0);
+			const o1 = at(op.t1);
+			for (const side of [1, -1]) {
+				const face = side * op.d / 2;
+				if (Math.abs(o0 - face) <= 15 && Math.abs(o1 - face) <= 15) {
+					if (!sides.has(sg.color)) sides.set(sg.color, /* @__PURE__ */ new Set());
+					sides.get(sg.color).add(side);
+				}
+			}
+		}
+		if ([...sides.values()].some((v) => v.size === 2)) out.push(op);
+	}
+	return out;
 }
 /**
 * 外壁の外側に重ねて描いた帯（ふかし）をたたむ。
@@ -37134,7 +37457,8 @@ function looksLikeRoomName(raw) {
 	if (/[。、，,：:！!？?「」『』]/.test(s)) return false;
 	if (/^[\d.,+\-×XW*＊()（）]+$/.test(s)) return false;
 	if (/\d{3,}/.test(s)) return false;
-	if (!globalThis.__NO_UNIT_NOTE_NAME && /^\d+(\.\d+)?(度|°|寸|段|階|帖|畳|坪|m|mm|㎡)$/.test(s)) return false;
+	const unitOff = globalThis;
+	if (!unitOff.__NO_UNIT_NOTE_NAME && !unitOff.__NO_UNIT_LABELS && /^[\d.]+(度|°|寸|寸勾配|%|段|階|帖|畳|坪|mm|MM|㎜|CM|m|M|㎡|M2|台|本|枚|個)$/.test(s)) return false;
 	if (/^(UP|DN|FIX|FL|GL|CH|H=|W=|PS|MB|SK|冷|W\d)/.test(s)) return false;
 	if (/境界|道路|隣地|通り芯|芯|^GL|天井|床補強|予定|参考|将来|スロープ|想定|程度|ライン|シャッター/.test(s)) return false;
 	if (/^※/.test(raw.trim())) return false;
@@ -37690,7 +38014,8 @@ function readAreaTable(pages) {
 	for (const p of pages) for (const t of p.texts) {
 		const s = normalizeText(t.str).replace(/\s/g, "");
 		const m = /^([1-9])階$/.exec(s);
-		const key = m ? +m[1] : /^建築面積$/.test(s) ? "build" : /^延床面積$|^延べ床面積$/.test(s) ? "total" : /^施工(床)?面積$/.test(s) ? "const" : null;
+		const mb = globalThis.__NO_BASEMENT_AREA_ROW ? null : /^地下([1-3])階$|^B([1-3])(?:階|F|FL)$/i.exec(s) ?? (/^地階$/.test(s) ? ["", "1"] : null);
+		const key = m ? +m[1] : mb ? 1 - Number(mb[1] ?? mb[2]) : /^建築面積$/.test(s) ? "build" : /^延床面積$|^延べ床面積$/.test(s) ? "total" : /^施工(床)?面積$/.test(s) ? "const" : null;
 		if (key == null) continue;
 		const cands = followingOnLine(t, p.texts, 20).map((q) => ({
 			q,
@@ -37699,6 +38024,14 @@ function readAreaTable(pages) {
 		if (cands.length && out[key] == null) out[key] = parseFloat(cands[0].v[1]);
 	}
 	return out;
+}
+/**
+* 地下の階の外壁の「窓」のうち、サッシの線が 1 本も無いもの（= 柱と柱の間に引かれた壁の面の線。窓にしない）。
+* sash は、開口の内に収まる線の位置の数（walls.ts）。地上の階・間仕切り・戸・サッシの線のある窓は対象外
+*/
+function isBlindBasementWindow(level, exterior, op) {
+	if (globalThis.__NO_BASEMENT_BLIND_WALL) return false;
+	return level < 1 && exterior && op.kind === "window" && op.sash === 0;
 }
 /** 文字の位置の区画。文字の中心が区切り線の上に乗っている場合は、周囲（±3セル）で最も多い区画 */
 function labelNear(grid, lb, p) {
@@ -39861,6 +40194,11 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 			const t0 = Math.max(0, op.t0 - w.t0);
 			const t1 = Math.min(L, op.t1 - w.t0);
 			if (t1 - t0 < 200) continue;
+			if (isBlindBasementWindow(level, exterior, op)) {
+				const note = `${level}階: 柱と柱の間の、サッシの線の無い区間は、窓ではなく壁として読みました（地下の外壁。窓があるときは方眼の「窓」で足せます）`;
+				if (!warnings.includes(note)) warnings.push(note);
+				continue;
+			}
 			const center = {
 				x: w.a.x + w.u.x * ((t0 + t1) / 2),
 				y: w.a.y + w.u.y * ((t0 + t1) / 2)
@@ -44350,13 +44688,14 @@ function assembleModel(pages, name, warnings, opts = {}) {
 		if (mfit.onGrid < .7) warnings.push(`壁芯の ${Math.round(mfit.onGrid * 100)}% しか ${mfit.size === 910 ? "尺（910）" : "メーター（1000）"}モジュールの格子に乗っていません（乗っていない壁はそのまま）`);
 	} else if (moduleMode === "auto") warnings.push("壁芯が 910／1000 のモジュール格子にそろっていないため、図面の寸法のまま読み取りました（読み込みのやり直しでモジュールを指定できます）");
 	const areaTable = readAreaTable(pages);
+	const areaHint = (lv) => lv >= 1 ? areaTable[lv] : void 0;
 	const floors = [];
 	const thicknesses = /* @__PURE__ */ new Set();
 	let elev = 500;
 	const planOf = /* @__PURE__ */ new Map();
 	const singleStorey = sorted.length === 1 && (areaTable[2] === 0 || pages.some((pg) => pg.texts.some((t) => /平屋/.test(t.str))));
 	for (const p of sorted) {
-		const f = buildFloor(p, levelOf.get(p), north, warnings, areaTable[levelOf.get(p)], { singleStorey });
+		const f = buildFloor(p, levelOf.get(p), north, warnings, areaHint(levelOf.get(p)), { singleStorey });
 		planOf.set(f, p);
 		const roomArea = f.rooms.reduce((s0, r) => s0 + r.area, 0);
 		if (f.rooms.length === 0 || roomArea < 4) continue;
@@ -44487,7 +44826,7 @@ function assembleModel(pages, name, warnings, opts = {}) {
 			for (let k = i; k < floors.length; k++) {
 				const p = planOf.get(floors[k]);
 				translatePlan(p, best.d);
-				const nf = buildFloor(p, floors[k].level, north, warnings, areaTable[floors[k].level], { singleStorey });
+				const nf = buildFloor(p, floors[k].level, north, warnings, areaHint(floors[k].level), { singleStorey });
 				nf.elevation = floors[k].elevation;
 				planOf.set(nf, p);
 				floors[k] = nf;
@@ -44503,7 +44842,7 @@ function assembleModel(pages, name, warnings, opts = {}) {
 			const p = planOf.get(floors[k]);
 			if (!p) continue;
 			translatePlan(p, d);
-			const nf = buildFloor(p, floors[k].level, north, warnings, areaTable[floors[k].level], { singleStorey });
+			const nf = buildFloor(p, floors[k].level, north, warnings, areaHint(floors[k].level), { singleStorey });
 			nf.elevation = floors[k].elevation;
 			planOf.set(nf, p);
 			floors[k] = nf;
@@ -44518,7 +44857,7 @@ function assembleModel(pages, name, warnings, opts = {}) {
 			const p = planOf.get(floors[k]);
 			if (!p) continue;
 			translatePlan(p, d);
-			const nf = buildFloor(p, floors[k].level, north, warnings, areaTable[floors[k].level], { singleStorey });
+			const nf = buildFloor(p, floors[k].level, north, warnings, areaHint(floors[k].level), { singleStorey });
 			nf.elevation = floors[k].elevation;
 			planOf.set(nf, p);
 			floors[k] = nf;
@@ -44589,7 +44928,7 @@ function assembleModel(pages, name, warnings, opts = {}) {
 					const p = planOf.get(floors[k]);
 					if (!p) continue;
 					translatePlan(p, d);
-					const nf = buildFloor(p, floors[k].level, north, warnings, areaTable[floors[k].level], { singleStorey });
+					const nf = buildFloor(p, floors[k].level, north, warnings, areaHint(floors[k].level), { singleStorey });
 					nf.elevation = floors[k].elevation;
 					planOf.set(nf, p);
 					floors[k] = nf;
@@ -44669,7 +45008,7 @@ function assembleModel(pages, name, warnings, opts = {}) {
 		}
 		if (pts.length) {
 			const p = planOf.get(f1);
-			const nf = buildFloor(p, f1.level, north, warnings, areaTable[f1.level], {
+			const nf = buildFloor(p, f1.level, north, warnings, areaHint(f1.level), {
 				courtyards: pts,
 				singleStorey
 			});
@@ -44693,7 +45032,7 @@ function assembleModel(pages, name, warnings, opts = {}) {
 			}
 			const p = planOf.get(f);
 			if (pts.length && p) {
-				const nf = buildFloor(p, f.level, north, warnings, areaTable[f.level], {
+				const nf = buildFloor(p, f.level, north, warnings, areaHint(f.level), {
 					openAbove: pts,
 					singleStorey
 				});
@@ -44796,7 +45135,7 @@ function assembleModel(pages, name, warnings, opts = {}) {
 	}
 	const roadSide = site?.roads[0]?.side;
 	const f1 = floors[0];
-	if (roadSide && f1 && relocateAutoShutters(f1.walls, f1.openings, f1.rooms, roadSide, f1.level)) warnings.push(`1階 車庫: シャッターを道路側（${{
+	if (roadSide && f1 && relocateAutoShutters(f1.walls, f1.openings, f1.rooms, roadSide, f1.level, (site?.roads ?? []).map((r) => r.side))) warnings.push(`${floorName(f1.level)} 車庫: シャッターを道路側（${{
 		top: "上",
 		bottom: "下",
 		left: "左",
@@ -45652,6 +45991,13 @@ function modelFromVectorsOnce(pages, opts, detail) {
 			source: "elevation",
 			...elev
 		};
+		const b1 = res.floors.filter((f) => isBasementLevel(f.level));
+		if (elev.basementHeight && b1.length === 1 && b1[0].height === elev.basementHeight) {
+			const i = warnings.findIndex((w) => /地下の階高は既定値/.test(w));
+			const text = `${floorName(b1[0].level)}を、1階の下の階として読みました。地下の階高は、立面図の GL より下に描かれた地盤の線（1 階の床から ${elev.basementHeight.toLocaleString()} mm 下。地下の床 GL${b1[0].elevation.toLocaleString()}）から読みました。断面図があれば確かめてください（読み込みの「方位・高さ」の「地下の階高」で直せます。地下でなければ、確認カードの「階」で「地上に戻す」）`;
+			if (i >= 0) warnings[i] = text;
+			else warnings.push(text);
+		}
 		warnings.push(`立面図の寸法から高さを読みました（${summary}）`);
 	}
 	let views = [];
@@ -45852,7 +46198,7 @@ function buildPageMap(pages, floorPages, views, ew, heightsRead) {
 		const floors = Object.entries(floorPages).filter(([, pg]) => pg === p.pageIndex).map(([lv]) => Number(lv)).sort((a, b) => a - b);
 		const { kind, title } = classifyPage(p.texts, p.segments.length, floors);
 		let used;
-		if (floors.length) used = `${floors.join("・")}階の間取り`;
+		if (floors.length) used = `${floors.map(floorName).join("・")}の間取り`;
 		else if (kind === "elevation") {
 			const onPage = views.filter((v) => v.pageIndex === p.pageIndex);
 			const parts = [heightsRead ? "床・階高・屋根勾配" : "", onPage.length && ew?.matched ? `窓の高さ ${ew.matched} か所` : ""].filter(Boolean);
@@ -63520,6 +63866,17 @@ var FINISH_CATEGORIES = [
 ];
 //#endregion
 //#region src/mcp/tools.ts
+/**
+* MCP（Model Context Protocol）で外部の AI エージェント（Claude Code・Codex など）に公開するツール。
+*
+* ブラウザに依存しない処理だけを集める: 図面の読み取り・木造の常識チェック・平面図 SVG・DXF・概算見積・仕上げカタログ。
+* ローカル（stdio: scripts/mcp-server.ts）と本番（Streamable HTTP: api/mcp.ts）の両方から同じ定義を使う。
+*
+* 間取りの受け渡し:
+*  - parse_floor_plan が返す model_id を次のツールに渡す（同じプロセス／同じインスタンスの間だけ有効）
+*  - 本番の /api/mcp はインスタンスが入れ替わると model_id が消えるので、include_model: true で受け取った model を
+*    そのまま渡せるようにしてある（アプリで保存したプロジェクトファイル .json も渡せる）
+*/
 var MAX_MODELS = 20;
 var seq = 0;
 function createContext(init = {}) {
@@ -63880,20 +64237,20 @@ var TOOLS = [
 			const model = resolveModel(args, ctx);
 			const level = num(args.level) ?? 1;
 			const f = model.floors.find((x) => x.level === level);
-			if (!f) return fail(`${level}階がありません（ある階: ${model.floors.map((x) => x.level).join(", ")}）`);
+			if (!f) return fail(`${floorName(level)}がありません（ある階: ${model.floors.map((x) => x.level).join(", ")}）`);
 			return { content: [{
 				type: "text",
 				text: floorPlanSvg(model, f, {
 					sheet: bool(args.sheet, false) ? {
 						project: typeof args.project === "string" && args.project ? args.project : `${model.name} 新築工事`,
-						drawing: `${level}階 平面図`,
+						drawing: `${floorName(level)} 平面図`,
 						date: (/* @__PURE__ */ new Date()).toISOString().slice(0, 10).replace(/-/g, "."),
 						designer: typeof args.designer === "string" ? args.designer : "",
 						no: `A-${level}`
 					} : void 0,
 					showFurniture: bool(args.show_furniture, true),
 					showDims: bool(args.show_dims, true),
-					title: `${level}階平面図`
+					title: `${floorName(level)}平面図`
 				})
 			}] };
 		}
@@ -63965,7 +64322,7 @@ var TOOLS = [
 			});
 			const est = computeEstimate(areas, newChoice(grade, areas));
 			const quantities = {};
-			for (const fdef of AREA_FIELDS) quantities[fdef.key] = {
+			for (const fdef of AREA_FIELDS.filter((d) => d.key !== "floorB" || (areas.floorB ?? 0) > 0)) quantities[fdef.key] = {
 				label: fdef.label,
 				value: r2(Number(areas[fdef.key]) || 0),
 				unit: fdef.unit

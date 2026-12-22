@@ -8,6 +8,7 @@
  *   - 屋根: 最上階の上に屋根の面があるか
  * 単位: 間取りは mm、3D は m（X = x、Z = y、Y が上）。
  */
+import { floorName } from '../core/basement';
 import type { BuildingModel } from '../core/types';
 import { planStairs } from '../core/stairPlan';
 import type { BuildingMeta } from './building';
@@ -55,9 +56,9 @@ export function checkBuiltGeometry(model: BuildingModel, built: { mb: MeshBuilde
     const up = floors[i + 1];
     if (!up) return;
     const gap = up.elevation - (f.elevation + f.height);
-    if (Math.abs(gap) > 10) out.push({ kind: 'level-gap', level: f.level, detail: `${f.level} 階の床 ${f.elevation}＋階高 ${f.height} と ${up.level} 階の床 ${up.elevation} が ${Math.round(gap)} mm 合いません` });
+    if (Math.abs(gap) > 10) out.push({ kind: 'level-gap', level: f.level, detail: `${floorName(f.level)}の床 ${f.elevation}＋階高 ${f.height} と ${floorName(up.level)}の床 ${up.elevation} が ${Math.round(gap)} mm 合いません` });
     const top = built.meta.wallTop[i];
-    if (top != null && top < up.elevation * MM - 0.02) out.push({ kind: 'level-gap', level: f.level, detail: `${f.level} 階の外壁の天端（${Math.round(top * 1000)}）が ${up.level} 階の床（${up.elevation}）に届いていません` });
+    if (top != null && top < up.elevation * MM - 0.02) out.push({ kind: 'level-gap', level: f.level, detail: `${floorName(f.level)}の外壁の天端（${Math.round(top * 1000)}）が ${floorName(up.level)}の床（${up.elevation}）に届いていません` });
   });
   const skip = (k: string) => /glass|furn|plant|tree|car|ground|grass|site|road|town/i.test(k);
   const tris = [built.mb, ...extra].flatMap((m) => trianglesOf(m, skip));
@@ -78,7 +79,7 @@ export function checkBuiltGeometry(model: BuildingModel, built: { mb: MeshBuilde
         const y = (f.elevation + 1200) * MM;
         if (!tris.some((tr) => nearTri(x, y, z, tr, 0.15))) miss++;
       }
-      if (miss >= 2) out.push({ kind: 'wall-hole', level: f.level, detail: `${f.level} 階の外壁（長さ ${Math.round(L)} mm）に面の無い所が ${miss}/${n} か所` });
+      if (miss >= 2) out.push({ kind: 'wall-hole', level: f.level, detail: `${floorName(f.level)}の外壁（長さ ${Math.round(L)} mm）に面の無い所が ${miss}/${n} か所` });
     }
   }
   // 3. 窓・戸
@@ -88,10 +89,10 @@ export function checkBuiltGeometry(model: BuildingModel, built: { mb: MeshBuilde
     const windows = f.openings.filter((o) => o.kind === 'window');
     const noSash = windows.filter((o) => !sashIds.has(o.id));
     // 障子を作らない窓（はめ殺しの高窓など）もあるので、半分以上が欠けたときだけ
-    if (windows.length && noSash.length > windows.length * 0.5) out.push({ kind: 'window-missing', level: f.level, detail: `${f.level} 階の窓 ${windows.length} か所のうち ${noSash.length} か所に 3D の障子がありません` });
+    if (windows.length && noSash.length > windows.length * 0.5) out.push({ kind: 'window-missing', level: f.level, detail: `${floorName(f.level)}の窓 ${windows.length} か所のうち ${noSash.length} か所に 3D の障子がありません` });
     const doors = f.openings.filter((o) => o.kind === 'door' || o.kind === 'sliding' || o.kind === 'entrance');
     const noDoor = doors.filter((o) => !doorIds.has(o.id));
-    if (noDoor.length > Math.max(1, doors.length * 0.3)) out.push({ kind: 'door-missing', level: f.level, detail: `${f.level} 階の戸 ${doors.length} か所のうち ${noDoor.length} か所に 3D の扉がありません` });
+    if (noDoor.length > Math.max(1, doors.length * 0.3)) out.push({ kind: 'door-missing', level: f.level, detail: `${floorName(f.level)}の戸 ${doors.length} か所のうち ${noDoor.length} か所に 3D の扉がありません` });
   }
   // 4. 階段
   // 3D で立てる階段（core/stairPlan: 上の階の図から立てた階段・成り立つ形に直した階段も）の範囲を見る
@@ -110,7 +111,7 @@ export function checkBuiltGeometry(model: BuildingModel, built: { mb: MeshBuilde
         const mz = (t[2] + t[5] + t[8]) / 3;
         return Math.abs(mx - cx) < hw && Math.abs(mz - cz) < hd && my > y0 + 0.15 && my < y1 - 0.05;
       }).length;
-      if (inside < 20) out.push({ kind: 'stair-missing', level: f.level, detail: `${f.level} 階の階段の範囲に段の形がほとんどありません（三角形 ${inside}）` });
+      if (inside < 20) out.push({ kind: 'stair-missing', level: f.level, detail: `${floorName(f.level)}の階段の範囲に段の形がほとんどありません（三角形 ${inside}）` });
     }
   // 5. 屋根（最上階の外形の中心の真上）
   // 最上階の外形にはルーフバルコニー（空に開いた床）が入ることがあるので、屋内のいちばん大きな部屋の真上を見る
@@ -129,7 +130,7 @@ export function checkBuiltGeometry(model: BuildingModel, built: { mb: MeshBuilde
       const maxZ = Math.max(t[2], t[5], t[8]);
       return cx >= minX - 0.3 && cx <= maxX + 0.3 && cz >= minZ - 0.3 && cz <= maxZ + 0.3;
     });
-    if (!roofHit) out.push({ kind: 'roof-missing', level: top.level, detail: `${top.level} 階の上に屋根の面が見つかりません` });
+    if (!roofHit) out.push({ kind: 'roof-missing', level: top.level, detail: `${floorName(top.level)}の上に屋根の面が見つかりません` });
   }
   return out;
 }

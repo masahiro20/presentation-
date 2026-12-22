@@ -782,7 +782,7 @@ export interface BuildingModel {
   /** 接道・敷地（読み取れた場合） */
   site?: SiteData;
   /** 高さの出どころ（立面図の寸法・設計の 3D データ）。無ければ標準値の推定 */
-  heights?: { source: 'elevation' | '3d'; floor1?: number; storyHeights?: number[]; maxHeight?: number; maxEave?: number; roofPitch?: number };
+  heights?: { source: 'elevation' | '3d'; floor1?: number; storyHeights?: number[]; maxHeight?: number; maxEave?: number; roofPitch?: number; /** 地下 1 階の階高（立面図の地盤の線から読めたとき） */ basementHeight?: number };
   /** 担当者が「確認した」推定の項目（core/readiness のキー → 確認した日時 ISO）。高さ・屋根など平面図に無い値 */
   confirmed?: Record<string, string>;
   report: ParseReport;

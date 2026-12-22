@@ -639,8 +639,10 @@ export function looksLikeRoomName(raw: string): boolean {
   if (/[。、，,：:！!？?「」『』]/.test(s)) return false;
   if (/^[\d.,+\-×XW*＊()（）]+$/.test(s)) return false;
   if (/\d{3,}/.test(s)) return false;
-  // 数字＋単位だけ（「16度」＝建物の振れ角・勾配、「2階」「3段」）は寸法・注記で、室名ではない（globalThis.__NO_UNIT_NOTE_NAME で元の動き）
-  if (!(globalThis as { __NO_UNIT_NOTE_NAME?: boolean }).__NO_UNIT_NOTE_NAME && /^\d+(\.\d+)?(度|°|寸|段|階|帖|畳|坪|m|mm|㎡)$/.test(s)) return false;
+  // 数字＋単位だけの注記（角度「16度」＝建物の振れ・勾配「4寸」・「2階」「3段」・台数・長さ・面積）は室名ではない。
+  // 斜めに振れた棟の角度の注記が室名になり、その区画（棟の間の庭）が部屋として床面積に入っていた（どちらかの切り替えで元の動き）
+  const unitOff = globalThis as { __NO_UNIT_NOTE_NAME?: boolean; __NO_UNIT_LABELS?: boolean };
+  if (!unitOff.__NO_UNIT_NOTE_NAME && !unitOff.__NO_UNIT_LABELS && /^[\d.]+(度|°|寸|寸勾配|%|段|階|帖|畳|坪|mm|MM|㎜|CM|m|M|㎡|M2|台|本|枚|個)$/.test(s)) return false;
   if (/^(UP|DN|FIX|FL|GL|CH|H=|W=|PS|MB|SK|冷|W\d)/.test(s)) return false;
   if (/境界|道路|隣地|通り芯|芯|^GL|天井|床補強|予定|参考|将来|スロープ|想定|程度|ライン|シャッター/.test(s)) return false;
   // 日本語を含む語、または英字のみの略称
@@ -1146,9 +1148,13 @@ export function readAreaTable(pages: PageMm[]): Record<number, number> & { build
     for (const t of p.texts) {
       const s = normalizeText(t.str).replace(/\s/g, '');
       const m = /^([1-9])階$/.exec(s);
+      // 地下の階の行（「地下1階」「B1階」「B1F」「地階」）: 階の番号は 0 = 地下 1 階（core/basement.ts）。
+      // 設計者の面積表は、地下の階も延床面積に足している（地下 1 階 ＋ 1 階 ＋ 2 階 = 延床面積）。この行を読まないと、
+      // 表の足し算が合わず、ほかの階の値まで使えなくなる。「B1」だけ（面積計算の領域の記号）は階の名前ではないので読まない
+      const mb = (globalThis as { __NO_BASEMENT_AREA_ROW?: boolean }).__NO_BASEMENT_AREA_ROW ? null : /^地下([1-3])階$|^B([1-3])(?:階|F|FL)$/i.exec(s) ?? (/^地階$/.test(s) ? ['', '1'] : null);
       // 建築面積・延床面積も拾う（上下階の重ね位置の検算に使う）
       // 施工床面積（ポーチ・吹抜などを足した、見積の坪数のもと）も拾う（大崎様邸のセカンドプラン: 延床 117.58・施工床面積 128.58・建築面積 91.91）
-      const key: number | 'build' | 'total' | 'const' | null = m ? +m[1] : /^建築面積$/.test(s) ? 'build' : /^延床面積$|^延べ床面積$/.test(s) ? 'total' : /^施工(床)?面積$/.test(s) ? 'const' : null;
+      const key: number | 'build' | 'total' | 'const' | null = m ? +m[1] : mb ? 1 - Number(mb[1] ?? mb[2]) : /^建築面積$/.test(s) ? 'build' : /^延床面積$|^延べ床面積$/.test(s) ? 'total' : /^施工(床)?面積$/.test(s) ? 'const' : null;
       if (key == null) continue;
       const cands = followingOnLine(t, p.texts, 20)
         .map((q) => ({ q, v: /^(\d{1,3}\.\d{1,2})(㎡|m2|m²)?$/.exec(normalizeText(q.str).replace(/\s/g, '')) }))
@@ -1157,6 +1163,15 @@ export function readAreaTable(pages: PageMm[]): Record<number, number> & { build
     }
   }
   return out;
+}
+
+/**
+ * 地下の階の外壁の「窓」のうち、サッシの線が 1 本も無いもの（= 柱と柱の間に引かれた壁の面の線。窓にしない）。
+ * sash は、開口の内に収まる線の位置の数（walls.ts）。地上の階・間仕切り・戸・サッシの線のある窓は対象外
+ */
+export function isBlindBasementWindow(level: number, exterior: boolean, op: { kind: string; sash?: number }): boolean {
+  if ((globalThis as { __NO_BASEMENT_BLIND_WALL?: boolean }).__NO_BASEMENT_BLIND_WALL) return false;
+  return level < 1 && exterior && op.kind === 'window' && op.sash === 0;
 }
 
 /** 文字の位置の区画。文字の中心が区切り線の上に乗っている場合は、周囲（±3セル）で最も多い区画 */
@@ -3154,6 +3169,13 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       const t0 = Math.max(0, op.t0 - w.t0);
       const t1 = Math.min(L, op.t1 - w.t0);
       if (t1 - t0 < 200) continue;
+      // 地下の階の外壁: サッシの線（壁の両面より内側を通り、開口の内に収まる線）が 1 本も無い「窓」は、柱と柱の間に引かれた壁の面の線。
+      // 土に面した壁に窓は開けない（地下の車庫の上端・奥の壁に、図面に無い窓ができていた）。サッシの線のある窓（ドライエリアの窓）は今までどおり
+      if (isBlindBasementWindow(level, exterior, op)) {
+        const note = `${level}階: 柱と柱の間の、サッシの線の無い区間は、窓ではなく壁として読みました（地下の外壁。窓があるときは方眼の「窓」で足せます）`;
+        if (!warnings.includes(note)) warnings.push(note);
+        continue;
+      }
       const center = { x: w.a.x + w.u.x * ((t0 + t1) / 2), y: w.a.y + w.u.y * ((t0 + t1) / 2) };
       // 開口のそばに書かれた注記（サッシ記号・FL+・開口・FIX など）。壁に沿って開口幅+余裕、壁と直交方向に 900mm 以内
       const notes = plan.texts
@@ -7304,13 +7326,15 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
     warnings.push('壁芯が 910／1000 のモジュール格子にそろっていないため、図面の寸法のまま読み取りました（読み込みのやり直しでモジュールを指定できます）');
   }
   const areaTable = readAreaTable(pages);
+  // 階の組み立てに渡す面積表の値（室名の無い区画を屋外に回す検算に使う）は地上の階だけ。地下の行は車庫を入れた値・入れない値の両方があり、検算の相手にならない
+  const areaHint = (lv: number): number | undefined => (lv >= 1 ? areaTable[lv] : undefined);
   const floors: Floor[] = [];
   const thicknesses = new Set<number>();
   let elev = 500;
   const planOf = new Map<Floor, PlanData>();
   const singleStorey = sorted.length === 1 && (areaTable[2] === 0 || pages.some((pg) => pg.texts.some((t) => /平屋/.test(t.str))));
   for (const p of sorted) {
-    const f = buildFloor(p, levelOf.get(p)!, north, warnings, areaTable[levelOf.get(p)!], { singleStorey });
+    const f = buildFloor(p, levelOf.get(p)!, north, warnings, areaHint(levelOf.get(p)!), { singleStorey });
     planOf.set(f, p);
     // 部屋が取れない図（凡例・断面など）は階として扱わない
     const roomArea = f.rooms.reduce((s0, r) => s0 + r.area, 0);
@@ -7426,7 +7450,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
         for (let k = i; k < floors.length; k++) {
           const p = planOf.get(floors[k])!;
           translatePlan(p, best.d);
-          const nf = buildFloor(p, floors[k].level, north, warnings, areaTable[floors[k].level], { singleStorey });
+          const nf = buildFloor(p, floors[k].level, north, warnings, areaHint(floors[k].level), { singleStorey });
           nf.elevation = floors[k].elevation;
           planOf.set(nf, p);
           floors[k] = nf;
@@ -7448,7 +7472,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
         const p = planOf.get(floors[k]);
         if (!p) continue;
         translatePlan(p, d);
-        const nf = buildFloor(p, floors[k].level, north, warnings, areaTable[floors[k].level], { singleStorey });
+        const nf = buildFloor(p, floors[k].level, north, warnings, areaHint(floors[k].level), { singleStorey });
         nf.elevation = floors[k].elevation;
         planOf.set(nf, p);
         floors[k] = nf;
@@ -7467,7 +7491,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
         const p = planOf.get(floors[k]);
         if (!p) continue;
         translatePlan(p, d);
-        const nf = buildFloor(p, floors[k].level, north, warnings, areaTable[floors[k].level], { singleStorey });
+        const nf = buildFloor(p, floors[k].level, north, warnings, areaHint(floors[k].level), { singleStorey });
         nf.elevation = floors[k].elevation;
         planOf.set(nf, p);
         floors[k] = nf;
@@ -7523,7 +7547,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
           const p = planOf.get(floors[k]);
           if (!p) continue;
           translatePlan(p, d);
-          const nf = buildFloor(p, floors[k].level, north, warnings, areaTable[floors[k].level], { singleStorey });
+          const nf = buildFloor(p, floors[k].level, north, warnings, areaHint(floors[k].level), { singleStorey });
           nf.elevation = floors[k].elevation;
           planOf.set(nf, p);
           floors[k] = nf;
@@ -7582,7 +7606,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
     }
     if (pts.length) {
       const p = planOf.get(f1)!;
-      const nf = buildFloor(p, f1.level, north, warnings, areaTable[f1.level], { courtyards: pts, singleStorey });
+      const nf = buildFloor(p, f1.level, north, warnings, areaHint(f1.level), { courtyards: pts, singleStorey });
       nf.elevation = f1.elevation;
       planOf.set(nf, p);
       floors[0] = nf;
@@ -7606,7 +7630,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
       }
       const p = planOf.get(f);
       if (pts.length && p) {
-        const nf = buildFloor(p, f.level, north, warnings, areaTable[f.level], { openAbove: pts, singleStorey });
+        const nf = buildFloor(p, f.level, north, warnings, areaHint(f.level), { openAbove: pts, singleStorey });
         nf.elevation = f.elevation;
         planOf.set(nf, p);
         floors[k] = nf;
@@ -7706,7 +7730,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   // 常識で補ったガレージのシャッターは、接道が分かれば道路側の辺へ置き直す
   const roadSide = site?.roads[0]?.side;
   const f1 = floors[0];
-  if (roadSide && f1 && relocateAutoShutters(f1.walls, f1.openings, f1.rooms, roadSide, f1.level)) warnings.push(`1階 車庫: シャッターを道路側（${{ top: '上', bottom: '下', left: '左', right: '右' }[roadSide]}）の辺に置き直しました`);
+  if (roadSide && f1 && relocateAutoShutters(f1.walls, f1.openings, f1.rooms, roadSide, f1.level, (site?.roads ?? []).map((r) => r.side))) warnings.push(`${floorName(f1.level)} 車庫: シャッターを道路側（${{ top: '上', bottom: '下', left: '左', right: '右' }[roadSide]}）の辺に置き直しました`);
   // 地下の車庫（掘り込み）は車の出入口が 1 面だけ: 常識で補ったシャッターが何面にも付いていたら、道路側の 1 面に絞る（ほかの面は土に面した壁）
   for (const f of floors) if (keepOneBasementGarageEntrance(f, (site?.roads ?? []).map((r) => r.side))) warnings.push(`${floorName(f.level)} 車庫: 車の出入口（シャッター）を${site?.roads.length ? '道路側の' : ''} 1 面にしました（ほかの面は土に面した壁。違えば方眼の「シャッター」で直せます）`);
   // （上下階の検算で階を組み立て直したあとにも、もう一度）

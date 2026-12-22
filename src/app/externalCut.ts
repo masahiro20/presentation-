@@ -14,6 +14,7 @@
  * 見分けられなかったこと（床が無い・屋根が部品になっていない・切る高さより上に何も無い）は、画面の案内の文に出す。
  */
 
+import { floorName } from '../core/basement';
 /** 部品: 名前（オブジェクト名・マテリアル名）と、世界座標（m、y が上）の三角形（9 個の数 / 三角形） */
 export interface CutPart {
   name: string;
@@ -178,7 +179,7 @@ const m1 = (v: number) => v.toFixed(1);
  * 画面に出す案内の文（屋根を外したとき）。何を見分けて、何を外したか。見分けられなかったことも書く
  */
 export function cutMessage(level: number, plan: CutPlan, multi: boolean): { text: string; kind: 'ok' | 'info' } {
-  const lv = multi ? `${level}階` : '';
+  const lv = multi ? `${floorName(level)}` : '';
   if (plan.partsAbove === 0) {
     return {
       text: `取り込んだ 3DS には、${lv ? `${lv}の` : ''}床から腰の高さ（${m1(plan.cutY)} m）より上の部分がありません。屋根の無いデータか、3DS の高さが図面と合っていません（3DS の「1階の床の高さ」を確かめてください）`,

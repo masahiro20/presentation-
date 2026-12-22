@@ -167,7 +167,8 @@ export function exteriorFacts(model: BuildingModel, meta: BuildingMeta, roof: Ro
   // 車は、手で置いたものだけが 3D に立つ（図面の記号の車は平面図だけ）
   const cars = (model.exteriorItems ?? []).filter((t) => t.kind === 'car').map((t) => ({ x: t.x * MM, z: t.y * MM }));
   const blockers: ExtBlocker[] = [
-    ...(site.trees ?? []).map((t) => ({ x: t.x, z: t.z, r: t.r * 0.75, lo: at(t.x, t.z) + 0.5, hi: at(t.x, t.z) + 4 })),
+    // 図面の木の円は幹の印だけのことがある。枝葉は半径 1.1 m より小さくならない
+    ...(site.trees ?? []).map((t) => ({ x: t.x, z: t.z, r: Math.max(t.r, 1.1) * 0.75, lo: at(t.x, t.z) + 0.5, hi: at(t.x, t.z) + 4 })),
     ...cars.map((c) => ({ x: c.x, z: c.z, r: 1.6, lo: at(c.x, c.z), hi: at(c.x, c.z) + 1.5 })),
     ...town.flatMap((l) => l.trees.map((t) => ({ ...t, gone: (pos: THREE.Vector3, target: THREE.Vector3) => townHidden(l, pos, target) }))),
   ];

@@ -446,7 +446,8 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
           }
         }
       }
-      if (!sw.__NO_PLAN_CARS) {
+      // 高低差のある敷地・地形を作る邸では置かない（地面の高さが場所ごとに違い、浮く・埋まる）
+      if (!sw.__NO_PLAN_CARS && !hasDiff && !terrain) {
         buildPlanCar(propAt(at(-2.3, 0, 0), at(2.3, 0, 0), 0, 1.5, 0.95), V(c.x, 0.012, c.z), a);
         siteCars.push({ x: c.x, z: c.z, dirX: a.x, dirZ: a.z });
       }

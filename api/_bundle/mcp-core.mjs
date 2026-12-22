@@ -56770,7 +56770,7 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 					}
 				}
 			}
-			if (!sw.__NO_PLAN_CARS) {
+			if (!sw.__NO_PLAN_CARS && !hasDiff && !terrain) {
 				buildPlanCar(propAt(at(-2.3, 0, 0), at(2.3, 0, 0), 0, 1.5, .95), V(c.x, .012, c.z), a);
 				siteCars.push({
 					x: c.x,

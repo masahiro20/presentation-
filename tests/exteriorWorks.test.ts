@@ -88,10 +88,12 @@ describe('図面の車の記号があるとき', () => {
     expect(l.site.cars ?? []).toHaveLength(0);
     expect(hasKey(l, PLAN_CAR_KEY)).toBe(0);
   });
-  it('高低差のある敷地では、今までどおり（区画だけにする決まりは効かせない）', () => {
+  it('高低差のある敷地では、今までどおり（車は置かない。浮く・埋まるのを避ける）', () => {
     const mm = m();
-    mm.siteLevels = { road: -600, neighbors: {} } as BuildingModel['siteLevels'];
-    expect(() => land(mm)).not.toThrow();
+    mm.siteLevels = { roadMm: -600 };
+    const l = land(mm);
+    expect(l.site.cars ?? []).toHaveLength(0);
+    expect(hasKey(l, PLAN_CAR_KEY)).toBe(0);
   });
 });
 

@@ -45906,6 +45906,7 @@ var sectionDir = (sec) => ({
 * 鉛直に切る断面で、床の厚み（床懐）と 1 階の床下（基礎）の切り口を帯で求める。
 * 床の切り口は壁と同じ白い断面、1 階の床下は地面まで基礎の色で閉じる（以前は床が薄い板 1 枚で、その下が暗い空洞になり、
 * 家が地面から浮いて見えた）。吹抜・階段の穴、屋外の区画（バルコニー・ポーチ・外構）は閉じない。
+* 上に階の載らない所には、天井の高さに天井の切り口（厚み 100）を張る（__NO_SECTION_CEILING で張らない）。
 * globalThis.__NO_SECTION_POCHE で切る（以前の、床の切り口を閉じない見え方）
 */
 function sectionPocheBands(model, sec, spans) {
@@ -46014,8 +46015,45 @@ function sectionPocheBands(model, sec, spans) {
 		}
 		out.push(...segs);
 	}
+	if (!globalThis.__NO_SECTION_CEILING) for (let i = 0; i < model.floors.length; i++) {
+		const f = model.floors[i];
+		const upper = model.floors[i + 1];
+		const fl = f.elevation * MM$1;
+		const ts = [];
+		for (const lp of f.outline) cross(lp, ts);
+		if (!ts.length) continue;
+		for (const r of f.rooms) cross(r.polygon, ts);
+		for (const lp of upper?.outline ?? []) cross(lp, ts);
+		for (const r of upper?.rooms ?? []) cross(r.polygon, ts);
+		ts.sort((a, b) => a - b);
+		let last = null;
+		for (let k = 0; k + 1 < ts.length; k++) {
+			const t0 = ts[k];
+			const t1 = ts[k + 1];
+			if (t1 - t0 < .01) continue;
+			const p = at((t0 + t1) / 2);
+			if (!inLoops(f.outline, p)) continue;
+			const room = roomAt(f, p.x, p.y);
+			if (room && (outdoorRoom(room) || room.type === "void" && f.level < 2)) continue;
+			if (upper && inLoops(upper.outline, p)) {
+				const up = roomAt(upper, p.x, p.y);
+				if (!up || !outdoorRoom(up)) continue;
+			}
+			const y0 = fl + (room && room.type !== "void" ? roomCeilingMm(f, room) : f.ceilingHeight) * MM$1;
+			if (last && Math.abs(last.t1 - t0) < 1e-6 && Math.abs(last.y0 - y0) < 1e-6) last.t1 = t1;
+			else out.push(last = {
+				t0,
+				t1,
+				y0,
+				y1: y0 + SECTION_CEILING_T,
+				key: "cut.face"
+			});
+		}
+	}
 	return out;
 }
+/** 断面の天井の切り口の厚み（m） */
+var SECTION_CEILING_T = .1;
 /** 断面の切り口の帯を、切断面のすぐ奥（壁・部材の切り口より 5mm 奥）にカメラ向きの面で張る */
 function emitSectionPoche(mb, model, clip) {
 	const bands = sectionPocheBands(model, {

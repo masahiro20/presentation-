@@ -58,7 +58,7 @@ describe('断面パースの切り口（床・基礎）', () => {
     expect(len(fnd)).toBeCloseTo(X / 1000, 2);
     expect(Math.min(...fnd.map((b) => b.y0))).toBeLessThanOrEqual(0);
     expect(Math.max(...fnd.map((b) => b.y1))).toBeCloseTo(0.5 - 0.24, 3);
-    const slab2 = bs.filter((b) => b.key === 'cut.face' && b.y1 > 3);
+    const slab2 = bs.filter((b) => b.key === 'cut.face' && b.y1 > 3 && b.y1 < 5);
     expect(len(slab2)).toBeCloseTo(X / 1000, 2);
     // 下の階の天井（0.5 + 2.4 = 2.9 m）から 2 階の床（3.4 m）まで
     expect(slab2[0].y0).toBeCloseTo(2.9, 3);
@@ -67,10 +67,36 @@ describe('断面パースの切り口（床・基礎）', () => {
 
   it('吹抜の所は 2 階の床を閉じない。車庫は土間の高さまで', () => {
     const bs = sectionPocheBands(house({ void: true, garage: true }), sec);
-    const slab2 = bs.filter((b) => b.key === 'cut.face' && b.y1 > 3);
+    const slab2 = bs.filter((b) => b.key === 'cut.face' && b.y1 > 3 && b.y1 < 5);
     expect(len(slab2)).toBeCloseTo((X - 1820) / 1000, 2);
     const g = bs.filter((b) => b.key === 'ext.foundation' && b.y1 < 0.1);
     expect(len(g)).toBeCloseTo(1.82, 2);
+  });
+
+  it('最上階の天井の高さに、天井の切り口を張る。上に階が載る所・吹抜の下には張らない', () => {
+    const ceil = (m: BuildingModel) => sectionPocheBands(m, sec).filter((b) => b.key === 'cut.face' && Math.abs(b.y1 - b.y0 - 0.1) < 1e-6);
+    const top = ceil(house());
+    // 2 階（床 3.4 m）の天井 = 5.8 m。1 階は上に 2 階が載るので張らない
+    expect(len(top)).toBeCloseTo(X / 1000, 2);
+    expect(top.every((b) => Math.abs(b.y0 - 5.8) < 1e-6)).toBe(true);
+    // 2 階の吹抜の上にも天井がある（3D と同じ）。吹抜の下の 1 階には張らない
+    const v = ceil(house({ void: true }));
+    expect(len(v)).toBeCloseTo(X / 1000, 2);
+    expect(v.every((b) => b.y0 > 5)).toBe(true);
+    // 部屋ごとの天井高に合わせる
+    const hi = house();
+    (hi.floors[1].rooms[0] as { ceilingHeight?: number }).ceilingHeight = 2700;
+    expect(ceil(hi)[0].y0).toBeCloseTo(6.1, 3);
+    // 平屋の部分（上に階が無い）にも張る
+    const one = house();
+    one.floors = [one.floors[0]];
+    expect(ceil(one)[0].y0).toBeCloseTo(2.9, 3);
+    (globalThis as { __NO_SECTION_CEILING?: boolean }).__NO_SECTION_CEILING = true;
+    try {
+      expect(ceil(house())).toEqual([]);
+    } finally {
+      delete (globalThis as { __NO_SECTION_CEILING?: boolean }).__NO_SECTION_CEILING;
+    }
   });
 
   it('切ると、以前の見え方（床の切り口を閉じない）に戻る', () => {
@@ -277,9 +303,12 @@ describe('断面パースに立たせる人の影絵（大きさの手がかり�
     const sofa = { level: 1, minX: 0.5, maxX: 4.5, minZ: 2.0, maxZ: 2.6 };
     const [f] = sectionFigures(m, sec, [sofa]);
     expect(-f.t).toBeGreaterThanOrEqual(4.5 + 0.3 - 1e-6);
-    // 切断面から 0.9m より奥の家具・別の階の家具は気にしない
+    // 切断面から 2m より奥の家具・別の階の家具は気にしない
     const free = sectionFigures(m, sec)[0].t;
-    expect(sectionFigures(m, sec, [{ ...sofa, minZ: 0.5, maxZ: 1.5 }])[0].t).toBe(free);
+    expect(sectionFigures(m, sec, [{ ...sofa, minZ: 0.1, maxZ: 0.6 }])[0].t).toBe(free);
+    // 0.9〜2m の奥の家具も避ける（画面では影絵に重なって見える）。そこしか無ければ、その前に立つ
+    expect(-sectionFigures(m, sec, [{ ...sofa, minZ: 1.0, maxZ: 1.6 }])[0].t).toBeGreaterThanOrEqual(4.5 + 0.3 - 1e-6);
+    expect(sectionFigures(m, sec, [{ ...sofa, minX: 0, maxX: X / 1000, minZ: 1.0, maxZ: 1.6 }])[0].t).toBe(free);
     expect(sectionFigures(m, sec, [{ ...sofa, level: 2 }])[0].t).toBe(free);
     expect(sectionFigures(m, sec, [{ ...sofa, minX: 0, maxX: X / 1000 }])).toEqual([]);
   });

@@ -3762,6 +3762,7 @@ const sectionDir = (sec: { nx: number; nz: number }) => ({ x: -sec.nz, y: sec.nx
  * 鉛直に切る断面で、床の厚み（床懐）と 1 階の床下（基礎）の切り口を帯で求める。
  * 床の切り口は壁と同じ白い断面、1 階の床下は地面まで基礎の色で閉じる（以前は床が薄い板 1 枚で、その下が暗い空洞になり、
  * 家が地面から浮いて見えた）。吹抜・階段の穴、屋外の区画（バルコニー・ポーチ・外構）は閉じない。
+ * 上に階の載らない所には、天井の高さに天井の切り口（厚み 100）を張る（__NO_SECTION_CEILING で張らない）。
  * globalThis.__NO_SECTION_POCHE で切る（以前の、床の切り口を閉じない見え方）
  */
 export function sectionPocheBands(model: BuildingModel, sec: { nx: number; nz: number; d: number }, spans?: SectionFloorSpan[]): PocheBand[] {
@@ -3838,8 +3839,45 @@ export function sectionPocheBands(model: BuildingModel, sec: { nx: number; nz: n
     }
     out.push(...segs);
   }
+  // 上に階の載らない所（最上階・下屋・バルコニーの下）の天井の切り口: 天井の高さに、厚み 100 の白い帯。
+  // 以前は天井の切り口が無く、間仕切りの上から屋根の裏まで素通しで、最上階だけ天井の高さが読めなかった。
+  // 上に階が載る所は、上の階の床の帯（床懐）が天井まで閉じている。吹抜の下・階段の穴の下は開いたまま
+  if (!(globalThis as { __NO_SECTION_CEILING?: boolean }).__NO_SECTION_CEILING)
+    for (let i = 0; i < model.floors.length; i++) {
+      const f = model.floors[i];
+      const upper = model.floors[i + 1];
+      const fl = f.elevation * MM;
+      const ts: number[] = [];
+      for (const lp of f.outline) cross(lp, ts);
+      if (!ts.length) continue;
+      for (const r of f.rooms) cross(r.polygon, ts);
+      for (const lp of upper?.outline ?? []) cross(lp, ts);
+      for (const r of upper?.rooms ?? []) cross(r.polygon, ts);
+      ts.sort((a, b) => a - b);
+      let last: PocheBand | null = null;
+      for (let k = 0; k + 1 < ts.length; k++) {
+        const t0 = ts[k];
+        const t1 = ts[k + 1];
+        if (t1 - t0 < 0.01) continue;
+        const p = at((t0 + t1) / 2);
+        if (!inLoops(f.outline, p)) continue;
+        const room = roomAt(f, p.x, p.y);
+        if (room && (outdoorRoom(room) || (room.type === 'void' && f.level < 2))) continue;
+        if (upper && inLoops(upper.outline, p)) {
+          const up = roomAt(upper, p.x, p.y);
+          // 上が室内（床の帯が閉じる）・吹抜（開いている）なら張らない。上がバルコニーのときだけ張る
+          if (!up || !outdoorRoom(up)) continue;
+        }
+        const y0 = fl + (room && room.type !== 'void' ? roomCeilingMm(f, room) : f.ceilingHeight) * MM;
+        if (last && Math.abs(last.t1 - t0) < 1e-6 && Math.abs(last.y0 - y0) < 1e-6) last.t1 = t1;
+        else out.push((last = { t0, t1, y0, y1: y0 + SECTION_CEILING_T, key: 'cut.face' }));
+      }
+    }
   return out;
 }
+
+/** 断面の天井の切り口の厚み（m） */
+export const SECTION_CEILING_T = 0.1;
 
 /** 断面で切った床の区間 1 つ（部屋ごと）: 切断線に沿った t0〜t1（m）、床の高さ y（m）、その部屋 */
 export interface SectionFloorSpan {
@@ -3866,7 +3904,7 @@ export interface FigureObstacle {
  * 断面に立たせる人の影絵の位置（階ごとに 1 人まで。t = 切断線に沿った位置, y = 足もとの床の高さ）。
  * 天井の高さ・階の高さを、人の大きさと比べて読めるようにする（家具だけでは高さの手がかりが弱い）。
  * 立たせるのは、切った床が続く部屋（主室を優先、次に居室、玄関・ホール）で、壁の切り口から 0.5m 以上離れ、
- * 階段の範囲にも、切断面のすぐ奥（0.9m 以内）の家具にも掛からない（どちらからも 0.3m 以上離れた）空いた所の真ん中。
+ * 階段の範囲にも、切断面の奥 2m まで（空いた所が無ければ 0.9m まで）の家具にも掛からない（どちらからも 0.3m 以上離れた）空いた所の真ん中。
  * 水まわり・収納・車庫・屋外には立たせない。空いた所が無い階には立たせない。
  * globalThis.__NO_SECTION_FIGURE で切る（人を立たせない）
  */
@@ -3893,35 +3931,46 @@ export function sectionFigures(model: BuildingModel, sec: { nx: number; nz: numb
   };
   const out: { level: number; t: number; y: number }[] = [];
   for (const f of model.floors) {
-    const blocked: [number, number][] = [];
     // 階段の範囲（この階から上がる階段と、下の階から上がってくる階段の穴）
+    const stairs: [number, number][] = [];
     for (const r of [...f.stairs, ...stairVoidsFor(model, f)]) {
       const b = shadow(r.minX * MM, r.minY * MM, r.maxX * MM, r.maxY * MM, 0.3, -0.3, 0.3);
-      if (b) blocked.push(b);
+      if (b) stairs.push(b);
     }
-    // 切断面に掛かる家具・すぐ奥（0.9m 以内）の家具（影絵が家具に重なると、どちらも読めない）
-    for (const o of obstacles) {
-      if (o.level !== f.level) continue;
-      const b = shadow(o.minX, o.minZ, o.maxX, o.maxZ, 0.05, -0.9, 0.3);
-      if (b) blocked.push(b);
-    }
-    let best: { t: number; y: number; score: number } | null = null;
-    for (const sp of spans) {
-      if (sp.level !== f.level || !sp.room) continue;
-      const k = rank(sp.room);
-      if (!k) continue;
-      let free: [number, number][] = [[sp.t0 + 0.5, sp.t1 - 0.5]];
-      for (const [b0, b1] of blocked) free = free.flatMap(([a0, a1]) => (b1 <= a0 || b0 >= a1 ? [[a0, a1]] : ([[a0, Math.min(a1, b0)], [Math.max(a0, b1), a1]] as [number, number][])));
-      for (const [a0, a1] of free) {
-        if (a1 - a0 < 0.3) continue;
-        const score = k * 100 + Math.min(a1 - a0, 3);
-        if (!best || score > best.score + 1e-9) best = { t: +((a0 + a1) / 2).toFixed(3), y: sp.y, score };
+    // 家具は、まず切断面から FIGURE_CLEAR_FAR までの物を避け（奥の家具も、画面では影絵に重なって見える）、
+    // 空いた所が無ければ、すぐ奥（FIGURE_CLEAR_NEAR 以内）の物だけを避ける
+    for (const depth of [FIGURE_CLEAR_FAR, FIGURE_CLEAR_NEAR]) {
+      const blocked = [...stairs];
+      for (const o of obstacles) {
+        if (o.level !== f.level) continue;
+        const b = shadow(o.minX, o.minZ, o.maxX, o.maxZ, 0.05, -depth, 0.3);
+        if (b) blocked.push(b);
+      }
+      let best: { t: number; y: number; score: number } | null = null;
+      for (const sp of spans) {
+        if (sp.level !== f.level || !sp.room) continue;
+        const k = rank(sp.room);
+        if (!k) continue;
+        let free: [number, number][] = [[sp.t0 + 0.5, sp.t1 - 0.5]];
+        for (const [b0, b1] of blocked) free = free.flatMap(([a0, a1]) => (b1 <= a0 || b0 >= a1 ? [[a0, a1]] : ([[a0, Math.min(a1, b0)], [Math.max(a0, b1), a1]] as [number, number][])));
+        for (const [a0, a1] of free) {
+          if (a1 - a0 < 0.3) continue;
+          const score = k * 100 + Math.min(a1 - a0, 3);
+          if (!best || score > best.score + 1e-9) best = { t: +((a0 + a1) / 2).toFixed(3), y: sp.y, score };
+        }
+      }
+      if (best) {
+        out.push({ level: f.level, t: best.t, y: best.y });
+        break;
       }
     }
-    if (best) out.push({ level: f.level, t: best.t, y: best.y });
   }
   return out;
 }
+
+/** 影絵を立てるとき、切断面からこの奥行き（m）までの家具を避ける。空いた所が無ければ NEAR まで */
+export const FIGURE_CLEAR_FAR = 2.0;
+export const FIGURE_CLEAR_NEAR = 0.9;
 
 /** 人の影絵の輪郭（足もと中央が原点。s = 横, y = 高さ, m）。頭・胴・脚の 3 つの凸な形 */
 function figureParts(h: number): [number, number][][] {

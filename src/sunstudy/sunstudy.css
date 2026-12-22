@@ -191,17 +191,6 @@ details.nb-hidden summary .meta { color: var(--ink3); font-size: 11.5px; margin-
 
 /* 3D: 想定の家（未建築の隣家。steps/plannedEdit.ts）: 3D の上の編集欄・サイドの一覧 */
 .src-tag.planned { background: #dfe8f4; color: #2f4f6b; }
-.pop.planned-pop { width: 320px; max-width: calc(100% - 16px); box-sizing: border-box; border-top: 3px solid #6f8fb3; }
-.pop.planned-pop h5 { display: flex; align-items: center; gap: 4px; }
-.planned-pop .planned-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 8px; margin: 4px 0; }
-.planned-pop .planned-grid .span2 { grid-column: span 3; }
-.planned-pop .planned-grid .span-rest { grid-column: span 2; align-self: end; margin: 0 0 6px; font-size: 11px; line-height: 1.35; }
-.planned-pop .field { margin: 3px 0; }
-.planned-pop .field-label { font-size: 11px; margin-bottom: 2px; }
-.planned-pop input, .planned-pop select { width: 100%; box-sizing: border-box; font: inherit; font-size: 12.5px; border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; background: #fff; color: var(--ink); }
-.planned-pop input[type=number] { width: 100%; }
-.planned-pop input:disabled { background: #f3f1ed; color: var(--ink3); }
-.planned-pop .planned-keys { font-size: 11px; line-height: 1.5; margin: 4px 0 0; }
 .planned-section .field { margin: 4px 0; }
 .planned-section .field select { width: 100%; padding: 6px 8px; }
 .planned-row { border-color: #b9c9de; background: #f6f9fd; }
@@ -231,11 +220,6 @@ details.gl-help, details.model-notes, details.env-notes { margin: 6px 0; }
 .nudge-side .segmented button { white-space: nowrap; padding: 6px 9px; }
 
 /* 配置の道具の帯（建物を置く: 3D の上の下寄りに、回す・動かす・視点を 1 か所に） */
-.place-tools { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; justify-content: center; max-width: calc(100% - 140px); white-space: nowrap; background: rgba(255,255,255,0.96); border-radius: 12px; box-shadow: var(--shadow); padding: 6px 10px; pointer-events: auto; }
-.place-tools .pt-label { font-size: 12px; color: var(--ink2); margin: 0 2px 0 4px; }
-.place-tools .pt-head { min-width: 52px; text-align: center; font-size: 13px; }
-.place-tools .pt-sep { width: 1px; height: 22px; background: #ddd; margin: 0 6px; }
-.place-tools select { font-size: 12px; padding: 2px 4px; }
 /* 実写 3D の帰属（Google のロゴ・著作権）: 3D の左下 */
 .earth-attr { position: absolute; right: 70px; bottom: 168px; text-align: right; z-index: 3; font: 500 11px/1.4 Roboto, Arial, sans-serif; color: #fff; text-shadow: 0 0 3px rgba(0, 0, 0, 0.7); pointer-events: none; max-width: 60%; }
 

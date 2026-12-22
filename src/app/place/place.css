@@ -93,6 +93,10 @@
 .pstrip .pbar-btn { padding: 8px 9px; }
 .pstrip-note { color: #c2410c; font-size: 12.5px; }
 .pstrip-note:empty { display: none; }
+/* 3D のステージの下に置くとき */
+.pstrip-stage { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 6; width: max-content; max-width: calc(100% - 28px); }
+.pstrip .pbar { box-shadow: none; background: none; }
+.pstrip .pbar-gap { margin: 4px 6px; }
 @media (any-pointer: coarse) {
   .pstrip .pbar-btn { padding: 13px 12px; }
   .pstrip .pcard-box input { font-size: 16px; }

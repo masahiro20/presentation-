@@ -6,6 +6,10 @@ import { ensureGarageShutters, fitGarageShutterWalls, keepOneBasementGarageEntra
 import { applyDoorLeaves, hasCrossTick } from './doorLeaves';
 import { ensureOpenings, relocateAutoShutters } from './ensureOpenings';
 import { chooseEntrance } from './entranceChoice';
+import { extendWallsAlongFills } from './wallFillExtend';
+import { cutWeakWallsThroughNames } from './nameCrossWalls';
+import { fixRoomReadings } from './roomReadingFixes';
+import { splitWallsByExposure } from './exposureSplit';
 import { applyCeilingNotes, assignLdkRoles, reconcileTatami } from './tatamiCheck';
 import { detectPassMarks, marksCrossing } from './passMarks';
 import { absorbStairRing, carveStairRegion, splitRegionAtNeck, stairPartsInOtherRegions } from './stairRooms';
@@ -60,7 +64,8 @@ export interface PageMm {
   segs: Seg[];
   arcs: Arc[];
   texts: MmText[];
-  fills: { polygon: Vec2[] }[];
+  /** 塗りの多角形（color は塗りの色。白抜き・黒の塗りも含む） */
+  fills: { polygon: Vec2[]; color?: string }[];
   /** 白い塗り（壁の上に重ねて窓・ガラス部分を抜いている図面がある） */
   masks: Vec2[][];
   /** 色付きの塗り（壁・柱の塗りつぶしを含む） */
@@ -86,7 +91,7 @@ export function pageToMm(p: PageVectors, k: number): PageMm {
     // 植栽や車のある図面（14 件中 7 件）では戸の記号が 1 つも読めず、開き戸が窓・開口になっていた（吉田様邸 1st-2 の玄関ドア・田中様邸・酒井様邸・市岡様邸・伊藤様邸・有元様邸）
     arcs: [...curves, ...polylineArcs(segs.filter((s) => s.source !== 'fill'))],
     texts: p.texts.map((t) => ({ str: t.str, x: t.cx * k, y: t.cy * k, size: t.size * k, angle: t.angle })),
-    fills: p.fills.map((f) => ({ polygon: f.polygon.map(sc) })),
+    fills: p.fills.map((f) => ({ polygon: f.polygon.map(sc), color: f.color.toLowerCase() })),
     // 引込み戸の白抜きは L 字（6 点）・T 字（8 点）＋閉じる点なので 12 点まで
     masks: p.fills.filter((f) => /^#f[a-f0-9]f[a-f0-9]f[a-f0-9]$/i.test(f.color) && f.polygon.length >= 4 && f.polygon.length <= 12).map((f) => f.polygon.map(sc)),
     colorFills: p.fills
@@ -155,7 +160,7 @@ export function rotatePageMm(p: PageMm, deg: number): PageMm {
     segs: p.segs.map((s) => ({ ...s, a: R(s.a), b: R(s.b) })),
     arcs: p.arcs.map((a) => ({ ...a, p0: R(a.p0), p1: R(a.p1), p2: R(a.p2), p3: R(a.p3) })),
     texts: p.texts.map((t) => ({ ...t, ...R({ x: t.x, y: t.y }), angle: t.angle + th })),
-    fills: p.fills.map((f) => ({ polygon: f.polygon.map(R) })),
+    fills: p.fills.map((f) => ({ ...f, polygon: f.polygon.map(R) })),
     masks: p.masks.map((m) => m.map(R)),
     colorFills: p.colorFills.map((f) => ({ ...f, poly: f.poly.map(R) })),
   };
@@ -1579,6 +1584,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   const curved = curvedWallsFromFills(plan.wallPolys, plan.walls);
   // 図面の壁の配列は写して使う（車庫のレール外し・弱い壁の除去で図面のデータを書き換えないように。同じ図面から階を組み立て直すことがある）
   const walls = [...plan.walls, ...curved];
+  // 室名の文字を横切る弱い壁（柱の印・枠・階段の縁が一直線に並んだだけ）は、その部屋の範囲を切り取る（nameCrossWalls.ts）
+  cutWeakWallsThroughNames(walls, plan.texts, plan.segs);
   if (curved.length) (globalThis as { __curvedTrace?: number[] }).__curvedTrace = [...((globalThis as { __curvedTrace?: number[] }).__curvedTrace ?? []), curved.length];
   // 通り口の印（ARCHITREND の提案図: 人が通る建具に付く、両端に丸の付いた短い線。passMarks.ts）
   const passMarks = plan.scan || plan.loose || (globalThis as { __NO_PASS_MARKS?: boolean }).__NO_PASS_MARKS ? [] : detectPassMarks(plan.segs, plan.arcs);
@@ -2948,6 +2955,18 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         });
     });
   };
+  // 長い壁の一部だけが屋外に面するとき、屋外に面する所と面しない所で壁を分ける（exposureSplit.ts）
+  splitWallsByExposure(
+    walls,
+    (p) => {
+      if (sideState(p) === OUTSIDE) return 'out';
+      const [x, y] = grid.cellOf(p);
+      const l = x >= 0 && y >= 0 && x < grid.w && y < grid.h ? labels[y * grid.w + x] : 0;
+      return l && roomByLabel.has(l) ? 'room' : 'other';
+    },
+    (w) => w.d / 2 + res * 3,
+    (w) => gapWalls.has(w) || notFloorRooms.size > 0,
+  );
   walls.forEach((w, wi) => {
     const mid = { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 };
     const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
@@ -4437,6 +4456,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   }
   // ビルトインガレージの壁の無い辺（シャッター）に、外壁＋シャッターの開口を足す（壁だけから描き直しても消えないように）
   if (ensureGarageShutters(outWalls, openings, rooms, level, plan.scan || plan.loose ? undefined : plan.segs.filter((sg) => sg.source === 'stroke' && !sg.dashed))) warnings.push(`${level}階: ガレージの壁の無い辺にシャッターを置きました（違えば方眼の「シャッター」で直せます）`);
+  // 部屋の名前・帖数を図面の文字で直す（ペットのトイレ・「P」のパントリー・同じ室名の 2 組。roomReadingFixes.ts）
+  for (const t of fixRoomReadings(rooms, plan.texts, level)) warnings.push(t);
   // 帖数との照合: 開口付きの壁で分かれた LDK などを同じ部屋に（池本様邸の ＬＤＫ 24.7 帖 → 15.3 帖 ＋ pantry① 11.8 帖）
   {
     const rec = reconcileTatami(rooms, outWalls, openings, level);
@@ -4800,6 +4821,8 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
         }
       }
     }
+    // 破断線などで面の線が途切れた壁を、壁の色の塗りが続く所まで伸ばす（wallFillExtend.ts）
+    if (!loose && !scan && extendWallsAlongFills(ww, page.fills, wallColors, page.masks)) joinWalls(ww);
     // 確かめ用: 壁の色ではない細長い帯の塗り（框・笠木・カウンター・手すり）。globalThis.__stripTrace に配列を置くと入る
     const stripTrace = (globalThis as { __stripTrace?: string[] }).__stripTrace;
     if (stripTrace) {

@@ -4,6 +4,7 @@
  *  - ドローン: 建物の周囲を旋回
  *  - 日照タイムラプス: 固定カメラで日の出から日没まで
  */
+import { isMidStair, stairSpan } from '../core/midLevels';
 import * as THREE from 'three';
 import type { BuildingModel, Floor, Room } from '../core/types';
 import { isHabitable } from '../core/types';
@@ -336,7 +337,7 @@ export function walkthroughProgram(model: BuildingModel, meta: BuildingMeta, sit
 
   // ---- 階段で 2 階へ ----
   const upper = model.floors.slice(1);
-  const stair = f1?.stairs.find((s) => s.goesUp) ?? f1?.stairs[0];
+  const stair = f1?.stairs.find((s) => s.goesUp && !(isMidStair(s) && s.fromMid != null)) ?? f1?.stairs[0];
   if (!stair && upper.length) {
     // 階段が読み取れていない図面: 暗転して 2 階から
     const f2 = upper[0];
@@ -361,7 +362,6 @@ export function walkthroughProgram(model: BuildingModel, meta: BuildingMeta, sit
       target = cands[0]?.room.id ?? null;
     }
     if (target && walkTo(target)) {
-      const lay = stairLayout(stair, effectiveStepCount((f2.elevation - (f1?.elevation ?? 0)) || 2900, stair));
       const F = stairFrame(stair);
       // 斜めに振れた階段は、実際の位置・向きに回す
       const at = (x: number, y: number) => tiltPoint(stair, { x, y });
@@ -374,10 +374,26 @@ export function walkthroughProgram(model: BuildingModel, meta: BuildingMeta, sit
       moveTo([entryPt]);
       segs.push({ kind: 'hold', dur: 1.0, pos: entryPt, look0: entryPt.clone().add(new THREE.Vector3(dir.x, 0, dir.y).multiplyScalar(2.5)).setY(f1y + eye - 0.1), look1: entryPt.clone().add(new THREE.Vector3(F.u.x, 0.6, F.u.y).multiplyScalar(2.5)).setY(f1y + eye + 0.9), caption: '2階へ' });
       const climb: THREE.Vector3[] = [];
-      for (const p of lay.pieces) {
-        if (p.i % 2 && p.i !== lay.n) continue; // 2 段おきに点を打つ（なめらかに）
-        const q = at((p.minX + p.maxX) / 2, (p.minY + p.maxY) / 2);
-        climb.push(new THREE.Vector3(q.x * MM, f1y + eye + (rise * p.i) / lay.n, q.y * MM));
+      // 途中の高さの床に着く階段は、床を渡って、そこから出る階段まで続けて昇る
+      const next = isMidStair(stair) && stair.toMid != null ? f1!.stairs.find((s) => s.goesUp && s.fromMid === stair.toMid) : undefined;
+      let lay = stairLayout(stair, effectiveStepCount(rise / MM || 2900, stair));
+      for (const s of next ? [stair, next] : [stair]) {
+        const sp = isMidStair(s) ? stairSpan(s, f1!, rise / MM) : null;
+        lay = stairLayout(s, effectiveStepCount(rise / MM || 2900, s));
+        const [h0, hs] = sp ? [sp.from * MM, (sp.to - sp.from) * MM] : [0, rise];
+        for (const p of lay.pieces) {
+          if (p.i % 2 && p.i !== lay.n) continue; // 2 段おきに点を打つ（なめらかに）
+          const q = at((p.minX + p.maxX) / 2, (p.minY + p.maxY) / 2);
+          climb.push(new THREE.Vector3(q.x * MM, f1y + eye + h0 + (hs * p.i) / lay.n, q.y * MM));
+        }
+        // 途中の床の上（着いた列の先と、出る列の手前。床の高さで渡る）
+        if (s !== next && next && sp) {
+          const L = lay.pieces[lay.pieces.length - 1];
+          const G = stairFrame(next);
+          const p0 = { x: (L.minX + L.maxX) / 2 + L.dir.x * 350, y: (L.minY + L.maxY) / 2 + L.dir.y * 350 };
+          const p1 = { x: G.o.x + G.r.x * (G.Lt / 2) - G.u.x * 150, y: G.o.y + G.r.y * (G.Lt / 2) - G.u.y * 150 };
+          for (const q of [p0, p1]) climb.push(new THREE.Vector3(q.x * MM, f1y + eye + sp.to * MM, q.y * MM));
+        }
       }
       const last = lay.pieces[lay.pieces.length - 1];
       const t0 = at((last.minX + last.maxX) / 2 + last.dir.x * 900, (last.minY + last.maxY) / 2 + last.dir.y * 900);

@@ -6,6 +6,7 @@ import type { BuildingModel, Floor, HeightNote, Room } from './types';
 import { pointInPolygon } from './geometry';
 import { effectiveStepCount } from './stairs';
 import { floorName, settleBasement } from './basement';
+import { MID_FLOOR_THICK, midBox, midFlights, midLevelsOf, midOffset, riseAbove, stairRiseMm } from './midLevels';
 
 export interface HeightTodo {
   level: number;
@@ -38,8 +39,9 @@ export function riserGap(m: BuildingModel): { level: number; riser: number; step
     .flatMap((f) => {
       const s = f.stairs.find((x) => x.goesUp);
       if (!s) return [];
-      const steps = effectiveStepCount(f.height, s);
-      return [{ level: f.level, riser: f.height / steps, steps, read: !!(s.look?.steps ?? s.steps) }];
+      const rise = stairRiseMm(s, f, f.height);
+      const steps = effectiveStepCount(rise, s);
+      return [{ level: f.level, riser: rise / steps, steps, read: !!(s.look?.steps ?? s.steps ?? s.flights) }];
     });
   if (rows.length < 2) return null;
   const rs = rows.map((r) => r.riser);
@@ -58,7 +60,10 @@ export function heightTodos(model: BuildingModel): HeightTodo[] {
       const rooms = roomsOf(f, h);
       const spot = [{ minX: h.x - 500, maxX: h.x + 500, minY: h.y - 350, maxY: h.y + 350 }];
       const base = { level: f.level, note: h, key, rects: h.house ? undefined : spot };
-      if (h.kind === 'lowCeiling') {
+      if (h.kind === 'mid') {
+        if (midLevelsOf(model.floors[model.floors.indexOf(f) - 1]).length) continue;
+        out.push({ ...base, title: `${floorName(f.level)}: 階段の途中に、高さの違う床（中間のホール・スキップフロア）があるようです`, detail: 'UP・DN の向き合う 2 つの段の列の間に床が描かれています。下の階からの段のつながりか段数が図から読めないので、3D には作っていません。図面と見比べてください' });
+      } else if (h.kind === 'lowCeiling') {
         if (rooms.length && rooms.every((r) => r.ceilingHeight != null)) continue;
         const left = rooms.filter((r) => r.ceilingHeight == null);
         out.push({
@@ -135,5 +140,40 @@ export function heightTodos(model: BuildingModel): HeightTodo[] {
         });
       }
     }
+  out.push(...midTodos(model));
+  return out;
+}
+
+/** 途中の高さの床（core/midLevels.ts）のうち、図面から決まらないこと: 高さ（段数からの推定）・床の下の使い方・床に向く戸の先の高さ */
+function midTodos(model: BuildingModel): HeightTodo[] {
+  const out: HeightTodo[] = [];
+  model.floors.forEach((f, i) => {
+    const up = model.floors[i + 1];
+    if (!up) return;
+    const rise = riseAbove(model, f);
+    for (const m of midLevelsOf(f)) {
+      const h = midOffset(m, rise);
+      const b = midBox(m.polygon);
+      const name = `${floorName(f.level)}と${floorName(up.level)}の間の${m.name ?? '床'}`;
+      const add = (what: string, level: number, title: string, detail: string, rects = [b]) => {
+        const key = `height:${level}:mid-${what}:${m.id}`;
+        if (model.confirmed?.[key]) return;
+        out.push({ level, key, title, detail, rects, note: { kind: 'mid', state: 'ask', text: m.name ?? m.id, x: Math.round((b.minX + b.maxX) / 2), y: Math.round((b.minY + b.maxY) / 2) } });
+      };
+      if (m.risers) add('height', f.level, `${name}の高さ +${n(h)} mm は、図の段数から推定しています`, `${floorName(f.level)}の床から ${m.risers.below} 段、そこから ${m.risers.total - m.risers.below} 段で${floorName(up.level)}（蹴上 約 ${n(rise / m.risers.total)} mm）。床の高さは図面に書かれていないので、断面図・矩計図で確かめてください`);
+      const head = h - MID_FLOOR_THICK;
+      const pass = midFlights(f, m).into.length ? '。階段の昇り口がこの床の下にかかるときは、頭が当たらないかも見てください' : '';
+      add('under', f.level, `${name}の下（高さ 約 ${n(head)} mm）の使い方が、図面から決まりません`, `床の厚みを ${n(MID_FLOOR_THICK)} mm と見ています。通路・収納・ふさぐ、のどれか図面に書かれていないので、3D は${floorName(f.level)}の図のまま（ふさがず）にしています${head < 2000 ? pass : ''}`);
+      for (const id of m.askDoors ?? []) {
+        const o = up.openings.find((q) => q.id === id);
+        const w = o && up.walls.find((q) => q.id === o.wallId);
+        if (!o || !w) continue;
+        const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+        const at = (t: number) => ({ x: w.a.x + ((w.b.x - w.a.x) * t) / L, y: w.a.y + ((w.b.y - w.a.y) * t) / L });
+        const [p, q] = [at(o.t0), at(o.t1)];
+        add(`door-${id}`, up.level, `${name}に向いた戸の、先の部屋の床の高さが分かりません`, `戸は${floorName(up.level)}の図にあり、途中の床からは約 ${n(rise - h)} mm 高い所になります。先の部屋が途中の高さなのか、${floorName(up.level)}の高さなのかを確かめてください。3D は${floorName(up.level)}の高さのままです`, [{ minX: Math.min(p.x, q.x) - 150, maxX: Math.max(p.x, q.x) + 150, minY: Math.min(p.y, q.y) - 150, maxY: Math.max(p.y, q.y) + 150 }]);
+      }
+    }
+  });
   return out;
 }

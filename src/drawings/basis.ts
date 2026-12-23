@@ -6,6 +6,7 @@
  *  4. 床仕上げ・建具 … 部屋をフローリング・フロアタイル・畳・土間で色分け、室内の建具の位置
  * 数字は見積の拾い（estimate/areas.ts の takeoff）と同じ関数で出す。数字を見比べなくても、色と図で「なぜこの数量か」が分かることが目的
  */
+import { midTakeoff } from '../core/midGeometry';
 import { floorName } from '../core/basement';
 import type { BuildingModel, Vec2 } from '../core/types';
 import { polygonArea, polygonCentroid } from '../core/geometry';
@@ -428,6 +429,7 @@ function interiorSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetIn
     panels.push({ inner: s, vb: parts.vb });
   }
   const a = ib.areas;
+  const mid = midTakeoff(model);
   const rows: string[][] = [
     ['フローリング', `${f2(ib.byCat.flooring)} ㎡`, '居室・LDK・ホール・書斎（床を変えた部屋はそれに従う）', ovNote(bo.overrides, 'flooringArea', a.flooringArea)],
     ['フロアタイル', `${f2(ib.byCat.tile)} ㎡`, '洗面脱衣・トイレ・収納（土間の収納を除く）', ovNote(bo.overrides, 'floorTileArea', a.floorTileArea)],
@@ -437,6 +439,7 @@ function interiorSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetIn
     ['建具（室内）', `${ib.doors} 箇所`, '片開き戸・引戸（玄関ドア・勝手口は除く）', ovNote(bo.overrides, 'doors', a.doors, '箇所')],
     ['トイレ', `${ib.toilets} ヵ所`, '便所の区画＋「洗面・トイレ」の区画', ovNote(bo.overrides, 'toilets', a.toilets, 'ヵ所')],
     ['階段', `${ib.stairs} ヵ所`, '階数 − 1', ovNote(bo.overrides, 'stairs', a.stairs, 'ヵ所')],
+    ...(mid ? [['途中の高さの床', `${f2(mid.area)} ㎡`, `縁の手すり ${mid.guard.toFixed(1)} m・側面の壁 ${mid.side.toFixed(1)} ㎡（延床には入れない）`, '']] : []),
     ['キッチンの形', ib.kitchenType === 'island' ? 'アイランド' : ib.kitchenType === 'peninsula' ? 'ペニンシュラ' : ib.kitchenType === 'wall' ? '壁付け' : ib.kitchenType === 'two' ? 'Ⅱ型' : ib.kitchenType === 'l' ? 'L 型' : '—', '図面の記号・3D の家具から（見積のキッチンの既定）', ''],
   ];
   const tbl = svgTable(0, 0, '床仕上げ・建具など（見積の拾い）', [{ label: '項目', w: 3300 }, { label: '数量', w: 2000, align: 'right' }, { label: '根拠', w: 5400 }, { label: '上書き', w: 2200 }], rows, { fontSize: 220, rowH: 400 });

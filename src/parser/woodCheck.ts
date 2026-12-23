@@ -10,6 +10,7 @@
  *  - 開き戸の前に壁（開く側に戸の幅ぶんの空きが無い）、外壁の半間未満の出入り（柱・基礎・屋根が増える）
  * 構造計算（壁量計算・許容応力度）ではなく、読み取りの検算と設計の注意点を出す
  */
+import { stairRiseMm } from '../core/midLevels';
 import { planOverhangPosts, FREE_SPAN_NOTE, OVERHANG_POST_WARN } from '../core/posts';
 import { doorReach } from '../core/doorLeaf';
 import { openRun } from './roomAccess';
@@ -599,12 +600,13 @@ export function woodCheckRaw(model: BuildingModel): WoodIssue[] {
     const f = floors[fi];
     for (const st0 of f.stairs.filter((x) => x.goesUp)) {
       const st = effectiveStair(st0);
-      const rise = f.height || 2900;
+      const rise = stairRiseMm(st, f, f.height || 2900);
       const n = effectiveStepCount(rise, st);
       const riser = rise / n;
       const F = stairFrame(st);
       let tread: number;
-      if (st.kind === 'straight') {
+      if (st.flights) tread = stairTreadDepth(st, n);
+      else if (st.kind === 'straight') {
         tread = F.Ls / Math.max(1, n - 1);
         // 図面の段の線の間隔が読めていて、範囲がそれに近い（3/4 以上）なら、踏面は図面の間隔: 範囲が少し短いのは、
         // 角の回り段を含まずに読めているため（市岡様邸: 直線 8 段＋角の回り段。段を割ると 198、図面の踏面は 237.5）。

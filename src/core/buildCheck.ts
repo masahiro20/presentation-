@@ -20,6 +20,7 @@
  *   confirm  = 要確認（読み取りの不確かさがあり、図面と見比べてほしい）
  *   note     = 参考（一般的な設計・使いやすさから見た改善の余地）
  */
+import { isMidStair, stairRiseMm } from './midLevels';
 import { leafOf } from './doorLeaf';
 import type { BuildingModel, Floor, Opening, Stair, Vec2, Wall } from './types';
 import { pointInPolygon } from './geometry';
@@ -266,14 +267,14 @@ function checkStairs(model: BuildingModel, f: Floor, out: BuildIssue[]) {
     if (!s.goesUp) continue;
     const at = { x: (s.minX + s.maxX) / 2, y: (s.minY + s.maxY) / 2 };
     const base = { level: f.level, target: { type: 'stair' as const, id: s.id, label: `${f.level}階から昇る階段` }, at };
-    const rise = f.height;
+    const rise = stairRiseMm(s, f, f.height);
     const n = effectiveStepCount(rise, s);
     const riser = rise / n;
     const tread = stairTreadDepth(s, n);
     const width = flightWidthOf(s);
     const stepsFrom = s.steps ? '図面の段数' : '階高からの推定の段数';
     if (riser > LAW.stairRiserMax + 0.5)
-      out.push({ ...base, id: `bc-${s.id}-riser`, kind: 'stair-riser', severity: 'critical', title: `${f.level}階 階段: 蹴上 ${round(riser)} mm（上限 230 mm を超えています）`, reason: `階高 ${mm(rise)} ÷ ${n} 段（${stepsFrom}）＝ 蹴上 ${round(riser, 1)} mm。`, basis: { type: 'law', ref: REF.stair23 }, confidence: s.steps && model.heights ? 0.85 : 0.5, advice: model.heights ? '段数か階段の長さを確かめてください。' : '階高が標準値（推定）です。立面図を読み込むと、図面の階高で計算し直します。', values: { riser: round(riser, 1), steps: n, rise: round(rise) } });
+      out.push({ ...base, id: `bc-${s.id}-riser`, kind: 'stair-riser', severity: 'critical', title: `${f.level}階 階段: 蹴上 ${round(riser)} mm（上限 230 mm を超えています）`, reason: `${rise === f.height ? '階高' : '昇る高さ'} ${mm(rise)} ÷ ${n} 段（${stepsFrom}）＝ 蹴上 ${round(riser, 1)} mm。`, basis: { type: 'law', ref: REF.stair23 }, confidence: s.steps && model.heights ? 0.85 : 0.5, advice: model.heights ? '段数か階段の長さを確かめてください。' : '階高が標準値（推定）です。立面図を読み込むと、図面の階高で計算し直します。', values: { riser: round(riser, 1), steps: n, rise: round(rise) } });
     else if (riser > LAW.stairRiserGeneral + 0.5 && s.steps)
       out.push({ ...base, id: `bc-${s.id}-riser-steep`, kind: 'stair-riser-steep', severity: 'note', title: `${f.level}階 階段: 蹴上 ${round(riser)} mm（急な階段）`, reason: `階高 ${mm(rise)} ÷ ${n} 段＝ 蹴上 ${round(riser, 1)} mm。住宅の上限 230 mm の中ですが、一般の階段の基準 220 mm より急です。`, basis: { type: 'ergonomics', ref: `${REF.stair23} 表（四）の値を、昇りやすさの目安として参照（住宅では必須ではない）` }, confidence: 0.5, advice: '昇りやすさを優先するなら、段数を 1 段増やせるか検討してください。', values: { riser: round(riser, 1), steps: n } });
     if (tread > 0 && tread < LAW.stairTreadMin - 0.5)
@@ -295,6 +296,8 @@ function checkStairs(model: BuildingModel, f: Floor, out: BuildIssue[]) {
     if (Math.abs(f.elevation + f.height - upper.elevation) > 20)
       out.push({ ...base, id: `bc-${s.id}-gap`, kind: 'stair-floor-gap', severity: 'critical', title: `${f.level}階 階段: 昇り切った高さが、上の階の床と ${mm(Math.abs(f.elevation + f.height - upper.elevation))} ずれています`, reason: `この階の床 ${mm(f.elevation)} ＋ 階高 ${mm(f.height)} ≠ 上の階の床 ${mm(upper.elevation)}。`, basis: { type: 'geometry', ref: REF.geometry }, confidence: 0.9, advice: '階高か、上の階の床の高さを直してください。' });
     // 中間の階（3 階建ての 2 階）は、下から来た階段と上へ行く階段を 1 つの「昇る階段」で持つことがあるので、向きは問わない
+    // 途中の高さの床に着く・途中の床から出る階段は、上の階の図の同じ列と組になる（1 本の階段を 2 つの列に分けて持つので、範囲は比べない）
+    if (isMidStair(s) && upper.stairs.some((u) => u.fromMid === s.fromMid && u.toMid === s.toMid)) continue;
     const mate = [...upper.stairs].sort((a, b) => rectIoU(s, b) - rectIoU(s, a))[0];
     const iou = mate ? rectIoU(s, mate) : 0;
     if (!mate || iou < 0.15)

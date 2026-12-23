@@ -34,6 +34,7 @@ export function translateFloor(f: Floor, d: Vec2): void {
     s.minY += d.y;
     s.maxY += d.y;
   }
+  for (const m of f.midLevels ?? []) m.polygon = m.polygon.map((p) => mv(p, d));
   f.outline = f.outline.map((loop) => loop.map((p) => mv(p, d)));
   translateXY(f.posts, d);
   translateXY(f.planItems, d);

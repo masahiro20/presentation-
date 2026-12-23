@@ -140,7 +140,7 @@ export function stairFrame(s: Stair) {
  * 2 列に段を並べられない（1 列 45cm の段になり、人が通れない）。そういう階段は直階段として段を割る
  */
 export function effectiveStair(s: Stair): Stair {
-  if (s.kind === 'straight') return s;
+  if (s.kind === 'straight' || s.flights) return s;
   const { Lt } = stairFrame(s);
   if (Lt < 1400) return { ...s, kind: 'straight' };
   // コの字（中央が吹抜）は、2 列の段（各 910）と吹抜（300 以上）を取れる幅が要る。狭ければ折り返し（中央は腰壁）
@@ -186,6 +186,8 @@ export function maxStepsInRect(s0: Stair): number {
  * （蹴上は 230 を超えない範囲）。矩形は延ばさない（以前は昇り口側へ延ばしていて、方眼で奥行を変えても表記が変わらなかった）
  */
 export function effectiveStepCount(riseMm: number, s: Stair): number {
+  // 図面の段の線から列の並びが読めた階段（途中の床に着く・途中の床から出る階段）: 図の段数そのまま
+  if (s.flights) return s.flights.reduce((n, f) => n + f.n, 0) + 1;
   const fixed = s.look?.steps ?? s.steps;
   if (fixed && fixed >= 6 && fixed <= 30) return fixed;
   const n0 = stairStepCount(riseMm);
@@ -243,6 +245,16 @@ export function stairLayout(s0: Stair, n = 14): StairLayout {
   const pieces: StairPiece[] = [];
   const { Ls, Lt } = F;
   const neg = (v: { x: number; y: number }) => ({ x: -v.x || 0, y: -v.y || 0 });
+  if (s.flights) {
+    // 図面の列の並びのとおりに置く。上がり切りの 1 段は、着く床の縁なので踏板は無い（pieces は n − 1 枚）
+    let i = 0;
+    for (const f of s.flights)
+      for (let j = 0; j < f.n; j++) {
+        const at = (k: number) => (f.s0 + ((f.s1 - f.s0) * k) / f.n) * Ls;
+        pieces.push({ kind: f.landing ? 'landing' : 'tread', ...rect(at(j), at(j + 1), f.t0 * Lt, f.t1 * Lt), i: ++i, dir: f.s1 >= f.s0 ? F.u : neg(F.u) });
+      }
+    return { n: i + 1, pieces, ...(s.flights.some((f) => f.s1 < f.s0) ? { innerOpen: true } : {}) };
+  }
   if (s.kind === 'straight') {
     const st = Ls / n;
     for (let i = 1; i <= n; i++) pieces.push({ kind: 'tread', ...rect(st * (i - 1), st * i, 0, Lt), i, dir: F.u });
@@ -404,6 +416,7 @@ export function stairFootprint(s0: Stair): { minX: number; minY: number; maxX: n
     const b = P(a1, t1);
     return { minX: Math.min(a.x, b.x), minY: Math.min(a.y, b.y), maxX: Math.max(a.x, b.x), maxY: Math.max(a.y, b.y) };
   };
+  if (s.flights) return s.flights.map((f) => rect(Math.min(f.s0, f.s1) * Ls, Math.max(f.s0, f.s1) * Ls, f.t0 * Lt, f.t1 * Lt));
   if (s.kind !== 'l') {
     const out = [{ minX: s.minX, minY: s.minY, maxX: s.maxX, maxY: s.maxY }];
     // 先の列が範囲を越えて伸びる折り返し: 伸びた分（先の列の幅）も、上の階の床の穴

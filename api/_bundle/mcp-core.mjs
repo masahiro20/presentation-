@@ -54519,20 +54519,23 @@ function oneSheetPerFloor(plans, pages) {
 		if (p.detail || mine.some((s) => /平面詳細図|詳細平面図/.test(s))) return 1;
 		return mine.some((s) => sheetFloor(s) != null && !/平面|PLAN|プラン|間取/.test(s)) ? 0 : 2;
 	};
+	/** そのページの見出しのうち、まだ図の無い階（1 枚に 2 つの階の見出しがある図は、そちらの階かもしれない） */
+	const spare = (p) => floorLabels(pages.find((g) => g.pageIndex === p.pageIndex)?.texts ?? []).map((l) => l.floor).filter((l) => !plans.some((q) => q.floorHint === l));
 	const dropped = [];
 	const out = new Set(plans);
 	for (const f of new Set(plans.map((p) => p.floorHint))) {
 		const same = plans.filter((p) => p.floorHint === f);
 		if (f == null || same.length < 2) continue;
 		const most = Math.max(...same.map((p) => names.get(p).length));
-		const kept = same.filter((p) => names.get(p).length >= most * .7).sort((a, b) => rank(b) - rank(a) || a.pageIndex - b.pageIndex)[0];
+		const kept = same.filter((p) => names.get(p).length >= most * .7).sort((a, b) => Math.min(1, spare(a).length) - Math.min(1, spare(b).length) || rank(b) - rank(a) || a.pageIndex - b.pageIndex)[0];
 		for (const p of same) {
 			if (p === kept || p.pageIndex === kept.pageIndex) continue;
 			const mine = names.get(p);
 			const theirs = names.get(kept);
-			if (mine.length >= 3 && theirs.length >= 3 && overlap$1(mine, theirs) < Math.min(mine.length, theirs.length) * .5) {
-				p.floorHint = floorLabels(pages.find((g) => g.pageIndex === p.pageIndex)?.texts ?? []).map((l) => l.floor).filter((l) => !plans.some((q) => q.floorHint === l))[0] ?? null;
-				trace$1(`別の階 p${p.pageIndex + 1} → ${p.floorHint == null ? "並び順" : floorName(p.floorHint)}`);
+			const left = spare(p);
+			if (left.length && mine.length >= 3 && theirs.length >= 3 && overlap$1(mine, theirs) < Math.min(mine.length, theirs.length) * .5) {
+				p.floorHint = left[0];
+				trace$1(`別の階 p${p.pageIndex + 1} → ${floorName(p.floorHint)}`);
 				continue;
 			}
 			out.delete(p);
@@ -54813,6 +54816,17 @@ function joinPages(files) {
 }
 /** 一度に選んだ PDF の並び: 名前の順（1階 → 2階 → 10 の順に、数字は数として比べる） */
 var byFileName = (a, b) => a.name.localeCompare(b.name, "ja", { numeric: true });
+/**
+* 平面詳細図の新しい読み方（薄い線の対を壁にしない）で読むページ。はっきり良くなるページは新しい読み方、悪くなるだけのページは今までの読み方。
+* 良し悪しの混ざるページは、書類全体で選んだ読み方（whole）のまま。切り替え: globalThis.__NO_PAGE_DETAIL（全ページ同じ読み方）
+*/
+function thinPages(pages, whole, verdictOf) {
+	if (globalThis.__NO_PAGE_DETAIL) return new Set(whole ? pages : []);
+	return new Set(pages.filter((pg) => {
+		const v = verdictOf(pg);
+		return v.adopt || whole && !(v.worse && v.reasons.every((r) => r.endsWith("（悪化）")));
+	}));
+}
 //#endregion
 //#region src/parser/dxf.ts
 var num$1 = (e, code, def = 0, nth = 0) => {
@@ -55415,16 +55429,16 @@ function modelFromVectors(pages, opts = {}) {
 	const verdict = compareReadings(base, cand);
 	let chosen = verdict.adopt ? cand : base;
 	const dp = [...new Set(seen.pages)];
-	if (dp.length > 1 && !globalThis.__NO_PAGE_DETAIL) {
+	if (dp.length > 1) {
 		const part = (m, r, pg) => ({
 			...m,
 			floors: m.floors.filter((f) => r.floorPages?.[f.level] === pg)
 		});
-		const thin = new Set(dp.filter((pg) => {
+		const thin = thinPages(dp, verdict.adopt, (pg) => {
 			const v = compareReadings(part(base, readA, pg), part(cand, readB, pg));
 			globalThis.__sheetTrace?.push(`詳細図 p${pg + 1}: ${v.reasons.join("・") || "同じ"}`);
-			return v.adopt || verdict.adopt && !(v.worse && v.reasons.every((r) => r.endsWith("（悪化）")));
-		}));
+			return v;
+		});
 		if (thin.size !== (verdict.adopt ? dp.length : 0)) {
 			const mixed = thin.size === dp.length ? cand : thin.size === 0 ? base : modelFromVectorsOnce(pages, opts, { detailMin: thin });
 			const a = readingStats(chosen);
@@ -76951,6 +76965,7 @@ function summarizeModel(model, modelId) {
 			})),
 			area_m2: model.site.areaM2 ?? null
 		} : null,
+		...model.report.sheetNotes?.length ? { to_check: model.report.sheetNotes.map((n) => `${n.title}。${n.detail}`) } : {},
 		warnings: model.report.warnings,
 		wood_check: issues.map((i) => ({
 			severity: i.severity,
@@ -77081,7 +77096,7 @@ var TOOLS = [
 				});
 			} else return fail("pdf_base64・pdf_url・dxf_text・project のどれかを指定してください");
 			const rooms = model.floors.reduce((s, f) => s + f.rooms.length, 0);
-			if (!model.floors.length || rooms === 0) return fail("平面図を認識できませんでした。CAD から出力したベクター形式の PDF（スキャン画像ではないもの）をお試しください。warnings: " + model.report.warnings.join(" / "));
+			if (!model.floors.length || rooms === 0) return fail((model.report.sheetNotes?.map((n) => `${n.title}。${n.detail}`).join(" ") || "平面図を認識できませんでした。CAD から出した平面図の PDF を渡してください") + " warnings: " + model.report.warnings.join(" / "));
 			const id = storeModel(ctx, model);
 			const summary = summarizeModel(model, id);
 			const out = bool(args.include_model, false) ? {

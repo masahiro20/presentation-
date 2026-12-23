@@ -1,14 +1,14 @@
 // 階とページの拾い: 見出しの言葉のちがい・見出しの無い図・同じ階の図が何枚もある PDF・足りない階のお知らせ・何枚かに分かれた PDF
 import { afterEach, describe, expect, it } from 'vitest';
 import { fileFloor, floorLabels, floorSheetNotes, moreFloorTitles, oneSheetPerFloor, sheetFloor } from '../src/parser/floorSheets';
-import { byFileName, joinPages, pageScaleRatios, pageWorth, rotatePage, uprightPage } from '../src/parser/pageFrame';
+import { byFileName, joinPages, pageScaleRatios, pageWorth, rotatePage, thinPages, uprightPage } from '../src/parser/pageFrame';
 import { parseScaleText, PT_TO_MM } from '../src/parser/scale';
-import { modelFromVectors } from '../src/parser/index';
+import { modelFromVectors, pagesToRead } from '../src/parser/index';
 import { readingTodo } from '../src/core/readingTodo';
 import type { PageVectors, RawText } from '../src/parser/pdfExtract';
 
 const G = globalThis as Record<string, unknown>;
-const SWITCHES = ['SHEET_TITLES', 'FILE_FLOOR', 'ENTRANCE_FLOOR', 'ONE_SHEET', 'SHEET_NOTES', 'PAGE_SCALE', 'UPRIGHT'];
+const SWITCHES = ['SHEET_TITLES', 'FILE_FLOOR', 'ENTRANCE_FLOOR', 'ONE_SHEET', 'SHEET_NOTES', 'PAGE_SCALE', 'UPRIGHT', 'PICK_PAGES', 'PAGE_DETAIL', 'SCAN_UPPER'];
 afterEach(() => SWITCHES.forEach((s) => delete G[`__NO_${s}`]));
 
 const T = (str: string, x: number, y: number, size = 300) => ({ str, x, y, size, angle: 0 });
@@ -232,5 +232,40 @@ describe('ページごとの読み方', () => {
     const p = (...s: string[]) => pageWorth(s.map((str) => ({ str })));
     expect(p('2階平面図', '寝室', '洋室')).toBeGreaterThan(p('南立面図'));
     expect(p('南立面図')).toBeGreaterThan(p('建具表', 'トイレ'));
+  });
+  it('12 ページを超える PDF では、後ろに綴じた平面図も読むページに入る', async () => {
+    const doc = { numPages: 30, getPage: async (i: number) => ({ getTextContent: async () => ({ items: [{ str: i === 25 ? '2階平面図' : i === 24 ? '1階平面図' : '仕上表' }] }) }) } as unknown as Parameters<typeof pagesToRead>[0];
+    const got = await pagesToRead(doc);
+    expect(got).toHaveLength(12);
+    expect(got).toEqual(expect.arrayContaining([24, 25]));
+    G.__NO_PICK_PAGES = true;
+    expect(await pagesToRead(doc)).toEqual(Array.from({ length: 12 }, (_, i) => i + 1));
+  });
+  it('平面詳細図の読み方は、はっきりしたページだけ別に決める', () => {
+    const v: Record<number, { adopt: boolean; worse: boolean; reasons: string[] }> = {
+      0: { adopt: true, worse: false, reasons: ['階 0→1（読めるようになった）'] },
+      1: { adopt: false, worse: true, reasons: ['戸の数の常識外れ 0→2（悪化）'] },
+      2: { adopt: false, worse: true, reasons: ['戸の数の常識外れ 0→2（悪化）', '名前の付いた部屋 5→6'] },
+    };
+    expect([...thinPages([0, 1, 2], false, (p) => v[p])]).toEqual([0]);
+    expect([...thinPages([0, 1, 2], true, (p) => v[p])]).toEqual([0, 2]);
+    G.__NO_PAGE_DETAIL = true;
+    expect([...thinPages([0, 1, 2], false, (p) => v[p])]).toEqual([]);
+  });
+  it('画像の図面に並ぶ 2 つの図は、片方の部屋が少なくても 1 階と 2 階。2 階は 1 階の真上に重ねる', () => {
+    const [w, h] = [1700, 900];
+    const mask = new Uint8Array(w * h);
+    const bar = (x0: number, y0: number, x1: number, y1: number) => { for (let y = y0; y < y1; y++) mask.fill(1, y * w + x0, y * w + x1); };
+    const box = (x: number, y: number, bw: number, bh: number) => { bar(x, y, x + bw, y + 8); bar(x, y + bh - 8, x + bw, y + bh); bar(x, y, x + 8, y + bh); bar(x + bw - 8, y, x + bw, y + bh); };
+    box(150, 200, 540, 440); bar(420, 200, 428, 640); bar(150, 420, 690, 428);
+    // 2 階: 外壁は同じくらいの大きさ。右半分は壁が途切れていて部屋にならない
+    box(1000, 200, 240, 440); bar(1232, 200, 1480, 208);
+    const page: PageVectors = { pageIndex: 0, width: w / 2, height: h / 2, segments: [], curves: [], fills: [], texts: [], imageCount: 1, raster: { mask, w, h, scale: 2 } };
+    const m = modelFromVectors([page], { scaleDenominator: 100 });
+    expect(m.floors.map((f) => f.level)).toEqual([1, 2]);
+    const left = (f: (typeof m.floors)[number]) => Math.min(...f.walls.flatMap((q) => [q.a.x, q.b.x]));
+    expect(Math.abs(left(m.floors[1]) - left(m.floors[0]))).toBeLessThan(1500);
+    G.__NO_SCAN_UPPER = true;
+    expect(modelFromVectors([page], { scaleDenominator: 100 }).floors.map((f) => f.level)).toEqual([1]);
   });
 });

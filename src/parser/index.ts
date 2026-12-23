@@ -26,7 +26,7 @@ import type { BuildingModel, RoofPatch } from '../core/types';
 import { basementWords, floorName, hasBasement, isBasementLevel, settleBasement } from '../core/basement';
 import { extractPageVectors, type PageVectors, type PdfPageLike } from './pdfExtract';
 import { detectScale, PT_TO_MM, STANDARD } from './scale';
-import { byFileName, joinPages, pageScaleRatios, pageWorth, uprightPage } from './pageFrame';
+import { byFileName, joinPages, pageScaleRatios, pageWorth, thinPages, uprightPage } from './pageFrame';
 import { floorSheetNotes, roomTextCount } from './floorSheets';
 import { assembleModel, pageToMm, moduleScaleFromWalls, dominantTilt, rotatePageMm, type PageMm } from './assemble';
 import type { ModuleMode } from './module';
@@ -68,7 +68,7 @@ const MAX_PAGES = 12;
  * 読むページの番号（1 始まり）。12 ページまでは全部。それより多い図面一式は、文字だけ先に見て、平面図・立面図らしいページから 12 ページを選ぶ
  * （先頭の 12 ページだけを読むと、後ろに綴じた 2 階の平面図が落ちる）。切り替え: globalThis.__NO_PICK_PAGES
  */
-async function pagesToRead(doc: { numPages: number; getPage(i: number): Promise<PdfPageLike> }): Promise<number[]> {
+export async function pagesToRead(doc: { numPages: number; getPage(i: number): Promise<PdfPageLike> }): Promise<number[]> {
   const all = Array.from({ length: doc.numPages }, (_, i) => i + 1);
   if (all.length <= MAX_PAGES) return all;
   if ((globalThis as { __NO_PICK_PAGES?: boolean }).__NO_PICK_PAGES) return all.slice(0, MAX_PAGES);
@@ -239,16 +239,15 @@ export function modelFromVectors(pages: PageVectors[], opts: ParseOptions = {}):
   const verdict = compareReadings(base, cand);
   let chosen = verdict.adopt ? cand : base;
   // 読み方はページごとに選ぶ: 1 階は新しい読み方・2 階は今までの読み方が良いとき、まとめて 1 つに決めると、どちらかの階が悪い方で読まれる
-  // （階ごとに別々の PDF なら良い方で読めるのに、まとめると階が落ちていた）。切り替え: globalThis.__NO_PAGE_DETAIL
+  // （階ごとに別々の PDF なら良い方で読めるのに、まとめると階が落ちていた）。決め方は pageFrame.ts の thinPages
   const dp = [...new Set(seen.pages)];
-  if (dp.length > 1 && !(globalThis as { __NO_PAGE_DETAIL?: boolean }).__NO_PAGE_DETAIL) {
+  if (dp.length > 1) {
     const part = (m: BuildingModel, r: DetailRead, pg: number): BuildingModel => ({ ...m, floors: m.floors.filter((f) => r.floorPages?.[f.level] === pg) });
-    // はっきり良い・はっきり悪いページだけ別に決める。良し悪しの混ざるページは、書類全体で選んだ読み方のまま
-    const thin = new Set(dp.filter((pg) => {
+    const thin = thinPages(dp, verdict.adopt, (pg) => {
       const v = compareReadings(part(base, readA, pg), part(cand, readB, pg));
       (globalThis as { __sheetTrace?: string[] }).__sheetTrace?.push(`詳細図 p${pg + 1}: ${v.reasons.join('・') || '同じ'}`);
-      return v.adopt || (verdict.adopt && !(v.worse && v.reasons.every((r) => r.endsWith('（悪化）'))));
-    }));
+      return v;
+    });
     if (thin.size !== (verdict.adopt ? dp.length : 0)) {
       const mixed = thin.size === dp.length ? cand : thin.size === 0 ? base : modelFromVectorsOnce(pages, opts, { detailMin: thin });
       const a = readingStats(chosen);

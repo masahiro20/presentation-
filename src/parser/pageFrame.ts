@@ -107,3 +107,17 @@ export function joinPages(files: { name: string; pages: PageVectors[] }[]): Page
 
 /** 一度に選んだ PDF の並び: 名前の順（1階 → 2階 → 10 の順に、数字は数として比べる） */
 export const byFileName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, 'ja', { numeric: true });
+
+/**
+ * 平面詳細図の新しい読み方（薄い線の対を壁にしない）で読むページ。はっきり良くなるページは新しい読み方、悪くなるだけのページは今までの読み方。
+ * 良し悪しの混ざるページは、書類全体で選んだ読み方（whole）のまま。切り替え: globalThis.__NO_PAGE_DETAIL（全ページ同じ読み方）
+ */
+export function thinPages(pages: number[], whole: boolean, verdictOf: (page: number) => { adopt: boolean; worse: boolean; reasons: string[] }): Set<number> {
+  if ((globalThis as { __NO_PAGE_DETAIL?: boolean }).__NO_PAGE_DETAIL) return new Set(whole ? pages : []);
+  return new Set(
+    pages.filter((pg) => {
+      const v = verdictOf(pg);
+      return v.adopt || (whole && !(v.worse && v.reasons.every((r) => r.endsWith('（悪化）'))));
+    }),
+  );
+}

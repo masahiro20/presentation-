@@ -71,6 +71,9 @@ export interface StudyState {
   };
 }
 
+/** 想定の街並みを画面に出すか。局長の見た目の確認が済むまでは出さない（チェックも出さない）。出すときは true にするだけ */
+export const TOWN_READY = false;
+
 export const study: StudyState = {
   name: '〇〇様邸 日照検討',
   customer: '〇〇様',
@@ -91,7 +94,7 @@ export const study: StudyState = {
   placement: { ...DEFAULT_PLACEMENT },
   points: [],
   ui: { year: new Date().getFullYear(), month: 12, day: 22, hour: 10, playing: false, speed: 1 },
-  show: { aerial: true, neighbors: true, terrain: true, sunPath: true, site: true, points: true, eraseCover: true, town: true, wires: true },
+  show: { aerial: true, neighbors: true, terrain: true, sunPath: true, site: true, points: true, eraseCover: true, town: TOWN_READY, wires: true },
   env: { loaded: false, loading: false, error: null, attribution: '' },
   results: { images: [] },
 };

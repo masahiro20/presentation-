@@ -122,7 +122,7 @@ async function shoot(dir, key, shots, off = process.env.TOWN === 'off') {
       s.pause(true);
       s.groups.sunpath.visible = false;
       // 切った状態 = 街並みを足す前と同じ画面
-      if (off && s.groups.town) (await import('/src/sunstudy/townLook.ts')).setTownShown(s, false);
+      if (s.groups.town) (await import('/src/sunstudy/townLook.ts')).setTownShown(s, !off);
       const f = window.study.frame;
       const sp = sun.sunPosition(sun.localDate(2026, t[0], t[1], t[2]), f.lat, f.lon);
       s.setSunDirection(sun.sunDirectionWorld(sp.azimuth, sp.elevation, 0), true);

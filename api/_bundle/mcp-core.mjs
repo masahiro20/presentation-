@@ -55829,7 +55829,10 @@ function emitItemBody(it, env) {
 			fr.box("f.chrome", 0, .02, .2, .08, .7, .05);
 			break;
 		case "washstand":
-			washstand(fr, it.w ?? .77, it.washStyle ?? "unit", it.washStyle == null && wetLook() ? { span: backWallSpan(it, env, 840, 1440) } : void 0);
+			washstand(fr, it.w ?? .77, it.washStyle ?? "unit", it.washStyle == null && wetLook() ? {
+				span: backWallSpan(it, env, 840, 1440),
+				glassAt: (u) => windowBehind(it, env, u)
+			} : void 0);
 			break;
 		case "washer":
 			fr.box("f.white", 0, 0, .6, .6, 0, .9);
@@ -56032,6 +56035,31 @@ function backWallSpan(it, env, y0Mm, y1Mm, far = 3e3, reach = Infinity) {
 		u1: (right - 4) / 1e3
 	};
 }
+/**
+* 洗面の背の、基準点から横へ u（m）の所が窓のガラスか（丸い鏡の下端 1.2m より低い所から、鏡の真ん中 1.5m より上まで開いている窓だけ）。
+* 高窓は数えない（鏡は窓の下に掛かる）。__NO_MIRROR_ON_WINDOW で切る
+*/
+function windowBehind(it, env, u) {
+	if (off("MIRROR_ON_WINDOW") || !env.openings || !env.walls) return false;
+	const r = it.rot / DEG;
+	const ax = Math.cos(r);
+	const ay = Math.sin(r);
+	return env.openings.some((o) => {
+		if (o.kind !== "window" || o.sill > 1200 || o.sill + o.height < 1500) return false;
+		const w = env.walls.find((x) => x.id === o.wallId);
+		if (!w) return false;
+		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+		const at = [o.t0, o.t1].map((t) => {
+			const qx = w.a.x + (w.b.x - w.a.x) / L * t - it.x;
+			const qy = w.a.y + (w.b.y - w.a.y) / L * t - it.y;
+			return {
+				u: qx * ax + qy * ay,
+				v: -qx * ay + qy * ax
+			};
+		});
+		return at.every((q) => q.v > -400 && q.v < 120) && Math.min(at[0].u, at[1].u) < u * 1e3 && Math.max(at[0].u, at[1].u) > u * 1e3;
+	});
+}
 /** 四角い鏡。壁から 45 持ち出す（器具の位置が壁の面より少し奥に読めた家で、鏡が壁に埋もれて「鏡の無い洗面」になっていた） */
 function mirrorPlate(fr, w, y, h) {
 	if (off("MIRROR_PROUD")) {
@@ -56051,6 +56079,11 @@ function washstand(fr, w, style, real) {
 		const bowls = w >= 1.5 ? [-w / 4, w / 4] : [0];
 		for (const bu of bowls) {
 			fr.cyl("f.white", bu, d * .55, .18, .84, .11, 24);
+			if (real.glassAt?.(bu)) {
+				fr.cyl("f.handle", bu, .05, .012, .84, .3, 10);
+				fr.box("f.handle", bu, .12, .02, .16, 1.12, .02);
+				continue;
+			}
 			fr.cyl("f.handle", bu, .03, .012, .98, .16, 10);
 			fr.box("f.handle", bu, .1, .02, .16, 1.12, .02);
 			fr.mb.tube("f.handle", fr.point(bu, 0, 1.5), fr.point(bu, .045, 1.5), .287, .287, 32);

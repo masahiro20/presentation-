@@ -1093,7 +1093,7 @@ function emitItemBody(it: FurnitureItem, env: ItemEnv) {
       break;
     case 'washstand':
       // 作りを選んでいない洗面は、御社の建った家の造作カウンター（選んだ「ユニット」「造作」はそのまま）
-      washstand(fr, it.w ?? 0.77, it.washStyle ?? 'unit', it.washStyle == null && wetLook() ? { span: backWallSpan(it, env, 840, 1440) } : undefined);
+      washstand(fr, it.w ?? 0.77, it.washStyle ?? 'unit', it.washStyle == null && wetLook() ? { span: backWallSpan(it, env, 840, 1440), glassAt: (u) => windowBehind(it, env, u) } : undefined);
       break;
     case 'washer':
       fr.box('f.white', 0, 0, 0.6, 0.6, 0, 0.9);
@@ -1300,6 +1300,29 @@ function backWallSpan(it: FurnitureItem, env: ItemEnv, y0Mm: number, y1Mm: numbe
   return { u0: -(left - 4) / 1000, u1: (right - 4) / 1000 };
 }
 
+/**
+ * 洗面の背の、基準点から横へ u（m）の所が窓のガラスか（丸い鏡の下端 1.2m より低い所から、鏡の真ん中 1.5m より上まで開いている窓だけ）。
+ * 高窓は数えない（鏡は窓の下に掛かる）。__NO_MIRROR_ON_WINDOW で切る
+ */
+function windowBehind(it: FurnitureItem, env: ItemEnv, u: number): boolean {
+  if (off('MIRROR_ON_WINDOW') || !env.openings || !env.walls) return false;
+  const r = it.rot / DEG;
+  const ax = Math.cos(r);
+  const ay = Math.sin(r);
+  return env.openings.some((o) => {
+    if (o.kind !== 'window' || o.sill > 1200 || o.sill + o.height < 1500) return false;
+    const w = env.walls!.find((x) => x.id === o.wallId);
+    if (!w) return false;
+    const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+    const at = [o.t0, o.t1].map((t) => {
+      const qx = w.a.x + ((w.b.x - w.a.x) / L) * t - it.x;
+      const qy = w.a.y + ((w.b.y - w.a.y) / L) * t - it.y;
+      return { u: qx * ax + qy * ay, v: -qx * ay + qy * ax };
+    });
+    return at.every((q) => q.v > -400 && q.v < 120) && Math.min(at[0].u, at[1].u) < u * 1000 && Math.max(at[0].u, at[1].u) > u * 1000;
+  });
+}
+
 /** 四角い鏡。壁から 45 持ち出す（器具の位置が壁の面より少し奥に読めた家で、鏡が壁に埋もれて「鏡の無い洗面」になっていた） */
 function mirrorPlate(fr: Frame, w: number, y: number, h: number) {
   if (off('MIRROR_PROUD')) {
@@ -1310,7 +1333,7 @@ function mirrorPlate(fr: Frame, w: number, y: number, h: number) {
   fr.box('f.mirror', 0, 0.035, w, 0.01, y, h);
 }
 
-function washstand(fr: Frame, w: number, style: 'unit' | 'custom', real?: { span: { u0: number; u1: number } | null }) {
+function washstand(fr: Frame, w: number, style: 'unit' | 'custom', real?: { span: { u0: number; u1: number } | null; glassAt?: (u: number) => boolean }) {
   if (real) {
     // 御社の建った家の洗面: 造作のカウンター 10/12（木かグレーの天板・下は開けて棚板）、置き型のボウル 8、丸い鏡、タイルの壁（事例ライブラリ）。
     // 木の天板（厚 40）を壁から持ち出し、下に棚板 1 枚。丸い鏡 φ550（中心 1.5m）。タイルはカウンターの上 600 を、壁の入隅から入隅まで
@@ -1322,6 +1345,12 @@ function washstand(fr: Frame, w: number, style: 'unit' | 'custom', real?: { span
     const bowls = w >= 1.5 ? [-w / 4, w / 4] : [0];
     for (const bu of bowls) {
       fr.cyl('f.white', bu, d * 0.55, 0.18, 0.84, 0.11, 24);
+      if (real.glassAt?.(bu)) {
+        // 窓の前の洗面: 鏡は掛けず（ガラスの前に鏡が浮いて見えた）、水栓は天板から立ち上げる
+        fr.cyl('f.handle', bu, 0.05, 0.012, 0.84, 0.3, 10);
+        fr.box('f.handle', bu, 0.12, 0.02, 0.16, 1.12, 0.02);
+        continue;
+      }
       fr.cyl('f.handle', bu, 0.03, 0.012, 0.98, 0.16, 10);
       fr.box('f.handle', bu, 0.1, 0.02, 0.16, 1.12, 0.02);
       // 鏡は壁から 45 持ち出す（器具の位置が壁の面より少し奥に読めた家でも、壁に埋もれない）

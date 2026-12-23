@@ -15,7 +15,7 @@ import type { BuildingModel, Floor, FurnitureItem, Opening, Room, Vec2, Wall } f
 
 setModelsAvailable(false);
 const g = globalThis as Record<string, unknown>;
-const FLAGS = ['PLANAR_MIRROR', 'MIRROR_FLAT', 'WALL_UNDER_FLOOR', 'BED_PILLOW', 'SHOE_BACKED', 'WASHER_ONE_HOUSE', 'BARE_ROOM_SKIP', 'SMALL_ROOM_TALL', 'ENTRY_TALL_MID', 'INDOOR_SHADOW_BIAS'];
+const FLAGS = ['MIRROR_ON_WINDOW', 'PLANAR_MIRROR', 'MIRROR_FLAT', 'WALL_UNDER_FLOOR', 'BED_PILLOW', 'SHOE_BACKED', 'WASHER_ONE_HOUSE', 'BARE_ROOM_SKIP', 'SMALL_ROOM_TALL', 'ENTRY_TALL_MID', 'INDOOR_SHADOW_BIAS'];
 afterEach(() => {
   for (const k of FLAGS) delete g[`__NO_${k}`];
 });
@@ -263,9 +263,9 @@ describe('内観のカット', () => {
   });
 
   it('横長では撮れない小さな個室を、縦位置で 1 枚。窓とベッドが写り、題は室名', () => {
-    // 2.73 × 2.73m。北の壁ぎわにベッド（幅 1.0・長さ 2.0m）、東に窓
-    const m = house(floor(1, [room('k', '子供室', 'kids', 0, 0, 2730, 2730)], box('k', 0, 0, 2730, 2730), [win('w', 'ke', 700, 2300)], [], [rect(0, 0, 2730, 2730)]));
-    const occ = new Map([['k', [fp(0.15, 2.15, 0.15, 1.15, 0.5, 'f.bedding')]]]);
+    // 2.73 × 2.73m。北の壁ぎわにベッド（幅 0.95・長さ 1.95m）、その上に窓
+    const m = house(floor(1, [room('k', '子供室', 'kids', 0, 0, 2730, 2730)], box('k', 0, 0, 2730, 2730), [win('w', 'kn', 700, 2300)], [], [rect(0, 0, 2730, 2730)]));
+    const occ = new Map([['k', [fp(0.15, 2.1, 0.15, 1.05, 0.5, 'f.bedding')]]]);
     const s = shotsOf(m, occ).filter((x) => x.roomId === 'k');
     expect(s.length).toBe(1);
     expect(s[0].portrait).toBe(true);

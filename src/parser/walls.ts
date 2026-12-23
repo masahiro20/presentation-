@@ -81,6 +81,8 @@ export interface DetectedOpening {
   /** 引込み戸（片引き戸）: 戸袋（開けた戸が収まる壁）が t1 側なら +1、t0 側なら -1 */
   pocketSide?: 1 | -1;
   confidence: number;
+  /** 枠つきのガラスの記号から足した開口（framedPanes.ts） */
+  framed?: boolean;
   /** 壁の端の隙間の「窓」を、線の通る範囲に縮めたもの（両側が同じ部屋なら、あとで壁ごと外す: thinLines.ts の trimmedSpansInOneRoom） */
   trimmed?: boolean;
   /** 縮めた長さ [t0 の側, t1 の側]（trimmed のときだけ。縮めると床が吹抜の区画に入るなら戻す: thinLines.ts の restoreTrimmedIntoVoid） */
@@ -377,6 +379,13 @@ function assignGroup(s: Seg, groups: AngleGroup[], tolRad: number): number {
     }
   });
   return best;
+}
+
+/** 紙の縦横から 1° 以上ずれた向きか */
+function isSkewed(theta: number): boolean {
+  const q = Math.PI / 2;
+  const r = ((theta % q) + q) % q;
+  return Math.min(r, q - r) > Math.PI / 180;
 }
 
 /** 同一直線上で重なる線を統合 */
@@ -814,10 +823,13 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
     const B = ls[p.j];
     const center = (A.o + B.o) / 2;
     // 間にある平行線（窓・引戸の記号）。扉の軌跡など1本だけの線は除外し、2本以上の異なる位置の線を要求
+    // 斜めの壁は、向き（グループの角度）と実際の線の角度がわずかに違い、長い塗りの面と、柱の間ごとの面の線とで位置が 10mm ほどずれる。
+    // その面の線を「間の線」と数えると、壁の 1 区間が窓とみなされて消える（地下の車庫の奥の壁に 1.7m の穴）
+    const faceTol = isSkewed(groups[p.g].theta) && !(globalThis as { __NO_SKEW_FACE?: boolean }).__NO_SKEW_FACE ? 12 : 3;
     const betweenLines: Line[] = [];
     for (let k = p.i + 1; k < p.j; k++) {
       const C = ls[k];
-      if (C.o <= A.o + 3 || C.o >= B.o - 3) continue;
+      if (C.o <= A.o + faceTol || C.o >= B.o - faceTol) continue;
       betweenLines.push(C);
     }
     for (const e of eff) {

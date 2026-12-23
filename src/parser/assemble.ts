@@ -2,23 +2,25 @@
  * 解析結果（壁片・開口・文字）から建物モデルを組み立てる
  */
 import { titleBlockKind, PAGE_KIND_LABEL } from './pageMap';
-import { ensureGarageShutters, fitGarageShutterWalls, keepOneBasementGarageEntrance } from './garageShutter';
+import { ensureGarageShutters, fitShuttersToPosts, fitGarageShutterWalls, keepOneBasementGarageEntrance } from './garageShutter';
 import { applyDoorLeaves, hasCrossTick } from './doorLeaves';
 import { moveDoorsOffStairs, ensureOpenings, relocateAutoShutters } from './ensureOpenings';
 import { chooseEntrance } from './entranceChoice';
 import { applyCeilingNotes, assignLdkRoles, reconcileBeforeFurniture, reconcileTatami } from './tatamiCheck';
 import { extendWallsAlongFills } from './wallFillExtend';
 import { cutWeakWallsThroughNames } from './nameCrossWalls';
-import { cutWeakSpans, linelessSpans, PATTERN_CROSS_MIN, patternCrossings } from './weakWallLines';
+import { cutWeakSpans, linelessSpans, PATTERN_CROSS_MIN, isTiledBox, patternCrossings, tileGridAcross } from './weakWallLines';
 import { splitRegionByTatami, type WallEnd } from './tatamiSplit';
 import { dropStrayNameParts, fixRoomReadings, voidInsideStairs } from './roomReadingFixes';
+import { findRoomPiece } from './roomPieces';
+import { addFramedPanes, findFramedPanes } from './framedPanes';
 import { splitWallsByExposure } from './exposureSplit';
 import { bandsAtMarks } from './markBands';
 import { detectPassMarks, marksCrossing } from './passMarks';
 import { restBeyondClosetFront } from './closetFront';
 import { longestSpan, sillBandSpan } from './sillBand';
 import { cellsOutsideRails, type Rail } from './voidRails';
-import { absorbStairRing, carveStairRegion, openQuarterOf, splitRegionAtNeck, stairPartsInOtherRegions } from './stairRooms';
+import { absorbStairRing, carveStairRegion, openQuarterOf, splitRegionAtNeck, stairlessRooms, stairPartsInOtherRegions } from './stairRooms';
 import { findBalconyRails } from './balconyRails';
 import { doorlessInferredPorches, findBalconyGaps, looksLikeTreeCourt, markCourtWallsContinuingUp, refineBalconyEdges } from './outdoorZones';
 import { matchStairs, overhangArea, stairIoU, wallFitRatio } from '../core/floorAlign';
@@ -511,6 +513,8 @@ export interface PlanData {
   wallPolys: Vec2[][];
   /** 細長い白抜き（窓・ガラス戸の記号）: 部屋の区切りとして使う */
   sashPolys: Vec2[][];
+  /** 壁の塗りの上の、幅 1.8m 以上の白抜き（斜めの壁のものも）。補ったシャッターの位置合わせに使う（garageShutter.ts） */
+  wideMasks?: Vec2[][];
   /** 室名の入った色塗り（カラー平面図の部屋の塗り）: 輪郭を部屋の区切りに使う */
   roomFills: Vec2[][];
   /** 木の色で塗られた四角（造作の棚・カウンター。parser/joineryFills.ts） */
@@ -1673,6 +1677,11 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       walls.push({ a, b, u, n, d, t0, t1: t0 + L, o, g, openings: [{ g, o, d, t0: t0 + 30, t1: t0 + L - 30, kind: 'window', confidence: 0.8 }], joinedA: true, joinedB: true });
       (globalThis as { __markTrace?: string[] }).__markTrace?.push(`L${level} 枠の線の引戸 ${Math.round(L)}`);
     });
+  // 枠つきのガラスだけで描いた間仕切り・窓（ガラス張りの部屋。壁の塗りが無いので、壁も窓も読めていなかった。framedPanes.ts）
+  if (!plan.scan && !plan.loose) {
+    const added = addFramedPanes(walls, findFramedPanes(plan.segs));
+    if (added.length) (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F 枠つきのガラス: ${added.map((q) => `${Math.round(q.a.x)},${Math.round(q.a.y)}-${Math.round(q.b.x)},${Math.round(q.b.y)}${q.newWall ? '（壁ごと）' : ''}`).join(' / ')}`);
+  }
   const wallPoint = (w: WWall, t: number): Vec2 => ({ x: w.u.x * t + w.n.x * w.o, y: w.u.y * t + w.n.y * w.o });
   const opMarked = (w: WWall, op: { t0: number; t1: number }) => marksCrossing(passMarks, wallPoint(w, op.t0), wallPoint(w, op.t1), 0, op.t1 - op.t0) > 0;
   /**
@@ -1938,7 +1947,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   /** 床の目地（タイルの升目）が何本も横切っている「印の無い弱い開口」（unmarkedOps の添字）: 壁でも建具でもなく、ひと続きの床 */
   const patternOps = new Set<number>();
   unmarkedOps.slice(0, 250).forEach((uo, k) => {
-    if (patternCrossings(uo.w, uo.op.t0, uo.op.t1, plan.segs) >= PATTERN_CROSS_MIN) patternOps.add(k);
+    if (patternCrossings(uo.w, uo.op.t0, uo.op.t1, plan.segs) >= PATTERN_CROSS_MIN || tileGridAcross(uo.w, uo.op.t0, uo.op.t1, plan.segs)) patternOps.add(k);
   });
   if (unmarkedOps.length) {
     const tmp = new Grid(grid.w, grid.h, grid.res, grid.ox, grid.oy);
@@ -3446,6 +3455,9 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
             windowStyle = 'hakidashi';
             sill = 0;
             if (height < 1800) height = 2000;
+            // 通り口の印があるなら、開かないガラス（FIX）ではない。ガラスの線が 1 本なのは、壁の中へ引き込む片引きだから
+            // （バルコニーへ出る片引き戸が FIX 窓になり、バルコニーへ出られない家になっていた）。切り替え: globalThis.__NO_MARKED_NOT_FIX
+            if (sash === 'fix' && !(globalThis as { __NO_MARKED_NOT_FIX?: boolean }).__NO_MARKED_NOT_FIX) sash = 'slide';
             const inf = winInfo.get(openings.length);
             if (inf) {
               inf.drawn = true;
@@ -3479,6 +3491,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
             else if (op.inner <= 2) interiorWindow = true;
           }
         }
+        // 枠つきのガラスの記号（framedPanes.ts）で足した開口は、通り口の印が無ければガラス（室内窓）。両側の部屋の種類は問わない
+        if (kind === 'sliding' && op.framed && !opMarked(w, op)) interiorWindow = true;
         // 「開口」の注記 = 建具なしの開口部。「引違」「FIX」の注記があれば引戸／固定として扱う
         if (noteOpen) kind = 'open';
         else if (noteKind === 'sliding' && kind !== 'door') kind = 'sliding';
@@ -3640,6 +3654,11 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   const stairCands = splitWalledStairs(detectStairs(nonWallSegs, plan.bbox), nonWallSegs, (p) => {
     const [x, y] = grid.cellOf(p);
     return grid.get(x, y) === WALL;
+  }).filter((c) => {
+    // 床のタイルの升目は階段ではない（weakWallLines.ts）
+    if (plan.scan || plan.loose || !isTiledBox(c, plan.segs)) return true;
+    (globalThis as { __stairTrace?: string[] }).__stairTrace?.push(`${level}F skip(tiles) ${Math.round(c.minX)},${Math.round(c.minY)}-${Math.round(c.maxX)},${Math.round(c.maxY)}`);
+    return false;
   });
   {
     const tr = (globalThis as { __stairTrace?: string[] }).__stairTrace;
@@ -4607,6 +4626,30 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     }
     // 先に、線の無い所で分かれているホールをつなぐ（階段の前の床が別の区画のままだと、階段を分けたあとに残る床が狭く見える）
     mergeInferredHalls(new Uint8Array(grid.w * grid.h));
+    // 昇り口の前の床: 昇り口の辺から先 1.5m まで・階段の幅の内の、同じ区画の床（㎡）。奥行 75cm ぶん、幅の 9 割以上が床のときだけ数える。
+    // 階段室の幅いっぱいの踊り場は、段ではなくホール（玄関から上がって階段の前に立つ床が「階段」に入っていた）。切り替え: globalThis.__NO_STAIR_LANDING
+    const entryLandingM2 = (st: Stair, l: number): number => {
+      if ((globalThis as { __NO_STAIR_LANDING?: boolean }).__NO_STAIR_LANDING || st.kind === 'l') return 0;
+      const horiz = st.entry === 'n' || st.entry === 's';
+      const sgn = st.entry === 's' || st.entry === 'e' ? 1 : -1;
+      const edge = { n: st.minY, s: st.maxY, w: st.minX, e: st.maxX }[st.entry];
+      const [p0, p1] = horiz ? [st.minX, st.maxX] : [st.minY, st.maxY];
+      let cells = 0;
+      let deep = 0;
+      for (let d = 40; d <= 1500; d += res) {
+        let n = 0;
+        let all = 0;
+        for (let p = p0 + 100; p < p1 - 100; p += res) {
+          all++;
+          const [cx, cy] = grid.cellOf(horiz ? { x: p, y: edge + sgn * d } : { x: edge + sgn * d, y: p });
+          if (cx >= 0 && cy >= 0 && cx < grid.w && cy < grid.h && labels[cy * grid.w + cx] === l) n++;
+        }
+        if (all && n / all >= 0.9) deep = d;
+        else if (d - deep > 100) break;
+        cells += n;
+      }
+      return deep >= 750 ? (cells * res * res) / 1e6 : 0;
+    };
     for (const st of stairsNow) {
       const boxM2 = ((st.maxX - st.minX) * (st.maxY - st.minY)) / 1e6;
       if (boxM2 < 1.2 || boxM2 > 10) continue;
@@ -4670,7 +4713,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         !outNames.length &&
         !outOthers.length &&
         (namedInBox || !a0.names.some((n) => /階段/.test(n.str))) &&
-        rm.area - boxM2 >= (namedInBox ? 2.6 : 3.3) &&
+        (rm.area - boxM2 >= (namedInBox ? 2.6 : 3.3) || (namedInBox && entryLandingM2(st, l) >= 1.2)) &&
         !(globalThis as { __NO_STAIR_HALL_SPLIT?: boolean }).__NO_STAIR_HALL_SPLIT;
       // 「ホール」の名前が階段の範囲の中に書かれた区画: 下の階の図では、折り返した先の列の下（床として使う所）に室名を書くことがある。
       // 名前が範囲の中でも、範囲の外に 1.5 ㎡以上の床が残るなら、階段を分けて残りをホールにする（残りの中の点を、名前の位置の代わりにする）。
@@ -4765,7 +4808,13 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
           if (leg) carveBox = leg.q;
         }
       }
-      const carved = carveStairRegion(grid, labels, sizes, l, carveBox, { namedPoints: [...outNames, ...outOthers, ...(restPoint ? [restPoint] : [])], mainPoint, keepOut, ...(restPoint ? { minRestM2: minRest } : {}) });
+      // 昇り口の前の床が、ほかの名前の床から階段で隔てられているとき、階段に含めずホールとして残す
+      const landing: Vec2[] = [];
+      if (outNames.length && entryLandingM2(st, l) >= 1.2) {
+        const [mx, my] = [(st.minX + st.maxX) / 2, (st.minY + st.maxY) / 2];
+        landing.push({ n: { x: mx, y: st.minY - 400 }, s: { x: mx, y: st.maxY + 400 }, w: { x: st.minX - 400, y: my }, e: { x: st.maxX + 400, y: my } }[st.entry]);
+      }
+      const carved = carveStairRegion(grid, labels, sizes, l, carveBox, { namedPoints: [...outNames, ...outOthers, ...landing, ...(restPoint ? [restPoint] : [])], mainPoint, keepOut, ...(restPoint ? { minRestM2: minRest } : {}) });
       trace?.push(`${level}F 階段の区画: ${rm.name}（${(rm.area / 1.62).toFixed(1)} 帖） 範囲 ${Math.round(st.minX)},${Math.round(st.minY)}-${Math.round(st.maxX)},${Math.round(st.maxY)} 外の名前 ${[...outNames, ...outOthers].map((n) => `${n.str}@${Math.round(n.x)},${Math.round(n.y)}`).join(' ')} 全部の名前 ${a0.names.map((n) => `${n.str}:${n.type}@${Math.round(n.x)},${Math.round(n.y)}`).join(' ')} → ${carved ? '分ける' : '分けない'}`);
       if (!carved) continue;
       const affected = new Set<number>([l, carved.stairLabel, ...carved.extraLabels]);
@@ -4926,6 +4975,65 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     }
     mergeInferredHalls(carvedBox);
   };
+  /** 区画 gone を keep に足して 1 室にする（between = 2 つの区画の間の升）。輪郭が取れない・ほかの部屋を囲む輪になるときは、何もせず false */
+  const absorbRoom = (keep: Room, keepL: number, gone: Room, goneL: number, between: number[], keepOff: Uint8Array | null): boolean => {
+    const cells: number[] = [];
+    for (let i = 0; i < labels.length; i++) if (labels[i] === goneL) (cells.push(i), (labels[i] = keepL));
+    for (const i of between) labels[i] = keepL;
+    const t = traceLabel(keepL, null, keepOff);
+    if (!t || rooms.some((r) => r !== keep && r !== gone && pointInPolygon(r.labelPos, t.poly))) {
+      for (const i of cells) labels[i] = goneL;
+      for (const i of between) labels[i] = 0;
+      return false;
+    }
+    keep.polygon = t.poly;
+    keep.area = t.area;
+    sizes[keepL] += cells.length + between.length;
+    sizes[goneL] = 0;
+    roomByLabel.delete(goneL);
+    // 番号（並び順で覚えているもの）がずれるので、一覧から外したら引き直す
+    const at = rooms.indexOf(gone);
+    rooms.splice(at, 1);
+    const moved = [...labelOfRoom.entries()].filter(([idx]) => idx !== at).map(([idx, l]) => [idx > at ? idx - 1 : idx, l] as const);
+    labelOfRoom.clear();
+    for (const [idx, l] of moved) labelOfRoom.set(idx, l);
+    for (const set of [treeCourtRooms, autoNamed]) {
+      const idxs = [...set].filter((i) => i !== at).map((i) => (i > at ? i - 1 : i));
+      set.clear();
+      for (const i of idxs) set.add(i);
+    }
+    return true;
+  };
+  /** 1 つの部屋が 2 つの区画に分かれて読まれた所を 1 室に戻す（roomPieces.ts）。間の壁・戸はそのまま */
+  const joinRoomPieces = (renamed: Set<string>) => {
+    if (plan.scan || plan.loose) return;
+    for (let guard = 0; guard < 10; guard++) {
+      const pc = findRoomPiece(rooms, outWalls, openings, renamed);
+      if (!pc) return;
+      const labelOf = (r: Room) => [...roomByLabel.entries()].find(([, q]) => q === r)?.[0];
+      const kl = labelOf(pc.keep);
+      const gl = labelOf(pc.gone);
+      if (!kl || !gl) return;
+      const between = new Set<number>();
+      for (let i = 0; i < labels.length; i++) {
+        if (labels[i] !== gl) continue;
+        for (const step of [1, -1, grid.w, -grid.w]) {
+          const run: number[] = [];
+          for (let q = 1; q <= 12; q++) {
+            const j = i + step * q;
+            if (j < 0 || j >= labels.length || (Math.abs(step) === 1 && ((j / grid.w) | 0) !== ((i / grid.w) | 0))) break;
+            if (labels[j] === kl) for (const m of run) between.add(m);
+            if (labels[j]) break;
+            run.push(j);
+          }
+        }
+      }
+      const was = `${pc.keep.name}（${(pc.keep.area / 1.62).toFixed(1)} 帖）＋${pc.gone.name}（${(pc.gone.area / 1.62).toFixed(1)} 帖）`;
+      if (!absorbRoom(pc.keep, kl, pc.gone, gl, [...between], null)) return;
+      (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F 1 室に戻した（${pc.why}）: ${was}`);
+      warnings.push(pc.why === 'tatami' ? `${level}階 ${pc.keep.name}: 戸・開口で仕切られた区画を合わせると図面の ${pc.keep.labeledTatami} 帖に合うので、1 つの部屋として読みました（仕切りの戸・壁はそのまま）` : `${level}階 ${pc.keep.name}: 戸の無い小さなくぼみ（${pc.gone.area.toFixed(1)}㎡）を、同じ部屋として読みました`);
+    }
+  };
   /**
    * 名前の書かれていない通路・ホール（推定）が、となりのホールと、壁も戸も段も無しに 600mm 以上つながっていれば、ひと続きの同じホール。
    * 帖数で部屋を分けた残り・階段を分けた残りが、線の無い所で別の「通路 1.0 帖?」「ホール?」になっていた。
@@ -4979,28 +5087,9 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         const [keepL, goneL] = !ra.inferred || (rb.inferred && ra.area >= rb.area) ? [la, lb] : [lb, la];
         const keep = byL.get(keepL)!;
         const gone = byL.get(goneL)!;
-        const cells: number[] = [];
-        for (let i = 0; i < labels.length; i++) if (labels[i] === goneL) (cells.push(i), (labels[i] = keepL));
-        for (const i of between) labels[i] = keepL;
-        const t = traceLabel(keepL, null, keepOff);
-        // 輪郭が取れない・ほかの部屋を囲む輪になるときは、分けたまま
-        if (!t || rooms.some((r) => r !== keep && r !== gone && pointInPolygon(r.labelPos, t.poly))) {
-          for (const i of cells) labels[i] = goneL;
-          for (const i of between) labels[i] = 0;
-          continue;
-        }
-        (globalThis as { __stairTrace?: string[] }).__stairTrace?.push(`${level}F ひと続きの床をつないだ: ${keep.name}（${(keep.area / 1.62).toFixed(1)} 帖）＋${gone.name}（${(gone.area / 1.62).toFixed(1)} 帖）`);
-        keep.polygon = t.poly;
-        keep.area = t.area;
-        sizes[keepL] += cells.length + between.length;
-        sizes[goneL] = 0;
-        roomByLabel.delete(goneL);
-        // 番号（labelOfRoom は並び順で覚えている）がずれるので、一覧から外したら引き直す
-        const at = rooms.indexOf(gone);
-        rooms.splice(at, 1);
-        const moved = [...labelOfRoom.entries()].filter(([idx]) => idx !== at).map(([idx, l]) => [idx > at ? idx - 1 : idx, l] as const);
-        labelOfRoom.clear();
-        for (const [idx, l] of moved) labelOfRoom.set(idx, l);
+        const before = `${keep.name}（${(keep.area / 1.62).toFixed(1)} 帖）＋${gone.name}（${(gone.area / 1.62).toFixed(1)} 帖）`;
+        if (!absorbRoom(keep, keepL, gone, goneL, between, keepOff)) continue;
+        (globalThis as { __stairTrace?: string[] }).__stairTrace?.push(`${level}F ひと続きの床をつないだ: ${before}`);
         done = true;
         break;
       }
@@ -5024,6 +5113,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   // 後で直すと、キッチン側の区画が「pantry（物入）」のまま記号を読むことになり、キッチン・食卓が読めなかった（3 階建ての LDK）。
   // `__NO_EARLY_TATAMI` で以前の動き（家具を読んだ後）
   const earlyTatami = reconcileBeforeFurniture(rooms, outWalls, openings, level);
+  joinRoomPieces(new Set((earlyTatami?.renamed ?? []).map((q) => q.roomId)));
   const sym = plan.scan || plan.loose ? { items: [], exterior: { cars: [], trees: [] }, tableDining: [] as string[] } : symbolsToItems(symbolsOut, rooms, outWalls, outline, level, (globalThis as { __symTrace?: string[] }).__symTrace);
   // 文脈読み（部屋の種類・大きさ・壁からの位置・隣の物との関係）。同じ部屋で同じ種類を読めたら、形の決め打ちの結果より優先する
   const g = globalThis as { __symbolDict?: SymbolSignature[]; __ctxTrace?: string[]; __dashTrace?: string[] };
@@ -5187,6 +5277,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     const rm = rooms.find((r) => t.startsWith(`${level}階 ${r.name}:`));
     if (rm) notes.push({ text: t.replace(/^\d+階 /, ''), x: rm.labelPos.x, y: rm.labelPos.y, roomId: rm.id });
   }
+  // 補ったシャッターを、図面の柱・袖壁（壁の塗り）の間に合わせる
+  if (plan.cutPolys?.length && !plan.scan && !plan.loose) fitShuttersToPosts(outWalls, openings, plan.cutPolys, plan.wideMasks);
   const treeCourtList = [...treeCourtRooms].map((i) => rooms[i]);
   // 戸の面していない推定のポーチは、ただの屋外（入隅）。部屋から外す（outdoorZones.ts。区画は屋外のまま = 面する壁は外壁）
   if (level === 1 && !plan.scan && !(globalThis as { __NO_DOORLESS_PORCH?: boolean }).__NO_DOORLESS_PORCH) {
@@ -5595,6 +5687,21 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
         .filter((f) => f.poly.every((q) => inBox(q.x, q.y, margin)) && ((wallColors.has(f.color) && fillWidth(f.poly) <= WALL_FILL_FAT_W) || isStripFill(f.poly)) && !inSkin(f.poly))
         .map((f) => f.poly);
       const cutPolys = page.colorFills.filter((f) => wallColors.has(f.color) && fillWidth(f.poly) <= WALL_FILL_FAT_W && f.poly.every((q) => inBox(q.x, q.y, margin)) && !inSkin(f.poly)).map((f) => f.poly);
+      // （シャッターの白抜きは、両脇の枠の形が付いて 13 点になるので、窓の白抜き（12 点まで）とは別に拾う）
+      const wideMasks = page.fills.filter((f) => /^#f[a-f0-9]f[a-f0-9]f[a-f0-9]$/i.test(f.color ?? '') && f.polygon.length >= 4 && f.polygon.length <= 20).map((f) => f.polygon).filter((poly) => {
+        if (!poly.every((q) => inBox(q.x, q.y, margin))) return false;
+        // いちばん長い辺の向きで測る（斜めの壁の白抜きは、外接四角では太さが分からない）
+        let long = 0;
+        let u = { x: 1, y: 0 };
+        poly.forEach((q, k) => {
+          const r = poly[(k + 1) % poly.length];
+          const l = Math.hypot(r.x - q.x, r.y - q.y);
+          if (l > long) (long = l), (u = { x: (r.x - q.x) / l, y: (r.y - q.y) / l });
+        });
+        const os = poly.map((q) => -q.x * u.y + q.y * u.x);
+        const thin = Math.max(...os) - Math.min(...os);
+        return long >= 1800 && thin >= 40 && thin <= 400;
+      });
       const sashPolys = page.masks.filter((poly) => {
         if (!poly.every((q) => inBox(q.x, q.y, margin)) || inSkin(poly)) return false;
         const b = bboxOf(poly);
@@ -5658,7 +5765,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       const postMarks = loose || scan ? [] : squareMarksOf(page.colorFills.filter((f) => f.poly.every((q) => inBox(q.x, q.y, margin)) && !inSkin(f.poly)), wallColors);
       // 開口を白抜きで描く図面で、この図の範囲の白抜きがすべて開口として読めた（窓の無い部屋は図面どおり、と言える）
       const maskDrawn = maskInfo.style && !loose && !scan && !maskInfo.missed.some((q) => q.x > bbox.minX - 300 && q.x < bbox.maxX + 300 && q.y > bbox.minY - 300 && q.y < bbox.maxY + 300);
-      plans.push({ pageIndex: page.pageIndex, ...(detailPlan ? { detail: true } : {}), bbox, floorHint: null, walls: g, texts, segs, arcs: page.arcs, siteTexts, siteSegs, wallPolys, sashPolys, roomFills, sketchLines, loose, scan, ...(scan && page.scanColor ? { scanColor: { ...page.scanColor } } : {}), ...(maskDrawn ? { maskDrawn } : {}), ...(trimBands.length ? { trimBands } : {}), ...(woodBands.length ? { woodBands } : {}), ...(joineryFills.length ? { joineryFills } : {}), ...(postMarks.length ? { postMarks } : {}), ...(cutPolys.length ? { cutPolys } : {}) });
+      plans.push({ pageIndex: page.pageIndex, ...(detailPlan ? { detail: true } : {}), bbox, floorHint: null, walls: g, texts, segs, arcs: page.arcs, siteTexts, siteSegs, wallPolys, sashPolys, ...(wideMasks.length ? { wideMasks } : {}), roomFills, sketchLines, loose, scan, ...(scan && page.scanColor ? { scanColor: { ...page.scanColor } } : {}), ...(maskDrawn ? { maskDrawn } : {}), ...(trimBands.length ? { trimBands } : {}), ...(woodBands.length ? { woodBands } : {}), ...(joineryFills.length ? { joineryFills } : {}), ...(postMarks.length ? { postMarks } : {}), ...(cutPolys.length ? { cutPolys } : {}) });
     }
   }
   assignFloorTitles(plans, pages);
@@ -5706,6 +5813,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
     q.arcs.push(...p.arcs);
     q.wallPolys.push(...p.wallPolys);
     q.sashPolys.push(...p.sashPolys);
+    if (p.wideMasks?.length) q.wideMasks = [...(q.wideMasks ?? []), ...p.wideMasks];
     q.roomFills.push(...p.roomFills);
     if (p.joineryFills?.length) q.joineryFills = [...(q.joineryFills ?? []), ...p.joineryFills];
     if (p.trimBands?.length) q.trimBands = [...(q.trimBands ?? []), ...p.trimBands];
@@ -7190,6 +7298,7 @@ export function translatePlan(p: PlanData, d: Vec2) {
   p.siteSegs = p.siteSegs.map((s) => ({ ...s, a: tr(s.a), b: tr(s.b) }));
   p.wallPolys = p.wallPolys.map((poly) => poly.map(tr));
   p.sashPolys = p.sashPolys.map((poly) => poly.map(tr));
+  if (p.wideMasks) p.wideMasks = p.wideMasks.map((poly) => poly.map(tr));
   p.roomFills = p.roomFills.map((poly) => poly.map(tr));
   if (p.joineryFills) p.joineryFills = p.joineryFills.map((r) => ({ minX: r.minX + d.x, minY: r.minY + d.y, maxX: r.maxX + d.x, maxY: r.maxY + d.y }));
   if (p.trimBands) p.trimBands = p.trimBands.map((poly) => poly.map(tr));
@@ -8122,6 +8231,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   const f1 = floors[0];
   if (roadSide && f1 && relocateAutoShutters(f1.walls, f1.openings, f1.rooms, roadSide, f1.level, (site?.roads ?? []).map((r) => r.side))) warnings.push(`${floorName(f1.level)} 車庫: シャッターを道路側（${{ top: '上', bottom: '下', left: '左', right: '右' }[roadSide]}）の辺に置き直しました`);
   // 地下の車庫（掘り込み）は車の出入口が 1 面だけ: 常識で補ったシャッターが何面にも付いていたら、道路側の 1 面に絞る（ほかの面は土に面した壁）
+  for (const q of stairlessRooms(floors)) warnings.push(`${floorName(q.level)} ${q.name}: 段の形を読めなかったので、階段を置いていません（斜めに描かれた階段など。方眼の「階段」で置いてください）`);
   for (const f of floors) if (keepOneBasementGarageEntrance(f, (site?.roads ?? []).map((r) => r.side))) warnings.push(`${floorName(f.level)} 車庫: 車の出入口（シャッター）を${site?.roads.length ? '道路側の' : ''} 1 面にしました（ほかの面は土に面した壁。違えば方眼の「シャッター」で直せます）`);
   // （上下階の検算で階を組み立て直したあとにも、もう一度）
   finishTopFloorStairs(floors);

@@ -271,15 +271,15 @@ export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [
           cur = { t0, t1, k: 1 };
           continue;
         }
-        const gap = t0 - cur.t1;
-        let solid = gap <= 30;
+        const gap: number = t0 - cur.t1;
+        let solid: boolean = gap <= 30;
         if (!solid) {
           const ca = coverage(fa, cur.t1, t0);
           const cb = coverage(fb, cur.t1, t0);
           const lo = Math.min(ca, cb);
           const hi = Math.max(ca, cb);
           const k = inner(cur.t1, t0);
-          solid = (hi >= 0.6 && stuffed(cur.t1, t0)) || (gap > 400 && swung(cur.t1, t0) ? false : gap <= 520 ? hi >= 0.8 && lo >= 0.35 && k < 2 : gap <= 4000 && lo >= 0.85 && k < (studStyle ? 1 : 2));
+          solid = (hi >= 0.6 && stuffed(cur.t1, t0)) || (gap > 400 && swung(cur.t1, t0) ? false : gap <= 520 ? hi >= 0.8 && lo >= 0.35 && k < 2 : gap <= (studStyle ? 1000 : 4000) && lo >= 0.85 && k < (studStyle ? 1 : 2));
         }
         const win: [number, number] | null = solid && gap > 400 && !(globalThis as { __NO_BAY_FRAME?: boolean }).__NO_BAY_FRAME ? framed(cur.t1, t0) : null;
         if (win) {

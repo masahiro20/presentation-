@@ -1087,6 +1087,7 @@ export const simStep: StudyStep = {
       whereOf,
       onModeChange: (onOff) => {
         closePop();
+        queueMicrotask(() => planned.syncBar());
         if (!onOff) return;
         if (placing) setPlacing(false);
         planned.stop();
@@ -1103,9 +1104,10 @@ export const simStep: StudyStep = {
     const planned = createPlannedEdit({
       scene,
       stage,
+      bottomBar: bar,
       center: () => center,
+      hide: { active: () => hide.active(), set: (v) => hide.setActive(v) },
       blocked: () => hide.active() || placing,
-      setNote,
       onSelect: closePop,
       onArm: () => {
         closePop();
@@ -1120,6 +1122,7 @@ export const simStep: StudyStep = {
         }
       },
     });
+    stageLeft.insertBefore(planned.bar, chipsLine);
     afterEnvRebuild = () => {
       hide.refresh();
       planned.refresh();
@@ -1842,20 +1845,21 @@ export const simStep: StudyStep = {
     // ---- キー操作（F: お客様モード、Esc: 終了） ----
     const typing = (e: KeyboardEvent) => /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement)?.tagName ?? '');
     const onKey = (e: KeyboardEvent) => {
-      if (typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
-      // 選んでいる想定の家: R / Shift+R で 90° 回転・Delete で削除・矢印キーで移動
-      if (planned.onKey(e)) {
+      // Esc はお客様モード・測定点・隠すモードが先（1 回で 1 つずつ抜ける）
+      const other = e.key === 'Escape' && (isPresenting() || placing || hide.active());
+      // 想定の家: Ctrl+Z / Ctrl+Shift+Z で取り消し・やり直し、R で 90° 回転・Delete で削除・矢印キーで移動・Ctrl+D で複製・Esc でやめる
+      if (!other && !isPresenting() && planned.onKey(e)) {
         e.preventDefault();
         return;
       }
+      if (typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === 'f' || e.key === 'F') {
         e.preventDefault();
         setPresenting(!isPresenting());
       } else if (e.key === 'Escape') {
         if (isPresenting()) setPresenting(false);
-        if (placing) setPlacing(false);
-        planned.escape();
-        if (hide.active()) hide.setActive(false);
+        else if (placing) setPlacing(false);
+        else if (hide.active()) hide.setActive(false);
         closePop();
       }
     };

@@ -813,6 +813,8 @@ export const estimateStep: Step = {
       const areaBody = h('div', { class: 'area-grid' });
       let lastGroup = '';
       for (const fdef of AREA_FIELDS) {
+        // 地下の無い家には「地下階床面積」の欄を出さない
+        if (fdef.key === 'floorB' && !(base.floorB! > 0) && es.areasOverride.floorB == null) continue;
         if (fdef.group !== lastGroup) {
           lastGroup = fdef.group;
           areaBody.appendChild(h('div', { class: 'area-group' }, fdef.group));

@@ -367,6 +367,84 @@ export function detectStairs(segs: Seg[], within: { minX: number; minY: number; 
 }
 
 /**
+ * 壁 1 枚をはさんで並ぶ別々の階段を分ける。
+ * 地下のある家の 1 階のように、昇る階段（かね折れ）のすぐ隣に、壁をはさんで降りる階段があると、列どうしのすき間が
+ * 折り返しの中壁と同じくらいなので 1 つの階段にまとまる。向きの違う列を含む候補の中を、範囲の端から端まで壁が通り、
+ * どの列もその壁をまたがないとき、壁の両側は別の階段（1 つの階段の中壁・手すり壁は、折り返す所で必ず切れる）。
+ * 往復の 2 列だけの折り返しは、段の線の範囲いっぱいに中壁が通るのがふつうなので分けない。
+ * 元の動き（分けない）に戻す切り替え: globalThis.__NO_WALLED_STAIRS
+ */
+export function splitWalledStairs(cands: StairCandidate[], segs: Seg[], isWall: (p: Vec2) => boolean): StairCandidate[] {
+  if ((globalThis as { __NO_WALLED_STAIRS?: boolean }).__NO_WALLED_STAIRS) return cands;
+  return cands.flatMap((c) => {
+    const runs = c.runs ?? [];
+    if (!c.mixed || runs.length < 3) return [c];
+    for (const horiz of [true, false]) {
+      const lo = (q: StairRunBox) => (horiz ? q.minY : q.minX);
+      const hi = (q: StairRunBox) => (horiz ? q.maxY : q.maxX);
+      for (const edge of runs.map(hi)) {
+        const first = runs.filter((q) => hi(q) <= edge + 1);
+        const rest = runs.filter((q) => hi(q) > edge + 1);
+        if (!rest.length) continue;
+        const next = Math.min(...rest.map(lo));
+        if (next - edge < 40) continue;
+        if (![first, rest].every((g) => g.some((q) => q.n >= 4))) continue;
+        // どちらかの側だけで向きの違う列がそろっている（1 つのまとまった階段）こと。奥の列と脇の列を壁で切り離さない
+        if (![first, rest].some((g) => g.some((q) => q.orient === 'h') && g.some((q) => q.orient === 'v'))) continue;
+        const a0 = horiz ? c.minX : c.minY;
+        const a1 = horiz ? c.maxX : c.maxY;
+        const N = 16;
+        let hit = 0;
+        for (let i = 0; i < N; i++) {
+          const a = a0 + ((a1 - a0) * (i + 0.5)) / N;
+          // 壁の芯はすき間のどこにあってもよい
+          if ([0.25, 0.5, 0.75].some((f) => isWall(horiz ? { x: a, y: edge + (next - edge) * f } : { x: edge + (next - edge) * f, y: a }))) hit++;
+        }
+        if (hit < N * 0.95) continue;
+        const cut = (edge + next) / 2;
+        const box = (side: 0 | 1) => (horiz ? { minX: c.minX - 60, maxX: c.maxX + 60, minY: side ? cut : c.minY - 60, maxY: side ? c.maxY + 60 : cut } : { minY: c.minY - 60, maxY: c.maxY + 60, minX: side ? cut : c.minX - 60, maxX: side ? c.maxX + 60 : cut });
+        const parts = [detectStairs(segs, box(0)), detectStairs(segs, box(1))];
+        if (parts.every((p) => p.length === 1)) return parts.flat();
+      }
+    }
+    return [c];
+  });
+}
+
+/**
+ * かね折れ（L 字）の 2 列: 直角に向き合う段の線の並びが 2 つだけあり、角の升をはさんで L 字につながる形。
+ * 昇り口（降りる階段は降り口）は文字（mark）に近いほうの列の端で、そこから歩いてもう 1 列のほうへ曲がる。
+ * T 字・十字・角の升から離れた列はかね折れではない。元の動き（読まない）に戻す切り替え: globalThis.__NO_CORNER_FLIGHT
+ */
+export function cornerFlight(runs: StairRunBox[], mark: Vec2 | null): { entry: Side; turn: 'left' | 'right'; flightWidth: number } | null {
+  if ((globalThis as { __NO_CORNER_FLIGHT?: boolean }).__NO_CORNER_FLIGHT || !mark || runs.length !== 2) return null;
+  // 上下に進む列（段の線が横）と、左右に進む列（段の線が縦）
+  const V = runs.find((q) => q.orient === 'h');
+  const H = runs.find((q) => q.orient === 'v');
+  if (!V || !H) return null;
+  const wV = V.maxX - V.minX;
+  const wH = H.maxY - H.minY;
+  if ([wV, wH].some((w) => w < 600 || w > 1300) || Math.abs(wV - wH) > 250) return null;
+  const REACH = 380; // 角の升の縁から最初の段の線まで（段 1 つぶん＋すき間）
+  const up = Math.abs(V.maxY - H.minY) <= REACH && V.minY < H.minY - 200; // V が升の上
+  const down = Math.abs(V.minY - H.maxY) <= REACH && V.maxY > H.maxY + 200;
+  const right = Math.abs(H.minX - V.maxX) <= REACH && H.maxX > V.maxX + 200;
+  const left = Math.abs(H.maxX - V.minX) <= REACH && H.minX < V.minX - 200;
+  if (up === down || right === left) return null;
+  const endV = { x: (V.minX + V.maxX) / 2, y: up ? V.minY : V.maxY };
+  const endH = { x: right ? H.maxX : H.minX, y: (H.minY + H.maxY) / 2 };
+  const dV = Math.hypot(mark.x - endV.x, mark.y - endV.y);
+  const dH = Math.hypot(mark.x - endH.x, mark.y - endH.y);
+  if (Math.min(dV, dH) > 1200 || Math.abs(dV - dH) < 200) return null;
+  const fromV = dV < dH;
+  const entry: Side = fromV ? (up ? 'n' : 's') : right ? 'e' : 'w';
+  const go = fromV ? { x: right ? 1 : -1, y: 0 } : { x: 0, y: up ? -1 : 1 };
+  // 歩く人から見た右（core/stairs.ts の stairFrame と同じ）
+  const r = entry === 'n' ? { x: -1, y: 0 } : entry === 's' ? { x: 1, y: 0 } : entry === 'w' ? { x: 0, y: 1 } : { x: 0, y: -1 };
+  return { entry, turn: go.x * r.x + go.y * r.y > 0 ? 'right' : 'left', flightWidth: Math.round(Math.min(wV, wH)) };
+}
+
+/**
  * 1 つの階段の列の幅はそろう。向きの違う列を組んだ階段（コの字・かね折れ）で、1 つの列だけ段の線が長い（ほかの列より 250〜700）のは、
  * 段の線が隣の造作（本棚・収納・飾り棚）の中まで引かれている図。ほかの列と同じ幅になる位置に、その列に沿う長い線
  * （造作の前面。列の長さの 7 割以上）があれば、そこを列の縁として、列を詰める。

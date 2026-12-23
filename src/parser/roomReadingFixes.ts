@@ -12,7 +12,8 @@
  *  4. 名前を「・」でつないだ区画（ホール・吹抜）で、後ろの名前の文字が区画の外（壁の上・隣の階段の中）にしか無いものは外す
  *     （階段の中壁の上に書かれた「吹抜」が、壁の升から近い区画としてホールに入っていた）。切り替え: globalThis.__NO_STRAY_NAME_PART
  */
-import type { Room, RoomType } from '../core/types';
+import type { Room, RoomType, Stair } from '../core/types';
+import { stairFootprint } from '../core/stairs';
 import { pointInPolygon } from '../core/geometry';
 import { classifyRoomName, normalizeText, parseAreaLabel } from './labels';
 
@@ -71,6 +72,25 @@ export function voidInsideStairs(rooms: Room[], stairs: { minX: number; minY: nu
     if (!r.inferred || r.polygon.length < 3 || r.type === 'stairs' || r.type === 'void') continue;
     const inside = stairs.some((st) => r.polygon.every((p) => p.x >= st.minX - TOL && p.x <= st.maxX + TOL && p.y >= st.minY - TOL && p.y <= st.maxY + TOL));
     if (!inside) continue;
+    // 段のある列そのもの（区画が 1 つの列の 7 割以上を占め、その階段にほかの「階段」の区画が無い）は、吹抜ではなく階段。
+    // かね折れ階段の片方の列だけが、手すりの線で分かれて名前の無い区画になっている（切り替え __NO_STAIR_LEG_ROOM）
+    const leg = (globalThis as { __NO_STAIR_LEG_ROOM?: boolean }).__NO_STAIR_LEG_ROOM
+      ? undefined
+      : stairs.find((st) => 'kind' in st && st.kind === 'l' && stairFootprint(st as Stair).some((q) => {
+          const xs = r.polygon.map((p) => p.x);
+          const ys = r.polygon.map((p) => p.y);
+          const w = Math.min(q.maxX, Math.max(...xs)) - Math.max(q.minX, Math.min(...xs));
+          const h = Math.min(q.maxY, Math.max(...ys)) - Math.max(q.minY, Math.min(...ys));
+          return w > 0 && h > 0 && w * h >= (q.maxX - q.minX) * (q.maxY - q.minY) * 0.7;
+        }) && !rooms.some((o) => o.type === 'stairs' && o.labelPos.x > st.minX && o.labelPos.x < st.maxX && o.labelPos.y > st.minY && o.labelPos.y < st.maxY)) as Stair | undefined;
+    if (leg) {
+      r.name = '階段';
+      r.type = 'stairs';
+      r.stairDir = leg.goesUp ? 'up' : 'down';
+      delete r.inferred;
+      n++;
+      continue;
+    }
     r.name = '吹抜';
     r.type = 'void';
     n++;

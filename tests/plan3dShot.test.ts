@@ -39,11 +39,42 @@ describe('3D 間取り図の構図', () => {
       expect(s.view.fov).toBeLessThanOrEqual(30);
     }
   });
-  it('壁の向き（x・z の軸）にそろえて、道路側から見る', () => {
-    for (const s of shots) {
-      const d = s.view.pos.clone().sub(s.view.target).setY(0).normalize();
-      expect(Math.abs(d.x)).toBeLessThan(1e-6);
-      expect(d.z).toBeGreaterThan(0.99);
+  it('図面と同じ向き（図面の上 = 画面の上）: 道路がどちらにあっても、図面の下側（+Z）から見る', () => {
+    for (const roadDir of [V(0, 1), V(1, 0), V(-1, 0), V(0, -1), V(0.7, -0.7)]) {
+      const list = exteriorShots(meta(), { ...site, roadDir }, { maxY: 6.5, eaveY: 6 }).filter((s) => s.plan);
+      expect(list.length).toBe(2);
+      for (const s of list) {
+        const d = s.view.pos.clone().sub(s.view.target).setY(0).normalize();
+        expect(Math.abs(d.x)).toBeLessThan(1e-6);
+        expect(d.z).toBeGreaterThan(0.99);
+      }
+    }
+  });
+  it('__NO_PLAN3D_DRAWING_UP で切ると、以前の向き（道路側の軸から見る）に戻る', () => {
+    const g = globalThis as { __NO_PLAN3D_DRAWING_UP?: boolean };
+    g.__NO_PLAN3D_DRAWING_UP = true;
+    try {
+      const list = exteriorShots(meta(), { ...site, roadDir: V(-1, 0) }, { maxY: 6.5, eaveY: 6 }).filter((s) => s.plan);
+      const d = list[0].view.pos.clone().sub(list[0].view.target).setY(0).normalize();
+      expect(d.x).toBeLessThan(-0.99);
+    } finally {
+      delete g.__NO_PLAN3D_DRAWING_UP;
+    }
+  });
+  it('建物の全体が画面に入る（横長・縦長のどちらの家でも）', () => {
+    for (const [w, dz] of [[16, 6], [6, 16]] as const) {
+      const m = meta();
+      (m as { outlines: BuildingMeta['outlines'] }).outlines = [{ level: 1, y: 0.5, polys: square(0, 0, w, dz) }] as BuildingMeta['outlines'];
+      const s = exteriorShots(m, site, { maxY: 6.5, eaveY: 6 }, 16 / 9).filter((x) => x.plan)[0];
+      const cam = new THREE.PerspectiveCamera(s.view.fov, 16 / 9, 0.1, 500);
+      cam.position.copy(s.view.pos);
+      cam.lookAt(s.view.target);
+      cam.updateMatrixWorld();
+      for (const x of [0, w]) for (const z of [0, dz]) for (const y of [0.5, 1.85]) {
+        const q = new THREE.Vector3(x, y, z).project(cam);
+        expect(Math.abs(q.x)).toBeLessThan(0.9);
+        expect(Math.abs(q.y)).toBeLessThan(0.9);
+      }
     }
   });
 });

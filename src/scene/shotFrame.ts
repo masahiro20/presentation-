@@ -154,6 +154,15 @@ export interface FrameStats {
    * cut（下の縁の行だけ）と違い、切れた家具が画面のどれだけを埋めているかが分かる（掛け布団が画面の下半分を占める寝室、食卓のすぐ後ろからの絵）
    */
   crop: number;
+  /**
+   * 手前（3.4m 以内）の食卓・調理台の天板の面が画面に占める割合。上から見下ろした天板の広がりだけを数える（crop は下の縁から続く分だけなので、
+   * 少し離れた食卓が画面の下 1/3 を横切る絵を小さく数えていた）
+   */
+  slab?: number;
+  /** 手前（3.6m 以内）の冷蔵庫が画面に占める割合（背の高い白い箱の大写し） */
+  fridge?: number;
+  /** 画面の上の縁で、照明の笠・レンジフードが切れている幅の割合（topCutShare。LDK の出せる候補だけに付く） */
+  topCrop?: number;
   /** 画面の真ん中の帯（目の高さ）の見通しの平均（m。8m で頭打ち） */
   depth: number;
   /** 画面の左端・右端の列の、壁までの距離の平均（m。正対の左右対称を測る） */
@@ -397,7 +406,7 @@ function scanFrame(sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector3, tilt:
   const tanV = Math.tan((vfov * Math.PI) / 360);
   const tanH = tanV * aspect;
   const right = new THREE.Vector3(-dir.z, 0, dir.x);
-  const st: FrameStats = { win: 0, wall: 0, graze: 0, nearWall: 0, sideWall: 0, floor: 0, ceil: 0, furn: 0, fit: 0, seat: 0, bed: 0, wood: 0, tv: 0, green: 0, stairs: 0, stairsNear: 0, open: 0, door: 0, beyond: 0, glass: 0, accent: 0, fore: 0, furnDist: 0, furnW: 0, cut: 0, foreAll: 0, block: 0, sanitary: 0, mid: 0, crop: 0, depth: 0, left: 0, right: 0 };
+  const st: FrameStats = { win: 0, wall: 0, graze: 0, nearWall: 0, sideWall: 0, floor: 0, ceil: 0, furn: 0, fit: 0, seat: 0, bed: 0, wood: 0, tv: 0, green: 0, stairs: 0, stairsNear: 0, open: 0, door: 0, beyond: 0, glass: 0, accent: 0, fore: 0, furnDist: 0, furnW: 0, cut: 0, foreAll: 0, block: 0, sanitary: 0, mid: 0, crop: 0, slab: 0, fridge: 0, depth: 0, left: 0, right: 0 };
   const d = new THREE.Vector3();
   let furnDistSum = 0;
   let cutN = 0;
@@ -570,7 +579,10 @@ function scanFrame(sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector3, tilt:
         } else if (KEY_FURN.test(key) && hy - sc.floorY >= 0.03) {
           let cls = furnClass(key);
           if (cls !== 'bed' && cls !== 'green' && sc.beds?.some((b) => hx > b.minX && hx < b.maxX && hz > b.minZ && hz < b.maxZ && hy < b.y1)) cls = 'bed';
-          furn(cls, hit, hy - sc.floorY, /hood/i.test(key), key.startsWith('f:') && !!sc.sanitaryRooms?.some((r) => inPoly(hx, hz, r)));
+          const h = hy - sc.floorY;
+          if (d.y < 0 && hit < SLAB_NEAR && h >= 0.64 && h <= 1.0 && /wood|table|counter|stoneTop|stainless|screen/i.test(key)) st.slab!++;
+          if (hit < FRIDGE_NEAR && /fridge/.test(key)) st.fridge!++;
+          furn(cls, hit, h, /hood/i.test(key), key.startsWith('f:') && !!sc.sanitaryRooms?.some((r) => inPoly(hx, hz, r)));
         } else if (hy < sc.floorY - 0.3 || hy > sc.ceilY + 0.3) {
           // 下の階・上の階まで視線が抜けている（吹抜・階段の口）
           st.open++;
@@ -694,7 +706,7 @@ function scanFrame(sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector3, tilt:
   st.furnDist = st.furn ? furnDistSum / st.furn : 0;
   st.furnW /= n;
   st.cut = cutN / nx;
-  for (const k of ['win', 'wall', 'graze', 'nearWall', 'floor', 'ceil', 'furn', 'fit', 'seat', 'bed', 'wood', 'tv', 'green', 'stairs', 'stairsNear', 'open', 'door', 'beyond', 'glass', 'accent', 'fore', 'foreAll', 'block', 'sanitary'] as const) st[k] /= n;
+  for (const k of ['win', 'wall', 'graze', 'nearWall', 'floor', 'ceil', 'furn', 'fit', 'seat', 'bed', 'wood', 'tv', 'green', 'stairs', 'stairsNear', 'open', 'door', 'beyond', 'glass', 'accent', 'fore', 'foreAll', 'block', 'sanitary', 'slab', 'fridge'] as const) st[k] = (st[k] ?? 0) / n;
   st.sideWall = sideN ? Math.max(sideL, sideR) / (sideN / 2) : 0;
   st.depth = depthN ? depthSum / depthN : 0;
   st.left = edgeN ? leftSum / edgeN : 0;
@@ -785,6 +797,31 @@ function sanitarySeen(sc: FrameScene, sans: FrameBox[], pos: THREE.Vector3, dir:
     }
   }
   return false;
+}
+
+/** 天板・冷蔵庫を「手前の大写し」に数える距離（m） */
+const SLAB_NEAR = 3.4;
+const FRIDGE_NEAR = 3.6;
+
+/**
+ * 画面の上の縁で、照明の笠（ペンダント）・レンジフードが切れている幅の割合（0〜1）。上の縁のすぐ内側に光線を横に並べて数える。
+ * 笠が縁で切れると、天井から黒や白のかたまりが垂れたように見える（コードだけが縁を横切るのは普通の写真と同じなので数えない）。
+ * 材質の付いた光線（3D から作った光線）が要る。無ければ 0
+ */
+export function topCutShare(sc: FrameScene, pos: THREE.Vector3, dir: THREE.Vector3, tilt: number, vfov: number, aspect: number, n = 30): number {
+  if (!sc.ray.hit) return 0;
+  const tanV = Math.tan((vfov * Math.PI) / 360);
+  const tanH = tanV * aspect;
+  const d = new THREE.Vector3();
+  let c = 0;
+  for (let i = 0; i < n; i++) {
+    const sx = (2 * (i + 0.5)) / n - 1;
+    d.set(dir.x - dir.z * sx * tanH, 0.985 * tanV + tilt, dir.z + dir.x * sx * tanH).normalize();
+    shotCost.rays++;
+    const h = sc.ray.hit(pos, d, 5);
+    if (h.dist < 5 && /^f:.*(shade|hood)/i.test(h.key)) c++;
+  }
+  return c / n;
 }
 
 /** 階段がこれより近い（m）と「大写し」に数える（FrameStats.stairsNear） */

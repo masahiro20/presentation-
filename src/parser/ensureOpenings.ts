@@ -130,6 +130,52 @@ function placeDoor(f: { walls: Wall[]; openings: Opening[] }, s: Shared, span: {
   return op;
 }
 
+/** 部屋 r に戸を補うとき、隣の部屋 o の側に付けるよさ（大きいほどよい。負は付けない） */
+function doorPartnerRank(r: Room, o: Room): number {
+  if (isCirculation(o.type)) return 10;
+  if (r.type === 'closet' && (o.type === 'bedroom' || o.type === 'kids' || o.type === 'japanese' || o.type === 'washroom')) return 8;
+  if (r.type === 'bath' && o.type === 'washroom') return 9;
+  if (r.type === 'storage' && (o.type === 'entrance' || o.type === 'ldk' || o.type === 'kitchen')) return 8;
+  if (ROOM_KNOWLEDGE[r.type].adjacent.includes(o.type)) return 5;
+  if (o.type === 'bath' || o.type === 'toilet' || o.type === 'closet' || o.type === 'storage' || o.type === 'void' || o.type === 'stairs') return -1;
+  return 1;
+}
+
+/**
+ * 補った戸（id が -A）のうち、階段の段へ直に開くものを、同じ部屋のほかの壁（ホール・洗面脱衣室の側）へ移す。
+ * 戸を補うのは階段とホールを分ける前なので、「ホール」のつもりで置いた壁の向こうが、分けたあと階段の段になっていることがある
+ * （シャワー室の戸が、洗面脱衣室ではなく階段の途中へ開いていた）。移す先が無ければそのまま。
+ * 元に戻す切り替え: globalThis.__NO_STAIR_DOOR_MOVE
+ */
+export function moveDoorsOffStairs(walls: Wall[], openings: Opening[], rooms: Room[], level: number): string[] {
+  if ((globalThis as { __NO_STAIR_DOOR_MOVE?: boolean }).__NO_STAIR_DOOR_MOVE || !rooms.some((r) => r.type === 'stairs')) return [];
+  const auto = openings.filter((o) => /-A\d+$/.test(o.id) && (o.kind === 'door' || o.kind === 'sliding'));
+  if (!auto.length) return [];
+  const notes: string[] = [];
+  const segs = sharedSegments(walls, rooms);
+  for (const op of auto) {
+    const c = (op.t0 + op.t1) / 2;
+    const at = segs.find((s) => s.wall.id === op.wallId && c > s.t0 && c < s.t1 && s.plus && s.minus && (s.plus.type === 'stairs') !== (s.minus.type === 'stairs'));
+    if (!at) continue;
+    const r = at.plus!.type === 'stairs' ? at.minus! : at.plus!;
+    const rest = openings.filter((o) => o !== op);
+    const width = op.t1 - op.t0;
+    const best = segs
+      .filter((s) => (s.plus === r || s.minus === r) && s.plus && s.minus)
+      .map((s) => ({ s, o: s.plus === r ? s.minus! : s.plus! }))
+      .filter(({ o }) => o.type !== 'stairs')
+      .map((x) => ({ ...x, rank: doorPartnerRank(r, x.o), span: freeSpans(x.s, rest).find((sp) => sp.t1 - sp.t0 >= width + MARGIN * 2) }))
+      .filter((x) => x.rank >= 5 && x.span)
+      .sort((a, b) => b.rank - a.rank || b.span!.t1 - b.span!.t0 - (a.span!.t1 - a.span!.t0))[0];
+    if (!best) continue;
+    openings.splice(openings.indexOf(op), 1);
+    const sw = doorSwingFor(r.type, best.o.type);
+    placeDoor({ walls, openings }, best.s, best.span!, op.kind, width, sw === 'b' ? best.o : r, level);
+    notes.push(`${level}階 ${r.name}: 補った戸が階段の段へ開く位置だったので、${best.o.name}との壁へ移しました（違えば方眼で直せます）`);
+  }
+  return notes;
+}
+
 /**
  * 戸・シャッター・玄関ドアの無い部屋に、常識の位置で補う。戻り値は注記（方眼で直してもらう文）
  */
@@ -164,12 +210,14 @@ export function ensureOpenings(walls: Wall[], openings: Opening[], rooms: Room[]
       if (mine.some((s) => openings.some((o) => o.wallId === s.wall.id && o.kind === 'entrance' && o.t1 > s.t0 && o.t0 < s.t1))) continue;
       // 外・ポーチ・ビルトインガレージに面した区間に戸（開き戸・引戸）が読めていれば、それが玄関の戸。
       // 外・ポーチに面した開き戸は玄関ドアに（引戸の玄関はそのまま。ガレージから入る玄関はガレージとの戸が出入口）
+      // 中庭・テラス・デッキに面した戸も玄関の戸（中庭から入る離れの玄関）。元に戻す切り替え: globalThis.__NO_COURT_ENTRANCE
+      const court = (o: Room | null) => !!o && !(globalThis as { __NO_COURT_ENTRANCE?: boolean }).__NO_COURT_ENTRANCE && (o.type === 'balcony' || o.type === 'terrace' || o.type === 'deck');
       const existing = mine
         .map((s) => ({ s, o: other(s, e), door: openings.find((op) => op.wallId === s.wall.id && (op.kind === 'door' || op.kind === 'sliding') && op.t1 > s.t0 + 50 && op.t0 < s.t1 - 50) }))
-        .find(({ o, door }) => !!door && (!o || o.type === 'porch' || o.type === 'carport' || (o.type === 'garage' && (!o.garageKind || o.garageKind === 'builtin'))));
+        .find(({ o, door }) => !!door && (!o || o.type === 'porch' || o.type === 'carport' || court(o) || (o.type === 'garage' && (!o.garageKind || o.garageKind === 'builtin'))));
       if (existing) {
         const { o, door } = existing;
-        if (door!.kind === 'door' && (!o || o.type === 'porch' || o.type === 'carport')) {
+        if (door!.kind === 'door' && (!o || o.type === 'porch' || o.type === 'carport' || court(o))) {
           door!.kind = 'entrance';
           door!.height = Math.max(door!.height, 2200);
           delete door!.service;
@@ -260,13 +308,7 @@ export function ensureOpenings(walls: Wall[], openings: Opening[], rooms: Room[]
     const want = builtinGarage ? ['entrance', 'hall', 'storage'] : null;
     const rank = (o: Room) => {
       if (want) return want.includes(o.type) ? 10 - want.indexOf(o.type) : -1;
-      if (isCirculation(o.type)) return 10;
-      if (r.type === 'closet' && (o.type === 'bedroom' || o.type === 'kids' || o.type === 'japanese' || o.type === 'washroom')) return 8;
-      if (r.type === 'bath' && o.type === 'washroom') return 9;
-      if (r.type === 'storage' && (o.type === 'entrance' || o.type === 'ldk' || o.type === 'kitchen')) return 8;
-      if (ROOM_KNOWLEDGE[r.type].adjacent.includes(o.type)) return 5;
-      if (o.type === 'bath' || o.type === 'toilet' || o.type === 'closet' || o.type === 'storage' || o.type === 'void' || o.type === 'stairs') return -1;
-      return 1;
+      return doorPartnerRank(r, o);
     };
     const width = DOOR_W[r.type] ?? 780;
     const best = partners
@@ -288,18 +330,27 @@ export function ensureOpenings(walls: Wall[], openings: Opening[], rooms: Room[]
 /**
  * 常識で補ったシャッター（id に ASH）を、敷地の道路側に面した辺へ置き直す。
  * 読み取りの時点では接道が分からないので「最も長い外の辺」に置いており、道路が分かったらこちらで直す。
+ * 道路が 2 面以上ある敷地（otherRoads）で、いまの辺がすでにどれかの道路に面しているときは動かさない
+ * （2 面道路の掘り込み車庫: 壁の無い辺 = 車の出入口に置けていたシャッターを、1 つ目の道路の側の、土に面した奥の壁へ動かしていた）
  */
-export function relocateAutoShutters(walls: Wall[], openings: Opening[], rooms: Room[], roadSide: 'top' | 'bottom' | 'left' | 'right', level: number): boolean {
+export function relocateAutoShutters(walls: Wall[], openings: Opening[], rooms: Room[], roadSide: 'top' | 'bottom' | 'left' | 'right', level: number, otherRoads: ('top' | 'bottom' | 'left' | 'right')[] = []): boolean {
   const auto = openings.filter((o) => o.kind === 'shutter' && /-ASH\d+$/.test(o.id));
   if (!auto.length) return false;
   const segs = sharedSegments(walls, rooms);
-  const want = roadSide === 'top' ? { x: 0, y: -1 } : roadSide === 'bottom' ? { x: 0, y: 1 } : roadSide === 'left' ? { x: -1, y: 0 } : { x: 1, y: 0 };
+  const vecOf = (sd: 'top' | 'bottom' | 'left' | 'right') => (sd === 'top' ? { x: 0, y: -1 } : sd === 'bottom' ? { x: 0, y: 1 } : sd === 'left' ? { x: -1, y: 0 } : { x: 1, y: 0 });
+  const want = vecOf(roadSide);
+  const others = (globalThis as { __NO_KEEP_ROAD_SHUTTER?: boolean }).__NO_KEEP_ROAD_SHUTTER ? [] : otherRoads.filter((sd) => sd !== roadSide).map(vecOf);
   let moved = false;
   for (const g of rooms) {
     if (g.type !== 'garage' || (g.garageKind && g.garageKind !== 'builtin')) continue;
     const mine = segs.filter((s) => (s.plus === g || s.minus === g) && !(s.plus === g ? s.minus : s.plus) && s.t1 - s.t0 >= 2500);
     const cur = auto.find((o) => mine.some((s) => s.wall.id === o.wallId));
     if (!cur) continue;
+    // いまの辺が、ほかの道路に面している → そのまま
+    const curSeg = mine.find((s) => s.wall.id === cur.wallId)!;
+    const cf = wallFrame(curSeg.wall);
+    const curOut = curSeg.plus === g ? { x: -cf.nx, y: -cf.ny } : { x: cf.nx, y: cf.ny };
+    if (others.some((v) => curOut.x * v.x + curOut.y * v.y > 0.7)) continue;
     // 外向き（ガレージの反対側）が道路の向きに合う区間
     const facing = mine
       .map((s) => {

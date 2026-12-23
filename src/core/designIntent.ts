@@ -9,6 +9,7 @@
  *
  * 知識の出どころ: docs/WOOD_HOUSE_RULES.md §8（暮らしの動線の常識）。新しい読み解きはそこに足してからここに入れる
  */
+import { floorName } from './basement';
 import { roomGraph } from './circulation';
 import { pointInPolygon } from './geometry';
 import type { BuildingModel, Room, RoomType, Vec2 } from './types';
@@ -64,7 +65,7 @@ export function readDesignIntents(model: BuildingModel): DesignIntent[] {
   const out: DesignIntent[] = [];
   const { nodes, edges } = roomGraph(model);
   const keyOf = (level: number, r: Room) => `${level}:${r.id}`;
-  const label = (level: number, r: Room) => `${level}階 ${r.name || r.type}`;
+  const label = (level: number, r: Room) => `${floorName(level)} ${r.name || r.type}`;
   /** 戸・開口でつながる部屋までの手数（最短経路の部屋数） */
   const hops = (from: string, to: string, max = 6): number | null => {
     if (from === to) return 0;
@@ -142,7 +143,7 @@ export function readDesignIntents(model: BuildingModel): DesignIntent[] {
     const k = kitchens.find((x) => x.f === f && wet.some((r) => touches(r.polygon, x.r.polygon) || dist(centroid(x.r.polygon), centroid(r.polygon)) < 5000));
     push({
       id: `wet-${f.level}`,
-      title: k ? 'キッチンと水まわりが背中合わせ（配管が短い）' : `${f.level}階の水まわりが一か所にまとまる`,
+      title: k ? 'キッチンと水まわりが背中合わせ（配管が短い）' : `${floorName(f.level)}の水まわりが一か所にまとまる`,
       customer: k ? '台所とお風呂・洗面が近く、家事の行き来が短い間取りです。お湯もすぐ出ます。' : 'お風呂・洗面・トイレが近くにまとまり、行き来が楽です。',
       reason: `${wet.map((r) => r.name).join('・')} が ${(span / 1000).toFixed(1)} m 四方${k ? `、${k.r.name} と隣接` : ''}。給排水の配管が短く、将来のメンテナンスもしやすい。`,
       rooms: wet.map((r) => label(f.level, r)),
@@ -210,7 +211,7 @@ export function readDesignIntents(model: BuildingModel): DesignIntent[] {
       const names = (loop as string[]).map((k) => nodes.get(k)!.room.name);
       push({
         id: `loop-${f.level}`,
-        title: `${f.level}階に回遊動線`,
+        title: `${floorName(f.level)}に回遊動線`,
         customer: `${names.join(' → ')} とぐるっと回れるので、家事の行き止まりがなく、朝の混雑も分散します。`,
         reason: `${names.join('・')} が輪になってつながる（戸・開口）。`,
         rooms: (loop as string[]).map((k) => label(nodes.get(k)!.floor.level, nodes.get(k)!.room)),
@@ -232,7 +233,7 @@ export function readDesignIntents(model: BuildingModel): DesignIntent[] {
   for (const b of byType('bedroom')) {
     const t = byType('toilet', b.f.level).map((x) => ({ x, h: hops(b.key, x.key, 3) })).filter((o) => o.h != null).sort((a, b) => a.h! - b.h!)[0];
     if (!byType('toilet', b.f.level).length && byType('toilet').length && model.floors.length > 1) {
-      push({ id: `bed-toilet-${b.f.level}`, title: `${b.f.level}階にトイレが無い（${b.r.name}）`, customer: '夜中のトイレは階段を使うことになります。', rooms: [label(b.f.level, b.r)], reason: `${b.f.level}階にトイレの区画が読めていません（読み取り漏れの可能性も）。`, kind: 'check' });
+      push({ id: `bed-toilet-${b.f.level}`, title: `${floorName(b.f.level)}にトイレが無い（${b.r.name}）`, customer: '夜中のトイレは階段を使うことになります。', rooms: [label(b.f.level, b.r)], reason: `${floorName(b.f.level)}にトイレの区画が読めていません（読み取り漏れの可能性も）。`, kind: 'check' });
     }
     void t;
     const wic = rooms.find((x) => x.f === b.f && (x.r.type === 'closet' || WIC.test(x.r.name)) && x.r.area >= 2.5 && hops(b.key, x.key, 1) === 1);
@@ -246,7 +247,7 @@ export function readDesignIntents(model: BuildingModel): DesignIntent[] {
       const c = centroid(v.polygon);
       const under = below.rooms.find((r) => r.type !== 'void' && pointInPolygon(c, r.polygon));
       if (!under) continue;
-      push({ id: `void-${f.level}-${v.id}`, title: `${under.name}の上が吹抜`, customer: `${under.name}は上の階までつながる高い天井で、光と風が上下に通ります。`, reason: `${f.level}階の吹抜（${(v.area / 1.62).toFixed(1)} 帖）が ${below.level}階 ${under.name} の真上。1 階の天井はその範囲で無い。`, rooms: [label(below.level, under), `${f.level}階 吹抜`], kind: 'plus' });
+      push({ id: `void-${f.level}-${v.id}`, title: `${under.name}の上が吹抜`, customer: `${under.name}は上の階までつながる高い天井で、光と風が上下に通ります。`, reason: `${floorName(f.level)}の吹抜（${(v.area / 1.62).toFixed(1)} 帖）が ${floorName(below.level)} ${under.name} の真上。1 階の天井はその範囲で無い。`, rooms: [label(below.level, under), `${floorName(f.level)} 吹抜`], kind: 'plus' });
     }
     for (const c of f.rooms.filter((r) => COURT.test(r.name))) {
       const ldk = f.rooms.find((r) => (r.type === 'ldk' || r.type === 'living') && (touches(c.polygon, r.polygon) || hops(keyOf(f.level, c), keyOf(f.level, r), 1) === 1));
@@ -257,7 +258,7 @@ export function readDesignIntents(model: BuildingModel): DesignIntent[] {
   for (const hl of byType('hall')) {
     if (hl.f.level < 2 || hl.r.area < 4.5 * 1.62) continue;
     const bal = byType('balcony', hl.f.level).find((x) => hops(hl.key, x.key, 1) === 1);
-    push({ id: `hall-${hl.key}`, title: `${hl.f.level}階ホールが広い（${(hl.r.area / 1.62).toFixed(1)} 帖）`, customer: bal ? 'ホールに机や本棚を置けるゆとりがあり、バルコニーにも出られるので室内干しの場所にもなります。' : 'ホールに机や本棚を置けるゆとりがあります。', reason: `${label(hl.f.level, hl.r)}${bal ? ` → ${bal.r.name}` : ''}。`, rooms: [label(hl.f.level, hl.r)], kind: 'plus' });
+    push({ id: `hall-${hl.key}`, title: `${floorName(hl.f.level)}ホールが広い（${(hl.r.area / 1.62).toFixed(1)} 帖）`, customer: bal ? 'ホールに机や本棚を置けるゆとりがあり、バルコニーにも出られるので室内干しの場所にもなります。' : 'ホールに机や本棚を置けるゆとりがあります。', reason: `${label(hl.f.level, hl.r)}${bal ? ` → ${bal.r.name}` : ''}。`, rooms: [label(hl.f.level, hl.r)], kind: 'plus' });
   }
   return out;
 }

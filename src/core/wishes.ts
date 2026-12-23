@@ -7,6 +7,7 @@
  * 文章は定型でなくてよい。行ごとに「部屋の名前」「広さ（6〜8 畳）」「引き戸」「車いす・通路幅」「〇〇と〇〇は近く」
  * 「〇〇は東側」「平屋」「駐車 2 台」「土間」「パントリー」「吹抜」などの言葉を拾う。拾えない行は「打合せで確認」として残す。
  */
+import { floorName, isBasementLevel, storeysLabel } from './basement';
 import { ROOM_TYPE_LABEL, type BuildingModel, type Floor, type Room, type RoomType, type Vec2 } from './types';
 
 export type WishKind = 'room' | 'size' | 'adjacent' | 'sliding' | 'corridor' | 'orientation' | 'storeys' | 'parking' | 'feature' | 'furniture' | 'note';
@@ -265,7 +266,7 @@ const roomsOfType = (model: BuildingModel, t: RoomType): { room: Room; floor: Fl
   for (const f of model.floors) for (const r of f.rooms) if (r.type === t || (t === 'living' && r.type === 'ldk') || (t === 'dining' && r.type === 'ldk') || (t === 'kitchen' && r.type === 'ldk')) out.push({ room: r, floor: f });
   return out;
 };
-const nameOf = (r: Room, f: Floor) => `${f.level}階 ${r.name || ROOM_TYPE_LABEL[r.type]}（${tatamiOf(r).toFixed(1)} 帖）`;
+const nameOf = (r: Room, f: Floor) => `${floorName(f.level)} ${r.name || ROOM_TYPE_LABEL[r.type]}（${tatamiOf(r).toFixed(1)} 帖）`;
 
 /** 図面の上方向から時計回りに north 度が真北 → 部屋の重心が建物の中心からどの方角にあるか */
 function compassOf(model: BuildingModel, f: Floor, r: Room): { dir: 'N' | 'E' | 'S' | 'W'; strength: number } {
@@ -348,7 +349,7 @@ export function checkWishes(model: BuildingModel, wishes: Wish[], aids: WishChec
           break;
         }
         const m = best.d / 1000;
-        results.push({ wish: w, status: m <= 6 ? 'ok' : m <= 10 ? 'check' : 'ng', evidence: `${best.f.level}階 ${best.ra.name}〜${best.rb.name} 部屋の中心どうしで約 ${m.toFixed(1)} m`, level: best.f.level, roomIds: [best.ra.id, best.rb.id] });
+        results.push({ wish: w, status: m <= 6 ? 'ok' : m <= 10 ? 'check' : 'ng', evidence: `${floorName(best.f.level)} ${best.ra.name}〜${best.rb.name} 部屋の中心どうしで約 ${m.toFixed(1)} m`, level: best.f.level, roomIds: [best.ra.id, best.rb.id] });
         break;
       }
       case 'sliding': {
@@ -401,9 +402,10 @@ export function checkWishes(model: BuildingModel, wishes: Wish[], aids: WishChec
         break;
       }
       case 'storeys': {
-        const n = floors.length;
+        // ご要望の「2 階建て」は地上の階の数（地下つきの 2 階建ては 2 階建て）
+        const n = floors.filter((f) => !isBasementLevel(f.level)).length || floors.length;
         const want = w.storeys ?? 1;
-        results.push({ wish: w, status: n === want ? 'ok' : w.fallbackOk && n === want + 1 ? 'check' : 'ng', evidence: n === 1 ? '平屋のプランです' : `${n} 階建てのプランです` });
+        results.push({ wish: w, status: n === want ? 'ok' : w.fallbackOk && n === want + 1 ? 'check' : 'ng', evidence: n === 1 && floors.length === 1 ? '平屋のプランです' : `${storeysLabel(floors.map((f) => f.level), ' ')}のプランです` });
         break;
       }
       case 'parking': {

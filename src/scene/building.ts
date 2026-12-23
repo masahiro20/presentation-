@@ -24,7 +24,8 @@ import { closeWallCorners, sealWallEnds, startShift } from '../core/wallCorners'
 import type { ExteriorStyle } from '../styles/presets';
 import { BUILDER_SPECS, effectiveOpening, type BuilderSpec } from '../styles/spec';
 import { ldkEntryPair } from '../core/doorFinish';
-import { DOOR_FINISH_KEYS, finishLeaf, finishPull, jambKeyFor, slideLeafWidth } from './doorFinish';
+import { DOOR_FINISH_KEYS, finishLeaf, finishPull, jambKeyFor, slideLeafWidth, slidePanels } from './doorFinish';
+import { buildStepSolids, stepSolidsOf, stepsCover, stepTopAt, type StepSolid } from './exteriorSteps3d';
 
 export const MM = 0.001;
 
@@ -99,6 +100,8 @@ export interface BuildingMeta {
   sashes: SashInfo[];
   /** 天井のダウンライトのまとまり（3 灯一列・1 灯）の中心。夕景・夜の下向きの光を、見えている器具の位置に置く */
   downlights: { pos: THREE.Vector3; roomId: string; lamps: number }[];
+  /** 図面から読んで立てた外の土間・段・スロープ（exteriorSteps3d.ts）。外構・植栽・アプローチはこれをよける／ここから始める */
+  steps?: StepSolid[];
 }
 
 export interface SashInfo {
@@ -196,6 +199,11 @@ function roomAt(f: Floor, x: number, y: number): Room | null {
   return null;
 }
 
+/** その階の屋根のうち、図面に線で描かれていて、玄関の前まで掛かるもの（この下には、標準の庇を重ねない） */
+function drawnRoofsOf(model: BuildingModel, f: Floor): { x: number; y: number }[][] {
+  if ((globalThis as { __NO_ROOF_CANOPY?: boolean }).__NO_ROOF_CANOPY) return [];
+  return (model.roofPatches ?? []).filter((p) => p.level === f.level && p.source === 'plan' && (p.loop?.length ?? 0) >= 3).map((p) => p.loop!);
+}
 /** この階より上の階の外形（玄関の庇が要るかの判定: 上階・下屋の下なら庇は要らない） */
 function upperOutlinesOf(model: BuildingModel, f: Floor): { x: number; y: number }[][] {
   return model.floors.filter((x) => x.level > f.level).flatMap((x) => x.outline.filter((l) => l.length >= 3 && !isHoleLoop(l, x.outline)));
@@ -666,6 +674,8 @@ function outlineStub(f: Floor, w: Wall): boolean {
 }
 
 export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: MeshBuilder; meta: BuildingMeta } {
+  // 図面に描かれた外の土間・段・スロープ（あれば、標準のポーチ・踏み段は作らない）
+  const drawnSteps = stepSolidsOf(model);
   model = modelForBuild(model);
   underStairWallTop = underStairWallTops(model);
   const mb = new MeshBuilder();
@@ -688,6 +698,9 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
           entranceRanges.push({ a: new THREE.Vector2(w.a.x, w.a.y), b: new THREE.Vector2(w.b.x, w.b.y) });
         }
       }
+
+  meta.steps = drawnSteps;
+  buildStepSolids(mb, meta.steps, model);
 
   for (const f of model.floors) {
     // 輪切りでは切った階より上は作らない
@@ -734,7 +747,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
             (ext.accentRule === 'entrance' && w.exterior && isEntranceColumn(w, entranceRanges))));
       if (!(globalThis as { __NO_CARRY_WALLS?: boolean }).__NO_CARRY_WALLS && carriesUpperFloor(w, upperOutlinesOf(model, f))) carryingWalls.add(w);
       buildWall(mb, f, w, ops, fl, top, isBasementLevel(f.level) ? BASEMENT_WALL_KEY : accentHere ? 'ext.accent' : 'ext.wall', isTop, spec, accentSides.get(w));
-      for (const o of ops) buildOpening(mb, f, w, o, fl, meta, spec, upperOutlinesOf(model, f));
+      for (const o of ops) buildOpening(mb, f, w, o, fl, meta, spec, upperOutlinesOf(model, f), drawnRoofsOf(model, f));
     }
     // 吹抜の縁（壁の無い所）の落下防止
     buildVoidGuardsOnOpenEdges(mb, f, fl, spec);
@@ -779,6 +792,8 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
         emitFlat(mb, 'ext.concrete', r.polygon, voids, GARAGE_FLOOR_Y, true);
         continue;
       }
+      // 図面の線から立てた土間・スロープが覆うポーチには、床の高さの平らな床を重ねない
+      if (r.type === 'porch' && f.level === 1 && meta.steps!.length && stepsCover(meta.steps!, r.polygon) > 0.6) continue;
       const key = floorKeyFor(r);
       const offMm = roomFloorOffsetMm(r);
       if (offMm !== 0) {
@@ -970,8 +985,8 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
           const pb = p1.clone().setY(y - dripH);
           const ta = p0.clone().setY(y + 0.005);
           const tb = p1.clone().setY(y + 0.005);
-          if (inside) mb.quad('ext.frame', pa, pb, tb, ta);
-          else mb.quad('ext.frame', pb, pa, ta, tb);
+          if (inside) mb.quad('ext.drip', pa, pb, tb, ta);
+          else mb.quad('ext.drip', pb, pa, ta, tb);
         }
       }
     }
@@ -2257,7 +2272,7 @@ function buildArcChord(mb: MeshBuilder, w: Wall, A: THREE.Vector3, B: THREE.Vect
   if (capB) flat(capB, [at(rB, ri, y0), at(rB, ro, y0), at(rB, ro, y1), at(rB, ri, y1)], dir);
 }
 
-function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number, meta: BuildingMeta, spec: BuilderSpec, upperOutlines?: { x: number; y: number }[][]) {
+function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number, meta: BuildingMeta, spec: BuilderSpec, upperOutlines?: { x: number; y: number }[][], drawnRoofs: { x: number; y: number }[][] = []) {
   const A = V(w.a.x * MM, 0, w.a.y * MM);
   const B = V(w.b.x * MM, 0, w.b.y * MM);
   const dir = new THREE.Vector3().subVectors(B, A).normalize();
@@ -2560,9 +2575,11 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
     }
     const outPt = mid.clone().addScaledVector(outN, t / 2 + 0.6);
     const outRoom = roomAt(f, outPt.x / MM, outPt.z / MM);
+    // 図面から読んだ土間が戸の前にあれば、標準の土間・踏み段は作らない
+    const drawnPorch = f.level === 1 && stepTopAt(meta.steps, outPt.x, outPt.z) > 0;
     if (serviceDoor) {
       // 勝手口は踏み段だけ（庇・ポーチは付けない）。戸の下端が地面から 15cm 以上あるとき
-      if (!outRoom && base > 0.15) {
+      if (!outRoom && !drawnPorch && base > 0.15) {
         const sc = mid.clone().addScaledVector(outN, t / 2 + 0.2);
         mb.box('l.porch', sc.clone().setY(0), dir, Math.max(0.6, width), Math.max(0.1, base - 0.18), 0.4);
       }
@@ -2571,7 +2588,7 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
     // ポーチと庇。外側がポーチの区画なら床は区画のものを使い、上階・下屋・ポーチの天井の下なら庇は付けない
     const porchW = Math.max(1.6, width + 0.8);
     const porchD = 1.3;
-    if (!outRoom) {
+    if (!outRoom && !drawnPorch) {
       // ポーチは土間（玄関ドアの基準）より 30 下。その先に半分の高さの段
       const porchTop = Math.max(0.1, base - 0.03);
       const pc = mid.clone().addScaledVector(outN, t / 2 + porchD / 2);
@@ -2579,7 +2596,7 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
       const step = mid.clone().addScaledVector(outN, t / 2 + porchD + 0.2);
       mb.box('l.porch', step.clone().setY(0), dir, porchW, porchTop / 2, 0.4);
     }
-    const covered = (upperOutlines ?? []).some((l) => pointInPolygon({ x: outPt.x / MM, y: outPt.z / MM }, l)) || outRoom?.type === 'porch';
+    const covered = (upperOutlines ?? []).some((l) => pointInPolygon({ x: outPt.x / MM, y: outPt.z / MM }, l)) || outRoom?.type === 'porch' || drawnRoofs.some((l) => [0, 0.4].every((d) => pointInPolygon({ x: (outPt.x + outN.x * d) / MM, y: (outPt.z + outN.z * d) / MM }, l)));
     if (!covered) {
       // 庇: 奥行 1.2m・厚さ 120 の薄い箱（下面は木の板の軒天。以前は黒）。玄関を出た瞬間に雨に濡れないように必ず付ける
       const canopyD = 1.2;
@@ -2764,10 +2781,22 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
     const cutOpen = pick && slideDist >= width * 0.4 ? 0.6 : 0;
     const dmb = new MeshBuilder();
     dmb.clip = localClip(face.clone().setY(0), Math.atan2(-dir.z, dir.x));
-    leaf(dmb, V(0, fl + 0.008, 0), lw, H - 0.008 - topGap, doorT * 0.9);
+    // 幅の広い引戸（1.2m 以上）は、引き違いの戸 2〜4 枚に割って、1 枚おきに半歩ずらして立てる（1 枚の大きな板に見えない）。
+    // 部品は 1 つのまま（開け閉めの動き・開く幅は変えない）
+    const panels = slidePanels(o.finish, width);
+    const pw = lw / panels;
+    for (let k = 0; k < panels; k++) {
+      const lap = panels > 1 ? 0.03 : 0;
+      const cx = -lw / 2 + pw * (k + 0.5) + (k === 0 ? lap / 2 : k === panels - 1 ? -lap / 2 : 0);
+      const cz = k % 2 ? fc * doorT : 0;
+      leaf(dmb, V(cx, fl + 0.008, cz), pw + (panels > 1 ? (k === 0 || k === panels - 1 ? lap : lap * 2) : 0), H - 0.008 - topGap, doorT * 0.9);
+      // 引手は、枠の側の端に（真ん中の板には付けない）。端の 1 枚は、下の引手（引き込む側と反対の端）が付く
+      const side = k === 0 ? -1 : k === panels - 1 ? 1 : 0;
+      if (panels > 1 && side === (pick?.sd ?? 1)) dmb.box('f.handle', V(side * (lw / 2 - 0.05), fl + 0.85, cz + fc * (doorT * 0.45 + 0.001)), V(1, 0, 0), 0.012, 0.35, 0.002);
+    }
     // 引手（細い縦長の彫り込みを暗い線で表現。引き込む側と反対の端）
-    if (!finishPull(dmb, o.finish, 'slide', { x: -(pick?.sd ?? 1) * (lw / 2), inward: (pick?.sd ?? 1) > 0 ? 1 : -1, y: fl, th: doorT * 0.9 }))
-      dmb.box('f.handle', V(-(pick?.sd ?? 1) * (lw / 2 - 0.05), fl + 0.85, fc * (doorT * 0.45 + 0.001)), V(1, 0, 0), 0.012, 0.35, 0.002);
+    if (!finishPull(dmb, o.finish, 'slide', { x: -(pick?.sd ?? 1) * (lw / 2), inward: (pick?.sd ?? 1) > 0 ? 1 : -1, y: fl, th: doorT * 0.9, z: panels > 1 && (pick?.sd ?? 1) < 0 && (panels - 1) % 2 ? fc * doorT : 0 }))
+      dmb.box('f.handle', V(-(pick?.sd ?? 1) * (lw / 2 - 0.05), fl + 0.85, (panels > 1 && (pick?.sd ?? 1) < 0 && (panels - 1) % 2 ? fc * doorT : 0) + fc * (doorT * 0.45 + 0.001)), V(1, 0, 0), 0.012, 0.35, 0.002);
     meta.doors.push({
       id: o.id,
       kind: 'slide',
@@ -3904,7 +3933,12 @@ export interface FigureObstacle {
   maxX: number;
   minZ: number;
   maxZ: number;
+  /** 影絵で隠したくない見せ場（キッチン・テレビ）。奥 5m までを避ける */
+  show?: boolean;
 }
+
+/** 影絵の置き場所を決めるとき、見せ場（キッチン・テレビ）を避ける奥行き（m） */
+export const FIGURE_SHOW_FAR = 5.0;
 
 /**
  * 断面に立たせる人の影絵の位置（階ごとに 1 人まで。t = 切断線に沿った位置, y = 足もとの床の高さ）。
@@ -3912,6 +3946,8 @@ export interface FigureObstacle {
  * 立たせるのは、切った床が続く部屋（主室を優先、次に居室、玄関・ホール）で、壁の切り口から 0.5m 以上離れ、
  * 階段の範囲にも、切断面の奥 2m まで（空いた所が無ければ 0.9m まで）の家具にも掛からない（どちらからも 0.3m 以上離れた）空いた所の真ん中。
  * 水まわり・収納・車庫・屋外には立たせない。空いた所が無い階には立たせない。
+ * キッチン・テレビ（FigureObstacle.show）の前には立たせない: 画面で重なる奥 5m まで避け、空いた所が無い階には立たせない
+ * （どの階にも立てなくなるときだけ、前の決まりで 1 人立たせる）。__NO_SECTION_FIGURE_SHOW で切る。
  * globalThis.__NO_SECTION_FIGURE で切る（人を立たせない）
  */
 export function sectionFigures(model: BuildingModel, sec: { nx: number; nz: number; d: number }, obstacles: FigureObstacle[] = []): { level: number; t: number; y: number }[] {
@@ -3936,7 +3972,8 @@ export function sectionFigures(model: BuildingModel, sec: { nx: number; nz: numb
     return [Math.min(...ts) - pad, Math.max(...ts) + pad];
   };
   const out: { level: number; t: number; y: number }[] = [];
-  for (const f of model.floors) {
+  const guardShow = !(globalThis as { __NO_SECTION_FIGURE_SHOW?: boolean }).__NO_SECTION_FIGURE_SHOW && obstacles.some((o) => o.show);
+  const place = (guard: boolean) => { for (const f of model.floors) {
     // 階段の範囲（この階から上がる階段と、下の階から上がってくる階段の穴）
     const stairs: [number, number][] = [];
     for (const r of [...f.stairs, ...stairVoidsFor(model, f)]) {
@@ -3949,7 +3986,7 @@ export function sectionFigures(model: BuildingModel, sec: { nx: number; nz: numb
       const blocked = [...stairs];
       for (const o of obstacles) {
         if (o.level !== f.level) continue;
-        const b = shadow(o.minX, o.minZ, o.maxX, o.maxZ, 0.05, -depth, 0.3);
+        const b = shadow(o.minX, o.minZ, o.maxX, o.maxZ, 0.05, -(guard && o.show ? FIGURE_SHOW_FAR : depth), 0.3);
         if (b) blocked.push(b);
       }
       let best: { t: number; y: number; score: number } | null = null;
@@ -3970,7 +4007,9 @@ export function sectionFigures(model: BuildingModel, sec: { nx: number; nz: numb
         break;
       }
     }
-  }
+  } };
+  place(guardShow);
+  if (guardShow && !out.length) place(false);
   return out;
 }
 
@@ -4012,6 +4051,53 @@ function emitSectionPoche(mb: MeshBuilder, model: BuildingModel, clip: ClipPlane
   const base = clip.n.clone().multiplyScalar(clip.d - 0.005);
   const P = (t: number, y: number) => new THREE.Vector3(base.x + u.x * t, y, base.z + u.y * t);
   for (const b of bands) mb.quad(b.key === 'cut.face' ? clip.capKey : b.key, P(b.t0, b.y0), P(b.t0, b.y1), P(b.t1, b.y1), P(b.t1, b.y0));
+}
+
+/** 断面の屋根の切り口の厚み（m）: 屋根材・野地板・垂木を合わせた、住宅の屋根のふつうの厚み */
+export const SECTION_ROOF_T = 0.16;
+
+/**
+ * 屋根の切り口の帯: 切断面を通る屋根の上の面（上を向いた面）に沿って、厚み 160 の白い帯を張る。
+ * 屋根の立体は薄い板なので、そのままでは切り口が細い黒い線になり、壁・床の白い切り口が屋根の所だけ途切れて見えた。
+ * 出来上がった屋根の形を切断面で切って求めるので、切妻・片流れ・陸屋根・下屋のどれでも同じに働く。__NO_SECTION_ROOF_BAND で切る
+ */
+export function buildSectionRoofBand(roof: THREE.Object3D, clip: ClipPlane): MeshBuilder {
+  const mb = new MeshBuilder();
+  if (Math.abs(clip.n.y) >= 0.5 || (globalThis as { __NO_SECTION_ROOF_BAND?: boolean }).__NO_SECTION_ROOF_BAND) return mb;
+  const u = sectionDir({ nx: clip.n.x, nz: clip.n.z });
+  const at = clip.d - 0.03;
+  const base = clip.n.clone().multiplyScalar(clip.d - 0.004);
+  const P = (t: number, y: number) => new THREE.Vector3(base.x + u.x * t, y, base.z + u.y * t);
+  const v = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  const nrm = new THREE.Vector3();
+  roof.updateWorldMatrix(true, true);
+  roof.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh || !/^ext\.roof/.test((m.userData.matKey as string | undefined) ?? '')) return;
+    const pos = m.geometry.getAttribute('position');
+    const nor = m.geometry.getAttribute('normal');
+    if (!pos || !nor) return;
+    const idx = m.geometry.index;
+    const count = idx ? idx.count : pos.count;
+    for (let i = 0; i + 2 < count; i += 3) {
+      const k = [0, 1, 2].map((j) => (idx ? idx.getX(i + j) : i + j));
+      if (nrm.fromBufferAttribute(nor, k[0]).y < 0.3) continue;
+      const f = k.map((q, j) => v[j].fromBufferAttribute(pos, q).applyMatrix4(m.matrixWorld).dot(clip.n) - at);
+      const cut: [number, number][] = [];
+      for (let j = 0; j < 3; j++) {
+        const j2 = (j + 1) % 3;
+        if (f[j] < 0 === f[j2] < 0) continue;
+        const r = f[j] / (f[j] - f[j2]);
+        const x = v[j].x + (v[j2].x - v[j].x) * r;
+        const z = v[j].z + (v[j2].z - v[j].z) * r;
+        cut.push([x * u.x + z * u.y, v[j].y + (v[j2].y - v[j].y) * r]);
+      }
+      if (cut.length !== 2 || Math.abs(cut[0][0] - cut[1][0]) < 0.004) continue;
+      const [a, b] = cut[0][0] < cut[1][0] ? cut : [cut[1], cut[0]];
+      mb.quad(clip.capKey, P(a[0], a[1] - SECTION_ROOF_T), P(a[0], a[1]), P(b[0], b[1]), P(b[0], b[1] - SECTION_ROOF_T));
+    }
+  });
+  return mb;
 }
 
 /**

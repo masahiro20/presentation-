@@ -157,6 +157,15 @@ export function slideLeafWidth(finish: DoorFinish | undefined, width: number): n
 }
 
 /**
+ * 引戸を何枚に割って描くか。幅 1.2m 以上は 0.9m ほどの板の引き違い（2〜4 枚）。それより狭い戸・クロスになじむ戸（枚数を見せない納まり）は 1 枚。
+ * __NO_WIDE_SLIDE_SPLIT で切る（以前の、幅いっぱいの 1 枚）
+ */
+export function slidePanels(finish: DoorFinish | undefined, width: number): number {
+  if (width < 1.2 || finish === 'blend' || (globalThis as { __NO_WIDE_SLIDE_SPLIT?: boolean }).__NO_WIDE_SLIDE_SPLIT) return 1;
+  return Math.max(2, Math.min(4, Math.round(width / 0.9)));
+}
+
+/**
  * 開口の小口（壁の厚みの面）の素材。クロスになじむ戸は、枠付きの仕様（小口が枠の色）でも壁と同じ仕上げにする
  * （枠の箱だけ消しても、小口が枠の色のままだと戸の脇に縦の線が立つ）。それ以外は、その壁の決まり（fallback）のまま
  */

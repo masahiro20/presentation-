@@ -11,10 +11,11 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import { buildBuilding, PRIVATE_CEILING_KEY, PRIVATE_WALL_KEY } from '../src/scene/building';
 import { ART_KEY, buildFurniture, furnitureItems, KITCHEN_TILE_KEY, setFurnitureVocab, setKitchenFinish, WET_ACCENT_KEY } from '../src/scene/furniture';
 import { buildLandscape, DRIVEWAY_JOINT_KEY } from '../src/scene/landscape';
-import { groundPaintSpecs, MAIN_LAMP_KEYS, MaterialRegistry } from '../src/scene/materials';
+import { groundPaintSpecs, MAIN_LAMP_KEYS, MaterialRegistry, mirrorNoGlare } from '../src/scene/materials';
 import { buildRoofs, FASCIA_LOW_KEY } from '../src/scene/roof';
+import { rootedOverBasement } from '../src/scene/plantSpace';
 import { rateFrame, type FrameStats } from '../src/scene/shotFrame';
-import { interiorShots, PORTRAIT_ASPECT, portraitFov, shotSize } from '../src/scene/shots';
+import { interiorShots, PORTRAIT_ASPECT, portraitFov, shotSize, toiletWhole } from '../src/scene/shots';
 import { wallToneBounce } from '../src/scene/viewer';
 import { FINISH_CATEGORIES, interiorFor } from '../src/coordinate/catalog';
 import { DEFAULT_DESIGN, exteriorById, interiorById } from '../src/styles/presets';
@@ -22,7 +23,7 @@ import type { BuildingModel, Floor, FurnitureItem, Opening, Room, Vec2, Wall } f
 import type { MeshBuilder } from '../src/scene/meshBuilder';
 
 const G = globalThis as Record<string, unknown>;
-const FLAGS = ['__NO_WOOD_ENTRANCE', '__NO_BASE_BAND', '__NO_WARM_OAK', '__NO_CEILING_TONE', '__NO_KITCHEN_BACK', '__NO_WHITE_BEDROOM', '__NO_WET_LOOK', '__NO_WET_SHOTS', '__NO_ENTRY_TALL', '__NO_GROUND_PAINT', '__NO_DAY_LAMPS', '__NO_TV_BOARD', '__NO_SUNNY'];
+const FLAGS = ['__NO_WOOD_ENTRANCE', '__NO_BASE_BAND', '__NO_WARM_OAK', '__NO_CEILING_TONE', '__NO_KITCHEN_BACK', '__NO_WHITE_BEDROOM', '__NO_WET_LOOK', '__NO_WET_SHOTS', '__NO_ENTRY_TALL', '__NO_GROUND_PAINT', '__NO_DAY_LAMPS', '__NO_TV_BOARD', '__NO_SUNNY', '__NO_WASH_CLEAR', '__NO_HALL_WASH', '__NO_MIRROR_PROUD', '__NO_MIRROR_CALM', '__NO_COUNTER_LEG', '__NO_TILE_SPAN', '__NO_WIDE_SLIDE_SPLIT', '__NO_PLANT_OVER_BASEMENT', '__NO_TOILET_WHOLE', '__NO_PLANT_AT_DOOR', '__NO_SECOND_BEDROOM'];
 afterEach(() => {
   for (const f of FLAGS) delete G[f];
 });
@@ -502,5 +503,158 @@ describe('6 駐車場の目地', () => {
   it('切ると、目地は無い', () => {
     G.__NO_GROUND_PAINT = true;
     expect(jointTris()).toBe(0);
+  });
+});
+
+describe('7 内観の残り: 洗面の選び・鏡・カウンターの支え・タイルの幅・広い引き違い・地下の上の植栽', () => {
+  const shotIds = (m: BuildingModel) => {
+    vocabOak();
+    const { meta } = buildBuilding(m, { exterior: exteriorById('hl-jolypat-grey') });
+    return interiorShots(m, meta, buildFurniture(m).occupancy, 16 / 9).filter((s) => s.portrait);
+  };
+  const auto = () => {
+    vocabOak();
+    return [...furnitureItems(home()).values()].flat();
+  };
+
+  it('洗面のすぐ脇に便器がある部屋の洗面は撮らない。切ると撮る', () => {
+    const its = auto();
+    const ws = its.find((x) => x.kind === 'washstand')!;
+    const m = () => home([...its, { ...ws, id: 'wc2', kind: 'toilet', x: ws.x + 1000 }]);
+    expect(shotIds(m()).map((s) => s.id)).not.toContain('int-wash-wash');
+    G.__NO_WASH_CLEAR = true;
+    expect(shotIds(m()).map((s) => s.id)).toContain('int-wash-wash');
+  });
+
+  it('洗面室が無く、ホールに造作の洗面がある家は、ホールの洗面を撮る。切ると撮らない', () => {
+    const m = () => {
+      const h = home(auto());
+      const r = h.floors[0].rooms.find((x) => x.id === 'wash')!;
+      r.type = 'hall';
+      r.name = 'ホール';
+      return h;
+    };
+    const s = shotIds(m()).find((x) => x.id === 'int-wash-wash');
+    expect(s?.title).toContain('ホールの洗面');
+    // 絵に無いタイルの話はしない
+    expect(s?.caption).not.toContain('タイル');
+    G.__NO_HALL_WASH = true;
+    expect(shotIds(m()).some((x) => x.id === 'int-wash-wash')).toBe(false);
+  });
+
+  it('四角い鏡は壁の仕上げより手前に出る（壁に埋もれない）。切ると壁の芯の近くに戻る', () => {
+    const its = auto();
+    const ws = its.find((x) => x.kind === 'washstand')!;
+    const depth = () => {
+      vocabOak();
+      const vs = vertsIn(buildFurniture(home([...its.filter((x) => x !== ws), { ...ws, washStyle: 'unit' }])).mb, 'f.mirror', 7, 9.5, 3, 6);
+      expect(vs.length).toBeGreaterThan(0);
+      const r = (ws.rot * Math.PI) / 180;
+      return Math.max(...vs.map((v) => -(v.x - ws.x / 1000) * Math.sin(r) + (v.z - ws.y / 1000) * Math.cos(r)));
+    };
+    expect(depth()).toBeGreaterThan(0.04);
+    G.__NO_MIRROR_PROUD = true;
+    expect(depth()).toBeLessThan(0.02);
+  });
+
+  it('鏡には、照明の点の光を映さない。切ると素のまま', () => {
+    const src = '#include <lights_fragment_end>';
+    const compiled = () => {
+      const m = mirrorNoGlare(new THREE.MeshStandardMaterial());
+      const sh = { fragmentShader: src };
+      m.onBeforeCompile(sh as never, null as never);
+      return sh.fragmentShader;
+    };
+    expect(compiled()).toContain('directSpecular = vec3( 0.0 )');
+    expect(THREE.ShaderLib.standard.fragmentShader).toContain(src);
+    G.__NO_MIRROR_CALM = true;
+    expect(compiled()).toBe(src);
+  });
+
+  it('席のあるカウンターは、壁に付いていない端に床までの側板。両端が壁なら付けない。切ると付けない', () => {
+    // 寝室（x 7〜13m）の北の壁: 左の端は間仕切り（x = 7m）、右の端は部屋の途中
+    const counter = (x: number, w: number): FurnitureItem => ({ id: 'c', kind: 'builtin', variant: 'counter', x, y: 75, rot: 0, roomId: 'bed', w, d: 0.5, seats: 1 });
+    const legs = (it: FurnitureItem, x0: number, x1: number) => {
+      vocabOak();
+      return vertsIn(buildFurniture(home([it])).mb, 'f.wood', x0, x1, 0, 0.6).filter((v) => v.y - 0.5 < 0.02).length;
+    };
+    const a = counter(8060, 2);
+    expect(legs(a, 9.0, 9.1)).toBeGreaterThan(0);
+    expect(legs(a, 7.0, 7.12)).toBe(0);
+    expect(legs(counter(9992, 5.86), 12.8, 13)).toBe(0);
+    G.__NO_COUNTER_LEG = true;
+    expect(legs(a, 9.0, 9.1)).toBe(0);
+  });
+
+  it('キッチンの背面のタイルは、近い入隅まで張る（収納の幅で切れない）。切ると収納の幅', () => {
+    setKitchenFinish({ dark: true, black: false });
+    const width = () => {
+      vocabOak();
+      const xs = vertsIn(buildFurniture(home([{ id: 'k', kind: 'kitchen', x: 1950, y: 0, rot: 0, roomId: 'ldk', len: 3.6, kitchenType: 'peninsula' }])).mb, KITCHEN_TILE_KEY, 0, 7, 0, 6).map((v) => v.x);
+      return [Math.min(...xs), Math.max(...xs)];
+    };
+    const on = width();
+    G.__NO_TILE_SPAN = true;
+    const cut = width();
+    setKitchenFinish({ dark: false });
+    expect(on[0]).toBeCloseTo(0.075, 2);
+    expect(on[1] - on[0]).toBeGreaterThan(cut[1] - cut[0] + 0.3);
+  });
+
+  it('幅 1.2m 以上の引戸は 2〜4 枚の引き違いに割れて見える（1 枚おきに面がずれる）。狭い戸は 1 枚。切ると 1 枚', () => {
+    const faces = (w: number) => {
+      const m = home([], [{ id: 'sd', wallId: 'p1', kind: 'sliding', t0: 1500, t1: 1500 + w, sill: 0, height: 2200 } as Opening]);
+      const d = buildBuilding(m, { exterior: exteriorById('hl-jolypat-grey') }).meta.doors.find((x) => x.id === 'sd')!;
+      const vs = vertsIn(d.mb, 'int.door', -9, 9, -9, 9);
+      return { planes: new Set(vs.map((v) => v.z.toFixed(3))).size / 2, span: Math.max(...vs.map((v) => v.x)) - Math.min(...vs.map((v) => v.x)) };
+    };
+    expect(faces(900).planes).toBe(1);
+    expect(faces(2600).planes).toBe(2);
+    // 全体の幅（開口をふさぐ幅）は変えない
+    expect(faces(2600).span).toBeCloseTo(2.59, 2);
+    G.__NO_WIDE_SLIDE_SPLIT = true;
+    expect(faces(2600).planes).toBe(1);
+    expect(faces(2600).span).toBeCloseTo(2.59, 2);
+  });
+
+  it('地下の階の真上に根もとが来る植栽は、3D に描かない。地上だけの家・躯体の外は描く', () => {
+    const sq = [new THREE.Vector2(0, 0), new THREE.Vector2(5, 0), new THREE.Vector2(5, 5), new THREE.Vector2(0, 5)];
+    const meta = { outlines: [{ level: 0, y: -2.2, polys: [sq] }, { level: 1, y: 0.7, polys: [] }] } as never;
+    expect(rootedOverBasement({ x: 2, z: 2 }, meta)).toBe(true);
+    expect(rootedOverBasement({ x: 7, z: 2 }, meta)).toBe(false);
+    expect(rootedOverBasement({ x: 2, z: 2 }, { outlines: [{ level: 1, y: 0.5, polys: [sq] }] } as never)).toBe(false);
+    G.__NO_PLANT_OVER_BASEMENT = true;
+    expect(rootedOverBasement({ x: 2, z: 2 }, meta)).toBe(false);
+  });
+});
+
+describe('8 内観の残り: トイレの引き・玄関戸の前の鉢・もう一室の寝室', () => {
+  it('便器の手前が下の縁で切れるトイレ（奥行き 1.7m ほど）の絵は出さない。切ると出す', () => {
+    expect(toiletWhole(1.2, 1.3, 0.85, 77)).toBe(false);
+    expect(toiletWhole(1.8, 1.3, 0.85, 77)).toBe(true);
+    const m = home();
+    // トイレの奥行きを 1.7m に縮める
+    m.floors[0].rooms.find((r) => r.id === 'wc')!.polygon = rect(9500, 4300, 10500, 6000);
+    m.floors[0].walls.push(inner('p5', P(9500, 4300), P(10500, 4300)));
+    const ids = () => {
+      vocabOak();
+      const { meta } = buildBuilding(m, { exterior: exteriorById('hl-jolypat-grey') });
+      return interiorShots(m, meta, buildFurniture(m).occupancy, 16 / 9).map((s) => s.id);
+    };
+    expect(ids()).not.toContain('int-toilet-wc');
+    G.__NO_TOILET_WHOLE = true;
+    expect(ids()).toContain('int-toilet-wc');
+  });
+
+  it('玄関戸の通り道に立つ鉢植えは置かない。戸の脇・土間の奥の鉢は置く。切ると置く', () => {
+    const at = (x: number, y: number) => {
+      vocabOak();
+      const mb = buildFurniture(home([{ id: 'pl', kind: 'plant', x, y, rot: 0, roomId: 'ent', w: 0.9 }])).mb;
+      return [...keysOf(mb)].some((k) => /plant|leaf/i.test(k) && vertsIn(mb, k, x / 1000 - 0.5, x / 1000 + 0.5, y / 1000 - 0.5, y / 1000 + 0.5).length > 0);
+    };
+    expect(at(11750, 5600)).toBe(false);
+    expect(at(11000, 4000)).toBe(true);
+    G.__NO_PLANT_AT_DOOR = true;
+    expect(at(11750, 5600)).toBe(true);
   });
 });

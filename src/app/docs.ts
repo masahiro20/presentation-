@@ -5,7 +5,7 @@
  *  - 設計レビュー（社内確認用）: 決める人 = 上司・社内の承認者。面積・木造チェックの全件・読み取りの注意・要望の照合を根拠つきで。
  */
 import { state } from './state';
-import { floorName } from '../core/basement';
+import { floorName, storeysLabel } from '../core/basement';
 import { woodCheck } from '../parser/woodCheck';
 import { parseWishes, checkWishes, WISH_STATUS_LABEL } from '../core/wishes';
 import { planSummary, diffPlans, yenMan } from '../core/planDiff';
@@ -153,7 +153,7 @@ export function openDesignReview() {
     <p class="sub">${esc(state.name)}　${esc(state.customer)}　／　${today()}　／　図面: ${esc(state.pdfName ?? '')}　／　設計: ${esc(state.designer ?? '')}</p>
     <h2>1. 概要</h2>
     <table>
-      <tr><th>階数・延床</th><td>${floors.length} 階建て　延床 ${total.toFixed(2)} ㎡（${fa.totalTsubo.toFixed(2)} 坪）　${floors.map((f) => `${floorName(f.level)} ${f.area.toFixed(2)} ㎡`).join('／')}　［${esc(areaNote)}］${areaDiff.map((d) => `<br>※ ${esc(d.text)}`).join('')}</td></tr>
+      <tr><th>階数・延床</th><td>${storeysLabel(floors.map((f) => f.level), ' ')}　延床 ${total.toFixed(2)} ㎡（${fa.totalTsubo.toFixed(2)} 坪）　${floors.map((f) => `${floorName(f.level)} ${f.area.toFixed(2)} ㎡`).join('／')}　［${esc(areaNote)}］${areaDiff.map((d) => `<br>※ ${esc(d.text)}`).join('')}</td></tr>
       ${roomsList}
       <tr><th>階段・窓</th><td>${floors.map((f) => `${floorName(f.level)} 階段 ${f.stairs}・窓 ${f.windows}`).join('／')}</td></tr>
       <tr><th>方位・敷地</th><td>真北 ${model.northAngleDeg.toFixed(0)}°（${rep.northDetected ? '図面の方位記号から' : '図面の上を北として扱い'}）　${model.site?.roads?.length ? `接道 ${model.site.roads.map((r) => r.side).join('・')}` : '接道 未設定'}${model.site?.areaM2 ? `　敷地 ${model.site.areaM2.toFixed(1)} ㎡` : ''}</td></tr>

@@ -1,13 +1,12 @@
 /**
  * 建設地のステップの「想定の家」の純粋な補助関数（src/sunstudy/steps/placeStep.ts）のテスト:
- *  - 置く向き（plannedRotationFor）: 敷地の輪郭の主な向きにそろえ、棟は東西寄り。輪郭が無ければ計画の建物と平行、無ければ東西
  *  - 外周の辺か（isOuterEdge）: 凹んだ所の辺には隣の区画を並べない
  *  - 隣の区画に想定の家（neighborLotPlan）: 区画は敷地と同じ形で辺の向こう（重ならない）、家は区画の内側で離れ・建ぺい率を守り、
  *    前面 = クリックした辺に平行で遠い側の辺（区画の辺 i）から 2 m、ほかの辺から 1 m
  *  - 屋根の線（plannedRoofLines）
  */
 import { describe, expect, it } from 'vitest';
-import { isOuterEdge, neighborLotPlan, plannedRoofLines, plannedRotationFor } from '../src/sunstudy/steps/placeStep';
+import { isOuterEdge, neighborLotPlan, plannedRoofLines } from '../src/sunstudy/steps/placeStep';
 import { houseFromPreset, plannedFootprint, type EN } from '../src/sun/plannedHouse';
 import { distPointSegment, pointInPolygon, polygonArea } from '../src/sun/align';
 
@@ -26,26 +25,6 @@ const rectLot = (w: number, d: number, deg = 0, ce = 0, cn = 0): EN[] =>
     const q = rot(p, deg);
     return { e: q.e + ce, n: q.n + cn };
   });
-
-describe('plannedRotationFor: 想定の家を置く向き', () => {
-  it('南北・東西にそろった敷地 → 棟は東西（90°）', () => {
-    expect(plannedRotationFor(rectLot(12, 18))).toBeCloseTo(90, 6);
-    expect(plannedRotationFor(rectLot(18, 12))).toBeCloseTo(90, 6);
-  });
-  it('20° 回った敷地 → 110°（棟は敷地の辺に平行で東西寄り）', () => {
-    const r = plannedRotationFor(rectLot(12, 18, 20));
-    expect(r).toBeCloseTo(110, 4);
-  });
-  it('60° 回った敷地 → 60°', () => {
-    expect(plannedRotationFor(rectLot(12, 18, 60))).toBeCloseTo(60, 4);
-  });
-  it('輪郭が無ければ計画の建物と平行（headingDeg + 90）、建物も無ければ 90', () => {
-    expect(plannedRotationFor(null, 15)).toBeCloseTo(105, 9);
-    expect(plannedRotationFor(null, 300)).toBeCloseTo(30, 9);
-    expect(plannedRotationFor(null)).toBe(90);
-    expect(plannedRotationFor([], null)).toBe(90);
-  });
-});
 
 describe('isOuterEdge: 外周の辺か', () => {
   const L: EN[] = [

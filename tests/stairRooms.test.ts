@@ -1,6 +1,6 @@
 // 階段の区画を分ける: LDK・ホール・パントリーと一続きに読めた階段を、升目のラベルの上で別の区画にする
 import { describe, expect, it } from 'vitest';
-import { absorbStairRing, carveStairRegion, splitRegionAtNeck, stairPartsInOtherRegions } from '../src/parser/stairRooms';
+import { absorbStairRing, carveStairRegion, openQuarterOf, splitRegionAtNeck, stairPartsInOtherRegions } from '../src/parser/stairRooms';
 import { Grid, WALL } from '../src/parser/raster';
 
 const RES = 20;
@@ -41,6 +41,36 @@ describe('階段の区画を分ける', () => {
     // 階段 2,610 × 1,760 ≒ 4.6 ㎡。足すと元の広さ
     expect(m2(sizes[res.stairLabel])).toBeCloseTo(4.59, 1);
     expect(sizes[l] + sizes[res.stairLabel]).toBe(before);
+  });
+
+  it('かね折れ階段の外接四角の残りの 1/4 に部屋の名前があれば、段のある 2 列だけを切り出す', () => {
+    // 5,000 × 4,000 のホール。左下の角に、左の列（縦）と下の列（横）のかね折れ階段（外接 3,000 × 2,000・列の幅 900）
+    const g = makeGrid(5000, 4000, [
+      [0, 0, 5000, 0],
+      [5000, 0, 5000, 4000],
+      [5000, 4000, 0, 4000],
+      [0, 4000, 0, 0],
+    ]);
+    const box = { minX: 60, minY: 1940, maxX: 3060, maxY: 3940 };
+    const legs = [
+      { minX: 60, minY: 1940, maxX: 960, maxY: 3940 },
+      { minX: 60, minY: 3040, maxX: 3060, maxY: 3940 },
+    ];
+    const q = openQuarterOf(box, legs, 0)!;
+    expect(q).toEqual({ minX: 960, minY: 1940, maxX: 3060, maxY: 3040 });
+    const run = (keepOut: typeof q | null) => {
+      const { labels, sizes } = g.labelComponents();
+      const l = labelAt(g, labels, 4000, 1000);
+      const hall = { x: 2000, y: 2500 };
+      const res = carveStairRegion(g, labels, sizes, l, box, { namedPoints: [hall], mainPoint: hall, keepOut })!;
+      return { inQuarter: labelAt(g, labels, 2000, 2500) === l, stair: m2(sizes[res.stairLabel]), leg: labelAt(g, labels, 500, 2500) === res.stairLabel };
+    };
+    const kept = run(q);
+    expect(kept).toMatchObject({ inQuarter: true, leg: true });
+    expect(kept.stair).toBeCloseTo(3.69, 1);
+    // 名前が無ければ、これまでどおり外接四角をまるごと階段にする
+    expect(run(null)).toMatchObject({ inQuarter: false, leg: true });
+    expect(openQuarterOf(box, [box])).toBeNull();
   });
 
   it('壁から壁まで渡る階段で区画が 2 つに分かれる: 名前のある側は別の区画、名前の無い小さな側は階段に含める', () => {

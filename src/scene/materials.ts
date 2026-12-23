@@ -1,6 +1,7 @@
 /**
  * マテリアルキー → マテリアル。テイスト変更時はここを差し替えるだけで即座に反映される。
  */
+import { GROUND_MIX_KEYS, applyGroundMix, applyThinLineFade } from './groundMix';
 import * as THREE from 'three';
 import { makeMaterial, leafCardTexture, leafSprayTexture, type MatSpec } from '../styles/textures';
 import { dayLampsShown, TATAMI, type ExteriorStyle, type InteriorStyle } from '../styles/presets';
@@ -8,6 +9,19 @@ import { FABRIC_COLORS } from '../core/types';
 import { patchRoomProbe } from './roomProbe';
 import { SCALLOP } from './meshBuilder';
 import { registerDoorFinishMaterials } from './doorFinish';
+
+/**
+ * 鏡に、照明の光の玉を映さない: 部屋の照明は点の光で描いているので、鏡の面にそのまま映ると、まわりがにじんだ白い玉になって
+ * 鏡そのものが光って見えた（洗面の絵）。まわりの映り込み（部屋・空）は残し、点の光の照り返しだけを消す。__NO_MIRROR_CALM で切る
+ */
+export function mirrorNoGlare(m: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial {
+  if ((globalThis as { __NO_MIRROR_CALM?: boolean }).__NO_MIRROR_CALM) return m;
+  m.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n\treflectedLight.directSpecular = vec3( 0.0 );');
+  };
+  m.customProgramCacheKey = () => 'mirrorNoGlare';
+  return m;
+}
 
 let scallopTex: THREE.DataTexture | null = null;
 /**
@@ -207,6 +221,7 @@ export class MaterialRegistry {
     set('ext.foundation', M(e.foundation));
     // 地下階の外壁（コンクリート打放し。外壁の塗りより一段暗いグレーで、家を載せる基壇に見せる。STYLE 2 章「基壇・塀にコンクリート打放し風」）
     set('ext.basement', M({ pattern: 'concrete', color: '#8b8984', roughness: 0.9 }));
+    set('ext.drip', color(e.frame.color, 0.35, Math.max(0.5, e.frame.metalness)));
     set('ext.frame', color(e.frame.color, 0.35, Math.max(0.5, e.frame.metalness)));
     set('ext.door', M(vgrain(e.entranceDoor)));
     set('ext.roof', M(e.roof.material));
@@ -411,7 +426,7 @@ export class MaterialRegistry {
     set('f.pot', color('#e6e1d8', 0.6));
     set('f.lampShade', color('#f2ede3', 0.7, 0, { emissive: new THREE.Color('#ffd9a0'), emissiveIntensity: night ? 1.5 : 0.05 }));
     set('f.lamp', color('#fff4dd', 0.3, 0, { emissive: new THREE.Color('#ffe2b0'), emissiveIntensity: night ? 6 : 0.5 }));
-    set('f.mirror', color('#dfe6ea', 0.02, 1));
+    set('f.mirror', mirrorNoGlare(color('#dfe6ea', 0.02, 1)));
     set('f.water', new THREE.MeshPhysicalMaterial({ color: '#bcd8e0', roughness: 0.05, transmission: 0.0, transparent: true, opacity: 0.6 }));
 
     // 外構
@@ -496,6 +511,8 @@ export class MaterialRegistry {
     // 駐車場の土間コンクリート: 金ごて仕上げの一様な面（型枠の割り・セパ穴は壁のもの。床には出ない）
     set('l.driveway', M(L.driveway.pattern === 'concrete' ? { ...(paint?.driveway ?? calmSpec(L.driveway, 0.28)), pattern: 'plaster', tile: 5, normalStrength: 0.12 } : calmSpec(L.driveway, 0.28)));
     set('l.drivewayJoint', color('#9a9892', 0.95));
+    // 図面の位置に置く車（planCar3d.ts）: 落ち着いた濃いグレーの塗装。街並みの白い車とは別の色で、建物より目立たせない
+    set('l.planCar', color('#5c6064', 0.48, 0.2));
     set('l.approach', M(calmSpec(L.approach, 0.5)));
     set('l.porch', M(L.approach));
     // 塀のブロックはグレーに塗る（施工写真）。木ルーバーは黄味を抑えた落ち着いた茶（ウリンや塗装のアコヤ）
@@ -534,7 +551,11 @@ export class MaterialRegistry {
     set('x.carBody', color('#3a3c40', 0.35, 0.6));
     set('x.carGlass', color('#1d2328', 0.1, 0.4));
     set('x.tire', color('#141414', 0.9));
+    set('x.carLamp', color('#c9ced2', 0.15, 0.3));
+    set('x.carTail', color('#6a1512', 0.25, 0.1));
     set('x.steel', color('#9a9c9e', 0.35, 0.8));
+    applyThinLineFade(this.get('ext.drip'), 0.02, wall.color);
+    for (const k of GROUND_MIX_KEYS) applyGroundMix(this.get(k));
     set('x.steelDark', color('#2b2d30', 0.55, 0.4));
     set('x.shed', color('#8d9094', 0.6, 0.3));
     set('x.shedRoof', color('#3f4246', 0.6, 0.3));

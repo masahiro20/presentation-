@@ -3,12 +3,12 @@
  *  - 計画の建物と平行に置く向き（真北の角度・建物の長手。SunContext の東・北と同じ取り方）
  *  - 図面の辺の方位の名前・道路から見た呼び名（裏・右隣・左隣・道路の向かい）・既定で選ぶ辺
  *  - 敷地（長方形）の隣の区画（同じ大きさ・道路の側は道路の幅だけ離す・区画の道路側の辺）と、houseInLot で置いた家が区画の中・敷地の外
- *  - 一覧・選択肢の文言、プリセット・屋根の形の変更、回転、複製、数字の欄
+ *  - 一覧・選択肢の文言、（形・屋根・回転・複製・数字の欄は plannedEdit.test.ts）
  */
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { SunContext } from '../src/sun/context';
-import { houseFromPreset, houseInLot, plannedAxes, plannedFootprint, clampHouse, PLANNED_PRESETS } from '../src/sun/plannedHouse';
+import { houseFromPreset, houseInLot, plannedAxes, plannedFootprint, PLANNED_PRESETS } from '../src/sun/plannedHouse';
 import { pointInPolygon } from '../src/sun/align';
 import type { Viewer } from '../src/scene/viewer';
 import {
@@ -19,21 +19,15 @@ import {
   PLANNED_MODE_ARMED,
   PLANNED_MODE_LABEL,
   PLANNED_SIDES_BUTTON,
-  ROOF_RISE,
   defaultLotSides,
-  duplicatePlanned,
   lotRoads,
   lotSideLabel,
   lotSideRelation,
-  parseFieldNumber,
   planSideCompass,
   plannedListTitle,
   plannedPresetOption,
   plannedRotForPlan,
   plannedSummary,
-  presetPatch,
-  roofPatch,
-  rotatedDeg,
   sideLotLabel,
   sideOfDir,
   siteSideLots,
@@ -262,53 +256,5 @@ describe('一覧・編集の文言と値', () => {
     expect(plannedSummary(houseFromPreset('gable2', 0, 0, 0))).toBe('切妻・9.1×7.3 m・軒 6.0 m・最高 8.5 m');
     expect(plannedSummary(houseFromPreset('flat3', 0, 0, 0))).toBe('陸屋根・8.0×8.0 m・高さ 9.5 m');
     expect(plannedSummary(houseFromPreset('shed2', 0, 0, 0))).toBe('片流れ・9.1×7.3 m・軒 5.5 m・最高 7.5 m');
-  });
-
-  it('presetPatch: 形だけ替え、位置・向き・名前はそのまま', () => {
-    const cur = houseFromPreset('gable2', 3, -12, 77, { label: '北隣' });
-    const next = clampHouse({ ...cur, ...presetPatch('hiraya') });
-    expect(next).toMatchObject({ ce: 3, cn: -12, rotDeg: 77, label: '北隣', width: 12, depth: 8, eaveHeight: 3, ridgeHeight: 5, roof: 'gable', preset: 'hiraya' });
-  });
-
-  it('roofPatch: 陸屋根（棟 = 軒）を勾配屋根にすると棟を軒 + ROOF_RISE に上げる', () => {
-    const flat = houseFromPreset('box', 0, 0, 0); // 7 m の箱
-    expect(roofPatch(flat, 'gable')).toEqual({ roof: 'gable', ridgeHeight: 7 + ROOF_RISE.gable });
-    expect(roofPatch(flat, 'hip')).toEqual({ roof: 'hip', ridgeHeight: 9 });
-    expect(roofPatch(flat, 'shed')).toEqual({ roof: 'shed', ridgeHeight: 9 });
-    expect(roofPatch(flat, 'flat')).toEqual({ roof: 'flat' });
-    expect(roofPatch(houseFromPreset('gable2', 0, 0, 0), 'hip')).toEqual({ roof: 'hip' });
-    // 陸屋根にすると clampHouse が棟 = 軒にする
-    expect(clampHouse({ ...houseFromPreset('gable2', 0, 0, 0), ...roofPatch(houseFromPreset('gable2', 0, 0, 0), 'flat') })).toMatchObject({ roof: 'flat', eaveHeight: 6, ridgeHeight: 6 });
-  });
-
-  it('rotatedDeg: R = +90・Shift+R = −90、[0, 360)', () => {
-    expect(rotatedDeg(350, 90)).toBe(80);
-    expect(rotatedDeg(0, -90)).toBe(270);
-    expect(rotatedDeg(270, 90)).toBe(0);
-    expect(rotatedDeg(45, 360)).toBe(45);
-  });
-
-  it('duplicatePlanned: 棟の向きに 幅 + 1 m 並べた同じ家（id は付けない）', () => {
-    const h = houseFromPreset('gable2', 2, -10, 90, { label: '3 号地', id: 'x1' });
-    const d = duplicatePlanned(h);
-    expect(d.id).toBeUndefined();
-    expect(d.ce).toBeCloseTo(2 + 10.1, 9);
-    expect(d.cn).toBeCloseTo(-10, 9);
-    expect(d).toMatchObject({ width: 9.1, depth: 7.3, rotDeg: 90, roof: 'gable', label: '3 号地', preset: 'gable2' });
-    const n = duplicatePlanned(houseFromPreset('box', 0, 0, 0), 2);
-    expect(n.ce).toBeCloseTo(0, 9);
-    expect(n.cn).toBeCloseTo(10, 9);
-    // 並べた家は元の家と重ならない
-    const a = plannedFootprint(h);
-    const b = plannedFootprint(clampHouse(d));
-    expect(Math.min(...b.map((p) => p.e))).toBeGreaterThan(Math.max(...a.map((p) => p.e)));
-  });
-
-  it('parseFieldNumber: 全角の数字・空白も読む。読めなければ null', () => {
-    expect(parseFieldNumber('１２．５')).toBe(12.5);
-    expect(parseFieldNumber(' 7 ')).toBe(7);
-    expect(parseFieldNumber('')).toBeNull();
-    expect(parseFieldNumber('abc')).toBeNull();
-    expect(parseFieldNumber('-3')).toBe(-3);
   });
 });

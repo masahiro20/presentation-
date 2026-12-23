@@ -560,6 +560,32 @@ export function syncSiteFromPolygon(site: SiteData): void {
 }
 
 /** 敷地データを平行移動 */
+/**
+ * 階ごとに敷地の線を描いてある図面（1 階・2 階・3 階の図のそれぞれに道路境界線・隣地境界線）: 別の階の図に近い線と文字は、その図の敷地線。
+ * 混ぜると、隣の図の「道路境界線」を横の道路と読み、敷地が図 3 つ分の幅になって捨てられていた。
+ * 根拠: この図にも隣の図にも、境界線の文字が 3 方以上に付いている（敷地の線がひと回りずつ描いてある）。
+ * 1 つの敷地の線の中に 1 階と 2 階の図を並べた図面（文字は敷地のまわりに 1 組だけ）では、何もしない。
+ * 近さは図の外形までの距離（中にあれば 0）。この図がいちばん近いものだけ残す。globalThis.__NO_SITE_OWN で切れる
+ */
+export function keepOwnSiteMarks<T extends { bbox: BBox; pageIndex: number; siteSegs: Seg[]; siteTexts: SiteText[] }>(plans: T[]): void {
+  if ((globalThis as { __NO_SITE_OWN?: boolean }).__NO_SITE_OWN) return;
+  const dTo = (b: BBox, q: Vec2) => Math.hypot(Math.max(b.minX - q.x, 0, q.x - b.maxX), Math.max(b.minY - q.y, 0, q.y - b.maxY));
+  const pick: { p: T; mine: (q: Vec2) => boolean }[] = [];
+  for (const p of plans) {
+    const others = plans.filter((q) => q !== p && q.pageIndex === p.pageIndex);
+    if (!others.length) continue;
+    const owner = (q: Vec2) => [p, ...others].reduce((best, o) => (dTo(o.bbox, q) < dTo(best.bbox, q) ? o : best), p);
+    const labels = new Map<string, SiteText>();
+    for (const o of [p, ...others]) for (const t of o.siteTexts) if (/道路境界|隣地境界|敷地境界/.test(normalizeText(t.str))) labels.set(`${Math.round(t.x)},${Math.round(t.y)}`, t);
+    const sidesOf = (o: T) => new Set([...labels.values()].filter((t) => owner(t) === o).map((t) => nearestSide({ x: t.x - (o.bbox.minX + o.bbox.maxX) / 2, y: t.y - (o.bbox.minY + o.bbox.maxY) / 2 }))).size;
+    if (sidesOf(p) >= 3 && others.some((o) => sidesOf(o) >= 3)) pick.push({ p, mine: (q) => owner(q) === p });
+  }
+  for (const { p, mine } of pick) {
+    p.siteSegs = p.siteSegs.filter((s) => mine({ x: (s.a.x + s.b.x) / 2, y: (s.a.y + s.b.y) / 2 }));
+    p.siteTexts = p.siteTexts.filter((t) => mine(t));
+  }
+}
+
 export function translateSite(site: SiteData, dx: number, dy: number) {
   const tr = (q: Vec2) => ({ x: q.x + dx, y: q.y + dy });
   if (site.edges) site.edges = site.edges.map((e) => ({ ...e, a: tr(e.a), b: tr(e.b) }));

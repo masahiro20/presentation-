@@ -54,6 +54,13 @@ export function exteriorDoorRole(f: EntranceFloorLike, w: Wall, o: Opening): { r
   // 外側がポーチなら玄関らしい
   if ([s.plus, s.minus].some((r) => r?.type === 'porch')) score += 15;
   score += (o.confidence ?? 0.5) * 5;
+  if (!(globalThis as { __NO_COURT_ENTRANCE_RANK?: boolean }).__NO_COURT_ENTRANCE_RANK) {
+    // 親子ドアは玄関ドアの描き方（勝手口・通用口は片開き）
+    if (o.leaf === 'oyako') score += 15;
+    // 外側が中庭（囲まれた庭）の戸は、庭へ出る戸。道路・アプローチに面した戸がほかにあれば、そちらが玄関ドア
+    // （離れの小さな「玄関」から中庭へ出る戸が玄関ドアになり、外壁の親子ドアが勝手口になっていた）。この戸しか無ければ玄関ドアのまま
+    if ([s.plus, s.minus].some((r) => r?.type === 'balcony' && /庭|コート|パティオ/.test(r.name))) score = Math.min(score, 45);
+  }
   return { role: score >= 30 ? 'entrance' : 'service', score };
 }
 

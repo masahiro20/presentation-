@@ -8,7 +8,7 @@ const room = (id: string, name: string, type: RoomType, x0: number, y0: number, 
   id, name, type, polygon: [P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1)], area: ((x1 - x0) * (y1 - y0)) / 1e6, labelPos: P((x0 + x1) / 2, (y0 + y1) / 2), ...extra,
 });
 const t = (str: string, x: number, y: number) => ({ str, x, y });
-const FLAGS = ['__NO_PET_TOILET', '__NO_LONE_P_PANTRY', '__NO_TWIN_LABEL_TATAMI', '__NO_STRAY_NAME_PART', '__NO_STAIR_WELL_VOID'] as const;
+const FLAGS = ['__NO_PET_TOILET', '__NO_LONE_P_PANTRY', '__NO_TWIN_LABEL_TATAMI', '__NO_STRAY_NAME_PART', '__NO_STAIR_WELL_VOID', '__NO_STAIR_LEG_ROOM'] as const;
 afterEach(() => {
   for (const f of FLAGS) delete (globalThis as Record<string, unknown>)[f];
 });
@@ -141,6 +141,18 @@ describe('階段の範囲の中の名前の無い区画', () => {
     expect(rs[0].type).toBe('void');
     expect(rs[1].type).toBe('storage');
     expect(rs[2].type).toBe('storage');
+  });
+  it('かね折れ階段の片方の列そのものは、吹抜ではなく階段', () => {
+    const l = [{ id: 'S', minX: 0, minY: 0, maxX: 3185, maxY: 1820, kind: 'l' as const, entry: 'e' as const, goesUp: false, treadPitch: 227.5, turn: 'right' as const, flightWidth: 910 }];
+    const mk = () => [room('R1', '通路', 'hall', 0, 910, 3185, 1820, { inferred: true })];
+    const rs = mk();
+    voidInsideStairs(rs, l);
+    expect(rs[0].type).toBe('stairs');
+    expect(rs[0].stairDir).toBe('down');
+    (globalThis as Record<string, unknown>).__NO_STAIR_LEG_ROOM = true;
+    const old = mk();
+    voidInsideStairs(old, l);
+    expect(old[0].type).toBe('void');
   });
   it('切り替え（__NO_STAIR_WELL_VOID）で元の動き', () => {
     (globalThis as Record<string, unknown>).__NO_STAIR_WELL_VOID = true;

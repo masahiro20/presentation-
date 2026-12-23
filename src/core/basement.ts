@@ -23,6 +23,23 @@ export function floorName(level: number): string {
   return level >= 1 ? `${level}階` : `地下${1 - level}階`;
 }
 
+/**
+ * 建物の規模の呼び名: 地上 2 階だけ → 「2階建て」、地下 1 階 ＋ 地上 2 階 → 「地下1階・地上2階建て」。
+ * 階の数をそのまま数えると、地下つきの 2 階建てが「3階建て」になる。sep に ' ' を渡すと「2 階建て」
+ */
+export function storeysLabel(model: { floors: { level: number }[] } | number[], sep = ''): string {
+  const levels = Array.isArray(model) ? model : model.floors.map((f) => f.level);
+  const below = levels.filter(isBasementLevel).length;
+  const above = Math.max(below ? 0 : 1, levels.length - below);
+  return below ? `地下${sep}${below}${sep}階・地上${sep}${above}${sep}階建て` : `${above}${sep}階建て`;
+}
+
+/** 階の数の呼び名（見出し用）: 「3階」／地下つきは「地下1階＋2階」 */
+export function floorCountLabel(model: { floors: { level: number }[] }): string {
+  const below = model.floors.filter((f) => isBasementLevel(f.level)).length;
+  return below ? `地下${below}階＋${model.floors.length - below}階` : `${model.floors.length}階`;
+}
+
 /** 階の短い呼び名: 1 → 「1F」、0 → 「B1F」 */
 export function floorShort(level: number): string {
   return level >= 1 ? `${level}F` : `B${1 - level}F`;
@@ -121,6 +138,13 @@ export function markBasement(model: BuildingModel, level: number): boolean {
   if (g) g.elevation = floor1;
   // 地下の床が地面より上に残っていると「下から積み直した直後」と読まれるので、先に下げておく
   for (const f of model.floors) if (isBasementLevel(f.level)) f.elevation = -1;
+  // 立面図の地盤の線から読めていた地下の階高（読み込みのとき地下の階が無く、当てられなかった値）
+  const bh = model.heights?.source === 'elevation' ? model.heights.basementHeight : undefined;
+  const below = model.floors.filter((f) => isBasementLevel(f.level));
+  if (bh && below.length === 1) {
+    below[0].height = bh;
+    if (bh > 2900) below[0].ceilingHeight = Math.max(below[0].ceilingHeight, bh - 500);
+  }
   settleBasement(model);
   return true;
 }

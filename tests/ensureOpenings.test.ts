@@ -1,7 +1,7 @@
 // 戸が読めなかった図面を常識で補う（吉田様邸 1101 時点プランの正解データから）
 import { describe, it, expect } from 'vitest';
 import type { Opening, Room, Wall } from '../src/core/types';
-import { ensureOpenings } from '../src/parser/ensureOpenings';
+import { ensureOpenings, moveDoorsOffStairs } from '../src/parser/ensureOpenings';
 
 const rect = (x0: number, y0: number, x1: number, y1: number) => [
   { x: x0, y: y0 },
@@ -117,5 +117,46 @@ describe('ensureOpenings', () => {
     const ops2: Opening[] = [{ ...entDoor }, { ...storeDoor }];
     const notes2 = ensureOpenings(walls2, ops2, [ent, hall2, hall1, store], 1);
     expect(notes2.some((t) => /上がり框の位置に開口/.test(t))).toBe(true);
+  });
+
+  it('中庭から入る玄関: 中庭に面した開き戸が玄関ドア。別の壁に玄関ドアを足さない', () => {
+    // 中庭 (0..3640) | 玄関 (3640..5005, 0..1365)。玄関の上は外
+    const mk = () => {
+      const walls = [wall(3640, 0, 3640, 1365, true), wall(3640, 0, 5005, 0, true), wall(5005, 0, 5005, 1365), wall(3640, 1365, 5005, 1365)];
+      const rooms = [room('中庭', 'balcony', rect(0, 0, 3640, 5460)), room('玄関', 'entrance', rect(3640, 0, 5005, 1365))];
+      const openings: Opening[] = [{ id: 'd', wallId: walls[0].id, kind: 'door', t0: 200, t1: 1040, sill: 0, height: 2000 }];
+      ensureOpenings(walls, openings, rooms, 1);
+      return openings.filter((o) => o.kind === 'entrance');
+    };
+    expect(mk().map((o) => o.id)).toEqual(['d']);
+    const g = globalThis as { __NO_COURT_ENTRANCE?: boolean };
+    g.__NO_COURT_ENTRANCE = true;
+    try {
+      expect(mk().map((o) => o.id)).not.toEqual(['d']);
+    } finally {
+      delete g.__NO_COURT_ENTRANCE;
+    }
+  });
+
+  it('補った戸の先が階段の段だったら、洗面脱衣室の側の壁へ移す。図面から読んだ戸・移す先の無い戸はそのまま', () => {
+    // 階段 (0..3640, 0..910) の下に、浴室 (0..1820) と洗面脱衣室 (1820..3640)
+    const run = (id: string, right: Room['type'] = 'washroom') => {
+      const walls = [wall(0, 910, 3640, 910), wall(1820, 910, 1820, 2730), wall(0, 910, 0, 2730, true), wall(0, 2730, 3640, 2730, true), wall(3640, 910, 3640, 2730, true)];
+      const rooms = [room('階段', 'stairs', rect(0, 0, 3640, 910)), room('シャワー', 'bath', rect(0, 910, 1820, 2730)), room('となり', right, rect(1820, 910, 3640, 2730))];
+      const openings: Opening[] = [{ id: `${walls[0].id}${id}`, wallId: walls[0].id, kind: 'door', t0: 500, t1: 1150, sill: 0, height: 2000 }];
+      moveDoorsOffStairs(walls, openings, rooms, 2);
+      expect(openings).toHaveLength(1);
+      return walls.findIndex((w) => w.id === openings[0].wallId);
+    };
+    expect(run('-A1')).toBe(1);
+    expect(run('-O1')).toBe(0);
+    expect(run('-A1', 'storage')).toBe(0);
+    const g = globalThis as { __NO_STAIR_DOOR_MOVE?: boolean };
+    g.__NO_STAIR_DOOR_MOVE = true;
+    try {
+      expect(run('-A1')).toBe(0);
+    } finally {
+      delete g.__NO_STAIR_DOOR_MOVE;
+    }
   });
 });

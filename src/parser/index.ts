@@ -17,7 +17,7 @@ import { translateFloor, stairIoU } from '../core/floorAlign';
 import { classifyPage, type PageInfo } from './pageMap';
 import { readExteriorFinishTable } from './finishTable';
 import type { BuildingModel, RoofPatch } from '../core/types';
-import { basementWords, hasBasement, isBasementLevel, settleBasement } from '../core/basement';
+import { basementWords, floorName, hasBasement, isBasementLevel, settleBasement } from '../core/basement';
 import { extractPageVectors, type PageVectors, type PdfPageLike } from './pdfExtract';
 import { detectScale, PT_TO_MM, STANDARD } from './scale';
 import { assembleModel, pageToMm, moduleScaleFromWalls, dominantTilt, rotatePageMm, type PageMm } from './assemble';
@@ -339,6 +339,14 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
     const summary = applyElevationHeights(res.floors, elev);
     settleBasement(res);
     heights = { source: 'elevation', ...elev };
+    // 地下の階高を立面図から読めたとき: 「既定値です」のお知らせを、読んだ値と根拠に書き換える
+    const b1 = res.floors.filter((f) => isBasementLevel(f.level));
+    if (elev.basementHeight && b1.length === 1 && b1[0].height === elev.basementHeight) {
+      const i = warnings.findIndex((w) => /地下の階高は既定値/.test(w));
+      const text = `${floorName(b1[0].level)}を、1階の下の階として読みました。地下の階高は、立面図の GL より下に描かれた地盤の線（1 階の床から ${elev.basementHeight.toLocaleString()} mm 下。地下の床 GL${b1[0].elevation.toLocaleString()}）から読みました。断面図があれば確かめてください（読み込みの「方位・高さ」の「地下の階高」で直せます。地下でなければ、確認カードの「階」で「地上に戻す」）`;
+      if (i >= 0) warnings[i] = text;
+      else warnings.push(text);
+    }
     warnings.push(`立面図の寸法から高さを読みました（${summary}）`);
   }
   // 立面図の 4 面（窓の並び）: 上下階の重ね位置を確かめる（1 枚の立面図の中では 1 階と 2 階の窓の位置関係が正しい）
@@ -542,7 +550,7 @@ function buildPageMap(pages: PageVectors[], floorPages: Record<number, number>, 
       .sort((a, b) => a - b);
     const { kind, title } = classifyPage(p.texts, p.segments.length, floors);
     let used: string | undefined;
-    if (floors.length) used = `${floors.join('・')}階の間取り`;
+    if (floors.length) used = `${floors.map(floorName).join('・')}の間取り`;
     else if (kind === 'elevation') {
       const onPage = views.filter((v) => v.pageIndex === p.pageIndex);
       const parts = [heightsRead ? '床・階高・屋根勾配' : '', onPage.length && ew?.matched ? `窓の高さ ${ew.matched} か所` : ''].filter(Boolean);

@@ -14,7 +14,7 @@ import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import type { BuildingModel, Room } from '../core/types';
-import { buildBuilding, buildSectionFigures, CUT_HEIGHT, MM, type BuildingMeta, type DoorInfo, type RoomInfo } from './building';
+import { buildBuilding, buildSectionFigures, buildSectionRoofBand, CUT_HEIGHT, MM, type BuildingMeta, type DoorInfo, type RoomInfo } from './building';
 import { MeshBuilder, topClip, verticalClip } from './meshBuilder';
 import { cutGround } from './basementCut';
 import { buildRoofs, type RoofInfo } from './roof';
@@ -34,7 +34,7 @@ import { resetShotCost, shotCost, withBoxes, type FrameBox } from './shotFrame';
 import { keyedRay, shotRayParts } from './shotRay';
 import { bakeWorldTriangles, buildOccluder, externalHasVisibleMesh, occluderFromTriangles } from '../sun/analysis';
 import { buildLandscape, planExteriorOf, type SiteInfo, type LandscapePlan } from './landscape';
-import { hiddenForCut } from './plantSpace';
+import { hiddenForCut, rootedOverBasement } from './plantSpace';
 import { buildExteriorLights, windowPortals, type WindowPortal } from './interiorLights';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { MaterialRegistry, deepEavesWood, lampTint } from './materials';
@@ -42,6 +42,7 @@ import { roomProbeUniforms } from './roomProbe';
 import { pointInPolygon } from '../core/geometry';
 import { roomsUnderSky } from '../core/courtyard';
 import { labelNotes, noteKind } from '../core/planNotes';
+import { layoutPlanLabels, pickNorthCorner, sightBlockedByBox, measurePlanLabel, planLabelCanvas, planLabelSpecs, planLookClean, planTextLabels, roomSpanAt, PLAN_LABEL_UNIT, type PlanLabelItem, type PlanLabelSpec } from './planLabels';
 import { makeNeutralEnvTexture, makeSkyTexture } from './sky';
 import { exteriorById, interiorById, type DesignOptions, type ExteriorStyle } from '../styles/presets';
 import { exteriorFor, interiorFor, stairBuildOf, stairStringerOf, woodTrimOf } from '../coordinate/catalog';
@@ -402,6 +403,7 @@ export class Viewer {
   private camMoved() {
     this.cullTown();
     this.syncDayLights();
+    this.placeNorthMarker();
     this.declutterLabels();
     this._dirty = true;
     this.lastMove = performance.now();
@@ -507,7 +509,7 @@ export class Viewer {
     // 光のにじみ: 屋外の昼は弱く（日なたの白い壁や隣家の箱まで光って見える）。室内と夕景・夜景は、窓・照明がにじむ
     const dusk = this.design.timeOfDay === 'evening' || night;
     this.bloom.strength = this.lowPower ? 0 : this.look.bloom * (outside && !dusk ? 0.35 : 1);
-    this.bloom.enabled = !this.lowPower && this.screenFinish;
+    this.bloom.enabled = !this.lowPower && this.screenFinish && !this.planFlat();
     // 室内の視点では空（青）の環境光をやめ、暖かい無彩色の環境光にする（グレーの壁・白い布が青くかぶらない）
     const indoorEnv = !outside && this.envIndoorRT ? this.envIndoorRT.texture : this.envRT?.texture ?? null;
     if (this.scene.environment !== indoorEnv) this.scene.environment = indoorEnv;
@@ -569,7 +571,7 @@ export class Viewer {
    */
   setScreenFinish(on: boolean) {
     this.screenFinish = on;
-    this.bloom.enabled = on && !this.lowPower;
+    this.bloom.enabled = on && !this.lowPower && !this.planFlat();
     this.grade.enabled = on;
   }
   private screenFinish = true;
@@ -614,7 +616,7 @@ export class Viewer {
     this.bloom.radius = this.look.bloomRadius;
     this.bloom.threshold = this.look.bloomThreshold;
     const gu = this.grade.uniforms as Record<string, { value: number }>;
-    gu.vignette.value = this.look.vignette;
+    gu.vignette.value = this.planFlat() ? 0 : this.look.vignette;
     gu.contrast.value = this.look.contrast;
     gu.saturation.value = this.look.saturation;
     roomProbeUniforms.roomProbeGain.value = this.look.probeGain;
@@ -1529,6 +1531,7 @@ export class Viewer {
     treesG.name = 'trees';
     this.plants = [];
     for (const pl of land.parts.plants) {
+      if (rootedOverBasement(pl, meta)) continue;
       if (pl.mb.isEmpty()) continue;
       const g = pl.mb.build(resolve, { name: 'plant' });
       treesG.add(g);
@@ -3571,9 +3574,40 @@ export class Viewer {
       }
       this.planSaved = null;
     }
+    // 図面のように澄んだ絵に: 方位の印（リングと円盤。N の文字は札と一緒に消えて、灰色の円盤だけが建物の外に残っていた）を出さず、
+    // 光のにじみ・周辺減光を掛けない（白い台の上では全体が白くかすむ）
+    this.placeNorthMarker();
+    this.tintPlanRoof();
+    this.bloom.enabled = this.screenFinish && !this.lowPower && !this.planFlat();
+    (this.grade.uniforms as Record<string, { value: number }>).vignette.value = this.planFlat() ? 0 : this.look.vignette;
     this.cullTown();
     this.applyHaze();
+    this.declutterLabels();
     this.dirty = true;
+  }
+  /**
+   * 3D 間取り図で、下の階の屋根（下屋。その階の間取りではない物）を淡い無地にする。
+   * 濃い屋根材のままだと、画面の 1/4 を占める黒い面になって、間取りより先に目に入っていた。消すと下の階の部屋が透けるので、形は残す
+   */
+  private planRoofMat: THREE.MeshStandardMaterial | null = null;
+  private tintPlanRoof() {
+    const on = this.planFlat();
+    const pale = (this.planRoofMat ??= new THREE.MeshStandardMaterial({ color: '#cdccc8', roughness: 1, metalness: 0 }));
+    this.groups.cut.getObjectByName('cut-roof')?.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      if (on && !m.userData.planOrigMat) {
+        m.userData.planOrigMat = m.material;
+        m.material = pale;
+      } else if (!on && m.userData.planOrigMat) {
+        m.material = m.userData.planOrigMat as THREE.Material;
+        delete m.userData.planOrigMat;
+      }
+    });
+  }
+  /** 3D 間取り図を、図面のように澄んだ絵で見せている間か（scene/planLabels.ts の planLookClean） */
+  private planFlat(): boolean {
+    return this.planLook && planLookClean();
   }
   /** 植栽（木＋足もと、低木）1 つずつ。x・z = 根もと、r = 枝張り、top = いちばん高い所 */
   private plants: { g: THREE.Group; x: number; z: number; r: number; top: number }[] = [];
@@ -4047,7 +4081,8 @@ export class Viewer {
   setRoomLabels(on: boolean) {
     this.roomLabels = on;
     this.groups.cut.traverse((o) => {
-      if (o.userData.roomLabel) o.visible = o.userData.note ? this.noteShown(o) : on;
+      // 方位の印の N は札ではない（札を消しても、印と一緒に残す。N だけ消えると、灰色の円盤だけが残って何の印か分からない）
+      if (o.userData.roomLabel && !o.userData.northTag) o.visible = o.userData.note ? this.noteShown(o) : on;
     });
     this.declutterLabels();
     this.dirty = true;
@@ -4077,7 +4112,7 @@ export class Viewer {
     if (!this.roomLabels) return;
     const labels: THREE.Sprite[] = [];
     this.groups.cut.traverse((o) => {
-      if (o.userData.roomLabel) labels.push(o as THREE.Sprite);
+      if (o.userData.roomLabel && !o.userData.northTag) labels.push(o as THREE.Sprite);
     });
     if (!labels.length) return;
     const W = this.renderer.domElement.clientWidth || 1;
@@ -4085,8 +4120,19 @@ export class Viewer {
     this.camera.updateMatrixWorld();
     const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
     const v = new THREE.Vector3();
+    // 3D 間取り図: 文字だけの室名を、部屋に収まる大きさ・形で置く（白い札・メモの札・N の札は出さない）
+    const textMode = this.planLook && labels.some((l) => l.userData.planLabel);
+    if (textMode) this.layoutPlanText(labels.filter((l) => l.userData.planLabel), W, Hh);
     labels.sort((a, b) => (b.userData.labelPriority ?? 0) - (a.userData.labelPriority ?? 0));
     for (const sp of labels) {
+      if (sp.userData.planLabel) {
+        if (!textMode) sp.visible = false;
+        continue;
+      }
+      if (textMode) {
+        sp.visible = false;
+        continue;
+      }
       // 3D 間取り図（お客様に見せる絵）には設計士のメモの札を出さない。社内向けのメモは、お客様に見せる場面では出さない
       if (sp.userData.note && !this.noteShown(sp)) {
         sp.visible = false;
@@ -4106,6 +4152,79 @@ export class Viewer {
       const hit = placed.some((q) => r.x0 < q.x1 && r.x1 > q.x0 && r.y0 < q.y1 && r.y1 > q.y0);
       sp.visible = !hit;
       if (!hit) placed.push(r);
+    }
+  }
+
+  /** 輪切り模型の方位の印を、画面にすっぽり入る角へ置く（どの角も入らなければ出さない。縁で半分に切れた印を出さない） */
+  private placeNorthMarker() {
+    const nm = this.groups.cut.visible ? this.groups.cut.getObjectByName('north-marker') : undefined;
+    const corners = nm?.userData.corners as THREE.Vector3[] | undefined;
+    if (!nm || !corners) return;
+    if (this.planFlat()) {
+      nm.visible = false;
+      return;
+    }
+    this.camera.updateMatrixWorld();
+    // 建物の向こう側の角（地面の輪が建物に隠れて、N の字だけが部屋の上に浮く）には置かない
+    const box = nm.userData.box as { min: THREE.Vector3; max: THREE.Vector3 } | undefined;
+    const pick = pickNorthCorner(
+      corners.map((c) => (box && sightBlockedByBox(this.camera.position, c, box) ? new THREE.Vector3(0, 0, 2) : c.clone().project(this.camera))),
+      nm.userData.corner as number,
+    );
+    nm.visible = pick >= 0;
+    if (pick >= 0 && pick !== nm.userData.corner) {
+      nm.userData.corner = pick;
+      nm.position.copy(corners[pick]);
+      nm.updateMatrixWorld(true);
+      this.dirty = true;
+    }
+  }
+
+  /** 3D 間取り図の文字（室名＋帖数）の大きさ・形・出す出さないを、いまのカメラで決めて当てる */
+  private layoutPlanText(sprites: THREE.Sprite[], W: number, Hh: number) {
+    const v = new THREE.Vector3();
+    const px = (p: THREE.Vector3) => {
+      v.copy(p).project(this.camera);
+      return { x: ((v.x + 1) / 2) * W, y: ((1 - v.y) / 2) * Hh, z: v.z };
+    };
+    const unit = PLAN_LABEL_UNIT * Hh;
+    const items: PlanLabelItem[] = [];
+    const byId = new Map<string, THREE.Sprite>();
+    for (const sp of sprites) {
+      const c = px(sp.position);
+      const span = sp.userData.span as THREE.Vector3[];
+      const vars = sp.userData.variants as PlanTextVariant[];
+      if (c.z > 1 || !span || !vars?.length) {
+        sp.visible = false;
+        continue;
+      }
+      const [l, r, n, s] = span.map(px);
+      const id = String(items.length);
+      byId.set(id, sp);
+      items.push({ id, x: c.x, y: c.y, roomW: Math.hypot(r.x - l.x, r.y - l.y), roomH: Math.hypot(s.x - n.x, s.y - n.y), priority: sp.userData.labelPriority ?? 0, variants: vars.map((q) => ({ key: q.spec.key, w: q.w * unit, h: q.h * unit })) });
+    }
+    const k = 2 * Math.tan((this.camera.fov * Math.PI) / 360);
+    for (const o of layoutPlanLabels(items)) {
+      const sp = byId.get(o.id)!;
+      sp.visible = o.show;
+      if (!o.show) continue;
+      const q = (sp.userData.variants as PlanTextVariant[]).find((x) => x.spec.key === o.key)!;
+      if (!q.tex) {
+        const cv = planLabelCanvas(q.spec);
+        if (!cv) {
+          sp.visible = false;
+          continue;
+        }
+        q.tex = new THREE.CanvasTexture(cv);
+        q.tex.colorSpace = THREE.SRGBColorSpace;
+        q.tex.anisotropy = 4;
+      }
+      const mat = sp.material as THREE.SpriteMaterial;
+      if (mat.map !== q.tex) {
+        mat.map = q.tex;
+        mat.needsUpdate = true;
+      }
+      sp.scale.set(q.w * PLAN_LABEL_UNIT * o.scale * k, q.h * PLAN_LABEL_UNIT * o.scale * k, 1);
     }
   }
 
@@ -4167,7 +4286,14 @@ export class Viewer {
         // 切断面より低い屋根（下屋・ポーチ屋根）／断面では切った屋根を残す
         const cutRoof = buildRoofs(model, ext, this.design.roofOverride, this.design.roofPitch, clip);
         // 下の階の屋根（下屋）は 3D 間取り図でも残す（消すと、上の階より張り出した下の階の部屋が上から透けて見える）
-        this.groups.cut.add(cutRoof.mb.build(resolve, { name: 'cut-roof' }));
+        const cutRoofGroup = cutRoof.mb.build(resolve, { name: 'cut-roof' });
+        this.groups.cut.add(cutRoofGroup);
+        // 断面: 屋根の切り口に、壁・床と同じ白い帯（屋根の厚み）を張る
+        if (sec) {
+          const band = buildSectionRoofBand(cutRoofGroup, clip);
+          if (!band.isEmpty()) this.groups.cut.add(band.build(resolve, { name: 'cut-roof-band', castShadow: false }));
+        }
+        this.tintPlanRoof();
         // 扉は少し開いた状態で固定（間取りのつながりが見える）
         for (const info of meta.doors) {
           const g = new THREE.Group();
@@ -4193,6 +4319,22 @@ export class Viewer {
             if (this.planLook) sp.scale.multiplyScalar(PLAN_LABEL_SCALE);
             sp.visible = this.roomLabels;
             this.groups.cut.add(sp);
+            // 3D 間取り図の文字（札ではなく文字だけ。部屋に収まる大きさ・形は declutterLabels が決める）
+            const tp = planTextLabels() ? planLabelSprite(r) : null;
+            if (tp) {
+              const span = roomSpanAt(r.polygon, r.labelPos.x, r.labelPos.y);
+              // 壁の高さの中ほどに置く（斜め上から見ると、手前の壁が床を隠すぶん、部屋の見えている所の真ん中は少し奥・少し上）
+              const ty = cutY - CUT_HEIGHT * 0.5;
+              tp.position.set(r.labelPos.x * MM, ty, r.labelPos.y * MM);
+              tp.userData.span = [
+                new THREE.Vector3(span.x0 * MM, ty, r.labelPos.y * MM),
+                new THREE.Vector3(span.x1 * MM, ty, r.labelPos.y * MM),
+                new THREE.Vector3(r.labelPos.x * MM, ty, span.z0 * MM),
+                new THREE.Vector3(r.labelPos.x * MM, ty, span.z1 * MM),
+              ];
+              tp.userData.roomId = r.id;
+              this.groups.cut.add(tp);
+            }
           }
           // 設計士のメモ（図面の吹き出し）: 薄い生成りの札。部屋名より優先して残す
           // （読み取りが足した注記も、補った場所に気づけるように出す。お客様の画面では、渡す前に外してある。仕様の決まり文句は出さない）
@@ -4211,7 +4353,13 @@ export class Viewer {
           this.declutterLabels();
         }
         // 方位（真北）の印を敷地の角に置く（輪切りのみ。断面では壁越しに見えて邪魔になる）
-        if (f) this.groups.cut.add(northMarker(this.state!.meta.bbox, model.northAngleDeg, resolve));
+        if (f) {
+          const nm = northMarker(this.state!.meta.bbox, model.northAngleDeg, resolve);
+          const bb = this.state!.meta.bbox;
+          nm.userData.box = { min: new THREE.Vector3(bb.min.x, 0, bb.min.z), max: new THREE.Vector3(bb.max.x, cutY, bb.max.z) };
+          this.groups.cut.add(nm);
+          this.placeNorthMarker();
+        }
         if (this.design.furniture) {
           setKitchenFinish(kitchenFinishOf(interiorFor(this.design).furniture.cabinet.color));
     setFurnitureVocab(interiorFor(this.design));
@@ -4221,7 +4369,7 @@ export class Viewer {
           // 断面: 大きさの手がかりに、家具に重ならない所へ人の影絵を立てる
           if (sec) {
             const lvOf = new Map(model.floors.flatMap((fl) => fl.rooms.map((r) => [r.id, fl.level] as const)));
-            const obstacles = [...fur.occupancy].flatMap(([rid, fps]) => (lvOf.has(rid) ? fps.map((fp) => ({ level: lvOf.get(rid)!, minX: fp.minX, maxX: fp.maxX, minZ: fp.minZ, maxZ: fp.maxZ })) : []));
+            const obstacles = [...fur.occupancy].flatMap(([rid, fps]) => (lvOf.has(rid) ? fps.map((fp) => ({ level: lvOf.get(rid)!, minX: fp.minX, maxX: fp.maxX, minZ: fp.minZ, maxZ: fp.maxZ, show: /counter|cabinet|fridge|screen/.test(fp.key ?? '') })) : []));
             const fig = buildSectionFigures(model, clip, obstacles);
             if (!fig.isEmpty()) this.groups.cut.add(fig.build(resolve, { name: 'cut-figures', castShadow: false }));
           }
@@ -4507,6 +4655,7 @@ export function clearGroup(g: THREE.Group) {
         const mat = sp.material as THREE.SpriteMaterial;
         mat.map?.dispose();
         mat.dispose();
+        for (const q of (o.userData.variants as PlanTextVariant[] | undefined) ?? []) q.tex?.dispose();
       }
     });
   }
@@ -4546,7 +4695,16 @@ function northMarker(bbox: THREE.Box3, northAngleDeg: number, resolve: (k: strin
   const na = (northAngleDeg * Math.PI) / 180;
   const nv = new THREE.Vector3(Math.sin(na), 0, -Math.cos(na));
   const pv = new THREE.Vector3(-nv.z, 0, nv.x);
-  const base = new THREE.Vector3(bbox.max.x + 1.6, 0.03, bbox.min.z - 1.0);
+  // 形は原点のまわりに作り、置く角へ group ごと動かす（Viewer.placeNorthMarker が、画面に入る角へ移す）
+  const base = new THREE.Vector3(0, 0.03, 0);
+  g.userData.corners = [
+    new THREE.Vector3(bbox.max.x + 1.6, 0, bbox.min.z - 1.0),
+    new THREE.Vector3(bbox.max.x + 1.6, 0, bbox.max.z + 1.0),
+    new THREE.Vector3(bbox.min.x - 1.6, 0, bbox.max.z + 1.0),
+    new THREE.Vector3(bbox.min.x - 1.6, 0, bbox.min.z - 1.0),
+  ];
+  g.userData.corner = 0;
+  g.position.copy(g.userData.corners[0]);
   const mb = new MeshBuilder();
   const up = new THREE.Vector3(0, 1, 0);
   const tip = base.clone().addScaledVector(nv, 0.9);
@@ -4561,6 +4719,7 @@ function northMarker(bbox: THREE.Box3, northAngleDeg: number, resolve: (k: strin
   g.add(mb.build(resolve, { name: 'north', castShadow: false }));
   const sp = tagSprite('N', '', 0.55);
   if (sp) {
+    sp.userData.northTag = true;
     sp.position.copy(tip).addScaledVector(nv, 0.45).setY(0.3);
     g.add(sp);
   }
@@ -4572,11 +4731,43 @@ const PLAN_LABEL_SCALE = 0.72;
 /** 3D 間取り図での壁の切り口（天端）の色 */
 const PLAN_CAP_COLOR = '#3d3f44';
 
-/** 部屋名と帖数を書いた札（スプライト）。模型に置く名札のように、常にカメラを向く */
-function roomLabelSprite(r: Room): THREE.Sprite | null {
+/** 札・文字に書く室名と帖数 */
+function roomLabelText(r: Room): { name: string; sub: string } {
   const name = (r.name.replace(/[（(].*?[)）]/g, '').trim() || r.name).normalize('NFKC');
   const tatami = r.labeledTatami ?? r.area / 1.62;
-  const sub = tatami >= 1 ? `${tatami.toFixed(tatami >= 10 ? 0 : 1)}帖` : '';
+  return { name, sub: tatami >= 1 ? `${tatami.toFixed(tatami >= 10 ? 0 : 1)}帖` : '' };
+}
+
+/** 3D 間取り図の文字の形 1 つ（大きさは canvas の px。絵は、使うときに作る） */
+interface PlanTextVariant {
+  spec: PlanLabelSpec;
+  w: number;
+  h: number;
+  tex: THREE.CanvasTexture | null;
+}
+
+/** 3D 間取り図の室名の文字（札ではなく、白い縁取りの文字だけ）。大きさ・形・出す出さないは Viewer.layoutPlanText が決める */
+function planLabelSprite(r: Room): THREE.Sprite | null {
+  const { name, sub } = roomLabelText(r);
+  const variants: PlanTextVariant[] = [];
+  for (const spec of planLabelSpecs(name, sub)) {
+    const size = measurePlanLabel(spec);
+    if (size) variants.push({ spec, w: size.w, h: size.h, tex: null });
+  }
+  if (!variants.length) return null;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthTest: false, depthWrite: false, toneMapped: false, sizeAttenuation: false }));
+  sp.renderOrder = 51;
+  sp.visible = false;
+  sp.userData.roomLabel = true;
+  sp.userData.planLabel = true;
+  sp.userData.labelPriority = r.area;
+  sp.userData.variants = variants;
+  return sp;
+}
+
+/** 部屋名と帖数を書いた札（スプライト）。模型に置く名札のように、常にカメラを向く */
+function roomLabelSprite(r: Room): THREE.Sprite | null {
+  const { name, sub } = roomLabelText(r);
   const sp = tagSprite(name, sub, 0.024, true);
   if (sp) sp.userData.labelPriority = r.area;
   return sp;

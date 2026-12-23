@@ -181,7 +181,7 @@ export const elevationStep: Step = {
         field('1 階と 2 階の間隔 (m)', h('input', { type: 'number', step: 0.1, min: 0, max: 8, value: lay.gapM ?? PLAN_GAP_M, onchange: (e: Event) => { const v = Math.max(0, Number((e.target as HTMLInputElement).value) || 0); setTimeout(() => setLay({ gapM: v }), 0); } })),
         field('並べ方', segmented([{ value: 'row', label: '横に並べる' }, { value: 'col', label: '縦に並べる' }], lay.stack ?? 'row', (val) => setLay({ stack: val }))),
         h('p', { class: 'hint' }, 'シートの上で平面図（1 階・2 階）をドラッグすると動かせます。動かした分はプロジェクトに保存され、資料の図面ページにも使われます。'),
-        offs.length ? h('p', { class: 'hint' }, `ずらし: ${offs.map(([k, o]) => `${state.model?.floors[Number(k)]?.level ?? Number(k) + 1}階 (${o.x > 0 ? '+' : ''}${o.x}, ${o.y > 0 ? '+' : ''}${o.y}) mm`).join('　')}`) : null,
+        offs.length ? h('p', { class: 'hint' }, `ずらし: ${offs.map(([k, o]) => `${floorName(state.model?.floors[Number(k)]?.level ?? Number(k) + 1)} (${o.x > 0 ? '+' : ''}${o.x}, ${o.y > 0 ? '+' : ''}${o.y}) mm`).join('　')}`) : null,
         h('div', { class: 'btn-row' }, h('button', { class: 'btn sm', disabled: !lay.scale && lay.gapM == null && !lay.stack && !offs.length, onclick: () => { if (state.sheetLayout) delete state.sheetLayout.plan; applyLayout(); } }, '配置を元に戻す')),
         ),
       );

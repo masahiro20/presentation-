@@ -3,6 +3,7 @@ import { scaleRoofSpec } from '../sun/plateau/roofSpec';
 import { normalizeSpec } from '../sun/plateau';
 import { applyUserRoof } from './roofOverride';
 import { PLANNED_DEFAULT_LABEL, clampHouse, plannedFootprint, syncPlannedHouse, type PlannedHouse } from '../sun/plannedHouse';
+import { EditHistory } from '../sun/editHistory';
 import type { AerialImage, GeoFrame, HeightGrid, ImportedModel, LatLon, MeasurePoint, ModelPlacement, Neighbor, NeighborHideInfo, NeighborHideMode, NeighborHideReason, NeighborOverride, NeighborSource, PlateauEnvInfo } from './types';
 import { DEFAULT_PLACEMENT, HIDE_MODES, HIDE_REASONS } from './types';
 
@@ -324,16 +325,23 @@ export function setNeighborsHidden(ids: string[], hidden: boolean, info?: Partia
   const want = new Set(ids);
   const target = hidden ? normalizeHideInfo({ ...DEFAULT_HIDE_INFO, ...(info ?? {}) }) : null;
   const eff = new Map(effectiveNeighbors().map((n) => [n.id, n]));
-  let changed = 0;
+  const before = new Map<string, NeighborHideInfo | null>();
   for (const n of study.neighbors) {
     if (!want.has(n.id)) continue;
     const cur = hideInfoOf(eff.get(n.id) ?? n);
     if (sameHide(cur, target)) continue;
     writeHide(n, target);
-    changed++;
+    before.set(n.id, cur);
   }
-  if (changed) emit('neighbors');
-  return changed;
+  if (before.size) {
+    emit('neighbors');
+    const put = (of: (id: string) => NeighborHideInfo | null) => {
+      for (const n of study.neighbors) if (before.has(n.id)) writeHide(n, of(n.id));
+      emit('neighbors');
+    };
+    placeHistory.push({ label: hidden ? '建物を隠す' : '隠した建物を戻す', undo: () => put((id) => before.get(id) ?? null), redo: () => put(() => target) });
+  }
+  return before.size;
 }
 
 /** 隠した建物の隠し方・理由を変える（隠していない建物は無視。'neighbors' を 1 回だけ発火）。変わった棟数を返す */
@@ -367,6 +375,17 @@ export function restoreAllNeighbors(mode?: NeighborHideMode): number {
 // ---------------------------------------------------------------------------
 // 想定の家（未建築の隣家）
 // ---------------------------------------------------------------------------
+
+/** 配置の操作（想定の家・建物を隠す・計画の建物の位置と向き）の取り消し・やり直し。建設地の画面でも日照の画面でも同じ記録を戻せる */
+export const placeHistory = new EditHistory();
+let historyPin = '';
+on('frame', () => {
+  // 建設地が動いた: 想定の家も計画の建物も新しいピンからの相対に変わっているので、前の記録には戻せない
+  const f = study.frame;
+  const pin = f ? `${f.lat.toFixed(7)},${f.lon.toFixed(7)}` : '';
+  if (pin !== historyPin) placeHistory.clear();
+  historyPin = pin;
+});
 
 /** 想定の家（planned のある周辺建物） */
 export type PlannedNeighbor = Neighbor & { planned: PlannedHouse };
@@ -464,6 +483,18 @@ export function clearPlannedHouses(): number {
   for (const n of gone) delete study.neighborOverrides[n.id];
   emit('neighbors');
   return gone.length;
+}
+
+/** 想定の家の控え（取り消し・やり直し用。隠した記録は入れない = 戻しても隠す操作はそのまま） */
+export function plannedSnapshot(): PlannedHouse[] {
+  return plannedHouses().map((n) => ({ ...n.planned }));
+}
+
+/** 控えに戻す（'neighbors' を 1 回発火）。残っている家の隠した記録は引き継ぐ */
+export function restorePlanned(list: readonly PlannedHouse[]): void {
+  const prev = new Map(study.neighbors.filter(isPlannedNeighbor).map((n) => [n.id, n]));
+  study.neighbors = [...study.neighbors.filter((n) => !n.planned), ...list.map((p) => plannedToNeighbor(p, prev.get(p.id)))];
+  emit('neighbors');
 }
 
 /** 想定の家を 3D・影・解析に含めるか（変わったら 'neighbors' を 1 回発火して true） */

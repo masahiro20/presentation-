@@ -9,6 +9,7 @@
  *  - 本番の /api/mcp はインスタンスが入れ替わると model_id が消えるので、include_model: true で受け取った model を
  *    そのまま渡せるようにしてある（アプリで保存したプロジェクトファイル .json も渡せる）
  */
+import { floorName } from '../core/basement';
 import type { BuildingModel, Floor, FurnitureItem } from '../core/types';
 import { ROOM_TYPE_LABEL, OUTDOOR_TYPES } from '../core/types';
 import { parseFloorPlanPdf, parseDxf, type PdfjsLike, type ParseOptions, type ModuleMode } from '../parser';
@@ -306,17 +307,17 @@ export const TOOLS: ToolDef[] = [
       const model = resolveModel(args, ctx);
       const level = num(args.level) ?? 1;
       const f = model.floors.find((x) => x.level === level);
-      if (!f) return fail(`${level}階がありません（ある階: ${model.floors.map((x) => x.level).join(', ')}）`);
+      if (!f) return fail(`${floorName(level)}がありません（ある階: ${model.floors.map((x) => x.level).join(', ')}）`);
       const sheet = bool(args.sheet, false)
         ? {
             project: typeof args.project === 'string' && args.project ? args.project : `${model.name} 新築工事`,
-            drawing: `${level}階 平面図`,
+            drawing: `${floorName(level)} 平面図`,
             date: new Date().toISOString().slice(0, 10).replace(/-/g, '.'),
             designer: typeof args.designer === 'string' ? args.designer : '',
             no: `A-${level}`,
           }
         : undefined;
-      const svg = floorPlanSvg(model, f, { sheet, showFurniture: bool(args.show_furniture, true), showDims: bool(args.show_dims, true), title: `${level}階平面図` });
+      const svg = floorPlanSvg(model, f, { sheet, showFurniture: bool(args.show_furniture, true), showDims: bool(args.show_dims, true), title: `${floorName(level)}平面図` });
       return { content: [{ type: 'text', text: svg }] };
     },
   },
@@ -353,7 +354,7 @@ export const TOOLS: ToolDef[] = [
       const areas = takeoff(model, { grade, eavesMm: num(args.eaves_mm) ?? ext.roof.eaves, pitch: num(args.pitch) ?? ext.roof.pitch, roofType, solido: ext.accent ? ext.accentRule : 'none' });
       const est = computeEstimate(areas, newChoice(grade, areas));
       const quantities: Record<string, { label: string; value: number; unit: string }> = {};
-      for (const fdef of AREA_FIELDS) quantities[fdef.key] = { label: fdef.label, value: r2(Number(areas[fdef.key]) || 0), unit: fdef.unit };
+      for (const fdef of AREA_FIELDS.filter((d) => d.key !== 'floorB' || (areas.floorB ?? 0) > 0)) quantities[fdef.key] = { label: fdef.label, value: r2(Number(areas[fdef.key]) || 0), unit: fdef.unit };
       const out = {
         grade,
         totals: {

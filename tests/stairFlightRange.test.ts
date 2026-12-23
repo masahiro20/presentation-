@@ -232,4 +232,19 @@ describe('UP・DN の文字だけで「階段」になった、階段よりず�
     const st = f.rooms.find((r) => r.type === 'stairs')!;
     expect(st.area).toBeGreaterThan(5);
   });
+
+  it('段の範囲の中に「階段」と書いてあっても、前のホールは分ける（切り替え __NO_STAIR_HALL_NAMED で元の 1 室）', () => {
+    const page = stairPage(true);
+    page.texts.push(text('階段', 475, 6600, 200));
+    const f = read(page);
+    expect(f.rooms.filter((r) => r.type === 'hall')).toHaveLength(1);
+    expect(f.rooms.find((r) => r.type === 'stairs')!.area).toBeLessThan(2.6);
+    const n = globalThis as { __NO_STAIR_HALL_NAMED?: boolean };
+    n.__NO_STAIR_HALL_NAMED = true;
+    try {
+      expect(read(page).rooms.filter((r) => r.type === 'hall')).toHaveLength(0);
+    } finally {
+      delete n.__NO_STAIR_HALL_NAMED;
+    }
+  });
 });

@@ -16,6 +16,7 @@ import { applyShotPatches, inspectShot, inspectShotCanvas, planShotRepairs, shot
 import { DEFAULT_DESIGN, type DesignOptions } from './styles/presets';
 import { sunPosition, sunDirectionWorld, localDate } from './sun/solar';
 import { finishPhoto } from './scene/photoFinish';
+import { planLookClean } from './scene/planLabels';
 import { exportAr } from './scene/exportAr';
 import { renderStudio } from './scene/studio';
 import { loadHdri } from './scene/hdri';
@@ -180,7 +181,7 @@ w.__renderShot = async (id, W, H, grade) => {
   cv.height = H;
   cv.getContext('2d')!.drawImage(im, 0, 0);
   shotImages[id] = inspectShotCanvas(cv);
-  return finishPhoto(cv, { interior: s.kind === 'interior', tod: s.timeOfDay ?? viewer.design.timeOfDay });
+  return finishPhoto(cv, { interior: s.kind === 'interior', tod: s.timeOfDay ?? viewer.design.timeOfDay, flat: !!s.plan && planLookClean() });
 };
 /**
  * 点検用: 建物の箱の中心を、方位角 az（度。0 = 図面の下側＝+Z から、時計回り）・仰角 el（度）から見た 1 枚。

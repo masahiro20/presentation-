@@ -3,14 +3,17 @@
  *
  *  1. 認識の確からしさ … 読み取りの点数（帖数・面積表・上下階・戸と窓・壁・部屋名）
  *  2. 建築の整合性   … 建築の検証（buildCheck）の重大・要確認
- *  3. 未確定の情報   … 平面図に書かれていないので推定した値（高さ・屋根・窓の高さ・縮尺・方位・階段の段数）
+ *  3. 未確定の情報   … 平面図に書かれていないので推定した値（高さ・屋根・最上階のバルコニーの上・窓の高さ・縮尺・方位・階段の段数）
  *  4. 確認の状況     … 担当者が「確認した」を押した項目
  *
  * 読み取り 95 点でも、階段の踏面 81mm のような重大警告があれば「そのまま提案に使えます」とは出さない。
  * ただし社内の道具なので、編集・出力は止めない（何が未確認かを見せて、担当者が用途に応じて判断する）。
  */
 import type { BuildingModel } from './types';
-import { basementFloors, groundFloorOf, settleBasement } from './basement';
+import { isOpenSkyBalcony } from './balcony';
+import { basementFloors, floorName, groundFloorOf, settleBasement } from './basement';
+import { courtMarked } from './courtyard';
+import { exteriorStepUnknowns } from './exteriorUnknown';
 import { buildCheck, type BuildIssue } from './buildCheck';
 import { readingScore } from '../parser/readingScore';
 
@@ -96,13 +99,21 @@ export function unknownsOf(model: BuildingModel): UnknownItem[] {
   }
   // 地下階: 平面図には地下の階高も、まわりの地面の高さも書かれていない。標準の階高と「車の出入口の側が低い傾斜地」で立ち上げているので、確かめてもらう
   const bsm = basementFloors({ floors });
+  // 立面図の地盤の線から地下の階高を読めていて、その値のまま使っているか
+  const bsmRead = bsm.length === 1 && model.heights?.source === 'elevation' && model.heights.basementHeight != null && model.heights.basementHeight === bsm[0].height;
   if (bsm.length)
     out.push({
       key: 'basement',
       label: '地下の階高・まわりの地盤',
       value: `地下の床 GL${mm(bsm[bsm.length - 1].elevation)}・地下の階高 ${bsm.map((f) => mm(f.height)).join(' / ')}`,
-      basis: model.siteLevels?.terrain ? '地下の階高は標準値。まわりの地面は入力された敷地の高低差に合わせた' : '平面図に地下の高さ・敷地の高低差が無いので、標準の階高と「外に開く側が低い傾斜地」として推定',
-      confidence: 0.5,
+      basis: bsmRead
+        ? model.siteLevels?.terrain
+          ? '地下の階高は立面図の地盤の線（GL より下に描かれた、低い側の地面）から読んだ値。まわりの地面は入力された敷地の高低差に合わせた'
+          : '地下の階高は立面図の地盤の線（GL より下に描かれた、低い側の地面）から読んだ値。まわりの地面の形は「外に開く側が低い傾斜地」として推定'
+        : model.siteLevels?.terrain
+          ? '地下の階高は標準値。まわりの地面は入力された敷地の高低差に合わせた'
+          : '平面図に地下の高さ・敷地の高低差が無いので、標準の階高と「外に開く側が低い傾斜地」として推定',
+      confidence: bsmRead ? 0.7 : 0.5,
       impact: 'high',
       affects: '外観の高さ・地盤と擁壁の形・階段の段数・日照',
       howToFix: '読み込みの「方位・高さ」で地下の階高を入れ、敷地の高低差が分かるときは「接道・敷地」で入力して「確認した」を押す',
@@ -110,6 +121,23 @@ export function unknownsOf(model: BuildingModel): UnknownItem[] {
   const roofFromDrawing = (model.roofPatches ?? []).some((p) => p.source === 'elevation' || !p.source); // 立面図から読んだ塊か、3D の「屋根」の道具で直した塊
   if (!roofFromDrawing && floors.length)
     out.push({ key: 'roof', label: '屋根の形・勾配・軒の出', value: '外観テイストの既定（最上階）＋上の階に接する側が高い下屋', basis: `平面図に屋根が無いので推定（御社の実例は ${HL_HEIGHT_REFERENCE.roof}。どちら側が高いかは図面から決まらない）`, confidence: 0.45, impact: 'high', affects: '外観の第一印象・屋根と外壁の面積（見積）', howToFix: '立面図を足す、または 3D の「屋根」の道具で直して「確認した」を押す' });
+  // 最上階の「バルコニー」: 上に屋根が掛かるか（インナーバルコニー）、空に開いているか（ルーフバルコニー）は、平面図だけでは決まらない。
+  // 屋根の下として立ち上げているので、確かめてもらう。室名に「インナー」「ルーフ」「屋上」とあれば図面で決まっているので出さない
+  const top = floors[floors.length - 1];
+  if (top && top.level >= 2 && !(globalThis as { __NO_TOP_BALCONY_UNKNOWN?: boolean }).__NO_TOP_BALCONY_UNKNOWN) {
+    const assumed = top.rooms.filter((r) => r.type === 'balcony' && r.polygon.length >= 3 && !courtMarked(r) && !/インナー|ルーフ|屋上|スカイ|ROOF/i.test(r.name) && !isOpenSkyBalcony(floors, floors.length - 1, r));
+    if (assumed.length)
+      out.push({
+        key: 'topBalcony',
+        label: '最上階のバルコニーの上（屋根の有無）',
+        value: `${assumed.map((r) => `${floorName(top.level)} ${r.name} ${r.area.toFixed(1)}㎡`).join('・')}: 屋根の下（インナーバルコニー）として立ち上げ`,
+        basis: '平面図では、最上階のバルコニーの上に屋根が掛かるかどうかが決まらない（外壁の線に囲まれているので、大屋根の下と推定）',
+        confidence: 0.5,
+        impact: 'high',
+        affects: '外観（バルコニーの上の屋根）・屋根と軒天の面積（見積）',
+        howToFix: '空に開いたバルコニーなら、方眼で室名を「ルーフバルコニー」に直す。屋根の下で合っていれば「確認した」を押す（室名を「インナーバルコニー」にしても決まります）',
+      });
+  }
   const windows = floors.flatMap((f) => f.openings.filter((o) => o.kind === 'window'));
   if (windows.length) {
     const read = windows.filter((o) => o.heightFrom === 'elevation' || o.heightFrom === '3d').length;
@@ -118,6 +146,42 @@ export function unknownsOf(model: BuildingModel): UnknownItem[] {
   }
   if (rep.northDetected === false)
     out.push({ key: 'north', label: '方位', value: '図面の上を北', basis: '方位記号が見つからなかった', confidence: 0.3, impact: 'mid', affects: '日照・影・外観の光の向き', howToFix: '日照のステップで方位を合わせる' });
+  // 外構: 図面に根拠が無く、標準の外構（道路の向き・敷地の広さ・駐車場の位置）で立ち上げた所。お客様に見せる前に確かめてもらう
+  if (!(globalThis as { __NO_SITE_UNKNOWN?: boolean }).__NO_SITE_UNKNOWN && floors.length) {
+    const site = model.site;
+    const roads = site?.roads ?? [];
+    const guess: string[] = [];
+    const why: string[] = [];
+    if (!roads.length) {
+      guess.push('道路の向き（図面の下側として）');
+      why.push('「道路」「道路境界線」の文字が見つからなかった');
+    } else if (roads.every((r) => r.source === 'inferred' || r.source === 'compass')) {
+      guess.push('道路の向き（玄関・車の向きから推定）');
+      why.push('「道路」「道路境界線」の文字が見つからなかった');
+    }
+    const sides = site ? (['top', 'bottom', 'left', 'right'] as const).filter((k) => site.bounds[k] != null).length : 0;
+    if (sides < 4 && !(site?.polygon && site.polygon.length >= 3)) {
+      guess.push(sides ? `敷地の広さ（${4 - sides} 方が標準の余白）` : '敷地の広さ（標準の余白）');
+      why.push(site?.warning ? '敷地境界線が建物に比べて広すぎた' : '敷地境界線がひと回り読めなかった');
+    }
+    const ground = groundFloorOf({ floors }) ?? floors[0];
+    if (!ground.exterior?.cars.length && !floors.some((f) => f.rooms.some((r) => r.type === 'garage'))) {
+      guess.push('駐車場の位置・台数（標準）');
+      why.push('図面に車の記号が見つからなかった');
+    }
+    if (guess.length)
+      out.push({
+        key: 'exterior',
+        label: '外構（道路・敷地・駐車場）',
+        value: guess.join('・'),
+        basis: [...new Set(why)].join('。'),
+        confidence: 0.5,
+        impact: 'mid',
+        affects: '外観パース・配置の見え方（駐車場とアプローチの向き、庭の広さ）',
+        howToFix: '図面読込の「接道・敷地」で道路の側と敷地の線を直す。車は配置図・1 階平面図に車の記号があればその位置に置かれる',
+      });
+  }
+  out.push(...exteriorStepUnknowns(model));
   const upStairs = floors.flatMap((f) => f.stairs.filter((s) => s.goesUp));
   const noSteps = upStairs.filter((s) => !s.steps && !s.treadPitch);
   if (noSteps.length)

@@ -309,7 +309,7 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
   let pd0 = depthA - 0.3;
   let pd1 = depthB;
   const toWorld = (a: number, d: number, y: number) => (road.x !== 0 ? V(d, y, a) : V(a, y, d));
-  const sw = globalThis as { __NO_OPENING_CLEAR?: boolean; __NO_PLAN_STALLS?: boolean; __PLAN_CARS?: boolean; __NO_APPROACH_ROUTE?: boolean; __NO_SITE_CLIP?: boolean; __NO_STALL_FIT?: boolean; __NO_STALL_DRIVE?: boolean };
+  const sw = globalThis as { __NO_OPENING_CLEAR?: boolean; __NO_PLAN_STALLS?: boolean; __PLAN_CARS?: boolean; __NO_APPROACH_ROUTE?: boolean; __NO_SITE_CLIP?: boolean; __NO_STALL_FIT?: boolean; __NO_STALL_DRIVE?: boolean; __NO_PARK_CLEAR_STEPS?: boolean };
   /** 地面から出入りする開口（玄関・勝手口・掃き出し窓）の前の帯。標準の駐車場・デッキは、ここをふさがない */
   const zones = sw.__NO_OPENING_CLEAR ? [] : groundOpenings(meta);
   /** 四角が、掃き出し窓・勝手口の前（奥行 depth）に掛かる長さの合計 */
@@ -321,9 +321,9 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
       const p0 = toWorld(c - parkW / 2, pd0, 0);
       const p1 = toWorld(c + parkW / 2, pd1, 0);
       const [x0, x1, z0, z1] = [Math.min(p0.x, p1.x), Math.max(p0.x, p1.x), Math.min(p0.z, p1.z), Math.max(p0.z, p1.z)];
-      // 図面の土間・段の上にも停めない
-      const onSteps = (meta.steps ?? []).reduce((t, s) => {
-        const r = rectOfPts(s.poly.map((q) => V(q.x, 0, q.z)));
+      // 図面の土間・段の上にも停めない。高低差のある家では、段を下りた所の踊り場もよける（踊り場の横がすぐ駐車場の掘り込みになる）
+      const landings = terrain && !sw.__NO_PARK_CLEAR_STEPS ? (meta.stepPlan?.feet ?? []).map((q) => mmRect(q.landing)).map((r) => ({ x0: r.x0 - 0.1, x1: r.x1 + 0.1, z0: r.z0 - 0.1, z1: r.z1 + 0.1 })) : [];
+      const onSteps = [...(meta.steps ?? []).map((s) => rectOfPts(s.poly.map((q) => V(q.x, 0, q.z)))), ...landings].reduce((t, r) => {
         const ox = Math.min(x1, r.x1) - Math.max(x0, r.x0);
         const oz = Math.min(z1, r.z1) - Math.max(z0, r.z0);
         return t + (ox > 0.05 && oz > 0.05 ? Math.min(ox, oz) + 0.5 : 0);
@@ -1665,7 +1665,7 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
         approach: fromSteps ? fromSteps.rect : approachRect,
         parking: parkingRect,
         glRects,
-        ...(sp ? { steps: { digs: sp.digs.map((q) => ({ r: mmRect(q.r), y: q.y / 1000 })), landings: sp.feet.map((q) => ({ r: mmRect(q.landing), y: q.y / 1000 })), under: (x: number, z: number) => steps.some((s) => inPoly(x, z, s.poly)) }, approachY: fromSteps?.y ?? 0 } : {}),
+        ...(sp ? { steps: { digs: sp.digs.map((q) => ({ r: mmRect(q.r), y: q.y / 1000 })), landings: sp.feet.map((q) => ({ r: mmRect(q.landing), y: q.y / 1000 })), under: (x: number, z: number) => steps.some((s) => inPoly(x, z, s.poly)), rects: steps.map((s) => rectOfPts(s.poly.map((q) => V(q.x, 0, q.z)))) }, approachY: fromSteps?.y ?? 0 } : {}),
         basement: bsm?.zones(min, max),
       },
       terrainMb,

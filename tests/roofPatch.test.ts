@@ -1,7 +1,7 @@
 // 屋根の塊ごとの手直し（RoofPatch）: 塊の一覧・点からの選択・掛け方の反映
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { buildRoofs, roofMassAt, roofMasses } from '../src/scene/roof';
+import { buildRoofs, pickedRoofMass, roofMassAt, roofMasses, roofPickOf } from '../src/scene/roof';
 import type { MeshBuilder } from '../src/scene/meshBuilder';
 import { exteriorById } from '../src/styles/presets';
 import type { BuildingModel, Floor, Vec2 } from '../src/core/types';
@@ -181,5 +181,43 @@ describe('足した屋根（RoofPatch.rect）', () => {
     const low = buildRoofs(m, style, 'shed');
     expect(low.mb.isEmpty()).toBe(false);
     expect(low.info.maxY).toBeGreaterThanOrEqual(base.maxY - 0.01);
+  });
+});
+
+describe('選んでいる屋根（Delete・手直しの相手）', () => {
+  const flags = globalThis as { __NO_ROOF_PICK_ID?: boolean };
+  afterEach(() => { delete flags.__NO_ROOF_PICK_ID; });
+  /** 図面から読んだ下屋の上に、重ねて屋根を足した */
+  const overlapped = () => {
+    const m = model();
+    m.roofPatches = [
+      { id: 'plan', level: 1, at: { x: 9000, y: 1000 }, loop: rect(6500, -500, 12500, 8500), source: 'plan' },
+      { id: 'mine', level: 1, at: { x: 10000, y: 4000 }, loop: rect(9000, 3000, 11000, 5000) },
+    ];
+    return roofMasses(m, style, 'shed');
+  };
+  it('重ねて足した屋根を選ぶと、下の屋根ではなく足した屋根が選ばれる', () => {
+    const ms = overlapped();
+    expect(pickedRoofMass(ms, { level: 1, at: { x: 10000, y: 4000 }, id: 'mine' })?.patch?.id).toBe('mine');
+    expect(pickedRoofMass(ms, { level: 1, at: { x: 10000, y: 4000 }, id: 'plan' })?.patch?.id).toBe('plan');
+    // 3D でクリックしたとき（点だけ）も、あとから足したほう
+    const hit = roofMassAt(ms, { x: 10000, y: 4000 })!;
+    expect(roofPickOf(hit)).toMatchObject({ level: 1, id: 'mine' });
+    flags.__NO_ROOF_PICK_ID = true;
+    expect(pickedRoofMass(ms, { level: 1, at: { x: 10000, y: 4000 }, id: 'mine' })?.patch?.id).toBe('plan');
+  });
+  it('角を動かして目印の点が升目から外れても、選んだままでいる', () => {
+    const ms = overlapped();
+    const off = { level: 1, at: { x: 11400, y: -4000 }, id: 'mine' };
+    expect(pickedRoofMass(ms, off)?.patch?.id).toBe('mine');
+    flags.__NO_ROOF_PICK_ID = true;
+    expect(pickedRoofMass(ms, off)).toBeNull();
+  });
+  it('自動の塊は点で選ぶ（id は持たない）', () => {
+    const ms = roofMasses(model(), style, 'shed');
+    const low = ms.find((x) => x.level === 1)!;
+    expect(roofPickOf(low)).toEqual({ level: 1, at: low.center });
+    expect(pickedRoofMass(ms, roofPickOf(low))).toBe(low);
+    expect(pickedRoofMass(ms, null)).toBeNull();
   });
 });

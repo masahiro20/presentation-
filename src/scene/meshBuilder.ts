@@ -206,9 +206,10 @@ export class MeshBuilder {
    * 向き付きの直方体。center は底面中心、dir は長手方向（水平）、size = [長さ, 高さ, 奥行]
    * faceKeys: [+n側, -n側, 上, 下, 始端, 終端]
    * lap: ±n の面だけを、始端・終端・下・上へ延ばす長さ（m）。同じ面で隣り合う箱との継ぎ目を重ねて、頂点の合わない継ぎ目から
-   * 裏が 1 画素だけ覗くのを防ぐ（外の寸法・小口・切り口は変わらない）
+   * 裏が 1 画素だけ覗くのを防ぐ（外の寸法・小口・切り口は変わらない）。
+   * lap.trim: 片側（side）の面だけを、始端・終端から短くする長さ（m）。隣の壁の厚みの中に隠れる端に使う
    */
-  box(keys: string | (string | null)[], base: V3, dir: V3, len: number, height: number, depth: number, lap?: { start: number; end: number; bottom: number; top: number }) {
+  box(keys: string | (string | null)[], base: V3, dir: V3, len: number, height: number, depth: number, lap?: { start: number; end: number; bottom: number; top: number; trim?: { side: 1 | -1; start: number; end: number } }) {
     const k = typeof keys === 'string' ? [keys, keys, keys, keys, keys, keys] : [...keys];
     const u = dir.clone().setY(0).normalize();
     const up = new THREE.Vector3(0, 1, 0);
@@ -241,7 +242,11 @@ export class MeshBuilder {
     const end = (key: string): [V3, V3] => grain(key, n, depth, up, height) ?? [n, up];
     // ±n 面の四隅（継ぎ目を重ねるときは、その分だけ延ばす）
     const f = lap
-      ? [-hd, hd].flatMap((t) => [P(-hl - lap.start, -lap.bottom, t), P(hl + lap.end, -lap.bottom, t), P(hl + lap.end, height + lap.top, t), P(-hl - lap.start, height + lap.top, t)])
+      ? ([-1, 1] as const).flatMap((sg) => {
+          const cut = lap.trim?.side === sg ? lap.trim : { start: 0, end: 0 };
+          const [s0, s1, t] = [-hl - lap.start + cut.start, hl + lap.end - cut.end, hd * sg];
+          return [P(s0, -lap.bottom, t), P(s1, -lap.bottom, t), P(s1, height + lap.top, t), P(s0, height + lap.top, t)];
+        })
       : [c[0], c[1], c[5], c[4], c[3], c[2], c[6], c[7]];
     // +n 面
     if (k[0]) this.quad(k[0], f[4], f[5], f[6], f[7], ...side(k[0]));

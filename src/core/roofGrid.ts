@@ -38,6 +38,15 @@ export function patchLoop(p: RoofPatch): Vec2[] | undefined {
 /** この階の手で描いた範囲（足した屋根・屋根なし）。自動の屋根からはこの範囲を除く */
 export const manualLoopsOf = (patches: RoofPatch[] | undefined, level: number): Vec2[][] => (patches ?? []).filter((p) => p.level === level).map(patchLoop).filter((l): l is Vec2[] => !!l);
 
+/** 上の階の外壁とほぼ同じ線とみなす、外形どうしのずれ (mm) */
+const SLIVER = 120;
+function distToSeg(p: Vec2, a: Vec2, b: Vec2): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const u = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(a.x + dx * u - p.x, a.y + dy * u - p.y);
+}
+
 /** 屋根の格子（座標を圧縮した升目）と、この範囲・上の範囲のマスク */
 export interface RoofGrid {
   polys: Vec2[][];
@@ -99,6 +108,20 @@ export function gridOfLoops(polys: Vec2[][], higher: Vec2[][][], exclude: Vec2[]
     for (const fx of [0.2, 0.5, 0.8]) for (const fy of [0.2, 0.5, 0.8]) if (insideLoops({ x: xs[i] + (xs[i + 1] - xs[i]) * fx, y: zs[j] + (zs[j + 1] - zs[j]) * fy }, loops)) n++;
     return n;
   };
+  // 上の階とほとんど同じ線の斜めの外壁の上では、上の階に隠れる升目・上の階の壁のすぐ外の升目に、下の階の屋根を掛けない。
+  // 掛けると、上の階の外壁の途中に下の階の軒先だけが突き出て、横の細い黒い線になる。globalThis.__NO_ROOF_SLIVER = true で元の動き
+  const oldSliver = !!(globalThis as { __NO_ROOF_SLIVER?: boolean }).__NO_ROOF_SLIVER;
+  /** 上の階の範囲の中か、その縁から SLIVER 以内 */
+  const underUpper = (p: Vec2) => higher.some((h) => insideLoops(p, h) || h.some((l) => l.some((a, i) => distToSeg(p, a, l[(i + 1) % l.length]) < SLIVER)));
+  /** 升目の中の、この階に入る点がどれも上の階の下（か、すぐ脇）にある */
+  const hidden = (i: number, j: number) => {
+    for (const fx of [0.2, 0.5, 0.8])
+      for (const fy of [0.2, 0.5, 0.8]) {
+        const p = { x: xs[i] + (xs[i + 1] - xs[i]) * fx, y: zs[j] + (zs[j + 1] - zs[j]) * fy };
+        if (insideLoops(p, polys) && !underUpper(p)) return false;
+      }
+    return true;
+  };
   for (let j = 0; j < nz; j++)
     for (let i = 0; i < nx; i++) {
       const nIn = inside(polys, i, j);
@@ -106,7 +129,7 @@ export function gridOfLoops(polys: Vec2[][], higher: Vec2[][][], exclude: Vec2[]
       // 斜めの辺のバルコニーは升目の半分しか占めないので、外形に入る点の 6 割以上がバルコニーなら、その升目はバルコニー
       const nOpen = open.length && nIn >= 3 ? inside(open, i, j) : 0;
       const inThis = nIn >= 3 && !(exclude.length && inside(exclude, i, j) >= 5) && !(nOpen >= 3 && nOpen >= nIn * 0.6);
-      const inUpper = higher.some((h) => inside(h, i, j) >= 5);
+      const inUpper = higher.some((h) => inside(h, i, j) >= 5) || (!oldSliver && inThis && higher.some((h) => inside(h, i, j) > 0) && hidden(i, j));
       mask[j * nx + i] = inThis && !inUpper ? 1 : 0;
       maskUpper[j * nx + i] = inUpper ? 1 : 0;
     }
@@ -124,7 +147,11 @@ export function gridOfLoops(polys: Vec2[][], higher: Vec2[][][], exclude: Vec2[]
             if (skew.some((e) => {
               const t = (px - e.a.x) * e.ux + (py - e.a.y) * e.uy;
               const d = (px - e.a.x) * e.nx + (py - e.a.y) * e.ny;
-              return t >= -300 && t <= e.L + 300 && d > -150 && d <= 700;
+              if (!(t >= -300 && t <= e.L + 300 && d > -150 && d <= 700)) return false;
+              if (oldSliver) return true;
+              // 辺のすぐ内側が上の階の下なら、ここは軒ではなく上の階の外壁の前
+              const c = Math.max(0, Math.min(e.L, t));
+              return !underUpper({ x: e.a.x + e.ux * c - e.nx * SLIVER, y: e.a.y + e.uy * c - e.ny * SLIVER });
             })) near = true;
           }
         }
@@ -132,6 +159,9 @@ export function gridOfLoops(polys: Vec2[][], higher: Vec2[][][], exclude: Vec2[]
         if ((exclude.length && inside(exclude, i, j) >= 5) || (open.length && inside(open, i, j) >= 3) || higher.some((h) => inside(h, i, j) >= 5)) continue;
         mask[j * nx + i] = 1;
       }
+  // 塊が丸ごと、上の階の下か上の階の外壁のすぐ脇（外形のわずかなずれ）だけなら、下屋ではない
+  if (!oldSliver && higher.length)
+    for (const comp of maskComponents(xs, zs, mask)) if ([...comp.cells].every((c) => hidden(c % nx, Math.floor(c / nx)))) for (const c of comp.cells) mask[c] = 0;
   return { polys, xs, zs, nx, nz, mask, maskUpper };
 }
 

@@ -133,7 +133,7 @@ async function renderStudioOnce(viewer: Viewer, opts: StudioOptions): Promise<{ 
     // （夕景・夜景・スマホは今までどおり: 指定 × 0.75）
     const wallGain = viewer.interiorExposureGain();
     renderer.toneMappingExposure = !opts.interior ? (opts.exposure ?? 1) * 0.95 * viewer.exteriorExposureGain(true) : wallGain > 0 ? wallGain * ((opts.exposure ?? INTERIOR_EXPOSURE) / INTERIOR_EXPOSURE) : (opts.exposure ?? 1) * 0.75;
-    const url = await viewer.capture(W, H, 'image/png');
+    const url = await viewer.capture(W, H, 'image/png', 1, true);
     // 縮小して写真の仕上げ
     const img = new Image();
     img.src = url;

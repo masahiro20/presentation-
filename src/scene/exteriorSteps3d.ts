@@ -50,10 +50,11 @@ export function edgesOf(poly: P2[]): { a: P2; b: P2; n: P2; len: number }[] {
 }
 
 /** 建物の外形・外に立つ壁の中か (m) */
-/** dropNil = 長さの無い壁（形を整えた残り）を数えない。数えると、どの点も「家の中」になって段の側面が抜ける。平地の家の絵を変えないため、高低差のある家だけに使う */
-function houseTest(model: BuildingModel, dropNil = false): (p: P2) => boolean {
+/** 長さの無い壁（形を整えた残り）は数えない。数えると、どの点も「家の中」になって段の側面が抜ける。globalThis.__NO_FLAT_STEP_SIDES = true で、平地の家だけ数える（元の動き） */
+function houseTest(model: BuildingModel, sloped = false): (p: P2) => boolean {
   const f = groundFloorOf(model);
   if (!f) return () => false;
+  const dropNil = sloped || !(globalThis as { __NO_FLAT_STEP_SIDES?: boolean }).__NO_FLAT_STEP_SIDES;
   return (p) => {
     const q = { x: p.x * 1000, y: p.z * 1000 };
     if (f.outline.some((l) => pointInPolygon(q, l))) return true;

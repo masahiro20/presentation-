@@ -7,6 +7,7 @@
  * - 部屋名を置く・変える（用途も選べる）
  * 壁を直すたびに、図面の読み取りと同じ方法で部屋を作り直す。
  */
+import { panelRevealShift, passThrough } from './panelReveal';
 import { POST_KIND_LABEL, OUTDOOR_TYPES, type BuildingModel, type BuiltinVariant, type Floor, type FurnitureItem, type FurnitureKind, type Opening, type Post, type PostKind, type Room, type Vec2, type Wall, FLOOR_OFFSET_PRESETS, VOID_GUARDS, VOID_GUARD_LABEL, type VoidGuard } from '../core/types';
 import { floorName } from '../core/basement';
 import { overhangPoints, suggestOverhangPosts, hasPostNear, OVERHANG_POST_MIN, postLabel } from '../core/posts';
@@ -32,7 +33,7 @@ import { SASH_QUICK_WIDTHS, isStandardSashWidth, nearestSashWidth, sashWidthLabe
 import { siteSize, syncSiteFromPolygon } from '../parser/site';
 import { stairDrawing } from '../core/stairs';
 import { SOFA_SHAPES, LEG_SIDES, WASH_STYLES } from '../scene/furniture';
-import { roofMasses, roofMassAt, patchLoop, type RoofMass } from '../scene/roof';
+import { roofMasses, patchLoop, pickedRoofMass, type RoofMass, type RoofPick } from '../scene/roof';
 import { rectsOutline } from '../core/rects';
 import { interiorPoint, polygonArea } from '../core/geometry';
 import { ROOF_KIND_LABEL, type RoofPatch } from '../core/types';
@@ -150,7 +151,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
   let postSize = 105;
   let postRound = false;
   // 屋根（屋根伏せ図風）: 選んだ塊（階と、その塊の中の点）、点を打って描いている途中の多角形、描いた範囲の角のドラッグ
-  let roofSel: { level: number; at: Vec2 } | null = null;
+  let roofSel: RoofPick | null = null;
   let roofDraw: Vec2[] | null = null;
   /** 描いているのが「屋根なしの範囲」か */
   let roofDrawOmit = false;
@@ -691,6 +692,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
   // 屋根なしの範囲の斜線
   const defs = document.createElementNS(NS, 'defs');
   defs.innerHTML = '<pattern id="pe-hatch" patternUnits="userSpaceOnUse" width="320" height="320" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="320" stroke="#c0392b" stroke-width="36" stroke-opacity="0.3"/></pattern>';
+  passThrough(gPreview);
   svg.append(defs, gGrid, gGhost, gRooms, gStairs, gFurn, gWalls, gOps, gPosts, gLabels, gRoof, gDims, gPreviewStatic, gPreview);
   // 「ここです」の枠（focusAt）。描き直しでは消さず、図面を押したら消す
   const gFocus = document.createElementNS(NS, 'g');
@@ -715,7 +717,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     }
     return roofCache;
   };
-  const selectedRoof = (masses: RoofMass[]): RoofMass | null => (roofSel ? roofMassAt(masses.filter((x) => x.level === roofSel!.level), roofSel.at, 0) : null);
+  const selectedRoof = (masses: RoofMass[]): RoofMass | null => pickedRoofMass(masses, roofSel);
   const roofWhole = () => {
     const ext = exteriorById(state.design.exteriorId);
     return { pitch: state.design.roofPitch ?? ext.roof.pitch, eaves: state.design.eaves ?? ext.roof.eaves };
@@ -756,6 +758,19 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     draw();
   };
   /** 点を打ち終えた: 多角形の屋根（または屋根なしの範囲）をこの階に足す */
+  /** 選んだ屋根が、右に浮くパネルの下に隠れないように図を送る（角のつまみがつかめなくなるので） */
+  const revealRoof = () => {
+    if (!embedded || panel.hidden || getComputedStyle(panel).position !== 'absolute') return;
+    const loop = model.roofPatches?.find((x) => x.id === roofSel?.id)?.loop;
+    if (!loop) return;
+    const v = svg.getBoundingClientRect();
+    const sx = loop.map((q) => v.left + (q.x - vb.x) / mmPerPx());
+    const d = panelRevealShift({ left: Math.min(...sx), right: Math.max(...sx) }, v, panel.getBoundingClientRect());
+    if (d <= 0) return;
+    vb = { ...vb, x: vb.x + d * mmPerPx() };
+    applyVb();
+    draw();
+  };
   const finishRoofDraw = () => {
     const pts = roofDraw ?? [];
     roofDraw = null;
@@ -774,9 +789,10 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     const p: RoofPatch = { id: `R${f.level}-${Date.now().toString(36)}`, level: f.level, at: interiorPoint(loop), loop, ...(roofDrawOmit ? { omit: true } : {}) };
     (model.roofPatches ??= []).push(p);
     roofCache = null;
-    roofSel = { level: f.level, at: { ...p.at } };
+    roofSel = { level: f.level, at: { ...p.at }, id: p.id };
     markChanged();
     draw();
+    revealRoof();
     const area = (Math.abs(polygonArea(loop)) / 1e6).toFixed(1);
     toast(roofDrawOmit ? `${floorName(f.level)}に屋根なしの範囲を描きました（${area} ㎡）。自動の屋根からこの範囲を除きます` : `${floorName(f.level)}に屋根を足しました（${area} ㎡）。右で掛け方・向き・勾配・高さを直せます`, 'ok', 3500);
   };
@@ -812,6 +828,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       g.dataset.level = String(ms.level);
       g.dataset.cx = String(ms.center.x);
       g.dataset.cy = String(ms.center.y);
+      if (ms.manual && ms.patch) g.dataset.patch = ms.patch.id;
       const col = ms.omit ? '#c0392b' : ms.manual ? '#d9822b' : ms.isTop ? '#4f74a0' : '#7d93a8';
       el('path', { d, 'fill-rule': 'evenodd', fill: ms.omit ? '#c0392b' : ms.manual ? '#f0b27a' : ms.isTop ? '#9db6d1' : '#c3d0dc', 'fill-opacity': ms.omit ? 0.08 : on ? 0.5 : 0.3, stroke: on ? '#d9822b' : col, 'stroke-width': (on ? 3 : 1.6) * px, 'stroke-dasharray': ms.manual ? `${9 * px} ${5 * px}` : 'none', 'stroke-linejoin': 'round', cursor: 'pointer' }, g);
       if (ms.omit) el('path', { d, 'fill-rule': 'evenodd', fill: 'url(#pe-hatch)', 'pointer-events': 'none' }, g);
@@ -1816,6 +1833,8 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       const l = W().labels[sel.index];
       if (l) {
         const input = h('input', { type: 'text', value: l.name, onchange: (e: Event) => { pushUndo(); l.name = (e.target as HTMLInputElement).value.trim() || l.name; rebuild(); draw(); } }) as HTMLInputElement;
+        // 選ぶとすぐ名前を打てるように入力欄に入るので、Delete は文字の方に効く。Esc で入力欄を抜ければ（選んだまま）Delete で部屋名ごと消せる
+        input.addEventListener('keydown', (e) => { if (e.key === 'Escape') input.blur(); });
         const room = f.rooms.find((r) => pointInPolygon(l, r.polygon));
         panel.append(
           h('label', { class: 'field' }, h('span', { class: 'field-label' }, '部屋名'), input),
@@ -1864,7 +1883,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
                 h('p', { class: 'hint' }, '1 階の平面図には、この範囲が破線で「上部吹抜」と出ます。'),
               ]
             : []),
-          h('button', { class: 'btn sm block', onclick: () => deleteSel() }, 'この部屋名を消す（Delete）'),
+          h('button', { class: 'btn sm block', title: 'キーで消すときは、Esc で名前の入力欄を抜けてから Delete', onclick: () => deleteSel() }, 'この部屋名を消す（Esc → Delete）'),
         );
         setTimeout(() => input.focus(), 0);
       }
@@ -2339,8 +2358,9 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
             wallStart = null;
           }
         }
-        roofSel = { level: lv, at: { x: +(g.dataset.cx ?? 0), y: +(g.dataset.cy ?? 0) } };
+        roofSel = { level: lv, at: { x: +(g.dataset.cx ?? 0), y: +(g.dataset.cy ?? 0) }, ...(g.dataset.patch ? { id: g.dataset.patch } : {}) };
         draw();
+        revealRoof();
         return;
       }
       // 何も無い所: 点を打って屋根を描き始める

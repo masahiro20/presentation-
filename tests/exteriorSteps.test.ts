@@ -8,10 +8,11 @@ import * as THREE from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
 import { readExteriorSteps, findTilePatches } from '../src/parser/exteriorSteps';
 import { readExteriorFences } from '../src/parser/exteriorFences';
+import { MeshBuilder } from '../src/scene/meshBuilder';
 import { buildBuilding } from '../src/scene/building';
 import { buildFurniture } from '../src/scene/furniture';
 import { buildLandscape, planExteriorOf } from '../src/scene/landscape';
-import { stepSolidsOf } from '../src/scene/exteriorSteps3d';
+import { buildStepSolids, stepSolidsOf } from '../src/scene/exteriorSteps3d';
 import { unknownsOf } from '../src/core/readiness';
 import { exteriorById } from '../src/styles/presets';
 import type { Seg } from '../src/parser/walls';
@@ -20,12 +21,13 @@ import type { BuildingModel, Floor, Opening, Room, SiteData, Vec2, Wall } from '
 const P = (x: number, y: number): Vec2 => ({ x, y });
 const S = (x0: number, y0: number, x1: number, y1: number, fill?: string): Seg => ({ a: P(x0, y0), b: P(x1, y1), width: 0.2, dashed: false, source: fill ? 'fill' : 'stroke', ...(fill ? { color: fill } : {}) });
 const box = (x0: number, y0: number, x1: number, y1: number): Seg[] => [S(x0, y0, x1, y0), S(x1, y0, x1, y1), S(x1, y1, x0, y1), S(x0, y1, x0, y0)];
-const flags = globalThis as { __NO_EXT_STEPS?: boolean; __NO_EXT_FENCES?: boolean; __NO_EXT_STEPS_UNKNOWN?: boolean; __NO_ROOF_CANOPY?: boolean };
+const flags = globalThis as { __NO_EXT_STEPS?: boolean; __NO_EXT_FENCES?: boolean; __NO_EXT_STEPS_UNKNOWN?: boolean; __NO_ROOF_CANOPY?: boolean; __NO_FLAT_STEP_SIDES?: boolean };
 afterEach(() => {
   delete flags.__NO_EXT_STEPS;
   delete flags.__NO_EXT_FENCES;
   delete flags.__NO_EXT_STEPS_UNKNOWN;
   delete flags.__NO_ROOF_CANOPY;
+  delete flags.__NO_FLAT_STEP_SIDES;
 });
 const report = { pages: 1, scaleDenominator: 100, mmPerPt: 0.3528, scaleSource: 'text' as const, wallThicknesses: [], warnings: [], timingsMs: {} };
 const SITE: SiteData = { roads: [{ side: 'top', source: 'manual', widthMm: 4000 }], bounds: { top: -7000, bottom: 11000, left: -3000, right: 11500 } };
@@ -110,6 +112,19 @@ describe('外の土間と段の 3D', () => {
     const y = st.map((s) => s.y).sort((a, b) => b - a);
     expect(y.length).toBeGreaterThanOrEqual(3);
     for (let i = 0; i < y.length; i++) expect(y[i] - (y[i + 1] ?? 0)).toBeLessThanOrEqual(0.211);
+  });
+  it('長さの無い壁が残っている家でも、段の側面が抜けない', () => {
+    const sides = (nil: boolean) => {
+      const m = model(PORCH);
+      if (nil) m.floors[0].walls.push({ id: 'nil', a: P(8000, 6000), b: P(8000, 6000), thickness: 150, exterior: true, outsideSign: 1 });
+      const mb = new MeshBuilder();
+      buildStepSolids(mb, stepSolidsOf(m), m);
+      return (mb as unknown as { buckets: Map<string, { pos: number[] }> }).buckets.get('l.porch')!.pos.length;
+    };
+    const whole = sides(false);
+    expect(sides(true)).toBe(whole);
+    flags.__NO_FLAT_STEP_SIDES = true;
+    expect(sides(true)).toBeLessThan(whole);
   });
   it('アプローチは段を下りた先から道路まで続き、段の上を通らない', () => {
     const l = land(model(PORCH));

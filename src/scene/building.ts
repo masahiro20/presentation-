@@ -759,6 +759,8 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
           ((ext.accentRule === 'upper' && f.level >= 2) ||
             (ext.accentRule === 'lower' && f.level === 1) ||
             (ext.accentRule === 'entrance' && w.exterior && isEntranceColumn(w, entranceRanges))));
+      const ground = groundRunsOverBasement(model, f, w);
+      if (ground) groundRuns.set(w, ground);
       if (!(globalThis as { __NO_CARRY_WALLS?: boolean }).__NO_CARRY_WALLS && carriesUpperFloor(w, upperOutlinesOf(model, f))) carryingWalls.add(w);
       buildWall(mb, f, w, ops, fl, top - (underUpperRoom(model, f, w) ? UNDER_FLOOR : 0), isBasementLevel(f.level) ? BASEMENT_WALL_KEY : accentHere ? 'ext.accent' : 'ext.wall', isTop, spec, accentSides.get(w));
       for (const o of ops) buildOpening(mb, f, w, o, fl, meta, spec, upperOutlinesOf(model, f), drawnRoofsOf(model, f));
@@ -928,6 +930,17 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       if (cur < L - 0.01) out.push([cur, L]);
       return out;
     };
+    // 地下の壁の上に乗る所には、基礎の帯を作らない（地下のコンクリートの壁が、同じ高さまで立っている。重ねるとまだらな帯になる）
+    const under = basementUnder(model, f1);
+    /** splitByGaps のうち、地下に乗らない区間。axis = 壁の芯の側へ寄せる向きと量（m） */
+    const splitBase = (A: THREE.Vector3, B: THREE.Vector3, axis?: { x: number; z: number }): [number, number][] => {
+      const runs = splitByGaps(A, B);
+      if (!under) return runs;
+      const mm = (p: THREE.Vector3) => ({ x: (p.x + (axis?.x ?? 0)) / MM, y: (p.z + (axis?.z ?? 0)) / MM });
+      const off = runsOffBasement(mm(A), mm(B), under);
+      const L = A.distanceTo(B);
+      return runs.flatMap(([a, b]) => off.map(([c, d]): [number, number] => [Math.max(a, c * MM), Math.min(b, d * MM > L - 1e-6 ? L : d * MM)]).filter(([c, d]) => d - c > 0.021));
+    };
     // 外形の外に立つ外壁（中庭・ポーチの囲い、外形の切り欠きに沿う壁）にも基礎を付ける。外形に沿った基礎より
     // わずかに細くし、同じ面が重ならないようにする（外形の基礎がある所では中に隠れる）
     for (const w of f1.walls) {
@@ -938,7 +951,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       if (L < 0.05) continue;
       const dir = new THREE.Vector3().subVectors(B, A).normalize();
       // R 壁の弦: 壁と同じく、円の向きの法線でなめらかにつなぐ（弦ごとの箱だと、基礎が縦の筋の入ったじゃばらに見える）
-      const runs = splitByGaps(A, B);
+      const runs = splitBase(A, B);
       if (isArcChord(w) && runs.length === 1 && runs[0][0] === 0 && runs[0][1] === L) {
         buildArcChord(mb, w, A, B, w.thickness * MM - 0.03, -0.06, f1.elevation * MM - 0.1, 'ext.foundation', 'ext.foundation', 'ext.foundation', w.joinedA ? null : 'ext.foundation', w.joinedB ? null : 'ext.foundation');
         continue;
@@ -954,6 +967,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       }
     }
     for (const j of diagonalJoints(f1.walls, true)) {
+      if (under && overBasement(j.p, under.outline, under.half)) continue;
       mb.cylinder('ext.foundation', V(j.p.x * MM, -0.06, j.p.y * MM), (j.t * MM - 0.03) / 2 - 0.001, f1.elevation * MM - 0.1 + 0.06, 24, false);
     }
     const extT = Math.max(150, ...f1.walls.filter((w) => w.exterior).map((w) => w.thickness)) * MM;
@@ -969,7 +983,9 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
         const A = V(a.x, 0, a.y);
         const B = V(b.x, 0, b.y);
         const dir = new THREE.Vector3().subVectors(B, A).normalize();
-        for (const [s0, s1] of splitByGaps(A, B)) {
+        // n は外向きか内向き（inside のとき内向き）。壁の芯の側へ、帯の出ぶん戻して見る
+        const back = ((inside ? 1 : -1) * (extT / 2 - 0.012)) / (n.length() || 1);
+        for (const [s0, s1] of splitBase(A, B, { x: n.x * back, z: n.z * back })) {
           const p0 = A.clone().addScaledVector(dir, s0);
           const p1 = A.clone().addScaledVector(dir, s1);
           const pa = p0.clone().setY(-0.05);
@@ -2184,8 +2200,57 @@ function buildOverhangSkirt(mb: MeshBuilder, model: BuildingModel, f: Floor, w: 
   }
 }
 
+/** 地下の壁・部屋の上（外形から 20mm まで）か。図面座標 mm。outline は地下の階の外形、half は地下の外壁の半分の厚み */
+function overBasement(p: { x: number; y: number }, outline: Vec2[][], half: number): boolean {
+  if (insideLoops(p, outline)) return true;
+  return outline.some((l) => l.some((a, i) => {
+    const b = l[(i + 1) % l.length];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const u = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(a.x + dx * u - p.x, a.y + dy * u - p.y) < half + 20;
+  }));
+}
+/** 1 階のすぐ下の地下の外形と、地下の外壁の半分の厚み。地下が無ければ null。globalThis.__NO_BASE_OVER_BASEMENT = true で無いことにする（元の動き） */
+function basementUnder(model: BuildingModel, f: Floor): { outline: Vec2[][]; half: number } | null {
+  if (f.level !== 1 || (globalThis as { __NO_BASE_OVER_BASEMENT?: boolean }).__NO_BASE_OVER_BASEMENT) return null;
+  const b = model.floors.find((x) => x.level === 0);
+  const outline = b?.outline.filter((l) => l.length >= 3) ?? [];
+  return b && outline.length ? { outline, half: Math.max(150, ...b.walls.filter((w) => w.exterior).map((w) => w.thickness)) / 2 } : null;
+}
+/** 線分の、地下の上に乗らない区間（始点からの長さ mm）。両端は地下の側へ 20mm 延ばす（継ぎ目を空けない） */
+function runsOffBasement(a: Vec2, b: Vec2, under: { outline: Vec2[][]; half: number }): [number, number][] {
+  const L = Math.hypot(b.x - a.x, b.y - a.y);
+  const n = Math.max(1, Math.ceil(L / 25));
+  const out: [number, number][] = [];
+  let from: number | null = null;
+  for (let k = 0; k <= n; k++) {
+    const t = (k + 0.5) / n;
+    const off = k < n && !overBasement({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }, under.outline, under.half);
+    if (off && from == null) from = (L * k) / n;
+    if (off || from == null) continue;
+    out.push([from < 1 ? 0 : from - 20, k === n ? L : (L * k) / n + 20]);
+    from = null;
+  }
+  return out;
+}
+/**
+ * 地面まで下ろす壁（庭の壁・両側とも屋外の壁）の、地下に乗らない区間。地下に乗る所は、ほかの外壁と同じく地下の壁の天端で止める
+ * （地面まで下ろすと、地下のコンクリートの壁と同じ平面で重なり、まだらな帯になる）。どこも乗らなければ undefined
+ */
+const groundRuns = new WeakMap<Wall, [number, number][]>();
+function groundRunsOverBasement(model: BuildingModel, f: Floor, w: Wall): [number, number][] | undefined {
+  const under = basementUnder(model, f);
+  if (!under) return undefined;
+  const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+  const runs = runsOffBasement(w.a, w.b, under);
+  return runs.length === 1 && runs[0][0] === 0 && runs[0][1] === L ? undefined : runs;
+}
+
 /** 上の階の外形の真下にあって上の階を受ける壁（塀にしない）。壁を作る直前に入れる。globalThis.__NO_CARRY_WALLS = true で元の動き（離れた壁はすべて塀） */
 const carryingWalls = new WeakSet<Wall>();
+/** 外壁の室内側の面を、隣の壁につながる端で短くする長さ（m） */
+const INNER_END_TRIM = 0.02;
 /** 壁の面の継ぎ目を重ねる長さ（m） */
 const SEAM_LAP = 0.0015;
 
@@ -2245,7 +2310,9 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
   const lowest = w.exterior ? 0 : Math.min(0, roomFloorOffsetMm(rPlus), roomFloorOffsetMm(rMinus));
   // 地面に立つ階の、両側とも屋外の壁（庭・中庭に足した壁）は、外壁の印が無くても地面まで下ろす（core/gardenWall.ts）
   const groundOut = groundOutdoorWall(f, w);
-  const bottom = groundOut ? -0.05 : w.exterior && f.level === 1 ? (bothOutdoor ? -0.05 : fl - 0.1) : garageSide ? GARAGE_FLOOR_Y - 0.01 : lowest < 0 ? fl + lowest * MM - 0.01 : fl;
+  const toGround = groundOut || (w.exterior && f.level === 1 && bothOutdoor);
+  const offBasement = toGround ? groundRuns.get(w) : undefined;
+  const bottom = toGround && !offBasement ? -0.05 : w.exterior && f.level === 1 || offBasement ? fl - 0.1 : garageSide ? GARAGE_FLOOR_Y - 0.01 : lowest < 0 ? fl + lowest * MM - 0.01 : fl;
   // 後付け・離れのガレージ、物置の囲い（両側とも家の外）はその建物の高さまで
   const annexTop = bothOutdoor ? Math.max(annexHeight(rPlus) ?? 0, annexHeight(rMinus) ?? 0) : 0;
   // 敷地の塀（家から離れて立つ両側とも屋外の壁）は目隠し塀の高さ 1.8m（建物の高さまで立ち上げると敷地が箱で囲まれて見える）。
@@ -2276,11 +2343,14 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
   // 埋まり、外壁に縦の細い黒い筋になって出る。継ぎ目は面どうしを 1.5mm 重ねて閉じる（頂点の合わない継ぎ目から、暗い裏が点になって覗く）。
   // globalThis.__NO_WALL_SEAMS = true で元の動き
   const oldSeams = !!(globalThis as { __NO_WALL_SEAMS?: boolean }).__NO_WALL_SEAMS;
+  // 外壁の室内側の面は、隣の壁につながる端で 20mm 短くする（隣の壁の厚みの中なので見えない）。壁の長さは隣の壁の外面まで延ばしてあるので、
+  // 端の座標の丸めで、室内の仕上げの縁が隣の外壁の面から 1mm ほど出て、角に点になって見えていた。globalThis.__NO_INNER_END_TRIM = true で元の動き
+  const innerSide: 1 | -1 | 0 = !w.exterior || oldSeams || (globalThis as { __NO_INNER_END_TRIM?: boolean }).__NO_INNER_END_TRIM ? 0 : kPlus !== extKey && kMinus === extKey ? 1 : kMinus !== extKey && kPlus === extKey ? -1 : 0;
   const seg = (s0: number, s1: number, y0: number, y1: number, startCap: string | null, endCap: string | null, infill = false) => {
     if (s1 - s0 < 0.005 || y1 - y0 < 0.005) return;
     const base = A.clone().addScaledVector(dir, (s0 + s1) / 2).setY(y0);
     // 腰壁・垂れ壁は両脇の壁へ、上の階の壁は下の階の壁へ重ねる
-    const lap = oldSeams ? undefined : { start: infill && s0 > 0.005 ? SEAM_LAP : 0, end: infill && s1 < L - 0.005 ? SEAM_LAP : 0, bottom: y0 === bottom && f.elevation > 1500 ? SEAM_LAP : 0, top: 0 };
+    const lap = oldSeams ? undefined : { start: infill && s0 > 0.005 ? SEAM_LAP : 0, end: infill && s1 < L - 0.005 ? SEAM_LAP : 0, bottom: y0 === bottom && f.elevation > 1500 ? SEAM_LAP : 0, top: 0, ...(innerSide && s1 - s0 > 0.06 ? { trim: { side: innerSide, start: w.joinedA && s0 < 0.005 ? INNER_END_TRIM : 0, end: w.joinedB && s1 > L - 0.005 ? INNER_END_TRIM : 0 } } : {}) };
     mb.box([kPlus, kMinus, topKey, spec.windows.interiorReveal === 'plaster' ? 'int.wall' : 'int.wallTop', startCap, endCap], base, dir, s1 - s0, y1 - y0, t, lap);
   };
   /** 開口の脇の小口 1 枚（s = 壁の始点からの位置、face = 小口の向く側。+1 = 終点の側） */
@@ -2291,6 +2361,12 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
     const at = (sg: 1 | -1, y: number) => c.clone().addScaledVector(side, sg).setY(y);
     mb.quad(key, at(1, y0), at(-1, y0), at(-1, y1), at(1, y1), side.clone().normalize(), V(0, 1, 0));
   };
+
+  // 地下から外れた所は、地面まで足す
+  for (const [a, b] of offBasement ?? []) {
+    if (b - a < 60 || fl - 0.1 <= 0) continue;
+    mb.box([kPlus, kMinus, null, null, extKey, extKey], A.clone().addScaledVector(dir, ((a + b) / 2) * MM).setY(-0.05), dir, (b - a) * MM, fl - 0.1 + 0.05, t, { start: 0, end: 0, bottom: 0, top: SEAM_LAP });
+  }
 
   let cursor = 0;
   // 他の壁とつながらない端の小口: 外壁は外装で閉じる（開口の小口と同じ室内の仕上げにすると、外から白い縦の帯に見える）

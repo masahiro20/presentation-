@@ -276,10 +276,32 @@ const sweepPlanEditor = async () => {
       await page.mouse.move(b.x + 40, b.y + 30, { steps: 4 });
       await page.mouse.up();
       await page.waitForTimeout(200);
+      if (label === '柱') {
+        // 柱を置く → 選ぶのをやめる → もう一度クリックして選ぶ → Delete。置く前の下絵がクリックを横取りすると選べない
+        const posts = () => page.evaluate(() => window.__state.model.floors.reduce((k, f) => k + (f.posts?.length ?? 0), 0));
+        const n0 = await posts();
+        const q = await svgPoint(sq[2].x, sq[2].y);
+        await page.mouse.move(q.x, q.y);
+        await page.mouse.click(q.x, q.y);
+        await page.waitForTimeout(200);
+        if ((await posts()) !== n0 + 1) log.push({ step: cur, kind: 'check', msg: '柱を置けなかった' });
+        await page.keyboard.press('Escape');
+        await page.mouse.move(q.x + 60, q.y + 40);
+        await page.mouse.move(q.x, q.y);
+        await page.mouse.click(q.x, q.y);
+        await page.waitForTimeout(200);
+        await page.keyboard.press('Delete');
+        await page.waitForTimeout(200);
+        const n1 = await posts();
+        if (n1 !== n0) log.push({ step: cur, kind: 'check', msg: `柱を選んで Delete しても消えなかった（${n0} → ${n1}）` });
+      }
       if (label === '屋根') {
         // 点を打って四角の屋根を足す → 選ぶ → パネルを触る → Delete で消す → 屋根なしの範囲も描いて消す
         await page.keyboard.press('Escape');
         await page.waitForTimeout(150);
+        // 図面から読んだ屋根（loop を持つ手直し）が元からある家がある: 数ではなく id で、足したものだけを見る
+        const loops = () => page.evaluate(() => (window.__state.model.roofPatches ?? []).filter((p) => p.loop).map((p) => p.id));
+        const had = await loops();
         for (const p of sq) {
           const c = await svgPoint(p.x, p.y);
           await page.mouse.move(c.x, c.y);
@@ -288,8 +310,8 @@ const sweepPlanEditor = async () => {
         }
         await page.keyboard.press('Enter');
         await page.waitForTimeout(400);
-        const added = await page.evaluate(() => (window.__state.model.roofPatches ?? []).filter((p) => p.loop).length);
-        if (!added) log.push({ step: cur, kind: 'check', msg: '点を打った屋根が足されなかった' });
+        const added = (await loops()).filter((id) => !had.includes(id));
+        if (added.length !== 1) log.push({ step: cur, kind: 'check', msg: '点を打った屋根が足されなかった' });
         const mid = await svgPoint((sq[0].x + sq[2].x) / 2, (sq[0].y + sq[2].y) / 2);
         await page.mouse.click(mid.x, mid.y);
         await page.waitForTimeout(300);
@@ -297,16 +319,25 @@ const sweepPlanEditor = async () => {
         if (!/足した屋根/.test(selected)) log.push({ step: cur, kind: 'check', msg: `足した屋根を選べなかった: ${selected.replace(/\s+/g, ' ').slice(0, 80)}` });
         await sweepIn(`${cur}:パネル`, page.locator('.pe-panel'), { skip: /消す|やめる|戻す|描く|足す/ });
         // 角をドラッグ
-        const hnd = page.locator('.pe-roof-handle').first();
+        // 選ぶと右のパネルが縦に伸びて、図の右寄りの角を隠すことがある。隠れた角の上でドラッグすると、
+        // パネルの「選ぶのをやめる」を押してしまうので、いちばん上に出ている角だけをつまむ
+        const hnd = page.locator('.pe-roof-handle');
         if (await hnd.count()) {
-          const bb = await hnd.boundingBox();
-          if (bb) {
-            await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2);
+          const at = await hnd.evaluateAll((els) => {
+            for (const e of els) {
+              const b = e.getBoundingClientRect();
+              const c = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+              if (document.elementFromPoint(c.x, c.y) === e) return c;
+            }
+            return null;
+          });
+          if (at) {
+            await page.mouse.move(at.x, at.y);
             await page.mouse.down();
-            await page.mouse.move(bb.x + bb.width / 2 + 30, bb.y + bb.height / 2 + 25, { steps: 5 });
+            await page.mouse.move(at.x - 30, at.y + 25, { steps: 5 });
             await page.mouse.up();
             await page.waitForTimeout(300);
-          }
+          } else log.push({ step: cur, kind: 'note', msg: '角のつまみがパネルに隠れていて、ドラッグの確認を省いた' });
         } else log.push({ step: cur, kind: 'check', msg: '角のつまみが出ていない' });
         await shot('方眼_屋根.png');
         // 屋根なしの範囲にして戻す
@@ -320,8 +351,11 @@ const sweepPlanEditor = async () => {
         }
         await page.keyboard.press('Delete');
         await page.waitForTimeout(300);
-        const left = await page.evaluate(() => (window.__state.model.roofPatches ?? []).filter((p) => p.loop).length);
+        const now = await loops();
+        const left = now.filter((id) => added.includes(id)).length;
         if (left) log.push({ step: cur, kind: 'check', msg: `Delete で消えなかった（残り ${left}）` });
+        const lost = had.filter((id) => !now.includes(id)).length;
+        if (lost) log.push({ step: cur, kind: 'check', msg: `Delete で、元からあった屋根まで消えた（${lost}）` });
         // Ctrl+Z で戻し、もう一度 Ctrl+Z で足す前へ
         await page.keyboard.press('Control+z');
         await page.waitForTimeout(250);

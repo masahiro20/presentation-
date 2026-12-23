@@ -154,7 +154,7 @@ const sweepIn = async (name, scope, { maxButtons = 120, skip = SKIP } = {}) => {
       log.push({ step: name, kind: 'select-failed', msg: String(e.message).split('\n')[0].slice(0, 120) });
     }
   }
-  log.push({ step: name, kind: 'summary', msg: `buttons ${n}, clicked ${clicked}, selects ${sn}（${Object.entries(left).filter(([, v]) => v.length).map(([k, v]) => `${k} ${v.length}`).join('・') || '全部押した'}）`, skipped: left });
+  log.push({ step: name, kind: 'summary', msg: `buttons ${n}, clicked ${clicked}, selects ${sn}（${Object.entries(left).filter(([, v]) => v.length).map(([k, v]) => `${k} ${v.length}`).join('・') || (n ? '全部押した' : 'ボタンが無い')}）`, skipped: left });
   await page.evaluate(() => document.querySelectorAll('.modal-back').forEach((m) => m.remove()));
 };
 const shot = (file) => page.screenshot({ path: `${out}/${file}`, timeout: 60000 }).catch((e) => log.push({ step: cur, kind: 'screenshot-failed', msg: String(e.message).split('\n')[0].slice(0, 120) }));

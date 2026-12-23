@@ -77,6 +77,7 @@ import { describeAlignShift, judgeFloorAlign, type AlignSide } from './floorAlig
 import { alignEvidenceText, floorAlignRel } from '../core/floorAlign';
 import { readPlanRoofs, type PlanRoof } from './planRoof';
 import { foldAtLanding } from './landingStairs';
+import { readMidFloors } from './midFloors';
 import { readEaveRoofs, type EaveReading } from './eaveLines';
 import { attachDrawnExterior } from './exteriorSteps';
 
@@ -8525,6 +8526,11 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   const ground = floors.find((f) => f.level === 1);
   const gp = ground && planOf.get(ground);
   const eaveRoofs = gp && !gp.scan && !gp.loose ? readEaveRoofs(floors, [...gp.segs, ...(gp.siteSegs ?? [])], originShift, areaTable.build) : null;
+  // 途中の高さの床（中間のホール・スキップフロア）。高さは図の段数で決める（parser/midFloors.ts）
+  readMidFloors(floors, (f) => {
+    const p = planOf.get(f);
+    return p && !p.scan && !p.loose ? p : undefined;
+  }, originShift, warnings);
   // 1 階の平面図に描かれた、外の土間・段・スロープと、建物から離れて立つ塀・門柱
   attachDrawnExterior(floors, (f) => planOf.get(f), site, originShift);
   return { name, floors, northAngleDeg: north, site: site ?? undefined, module: moduleInfo, thicknesses: [...thicknesses].sort((a, b) => a - b), northDetected: northDeg != null, areaTable, floorPages, maskLevels, alignChecks, planRoofs, eaveRoofs };
@@ -8547,6 +8553,7 @@ export function translateFloor(f: Floor, dx: number, dy: number) {
     s.minY += dy;
     s.maxY += dy;
   }
+  for (const m of f.midLevels ?? []) m.polygon = m.polygon.map(tr);
   f.outline = f.outline.map((l) => l.map(tr));
   if (f.planItems) for (const it of f.planItems) { it.x = Math.round(it.x + dx); it.y = Math.round(it.y + dy); }
   if (f.notes) for (const n of f.notes) { n.x = Math.round(n.x + dx); n.y = Math.round(n.y + dy); }

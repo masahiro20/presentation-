@@ -16,6 +16,7 @@
  */
 import type { BuildingModel, Floor, Stair } from './types';
 import { buildCheck } from './buildCheck';
+import { isMidStair } from './midLevels';
 import { effectiveStepCount, stairTreadDepth } from './stairs';
 import { pointInPolygon } from './geometry';
 
@@ -94,7 +95,8 @@ function syncUpper(model: BuildingModel, level: number, old: Stair, next: Stair)
 export function diagnoseStair(model: BuildingModel, level: number, stairId: string): StairDiagnosis | null {
   const f = model.floors.find((x) => x.level === level);
   const s = f?.stairs.find((x) => x.id === stairId);
-  if (!f || !s) return null;
+  // 途中の高さの床につながる階段は、図の段のとおり。範囲・形を試して当てはめ直さない
+  if (!f || !s || isMidStair(s)) return null;
   const issues = stairIssues(model, level, stairId);
   if (!issues.length) return null;
   const before = dims(f, s);

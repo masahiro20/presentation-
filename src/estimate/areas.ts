@@ -2,6 +2,7 @@
  * 積算の「面」シートにあたる数量: 読み込んだ間取り（部屋・外形・開口）と屋根・軒の設定から自動で拾う。
  * 設計士が直せるように、すべての値は上書きできる（areasOverride）。
  */
+import { midTakeoff } from '../core/midGeometry';
 import { excludedFromFloorArea, isSeparateGarage, type BuildingModel, type Floor, type Room, type RoomType, type Vec2 } from '../core/types';
 import { isHoleLoop, pointInPolygon, polygonArea } from '../core/geometry';
 import { isOpenSkyBalcony } from '../core/balcony';
@@ -738,7 +739,8 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
     innerSolidoArea: 0,
     paintWallArea: 0,
     woodCeilArea: 0,
-    handrailLen: 0,
+    // 途中の高さの床（中間のホール・スキップフロア）の縁の手すり。階段の手すりは階段の金額に入っている
+    handrailLen: midTakeoff(model)?.guard ?? 0,
     doorCloth: 0,
     soStyle: 0,
     travelKm: 0,

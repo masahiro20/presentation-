@@ -18,6 +18,7 @@
  */
 import type { BuildingModel, Floor, Room, Stair, Wall } from './types';
 import { pointInPolygon, polygonArea } from './geometry';
+import { isMidStair, stairSpan } from './midLevels';
 import { STAIR_KIND_LABEL, effectiveStair, effectiveStepCount, lFlightWidth, stairFootprint, stairFrame, stairLayout, stairTreadDepth, wrapFlights } from './stairs';
 
 /** 住宅の階段の法規の下限・上限（建築基準法施行令 23 条 1 項ただし書。core/buildCheck.ts の LAW と同じ値） */
@@ -65,6 +66,8 @@ export interface PlannedStair {
   reshaped: boolean;
   /** 図面から読めていた範囲（直す前。上の階の図から立てた階段は、上の階の図の範囲） */
   readRect: { minX: number; minY: number; maxX: number; maxY: number };
+  /** 途中の高さの床に着く・途中の床から出る階段: 下の端・上の端の高さ（level の階の床から mm）。無ければ階の床から上の階の床まで */
+  span?: { from: number; to: number };
 }
 
 export interface StairPlan {
@@ -509,15 +512,22 @@ export function planStairs(model: BuildingModel): StairPlan {
     const bottom = i === 0;
     const top = i + 1 === floors.length - 1;
     // 下の階の図から: 昇る階段。最下階の「降りる階段」は行き先の階が無いので、昇る階段として扱う（同じ位置に昇る階段があれば、そちらだけ）
-    const ups = lo.stairs.filter((s) => s.goesUp);
+    // 途中の高さの床に着く・途中の床から出る階段は、図の段のとおりに立てる（上下階の突き合わせ・成り立つ形への直しはしない）
+    const mids = lo.stairs.filter((s) => s.goesUp && isMidStair(s));
+    for (const s of mids) {
+      const span = stairSpan(s, lo, rise);
+      const d = stairDims(s, span.to - span.from);
+      stairs.push({ level: lo.level, stair: s, source: s, sourceLevel: lo.level, steps: d.steps, tread: d.tread, riser: d.riser, reshaped: false, readRect: rectOf(s), span });
+    }
+    const ups = lo.stairs.filter((s) => s.goesUp && !mids.includes(s));
     const lows: { s: Stair; flipped: boolean }[] = ups.map((s) => ({ s, flipped: false }));
-    const downs: { s: Stair; flipped: boolean }[] = up.stairs.filter((s) => !s.goesUp).map((s) => ({ s, flipped: false }));
+    const downs: { s: Stair; flipped: boolean }[] = up.stairs.filter((s) => !s.goesUp && !isMidStair(s)).map((s) => ({ s, flipped: false }));
     // 行き先の階の無い階段（最下階の「降りる階段」・最上階の「昇る階段」）を、この 2 つの階をつなぐ階段に読み替えるのは、根拠があるときだけ:
     //  (1) 相手の階の同じ位置が階段の場所（階段・階段の区画。上の階なら吹抜も）
     //  (2) この 2 つの階をつなぐ階段が、ほかに 1 本も無い（その階へ行けない家は無い）。候補が 2 本以上なら、範囲の広い 1 本だけ
     // 根拠の無いもの（ロフト・屋上への固定階段、床下・半地下へ降りる階段のことがある）は立てず、そのことを知らせる
     const noEvidence = (globalThis as { __NO_STAIR_FLIP_EVIDENCE?: boolean }).__NO_STAIR_FLIP_EVIDENCE === true;
-    const linked = lows.length + downs.length > 0;
+    const linked = lows.length + downs.length + mids.length > 0;
     const flipLow = bottom ? lo.stairs.filter((s) => !s.goesUp && !ups.some((q) => overlap(q, s) >= 0.2)) : [];
     const flipTop = top ? up.stairs.filter((s) => s.goesUp && !downs.some((q) => overlap(q.s, s) >= 0.2)) : [];
     const lowOk = (s: Stair) => noEvidence || up.stairs.some((q) => overlap(q, s) >= 0.2) || stairSpaceShare(up, s, true) >= 0.5;

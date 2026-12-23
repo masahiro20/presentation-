@@ -16,6 +16,9 @@ import { MeshBuilder, SCALLOP, topClip, type ClipPlane, V } from './meshBuilder'
 import { leafDoorParts } from './doorLeaves3d';
 import { leafOf, subLeafOf } from '../core/doorLeaf';
 import { stairLayout, effectiveStepCount, stairFootprint, stairQuad, tiltPoint } from '../core/stairs';
+import { buildMidFloors } from './midFloors3d';
+import { midHoles } from '../core/midGeometry';
+import { midLevelsOf } from '../core/midLevels';
 import { planStairs, stairOverRooms, wallsUnderStair, type PlannedStair, type StairPlan } from '../core/stairPlan';
 import { isArcChord, sameArc, withSmoothArcWalls } from '../core/arcWalls';
 import { arcGuardMates, cleanGuards, isGuardNub, uncoveredSpans } from '../core/guardRuns';
@@ -397,6 +400,8 @@ export function stairVoidsFor(model: BuildingModel, f: Floor, skipCurved = false
   // 階段の無い所まで床が抜けたり、立てていない階段の穴だけがあいたりしていた
   if (below) for (const p of stairPlanOf(model).stairs) if (p.level === below.level && !p.stair.tilt) out.push(...stairFootprint(p.stair));
   if (!skipCurved) for (const s of tiltedStairsUnder(model, f)) out.push(...voidRects(stairQuad(s)));
+  // 下の階の途中の高さの床の上（core/midLevels.ts）
+  out.push(...midHoles(model, f));
   // 吹抜: 形どおりに抜く（L 字・角の丸い吹抜を外接の四角で抜くと、吹抜の脇の廊下の床と、その下の天井まで欠ける。林様邸 2 階）
   for (const r of f.rooms) if (r.type === 'void' && !(skipCurved && isCurvedVoid(r))) out.push(...voidRects(r.polygon));
   return out;
@@ -775,7 +780,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       if (!isBasementLevel(f.level)) buildOverhangSkirt(mb, model, f, w, fl, accentHere ? 'ext.accent' : 'ext.wall');
     }
     // 吹抜の縁（壁の無い所）の落下防止
-    buildVoidGuardsOnOpenEdges(mb, f, fl, spec, f.level < 2 ? [] : stairVoidsFor(model, f));
+    buildVoidGuardsOnOpenEdges(mb, f, fl, spec, f.level < 2 ? [] : stairVoidsFor(model, f), midHoles(model, f));
     flushGuards(mb);
     // 手で足した庇
     buildCanopies(mb, model, f, fl);
@@ -889,7 +894,9 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
     // 行き先の階の無い「昇る階段」も）。踏面の取れない読み取りは、成り立つ形に直した形で立つ
     for (const planned of upper ? stairPlanOf(model).stairs.filter((p) => p.level === f.level) : []) {
       const s = planned.stair;
-      const build = (at: Floor) => buildStairs(mb, s, fl, upper!.elevation * MM, at, opts.stairBuild, { glow: spec.indirectLighting, stringer: opts.stairStringer });
+      // 途中の高さの床に着く・途中の床から出る階段は、その高さから・その高さまで（まわりの壁は、途中の床から上は上の階の壁）
+      const sp = planned.span;
+      const build = (at: Floor) => buildStairs(mb, s, sp ? fl + sp.from * MM : fl, sp ? fl + sp.to * MM : upper!.elevation * MM, sp?.from ? upper! : at, opts.stairBuild, { glow: spec.indirectLighting, stringer: opts.stairStringer });
       if (s.tilt) {
         // 斜めに振れた階段: まわりの壁・部屋を、傾きを戻した位置に置いた階で組み、できた形を傾きの分だけ回す
         mb.turned((s.tilt * Math.PI) / 180, ((s.minX + s.maxX) / 2) * MM, ((s.minY + s.maxY) / 2) * MM, () => build(untilted(f, s)));
@@ -906,6 +913,10 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
         const host = f.rooms.filter((r) => r.type !== 'stairs' && !isDomaRoom(r) && pointInPolygon(c, r.polygon))[0] ?? f.rooms.find((r) => MAIN_CEILING_ROOMS.has(r.type));
         mb.aabb(host ? floorKeyFor(host) : 'int.floor', V(s.minX * MM + 0.03, fl - 0.02, s.minY * MM + 0.03), V(s.maxX * MM - 0.03, fl - 0.003, s.maxY * MM - 0.03));
       }
+    }
+    if (midLevelsOf(f).length) {
+      const hall = upper?.rooms.find((q) => q.type === 'hall');
+      buildMidFloors(mb, model, f, { floorKey: hall ? floorKeyFor(hall) : 'int.floor', guard: (pts, y) => buildGuardPath(mb, 'steel', pts, y) });
     }
   }
 
@@ -1769,7 +1780,7 @@ export function guardKindOf(r: Room | null | undefined, spec: BuilderSpec): Void
  * 壁の無い吹抜の縁（図面で手すりの細い線だけ、または何も描かれていない縁）にも仕様の落下防止を付ける。
  * 吹抜の多角形の辺ごとに、壁が沿っていなければ、外側（部屋側）に向けて手すり／腰壁／ガラス／壁を作る
  */
-function buildVoidGuardsOnOpenEdges(mb: MeshBuilder, f: Floor, fl: number, spec: BuilderSpec, openings: Rect[]) {
+function buildVoidGuardsOnOpenEdges(mb: MeshBuilder, f: Floor, fl: number, spec: BuilderSpec, openings: Rect[], mids: Rect[] = []) {
   if (f.level < 2) return;
   const distToSeg = (p: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }) => {
     const dx = b.x - a.x;
@@ -1812,6 +1823,8 @@ function buildVoidGuardsOnOpenEdges(mb: MeshBuilder, f: Floor, fl: number, spec:
       const c = at((s0 + s1) / 2);
       const other = roomAt(f, c.x + nx * 200, c.y + ny * 200);
       if (!other || other.type === 'void' || outdoorRoom(other)) continue;
+      // 縁の外が、途中の高さの床から昇ってくる階段（この階の床は無い）
+      if (mids.some((h) => c.x + nx * 200 > h.minX && c.x + nx * 200 < h.maxX && c.y + ny * 200 > h.minY && c.y + ny * 200 < h.maxY)) continue;
       if (hasWall && (other.type === 'stairs' || openings.some((h) => c.x + nx * 200 > h.minX && c.x + nx * 200 < h.maxX && c.y + ny * 200 > h.minY && c.y + ny * 200 < h.maxY))) continue;
       const A = V(at(s0).x * MM, 0, at(s0).y * MM);
       const B = V(at(s1).x * MM, 0, at(s1).y * MM);
@@ -3940,7 +3953,13 @@ function stairRunDetails(mb: MeshBuilder, lay: ReturnType<typeof stairLayout>, r
       geo.dispose();
     };
     // 壁付けの手すり: 手すりの付く開いた側が無い列に、壁の側へ 1 本（段鼻の線から 800。壁から 50 離す）
-    const railSide = rail !== 'none' && !sides.some((sd) => sd.open) ? sides.find((sd) => sd.wall) : undefined;
+    // 上を、この階段の先の列が通る側には付けない（昇り始めの列が 2 列ぶんの幅の折り返しで、手すりが戻る列の踏板を突き抜ける）
+    const underFlight = (sg: number) =>
+      run.some((p) => {
+        const e = center(p).addScaledVector(perp, sg * (treadW / 2 - 0.1));
+        return lay.pieces.some((o) => o.i > b.i && o.kind === 'tread' && e.x / MM > o.minX && e.x / MM < o.maxX && e.z / MM > o.minY && e.z / MM < o.maxY);
+      });
+    const railSide = rail !== 'none' && !sides.some((sd) => sd.open) ? (sides.find((sd) => sd.wall && !underFlight(sd.sg)) ?? sides.find((sd) => sd.wall)) : undefined;
     if (railSide) {
       const wood = rail === 'wood' || rail === 'wall';
       const key = wood ? 'f.wood' : metal;

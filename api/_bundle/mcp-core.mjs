@@ -38446,6 +38446,105 @@ function studyWithChairs(rooms, cands) {
 	return n;
 }
 //#endregion
+//#region src/parser/regionCut.ts
+/**
+* 区画を線で 2 つに分けられるかの判定（assemble.ts の splitMergedRegions が使う）。
+*
+* 区切りの候補の線は、大きな家で 1 区画に千本を超える。以前は 1 本ごとに区画の全部のセルを塗り広げていたので、
+* 方眼で 1 か所直すたびに、階の作り直しに 6〜8 秒掛かっていた（チケット 53）。
+* 分かれない線は、「A から B への通り道のうち、線に掛からない物が 1 本でも見つかっている」ことで、塗り広げずに分かる。
+* 通り道は塗り広げて B に届いたときに覚える。答え（分かれるか・A 側のセルの数・A 側に入るセル）は前とまったく同じ。
+* globalThis.__NO_REGION_CUT = true で、毎回塗り広げる（元の動き。答えは同じ）。
+*/
+var regionCutOff = () => !!globalThis.__NO_REGION_CUT;
+/** 覚えておく通り道の数（1 セル 32 ビットに、通り道ごとに 1 ビット） */
+var MAX_ROUTES = 32;
+var RegionCut = class RegionCut {
+	w;
+	/** 塗り広げた回数（テスト用。時間でなく回数で確かめる） */
+	static floods = 0;
+	labels = [];
+	label = 0;
+	start = 0;
+	goal = 0;
+	gen = 0;
+	/** そのセルを塗った回（gen と同じなら、今回塗った） */
+	seen;
+	blocked;
+	from;
+	queue;
+	/** そのセルを通る通り道（ビット） */
+	routeAt;
+	routes = 0;
+	constructor(w, h) {
+		this.w = w;
+		const n = w * h;
+		this.seen = new Int32Array(n);
+		this.blocked = new Int32Array(n);
+		this.from = new Int32Array(n);
+		this.queue = new Int32Array(n);
+		this.routeAt = new Uint32Array(n);
+	}
+	/** 区画 label の中の 2 点（start = A、goal = B）について調べ始める */
+	begin(labels, label, start, goal) {
+		this.labels = labels;
+		this.label = label;
+		this.start = start;
+		this.goal = goal;
+		this.routeAt.fill(0);
+		this.routes = 0;
+	}
+	/** cells を壁にしたとき、A の側に残るセルの数。B と分かれない・線が A か B の上に乗るときは null */
+	sideOf(cells) {
+		let hit = 0;
+		for (const c of cells) {
+			if (c === this.start || c === this.goal) return null;
+			hit |= this.routeAt[c];
+		}
+		const all = this.routes >= 32 ? 4294967295 : 2 ** this.routes - 1;
+		if ((~hit & all) !== 0 && !regionCutOff()) return null;
+		return this.flood(cells);
+	}
+	/** 直前の sideOf で、A の側に入ったセルか */
+	inSide(i) {
+		return this.seen[i] === this.gen;
+	}
+	flood(cells) {
+		RegionCut.floods++;
+		const g = ++this.gen;
+		const { labels, label, w, seen, blocked, from, queue, goal } = this;
+		const n = seen.length;
+		for (const c of cells) blocked[c] = g;
+		let head = 0;
+		let tail = 0;
+		queue[tail++] = this.start;
+		seen[this.start] = g;
+		from[this.start] = -1;
+		while (head < tail) {
+			const i = queue[head++];
+			if (i === goal) {
+				this.remember();
+				return null;
+			}
+			const x = i % w;
+			for (let d = 0; d < 4; d++) {
+				const j = d === 0 ? x > 0 ? i - 1 : -1 : d === 1 ? x < w - 1 ? i + 1 : -1 : d === 2 ? i - w : i + w;
+				if (j < 0 || j >= n || seen[j] === g || labels[j] !== label || blocked[j] === g) continue;
+				seen[j] = g;
+				from[j] = i;
+				queue[tail++] = j;
+			}
+		}
+		return tail;
+	}
+	/** いま B に届いた通り道を覚える */
+	remember() {
+		if (this.routes >= MAX_ROUTES) return;
+		const bit = 2 ** this.routes++;
+		for (let i = this.goal; i >= 0; i = this.from[i]) this.routeAt[i] |= bit;
+	}
+};
+//#endregion
 //#region src/parser/stairBands.ts
 var PASS = [
 	"hall",
@@ -43626,6 +43725,7 @@ function splitMergedRegions(grid, plan) {
 		tatami: void 0
 	}));
 	if (names.length < 2) return false;
+	const cut = new RegionCut(grid.w, grid.h);
 	for (const t of plan.texts) {
 		const area = parseAreaLabel(t.str);
 		const tatami = area?.tatami ?? (area?.m2 ? area.m2 / 1.62 : void 0);
@@ -43794,6 +43894,9 @@ function splitMergedRegions(grid, plan) {
 			const total = sizes[l] ?? 0;
 			const A = distinct[0];
 			for (const B of distinct.slice(1)) {
+				const [ax, ay] = grid.cellOf(A);
+				const [bx, by] = grid.cellOf(B);
+				cut.begin(labels, l, ay * grid.w + ax, by * grid.w + bx);
 				const strict = mustSeparate(A.type, B.type);
 				for (const pass of [0, 1]) {
 					for (const cd of candCells) {
@@ -43803,43 +43906,16 @@ function splitMergedRegions(grid, plan) {
 							if (cd.maxPiece > (strict ? 2730 : 2e3) || cd.L > 6e3) continue;
 						} else if (cd.L > 2e3 && !strict) continue;
 						const cells = cd.cells;
-						const blocked = new Set(cells);
-						const [ax, ay] = grid.cellOf(A);
-						const [bx, by] = grid.cellOf(B);
-						const start = ay * grid.w + ax;
-						const goal = by * grid.w + bx;
-						if (blocked.has(start) || blocked.has(goal)) continue;
-						const seen = new Uint8Array(labels.length);
-						const q = [start];
-						seen[start] = 1;
-						let reached = false;
-						let count = 0;
-						while (q.length) {
-							const i = q.pop();
-							count++;
-							if (i === goal) {
-								reached = true;
-								break;
-							}
-							const x = i % grid.w;
-							for (const j of [
-								x > 0 ? i - 1 : -1,
-								x < grid.w - 1 ? i + 1 : -1,
-								i - grid.w,
-								i + grid.w
-							]) {
-								if (j < 0 || j >= labels.length || seen[j] || labels[j] !== l || blocked.has(j)) continue;
-								seen[j] = 1;
-								q.push(j);
-							}
-						}
-						if (reached) continue;
+						const base = combo ? Math.round(cd.L / 300) * 300 * 10 : cd.L;
+						if (best && base >= best.score && !regionCutOff()) continue;
+						const count = cut.sideOf(cells);
+						if (count == null) continue;
 						const area = count * grid.res * grid.res / 1e6;
 						if (area < .6) continue;
-						let score = combo ? Math.round(cd.L / 300) * 300 * 10 : cd.L;
+						let score = base;
 						const sideA = ns.filter((n) => {
 							const [x, y] = grid.cellOf(n);
-							return seen[y * grid.w + x] === 1;
+							return cut.inSide(y * grid.w + x);
 						});
 						const sideB = ns.filter((n) => !sideA.includes(n));
 						const otherArea = (total - count - cells.length) * grid.res * grid.res / 1e6;
@@ -54072,7 +54148,7 @@ var MeshBuilder = class {
 			geo.dispose();
 			return;
 		}
-		const g = geo.toNonIndexed().applyMatrix4(m);
+		const g = (geo.index ? geo.toNonIndexed() : geo).applyMatrix4(m);
 		geo.dispose();
 		const pos = g.getAttribute("position");
 		const nor = g.getAttribute("normal");
@@ -54335,6 +54411,25 @@ function autoAxes(n) {
 	if (Math.abs(n.y) > .7) return [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1)];
 	return [new THREE.Vector3(-n.z, 0, n.x).normalize(), new THREE.Vector3(0, 1, 0)];
 }
+/** 形を作らない MeshBuilder。家具の置き場所だけが要るとき（方眼・カット選び）に使う */
+var NoMesh = class extends MeshBuilder {
+	tri() {}
+	quad() {}
+	quadN() {}
+	polygon() {}
+	box() {}
+	aabb() {}
+	cylinder() {}
+	sphere() {}
+	addGeometry() {}
+	roundedBox() {}
+	cushion() {}
+	drape() {}
+	tube() {}
+	tubePath() {}
+	glowPlane() {}
+	card() {}
+};
 var V = (x, y, z) => new THREE.Vector3(x, y, z);
 /**
 * ダウンライトの光の形（スカラップ）の絵の範囲: 器具から壁までの距離 a を 1 として、横は ±u、下は z まで。
@@ -61402,7 +61497,7 @@ var modelsAvailable = typeof document !== "undefined";
 function buildFurniture(model, opts = {}) {
 	model = openCourtyards(model);
 	const potPlan = opts.cut ? opts.potRoom !== void 0 ? opts.potRoom : buildFurniture(model).potRoom : void 0;
-	const mb = new MeshBuilder();
+	const mb = opts.itemsOnly && !globalThis.__NO_ITEMS_ONLY ? new NoMesh() : new MeshBuilder();
 	mb.clip = opts.clip ?? (opts.cut ? topClip(opts.cut.y) : null);
 	mb.capSelf = !!mb.clip && Math.abs(mb.clip.n.y) < .5 && !globalThis.__NO_SECTION_FURN_CAP;
 	itemSeq = 0;

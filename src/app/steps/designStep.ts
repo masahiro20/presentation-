@@ -61,6 +61,7 @@ let stopThumbs: (() => void) | null = null;
 
 export const designStep: Step = {
   id: 'design',
+  usesShots: true,
   label: '外観・内観パース',
   short: 'パース',
   needsModel: true,

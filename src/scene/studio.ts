@@ -115,7 +115,7 @@ async function renderStudioOnce(viewer: Viewer, opts: StudioOptions): Promise<{ 
       scene.add(skyMesh);
       scene.background = null;
     }
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     viewer.sun.shadow.radius = 5;
     viewer.invalidate(); // 影の描き直し（描く直前に needsUpdate が立つ）
     // 室内の照明: 内観はもちろん、夜景の外観も点ける（窓の明かりが夜景の主役）

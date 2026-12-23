@@ -557,7 +557,7 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
           }
         }
       }
-      // 車の量塊は、既定では置かない（globalThis.__PLAN_CARS = true で置く）。箱を組んだ形では、玄関の前に置くと建物より目に付き、
+      // 車（planCar3d.ts）は、既定では置かない（globalThis.__PLAN_CARS = true で置く）。玄関の前に 2〜4 台並ぶと、戸と段が車に隠れて、
       // お客様の絵として良くならなかった（前後の絵を並べて確かめた）。駐車の位置は、区画と目地・乗り入れの土間で伝える。
       // 高低差のある敷地・地形を作る邸では、旗を立てても置かない（地面の高さが場所ごとに違い、浮く・埋まる）
       if (sw.__PLAN_CARS && !hasDiff && !terrain) {

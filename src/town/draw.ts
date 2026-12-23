@@ -7,10 +7,13 @@ import { buildPlanCar, PLAN_CAR_KEY } from '../scene/planCar3d';
 import { MeshBuilder } from '../scene/meshBuilder';
 import { leafCardTexture } from '../styles/textures';
 import { boundRect, clamp, hashSeed, rectPoint, rng, ringSigned, inRing } from './geom';
-import { hexRgb, shade, type Box, type HouseLook, type RoofPiece } from './house';
-import { readPhoto } from './photoRead';
+import { hexRgb, shade, type Box, type HouseLook, type Pent, type RoofPiece } from './house';
+import { blankPhoto, readPhoto } from './photoRead';
+import type { Patch } from './lots';
 import type { TownPlan } from './plan';
-import { FIELD_SPAN, blockMaterial, farGroundMaterial, glassMaterial, groundMaterial, guardedDepthMaterial, leafMaterial, paintMaterial, roofMaterial, siteGuard, wallMaterial, type GroundTextures, type SiteGuard } from './shade';
+import { FIELD_SPAN, blockMaterial, farGroundMaterial, glassMaterial, groundMaterial, guardedDepthMaterial, leafMaterial, paintMaterial, roofMaterial, siteGuard, type GroundTextures, type SiteGuard } from './shade';
+import { wallSkin, yardSkin } from './surfaces';
+import type { Ridge } from './fields';
 import type { EN, Photo, TownInput } from './types';
 
 type P3 = [number, number, number];
@@ -306,7 +309,7 @@ function emitHouse(bufs: Bufs, h: HouseLook) {
     const H = top - h.baseY;
     let s = 0;
     const split = h.wallLow ? h.baseY + h.floorH : null;
-    h.ring.forEach((a, i) => {
+    if (!h.open) h.ring.forEach((a, i) => {
       const b = h.ring[(i + 1) % h.ring.length];
       const L = Math.hypot(b.e - a.e, b.n - a.n);
       const quad = (y0: number, y1: number, c: P3) =>
@@ -317,12 +320,15 @@ function emitHouse(bufs: Bufs, h: HouseLook) {
       } else quad(h.bottomY, top, wall);
       s += L;
     });
-    if (h.roofs.length) for (const r of h.roofs) emitRoof(bufs, h, r);
+    if (h.open) canopyRoof(bufs, h, seed);
+    else if (h.roofs.length) for (const r of h.roofs) emitRoof(bufs, h, r);
     else flatRoof(bufs, h, seed);
+    for (const p of h.pents) emitPent(bufs, h, p);
+    if (h.solar) emitSolar(bufs, h);
   }
   for (const b of h.boxes) {
     const thin = /window|door|downpipe|band/.test(b.part);
-    emitBox(b.part === 'porch' ? bufs.block : thin ? bufs.trim : bufs.paint, b, b.part === 'balcony' || b.part === 'canopy' || b.part === 'hood', thin || b.part === 'shutter');
+    emitBox(b.part === 'porch' ? bufs.block : thin ? bufs.trim : bufs.paint, b, h.floors < 12 && (b.part === 'balcony' || b.part === 'canopy') || b.part === 'hood', thin || b.part === 'shutter');
   }
   for (const p of h.panes) {
     const half = p.w / 2;
@@ -332,6 +338,55 @@ function emitHouse(bufs: Bufs, h: HouseLook) {
     const c: P3 = [0.028 + k * 0.42, 0.034 + k * 0.42, 0.04 + k * 0.4];
     bufs.glass.poly([W(a, p.y), W(b, p.y), W(b, p.y + p.h), W(a, p.y + p.h)], c, [[0, 0], [p.w, 0], [p.w, p.h], [0, p.h]]);
   }
+}
+
+/** 壁の無い屋根: 薄い板 */
+function canopyRoof(bufs: Bufs, h: HouseLook, seed: number) {
+  const y = h.wallTopY;
+  const tri = THREE.ShapeUtils.triangulateShape(h.ring.map((p) => new THREE.Vector2(p.e, p.n)), []);
+  const rc = lin(h.roofColor);
+  const under = lin(shade(h.roofColor, 0.8));
+  for (const t of tri) {
+    const p = t.map((k) => h.ring[k]);
+    bufs.roof.poly(p.map((q) => W(q, y)), rc, p.map((q) => [q.e, q.n] as [number, number]), [2, seed], [0, 1, 0]);
+    bufs.paint.poly([...p].reverse().map((q) => W(q, y - 0.12)), under, null, undefined, [0, -1, 0]);
+  }
+  const edge = lin('#b9bbb9');
+  h.ring.forEach((a, i) => {
+    const b = h.ring[(i + 1) % h.ring.length];
+    bufs.paint.poly([W(a, y - 0.12), W(b, y - 0.12), W(b, y), W(a, y)], edge, null);
+  });
+}
+
+/** 下屋: 壁から下がる 1 面の屋根と、両脇の小さな三角 */
+function emitPent(bufs: Bufs, h: HouseLook, p: Pent) {
+  const o = { e: p.u.n, n: -p.u.e };
+  const at = (s: number, d: number, y: number): P3 => W({ e: p.a.e + p.u.e * s + o.e * d, n: p.a.n + p.u.n * s + o.n * d }, y);
+  const q = [at(-0.12, p.out, p.y - p.drop), at(p.L + 0.12, p.out, p.y - p.drop), at(p.L + 0.12, 0, p.y), at(-0.12, 0, p.y)];
+  const edge = lin(h.roofStyle === 0 ? '#8f8272' : '#5b5a58');
+  roofPlane(bufs, q, [true, true, false, true], h, lin(h.roofColor), edge, new THREE.Vector3(p.u.e, 0, -p.u.n));
+  beam(bufs.paint, [q[0][0], q[0][1] - 0.1, q[0][2]], [q[1][0], q[1][1] - 0.1, q[1][2]], 0.1, 0.09, lin(h.roofStyle === 0 ? '#7a6a58' : '#4f4e4d'));
+}
+
+/** 太陽光パネル: 主な屋根の面に沿わせた、約 1 × 1.6 m の板の並び（場所と大きさは写真から） */
+function emitSolar(bufs: Bufs, h: HouseLook) {
+  const r = h.roofs.reduce((p, q) => (q.rect.long * q.rect.short > p.rect.long * p.rect.short ? q : p));
+  const s = h.solar!;
+  const b = r.rect.short / 2;
+  const k = (r.ridgeY - r.eaveY) / b;
+  const y = (t: number) => r.eaveY + k * (b - Math.abs(t)) + 0.15;
+  const nu = Math.max(1, Math.round((s.s1 - s.s0) / 1.6));
+  const nv = Math.max(1, Math.round((s.t1 - s.t0) / 0.98));
+  const c: P3 = [0.012, 0.017, 0.032];
+  const frame = lin('#9aa0a6');
+  const quad = (s0: number, s1: number, t0: number, t1: number, up: number): P3[] => {
+    const q: P3[] = [[s0, t0], [s1, t0], [s1, t1], [s0, t1]].map(([a, t]) => W(rectPoint(r.rect, a, t), y(t) + up));
+    return normalOf(q[0], q[1], q[2])[1] < 0 ? q.reverse() : q;
+  };
+  bufs.paint.poly(quad(s.s0 - 0.03, s.s1 + 0.03, s.t0 - 0.03, s.t1 + 0.03, 0), frame, null);
+  const du = (s.s1 - s.s0) / nu;
+  const dv = (s.t1 - s.t0) / nv;
+  for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) bufs.glass.poly(quad(s.s0 + i * du + 0.02, s.s0 + (i + 1) * du - 0.02, s.t0 + j * dv + 0.02, s.t0 + (j + 1) * dv - 0.02, 0.02), c, null);
 }
 
 /** 陸屋根: 屋上の面と、まわりの立ち上がり（影の計算の高さを越えないよう、内側を下げる） */
@@ -355,6 +410,74 @@ function flatRoof(bufs: Bufs, h: HouseLook, seed: number) {
     const c = { e: (a.e + b.e) / 2 - u.n * 0.1, n: (a.n + b.n) / 2 + u.e * 0.1 };
     emitBox(bufs.paint, { c, y: y - 0.02, u, lx: L, ly: h.parapet + 0.03, lz: 0.24, color: cap });
   });
+}
+
+const KIND_SEED = (p: EN) => (hashSeed(`${p.e.toFixed(1)},${p.n.toFixed(1)}`) % 997) / 997;
+
+/** 敷物 1 枚: 平らな段の上なら 1 枚、地面の上なら 1.6 m ごとに分けて沿わせる */
+function emitPatch(buf: Buf, p: Patch, groundY: (e: number, n: number) => number) {
+  const [a, b, c, d] = p.pts;
+  const lift = 0.012 + p.z * 0.005;
+  const col = lin(p.color);
+  const ex = [p.kind, KIND_SEED(a), 0];
+  const Lu = Math.hypot(b.e - a.e, b.n - a.n);
+  const Lv = Math.hypot(d.e - a.e, d.n - a.n);
+  const u = { e: (b.e - a.e) / (Lu || 1), n: (b.n - a.n) / (Lu || 1) };
+  let nu = 1;
+  let nv = 1;
+  if (p.y == null) {
+    // 平らなら 1 枚。地面がうねる所だけ細かく分ける（めり込んで縁がぎざぎざに見えないように）
+    const ga = groundY(a.e, a.n);
+    const gb = groundY(b.e, b.n);
+    const gc = groundY(c.e, c.n);
+    const gd = groundY(d.e, d.n);
+    let off = 0;
+    for (const s of [0, 0.25, 0.5, 0.75, 1]) for (const t of [0, 0.25, 0.5, 0.75, 1]) off = Math.max(off, Math.abs(groundY((a.e * (1 - s) + b.e * s) * (1 - t) + (d.e * (1 - s) + c.e * s) * t, (a.n * (1 - s) + b.n * s) * (1 - t) + (d.n * (1 - s) + c.n * s) * t) - ((ga * (1 - s) + gb * s) * (1 - t) + (gd * (1 - s) + gc * s) * t)));
+    if (off > 0.008) {
+      const st = off > 0.05 ? 0.8 : 1.6;
+      nu = Math.max(1, Math.ceil(Lu / st));
+      nv = Math.max(1, Math.ceil(Lv / st));
+    }
+  }
+  const at = (i: number, j: number): EN => {
+    const s = i / nu;
+    const t = j / nv;
+    return { e: (a.e * (1 - s) + b.e * s) * (1 - t) + (d.e * (1 - s) + c.e * s) * t, n: (a.n * (1 - s) + b.n * s) * (1 - t) + (d.n * (1 - s) + c.n * s) * t };
+  };
+  const uv = (q: EN): [number, number] => [q.e * u.e + q.n * u.n, -q.e * u.n + q.n * u.e];
+  for (let i = 0; i < nu; i++)
+    for (let j = 0; j < nv; j++) {
+      const q = [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)];
+      buf.poly(q.map((v) => W(v, (p.y ?? groundY(v.e, v.n)) + lift)), col, q.map(uv), ex);
+    }
+}
+
+/** 地面に沿った低い山形の帯（うね・切り株の列・あぜ） */
+function emitRidge(buf: Buf, r: Ridge, kind: number, groundY: (e: number, n: number) => number) {
+  const L = Math.hypot(r.b.e - r.a.e, r.b.n - r.a.n);
+  if (L < 0.5) return;
+  const u = { e: (r.b.e - r.a.e) / L, n: (r.b.n - r.a.n) / L };
+  const col = lin(r.color);
+  const n = Math.max(1, Math.round(L / 7));
+  const ex = [kind, KIND_SEED(r.a), 0];
+  const at = (s: number, t: number, h: number): P3 => {
+    const k = (s <= 0 && r.taper?.[0]) || (s >= L - 1e-6 && r.taper?.[1]) ? 0.12 : 1;
+    const p = { e: r.a.e + u.e * s - u.n * t * k, n: r.a.n + u.n * s + u.e * t * k };
+    return W(p, groundY(p.e, p.n) + (h > 0 ? h * k : h));
+  };
+  for (let i = 0; i < n; i++) {
+    const s0 = (L * i) / n;
+    const s1 = (L * (i + 1)) / n;
+    for (const sg of [-1, 1]) {
+      const q = [at(s0, (sg * r.w) / 2, -0.02), at(s1, (sg * r.w) / 2, -0.02), at(s1, 0, r.h), at(s0, 0, r.h)];
+      const uv: [number, number][] = [[s0, 0], [s1, 0], [s1, r.w / 2], [s0, r.w / 2]];
+      if (sg > 0) {
+        q.reverse();
+        uv.reverse();
+      }
+      buf.poly(q, col, uv, ex);
+    }
+  }
 }
 
 /** 葉のかたまり 1 つ（単位の樹冠: 半径 1・中心 (0, 0, 0)）。カードを球の面に並べ、法線は球の外向き */
@@ -400,6 +523,68 @@ function crownGeometry(cards: number, seed: number, squash: number, conical: boo
   g.setAttribute('color', new THREE.Float32BufferAttribute(buf.c, 3));
   g.computeBoundingSphere();
   return g;
+}
+
+/** 葉のカードを、外向きに並べる（小さめのカード。中と下は暗い） */
+function cardCluster(list: { c: THREE.Vector3; n: THREE.Vector3; size: number; k: number }[], seed: number): THREE.BufferGeometry {
+  const r = rng(seed);
+  const p: number[] = [];
+  const nor: number[] = [];
+  const uv: number[] = [];
+  const col: number[] = [];
+  for (const o of list) {
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), o.n);
+    q.multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler((r() - 0.5) * 1.1, (r() - 0.5) * 1.1, r() * 6.28)));
+    const ux = new THREE.Vector3(1, 0, 0).applyQuaternion(q).multiplyScalar(o.size);
+    const uy = new THREE.Vector3(0, 1, 0).applyQuaternion(q).multiplyScalar(o.size);
+    const v = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([s, t]) => o.c.clone().addScaledVector(ux, s).addScaledVector(uy, t));
+    for (const j of [0, 1, 2, 0, 2, 3]) {
+      p.push(v[j].x, v[j].y, v[j].z);
+      nor.push(o.n.x, o.n.y, o.n.z);
+      uv.push(j === 0 || j === 3 ? 0 : 1, j < 2 ? 0 : 1);
+      const k = o.k * (0.92 + r() * 0.12);
+      col.push(k, k, k);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.computeBoundingSphere();
+  return g;
+}
+
+/** 低木 1 株（半径 1 の、底の平らなこんもりした形。中心は底から 0.5） */
+function shrubGeometry(cards: number): THREE.BufferGeometry {
+  const r = rng(23);
+  return cardCluster(
+    Array.from({ length: cards }, (_, i) => {
+      const y = 1 - ((i + 0.5) / cards) * 1.3;
+      const a = i * 2.39996 + r() * 0.6;
+      const s = Math.sqrt(Math.max(0.05, 1 - Math.max(0, y) * Math.max(0, y)));
+      const d = 0.6 + r() * 0.22;
+      const n = new THREE.Vector3(Math.cos(a) * s, Math.max(0.12, y) + 0.2, Math.sin(a) * s).normalize();
+      return { c: new THREE.Vector3(Math.cos(a) * s * d, y * d, Math.sin(a) * s * d), n, size: 0.36 + r() * 0.16, k: clamp(0.62 + y * 0.34, 0.4, 1) };
+    }),
+    29,
+  );
+}
+
+/** 生垣 1 区切り（1 × 1 × 1 の箱の、上・両側に葉のカード。底が 0） */
+function hedgeGeometry(cards: number): THREE.BufferGeometry {
+  const r = rng(31);
+  return cardCluster(
+    Array.from({ length: cards }, (_, i) => {
+      const f = i % 5;
+      const x = ((((i * 0.618) % 1) + r() * 0.1) % 1) - 0.5;
+      const n = f === 0 ? new THREE.Vector3(0, 1, 0.05) : new THREE.Vector3((r() - 0.5) * 0.3, 0.25, f < 3 ? 1 : -1);
+      const y = f === 0 ? 0.96 : 0.08 + ((i * 0.37) % 1) * 0.86;
+      const z = f === 0 ? r() - 0.5 : (f < 3 ? 1 : -1) * (0.42 + r() * 0.08);
+      return { c: new THREE.Vector3(x, y, z * (f === 0 ? 0.7 : 1)), n: n.normalize(), size: 0.2 + r() * 0.08, k: clamp(0.5 + y * 0.5, 0.45, 1) };
+    }),
+    37,
+  );
 }
 
 /** 電柱 1 本（地面から上。高さ 1 m あたりの縮尺は使わず、そのままの寸法で h = 10 m） */
@@ -562,9 +747,9 @@ export function drawTown(plan: TownPlan, input: TownInput): TownScene {
   };
   const bufs: Bufs = { wall: new Buf('aWall', 3), roof: new Buf('aRoof', 2), paint: new Buf(), glass: new Buf(), trim: new Buf(), block: new Buf() };
   for (const h of plan.houses) if (!h.skip) emitHouse(bufs, h);
-  for (const b of plan.street.boxes) emitBox(b.part === 'fence' && b.lz > 0.1 && b.ly > 0.2 ? bufs.block : bufs.paint, b, b.part === 'carport');
+  for (const b of plan.street.boxes) emitBox(b.part === 'retain' || b.part === 'step' || (b.part === 'fence' && b.lz > 0.1 && b.ly > 0.2) ? bufs.block : bufs.paint, b, b.part === 'carport');
   // 壁・屋根は、もとの建物の形が影を落とす（実測の高さ）。推測の部品の影は落とすが、敷地と計画の家には届かせない
-  add(bufs.wall.geometry(), wallMaterial(), 'town-walls', false);
+  add(bufs.wall.geometry(), wallSkin(), 'town-walls', false);
   add(bufs.roof.geometry(), roofMaterial(), 'town-roofs', true);
   const paint = paintMaterial();
   add(bufs.paint.geometry(), paint, 'town-parts', true);
@@ -572,14 +757,24 @@ export function drawTown(plan: TownPlan, input: TownInput): TownScene {
   if (bufs.glass.tris) add(bufs.glass.geometry(), glassMaterial(), 'town-glass', false);
   if (bufs.block.tris) add(bufs.block.geometry(), blockMaterial(), 'town-blocks', true);
 
+  // 庭の敷物・うね・あぜ: 地面に沿わせる
+  const yard = new Buf('aKind', 3);
+  for (const p of plan.street.patches) emitPatch(yard, p, input.groundY);
+  for (const r of plan.rows) emitRidge(yard, r, 5, input.groundY);
+  for (const r of plan.banks) emitRidge(yard, r, 6, input.groundY);
+  if (yard.tris) add(yard.geometry(), yardSkin(), 'town-yard', false);
+
   // 木・低木・生垣
   const M = new THREE.Matrix4();
   const Q = new THREE.Quaternion();
   const UP = new THREE.Vector3(0, 1, 0);
-  const place = (mesh: THREE.Mesh, list: { x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number; c?: P3 }[]) => {
+  const TILT = new THREE.Quaternion();
+  const place = (mesh: THREE.Mesh, list: { x: number; y: number; z: number; sx: number; sy: number; sz: number; ry: number; c?: P3; up?: EN }[]) => {
     const im = mesh as THREE.InstancedMesh;
     list.forEach((t, i) => {
-      im.setMatrixAt(i, M.compose(new THREE.Vector3(t.x, t.y, t.z), Q.setFromAxisAngle(UP, t.ry), new THREE.Vector3(t.sx, t.sy, t.sz)));
+      Q.setFromAxisAngle(UP, t.ry);
+      if (t.up) Q.premultiply(TILT.setFromUnitVectors(UP, new THREE.Vector3(t.up.e, 1, -t.up.n).normalize()));
+      im.setMatrixAt(i, M.compose(new THREE.Vector3(t.x, t.y, t.z), Q, new THREE.Vector3(t.sx, t.sy, t.sz)));
       if (t.c) im.setColorAt(i, new THREE.Color(t.c[0], t.c[1], t.c[2]));
     });
     im.instanceMatrix.needsUpdate = true;
@@ -593,11 +788,11 @@ export function drawTown(plan: TownPlan, input: TownInput): TownScene {
     const w = ((s >>> 11) % 100) / 100;
     return [k * (0.86 + 0.28 * w), k, k * (0.82 - 0.12 * w)];
   };
-  const big = plan.trees.filter((t) => t.r >= 1.1);
+  const big = plan.trees.filter((t) => t.r >= 1.1 || t.stem);
   const crowns: Parameters<typeof place>[1][] = [[], []];
   const trunks: Parameters<typeof place>[1] = [];
   for (const t of big) {
-    const ch = t.h * 0.62;
+    const ch = t.h * (t.stem ? 0.56 : 0.62);
     crowns[t.seed % 4 === 0 ? 1 : 0].push({ x: t.e, y: t.y + t.h - ch * 0.5, z: -t.n, sx: t.r * 1.12, sy: ch * 0.62, sz: t.r * 1.12, ry: (t.seed % 628) / 100, c: tint(t.seed) });
     trunks.push({ x: t.e, y: t.y - 0.1, z: -t.n, sx: 0.05 + t.r * 0.045, sy: t.h * 0.62, sz: 0.05 + t.r * 0.045, ry: 0 });
   }
@@ -605,24 +800,33 @@ export function drawTown(plan: TownPlan, input: TownInput): TownScene {
   if (crowns[1].length) place(add(crownGeometry(input.light ? 40 : 80, 11, 1.1, true), leaf, 'town-trees', true, crowns[1].length), crowns[1]);
   if (trunks.length) place(add(new THREE.CylinderGeometry(0.75, 1.1, 1, 6, 1, true).translate(0, 0.5, 0).toNonIndexed(), new THREE.MeshStandardMaterial({ color: '#6b5c4c', roughness: 0.95 }), 'town-trunks', true, trunks.length), trunks);
   const small: Parameters<typeof place>[1] = [];
-  for (const t of plan.trees) if (t.r < 1.1) small.push({ x: t.e, y: t.y + t.h * 0.48, z: -t.n, sx: t.r * 1.1, sy: t.h * 0.55, sz: t.r * 1.1, ry: (t.seed % 628) / 100, c: tint(t.seed) });
+  for (const t of plan.trees) if (t.r < 1.1 && !t.stem) small.push({ x: t.e, y: t.y + t.h * 0.24, z: -t.n, sx: t.r * 1.15, sy: t.h * 0.76, sz: t.r * 1.1, ry: (t.seed % 628) / 100, c: tint(t.seed) });
+  // 低木: 大きさの違う 2〜3 のこんもりした株の寄せ植え。底は地面に平らに着く
   for (const s of plan.street.shrubs) {
     const sd = hashSeed(`${s.e.toFixed(1)},${s.n.toFixed(1)}`);
-    small.push({ x: s.e, y: s.y + s.r * 0.72, z: -s.n, sx: s.r * 1.2, sy: s.r * 1.0, sz: s.r * 1.2, ry: (sd % 628) / 100, c: tint(sd) });
-  }
-  for (const h of plan.street.hedges) {
-    // 生垣: 刈り込んだ小さな株の並び
-    const L = Math.hypot(h.b.e - h.a.e, h.b.n - h.a.n);
-    const n = Math.max(1, Math.round(L / 0.42));
+    const h = s.h ?? s.r * 1.5;
+    const n = input.light ? 1 : 1 + (sd % 3);
     for (let i = 0; i < n; i++) {
-      const t = (i + 0.5) / n;
-      const e = h.a.e + (h.b.e - h.a.e) * t;
-      const nn = h.a.n + (h.b.n - h.a.n) * t;
-      const sd = hashSeed(`${e.toFixed(1)},${nn.toFixed(1)}`);
-      small.push({ x: e, y: h.y0 + (h.y1 - h.y0) * t + h.h * 0.5, z: -nn, sx: h.w * 0.62, sy: h.h * 0.62, sz: h.w * 0.62, ry: (sd % 628) / 100, c: tint(sd & 0xffffff1f) });
+      const a = ((sd >>> 4) % 628) / 100 + i * 2.2;
+      const k = i ? 0.55 + ((sd >>> (i * 3)) % 10) / 40 : 1;
+      const d = i ? s.r * 0.75 : 0;
+      small.push({ x: s.e + Math.cos(a) * d, y: s.y + h * k * 0.24, z: -s.n + Math.sin(a) * d, sx: s.r * 1.1 * k, sy: h * k * 0.76, sz: s.r * 1.05 * k, ry: a, c: tint(sd + i * 977) });
     }
   }
-  if (small.length) place(add(crownGeometry(input.light ? 14 : 24, 23, 1, false), leaf, 'town-shrubs', true, small.length), small);
+  const boxy: Parameters<typeof place>[1] = [];
+  for (const h of plan.street.hedges) {
+    // 生垣: 四角く刈り込んだ帯
+    const L = Math.hypot(h.b.e - h.a.e, h.b.n - h.a.n);
+    const n = Math.max(1, Math.round(L / 0.9));
+    const ry = Math.atan2(h.b.n - h.a.n, h.b.e - h.a.e);
+    for (let i = 0; i < n; i++) {
+      const t = (i + 0.5) / n;
+      const sd = hashSeed(`${(h.a.e + i).toFixed(1)},${h.a.n.toFixed(1)}`);
+      boxy.push({ x: h.a.e + (h.b.e - h.a.e) * t, y: h.y0 + (h.y1 - h.y0) * t, z: -(h.a.n + (h.b.n - h.a.n) * t), sx: (L / n) * 1.04, sy: h.h * (0.97 + (sd % 10) / 160), sz: h.w, ry: ry + (sd % 2 ? Math.PI : 0), c: tint((sd & 0xffffe000) | 0x1f) });
+    }
+  }
+  if (small.length) place(add(shrubGeometry(input.light ? 16 : 26), leaf, 'town-shrubs', true, small.length), small);
+  if (boxy.length) place(add(hedgeGeometry(input.light ? 22 : 44), leaf, 'town-hedges', true, boxy.length), boxy);
 
   // 電柱と電線
   for (const tr of [false, true]) {
@@ -657,7 +861,7 @@ export function drawTown(plan: TownPlan, input: TownInput): TownScene {
     buildPlanCar(mb, new THREE.Vector3(), new THREE.Vector3(1, 0, 0));
     const { body, rest } = carGeometries(mb);
     const tones: P3[] = [lin('#e9e9e6'), lin('#c9ccce'), lin('#2c2e31'), lin('#6f7377'), lin('#39424f'), lin('#e2dfd7')];
-    const list = plan.street.cars.map((c) => ({ x: c.c.e, y: c.y, z: -c.c.n, sx: 0.94, sy: 1.06, sz: 0.92, ry: Math.atan2(c.dir.n, c.dir.e), c: tones[c.tone % tones.length] }));
+    const list = plan.street.cars.map((c) => ({ x: c.c.e, y: c.y, z: -c.c.n, sx: 0.94, sy: 1.06, sz: 0.92, ry: Math.atan2(c.dir.n, c.dir.e), up: c.up, c: tones[c.tone % tones.length] }));
     const paint = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.28, metalness: 0.1 });
     place(add(body, paint, 'town-cars', true, list.length), list);
     const dark = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.3 });
@@ -699,7 +903,9 @@ export function drawTown(plan: TownPlan, input: TownInput): TownScene {
     }
     farColor.setRGB(r / k / 255, gg / k / 255, bb / k / 255, THREE.SRGBColorSpace);
   }
-  const gt = input.photo ? groundTextures(plan, input, input.photo) : null;
+  // 写真が取れなくても、道の線があれば無地の地面に道を描く
+  const base = input.photo ?? (plan.field && plan.photo ? blankPhoto(input.radius) : null);
+  const gt = base ? groundTextures(plan, input, base) : null;
   const ground = gt ? groundMaterial(gt, farColor) : null;
   const setGuard = (pts: EN[], topY: number, groundY: (e: number, n: number) => number) => {
     const r = boundRect(pts);

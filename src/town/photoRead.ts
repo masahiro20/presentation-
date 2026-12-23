@@ -287,7 +287,11 @@ export function roofTone(p: Photo, ring: EN[]): string | null {
   const keep = clamp((sat - 0.035) / 0.09, 0, 1) * 0.92;
   // 写真は日の当たった明るさなので、素材の色としては少し暗くする
   const L = clamp(l * 0.86, 48, 184);
-  return `#${rgb.map((v) => Math.round(clamp(L + (v - l) * keep * (L / Math.max(1, l)), 0, 255)).toString(16).padStart(2, '0')).join('')}`;
+  // 橙・赤・茶の屋根は、空気のかすみと白飛びで淡く写る: 彩度を戻す（灰色・青には足さない）
+  const warm = rgb[0] - rgb[2] > 0 ? clamp((sat - 0.16) / 0.14, 0, 1) : 0;
+  const deep = 1 + 0.42 * warm;
+  const D = L * (1 - 0.1 * warm);
+  return `#${rgb.map((v) => Math.round(clamp(D + (v - l) * keep * deep * (L / Math.max(1, l)), 0, 255)).toString(16).padStart(2, '0')).join('')}`;
 }
 
 export interface RoofRead {
@@ -357,4 +361,95 @@ export function readRoofKind(p: Photo, r: Rect): RoofRead | null {
   if (flat < 25 || contrast < 0.22) return { kind: 'flat', ridgeLong: true, confidence: clamp(1 - contrast * 2, 0, 1) };
   if (hip < g * 0.78) return { kind: 'hip', ridgeLong: true, confidence: contrast };
   return { kind: 'gable', ridgeLong: gl <= gs, confidence: contrast };
+}
+
+/**
+ * 太陽光パネルを、写真の屋根の面から読む: 屋根のほかの所よりはっきり暗く青黒い、長方形のまとまり（屋根の縁には届かない）。
+ * 影・天窓・暗い瓦と取り違えないよう、北を向いた面は見ず、四角く埋まっている割合と、まわりとの差が大きいときだけ採る
+ */
+export function readSolar(p: Photo, r: Rect, hip: boolean): { s0: number; s1: number; t0: number; t1: number } | null {
+  const hl = r.long / 2;
+  const hs = r.short / 2;
+  let best: { s0: number; s1: number; t0: number; t1: number; score: number } | null = null;
+  for (const sg of [1, -1]) {
+    // 面の外向き（t の向き = u を左へ 90 度）の北の成分
+    if (r.u.e * sg > 0.35) continue;
+    const st = 0.4;
+    const nx = Math.floor((r.long - 0.8) / st);
+    const ny = Math.floor((hs - 0.5) / st);
+    if (nx < 6 || ny < 4) continue;
+    const L = new Float32Array(nx * ny).fill(-1);
+    const blue = new Float32Array(nx * ny);
+    const all: number[] = [];
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++) {
+        const s = -hl + 0.4 + (i + 0.5) * st;
+        const t = 0.2 + (j + 0.5) * st;
+        if (hip && hl - Math.abs(s) < hs - t) continue;
+        const a = pixelOf(p, rectPoint(r, s, sg * t));
+        const x = Math.floor(a.x);
+        const y = Math.floor(a.y);
+        if (x < 0 || y < 0 || x >= p.width || y >= p.height) continue;
+        const k = (y * p.width + x) * 4;
+        L[j * nx + i] = lumOf(p.data[k], p.data[k + 1], p.data[k + 2]);
+        blue[j * nx + i] = p.data[k + 2] - p.data[k];
+        all.push(L[j * nx + i]);
+      }
+    if (all.length < 30) continue;
+    all.sort((a, b) => a - b);
+    const ref = all[Math.floor(all.length * 0.85)];
+    if (ref < 78) continue;
+    const dark = (k: number) => L[k] >= 0 && L[k] < ref * 0.64 && blue[k] > 4;
+    const col = Array.from({ length: nx }, (_, i) => Array.from({ length: ny }, (_, j) => (dark(j * nx + i) ? 1 : 0)).reduce<number>((a, b) => a + b, 0));
+    const row = Array.from({ length: ny }, (_, j) => Array.from({ length: nx }, (_, i) => (dark(j * nx + i) ? 1 : 0)).reduce<number>((a, b) => a + b, 0));
+    const span = (v: number[], th: number) => {
+      const a = v.findIndex((q) => q >= th);
+      let b = v.length - 1;
+      while (b >= 0 && v[b] < th) b--;
+      return [a, b];
+    };
+    const [i0, i1] = span(col, ny * 0.35);
+    const [j0, j1] = span(row, nx * 0.2);
+    if (i0 < 0 || j0 < 0 || (i1 - i0 + 1) * st < 2 || (j1 - j0 + 1) * st < 1.2) continue;
+    let inn = 0;
+    let cnt = 0;
+    let out = 0;
+    let oc = 0;
+    for (let j = 0; j < ny; j++)
+      for (let i = 0; i < nx; i++) {
+        if (L[j * nx + i] < 0) continue;
+        const inside = i >= i0 && i <= i1 && j >= j0 && j <= j1;
+        if (inside) {
+          cnt++;
+          if (dark(j * nx + i)) inn++;
+        } else {
+          oc++;
+          if (dark(j * nx + i)) out++;
+        }
+      }
+    // まわりの屋根が見えていること（面がまるごと暗い = 影か濃い屋根）
+    if (cnt < 14 || inn / cnt < 0.72 || oc < (cnt + oc) * 0.22 || out / Math.max(1, oc) > 0.16) continue;
+    const score = inn / cnt - out / Math.max(1, oc);
+    const t0 = 0.2 + j0 * st;
+    const t1 = 0.2 + (j1 + 1) * st;
+    if (!best || score > best.score) best = { s0: -hl + 0.4 + i0 * st, s1: -hl + 0.4 + (i1 + 1) * st, t0: sg > 0 ? t0 : -t1, t1: sg > 0 ? t1 : -t0, score };
+  }
+  if (!best) return null;
+  if (hip) {
+    // 寄棟: 主な面（台形）からはみ出さない幅に
+    const lim = hl - hs + Math.min(Math.abs(best.t0), Math.abs(best.t1)) - 0.15;
+    const w = best.s1 - best.s0;
+    best.s0 = Math.max(best.s0, -lim);
+    best.s1 = Math.min(best.s1, lim);
+    if (best.s1 - best.s0 < Math.max(2, w * 0.6)) return null;
+  }
+  return { s0: best.s0, s1: best.s1, t0: best.t0, t1: best.t1 };
+}
+
+/** 写真が無いときの代わり: 無地の土の色（地面の材料を作るためだけに使う） */
+export function blankPhoto(half: number): Photo {
+  const w = 128;
+  const data = new Uint8ClampedArray(w * w * 4);
+  for (let k = 0; k < w * w; k++) data.set([158, 154, 144, 255], k * 4);
+  return { data, width: w, height: w, west: -half, east: half, south: -half, north: half };
 }

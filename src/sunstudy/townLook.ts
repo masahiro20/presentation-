@@ -117,6 +117,7 @@ export function townBuildings(list: Neighbor[], root: THREE.Object3D): TownBuild
       height: Math.max(1, bb.max.y - baseY),
       storeys: nb.plateau?.storeys ?? est?.storeys,
       usage: nb.plateau?.usage,
+      label: nb.source === 'gsi' ? nb.label : undefined,
       wallColor: nb.wallColor,
       roofColor: nb.roofColor,
       skip,
@@ -270,7 +271,7 @@ const isLight = () => typeof matchMedia !== 'undefined' && (matchMedia('(pointer
 const rest = () => new Promise((r) => setTimeout(r, 0));
 
 export function townInput(scene: StudyScene, src: TownSource, roads: RoadData, photo: Photo | null, light = false): TownInput {
-  return { radius: TOWN_RADIUS, buildings: townBuildings(src.neighbors, scene.groups.neighbors), roads: roads.roads, edges: roads.edges, photo, site: src.site, house: src.house, groundY: src.groundY, light };
+  return { radius: TOWN_RADIUS, buildings: townBuildings(src.neighbors, scene.groups.neighbors), roads: roads.roads, edges: roads.edges, water: roads.water, spots: roads.spots, photo, site: src.site, house: src.house, groundY: src.groundY, light };
 }
 
 /** 割り付けから形を作り、groups.town に置いて出す */

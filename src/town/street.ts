@@ -1,11 +1,11 @@
 /**
- * 家のまわりと道の物の割り付け（three に依らない純粋な関数）: 塀・フェンス・生垣・門柱・駐車場・カーポート・電柱と電線・道の白線。
+ * 家のまわりと道の物の割り付け（three に依らない純粋な関数）: 電柱と電線・道の白線（敷地の中の物は lots.ts）。
  * すべて推測（日本の住宅地の決まり: 塀は敷地の境、駐車場と門柱は道路側、電柱は道の片側に約 30 m 間隔）。
  * 道の位置・幅は実測（国土地理院）。敷地と計画の家の中・真上には何も置かない
  */
-import { area2, boundRect, clamp, hashSeed, rectPoint, ringSigned, rng, toRect } from './geom';
+import { hashSeed, ringSigned, rng, toRect } from './geom';
 import type { Box, HouseLook } from './house';
-import { shade } from './house';
+import { planLots, type Patch, type YardTree } from './lots';
 import { roadDist, type RoadField, type RoadLine } from './roadField';
 import type { EN, Rect } from './types';
 
@@ -18,6 +18,8 @@ export interface Hedge {
   w: number;
 }
 export interface CarSpot {
+  /** 地面の傾き（上向きの水平の成分）。無ければ水平 */
+  up?: EN;
   c: EN;
   y: number;
   /** 前の向き */
@@ -47,6 +49,8 @@ export interface Shrub {
   n: number;
   y: number;
   r: number;
+  /** 高さ (m)。無ければ半径から */
+  h?: number;
 }
 /** 道の白線（地形に沿わせて敷く帯） */
 export interface Mark {
@@ -63,6 +67,12 @@ export interface StreetPlan {
   wires: Wire[];
   shrubs: Shrub[];
   marks: Mark[];
+  /** 庭の舗装・砂利・芝・植え込み（地面の上に敷く薄い面） */
+  patches: Patch[];
+  /** 庭木（推測） */
+  trees: YardTree[];
+  /** 造成の後の地面の高さ */
+  level?: (p: EN) => number;
 }
 
 export interface StreetCtx {
@@ -73,6 +83,13 @@ export interface StreetCtx {
   house: EN[] | null;
   radius: number;
   light?: boolean;
+  /** 近くの建物・道の端までの距離（割り付けの中で渡し合う） */
+  nearHouses?: (p: EN, r: number) => HouseLook[];
+  roadAt?: (p: EN) => number;
+  /** 歩行者だけの道の線（電柱・白線を付けない） */
+  foot?: Set<EN[]>;
+  /** 庭の色を写真から引く（0..255 の RGB と緑の強さ） */
+  yard?: (p: EN) => { rgb: [number, number, number]; green: number } | null;
 }
 
 /** 敷地と計画の家からの距離（中は負。どちらも無ければ Infinity） */
@@ -165,10 +182,10 @@ export function chainRoads(roads: RoadLine[]): RoadLine[] {
 }
 
 export function planStreet(o: StreetCtx): StreetPlan {
-  const out: StreetPlan = { boxes: [], hedges: [], cars: [], poles: [], wires: [], shrubs: [], marks: [] };
+  const out: StreetPlan = { boxes: [], hedges: [], cars: [], poles: [], wires: [], shrubs: [], marks: [], patches: [], trees: [] };
   const near = houseIndex(o.houses);
   const rd = (p: EN) => (o.field ? roadDist(o.field, p) : -9);
-  if (!o.light || o.houses.length) lots(o, out, near, rd);
+  planLots(o, out, near, rd);
   if (o.field) {
     poles(o, out, near, rd);
     marks(o, out);
@@ -176,224 +193,10 @@ export function planStreet(o: StreetCtx): StreetPlan {
   return out;
 }
 
-const BLOCK = ['#b8b5ad', '#aeaaa1', '#c2beb4', '#a5a199'];
-
-function lots(o: StreetCtx, out: StreetPlan, near: (p: EN, r: number) => HouseLook[], rd: (p: EN) => number) {
-  const list = o.houses
-    .filter((h) => h.cls === 'house' && !h.skip && Math.abs(area2(h.ring)) / 2 >= 30)
-    .map((h) => ({ h, r: boundRect(h.ring) }))
-    .filter((x) => Math.hypot(x.r.c.e, x.r.c.n) < (o.light ? 70 : Math.min(130, o.radius - 12)));
-  const rank = new Map(list.map((x) => [x.h.id, x.h.seed] as const));
-  for (const { h, r } of list) {
-    const rnd = rng(h.seed ^ 0x9e37);
-    const hl = r.long / 2;
-    const hs = r.short / 2;
-    /** 4 辺の外に何があるか: 道・隣の建物・空き地 */
-    const probe = (side: number) => {
-      const along = side < 2 ? hl : hs;
-      const face = side < 2 ? hs : hl;
-      const sg = side % 2 ? -1 : 1;
-      const P = (k: number, d: number) => (side < 2 ? rectPoint(r, k * along, sg * (face + d)) : rectPoint(r, sg * (face + d), k * along));
-      const hits: { d: number; t: 'road' | 'house' | 'open'; other?: HouseLook }[] = [];
-      for (const k of [-0.6, 0, 0.6]) {
-        let hit: { d: number; t: 'road' | 'house' | 'open'; other?: HouseLook } = { d: 7, t: 'open' };
-        for (let d = 0.15; d < 7; d += 0.25) {
-          const q = P(k, d);
-          if (rd(q) > 0) {
-            hit = { d, t: 'road' };
-            break;
-          }
-          const other = near(q, 0.1).find((x) => x !== h && ringSigned(q, x.ring) < 0);
-          if (other) {
-            hit = { d, t: 'house', other };
-            break;
-          }
-        }
-        hits.push(hit);
-      }
-      const roads = hits.filter((x) => x.t === 'road');
-      if (roads.length >= 2) return { t: 'road' as const, d: Math.min(...roads.map((x) => x.d)), P, along, side };
-      const hs2 = hits.filter((x) => x.t === 'house');
-      if (hs2.length) return { t: 'house' as const, d: Math.min(...hs2.map((x) => x.d)), P, along, side, other: hs2[0].other };
-      return { t: 'open' as const, d: 7, P, along, side };
-    };
-    const sides = [0, 1, 2, 3].map(probe);
-    /** 塀を置く線（家の面からの距離） */
-    const ext = sides.map((s) => (s.t === 'road' ? Math.max(0, s.d - 0.12) : s.t === 'house' ? s.d / 2 : 2.4));
-    const ok = (p: EN, self = 0.25) => rd(p) < -0.06 && siteGap(o, p) > 0.35 && near(p, 0.4).every((x) => ringSigned(p, x.ring) > self);
-    /** 線に沿って、置ける所だけ塀・生垣を置く */
-    const run = (a: EN, b: EN, kind: 'block' | 'low' | 'mesh' | 'hedge' | 'panel', height: number, gaps: [EN, number][]) => {
-      const L = Math.hypot(b.e - a.e, b.n - a.n);
-      if (L < 0.8) return;
-      const u = { e: (b.e - a.e) / L, n: (b.n - a.n) / L };
-      const at = (s: number): EN => ({ e: a.e + u.e * s, n: a.n + u.n * s });
-      const step = 0.4;
-      let s0 = -1;
-      const flush = (s1: number) => {
-        if (s0 < 0 || s1 - s0 < 0.9) {
-          s0 = -1;
-          return;
-        }
-        // 坂では 2.4 m ごとに段を付ける
-        const parts = Math.max(1, Math.ceil((s1 - s0) / 2.4));
-        for (let i = 0; i < parts; i++) {
-          const p0 = at(s0 + ((s1 - s0) * i) / parts);
-          const p1 = at(s0 + ((s1 - s0) * (i + 1)) / parts);
-          const c = { e: (p0.e + p1.e) / 2, n: (p0.n + p1.n) / 2 };
-          const len = (s1 - s0) / parts;
-          const g0 = o.groundY(p0.e, p0.n);
-          const g1 = o.groundY(p1.e, p1.n);
-          const lo = Math.min(g0, g1);
-          const hi = Math.max(g0, g1);
-          if (kind === 'hedge') {
-            out.hedges.push({ a: p0, b: p1, y0: g0, y1: g1, h: height, w: 0.55 });
-            continue;
-          }
-          const col = BLOCK[h.seed % BLOCK.length];
-          const base = kind === 'low' || kind === 'panel' || kind === 'mesh' ? 0.42 : height;
-          const face = kind === 'panel' ? shade(h.wall, 0.97) : col;
-          out.boxes.push({ c, y: lo - 0.15, u, lx: len + (i < parts - 1 ? 0.01 : 0), ly: hi - lo + (kind === 'panel' ? height : base) + 0.15, lz: 0.12, color: face, prov: 'assumed', part: 'fence' });
-          if (kind === 'block' || kind === 'panel') out.boxes.push({ c, y: hi + (kind === 'panel' ? height : base), u, lx: len, ly: 0.05, lz: 0.16, color: shade(face, 1.06), prov: 'assumed', part: 'fence' });
-          if (kind === 'mesh') {
-            const y = hi + base;
-            const c2 = h.seed % 3 ? '#c9cac7' : '#5d5049';
-            for (const q of [0.12, height - base - 0.03]) out.boxes.push({ c, y: y + q, u, lx: len, ly: 0.03, lz: 0.03, color: c2, prov: 'assumed', part: 'fence' });
-            const n = Math.max(1, Math.round(len / (Math.hypot(c.e, c.n) < 60 ? 0.15 : 0.4)));
-            const posts = Math.max(1, Math.round(len / 1.2));
-            for (let k = 0; k <= n; k += o.light ? 3 : 1) {
-              const t = (k / n - 0.5) * len;
-              out.boxes.push({ c: { e: c.e + u.e * t, n: c.n + u.n * t }, y: y, u, lx: k % Math.max(1, Math.round(n / posts)) === 0 ? 0.045 : 0.014, ly: height - base, lz: k % Math.max(1, Math.round(n / posts)) === 0 ? 0.045 : 0.014, color: c2, prov: 'assumed', part: 'fence' });
-            }
-          }
-        }
-        s0 = -1;
-      };
-      for (let s = 0; s <= L; s += step) {
-        const p = at(s);
-        const good = ok(p, kind === 'hedge' ? 0.5 : 0.2) && gaps.every(([g, w]) => Math.abs((p.e - g.e) * u.e + (p.n - g.n) * u.n) > w / 2);
-        if (good && s0 < 0) s0 = s;
-        if (!good && s0 >= 0) flush(s - step);
-      }
-      if (s0 >= 0) flush(L);
-    };
-    const old = h.roofStyle === 0;
-
-    // 隣との境: ブロック塀かフェンス（2 軒のうち番号の若い方が 1 本だけ建てる）
-    for (const s of sides) {
-      if (s.t !== 'house' || s.d < 0.9 || !s.other) continue;
-      const mine = rank.get(s.other.id);
-      if (mine != null && (mine < h.seed || (mine === h.seed && s.other.id < h.id))) continue;
-      const d = ext[s.side];
-      const [e0, e1] = s.side < 2 ? [ext[3], ext[2]] : [ext[1], ext[0]];
-      const k0 = -1 - Math.min(e0, 3.2) / s.along;
-      const k1 = 1 + Math.min(e1, 3.2) / s.along;
-      const q = rnd();
-      run(s.P(k0, d), s.P(k1, d), q < (old ? 0.7 : 0.35) ? 'block' : 'mesh', q < (old ? 0.7 : 0.35) ? 1.2 : 1.1, []);
-    }
-
-    // 道路側
-    const roads = sides.filter((s) => s.t === 'road').sort((a, b) => (h.door ? doorGap(a, h.door.p) - doorGap(b, h.door.p) : a.d - b.d));
-    function doorGap(s: { P: (k: number, d: number) => EN }, p: EN) {
-      const m = s.P(0, 0);
-      return Math.hypot(m.e - p.e, m.n - p.n);
-    }
-    roads.forEach((s, idx) => {
-      const d = ext[s.side];
-      if (d < 0.35) return;
-      const [e0, e1] = s.side < 2 ? [ext[3], ext[2]] : [ext[1], ext[0]];
-      const [t0, t1] = s.side < 2 ? [sides[3].t, sides[2].t] : [sides[1].t, sides[0].t];
-      const k0 = -1 - (t0 === 'road' ? Math.max(0, e0 - 0.1) : Math.min(e0, 3)) / s.along;
-      const k1 = 1 + (t1 === 'road' ? Math.max(0, e1 - 0.1) : Math.min(e1, 3)) / s.along;
-      const A = s.P(k0, d);
-      const B = s.P(k1, d);
-      const gaps: [EN, number][] = [];
-      const outDir = (() => {
-        const p = s.P(0, 0);
-        const q = s.P(0, 1);
-        return { e: q.e - p.e, n: q.n - p.n };
-      })();
-      const uu = { e: -outDir.n, n: outDir.e };
-      /** この間口に沿った位置（m） */
-      const alongOf = (p: EN) => (p.e - s.P(0, 0).e) * uu.e + (p.n - s.P(0, 0).n) * uu.n;
-      const L0 = Math.min(alongOf(A), alongOf(B));
-      const L1 = Math.max(alongOf(A), alongOf(B));
-      const pt = (al: number, dd: number): EN => {
-        const c = s.P(0, dd);
-        return { e: c.e + uu.e * al, n: c.n + uu.n * al };
-      };
-      if (idx === 0) {
-        const doorAl = h.door ? clamp(alongOf(h.door.p), L0 + 0.8, L1 - 0.8) : (L0 + L1) / 2;
-        // 門柱と玄関までの石敷き
-        if (d > 1.1) {
-          gaps.push([pt(doorAl, d), 1.5]);
-          const gp = pt(doorAl + (doorAl > (L0 + L1) / 2 ? -1.0 : 1.0), d - 0.25);
-          if (ok(gp, 0.3)) {
-            const y = o.groundY(gp.e, gp.n);
-            const gc = old ? '#b7b2a7' : rnd() < 0.5 ? '#e2ded5' : '#8b8984';
-            out.boxes.push({ c: gp, y: y - 0.1, u: uu, lx: old ? 0.36 : 0.6, ly: 1.5, lz: old ? 0.36 : 0.18, color: gc, prov: 'assumed', part: 'gate' });
-            const q = { e: gp.e + outDir.e * (old ? 0.19 : 0.1), n: gp.n + outDir.n * (old ? 0.19 : 0.1) };
-            out.boxes.push({ c: q, y: y + 0.88, u: uu, lx: 0.34, ly: 0.14, lz: 0.03, color: '#4a4b4d', prov: 'assumed', part: 'gate' });
-          }
-        }
-        // 駐車場: 道路側の空きか、家の脇の空きに 1〜2 台
-        const spots: { al: number; back: number }[] = [];
-        if (d >= 4.6) {
-          const w = L1 - L0;
-          const n = w > 9 ? 2 : 1;
-          const left = doorAl > (L0 + L1) / 2;
-          for (let i = 0; i < n; i++) spots.push({ al: left ? L0 + 1.6 + i * 2.6 : L1 - 1.6 - i * 2.6, back: d - 0.35 });
-        } else {
-          for (const [e, sg, t] of [[e0, -1, t0], [e1, 1, t1]] as [number, number, string][]) if (t !== 'road' && e >= 2.55) spots.push({ al: sg * (alongOf(s.P(1, 0)) > 0 ? 1 : -1) * (s.along + Math.min(e, 3) / 2 + 0.1), back: d - 0.35 });
-        }
-        spots.slice(0, 2).forEach((sp) => {
-          const front = pt(sp.al, sp.back);
-          const c = { e: front.e - outDir.e * 2.45, n: front.n - outDir.n * 2.45 };
-          // 4 隅と中心が、建物・道・敷地に掛からない所だけ
-          const corners = [[-1.2, 0], [1.2, 0], [-1.2, -4.9], [1.2, -4.9], [0, -2.4]].map(([a, b]) => ({ e: front.e + uu.e * a + outDir.e * b, n: front.n + uu.n * a + outDir.n * b }));
-          if (!corners.every((q) => siteGap(o, q) > 0.6 && rd(q) < 0.05 && near(q, 0.3).every((x) => ringSigned(q, x.ring) > 0.05))) return;
-          const ys = corners.map((q) => o.groundY(q.e, q.n));
-          if (Math.max(...ys) - Math.min(...ys) > 0.5) return;
-          const y = ys[4];
-          gaps.push([front, 2.7]);
-          out.boxes.push({ c, y: Math.min(...ys) - 0.12, u: uu, lx: 2.6, ly: Math.max(...ys) - Math.min(...ys) + 0.15, lz: 5.0, color: rnd() < 0.7 ? '#bdbab2' : '#a9a69e', prov: 'assumed', part: 'pad' });
-          if (rnd() < 0.62) out.cars.push({ c, y: Math.max(...ys) + 0.03, dir: rnd() < 0.3 ? outDir : { e: -outDir.e, n: -outDir.n }, tone: Math.floor(rnd() * 6) });
-          if (rnd() < 0.42) carport(out, c, y, uu, outDir, rnd);
-        });
-      }
-      const q = rnd();
-      const kind = old ? (q < 0.6 ? 'block' : q < 0.86 ? 'hedge' : 'mesh') : q < 0.26 ? null : q < 0.46 ? 'low' : q < 0.66 ? 'mesh' : q < 0.82 ? 'panel' : 'hedge';
-      if (kind) run(A, B, kind as 'block', kind === 'block' ? 1.35 : kind === 'low' ? 0.42 : kind === 'panel' ? 1.05 : kind === 'hedge' ? 1.25 : 1.1, gaps);
-      // 塀の内側の植え込み
-      if (d > 1.3) {
-        const n = Math.floor((L1 - L0) / 1.7);
-        for (let i = 0; i < n; i++) {
-          if (rnd() < 0.45) continue;
-          const p = pt(L0 + ((i + 0.5) / n) * (L1 - L0) + (rnd() - 0.5) * 0.5, d - 0.6);
-          if (gaps.some(([g, w]) => Math.abs((p.e - g.e) * uu.e + (p.n - g.n) * uu.n) < w / 2 + 0.3) || !ok(p, 0.5)) continue;
-          out.shrubs.push({ ...p, y: o.groundY(p.e, p.n), r: 0.22 + rnd() * 0.24 });
-        }
-      }
-    });
-  }
-}
-
-/** カーポート: 片持ちの柱 2 本・梁・薄い屋根 */
-function carport(out: StreetPlan, c: EN, y: number, u: EN, outDir: EN, rnd: () => number) {
-  const col = rnd() < 0.6 ? '#c4c5c3' : '#55504b';
-  const sg = rnd() < 0.5 ? 1 : -1;
-  const at = (a: number, b: number): EN => ({ e: c.e + u.e * a + outDir.e * b, n: c.n + u.n * a + outDir.n * b });
-  for (const b of [-1.5, 1.5]) {
-    out.boxes.push({ c: at(sg * 1.25, b), y: y - 0.1, u, lx: 0.12, ly: 2.35, lz: 0.14, color: col, prov: 'assumed', part: 'carport' });
-    out.boxes.push({ c: at(0, b), y: y + 2.22, u, lx: 2.6, ly: 0.09, lz: 0.08, color: col, prov: 'assumed', part: 'carport' });
-  }
-  out.boxes.push({ c: at(0, 0), y: y + 2.31, u, lx: 2.75, ly: 0.05, lz: 5.0, color: '#8f979c', prov: 'assumed', part: 'carport' });
-  for (const e of [-1, 1]) out.boxes.push({ c: at(e * 1.36, 0), y: y + 2.27, u, lx: 0.06, ly: 0.13, lz: 5.04, color: col, prov: 'assumed', part: 'carport' });
-}
-
 function poles(o: StreetCtx, out: StreetPlan, near: (p: EN, r: number) => HouseLook[], rd: (p: EN) => number) {
   const f = o.field!;
   const R = o.radius - 6;
-  const chains = chainRoads(f.roads).filter((r) => r.width >= 2.8);
+  const chains = chainRoads(f.roads.filter((r) => !o.foot?.has(r.pts))).filter((r) => r.width >= 2.8);
   // 長い道から先に決める
   const len = (r: RoadLine) => r.pts.slice(1).reduce((a, p, i) => a + Math.hypot(p.e - r.pts[i].e, p.n - r.pts[i].n), 0);
   chains.sort((a, b) => len(b) - len(a) || a.pts[0].e - b.pts[0].e);
@@ -513,6 +316,7 @@ function marks(o: StreetCtx, out: StreetPlan) {
   const f = o.field!;
   const clear = (p: EN) => f.junctions.every((j) => Math.hypot(j.e - p.e, j.n - p.n) > 9) && Math.hypot(p.e, p.n) < o.radius - 4;
   for (const r of f.roads) {
+    if (o.foot?.has(r.pts)) continue;
     const lane = r.width - r.walk * 2;
     if (r.width >= 11 && lane >= 6.5) {
       let carry = 0;
@@ -536,7 +340,7 @@ function marks(o: StreetCtx, out: StreetPlan) {
       const pts = end ? r.pts.slice().reverse() : r.pts;
       const j = pts[0];
       if (r.width > 9 || r.width < 3.6 || Math.hypot(j.e, j.n) > o.radius - 14) continue;
-      const others = f.roads.filter((x) => x !== r && [x.pts[0], x.pts[x.pts.length - 1]].some((q) => Math.hypot(q.e - j.e, q.n - j.n) < 0.8));
+      const others = f.roads.filter((x) => x !== r && !o.foot?.has(x.pts) && [x.pts[0], x.pts[x.pts.length - 1]].some((q) => Math.hypot(q.e - j.e, q.n - j.n) < 0.8));
       const wide = Math.max(0, ...others.map((x) => x.width));
       if (others.length < 2 || wide < r.width + 1.5) continue;
       const l = Math.hypot(pts[1].e - j.e, pts[1].n - j.n);

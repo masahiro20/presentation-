@@ -1,10 +1,12 @@
 /** 想定の街並みの割り付け（入力 → 部品の配置）。純粋な関数で、同じ入力からはいつも同じ結果になる */
-import { centroid } from './geom';
+import { area2, centroid } from './geom';
 import { planHouse, type HouseLook } from './house';
-import { balancePhoto, findTrees, readPhoto, roofTone, type PhotoRead } from './photoRead';
+import { fieldAt, mapFields, planRidges, tintGround, type FieldMap, type Ridge } from './fields';
+import { kindOf, schoolBuildings } from './kind';
+import { balancePhoto, blankPhoto, findTrees, pixelOf, readPhoto, roofTone, type PhotoRead } from './photoRead';
 import { buildRoadField, roadDist, type RoadField } from './roadField';
 import { houseIndex, planStreet, siteGap, type StreetPlan } from './street';
-import { inRing, ringSigned } from './geom';
+import { inRing, ringSigned, segDist } from './geom';
 import type { EN, TownInput } from './types';
 
 export interface TownTree {
@@ -15,6 +17,8 @@ export interface TownTree {
   r: number;
   h: number;
   seed: number;
+  /** 幹の見える立ち木（庭のシンボルツリー） */
+  stem?: boolean;
 }
 
 export interface TownPlan {
@@ -24,14 +28,35 @@ export interface TownPlan {
   street: StreetPlan;
   /** 木（位置と大きさは写真から。高さは推測） */
   trees: TownTree[];
+  /** 農地と、うね・あぜ */
+  fields: FieldMap | null;
+  rows: Ridge[];
+  banks: Ridge[];
   /** 出どころごとの数（画面の説明・点検に使う） */
-  summary: { buildings: number; roofFromPhoto: number; roofColorFromPhoto: number; treesFromPhoto: number; roadsMeasured: number; assumedParts: number };
+  summary: { buildings: number; roofFromPhoto: number; roofColorFromPhoto: number; treesFromPhoto: number; roadsMeasured: number; assumedParts: number; kinds: Record<string, number>; solarFromPhoto: number; terraces: number };
 }
 
 export function planTown(raw: TownInput): TownPlan {
   const i = raw.photo ? { ...raw, photo: balancePhoto(raw.photo, raw.roads.map((r) => r.pts)) } : raw;
   const field = i.roads.length ? buildRoadField(i.roads, i.edges, i.radius, i.light ? 0.5 : 0.36) : null;
   const photo = i.photo ? readPhoto(i.photo, i.buildings.map((b) => b.ring)) : null;
+  // 歩行者だけの道: 白線を引かない
+  const foot = new Set(i.roads.filter((r) => r.foot && !(globalThis as { __NO_townFoot?: boolean }).__NO_townFoot).map((r) => r.pts));
+  if (field && foot.size) clearLines(field, foot);
+  // 建て込み具合（まわり 50 m の建ぺい率）
+  const D = 25;
+  const built = new Map<string, number>();
+  const cen = i.buildings.map((b) => centroid(b.ring));
+  i.buildings.forEach((b, k) => {
+    const q = `${Math.floor(cen[k].e / D)},${Math.floor(cen[k].n / D)}`;
+    built.set(q, (built.get(q) ?? 0) + Math.abs(area2(b.ring)) / 2);
+  });
+  const dense = (c: EN) => {
+    let a = 0;
+    for (let x = -2; x <= 2; x++) for (let y = -2; y <= 2; y++) a += built.get(`${Math.floor(c.e / D) + x},${Math.floor(c.n / D) + y}`) ?? 0;
+    return a / (25 * D * D);
+  };
+  const schools = schoolBuildings(i.buildings, i.spots);
   // 隣の建物までの空きを早く引く
   const G = 24;
   const cells = new Map<string, EN[][]>();
@@ -47,19 +72,28 @@ export function planTown(raw: TownInput): TownPlan {
       }
   }
   const hitRing = (p: EN, self: EN[]) => (cells.get(`${Math.floor(p.e / G)},${Math.floor(p.n / G)}`) ?? []).some((r) => r !== self && inRing(p, r));
-  const houses = i.buildings.map((b) => {
+  const houses = i.buildings.map((b, bi) => {
     const clearance = (p: EN, out: EN) => {
       for (const d of [0.2, 0.45, 0.8, 1.2, 1.7, 2.3]) if (hitRing({ e: p.e + out.e * d, n: p.n + out.n * d }, b.ring)) return d;
       return Infinity;
     };
     const roadNear = (p: EN) => (field ? roadDist(field, p) : -p.n * 0.001);
     const rc = i.photo ? roofTone(i.photo, b.ring) : null;
-    const h = planHouse(b, { photo: i.photo, roofColor: rc, roadNear, clearance, light: i.light });
+    const h = planHouse(b, { photo: i.photo, roofColor: rc, roadNear, clearance, light: i.light, groundY: i.groundY, kind: kindOf(b, { school: schools.has(b.id), dense: dense(cen[bi]) }), plain: Math.hypot(cen[bi].e, cen[bi].n) > (i.light ? 55 : 90) });
     // スマホなど: 遠目に分からない細かい部品（樋・室外機・幕板・庇・シャッターの箱・細い格子）を省く
     if (i.light) h.boxes = h.boxes.filter((x) => !/downpipe|aircon|band|hood|shutter/.test(x.part) && !(x.part === 'balcony' && x.lx < 0.04));
     return h;
   });
-  const ctx = { field, houses, groundY: i.groundY, site: i.site, house: i.house, radius: i.radius, light: i.light };
+  const yard = (p: EN) => {
+    if (!photo || !i.photo) return null;
+    const q = pixelOf(i.photo, p);
+    const x = Math.floor(q.x);
+    const y = Math.floor(q.y);
+    if (x < 0 || y < 0 || x >= photo.w || y >= photo.h) return null;
+    const k = y * photo.w + x;
+    return { rgb: [photo.ground[k * 3], photo.ground[k * 3 + 1], photo.ground[k * 3 + 2]] as [number, number, number], green: photo.green[k] };
+  };
+  const ctx = { field, houses, groundY: i.groundY, site: i.site, house: i.house, radius: i.radius, light: i.light, foot, yard };
   const street = planStreet(ctx);
   const near = houseIndex(houses);
   const trees: TownTree[] = [];
@@ -81,24 +115,67 @@ export function planTown(raw: TownInput): TownPlan {
       const gap = Math.min(...near(t, 4).map((h) => ringSigned(t, h.ring)), siteGap(ctx, t), 9);
       const r = Math.min(t.r, Math.max(0.7, gap + 0.45));
       const k = ((seed >>> 3) % 100) / 100;
-      trees.push({ e: t.e, n: t.n, y: i.groundY(t.e, t.n), r, h: r < 1.1 ? 1.5 + r * 1.1 + k * 0.6 : 1.7 + r * (1.75 + k * 0.6), seed: seed >>> 0 });
+      trees.push({ e: t.e, n: t.n, y: street.level?.(t) ?? i.groundY(t.e, t.n), r, h: r < 1.1 ? 0.6 + r * 1.05 + k * 0.5 : 1.7 + r * (1.75 + k * 0.6), seed: seed >>> 0 });
     }
   }
+  let fromPhoto = trees.length;
+  // 庭木（推測）: 写真から読めた木と重ならない所だけ
+  for (const t of street.trees) if (trees.slice(0, fromPhoto).every((q) => Math.hypot(q.e - t.e, q.n - t.n) > q.r + t.r)) trees.push({ ...t, stem: true, seed: ((Math.round((t.e + 500) * 10) * 73856093) ^ (Math.round((t.n + 500) * 10) * 19349663)) >>> 0 });
+  // 農地: 記号の場所から広げ、土の色みと、うね・あぜを足す
+  const fields = mapFields(i.spots, i.radius, field, houses, i.water, (p) => siteGap(ctx, p), i.photo, photo);
+  // 農地の中の小さな濃い点は、木ではなく溝やあぜの影・草
+  if (fields) for (let k = fromPhoto - 1; k >= 0; k--) if (trees[k].r < 2.4 && fieldAt(fields, trees[k])) {
+    trees.splice(k, 1);
+    fromPhoto--;
+  }
+  // 写真が無いときは、無地の地面に、農地と水面だけ色を付ける
+  const plain = !i.photo && field && !(globalThis as { __NO_townBlank?: boolean }).__NO_townBlank ? blankPhoto(i.radius) : null;
+  const base = photo ?? (plain ? readPhoto(plain, []) : null);
+  if (base) tintGround((i.photo ?? plain)!, base, fields, i.water, field);
+  const ridges = planRidges(fields, field, i.photo, photo, i.light ? 45 : i.radius, i.groundY);
   const boxes = houses.reduce((a, h) => a + h.boxes.length, 0) + street.boxes.length;
   return {
     houses,
     field,
-    photo,
+    photo: base,
     street,
     trees,
+    fields,
+    rows: ridges.rows,
+    banks: ridges.banks,
     summary: {
       buildings: houses.length,
       roofFromPhoto: houses.filter((h) => h.prov.roofKind === 'photo').length,
       roofColorFromPhoto: houses.filter((h) => h.prov.roofColor === 'photo').length,
-      treesFromPhoto: trees.length,
+      treesFromPhoto: fromPhoto,
       roadsMeasured: field ? field.roads.filter((r) => r.measured).length : 0,
-      assumedParts: boxes + street.poles.length + street.wires.length + street.hedges.length + street.shrubs.length + street.cars.length,
+      assumedParts: boxes + street.poles.length + street.wires.length + street.hedges.length + street.shrubs.length + street.cars.length + street.patches.length + ridges.rows.length + ridges.banks.length + (trees.length - fromPhoto),
+      kinds: houses.reduce<Record<string, number>>((a, h) => ({ ...a, [h.cls]: (a[h.cls] ?? 0) + 1 }), {}),
+      solarFromPhoto: houses.filter((h) => h.solar).length,
+      terraces: new Set(street.boxes.filter((b) => b.part === 'retain').map((b) => `${b.y.toFixed(2)},${b.ly.toFixed(2)}`)).size,
     },
   };
 }
-export { centroid };
+/** 歩行者だけの道の上の白線を消す（車の道と重なる所は残す） */
+function clearLines(f: RoadField, foot: Set<EN[]>) {
+  const cars = f.roads.filter((r) => !foot.has(r.pts));
+  for (const r of f.roads) {
+    if (!foot.has(r.pts)) continue;
+    const w = Math.max(r.left, r.right) + 0.6;
+    for (let i = 0; i + 1 < r.pts.length; i++) {
+      const [a, b] = [r.pts[i], r.pts[i + 1]];
+      const px = (v: number) => Math.min(f.n - 1, Math.max(0, Math.floor((v + f.half) / f.cell)));
+      for (let y = px(Math.min(a.n, b.n) - w); y <= px(Math.max(a.n, b.n) + w); y++)
+        for (let x = px(Math.min(a.e, b.e) - w); x <= px(Math.max(a.e, b.e) + w); x++) {
+          const k = y * f.n + x;
+          if (!f.lines[k] && !f.walk[k]) continue;
+          const p = { e: (x + 0.5) * f.cell - f.half, n: (y + 0.5) * f.cell - f.half };
+          if (segDist(p, a, b) > w) continue;
+          if (cars.some((c) => c.pts.some((q, j) => j + 1 < c.pts.length && segDist(p, q, c.pts[j + 1]) < c.width / 2 + 0.2))) continue;
+          f.lines[k] = 0;
+          f.walk[k] = 0;
+        }
+    }
+  }
+}
+export { centroid, fieldAt };

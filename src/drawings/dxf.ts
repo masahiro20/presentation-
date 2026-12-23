@@ -3,6 +3,8 @@
  *  - 階ごとに横に並べ、レイヤは「1F_WALL」「1F_OPENING」「1F_TEXT」「1F_STAIR」「1F_OUTLINE」
  *  - 単位 mm、Y は上向き（図面の y は下向きなので反転）
  */
+import { isMidStair } from '../core/midLevels';
+import { midMarksBelow, type MidMark } from '../core/midGeometry';
 import { stairQuad } from '../core/stairs';
 import { leafOf, leafSymbol } from '../core/doorLeaf';
 import type { BuildingModel, Floor } from '../core/types';
@@ -25,7 +27,7 @@ function text(layer: string, x: number, y: number, h: number, str: string, align
   return s;
 }
 
-function floorEntities(f: Floor, ox: number): string {
+function floorEntities(f: Floor, ox: number, midMarks: MidMark[] = []): string {
   const L = `${floorShort(f.level)}`;
   const Y = (y: number) => -y; // 図面 y 下向き → CAD y 上向き
   let s = '';
@@ -125,8 +127,19 @@ function floorEntities(f: Floor, ox: number): string {
   }
   // 建具記号
   for (const e of openingSchedule(f)) s += text(`${L}_TEXT`, ox + e.x, Y(e.y), 150, e.tag);
+  // 途中の高さの床（この階の床と下の階の床の間。core/midLevels.ts）: 縁と高さ
+  for (const m of midMarks) {
+    m.polygon.forEach((a, i) => {
+      const b = m.polygon[(i + 1) % m.polygon.length];
+      s += line(`${L}_STAIR`, ox + a.x, Y(a.y), ox + b.x, Y(b.y));
+    });
+    const c = polygonCentroid(m.polygon);
+    s += text(`${L}_TEXT`, ox + c.x, Y(c.y), 150, m.text);
+  }
   // 階段
   for (const st of f.stairs) {
+    // 途中の床から昇る階段は、この階では頭の上（上の階の図に描く）
+    if (st.goesUp && isMidStair(st) && st.fromMid != null) continue;
     const c = stairQuad(st).map((p) => [p.x, p.y]);
     for (let i = 0; i < 4; i++) {
       const a = c[i];
@@ -162,7 +175,7 @@ export function modelToDxf(model: BuildingModel): string {
   s += pair(0, 'SECTION') + pair(2, 'ENTITIES');
   let ox = 0;
   for (const f of model.floors) {
-    s += floorEntities(f, ox);
+    s += floorEntities(f, ox, midMarksBelow(model, f));
     const xs = f.walls.flatMap((w) => [w.a.x, w.b.x]).concat(f.outline.flat().map((p) => p.x));
     const w = xs.length ? Math.max(...xs) - Math.min(...xs) : 10000;
     ox += w + 6000;

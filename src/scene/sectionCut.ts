@@ -14,6 +14,7 @@
  * globalThis.__NO_SECTION_SETTLE で位置の見直しを、__NO_SECTION_SHOWPIECE で見せ場への移動を、
  * __NO_SECTION_TEXT で題・説明文の組み立てを切る（以前の振る舞い）。
  */
+import { midBox, midLevelsOf } from '../core/midLevels';
 import { floorName } from '../core/basement';
 import { pointInPolygon } from '../core/geometry';
 import type { BuildingModel, Room, Stair } from '../core/types';
@@ -186,6 +187,8 @@ export function sectionText(model: BuildingModel, sec: SectionPlane, id: string,
   if (!rooms.length) return null;
   const stair = stairs.some((s) => sectionThroughStair(s, sec));
   const atrium = rooms.some((r) => r.names.includes('吹抜'));
+  // 途中の高さの床（中間のホール・スキップフロア）を切っているときは、それも言う
+  const mid = model.floors.flatMap((f) => midLevelsOf(f)).find((m) => sectionThroughStair(midBox(m.polygon), sec));
   const where = rooms.map((r) => `${floorName(r.level)}の${r.names.join('・')}`).join('、');
   const multi = model.floors.length > 1;
   const tail = stair
@@ -196,7 +199,7 @@ export function sectionText(model: BuildingModel, sec: SectionPlane, id: string,
         ? '天井の高さと、上下の階の重なりがわかります。'
         : '天井の高さと、部屋の奥行きがわかります。';
   const title = id === 'section-2' ? '断面パース（直交方向）' : stair ? '断面パース（階段まわり）' : '断面パース';
-  return { title, caption: `${stair ? '階段と、' : ''}${where}を縦に切った断面。${tail}` };
+  return { title, caption: `${stair ? '階段と、' : ''}${mid ? `途中の高さの${mid.name ?? '床'}、` : ''}${where}を縦に切った断面。${tail}` };
 }
 
 /** 断面のカットの題・説明文を、今の切る位置で組み直す（自動の直しで切る位置をずらしたあとにも使う） */

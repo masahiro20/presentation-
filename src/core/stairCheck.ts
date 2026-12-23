@@ -18,6 +18,7 @@
  *
  * ここは確かめるだけで、モデルは変えない（合わせられるものは、読み取りの reconcileStairs が先に合わせている）。
  */
+import { isMidStair, stairRiseMm } from './midLevels';
 import type { BuildingModel, Floor, Room, Stair, Vec2 } from './types';
 import { pointInPolygon } from './geometry';
 import { effectiveStair, effectiveStepCount, lFlightWidth, stairFootprint, stairFrame, stairLayout, stairTreadDepth, wrapFlights, type StairPiece } from './stairs';
@@ -250,26 +251,29 @@ export function stairCheck(model: Pick<BuildingModel, 'floors'>): StairFinding[]
         // 収納・トイレなどの部屋に向いているのは、部屋の区切りの読み違い（階段の前のホールが隣の収納とひと続きに読めた）でも起きるので、
         // 住まいの成立チェック（社内向けの指摘）に任せ、階段の成立の重大には数えない
         // 部屋が 1 つも読めていない階は、口の先が床かどうかを判断できない（見ない）
-        const mouthAll = f.rooms.length ? stairMouthBlock(f, s) : null;
+        // 途中の高さの床に向く口（途中の床から出る階段・途中の床へ降りた端）は、この階の部屋・壁では見られない
+        const midMouth = isMidStair(s) && (s.goesUp ? s.fromMid != null : s.toMid != null);
+        const mouthAll = f.rooms.length && !midMouth ? stairMouthBlock(f, s) : null;
         const mouth = mouthAll === '壁' || mouthAll === '外' ? mouthAll : null;
         if (mouth) out.push({ id: `sc-${s.id}-mouth`, kind: 'mouth-blocked', severity: 'critical', level: f.level, stairId: s.id, title: `${where}の${s.goesUp ? '昇り口' : '降り口'}（${SIDE[s.entry]}）が、${mouth}に向いています`, detail: `階段は人の通る所（ホール・廊下・LDK）から上がります。昇る向き（UP・DN・矢印）の読み違いか、階段の前の壁の読みすぎ（手すり・開口を壁と読んだ）です。${FIX}`, rect: sr });
         if (s.goesUp) {
           // (b) 寸法: この階高を、この範囲で昇れるか
-          const n = effectiveStepCount(f.height, s);
-          const riser = f.height / n;
+          const rise = stairRiseMm(s, f, f.height);
+          const n = effectiveStepCount(rise, s);
+          const riser = rise / n;
           const tread = stairTreadDepth(s, n);
           const width = flightWidthOf(s);
           const bad = riser > 230.5 ? `蹴上 ${Math.round(riser)}mm（上限 230）` : tread > 0 && tread < 149.5 ? `踏面 ${Math.round(tread)}mm（下限 150）` : width < 600 ? `幅 ${Math.round(width)}mm` : '';
           if (bad) out.push({ id: `sc-${s.id}-dim`, kind: 'dimension', severity: 'critical', level: f.level, stairId: s.id, title: `${where}は、読めた範囲では昇れない寸法です（${bad}）`, detail: `階段の範囲（長さ・幅）か形の読み取りが足りていません。${FIX}`, rect: sr });
           // (c) 1 段目の前に立てるか（口は開いているのに、昇り始める列の前だけふさがっている = 回る向きの読み違い）。
           // 半分ほど（30cm 以上）開いているのは、階段の前の壁を長く読みすぎたことが多いので「要確認」にとどめる
-          const first = mouthAll || !f.rooms.length ? null : stairFirstStepBlock(f, s);
+          const first = mouthAll || midMouth || !f.rooms.length ? null : stairFirstStepBlock(f, s);
           if (first) {
             const narrow = first.open >= 300;
             out.push({ id: `sc-${s.id}-first`, kind: 'first-step', severity: narrow ? 'confirm' : 'critical', level: f.level, stairId: s.id, title: narrow ? `${where}の 1 段目の前が、${first.what}で狭くなっています（開いている幅 約${Math.round(first.open / 10)}cm）` : `${where}の 1 段目の前が、${first.what}でふさがっています`, detail: narrow ? `階段の前の壁が、図面より長く読めている可能性があります。方眼で、階段の前の壁の長さを図面と見比べてください` : `昇り始める列（折り返す向き）が逆に読めている可能性があります。方眼の「階段」で、昇り口の辺と折り返す向きを直してください`, rect: sr });
           }
           // (d) 昇り切った先が、上の階の床につながっているか
-          const arrive = upper && upper.rooms.length && !bad ? stairArrivalBlock(f, upper, s) : null;
+          const arrive = upper && upper.rooms.length && !bad && !(isMidStair(s) && s.toMid != null) ? stairArrivalBlock(f, upper, s) : null;
           if (arrive) out.push({ id: `sc-${s.id}-arrive`, kind: 'arrival', severity: 'critical', level: f.level, stairId: s.id, title: `${where}を昇り切った先（${floorName(upper!.level)}）が、${arrive}でふさがっています`, detail: `最後の段の先に ${floorName(upper!.level)}の床がありません。階段の形・折り返す向きか、${floorName(upper!.level)}の壁・吹抜の読み取りを確かめてください。${FIX}`, rect: sr });
         }
       }
@@ -278,6 +282,8 @@ export function stairCheck(model: Pick<BuildingModel, 'floors'>): StairFinding[]
         out.push({ id: `sc-${s.id}-nobelow`, kind: 'no-below', severity: 'critical', level: f.level, stairId: s.id, title: `${floorName(f.level)}の降りる階段の下（${floorName(lower.level)}）に、階段が読めていません`, detail: `${floorName(lower.level)}の同じ位置に昇る階段がありません（3D では床に穴だけがあきます）。${FIX}`, rect: sr });
       }
       if (!s.goesUp || !upper) continue;
+      // 途中の高さの床につながる階段は、上の階の図の同じ列と組（形・範囲は、1 本を 2 つの列に分けて持つので比べない）
+      if (isMidStair(s) && upper.stairs.some((u) => !u.goesUp && u.fromMid === s.fromMid && u.toMid === s.toMid)) continue;
       // (4) 昇る階段の上の階の相手。降りる階段を優先し、無ければ同じ位置の昇る階段（3 階建ての中間の階は 1 本で両方を兼ねることがある）
       const cands = upper.stairs.map((u) => ({ u, ov: overlapMin(sr, stairReach(u)) })).filter((c) => c.ov >= 0.3);
       const mate = cands.filter((c) => !c.u.goesUp).sort((a, b) => b.ov - a.ov)[0] ?? cands.sort((a, b) => b.ov - a.ov)[0];

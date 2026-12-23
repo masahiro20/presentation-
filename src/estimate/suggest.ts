@@ -3,6 +3,7 @@
  * 価格表の任意の行（optional）や「任意のもの」のスイッチのうち関係しそうなものを理由つきで挙げる。
  * 入れる／入れないは設計士が決める（ここでは金額に入れない）。単価が目安の行はその旨を desc に書いてある。
  */
+import { midTakeoff } from '../core/midGeometry';
 import type { BuildingModel } from '../core/types';
 import { isSeparateGarage } from '../core/types';
 import type { Areas } from './areas';
@@ -47,6 +48,8 @@ export function suggestOptions(model: BuildingModel, a: Areas, choice: EstimateC
   const voids = a.voidArea;
   if (voids > 0) out.push({ label: `吹抜 ${voids.toFixed(1)}㎡`, reason: '吹抜の足場（内部足場）は施工面積から自動で計上済み。手摺（St 手摺）を検討', applied: true });
   if (voids > 0) line('ib.handrail', Math.max(2, Math.round(Math.sqrt(voids) * 2)), `St 手摺 ${Math.max(2, Math.round(Math.sqrt(voids) * 2))} m`, '吹抜・階段まわりの鉄骨手摺');
+  const mid = midTakeoff(model);
+  if (mid) out.push({ label: `途中の高さの床 ${mid.area.toFixed(1)}㎡`, reason: `階と階の間にある床（中間のホール・スキップフロア）。縁の St 手摺 ${mid.guard.toFixed(1)} m は計上済みです。床組と側面の壁 ${mid.side.toFixed(1)}㎡ は価格表に単価が無く、入っていません。「追加・増減」で別途計上してください`, applied: false, separate: true });
   // 高天井（H2500 からの差）は拾い（Areas.highCeil）で自動計上
   const high = floors.flatMap((f) => f.rooms.filter((r) => (r.ceilingHeight ?? f.ceilingHeight) > 2500 && r.type !== 'void'));
   if (a.highCeil > 0) out.push({ label: `高天井 ${a.highCeil.toFixed(1)}㎥`, reason: `天井高 2,500 を超える部屋（${[...new Set(high.map((r) => r.name))].slice(0, 4).join('・')}）の高天井変更費は自動で計上済み（H2500 からの差）`, applied: true });

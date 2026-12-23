@@ -10,6 +10,7 @@
  * WoodIssue で返し、木造チェックと同じ一覧に出る（id は live- で始まる。読み取りの点数には入れない）。
  * 御社の図面（コーパス）と方眼で直した正解データで誤検出を見ながらルールを増やす（docs/HOUSE_SENSE.md）
  */
+import { isMidStair } from '../core/midLevels';
 import { OUTDOOR_TYPES, type BuildingModel, type Floor, type Opening, type Room, type RoomType, type Vec2, type Wall } from '../core/types';
 import { pointInPolygon } from '../core/geometry';
 import { roomGraph } from '../core/circulation';
@@ -161,6 +162,7 @@ function stairIssues(model: BuildingModel): WoodIssue[] {
   for (const f of model.floors) {
     for (const st of f.stairs) {
       // 口の向き先の見方は、階段の成立の確認（core/stairCheck）と同じ
+      if (isMidStair(st) && (st.goesUp ? st.fromMid != null : st.toMid != null)) continue;
       const what = stairMouthBlock(f, st);
       if (!what) continue;
       const mouth = st.goesUp ? '昇り口' : '降り口';

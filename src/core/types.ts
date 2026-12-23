@@ -267,6 +267,28 @@ export interface Stair {
   rail?: StairRail;
   /** こだわり指定（参考資料）から決めた、階段の手すり・段数。3D と図面の段数に反映する（core/focus.ts の applyFocus が入れる） */
   look?: StairLook;
+  /**
+   * 途中の高さの床（Floor.midLevels の id）から昇り始める／途中の床に着く階段。無ければ階の床から・上の階の床まで。
+   * 上の階の図の「降りる階段」は、1 つ下の階の途中の床の id を持つ（core/midLevels.ts）
+   */
+  fromMid?: string;
+  toMid?: string;
+  /**
+   * 図面の段の線から読んだ列の並び（昇る順）。あれば、段はこのとおりに並ぶ（段数 = 踏面と踊り場の数 ＋ 上がり切りの 1 段）。
+   * 列ごとに長さ・幅が違う階段（昇り始めは階段室の幅いっぱい、踊り場から先は半分の幅など）だけが持つ
+   */
+  flights?: StairFlight[];
+}
+
+/** 階段の列 1 つ。位置は範囲（minX…maxY）の中の割合: s = 昇り口の辺からの奥行、t = 昇る人の左手の辺からの幅。s0 → s1 が昇る向き */
+export interface StairFlight {
+  /** 踏面の数（踊り場は 1） */
+  n: number;
+  s0: number;
+  s1: number;
+  t0: number;
+  t1: number;
+  landing?: boolean;
 }
 
 /**
@@ -334,6 +356,25 @@ export interface Floor {
    * self = この階の床面積の数え方が動いた分／upper = この階を作り直したことで、すぐ上の階の数え方（階段室の吹抜）が動いた分／garage = この階の車庫の面積が動いた分
    */
   areaDrift?: { self: number; upper?: number; garage?: number };
+  /**
+   * 途中の高さの床（この階の床と上の階の床の間にある床。中間のホール・スキップフロア）。階は増やさない（面積・上下階の対応は変わらない）。
+   * core/midLevels.ts
+   */
+  midLevels?: MidLevel[];
+}
+
+/** 途中の高さの床 */
+export interface MidLevel {
+  id: string;
+  /** 図面の室名（「ホール」など） */
+  name?: string;
+  polygon: Vec2[];
+  /** この階の床からの高さ (mm) */
+  offsetMm: number;
+  /** 図の段数から決めた高さ: この床までの蹴上の数／階から階までの蹴上の数。あるときは、階高 × 割合が高さ（offsetMm は読んだときの値） */
+  risers?: { below: number; total: number };
+  /** この床に向いて開く戸のうち、戸の先の床の高さが図から決まらないもの（上の階の開口の id） */
+  askDoors?: string[];
 }
 
 /**
@@ -368,8 +409,8 @@ export interface ExteriorFence {
 
 /** 図面の高さの書き込み 1 つ */
 export interface HeightNote {
-  /** ceiling = 部屋の天井高／lowCeiling = 天井が低い（高さか範囲が決まらない）／level = 床の高さ／step = 段差の印（UP・DN）／skip = スキップフロア／story = 階高／floor1 = 1 階の床／footing = 基礎を上げる／riser = 蹴上をそろえる */
-  kind: 'ceiling' | 'lowCeiling' | 'level' | 'step' | 'skip' | 'story' | 'floor1' | 'footing' | 'riser';
+  /** ceiling = 部屋の天井高／lowCeiling = 天井が低い（高さか範囲が決まらない）／level = 床の高さ／step = 段差の印（UP・DN）／skip = スキップフロア／story = 階高／floor1 = 1 階の床／footing = 基礎を上げる／riser = 蹴上をそろえる／mid = 途中の高さの床があるようだが、段のつながりが読めない */
+  kind: 'ceiling' | 'lowCeiling' | 'level' | 'step' | 'skip' | 'story' | 'floor1' | 'footing' | 'riser' | 'mid';
   /** applied = 図面の書き込みどおりに 3D へ入れた／ask = 形は変えず、確かめてもらう */
   state: 'applied' | 'ask';
   /** 図面の文字 */

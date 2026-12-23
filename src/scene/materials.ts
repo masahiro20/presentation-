@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { makeMaterial, leafCardTexture, leafSprayTexture, type MatSpec } from '../styles/textures';
 import { dayLampsShown, TATAMI, type ExteriorStyle, type InteriorStyle } from '../styles/presets';
 import { FABRIC_COLORS } from '../core/types';
+import { patchPlanarMirror } from './planarMirror';
 import { patchRoomProbe } from './roomProbe';
 import { SCALLOP } from './meshBuilder';
 import { registerDoorFinishMaterials } from './doorFinish';
@@ -426,7 +427,7 @@ export class MaterialRegistry {
     set('f.pot', color('#e6e1d8', 0.6));
     set('f.lampShade', color('#f2ede3', 0.7, 0, { emissive: new THREE.Color('#ffd9a0'), emissiveIntensity: night ? 1.5 : 0.05 }));
     set('f.lamp', color('#fff4dd', 0.3, 0, { emissive: new THREE.Color('#ffe2b0'), emissiveIntensity: night ? 6 : 0.5 }));
-    set('f.mirror', mirrorNoGlare(color('#dfe6ea', 0.02, 1)));
+    set('f.mirror', patchPlanarMirror(mirrorNoGlare(color('#dfe6ea', 0.02, 1))));
     set('f.water', new THREE.MeshPhysicalMaterial({ color: '#bcd8e0', roughness: 0.05, transmission: 0.0, transparent: true, opacity: 0.6 }));
 
     // 外構

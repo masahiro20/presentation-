@@ -4,11 +4,13 @@
 import { repairPlan, repairWarnings } from './planRepair';
 import { areaCountOf } from '../core/floorArea';
 import { compareReadings } from './readingGate';
+import { guessedOf } from './readingScore';
 import { legacyOverhangPosts, overhangNotes, planOverhangPosts } from '../core/posts';
 import { repairEnvelope, mergeStackedWalls } from './envelope';
 import { closeWallCorners } from '../core/wallCorners';
 import { clearStairWalls } from './stairWalls';
 import { settleThinWalls, thinWallNotes } from './thinLines';
+import { applyHouseHeightNotes, readHouseHeightNotes } from './heightNotes';
 import { readElevationHeights, applyElevationHeights, type ElevationHeights } from './elevationText';
 import { readElevationViews, applyElevationWindows, floorShiftsFromElevation, planScaleFromElevation, type ElevationView } from './elevationWindows';
 import { applyRoofHints, describeRoofHints, roofHintsFromElevation } from './elevationRoof';
@@ -349,6 +351,14 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
     }
     warnings.push(`立面図の寸法から高さを読みました（${summary}）`);
   }
+  // 平面図のページの高さの書き込み（「1階階高 3,000」「1FL=GL+600」「基礎を 200 上げる」「蹴上をそろえる」）
+  {
+    const words = applyHouseHeightNotes(res.floors, readHouseHeightNotes(pages.filter((p) => Object.values(res.floorPages).includes(p.pageIndex)).flatMap((p) => p.texts.map((t) => t.str))), !!elev);
+    if (words.length) {
+      settleBasement(res);
+      warnings.push(`図面の書き込みから高さを読みました（${words.join('・')}）`);
+    }
+  }
   // 立面図の 4 面（窓の並び）: 上下階の重ね位置を確かめる（1 枚の立面図の中では 1 階と 2 階の窓の位置関係が正しい）
   let views: ElevationView[] = [];
   try {
@@ -478,6 +488,9 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
     // 仕上表が読めなくても読み取りはそのまま
   }
 
+  const nameKey = (t: string) => t.normalize('NFKC').replace(/[\s()（）]/g, '');
+  const pageStrs = new Set(pages.flatMap((p) => p.texts.filter((t) => /[・･]/.test(t.str)).map((t) => nameKey(t.str))));
+  const drawnNames = [...new Set(res.floors.flatMap((f) => f.rooms.map((r) => r.name)))].filter((n) => /[・･]/.test(n) && pageStrs.has(nameKey(n)));
   const { thicknesses, areaTable, floorPages: _fp, maskLevels, alignChecks, planRoofs: _pr, ...model } = res;
   const built: BuildingModel = {
     ...model,
@@ -501,6 +514,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
       ...(alignChecks.length ? { floorAlign: alignChecks } : {}),
       ...(floorShifted.length ? { floorShifts: floorShifted } : {}),
       ...(maskLevels.length ? { openingsByMask: maskLevels } : {}),
+      ...(drawnNames.length ? { drawnNames } : {}),
     },
   };
   // 建物として成り立たない所のうち、根拠が十分なものだけを自動で直す（docs/specs/auto-repair/spec.md の「図面の読み込み」のタイミング）。
@@ -518,6 +532,9 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   if (hasBasement(built)) built.report.warnings = built.report.warnings.map(basementWords);
   // 面積表が読めた図面: 読み込んだ時点で形から数えた床面積を残す（あとで形を変えた分だけ、面積表の値に足すため）
   if (built.report.areaTable) built.report.areaCountAtRead = areaCountOf(built.floors);
+  // 補って置いた戸・窓は、読んだ時の位置を残す（直したら「見る所」から外すため）
+  const guessed = guessedOf(built.floors);
+  if (Object.keys(guessed).length) built.report.guessed = guessed;
   return built;
 }
 

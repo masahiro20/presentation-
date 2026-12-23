@@ -226,6 +226,7 @@ async function mainPart() {
     return [...document.querySelectorAll('.stage button')].filter((b) => !b.closest('.pbar') && b.offsetWidth).filter((b) => { const q = b.getBoundingClientRect(); return q.left < r.right && q.right > r.left && q.top < r.bottom && q.bottom > r.top; }).map((b) => b.textContent);
   });
   ok('本体: 帯がほかのボタンを隠さない', !hidden.length, hidden);
+  ok('本体: 視点のボタンと日時の札が重ならない', !(await overlaps(page)).length, await overlaps(page));
   const dbg = (f, ...a) => page.evaluate(([f2, a2]) => window.__sunDebug.planned[f2](...a2), [f, a]);
   const list = () => dbg('list');
   const cv = await page.evaluate(() => { const r = [...document.querySelectorAll('canvas')].find((c) => c.offsetWidth > 400).getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
@@ -285,6 +286,9 @@ async function touchPart(name, viewport) {
   await page.waitForFunction(() => location.hash === '#model' && !document.querySelector('.modal-back'), null, { timeout: 180000 });
   await t.wait(2500);
   await t.shot(`${name}-plan`);
+  await page.evaluate(() => (document.querySelector('.steps').scrollLeft = 0));
+  const st = await page.evaluate(() => [...document.querySelectorAll('.steps .step')].map((b) => { const r = b.getBoundingClientRect(); const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return { w: Math.round(r.width), h: Math.round(r.height), hit: !!e && (e === b || b.contains(e)) && r.left >= 0 && r.right <= innerWidth }; }));
+  ok(`${name}: 建設地・建物・日照の切り替えが全部見えて押せる`, st.length === 3 && st.every((x) => x.hit && x.w >= 60 && x.h >= 36), st);
   const cdp = await page.context().newCDPSession(page);
   const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((p, id) => ({ x: p.x, y: p.y, id })) });
   const h = () => page.evaluate(() => { const p = window.study.placement; return JSON.stringify([p.headingDeg, p.offsetE, p.offsetN]); });
@@ -319,8 +323,105 @@ async function touchPart(name, viewport) {
   await page.context().close();
 }
 
+/** 本体の日照を指で（タブレットの縦・スマホ） */
+async function mainTouchPart(name, viewport) {
+  const page = await open({ viewport, hasTouch: true, isMobile: true, deviceScaleFactor: 1 }, '?sample=sample_house_A3.pdf#sun');
+  const t = tools(page);
+  await t.wait(6000);
+  await page.waitForFunction(() => window.__sunDebug?.planned && [...document.querySelectorAll('.pbar')].some((x) => x.offsetWidth), null, { timeout: 120000 });
+  await t.shot(`${name}-start`);
+  ok(`${name}: 上の札とボタンが重ならない`, !(await overlaps(page)).length, await overlaps(page));
+  const dbg = (f, ...a) => page.evaluate(([f2, a2]) => window.__sunDebug.planned[f2](...a2), [f, a]);
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map((p, id) => ({ x: p.x, y: p.y, id })) });
+  const dragT = async (a, dx, dy) => {
+    await touch('touchStart', [a]);
+    for (let i = 1; i <= 8; i++) await touch('touchMove', [{ x: a.x + (dx * i) / 8, y: a.y + (dy * i) / 8 }]);
+    await t.wait(300);
+    await touch('touchEnd', []);
+    await t.wait(1200);
+  };
+  const outline = () => page.evaluate(() => { const o = [...document.querySelectorAll('.plo-outline')].find((x) => x.getBoundingClientRect().width > 5)?.getBoundingClientRect(); return o && { x: o.left + o.width / 2, y: o.top + o.height / 2 }; });
+  const scroll0 = await page.evaluate(() => [scrollX, scrollY]);
+  // 空いている所（帯・札・操作の列・時刻の帯に当たらない地面）を探して置く
+  await page.locator('.pbar-btn[data-mode=add]').filter({ visible: true }).tap();
+  await t.wait(400);
+  const at = await page.evaluate(() => {
+    const cv = [...document.querySelectorAll('canvas')].find((c) => c.offsetWidth > 300);
+    const r = cv.getBoundingClientRect();
+    for (const fy of [0.6, 0.55, 0.65, 0.5, 0.7]) for (const fx of [0.25, 0.2, 0.35, 0.65]) {
+      const x = r.left + r.width * fx, y = r.top + r.height * fy;
+      const e = document.elementFromPoint(x, y);
+      if (e === cv || e?.closest('.plo')) return { x, y };
+    }
+    return null;
+  });
+  ok(`${name}: 地面を押せる所が画面に残っている`, !!at);
+  if (at) await page.touchscreen.tap(at.x, at.y);
+  await t.wait(1500);
+  const list = () => dbg('list');
+  ok(`${name}: 指で家を置ける`, (await list()).length === 1 && !!(await t.center('.plo-knob')), await t.toasts());
+  await t.shot(`${name}-placed`);
+  const size = await page.locator('.plo-knob').filter({ visible: true }).first().boundingBox().catch(() => null);
+  ok(`${name}: つまみが 44px 以上`, !!size && size.width >= 44 && size.height >= 44, size);
+  // つまみ・家の輪郭の上に、別のボタンが乗っていない
+  const onTop = async (sel) => page.evaluate((q) => { const e = [...document.querySelectorAll(q)].find((x) => x.getBoundingClientRect().width > 5); if (!e) return 'なし'; const r = e.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return hit && (hit === e || e.contains(hit) || hit.closest('.plo')) ? '' : hit?.className?.toString().slice(0, 40) || '外'; }, sel);
+  ok(`${name}: つまみが隠れていない`, !(await onTop('.plo-knob')), await onTop('.plo-knob'));
+  const a = (await list())[0];
+  const k = await t.center('.plo-knob');
+  if (a && k) {
+    await dragT(k, 40, 26);
+    const b = (await list())[0];
+    ok(`${name}: 家を指で回せる`, JSON.stringify(b) !== JSON.stringify(a) && near(b.ce, a.ce, 0.05), { a, b });
+    await dragT(await outline(), 30, 10);
+    const c = (await list())[0];
+    ok(`${name}: 家を指で動かせる`, Math.hypot(c.ce - b.ce, c.cn - b.cn) > 0.2, { b, c });
+    // 2 本目の指で取り消し（つまんだまま拡大しようとしたとき）
+    const o = await outline();
+    await touch('touchStart', [o]);
+    for (let i = 1; i <= 4; i++) await touch('touchMove', [{ x: o.x + i * 6, y: o.y }]);
+    await touch('touchStart', [{ x: o.x + 24, y: o.y }, { x: o.x + 90, y: o.y + 60 }]);
+    await touch('touchEnd', []);
+    await t.wait(700);
+    ok(`${name}: 2 本目の指で取り消し`, near((await list())[0].ce, c.ce, 0.02), { c, d: (await list())[0] });
+    await page.locator('.pbar-undo').filter({ visible: true }).tap();
+    await t.wait(700);
+    ok(`${name}: 取り消しボタンを指で押せる`, near((await list())[0].ce, b.ce, 0.02), { b, d: (await list())[0] });
+    await t.shot(`${name}-moved`);
+  }
+  // 計画の建物
+  await page.locator('.pbar-btn[data-mode=plan]').filter({ visible: true }).tap();
+  await t.wait(1200);
+  await t.shot(`${name}-plan`);
+  const s0 = await dbg('site');
+  ok(`${name}: 計画の建物のつまみが隠れていない`, !(await onTop('.plo-knob')), await onTop('.plo-knob'));
+  const pk = await t.center('.plo-knob');
+  if (pk) {
+    await dragT(pk, 40, 24);
+    const s1 = await dbg('site');
+    ok(`${name}: 計画の建物を指で回せる`, s1.north !== s0.north, { s0, s1 });
+    await dragT(await outline(), 34, 8);
+    const s2 = await dbg('site');
+    ok(`${name}: 計画の建物を指で動かせる`, Math.hypot(s2.offsetE - s1.offsetE, s2.offsetN - s1.offsetN) > 0.2, { s1, s2 });
+    await t.shot(`${name}-plan-moved`);
+  }
+  ok(`${name}: 指で動かしても画面が流れない`, JSON.stringify(await page.evaluate(() => [scrollX, scrollY])) === JSON.stringify(scroll0));
+  await page.context().close();
+}
+
+/** 日照の画面の上の段（視点のボタン・日時の札・建物の帯・操作の列・時刻の帯）で、重なっている組 */
+const overlaps = (page) => page.evaluate(() => {
+  const els = [['視点', '.sun-top-l .view-tools'], ['日時の札', '.sun-badge'], ['帯', '.pbar'], ['操作の列', '.nav-tools'], ['時刻', '.overlay-bar']].flatMap(([n, q]) => [...document.querySelectorAll(q)].filter((e) => e.offsetWidth && getComputedStyle(e).visibility !== 'hidden').map((e) => [n, e.getBoundingClientRect()]));
+  const out = [];
+  for (let i = 0; i < els.length; i++) for (let j = i + 1; j < els.length; j++) {
+    const [a, b] = [els[i][1], els[j][1]];
+    if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 2) out.push(`${els[i][0]}×${els[j][0]}`);
+  }
+  return out;
+});
+
 const only = process.env.ONLY?.split(',');
-for (const [id, f] of [['sun', mapPart], ['main', mainPart], ['tablet', () => touchPart('tablet', { width: 820, height: 1180 })], ['phone', () => touchPart('phone', { width: 390, height: 844 })]]) {
+for (const [id, f] of [['sun', mapPart], ['main', mainPart], ['tablet', () => touchPart('tablet', { width: 820, height: 1180 })], ['phone', () => touchPart('phone', { width: 390, height: 844 })], ['maintablet', () => mainTouchPart('main-tablet', { width: 820, height: 1180 })], ['mainphone', () => mainTouchPart('main-phone', { width: 390, height: 844 })]]) {
   if (only && !only.includes(id)) continue;
   try {
     await f();

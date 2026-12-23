@@ -38,6 +38,8 @@ export function translateFloor(f: Floor, d: Vec2): void {
   translateXY(f.posts, d);
   translateXY(f.planItems, d);
   translateXY(f.notes, d);
+  translateXY(f.heightNotes, d);
+  for (const n of f.heightNotes ?? []) translateXY(n.rooms, d);
   if (f.symbolCandidates)
     for (const c of f.symbolCandidates) {
       c.cx += d.x;

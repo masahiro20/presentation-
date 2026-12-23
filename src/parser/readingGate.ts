@@ -11,8 +11,8 @@ import type { BuildingModel } from '../core/types';
 import { buildCheck } from '../core/buildCheck';
 import { isSpecialRoomName } from './labels';
 import { livingCheck } from './livingCheck';
-import { woodCheck } from './woodCheck';
-import { readingScore } from './readingScore';
+import { woodCheckRaw } from './woodCheck';
+import { gateScore } from './readingScore';
 
 const WALL_SUSPECT = /^(stub|dup|merged|jog|narrow|ub|wc|door|offgrid)-\d/;
 const safe = (f: () => number) => {
@@ -55,9 +55,9 @@ export function readingStats(m: BuildingModel): ReadingStats {
     doors += f.openings.filter((o) => o.kind === 'door' || o.kind === 'sliding').length;
   }
   const critical = safe(() => buildCheck(m).filter((i) => i.severity === 'critical').length);
-  const score = safe(() => readingScore(m).score);
+  const score = safe(() => gateScore(m));
   const living = safe(() => livingCheck(m).length);
-  const woodSuspect = safe(() => woodCheck(m).filter((i) => WALL_SUSPECT.test(i.id)).length);
+  const woodSuspect = safe(() => woodCheckRaw(m).filter((i) => WALL_SUSPECT.test(i.id)).length);
   const lo = Math.floor(indoorNamed * 0.5);
   const hi = Math.ceil(indoorNamed * 1.6);
   const doorExcess = doors < lo ? lo - doors : doors > hi ? doors - hi : 0;

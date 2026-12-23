@@ -34,11 +34,12 @@ describe('サンプル住宅の折り返し階段（以前は 読み取り 95 �
 });
 
 describe('提案に使えるか（読み取りの点数とは別）', () => {
-  it('重大な警告があれば、点数が高くても「提案に使えます」と出さない', async () => {
+  it('重大な警告があれば「提案に使えます」と出さず、点数も良好（80 点以上）にしない', async () => {
     const m = await parseSample('sample_house_A3.pdf');
     undoAutoFix(m, m.report.autoFixes![0].id);
     const r = assessReadiness(m);
-    expect(r.recognition.score).toBeGreaterThanOrEqual(80);
+    expect(r.recognition.score).toBeLessThan(80);
+    expect(r.recognition.grade).not.toBe('good');
     expect(r.verdict).toBe('fix');
     expect(r.verdictLabel).not.toContain('提案に使えます');
     expect(exportChecklist(m).some((x) => x.title.startsWith('【重大】'))).toBe(true);

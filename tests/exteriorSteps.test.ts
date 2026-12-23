@@ -149,6 +149,8 @@ describe('狭い玄関の鉢', () => {
     const m = model([]);
     const E = [P(3000, 0), P(4800, 0), P(4800, 1365), P(3000, 1365)];
     m.floors[0].rooms = [{ id: 'g1', name: '玄関', type: 'entrance', polygon: E, labelPos: P(3900, 700), area: 2.5 }];
+    // 玄関のまわりの壁（下足入れは壁を背にする所にだけ置くので、壁の無い玄関には鉢も出ない）
+    for (let i = 1; i < 4; i++) m.floors[0].walls.push({ id: `g${i}`, a: E[i], b: E[(i + 1) % 4], thickness: 120, exterior: false });
     return (buildFurniture(m).items.get(1) ?? []).filter((i) => i.kind === 'plant');
   };
   it('壁の外（玄関の戸の外）には立てない', () => {

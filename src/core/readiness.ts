@@ -15,7 +15,8 @@ import { basementFloors, floorName, groundFloorOf, settleBasement } from './base
 import { courtMarked } from './courtyard';
 import { exteriorStepUnknowns } from './exteriorUnknown';
 import { buildCheck, type BuildIssue } from './buildCheck';
-import { readingScore } from '../parser/readingScore';
+import { okKey } from '../parser/readingScore';
+import { readingTodo } from './readingTodo';
 
 export type Impact = 'high' | 'mid' | 'low';
 
@@ -80,15 +81,20 @@ export function unknownsOf(model: BuildingModel): UnknownItem[] {
   const out: UnknownItem[] = [];
   const floors = model.floors.slice().sort((a, b) => a.level - b.level);
   const rep = model.report;
-  if (rep.scaleSource === 'default' || rep.scaleDenominator == null)
+  if (rep.scaleSource === 'default' || ((globalThis as { __NO_SCORE_TRUTH?: boolean }).__NO_SCORE_TRUTH && rep.scaleDenominator == null))
     out.push({ key: 'scale', label: '縮尺', value: rep.scaleDenominator ? `1/${rep.scaleDenominator}` : '不明', basis: '図面から読めなかったので 1/100 として読みました', confidence: 0.4, impact: 'high', affects: '寸法・面積・見積のすべて', howToFix: '寸法線の入った図面を読み込むか、読み込みのやり直しで縮尺を指定する' });
-  if (!model.heights && floors.length) {
+  // 平面図に階高・1 階の床が全部書いてあれば、推定ではない（parser/heightNotes.ts）
+  const drawnH = floors.filter((f) => f.level >= 1).map((f) => (f.heightNotes ?? []).some((n) => n.kind === 'story' && n.state === 'applied'));
+  const drawnF1 = floors.some((f) => (f.heightNotes ?? []).some((n) => n.kind === 'floor1' && n.state === 'applied'));
+  if (!model.heights && floors.length && !(drawnF1 && drawnH.every(Boolean))) {
     const hl = rep.heightBasis === 'hl-reference';
     out.push({
       key: 'heights',
       label: '階高・1 階の床の高さ',
       value: `1 階床 GL+${mm((groundFloorOf({ floors }) ?? floors[0]).elevation)}・階高 ${floors.map((f) => mm(f.height)).join(' / ')}`,
-      basis: hl
+      basis: drawnF1 || drawnH.some(Boolean)
+        ? '図面に書いてある高さはその値。書いていない所は一般的な標準値で推定'
+        : hl
         ? `平面図に高さが無いので、御社の実例 ${HL_HEIGHT_REFERENCE.cases} 件の中央値に合わせた`
         : `平面図に高さが無いので一般的な標準値で推定（御社の実例 ${HL_HEIGHT_REFERENCE.cases} 件の中央値は 1 階床 GL+${HL_HEIGHT_REFERENCE.floor1}・階高 ${HL_HEIGHT_REFERENCE.story[0]} / ${HL_HEIGHT_REFERENCE.story[1]}）`,
       confidence: hl ? 0.75 : 0.55,
@@ -192,10 +198,11 @@ export function unknownsOf(model: BuildingModel): UnknownItem[] {
 const RANK: Record<Impact, number> = { high: 0, mid: 1, low: 2 };
 
 export function assessReadiness(model: BuildingModel, issues?: BuildIssue[]): Readiness {
-  const rs = readingScore(model);
   const bc = issues ?? buildCheck(model);
+  const todo = readingTodo(model, { build: bc });
+  const rs = todo.score;
   const critical = bc.filter((i) => i.severity === 'critical');
-  const confirm = bc.filter((i) => i.severity === 'confirm');
+  const confirm = bc.filter((i) => i.severity === 'confirm' && !model.confirmed?.[okKey(i.title)]);
   const unknowns = unknownsOf(model).sort((a, b) => RANK[a.impact] - RANK[b.impact]);
   const done = model.confirmed ?? {};
   const pending = unknowns.filter((u) => !done[u.key]);
@@ -203,21 +210,21 @@ export function assessReadiness(model: BuildingModel, issues?: BuildIssue[]): Re
   const highPending = pending.filter((u) => u.impact === 'high');
   let verdict: Verdict;
   let verdictLabel: string;
+  const fixes = todo.todos.filter((t) => t.sev === 'fix').length;
+  const checks = todo.todos.length - fixes;
+  const guess = highPending.length ? `図面に無いので推定した所（${highPending.map((u) => u.label).join('、')}）` : '';
   if (rs.grade === 'poor') {
     verdict = 'fix';
-    verdictLabel = '読み取りが不十分です。読み込みのやり直しか、方眼での修正が必要です';
-  } else if (critical.length) {
+    verdictLabel = 'このままでは使えません。PDF の種類と縮尺を確かめて読み直すか、方眼で直してください';
+  } else if (fixes || critical.length) {
     verdict = 'fix';
-    verdictLabel = `重大な警告が ${critical.length} 件あります。直すか、内容を確認してから提案へ（点数は読み取りの出来で、建築として成り立つかは別です）`;
-  } else if (rs.grade === 'fair') {
+    verdictLabel = `直す所が ${fixes || critical.length} 件あります。直すか、図面と見比べてから提案へ`;
+  } else if (checks || rs.grade === 'fair') {
     verdict = 'check';
-    verdictLabel = '「まず直す」を直してから提案へ';
+    verdictLabel = `だいたい読めています。${checks ? `見る所が ${checks} 件` : '点の低い項目'}${guess ? `と、${guess}` : ''}を確かめてから提案へ`;
   } else if (highPending.length || confirm.length) {
     verdict = 'check';
-    const parts: string[] = [];
-    if (highPending.length) parts.push(`外観に効く推定 ${highPending.length} 件（${highPending.map((u) => u.label).join('・')}）`);
-    if (confirm.length) parts.push(`建築の要確認 ${confirm.length} 件`);
-    verdictLabel = `読み取りは良好です。${parts.join('と')}を確認してから提案へ`;
+    verdictLabel = `読み取りは良好です。${guess || `建築の要確認 ${confirm.length} 件`}を確かめてから提案へ`;
   } else {
     verdict = 'ready';
     verdictLabel = pending.length ? '提案に使えます（小さな推定は残っています）' : '提案に使えます';
@@ -230,6 +237,8 @@ export function exportChecklist(model: BuildingModel): { title: string; detail: 
   const r = assessReadiness(model);
   const out: { title: string; detail: string }[] = [];
   for (const i of r.integrity.critical) out.push({ title: `【重大】${i.title}`, detail: i.advice });
+  // 読み取りの重大な所（建築の重大と同じ物は 1 つにまとまっている）
+  for (const t of readingTodo(model).todos) if (t.sev === 'fix' && !r.integrity.critical.some((i) => i.title === t.title || i.id === t.build?.id)) out.push({ title: `【直す所】${t.title}`, detail: t.detail });
   for (const u of r.pending.filter((x) => x.impact !== 'low')) out.push({ title: `【未確認の推定】${u.label}: ${u.value}`, detail: `${u.basis}。${u.affects}に効きます` });
   return out;
 }

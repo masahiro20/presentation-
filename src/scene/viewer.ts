@@ -39,6 +39,7 @@ import { buildExteriorLights, windowPortals, type WindowPortal } from './interio
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { MaterialRegistry, deepEavesWood, lampTint } from './materials';
 import { roomProbeUniforms } from './roomProbe';
+import { beginPlanarMirror, endPlanarMirror } from './planarMirror';
 import { pointInPolygon } from '../core/geometry';
 import { roomsUnderSky } from '../core/courtyard';
 import { labelNotes, noteKind } from '../core/planNotes';
@@ -222,6 +223,16 @@ const GRADE_SHADER = {
       gl_FragColor = c;
     }`,
 };
+
+/**
+ * 影のずらし量（影の奥行き 200m に対する割合。−0.0002 = 4cm）。室内では 5mm にする: 影は壁の裏側（室内の面）で描いているので、
+ * 4cm のずらしでは、日の当たる壁の入隅・窓の脇に、4cm 幅の白い光の筋（ぎざぎざの線）が漏れていた。
+ * 描く手間は変わらない（影の絵は同じで、読むときのずらしだけ）。屋外は、葉の影のちらつきを抑えるため今までどおり
+ */
+const SHADOW_BIAS = -0.0002;
+const SHADOW_BIAS_INDOOR = -0.000025;
+/** カメラが室内か屋外かで決まる、影のずらし量。globalThis.__NO_INDOOR_SHADOW_BIAS = true で、室内も屋外と同じ（以前のまま） */
+export const sunShadowBias = (outside: boolean): number => (outside || (globalThis as { __NO_INDOOR_SHADOW_BIAS?: boolean }).__NO_INDOOR_SHADOW_BIAS ? SHADOW_BIAS : SHADOW_BIAS_INDOOR);
 
 export class ArchCamera extends THREE.PerspectiveCamera {
   shiftY = 0;
@@ -466,6 +477,7 @@ export class Viewer {
     const balanceKey = `${outside}|${portalsOn}|${lowKey}`;
     if (!force && balanceKey === this.balanceOutside) return;
     this.balanceOutside = balanceKey;
+    this.sun.shadow.bias = sunShadowBias(outside);
     if (this.hazeInside === outside) {
       this.hazeInside = !outside;
       this.applyHaze();
@@ -969,7 +981,7 @@ export class Viewer {
     this.groups.context.add(this.groups.terrain);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(4096, 4096);
-    this.sun.shadow.bias = -0.0002;
+    this.sun.shadow.bias = SHADOW_BIAS;
     this.sun.shadow.normalBias = 0.03;
     this.sun.shadow.radius = 3;
     // 照り返しは下から上へ（HemisphereLight は position の向きが「空」側）
@@ -4434,6 +4446,28 @@ export class Viewer {
     return url;
   }
 
+  /** 書き出す 1 枚に写る鏡の、映る絵を描く（影・空の位置・部屋の映り込みを先に整えてから）。鏡が写らなければ null */
+  private mirrorReflection(width: number, height: number): THREE.WebGLRenderTarget | null {
+    if (!this.cameraInside() || !this.groups.furniture.visible || this.contextLost) return null;
+    const occ = this.occluder();
+    const rc = new THREE.Raycaster();
+    const hidden = (p: THREE.Vector3): boolean => {
+      if (!occ) return false;
+      const d = p.clone().sub(this.camera.position);
+      const len = d.length();
+      rc.set(this.camera.position, d.divideScalar(len));
+      const hit = occ.bvh.raycastFirst(rc.ray, THREE.DoubleSide);
+      return !!hit && hit.distance < len - 0.08;
+    };
+    this.flushShadow();
+    this.updateRoomProbe();
+    if (this.photoSky) {
+      this.photoSky.dome.position.copy(this.camera.position);
+      this.photoSky.haze.position.copy(this.camera.position);
+    }
+    return beginPlanarMirror(this.renderer, this.scene, this.camera, this.groups.furniture, hidden, { w: width, h: height });
+  }
+
   /** 指定解像度で書き出し（高品質） */
   async capture(width: number, height: number, mime = 'image/jpeg', q = 0.92): Promise<string> {
     const prev = { w: this.container.clientWidth, h: this.container.clientHeight, pr: this.renderer.getPixelRatio() };
@@ -4456,7 +4490,13 @@ export class Viewer {
     const selVis = this.selGroup.visible;
     this.selGroup.visible = false;
     this.handleGroup.visible = false;
-    this.renderFrame(true);
+    // 鏡が写るカットだけ、鏡に映る部屋をもう 1 回描いて貼る（planarMirror.ts。画面を動かすときは描かない）
+    const mirror = this.cut ? null : this.mirrorReflection(width, height);
+    try {
+      this.renderFrame(true);
+    } finally {
+      endPlanarMirror(mirror);
+    }
     const url = this.renderer.domElement.toDataURL(mime, q);
     this.selGroup.visible = selVis;
     this.handleGroup.visible = selVis;

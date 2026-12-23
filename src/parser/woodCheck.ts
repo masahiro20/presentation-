@@ -174,7 +174,45 @@ function roomAccess(r: Room, f: Floor): { hasDoor: boolean; hasOpenEdge: boolean
   return { hasDoor, hasOpenEdge };
 }
 
+/**
+ * 木造チェック。読み取りは合っているのに出ていた 2 つを除く:
+ *  - 階段の部屋の「幅が狭い」: 階段の寸法は階段の検証（core/stairCheck・buildCheck）が見る。折り返しの内側の壁を挟んだ幅を通路として測っていた
+ *  - 「一続きに読めています」: 図面に「WIC・ランドリー」と 1 つの名前で書いてある部屋（report.drawnNames）
+ * 読み方を選ぶ計算（readingGate・planRepair）は、選び方が変わらないように woodCheckRaw を使う。
+ * globalThis.__NO_SCORE_TRUTH = true で元の動き
+ */
 export function woodCheck(model: BuildingModel): WoodIssue[] {
+  const raw = woodCheckRaw(model);
+  if ((globalThis as { __NO_SCORE_TRUTH?: boolean }).__NO_SCORE_TRUTH) return raw;
+  const key = (s: string) => s.normalize('NFKC').replace(/[\s()（）]/g, '');
+  const drawn = new Set((model.report?.drawnNames ?? []).map(key));
+  return raw.filter((i) => {
+    const f = model.floors.find((x) => x.level === i.level);
+    if (!f) return true;
+    if (i.id.startsWith('narrow-')) {
+      const r = f.rooms.find((x) => i.id === `narrow-${f.level}-${x.id}`);
+      if (r?.type !== 'stairs') return true;
+      const b = bboxOf(r.polygon);
+      return !f.stairs.some((s) => {
+        const w = Math.min(b.maxX, s.maxX) - Math.max(b.minX, s.minX);
+        const h = Math.min(b.maxY, s.maxY) - Math.max(b.minY, s.minY);
+        return w > 0 && h > 0 && w * h > 0.5 * Math.min((b.maxX - b.minX) * (b.maxY - b.minY), (s.maxX - s.minX) * (s.maxY - s.minY));
+      });
+    }
+    return true;
+  }).flatMap((i) => {
+    if (!i.id.startsWith('merged-') || !drawn.size) return [i];
+    const names = i.detail.split('。')[0].split('、');
+    const left = names.filter((n) => !drawn.has(key(n)));
+    if (left.length === names.length) return [i];
+    if (!left.length) return [];
+    const f = model.floors.find((x) => x.level === i.level)!;
+    const rects = f.rooms.filter((r) => left.includes(r.name)).map((r) => bboxOf(r.polygon));
+    return [{ ...i, title: i.title.replace(/（\d+ か所）/, `（${left.length} か所）`), detail: left.join('、') + i.detail.slice(i.detail.indexOf('。')), marks: [{ level: f.level, rects, label: '一続き' }] }];
+  });
+}
+
+export function woodCheckRaw(model: BuildingModel): WoodIssue[] {
   const out: WoodIssue[] = [];
   const floors = model.floors;
   const grid = model.module?.grid ?? 455;

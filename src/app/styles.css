@@ -81,6 +81,8 @@ body.side-hidden .side { border-left: 0; }
 .nav-tools { position: absolute; right: 14px; top: 50%; transform: translateY(-50%); z-index: 3; display: flex; flex-direction: column; gap: 2px; background: rgba(251, 250, 248, 0.9); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid rgba(0, 0, 0, 0.06); border-radius: 10px; padding: 4px; box-shadow: var(--shadow); }
 .nav-btn { display: flex; flex-direction: column; align-items: center; gap: 1px; width: 54px; padding: 6px 0 5px; border: 0; border-radius: 7px; background: transparent; color: var(--ink2); font-size: 12px; letter-spacing: 0.04em; }
 .nav-btn .ic { font-size: 18.5px; line-height: 1.1; }
+/* 高さの低い画面: 操作の列が、下の時刻の帯のボタンに重ならないように詰める */
+@media (max-height: 800px) and (pointer: fine) { .nav-btn { padding: 4px 0 3px; } .nav-btn .ic { font-size: 16px; } }
 .nav-btn:hover { background: #ede9e2; color: var(--ink); }
 .nav-btn.on { background: var(--ink); color: #fff; }
 .nav-sep { height: 1px; background: var(--line); margin: 2px 6px; }
@@ -209,6 +211,49 @@ body.side-hidden .side { border-left: 0; }
 .attribution { position: absolute; right: 10px; bottom: 6px; font-size: 11.5px; color: rgba(255,255,255,0.85); text-shadow: 0 1px 2px rgba(0,0,0,0.6); }
 .sun-badge { position: absolute; top: 14px; right: 14px; background: rgba(251, 250, 248, 0.94); border-radius: 10px; padding: 10px 14px; font-size: 14px; box-shadow: var(--shadow); min-width: 190px; }
 .sun-badge b { font-size: 16.5px; }
+/* 本体の日照の上の段: 左に視点のボタン（入りきらなければ折り返す）、右に日時の札 */
+.sun-top { position: absolute; top: 14px; left: 14px; right: 14px; z-index: 3; display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; pointer-events: none; }
+.sun-top-l { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.sun-top .view-tools, .sun-top .sun-badge { position: static; }
+.sun-top .sun-badge { flex: none; }
+/* 操作の列（回転・移動…）は、札と時刻の帯の間に収める */
+.stage:has(.sun-top) .nav-tools { gap: 0; top: calc(50% - 21px); }
+@media (max-width: 900px) {
+  /* タブレットの縦・スマホ: 札は日付と太陽の高さだけ（日の出・日の入は横の欄にもある）。視点のボタンは、横に送る 1 段にまとめる */
+  .sun-top { flex-direction: column-reverse; align-items: stretch; gap: 6px; }
+  .sun-top .sun-badge { align-self: flex-start; min-width: 0; padding: 4px 10px; font-size: 13px; }
+  .sun-top .sun-badge div { display: inline; margin-right: 8px; }
+  .sun-top .sun-badge div:nth-child(n + 3) { display: none; }
+  .sun-top .sun-badge b { font-size: 14px; }
+  .sun-top-l { flex-direction: row; gap: 6px; overflow-x: auto; scrollbar-width: none; pointer-events: auto; }
+  .sun-top .view-tools { flex: none; flex-wrap: nowrap; align-items: center; box-shadow: none; }
+  .sun-top .view-tools .btn { padding: 9px 11px; white-space: nowrap; }
+  /* 日照で使わない道具（家具・外構・窓・戸・仕上げ・目線）は出さない。パースの画面にある */
+  .stage:has(.sun-top) .nav-tools > :not([data-nav]) { display: none; }
+}
+@media (max-width: 620px) {
+  .main:has(.sun-top) { grid-template-rows: 62vh 1fr; }
+  .sun-top { top: 6px; left: 8px; right: 8px; }
+  .stage:has(.sun-top) .nav-tools { top: auto; bottom: 134px; right: 8px; transform: none; }
+  .stage:has(.sun-top) .nav-tools > [data-nav=zoom] { display: none; }
+  .stage:has(.sun-top) .nav-btn { width: 48px; padding: 5px 0 4px; }
+  /* 建物の帯は 1 段に */
+  .stage .sunpl-bar { left: 8px; right: 8px; max-width: none; width: auto; }
+  .stage .sunpl-bar > .pbar-row { flex-wrap: nowrap; justify-content: space-between; }
+  .stage .sunpl-bar > .pbar-row .pbar-btn { padding: 12px 5px; font-size: 12px; }
+  .stage .sunpl-bar .pbar-now { padding: 4px 10px; gap: 2px 8px; }
+  .stage .sunpl-bar .pbar-now .pbar-say:not(:only-child) { font-size: 12px; }
+  .stage .sunpl-bar .pstrip { flex-wrap: nowrap; }
+  /* 時刻の帯は 2 段に（季節のボタンは横に送る） */
+  .stage:has(.sun-top) .overlay-bar { left: 8px; right: 8px; bottom: 22px; padding: 8px 10px; gap: 6px 10px; }
+  .stage:has(.sun-top) .attribution { bottom: 3px; }
+  .stage:has(.sun-top) .overlay-bar > .sun-movie { display: none; }
+  .stage:has(.sun-top) .overlay-bar .time { font-size: 24px; min-width: 62px; }
+  .stage:has(.sun-top) .overlay-bar .sub { font-size: 12px; }
+  .stage:has(.sun-top) .overlay-bar input[type=range] { min-width: 90px; }
+  .stage:has(.sun-top) .overlay-bar > .sun-chips { flex: 1 1 100%; min-width: 0; flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; }
+  .stage:has(.sun-top) .overlay-bar > .sun-chips > * { flex: none; }
+}
 
 /* 表紙（図面を読む前）: 夕景のパースを敷いた暗い舞台に、見出しと置き場、見本の格子。作業パネルは「設定」で出す */
 body.cover .main { grid-template-columns: minmax(0, 1fr) 0; }
@@ -590,7 +635,27 @@ body.presenting .main { grid-template-columns: 1fr; }
 .fix-item:first-of-type { border-top: none; }
 .fix-no { width: 22px; height: 22px; border-radius: 50%; background: #d9822b; color: #fff; font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; margin-top: 1px; }
 .fix-title { font-size: 14px; font-weight: 600; line-height: 1.5; color: #6b4714; }
-.fix-lost { font-size: 12.5px; font-weight: 500; color: #b4621e; margin-left: 6px; white-space: nowrap; }
+.fix-item.look .fix-no { background: #8b93a0; }
+.fix-item.look .fix-title { color: var(--ink); }
+.fix-kind { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 3px; font-size: 12px; font-weight: 600; line-height: 1.6; vertical-align: 1px; }
+.fix-kind.must { background: #b4431f; color: #fff; }
+.fix-kind.look { background: #e9ecf0; color: #46505d; }
+.fix-also { font-size: 12.5px; line-height: 1.6; color: var(--ink2); margin: 0 0 4px; }
+.fix-also summary { cursor: pointer; }
+.fix-item .check-actions { flex-direction: row; justify-content: flex-start; flex-wrap: wrap; }
+.fix-more { border-top: 1px dashed #ece6da; padding-top: 6px; margin-top: 4px; }
+.fix-more > summary, .check-more > summary { cursor: pointer; font-size: 14px; color: var(--ink2); padding: 4px 0; }
+.fix-done { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13.5px; padding: 4px 0; }
+.fix-done .btn { flex: none; }
+.check-more { border-top: 1px solid #f0ece5; }
+.check-more > summary { padding: 9px 12px; }
+.check-more > summary span { margin-left: 8px; font-size: 13px; color: var(--ink3); }
+/* 読み取りのメモ */
+.memo-line { display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; padding: 6px 0; border-top: 1px solid #f0ece5; font-size: 13.5px; line-height: 1.65; color: var(--ink2); }
+.memo-line.ask { color: #8a5a14; }
+.memo-line .btn { flex: none; white-space: nowrap; }
+.memo-line details { min-width: 0; }
+.memo-line summary { cursor: pointer; }
 .fix-detail { font-size: 13.5px; line-height: 1.6; color: var(--ink2); margin: 2px 0 4px; }
 .check-rows { display: flex; flex-direction: column; }
 .check-row { display: grid; grid-template-columns: 18px 76px 1fr auto; align-items: center; gap: 6px; padding: 7px 12px; border-top: 1px solid #f0ece5; font-size: 14px; }

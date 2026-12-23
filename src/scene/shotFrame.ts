@@ -30,6 +30,8 @@ export interface FrameBox {
   y0: number;
   y1: number;
   cls: FurnClass;
+  /** 後から届くラウンジチェア */
+  chair?: boolean;
   /** レンジフード（頭の上の物。目の高さをふさぐ物には数えない） */
   hood?: boolean;
   /** 便器・浴槽など、トイレ・浴室の中の器具。どの部屋のカットにも写さない（戸が無い・開いているトイレが、居間のカットの奥に写ることがある） */

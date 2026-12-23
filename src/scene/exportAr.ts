@@ -66,6 +66,7 @@ export async function exportAr(
   scale = 1,
   opts: { furniture?: boolean; tex?: number } = {},
 ): Promise<Uint8Array> {
+  await viewer.assetsReady();
   const g = viewer.groups;
   const roots = [
     g.building,

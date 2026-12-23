@@ -16,6 +16,8 @@ export interface RecordTarget {
   resize(): void;
   /** 扉の開き具合（間取りプレゼンの Viewer だけ） */
   setDoors?(open: Map<string, number> | null): void;
+  /** 後から届く椅子・素材を待つ（間取りプレゼンの Viewer だけ） */
+  assetsReady?(): Promise<boolean>;
 }
 
 export interface RecordOptions {
@@ -108,6 +110,7 @@ class Compositor {
 
 export async function recordProgram(viewer: RecordTarget, program: CameraProgram, opts: RecordOptions): Promise<RecordResult> {
   const { width, height, fps } = opts;
+  await viewer.assetsReady?.();
   const renderer = viewer.renderer;
   const camera = viewer.camera;
   const prevSize = renderer.getSize(new THREE.Vector2());

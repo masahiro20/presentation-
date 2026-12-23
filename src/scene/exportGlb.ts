@@ -11,6 +11,7 @@ import type { Viewer } from './viewer';
 import { prepareMaterials, restoreMaterials } from './photoFinish';
 
 export async function exportGlb(viewer: Viewer): Promise<ArrayBuffer> {
+  await viewer.assetsReady();
   const g = viewer.groups;
   const roots = [g.building, g.roof, g.furniture, g.landscape].filter((o) => o.visible);
   // 想定の街並み（パースの背景）は書き出さない（外部のレンダラーでは、実際の周辺や好みの背景を使う）

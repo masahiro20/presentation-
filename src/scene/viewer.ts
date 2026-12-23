@@ -21,6 +21,7 @@ import { buildRoofs, type RoofInfo } from './roof';
 import { accentHintsOf, buildFurniture, setKitchenFinish, setFurnitureLighting, setFurnitureVocab, type LightPoint, type Footprint } from './furniture';
 import { contactShadows } from './contactShadow';
 import { placeModels } from './models';
+import { LoadGate } from './loadGate';
 import { distantTreeBand, outsideDistantBand } from './distant';
 import type { TownTree } from './town';
 import { clearMorning, hdriScreenTexture, loadHdri, smallMoon, type Hdri, type SkyMode } from './hdri';
@@ -235,6 +236,26 @@ const SHADOW_BIAS_INDOOR = -0.000025;
 /** カメラが室内か屋外かで決まる、影のずらし量。globalThis.__NO_INDOOR_SHADOW_BIAS = true で、室内も屋外と同じ（以前のまま） */
 export const sunShadowBias = (outside: boolean): number => (outside || (globalThis as { __NO_INDOOR_SHADOW_BIAS?: boolean }).__NO_INDOOR_SHADOW_BIAS ? SHADOW_BIAS : SHADOW_BIAS_INDOOR);
 
+/**
+ * 外壁・屋根が影を落とす面。ふだん（null）は three.js の既定で、日の側から見て裏の面（= 室内の側の壁の面）だけが影を落とす。
+ * それだと、日の当たる壁との入隅で、影のぼかしの幅だけ室内の面の先へはみ出して読み、2cm ほどの白い筋が縦に残っていた。
+ * 室内から見るときは外側の面（壁の厚みの分だけ手前）も影を落として、すき間を無くす。描く三角形と回数は変わらない。
+ * 屋外は今までどおり（外壁の面に自分の影のしみを出さない）。globalThis.__NO_SKIN_CAST = true で切る
+ */
+export const skinShadowSide = (outside: boolean): THREE.Side | null => (outside || (globalThis as { __NO_SKIN_CAST?: boolean }).__NO_SKIN_CAST ? null : THREE.DoubleSide);
+const SKIN_KEYS = ['ext.wall', 'ext.accent', 'ext.wallTop', 'ext.roof'];
+
+/**
+ * 影の地図の描き直しは「次の描画で 1 回」。映り込みを測るために家具を隠して描く 1 回に使われると、家具の影が無い地図が、そのあとの絵に残る。
+ * 描く前に呼んで、頼まれていた描き直しを覚えておき、描いたあとに返り値を呼んで頼み直す。globalThis.__NO_PROBE_SHADOW = true で切る
+ */
+export function keepShadowDue(map: { needsUpdate: boolean }): () => void {
+  const due = map.needsUpdate;
+  return () => {
+    if (due && !(globalThis as { __NO_PROBE_SHADOW?: boolean }).__NO_PROBE_SHADOW) map.needsUpdate = true;
+  };
+}
+
 export class ArchCamera extends THREE.PerspectiveCamera {
   shiftY = 0;
   updateProjectionMatrix() {
@@ -339,6 +360,12 @@ export class Viewer {
   sunDir = new THREE.Vector3(0.4, 0.7, 0.5).normalize();
   /** 実物モデルの非同期配置の世代（図面を読み直したら古い配置を捨てる） */
   private modelGen = 0;
+  /** 後から届く部品の待ち合わせ。書き出しは、部品がそろってから撮る（assetsReady） */
+  private loads = new LoadGate();
+  /** 椅子・照明・実写の素材の読み込みが終わるまで待つ（終わらないときは上限の時間で戻る）。書き出しの入口はこれを待ってから撮る */
+  assetsReady(): Promise<boolean> {
+    return this.loads.settle();
+  }
   private gtao: GTAOPass;
   private smaa: SMAAPass;
   private _dirty = true;
@@ -470,6 +497,13 @@ export class Viewer {
   private applyLightBalance(force = false) {
     const outside = !this.cameraInside();
     this.tuneGlass(outside);
+    const cast = skinShadowSide(outside);
+    for (const k of SKIN_KEYS) {
+      const m = this.registry.get(k);
+      if (m.shadowSide === cast) continue;
+      m.shadowSide = cast;
+      this.shadowDirty = true;
+    }
     // 窓からの面の光が点いているか（仕上げ表示の室内）。閲覧表示では点けないので、均一な光を今までどおりにする
     const portalsOn = !outside && this.portalGroup.visible;
     // 陰影のテイストの昼の室内か（夕景・夜は照明の絵なので、ほかのテイストと同じ）
@@ -993,10 +1027,12 @@ export class Viewer {
     // 実写の空は、図面を読んでいる間に先に読み込んでおく（外観が立ち上がった最初のコマから雲のある空にする）
     void loadHdri(design.timeOfDay);
     // 実写テクスチャを読み込んだら、マテリアルを作り直して差し替える
-    void preloadPhotoTextures().then(() => {
-      clearMaterialCache();
-      this.setDesign({ ...this.design });
-    });
+    this.loads.track(
+      preloadPhotoTextures().then(() => {
+        clearMaterialCache();
+        this.setDesign({ ...this.design });
+      }),
+    );
 
     this.composer = new EffectComposer(this.renderer);
     this.applyViewMode();
@@ -1586,6 +1622,12 @@ export class Viewer {
     this.dirty = true;
   }
 
+  /** 家具を組み立てる前に、間接照明と窓の納まりを工務店の仕様に合わせる */
+  private setFurnitureSpec() {
+    const spec = resolveSpec(this.design.specId, this.design.specPatch);
+    setFurnitureLighting({ indirect: spec.indirectLighting, spec });
+  }
+
   /** 家具だけを作り直す（3D 画面で家具を置き直したとき。建物・屋根・外構はそのまま） */
   rebuildFurniture(model: BuildingModel) {
     if (!this.state) return;
@@ -1593,16 +1635,18 @@ export class Viewer {
     const resolve = (k: string) => this.registry.get(k);
     setKitchenFinish(kitchenFinishOf(interiorFor(this.design).furniture.cabinet.color));
     setFurnitureVocab(interiorFor(this.design));
-    setFurnitureLighting({ indirect: resolveSpec(this.design.specId, this.design.specPatch).indirectLighting });
+    this.setFurnitureSpec();
     const fur = buildFurniture(model);
     // 鉢を置く部屋は覚え直す。アクセントの壁は建物の形の側なので、次に建物を作り直すとき（setModel）に、テレビの位置へ合わせる
     this.furPlan = { potRoom: fur.potRoom, accentHints: this.furPlan?.accentHints ?? [] };
     this.groups.furniture.add(fur.mb.build(resolve, { name: 'furniture' }));
     this.groups.furniture.add(contactShadows(fur.occupancy));
     const gen = ++this.modelGen;
-    void placeModels(fur.models, this.groups.furniture, () => gen === this.modelGen).then((n) => {
-      if (n) this.dirty = true;
-    });
+    this.loads.track(
+      placeModels(fur.models, this.groups.furniture, () => gen === this.modelGen).then((n) => {
+        if (n) this.dirty = true;
+      }),
+    );
     this.state = { ...this.state, model, lights: fur.lights, occupancy: fur.occupancy };
     this.walkOcc = null;
     this.roomOcc = null;
@@ -2805,6 +2849,7 @@ export class Viewer {
     cam.position.set(ri.center.x, ri.floorY + Math.min(1.3, (top - ri.floorY) * 0.5), ri.center.z);
     const prevTarget = this.renderer.getRenderTarget();
     const furnVisible = this.groups.furniture.visible;
+    const restoreShadow = keepShadowDue(this.renderer.shadowMap);
     U.roomProbeOn.value = 0;
     this.groups.furniture.visible = false;
     try {
@@ -2812,6 +2857,7 @@ export class Viewer {
     } finally {
       this.groups.furniture.visible = furnVisible;
       this.renderer.setRenderTarget(prevTarget);
+      if (furnVisible) restoreShadow();
     }
     this.probeEnv?.dispose();
     this.probeEnv = this.pmrem.fromCubemap(this.probeRT.texture);
@@ -2865,7 +2911,7 @@ export class Viewer {
     // 家具を先に置く: アクセントの壁（1 室 1 面）は、テレビを置いた壁を先に選ぶ（建物より前に、家具の位置が要る）
     setKitchenFinish(kitchenFinishOf(interiorFor(this.design).furniture.cabinet.color));
     setFurnitureVocab(interiorFor(this.design));
-    setFurnitureLighting({ indirect: resolveSpec(this.design.specId, this.design.specPatch).indirectLighting });
+    this.setFurnitureSpec();
     const fur = buildFurniture(model);
     this.furPlan = { potRoom: fur.potRoom, accentHints: accentHintsOf(fur.items) };
     const { mb, meta } = buildBuilding(model, { accentHints: this.furPlan.accentHints, exterior: ext, spec: resolveSpec(this.design.specId, this.design.specPatch), stairBuild: stairBuildOf(this.design), stairStringer: stairStringerOf(this.design), woodTrim: woodTrimOf(this.design) });
@@ -2895,9 +2941,11 @@ export class Viewer {
     this.groups.furniture.add(contactShadows(fur.occupancy));
     // 実物のモデル（観葉植物・ラウンジチェア）は読み込み後に追加
     const gen = ++this.modelGen;
-    void placeModels(fur.models, this.groups.furniture, () => gen === this.modelGen).then((n) => {
-      if (n) this.dirty = true;
-    });
+    this.loads.track(
+      placeModels(fur.models, this.groups.furniture, () => gen === this.modelGen).then((n) => {
+        if (n) this.dirty = true;
+      }),
+    );
     const land = this.addLandscape(model, meta, ext, resolve);
     // ガラスは影を落とさない
     this.root.traverse((o) => {
@@ -4379,7 +4427,7 @@ export class Viewer {
         if (this.design.furniture) {
           setKitchenFinish(kitchenFinishOf(interiorFor(this.design).furniture.cabinet.color));
     setFurnitureVocab(interiorFor(this.design));
-    setFurnitureLighting({ indirect: resolveSpec(this.design.specId, this.design.specPatch).indirectLighting });
+    this.setFurnitureSpec();
           const fur = buildFurniture(model, { cut: f ? { level: level!, y: cutY } : undefined, clip: sec ? clip : undefined, potRoom: this.furPlan?.potRoom });
           this.groups.cut.add(fur.mb.build(resolve, { name: 'cut-furniture' }));
           // 断面: 大きさの手がかりに、家具に重ならない所へ人の影絵を立てる
@@ -4393,9 +4441,11 @@ export class Viewer {
           const gen = this.modelGen;
           const built = { key };
           this.cutBuilt = built;
-          void placeModels(fur.models, this.groups.cut, () => gen === this.modelGen && this.cutBuilt === built).then((n) => {
-            if (n) this.dirty = true;
-          });
+          this.loads.track(
+            placeModels(fur.models, this.groups.cut, () => gen === this.modelGen && this.cutBuilt === built).then((n) => {
+              if (n) this.dirty = true;
+            }),
+          );
         } else {
           this.cutBuilt = { key };
           if (sec) {
@@ -4474,6 +4524,8 @@ export class Viewer {
 
   /** 指定解像度で書き出し（高品質） */
   async capture(width: number, height: number, mime = 'image/jpeg', q = 0.92): Promise<string> {
+    // 後から届く椅子・素材を待ってから撮る（開いてすぐ書き出した 1 枚目に、椅子が写っていなかった）
+    if (!this.loads.open) await this.assetsReady();
     const prev = { w: this.container.clientWidth, h: this.container.clientHeight, pr: this.renderer.getPixelRatio() };
     this.renderer.setPixelRatio(1);
     this.renderer.setSize(width, height, false);

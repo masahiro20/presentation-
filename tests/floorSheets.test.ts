@@ -200,13 +200,19 @@ describe('ページごとの読み方', () => {
     G.__NO_ENTRANCE_FLOOR = true;
     expect(shape([{ ...F2(100, '図'), pageIndex: 0 }, { ...F1(100, '図'), pageIndex: 1 }])).not.toEqual(want);
   });
-  it('3 階が抜けた図面は、読み込みの「直す所」に出て、確認すると消える', () => {
+  it('3 階が抜けた図面は、読み込みの「直す所」のいちばん上に出る。上の階が読めないだけなら、確認すると消える', () => {
     const m = modelFromVectors([F1(), F2(100, '3階平面図')]);
     expect(m.floors.map((f) => f.level)).toEqual([1, 3]);
     const at = () => readingTodo(m).todos.find((t) => t.title === '2階の図が見つかりません');
     expect(at()?.sev).toBe('fix');
-    m.confirmed = { [at()!.okKeys![0]]: 'x' };
-    expect(at()).toBeUndefined();
+    expect(readingTodo(m).todos[0].title).toBe('2階の図が見つかりません');
+    // 間の階が無いのは確かな間違いなので「図面どおり」は付けない
+    expect(at()?.okKeys).toBeUndefined();
+    const m2 = modelFromVectors([F1(), { ...F2(), segments: [], fills: [] }]);
+    const top = () => readingTodo(m2).todos.find((t) => t.title === '2階の壁が読めません');
+    expect(top()).toBeDefined();
+    m2.confirmed = { [top()!.okKeys![0]]: 'x' };
+    expect(top()).toBeUndefined();
   });
   it('字の間の空いた縮尺・よくある縮尺を読む', () => {
     expect(parseScaleText([text('S : 1 / 1 0 0', 0, 0)])).toBe(100);

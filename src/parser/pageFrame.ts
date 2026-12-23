@@ -62,7 +62,7 @@ export function uprightPage(p: PageVectors): PageVectors {
 
 /**
  * 平面図のページの縮尺が、書類全体で決めた縮尺と違うとき（1 階が 1/50・2 階が 1/100 など）の、ページごとの倍率。
- * そのページの寸法（8 か所以上）か、寸法の無いページの「S=1/50」があるときだけ。根拠の無いページは書類全体の縮尺のまま
+ * そのページの寸法（5 か所以上。「S=1/50」の表記と合えば 3 か所）か、寸法の無いページの「S=1/50」があるときだけ。根拠の無いページは書類全体の縮尺のまま
  */
 export function pageScaleRatios(pages: PageVectors[], mmPerPt: number): Map<number, number> {
   const out = new Map<number, number>();
@@ -70,13 +70,13 @@ export function pageScaleRatios(pages: PageVectors[], mmPerPt: number): Map<numb
   for (const p of pages) {
     if (p.raster || (roomTextCount(p.texts) < 3 && !namedFloors([p]).size)) continue;
     const dims = p.texts.filter((t) => /^\d{1,2}[,，]?\d{3}$|^\d{3}$/.test(t.str.trim())).length;
+    const den = parseScaleText(p.texts);
+    const agree = (mm: number) => den != null && Math.abs(mm / (den * PT_TO_MM) - 1) < 0.03;
     const d = estimateFromDimensions(p);
-    const e = d && d.matches >= 8 ? d : estimateFromChains(p);
-    let own = e && e.matches >= 8 ? snapScale(e.mmPerPt) : null;
-    if (own == null && dims < 4) {
-      const den = parseScaleText(p.texts);
-      if (den) own = den * PT_TO_MM;
-    }
+    const c = d && d.matches >= 8 ? null : estimateFromChains(p);
+    const e = d && c && Math.abs(d.mmPerPt / c.mmPerPt - 1) > 0.03 ? (d.matches >= c.matches ? d : c) : d ?? c;
+    let own = e && (e.matches >= 5 || (e.matches >= 3 && agree(e.mmPerPt))) ? snapScale(e.mmPerPt) : null;
+    if (own == null && dims < 4 && den) own = den * PT_TO_MM;
     if (own == null || Math.abs(own / mmPerPt - 1) < 0.03) continue;
     out.set(p.pageIndex, own / mmPerPt);
     trace(`縮尺 p${p.pageIndex + 1} 1/${Math.round(own / PT_TO_MM)}（全体 1/${Math.round(mmPerPt / PT_TO_MM)}）`);

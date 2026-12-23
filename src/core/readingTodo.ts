@@ -87,12 +87,16 @@ export function readingTodo(model: BuildingModel, opts: { wood?: WoodIssue[]; bu
     const there = model.floors.some((f) => f.level === n.level);
     if (n.level != null && (n.missing ? there : !there)) continue;
     if (model.confirmed?.[okKey(n.title)]) continue;
+    // 上の階はあるのに間の階が無い: 図面どおりのはずがないので「図面どおり」は付けない
+    const gap = !!n.missing && model.floors.some((f) => f.level > n.level!);
     if (n.missing && score.fixes.some((f) => f.title === `${n.level}階の平面図が読めていません`)) continue;
-    push({ sev: n.sev, topic: 'floor', title: n.title, detail: n.detail, level: n.missing ? undefined : n.level, lost: 0, also: [], okKeys: [okKey(n.title)], note: n });
+    push({ sev: n.sev, topic: 'floor', title: n.title, detail: n.detail, level: n.missing ? undefined : n.level, lost: 0, also: [], okKeys: gap ? undefined : [okKey(n.title)], note: n });
   }
   for (const h of heightTodos(model)) push({ sev: 'check', topic: 'height', title: h.title, detail: h.detail, level: h.level, rects: h.rects, lost: 0, also: [], okKeys: [h.key], height: h });
   const rank = (t: Todo) => (t.sev === 'fix' ? 0 : 1);
-  list.sort((a, b) => rank(a) - rank(b) || b.lost - a.lost || (a.level ?? 9) - (b.level ?? 9));
+  // 階が丸ごと無いことは、ほかの指摘（階段がつながらない・上の階が広い）の元なので、いちばん先に出す
+  const lead = (t: Todo) => (t.note?.missing ? 0 : 1);
+  list.sort((a, b) => rank(a) - rank(b) || lead(a) - lead(b) || b.lost - a.lost || (a.level ?? 9) - (b.level ?? 9));
   const used = new Set(score.fixes.map((f) => f.issue?.id).filter(Boolean));
   const settled = [
     ...score.settled.map((f) => ({ title: f.title, keys: [okKey(f.key ?? f.title)] })),

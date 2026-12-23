@@ -8210,6 +8210,16 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
       floors.splice(floors.indexOf(f), 1);
       warnings.push('離れた区画（車庫・離れなど）を上の階ではなく 1 階の一部として読みました（修正画面で確認してください）');
     }
+    // 上の階として残した図は、用紙に並べて描かれたまま（1 階の何メートルも横）になっているので、下の階に重ねる
+    if (!(globalThis as { __NO_SCAN_UPPER?: boolean }).__NO_SCAN_UPPER)
+      for (let i = 1; i < floors.length; i++) {
+        const lo = planOf.get(floors[i - 1])!;
+        const up = planOf.get(floors[i])!;
+        translatePlan(up, alignOffset(lo, up));
+        const nf = buildFloor(up, floors[i].level, north, [], areaHint(floors[i].level), { singleStorey, marksDoors });
+        planOf.set(nf, up);
+        floors[i] = nf;
+      }
     // 落ちた区画（敷地の枠など）の分だけ階番号が飛んでいたら詰める
     let lv = 1;
     let e = 500;

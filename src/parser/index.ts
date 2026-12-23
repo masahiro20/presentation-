@@ -574,6 +574,14 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   const drawnNames = [...new Set(res.floors.flatMap((f) => f.rooms.map((r) => r.name)))].filter((n) => /[・･]/.test(n) && pageStrs.has(nameKey(n)));
   const { thicknesses, areaTable, floorPages, floorGuessed, sheetsDropped, maskLevels, alignChecks, planRoofs: _pr, eaveRoofs: _er, ...model } = res;
   detail.floorPages = floorPages;
+  // 報告する縮尺は、いちばん下の階の平面図のページのもの（ページごとの縮尺が書類全体と違うとき）
+  const basePage = floorPages[Math.min(...res.floors.map((f) => f.level))];
+  const baseRatio = ownScale.get(basePage) ?? 1;
+  if (baseRatio !== 1) {
+    const den = (sc.mmPerPt * baseRatio) / PT_TO_MM;
+    sc = { ...sc, mmPerPt: sc.mmPerPt * baseRatio, denominator: Math.abs(den - Math.round(den)) < 0.02 && STANDARD.includes(Math.round(den)) ? Math.round(den) : null };
+    if (scaleSource === 'default') scaleSource = 'text';
+  }
   const sheetNotes = floorSheetNotes({ floors: res.floors, pages, areaTable, guessed: floorGuessed, dropped: sheetsDropped, scaleGuessed: scaleSource === 'default', ...(scanned && !pages.some((p) => p.texts.length > 20) && scaleSource !== 'manual' ? { scanned: { denominator: Math.round(sc.mmPerPt / PT_TO_MM) } } : {}), skippedPages: opts.skippedPages });
   const built: BuildingModel = {
     ...model,

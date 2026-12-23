@@ -43,7 +43,7 @@ import type { PageVectors } from './pdfExtract';
 import { detectWalls, heavyWidthThreshold, polylineArcs, type Arc, type DetectedOpening, type Seg, type WallDetection } from './walls';
 import { rasterizeSegments, dominantAngles, detectWallsRaster, detectWallsRasterAuto, type BinaryImage } from './rasterWalls';
 import { Grid, WALL, OUTSIDE, FREE, dilateMask, erodeMask, traceMask } from './raster';
-import { classifyRoomName, fixLongVowel, parseAreaLabel, parseFloorTitle, parseStairMark, normalizeText, parseSashCode, parseFlOffset, parseStepCount, isOpenMark, parseSashKind, withBasementPrefix, isGarageFloorTitle } from './labels';
+import { classifyRoomName, fixLongVowel, parseAreaLabel, parseFloorTitle, parseStairMark, normalizeText, parseSashCode, parseFlOffset, parseStepCount, isOpenMark, parseSashKind, withBasementPrefix, isGarageFloorTitle, isSpecialRoomName } from './labels';
 import { floorName, groundFloorOf, settleBasement } from '../core/basement';
 import { cornerSquares, detectStairs, isStairFlightFill, stairEntryFromArrow,
   stairSideOf, stairMarkDist, stairMarkReach, STAIR_MARK_RANGE, cornerFlight, splitWalledStairs, wrapShape } from './stairs';
@@ -726,6 +726,11 @@ export function cleanRoomName(raw: string): string | null {
   if (/背面収納|カップボード|食器棚|^手洗い?器?$|洗面台|洗面化粧台|エアコン|^TV|テレビ|ソファ|ベッド|デスク|^机$|椅子|タンス|本棚|物干|ハンガー|下駄箱|靴箱|可動棚|枕棚|パイプ|洗濯機|乾燥機|便器|浴槽|給湯器|分電盤|換気扇|レンジ|コンロ|シンク|IH$/i.test(n)) return null;
   // 平面詳細図・設備図の注記（張り方向・カーテンBOX・床下エアコン・玄関ドア・点検口・煙感知器…）。元の動きに戻す切り替え: globalThis.__NO_NOTE_WORDS
   if (!(globalThis as { __NO_NOTE_WORDS?: boolean }).__NO_NOTE_WORDS && /方向$|BOX|全体に?$|ドア$|FD付?$|^床下(?!収納)|点検口|[給排]気口?$|感知器|警報器|^煙$|^AC$|^HP|薄壁|[垂タ]れ?壁|ﾀﾚ壁|腰壁|アウトセット|引き?戸$|手摺り?$|手すり$|金物$|立水栓|室外機|化粧台/i.test(n)) return null;
+  // 引き出し線の行き先（「中庭照明へ」）・設備の名前・住まいの略語に無い英字 2〜3 字（LAN・ET・HB…）は室名ではない
+  if (!(globalThis as { __NO_NOTE_CODES?: boolean }).__NO_NOTE_CODES) {
+    if (/へ$|照明|電盤$|シリーズ|床暖房|^タレ壁/.test(n)) return null;
+    if (/^[A-Z]{2,3}$/.test(n) && classifyRoomName(n) == null && !isSpecialRoomName(n)) return null;
+  }
   return s0;
 }
 
@@ -5833,6 +5838,18 @@ export function dropSmallNotes(texts: MmText[]): MmText[] {
   });
 }
 
+/**
+ * 図面に散らばった記号の 1 文字（煙感知器の S・スイッチの W など）は室名ではない: 英字 1 字の同じ文字が 3 つ以上あれば外す。
+ * 切り替え: globalThis.__NO_SYMBOL_LETTER
+ */
+export function dropSymbolLetters(texts: MmText[]): MmText[] {
+  if ((globalThis as { __NO_SYMBOL_LETTER?: boolean }).__NO_SYMBOL_LETTER) return texts;
+  const n = new Map<string, number>();
+  const key = (t: MmText) => t.str.normalize('NFKC').trim().toUpperCase();
+  for (const t of texts) if (/^[A-Z]$/.test(key(t))) n.set(key(t), (n.get(key(t)) ?? 0) + 1);
+  return texts.filter((t) => (n.get(key(t)) ?? 0) < 3);
+}
+
 export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPlansOptions = {}): PlanData[] {
   const plans: PlanData[] = [];
   // 面積表の領域名（中庭）を、同じ記号（A3 など）のある区画の室名として足す
@@ -5997,7 +6014,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       const margin = 400;
       const inBox = (x: number, y: number, m: number) => x > bbox.minX - m && x < bbox.maxX + m && y > bbox.minY - m && y < bbox.maxY + m;
       const texts0 = page.texts.filter((t) => inBox(t.x, t.y, margin));
-      const texts = page.framed ? dropSmallNotes(texts0) : texts0;
+      const texts = dropSymbolLetters(page.framed ? dropSmallNotes(texts0) : texts0);
       const segs = page.segs.filter((s) => inBox((s.a.x + s.b.x) / 2, (s.a.y + s.b.y) / 2, margin));
       const siteTexts = page.texts.filter((t) => inBox(t.x, t.y, 30000));
       const siteSegs = page.segs.filter((s) => inBox(s.a.x, s.a.y, 30000) || inBox(s.b.x, s.b.y, 30000));
@@ -8398,8 +8415,11 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
     const f1 = floors[0];
     const f2 = floors[1];
     const pts: Vec2[] = [];
+    // 室名の書かれていない図面（電灯図・設備図）では、「室名が無い」ことは庭の手がかりにならない。切り替え: globalThis.__NO_COURT_NEEDS_NAMES
+    const named = planOf.get(f1)!.texts.filter((t) => { const nm = cleanRoomName(t.str); const ty = nm ? classifyRoomName(nm) : null; return ty != null && ty !== 'stairs' && ty !== 'hall'; }).length;
+    const readable = named >= 3 || !!(globalThis as { __NO_COURT_NEEDS_NAMES?: boolean }).__NO_COURT_NEEDS_NAMES;
     for (const r of f1.rooms) {
-      if (r.name !== '室' || r.area < 6 || r.area > 40) continue;
+      if (!readable || r.name !== '室' || r.area < 6 || r.area > 40) continue;
       const c = polygonCentroid(r.polygon);
       if (f2.outline.some((l) => pointInPolygon(c, l))) continue;
       // 区画の周囲のうち、窓・引戸・開口が占める長さ

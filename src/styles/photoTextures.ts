@@ -6,6 +6,7 @@
  * 読み込みは非同期（読み込むまでは手続き的なテクスチャで表示し、読み込み後に差し替える）。
  */
 import * as THREE from 'three';
+import { LookCache } from './lookCache';
 import type { MatSpec, Pattern } from './textures';
 
 interface PhotoDef {
@@ -61,6 +62,8 @@ interface Loaded {
   meanRough: number;
   /** 縦横を入れ替えた版（木目を u の向きに流すとき。使うときに 1 度だけ作る） */
   swapped?: { diff: ImageData; nor: HTMLCanvasElement; rough: ImageData };
+  /** 色に関わらない絵（法線・粗さ）。同じ素材なら、テイストの色が違っても同じ 1 枚を使う（色ごとに GPU へ送り直さない） */
+  relief?: Map<string, { normalMap: THREE.Texture; roughnessMap: THREE.Texture }>;
 }
 
 /** 画像の縦横を入れ替える（対角線で折り返す）。法線マップは、向きも入れ替わるので R と G を入れ替える */
@@ -125,10 +128,24 @@ const toLin = (v: number) => {
   const x = v / 255;
   return x <= 0.04045 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
 };
+/** toLin の 256 とおりの答え（画素ごとに累乗を計算しない） */
+const LIN8 = Float64Array.from({ length: 256 }, (_, v) => toLin(v));
 const toSrgb8 = (v: number) => {
   const x = Math.max(0, Math.min(1, v));
   return Math.round((x <= 0.0031308 ? x * 12.92 : 1.055 * Math.pow(x, 1 / 2.4) - 0.055) * 255);
 };
+
+/**
+ * 写真の 1 色の成分（0〜255）を、テイストの色に合わせた値へ置き換える表。
+ * 平均との差を detail 倍に（模様・汚れの強さ）してから、テイストの色の平均に合わせる（線形空間で k 倍）。
+ * 結果は元の値だけで決まるので、256 とおりを先に計算しておく。以前は 1 枚 100 万画素 × 3 色の全部で累乗を 2 回ずつ計算していて、
+ * 実写の素材が届いたとき（パースを開いた直後）に画面が十数秒固まっていた
+ */
+export function photoToneTable(mean: number, k: number, detail: number): Uint8ClampedArray {
+  const t = new Uint8ClampedArray(256);
+  for (let v = 0; v < 256; v++) t[v] = toSrgb8((mean + (LIN8[v] - mean) * detail) * k);
+  return t;
+}
 
 /** 実写テクスチャを読み込む（一度だけ）。読み込めなかった素材は手続き的なまま */
 export function preloadPhotoTextures(): Promise<void> {
@@ -149,9 +166,9 @@ export function preloadPhotoTextures(): Promise<void> {
         let rr = 0;
         const N = diff.width * diff.height;
         for (let i = 0; i < N; i++) {
-          sr += toLin(diff.data[i * 4]);
-          sg += toLin(diff.data[i * 4 + 1]);
-          sb += toLin(diff.data[i * 4 + 2]);
+          sr += LIN8[diff.data[i * 4]];
+          sg += LIN8[diff.data[i * 4 + 1]];
+          sb += LIN8[diff.data[i * 4 + 2]];
           rr += rough.data[i * 4 + 1] / 255;
         }
         loaded.set(id, { diff, nor: n, rough, mean: [sr / N, sg / N, sb / N], meanRough: rr / N });
@@ -176,7 +193,47 @@ export interface PhotoSet {
   roughnessScale: number;
 }
 
-const setCache = new Map<string, PhotoSet>();
+const setCache = new LookCache<PhotoSet>();
+/** 見た目を 1 つ作り終えた（textures.ts の nextLook から） */
+export function nextPhotoLook(keep: number): void {
+  setCache.nextLook(keep);
+}
+
+function wrap(t: THREE.Texture, srgb: boolean): THREE.Texture {
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  t.anisotropy = 16;
+  t.needsUpdate = true;
+  return t;
+}
+
+/** 色に関わらない絵（法線・粗さ）。素材・木目の向き・粗さのむらの強さごとに 1 回だけ作る */
+function reliefOf(L: Loaded, def: PhotoDef, swap: boolean): { normalMap: THREE.Texture; roughnessMap: THREE.Texture } {
+  const key = `${swap ? 'u' : 'v'}|${def.roughDetail ?? 1}`;
+  const hit = L.relief?.get(key);
+  if (hit) return hit;
+  const S = swap ? swappedOf(L) : null;
+  const normalMap = wrap(S ? new THREE.CanvasTexture(S.nor) : new THREE.Texture(L.nor as HTMLImageElement), false);
+  let rough = S ? S.rough : L.rough;
+  if (def.roughDetail != null && def.roughDetail !== 1) {
+    // 粗さのむらを弱める（平均はそのまま）
+    const flat = new ImageData(rough.width, rough.height);
+    const m = L.meanRough * 255;
+    for (let i = 0; i < rough.data.length; i += 4) {
+      const v = Math.max(0, Math.min(255, Math.round(m + (rough.data[i + 1] - m) * def.roughDetail)));
+      flat.data[i] = flat.data[i + 1] = flat.data[i + 2] = v;
+      flat.data[i + 3] = 255;
+    }
+    rough = flat;
+  }
+  const rc = document.createElement('canvas');
+  rc.width = rough.width;
+  rc.height = rough.height;
+  rc.getContext('2d')!.putImageData(rough, 0, 0);
+  const made = { normalMap, roughnessMap: wrap(new THREE.CanvasTexture(rc), false) };
+  (L.relief ??= new Map()).set(key, made);
+  return made;
+}
 
 /** 実写の素材（読み込み済みで、そのパターンに割り当てがある場合） */
 export function photoSet(spec: MatSpec): PhotoSet | null {
@@ -200,41 +257,18 @@ export function photoSet(spec: MatSpec): PhotoSet | null {
   const ctx = c.getContext('2d')!;
   const out = ctx.createImageData(src.width, src.height);
   const det = def.detail ?? 1;
-  for (let i = 0; i < src.width * src.height; i++) {
-    for (let ch = 0; ch < 3; ch++) {
-      // 平均との差を det 倍に（模様・汚れの強さ）してから、テイストの色の平均に合わせる
-      const v = L.mean[ch] + (toLin(src.data[i * 4 + ch]) - L.mean[ch]) * det;
-      out.data[i * 4 + ch] = toSrgb8(v * k[ch]);
-    }
-    out.data[i * 4 + 3] = 255;
+  const [tr, tg, tb] = [0, 1, 2].map((ch) => photoToneTable(L.mean[ch], k[ch], det));
+  const from = src.data;
+  const to = out.data;
+  for (let i = 0, n = src.width * src.height * 4; i < n; i += 4) {
+    to[i] = tr[from[i]];
+    to[i + 1] = tg[from[i + 1]];
+    to[i + 2] = tb[from[i + 2]];
+    to[i + 3] = 255;
   }
   ctx.putImageData(out, 0, 0);
-  const wrap = (t: THREE.Texture, srgb: boolean) => {
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    t.anisotropy = 16;
-    t.needsUpdate = true;
-    return t;
-  };
   const map = wrap(new THREE.CanvasTexture(c), true);
-  const normalMap = wrap(S ? new THREE.CanvasTexture(S.nor) : new THREE.Texture(L.nor as HTMLImageElement), false);
-  let rough = S ? S.rough : L.rough;
-  if (def.roughDetail != null && def.roughDetail !== 1) {
-    // 粗さのむらを弱める（平均はそのまま）
-    const flat = new ImageData(rough.width, rough.height);
-    const m = L.meanRough * 255;
-    for (let i = 0; i < rough.data.length; i += 4) {
-      const v = Math.max(0, Math.min(255, Math.round(m + (rough.data[i + 1] - m) * def.roughDetail)));
-      flat.data[i] = flat.data[i + 1] = flat.data[i + 2] = v;
-      flat.data[i + 3] = 255;
-    }
-    rough = flat;
-  }
-  const rc = document.createElement('canvas');
-  rc.width = rough.width;
-  rc.height = rough.height;
-  rc.getContext('2d')!.putImageData(rough, 0, 0);
-  const roughnessMap = wrap(new THREE.CanvasTexture(rc), false);
+  const { normalMap, roughnessMap } = reliefOf(L, def, swap);
   const want = spec.roughness ?? L.meanRough;
   const set: PhotoSet = { map, normalMap, roughnessMap, tile: def.tile, roughnessScale: Math.min(2.5, want / Math.max(0.05, L.meanRough)) };
   setCache.set(key, set);

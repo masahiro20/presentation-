@@ -2959,7 +2959,8 @@ export class Viewer {
     this.state = { model, meta, roof: roof.info, site: land.site, plan: land.plan, lights: fur.lights, occupancy: fur.occupancy };
     this.portals = windowPortals(model, resolveSpec(this.design.specId, this.design.specPatch));
     this.portalKey = '';
-    this.fitShadow();
+    // 空・環境の絵は、すぐ下の updateEnvironment で 1 回だけ作る（以前は fitShadow の中と 2 回作っていた）
+    this.fitShadow(undefined, false);
     this.updateInteriorLights();
     this.updateEnvironment();
     // 切断表示中なら、新しい建物で作り直す
@@ -3168,8 +3169,10 @@ export class Viewer {
     });
     if (!this.state) return;
     const ext = exteriorFor(design);
+    // 納まりの細かい指定のうち、形に関わるもの。室内ドアの色は材料だけなので、色を選ぶたびに家を作り直さない
+    const specShape = (d: DesignOptions) => JSON.stringify({ ...d.specPatch, doorColor: undefined });
     const roofChanged =
-      prev.exteriorId !== design.exteriorId || prev.roofOverride !== design.roofOverride || prev.roofPitch !== design.roofPitch || prev.eaves !== design.eaves || prev.specId !== design.specId || JSON.stringify(prev.specPatch) !== JSON.stringify(design.specPatch) || (prev.finishes?.accent ?? '') !== (design.finishes?.accent ?? '');
+      prev.exteriorId !== design.exteriorId || prev.roofOverride !== design.roofOverride || prev.roofPitch !== design.roofPitch || prev.eaves !== design.eaves || prev.specId !== design.specId || specShape(prev) !== specShape(design) || (prev.finishes?.accent ?? '') !== (design.finishes?.accent ?? '');
     // 階段のつくり（コーディネートの「階段」の品目）が変わったら、階段の形を作り直す
     const stairChanged = stairBuildOf(prev) !== stairBuildOf(design) || stairStringerOf(prev) !== stairStringerOf(design) || woodTrimOf(prev) !== woodTrimOf(design);
     if (roofChanged || stairChanged || prev.exteriorId !== design.exteriorId) {
@@ -3192,7 +3195,8 @@ export class Viewer {
     if (this.cut && prev.furniture !== design.furniture) this.setCut(this.cut);
     if (prev.timeOfDay !== design.timeOfDay) {
       this.updateInteriorLights();
-      this.updateEnvironment();
+      // 太陽の強さ・照り返しは時間帯で決まる。空と環境の絵だけ替えると、夜の空の下で家が昼の日差しに照らされたままだった
+      this.setSunDirection(this.sunDir);
     }
     this.applyLightsVisibility();
     void ext;
@@ -3815,11 +3819,12 @@ export class Viewer {
       const k = 1 - Math.pow(1 - t, 3);
       plane.constant = -0.4 + (topY + 0.4) * k;
       this.renderer.clippingPlanes = [plane];
-      this.dirty = true;
+      // 切断面は影の地図には効かない（three.js は影を描くとき、全体の切断面を外す）ので、影は描き直さない
+      this._dirty = true;
       if (t < 1) requestAnimationFrame(step);
       else {
         this.renderer.clippingPlanes = [];
-        this.dirty = true;
+        this._dirty = true;
       }
     };
     requestAnimationFrame(step);
@@ -4470,35 +4475,86 @@ export class Viewer {
     this.dirty = true;
   }
 
-  /** 小さなサムネイル用の素早い描画（後処理なし。カメラだけを一時的に切り替える） */
+  /** 下書きのサムネイルを描く先（画面の外）と、画面と同じ階調・色へ直す 1 枚分の処理 */
+  private thumb: { hdr: THREE.WebGLRenderTarget; out: THREE.WebGLRenderTarget; pass: OutputPass; canvas: HTMLCanvasElement } | null = null;
+
+  /** 人が 3D を動かしている最中か（動いている間は、下書きのサムネイルを描いて邪魔をしない） */
+  interacting(): boolean {
+    return !!this.anim || this.navMode === 'walk' || performance.now() - this.lastMove < 600;
+  }
+
+  /**
+   * 小さなサムネイル用の素早い描画（後処理なし。カメラだけを一時的に切り替える）。
+   * 画面の外に描くので、画面の絵は消えず、描き直しも要らない。以前は画面の canvas を小さくして描いていたため、
+   * サムネイル 1 枚ごとに「影 ＋ 後処理込みの 1 コマ」を描き直していて、パースを開いた直後の十数枚分、ボタンが押せなかった
+   */
   captureQuick(view: CameraView, width: number, height: number): string {
-    const prevView = this.currentView();
-    const prev = { pr: this.renderer.getPixelRatio() };
-    const prevSize = this.renderer.getSize(new THREE.Vector2());
-    this.renderer.setPixelRatio(1);
-    this.renderer.setSize(width, height, false);
-    this.camera.aspect = width / height;
-    this.applyView(view);
-    this.flushShadow();
-    const selVis = this.selGroup.visible;
-    this.selGroup.visible = false;
-    this.handleGroup.visible = false;
-    this.dimGroup.visible = false;
-    this.renderer.render(this.scene, this.camera);
-    this.selGroup.visible = selVis;
-    this.handleGroup.visible = selVis;
-    this.dimGroup.visible = selVis;
-    const url = this.renderer.domElement.toDataURL('image/jpeg', 0.8);
-    // 後処理のバッファ（composer）は触らない: 作り直すたびに GPU メモリを確保し直してカクつく
-    this.renderer.setPixelRatio(prev.pr);
-    this.renderer.setSize(prevSize.x, prevSize.y, false);
-    this.renderer.domElement.style.width = '100%';
-    this.renderer.domElement.style.height = '100%';
-    this.camera.aspect = Math.max(1, this.container.clientWidth) / Math.max(1, this.container.clientHeight);
-    this.camera.updateProjectionMatrix();
-    this.applyView(prevView);
-    this.dirty = true;
-    return url;
+    if (!this.thumb || this.thumb.out.width !== width || this.thumb.out.height !== height) {
+      this.thumb?.hdr.dispose();
+      this.thumb?.out.dispose();
+      this.thumb?.pass.dispose();
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      this.thumb = {
+        hdr: new THREE.WebGLRenderTarget(width, height, { type: THREE.HalfFloatType, samples: 4 }),
+        out: new THREE.WebGLRenderTarget(width, height, { depthBuffer: false }),
+        pass: new OutputPass(),
+        canvas,
+      };
+    }
+    const { hdr, out, pass, canvas } = this.thumb;
+    const cam = this.camera;
+    // カメラは素の値で控える（currentView → applyView では、縦線をまっすぐにするずらし量が戻らない）
+    const keep = { pos: cam.position.clone(), quat: cam.quaternion.clone(), fov: cam.fov, aspect: cam.aspect, shift: cam.shiftY, target: this.controls.target.clone(), fovTo: this.fovTo };
+    const flags = { dirty: this._dirty, shadow: this.shadowDirty, move: this.lastMove, hq: this.hqPending };
+    const vis = [this.selGroup, this.handleGroup, this.dimGroup].map((g) => [g, g.visible] as const);
+    const mark = this.renderer.getRenderTarget();
+    let shadowDrawn = false;
+    try {
+      cam.aspect = width / height;
+      this.applyView(view);
+      for (const [g] of vis) g.visible = false;
+      if (this.skyDome) this.skyDome.position.copy(cam.position);
+      if (this.photoSky) {
+        this.photoSky.dome.position.copy(cam.position);
+        this.photoSky.haze.position.copy(cam.position);
+      }
+      shadowDrawn = this.shadowDirty;
+      this.flushShadow();
+      this.renderer.setRenderTarget(hdr);
+      this.renderer.clear();
+      this.renderer.render(this.scene, cam);
+      pass.renderToScreen = false;
+      pass.render(this.renderer, out, hdr, 0, false);
+      const px = new Uint8Array(width * height * 4);
+      this.renderer.readRenderTargetPixels(out, 0, 0, width, height, px);
+      const g = canvas.getContext('2d')!;
+      const img = g.createImageData(width, height);
+      // 読み出しは下の行から始まるので、上下を返す
+      for (let y = 0; y < height; y++) img.data.set(px.subarray((height - 1 - y) * width * 4, (height - y) * width * 4), y * width * 4);
+      for (let i = 3; i < img.data.length; i += 4) img.data[i] = 255;
+      g.putImageData(img, 0, 0);
+      return canvas.toDataURL('image/jpeg', 0.8);
+    } finally {
+      this.renderer.setRenderTarget(mark);
+      for (const [g, v] of vis) g.visible = v;
+      cam.position.copy(keep.pos);
+      cam.quaternion.copy(keep.quat);
+      cam.fov = keep.fov;
+      cam.aspect = keep.aspect;
+      cam.shiftY = keep.shift;
+      cam.updateProjectionMatrix();
+      this.controls.target.copy(keep.target);
+      this.fovTo = keep.fovTo;
+      // カメラの場所で決まる物（街並みの出し入れ・昼の灯り・札の間引き）を、元の視点の状態に戻す
+      this.camMoved();
+      // 画面の絵はそのまま使える。影の地図だけは、サムネイルのために描いたなら次に画面を描くときに描き直す
+      this._dirty = flags.dirty;
+      this.shadowDirty = flags.shadow || shadowDrawn;
+      this.lastMove = flags.move;
+      this.hqPending = flags.hq;
+    }
   }
 
   /** 書き出す 1 枚に写る鏡の、映る絵を描く（影・空の位置・部屋の映り込みを先に整えてから）。鏡が写らなければ null */

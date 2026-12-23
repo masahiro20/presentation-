@@ -36,11 +36,19 @@ export class ValueNoise {
     const u = xf * xf * (3 - 2 * xf);
     const v = yf * yf * (3 - 2 * yf);
     const P = this.perm;
-    const m = (k: number) => ((k % period) + period) % period & 255;
-    const x0 = m(xi);
-    const x1 = m(xi + 1);
-    const y0 = m(yi);
-    const y1 = m(yi + 1);
+    // 周期で折り返す（負の数も。剰余は 1 回ずつで済ませる: 素材の絵 1 枚で数百万回呼ばれる）
+    let x0 = xi % period;
+    if (x0 < 0) x0 += period;
+    let x1 = (xi + 1) % period;
+    if (x1 < 0) x1 += period;
+    let y0 = yi % period;
+    if (y0 < 0) y0 += period;
+    let y1 = (yi + 1) % period;
+    if (y1 < 0) y1 += period;
+    x0 &= 255;
+    x1 &= 255;
+    y0 &= 255;
+    y1 &= 255;
     const a = this.vals[P[P[x0] + y0]];
     const b = this.vals[P[P[x1] + y0]];
     const c = this.vals[P[P[x0] + y1]];

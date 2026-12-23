@@ -169,23 +169,25 @@ export function oneSheetPerFloor<T extends SheetPlan>(plans: T[], pages: SheetPa
     if (p.detail || mine.some((s) => /平面詳細図|詳細平面図/.test(s))) return 1;
     return mine.some((s) => sheetFloor(s) != null && !/平面|PLAN|プラン|間取/.test(s)) ? 0 : 2;
   };
+  /** そのページの見出しのうち、まだ図の無い階（1 枚に 2 つの階の見出しがある図は、そちらの階かもしれない） */
+  const spare = (p: T) => floorLabels(pages.find((g) => g.pageIndex === p.pageIndex)?.texts ?? []).map((l) => l.floor).filter((l) => !plans.some((q) => q.floorHint === l));
   const dropped: { plan: T; level: number; kept: T }[] = [];
   const out = new Set(plans);
   for (const f of new Set(plans.map((p) => p.floorHint))) {
     const same = plans.filter((p) => p.floorHint === f);
     if (f == null || same.length < 2) continue;
     const most = Math.max(...same.map((p) => names.get(p)!.length));
-    const kept = same.filter((p) => names.get(p)!.length >= most * 0.7).sort((a, b) => rank(b) - rank(a) || a.pageIndex - b.pageIndex)[0];
+    const kept = same.filter((p) => names.get(p)!.length >= most * 0.7).sort((a, b) => Math.min(1, spare(a).length) - Math.min(1, spare(b).length) || rank(b) - rank(a) || a.pageIndex - b.pageIndex)[0];
     for (const p of same) {
       if (p === kept || p.pageIndex === kept.pageIndex) continue;
-      // 室名が半分も合わない図は、2 枚目の図ではなく別の階（1 枚に 2 つの階の見出しがあって、隣の見出しを取っていた）。
-      // そのページに、まだ図の無い階の見出しがあればその階に、無ければ並び順に任せる（どちらも落とさない）
+      // 室名が半分も合わず、そのページにまだ図の無い階の見出しがある図は、2 枚目の図ではなくその階
+      // （1 枚に 2 つの階の見出しがあって、隣の見出しを取っていた）。見出しが無ければ階を決めつけず、読まなかったことを知らせる
       const mine = names.get(p)!;
       const theirs = names.get(kept)!;
-      if (mine.length >= 3 && theirs.length >= 3 && overlap(mine, theirs) < Math.min(mine.length, theirs.length) * 0.5) {
-        const left = floorLabels(pages.find((g) => g.pageIndex === p.pageIndex)?.texts ?? []).map((l) => l.floor).filter((l) => !plans.some((q) => q.floorHint === l));
-        p.floorHint = left[0] ?? null;
-        trace(`別の階 p${p.pageIndex + 1} → ${p.floorHint == null ? '並び順' : floorName(p.floorHint)}`);
+      const left = spare(p);
+      if (left.length && mine.length >= 3 && theirs.length >= 3 && overlap(mine, theirs) < Math.min(mine.length, theirs.length) * 0.5) {
+        p.floorHint = left[0];
+        trace(`別の階 p${p.pageIndex + 1} → ${floorName(p.floorHint)}`);
         continue;
       }
       out.delete(p);

@@ -1851,7 +1851,7 @@ type RoomInfoT = BuildingMeta['rooms'][number];
 
 /**
  * 小さな個室の縦位置のカット（洗面・玄関と同じ 3:4・横の画角 62°）。御社の建った家の写真も、狭い部屋は縦位置で撮っている。
- * 窓が 4.5% 以上、ベッド（机）の半分以上が画面に入り、手前が家具でふさがらない立ち位置・向きだけ。無ければ null。__NO_SMALL_ROOM_TALL で切る
+ * 窓が 4.5% 以上、ベッドの半分（机は 3/4）以上が画面に入り、手前が家具でふさがらない立ち位置・向きだけ。無ければ null。__NO_SMALL_ROOM_TALL で切る
  */
 function smallRoomTall(ctx: ShotCtx, rooms: RoomInfoT[], suffix: (ri: RoomInfoT) => string, labelOf: (ri: RoomInfoT) => string): Shot | null {
   if ((globalThis as { __NO_SMALL_ROOM_TALL?: boolean }).__NO_SMALL_ROOM_TALL) return null;
@@ -1878,10 +1878,10 @@ function smallRoomTall(ctx: ShotCtx, rooms: RoomInfoT[], suffix: (ri: RoomInfoT)
       for (let deg = 0; deg < 360; deg += 15) {
         const a = (deg * Math.PI) / 180;
         const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
-        // 光線を使う前に: 窓が画面の内側にあり、主役の家具の半分が入る向きだけ
+        // 光線を使う前に: 窓が画面の内側にあり、主役の家具が入る向きだけ
         if (!wins.some((w) => Math.abs(angleBetween(dir, w.center.clone().sub(pos).setY(0).normalize())) < 26)) continue;
         const whole = boxInFrame(box, ri.floorY, pos, dir, tilt, vfov, PORTRAIT_ASPECT);
-        if (whole < 0.5) continue;
+        if (whole < (bed ? 0.5 : 0.75)) continue;
         const st = frameStats(sc, pos, dir, tilt, vfov, PORTRAIT_ASPECT, 9, 12);
         const own = bed ? st.bed + st.seat : st.wood;
         if (st.win < 0.045 || st.cut > 0.6 || own < (bed ? 0.07 : 0.04) || st.wall > 0.6 || st.nearWall > 0.12 || st.block > 0.04 || st.glass > 0.1 || st.sanitary > 0 || st.foreAll > 0.36 || st.depth < 1.8) continue;

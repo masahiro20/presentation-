@@ -51095,7 +51095,7 @@ function buildBuilding(model, opts) {
 		for (const { w, ops } of pieces) {
 			const accentHere = w.accent ?? (!!ext.accent && (ext.accentRule === "upper" && f.level >= 2 || ext.accentRule === "lower" && f.level === 1 || ext.accentRule === "entrance" && w.exterior && isEntranceColumn(w, entranceRanges)));
 			if (!globalThis.__NO_CARRY_WALLS && carriesUpperFloor(w, upperOutlinesOf(model, f))) carryingWalls.add(w);
-			buildWall(mb, f, w, ops, fl, top, isBasementLevel(f.level) ? BASEMENT_WALL_KEY : accentHere ? "ext.accent" : "ext.wall", isTop, spec, accentSides.get(w));
+			buildWall(mb, f, w, ops, fl, top - (underUpperRoom(model, f, w) ? UNDER_FLOOR : 0), isBasementLevel(f.level) ? BASEMENT_WALL_KEY : accentHere ? "ext.accent" : "ext.wall", isTop, spec, accentSides.get(w));
 			for (const o of ops) buildOpening(mb, f, w, o, fl, meta, spec, upperOutlinesOf(model, f), drawnRoofsOf(model, f));
 		}
 		buildVoidGuardsOnOpenEdges(mb, f, fl, spec);
@@ -52560,6 +52560,34 @@ function wallSideRooms(f, w) {
 	const ny = (w.b.x - w.a.x) / L;
 	const at = (sign) => roomAt(f, (w.a.x + w.b.x) / 2 + nx * sign * (w.thickness / 2 + 80), (w.a.y + w.b.y) / 2 + ny * sign * (w.thickness / 2 + 80));
 	return [at(1), at(-1)];
+}
+/** 上の階の部屋の下に入る外壁の天端を、床の面より下げる量（m） */
+var UNDER_FLOOR = .006;
+/**
+* 上の階の部屋の真下を通る外壁か（上の階が張り出した家・引っ込んだ家）。外壁の天端は上の階の床と同じ高さなので、部屋の中を通る所では
+* 床材と面が重なり、寝室の床にグレーの帯（壁の天端）が見えていた。壁の芯が、上の階の部屋の縁から壁の半分 + 30mm より内側に入る所があれば true。
+* globalThis.__NO_WALL_UNDER_FLOOR = true で切る
+*/
+function underUpperRoom(model, f, w) {
+	if (globalThis.__NO_WALL_UNDER_FLOOR) return false;
+	const upper = model.floors[model.floors.indexOf(f) + 1];
+	if (!upper) return false;
+	const edge = w.thickness / 2 + 30;
+	const inside = (x, y) => upper.rooms.some((r) => {
+		if (r.type === "void" || r.polygon.length < 3 || !pointInPolygon({
+			x,
+			y
+		}, r.polygon)) return false;
+		return r.polygon.every((a, i) => {
+			const b = r.polygon[(i + 1) % r.polygon.length];
+			const L2 = (b.x - a.x) ** 2 + (b.y - a.y) ** 2 || 1;
+			const t = Math.max(0, Math.min(1, ((x - a.x) * (b.x - a.x) + (y - a.y) * (b.y - a.y)) / L2));
+			return Math.hypot(x - a.x - t * (b.x - a.x), y - a.y - t * (b.y - a.y)) >= edge;
+		});
+	});
+	const n = Math.max(2, Math.ceil(Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) / 300));
+	for (let i = 0; i <= n; i++) if (inside(w.a.x + (w.b.x - w.a.x) * i / n, w.a.y + (w.b.y - w.a.y) * i / n)) return true;
+	return false;
 }
 /** 上の階の外形の真下にあって上の階を受ける壁（塀にしない）。壁を作る直前に入れる。globalThis.__NO_CARRY_WALLS = true で元の動き（離れた壁はすべて塀） */
 var carryingWalls = /* @__PURE__ */ new WeakSet();
@@ -54634,6 +54662,8 @@ var off = (name) => !!globalThis[`__NO_${name}`];
 /** この階に置いた家具（手修正の初期値・平面図に使う） */
 var currentItems = null;
 var itemSeq = 0;
+/** この階に描かれた（手で置いた）ベッドの全部。並んだ 2 台の枕の数を決めるのに使う */
+var floorBeds = [];
 var DEG = 180 / Math.PI;
 /** 造作家具の形（名前・既定の幅 m・奥行 m・説明） */
 var BUILTIN_VARIANTS = {
@@ -54932,6 +54962,20 @@ function findSpot(ctx, s, w, len, prefer = 0) {
 	for (const u of cands) if (isFree(ctx, s, u - w / 2, u + w / 2)) return u;
 	return null;
 }
+/** 辺を順に見て、幅 w の物の背が全部壁に付く所（戸・窓の前は避ける）。無ければ null（findSpot と違い、壁の無い所には置かない） */
+function backedSpot(ctx, order, w) {
+	for (const s of order) {
+		const { f, len } = sideFrame(ctx, s);
+		const u = findSpot(ctx, s, w, len, 0);
+		if (u == null || ctx.open?.[s]?.some(([a, b]) => a < u + w / 2 - .05 && b > u - w / 2 + .05)) continue;
+		return {
+			f,
+			u,
+			len
+		};
+	}
+	return null;
+}
 /** 実物モデルを使える環境か（ブラウザ）。使えない場合は簡易形状で植物を描く */
 var modelsAvailable = typeof document !== "undefined";
 function buildFurniture(model, opts = {}) {
@@ -54956,6 +55000,7 @@ function buildFurniture(model, opts = {}) {
 		currentItems = [];
 		items.set(f.level, currentItems);
 		const override = model.furniture?.find((o) => o.level === f.level);
+		floorBeds = (override?.items ?? f.planItems ?? []).filter((x) => x.kind === "bed");
 		const env = {
 			mb,
 			y: f.elevation * MM$1,
@@ -54965,7 +55010,7 @@ function buildFurniture(model, opts = {}) {
 			floor: f,
 			openings: f.openings
 		};
-		const wash = washRoomsOf(f);
+		const wash = washRoomsOf(f, model);
 		for (const room of f.rooms) {
 			let inner = largestInnerRect(room.polygon, 5);
 			if (!inner) continue;
@@ -55345,7 +55390,7 @@ var PLAN_DROP_KINDS = /* @__PURE__ */ new Set([
 	"lowTable",
 	"desk"
 ]);
-function washRoomsOf(f) {
+function washRoomsOf(f, model) {
 	const rooms = f.rooms.filter((r) => r.type === "washroom");
 	if (off("WASH_DEDUP")) return {
 		washstand: "*",
@@ -55365,12 +55410,25 @@ function washRoomsOf(f) {
 			/脱衣/,
 			/ランドリー|家事/
 		]),
-		washer: planned("washer") ? null : pick([
+		washer: planned("washer") || model && !off("WASHER_ONE_HOUSE") && washerLevel(model) !== f.level ? null : pick([
 			/ランドリー|家事/,
 			/脱衣/,
 			/洗面/
 		])
 	};
+}
+/**
+* 自動で洗濯機を足してよい階（1 邸に 1 か所）。どこかの階の図面に洗濯機が描いてあれば、どの階にも足さない（null）。
+* 以前は階ごとに見ていて、2 階に洗濯機の描いてある家の 3 階の洗面にも足し、図面に無い洗濯機が洗面のカウンターの前をふさいでいた
+*/
+function washerLevel(model) {
+	if (model.floors.some((f) => (f.planItems ?? []).some((it) => it.kind === "washer"))) return null;
+	const rank = (f) => {
+		const names = f.rooms.filter((r) => r.type === "washroom").map((r) => r.name.normalize("NFKC"));
+		return !names.length ? 9 : names.some((n) => /ランドリー|家事/.test(n)) ? 0 : names.some((n) => /脱衣/.test(n)) ? 1 : 2;
+	};
+	const best = model.floors.slice().sort((a, b) => rank(a) - rank(b) || a.level - b.level)[0];
+	return best && rank(best) < 9 ? best.level : null;
 }
 /** その位置に置けるか（置かずに確かめるだけ） */
 function fitsAt(kind, fr, u, v, env, extra = {}, o = {}) {
@@ -55733,7 +55791,7 @@ function emitItemBody(it, env) {
 			break;
 		}
 		case "bed":
-			bed(fr, 0, 0, it.w ?? 1.4);
+			bed(fr, 0, 0, it.w ?? 1.4, twinSide(it));
 			break;
 		case "nightstand":
 			nightstand(fr, 0, 0, env.lights, roomId);
@@ -55996,7 +56054,8 @@ function washstand(fr, w, style, real) {
 			fr.cyl("f.handle", bu, .03, .012, .98, .16, 10);
 			fr.box("f.handle", bu, .1, .02, .16, 1.12, .02);
 			fr.mb.tube("f.handle", fr.point(bu, 0, 1.5), fr.point(bu, .045, 1.5), .287, .287, 32);
-			fr.mb.tube("f.mirror", fr.point(bu, .041, 1.5), fr.point(bu, .045, 1.5), .275, .002, 32);
+			if (off("MIRROR_FLAT")) fr.mb.tube("f.mirror", fr.point(bu, .041, 1.5), fr.point(bu, .045, 1.5), .275, .002, 32);
+			else fr.mb.polygon("f.mirror", Array.from({ length: 40 }, (_, i) => fr.point(bu + .275 * Math.cos(i * Math.PI / 20), .0455, 1.5 + .275 * Math.sin(i * Math.PI / 20))), fr.inward);
 		}
 		fr.box("f.fabric2", -w / 2 + .2, .1, .26, .2, .385, .08);
 		return;
@@ -57785,7 +57844,7 @@ function dressLiving(ctx) {
 		}
 	}
 }
-function bed(fr, u, v, w) {
+function bed(fr, u, v, w, twin = 0) {
 	const L = 2;
 	const low = !globalThis.__NO_WHITE_BEDROOM;
 	if (low) {
@@ -57798,19 +57857,57 @@ function bed(fr, u, v, w) {
 	}
 	const top = low ? .45 : .5;
 	const d0 = .66;
-	fr.soft("f.fabric2", u, v + d0, w + .1, 1.39, top - .02, .085, .04);
-	for (const sg of [-1, 1]) fr.soft("f.fabric2", u + sg * (w / 2 + .03), v + d0 + .02, .05, 1.3599999999999999, top - .2, .25, .024);
-	fr.soft("f.fabric2", u, v + L + .005, w + .1, .05, top - .2, .25, .024);
-	fr.soft("f.bedding", u, v + d0 - .03, w + .1, .26, top + .035, .07, .034);
-	fr.soft("f.fabric", u, v + 1.38, w + .14, .5, top + .062, .03, .014);
-	for (const sg of [-1, 1]) fr.soft("f.fabric", u + sg * (w / 2 + .065), v + 1.38, .03, .5, top - .13, .215, .014);
-	const np = w > 1.2 ? 2 : 1;
+	const over = (sg, e) => twin === sg ? -.012 : e;
+	const cover = (key, e, dv, d, y0, h, r) => fr.soft(key, u + (over(1, e) - over(-1, e)) / 2, dv, w + over(1, e) + over(-1, e), d, y0, h, r);
+	cover("f.fabric2", .05, v + d0, 1.39, top - .02, .085, .04);
+	for (const sg of [-1, 1]) if (twin !== sg) fr.soft("f.fabric2", u + sg * (w / 2 + .03), v + d0 + .02, .05, 1.3599999999999999, top - .2, .25, .024);
+	cover("f.fabric2", .05, v + L + .005, .05, top - .2, .25, .024);
+	cover("f.bedding", .05, v + d0 - .03, .26, top + .035, .07, .034);
+	cover("f.fabric", .07, v + 1.38, .5, top + .062, .03, .014);
+	for (const sg of [-1, 1]) if (twin !== sg) fr.soft("f.fabric", u + sg * (w / 2 + .065), v + 1.38, .03, .5, top - .13, .215, .014);
+	if (off("BED_PILLOW")) {
+		const np = w > 1.2 ? 2 : 1;
+		for (let i = 0; i < np; i++) {
+			const pu = np === 2 ? u + (i === 0 ? -w / 4 : w / 4) : u;
+			const pw = np === 2 ? w / 2 - .08 : Math.min(.7, w - .2);
+			fr.soft("f.bedding", pu, v + .03, pw, .16, top - .01, .36, .07);
+			fr.soft("f.fabric2", pu, v + .2, pw - .06, .38, top - .005, .13, .06);
+		}
+		return;
+	}
+	const np = w > 1.2 && !twin ? 2 : 1;
+	const pw = Math.min(.68, np === 2 ? w / 2 - .08 : w - .2);
 	for (let i = 0; i < np; i++) {
 		const pu = np === 2 ? u + (i === 0 ? -w / 4 : w / 4) : u;
-		const pw = np === 2 ? w / 2 - .08 : Math.min(.7, w - .2);
-		fr.soft("f.bedding", pu, v + .03, pw, .16, top - .01, .36, .07);
-		fr.soft("f.fabric2", pu, v + .2, pw - .06, .38, top - .005, .13, .06);
+		fr.cushion("f.bedding", pu, v + .17, top + .18, pw, .13, .4, {
+			stand: true,
+			lean: .42,
+			r: .05,
+			crownTop: .035,
+			crownBottom: .02,
+			pinch: .02
+		});
+		fr.cushion("f.fabric2", pu, v + .42, top + .065, pw - .06, .1, .36, {
+			r: .045,
+			crownTop: .035,
+			crownSide: .004,
+			pinch: .018
+		});
 	}
+}
+/** くっついて並ぶもう 1 台のベッドがどちら側にあるか（同じ向き・頭の位置がそろい、すき間 0.3m まで）。無ければ 0 */
+function twinSide(it) {
+	const a = it.rot * Math.PI / 180;
+	if (off("BED_PILLOW")) return 0;
+	for (const o of floorBeds) {
+		if (o.id === it.id || o.kind !== "bed" || o.roomId !== it.roomId || Math.abs(((o.rot - it.rot + 540) % 360 + 360) % 360 - 180) > 5) continue;
+		const dx = (o.x - it.x) * MM$1;
+		const dy = (o.y - it.y) * MM$1;
+		const along = dx * Math.cos(a) + dy * Math.sin(a);
+		if (Math.abs(-dx * Math.sin(a) + dy * Math.cos(a)) > .3) continue;
+		if (Math.abs(along) > .3 && Math.abs(along) - ((it.w ?? 1.4) + (o.w ?? 1.4)) / 2 < .3) return along > 0 ? 1 : -1;
+	}
+	return 0;
 }
 /**
 * 寝室の収納（チェスト 1.2 × 0.45 × H750）: 木の箱に引き出し 3 段の目地と、細い取手。奥に引いた台輪で床から浮かせて見せる。
@@ -58186,15 +58283,24 @@ function layoutToilet(ctx) {
 }
 function layoutEntrance(ctx, f0) {
 	if (f0?.rooms.some((r) => r.id !== ctx.room.id && /シューズ|ｼｭｰｽﾞ|SIC|SCL|S\.?C\.?L|土間収納|下足/i.test(r.name.normalize("NFKC")))) return;
-	const s = [
+	const order = [
 		"n",
 		"s",
 		"e",
 		"w"
-	].sort((a, b) => ctx.blocked[a].length - ctx.blocked[b].length)[0];
-	const { f, len } = sideFrame(ctx, s);
-	const u = findSpot(ctx, s, 1.2, len, 0);
-	if (u == null) return;
+	].sort((a, b) => ctx.blocked[a].length - ctx.blocked[b].length);
+	let spot = null;
+	if (off("SHOE_BACKED")) {
+		const { f, len } = sideFrame(ctx, order[0]);
+		const u = findSpot(ctx, order[0], 1.2, len, 0);
+		spot = u == null ? null : {
+			f,
+			u,
+			len
+		};
+	} else spot = backedSpot(ctx, order, 1.2);
+	if (!spot) return;
+	const { f, u, len } = spot;
 	if (!place("shoeCabinet", f, u, 0, ctx.env)) return;
 	const roomId = currentRoomId;
 	const occ = currentOcc;

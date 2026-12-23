@@ -159,6 +159,7 @@ async function probe(dir, key, bareArg = !!process.env.BARE) {
       const sun = await import('/src/sun/solar.ts');
       const env = await import('/src/sunstudy/environment.ts');
       const an = await import('/src/sunstudy/analysis.ts');
+      const look = await import('/src/sunstudy/townLook.ts');
       const V = s.camera.position.constructor;
       s.pause(true);
       s.groups.sunpath.visible = s.groups.site.visible = false;
@@ -195,17 +196,18 @@ async function probe(dir, key, bareArg = !!process.env.BARE) {
       const frame = await import('/src/sunstudy/types.ts');
       const site = window.study.sitePolygon.map((q) => frame.frameToLocal(f, q));
       const lum = (d, k) => 0.299 * d[k] + 0.587 * d[k + 1] + 0.114 * d[k + 2];
-      const n = { points: 0, calcShade: 0, lost: 0, extra: 0, site: 0, siteLost: 0, siteExtra: 0, edge: 0 };
+      const n = { points: 0, calcShade: 0, lost: 0, extra: 0, site: 0, siteLost: 0, siteExtra: 0, edge: 0, back: 0, backLit: 0 };
       const miss = []; // 敷地の中で合わない点 [東, 北, 画面, 日なた, 影]
       const lit = [], shd = [], rgbL = [0, 0, 0], rgbS = [0, 0, 0];
       const v = new V();
       const house = new Set();
       s.groups.building.traverse((o) => o.isMesh && house.add(o));
-      const bb = { r: 1e9 };
+      // 解析と同じく、地形の面の上の点で比べる（格子の補間の高さだと、坂では面の下に潜って影になる）
+      const ground = look.drawnGround(s.groups.terrain.children.find((o) => o.userData.terrain), env.groundY);
       for (let e = -105; e <= 105; e += 1.1) for (let q = -78; q <= 78; q += 1.1) {
         const p = { e, n: q };
         if (near(p, 1.3)) continue;
-        const y = env.groundYWorld(e, -q);
+        const y = ground(e, q);
         const P = new V(e, y + 0.03, -q);
         // 建物に隠れて、カメラから見えない地面は除く
         if (an.isShadedStudy(occ, P, s.camera.position.clone().sub(P).normalize()) || an.isShadedStudy(occ, P, new V(0, 1, 0))) continue;
@@ -220,6 +222,8 @@ async function probe(dir, key, bareArg = !!process.env.BARE) {
         lit.push(b); shd.push(c);
         for (let i = 0; i < 3; i++) { rgbL[i] += B.d[k + i]; rgbS[i] += C.d[k + i]; }
         if (edge) { n.edge++; continue; }
+        // 太陽に背を向けた斜面: 影が無くても直射が当たらず、日なたと影が同じ明るさなので、画面からは決められない（計算は影で正しい）
+        if (Math.abs(b - c) < 12) { n.back++; if (!calc) n.backLit++; continue; }
         const scr = Math.abs(a - c) < Math.abs(a - b);
         const on = site.length > 2 && inside(p, site);
         n.points++; if (calc) n.calcShade++;

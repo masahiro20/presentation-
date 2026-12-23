@@ -355,12 +355,17 @@ async function build(scene: StudyScene, c: TownState, run: number): Promise<void
     const t1 = performance.now();
     // 割り付けと描画で 1〜2 秒かかる。続けて行うと画面が固まるので、約 20 ms ごとに操作と描画を通す
     let maxStep = 0;
+    let maxAt = '';
+    let name = 'plan';
     const paced = async <T>(g: Generator<void, T>): Promise<T | null> => {
       let from = performance.now();
-      for (;;) {
+      for (let k = 0; ; k++) {
         const r = g.next();
         const ms = performance.now() - from;
-        maxStep = Math.max(maxStep, ms);
+        if (ms > maxStep) {
+          maxStep = ms;
+          maxAt = `${name} ${k}`;
+        }
         if (r.done) return r.value;
         if (ms < 20) continue;
         await rest();
@@ -373,6 +378,7 @@ async function build(scene: StudyScene, c: TownState, run: number): Promise<void
     const t2 = performance.now();
     await rest();
     if (c.run !== run) return;
+    name = 'draw';
     const town = await paced(drawSteps(plan, input));
     if (!town) return;
     await rest();
@@ -380,7 +386,7 @@ async function build(scene: StudyScene, c: TownState, run: number): Promise<void
     const t3 = performance.now();
     attachTown(scene, plan, input, town);
     const t4 = performance.now();
-    scene.userData.townStats = { ...town.stats, ...plan.summary, readMs: Math.round(t1 - t0), planMs: Math.round(t2 - t1), drawMs: Math.round(t4 - t2), longestMs: Math.round(Math.max(maxStep, t4 - t3)) };
+    scene.userData.townStats = { ...town.stats, ...plan.summary, readMs: Math.round(t1 - t0), planMs: Math.round(t2 - t1), drawMs: Math.round(t4 - t2), longestMs: Math.round(Math.max(maxStep, t4 - t3)), longestAt: t4 - t3 > maxStep ? 'attach' : maxAt };
   } catch (e) {
     console.warn('想定の街並みを作れませんでした', e);
   } finally {

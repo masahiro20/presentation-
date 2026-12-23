@@ -16,6 +16,7 @@ import { fetchAerial } from '../sun/geo';
 import { buildNeighborMeshes, excludeMostlyInside, excludeOverlapping, fetchNeighbors } from './neighbors';
 import { rekeyOverridesByFootprint } from './plateauNeighbors';
 import type { StudyScene } from './scene';
+import { dropTown, scheduleTown } from './townLook';
 import { clearGroup } from './scene';
 import { analysisNeighbors, effectiveNeighbors, emit, hiddenNeighbors, study, viewOnlyNeighbors, visibleNeighbors } from './state';
 import { buildTerrainMesh, fetchHeightGrid, fetchHorizonProfile, flatGrid, minHeightInRing, sampleHeight } from './terrain';
@@ -328,6 +329,8 @@ export function refreshEarthErase(scene: StudyScene): void {
 
 export function rebuildEnvironment(scene: StudyScene, footprintEN: { e: number; n: number }[] | null) {
   const f = study.frame;
+  // 想定の街並みは見た目だけ: 周辺を作り直す前に外し、出来てから後で足す
+  dropTown(scene);
   clearGroup(scene.groups.terrain);
   clearGroup(scene.groups.neighbors);
   clearGroup(scene.groups.site);
@@ -388,5 +391,6 @@ export function rebuildEnvironment(scene: StudyScene, footprintEN: { e: number; 
   refreshEarthErase(scene);
   // 実写 3D を出している間は、作り直した地形・周辺建物も「影だけ描く面」に
   applyEarthLook(scene);
+  scheduleTown(scene, () => ({ neighbors: list, site, house: footprintEN, groundY }));
   scene.invalidate();
 }

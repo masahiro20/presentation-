@@ -18,6 +18,7 @@ import { GoogleEarthLayer, type EarthCover, type EarthErase, type EarthFrame, ty
 import type { AerialImage } from './types';
 import { loadPlateauIndex, muniCodesAround } from '../sun/plateau';
 import type { StudyScene } from './scene';
+import { suspendTown } from './townLook';
 
 export type EarthMode = 'off' | 'google' | 'plateau';
 
@@ -203,6 +204,8 @@ export function applyEarthLook(scene: StudyScene): void {
   const c = scene.userData?.[KEY] as EarthCtl | undefined;
   if (!c) return;
   const on = c.mode !== 'off' && c.layer.active;
+  // 材料を入れ替える前に、想定の街並みを引っ込めて元の材料に戻す（実写と二重に出さない）
+  if (on) suspendTown(scene, true);
   // Google は地面（地形・道路・庭）まで写真の 3D なので、地形も影だけの面に。PLATEAU は建物だけで地面が無いので、地形（航空写真）はそのまま
   const terrainToo = on && c.layer.source === 'google';
   for (const g of [scene.groups.terrain, scene.groups.neighbors])
@@ -222,6 +225,7 @@ export function applyEarthLook(scene: StudyScene): void {
         delete ud.earthSaved;
       }
     });
+  if (!on) suspendTown(scene, false);
   scene.invalidate();
 }
 

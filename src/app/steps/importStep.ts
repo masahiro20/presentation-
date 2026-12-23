@@ -8,6 +8,7 @@ import { readDesignIntents } from '../../core/designIntent';
 import { state, emit } from '../state';
 import { rememberOffice, forgetOfficeLogo } from '../office';
 import type { Step, StepCtx } from '../app';
+import { byFileName } from '../../parser/pageFrame';
 import { parsePdfInBrowser, extractPdfText, readElevationPdfInBrowser, readElevationSheetInBrowser, renderPdfPageJpeg } from '../../parser/browser';
 import { applyElevationWindows, floorShiftsFromElevation } from '../../parser/elevationWindows';
 import { applyRoofHints, describeRoofHints, roofHintsFromElevation } from '../../parser/elevationRoof';
@@ -64,15 +65,21 @@ export const DRAWING_KINDS: { id: DrawingKind; label: string; hint: string; pres
   { id: 'meter', label: '他社・メーターモジュールの図面', hint: 'メーターモジュール（1000）の格子にそろえます', preset: { module: 'meter' } },
 ];
 
-async function loadPdf(ctx: StepCtx, data: Uint8Array, name: string, scaleDenominator?: number, kind: 'pdf' | 'dxf' = 'pdf', moduleMode: ModuleMode = 'auto', drawing: DrawingKind = 'auto') {
+/** 読み込む図面のファイル（階ごとに分かれた何枚かの PDF も、1 つの PDF と同じに読む） */
+interface PlanFile {
+  name: string;
+  data: Uint8Array;
+}
+
+async function loadPdf(ctx: StepCtx, files: PlanFile[], name: string, scaleDenominator?: number, kind: 'pdf' | 'dxf' = 'pdf', moduleMode: ModuleMode = 'auto', drawing: DrawingKind = 'auto') {
   const pm = progressModal('平面図を解析しています', false);
   try {
     // 修正画面で教えた家具記号（部屋種別×大きさ→種類）を読み取りに使う
     (globalThis as { __symbolDict?: SymbolSignature[] }).__symbolDict = loadSymbolDict();
     const model =
       kind === 'dxf'
-        ? parseDxf(decodeDxf(data), { name, module: moduleMode })
-        : await parsePdfInBrowser(data.slice(), {
+        ? parseDxf(decodeDxf(files[0].data), { name, module: moduleMode })
+        : await parsePdfInBrowser(files, {
             name,
             scaleDenominator,
             module: moduleMode,
@@ -84,7 +91,7 @@ async function loadPdf(ctx: StepCtx, data: Uint8Array, name: string, scaleDenomi
     if (!model.floors.length || rooms === 0) {
       // 立面図だけの PDF（平面図と別ファイル）を置いたとき: 間取りが読めていれば高さとして取り込む
       if (kind === 'pdf' && state.model) {
-        const elev = await readElevationPdfInBrowser(data.slice()).catch(() => null);
+        const elev = await readElevationPdfInBrowser(files[0].data.slice()).catch(() => null);
         if (elev) {
           const applied = applyElevationToModel(elev);
           toast(`${name} は立面図として読み、高さを反映しました（${applied}）`, 'ok', 9000);
@@ -92,7 +99,8 @@ async function loadPdf(ctx: StepCtx, data: Uint8Array, name: string, scaleDenomi
           return;
         }
       }
-      toast('平面図を認識できませんでした。CAD から出力したベクター形式の PDF をお試しください', 'error', 6000);
+      const why = model.report.sheetNotes?.find((n) => n.id === 'unread') ?? { title: '平面図の部屋が読めません', detail: 'CAD から出した平面図の PDF を読み込んでください' };
+      toast(`${why.title}。${why.detail}`, 'error', 8000);
       return;
     }
     // 別の図面を読むとき（「別の PDF を読み込む」のあと、または開いているプロジェクトに違う名前の PDF）: 前のプランの要約を残して「前回からの変更」を出す。
@@ -112,7 +120,7 @@ async function loadPdf(ctx: StepCtx, data: Uint8Array, name: string, scaleDenomi
     // 立面図の外部仕上表: 屋根・外壁・サッシ・玄関ドアをコーディネートの初期値に（同じ図面の再解析では、手で選び直したものを消さない）
     if (freshPdf && model.report.finishTable?.length) applyFinishTable(model.report.finishTable);
     state.pdfName = name;
-    lastPdf = { data, name, kind, moduleMode, drawing };
+    lastPdf = { files, name, kind, moduleMode, drawing };
     emit('model');
     toast(`${floorCountLabel(model)}分・${rooms}室を認識しました`, 'ok');
     ctx.app.go('import');
@@ -124,7 +132,7 @@ async function loadPdf(ctx: StepCtx, data: Uint8Array, name: string, scaleDenomi
   }
 }
 
-let lastPdf: { data: Uint8Array; name: string; kind: 'pdf' | 'dxf'; moduleMode?: ModuleMode; drawing?: DrawingKind } | null = null;
+let lastPdf: { files: PlanFile[]; name: string; kind: 'pdf' | 'dxf'; moduleMode?: ModuleMode; drawing?: DrawingKind } | null = null;
 
 /** 「別の PDF を読み込む」で消す前のプランの要約（次に読んだ図面との差分に使う） */
 let pendingRevision: PlanSummary | null = null;
@@ -141,6 +149,15 @@ function summarizeCurrent(): PlanSummary | null {
   }
   return planSummary(state.model, state.pdfName ?? '前回', grand, costs);
 }
+
+const planFile = async (f: File): Promise<PlanFile> => ({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) });
+/** 何枚かの PDF を一度に読むときの図面の名前（いちばん前の名前の順の 1 枚＋枚数） */
+const planName = (files: { name: string }[]): string => {
+  const first = [...files].sort(byFileName)[0].name.replace(/\.pdf$/i, '');
+  return files.length > 1 ? `${first} ほか ${files.length - 1} 枚` : first;
+};
+/** 読み込んだ図面に、足りない階などの PDF を足して読み直す（読み込み結果の画面を開いている間だけ） */
+let addPlanPdf: (() => void) | null = null;
 
 /** 設計の 3D データ（ARCHITREND の 3DS など） */
 const is3dFile = (f: File) => ACCEPT_EXT.includes((f.name.split('.').pop() ?? '').toLowerCase());
@@ -361,7 +378,14 @@ function dropScreen(ctx: StepCtx) {
       return;
     }
     const before = state.model;
-    await readFile(plan);
+    // 階ごとに分かれた PDF は、選んだ全部を 1 つの図面として読む。プロジェクトと DXF は 1 つずつ
+    const others = files.filter((f) => !is3dFile(f));
+    const single = others.find((f) => isProjectFile(f) || /\.dxf$/i.test(f.name));
+    if (!single && others.length > 1) await loadPdf(ctx, await Promise.all(others.map(planFile)), planName(others));
+    else {
+      await readFile(single ?? plan);
+      if (others.length > 1) toast(`${(single ?? plan).name} だけを開きました。プロジェクト・DXF は、ほかの図面と一緒には読めません`, 'info', 8000);
+    }
     if (ext && state.model && state.model !== before && (await heightsFrom3dFile(ctx, ext))) void ctx.app.go('import');
   };
   const readFile = async (f: File) => {
@@ -373,7 +397,7 @@ function dropScreen(ctx: StepCtx) {
       }
       return;
     }
-    return loadPdf(ctx, new Uint8Array(await f.arrayBuffer()), f.name.replace(/\.(pdf|dxf)$/i, ''), undefined, /\.dxf$/i.test(f.name) ? 'dxf' : 'pdf');
+    return loadPdf(ctx, [await planFile(f)], f.name.replace(/\.(pdf|dxf)$/i, ''), undefined, /\.dxf$/i.test(f.name) ? 'dxf' : 'pdf');
   };
   input.addEventListener('change', () => {
     const fs = [...(input.files ?? [])];
@@ -382,7 +406,7 @@ function dropScreen(ctx: StepCtx) {
   });
   const sample = async (file: string) => {
     const buf = new Uint8Array(await (await fetch(`./samples/${file}`)).arrayBuffer());
-    loadPdf(ctx, buf, 'サンプル邸');
+    loadPdf(ctx, [{ name: file, data: buf }], 'サンプル邸');
   };
   const pick = () => input.click();
 
@@ -422,7 +446,7 @@ function dropScreen(ctx: StepCtx) {
     'div',
     { class: 'lp-drop', role: 'button', tabindex: '0', onclick: pick, onkeydown: (e: KeyboardEvent) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } } },
     h('b', null, '平面図の PDF をここに置く'),
-    h('span', null, '置くだけで 3D が立ち上がります。立面図も同じ PDF に入れると、高さ・屋根・窓まで図面どおりに'),
+    h('span', null, '置くだけで 3D が立ち上がります。階ごとに分かれた PDF は、まとめて置けます。立面図も一緒に置くと、高さ・屋根・窓まで図面どおりに'),
     h('span', { class: 'lp-btn solid' }, 'ファイルを選ぶ'),
     input,
   );
@@ -1388,6 +1412,17 @@ function renderResult(ctx: StepCtx) {
     await heightsFromElevationPdf(f);
     void ctx.app.go('import');
   });
+  // 足りない階の PDF を足して、今の図面と一緒に読み直す
+  const addIn = h('input', { type: 'file', class: 'plan-add-input', multiple: true, accept: 'application/pdf,.pdf', style: 'display:none' }) as HTMLInputElement;
+  addIn.addEventListener('change', async () => {
+    const fs = [...(addIn.files ?? [])];
+    addIn.value = '';
+    if (!fs.length || lastPdf?.kind !== 'pdf') return;
+    resultCleanup?.();
+    const all = [...lastPdf.files.filter((x) => !fs.some((f) => f.name === x.name)), ...(await Promise.all(fs.map(planFile)))];
+    await loadPdf(ctx, all, planName(all), undefined, 'pdf', lastPdf.moduleMode ?? 'auto', lastPdf.drawing ?? 'auto');
+  });
+  addPlanPdf = lastPdf?.kind === 'pdf' ? () => addIn.click() : null;
   // DXF（線のデータ）で読み直す
   const dxfIn = h('input', { type: 'file', accept: '.dxf', style: 'display:none' }) as HTMLInputElement;
   dxfIn.addEventListener('change', async () => {
@@ -1395,7 +1430,7 @@ function renderResult(ctx: StepCtx) {
     dxfIn.value = '';
     if (!f) return;
     resultCleanup?.();
-    await loadPdf(ctx, new Uint8Array(await f.arrayBuffer()), f.name, undefined, 'dxf', lastPdf?.moduleMode ?? 'auto');
+    await loadPdf(ctx, [await planFile(f)], f.name, undefined, 'dxf', lastPdf?.moduleMode ?? 'auto');
   });
   // こだわりの参考資料: 階段などに「この仕様・この写真のように」を添える（3D とパースの仕上げに反映）
   const focusBody = h('div');
@@ -1466,7 +1501,9 @@ function renderResult(ctx: StepCtx) {
       h(
         'div',
         { class: 'btn-row' },
-        h('button', { class: 'btn sm', disabled: !lastPdf, onclick: () => lastPdf && loadPdf(ctx, lastPdf.data, lastPdf.name, scaleSel.value ? +scaleSel.value : undefined, lastPdf.kind, moduleSel.value as ModuleMode, kindSel.value as DrawingKind) }, '再解析'),
+        h('button', { class: 'btn sm', disabled: !lastPdf, onclick: () => lastPdf && loadPdf(ctx, lastPdf.files, lastPdf.name, scaleSel.value ? +scaleSel.value : undefined, lastPdf.kind, moduleSel.value as ModuleMode, kindSel.value as DrawingKind) }, '再解析'),
+        h('button', { class: 'btn sm', disabled: lastPdf?.kind !== 'pdf', title: '階ごとに分かれた PDF・立面図の PDF を足して、今の図面と一緒に読み直します（方眼で直した所は、読み直した図面に置き換わります）', onclick: () => addPlanPdf?.() }, '平面図の PDF を足す'),
+        addIn,
         h('button', { class: 'btn sm', title: '図面の読み取り結果・修正・テイスト・建設地をファイルに保存（Ctrl+S）', onclick: () => void saveProjectFile() }, 'プロジェクトを保存'),
         h('button', { class: 'btn sm ghost', title: '読み取り精度の評価用に、自動の読み取り結果と、直した正解の間取りを1つのファイルに保存します', onclick: () => editor.saveTruth() }, '評価用に保存'),
       ),
@@ -1961,6 +1998,7 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
       if (t.build) return stairFixes(t.build);
       // 読み取りで余分にできた階（立面図・別案）のとき、その場で消せる
       const lv = t.level;
+      if (t.note?.missing && addPlanPdf) return h('div', null, h('button', { class: 'btn sm', title: '今の図面と一緒に読み直します（方眼で直した所は、読み直した図面に置き換わります）', onclick: () => addPlanPdf?.() }, `${floorName(t.note.level!)}の PDF を足して読み直す`));
       return t.score?.topic === 'floor' && t.score.part === 'rooms' && lv != null && floors.length >= 2 ? h('div', null, h('button', { class: 'btn sm ghost', onclick: () => askRemoveFloor(lv) }, `${floorName(lv)}を消す（余分な階のとき）`)) : null;
     },
   });
@@ -2040,7 +2078,7 @@ function aiDesignerSection(model: BuildingModel, issues: WoodIssue[], openEditor
             let image: string | undefined;
             if (lastPdf?.kind === 'pdf') {
               try {
-                image = await renderPdfPageJpeg(lastPdf.data, 0, 1600);
+                image = await renderPdfPageJpeg(lastPdf.files[0].data, 0, 1600);
               } catch {
                 image = undefined;
               }

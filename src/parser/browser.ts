@@ -1,7 +1,7 @@
 /** ブラウザ用の pdf.js 読み込み */
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
 import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
-import { parseFloorPlanPdf, readElevationPdf, readElevationSheet, type ParseOptions } from './index';
+import { parseFloorPlanPdf, parseFloorPlanPdfs, readElevationPdf, readElevationSheet, type ParseOptions } from './index';
 import { extractPageVectors } from './pdfExtract';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -35,15 +35,17 @@ class FallbackBinaryDataFactory {
   }
 }
 
-export async function parsePdfInBrowser(data: Uint8Array, opts: Omit<ParseOptions, 'cMapUrl' | 'standardFontDataUrl' | 'wasmUrl' | 'BinaryDataFactory'> = {}) {
+/** data は 1 つの PDF、または階ごとに分かれた何枚かの PDF（1 つにまとめたのと同じに読む） */
+export async function parsePdfInBrowser(data: Uint8Array | { name: string; data: Uint8Array }[], opts: Omit<ParseOptions, 'cMapUrl' | 'standardFontDataUrl' | 'wasmUrl' | 'BinaryDataFactory'> = {}) {
   const base = assetBase();
-  return parseFloorPlanPdf(data, pdfjs as any, {
+  const o: ParseOptions = {
     ...opts,
     cMapUrl: `${base}pdfjs/cmaps/`,
     standardFontDataUrl: `${base}pdfjs/standard_fonts/`,
     wasmUrl: `${base}pdfjs/wasm/`,
     BinaryDataFactory: FallbackBinaryDataFactory,
-  });
+  };
+  return Array.isArray(data) ? parseFloorPlanPdfs(data, pdfjs as any, o) : parseFloorPlanPdf(data, pdfjs as any, o);
 }
 
 /** 立面図だけの PDF（別ファイル）から高さ・屋根勾配を読む。立面図のページが無ければ null */

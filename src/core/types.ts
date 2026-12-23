@@ -504,7 +504,20 @@ export interface FloorAlignCheck {
   rivals?: { dx: number; dy: number; evidence: string[] }[];
 }
 
+/** ページと階の拾いで決めきれなかったこと・見つからなかった階（parser/floorSheets.ts）。読み込みの「直す所・見る所」に出す */
+export interface ReadingNote {
+  id: string;
+  sev: 'fix' | 'check';
+  level?: number;
+  /** その階が無いという知らせ（階が足されたら出さない） */
+  missing?: boolean;
+  title: string;
+  detail: string;
+}
+
 export interface ParseReport {
+  /** 階とページの拾いの知らせ */
+  sheetNotes?: ReadingNote[];
   pages: number;
   scaleDenominator: number | null;
   mmPerPt: number;

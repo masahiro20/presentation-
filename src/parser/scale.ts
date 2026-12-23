@@ -17,12 +17,22 @@ export interface ScaleResult {
   matches: number;
 }
 
+/** 縮尺の表記としてよく使う、STANDARD に無いもの（「S=1/75」とはっきり書いてあるときだけ採る） */
+const EXTRA = [40, 75, 80, 120];
+
+/** 標準の縮尺に 1.5% 以内なら、その縮尺にそろえた mm/pt */
+export function snapScale(mmPerPt: number): number {
+  const n = STANDARD.find((x) => Math.abs(x / (mmPerPt / PT_TO_MM) - 1) < 0.015);
+  return n ? n * PT_TO_MM : mmPerPt;
+}
+
 function toHalfWidth(s: string): string {
   return s.replace(/[０-９Ａ-Ｚａ-ｚ．，：／＝]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
 }
 
 export function parseScaleText(texts: RawText[]): number | null {
-  const all = texts.map((t) => toHalfWidth(t.str)).join(' \n ');
+  // 1 文字ずつ離して書いた表記（「S : 1 / 1 0 0」）は、1 つの文字列の中の数字の間の空きを詰める
+  const all = texts.map((t) => { const s = toHalfWidth(t.str); return /[/:]/.test(s) ? s.replace(/(\d) (?=\d)/g, '$1') : s; }).join(' \n ');
   const re1 = /S\s*[=:]\s*1\s*[/:]\s*(\d{2,3})/gi;
   const re2 = /(?:縮尺|scale)\s*[=:]?\s*1\s*[/:]\s*(\d{2,3})/gi;
   const re3 = /(?:^|[^\d./])1\s*[/:]\s*(\d{2,3})(?![\d/])/g;
@@ -31,7 +41,7 @@ export function parseScaleText(texts: RawText[]): number | null {
     const m = re.exec(all);
     if (m) {
       const n = parseInt(m[1], 10);
-      if (STANDARD.includes(n)) return n;
+      if (STANDARD.includes(n) || (re !== re3 && EXTRA.includes(n))) return n;
     }
   }
   return null;

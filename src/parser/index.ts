@@ -6,7 +6,7 @@ import { framedPage } from './framingWalls';
 import { alignByTiltedStairs } from './tiltedStairs';
 import { repairPlan, repairWarnings } from './planRepair';
 import { areaCountOf } from '../core/floorArea';
-import { compareReadings } from './readingGate';
+import { compareReadings, readingStats } from './readingGate';
 import { guessedOf } from './readingScore';
 import { legacyOverhangPosts, overhangNotes, planOverhangPosts } from '../core/posts';
 import { repairEnvelope, mergeStackedWalls } from './envelope';
@@ -26,6 +26,8 @@ import type { BuildingModel, RoofPatch } from '../core/types';
 import { basementWords, floorName, hasBasement, isBasementLevel, settleBasement } from '../core/basement';
 import { extractPageVectors, type PageVectors, type PdfPageLike } from './pdfExtract';
 import { detectScale, PT_TO_MM, STANDARD } from './scale';
+import { byFileName, joinPages, pageScaleRatios, pageWorth, uprightPage } from './pageFrame';
+import { floorSheetNotes } from './floorSheets';
 import { assembleModel, pageToMm, moduleScaleFromWalls, dominantTilt, rotatePageMm, type PageMm } from './assemble';
 import type { ModuleMode } from './module';
 export { moduleScaleFromWalls };
@@ -51,12 +53,35 @@ export interface ParseOptions {
   onProgress?: (msg: string, ratio: number) => void;
   /** 線のあるページでも、大きな画像の部分を画像として解析する（平面図が画像で貼られた資料用） */
   rasterImages?: boolean;
+  /** ページの多い PDF で読まなかったページの数（読み込みの側が入れる。お知らせに使う） */
+  skippedPages?: number;
   /** 図面全体が傾いている PDF を水平に戻してから読む */
   straighten?: boolean;
   /** 座標 1 単位あたりの mm（DXF のように実寸のデータでは 1） */
   mmPerPt?: number;
   /** 木造のモジュール: auto = 図面から判定, shaku = 尺 910, meter = メーター 1000, none = 格子へ寄せない */
   module?: ModuleMode;
+}
+
+const MAX_PAGES = 12;
+/**
+ * 読むページの番号（1 始まり）。12 ページまでは全部。それより多い図面一式は、文字だけ先に見て、平面図・立面図らしいページから 12 ページを選ぶ
+ * （先頭の 12 ページだけを読むと、後ろに綴じた 2 階の平面図が落ちる）。切り替え: globalThis.__NO_PICK_PAGES
+ */
+async function pagesToRead(doc: { numPages: number; getPage(i: number): Promise<PdfPageLike> }): Promise<number[]> {
+  const all = Array.from({ length: doc.numPages }, (_, i) => i + 1);
+  if (all.length <= MAX_PAGES) return all;
+  if ((globalThis as { __NO_PICK_PAGES?: boolean }).__NO_PICK_PAGES) return all.slice(0, MAX_PAGES);
+  const rows: { i: number; v: number }[] = [];
+  for (const i of all.slice(0, 120)) {
+    try {
+      const tc = await (await doc.getPage(i)).getTextContent();
+      rows.push({ i, v: pageWorth((tc.items as { str?: string }[]).filter((t) => t.str?.trim()).map((t) => ({ str: t.str! }))) });
+    } catch {
+      rows.push({ i, v: 0 });
+    }
+  }
+  return rows.sort((a, b) => b.v - a.v || a.i - b.i).slice(0, MAX_PAGES).map((r) => r.i).sort((a, b) => a - b);
 }
 
 export async function loadPdfVectors(data: Uint8Array, pdfjs: PdfjsLike, opts: ParseOptions = {}): Promise<PageVectors[]> {
@@ -71,9 +96,11 @@ export async function loadPdfVectors(data: Uint8Array, pdfjs: PdfjsLike, opts: P
     useSystemFonts: false,
   }).promise;
   const pages: PageVectors[] = [];
-  const n = Math.min(doc.numPages, 12);
-  for (let i = 1; i <= n; i++) {
-    opts.onProgress?.(`${i}/${n} ページを読み込み中`, (i - 1) / n * 0.5);
+  const nos = await pagesToRead(doc);
+  const n = nos.length;
+  opts.skippedPages = (opts.skippedPages ?? 0) + doc.numPages - n;
+  for (const [k, i] of nos.entries()) {
+    opts.onProgress?.(`${k + 1}/${n} ページを読み込み中`, (k / n) * 0.5);
     const page = await doc.getPage(i);
     const pv = await extractPageVectors(page, pdfjs.OPS, i - 1);
     // 線がほとんど無く画像だけのページ（スキャン図面）は、画像にして太い線（壁）を取り出す
@@ -81,7 +108,7 @@ export async function loadPdfVectors(data: Uint8Array, pdfjs: PdfjsLike, opts: P
     const imagePlan = opts.rasterImages && bigImages.length > 0;
     if ((pv.segments.length < 50 && (pv.imageCount ?? 0) > 0) || imagePlan) {
       try {
-        opts.onProgress?.(`${i}/${n} ページ: スキャン画像を解析中`, (i - 0.5) / n * 0.5);
+        opts.onProgress?.(`${k + 1}/${n} ページ: スキャン画像を解析中`, ((k + 0.5) / n) * 0.5);
         pv.raster = await renderThickMask(page, doc.canvasFactory, pv.width, pv.height, imagePlan ? bigImages : undefined, bigImages);
       } catch {
         // 描画できない環境では線のみで解析
@@ -200,19 +227,46 @@ export function isDrawingLike(rgba: Uint8ClampedArray, w: number, h: number, rec
 export function modelFromVectors(pages: PageVectors[], opts: ParseOptions = {}): BuildingModel {
   // 実施図（平面詳細図）は、今までの読み方と新しい読み方（薄い線の対を壁にしない）の両方で読み、
   // 読み取りの数字（階・名前の付いた部屋・帖数の一致・重大な警告・戸の数）のどれも悪くならないときだけ新しい方を採る
-  const seen = { detail: false };
-  const base = modelFromVectorsOnce(pages, opts, { detailMin: false, seen });
+  pages = pages.map(uprightPage);
+  const seen: DetailRead['seen'] = { detail: false, pages: [] };
+  const readA: DetailRead = { detailMin: false, seen };
+  const base = modelFromVectorsOnce(pages, opts, readA);
   if (!seen.detail || (globalThis as { __NO_DETAIL_MIN?: boolean }).__NO_DETAIL_MIN) return base;
-  const cand = modelFromVectorsOnce(pages, opts, { detailMin: true });
+  const readB: DetailRead = { detailMin: true };
+  const cand = modelFromVectorsOnce(pages, opts, readB);
   // 点検用: 新しい読み方を比べずに採る（scripts の調査だけで使う）
   if ((globalThis as { __DETAIL_FORCE?: boolean }).__DETAIL_FORCE) return cand;
   const verdict = compareReadings(base, cand);
-  const chosen = verdict.adopt ? cand : base;
+  let chosen = verdict.adopt ? cand : base;
+  // 読み方はページごとに選ぶ: 1 階は新しい読み方・2 階は今までの読み方が良いとき、まとめて 1 つに決めると、どちらかの階が悪い方で読まれる
+  // （階ごとに別々の PDF なら良い方で読めるのに、まとめると階が落ちていた）。切り替え: globalThis.__NO_PAGE_DETAIL
+  const dp = [...new Set(seen.pages)];
+  if (dp.length > 1 && !(globalThis as { __NO_PAGE_DETAIL?: boolean }).__NO_PAGE_DETAIL) {
+    const part = (m: BuildingModel, r: DetailRead, pg: number): BuildingModel => ({ ...m, floors: m.floors.filter((f) => r.floorPages?.[f.level] === pg) });
+    const thin = new Set(dp.filter((pg) => compareReadings(part(base, readA, pg), part(cand, readB, pg)).adopt));
+    if (thin.size !== (verdict.adopt ? dp.length : 0)) {
+      const mixed = thin.size === dp.length ? cand : thin.size === 0 ? base : modelFromVectorsOnce(pages, opts, { detailMin: thin });
+      const a = readingStats(chosen);
+      const b = readingStats(mixed);
+      if (b.floors >= a.floors && b.named >= a.named && b.tatamiMatch >= a.tatamiMatch) {
+        (globalThis as { __sheetTrace?: string[] }).__sheetTrace?.push(`詳細図の読み方をページごとに: ${dp.map((pg) => `p${pg + 1} ${thin.has(pg) ? '新' : '今まで'}`).join('・')}`);
+        mixed.report.detailWalls = { adopted: thin.size ? 'thick-only' : 'all', reasons: [`ページごと: ${dp.map((pg) => `${pg + 1} ページ目 ${thin.has(pg) ? '新しい読み方' : '今までの読み方'}`).join('・')}`] };
+        return mixed;
+      }
+    }
+  }
   chosen.report.detailWalls = { adopted: verdict.adopt ? 'thick-only' : 'all', reasons: verdict.reasons };
   return chosen;
 }
 
-function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: { detailMin: boolean; seen?: { detail: boolean } }): BuildingModel {
+/** 平面詳細図の読み方（全ページ同じ、またはページごと）と、読んだ結果どの階がどのページか */
+interface DetailRead {
+  detailMin: boolean | ReadonlySet<number>;
+  seen?: { detail: boolean; pages: number[] };
+  floorPages?: Record<number, number>;
+}
+
+function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: DetailRead): BuildingModel {
   const t0 = performance.now();
   const warnings: string[] = [];
   let sc = detectScale(pages);
@@ -240,8 +294,10 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
       return rotatePageMm(p, -tilt);
     });
   const floorShifted: { level: number; dx: number; dy: number }[] = [];
+  // 平面図のページごとの縮尺（1 階だけ 1/50 など）。縮尺を手で指定したときは、全ページをその縮尺で読む
+  const ownScale = scaleSource === 'manual' ? new Map<number, number>() : pageScaleRatios(pages, sc.mmPerPt);
   const toMm = (p: PageVectors) => {
-    const q = desketchedPage(pageToMm(p, sc.mmPerPt));
+    const q = desketchedPage(pageToMm(p, sc.mmPerPt * (ownScale.get(p.pageIndex) ?? 1)));
     return framedPage(q) ?? q;
   };
   let mmPages = straighten(pages.map(toMm));
@@ -511,7 +567,9 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   const nameKey = (t: string) => t.normalize('NFKC').replace(/[\s()（）]/g, '');
   const pageStrs = new Set(pages.flatMap((p) => p.texts.filter((t) => /[・･]/.test(t.str)).map((t) => nameKey(t.str))));
   const drawnNames = [...new Set(res.floors.flatMap((f) => f.rooms.map((r) => r.name)))].filter((n) => /[・･]/.test(n) && pageStrs.has(nameKey(n)));
-  const { thicknesses, areaTable, floorPages: _fp, maskLevels, alignChecks, planRoofs: _pr, eaveRoofs: _er, ...model } = res;
+  const { thicknesses, areaTable, floorPages, floorGuessed, sheetsDropped, maskLevels, alignChecks, planRoofs: _pr, eaveRoofs: _er, ...model } = res;
+  detail.floorPages = floorPages;
+  const sheetNotes = floorSheetNotes({ floors: res.floors, pages, areaTable, guessed: floorGuessed, dropped: sheetsDropped, scaleGuessed: scaleSource === 'default', ...(scanned && !pages.some((p) => p.texts.length > 20) && scaleSource !== 'manual' ? { scanned: { denominator: Math.round(sc.mmPerPt / PT_TO_MM) } } : {}), skippedPages: opts.skippedPages });
   const built: BuildingModel = {
     ...model,
     ...(heights ? { heights } : {}),
@@ -525,6 +583,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
       warnings: [...new Set(warnings)],
       timingsMs: { analyze: Math.round(performance.now() - t0) },
       northDetected: res.northDetected,
+      ...(sheetNotes.length ? { sheetNotes } : {}),
       ...(Object.keys(areaTable).length ? { areaTable } : {}),
       ...(pageMap.length ? { pageMap } : {}),
       ...(elevationWindows ? { elevationWindows } : {}),
@@ -636,11 +695,25 @@ export async function readElevationSheet(data: Uint8Array, pdfjs: PdfjsLike, opt
   return { heights, views, finishTable };
 }
 
-export async function parseFloorPlanPdf(data: Uint8Array, pdfjs: PdfjsLike, opts: ParseOptions = {}): Promise<BuildingModel> {
+export function parseFloorPlanPdf(data: Uint8Array, pdfjs: PdfjsLike, opts: ParseOptions = {}): Promise<BuildingModel> {
+  return parseFloorPlanPdfs([{ name: '', data }], pdfjs, opts);
+}
+
+/**
+ * 階ごとに分かれた何枚かの PDF（平面図 1 階・2 階・立面図…）を、1 つの PDF にまとめたのと同じように読む。
+ * 名前の順（1階 → 2階）につなぐ。選んだ順では結果が変わらない
+ */
+export async function parseFloorPlanPdfs(input: { name: string; data: Uint8Array }[], pdfjs: PdfjsLike, opts0: ParseOptions = {}): Promise<BuildingModel> {
   const t0 = performance.now();
-  // pdf.js は読み込み時にデータをワーカーへ移すので、読み直し用に写しを取っておく
-  const spare = data.slice();
-  let pages = await loadPdfVectors(data, pdfjs, opts);
+  const opts = { ...opts0, skippedPages: 0 };
+  const files = [...input].sort(byFileName);
+  // pdf.js は読み込み時にデータをワーカーへ移すので、写しを渡す（画像として読み直すときに元のデータが要る）
+  const loadAll = async (o: ParseOptions) => {
+    const read: { name: string; pages: PageVectors[] }[] = [];
+    for (const f of files) read.push({ name: f.name, pages: await loadPdfVectors(f.data.slice(), pdfjs, o) });
+    return joinPages(read);
+  };
+  let pages = await loadAll(opts);
   const t1 = performance.now();
   opts.onProgress?.('壁・開口部・部屋を解析中', 0.6);
   let model = modelFromVectors(pages, opts);
@@ -648,7 +721,7 @@ export async function parseFloorPlanPdf(data: Uint8Array, pdfjs: PdfjsLike, opts
   const noWalls = !model.floors.length || model.floors.every((f) => f.walls.length < 4);
   if (noWalls && !opts.rasterImages && pages.some((p) => (p.images ?? []).some((r) => (r.x1 - r.x0) * (r.y1 - r.y0) > p.width * p.height * 0.04))) {
     opts.onProgress?.('平面図の画像から壁を読み取っています', 0.65);
-    pages = await loadPdfVectors(spare, pdfjs, { ...opts, rasterImages: true });
+    pages = await loadAll({ ...opts, rasterImages: true });
     const m2 = modelFromVectors(pages, opts);
     if (m2.floors.some((f) => f.walls.length >= 4)) {
       model = m2;

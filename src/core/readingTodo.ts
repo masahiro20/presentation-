@@ -5,7 +5,7 @@
  * 1 つの一覧にまとめる。同じ階の同じ物（同じ階段・同じ戸・同じ部屋）の指摘は 1 件にし、重い順に並べる。
  * 設計の注意（直下率・梁のスパンなど）は、読み取りの直しとは別の話なので入れない（designNotes）。
  */
-import type { BuildingModel } from './types';
+import type { BuildingModel, ReadingNote } from './types';
 import { okKey, readingScore, type ReadingScore, type ScoreFix } from '../parser/readingScore';
 import type { WoodIssue } from '../parser/woodCheck';
 import { woodCheck } from '../parser/woodCheck';
@@ -31,6 +31,8 @@ export interface Todo {
   score?: ScoreFix;
   build?: BuildIssue;
   height?: HeightTodo;
+  /** ページと階の拾いの知らせ（parser/floorSheets.ts） */
+  note?: ReadingNote;
 }
 
 type Topic = NonNullable<ScoreFix['topic']> | 'height';
@@ -80,13 +82,26 @@ export function readingTodo(model: BuildingModel, opts: { wood?: WoodIssue[]; bu
     if (i.severity === 'note' || model.confirmed?.[okKey(i.title)]) continue;
     push({ sev: i.severity === 'critical' ? 'fix' : 'check', topic: buildTopic(i), title: i.title, detail: i.advice, level: i.level, rects: buildRects(model, i), lost: 0, also: [], okKeys: i.severity === 'critical' ? undefined : [okKey(i.title)], build: i });
   }
+  for (const n of model.report?.sheetNotes ?? []) {
+    // 階を足したあと・消したあと・「図面どおり」と確かめたあとは出さない。点数の側が同じ階のことを言っていれば、そちらに任せる
+    const there = model.floors.some((f) => f.level === n.level);
+    if (n.level != null && (n.missing ? there : !there)) continue;
+    if (model.confirmed?.[okKey(n.title)]) continue;
+    // 上の階はあるのに間の階が無い: 図面どおりのはずがないので「図面どおり」は付けない
+    const gap = !!n.missing && model.floors.some((f) => f.level > n.level!);
+    if (n.missing && score.fixes.some((f) => f.title === `${n.level}階の平面図が読めていません`)) continue;
+    push({ sev: n.sev, topic: 'floor', title: n.title, detail: n.detail, level: n.missing ? undefined : n.level, lost: 0, also: [], okKeys: gap ? undefined : [okKey(n.title)], note: n });
+  }
   for (const h of heightTodos(model)) push({ sev: 'check', topic: 'height', title: h.title, detail: h.detail, level: h.level, rects: h.rects, lost: 0, also: [], okKeys: [h.key], height: h });
   const rank = (t: Todo) => (t.sev === 'fix' ? 0 : 1);
-  list.sort((a, b) => rank(a) - rank(b) || b.lost - a.lost || (a.level ?? 9) - (b.level ?? 9));
+  // 階が丸ごと無いことは、ほかの指摘（階段がつながらない・上の階が広い）の元なので、いちばん先に出す
+  const lead = (t: Todo) => (t.note?.missing ? 0 : 1);
+  list.sort((a, b) => rank(a) - rank(b) || lead(a) - lead(b) || b.lost - a.lost || (a.level ?? 9) - (b.level ?? 9));
   const used = new Set(score.fixes.map((f) => f.issue?.id).filter(Boolean));
   const settled = [
     ...score.settled.map((f) => ({ title: f.title, keys: [okKey(f.key ?? f.title)] })),
     ...build.filter((i) => i.severity !== 'note' && model.confirmed?.[okKey(i.title)] && !score.settled.some((f) => f.title === i.title)).map((i) => ({ title: i.title, keys: [okKey(i.title)] })),
+    ...(model.report?.sheetNotes ?? []).filter((n) => model.confirmed?.[okKey(n.title)]).map((n) => ({ title: n.title, keys: [okKey(n.title)] })),
     ...Object.keys(model.confirmed ?? {}).filter((k) => k.startsWith('height:')).map((k) => ({ title: `「${k.split(':').slice(3).join(':')}」`, keys: [k] })),
   ];
   const settledIds = new Set(score.settled.map((f) => f.issue?.id));

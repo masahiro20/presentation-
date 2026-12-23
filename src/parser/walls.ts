@@ -222,6 +222,8 @@ export interface WallDetectOptions {
    * 本物の壁の線の組が「帯に挟まれた入れ子」として捨てられていた（有元様邸 2 階）
    */
   softFillColors?: Set<string>;
+  /** 壁は塗りの帯だけ（線の組を壁の候補にしない）。帯の厚みの一覧 */
+  fillWalls?: number[];
 }
 
 const DEFAULTS: WallDetectOptions = { minThickness: 45, maxThickness: 420, minSegment: 40, ignoreWidth: false, bands: false };
@@ -638,7 +640,7 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
     // 壁は線で描き、造作・家具だけを塗りで描く図面（ご契約後の平面詳細図: 靴箱・カウンターの灰色の塗りが十数本）は「塗りの壁」ではない。
     // 塗りの壁の図面は、40cm 以上の塗りの辺が 63〜268 本・塗りの輪郭が太線の 3 割以上ある（手元の 12 邸）。
     // 平面詳細図は 8〜17 本・1 割前後（岡﨑様邸・中田様邸）で、ここを塗りの壁と判断すると線の壁がすべて候補から外れて階が読めなかった
-    const fillDrawn = fillPairLen > 8000 && (fillLong >= 25 || fillLen >= strokeHeavyLen * 0.5);
+    const fillDrawn = !!O.fillWalls || (fillPairLen > 8000 && (fillLong >= 25 || fillLen >= strokeHeavyLen * 0.5));
     if ((globalThis as { __DBG_PLANS?: boolean }).__DBG_PLANS) console.log('fillPairLen', Math.round(fillPairLen), 'fillLong', fillLong, 'fillLenM', Math.round(fillLen / 1000), 'strokeHeavyLenM', Math.round(strokeHeavyLen / 1000), 'fillDrawn', fillDrawn);
     if (fillDrawn) for (const ls of lines) for (const l of ls) l.eligible = l.fill;
   }
@@ -789,7 +791,7 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
   let layeredLen = 0;
   const claimedPlus = new Map<string, [number, number][]>();
   const claimedMinus = new Map<string, [number, number][]>();
-  const accepted = pairs.filter((p) => matchesPeak(p.d)).sort((a, b) => a.d - b.d);
+  const accepted = pairs.filter((p) => (O.fillWalls ? O.fillWalls.some((d) => Math.abs(d - p.d) < 3) : matchesPeak(p.d))).sort((a, b) => a.d - b.d);
   // 引込み戸の戸袋: 帯の中に「戸の隠れ線の点線」か「白抜きの半幅の溝」がある区間は、開口（infill）ではなく壁のまま
   const pocketsFor = (g: number, A: Line, B: Line, center: number, d: number, t0: number, t1: number): [number, number][] => {
     const out: [number, number][] = [];
@@ -1021,14 +1023,32 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
 
   // ---- 開き戸（円弧記号）を先に確定 ----
   const openings: DetectedOpening[] = [];
-  const doors = detectDoorSymbols(arcs, allSegs, groups, heavyT);
+  // 壁の帯がはっきりしている図面（骨組みから読んだ壁）では、戸は必ず壁の切れ目にある: 吊元 c から弧の端 e までのうち、壁の中を通る割合
+  const inWall = O.fillWalls
+    ? (c: Vec2, e: Vec2): number => {
+        const L = Math.hypot(e.x - c.x, e.y - c.y) || 1;
+        let best = 0;
+        for (const ax of axes) {
+          const grp = groups[ax.g];
+          if (Math.abs((e.x - c.x) * grp.n.x + (e.y - c.y) * grp.n.y) > L * 0.12) continue;
+          const off = ((c.x + e.x) / 2) * grp.n.x + ((c.y + e.y) / 2) * grp.n.y - ax.o;
+          if (Math.abs(off) > ax.d / 2 + 70) continue;
+          const tc = c.x * grp.u.x + c.y * grp.u.y;
+          const te = e.x * grp.u.x + e.y * grp.u.y;
+          const [a, b] = [Math.min(tc, te), Math.max(tc, te)];
+          best = Math.max(best, intervalsLength(ax.pieces.map((p) => [Math.max(a, p.t0), Math.min(b, p.t1)] as [number, number]).filter(([x, y]) => y > x)) / L);
+        }
+        return best;
+      }
+    : undefined;
+  const doors = detectDoorSymbols(arcs, allSegs, groups, heavyT, inWall);
   if ((globalThis as any).__WALLDBG) for (const dr of doors) console.log('DOOR', dr.g, Math.round(dr.o), Math.round(dr.t0), Math.round(dr.t1), 'curvedUsed', curved.used.size, 'arcsLeft', arcs.length);
   for (const dr of doors) {
     const span = (a: Axis) => {
       const all = [...a.pieces.map((p) => [p.t0, p.t1]), ...a.openings.map((p) => [p.t0, p.t1])];
       return all.some(([t0, t1]) => dr.t0 < t1 + 600 && dr.t1 > t0 - 600);
     };
-    let ax = axes.find((a) => a.g === dr.g && Math.abs(a.o - dr.o) <= a.d / 2 + 15 && span(a));
+    let ax = axes.find((a) => a.g === dr.g && Math.abs(a.o - dr.o) <= a.d / 2 + (O.fillWalls ? 70 : 15) && span(a));
     if (!ax) {
       ax = { g: dr.g, o: dr.o, d: minPeak, pieces: [], openings: [] };
       axes.push(ax);
@@ -1143,7 +1163,7 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       // 両側が柱の塗り（壁厚の正方形）だけで、2m を超えて離れている隙間は開口ではない。窓と窓の間の柱と直交する壁の柱が
       // 並ぶと、その間が「隙間＝引戸」に分類されて部屋を横切る壁が生まれていた（吉田様邸 2 階の洋室 5.3 帖がベッドの所で 2 つに割れた）
       const isPost = (q: { t0: number; t1: number; op: boolean }) => !q.op && q.t1 - q.t0 <= ax.d * 1.3;
-      const op = classifyGap(ax.g, ax.o, ax.d, gs, ge, groups[ax.g], lines[ax.g], infills, isPost(occ[k]) && isPost(occ[k + 1]));
+      const op = classifyGap(ax.g, ax.o, ax.d, gs, ge, groups[ax.g], lines[ax.g], infills, isPost(occ[k]) && isPost(occ[k + 1]), O.fillWalls ? 60 : undefined);
       // 仕上げと下地を重ねて太線で描く図面では、壁は太線・窓と戸は中に線がある。壁厚の幅に細線 2 本だけが通り、中に何も無い所は、
       // 上に壁か梁があるだけの通り抜け（戸の無い開口）。切り替え: globalThis.__NO_LINTEL_GAP
       if (op.kind === 'window' && layeredStyle && !(globalThis as { __NO_LINTEL_GAP?: boolean }).__NO_LINTEL_GAP && emptyBand(ax.g, ax.o, ax.d, gs, ge)) {
@@ -1208,7 +1228,7 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
         const gs = side < 0 ? tCross : tEnd;
         const ge = side < 0 ? tEnd : tCross;
         if (ax.openings.some((o) => o.t0 < ge && o.t1 > gs)) continue;
-        const op = classifyGap(ax.g, ax.o, ax.d, gs, ge, grp, lines[ax.g], infills);
+        const op = classifyGap(ax.g, ax.o, ax.d, gs, ge, grp, lines[ax.g], infills, false, O.fillWalls ? 60 : undefined);
         if (op.kind !== 'window' || op.confidence < 0.7) continue;
         // 中に何も無い細線 2 本だけの所は、上に梁・下がり壁があるだけ（上の隙間の分類と同じ）
         if (layeredStyle && !(globalThis as { __NO_LINTEL_GAP?: boolean }).__NO_LINTEL_GAP && emptyBand(ax.g, ax.o, ax.d, gs, ge)) {
@@ -1557,7 +1577,7 @@ export function foldSkinLayers(groups: AngleGroup[], pieces: WallPiece[], openin
 }
 
 /** 円弧の外接円（中心・半径） */
-function circleOf(a: Vec2, b: Vec2, c: Vec2): { c: Vec2; r: number } | null {
+export function circleOf(a: Vec2, b: Vec2, c: Vec2): { c: Vec2; r: number } | null {
   const d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
   if (Math.abs(d) < 1e-9) return null;
   const a2 = a.x * a.x + a.y * a.y;
@@ -1823,7 +1843,7 @@ export function curvedWallChords(arcs: Arc[], segs: Seg[], heavyT: number | null
   return { segs: out, used };
 }
 
-export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[], heavyT: number | null = null): DoorSym[] {
+export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[], heavyT: number | null = null, inWall?: (c: Vec2, e: Vec2) => number): DoorSym[] {
   // 連続するベジェを同一円弧にまとめる
   interface A {
     c: Vec2;
@@ -1921,6 +1941,12 @@ export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[]
     // 戸の板が弧のどちらの端にあるか決まらないとき（壁の面の線が吊元から出ていると、両方に板があるように見える）は、
     // 太線の壁の中を通る側を「閉じた位置」にしない。切り替え: globalThis.__NO_DOOR_SIDE_WALL
     if (candidates.length === 2 && !(globalThis as { __NO_DOOR_SIDE_WALL?: boolean }).__NO_DOOR_SIDE_WALL && throughWall(p.c, candidates[0][0], p.r) && !throughWall(p.c, candidates[1][0], p.r)) candidates.reverse();
+    if (inWall) {
+      const w0 = inWall(p.c, p.e0);
+      const w1 = inWall(p.c, p.e1);
+      if (w0 > 0.5 && w1 > 0.5) continue;
+      if (w0 > 0.5 || w1 > 0.5) candidates.splice(0, candidates.length, w0 > 0.5 ? [p.e1, p.e0] : [p.e0, p.e1]);
+    }
     for (const [S0, T] of candidates) {
       // 板（吊元→戸先 T）が分かっているときは、閉じた位置 S は板に直角の向き。
       // 折れ線の弧は端が手前で終わる（83° など）ので、弧の端そのものを使うと壁の向きから 7° ずれて落ちていた
@@ -1946,7 +1972,7 @@ export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[]
       };
       let gi = groupAt(S);
       // 小さい戸では、板とみなした線の傾き（端が 6cm まで離れてよい）が 9° にもなる。そのときは弧の端そのものの向きで見る
-      if (gi < 0 && smallPair && p.r < 400 && (gi = groupAt(S0)) >= 0) S = S0;
+      if (gi < 0 && smallPair && (p.r < 400 || inWall) && (gi = groupAt(S0)) >= 0) S = S0;
       if (gi < 0) continue;
       const g = groups[gi];
       const tc = p.c.x * g.u.x + p.c.y * g.u.y;
@@ -2045,6 +2071,8 @@ function classifyGap(
   infills: Infill[],
   /** 隙間の両端の壁片が、どちらも柱の塗り（壁厚ほどの正方形）だけか */
   betweenPosts = false,
+  /** 帯の中の線とみなす、壁の面からの出 */
+  pad = 4,
 ): DetectedOpening {
   const gap = ge - gs;
   // infill（壁の間の平行線）による判定
@@ -2053,7 +2081,7 @@ function classifyGap(
   // 帯の中の平行線（サッシ・引戸）: 2本以上の異なる位置の線が開口の大部分を覆う
   const inBand = lines.filter(
     (l) =>
-      Math.abs(l.o - o) <= d / 2 + 4 &&
+      Math.abs(l.o - o) <= d / 2 + pad &&
       Math.min(l.t1, ge) - Math.max(l.t0, gs) >= Math.min(150, gap * 0.3) &&
       // サッシ・引戸の線は開口内に収まる（壁面の線のように開口外へ長く伸びない）
       l.t0 > gs - 150 &&
@@ -2128,7 +2156,7 @@ function classifyGap(
     const p2 = sibling(-1);
     return !(p1 != null && p2 != null && Math.abs(p1 - p2) <= 15);
   };
-  if ((f1 > gap * 0.7 && f2 > gap * 0.7) || (((f1 > gap * 0.7 && faceAndBand(1)) || (f2 > gap * 0.7 && faceAndBand(-1))) && bandCover > gap * 0.6)) {
+  if ((f1 > gap * 0.7 && f2 > gap * 0.7) || (((f1 > gap * 0.7 && faceAndBand(1)) || (f2 > gap * 0.7 && faceAndBand(-1))) && bandCover > gap * 0.6 && (pad <= 4 || (offs.length >= 2 && spread >= 10)))) {
     return { g, o, d, t0: gs, t1: ge, kind: 'window', confidence: 0.65 };
   }
   return { g, o, d, t0: gs, t1: ge, kind: 'open', confidence: 0.5 };

@@ -45,6 +45,8 @@ export interface RawText {
 
 export interface PageVectors {
   pageIndex: number;
+  /** 何枚かの PDF を一度に入れたときの、元のファイルの名前 */
+  source?: string;
   width: number;
   height: number;
   segments: RawSegment[];

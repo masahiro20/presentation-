@@ -55,6 +55,8 @@ import { detectSymbols, dashedOutlines, dashedCarSymbols, symbolsToItems, detect
 import { findLoops, memoHintKind, readContextItems } from './context';
 import { readBasins, readDetailToilets, readWasherWords } from './basinSymbols';
 import { readTiltedStairs } from './tiltedStairs';
+import { freeSwingDoors, panelRunSliding } from './doorWidths';
+import { domaBeforeStairs, joinSplitHalls, studyWithChairs } from './roomJoins';
 import { stairSideRails } from './stairBands';
 import { readUKitchens } from './uKitchens';
 import { readLineSofas } from './lineSofas';
@@ -3619,6 +3621,11 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
 
   // 戸の記号の形（くの字 = 折れ戸、向かい合う円弧 = 両開き・親子）から板の形を読む（parser/doorLeaves.ts）
   applyDoorLeaves({ walls: outWalls, openings, segs: plan.segs, arcs: plan.arcs, outdoorAt: (p) => OUTDOOR_TYPES.includes(roomAt(p)?.type ?? 'other') });
+  // 自由戸・幅の広い引戸（parser/doorWidths.ts）
+  if (!plan.scan && !plan.loose) {
+    freeSwingDoors(outWalls, openings, plan.arcs);
+    panelRunSliding(outWalls, openings, plan.segs);
+  }
   applyWindowVocabulary(openings, winInfo);
   // 図面に高さの根拠（サッシ記号・FL の注記・通り口の印）がある窓は、あとの決め直し（windowHeights.ts）で変えない
   for (const [i, inf] of winInfo) if (inf.drawn && openings[i]) markWindowEvidence(openings[i]);
@@ -5222,6 +5229,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   }
   // 椅子の前の、まだ読めていない台（浅いカウンター・小さな机・3 辺＋壁で描いた台）。parser/chairDesks.ts
   if (ctx) {
+    studyWithChairs(rooms, ctx.candidates);
     const cd = readChairDesks(segsU, rooms, ctx.candidates, mergedItems, level);
     if (cd.items.length) mergedItems = [...mergedItems, ...cd.items];
     if (g.__ctxTrace) g.__ctxTrace.push(...cd.trace);
@@ -5324,6 +5332,9 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     const rails = stairSideRails(plan.woodBands, stairs, outWalls, rooms);
     rails.forEach((r, i) => outWalls.push({ id: `F${level}-WB${i + 1}`, a: r.a, b: r.b, thickness: r.thickness, exterior: false, topMm: 1100, drawn: 'thin' }));
     if (rails.length) warnings.push(`${level}階: 階段の脇の、木の色の帯で描かれた ${rails.length} か所を、手すり壁（高さ 1,100mm）として読みました。天井までの壁のときは、3D の「窓・戸」の道具で壁をクリックして高さを直してください`);
+  }
+  if (!plan.scan && !plan.loose) {
+    domaBeforeStairs(rooms, stairs, plan.texts, plan.segs);
   }
   const floorOut: Floor = {
     level,
@@ -8280,6 +8291,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   finishWrapStairs(floors);
   openMarkedStairMouths(floors, warnings);
   roomsUnderStairs(floors);
+  for (const f of floors) joinSplitHalls(f.rooms, f.walls, f.openings, f.stairs);
   treesInStairWells(floors);
   windowsBySashMarks(floors);
   windowsOverCounters(floors);

@@ -9,6 +9,12 @@ import { alignByTiltedStairs, readTiltedStairs } from '../src/parser/tiltedStair
 import { stairSideRails } from '../src/parser/stairBands';
 import { ensureOpenings } from '../src/parser/ensureOpenings';
 import { detectWalls } from '../src/parser/walls';
+import { freeSwingDoors, panelRunSliding } from '../src/parser/doorWidths';
+import { domaBeforeStairs, joinSplitHalls, studyWithChairs } from '../src/parser/roomJoins';
+import { floorGrid, maskComponents, upperWedges } from '../src/core/roofGrid';
+import { insideLoops } from '../src/core/geometry';
+import { buildRoofs } from '../src/scene/roof';
+import { addedRoofArea, takeoff } from '../src/estimate/areas';
 import { stairQuad, tiltPoint } from '../src/core/stairs';
 import { buildBuilding } from '../src/scene/building';
 import { exteriorById } from '../src/styles/presets';
@@ -296,5 +302,173 @@ describe('図面に無い戸を作らない', () => {
     expect(n(band0(2000, 0, 3700, 106))).toBe(1);
     no('HALF_MASK');
     expect(n(strip)).toBe(1);
+  });
+});
+
+describe('戸の種類と幅', () => {
+  const w: Wall = { id: 'w', a: { x: 0, y: 0 }, b: { x: 4000, y: 0 }, thickness: 130, exterior: false };
+  const slide = (t0: number, t1: number): Opening => ({ id: 'o', wallId: 'w', kind: 'sliding', t0, t1, sill: 0, height: 2000, confidence: 0.9 }) as Opening;
+  // 1/4 円の 3 次曲線（中心 c、角度 a0 → a0+90 度）
+  const quarter = (cx: number, cy: number, r: number, a0: number) => {
+    const at = (a: number, k = 0) => ({ x: cx + r * (Math.cos(a) - k * Math.sin(a)), y: cy + r * (Math.sin(a) + k * Math.cos(a)) });
+    const K = 0.5523;
+    return { p0: at(a0), p1: at(a0, K), p2: at(a0 + Math.PI / 2, -K), p3: at(a0 + Math.PI / 2) };
+  };
+  it('戸先の道すじが壁をはさんだ半円 → 吊元から戸先までの開き戸', () => {
+    const arcs = [quarter(1000, 0, 850, -Math.PI / 2), quarter(1000, 0, 850, 0)] as never;
+    const run = () => {
+      const o = slide(900, 2150);
+      freeSwingDoors([w], [o], arcs);
+      return [o.kind, Math.round(o.t0), Math.round(o.t1), o.hingeAtStart];
+    };
+    expect(run()).toEqual(['door', 1000, 1850, true]);
+    // 片側だけの 1/4 円は、ふつうの開き戸の読みに任せる
+    const one = slide(900, 2150);
+    expect(freeSwingDoors([w], [one], [arcs[0]] as never)).toBe(0);
+    no('FREE_SWING');
+    expect(run()[0]).toBe('sliding');
+  });
+  it('端を重ねて並ぶ同じ長さの板 3 枚 → 並びの端から端までの引戸（2 枚なら触らない）', () => {
+    const leaf = (k: number) => ({ ...seg(500 + k * 850, 20 * k - 20, 500 + k * 850 + 900, 20 * k - 20), source: 'stroke' as const });
+    const run = (n: number) => {
+      const o = slide(500, 2200);
+      panelRunSliding([w], [o], Array.from({ length: n }, (_, k) => leaf(k)) as never);
+      return [Math.round(o.t0), Math.round(o.t1)];
+    };
+    expect(run(3)).toEqual([500, 3100]);
+    expect(run(2)).toEqual([500, 2200]);
+    no('PANEL_RUN');
+    expect(run(3)).toEqual([500, 2200]);
+  });
+});
+
+describe('部屋の範囲と名前', () => {
+  const setup = (kind: Opening['kind']) => {
+    const rooms = [room('a', 'ホール', 'hall', 0, 0, 3000, 1500), { ...room('b', 'ホール', 'hall', 0, 1500, 1500, 3000), inferred: true }];
+    const walls: Wall[] = [{ id: 'm', a: { x: 0, y: 1500 }, b: { x: 1500, y: 1500 }, thickness: 130, exterior: false }];
+    const ops = [{ id: 'o', wallId: 'm', kind, t0: 0, t1: 1500, sill: 0, height: 2100 } as Opening];
+    joinSplitHalls(rooms, walls, ops, []);
+    return { rooms, walls, ops };
+  };
+  it('戸の無い開口だけで分かれた推定のホールは、名前のあるホールと 1 つにする（戸があれば分けたまま）', () => {
+    const got = setup('open');
+    expect(got.rooms).toHaveLength(1);
+    expect(got.rooms[0].area).toBeCloseTo(6.75, 2);
+    expect(insideLoops({ x: 700, y: 2500 }, [got.rooms[0].polygon])).toBe(true);
+    expect(insideLoops({ x: 2500, y: 2500 }, [got.rooms[0].polygon])).toBe(false);
+    expect([got.walls.length, got.ops.length]).toEqual([0, 0]);
+    expect(setup('door').rooms).toHaveLength(2);
+    no('HALL_JOIN');
+    expect(setup('open').rooms).toHaveLength(2);
+  });
+  it('階段も「階段」の字も無い、タイルの目地の区画は土間', () => {
+    const tiles = [300, 600, 900, 1200, 1500].flatMap((t) => [{ ...seg(t, 0, t, 1800), source: 'stroke' }, { ...seg(0, t, 1800, t), source: 'stroke' }]);
+    const run = (texts: { str: string; x: number; y: number }[]) => {
+      const rooms = [room('a', '階段', 'stairs', 0, 0, 1800, 1800), room('b', '階段', 'stairs', 1800, 0, 2700, 3600)];
+      domaBeforeStairs(rooms, [{ minX: 1800, maxX: 2700, minY: 0, maxY: 3600 } as Stair], texts, tiles);
+      return rooms.map((r) => r.name);
+    };
+    expect(run([])).toEqual(['土間', '階段']);
+    expect(run([{ str: '階段', x: 900, y: 900 }])).toEqual(['階段', '階段']);
+    no('DOMA_BEFORE_STAIRS');
+    expect(run([])).toEqual(['階段', '階段']);
+  });
+  it('推定のパントリーに同じ椅子が 2 脚 → 書斎', () => {
+    const run = (n: number) => {
+      const r = { ...room('p', 'パントリー', 'storage', 0, 0, 1800, 3600), inferred: true };
+      studyWithChairs([r], [cand(200, 500, 700, 1000, 'p'), cand(200, 1800, 700, 2300, 'p')].slice(0, n) as never);
+      return r.name;
+    };
+    expect([run(2), run(1)]).toEqual(['書斎', 'パントリー']);
+    no('CHAIR_STUDY');
+    expect(run(2)).toBe('パントリー');
+  });
+});
+
+describe('斜めの上の階の際の屋根', () => {
+  it('上の階の斜めの壁の外に残る三角まで、下の階の屋根が続く', () => {
+    const lo = { level: 0, outline: [[{ x: 0, y: 0 }, { x: 10000, y: 0 }, { x: 10000, y: 2500 }, { x: 10000, y: 8000 }, { x: 0, y: 8000 }]], rooms: [], walls: [], openings: [], stairs: [] } as unknown as Floor;
+    const hi = { level: 1, outline: [[{ x: 0, y: 0 }, { x: 7000, y: 0 }, { x: 5000, y: 8000 }, { x: 0, y: 8000 }]], rooms: [], walls: [], openings: [], stairs: [] } as unknown as Floor;
+    const holes = () => {
+      const g2 = floorGrid([lo, hi], 0);
+      const polys = maskComponents(g2.xs, g2.zs, g2.mask).flatMap((c) => {
+        const m = new Uint8Array(g2.nx * g2.nz);
+        for (const k of c.cells) m[k] = 1;
+        return [...c.rects.map((r) => band0(r.minX, r.minY, r.maxX, r.maxY)), ...upperWedges(g2, m, [hi.outline], () => false)];
+      });
+      let n = 0;
+      for (let x = 53; x < 10000; x += 100) for (let y = 53; y < 8000; y += 100) if (!insideLoops({ x, y }, hi.outline) && !polys.some((q) => insideLoops({ x, y }, [q]))) n++;
+      return n;
+    };
+    expect(holes()).toBe(0);
+    no('ROOF_WEDGES');
+    expect(holes()).toBeGreaterThan(50);
+  });
+});
+
+describe('図面の軒先の線から読んだ屋根', () => {
+  // 1 階 6,000×8,000。上の階は左半分。右の外 455 まで軒先の線
+  const model = (): BuildingModel =>
+    ({
+      id: 'm', name: 'm', northAngleDeg: 0, meta: {}, warnings: [],
+      floors: [
+        { level: 1, elevation: 500, height: 2900, ceilingHeight: 2400, outline: [band0(0, 0, 6000, 8000)], rooms: [], walls: [], openings: [], stairs: [] },
+        { level: 2, elevation: 3400, height: 2900, ceilingHeight: 2400, outline: [band0(0, 0, 3000, 8000)], rooms: [], walls: [], openings: [], stairs: [] },
+      ],
+      roofPatches: [{ id: 'E1', level: 1, at: { x: 6200, y: 2000 }, loop: [{ x: 3000, y: -1000 }, { x: 6455, y: -1000 }, { x: 6455, y: 8000 }, { x: 6000, y: 8000 }, { x: 6000, y: 0 }, { x: 3000, y: 0 }], high: 'w', source: 'plan' }],
+    }) as unknown as BuildingModel;
+  it('隣の屋根と同じ向きなら、段の無いひと続きの面にする', () => {
+    const step = () => {
+      const o = buildRoofs(model(), exteriorById('hl-jolypat-grey'), 'shed').mb.build(() => new THREE.MeshBasicMaterial({ side: 2 }));
+      o.updateMatrixWorld(true);
+      const y = (x: number, z: number) => new THREE.Raycaster(new THREE.Vector3(x, 40, z), new THREE.Vector3(0, -1, 0)).intersectObject(o, true)[0].point.y;
+      // 同じ x（同じ流れの位置）で、足した屋根と元の屋根の高さの差
+      return Math.abs(y(5, -0.5) - y(5, 4));
+    };
+    expect(step()).toBeLessThan(0.006);
+    // 境に鼻隠し（縁の色の線）を張らない
+    const rims = () => {
+      const o = buildRoofs(model(), exteriorById('hl-jolypat-grey'), 'shed').mb.build((k) => Object.assign(new THREE.MeshBasicMaterial({ side: 2 }), { name: k }));
+      o.updateMatrixWorld(true);
+      // 足した屋根の側から境（z = 0）へ、面のすぐ下を水平に見る
+      const top = new THREE.Raycaster(new THREE.Vector3(5, 40, -0.05), new THREE.Vector3(0, -1, 0)).intersectObject(o, true)[0].point.y;
+      return new THREE.Raycaster(new THREE.Vector3(5, top - 0.03, -0.05), new THREE.Vector3(0, 0, 1), 0, 0.055).intersectObject(o, true).length;
+    };
+    expect(rims()).toBe(0);
+    no('ROOF_CONTINUE');
+    expect(rims()).toBeGreaterThan(0);
+    expect(step()).toBeGreaterThan(0.015);
+  });
+  it('四角ごとに張る作り方に戻すときは、継ぎ目の下に同じ色の面を敷く', () => {
+    const m = model();
+    m.roofPatches = [];
+    m.floors = m.floors.slice(0, 1);
+    const layers = () => {
+      const o = buildRoofs(m, exteriorById('hl-jolypat-grey'), 'shed').mb.build(() => new THREE.MeshBasicMaterial({ side: 2 }));
+      o.updateMatrixWorld(true);
+      const h = new THREE.Raycaster(new THREE.Vector3(3, 40, 4.1), new THREE.Vector3(0, -1, 0)).intersectObject(o, true);
+      return h.filter((q) => h[0].point.y - q.point.y < 0.01).map((q) => q.point.y);
+    };
+    expect(Math.max(...layers()) - Math.min(...layers())).toBe(0);
+    no('ROOF_OUTLINE');
+    expect(Math.max(...layers()) - Math.min(...layers())).toBeCloseTo(0.005, 3);
+    no('ROOF_UNDERLAY');
+    expect(Math.max(...layers()) - Math.min(...layers())).toBe(0);
+  });
+  it('外形の外の屋根も、見積の屋根・軒天の面積に入れる（軒の出の帯と重なる分は 2 度数えない）', () => {
+    const m = model();
+    // 3,000×1,000 ＋ 455×9,000
+    expect(addedRoofArea(m, 0)).toBeCloseTo(7.1, 0);
+    expect(addedRoofArea(m, 0.6)).toBeLessThan(2.2);
+    const roof = () => takeoff(m, { roofType: 'shed', eavesMm: 0, pitch: 0, grade: 'M' } as never);
+    const after = roof();
+    m.roofPatches![0].omit = true;
+    expect(addedRoofArea(m, 0)).toBe(0);
+    m.roofPatches![0].omit = undefined;
+    no('ADDED_ROOF_AREA');
+    const before = roof();
+    expect(after.roofArea - before.roofArea).toBeGreaterThan(6.5);
+    expect(after.soffitArea - before.soffitArea).toBeGreaterThan(6.5);
+    expect(after.insulArea).toBe(before.insulArea);
   });
 });

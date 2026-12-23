@@ -5,8 +5,10 @@
  */
 import type { BuildingModel, Floor, Room, Vec2 } from '../core/types';
 import { countedModel } from '../core/courtyard';
+import { patchLoop } from '../core/roofGrid';
 import { estimateFloorArea, floorAreaSummary } from '../core/floorArea';
 import {
+  addedRoofArea,
   takeoff,
   overlay,
   inFloor,
@@ -360,6 +362,9 @@ export interface RoofBasis {
   garage: { level: number; room: Room; uncovered: number }[];
   /** 外形の中のポーチ・テラスの上が屋根になっている面積 (㎡)（天井の断熱から引き、軒天に足す） */
   porchCeil: number;
+  /** 外形の外に足した屋根（図面の軒先の線・手で足した屋根）の面積 (㎡) と範囲 */
+  added: number;
+  addedLoops: Vec2[][];
   insulArea: number;
   roofName: string;
 }
@@ -415,6 +420,8 @@ export function roofBasis(model: BuildingModel, opts: TakeoffOptions): RoofBasis
     garageCeil: r2(garage.reduce((s, g) => s + g.uncovered, 0)),
     garage,
     porchCeil: r2(porchCeil),
+    added: addedRoofArea(model, eavesM),
+    addedLoops: (model.roofPatches ?? []).filter((p) => !p.omit).map(patchLoop).filter((l): l is Vec2[] => !!l),
     insulArea: areas.insulArea,
     roofName,
   };

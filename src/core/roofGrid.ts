@@ -129,6 +129,8 @@ export function gridOfLoops(polys: Vec2[][], higher: Vec2[][][], exclude: Vec2[]
           }
         }
         if (!near) continue;
+        // 横に長い升目は、端が辺に近いだけで、反対の端が建物から何 m も離れることがある（屋根の細い棒が突き出る）。遠い点のある升目には掛けない
+        if (!(globalThis as { __NO_ROOF_FAR_CELL?: boolean }).__NO_ROOF_FAR_CELL && [0, 1].some((fx) => [0, 1].some((fy) => distToLoops({ x: xs[i + fx], y: zs[j + fy] }, polys) > 1500))) continue;
         if ((exclude.length && inside(exclude, i, j) >= 5) || (open.length && inside(open, i, j) >= 3) || higher.some((h) => inside(h, i, j) >= 5)) continue;
         mask[j * nx + i] = 1;
       }
@@ -143,6 +145,20 @@ export function floorGrid(floors: Floor[], k: number, exclude: Vec2[][] = []): R
   // 上の階に載る中庭（地下の上の中庭など）の下には、この階の屋根を掛けない（core/courtyard.ts）
   const courts = courtsAbove(f);
   return { f, ...gridOfLoops(roofLoops(f), higher, courts.length ? [...exclude, ...courts] : exclude, open) };
+}
+
+/** 点から輪郭までの距離（中なら 0） */
+export function distToLoops(p: Vec2, loops: Vec2[][]): number {
+  if (insideLoops(p, loops)) return 0;
+  let best = Infinity;
+  for (const l of loops)
+    l.forEach((a, i) => {
+      const b = l[(i + 1) % l.length];
+      const [dx, dy] = [b.x - a.x, b.y - a.y];
+      const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+      best = Math.min(best, Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y));
+    });
+  return best;
 }
 
 /** 凸の多角形を、直線（a → b）の両側に分ける */

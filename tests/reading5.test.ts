@@ -11,7 +11,7 @@ import { ensureOpenings } from '../src/parser/ensureOpenings';
 import { detectWalls } from '../src/parser/walls';
 import { freeSwingDoors, panelRunSliding } from '../src/parser/doorWidths';
 import { domaBeforeStairs, joinSplitHalls, studyWithChairs } from '../src/parser/roomJoins';
-import { floorGrid, maskComponents, upperWedges } from '../src/core/roofGrid';
+import { floorGrid, gridOfLoops, maskComponents, upperWedges } from '../src/core/roofGrid';
 import { insideLoops } from '../src/core/geometry';
 import { buildRoofs } from '../src/scene/roof';
 import { addedRoofArea, takeoff } from '../src/estimate/areas';
@@ -403,6 +403,21 @@ describe('斜めの上の階の際の屋根', () => {
     expect(holes()).toBe(0);
     no('ROOF_WEDGES');
     expect(holes()).toBeGreaterThan(50);
+  });
+});
+
+describe('斜めの外形の際の、横に長い升目', () => {
+  it('反対の端が建物から遠い升目には屋根を掛けない（細い棒が突き出ない）', () => {
+    const own = [[{ x: 4000, y: 0 }, { x: 10000, y: 0 }, { x: 10000, y: 5000 }, { x: 2500, y: 5000 }]];
+    const far = () => {
+      const q = gridOfLoops(own, [[band0(0, 5000, 10000, 9000)]]);
+      let n = 0;
+      for (let i = 0; i < q.nx; i++) for (let j = 0; j < q.nz; j++) if (q.mask[j * q.nx + i] && q.xs[i] < 800) n++;
+      return n;
+    };
+    expect(far()).toBe(0);
+    no('ROOF_FAR_CELL');
+    expect(far()).toBeGreaterThan(0);
   });
 });
 

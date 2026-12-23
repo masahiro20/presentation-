@@ -6501,6 +6501,10 @@ function gridOfLoops(polys, higher, exclude = [], open = []) {
 			})) near = true;
 		}
 		if (!near) continue;
+		if (!globalThis.__NO_ROOF_FAR_CELL && [0, 1].some((fx) => [0, 1].some((fy) => distToLoops$1({
+			x: xs[i + fx],
+			y: zs[j + fy]
+		}, polys) > 1500))) continue;
 		if (exclude.length && inside(exclude, i, j) >= 5 || open.length && inside(open, i, j) >= 3 || higher.some((h) => inside(h, i, j) >= 5)) continue;
 		mask[j * nx + i] = 1;
 	}
@@ -6524,6 +6528,18 @@ function floorGrid(floors, k, exclude = []) {
 		f,
 		...gridOfLoops(roofLoops(f), higher, courts.length ? [...exclude, ...courts] : exclude, open)
 	};
+}
+/** 点から輪郭までの距離（中なら 0） */
+function distToLoops$1(p, loops) {
+	if (insideLoops$1(p, loops)) return 0;
+	let best = Infinity;
+	for (const l of loops) l.forEach((a, i) => {
+		const b = l[(i + 1) % l.length];
+		const [dx, dy] = [b.x - a.x, b.y - a.y];
+		const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+		best = Math.min(best, Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y));
+	});
+	return best;
 }
 /** 格子の座標 v が入る区間の番号（無ければ -1） */
 function cellIndex(axis, v) {

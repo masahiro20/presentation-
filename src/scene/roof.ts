@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import type { BuildingModel, RoofHigh, RoofKind, RoofPatch, Vec2 } from '../core/types';
 import { insideLoops } from '../core/geometry';
 import { maximalRectCoverMask, type Rect } from '../core/rects';
-import { cellIndex, floorGrid, gridOfLoops, manualLoopsOf, maskComponents, patchFor, patchLoop, roofLoops, upperWedges, type RoofGrid } from '../core/roofGrid';
+import { cellIndex, distToLoops, floorGrid, gridOfLoops, manualLoopsOf, maskComponents, patchFor, patchLoop, roofLoops, upperWedges, type RoofGrid } from '../core/roofGrid';
 import { courtsAbove, openCourtyards } from '../core/courtyard';
 import { isOpenSkyBalcony } from '../core/balcony';
 import { groupLoops, shedFootprint, strayVertices } from '../core/roofFootprint';
@@ -375,6 +375,12 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
           }
         }
         for (const r of comp.rects) {
+          // 斜めの辺の際に足した升目のうち、軒の出より外に離れて残る切れ端（宙に浮いた小さな板になる）は張らない
+          if (!(globalThis as { __NO_ROOF_FAR_CELL?: boolean }).__NO_ROOF_FAR_CELL) {
+            const at = [0, 0.25, 0.5, 0.75, 1];
+            const d = Math.min(...at.flatMap((u) => at.map((v) => distToLoops({ x: r.minX + (r.maxX - r.minX) * u, y: r.minY + (r.maxY - r.minY) * v }, polys))));
+            if (d > Math.max(sub.eaves, sub.verge) / MM + extT / MM / 2 + 50) continue;
+          }
           const R = { minX: r.minX * MM, maxX: r.maxX * MM, minZ: r.minY * MM, maxZ: r.maxY * MM };
           sub.clips = clipsFor(r);
           sub.wallTopY = H;

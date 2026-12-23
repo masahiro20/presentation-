@@ -52,7 +52,7 @@ for (const f of files) {
       },
       [readFileSync(path.join(inDir, f)).toString('base64'), f],
     );
-    await page.waitForFunction(() => /認識|失敗|できません/.test([...document.querySelectorAll('.toast')].map((t) => t.textContent).join('')), null, { timeout: 240000, polling: 300 });
+    await page.waitForFunction(() => /認識|失敗|できません|読めません|見つかりません/.test([...document.querySelectorAll('.toast')].map((t) => t.textContent).join('')), null, { timeout: 240000, polling: 300 });
     toastText = await page.evaluate(() => [...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' | '));
     model = await page.evaluate(() => (globalThis.__state?.model ? JSON.parse(JSON.stringify(globalThis.__state.model)) : null));
     await page.waitForTimeout(800);

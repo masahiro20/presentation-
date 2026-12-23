@@ -922,7 +922,7 @@ function isDomaRoom(r) {
 //#region src/parser/desketch.ts
 var TOL = 32;
 /** 点 p の、線 ab からの離れ */
-var off$5 = (p, a, b) => {
+var off$7 = (p, a, b) => {
 	const L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
 	return Math.abs((p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x)) / L;
 };
@@ -952,7 +952,7 @@ function desketch(segs) {
 			const l2 = len$9(q.a, q.b);
 			if (l2 < 1) continue;
 			const cos = ((e.x - p.x) * (q.b.x - q.a.x) + (e.y - p.y) * (q.b.y - q.a.y)) / ((l1 || 1) * l2);
-			if (cos < .906 || pts.some((v) => off$5(v, pts[0], q.b) > TOL)) break;
+			if (cos < .906 || pts.some((v) => off$7(v, pts[0], q.b) > TOL)) break;
 			if (cos < .99995) bent = true;
 			pts.push(q.b);
 			sum += l2;
@@ -5505,10 +5505,10 @@ function runRepairLoop(model, stage, opts) {
 }
 //#endregion
 //#region src/core/midLevels.ts
-var off$4 = () => !!globalThis.__NO_MID_FLOOR;
+var off$6 = () => !!globalThis.__NO_MID_FLOOR;
 /** この階段は、途中の床に着く・途中の床から出る階段か */
-var isMidStair = (s) => !off$4() && (s.fromMid != null || s.toMid != null);
-var midLevelsOf = (f) => off$4() ? [] : f?.midLevels ?? [];
+var isMidStair = (s) => !off$6() && (s.fromMid != null || s.toMid != null);
+var midLevelsOf = (f) => off$6() ? [] : f?.midLevels ?? [];
 /** 途中の床の、その階の床からの高さ (mm)。rise = その階の床から上の階の床まで */
 function midOffset(m, rise) {
 	return m.risers ? Math.round(rise * m.risers.below / m.risers.total) : m.offsetMm;
@@ -6629,7 +6629,7 @@ function stairDrawing(st, riseMm, opts = {}) {
 //#region src/core/stairPlan.ts
 var RISER_MAX$1 = 230;
 var area = (r) => Math.max(0, r.maxX - r.minX) * Math.max(0, r.maxY - r.minY);
-var overlap$3 = (a, b) => {
+var overlap$4 = (a, b) => {
 	const ix = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
 	const iy = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY);
 	return ix > 0 && iy > 0 ? ix * iy / Math.max(1, Math.min(area(a), area(b))) : 0;
@@ -7168,10 +7168,10 @@ function planStairs(model) {
 		}));
 		const noEvidence = globalThis.__NO_STAIR_FLIP_EVIDENCE === true;
 		const linked = lows.length + downs.length + mids.length > 0;
-		const flipLow = bottom ? lo.stairs.filter((s) => !s.goesUp && !ups.some((q) => overlap$3(q, s) >= .2)) : [];
-		const flipTop = top ? up.stairs.filter((s) => s.goesUp && !downs.some((q) => overlap$3(q.s, s) >= .2)) : [];
-		const lowOk = (s) => noEvidence || up.stairs.some((q) => overlap$3(q, s) >= .2) || stairSpaceShare(up, s, true) >= .5;
-		const topOk = (s) => noEvidence || lo.stairs.some((q) => overlap$3(q, s) >= .2) || stairSpaceShare(lo, s, false) >= .5;
+		const flipLow = bottom ? lo.stairs.filter((s) => !s.goesUp && !ups.some((q) => overlap$4(q, s) >= .2)) : [];
+		const flipTop = top ? up.stairs.filter((s) => s.goesUp && !downs.some((q) => overlap$4(q.s, s) >= .2)) : [];
+		const lowOk = (s) => noEvidence || up.stairs.some((q) => overlap$4(q, s) >= .2) || stairSpaceShare(up, s, true) >= .5;
+		const topOk = (s) => noEvidence || lo.stairs.some((q) => overlap$4(q, s) >= .2) || stairSpaceShare(lo, s, false) >= .5;
 		const sure = /* @__PURE__ */ new Set([...flipLow.filter(lowOk), ...flipTop.filter(topOk)]);
 		if (!linked && !sure.size) {
 			const only = [...flipLow, ...flipTop].sort((a, b) => area(b) - area(a))[0];
@@ -7211,7 +7211,7 @@ function planStairs(model) {
 			let mate = null;
 			let best = .2;
 			for (const u of up.stairs) {
-				const ov = overlap$3(L.s, u);
+				const ov = overlap$4(L.s, u);
 				if (ov >= best) {
 					best = ov;
 					mate = u;
@@ -7232,8 +7232,8 @@ function planStairs(model) {
 			});
 		}
 		for (const U of downs) {
-			if (lows.some((L) => overlap$3(L.s, U.s) >= .2)) continue;
-			const under = lo.stairs.find((q) => overlap$3(q, U.s) >= .2) ?? null;
+			if (lows.some((L) => overlap$4(L.s, U.s) >= .2)) continue;
+			const under = lo.stairs.find((q) => overlap$4(q, U.s) >= .2) ?? null;
 			const b = U.flipped ? {
 				...U.s,
 				goesUp: true
@@ -18253,7 +18253,7 @@ function estimatedShutterLayout(lenMm) {
 * 読み取った幅がこのどれにも近くない窓は、記号を読み違えたか（枠の線を取り損ねた）、特注の窓。
 */
 /** 柱芯の割から外れる標準寸法（メーカーの呼称 06・07・13・16・25・34 など） */
-var EXTRA = [
+var EXTRA$1 = [
 	405,
 	640,
 	730,
@@ -18266,7 +18266,7 @@ var EXTRA = [
 var BAY_DEDUCT = 130;
 /** 標準の幅の一覧（昇順）。maxBays = 半間の数（既定 12 = 5.46 m まで） */
 function standardSashWidths(maxBays = 12) {
-	const set = new Set(EXTRA);
+	const set = new Set(EXTRA$1);
 	for (let n = 2; n <= maxBays; n++) set.add(n * 455 - BAY_DEDUCT);
 	return [...set].sort((a, b) => a - b);
 }
@@ -23621,7 +23621,7 @@ function clearStairWalls(f) {
 *
 * globalThis.__NO_HEIGHT_NOTES = true で読まない（元の動き）。
 */
-var off$3 = () => globalThis.__NO_HEIGHT_NOTES === true;
+var off$5 = () => globalThis.__NO_HEIGHT_NOTES === true;
 var normNote = (s) => s.normalize("NFKC").replace(/[−–—‐]/g, "-").replace(/(\d),(\d{3})/g, "$1$2").trim();
 var toMm = (v, unit) => Math.round(parseFloat(v) * (/^m$/i.test(unit ?? "") || /\./.test(v) && parseFloat(v) < 10 ? 1e3 : /^cm$/i.test(unit ?? "") ? 10 : 1));
 /** 床の段差として読める範囲（mm）。50 未満は見切り、1,500 超は階（中二階は名前で分かる）の高さ */
@@ -23744,7 +23744,7 @@ function roomsBeyondLine(t, rooms, segs) {
 * すでに天井高の注記を読んだ部屋（applyCeilingNotes）の値は変えない
 */
 function readFloorHeightNotes(f, inner, segs = [], around = []) {
-	if (off$3()) return [];
+	if (off$5()) return [];
 	const out = [];
 	const { rooms } = f;
 	const ps = rooms.flatMap((r) => r.polygon);
@@ -23893,7 +23893,7 @@ function readFloorHeightNotes(f, inner, segs = [], around = []) {
 }
 function readHouseHeightNotes(strs) {
 	const out = { story: /* @__PURE__ */ new Map() };
-	if (off$3()) return out;
+	if (off$5()) return out;
 	for (const raw of strs) {
 		const s = normNote(raw).replace(/\s+/g, "");
 		let m = /^(?:([1-4])(?:階|F))?(?:の)?階高[=:は]?(\d(?:\.\d+)?m|\d{4})(?:mm)?$/i.exec(s);
@@ -23938,7 +23938,7 @@ function readHouseHeightNotes(strs) {
 * hasElevation: 立面図から高さを読めている（立面図の値を優先し、食い違うときだけ要確認）
 */
 function applyHouseHeightNotes(floors, notes, hasElevation) {
-	if (off$3()) return [];
+	if (off$5()) return [];
 	const words = [];
 	const ups = floors.filter((f) => f.level >= 1).sort((a, b) => a.level - b.level);
 	const g = ups[0];
@@ -25695,7 +25695,7 @@ var mergeSpans = (spans, gap) => {
 	}
 	return out;
 };
-var overlap$2 = (a, b) => Math.min(a[1], b[1]) - Math.max(a[0], b[0]);
+var overlap$3 = (a, b) => Math.min(a[1], b[1]) - Math.max(a[0], b[0]);
 /** a から b の区間を引いた残り */
 var minus = (a, bs) => {
 	let rest = [a];
@@ -25724,7 +25724,7 @@ function findSeams(lines) {
 	const sorted = lines.slice().sort((a, b) => a.c - b.c);
 	const groups = [];
 	for (const l of sorted) {
-		const g = groups.find((q) => l.c - q.c / q.n <= 30 && overlap$2([q.lo, q.hi], [l.lo, l.hi]) >= Math.min(q.hi - q.lo, l.hi - l.lo) * .5);
+		const g = groups.find((q) => l.c - q.c / q.n <= 30 && overlap$3([q.lo, q.hi], [l.lo, l.hi]) >= Math.min(q.hi - q.lo, l.hi - l.lo) * .5);
 		if (g) {
 			g.c += l.c;
 			g.n++;
@@ -25746,7 +25746,7 @@ function findSeams(lines) {
 	const gaps = [];
 	for (let i = 0; i < gs.length; i++) for (let j = i + 1; j < gs.length && gs[j].c - gs[i].c <= PITCH_MAX; j++) {
 		const d = gs[j].c - gs[i].c;
-		if (d >= PITCH_MIN && overlap$2([gs[i].lo, gs[i].hi], [gs[j].lo, gs[j].hi]) > 300) gaps.push(d);
+		if (d >= PITCH_MIN && overlap$3([gs[i].lo, gs[i].hi], [gs[j].lo, gs[j].hi]) > 300) gaps.push(d);
 	}
 	if (gaps.length < 5) return null;
 	let pitch = 0;
@@ -25780,7 +25780,7 @@ function findSeams(lines) {
 	for (let k = 0; k + 1 < chain.length; k++) {
 		const a = gs[chain[k]];
 		const b = gs[chain[k + 1]];
-		if (gs.some((g) => g.c > a.c + 30 && g.c < b.c - 30 && overlap$2([g.lo, g.hi], [a.lo, a.hi]) > 300 && overlap$2([g.lo, g.hi], [b.lo, b.hi]) > 300)) between++;
+		if (gs.some((g) => g.c > a.c + 30 && g.c < b.c - 30 && overlap$3([g.lo, g.hi], [a.lo, a.hi]) > 300 && overlap$3([g.lo, g.hi], [b.lo, b.hi]) > 300)) between++;
 	}
 	if (between > (chain.length - 1) * .2) return null;
 	const used = new Set(chain);
@@ -25815,12 +25815,12 @@ function findSeams(lines) {
 */
 function seamRegion(seams, pitch, edges, inUpper) {
 	const out = [];
-	const edgeBetween = (cLo, cHi, span) => edges.find((e) => e.c > cLo + 5 && e.c < cHi - 5 && overlap$2([e.lo, e.hi], span) >= (span[1] - span[0]) * .7);
+	const edgeBetween = (cLo, cHi, span) => edges.find((e) => e.c > cLo + 5 && e.c < cHi - 5 && overlap$3([e.lo, e.hi], span) >= (span[1] - span[0]) * .7);
 	for (let i = 0; i + 1 < seams.length; i++) {
 		const a = seams[i];
 		const b = seams[i + 1];
 		const both = [];
-		for (const p of a.spans) for (const q of b.spans) if (overlap$2(p, q) > 1) both.push([Math.max(p[0], q[0]), Math.min(p[1], q[1])]);
+		for (const p of a.spans) for (const q of b.spans) if (overlap$3(p, q) > 1) both.push([Math.max(p[0], q[0]), Math.min(p[1], q[1])]);
 		for (const [s0, s1] of both) out.push({
 			c0: a.c,
 			c1: b.c,
@@ -25860,7 +25860,7 @@ function seamRegion(seams, pitch, edges, inUpper) {
 	const first = seams[0];
 	const last = seams[seams.length - 1];
 	for (const sp of first.spans) {
-		const e = edges.filter((q) => q.c < first.c - 5 && q.c >= first.c - pitch - 8 && overlap$2([q.lo, q.hi], sp) >= (sp[1] - sp[0]) * .7).sort((p, q) => p.c - q.c)[0];
+		const e = edges.filter((q) => q.c < first.c - 5 && q.c >= first.c - pitch - 8 && overlap$3([q.lo, q.hi], sp) >= (sp[1] - sp[0]) * .7).sort((p, q) => p.c - q.c)[0];
 		if (e) out.push({
 			c0: e.c,
 			c1: first.c,
@@ -25869,7 +25869,7 @@ function seamRegion(seams, pitch, edges, inUpper) {
 		});
 	}
 	for (const sp of last.spans) {
-		const e = edges.filter((q) => q.c > last.c + 5 && q.c <= last.c + pitch + 8 && overlap$2([q.lo, q.hi], sp) >= (sp[1] - sp[0]) * .7).sort((p, q) => q.c - p.c)[0];
+		const e = edges.filter((q) => q.c > last.c + 5 && q.c <= last.c + pitch + 8 && overlap$3([q.lo, q.hi], sp) >= (sp[1] - sp[0]) * .7).sort((p, q) => q.c - p.c)[0];
 		if (e) out.push({
 			c0: last.c,
 			c1: e.c,
@@ -26808,21 +26808,39 @@ var STANDARD = [
 	500,
 	600
 ];
+/** 縮尺の表記としてよく使う、STANDARD に無いもの（「S=1/75」とはっきり書いてあるときだけ採る） */
+var EXTRA = [
+	40,
+	75,
+	80,
+	120
+];
+/** 標準の縮尺に 1.5% 以内なら、その縮尺にそろえた mm/pt */
+function snapScale(mmPerPt) {
+	const n = STANDARD.find((x) => Math.abs(x / (mmPerPt / PT_TO_MM) - 1) < .015);
+	return n ? n * PT_TO_MM : mmPerPt;
+}
 function toHalfWidth(s) {
 	return s.replace(/[０-９Ａ-Ｚａ-ｚ．，：／＝]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 65248));
 }
 function parseScaleText(texts) {
-	const all = texts.map((t) => toHalfWidth(t.str)).join(" \n ");
+	const all = texts.map((t) => {
+		const s = toHalfWidth(t.str);
+		return /[/:]/.test(s) ? s.replace(/(\d) (?=\d)/g, "$1") : s;
+	}).join(" \n ");
+	const re1 = /S\s*[=:]\s*1\s*[/:]\s*(\d{2,3})/gi;
+	const re2 = /(?:縮尺|scale)\s*[=:]?\s*1\s*[/:]\s*(\d{2,3})/gi;
+	const re3 = /(?:^|[^\d./])1\s*[/:]\s*(\d{2,3})(?![\d/])/g;
 	for (const re of [
-		/S\s*[=:]\s*1\s*[/:]\s*(\d{2,3})/gi,
-		/(?:縮尺|scale)\s*[=:]?\s*1\s*[/:]\s*(\d{2,3})/gi,
-		/(?:^|[^\d./])1\s*[/:]\s*(\d{2,3})(?![\d/])/g
+		re1,
+		re2,
+		re3
 	]) {
 		re.lastIndex = 0;
 		const m = re.exec(all);
 		if (m) {
 			const n = parseInt(m[1], 10);
-			if (STANDARD.includes(n)) return n;
+			if (STANDARD.includes(n) || re !== re3 && EXTRA.includes(n)) return n;
 		}
 	}
 	return null;
@@ -35458,7 +35476,7 @@ function footprint(it, depth) {
 		maxY: c.y + hy
 	};
 }
-var overlap$1 = (a, b) => Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX)) * Math.max(0, Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY));
+var overlap$2 = (a, b) => Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX)) * Math.max(0, Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY));
 var areaOf$1 = (b) => (b.maxX - b.minX) * (b.maxY - b.minY);
 /** 輪郭の大きさだけで当てたもの（記号の辞書・台の輪郭） */
 var guessed = (it) => /^p[cj]\d/.test(it.id);
@@ -35471,9 +35489,9 @@ function dropItemClashes(floors) {
 		f.planItems = f.planItems.filter((it) => {
 			if (!guessed(it) || it.kind !== "washstand" && it.kind !== "builtin") return true;
 			const box = footprint(it, it.kind === "builtin" ? (it.d ?? .45) * 1e3 : 550);
-			if (it.kind === "washstand" && washers.some((w) => overlap$1(w, box) >= areaOf$1(w) * .5)) return false;
+			if (it.kind === "washstand" && washers.some((w) => overlap$2(w, box) >= areaOf$1(w) * .5)) return false;
 			const room = f.rooms.find((r) => r.id === it.roomId);
-			return !((room?.type === "hall" || room?.type === "stairs") && stairs.some((s) => overlap$1(s, box) >= areaOf$1(box) * .7));
+			return !((room?.type === "hall" || room?.type === "stairs") && stairs.some((s) => overlap$2(s, box) >= areaOf$1(box) * .7));
 		});
 	});
 }
@@ -37298,7 +37316,7 @@ function detectNotes(texts, roomLabelSize, rooms) {
 }
 //#endregion
 //#region src/parser/basinSymbols.ts
-var off$2 = (k) => !!globalThis[`__NO_${k}`];
+var off$4 = (k) => !!globalThis[`__NO_${k}`];
 var DIRS$1 = [
 	{
 		x: 1,
@@ -37364,7 +37382,7 @@ function axes$1(segs, lo, hi) {
 var sameSpan = (p, q, tol) => Math.abs(p.a - q.a) <= tol && Math.abs(p.b - q.b) <= tol;
 /** 1. 四角いボウル ＋ 縁をまたぐ水栓の四角 */
 function faucetBowls(segs) {
-	if (off$2("FAUCET_BOWL")) return [];
+	if (off$4("FAUCET_BOWL")) return [];
 	const small = axes$1(segs, 20, 210);
 	const large = axes$1(segs, 190, 900);
 	const out = [];
@@ -37580,14 +37598,14 @@ function readBasins(segs, rooms, cands, bowlSyms, chairSyms, items, level) {
 	const trace = [];
 	let out = items;
 	const bowls = faucetBowls(segs);
-	if (!off$2("CHAIR_NOT_WASHER")) out = out.filter((it) => {
+	if (!off$4("CHAIR_NOT_WASHER")) out = out.filter((it) => {
 		if (it.kind !== "washer" || !it.id.startsWith("pc")) return true;
 		const c = cands.find((o) => o.kind === "washer" && inBox(boxOf$1(o), it, 60));
 		if (!c || !chairSyms.some((s) => Math.hypot(s.x - c.cx, s.y - c.cy) < 80)) return true;
 		trace.push(`${level}F 椅子の背の形と同じ所の洗濯機を外した`);
 		return false;
 	});
-	if (!off$2("BASIN_CHECK")) out = out.filter((it) => {
+	if (!off$4("BASIN_CHECK")) out = out.filter((it) => {
 		const room = rooms.find((r) => r.id === it.roomId);
 		if (it.kind !== "washstand" || !it.id.startsWith("pc") || !room || room.type !== "hall" && room.type !== "toilet") return true;
 		const c = cands.find((o) => o.kind === "washstand" && inBox(boxOf$1(o), it, 60));
@@ -37601,11 +37619,11 @@ function readBasins(segs, rooms, cands, bowlSyms, chairSyms, items, level) {
 		b,
 		what: "四角いボウルと水栓"
 	}));
-	if (!off$2("SLOP_SINK")) found.push(...doubleSquareSinks(cands, segs).map((b) => ({
+	if (!off$4("SLOP_SINK")) found.push(...doubleSquareSinks(cands, segs).map((b) => ({
 		b,
 		what: "二重の四角の流し"
 	})));
-	if (!off$2("ROUND_BASIN")) found.push(...roundedBasins(segs).map((b) => ({
+	if (!off$4("ROUND_BASIN")) found.push(...roundedBasins(segs).map((b) => ({
 		b,
 		what: "角の丸い槽と水栓"
 	})));
@@ -37653,7 +37671,7 @@ function readBasins(segs, rooms, cands, bowlSyms, chairSyms, items, level) {
 		}];
 		trace.push(`${level}F ${room.name}: ${what} → 流し・手洗い`);
 	}
-	if (!off$2("TILT_BASIN")) for (const t of tiltedCounters(segs)) {
+	if (!off$4("TILT_BASIN")) for (const t of tiltedCounters(segs)) {
 		const n = bowlSyms.filter((p) => pointInPolygon(p, t.corners)).length;
 		if (!n) continue;
 		const c = {
@@ -37760,7 +37778,7 @@ function notBasin(b, segs, cands, self) {
 /** 便所の部屋の、壁を背にした長い「椅子」の記号（細かい線で描いた便器）。読めた便器が無い部屋だけ */
 function readDetailToilets(syms, segs, rooms, items, level) {
 	const trace = [];
-	if (off$2("DETAIL_TOILET")) return {
+	if (off$4("DETAIL_TOILET")) return {
 		items,
 		trace
 	};
@@ -37812,7 +37830,7 @@ var WASH_WORD = /洗濯機|乾燥機|乾太|ドラム/;
 /** 「洗濯機」「乾太くん」と書いた枠は、部屋に 1 台の決まりで外れていても置く（並んだ洗濯機と乾燥機） */
 function readWasherWords(cands, texts, items, level) {
 	const trace = [];
-	if (off$2("WASHER_WORDS")) return {
+	if (off$4("WASHER_WORDS")) return {
 		items,
 		trace
 	};
@@ -40264,7 +40282,7 @@ var RIGHT_OF = {
 	w: "s",
 	e: "n"
 };
-var off$1 = (k) => !!globalThis[k];
+var off$3 = (k) => !!globalThis[k];
 /** 踏面の枚数の範囲（12〜18 段 = 踏面 11〜17 枚。端の読みの揺れを 1 枚ぶん見る） */
 var MIN_TREADS = 10.5;
 var MAX_TREADS = 18;
@@ -40295,7 +40313,7 @@ function climbLength(lo, up, d = {
 var climbable = (treads) => treads >= MIN_TREADS && treads <= MAX_TREADS;
 /** 切断線で分かれた直階段の切れ端を、昇り口から降り口までの 1 つの範囲にそろえる。戻り値 = まとめた本数 */
 function joinStraightRuns(floors, warnings) {
-	if (off$1("__NO_STRAIGHT_RUN_JOIN")) return 0;
+	if (off$3("__NO_STRAIGHT_RUN_JOIN")) return 0;
 	let n = 0;
 	for (let i = 0; i + 1 < floors.length; i++) for (const lo of floors[i].stairs) for (const up of floors[i + 1].stairs) {
 		const t = climbLength(lo, up);
@@ -40350,7 +40368,7 @@ function joinStraightRuns(floors, warnings) {
 * 根拠: 下の列が、上の階の範囲の「降り口と反対の縁」に沿っている（曲がった先の列が、降り口へ向かう）
 */
 function bendByUpperMouth(floors, warnings) {
-	if (off$1("__NO_BEND_BY_MOUTH")) return 0;
+	if (off$3("__NO_BEND_BY_MOUTH")) return 0;
 	let n = 0;
 	for (let i = 0; i + 1 < floors.length; i++) for (const lo of floors[i].stairs) {
 		if (!lo.goesUp || lo.kind !== "straight" || lo.tilt) continue;
@@ -45585,6 +45603,7 @@ function pageToMm(p, k) {
 	}));
 	return {
 		pageIndex: p.pageIndex,
+		...p.source ? { source: p.source } : {},
 		segs,
 		arcs: [...curves, ...polylineArcs(segs.filter((s) => s.source !== "fill"))],
 		texts: p.texts.map((t) => ({
@@ -51913,8 +51932,11 @@ function detectPlans(pages, warnings, dopts = {}) {
 			maxY: page.rasterMask.h * page.rasterMask.res
 		};
 		const detailPage = page.texts.some((t) => /平面詳細図|詳細平面図/.test(t.str.replace(/\s/g, "")));
-		if (detailPage && dopts.seen) dopts.seen.detail = true;
-		const detailPlan = detailPage && dopts.detailMin !== false && !globalThis.__NO_DETAIL_MIN;
+		if (detailPage && dopts.seen) {
+			dopts.seen.detail = true;
+			dopts.seen.pages?.push(page.pageIndex);
+		}
+		const detailPlan = detailPage && (typeof dopts.detailMin === "object" ? dopts.detailMin.has(page.pageIndex) : dopts.detailMin !== false) && !globalThis.__NO_DETAIL_MIN;
 		const det0 = detectWalls(page.segs, page.arcs, {
 			...globalThis.__wallBands ? { bands: true } : {},
 			...page.framed ? { fillWalls: page.framed } : detailPlan ? { minThickness: 90 } : {}
@@ -52166,6 +52188,7 @@ function detectPlans(pages, warnings, dopts = {}) {
 		}
 	}
 	assignFloorTitles(plans, pages);
+	moreFloorTitles(plans, pages);
 	for (const page of pages) {
 		const onPage = plans.filter((p) => p.pageIndex === page.pageIndex);
 		if (onPage.length < 2) continue;
@@ -54311,6 +54334,9 @@ function assembleModel(pages, name, warnings, opts = {}) {
 			warnings.push(`スキャン図面が複数ページあり階を判別できないため、${first + 1}ページ目の図面だけを解析しました（他のページは別案の可能性があります）`);
 		}
 	}
+	const sheets = oneSheetPerFloor(plans, pages);
+	plans = sheets.plans;
+	for (const d of sheets.dropped) warnings.push(`${d.plan.pageIndex + 1}ページ目: ${floorName(d.level)}の図が ${d.kept.pageIndex + 1} ページ目にもあるので読んでいません`);
 	const hinted = plans.filter((p) => p.floorHint != null);
 	const wallLen = (p) => p.walls.reduce((s0, w) => s0 + Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y), 0);
 	const ordered = plans.slice().sort((a, b) => {
@@ -54423,9 +54449,11 @@ function assembleModel(pages, name, warnings, opts = {}) {
 	});
 	if (samePageUnhinted && floors.length > 1) {
 		const areaOf = (f) => f.rooms.reduce((s0, r) => s0 + r.area, 0);
+		const boxArea = (b) => (b.maxX - b.minX) * (b.maxY - b.minY);
 		const base = floors[0];
 		for (const f of floors.slice(1)) {
 			if (f.stairs.length || areaOf(f) >= areaOf(base) * .6) continue;
+			if (!globalThis.__NO_SCAN_UPPER && planOf.get(f)?.scan && boxArea(planOf.get(f).bbox) >= boxArea(planOf.get(base).bbox) * .4) continue;
 			base.walls.push(...f.walls);
 			base.openings.push(...f.openings);
 			base.rooms.push(...f.rooms);
@@ -54433,6 +54461,17 @@ function assembleModel(pages, name, warnings, opts = {}) {
 			if (f.planItems?.length) (base.planItems ??= []).push(...f.planItems);
 			floors.splice(floors.indexOf(f), 1);
 			warnings.push("離れた区画（車庫・離れなど）を上の階ではなく 1 階の一部として読みました（修正画面で確認してください）");
+		}
+		if (!globalThis.__NO_SCAN_UPPER) for (let i = 1; i < floors.length; i++) {
+			const lo = planOf.get(floors[i - 1]);
+			const up = planOf.get(floors[i]);
+			translatePlan(up, alignOffset(lo, up));
+			const nf = buildFloor(up, floors[i].level, north, [], areaHint(floors[i].level), {
+				singleStorey,
+				marksDoors
+			});
+			planOf.set(nf, up);
+			floors[i] = nf;
 		}
 		let lv = 1;
 		let e = 500;
@@ -54930,6 +54969,11 @@ function assembleModel(pages, name, warnings, opts = {}) {
 		});
 	}
 	const floorPages = {};
+	const openPlans = floors.filter((f) => {
+		const p = planOf.get(f);
+		return p && p.floorHint == null;
+	});
+	const floorGuessed = floors.length === 1 && floors[0].rooms.some((r) => r.type === "entrance") || openPlans.length === 1 && floors.some((f) => f.level === 1 && planOf.get(f)?.floorHint === 1) ? [] : openPlans.map((f) => f.level);
 	for (const f of floors) {
 		const pg = planOf.get(f)?.pageIndex;
 		if (pg != null) floorPages[f.level] = pg;
@@ -54961,6 +55005,12 @@ function assembleModel(pages, name, warnings, opts = {}) {
 		northDetected: northDeg != null,
 		areaTable,
 		floorPages,
+		floorGuessed,
+		sheetsDropped: sheets.dropped.map((d) => ({
+			page: d.plan.pageIndex,
+			level: d.level,
+			kept: d.kept.pageIndex
+		})),
 		maskLevels,
 		alignChecks,
 		planRoofs,
@@ -55030,6 +55080,456 @@ function translateFloor(f, dx, dy) {
 			b: tr(w.b)
 		}));
 	}
+}
+//#endregion
+//#region src/parser/floorSheets.ts
+var off$2 = (name) => !!globalThis[`__NO_${name}`];
+/** 確かめ用: どの決まりが働いたか。globalThis.__sheetTrace に配列を置くと入る */
+var trace$1 = (s) => void globalThis.__sheetTrace?.push(s);
+/** 平面図を下敷きにした図の名前（室名は無いことがあっても、間取りの図） */
+var PLAN_WORDS = /平面|PLAN|プラン|間取|電灯|電気|照明|コンセント|幹線|弱電|配線|給排水|給水|換気|空調|設備|家具/;
+/** 階の番号が入っていても、その階の間取りの見出しではない言葉 */
+var NOT_TITLE = /伏|立面|断面|展開|求積|面積|矩計|延焼|ライン|[▽▼△▲±+＋=:：㎡]|天井|屋根|階高|階段|上部|下部|吹抜|FL|GL|参照|同じ|同様|から|より|まで|以上|以下|[,、，]/;
+var KANJI = {
+	一: 1,
+	二: 2,
+	三: 3,
+	四: 4
+};
+/** 図面の名前の中の階（「2階電灯コンセント設備工事」「平面図-2F」→ 2）。間取りの図の名前でなければ null */
+function sheetFloor(raw) {
+	const s = normalizeText(raw).replace(/\s/g, "").replace(/[（(]?(S|縮尺)[:=：＝]?1[/／:：]\d+[)）]?$/i, "");
+	if (s.length > 24 || NOT_TITLE.test(s) || !PLAN_WORDS.test(s)) return null;
+	const all = [...s.matchAll(/(地下|B)?([1-4一二三四])(?:階|F(?!L))/g)];
+	if (all.length !== 1) return null;
+	const n = KANJI[all[0][2]] ?? Number(all[0][2]);
+	return all[0][1] ? 1 - n : n;
+}
+/** ページの文字から、階の見出しと位置。「2 階」「平 面 図」のように分かれて書き出された見出しは、同じ行の右の言葉とつないで読む */
+function floorLabels(texts) {
+	const out = [];
+	const at = (t) => ({
+		x: t.cx ?? t.x ?? 0,
+		y: t.cy ?? t.y ?? 0
+	});
+	for (const t of texts) {
+		const s = normalizeText(t.str).replace(/\s/g, "");
+		let word = s;
+		let floor = sheetFloor(t.str);
+		if (floor == null && t.size && /^(地下|B)?[1-4一二三四](階|F)$/.test(s)) {
+			const p = at(t);
+			const [ux, uy] = [Math.cos(t.angle ?? 0), Math.sin(t.angle ?? 0)];
+			let best = null;
+			for (const q of texts) {
+				const c = at(q);
+				const d = (c.x - p.x) * ux + (c.y - p.y) * uy;
+				if (q === t || d <= 0 || d > t.size * 8 || Math.abs((c.y - p.y) * ux - (c.x - p.x) * uy) > t.size * .6) continue;
+				if (!best || d < best.d) best = {
+					d,
+					s: normalizeText(q.str).replace(/\s/g, "")
+				};
+			}
+			if (best) {
+				word = s + best.s;
+				floor = sheetFloor(word);
+			}
+		}
+		if (floor != null) out.push({
+			floor,
+			text: t,
+			plan: /平面(詳細)?図|PLAN/.test(word)
+		});
+	}
+	return out;
+}
+/** ファイルの名前の中の階（「山の家_2階平面図」「plan-2F」→ 2） */
+function fileFloor(name) {
+	const all = [...name.normalize("NFKC").replace(/\s/g, "").toUpperCase().matchAll(/(地下|B)?([1-4一二三四])(?:階(?!建)|F(?![A-Z]))/g)];
+	if (all.length !== 1) return null;
+	const n = KANJI[all[0][2]] ?? Number(all[0][2]);
+	return all[0][1] ? 1 - n : n;
+}
+var wallLen = (p) => p.walls.reduce((s, w) => s + Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y), 0);
+var roomNames = (p) => p.texts.map((t) => cleanRoomName(t.str)).filter((n) => !!n && classifyRoomName(n) != null);
+/** 見出しから図までの遠さ。図面名は図の下に書くので、図の上にある見出しは図の高さ分だけ遠いとみなす */
+function reach(p, t) {
+	const b = p.bbox;
+	return Math.max(0, b.minX - t.x, t.x - b.maxX) * 3 + Math.max(0, b.minY - t.y, t.y - b.maxY) + (t.y < b.minY ? b.maxY - b.minY : 0);
+}
+/** 平面図の見出しで決まらなかった図に、階を付ける */
+function moreFloorTitles(plans, pages) {
+	if (!off$2("SHEET_TITLES")) for (const page of pages) {
+		const onPage = plans.filter((p) => p.pageIndex === page.pageIndex);
+		const big = Math.max(0, ...onPage.map(wallLen));
+		const free = onPage.filter((p) => p.floorHint == null && wallLen(p) >= big * .4);
+		if (!free.length) continue;
+		const taken = new Set(onPage.map((p) => p.floorHint).filter((f) => f != null));
+		const byFloor = /* @__PURE__ */ new Map();
+		for (const { floor: f, text: t } of floorLabels(page.texts)) if (!taken.has(f)) byFloor.set(f, [...byFloor.get(f) ?? [], t]);
+		if (byFloor.size !== free.length || free.length > 3) continue;
+		const floors = [...byFloor.keys()];
+		const cost = (p, f) => Math.min(...byFloor.get(f).map((t) => reach(p, t)));
+		let best = null;
+		const walk = (left, order, sum) => {
+			if (!left.length) {
+				if (!best || sum < best.sum) best = {
+					order,
+					sum
+				};
+				return;
+			}
+			for (const f of left) walk(left.filter((x) => x !== f), [...order, f], sum + cost(free[order.length], f));
+		};
+		walk(floors, [], 0);
+		free.forEach((p, i) => {
+			p.floorHint = best.order[i];
+			p.floorBy = "title";
+			trace$1(`見出し p${p.pageIndex + 1} → ${floorName(p.floorHint)}`);
+		});
+	}
+	if (!off$2("FILE_FLOOR")) for (const page of pages) {
+		const f = page.source ? fileFloor(page.source) : null;
+		const onPage = plans.filter((p) => p.pageIndex === page.pageIndex);
+		if (f == null || onPage.length !== 1 || onPage[0].floorHint != null || plans.some((p) => p.floorHint === f)) continue;
+		onPage[0].floorHint = f;
+		onPage[0].floorBy = "file";
+		trace$1(`ファイル名 p${page.pageIndex + 1} → ${floorName(f)}`);
+	}
+	if (!off$2("ENTRANCE_FLOOR") && plans.length > 1 && !plans.some((p) => p.floorHint === 1)) {
+		const ent = plans.filter((p) => p.texts.some((t) => {
+			const n = cleanRoomName(t.str);
+			return n != null && classifyRoomName(n) === "entrance" && !/吹抜|上部/.test(t.str);
+		}));
+		if (ent.length === 1 && ent[0].floorHint == null) {
+			ent[0].floorHint = 1;
+			ent[0].floorBy = "entrance";
+			trace$1(`玄関 p${ent[0].pageIndex + 1} → 1階`);
+		}
+	}
+}
+/**
+* 同じ階の図が、別のページに何枚もあるとき（平面図のほかに、詳細図・電気設備図も入った PDF）は 1 枚だけ使う。
+* 2 枚目が「空いている階」に回って、2 階建てが 4 階建てになっていた。
+* 使うのは、室名のいちばん多い図の 7 割以上の室名がある図のうち、詳細図・設備図でないもの（同じならページの早いもの）
+*/
+function oneSheetPerFloor(plans, pages) {
+	if (off$2("ONE_SHEET")) return {
+		plans,
+		dropped: []
+	};
+	const names = new Map(plans.map((p) => [p, roomNames(p)]));
+	const rank = (p) => {
+		const mine = pages.find((g) => g.pageIndex === p.pageIndex)?.texts.map((t) => normalizeText(t.str).replace(/\s/g, "")) ?? [];
+		if (p.detail || mine.some((s) => /平面詳細図|詳細平面図/.test(s))) return 1;
+		return mine.some((s) => sheetFloor(s) != null && !/平面|PLAN|プラン|間取/.test(s)) ? 0 : 2;
+	};
+	/** そのページの見出しのうち、まだ図の無い階（1 枚に 2 つの階の見出しがある図は、そちらの階かもしれない） */
+	const spare = (p) => floorLabels(pages.find((g) => g.pageIndex === p.pageIndex)?.texts ?? []).map((l) => l.floor).filter((l) => !plans.some((q) => q.floorHint === l));
+	const dropped = [];
+	const out = new Set(plans);
+	for (const f of new Set(plans.map((p) => p.floorHint))) {
+		const same = plans.filter((p) => p.floorHint === f);
+		if (f == null || same.length < 2) continue;
+		const most = Math.max(...same.map((p) => names.get(p).length));
+		const kept = same.filter((p) => names.get(p).length >= most * .7).sort((a, b) => Math.min(1, spare(a).length) - Math.min(1, spare(b).length) || rank(b) - rank(a) || a.pageIndex - b.pageIndex)[0];
+		for (const p of same) {
+			if (p === kept || p.pageIndex === kept.pageIndex) continue;
+			const mine = names.get(p);
+			const theirs = names.get(kept);
+			const left = spare(p);
+			if (left.length && mine.length >= 3 && theirs.length >= 3 && overlap$1(mine, theirs) < Math.min(mine.length, theirs.length) * .5) {
+				p.floorHint = left[0];
+				trace$1(`別の階 p${p.pageIndex + 1} → ${floorName(p.floorHint)}`);
+				continue;
+			}
+			out.delete(p);
+			dropped.push({
+				plan: p,
+				level: f,
+				kept
+			});
+		}
+	}
+	for (const p of plans) {
+		const mine = names.get(p);
+		if (p.floorHint != null || mine.length < 4) continue;
+		const kept = plans.find((q) => out.has(q) && q !== p && q.floorHint != null && q.pageIndex !== p.pageIndex && overlap$1(mine, names.get(q)) >= Math.max(mine.length, names.get(q).length) * .8);
+		if (!kept) continue;
+		out.delete(p);
+		dropped.push({
+			plan: p,
+			level: kept.floorHint,
+			kept
+		});
+	}
+	for (const d of dropped) trace$1(`同じ階 p${d.plan.pageIndex + 1} = p${d.kept.pageIndex + 1} ${floorName(d.level)}`);
+	return {
+		plans: plans.filter((p) => out.has(p)),
+		dropped
+	};
+}
+function overlap$1(a, b) {
+	const left = [...b];
+	let n = 0;
+	for (const s of a) {
+		const i = left.indexOf(s);
+		if (i < 0) continue;
+		left.splice(i, 1);
+		n++;
+	}
+	return n;
+}
+/** 図面に名前だけが書かれている階（「3階平面図」の見出し）と、そのページ */
+function namedFloors(pages) {
+	const out = /* @__PURE__ */ new Map();
+	for (const p of pages) for (const { floor: f, plan } of floorLabels(p.texts)) if (plan && !out.get(f)?.includes(p.pageIndex)) out.set(f, [...out.get(f) ?? [], p.pageIndex]);
+	return out;
+}
+/** 読めた階と図面の中身を比べて、「見つからない階」「決めきれなかったこと」を並べる（読み込みの「直す所・見る所」に出す） */
+function floorSheetNotes(o) {
+	if (off$2("SHEET_NOTES")) return [];
+	const out = [];
+	const have = new Set(o.floors.map((f) => f.level));
+	if (!have.size) {
+		const picture = o.pages.length > 0 && o.pages.every((p) => (p.segments?.length ?? 0) < 50 && (p.images?.length ?? 0) > 0);
+		out.push(picture ? {
+			id: "unread",
+			sev: "fix",
+			title: "画像の図面なので読めません",
+			detail: "CAD から出した PDF を読み込んでください"
+		} : {
+			id: "unread",
+			sev: "fix",
+			title: namedFloors(o.pages).size ? "平面図の壁が読めません" : "平面図が見つかりません",
+			detail: "CAD から出した平面図（1/100・1/50）の PDF を読み込んでください"
+		});
+		return out;
+	}
+	{
+		const named = namedFloors(o.pages);
+		const why = /* @__PURE__ */ new Map();
+		const lo = Math.min(1, ...have);
+		const hi = Math.max(...have);
+		for (let l = lo; l < hi; l++) if (!have.has(l)) why.set(l, `${floorName(hi)}の図はあります。`);
+		for (const [k, v] of Object.entries(o.areaTable ?? {})) if (/^[1-4]$/.test(k) && v > 5 && !have.has(Number(k))) why.set(Number(k), `面積表には${floorName(Number(k))} ${v.toFixed(2)} ㎡とあります。`);
+		for (const [l] of named) if (!have.has(l) && !why.has(l)) why.set(l, `「${floorName(l)}」の見出しはあります。`);
+		const top = o.floors.find((f) => f.level === hi);
+		const flat = o.pages.some((p) => p.texts.some((t) => /平屋|ロフト|小屋裏|屋上/.test(t.str)));
+		if (!why.size && hi === 1 && o.floors.length === 1 && top?.stairs.some((s) => s.goesUp) && !flat) why.set(2, "1階に上る階段があります。");
+		for (const [level, w] of [...why].sort((a, b) => a[0] - b[0])) {
+			const at = named.get(level);
+			out.push(at?.length ? {
+				id: `floor-unread:${level}`,
+				level,
+				missing: true,
+				sev: "fix",
+				title: `${floorName(level)}の壁が読めません`,
+				detail: `${at.map((p) => p + 1).join("・")} ページ目に見出しはありますが、間取りを読めませんでした。CAD から出した平面図（1/100・1/50）の PDF を足して読み直すか、方眼で描いてください`
+			} : {
+				id: `floor-missing:${level}`,
+				level,
+				missing: true,
+				sev: "fix",
+				title: `${floorName(level)}の図が見つかりません`,
+				detail: `${w}${floorName(level)}の平面図の PDF を一緒に選んで読み直してください`
+			});
+		}
+	}
+	for (const l of [...o.guessed ?? []].sort((a, b) => a - b)) if (have.has(l)) out.push({
+		id: `floor-guess:${l}`,
+		level: l,
+		sev: "check",
+		title: `${floorName(l)}の見出しが図面にありません`,
+		detail: `図の並び順で${floorName(l)}としました。違う階なら、階の見出し（「2階平面図」など）のある PDF を読み込んでください`
+	});
+	for (const d of o.dropped ?? []) out.push({
+		id: `floor-dup:${d.page}`,
+		sev: "check",
+		title: `${floorName(d.level)}の図が 2 枚あります（${d.kept + 1}・${d.page + 1} ページ目）`,
+		detail: `${d.kept + 1} ページ目を使いました。${d.page + 1} ページ目が新しい図なら、そのページだけの PDF で読み直してください`
+	});
+	if (o.scanned) out.push({
+		id: "scan",
+		sev: "check",
+		title: "画像の図面から壁を読みました",
+		detail: `室名の文字は読めないので、方眼で部屋名を入れてください。縮尺は約 1/${o.scanned.denominator} とみなしました。違うときは「読み込みのやり直し」で指定してください`
+	});
+	else if (o.scaleGuessed) out.push({
+		id: "scale-guess",
+		sev: "check",
+		title: "縮尺が図面から読めません",
+		detail: "1/100 として読みました。違うときは「読み込みのやり直し」で縮尺を指定してください"
+	});
+	if (o.skippedPages) out.push({
+		id: "pages-skipped",
+		sev: "check",
+		title: `読んでいないページが ${o.skippedPages} ページあります`,
+		detail: "平面図・立面図らしいページを選んで読みました。足りない階があれば、そのページだけの PDF も一緒に選んで読み直してください"
+	});
+	return out;
+}
+/** 室名・帖数の文字の数 */
+var roomTextCount = (texts) => texts.filter((t) => parseAreaLabel(t.str) != null || classifyRoomName(t.str) != null).length;
+//#endregion
+//#region src/parser/pageFrame.ts
+var off$1 = (name) => !!globalThis[`__NO_${name}`];
+var trace = (s) => void globalThis.__sheetTrace?.push(s);
+/** ページを 90° 単位で回す（k = 時計回りに何回） */
+function rotatePage(p, k) {
+	const f = (q) => k === 1 ? {
+		x: p.height - q.y,
+		y: q.x
+	} : k === 2 ? {
+		x: p.width - q.x,
+		y: p.height - q.y
+	} : {
+		x: q.y,
+		y: p.width - q.x
+	};
+	const turn = (a) => {
+		let r = a + k * Math.PI / 2;
+		while (r > Math.PI + 1e-9) r -= 2 * Math.PI;
+		return Math.abs(r) < 1e-9 ? 0 : r;
+	};
+	return {
+		...p,
+		width: k === 2 ? p.width : p.height,
+		height: k === 2 ? p.height : p.width,
+		segments: p.segments.map((s) => ({
+			...s,
+			a: f(s.a),
+			b: f(s.b)
+		})),
+		curves: p.curves.map((c) => ({
+			...c,
+			p0: f(c.p0),
+			p1: f(c.p1),
+			p2: f(c.p2),
+			p3: f(c.p3)
+		})),
+		fills: p.fills.map((c) => ({
+			...c,
+			polygon: c.polygon.map(f)
+		})),
+		texts: p.texts.map((t) => {
+			const q = f({
+				x: t.cx,
+				y: t.cy
+			});
+			return {
+				...t,
+				cx: q.x,
+				cy: q.y,
+				angle: turn(t.angle)
+			};
+		}),
+		...p.images ? { images: p.images.map((r) => {
+			const a = f({
+				x: r.x0,
+				y: r.y0
+			});
+			const b = f({
+				x: r.x1,
+				y: r.y1
+			});
+			return {
+				x0: Math.min(a.x, b.x),
+				y0: Math.min(a.y, b.y),
+				x1: Math.max(a.x, b.x),
+				y1: Math.max(a.y, b.y)
+			};
+		}) } : {}
+	};
+}
+/**
+* 横向きに綴じたページ: 文字のほとんど（95% 以上）が同じ向きに回っていれば、文字が起きる向きに回して読む。
+* 縦の寸法の文字は普通の図面でも回っているので、寸法の数字は数えない。画像のページは回さない（画素を持つので）
+*/
+function uprightPage(p) {
+	if (off$1("UPRIGHT") || p.raster) return p;
+	const n = [
+		0,
+		0,
+		0,
+		0
+	];
+	let all = 0;
+	for (const t of p.texts) {
+		const s = t.str.trim();
+		if (s.length < 2 || /^[\d,.\s×xX+\-=/()]+$/.test(s)) continue;
+		all += s.length;
+		const q = t.angle / (Math.PI / 2);
+		if (Math.abs(q - Math.round(q)) < .02) n[(Math.round(q) % 4 + 4) % 4] += s.length;
+	}
+	if (all < 20) return p;
+	const k = [
+		1,
+		2,
+		3
+	].find((i) => n[i] >= all * .95);
+	if (!k) return p;
+	trace(`向き p${p.pageIndex + 1} ${k * 90}°`);
+	return rotatePage(p, 4 - k);
+}
+/**
+* 平面図のページの縮尺が、書類全体で決めた縮尺と違うとき（1 階が 1/50・2 階が 1/100 など）の、ページごとの倍率。
+* そのページの寸法（5 か所以上。「S=1/50」の表記と合えば 3 か所）か、寸法から読めないページの「S=1/50」があるときだけ。根拠の無いページは書類全体の縮尺のまま
+*/
+function pageScaleRatios(pages, mmPerPt) {
+	const out = /* @__PURE__ */ new Map();
+	if (off$1("PAGE_SCALE") || pages.length < 2) return out;
+	for (const p of pages) {
+		if (p.raster || roomTextCount(p.texts) < 3 && !namedFloors([p]).size) continue;
+		const den = parseScaleText(p.texts);
+		const agree = (mm) => den != null && Math.abs(mm / (den * .35277777777777775) - 1) < .03;
+		const d = estimateFromDimensions(p);
+		const c = d && d.matches >= 8 ? null : estimateFromChains(p);
+		const e = d && c && Math.abs(d.mmPerPt / c.mmPerPt - 1) > .03 ? d.matches >= c.matches ? d : c : d ?? c;
+		let own = e && (e.matches >= 5 || e.matches >= 3 && agree(e.mmPerPt)) ? snapScale(e.mmPerPt) : null;
+		if (own == null && den && (!e || e.matches < 3)) own = den * PT_TO_MM;
+		if (own == null) continue;
+		const same = Math.abs(own / mmPerPt - 1) < .03;
+		out.set(p.pageIndex, same ? 1 : own / mmPerPt);
+		if (!same) trace(`縮尺 p${p.pageIndex + 1} 1/${Math.round(own / PT_TO_MM)}（全体 1/${Math.round(mmPerPt / PT_TO_MM)}）`);
+	}
+	return out;
+}
+/** ページの多い PDF で、読むページを選ぶときの点（平面図の見出し・室名・立面図） */
+function pageWorth(texts) {
+	const joined = texts.map((t) => normalizeText(t.str).replace(/\s/g, "")).join(" ");
+	let v = 0;
+	if (namedFloors([{
+		pageIndex: 0,
+		texts
+	}]).size) v += 6;
+	else if (/平面(詳細)?図|PLAN/.test(joined)) v += 2;
+	v += Math.min(4, roomTextCount(texts) / 2);
+	if ((joined.match(/立面図/g) ?? []).length) v += 2;
+	if (/伏図|展開図|建具表|仕上表|求積/.test(joined)) v -= 2;
+	return v;
+}
+/** 何枚かの PDF のページを、1 つの PDF と同じようにつなぐ（ページの番号は通し） */
+function joinPages(files) {
+	if (files.length === 1) return files[0].pages;
+	let n = 0;
+	return files.flatMap((f) => f.pages.map((p) => ({
+		...p,
+		pageIndex: n++,
+		source: f.name
+	})));
+}
+/** 一度に選んだ PDF の並び: 名前の順（1階 → 2階 → 10 の順に、数字は数として比べる） */
+var byFileName = (a, b) => a.name.localeCompare(b.name, "ja", { numeric: true });
+/**
+* 平面詳細図の新しい読み方（薄い線の対を壁にしない）で読むページ。はっきり良くなるページは新しい読み方、悪くなるだけのページは今までの読み方。
+* 良し悪しの混ざるページは、書類全体で選んだ読み方（whole）のまま。切り替え: globalThis.__NO_PAGE_DETAIL（全ページ同じ読み方）
+*/
+function thinPages(pages, whole, verdictOf) {
+	if (globalThis.__NO_PAGE_DETAIL) return new Set(whole ? pages : []);
+	return new Set(pages.filter((pg) => {
+		const v = verdictOf(pg);
+		return v.adopt || whole && !(v.worse && v.reasons.every((r) => r.endsWith("（悪化）")));
+	}));
 }
 //#endregion
 //#region src/parser/dxf.ts
@@ -55442,6 +55942,30 @@ function dxfToPages(text) {
 */
 /** 骨組みの読みの覚え（ページ × 縮尺） */
 var frameMemos = /* @__PURE__ */ new WeakMap();
+var MAX_PAGES = 12;
+/**
+* 読むページの番号（1 始まり）。12 ページまでは全部。それより多い図面一式は、文字だけ先に見て、平面図・立面図らしいページから 12 ページを選ぶ
+* （先頭の 12 ページだけを読むと、後ろに綴じた 2 階の平面図が落ちる）。切り替え: globalThis.__NO_PICK_PAGES
+*/
+async function pagesToRead(doc) {
+	const all = Array.from({ length: doc.numPages }, (_, i) => i + 1);
+	if (all.length <= MAX_PAGES) return all;
+	if (globalThis.__NO_PICK_PAGES) return all.slice(0, MAX_PAGES);
+	const rows = [];
+	for (const i of all.slice(0, 120)) try {
+		const tc = await (await doc.getPage(i)).getTextContent();
+		rows.push({
+			i,
+			v: pageWorth(tc.items.filter((t) => t.str?.trim()).map((t) => ({ str: t.str })))
+		});
+	} catch {
+		rows.push({
+			i,
+			v: 0
+		});
+	}
+	return rows.sort((a, b) => b.v - a.v || a.i - b.i).slice(0, MAX_PAGES).map((r) => r.i).sort((a, b) => a - b);
+}
 async function loadPdfVectors(data, pdfjs, opts = {}) {
 	const doc = await pdfjs.getDocument({
 		data,
@@ -55457,15 +55981,17 @@ async function loadPdfVectors(data, pdfjs, opts = {}) {
 		useSystemFonts: false
 	}).promise;
 	const pages = [];
-	const n = Math.min(doc.numPages, 12);
-	for (let i = 1; i <= n; i++) {
-		opts.onProgress?.(`${i}/${n} ページを読み込み中`, (i - 1) / n * .5);
+	const nos = await pagesToRead(doc);
+	const n = nos.length;
+	opts.skippedPages = (opts.skippedPages ?? 0) + doc.numPages - n;
+	for (const [k, i] of nos.entries()) {
+		opts.onProgress?.(`${k + 1}/${n} ページを読み込み中`, k / n * .5);
 		const page = await doc.getPage(i);
 		const pv = await extractPageVectors(page, pdfjs.OPS, i - 1);
 		const bigImages = (pv.images ?? []).filter((r) => (r.x1 - r.x0) * (r.y1 - r.y0) > pv.width * pv.height * .04);
 		const imagePlan = opts.rasterImages && bigImages.length > 0;
 		if (pv.segments.length < 50 && (pv.imageCount ?? 0) > 0 || imagePlan) try {
-			opts.onProgress?.(`${i}/${n} ページ: スキャン画像を解析中`, (i - .5) / n * .5);
+			opts.onProgress?.(`${k + 1}/${n} ページ: スキャン画像を解析中`, (k + .5) / n * .5);
 			pv.raster = await renderThickMask(page, doc.canvasFactory, pv.width, pv.height, imagePlan ? bigImages : void 0, bigImages);
 		} catch {}
 		pages.push(pv);
@@ -55592,16 +56118,47 @@ function isDrawingLike(rgba, w, h, rects) {
 	return mid / n < .35 || white / n >= .6;
 }
 function modelFromVectors(pages, opts = {}) {
-	const seen = { detail: false };
-	const base = modelFromVectorsOnce(pages, opts, {
+	pages = pages.map(uprightPage);
+	const seen = {
+		detail: false,
+		pages: []
+	};
+	const readA = {
 		detailMin: false,
 		seen
-	});
+	};
+	const base = modelFromVectorsOnce(pages, opts, readA);
 	if (!seen.detail || globalThis.__NO_DETAIL_MIN) return base;
-	const cand = modelFromVectorsOnce(pages, opts, { detailMin: true });
+	const readB = { detailMin: true };
+	const cand = modelFromVectorsOnce(pages, opts, readB);
 	if (globalThis.__DETAIL_FORCE) return cand;
 	const verdict = compareReadings(base, cand);
-	const chosen = verdict.adopt ? cand : base;
+	let chosen = verdict.adopt ? cand : base;
+	const dp = [...new Set(seen.pages)];
+	if (dp.length > 1) {
+		const part = (m, r, pg) => ({
+			...m,
+			floors: m.floors.filter((f) => r.floorPages?.[f.level] === pg)
+		});
+		const thin = thinPages(dp, verdict.adopt, (pg) => {
+			const v = compareReadings(part(base, readA, pg), part(cand, readB, pg));
+			globalThis.__sheetTrace?.push(`詳細図 p${pg + 1}: ${v.reasons.join("・") || "同じ"}`);
+			return v;
+		});
+		if (thin.size !== (verdict.adopt ? dp.length : 0)) {
+			const mixed = thin.size === dp.length ? cand : thin.size === 0 ? base : modelFromVectorsOnce(pages, opts, { detailMin: thin });
+			const a = readingStats(chosen);
+			const b = readingStats(mixed);
+			if (b.floors >= a.floors && b.named >= a.named && b.tatamiMatch >= a.tatamiMatch) {
+				globalThis.__sheetTrace?.push(`詳細図の読み方をページごとに: ${dp.map((pg) => `p${pg + 1} ${thin.has(pg) ? "新" : "今まで"}`).join("・")}`);
+				mixed.report.detailWalls = {
+					adopted: thin.size ? "thick-only" : "all",
+					reasons: [`ページごと: ${dp.map((pg) => `${pg + 1} ページ目 ${thin.has(pg) ? "新しい読み方" : "今までの読み方"}`).join("・")}`]
+				};
+				return mixed;
+			}
+		}
+	}
 	chosen.report.detailWalls = {
 		adopted: verdict.adopt ? "thick-only" : "all",
 		reasons: verdict.reasons
@@ -55642,12 +56199,25 @@ function modelFromVectorsOnce(pages, opts, detail) {
 		return rotatePageMm(p, -tilt);
 	});
 	const floorShifted = [];
+	const ownScale = scaleSource === "manual" ? /* @__PURE__ */ new Map() : pageScaleRatios(pages, sc.mmPerPt);
+	const ref = ownScale.size ? ownScale.get(pages.reduce((a, b) => roomTextCount(b.texts) > roomTextCount(a.texts) ? b : a).pageIndex) ?? 1 : 1;
+	if (ref !== 1) {
+		const den = sc.mmPerPt * ref / PT_TO_MM;
+		sc = {
+			...sc,
+			mmPerPt: sc.mmPerPt * ref,
+			denominator: STANDARD.find((n) => Math.abs(n / den - 1) < .015) ?? null
+		};
+		if (scaleSource === "default") scaleSource = "text";
+		for (const [pg, r] of [...ownScale]) ownScale.set(pg, Math.abs(r / ref - 1) < .03 ? 1 : r / ref);
+	}
 	const toMm = (p) => {
-		const q = desketchedPage(pageToMm(p, sc.mmPerPt));
+		const mm = sc.mmPerPt * (ownScale.get(p.pageIndex) ?? 1);
+		const q = desketchedPage(pageToMm(p, mm));
 		const memos = frameMemos.get(p) ?? /* @__PURE__ */ new Map();
 		frameMemos.set(p, memos);
-		const memo = memos.get(sc.mmPerPt) ?? {};
-		memos.set(sc.mmPerPt, memo);
+		const memo = memos.get(mm) ?? {};
+		memos.set(mm, memo);
 		return framedPage(q, memo) ?? q;
 	};
 	let mmPages = straighten(pages.map(toMm));
@@ -55940,7 +56510,28 @@ function modelFromVectorsOnce(pages, opts, detail) {
 	const nameKey = (t) => t.normalize("NFKC").replace(/[\s()（）]/g, "");
 	const pageStrs = new Set(pages.flatMap((p) => p.texts.filter((t) => /[・･]/.test(t.str)).map((t) => nameKey(t.str))));
 	const drawnNames = [...new Set(res.floors.flatMap((f) => f.rooms.map((r) => r.name)))].filter((n) => /[・･]/.test(n) && pageStrs.has(nameKey(n)));
-	const { thicknesses, areaTable, floorPages: _fp, maskLevels, alignChecks, planRoofs: _pr, eaveRoofs: _er, ...model } = res;
+	const { thicknesses, areaTable, floorPages, floorGuessed, sheetsDropped, maskLevels, alignChecks, planRoofs: _pr, eaveRoofs: _er, ...model } = res;
+	detail.floorPages = floorPages;
+	const basePage = floorPages[Math.min(...res.floors.map((f) => f.level))];
+	const baseRatio = ownScale.get(basePage) ?? 1;
+	if (baseRatio !== 1) {
+		const den = sc.mmPerPt * baseRatio / PT_TO_MM;
+		sc = {
+			...sc,
+			mmPerPt: sc.mmPerPt * baseRatio,
+			denominator: Math.abs(den - Math.round(den)) < .02 && STANDARD.includes(Math.round(den)) ? Math.round(den) : null
+		};
+	}
+	const sheetNotes = floorSheetNotes({
+		floors: res.floors,
+		pages,
+		areaTable,
+		guessed: floorGuessed,
+		dropped: sheetsDropped,
+		scaleGuessed: scaleSource === "default",
+		...scanned && !pages.some((p) => p.texts.length > 20) && scaleSource !== "manual" ? { scanned: { denominator: Math.round(sc.mmPerPt / PT_TO_MM) } } : {},
+		skippedPages: opts.skippedPages
+	});
 	const built = {
 		...model,
 		...heights ? { heights } : {},
@@ -55954,6 +56545,7 @@ function modelFromVectorsOnce(pages, opts, detail) {
 			warnings: [...new Set(warnings)],
 			timingsMs: { analyze: Math.round(performance.now() - t0) },
 			northDetected: res.northDetected,
+			...sheetNotes.length ? { sheetNotes } : {},
 			...Object.keys(areaTable).length ? { areaTable } : {},
 			...pageMap.length ? { pageMap } : {},
 			...elevationWindows ? { elevationWindows } : {},
@@ -56019,16 +56611,38 @@ function buildPageMap(pages, floorPages, views, ew, heightsRead) {
 		};
 	});
 }
-async function parseFloorPlanPdf(data, pdfjs, opts = {}) {
+function parseFloorPlanPdf(data, pdfjs, opts = {}) {
+	return parseFloorPlanPdfs([{
+		name: "",
+		data
+	}], pdfjs, opts);
+}
+/**
+* 階ごとに分かれた何枚かの PDF（平面図 1 階・2 階・立面図…）を、1 つの PDF にまとめたのと同じように読む。
+* 名前の順（1階 → 2階）につなぐ。選んだ順では結果が変わらない
+*/
+async function parseFloorPlanPdfs(input, pdfjs, opts0 = {}) {
 	const t0 = performance.now();
-	const spare = data.slice();
-	let pages = await loadPdfVectors(data, pdfjs, opts);
+	const opts = {
+		...opts0,
+		skippedPages: 0
+	};
+	const files = [...input].sort(byFileName);
+	const loadAll = async (o) => {
+		const read = [];
+		for (const f of files) read.push({
+			name: f.name,
+			pages: await loadPdfVectors(f.data.slice(), pdfjs, o)
+		});
+		return joinPages(read);
+	};
+	let pages = await loadAll(opts);
 	const t1 = performance.now();
 	opts.onProgress?.("壁・開口部・部屋を解析中", .6);
 	let model = modelFromVectors(pages, opts);
 	if ((!model.floors.length || model.floors.every((f) => f.walls.length < 4)) && !opts.rasterImages && pages.some((p) => (p.images ?? []).some((r) => (r.x1 - r.x0) * (r.y1 - r.y0) > p.width * p.height * .04))) {
 		opts.onProgress?.("平面図の画像から壁を読み取っています", .65);
-		pages = await loadPdfVectors(spare, pdfjs, {
+		pages = await loadAll({
 			...opts,
 			rasterImages: true
 		});
@@ -77062,6 +77676,7 @@ function summarizeModel(model, modelId) {
 			})),
 			area_m2: model.site.areaM2 ?? null
 		} : null,
+		...model.report.sheetNotes?.length ? { to_check: model.report.sheetNotes.map((n) => `${n.title}。${n.detail}`) } : {},
 		warnings: model.report.warnings,
 		wood_check: issues.map((i) => ({
 			severity: i.severity,
@@ -77192,7 +77807,7 @@ var TOOLS = [
 				});
 			} else return fail("pdf_base64・pdf_url・dxf_text・project のどれかを指定してください");
 			const rooms = model.floors.reduce((s, f) => s + f.rooms.length, 0);
-			if (!model.floors.length || rooms === 0) return fail("平面図を認識できませんでした。CAD から出力したベクター形式の PDF（スキャン画像ではないもの）をお試しください。warnings: " + model.report.warnings.join(" / "));
+			if (!model.floors.length || rooms === 0) return fail((model.report.sheetNotes?.map((n) => `${n.title}。${n.detail}`).join(" ") || "平面図を認識できませんでした。CAD から出した平面図の PDF を渡してください") + " warnings: " + model.report.warnings.join(" / "));
 			const id = storeModel(ctx, model);
 			const summary = summarizeModel(model, id);
 			const out = bool(args.include_model, false) ? {

@@ -33,7 +33,7 @@ import type { CameraView } from '../scene';
 import type { StudyStep } from '../shell';
 import { createRoofEditor } from '../../app/roofEditor';
 import { ACCURACY_LABEL, accuracyOf, rankShadowCasters } from '../keyNeighbors';
-import { analysisNeighbors, emit, excludedNeighbors, getHideDefaults, on, setHideDefaults, setNeighborConfirmed, setNeighborRoof, setNeighborColors, setNeighborsHidden, study, uid, viewOnlyNeighbors, visibleNeighbors } from '../state';
+import { analysisNeighbors, emit, excludedNeighbors, getHideDefaults, on, setHideDefaults, setNeighborConfirmed, setNeighborRoof, setNeighborColors, setNeighborsHidden, study, TOWN_READY, uid, viewOnlyNeighbors, visibleNeighbors } from '../state';
 import { SunPath } from '../sunpath';
 import { earthMode, earthStatus, earthTargets, onEarthStatus, pinGroundEllipH, setEarthMode, setEarthSite, type EarthMode } from '../earth';
 import { eraseDrawActive, ringAreaEN, startEraseDraw } from '../../sun/earthEraseDraw';
@@ -802,35 +802,39 @@ export const simStep: StudyStep = {
         '表示',
         showCheck('aerial', '航空写真（地面に貼る）', () => rebuildEnv()),
         neighborsCheck,
-        h(
-          'label',
-          { class: 'check', title: TOWN_NOTE },
-          h('input', {
-            type: 'checkbox',
-            'data-role': 'town',
-            checked: study.show.town,
-            onchange: (e: Event) => {
-              setTownShown(scene, (e.target as HTMLInputElement).checked);
-              applyShow();
-            },
-          }),
-          '想定の街並み（見た目だけ）',
-        ),
-        h(
-          'label',
-          { class: 'check', style: 'margin-left:22px', title: '電線が計画の家の前を横切って見づらいときに外します（想定の物。影の計算には関わりません）' },
-          h('input', {
-            type: 'checkbox',
-            'data-role': 'town-wires',
-            checked: study.show.wires,
-            onchange: (e: Event) => {
-              study.show.wires = (e.target as HTMLInputElement).checked;
-              syncTown(scene);
-            },
-          }),
-          '電柱・電線',
-        ),
-        h('p', { class: 'hint', style: 'margin:0 0 6px 22px' }, '窓・塀・電柱・植栽などを想定で足します。影の計算には入れていません。'),
+        ...(TOWN_READY
+          ? [
+              h(
+                'label',
+                { class: 'check', title: TOWN_NOTE },
+                h('input', {
+                  type: 'checkbox',
+                  'data-role': 'town',
+                  checked: study.show.town,
+                  onchange: (e: Event) => {
+                    setTownShown(scene, (e.target as HTMLInputElement).checked);
+                    applyShow();
+                  },
+                }),
+                '想定の街並み（見た目だけ）',
+              ),
+              h(
+                'label',
+                { class: 'check', style: 'margin-left:22px', title: '電線が計画の家の前を横切って見づらいときに外します（想定の物。影の計算には関わりません）' },
+                h('input', {
+                  type: 'checkbox',
+                  'data-role': 'town-wires',
+                  checked: study.show.wires,
+                  onchange: (e: Event) => {
+                    study.show.wires = (e.target as HTMLInputElement).checked;
+                    syncTown(scene);
+                  },
+                }),
+                '電柱・電線',
+              ),
+              h('p', { class: 'hint', style: 'margin:0 0 6px 22px' }, '窓・塀・電柱・植栽などを想定で足します。影の計算には入れていません。'),
+            ]
+          : []),
         showCheck('sunPath', '方位の輪といまの太陽の位置'),
         showCheck('site', '敷地の輪郭'),
         showCheck('points', '測定点'),

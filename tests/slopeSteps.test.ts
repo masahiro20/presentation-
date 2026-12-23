@@ -18,10 +18,12 @@ import type { BuildingModel, ExteriorStep, Floor, Opening, Room, SiteData, SiteT
 
 const P = (x: number, y: number): Vec2 => ({ x, y });
 const R = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1)];
-const flags = globalThis as { __NO_SLOPE_STEPS?: boolean; __NO_EXT_STEPS?: boolean };
+const flags = globalThis as { __NO_SLOPE_STEPS?: boolean; __NO_EXT_STEPS?: boolean; __NO_CURB_CUT?: boolean; __NO_PARK_CLEAR_STEPS?: boolean };
 afterEach(() => {
   delete flags.__NO_SLOPE_STEPS;
   delete flags.__NO_EXT_STEPS;
+  delete flags.__NO_CURB_CUT;
+  delete flags.__NO_PARK_CLEAR_STEPS;
 });
 const report = { pages: 1, scaleDenominator: 100, mmPerPt: 0.3528, scaleSource: 'text' as const, wallThicknesses: [], warnings: [], timingsMs: {} };
 const style = exteriorById('hl-jolypat-grey');
@@ -214,6 +216,39 @@ describe('地面とのつじつま', () => {
     const hits = (x: number, z: number) => new THREE.Raycaster(new THREE.Vector3(x, 2, z), new THREE.Vector3(0, -1, 0), 0, 5).intersectObject(g, true).length;
     for (let x = 1.05; x < 2.97; x += 0.05) for (let z = -3.08; z < -1.07; z += 0.03) expect(hits(x, z)).toBe(0);
     expect(hits(1.9, -3.3)).toBeGreaterThan(0); // 掘り込みの外の擁壁は残る
+  });
+  it('段が道路の際まで下りる所は、縁石を切り下げる（いちばん下の段の上に掛からない）', () => {
+    const near: SiteData = { ...SITE, bounds: { ...SITE.bounds, top: -3530 } }; // 段の先は y = -3600。敷地の線より 7cm 外
+    const t = slopeY(0);
+    t.roads = { top: [-900, -900] };
+    const m = on(house(7, { site: near }), t);
+    const curbTop = (x: number) => {
+      const g = land(m).mb.build(() => new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+      g.updateMatrixWorld(true);
+      return new THREE.Raycaster(new THREE.Vector3(x, 1, -3.56), new THREE.Vector3(0, -1, 0), 0, 4).intersectObject(g, true).find((h) => h.object.userData.matKey === 'l.curb')!.point.y;
+    };
+    expect(curbTop(3.5)).toBeCloseTo(-0.88, 2); // 段の前
+    expect(curbTop(1)).toBeCloseTo(-0.78, 2); // 段の無い所
+    flags.__NO_CURB_CUT = true;
+    expect(curbTop(3.5)).toBeCloseTo(-0.78, 2);
+  });
+  it('標準の駐車場は、段を下りた所の踊り場をよける', () => {
+    // 段は右へ下りる（踊り場 x 5.6〜6.5m）。標準の駐車場は玄関の右に寄る
+    const m = on(house(0), slopeY(0));
+    const f = m.floors[0];
+    f.exterior!.steps = [
+      { kind: 'slab', polygon: R(2500, -1500, 5000, -75), top: 1, low: 1, for: 'door' },
+      ...[1, 2].map((i): ExteriorStep => ({ kind: 'tread', polygon: R(4700 + i * 300, -1500, 5000 + i * 300, -75), top: 1 - i / 3, low: 1 - i / 3, depth: i, of: 2, for: 'door' })),
+    ];
+    const foot = slopedStepPlan(m)!.feet[0].landing;
+    const hit = () => {
+      const p = land(m).plan.paving.filter((q) => q.key === 'l.driveway')[0].pts;
+      const [x0, x1, z0, z1] = [Math.min(...p.map((q) => q.x)), Math.max(...p.map((q) => q.x)), Math.min(...p.map((q) => q.z)), Math.max(...p.map((q) => q.z))].map((v) => v * 1000);
+      return Math.min(x1, foot.maxX) - Math.max(x0, foot.minX) > 0 && Math.min(z1, foot.maxY) - Math.max(z0, foot.minY) > 0;
+    };
+    expect(hit()).toBe(false);
+    flags.__NO_PARK_CLEAR_STEPS = true;
+    expect(hit()).toBe(true);
   });
   it('外構と同じ敷地の四角・道路の側で考えている', () => {
     for (const site of [SITE, { roads: [] }, { roads: [{ side: 'left', source: 'text' }, { side: 'bottom', source: 'text' }], bounds: { left: -2000, bottom: 12500 } }] as SiteData[]) {

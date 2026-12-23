@@ -55,10 +55,11 @@ export interface TerrainLandscapeInput {
   /** 地下階の取り合い（scene/basementGround.ts が作る）。無ければ今までどおり */
   basement?: BasementZones;
   /**
-   * 図面から立てた土間・段の足元（core/stepGround.ts）。digs = 段が埋まらないように下げる所、landings = 段の下の平らな所。
+   * 図面から立てた土間・段の足元（core/stepGround.ts）。digs = 段が埋まらないように下げる所、landings = 段の下の平らな所、
+   * rects = 段そのものの範囲（道路の際まで下りる段の前は、縁石を切り下げる）。
    * approachY = アプローチの帯の高さ（段の足元の高さ。既定は GL = 0）
    */
-  steps?: { digs: { r: Rect; y: number }[]; landings: { r: Rect; y: number }[]; under?: (x: number, z: number) => boolean };
+  steps?: { digs: { r: Rect; y: number }[]; landings: { r: Rect; y: number }[]; under?: (x: number, z: number) => boolean; rects?: Rect[] };
   approachY?: number;
 }
 
@@ -439,13 +440,30 @@ export function buildTerrainLandscape(inp: TerrainLandscapeInput, mb: MeshBuilde
       const y1 = ry(as[k + 1]) + 0.006;
       faceQuad(mb, 'l.road', at(as[k], 0, y0), at(as[k + 1], 0, y1), at(as[k + 1], CURB + w, y1), at(as[k], CURB + w, y0), UP);
     }
-    // 縁石: 敷地の辺に沿って（幅 20 cm・高さ 12 cm）
-    for (let k = 0; k + 1 < as.length; k++) {
-      if (as[k] < a0 - 0.01 || as[k + 1] > a1 + 0.01) continue;
-      const y0 = ry(as[k]);
-      const y1 = ry(as[k + 1]);
-      faceQuad(mb, 'l.curb', at(as[k], 0, y0 + 0.12), at(as[k + 1], 0, y1 + 0.12), at(as[k + 1], CURB, y1 + 0.12), at(as[k], CURB, y0 + 0.12), UP);
-      faceQuad(mb, 'l.curb', at(as[k], CURB, y0), at(as[k + 1], CURB, y1), at(as[k + 1], CURB, y1 + 0.12), at(as[k], CURB, y0 + 0.12), out);
+    // 縁石: 敷地の辺に沿って（幅 20 cm・高さ 12 cm）。図面の段が道路の際まで下りてくる所は、段の幅だけ切り下げる
+    // （縁石がいちばん下の段の上に掛かり、またいで上がる形になる）。globalThis.__NO_CURB_CUT = true で切り下げない
+    const cuts = (globalThis as { __NO_CURB_CUT?: boolean }).__NO_CURB_CUT ? [] : (inp.steps?.rects ?? []).flatMap((r): [number, number][] => {
+      const reach = s === 'top' ? min.y - r.z0 : s === 'bottom' ? r.z1 - max.y : s === 'left' ? min.x - r.x0 : r.x1 - max.x;
+      return reach > -0.02 ? [horiz ? [r.x0, r.x1] : [r.z0, r.z1]] : [];
+    });
+    const FLUSH = 0.02;
+    const curbAt = (a: number) => (cuts.some(([p, q]) => a > p && a < q) ? FLUSH : 0.12);
+    const cs = [...as.filter((a) => a > a0 - 0.01 && a < a1 + 0.01), ...cuts.flat().filter((a) => a > a0 && a < a1)].sort((p, q) => p - q);
+    for (let k = 0; k + 1 < cs.length; k++) {
+      if (cs[k + 1] - cs[k] < 1e-4) continue;
+      const y0 = ry(cs[k]);
+      const y1 = ry(cs[k + 1]);
+      const h = curbAt((cs[k] + cs[k + 1]) / 2);
+      faceQuad(mb, 'l.curb', at(cs[k], 0, y0 + h), at(cs[k + 1], 0, y1 + h), at(cs[k + 1], CURB, y1 + h), at(cs[k], CURB, y0 + h), UP);
+      faceQuad(mb, 'l.curb', at(cs[k], CURB, y0), at(cs[k + 1], CURB, y1), at(cs[k + 1], CURB, y1 + h), at(cs[k], CURB, y0 + h), out);
+    }
+    // 切り下げの両脇の小口
+    for (const a of new Set(cuts.flat())) {
+      if (a <= a0 || a >= a1) continue;
+      const [l, r] = [curbAt(a - 0.005), curbAt(a + 0.005)];
+      if (l === r) continue;
+      const y = ry(a);
+      faceQuad(mb, 'l.curb', at(a, 0, y + FLUSH), at(a, CURB, y + FLUSH), at(a, CURB, y + 0.12), at(a, 0, y + 0.12), (horiz ? V(1, 0, 0) : V(0, 0, 1)).multiplyScalar(l > r ? 1 : -1));
     }
   }
 

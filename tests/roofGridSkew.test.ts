@@ -3,7 +3,7 @@
 //    「9 点のうち 3 点以上が中」の決まりで棟の角が丸ごと屋根なしになる）
 //  - 辺の外 70cm までの升目にも屋根を掛ける（3D では辺から軒の出だけ外の線で切り落とすので、軒先がまっすぐになる）
 //  - 45° の辺（隅切り・吉田様邸の LDK）と縦横だけの外形は、今までどおり頂点だけで升目を切る
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { cellIndex, gridOfLoops } from '../src/core/roofGrid';
 import { insideLoops } from '../src/core/geometry';
 import type { Vec2 } from '../src/core/types';
@@ -75,5 +75,30 @@ describe('斜めに振れた棟の屋根の升目', () => {
     expect(gb.nx).toBe(1);
     expect(gb.nz).toBe(1);
     expect(gb.mask[0]).toBe(1);
+  });
+});
+
+describe('上の階とほとんど同じ線の外壁の上', () => {
+  const flags = globalThis as { __NO_ROOF_SLIVER?: boolean };
+  afterEach(() => { delete flags.__NO_ROOF_SLIVER; });
+  const area = (g: ReturnType<typeof gridOfLoops>) => {
+    let s = 0;
+    for (let j = 0; j < g.nz; j++) for (let i = 0; i < g.nx; i++) if (g.mask[j * g.nx + i]) s += (g.xs[i + 1] - g.xs[i]) * (g.zs[j + 1] - g.zs[j]);
+    return s / 1e6;
+  };
+  it('斜めの家で、上下の階の外形が 40mm ずれているだけなら、下の階の屋根は掛からない', () => {
+    const lower = rotRect(10000, 8000, 9000, 7000, 16);
+    const upper = rotRect(10000, 8000, 8920, 6920, 16);
+    expect(area(gridOfLoops([lower], [[upper]]))).toBe(0);
+    flags.__NO_ROOF_SLIVER = true;
+    expect(area(gridOfLoops([lower], [[upper]]))).toBeGreaterThan(0.5);
+  });
+  it('本当の下屋（上の階が 2m 引っ込んだ所）は、これまでどおり掛かる', () => {
+    const lower = rotRect(10000, 8000, 9000, 7000, 16);
+    const c = Math.cos((16 * Math.PI) / 180);
+    const s = Math.sin((16 * Math.PI) / 180);
+    const upper = rotRect(10000 - 1000 * c, 8000 - 1000 * s, 7000, 7000, 16); // 右へ 2m だけ下屋
+    const g = gridOfLoops([lower], [[upper]]);
+    for (const [u, v] of [[3500, -2500], [3500, 0], [3500, 2500], [2700, 0], [4300, 0]]) expect(roofedAt(g, { x: 10000 + u * c - v * s, y: 8000 + u * s + v * c })).toBe(true);
   });
 });

@@ -5696,7 +5696,7 @@ function openStretch(edges, walls) {
 		let run = 0;
 		for (let i = 0; i < n; i++) {
 			const p = at((i + .5) / n);
-			if (walls.some((w) => distToSeg$1(p, w.a, w.b) < near)) {
+			if (walls.some((w) => distToSeg$2(p, w.a, w.b) < near)) {
 				run = 0;
 				continue;
 			}
@@ -5706,7 +5706,7 @@ function openStretch(edges, walls) {
 	}
 	return null;
 }
-function distToSeg$1(p, a, b) {
+function distToSeg$2(p, a, b) {
 	const dx = b.x - a.x;
 	const dy = b.y - a.y;
 	const L2 = dx * dx + dy * dy || 1;
@@ -20899,6 +20899,14 @@ function patchLoop(p) {
 }
 /** この階の手で描いた範囲（足した屋根・屋根なし）。自動の屋根からはこの範囲を除く */
 var manualLoopsOf = (patches, level) => (patches ?? []).filter((p) => p.level === level).map(patchLoop).filter((l) => !!l);
+/** 上の階の外壁とほぼ同じ線とみなす、外形どうしのずれ (mm) */
+var SLIVER = 120;
+function distToSeg$1(p, a, b) {
+	const dx = b.x - a.x;
+	const dy = b.y - a.y;
+	const u = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+	return Math.hypot(a.x + dx * u - p.x, a.y + dy * u - p.y);
+}
 /**
 * 屋根の格子: 輪郭の頂点で座標を圧縮し、この範囲（上の範囲が載らず、除く範囲にも入らない所）と上の範囲をマスクにする。
 * 格子の目が範囲に入るかは、中心 1 点ではなく 3 × 3 の点で見る（斜めの外壁の目は中心がちょうど辺の上に乗り、
@@ -20971,11 +20979,33 @@ function gridOfLoops(polys, higher, exclude = [], open = []) {
 		}, loops)) n++;
 		return n;
 	};
+	const oldSliver = !!globalThis.__NO_ROOF_SLIVER;
+	/** 上の階の範囲の中か、その縁から SLIVER 以内 */
+	const underUpper = (p) => higher.some((h) => insideLoops$1(p, h) || h.some((l) => l.some((a, i) => distToSeg$1(p, a, l[(i + 1) % l.length]) < SLIVER)));
+	/** 升目の中の、この階に入る点がどれも上の階の下（か、すぐ脇）にある */
+	const hidden = (i, j) => {
+		for (const fx of [
+			.2,
+			.5,
+			.8
+		]) for (const fy of [
+			.2,
+			.5,
+			.8
+		]) {
+			const p = {
+				x: xs[i] + (xs[i + 1] - xs[i]) * fx,
+				y: zs[j] + (zs[j + 1] - zs[j]) * fy
+			};
+			if (insideLoops$1(p, polys) && !underUpper(p)) return false;
+		}
+		return true;
+	};
 	for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
 		const nIn = inside(polys, i, j);
 		const nOpen = open.length && nIn >= 3 ? inside(open, i, j) : 0;
 		const inThis = nIn >= 3 && !(exclude.length && inside(exclude, i, j) >= 5) && !(nOpen >= 3 && nOpen >= nIn * .6);
-		const inUpper = higher.some((h) => inside(h, i, j) >= 5);
+		const inUpper = higher.some((h) => inside(h, i, j) >= 5) || !oldSliver && inThis && higher.some((h) => inside(h, i, j) > 0) && hidden(i, j);
 		mask[j * nx + i] = inThis && !inUpper ? 1 : 0;
 		maskUpper[j * nx + i] = inUpper ? 1 : 0;
 	}
@@ -20996,12 +21026,21 @@ function gridOfLoops(polys, higher, exclude = [], open = []) {
 			if (skew.some((e) => {
 				const t = (px - e.a.x) * e.ux + (py - e.a.y) * e.uy;
 				const d = (px - e.a.x) * e.nx + (py - e.a.y) * e.ny;
-				return t >= -300 && t <= e.L + 300 && d > -150 && d <= 700;
+				if (!(t >= -300 && t <= e.L + 300 && d > -150 && d <= 700)) return false;
+				if (oldSliver) return true;
+				const c = Math.max(0, Math.min(e.L, t));
+				return !underUpper({
+					x: e.a.x + e.ux * c - e.nx * SLIVER,
+					y: e.a.y + e.uy * c - e.ny * SLIVER
+				});
 			})) near = true;
 		}
 		if (!near) continue;
 		if (exclude.length && inside(exclude, i, j) >= 5 || open.length && inside(open, i, j) >= 3 || higher.some((h) => inside(h, i, j) >= 5)) continue;
 		mask[j * nx + i] = 1;
+	}
+	if (!oldSliver && higher.length) {
+		for (const comp of maskComponents(xs, zs, mask)) if ([...comp.cells].every((c) => hidden(c % nx, Math.floor(c / nx)))) for (const c of comp.cells) mask[c] = 0;
 	}
 	return {
 		polys,
@@ -50755,7 +50794,8 @@ var MeshBuilder = class {
 	* 向き付きの直方体。center は底面中心、dir は長手方向（水平）、size = [長さ, 高さ, 奥行]
 	* faceKeys: [+n側, -n側, 上, 下, 始端, 終端]
 	* lap: ±n の面だけを、始端・終端・下・上へ延ばす長さ（m）。同じ面で隣り合う箱との継ぎ目を重ねて、頂点の合わない継ぎ目から
-	* 裏が 1 画素だけ覗くのを防ぐ（外の寸法・小口・切り口は変わらない）
+	* 裏が 1 画素だけ覗くのを防ぐ（外の寸法・小口・切り口は変わらない）。
+	* lap.trim: 片側（side）の面だけを、始端・終端から短くする長さ（m）。隣の壁の厚みの中に隠れる端に使う
 	*/
 	box(keys, base, dir, len, height, depth, lap) {
 		const k = typeof keys === "string" ? [
@@ -50792,12 +50832,23 @@ var MeshBuilder = class {
 		const side = (key) => grain(key, u, len, up, height) ?? [u, up];
 		const flat = (key) => grain(key, u, len, n, depth) ?? [void 0, void 0];
 		const end = (key) => grain(key, n, depth, up, height) ?? [n, up];
-		const f = lap ? [-hd, hd].flatMap((t) => [
-			P(-hl - lap.start, -lap.bottom, t),
-			P(hl + lap.end, -lap.bottom, t),
-			P(hl + lap.end, height + lap.top, t),
-			P(-hl - lap.start, height + lap.top, t)
-		]) : [
+		const f = lap ? [-1, 1].flatMap((sg) => {
+			const cut = lap.trim?.side === sg ? lap.trim : {
+				start: 0,
+				end: 0
+			};
+			const [s0, s1, t] = [
+				-hl - lap.start + cut.start,
+				hl + lap.end - cut.end,
+				hd * sg
+			];
+			return [
+				P(s0, -lap.bottom, t),
+				P(s1, -lap.bottom, t),
+				P(s1, height + lap.top, t),
+				P(s0, height + lap.top, t)
+			];
+		}) : [
 			c[0],
 			c[1],
 			c[5],
@@ -53058,10 +53109,11 @@ function edgesOf(poly) {
 	});
 }
 /** 建物の外形・外に立つ壁の中か (m) */
-/** dropNil = 長さの無い壁（形を整えた残り）を数えない。数えると、どの点も「家の中」になって段の側面が抜ける。平地の家の絵を変えないため、高低差のある家だけに使う */
-function houseTest(model, dropNil = false) {
+/** 長さの無い壁（形を整えた残り）は数えない。数えると、どの点も「家の中」になって段の側面が抜ける。globalThis.__NO_FLAT_STEP_SIDES = true で、平地の家だけ数える（元の動き） */
+function houseTest(model, sloped = false) {
 	const f = groundFloorOf(model);
 	if (!f) return () => false;
+	const dropNil = sloped || !globalThis.__NO_FLAT_STEP_SIDES;
 	return (p) => {
 		const q = {
 			x: p.x * 1e3,
@@ -53931,6 +53983,8 @@ function buildBuilding(model, opts) {
 		const accentSides = accentFacesOf(f, pieces, (opts.accentHints ?? []).filter((h) => h.level === f.level), spec);
 		for (const { w, ops } of pieces) {
 			const accentHere = w.accent ?? (!!ext.accent && (ext.accentRule === "upper" && f.level >= 2 || ext.accentRule === "lower" && f.level === 1 || ext.accentRule === "entrance" && w.exterior && isEntranceColumn(w, entranceRanges)));
+			const ground = groundRunsOverBasement(model, f, w);
+			if (ground) groundRuns.set(w, ground);
 			if (!globalThis.__NO_CARRY_WALLS && carriesUpperFloor(w, upperOutlinesOf(model, f))) carryingWalls.add(w);
 			buildWall(mb, f, w, ops, fl, top - (underUpperRoom(model, f, w) ? UNDER_FLOOR : 0), isBasementLevel(f.level) ? BASEMENT_WALL_KEY : accentHere ? "ext.accent" : "ext.wall", isTop, spec, accentSides.get(w));
 			for (const o of ops) buildOpening(mb, f, w, o, fl, meta, spec, upperOutlinesOf(model, f), drawnRoofsOf(model, f));
@@ -54092,6 +54146,19 @@ function buildBuilding(model, opts) {
 			if (cur < L - .01) out.push([cur, L]);
 			return out;
 		};
+		const under = basementUnder(model, f1);
+		/** splitByGaps のうち、地下に乗らない区間。axis = 壁の芯の側へ寄せる向きと量（m） */
+		const splitBase = (A, B, axis) => {
+			const runs = splitByGaps(A, B);
+			if (!under) return runs;
+			const mm = (p) => ({
+				x: (p.x + (axis?.x ?? 0)) / MM$1,
+				y: (p.z + (axis?.z ?? 0)) / MM$1
+			});
+			const off = runsOffBasement(mm(A), mm(B), under);
+			const L = A.distanceTo(B);
+			return runs.flatMap(([a, b]) => off.map(([c, d]) => [Math.max(a, c * MM$1), Math.min(b, d * .001 > L - 1e-6 ? L : d * MM$1)]).filter(([c, d]) => d - c > .021));
+		};
 		for (const w of f1.walls) {
 			if (!w.exterior) continue;
 			const A = V(w.a.x * MM$1, 0, w.a.y * MM$1);
@@ -54099,7 +54166,7 @@ function buildBuilding(model, opts) {
 			const L = A.distanceTo(B);
 			if (L < .05) continue;
 			const dir = new THREE.Vector3().subVectors(B, A).normalize();
-			const runs = splitByGaps(A, B);
+			const runs = splitBase(A, B);
 			if (isArcChord(w) && runs.length === 1 && runs[0][0] === 0 && runs[0][1] === L) {
 				buildArcChord(mb, w, A, B, w.thickness * MM$1 - .03, -.06, f1.elevation * MM$1 - .1, "ext.foundation", "ext.foundation", "ext.foundation", w.joinedA ? null : "ext.foundation", w.joinedB ? null : "ext.foundation");
 				continue;
@@ -54112,7 +54179,10 @@ function buildBuilding(model, opts) {
 				mb.box("ext.foundation", c, dir, a1 - a0, f1.elevation * MM$1 - .1 + .06, w.thickness * MM$1 - .03);
 			}
 		}
-		for (const j of diagonalJoints(f1.walls, true)) mb.cylinder("ext.foundation", V(j.p.x * MM$1, -.06, j.p.y * MM$1), (j.t * MM$1 - .03) / 2 - .001, f1.elevation * MM$1 - .1 + .06, 24, false);
+		for (const j of diagonalJoints(f1.walls, true)) {
+			if (under && overBasement(j.p, under.outline, under.half)) continue;
+			mb.cylinder("ext.foundation", V(j.p.x * MM$1, -.06, j.p.y * MM$1), (j.t * MM$1 - .03) / 2 - .001, f1.elevation * MM$1 - .1 + .06, 24, false);
+		}
 		const extT = Math.max(150, ...f1.walls.filter((w) => w.exterior).map((w) => w.thickness)) * MM$1;
 		for (const poly of f1.outline) {
 			const off = offsetPolygon(poly.map((p) => ({
@@ -54131,7 +54201,11 @@ function buildBuilding(model, opts) {
 				const A = V(a.x, 0, a.y);
 				const B = V(b.x, 0, b.y);
 				const dir = new THREE.Vector3().subVectors(B, A).normalize();
-				for (const [s0, s1] of splitByGaps(A, B)) {
+				const back = (inside ? 1 : -1) * (extT / 2 - .012) / (n.length() || 1);
+				for (const [s0, s1] of splitBase(A, B, {
+					x: n.x * back,
+					z: n.z * back
+				})) {
 					const p0 = A.clone().addScaledVector(dir, s0);
 					const p1 = A.clone().addScaledVector(dir, s1);
 					const pa = p0.clone().setY(-.05);
@@ -55475,8 +55549,62 @@ function buildOverhangSkirt(mb, model, f, w, fl, key) {
 		], c, V(ux, 0, uy), (s1 - s0) * MM$1, .255, w.thickness * MM$1);
 	}
 }
+/** 地下の壁・部屋の上（外形から 20mm まで）か。図面座標 mm。outline は地下の階の外形、half は地下の外壁の半分の厚み */
+function overBasement(p, outline, half) {
+	if (insideLoops$1(p, outline)) return true;
+	return outline.some((l) => l.some((a, i) => {
+		const b = l[(i + 1) % l.length];
+		const dx = b.x - a.x;
+		const dy = b.y - a.y;
+		const u = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+		return Math.hypot(a.x + dx * u - p.x, a.y + dy * u - p.y) < half + 20;
+	}));
+}
+/** 1 階のすぐ下の地下の外形と、地下の外壁の半分の厚み。地下が無ければ null。globalThis.__NO_BASE_OVER_BASEMENT = true で無いことにする（元の動き） */
+function basementUnder(model, f) {
+	if (f.level !== 1 || globalThis.__NO_BASE_OVER_BASEMENT) return null;
+	const b = model.floors.find((x) => x.level === 0);
+	const outline = b?.outline.filter((l) => l.length >= 3) ?? [];
+	return b && outline.length ? {
+		outline,
+		half: Math.max(150, ...b.walls.filter((w) => w.exterior).map((w) => w.thickness)) / 2
+	} : null;
+}
+/** 線分の、地下の上に乗らない区間（始点からの長さ mm）。両端は地下の側へ 20mm 延ばす（継ぎ目を空けない） */
+function runsOffBasement(a, b, under) {
+	const L = Math.hypot(b.x - a.x, b.y - a.y);
+	const n = Math.max(1, Math.ceil(L / 25));
+	const out = [];
+	let from = null;
+	for (let k = 0; k <= n; k++) {
+		const t = (k + .5) / n;
+		const off = k < n && !overBasement({
+			x: a.x + (b.x - a.x) * t,
+			y: a.y + (b.y - a.y) * t
+		}, under.outline, under.half);
+		if (off && from == null) from = L * k / n;
+		if (off || from == null) continue;
+		out.push([from < 1 ? 0 : from - 20, k === n ? L : L * k / n + 20]);
+		from = null;
+	}
+	return out;
+}
+/**
+* 地面まで下ろす壁（庭の壁・両側とも屋外の壁）の、地下に乗らない区間。地下に乗る所は、ほかの外壁と同じく地下の壁の天端で止める
+* （地面まで下ろすと、地下のコンクリートの壁と同じ平面で重なり、まだらな帯になる）。どこも乗らなければ undefined
+*/
+var groundRuns = /* @__PURE__ */ new WeakMap();
+function groundRunsOverBasement(model, f, w) {
+	const under = basementUnder(model, f);
+	if (!under) return void 0;
+	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+	const runs = runsOffBasement(w.a, w.b, under);
+	return runs.length === 1 && runs[0][0] === 0 && runs[0][1] === L ? void 0 : runs;
+}
 /** 上の階の外形の真下にあって上の階を受ける壁（塀にしない）。壁を作る直前に入れる。globalThis.__NO_CARRY_WALLS = true で元の動き（離れた壁はすべて塀） */
 var carryingWalls = /* @__PURE__ */ new WeakSet();
+/** 外壁の室内側の面を、隣の壁につながる端で短くする長さ（m） */
+var INNER_END_TRIM = .02;
 /** 壁の面の継ぎ目を重ねる長さ（m） */
 var SEAM_LAP = .0015;
 function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
@@ -55528,7 +55656,9 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 	const garageSide = f.level === 1 && !w.exterior && (isBuiltinGarage(rPlus) || isBuiltinGarage(rMinus));
 	const lowest = w.exterior ? 0 : Math.min(0, roomFloorOffsetMm(rPlus), roomFloorOffsetMm(rMinus));
 	const groundOut = groundOutdoorWall(f, w);
-	const bottom = groundOut ? -.05 : w.exterior && f.level === 1 ? bothOutdoor ? -.05 : fl - .1 : garageSide ? .03 : lowest < 0 ? fl + lowest * MM$1 - .01 : fl;
+	const toGround = groundOut || w.exterior && f.level === 1 && bothOutdoor;
+	const offBasement = toGround ? groundRuns.get(w) : void 0;
+	const bottom = toGround && !offBasement ? -.05 : w.exterior && f.level === 1 || offBasement ? fl - .1 : garageSide ? .03 : lowest < 0 ? fl + lowest * MM$1 - .01 : fl;
 	const annexTop = bothOutdoor ? Math.max(annexHeight(rPlus) ?? 0, annexHeight(rMinus) ?? 0) : 0;
 	const fence = f.elevation < 1500 && bothOutdoor && annexTop === 0 && w.balconyEdge !== "wall" && distToOutlineMm(f, w) > 900 && !carryingWalls.has(w);
 	const wallTopAuto0 = parapet ? Math.min(top, fl + 1.1) : guard === "half" ? fl + 1.1 : guard === "halfGlass" ? fl + .9 : annexTop > 0 ? annexTop : fence ? fenceTopM(fl, ops, top) : w.exterior || facesOutdoor || bothOutdoor && carryingWalls.has(w) ? top : fl + wallCeilingMm(f, w) * MM$1;
@@ -55538,6 +55668,7 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 	if (guard === "halfGlass") voidGlassOnTop(mb, A, B, fl + .9);
 	const jambKey = w.exterior ? spec.windows.interiorReveal === "plaster" ? "int.wall" : "int.trim" : spec.doors.frame === "casing" ? "int.trim" : "int.wall";
 	const oldSeams = !!globalThis.__NO_WALL_SEAMS;
+	const innerSide = !w.exterior || oldSeams || globalThis.__NO_INNER_END_TRIM ? 0 : kPlus !== extKey && kMinus === extKey ? 1 : kMinus !== extKey && kPlus === extKey ? -1 : 0;
 	const seg = (s0, s1, y0, y1, startCap, endCap, infill = false) => {
 		if (s1 - s0 < .005 || y1 - y0 < .005) return;
 		const base = A.clone().addScaledVector(dir, (s0 + s1) / 2).setY(y0);
@@ -55545,7 +55676,12 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 			start: infill && s0 > .005 ? SEAM_LAP : 0,
 			end: infill && s1 < L - .005 ? SEAM_LAP : 0,
 			bottom: y0 === bottom && f.elevation > 1500 ? SEAM_LAP : 0,
-			top: 0
+			top: 0,
+			...innerSide && s1 - s0 > .06 ? { trim: {
+				side: innerSide,
+				start: w.joinedA && s0 < .005 ? INNER_END_TRIM : 0,
+				end: w.joinedB && s1 > L - .005 ? INNER_END_TRIM : 0
+			} } : {}
 		};
 		mb.box([
 			kPlus,
@@ -55564,6 +55700,22 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 		const at = (sg, y) => c.clone().addScaledVector(side, sg).setY(y);
 		mb.quad(key, at(1, y0), at(-1, y0), at(-1, y1), at(1, y1), side.clone().normalize(), V(0, 1, 0));
 	};
+	for (const [a, b] of offBasement ?? []) {
+		if (b - a < 60 || fl - .1 <= 0) continue;
+		mb.box([
+			kPlus,
+			kMinus,
+			null,
+			null,
+			extKey,
+			extKey
+		], A.clone().addScaledVector(dir, (a + b) / 2 * MM$1).setY(-.05), dir, (b - a) * MM$1, fl - .1 + .05, t, {
+			start: 0,
+			end: 0,
+			bottom: 0,
+			top: SEAM_LAP
+		});
+	}
 	let cursor = 0;
 	const endKey = w.exterior || facesOutdoor ? extKey : jambKey;
 	const firstCap = w.joinedA ? null : endKey;
@@ -63012,12 +63164,26 @@ function buildTerrainLandscape(inp, mb, walls) {
 			const y1 = ry(as[k + 1]) + .006;
 			faceQuad(mb, "l.road", at(as[k], 0, y0), at(as[k + 1], 0, y1), at(as[k + 1], CURB + w, y1), at(as[k], CURB + w, y0), UP);
 		}
-		for (let k = 0; k + 1 < as.length; k++) {
-			if (as[k] < a0 - .01 || as[k + 1] > a1 + .01) continue;
-			const y0 = ry(as[k]);
-			const y1 = ry(as[k + 1]);
-			faceQuad(mb, "l.curb", at(as[k], 0, y0 + .12), at(as[k + 1], 0, y1 + .12), at(as[k + 1], CURB, y1 + .12), at(as[k], CURB, y0 + .12), UP);
-			faceQuad(mb, "l.curb", at(as[k], CURB, y0), at(as[k + 1], CURB, y1), at(as[k + 1], CURB, y1 + .12), at(as[k], CURB, y0 + .12), out);
+		const cuts = globalThis.__NO_CURB_CUT ? [] : (inp.steps?.rects ?? []).flatMap((r) => {
+			return (s === "top" ? min.y - r.z0 : s === "bottom" ? r.z1 - max.y : s === "left" ? min.x - r.x0 : r.x1 - max.x) > -.02 ? [horiz ? [r.x0, r.x1] : [r.z0, r.z1]] : [];
+		});
+		const FLUSH = .02;
+		const curbAt = (a) => cuts.some(([p, q]) => a > p && a < q) ? FLUSH : .12;
+		const cs = [...as.filter((a) => a > a0 - .01 && a < a1 + .01), ...cuts.flat().filter((a) => a > a0 && a < a1)].sort((p, q) => p - q);
+		for (let k = 0; k + 1 < cs.length; k++) {
+			if (cs[k + 1] - cs[k] < 1e-4) continue;
+			const y0 = ry(cs[k]);
+			const y1 = ry(cs[k + 1]);
+			const h = curbAt((cs[k] + cs[k + 1]) / 2);
+			faceQuad(mb, "l.curb", at(cs[k], 0, y0 + h), at(cs[k + 1], 0, y1 + h), at(cs[k + 1], CURB, y1 + h), at(cs[k], CURB, y0 + h), UP);
+			faceQuad(mb, "l.curb", at(cs[k], CURB, y0), at(cs[k + 1], CURB, y1), at(cs[k + 1], CURB, y1 + h), at(cs[k], CURB, y0 + h), out);
+		}
+		for (const a of new Set(cuts.flat())) {
+			if (a <= a0 || a >= a1) continue;
+			const [l, r] = [curbAt(a - .005), curbAt(a + .005)];
+			if (l === r) continue;
+			const y = ry(a);
+			faceQuad(mb, "l.curb", at(a, 0, y + FLUSH), at(a, CURB, y + FLUSH), at(a, CURB, y + .12), at(a, 0, y + .12), (horiz ? V(1, 0, 0) : V(0, 0, 1)).multiplyScalar(l > r ? 1 : -1));
 		}
 	}
 	/**
@@ -64414,8 +64580,13 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 				Math.min(p0.z, p1.z),
 				Math.max(p0.z, p1.z)
 			];
-			const onSteps = (meta.steps ?? []).reduce((t, s) => {
-				const r = rectOfPts(s.poly.map((q) => V(q.x, 0, q.z)));
+			const landings = terrain && !sw.__NO_PARK_CLEAR_STEPS ? (meta.stepPlan?.feet ?? []).map((q) => mmRect(q.landing)).map((r) => ({
+				x0: r.x0 - .1,
+				x1: r.x1 + .1,
+				z0: r.z0 - .1,
+				z1: r.z1 + .1
+			})) : [];
+			const onSteps = [...(meta.steps ?? []).map((s) => rectOfPts(s.poly.map((q) => V(q.x, 0, q.z)))), ...landings].reduce((t, r) => {
 				const ox = Math.min(x1, r.x1) - Math.max(x0, r.x0);
 				const oz = Math.min(z1, r.z1) - Math.max(z0, r.z0);
 				return t + (ox > .05 && oz > .05 ? Math.min(ox, oz) + .5 : 0);
@@ -65905,7 +66076,8 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 						r: mmRect(q.landing),
 						y: q.y / 1e3
 					})),
-					under: (x, z) => steps.some((s) => inPoly(x, z, s.poly))
+					under: (x, z) => steps.some((s) => inPoly(x, z, s.poly)),
+					rects: steps.map((s) => rectOfPts(s.poly.map((q) => V(q.x, 0, q.z))))
 				},
 				approachY: fromSteps?.y ?? 0
 			} : {},

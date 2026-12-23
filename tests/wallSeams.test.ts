@@ -31,13 +31,15 @@ const covered = (ts: T[], x: number, y: number) =>
     return c.every((v) => v >= -1e-9) || c.every((v) => v <= 1e-9);
   });
 
-const g = globalThis as { __NO_WALL_SEAMS?: boolean; __NO_SLEEVE_ROOT?: boolean; __NO_SOFFIT_INSET?: boolean; __NO_TILT_RISE?: boolean; __NO_OVERHANG_SKIRT?: boolean };
+const g = globalThis as { __NO_WALL_SEAMS?: boolean; __NO_SLEEVE_ROOT?: boolean; __NO_SOFFIT_INSET?: boolean; __NO_TILT_RISE?: boolean; __NO_OVERHANG_SKIRT?: boolean; __NO_INNER_END_TRIM?: boolean; __NO_BASE_OVER_BASEMENT?: boolean };
 afterEach(() => {
   delete g.__NO_WALL_SEAMS;
   delete g.__NO_SLEEVE_ROOT;
   delete g.__NO_SOFFIT_INSET;
   delete g.__NO_TILT_RISE;
   delete g.__NO_OVERHANG_SKIRT;
+  delete g.__NO_INNER_END_TRIM;
+  delete g.__NO_BASE_OVER_BASEMENT;
 });
 
 const box: Vec2[] = [P(0, 0), P(7280, 0), P(7280, 5460), P(0, 5460)];
@@ -151,5 +153,52 @@ describe('斜めに建つ L 字の家の、軒下の立ち上がり', () => {
     expect(proud(now)).toBeCloseTo(-0.08, 3);
     g.__NO_TILT_RISE = true;
     expect(proud(local())).toBeLessThan(-0.1);
+  });
+});
+
+describe('外壁の角', () => {
+  it('室内の仕上げの面は、隣の外壁の外の面まで届かない（角に点が出ない）', () => {
+    const inner = () => {
+      const xs = trisOf(buildBuilding(modelOf([floor(1, boxWalls(1), box), floor(2, boxWalls(2), box)]), { exterior: EXTERIOR_STYLES[0] }).mb)
+        .filter((t) => t.key.startsWith('int.wall') && t.p.every((q) => Math.abs(q[2] - 0.08) < 1e-6))
+        .flatMap((t) => t.p.map((q) => q[0]));
+      return [Math.min(...xs), Math.max(...xs)];
+    };
+    const [a, b] = inner();
+    expect(a).toBeCloseTo(-0.06, 4);
+    expect(b).toBeCloseTo(7.34, 4);
+    g.__NO_INNER_END_TRIM = true;
+    expect(inner()[0]).toBeCloseTo(-0.08, 4);
+  });
+});
+
+describe('地下の壁の上に乗る 1 階の壁・基礎', () => {
+  /** 2 つの素材が、東の庭の壁の外の面で重なっているか */
+  const area = (keyA: string, keyB: string) => {
+    // 地下は、庭の囲い（1 階の外形の外・両側とも屋外の外壁）の下まで広がる
+    const wide = [P(0, 0), P(9280, 0), P(9280, 5460), P(0, 5460)];
+    const under = [wall('BN', P(-80, 0), P(9360, 0), { outsideSign: -1 }), wall('BE', P(9280, -80), P(9280, 5540), { outsideSign: -1 }), wall('BS', P(9360, 5460), P(-80, 5460), { outsideSign: -1 }), wall('BW', P(0, 5540), P(0, -80), { outsideSign: -1 })];
+    const yard = [wall('Y1', P(9280, -80), P(9280, 5540), { outsideSign: -1 }), wall('Y2', P(7360, 0), P(9360, 0), { outsideSign: -1 })];
+    const m = modelOf([{ ...floor(0, under, wide), elevation: -2400 }, floor(1, [...boxWalls(1), ...yard], box)]);
+    const ts = trisOf(buildBuilding(m, { exterior: EXTERIOR_STYLES[0] }).mb);
+    // 東の庭の壁の外の面（x = 9.36）で、地面の際（y = 0.1）の高さを覆う面
+    const at = (key: string, x: number) => ts.some((t) => t.key === key && t.p.every((q) => Math.abs(q[0] - x) < 1e-3) && Math.min(...t.p.map((q) => q[1])) < 0.1 && Math.max(...t.p.map((q) => q[1])) > 0.1 && Math.max(...t.p.map((q) => q[2])) > 3);
+    return at(keyA, 9.36) && at(keyB, 9.36);
+  };
+  it('庭の壁は地下の壁の天端で止め、地下のコンクリートと同じ面で重ねない', () => {
+    expect(area('ext.basement', 'ext.basement')).toBe(true);
+    expect(area('ext.basement', 'ext.wall')).toBe(false);
+    g.__NO_BASE_OVER_BASEMENT = true;
+    expect(area('ext.basement', 'ext.wall')).toBe(true);
+  });
+  it('地下の壁の上には、1 階の基礎の帯を作らない。地下の無い所には作る', () => {
+    const band = (basement: boolean) => {
+      const fl0 = { ...floor(0, boxWalls(0), box), elevation: -2400 };
+      return trisOf(buildBuilding(modelOf([...(basement ? [fl0] : []), floor(1, boxWalls(1), box)]), { exterior: EXTERIOR_STYLES[0] }).mb).filter((t) => t.key === 'ext.foundation').length;
+    };
+    expect(band(true)).toBe(0);
+    expect(band(false)).toBeGreaterThan(0);
+    g.__NO_BASE_OVER_BASEMENT = true;
+    expect(band(true)).toBeGreaterThan(0);
   });
 });

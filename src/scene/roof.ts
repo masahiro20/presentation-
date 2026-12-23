@@ -459,11 +459,36 @@ export function roofMasses(model: BuildingModel, style: ExteriorStyle, typeOverr
   return out;
 }
 
+/** 選んでいる屋根: 階と目印の点。手で描いた屋根・図面から読んだ屋根は、その手直しの id も持つ */
+export interface RoofPick {
+  level: number;
+  at: Vec2;
+  id?: string;
+}
+/** 塊 → 選んでいる屋根の控え */
+export const roofPickOf = (ms: RoofMass): RoofPick => ({ level: ms.level, at: { ...ms.center }, ...(ms.manual && ms.patch ? { id: ms.patch.id } : {}) });
+/**
+ * 選んでいる屋根の塊。描いた屋根は id で引く: 点だけで引くと、図面から読んだ屋根に重ねて足した屋根が下の屋根に化けたり、
+ * 角を動かして目印の点が格子の升目から外れると「選んでいない」扱いになって Delete が効かない。
+ * globalThis.__NO_ROOF_PICK_ID = true で元の動き（点だけで引く）
+ */
+export function pickedRoofMass(masses: RoofMass[], sel: RoofPick | null): RoofMass | null {
+  if (!sel) return null;
+  const on = masses.filter((x) => x.level === sel.level);
+  if (sel.id && !(globalThis as { __NO_ROOF_PICK_ID?: boolean }).__NO_ROOF_PICK_ID) {
+    const own = on.filter((x) => x.manual && x.patch?.id === sel.id);
+    if (own.length) return roofMassAt(own, sel.at, 0) ?? own[0];
+  }
+  return roofMassAt(on, sel.at, 0);
+}
+
 /** 点（図面座標 mm）の下にある屋根の塊。軒の出のぶん外側（marginMm）まで当たりにする。上の階の屋根を優先 */
 export function roofMassAt(masses: RoofMass[], p: Vec2, marginMm = 700): RoofMass | null {
   const inRect = (r: Rect, m: number) => p.x >= r.minX - m && p.x <= r.maxX + m && p.y >= r.minY - m && p.y <= r.maxY + m;
   // 上の階を優先。同じ階では足した屋根（自動の塊の上に重ねて足したもの）を優先
-  const sorted = masses.slice().sort((a, b) => b.level - a.level || (b.manual ? 1 : 0) - (a.manual ? 1 : 0));
+  // 足した屋根どうしが重なるときは、あとから足したほう（方眼でも上に描いてある）
+  const late = !(globalThis as { __NO_ROOF_PICK_ID?: boolean }).__NO_ROOF_PICK_ID;
+  const sorted = masses.slice().sort((a, b) => b.level - a.level || (b.manual ? 1 : 0) - (a.manual ? 1 : 0) || (late && a.manual && b.manual ? masses.indexOf(b) - masses.indexOf(a) : 0));
   for (const m of [0, marginMm]) for (const ms of sorted) if (ms.rects.some((r) => inRect(r, m))) return ms;
   return null;
 }

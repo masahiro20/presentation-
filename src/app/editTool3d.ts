@@ -17,7 +17,7 @@ import { leafOf } from '../core/doorLeaf';
 import { OPENING_LABEL, OPENING_DEFAULT, OPENING_KINDS, WINDOW_SHAPES, applyWindowShape, applyOpeningKind, setInteriorWindow, setOpeningWidth, flipHinge, flipSwing, openingSummary, openingLabel, setExteriorDoorRole, DOOR_LEAF_CHOICES, setDoorLeaf, isSlidingWindow, clampToWall } from '../core/openings';
 import { effectiveOpening, resolveSpec } from '../styles/spec';
 import { doorFinishControls } from './doorFinishPanel';
-import { roofMasses, roofMassAt, patchLoop, type RoofMass } from '../scene/roof';
+import { roofMasses, roofMassAt, roofPickOf, patchLoop, pickedRoofMass, type RoofMass, type RoofPick } from '../scene/roof';
 import { SASH_MIN_CHECK, SASH_QUICK_WIDTHS, isStandardSashWidth, nearestSashWidth, sashWidthLabel } from '../core/sash';
 import { wallTopOf } from '../scene/building';
 import { exteriorById } from '../styles/presets';
@@ -46,7 +46,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
   let stairRot: (StairRef & { linked: StairRef[]; a0: number; q: number }) | null = null;
   let ceilH = 3500;
   /** 屋根: 選んだ塊（階と、その塊の中の点） */
-  let roofSel: { level: number; at: { x: number; y: number } } | null = null;
+  let roofSel: RoofPick | null = null;
   /** 壁を足す（床を 2 回クリック）: 道具を開いている間の状態と、1 点目（図面座標 mm） */
   let wallDraw: { on: boolean; level: number | null; a: { x: number; y: number } | null } = { on: false, level: null, a: null };
   /** 屋根を足す（床を 2 回クリックして四角）: 1 つ目の角（図面座標 mm） */
@@ -623,7 +623,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     const m = model();
     return m ? roofMasses(m, exteriorById(state.design.exteriorId), state.design.roofOverride) : [];
   };
-  const selectedMass = (): RoofMass | null => (roofSel ? roofMassAt(masses().filter((x) => x.level === roofSel!.level), roofSel.at, 0) : null);
+  const selectedMass = (): RoofMass | null => pickedRoofMass(masses(), roofSel);
   /** 選んだ屋根の塊の範囲に橙の枠（軒の高さ） */
   const showRoofSel = () => {
     const ms = selectedMass();
@@ -788,13 +788,13 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     }
     const p: RoofPatch = { id: `R${f.level}-${Date.now().toString(36)}`, level: f.level, at: { x: (rect.minX + rect.maxX) / 2, y: (rect.minY + rect.maxY) / 2 }, rect };
     (m.roofPatches ??= []).push(p);
-    roofSel = { level: f.level, at: { ...p.at } };
+    roofSel = { level: f.level, at: { ...p.at }, id: p.id };
     toast(`${floorName(f.level)}に屋根を足しました（${((rect.maxX - rect.minX) / 1000).toFixed(1)} × ${((rect.maxY - rect.minY) / 1000).toFixed(1)} m）。右で掛け方・向き・勾配・高さを直せます`, 'ok', 3500);
     return true;
   };
   const selectMassAt = (p: { x: number; y: number }): RoofMass | null => {
     const ms = roofMassAt(masses(), p, 900);
-    roofSel = ms ? { level: ms.level, at: ms.center } : null;
+    roofSel = ms ? roofPickOf(ms) : null;
     return ms;
   };
   /** 選んだ塊の手直し（無ければ作る）に fn を当て、空になったら消す */

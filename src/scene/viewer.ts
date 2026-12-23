@@ -9,6 +9,7 @@ import { PivotMark } from './pivotMark';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { captureScale } from './captureScale';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -4471,13 +4472,17 @@ export class Viewer {
     return beginPlanarMirror(this.renderer, this.scene, this.camera, this.groups.furniture, hidden, { w: width, h: height });
   }
 
-  /** 指定解像度で書き出し（高品質） */
-  async capture(width: number, height: number, mime = 'image/jpeg', q = 0.92): Promise<string> {
+  /** 指定解像度で書き出し（高品質）。asIs = 呼ぶ側がすでに大きく描いて縮める（studio.ts）ので、そのままの大きさで描く */
+  async capture(width: number, height: number, mime = 'image/jpeg', q = 0.92, asIs = false): Promise<string> {
     const prev = { w: this.container.clientWidth, h: this.container.clientHeight, pr: this.renderer.getPixelRatio() };
+    // 大きく描いて縮める（影・陰影の点々を均す。captureScale.ts）
+    const scale = asIs ? 1 : captureScale(width, height, this.renderer.capabilities.maxTextureSize);
+    const W = Math.round(width * scale);
+    const H = Math.round(height * scale);
     this.renderer.setPixelRatio(1);
-    this.renderer.setSize(width, height, false);
+    this.renderer.setSize(W, H, false);
     this.composer.setPixelRatio(1);
-    this.composer.setSize(width, height);
+    this.composer.setSize(W, H);
     this.camera.aspect = width / height;
     const fovPrev = this.camera.fov;
     const shiftPrev = this.camera.shiftY;
@@ -4494,13 +4499,22 @@ export class Viewer {
     this.selGroup.visible = false;
     this.handleGroup.visible = false;
     // 鏡が写るカットだけ、鏡に映る部屋をもう 1 回描いて貼る（planarMirror.ts。画面を動かすときは描かない）
-    const mirror = this.cut ? null : this.mirrorReflection(width, height);
+    const mirror = this.cut ? null : this.mirrorReflection(W, H);
     try {
       this.renderFrame(true);
     } finally {
       endPlanarMirror(mirror);
     }
-    const url = this.renderer.domElement.toDataURL(mime, q);
+    let out = this.renderer.domElement;
+    if (scale > 1) {
+      out = document.createElement('canvas');
+      out.width = width;
+      out.height = height;
+      const g = out.getContext('2d')!;
+      g.imageSmoothingQuality = 'high';
+      g.drawImage(this.renderer.domElement, 0, 0, width, height);
+    }
+    const url = out.toDataURL(mime, q);
     this.selGroup.visible = selVis;
     this.handleGroup.visible = selVis;
     this.quality = qPrev;

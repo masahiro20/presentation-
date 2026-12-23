@@ -597,6 +597,7 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       ),
     );
   // 骨組みから作った帯は、同じ位置を通る細い線（戸の下枠・見切り）とつなげない（つなげると戸の所まで壁になる）
+  let fillDrawn = false;
   const lines = groupLines.map((ls) =>
     O.fillWalls ? [...mergeCollinear(ls.filter((l) => l.fill)), ...mergeCollinear(ls.filter((l) => !l.fill))].sort((a, b) => a.o - b.o || a.t0 - b.t0) : mergeCollinear(ls),
   );
@@ -643,7 +644,7 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
     // 壁は線で描き、造作・家具だけを塗りで描く図面（ご契約後の平面詳細図: 靴箱・カウンターの灰色の塗りが十数本）は「塗りの壁」ではない。
     // 塗りの壁の図面は、40cm 以上の塗りの辺が 63〜268 本・塗りの輪郭が太線の 3 割以上ある（手元の 12 邸）。
     // 平面詳細図は 8〜17 本・1 割前後（岡﨑様邸・中田様邸）で、ここを塗りの壁と判断すると線の壁がすべて候補から外れて階が読めなかった
-    const fillDrawn = !!O.fillWalls || (fillPairLen > 8000 && (fillLong >= 25 || fillLen >= strokeHeavyLen * 0.5));
+    fillDrawn = !!O.fillWalls || (fillPairLen > 8000 && (fillLong >= 25 || fillLen >= strokeHeavyLen * 0.5));
     if ((globalThis as { __DBG_PLANS?: boolean }).__DBG_PLANS) console.log('fillPairLen', Math.round(fillPairLen), 'fillLong', fillLong, 'fillLenM', Math.round(fillLen / 1000), 'strokeHeavyLenM', Math.round(strokeHeavyLen / 1000), 'fillDrawn', fillDrawn);
     if (fillDrawn) for (const ls of lines) for (const l of ls) l.eligible = l.fill;
   }
@@ -1026,8 +1027,20 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
 
   // ---- 開き戸（円弧記号）を先に確定 ----
   const openings: DetectedOpening[] = [];
+  // 塗りの壁の上の白抜き（戸・窓の所）を除いた壁の区間。戸の向きと、戸の入る切れ目を見るときに使う
+  const solidOf = new Map<Axis, [number, number][]>();
+  const solids = (ax: Axis): [number, number][] => {
+    let v = solidOf.get(ax);
+    if (!v) {
+      const cut = masks.flatMap((poly) => maskSpans(poly, groups[ax.g], ax.o, ax.d).filter((q) => q.cover >= 0.5).map((q) => [q.t0, q.t1] as [number, number]));
+      v = ax.pieces.flatMap((p) => subtractIntervals([p.t0, p.t1], cut));
+      solidOf.set(ax, v);
+    }
+    return v;
+  };
   // 壁の帯がはっきりしている図面（骨組みから読んだ壁）では、戸は必ず壁の切れ目にある: 吊元 c から弧の端 e までのうち、壁の中を通る割合
-  const inWall = O.fillWalls
+  // 壁を塗りで描いた図面も同じ（元の動きに戻す切り替え: globalThis.__NO_FILL_DOOR_SIDE）
+  const inWall = O.fillWalls || (fillDrawn && !(globalThis as { __NO_FILL_DOOR_SIDE?: boolean }).__NO_FILL_DOOR_SIDE)
     ? (c: Vec2, e: Vec2): number => {
         const L = Math.hypot(e.x - c.x, e.y - c.y) || 1;
         let best = 0;
@@ -1039,7 +1052,7 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
           const tc = c.x * grp.u.x + c.y * grp.u.y;
           const te = e.x * grp.u.x + e.y * grp.u.y;
           const [a, b] = [Math.min(tc, te), Math.max(tc, te)];
-          best = Math.max(best, intervalsLength(ax.pieces.map((p) => [Math.max(a, p.t0), Math.min(b, p.t1)] as [number, number]).filter(([x, y]) => y > x)) / L);
+          best = Math.max(best, intervalsLength(solids(ax).map((p) => [Math.max(a, p[0]), Math.min(b, p[1])] as [number, number]).filter(([x, y]) => y > x)) / L);
         }
         return best;
       }
@@ -1052,6 +1065,19 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       return all.some(([t0, t1]) => dr.t0 < t1 + 600 && dr.t1 > t0 - 600);
     };
     let ax = axes.find((a) => a.g === dr.g && Math.abs(a.o - dr.o) <= a.d / 2 + (O.fillWalls ? 70 : 15) && span(a));
+    // 吊元は壁の芯ではなく面の側に描かれる。厚い壁・半分ずつ塗った壁では芯から 10cm 以上離れるので、
+    // 戸の幅がまるごと切れ目に入る壁（切れ目の端が戸の端から 9cm まで）があれば、その壁の戸とする
+    if (!(globalThis as { __NO_DOOR_IN_GAP?: boolean }).__NO_DOOR_IN_GAP) {
+      const fits = (a: Axis) => {
+        const end = (t: number, side: 1 | -1) => solids(a).some((p) => Math.abs((side > 0 ? p[0] : p[1]) - t) <= 90 && p[1] - p[0] >= 100);
+        const over = solids(a).reduce((n, p) => n + Math.max(0, Math.min(p[1], dr.t1) - Math.max(p[0], dr.t0)), 0);
+        return over < (dr.t1 - dr.t0) * 0.15 && (end(dr.t0, -1) || end(dr.t1, 1));
+      };
+      if (!ax || !fits(ax)) {
+        const near = axes.filter((a) => a.g === dr.g && Math.abs(a.o - dr.o) <= 200 && fits(a)).sort((a, b) => Math.abs(a.o - dr.o) - Math.abs(b.o - dr.o));
+        if (near.length) ax = near[0];
+      }
+    }
     if (!ax) {
       ax = { g: dr.g, o: dr.o, d: minPeak, pieces: [], openings: [] };
       axes.push(ax);

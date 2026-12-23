@@ -51,7 +51,7 @@ export interface StudyState {
   /** 測定点 */
   points: MeasurePoint[];
   ui: StudyUI;
-  show: { aerial: boolean; neighbors: boolean; terrain: boolean; sunPath: boolean; site: boolean; points: boolean; /** 実写 3D で消した所に航空写真をかぶせる */ eraseCover: boolean; /** 想定の街並み（見た目だけ。影の計算には入れない） */ town: boolean };
+  show: { aerial: boolean; neighbors: boolean; terrain: boolean; sunPath: boolean; site: boolean; points: boolean; /** 実写 3D で消した所に航空写真をかぶせる */ eraseCover: boolean; /** 想定の街並み（見た目だけ。影の計算には入れない） */ town: boolean; /** 想定の街並みの電柱・電線 */ wires: boolean };
   /** 周辺環境の取得状況。plateau は PLATEAU を使ったときの出典（使ったデータセット・索引の生成日時。開示・保存に使う。使っていなければ無し） */
   env: { loaded: boolean; loading: boolean; error: string | null; attribution: string; plateau?: PlateauEnvInfo };
   /** 解析結果（レポート用） */
@@ -91,7 +91,7 @@ export const study: StudyState = {
   placement: { ...DEFAULT_PLACEMENT },
   points: [],
   ui: { year: new Date().getFullYear(), month: 12, day: 22, hour: 10, playing: false, speed: 1 },
-  show: { aerial: true, neighbors: true, terrain: true, sunPath: true, site: true, points: true, eraseCover: true, town: true },
+  show: { aerial: true, neighbors: true, terrain: true, sunPath: true, site: true, points: true, eraseCover: true, town: true, wires: true },
   env: { loaded: false, loading: false, error: null, attribution: '' },
   results: { images: [] },
 };

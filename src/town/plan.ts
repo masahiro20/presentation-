@@ -5,7 +5,9 @@ import { balancePhoto, findTrees, readPhoto, roofTone, type PhotoRead } from './
 import { buildRoadField, roadDist, type RoadField } from './roadField';
 import { houseIndex, planStreet, siteGap, type StreetPlan } from './street';
 import { inRing, ringSigned } from './geom';
-import type { EN, TownInput } from './types';
+import { inStalls, lotMarks, lotSteps, type LotPlan } from './lots';
+import { segDist } from './geom';
+import type { EN, Photo, TownInput } from './types';
 
 export interface TownTree {
   e: number;
@@ -22,13 +24,45 @@ export interface TownPlan {
   field: RoadField | null;
   photo: PhotoRead | null;
   street: StreetPlan;
+  /** 道と家の間の地面: 種類・駐車場の区画・横断歩道（場所は写真から）。addLots で足す */
+  lots: LotPlan | null;
+  /** 色かぶりを直した写真 */
+  balanced: Photo | null;
   /** 木（位置と大きさは写真から。高さは推測） */
   trees: TownTree[];
   /** 出どころごとの数（画面の説明・点検に使う） */
-  summary: { buildings: number; roofFromPhoto: number; roofColorFromPhoto: number; treesFromPhoto: number; roadsMeasured: number; assumedParts: number };
+  summary: { buildings: number; roofFromPhoto: number; roofColorFromPhoto: number; treesFromPhoto: number; stallsFromPhoto: number; crossingsFromPhoto: number; roadsMeasured: number; assumedParts: number };
 }
 
-export function planTown(raw: TownInput): TownPlan {
+/** 割り付けの後で、写真から地面の一式を読む（時間がかかるので段に分けてある。画面では段の間に 1 回ずつ、操作を通す） */
+export function* addLotSteps(plan: TownPlan, i: TownInput): Generator<void, TownPlan> {
+  if (!plan.balanced || !plan.photo) return plan;
+  const lots = yield* lotSteps({ photo: plan.balanced, read: plan.photo, field: plan.field, rings: i.buildings.map((b) => b.ring), site: i.site, house: i.house, radius: i.radius, light: i.light });
+  plan.lots = lots;
+  const s = plan.street;
+  // 写真で区画と分かった所には、想定の塀・駐車場・植え込みを重ねない
+  const free = (q: EN) => !inStalls(lots.rows, q, 0.4);
+  s.boxes = s.boxes.filter((b) => free(b.c));
+  s.cars = s.cars.filter((c) => free(c.c));
+  s.shrubs = s.shrubs.filter(free);
+  s.hedges = s.hedges.filter((h) => free(h.a) && free(h.b));
+  plan.trees = plan.trees.filter((t) => free(t));
+  // 横断歩道の上の中央線と、その近くの決まりからの停止線は引き直す
+  s.marks = s.marks.filter((m) => lots.crossings.every((c) => segDist(c.c, m.a, m.b) > (m.w > 0.3 ? 9 : c.depth / 2 + 3)));
+  s.marks.push(...lotMarks(lots.rows, lots.crossings));
+  plan.summary.stallsFromPhoto = lots.rows.reduce((a, r) => a + r.count, 0);
+  plan.summary.crossingsFromPhoto = lots.crossings.length;
+  plan.summary.treesFromPhoto = plan.trees.length;
+  return plan;
+}
+
+export function addLots(plan: TownPlan, i: TownInput): TownPlan {
+  const g = addLotSteps(plan, i);
+  while (!g.next().done);
+  return plan;
+}
+
+export function planTown(raw: TownInput, withLots = true): TownPlan {
   const i = raw.photo ? { ...raw, photo: balancePhoto(raw.photo, raw.roads.map((r) => r.pts)) } : raw;
   const field = i.roads.length ? buildRoadField(i.roads, i.edges, i.radius, i.light ? 0.5 : 0.36) : null;
   const photo = i.photo ? readPhoto(i.photo, i.buildings.map((b) => b.ring)) : null;
@@ -85,20 +119,25 @@ export function planTown(raw: TownInput): TownPlan {
     }
   }
   const boxes = houses.reduce((a, h) => a + h.boxes.length, 0) + street.boxes.length;
-  return {
+  const plan: TownPlan = {
     houses,
     field,
     photo,
     street,
+    lots: null,
+    balanced: i.photo,
     trees,
     summary: {
       buildings: houses.length,
       roofFromPhoto: houses.filter((h) => h.prov.roofKind === 'photo').length,
       roofColorFromPhoto: houses.filter((h) => h.prov.roofColor === 'photo').length,
       treesFromPhoto: trees.length,
+      stallsFromPhoto: 0,
+      crossingsFromPhoto: 0,
       roadsMeasured: field ? field.roads.filter((r) => r.measured).length : 0,
       assumedParts: boxes + street.poles.length + street.wires.length + street.hedges.length + street.shrubs.length + street.cars.length,
     },
   };
+  return withLots ? addLots(plan, i) : plan;
 }
 export { centroid };

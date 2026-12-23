@@ -188,7 +188,7 @@ export function groundMaterial(t: GroundTextures, far: THREE.Color): THREE.MeshS
   return patterned(
     { color: '#ffffff', roughness: 0.95 },
     {
-      key: 'town-ground-4',
+      key: 'town-ground-5',
       uniforms: {
         uField: { value: t.field },
         uGround: { value: t.ground },
@@ -203,9 +203,10 @@ export function groundMaterial(t: GroundTextures, far: THREE.Color): THREE.MeshS
       color: `
         vec2 en=vec2(vGw.x,-vGw.z); vec2 fuv=en/(2.0*uHalf)+0.5; float inF=step(abs(fuv.x-0.5),0.4985)*step(abs(fuv.y-0.5),0.4985);
         vec4 F=texture2D(uField,fuv); float d=mix(-6.0,F.r,inF); float walk=F.g*inF; float site=mix(6.0,F.b,inF); float lines=F.a*inF;
-        vec2 guv=(en-uPhoto.xy)/uPhoto.zw; /* 近くでは、ぼけた写真の斑を出さず、まわりの平均の色にして細かい質感に任せる */
-        float aa0=max(length(vec2(dFdx(en.x),dFdy(en.x))),length(vec2(dFdx(en.y),dFdy(en.y)))); float nb=1.0-smoothstep(0.03,0.22,aa0);
-        vec4 G=mix(textureLod(uGround,clamp(guv,0.002,0.998),0.0),textureLod(uGround,clamp(guv,0.002,0.998),4.2),nb*0.85); vec3 base=G.rgb;
+        /* 種類の地図。ます目の角が出ないよう、境をわずかに揺らす */
+        vec2 wob=vec2(tNoise(en*0.9+3.0),tNoise(en*0.9+41.0))+0.5*vec2(tNoise(en*3.7+9.0),tNoise(en*3.7+77.0))-0.75;
+        vec2 guv=(en+wob*0.9-uPhoto.xy)/uPhoto.zw;
+        vec4 G=texture2D(uGround,clamp(guv,0.002,0.998)); vec3 base=G.rgb;
         /* 写真の外は、写真の平均の色へなじませる */
         vec2 qf=abs(guv-0.5); float outP=smoothstep(0.47,0.498,max(qf.x,qf.y)); base=mix(base,farTown(vGw.xz,uFar),outP); G.a*=1.0-outP;
         float aa=max(length(vec2(dFdx(en.x),dFdy(en.x))),length(vec2(dFdx(en.y),dFdy(en.y))))+1e-4;
@@ -217,10 +218,12 @@ export function groundMaterial(t: GroundTextures, far: THREE.Color): THREE.MeshS
         vec3 c=base*(0.9+0.2*med);
         float speck=mix(0.5,fine,near);
         vec3 pave=c*(0.88+0.24*speck);
-        vec3 dirt=c*(0.74+0.34*speck+0.18*tNoise(en*9.0));
+        /* 砂利・土: 小石の粒と、ところどころの草 */
+        float stone=mix(0.5,tNoise(en*19.0)*0.5+tNoise(en*41.0)*0.5,mid); vec3 dirt=c*(0.72+0.22*speck+0.34*stone);
+        float weed=smoothstep(0.60,0.74,tNoise(en*0.55+19.0)*0.7+tNoise(en*2.6)*0.3);
         float blade=mix(0.5,tNoise(vec2(en.x*57.0+en.y*21.0,en.y*63.0-en.x*17.0))*0.6+tNoise(en*22.0)*0.4,mid);
         vec3 turf=mix(c,vec3(0.105,0.15,0.05),0.45)*(0.55+0.9*blade);
-        c=mix(pave,dirt,soil); c=mix(c,turf,grass);
+        c=mix(pave,mix(dirt,turf,weed*0.6),soil); c=mix(c,turf,grass);
         tH=(fine*0.004*(1.0-grass)+blade*0.03*grass+soil*tNoise(en*14.0)*0.01)*near;
         /* --- 仮の敷地: 静かな整地 --- */
         float inS=smoothstep(0.02,-0.02,site); vec3 lot=vec3(0.50,0.46,0.39)*(0.93+0.1*med)*(0.93+0.14*speck); c=mix(c,lot,inS);
@@ -228,7 +231,7 @@ export function groundMaterial(t: GroundTextures, far: THREE.Color): THREE.MeshS
         float rd=smoothstep(-ad,ad,d);
         if(rd>0.0){
           float lum=dot(base,vec3(0.3,0.59,0.11));
-          vec3 asp=mix(vec3(0.185,0.186,0.188),vec3(lum),0.34)*(0.86+0.3*big);
+          vec3 asp=mix(vec3(0.185,0.186,0.188),vec3(lum),0.34)*(0.92+0.17*big);
           float patchN=smoothstep(0.60,0.64,tNoise(en*0.17+11.0)); asp*=1.0-0.13*patchN;
           float crack=1.0-smoothstep(0.0,0.02+aa*0.6,abs(tFbm(en*0.62+2.0)-0.5)*0.42); asp*=1.0-0.09*crack*mid*(1.0-patchN);
           float gr=mix(0.5,tNoise(en*88.0)*0.55+tNoise(en*170.0)*0.45,near); asp*=0.8+0.4*gr; tH=mix(tH,gr*0.004*near,rd);
@@ -257,6 +260,22 @@ export function groundMaterial(t: GroundTextures, far: THREE.Color): THREE.MeshS
         diffuseColor.rgb=c;`,
     },
   );
+}
+
+/** 電線: 画面での太さは 1 画素より細くできないので、実際の太さが 1 画素に足りない分を薄さで表す（遠くの線が黒い網にならない） */
+export function wireMaterial(thick: boolean): { material: THREE.LineBasicMaterial; height: { value: number } } {
+  const height = { value: 900 };
+  const m = new THREE.LineBasicMaterial({ color: thick ? '#34363a' : '#46494d', transparent: true, depthWrite: false });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uH = height;
+    sh.uniforms.uDia = { value: thick ? 0.034 : 0.02 };
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aFade; uniform float uH,uDia; varying float vA;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvA=aFade*clamp(uDia*projectionMatrix[1][1]*uH*0.5/max(gl_Position.w,0.1),0.0,0.85);');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vA;').replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.a*=vA;');
+  };
+  m.customProgramCacheKey = () => 'town-wire-2';
+  return { material: m, height };
 }
 
 /** 影の地図に描く材料: 敷地と計画の家へ届く影は落とさない（推測の物の影で、日当たりを誤解させないため） */

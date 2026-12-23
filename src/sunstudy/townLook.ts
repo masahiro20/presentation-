@@ -9,17 +9,18 @@
 import * as THREE from 'three';
 import { fetchRoadData, type RoadData } from '../town/gsiRoads';
 import { drawTown, farGround, type TownScene } from '../town/draw';
-import { planTown, type TownPlan } from '../town/plan';
+import { addLotSteps, planTown, type TownPlan } from '../town/plan';
 import type { EN, Photo, TownBuilding, TownInput, TownRoofKind } from '../town/types';
 import type { StudyScene } from './scene';
 import { clearGroup } from './scene';
+import type { ShadowRegion } from './shadowFit';
 import { study } from './state';
 import type { Neighbor } from './types';
 
 /** 街並みを作る範囲 (m)。周辺建物 150 m・地形 160 m の範囲に合わせる（広げない） */
 export const TOWN_RADIUS = 160;
 /** 画面と資料に出す注記 */
-export const TOWN_NOTE = '想定の街並み: 道路の位置と建物の大きさは公開データ、屋根と庭の色は航空写真から。窓・外壁・塀・車・電柱・植栽は想定で、影の計算には入れていません';
+export const TOWN_NOTE = '想定の街並み: 道路の位置と建物の大きさは公開データ、屋根と地面の色・駐車場の区画・横断歩道は航空写真から。窓・外壁・塀・車・電柱・植栽は想定で、影の計算には入れていません';
 
 interface TownState {
   town: TownScene | null;
@@ -192,12 +193,24 @@ export function mergedCaster(meshes: THREE.Mesh[]): THREE.Mesh {
 
 const terrainMesh = (scene: StudyScene) => scene.groups.terrain.children.find((o) => o.userData.terrain) as THREE.Mesh | undefined;
 
+/** 画面の影を描く範囲: 周辺建物のある所の全部（遠くの家にも影が付く）と、その中の高さ */
+export function shadowRegion(scene: StudyScene): ShadowRegion {
+  const box = new THREE.Box3();
+  for (const g of [scene.groups.neighbors, scene.groups.building, scene.groups.terrain]) box.expandByObject(g);
+  if (box.isEmpty()) return { x: 0, z: 0, radius: TOWN_RADIUS + 5, y0: -10, y1: 30 };
+  return { x: 0, z: 0, radius: TOWN_RADIUS + 5, y0: box.min.y - 1, y1: box.max.y + 2 };
+}
+
 /** 今の状態（切り替え・実写 3D・周辺建物の表示）に合わせて、街並みを出す／元に戻す */
 export function syncTown(scene: StudyScene): void {
   const c = ctl(scene);
   if (!c) return;
   const on = !!c.town && study.show.town && study.show.neighbors && !c.suspended;
   scene.groups.town.visible = on;
+  // 電柱・電線だけを外せる（計画の家の前を横切って見づらいとき）
+  scene.groups.town.traverse((o) => {
+    if (o.name === 'town-wires' || o.name === 'town-poles') o.visible = study.show.wires;
+  });
   if (on && !c.saved.size) {
     const put = (m: THREE.Mesh, mat: THREE.Material, cast: boolean) => {
       c.saved.set(m, { mat: m.material, cast: m.castShadow });
@@ -214,7 +227,7 @@ export function syncTown(scene: StudyScene): void {
     }
     c.saved.clear();
   }
-  scene.setTownMode?.(on ? { radius: 110 } : null);
+  scene.setTownMode?.(on ? shadowRegion(scene) : null);
   scene.invalidate();
 }
 const replaced = new WeakMap<TownState, THREE.Mesh[]>();
@@ -311,14 +324,23 @@ async function build(scene: StudyScene, c: TownState, run: number): Promise<void
     const t0 = performance.now();
     const input = townInput(scene, src, roads, readAerial(), isLight());
     const t1 = performance.now();
-    const plan = planTown(input);
+    const plan = planTown(input, false);
     const t2 = performance.now();
-    // 割り付けと描画の間で、画面の操作を 1 回通す
+    // 割り付け・地面の読み取り・描画の間で、画面の操作を 1 回ずつ通す
+    let lotsMs = 0;
+    const steps = addLotSteps(plan, input);
+    for (let done = false; !done; ) {
+      await rest();
+      if (c.run !== run) return;
+      const tl = performance.now();
+      done = !!steps.next().done;
+      lotsMs = Math.max(lotsMs, Math.round(performance.now() - tl));
+    }
     await rest();
     if (c.run !== run) return;
     const t3 = performance.now();
     const town = attachTown(scene, plan, input);
-    scene.userData.townStats = { ...town.stats, ...plan.summary, readMs: Math.round(t1 - t0), planMs: Math.round(t2 - t1), drawMs: Math.round(performance.now() - t3) };
+    scene.userData.townStats = { ...town.stats, ...plan.summary, readMs: Math.round(t1 - t0), planMs: Math.round(t2 - t1), lotsMs, drawMs: Math.round(performance.now() - t3) };
   } catch (e) {
     console.warn('想定の街並みを作れませんでした', e);
   } finally {

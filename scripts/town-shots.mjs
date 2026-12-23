@@ -2,16 +2,20 @@
 // 使い方: `npx vite --port 8831` を起動してから
 //   node scripts/town-shots.mjs fetch <data.json>            公開データを取って 1 つの JSON に保存（以後は通信しない）
 //   node scripts/town-shots.mjs shoot <data.json> <outDir>   撮る（SHOTS=eye-noon,… で絞る・TOWN=off で想定の街並みを切る）
-// 場所は、お客様と関係のない公開の場所: 名鉄 左京山駅の北東 約 500 m（名古屋市緑区。PLATEAU は箱形〈LOD1〉だけの住宅地）
+//   node scripts/town-shots.mjs probe <data.json> <outDir>   影の点検: 日なたと影の画面の明るさ・計算した影と画面の影の一致（TIMES=noon,… で絞る）
+// 場所は、お客様と関係のない公開の場所: 名鉄 左京山駅の北東 約 500 m（名古屋市緑区。PLATEAU は箱形〈LOD1〉だけの住宅地）。PIN=緯度,経度 でほかの場所
 import { chromium } from 'playwright-core';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 
 const [mode, dataPath, outDir] = process.argv.slice(2);
 const base = process.env.BASE ?? 'http://localhost:8831';
-const PIN = { lat: 35.07793, lon: 136.95936 };
+const [LAT, LON] = (process.env.PIN ?? '35.07793,136.95936').split(',').map(Number);
+const PIN = { lat: LAT, lon: LON };
 /** 仮の敷地（ピンからの東・北 m） */
 const SITE = [[-7.6, 8.2], [4.6, 11.2], [8.6, -7.8], [-3.6, -11]];
 const HEADING = 344;
+/** 春分の昼・冬至の朝・春分の夕・冬至の昼・夏至の昼・冬至の日の入り前 */
+const TIMES = { noon: [3, 20, 12], morning: [12, 22, 8.5], evening: [3, 20, 16.75], winter: [12, 22, 12], summer: [6, 21, 12], dusk: [12, 22, 16.2] };
 
 const browser = await chromium.launch({
   executablePath: process.env.CHROME_PATH ?? '/opt/pw-browsers/chromium-1194/chrome-linux/chrome',
@@ -39,7 +43,7 @@ if (mode === 'fetch') {
     const st = window.study;
     st.name = '街並みの確認用';
     st.customer = '';
-    st.frame.address = '名鉄 左京山駅 北東';
+    st.frame.address = '確認の場所';
     const mLat = 111132.9, mLon = 111319.5 * Math.cos((PIN.lat * Math.PI) / 180);
     st.sitePolygon = SITE.map(([e, n]) => ({ lat: PIN.lat + n / mLat, lon: PIN.lon + e / mLon }));
     st.placement.headingDeg = HEADING;
@@ -54,7 +58,8 @@ if (mode === 'fetch') {
   mkdirSync(outDir, { recursive: true });
   const body = readFileSync(dataPath, 'utf8');
   await page.route('**/__town.json', (r) => r.fulfill({ contentType: 'application/json', body }));
-  await shoot(outDir, process.env.SHOTS);
+  if (mode === 'probe') await probe(outDir);
+  if (mode !== 'probe' || process.env.SHOTS) await shoot(outDir, process.env.SHOTS);
   // LIVE=<ファイル>: 見ながら直すとき。ファイルに「出力先 カットの並び」を書くと、読み込み直して撮り足す（LIVE_MIN 分まで。quit で終わる）
   const until = Date.now() + Number(process.env.LIVE_MIN ?? 12) * 60000;
   while (process.env.LIVE && Date.now() < until) {
@@ -64,14 +69,14 @@ if (mode === 'fetch') {
     rmSync(process.env.LIVE);
     if (dir === 'quit') break;
     mkdirSync(dir, { recursive: true });
-    await shoot(dir, shots, off === 'off').catch((e) => console.log('[error]', e.message));
+    await (/^probe/.test(shots) ? probe(dir, shots === 'probe-bare') : shoot(dir, shots, off === 'off')).catch((e) => console.log('[error]', e.message));
     writeFileSync(`${dir}/done`, '');
   }
 }
 await browser.close();
 process.exit(failed ? 1 : 0);
 
-async function shoot(outDir, shots, off = process.env.TOWN === 'off') {
+async function open() {
   await page.goto("about:blank");
   await page.goto(`${base}/sun.html?project=${encodeURIComponent(base + '/__town.json')}#sim`, { waitUntil: 'domcontentloaded', timeout: 180000 });
   await page.waitForFunction(() => window.__ready === true, null, { timeout: 180000 });
@@ -79,6 +84,10 @@ async function shoot(outDir, shots, off = process.env.TOWN === 'off') {
   await page.waitForTimeout(1500);
   // 想定の街並みは周辺が出てから後で足す: 出来上がりを待つ
   await page.waitForFunction(() => !window.__studyScene.userData.townPending, null, { timeout: 120000 });
+}
+
+async function shoot(outDir, shots, off = process.env.TOWN === 'off') {
+  await open();
   if (process.env.UI) await page.screenshot({ path: `${outDir}/ui.png` });
   const views = {
     // 人の目の高さ: 前の道の、少し離れた所から敷地の方を見る
@@ -89,7 +98,6 @@ async function shoot(outDir, shots, off = process.env.TOWN === 'off') {
     bird: { pos: [70, 95, 120], target: [0, 0, -8], fov: 42 },
     top: { pos: [0, 190, 0.01], target: [0, 0, 0], fov: 40 },
   };
-  const times = { noon: [3, 20, 12], morning: [12, 22, 8.5], evening: [3, 20, 16.75] };
   const want = (shots || 'eye-noon,eye-morning,eye-evening,street-noon,oblique-noon,oblique-morning,oblique-evening,bird-noon,bird-morning,bird-evening,top-noon').split(',');
   const W = Number(process.env.W ?? 1600), H = Number(process.env.H ?? 900);
   for (const name of want) {
@@ -114,8 +122,105 @@ async function shoot(outDir, shots, off = process.env.TOWN === 'off') {
       const n = { calls: info.render.calls, triangles: info.render.triangles, geometries: info.memory.geometries, textures: info.memory.textures, elev: +sp.elevation.toFixed(1) };
       info.autoReset = true;
       return { url, n, town: s.userData.townStats };
-    }, { v: views[v], t: times[t], W, H, off });
+    }, { v: views[v], t: TIMES[t], W, H, off });
     writeFileSync(`${outDir}/${name}.jpg`, Buffer.from(r.url.split(',')[1], 'base64'));
     console.log(name, JSON.stringify(r.n), r.town ? JSON.stringify(r.town) : '');
   }
+}
+
+/**
+ * 影の点検。真上から同じ場面を 3 回撮る（ふつう・影なし = すべて日なた・太陽なし = すべて影）。
+ * 1. 日なたと影の画面の明るさ（0..255）と比
+ * 2. 地面の点ごとに、解析と同じ計算（isShadedStudy）と、画面の影が合うか
+ */
+async function probe(outDir, bareArg = !!process.env.BARE) {
+  await open();
+  const out = {};
+  // BARE=1: 想定の部品（軒・塀・車など）を隠し、実測の形の影だけで合わせる
+  const bare = bareArg;
+  for (const t of (process.env.TIMES || 'noon,morning,evening,winter,summer').split(',')) {
+    const r = await page.evaluate(async ({ t, W, H, bare }) => {
+      const s = window.__studyScene;
+      const sun = await import('/src/sun/solar.ts');
+      const env = await import('/src/sunstudy/environment.ts');
+      const an = await import('/src/sunstudy/analysis.ts');
+      const V = s.camera.position.constructor;
+      s.pause(true);
+      s.groups.sunpath.visible = s.groups.site.visible = false;
+      const parts = s.groups.town.getObjectByName('assumed-town');
+      if (parts) parts.visible = !bare;
+      const f = window.study.frame;
+      const sp = sun.sunPosition(sun.localDate(2026, t[0], t[1], t[2]), f.lat, f.lon);
+      s.setSunDirection(sun.sunDirectionWorld(sp.azimuth, sp.elevation, 0), true);
+      const cam = { pos: new V(0, 260, 0.01), target: new V(0, 0, 0), fov: 40 };
+      const shot = async () => {
+        s.applyView(cam);
+        const im = new Image();
+        im.src = await s.capture(W, H, 'image/png');
+        await im.decode();
+        const c = document.createElement('canvas');
+        c.width = W; c.height = H;
+        const g = c.getContext('2d', { willReadFrequently: true });
+        g.drawImage(im, 0, 0);
+        return { d: g.getImageData(0, 0, W, H).data, url: c.toDataURL('image/jpeg', 0.9) };
+      };
+      const A = await shot();
+      s.sun.castShadow = false; s.scene.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) m.needsUpdate = true; });
+      const B = await shot();
+      s.sun.visible = false;
+      const C = await shot();
+      s.sun.castShadow = true; s.sun.visible = true; s.scene.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) m.needsUpdate = true; });
+      s.applyView(cam);
+      s.camera.aspect = W / H; s.camera.updateProjectionMatrix(); s.camera.updateMatrixWorld(true);
+      const occ = an.buildStudyOccluder(s, { building: true, neighbors: true, terrain: true });
+      const rings = [...window.study.neighbors.map((n) => n.ring)];
+      const dist = (p, a, b) => { const x = b.e - a.e, y = b.n - a.n, l = x * x + y * y || 1; const k = Math.max(0, Math.min(1, ((p.e - a.e) * x + (p.n - a.n) * y) / l)); return Math.hypot(p.e - a.e - x * k, p.n - a.n - y * k); };
+      const inside = (p, r) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if (r[i].n > p.n !== r[j].n > p.n && p.e < ((r[j].e - r[i].e) * (p.n - r[i].n)) / (r[j].n - r[i].n) + r[i].e) c = !c; return c; };
+      const near = (p, d) => rings.some((r) => Math.abs(r[0].e - p.e) < 80 && Math.abs(r[0].n - p.n) < 80 && (inside(p, r) || r.some((a, i) => dist(p, a, r[(i + 1) % r.length]) < d)));
+      const frame = await import('/src/sunstudy/types.ts');
+      const site = window.study.sitePolygon.map((q) => frame.frameToLocal(f, q));
+      const lum = (d, k) => 0.299 * d[k] + 0.587 * d[k + 1] + 0.114 * d[k + 2];
+      const n = { points: 0, calcShade: 0, lost: 0, extra: 0, site: 0, siteLost: 0, siteExtra: 0, edge: 0 };
+      const miss = []; // 敷地の中で合わない点 [東, 北, 画面, 日なた, 影]
+      const lit = [], shd = [], rgbL = [0, 0, 0], rgbS = [0, 0, 0];
+      const v = new V();
+      const house = new Set();
+      s.groups.building.traverse((o) => o.isMesh && house.add(o));
+      const bb = { r: 1e9 };
+      for (let e = -105; e <= 105; e += 1.1) for (let q = -78; q <= 78; q += 1.1) {
+        const p = { e, n: q };
+        if (near(p, 1.3)) continue;
+        const y = env.groundYWorld(e, -q);
+        const P = new V(e, y + 0.03, -q);
+        // 建物に隠れて、カメラから見えない地面は除く
+        if (an.isShadedStudy(occ, P, s.camera.position.clone().sub(P).normalize()) || an.isShadedStudy(occ, P, new V(0, 1, 0))) continue;
+        const calc = an.isShadedStudy(occ, P, s.sunDir);
+        // 影の縁（25 cm 以内）は、計算と画面のどちらでもよい
+        const edge = [[0.25, 0], [-0.25, 0], [0, 0.25], [0, -0.25]].some(([a, b]) => an.isShadedStudy(occ, new V(e + a, y + 0.03, -q + b), s.sunDir) !== calc);
+        v.copy(P).project(s.camera);
+        const px = Math.floor((v.x * 0.5 + 0.5) * W), py = Math.floor((0.5 - v.y * 0.5) * H);
+        if (px < 1 || py < 1 || px >= W - 1 || py >= H - 1) continue;
+        const k = (py * W + px) * 4;
+        const a = lum(A.d, k), b = lum(B.d, k), c = lum(C.d, k);
+        lit.push(b); shd.push(c);
+        for (let i = 0; i < 3; i++) { rgbL[i] += B.d[k + i]; rgbS[i] += C.d[k + i]; }
+        if (edge) { n.edge++; continue; }
+        const scr = Math.abs(a - c) < Math.abs(a - b);
+        const on = site.length > 2 && inside(p, site);
+        n.points++; if (calc) n.calcShade++;
+        if (calc && !scr) n.lost++;
+        if (!calc && scr) n.extra++;
+        if (on && calc !== scr) miss.push([+e.toFixed(1), +q.toFixed(1), Math.round(a), Math.round(b), Math.round(c)]);
+        if (on) { n.site++; if (calc && !scr) n.siteLost++; if (!calc && scr) n.siteExtra++; }
+      }
+      const med = (x) => [...x].sort((a, b) => a - b)[x.length >> 1];
+      const m = lit.length;
+      return { elev: +sp.elevation.toFixed(1), lit: Math.round(med(lit)), shade: Math.round(med(shd)), ratio: +(med(shd) / med(lit)).toFixed(2), litRGB: rgbL.map((x) => Math.round(x / m)), shadeRGB: rgbS.map((x) => Math.round(x / m)), ...n, miss, url: A.url };
+    }, { t: TIMES[t], W: 1600, H: 1200, bare });
+    writeFileSync(`${outDir}/probe${bare ? '-bare' : ''}-${t}.jpg`, Buffer.from(r.url.split(',')[1], 'base64'));
+    delete r.url;
+    out[t] = r;
+    console.log(bare ? 'probe-bare' : 'probe', t, JSON.stringify(r));
+  }
+  writeFileSync(`${outDir}/probe${bare ? '-bare' : ''}.json`, JSON.stringify(out, null, 1));
 }

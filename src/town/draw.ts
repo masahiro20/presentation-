@@ -8,9 +8,11 @@ import { MeshBuilder } from '../scene/meshBuilder';
 import { leafCardTexture } from '../styles/textures';
 import { boundRect, clamp, hashSeed, rectPoint, rng, ringSigned, inRing } from './geom';
 import { hexRgb, shade, type Box, type HouseLook, type RoofPiece } from './house';
+import { groundMap } from './lots';
 import { readPhoto } from './photoRead';
+import { siteGap } from './street';
 import type { TownPlan } from './plan';
-import { FIELD_SPAN, blockMaterial, farGroundMaterial, glassMaterial, groundMaterial, guardedDepthMaterial, leafMaterial, paintMaterial, roofMaterial, siteGuard, wallMaterial, type GroundTextures, type SiteGuard } from './shade';
+import { FIELD_SPAN, blockMaterial, farGroundMaterial, glassMaterial, groundMaterial, guardedDepthMaterial, leafMaterial, paintMaterial, roofMaterial, siteGuard, wallMaterial, wireMaterial, type GroundTextures, type SiteGuard } from './shade';
 import type { EN, Photo, TownInput } from './types';
 
 type P3 = [number, number, number];
@@ -509,18 +511,9 @@ export function groundTextures(plan: TownPlan, input: TownInput, photo: Photo): 
   // 白線・縁石がぼけないよう、距離の図は縮小版を使わない
   field.minFilter = THREE.LinearFilter;
   field.generateMipmaps = false;
-  const r = plan.photo ?? readPhoto(photo, []);
-  const g = new Uint8ClampedArray(r.w * r.h * 4);
-  for (let y = 0; y < r.h; y++)
-    for (let x = 0; x < r.w; x++) {
-      const s = (y * r.w + x) * 3;
-      const d = ((r.h - 1 - y) * r.w + x) * 4;
-      g[d] = r.ground[s];
-      g[d + 1] = r.ground[s + 1];
-      g[d + 2] = r.ground[s + 2];
-      g[d + 3] = r.green[y * r.w + x] * 255;
-    }
-  const ground = tex(g, r.w, r.h, true);
+  // 地面の色: 写真から読んだ種類の地図（土・砂利・草・舗装）。写真そのものは貼らない
+  const gm = plan.lots?.ground ?? groundMap(photo, plan.photo ?? readPhoto(photo, []), [], [], half);
+  const ground = tex(gm.rgba, gm.n, gm.n, true);
   // 建物の足元のかげり: 0.5 m のます目に建物を塗り、2 回ぼかす
   const m = Math.round((half * 2) / 0.5);
   let c = new Float32Array(m * m);
@@ -538,7 +531,7 @@ export function groundTextures(plan: TownPlan, input: TownInput, photo: Photo): 
       c = o;
     }
   const contact = tex(Uint8Array.from(c, (v) => Math.round(v * 255)), m, m, false, THREE.RedFormat);
-  return { field, ground, contact, half, photo: { west: photo.west, east: photo.east, south: photo.south, north: photo.north } };
+  return { field, ground, contact, half, photo: { west: -gm.half, east: gm.half, south: -gm.half, north: gm.half } };
 }
 
 /** 割り付けから描画の一式を作る */
@@ -635,16 +628,32 @@ export function drawTown(plan: TownPlan, input: TownInput): TownScene {
   }
   for (const thick of [false, true]) {
     const pos: number[] = [];
+    const fade: number[] = [];
+    const clear = (p: P3) => {
+      // 計画の敷地のまわりは薄くする（計画の家の前を横切る線で、日当たりを見る邪魔をしない）
+      const g = siteGap(input, { e: p[0], n: -p[2] });
+      return 0.12 + 0.88 * clamp((g - 14) / 30, 0, 1);
+    };
     for (const w of plan.street.wires) {
       if (w.thick !== thick) continue;
       const N = input.light ? 5 : 9;
       const at = (t: number): P3 => [w.a[0] + (w.b[0] - w.a[0]) * t, w.a[1] + (w.b[1] - w.a[1]) * t - w.sag * 4 * t * (1 - t), -(w.a[2] + (w.b[2] - w.a[2]) * t)];
-      for (let i = 0; i < N; i++) pos.push(...at(i / N), ...at((i + 1) / N));
+      for (let i = 0; i < N; i++)
+        for (const q of [at(i / N), at((i + 1) / N)]) {
+          pos.push(...q);
+          fade.push(clear(q));
+        }
     }
     if (!pos.length) continue;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: thick ? '#2f3134' : '#4b4e52', transparent: true, opacity: thick ? 0.6 : 0.4 }));
+    g.setAttribute('aFade', new THREE.Float32BufferAttribute(fade, 1));
+    const { material, height } = wireMaterial(thick);
+    const l = new THREE.LineSegments(g, material);
+    const size = new THREE.Vector2();
+    l.onBeforeRender = (r) => {
+      height.value = r.getCurrentViewport(new THREE.Vector4()).w || r.getDrawingBufferSize(size).y;
+    };
     l.name = 'town-wires';
     l.raycast = () => {};
     l.userData = { townAssumed: true, noShadow: true, overlay: true };
@@ -652,12 +661,15 @@ export function drawTown(plan: TownPlan, input: TownInput): TownScene {
   }
 
   // 車（自前の形。ナンバーの文字・ロゴ・人は無い）
-  if (plan.street.cars.length) {
+  const lotCars = plan.lots?.cars ?? [];
+  if (plan.street.cars.length + lotCars.length) {
     const mb = new MeshBuilder();
     buildPlanCar(mb, new THREE.Vector3(), new THREE.Vector3(1, 0, 0));
     const { body, rest } = carGeometries(mb);
-    const tones: P3[] = [lin('#e9e9e6'), lin('#c9ccce'), lin('#2c2e31'), lin('#6f7377'), lin('#39424f'), lin('#e2dfd7')];
-    const list = plan.street.cars.map((c) => ({ x: c.c.e, y: c.y, z: -c.c.n, sx: 0.94, sy: 1.06, sz: 0.92, ry: Math.atan2(c.dir.n, c.dir.e), c: tones[c.tone % tones.length] }));
+    const tones: P3[] = [lin('#e9e9e6'), lin('#c9ccce'), lin('#2c2e31'), lin('#6f7377'), lin('#39424f'), lin('#e2dfd7'), lin('#713a37')];
+    const list = plan.street.cars.map((c) => ({ x: c.c.e, y: c.y, z: -c.c.n, sx: 0.94, sy: 1.06, sz: 0.92, ry: Math.atan2(c.dir.n, c.dir.e), c: tones[c.tone % 6] }));
+    // 駐車場の車: 写真に写っていた区画にだけ置く（赤は写真で赤かった所だけ）
+    for (const c of lotCars) list.push({ x: c.c.e, y: input.groundY(c.c.e, c.c.n) + 0.02, z: -c.c.n, sx: 0.94, sy: 1.06, sz: 0.92, ry: Math.atan2(c.dir.n, c.dir.e), c: tones[c.tone === 5 ? 6 : c.tone] });
     const paint = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.28, metalness: 0.1 });
     place(add(body, paint, 'town-cars', true, list.length), list);
     const dark = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.3 });
@@ -685,19 +697,12 @@ export function drawTown(plan: TownPlan, input: TownInput): TownScene {
   }
 
   const farColor = new THREE.Color(0.25, 0.25, 0.24);
-  if (plan.photo) {
-    const g = plan.photo.ground;
-    let r = 0;
-    let gg = 0;
-    let bb = 0;
-    let k = 0;
-    for (let i = 0; i < g.length; i += 3 * 97) {
-      r += g[i];
-      gg += g[i + 1];
-      bb += g[i + 2];
-      k++;
-    }
-    farColor.setRGB(r / k / 255, gg / k / 255, bb / k / 255, THREE.SRGBColorSpace);
+  const gm = plan.lots?.ground;
+  if (gm) {
+    const c = [0, 0, 0];
+    const n = gm.rgba.length / 4;
+    for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) c[k] += gm.rgba[i * 4 + k] / n / 255;
+    farColor.setRGB(c[0], c[1], c[2], THREE.SRGBColorSpace);
   }
   const gt = input.photo ? groundTextures(plan, input, input.photo) : null;
   const ground = gt ? groundMaterial(gt, farColor) : null;

@@ -816,6 +816,20 @@ export const simStep: StudyStep = {
           }),
           '想定の街並み（見た目だけ）',
         ),
+        h(
+          'label',
+          { class: 'check', style: 'margin-left:22px', title: '電線が計画の家の前を横切って見づらいときに外します（想定の物。影の計算には関わりません）' },
+          h('input', {
+            type: 'checkbox',
+            'data-role': 'town-wires',
+            checked: study.show.wires,
+            onchange: (e: Event) => {
+              study.show.wires = (e.target as HTMLInputElement).checked;
+              syncTown(scene);
+            },
+          }),
+          '電柱・電線',
+        ),
         h('p', { class: 'hint', style: 'margin:0 0 6px 22px' }, '窓・塀・電柱・植栽などを想定で足します。影の計算には入れていません。'),
         showCheck('sunPath', '方位の輪といまの太陽の位置'),
         showCheck('site', '敷地の輪郭'),

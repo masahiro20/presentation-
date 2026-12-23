@@ -504,6 +504,16 @@ function readView(page: PageVectors, title: ElevationTitle, box: Box, mm: number
   // 「GL」の文字は線の上か横に書く（線の 3pt 上〜15pt 下までの横線のうち文字に近いもの）。文字が無ければ、壁の縦線がいちばん多く立つ横線
   const glText = page.texts.find((t) => /^(設計)?GL$/.test(z2h(t.str).replace(/ＧＬ/g, 'GL')) && t.cx > box.x0 && t.cx < box.x1 && t.cy > box.y0 && t.cy < box.y1);
   const byText = glText ? cands.filter((h) => h.y >= glText.cy - 3 && h.y <= glText.cy + 15).sort((a, b) => Math.abs(a.y - glText.cy) - Math.abs(b.y - glText.cy)) : [];
+  // 「GL」の文字のすぐ下に、寸法の列の短い横線（高さの目盛り）が引いてあれば、それが GL の高さ。
+  // 文字の真ん中の高さだけで選ぶと、GL の 15cm 上に描かれた土間の線の方が文字に近く、その面の窓が 15cm 低くなっていた。切り替え: globalThis.__NO_GL_TICK
+  if (glText && byText.length > 1 && !(globalThis as { __NO_GL_TICK?: boolean }).__NO_GL_TICK) {
+    const ticks = segs
+      .filter((sg) => Math.abs(sg.a.y - sg.b.y) < 0.3 && Math.abs(sg.b.x - sg.a.x) >= 6 && Math.abs(sg.b.x - sg.a.x) <= 40)
+      .filter((sg) => Math.min(sg.a.x, sg.b.x) <= glText.cx + 2 && Math.max(sg.a.x, sg.b.x) >= glText.cx - 2 && sg.a.y > glText.cy && sg.a.y <= glText.cy + 12)
+      .sort((a, b) => a.a.y - b.a.y);
+    const on = ticks.length ? byText.find((h) => Math.abs(h.y - ticks[0].a.y) <= 1.2) : undefined;
+    if (on) byText.sort((a, b) => Number(b === on) - Number(a === on));
+  }
   const standing = (h: { y: number; x0: number; x1: number }) =>
     segs.filter((sg) => isV(sg) && !isGray(sg.color) && Math.abs(Math.max(sg.a.y, sg.b.y) - h.y) < 1.5 && sg.a.x > h.x0 - 1 && sg.a.x < h.x1 + 1 && Math.abs(sg.a.y - sg.b.y) * mm > 800).length;
   const hinted = glHint != null ? cands.filter((h) => Math.abs(h.y - glHint) <= 1.2).sort((a, b) => Math.abs(a.y - glHint) - Math.abs(b.y - glHint))[0] : undefined;

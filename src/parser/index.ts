@@ -15,6 +15,7 @@ import { readElevationHeights, applyElevationHeights, type ElevationHeights } fr
 import { readElevationViews, applyElevationWindows, floorShiftsFromElevation, planScaleFromElevation, type ElevationView } from './elevationWindows';
 import { applyRoofHints, describeRoofHints, roofHintsFromElevation } from './elevationRoof';
 import { applyPlanRoofs } from './planRoof';
+import { applyEaveRoofs } from './eaveLines';
 import { translateFloor, stairIoU } from '../core/floorAlign';
 import { classifyPage, type PageInfo } from './pageMap';
 import { readExteriorFinishTable } from './finishTable';
@@ -473,6 +474,8 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   } catch (e) {
     warnings.push(`平面図の屋根の線を読めませんでした（${(e as Error).message}）`);
   }
+  // 1 階の平面図の破線の軒先（屋根付きテラス・ポーチ）
+  if (res.eaveRoofs) warnings.push(applyEaveRoofs(roofHolder, res.eaveRoofs));
   const pageMap = buildPageMap(pages, res.floorPages, views, elevationWindows, !!elev);
   // 立面図のページの外部仕上表（屋根・外壁・サッシ・玄関ドアの材料と色）
   let finishTable: BuildingModel['report']['finishTable'];
@@ -491,7 +494,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   const nameKey = (t: string) => t.normalize('NFKC').replace(/[\s()（）]/g, '');
   const pageStrs = new Set(pages.flatMap((p) => p.texts.filter((t) => /[・･]/.test(t.str)).map((t) => nameKey(t.str))));
   const drawnNames = [...new Set(res.floors.flatMap((f) => f.rooms.map((r) => r.name)))].filter((n) => /[・･]/.test(n) && pageStrs.has(nameKey(n)));
-  const { thicknesses, areaTable, floorPages: _fp, maskLevels, alignChecks, planRoofs: _pr, ...model } = res;
+  const { thicknesses, areaTable, floorPages: _fp, maskLevels, alignChecks, planRoofs: _pr, eaveRoofs: _er, ...model } = res;
   const built: BuildingModel = {
     ...model,
     ...(heights ? { heights } : {}),

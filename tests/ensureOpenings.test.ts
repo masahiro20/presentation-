@@ -160,3 +160,15 @@ describe('ensureOpenings', () => {
     }
   });
 });
+
+describe('ensureOpenings: 浴室の戸の相手', () => {
+  it('浴室の戸が読めないとき、脱衣室とランドリーの両方に接していれば、脱衣室との壁に置く', () => {
+    // 脱衣室 (0..1365, 0..1820) | 浴室 (1365..3185, 0..1820)、下にランドリー (0..3185, 1820..3640)
+    const walls = [wall(0, 0, 3185, 0, true), wall(3185, 0, 3185, 3640, true), wall(0, 3640, 3185, 3640, true), wall(0, 0, 0, 3640, true), wall(1365, 0, 1365, 1820), wall(0, 1820, 3185, 1820)];
+    const rooms = [room('浴室', 'bath', rect(1365, 0, 3185, 1820)), room('ランドリー', 'washroom', rect(0, 1820, 3185, 3640)), room('脱衣室', 'washroom', rect(0, 0, 1365, 1820))];
+    const openings: Opening[] = [];
+    const notes = ensureOpenings(walls, openings, rooms, 2);
+    expect(notes.some((t) => /浴室.*脱衣室との壁/.test(t))).toBe(true);
+    expect(openings.some((o) => o.wallId === walls[4].id)).toBe(true);
+  });
+});

@@ -7,8 +7,8 @@
  *
  * 升目のラベル（区画の番号）だけを書き換える。壁は足さないので、区画どうしの境はぴったり合う（すき間も重なりも無い）。
  */
-import type { Vec2 } from '../core/types';
-import type { BBox } from '../core/geometry';
+import type { Floor, Stair, Vec2 } from '../core/types';
+import { bboxOf, type BBox } from '../core/geometry';
 import { erodeMask, type Grid } from './raster';
 
 export interface StairCarve {
@@ -400,4 +400,21 @@ export function splitRegionAtNeck(grid: Grid, labels: Int32Array, sizes: number[
   sizes[l] = (sizes[l] ?? total) - take;
   for (let i = 0; i < owner.length; i++) if (owner[i] === cf) labels[i] = nl;
   return nl;
+}
+
+/**
+ * 「階段」と書かれた区画（2 ㎡以上）で、その階にも上下の階にも、段の形が 1 つも置けていないもの（斜めの壁に沿う階段など）。
+ * 形は決めつけず、要確認に出す。切り替え: globalThis.__NO_STAIRLESS_NOTE
+ */
+export function stairlessRooms(floors: Pick<Floor, 'level' | 'rooms' | 'stairs'>[]): { level: number; name: string }[] {
+  if ((globalThis as { __NO_STAIRLESS_NOTE?: boolean }).__NO_STAIRLESS_NOTE) return [];
+  const out: { level: number; name: string }[] = [];
+  for (const f of floors)
+    for (const r of f.rooms) {
+      if (r.type !== 'stairs' || r.inferred || r.area < 2) continue;
+      const b = bboxOf(r.polygon);
+      const meets = (st: Stair) => Math.min(b.maxX, st.maxX) - Math.max(b.minX, st.minX) > 300 && Math.min(b.maxY, st.maxY) - Math.max(b.minY, st.minY) > 300;
+      if (!floors.some((g) => Math.abs(g.level - f.level) <= 1 && g.stairs.some(meets))) out.push({ level: f.level, name: r.name });
+    }
+  return out;
 }

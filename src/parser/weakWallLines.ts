@@ -114,3 +114,73 @@ export function patternCrossings(w: NameCrossWall, t0: number, t1: number, segs:
 
 /** 床の目地とみる本数 */
 export const PATTERN_CROSS_MIN = 4;
+
+/**
+ * 短い区間（目地が 3 本しか横切らない）でも、タイルの升目と言い切れるか:
+ * 等間隔（200〜650mm）に続く 3 本の線が横切り、かつ区間と平行な目地が、区間から 1 升ぶん（同じ間隔 ±15%）の所を区間の 6 割以上にわたって通っている
+ * （もう片側は、室名の文字の白抜きで目地が消えていることがあるので問わない）。棚の仕切り・ハンガーパイプは升目にならない。切り替え: globalThis.__NO_TILE_GRID_ACROSS
+ */
+export function tileGridAcross(w: NameCrossWall, t0: number, t1: number, segs: { a: Vec2; b: Vec2 }[]): boolean {
+  const g = globalThis as { __NO_TILE_GRID_ACROSS?: boolean; __NO_FLOOR_PATTERN_CROSS?: boolean };
+  if (g.__NO_TILE_GRID_ACROSS || g.__NO_FLOOR_PATTERN_CROSS) return false;
+  const cross: number[] = [];
+  const para: { n: number; len: number }[] = [];
+  for (const s of segs) {
+    const L = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
+    if (L < 300) continue;
+    const along = Math.abs(((s.b.x - s.a.x) * w.u.x + (s.b.y - s.a.y) * w.u.y) / L);
+    const na = s.a.x * w.n.x + s.a.y * w.n.y - w.o;
+    const nb = s.b.x * w.n.x + s.b.y * w.n.y - w.o;
+    const ta = s.a.x * w.u.x + s.a.y * w.u.y;
+    const tb = s.b.x * w.u.x + s.b.y * w.u.y;
+    if (along < 0.035) {
+      const t = (ta + tb) / 2;
+      if (L >= 600 && Math.min(na, nb) <= -250 && Math.max(na, nb) >= 250 && t > t0 + 30 && t < t1 - 30 && !cross.some((q) => Math.abs(q - t) < 40)) cross.push(t);
+    } else if (along > 0.999) {
+      const n = (na + nb) / 2;
+      para.push({ n: Math.abs(n), len: Math.min(t1, Math.max(ta, tb)) - Math.max(t0, Math.min(ta, tb)) });
+    }
+  }
+  if (cross.length < 3) return false;
+  cross.sort((a, b) => a - b);
+  // 等間隔に続く 3 本（壁沿いの棚の線が混じっていてもよい）
+  for (let i = 0; i < cross.length; i++)
+    for (let j = i + 1; j < cross.length; j++) {
+      const pitch = cross[j] - cross[i];
+      if (pitch < 200 || pitch > 650) continue;
+      if (!cross.some((t) => Math.abs(t - (cross[j] + pitch)) <= 20)) continue;
+      if (para.some((q) => Math.abs(q.n - pitch) <= pitch * 0.15 && q.len >= (t1 - t0) * 0.6)) return true;
+    }
+  return false;
+}
+
+/**
+ * 階段の候補（段の線の並び）が、床のタイルの升目か: 段の線と直交する線も、段と同じ間隔（±12%）で 3 本以上、候補の範囲を横切っている。
+ * 階段の段に直交する線は、ささら・手すり・歩行線で、同じ間隔では並ばない。
+ * 土間収納のタイルが、となりの斜めの階段の「DN」の文字で「階段」になっていた。切り替え: globalThis.__NO_TILE_NOT_STAIR
+ */
+export function isTiledBox(box: { minX: number; minY: number; maxX: number; maxY: number; treadOrient: 'h' | 'v' }, segs: { a: Vec2; b: Vec2; source?: string; dashed?: boolean }[]): boolean {
+  if ((globalThis as { __NO_TILE_NOT_STAIR?: boolean }).__NO_TILE_NOT_STAIR) return false;
+  /** 向き（horiz = 横の線）ごとに、範囲を半分以上横切る線の位置 */
+  const at = (horiz: boolean): number[] => {
+    const [lo, hi, p0, p1] = horiz ? [box.minX, box.maxX, box.minY, box.maxY] : [box.minY, box.maxY, box.minX, box.maxX];
+    const out: number[] = [];
+    for (const s of segs) {
+      if (s.source === 'fill' || s.dashed) continue;
+      const [a0, a1, o0, o1] = horiz ? [s.a.x, s.b.x, s.a.y, s.b.y] : [s.a.y, s.b.y, s.a.x, s.b.x];
+      if (Math.abs(o0 - o1) > 5 || o0 < p0 - 20 || o0 > p1 + 20) continue;
+      if (Math.min(hi, Math.max(a0, a1)) - Math.max(lo, Math.min(a0, a1)) < (hi - lo) * 0.5) continue;
+      if (!out.some((q) => Math.abs(q - o0) < 30)) out.push(o0);
+    }
+    return out.sort((a, b) => a - b);
+  };
+  const pitchOf = (v: number[]): number | null => {
+    if (v.length < 3) return null;
+    const gaps = v.slice(1).map((q, i) => q - v[i]);
+    const m = gaps.slice().sort((a, b) => a - b)[Math.floor(gaps.length / 2)];
+    return gaps.filter((q) => Math.abs(q - m) <= m * 0.06).length >= Math.max(2, gaps.length * 0.6) ? m : null;
+  };
+  const a = pitchOf(at(box.treadOrient === 'h'));
+  const b = pitchOf(at(box.treadOrient !== 'h'));
+  return a != null && b != null && b >= 200 && Math.abs(a - b) <= Math.max(a, b) * 0.12;
+}

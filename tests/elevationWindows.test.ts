@@ -188,6 +188,20 @@ describe('立面図の GL（地盤面の線）', () => {
       delete g.__NO_ELEV_ROW_GL;
     }
   });
+
+  it('GL の少し上に土間の線があっても、「GL」の文字の下の短い目盛りの線の高さを GL にする', () => {
+    const g = globalThis as { __NO_GL_TICK?: boolean };
+    const p = page();
+    p.segments.push(seg(140, 327.6, 570, 327.6), seg(86, 331, 108, 331));
+    const south = () => readElevationViews([p], 35.28, null).find((v) => v.facing === 'S')!;
+    expect(south().glY).toBeCloseTo(331, 1);
+    g.__NO_GL_TICK = true;
+    try {
+      expect(south().glY).toBeCloseTo(327.6, 1);
+    } finally {
+      delete g.__NO_GL_TICK;
+    }
+  });
 });
 
 describe('立面図の図と図の境', () => {

@@ -243,7 +243,12 @@ export function modelFromVectors(pages: PageVectors[], opts: ParseOptions = {}):
   const dp = [...new Set(seen.pages)];
   if (dp.length > 1 && !(globalThis as { __NO_PAGE_DETAIL?: boolean }).__NO_PAGE_DETAIL) {
     const part = (m: BuildingModel, r: DetailRead, pg: number): BuildingModel => ({ ...m, floors: m.floors.filter((f) => r.floorPages?.[f.level] === pg) });
-    const thin = new Set(dp.filter((pg) => compareReadings(part(base, readA, pg), part(cand, readB, pg)).adopt));
+    // はっきり良い・はっきり悪いページだけ別に決める。良し悪しの混ざるページは、書類全体で選んだ読み方のまま
+    const thin = new Set(dp.filter((pg) => {
+      const v = compareReadings(part(base, readA, pg), part(cand, readB, pg));
+      (globalThis as { __sheetTrace?: string[] }).__sheetTrace?.push(`詳細図 p${pg + 1}: ${v.reasons.join('・') || '同じ'}`);
+      return v.adopt || (verdict.adopt && !(v.worse && v.reasons.every((r) => r.endsWith('（悪化）'))));
+    }));
     if (thin.size !== (verdict.adopt ? dp.length : 0)) {
       const mixed = thin.size === dp.length ? cand : thin.size === 0 ? base : modelFromVectorsOnce(pages, opts, { detailMin: thin });
       const a = readingStats(chosen);

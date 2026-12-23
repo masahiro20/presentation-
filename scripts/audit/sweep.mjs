@@ -2,13 +2,13 @@
 //  1. 各ステップの側パネルのボタン・折りたたみ・セレクトを順に触る
 //  2. 図面読込の方眼の道具（選択〜屋根）をひとつずつ使う（クリック・描く・Esc・Delete。屋根は点を打って足し、選び、消す）
 //  3. 3D の「窓・戸」の道具の各モード（窓・戸／天井高／シャッター／屋根）でパネルを触り、3D をクリックする
-// を行い、ページのエラー（pageerror・console.error）と、押せなかったボタンを拾う。
+// を行い、ページのエラー（pageerror・console.error）と、押せなかったボタンを拾う。押さなかったボタンは理由ごとに数えて出す（log.json の skipped に名前）。
 // node scripts/audit/sweep.mjs <pdf> <outDir> [base]   （dist を http.server 8765 で配っておく）
 // 機械のメモリ不足でブラウザが途中で落とされたときは、落ちた段から先だけを回し直せる:
 //   SWEEP_ONLY='資料|往復' node scripts/audit/sweep.mjs <pdf> <outDir>
 //   （段の名前 = import・方眼・3D道具・各ステップの名前・往復 に当てる正規表現。当たらない段は触らずに通り過ぎる）
 import { chromium } from 'playwright-core';
-import { copyFileSync, mkdirSync, writeFileSync, globSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, globSync } from 'node:fs';
 const [pdf, out, base = 'http://localhost:8765/'] = process.argv.slice(2);
 if (!pdf || !out) {
   console.error('usage: node scripts/audit/sweep.mjs <pdf> <outDir> [base]');
@@ -36,20 +36,13 @@ page.on('dialog', (d) => d.dismiss().catch(() => {}));
 ctx.on('page', (p) => p.waitForLoadState('domcontentloaded').then(() => p.close()).catch(() => {}));
 await page.goto(base + '#import');
 await page.waitForTimeout(2500);
-mkdirSync('/home/user/presentation-/dist/tmp', { recursive: true });
-copyFileSync(pdf, '/home/user/presentation-/dist/tmp/sweep.pdf');
-await page.evaluate(async () => {
-  const buf = await (await fetch('/tmp/sweep.pdf?t=' + Date.now())).arrayBuffer();
-  const input = document.querySelector('input[accept*="pdf"]');
-  const dt = new DataTransfer();
-  dt.items.add(new File([buf], 'sweep.pdf'));
-  input.files = dt.files;
-  input.dispatchEvent(new Event('change'));
-});
+await page.locator('input[accept*="pdf"]').first().setInputFiles({ name: 'sweep.pdf', mimeType: 'application/pdf', buffer: readFileSync(pdf) });
 await page.getByRole('button', { name: /3D パースを作成する/ }).waitFor({ timeout: 180000 });
 await page.waitForTimeout(1500);
 // 触らないボタン（破壊的・時間がかかる・外部）
-const SKIP = /3D パース|提案一式|別の PDF|再解析|保存|評価用|読み込む|取得|検索|動画|体験リンク|お客様に渡す|仕上げ（外部）|ZIP|PDF|印刷|ダウンロード|書き出|削除|やめる|消す|リセット|開く|3DS|点群|Google|API|ファイル|写真|ログ|送る|コピー|照合をやめる|比較をやめる|戻す/;
+const SKIP = /3D パース|提案一式|別の PDF|再解析|保存|評価用|読み込む|取得|検索|動画|体験リンク|お客様に渡す|仕上げ（外部）|ZIP|PDF|印刷|ダウンロード|書き出|削除|やめる|消す|リセット|開く|3DS|点群|Google|API|ファイル|写真|ログ|送る|(?<!プロンプト集（いつでも)コピー|照合をやめる|比較をやめる|(?<!標準に)戻す/;
+/** ページごと落ちたか（メモリ不足など）。続けても全部失敗するので、そこで止めて 1 件の crash として出す */
+const crashed = (e) => /Target crashed|Target page, context or browser has been closed/.test(String(e?.message ?? e));
 /**
  * 進行モーダル（資料の自動作成・日照の解析など）は中止せず、終わるまで待つ（最長 900 秒）。
  * 以前は 220ms 後に「中止」を押していたが、重い描画の間はクリックが届かず作成が続き、
@@ -59,7 +52,10 @@ const settleProgress = async (label) => {
   const prog = page.locator('.modal.progress');
   if (!(await prog.count().catch(() => 0))) return;
   const t0 = Date.now();
-  const done = await prog.first().waitFor({ state: 'detached', timeout: 900000 }).then(() => true).catch(() => false);
+  const done = await prog.first().waitFor({ state: 'detached', timeout: 900000 }).then(() => true).catch((e) => {
+    if (crashed(e)) throw e;
+    return false;
+  });
   const sec = Math.round((Date.now() - t0) / 1000);
   log.push({ step: cur, kind: done ? 'progress' : 'check', msg: done ? `${label}: ${sec} 秒で完了` : `${label}: 900 秒たっても終わらない（中止して続ける）` });
 };
@@ -73,6 +69,22 @@ const closeModals = async () => {
     await page.evaluate(() => document.querySelectorAll('.modal-back').forEach((m) => m.remove()));
   }
 };
+/**
+ * 画面の応答が落ち着くまで待つ（返事が 2 回続けて 300ms 未満。最長 60 秒）。GPU の無い点検の機械では 3D の 1 コマに 1〜2 秒掛かり、
+ * 描いている間に押すと時間切れになる。隠れている・消えたボタンは、落ち着いてから押しても押せないので、見落とさない。
+ * 待った長さは覚えておき、長く固まるボタンが分かるように最後に出す
+ */
+const waitCalm = async () => {
+  const t0 = Date.now();
+  for (let calm = 0; calm < 2 && Date.now() - t0 < 60000; ) {
+    const t = Date.now();
+    await page.evaluate(() => 1);
+    calm = Date.now() - t < 300 ? calm + 1 : 0;
+    await page.waitForTimeout(80);
+  }
+  return Date.now() - t0;
+};
+const slow = [];
 /** 範囲の中のボタンを順に押し、セレクトを切り替えて戻す */
 const sweepIn = async (name, scope, { maxButtons = 120, skip = SKIP } = {}) => {
   cur = name;
@@ -81,21 +93,36 @@ const sweepIn = async (name, scope, { maxButtons = 120, skip = SKIP } = {}) => {
   const btns = scope.locator('button');
   const n = await btns.count();
   let clicked = 0;
+  // 押さなかった理由ごとの名前
+  const left = { 隠れている: [], 今は押せない: [], 名前が無い: [], 飛ばす決まり: [] };
   for (let i = 0; i < Math.min(n, maxButtons); i++) {
     const b = btns.nth(i);
     let label = '';
     try {
-      if (!(await b.isVisible()) || !(await b.isEnabled())) continue;
-      label = (await b.innerText()).trim().slice(0, 30);
-      if (!label || skip.test(label) || skip.test((await b.getAttribute('title')) ?? '')) continue;
+      const visible = await b.isVisible();
+      label = (visible ? await b.innerText() : ((await b.textContent().catch(() => '')) ?? '')).trim().replace(/\s+/g, ' ').slice(0, 30);
+      if (!visible) { left.隠れている.push(label); continue; }
+      if (!(await b.isEnabled())) { left.今は押せない.push(label); continue; }
+      if (!label) { left.名前が無い.push((await b.getAttribute('title')) ?? (await b.getAttribute('class')) ?? ''); continue; }
+      if (skip.test(label) || skip.test((await b.getAttribute('title')) ?? '')) { left.飛ばす決まり.push(label); continue; }
       const before = log.length;
+      await waitCalm();
       await b.click({ timeout: 5000, noWaitAfter: true });
       clicked++;
       await page.waitForTimeout(220);
+      // 押すと動き続ける物（経路の再生）は、動き出したのを見てから止める（止めないと、最後まで画面が動き続けて次が押せない）
+      const stop = page.locator('aside button', { hasText: '■ 止める' });
+      if (await stop.count()) {
+        await page.waitForTimeout(3000);
+        await stop.first().click({ timeout: 30000 });
+        if (await stop.count()) log.push({ step: name, kind: 'check', msg: `${label}: 「止める」を押しても止まらない` });
+      }
+      slow.push({ step: name, label, ms: await waitCalm() });
       await settleProgress(label);
       await closeModals();
       if (log.length > before) log.push({ step: name, kind: 'after-click', msg: label });
     } catch (e) {
+      if (crashed(e)) throw new Error(`${label || 'ボタン'} の所でページが落ちた: ${String(e.message).split('\n')[0]}`);
       // 押せたが、始まった重い描画で返事が 5 秒に間に合わなかっただけのとき（資料の自動作成など）は、進行モーダルが出ている。
       // 押せなかったと数えて先へ進むと、後のボタンが全部モーダルに隠れて「資料」の段が 1 つも点検できていなかった
       await page.waitForTimeout(300).catch(() => {});
@@ -127,12 +154,30 @@ const sweepIn = async (name, scope, { maxButtons = 120, skip = SKIP } = {}) => {
       log.push({ step: name, kind: 'select-failed', msg: String(e.message).split('\n')[0].slice(0, 120) });
     }
   }
-  log.push({ step: name, kind: 'summary', msg: `buttons ${n}, clicked ${clicked}, selects ${sn}` });
+  log.push({ step: name, kind: 'summary', msg: `buttons ${n}, clicked ${clicked}, selects ${sn}（${Object.entries(left).filter(([, v]) => v.length).map(([k, v]) => `${k} ${v.length}`).join('・') || '全部押した'}）`, skipped: left });
   await page.evaluate(() => document.querySelectorAll('.modal-back').forEach((m) => m.remove()));
 };
 const shot = (file) => page.screenshot({ path: `${out}/${file}`, timeout: 60000 }).catch((e) => log.push({ step: cur, kind: 'screenshot-failed', msg: String(e.message).split('\n')[0].slice(0, 120) }));
 const sweepSide = async (name) => {
-  await sweepIn(name, page.locator('aside, .side').first());
+  // 側パネルがタブに分かれている画面（パース）は、タブをひとつずつ開いて、その中を点検する。
+  // 以前はタブのボタンも順に押していたので、最後のタブだけが開いたままになり、ほかのタブの中は「隠れている」として飛ばしていた
+  const tabs = page.locator('aside .side-tabs .side-tab');
+  const names = await tabs.allInnerTexts();
+  for (const t of names) {
+    cur = `${name}:${t}`;
+    try {
+      await waitCalm();
+      await tabs.filter({ hasText: t }).first().click({ timeout: 10000 });
+    } catch (e) {
+      log.push({ step: cur, kind: 'check', msg: `タブを開けなかった: ${String(e.message).split('\n')[0].slice(0, 120)}` });
+      continue;
+    }
+    const pane = page.locator('aside .tab-pane:visible');
+    if (!(await pane.locator('button, input, select').count())) log.push({ step: cur, kind: 'check', msg: 'タブの中が空' });
+    await sweepIn(cur, pane);
+    await shot(`${name}_${t}.png`);
+  }
+  if (!names.length) await sweepIn(name, page.locator('aside, .side').first());
   await shot(`${name}.png`);
 };
 
@@ -383,12 +428,7 @@ const sweep3dTool = async () => {
   await page.waitForTimeout(500);
   // 道具を開いた直後は 3D の描き直しで画面が数秒ずつ固まる（GPU の無い点検の環境で 6〜10 秒。有本様邸・林様邸）。
   // 固まっている間に押すと 10 秒で時間切れになるので、画面の応答が 2 回続けて 300ms 未満になるまで待つ（最長 60 秒）
-  for (let k = 0, calm = 0, t0 = Date.now(); calm < 2 && Date.now() - t0 < 60000; k++) {
-    const t = Date.now();
-    await page.evaluate(() => 1);
-    calm = Date.now() - t < 300 ? calm + 1 : 0;
-    await page.waitForTimeout(500);
-  }
+  await waitCalm();
   const tool = page.locator('.furn-tool.edit3d');
   // モードのボタン列（見出しのすぐ下: 窓・戸／天井高／シャッター／屋根）
   const modes = tool.locator('.furn-head + div > button');
@@ -513,6 +553,9 @@ const external = log.filter((l) => l.kind === 'external');
 for (const l of log.filter((l) => l.kind === 'progress')) console.log(`[${l.step}] progress: ${l.msg}`);
 const unclickable = log.filter((l) => l.kind === 'unclickable');
 console.log('summary', log.filter((l) => l.kind === 'summary').map((l) => `${l.step}: ${l.msg}`).join(' | '));
+slow.sort((a, b) => b.ms - a.ms);
+console.log('slow', slow.slice(0, 6).map((x) => `[${x.step}] ${x.label} ${(x.ms / 1000).toFixed(1)} 秒`).join(' / '), '(押してから画面の応答が戻るまで。長い順)');
+for (const l of log.filter((l) => l.skipped)) if (l.skipped.飛ばす決まり.length) console.log(`  skipped [${l.step}] ${[...new Set(l.skipped.飛ばす決まり)].join('、')}`);
 console.log('issues', bad.length, '(pageerror / console.error / check / crash)');
 for (const l of bad.slice(0, 80)) console.log(`[${l.step}] ${l.kind}: ${l.msg}`);
 if (external.length) console.log('external', external.length, `(外部サービスの混雑・一時停止。画面の不具合ではない): ${[...new Set(external.map((l) => `[${l.step}] ${l.msg.replace(/^.*status of /, '').replace(/\s*\(\)$/, '')}`))].join(' ')}`);

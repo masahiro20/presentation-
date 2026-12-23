@@ -3,7 +3,7 @@
  */
 import { GROUND_MIX_KEYS, applyGroundMix, applyThinLineFade } from './groundMix';
 import * as THREE from 'three';
-import { makeMaterial, leafCardTexture, leafSprayTexture, type MatSpec } from '../styles/textures';
+import { makeMaterial, nextLook, leafCardTexture, leafSprayTexture, type MatSpec } from '../styles/textures';
 import { dayLampsShown, TATAMI, type ExteriorStyle, type InteriorStyle } from '../styles/presets';
 import { FABRIC_COLORS } from '../core/types';
 import { patchPlanarMirror } from './planarMirror';
@@ -174,6 +174,7 @@ export class MaterialRegistry {
     public opts: RegistryOpts = {},
   ) {
     this.rebuild();
+    nextLook();
   }
 
   /** その鍵の材料があるか（get は無いとき代わりの材料を返すので、材料を書き換える前に確かめる） */
@@ -190,6 +191,7 @@ export class MaterialRegistry {
     this.int = int;
     this.opts = opts;
     this.rebuild();
+    nextLook();
   }
 
   /** シーン内の Mesh のマテリアルを再割り当て */

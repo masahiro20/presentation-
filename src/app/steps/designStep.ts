@@ -13,6 +13,7 @@ import { h, clear, toast, progressModal, section, segmented, modal, download } f
 import { FEATURES } from '../features';
 import { state, uid, emit, type GalleryItem } from '../state';
 import type { Step, StepCtx } from '../app';
+import { afterPaint, type AfterPaint } from '../afterPaint';
 import { EXTERIOR_STYLES, INTERIOR_STYLES, MAIN_EXTERIOR_IDS, MAIN_INTERIOR_IDS, exteriorById, type DesignOptions, type RoofType, type TimeOfDay } from '../../styles/presets';
 import { BUILDER_SPECS, resolveSpec, VOID_GUARD_SPECS, type VoidGuardSpec } from '../../styles/spec';
 import type { Shot } from '../../scene/shots';
@@ -30,7 +31,16 @@ import { exportRoomPanoramas, exportPanoramaHere } from '../panoramaExport';
 function styleCard(s: { id: string; name: string; catch: string; swatch: string[] }, on: boolean, onClick: () => void) {
   return h(
     'button',
-    { class: `style-card ${on ? 'on' : ''}`, onclick: onClick, title: s.catch },
+    {
+      class: `style-card ${on ? 'on' : ''}`,
+      onclick: (e: Event) => {
+        // 押した印を先に付ける（3D の作り直しは、その後）
+        const me = e.currentTarget as HTMLElement;
+        for (const c of me.closest('.panel-section')?.querySelectorAll('.style-card') ?? []) c.classList.toggle('on', c === me);
+        onClick();
+      },
+      title: s.catch,
+    },
     h('div', { class: 'sw' }, s.swatch.map((c) => h('span', { style: `background:${c}` }))),
     h('div', { class: 'nm' }, s.name),
     h('div', { class: 'ct' }, s.catch),
@@ -44,6 +54,10 @@ export function currentShots(ctx: StepCtx): Shot[] {
 
 /** サイドパネルで開いているタブ（作り直しても保つ） */
 let designTab = 'taste';
+/** まだ 3D に渡していないデザインの変更（この画面を離れるときに渡し切る） */
+let applyDesign: AfterPaint | null = null;
+/** 下書きのサムネイルの作成を止める（この画面を離れたとき） */
+let stopThumbs: (() => void) | null = null;
 
 export const designStep: Step = {
   id: 'design',
@@ -150,6 +164,7 @@ export const designStep: Step = {
       dock.classList.toggle('open', open);
       toggle.classList.toggle('on', open);
       renderToggle();
+      if (open) scheduleThumbs();
       if (open) window.setTimeout(() => strip.querySelector('.shot-card.on')?.scrollIntoView({ inline: 'center', block: 'nearest' }), 30);
     };
     const renderToggle = () => {
@@ -177,13 +192,22 @@ export const designStep: Step = {
     ctx.stage.appendChild(dock);
     dock.classList.toggle('open', !!ud.shotDockOpen);
     toggle.classList.toggle('on', !!ud.shotDockOpen);
-    const thumbs = (v.userData.shotThumbs ??= new Map<string, string>()) as Map<string, string>;
+    // 絵と、その絵を描いたときの家・テイスト（変わったら描き直す。別の家・前のテイストの絵を残さない）
+    const thumbs = (v.userData.shotThumbs ??= new Map<string, { url: string; key: string }>()) as Map<string, { url: string; key: string }>;
+    const builds = (v.userData.thumbBuilds ??= new WeakMap<object, number>()) as WeakMap<object, number>;
+    const thumbKey = () => {
+      const st = v.state!;
+      if (!builds.has(st)) builds.set(st, performance.now());
+      // 時間帯は入れない（時間帯の違う構図も、今の光のまま構図だけを描く。下の scheduleThumbs）
+      return `${builds.get(st)}|${JSON.stringify({ ...state.design, timeOfDay: undefined })}`;
+    };
     let thumbGen = 0;
+    stopThumbs = () => void thumbGen++;
     const kindLabel = (s: Shot) => (s.kind === 'interior' ? '内観' : s.kind === 'aerial' ? '鳥瞰' : s.kind === 'cutaway' ? (s.plan ? '間取図' : '模型') : s.kind === 'section' ? '断面' : '外観');
     const renderStrip = () => {
       clear(strip);
       for (const s of shots) {
-        const th = h('div', { class: 'th' }, thumbs.has(s.id) ? h('img', { src: thumbs.get(s.id)! }) : kindLabel(s));
+        const th = h('div', { class: 'th' }, thumbs.has(s.id) ? h('img', { src: thumbs.get(s.id)!.url }) : kindLabel(s));
         const card = h(
           'button',
           {
@@ -204,23 +228,33 @@ export const designStep: Step = {
       renderToggle();
       scheduleThumbs();
     };
-    /** 下書きのサムネイルは画面が空いたときに少しずつ（カメラだけ動かして小さく描く。輪切り・断面・時間帯の違う構図は札だけ） */
+    /**
+     * 下書きのサムネイルは、構図の一覧を開いているときだけ、画面が空いたときに少しずつ（カメラだけ動かして小さく描く。輪切り・断面は札だけ）。
+     * 一覧は畳んでおくのが既定なので、開くまでは描かない（以前は、見えない一覧のために、パースを開くたびに十数枚を描いていた）
+     */
     const scheduleThumbs = () => {
       const gen = ++thumbGen;
+      if (!ud.shotDockOpen || !v.state) return;
+      const key = thumbKey();
       // 時間帯の違う構図も、今の光のまま構図だけ描く（夕景・夜景の雰囲気は選んでから）
-      const todo = shots.filter((s) => !thumbs.has(s.id) && !s.cutaway && !s.section);
+      const todo = shots.filter((s) => thumbs.get(s.id)?.key !== key && !s.cutaway && !s.section);
       if (!todo.length) return;
       const idle = (fn: () => void) => ((window as unknown as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => void }).requestIdleCallback ? (window as unknown as { requestIdleCallback: (f: () => void, o?: { timeout: number }) => void }).requestIdleCallback(fn, { timeout: 1500 }) : window.setTimeout(fn, 300));
       const step = (i: number) => {
         if (gen !== thumbGen || i >= todo.length || !v.state) return;
+        // 人が 3D を動かしている間・輪切りや断面を見ている間は描かない（手が止まって、家全体の表示に戻ってから続きを描く）
+        if (v.interacting() || v.currentCut()) {
+          window.setTimeout(() => step(i), 700);
+          return;
+        }
         const s = todo[i];
         try {
-          thumbs.set(s.id, v.captureQuick(s.view, 192, 108));
+          thumbs.set(s.id, { url: v.captureQuick(s.view, 192, 108), key });
           const card = [...strip.children].find((c) => (c as HTMLElement).title === s.caption && c.textContent?.includes((s.title.replace(/^内観パース|^外観パース/, '').replace(/[（）]/g, '') || s.title).normalize('NFKC')));
           const th = card?.querySelector('.th');
           if (th) {
             clear(th);
-            th.appendChild(h('img', { src: thumbs.get(s.id)! }));
+            th.appendChild(h('img', { src: thumbs.get(s.id)!.url }));
           }
         } catch {
           // 描けない環境では札のまま
@@ -232,9 +266,20 @@ export const designStep: Step = {
 
     // ---- サイドパネル ----
     const side = ctx.side;
+    const apply = (applyDesign = afterPaint(() => {
+      v.setDesign(state.design);
+      shots = currentShots(ctx);
+      renderSide();
+    }));
+    // 反映の予約が残っているうちに、3D・構図を使う操作（ステージのボタン・構図の札・書き出し）を押したら、先に反映してから進む
+    for (const el of [tools, dock]) el.addEventListener('click', () => apply.flush(), { capture: true });
     const update = (patch: Partial<DesignOptions>) => {
       const before = state.design;
-      state.design = { ...state.design, ...patch };
+      const next = { ...state.design, ...patch };
+      // もう選んである物を押しただけなら、3D は描き直さない（3D の側だけ時間帯が違うことがあるので、両方と比べる）
+      const same = (a: DesignOptions) => JSON.stringify(a) === JSON.stringify(next);
+      if (!apply.pending && same(before) && same(v.design)) return;
+      state.design = next;
       emit('design');
       // テイストの切り替えで、コーディネートで決定済みの部位の中身が変わったら決定を外す
       const rec = reconcileDecided(state.coord, before, state.design);
@@ -242,11 +287,12 @@ export const designStep: Step = {
         state.coord = rec.coord;
         toast(`テイストを変えたので、コーディネートの ${rec.undone.join('・')} の決定を外しました`, 'info', 6000);
       }
-      v.setDesign(state.design);
-      shots = currentShots(ctx);
-      renderSide();
+      apply.request();
     };
     const renderSide = () => {
+      // 開いてある折りたたみは、描き直しても開いたままにする（「納まりを細かく調整」の中を選ぶたびに閉じていた）
+      const foldName = (d: Element) => d.querySelector(':scope > summary')?.textContent ?? '';
+      const folds = new Map([...side.querySelectorAll('details')].map((d) => [foldName(d), d.open]));
       clear(side);
       side.append(
         h('h2', null, '外観・内観パース'),
@@ -683,6 +729,10 @@ export const designStep: Step = {
         { id: 'spec', label: '納まり', match: /標準仕様/ },
         { id: 'export', label: '仕上げ', match: /仕上げ（外部）|写真に仕上げる|お手本の写真|こだわりの参考資料|360° ビュー/ },
       ];
+      for (const d of side.querySelectorAll('details')) {
+        const open = folds.get(foldName(d));
+        if (open !== undefined) d.open = open;
+      }
       const secs = [...side.querySelectorAll(':scope > .panel-section')] as HTMLElement[];
       const panes = new Map(TABS.map((t) => [t.id, h('div', { class: 'tab-pane', 'data-tab': t.id })]));
       for (const sec of secs) {
@@ -691,13 +741,17 @@ export const designStep: Step = {
         panes.get(t.id)!.appendChild(sec);
       }
       const bar = h('div', { class: 'side-tabs' });
-      const show = (id: string) => {
+      // 中身の無いタブは出さない（「コーデ」のステップを外している間、「コーディネート」を押すと空の画面になっていた）
+      const tabs = TABS.filter((t) => panes.get(t.id)!.childElementCount > 0);
+      const show = (want: string) => {
+        const id = tabs.some((t) => t.id === want) ? want : tabs[0].id;
         designTab = id;
         for (const [k, el] of panes) el.hidden = k !== id;
         for (const b of bar.children) (b as HTMLElement).classList.toggle('on', (b as HTMLElement).dataset.tab === id);
       };
-      for (const t of TABS) bar.appendChild(h('button', { class: 'side-tab', 'data-tab': t.id, onclick: () => show(t.id) }, t.label));
-      side.append(bar, ...panes.values());
+      for (const t of tabs) bar.appendChild(h('button', { class: 'side-tab', 'data-tab': t.id, onclick: () => show(t.id) }, t.label));
+      side.append(bar, ...tabs.map((t) => panes.get(t.id)!));
+      panes.get('export')!.addEventListener('click', () => apply.flush(), { capture: true });
       show(designTab);
       // こだわりの参考資料の画面・3D のパネルからデザイン（吹抜の手すり・照明・階段のつくり）を変えたら、このパネルの選択も描き直す
       onDesignFromFocus(bar, () => {
@@ -706,6 +760,12 @@ export const designStep: Step = {
       });
     };
     renderSide();
+  },
+  unmount() {
+    applyDesign?.flush();
+    applyDesign = null;
+    stopThumbs?.();
+    stopThumbs = null;
   },
 };
 

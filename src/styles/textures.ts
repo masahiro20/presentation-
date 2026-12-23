@@ -4,7 +4,8 @@
  */
 import * as THREE from 'three';
 import { ValueNoise, mulberry32 } from './noise';
-import { photoSet } from './photoTextures';
+import { LookCache } from './lookCache';
+import { nextPhotoLook, photoSet } from './photoTextures';
 
 export type Pattern =
   | 'plaster'
@@ -121,6 +122,28 @@ function groove(frac: number, w: number): number {
   return smooth(0, w, d);
 }
 
+/**
+ * どの模様も土台に使う 2 枚のむら（大きいむら n1・細かいむら n2）。大きさ・種が同じなら中身も同じなので、1 回だけ作って使い回す。
+ * 以前は模様ごと（1 邸で 20 枚以上）に作り直していて、模様作りの手間の大半を占めていた（最初の立ち上げ・テイストの切り替えが固まる一因）
+ */
+const baseNoiseCache = new Map<string, { n1: Float64Array; n2: Float64Array }>();
+export function baseNoise(size: number, seed: number): { n1: Float64Array; n2: Float64Array } {
+  const key = `${size}|${seed}`;
+  const hit = baseNoiseCache.get(key);
+  if (hit) return hit;
+  const noise = new ValueNoise(seed);
+  const n1 = new Float64Array(size * size);
+  const n2 = new Float64Array(size * size);
+  for (let y = 0; y < size; y++)
+    for (let x = 0; x < size; x++) {
+      n1[y * size + x] = noise.fbm(x, y, size, 8, 5);
+      n2[y * size + x] = noise.fbm(x + 71, y + 13, size, 32, 3);
+    }
+  const made = { n1, n2 };
+  baseNoiseCache.set(key, made);
+  return made;
+}
+
 export function generatePattern(spec: MatSpec, size = 512, seed = 7): Buffers {
   const N = size;
   const col = new Float32Array(N * N * 3);
@@ -129,7 +152,7 @@ export function generatePattern(spec: MatSpec, size = 512, seed = 7): Buffers {
   const base = hexToRgb(spec.color);
   const alt = spec.color2 ? hexToRgb(spec.color2) : base;
   const noise = new ValueNoise(seed);
-  const rnd = mulberry32(seed * 13 + 5);
+  const { n1: N1, n2: N2 } = baseNoise(N, seed);
   const baseRough = spec.roughness ?? 0.8;
   const tile = tileOf(spec);
   // 1m あたりの画素数
@@ -158,8 +181,8 @@ export function generatePattern(spec: MatSpec, size = 512, seed = 7): Buffers {
       const i = y * N + x;
       const mx = x / ppm; // m
       const my = y / ppm;
-      const n1 = noise.fbm(x, y, N, 8, 5);
-      const n2 = noise.fbm(x + 71, y + 13, N, 32, 3);
+      const n1 = N1[i];
+      const n2 = N2[i];
       switch (spec.pattern) {
         case 'plaster': {
           const k = 0.955 + 0.06 * n1 + 0.025 * n2;
@@ -472,7 +495,6 @@ export function generatePattern(spec: MatSpec, size = 512, seed = 7): Buffers {
       }
     }
   }
-  void rnd;
   return { size: N, col, h, r };
 }
 
@@ -504,7 +526,7 @@ function toTexture(n: number, fill: (d: Uint8ClampedArray) => void, srgb: boolea
   return t;
 }
 
-const cache = new Map<string, TextureSet>();
+const cache = new LookCache<TextureSet>();
 
 export function textureSet(spec: MatSpec, size = 512): TextureSet {
   const key = JSON.stringify([spec.pattern, spec.color, spec.color2, spec.roughness, spec.tile, spec.normalStrength, spec.size, spec.size2, size]);
@@ -536,7 +558,7 @@ export function textureSet(spec: MatSpec, size = 512): TextureSet {
           let nx = -hx * strength * 10;
           let ny = hy * strength * 10;
           let nz = 1;
-          const l = Math.hypot(nx, ny, nz);
+          const l = Math.sqrt(nx * nx + ny * ny + 1);
           nx /= l;
           ny /= l;
           nz /= l;
@@ -568,7 +590,20 @@ export function textureSet(spec: MatSpec, size = 512): TextureSet {
   return set;
 }
 
-const matCache = new Map<string, THREE.MeshStandardMaterial>();
+/** 手放す材料: GPU に送った絵（この材料のための写し）も消す。まだどこかで使われていれば、three.js が次に描くときに作り直す */
+const matCache = new LookCache<THREE.MeshStandardMaterial>((m) => {
+  for (const t of [m.map, m.normalMap, m.roughnessMap]) t?.dispose();
+  m.dispose();
+});
+
+/** 残しておく見た目の数（今のテイスト ＋ 直前の 2 つ。行き来して見比べる分は作り直さない） */
+const KEEP_LOOKS = 3;
+/** テイスト 1 つ分の材料を作り終えた（materials.ts から）。しばらく使っていない絵・材料を手放す */
+export function nextLook(): void {
+  matCache.nextLook(KEEP_LOOKS);
+  cache.nextLook(KEEP_LOOKS);
+  nextPhotoLook(KEEP_LOOKS);
+}
 
 /**
  * マテリアル生成。ジオメトリの UV はメートル単位で作るので、repeat = 1/tile。
@@ -651,7 +686,6 @@ export function makeMaterial(spec: MatSpec, opts: { side?: THREE.Side; size?: nu
 }
 
 export function clearMaterialCache() {
-  for (const m of matCache.values()) m.dispose();
   matCache.clear();
 }
 

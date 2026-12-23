@@ -53,6 +53,21 @@ describe('壁の塗りの色の見分け（部屋の塗りを壁にしない）'
     expect(wallFillColors([...strips, room], stripWalls, [P(1300, 1300)]).has('#c5a885')).toBe(false);
   });
 
+  it('壁を灰色で塗った図の、木の色の帯（手すり壁）は壁の色にしない。木の色しか無い図は壁の色のまま', () => {
+    const WOOD = '#eedbbb';
+    const rails = [0, 910, 1820, 2730, 3640].map((x) => ({ poly: wallPoly(x, 0, x, 455), color: WOOD }));
+    expect(wallFillColors([...wallFills, ...rails], walls).has(WOOD)).toBe(false);
+    expect(wallFillColors([...wallFills, ...rails], walls).has(GRAY)).toBe(true);
+    expect(wallFillColors(rails, walls).has(WOOD)).toBe(true);
+    const n = globalThis as { __NO_WOOD_NOT_WALL?: boolean };
+    n.__NO_WOOD_NOT_WALL = true;
+    try {
+      expect(wallFillColors([...wallFills, ...rails], walls).has(WOOD)).toBe(true);
+    } finally {
+      delete n.__NO_WOOD_NOT_WALL;
+    }
+  });
+
   it('柱の塗り（285 角）だけの色は壁の色のまま', () => {
     const cols = [0, 910, 1820, 2730, 3640].map((x) => ({ poly: rect(x - 142, -142, x + 142, 142), color: '#ff7100' }));
     const big = [{ a: P(0, 0), b: P(3640, 0), d: 284 }];

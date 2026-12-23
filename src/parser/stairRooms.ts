@@ -29,6 +29,31 @@ export interface StairCarveOptions {
   joinMaxM2?: number;
   /** 残りがこれより狭ければ分けない (㎡)。既定 1.5 */
   minRestM2?: number;
+  /** 範囲の中の、階段ではない所（かね折れ階段の外接四角の残りの 1/4 に、部屋の名前が書いてあるとき）。ここは切り出さない */
+  keepOut?: BBox | null;
+}
+
+/**
+ * かね折れ階段の外接四角のうち、段の無い残りの四角。外へ向いた 2 辺は out（300）だけ広げて返す（階段の範囲と壁の間の細い帯まで含める）。
+ * legs = 段のある 2 列の四角（core/stairs.ts の stairFootprint）
+ */
+export function openQuarterOf(box: BBox, legs: BBox[], out = 300): BBox | null {
+  if (legs.length !== 2) return null;
+  const inLeg = (x: number, y: number) => legs.some((q) => x > q.minX && x < q.maxX && y > q.minY && y < q.maxY);
+  const xs = [...new Set([box.minX, box.maxX, ...legs.flatMap((q) => [q.minX, q.maxX])])].sort((a, b) => a - b);
+  const ys = [...new Set([box.minY, box.maxY, ...legs.flatMap((q) => [q.minY, q.maxY])])].sort((a, b) => a - b);
+  let r: BBox | null = null;
+  for (let i = 0; i + 1 < xs.length; i++)
+    for (let j = 0; j + 1 < ys.length; j++) {
+      if (xs[i + 1] - xs[i] < 1 || ys[j + 1] - ys[j] < 1 || inLeg((xs[i] + xs[i + 1]) / 2, (ys[j] + ys[j + 1]) / 2)) continue;
+      r = r ? { minX: Math.min(r.minX, xs[i]), minY: Math.min(r.minY, ys[j]), maxX: Math.max(r.maxX, xs[i + 1]), maxY: Math.max(r.maxY, ys[j + 1]) } : { minX: xs[i], minY: ys[j], maxX: xs[i + 1], maxY: ys[j + 1] };
+    }
+  if (!r) return null;
+  if (r.minX <= box.minX + 1) r.minX -= out;
+  else if (r.maxX >= box.maxX - 1) r.maxX += out;
+  if (r.minY <= box.minY + 1) r.minY -= out;
+  else if (r.maxY >= box.maxY - 1) r.maxY += out;
+  return r;
 }
 
 /**
@@ -90,8 +115,17 @@ export function carveStairRegion(grid: Grid, labels: Int32Array, sizes: number[]
     x1 += right;
   }
   const inBox: number[] = [];
-  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (labels[y * w + x] === l) inBox.push(y * w + x);
-  const boxCells = (x1 - x0 + 1) * (y1 - y0 + 1);
+  const ko = opts.keepOut ?? null;
+  let boxCells = 0;
+  for (let y = y0; y <= y1; y++)
+    for (let x = x0; x <= x1; x++) {
+      if (ko) {
+        const c = grid.centerOf(x, y);
+        if (c.x > ko.minX && c.x < ko.maxX && c.y > ko.minY && c.y < ko.maxY) continue;
+      }
+      boxCells++;
+      if (labels[y * w + x] === l) inBox.push(y * w + x);
+    }
   // 階段の範囲の半分以上がこの区画にあること（別の区画・壁にまたがる範囲は読み違いの疑い）
   if (inBox.length < boxCells * 0.5) return null;
   const rest = (sizes[l] ?? 0) - inBox.length;

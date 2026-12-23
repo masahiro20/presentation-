@@ -4,6 +4,8 @@
  *  1. 便器: 便所の部屋に、D 形の便座（椅子と同じ大きさの候補）＋ その後ろに同じ幅のタンクの四角 が描いてある → 便器。
  *     形の決め打ち（symbols.ts）は、便座とタンクがひと続きの丸い外形のものだけを便器に読むので、
  *     タンクを別の四角で描いた便器は「椅子の形の候補」のまま残っていた。
+ *  1b. 便器: 背の線（幅 330〜470mm）と、その両端から伸びて先が丸くなる線だけで描いたもの。
+ *     背の線が収納の扉の線と重なっていて、輪郭が 1 つの閉じた形にならず、候補にもならなかった。
  *  2. 浴槽: ユニットバスの中を 1 本の線で洗い場と浴槽に分けて描いてあり、浴槽の側に内側の線（浴槽の縁）がある → 浴槽。
  *     ユニットバス全体が 1 つの長方形の候補になるので、中の浴槽を読めていなかった。
  *  3. 洗面ボウルを便器に読んだもの: 洗面脱衣室で、洗面台に重なる（または接する）便器は、洗面台のボウル → 外す。
@@ -27,7 +29,7 @@ const bboxOf = (r: Room) => {
 };
 
 export function readWetSymbols(segs: LineSeg[], rooms: Room[], cands: { cx: number; cy: number; w: number; h: number; roomId: string; kind?: string }[], items: FurnitureItem[], level: number): WetResult {
-  const g = globalThis as { __NO_TANK_TOILET?: boolean; __NO_UB_TUB?: boolean; __NO_BOWL_NOT_TOILET?: boolean };
+  const g = globalThis as { __NO_TANK_TOILET?: boolean; __NO_OPEN_TOILET?: boolean; __NO_UB_TUB?: boolean; __NO_BOWL_NOT_TOILET?: boolean };
   const trace: string[] = [];
   let out = items;
   let seq = 0;
@@ -109,6 +111,19 @@ export function readWetSymbols(segs: LineSeg[], rooms: Room[], cands: { cx: numb
     }
   }
 
+  // --- 1b. 背の線と、そこから伸びる丸い先だけで描いた便器（輪郭が閉じた楕円の候補にならないもの） ---
+  if (!g.__NO_OPEN_TOILET) {
+    for (const room of rooms) {
+      if (room.type !== 'toilet' || out.some((it) => it.kind === 'toilet' && it.roomId === room.id)) continue;
+      const bb = bboxOf(room);
+      const near = segs.filter((s) => !s.dashed && [s.a, s.b].every((p) => p.x >= bb.minX && p.x <= bb.maxX && p.y >= bb.minY && p.y <= bb.maxY));
+      const it = openToilet(near, bb);
+      if (!it) continue;
+      out = [...out, { id: id(), kind: 'toilet', x: Math.round(it.at.x), y: Math.round(it.at.y), rot: rotOf(it.inward), roomId: room.id }];
+      trace.push(`${level}F ${room.name}: 背の線 ${Math.round(it.width)} と丸い先（奥行 ${Math.round(it.depth)}）→ 便器`);
+    }
+  }
+
   // --- 2. ユニットバスの中の浴槽 ---
   if (!g.__NO_UB_TUB) {
     for (const room of rooms) {
@@ -159,4 +174,37 @@ export function readWetSymbols(segs: LineSeg[], rooms: Room[], cands: { cx: numb
     }
   }
   return { items: out, trace };
+}
+
+/** 背の線と丸い先: 背の線の幅の中だけに、短い線の折れ線が奥行 560〜780mm まで続き、先が細くなっている形 */
+function openToilet(segs: LineSeg[], bb: { minX: number; maxX: number; minY: number; maxY: number }): { at: Vec2; inward: Vec2; width: number; depth: number } | null {
+  let best: { at: Vec2; inward: Vec2; width: number; depth: number; n: number } | null = null;
+  for (const s of segs) {
+    const L = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
+    if (L < 330 || L > 470) continue;
+    const u = { x: (s.b.x - s.a.x) / L, y: (s.b.y - s.a.y) / L };
+    if (Math.min(Math.abs(u.x), Math.abs(u.y)) > 0.02) continue;
+    const c = { x: (s.a.x + s.b.x) / 2, y: (s.a.y + s.b.y) / 2 };
+    for (const sg of [1, -1]) {
+      const n = { x: -u.y * sg, y: u.x * sg };
+      // 背の線は、部屋の壁から 450mm 以内（後ろが壁か、壁際の棚）
+      const back = n.x > 0.5 ? c.x - bb.minX : n.x < -0.5 ? bb.maxX - c.x : n.y > 0.5 ? c.y - bb.minY : bb.maxY - c.y;
+      if (back > 450) continue;
+      const lat = (p: Vec2) => (p.x - c.x) * u.x + (p.y - c.y) * u.y;
+      const dep = (p: Vec2) => (p.x - c.x) * n.x + (p.y - c.y) * n.y;
+      const inside = segs.filter((q) => q !== s && [q.a, q.b].every((p) => Math.abs(lat(p)) <= L / 2 + 12 && dep(p) >= -5 && dep(p) <= 800));
+      const curve = inside.filter((q) => Math.hypot(q.b.x - q.a.x, q.b.y - q.a.y) < 200 && Math.abs(lat(q.a) - lat(q.b)) > 1 && Math.abs(dep(q.a) - dep(q.b)) > 1);
+      if (curve.length < 8) continue;
+      const depth = Math.max(...curve.flatMap((q) => [dep(q.a), dep(q.b)]));
+      if (depth < 560 || depth > 780) continue;
+      // 両側の縁が背の線の端から伸び、先の 60mm は幅の 7 割より内側だけ、左右どちらにも丸みの線がある
+      const side = (k: number) => inside.some((q) => [q.a, q.b].some((p) => dep(p) < 20 && Math.abs(lat(p) - (k * L) / 2) < 15) && Math.abs(dep(q.a) - dep(q.b)) > 60);
+      if (!side(1) || !side(-1)) continue;
+      const pts = curve.flatMap((q) => [q.a, q.b]);
+      if (pts.some((p) => dep(p) > depth - 30 && Math.abs(lat(p)) > L * 0.35)) continue;
+      if (!pts.some((p) => lat(p) > L * 0.25) || !pts.some((p) => lat(p) < -L * 0.25)) continue;
+      if (!best || curve.length > best.n) best = { at: c, inward: n, width: L, depth, n: curve.length };
+    }
+  }
+  return best;
 }

@@ -7,7 +7,7 @@ import type { FurnitureItem, Room } from '../src/core/types';
 
 const g = globalThis as Record<string, unknown>;
 afterEach(() => {
-  for (const k of ['__NO_TANK_TOILET', '__NO_UB_TUB', '__NO_BOWL_NOT_TOILET']) delete g[k];
+  for (const k of ['__NO_TANK_TOILET', '__NO_UB_TUB', '__NO_BOWL_NOT_TOILET', '__NO_OPEN_TOILET']) delete g[k];
 });
 const seg = (ax: number, ay: number, bx: number, by: number): LineSeg => ({ a: { x: ax, y: ay }, b: { x: bx, y: by } });
 const box = (x0: number, y0: number, x1: number, y1: number): LineSeg[] => [seg(x0, y0, x1, y0), seg(x1, y0, x1, y1), seg(x1, y1, x0, y1), seg(x0, y1, x0, y0)];
@@ -39,6 +39,30 @@ describe('タンクを別の四角で描いた便器', () => {
     expect(readWetSymbols(segs, [hall], [bowl], [], 1).items).toHaveLength(0);
     const have: FurnitureItem = { id: 'ps1_1', kind: 'toilet', x: 1700, y: 455, rot: 90, roomId: 'wc' };
     expect(readWetSymbols(segs, [wc], [bowl], [have], 1).items).toEqual([have]);
+  });
+});
+
+describe('背の線と丸い先だけで描いた便器', () => {
+  // 便所 1,820 × 910。左の壁から 256 の線（収納の前）を背にして、幅 390・奥行 700 の形が右へ伸びる
+  const wc = room('wc', 'トイレ', 'toilet', 0, 0, 1820, 910);
+  const shape = (tip: number): LineSeg[] => {
+    const arc = Array.from({ length: 21 }, (_, i) => {
+      const t = (-90 + i * 9) * (Math.PI / 180);
+      return { x: 540 + (tip - 540) * Math.cos(t), y: 455 + 195 * Math.sin(t) };
+    });
+    return [seg(256, 260, 256, 650), seg(256, 260, 540, 260), seg(256, 650, 540, 650), ...arc.slice(1).map((p, i) => seg(arc[i].x, arc[i].y, p.x, p.y))];
+  };
+  it('背の線を基準に、丸い先の方を向いた便器', () => {
+    const t = readWetSymbols(shape(956), [wc], [], [], 1).items[0];
+    expect([t.kind, t.x, t.y]).toEqual(['toilet', 256, 455]);
+    expect(inwardOf(t).x).toBeCloseTo(1, 5);
+    g.__NO_OPEN_TOILET = true;
+    expect(readWetSymbols(shape(956), [wc], [], [], 1).items).toHaveLength(0);
+  });
+  it('奥行が短い形（手洗い）・四角・便所でない部屋では読まない', () => {
+    expect(readWetSymbols(shape(700), [wc], [], [], 1).items).toHaveLength(0);
+    expect(readWetSymbols(box(256, 260, 956, 650), [wc], [], [], 1).items).toHaveLength(0);
+    expect(readWetSymbols(shape(956), [room('wc', 'ホール', 'hall', 0, 0, 1820, 910)], [], [], 1).items).toHaveLength(0);
   });
 });
 

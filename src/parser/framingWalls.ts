@@ -288,16 +288,21 @@ export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [
        * 壁の面の線が柱から柱まで通っていても、間に窓・戸の枠があれば、その間は壁ではない:
        * 壁の厚みの大半を横切る線の束が 2 か所あり、その間に、面と別の位置の線が 2 本以上通っている
        */
-      const framed = (t0: number, t1: number): [number, number] | null => {
-        const at: { t: number; w: number }[] = [];
+      /** 区間の中で、壁の厚みの半分以上を横切る線の束（枠・壁の小口）の位置。t0・t1 = 束の手前と奥 */
+      const jambs = (t0: number, t1: number): { t: number; t0: number; t1: number }[] => {
+        const at: { t: number; t0: number; t1: number }[] = [];
         const ins = rowCross.filter((c) => c.t > t0 + 5 && c.t < t1 - 5);
         for (let p = 0; p < ins.length; ) {
           let q = p + 1;
           while (q < ins.length && ins[q].t - ins[p].t < 45) q++;
           const w = intervalsLength(mergeIntervals(ins.slice(p, q).map((c) => [Math.max(c.o0, o - d / 2), Math.min(c.o1, o + d / 2)] as [number, number])));
-          if (w >= d * 0.5) at.push({ t: (ins[p].t + ins[q - 1].t) / 2, w });
+          if (w >= d * 0.5) at.push({ t: (ins[p].t + ins[q - 1].t) / 2, t0: ins[p].t, t1: ins[q - 1].t });
           p = q;
         }
+        return at;
+      };
+      const framed = (t0: number, t1: number): [number, number] | null => {
+        const at = jambs(t0, t1);
         let best: [number, number] | null = null;
         for (const p of at)
           for (const q of at) {
@@ -365,8 +370,26 @@ export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [
         } else {
           const link = linked(cur.t1, t0);
           if (link) cur.lone = true;
+          let from = t0;
+          if (gap > 750 && !(globalThis as { __NO_BAY_TRIM?: boolean }).__NO_BAY_TRIM) {
+            // 柱と柱の間が、途中の枠まで壁・その先が戸: 両面の線が通り、中に戸や窓の線の無い側は壁に入れる
+            const js = jambs(cur.t1, t0);
+            const wallUpTo = (p: number, q: number) => q - p >= 100 && Math.min(coverage(fa, p, q), coverage(fb, p, q)) >= 0.9 && inner(p, q) === 0;
+            const s0 = cur.t1;
+            const L = js.filter((q) => t0 - q.t >= 480 && wallUpTo(s0, q.t0)).map((q) => q.t0);
+            const R = js.filter((q) => q.t - s0 >= 480 && wallUpTo(q.t1, t0)).map((q) => q.t1);
+            const l = L.length ? Math.max(...L) : s0;
+            const r = R.length ? Math.min(...R) : t0;
+            if (r - l >= 480) {
+              if (l > s0) {
+                cur.t1 = l;
+                cur.lone = true;
+              }
+              from = r;
+            }
+          }
           flush();
-          cur = { t0, t1, k: 1, lone: link };
+          cur = { t0: from, t1, k: 1, lone: link || from < t0 };
         }
       }
       flush();

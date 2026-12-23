@@ -1977,7 +1977,7 @@ export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[]
           let d = Math.abs(g.theta - th) % Math.PI;
           if (d > Math.PI / 2) d = Math.PI - d;
           // 折れ線から復元した円弧は端点が数 mm ずれるので少し甘く
-          return d < ((p.poly ? 6 : 3) * Math.PI) / 180;
+          return d < ((p.poly || inWall ? 6 : 3) * Math.PI) / 180;
         });
       };
       let gi = groupAt(S);

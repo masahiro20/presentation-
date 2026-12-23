@@ -6,6 +6,8 @@
  *
  * 経路は部屋のつながりの最短（部屋の中心 → 戸 → 次の部屋の中心）。階をまたぐ動きは階段の部屋を経由する。
  */
+import { isMidStair } from './midLevels';
+import { stairFrame } from './stairs';
 import { pointInPolygon } from './geometry';
 import { ROOM_TYPE_LABEL, type BuildingModel, type Floor, type Room, type RoomType, type Vec2 } from './types';
 
@@ -62,6 +64,15 @@ const centroid = (poly: Vec2[]): Vec2 => {
 };
 const dist = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
 const roomAt = (f: Floor, p: Vec2): Room | null => f.rooms.find((r) => pointInPolygon(p, r.polygon)) ?? null;
+
+/** 途中の高さの床に着く階段（中心が hit の中）から、床を渡って上の階に着いた先の部屋。途中の床につながらない階段は undefined */
+function midArrival(lo: Floor, hi: Floor, hit: (p: Vec2) => boolean): Room | undefined {
+  const into = lo.stairs.find((s) => s.goesUp && isMidStair(s) && s.toMid != null && hit({ x: (s.minX + s.maxX) / 2, y: (s.minY + s.maxY) / 2 }));
+  const out = into && lo.stairs.find((s) => s.goesUp && s.fromMid === into.toMid);
+  if (!out) return undefined;
+  const F = stairFrame(out);
+  return roomAt(hi, { x: F.o.x + F.u.x * (F.Ls + 300) + (F.r.x * F.Lt) / 2, y: F.o.y + F.u.y * (F.Ls + 300) + (F.r.y * F.Lt) / 2 }) ?? undefined;
+}
 
 /** 部屋のつながり（同じ階は戸・開口で、階は階段の区画どうしで） */
 export function roomGraph(model: BuildingModel): { nodes: Map<string, Node>; edges: Map<string, Edge[]> } {
@@ -144,12 +155,15 @@ export function roomGraph(model: BuildingModel): { nodes: Map<string, Node>; edg
     const stairsHi = hi.rooms.filter((r) => r.type === 'stairs' || r.type === 'hall');
     for (const s of stairsLo) {
       const c = centroid(s.polygon);
-      const up = stairsHi.filter((r) => pointInPolygon(c, r.polygon) || dist(centroid(r.polygon), c) < 2500).sort((p, q) => dist(centroid(p.polygon), c) - dist(centroid(q.polygon), c))[0];
+      const mid = midArrival(lo, hi, (p) => pointInPolygon(p, s.polygon));
+      const up = mid ?? stairsHi.filter((r) => pointInPolygon(c, r.polygon) || dist(centroid(r.polygon), c) < 2500).sort((p, q) => dist(centroid(p.polygon), c) - dist(centroid(q.polygon), c))[0];
       if (!up) continue;
       add(`${lo.level}:${s.id}`, `${hi.level}:${up.id}`, c, 4000, true);
     }
     // 階段の区画が無い階段（階段下の物入の名前が付いた区画・LDK の中の階段）: 階段の矩形の位置で代用
     for (const st of lo.stairs) {
+      // 途中の高さの床から出る階段は、下の階の部屋からは入れない（下から着く側の階段が、上の階までの道になる）
+      if (isMidStair(st) && st.fromMid != null) continue;
       const c = { x: (st.minX + st.maxX) / 2, y: (st.minY + st.maxY) / 2 };
       if (stairsLo.some((r) => pointInPolygon(c, r.polygon))) continue;
       if (stairsLo.length && st.goesUp === false) continue;
@@ -160,7 +174,7 @@ export function roomGraph(model: BuildingModel): { nodes: Map<string, Node>; edg
         return f.rooms.filter((q) => q.type === 'stairs' || q.type === 'hall').sort((p, q) => dist(centroid(p.polygon), c) - dist(centroid(q.polygon), c))[0];
       };
       const a = landing(lo);
-      const b = landing(hi);
+      const b = midArrival(lo, hi, (p) => p.x === c.x && p.y === c.y) ?? landing(hi);
       if (!a || !b) continue;
       const ka = `${lo.level}:${a.id}`;
       const kb = `${hi.level}:${b.id}`;

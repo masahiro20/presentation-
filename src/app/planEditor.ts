@@ -7,6 +7,9 @@
  * - 部屋名を置く・変える（用途も選べる）
  * 壁を直すたびに、図面の読み取りと同じ方法で部屋を作り直す。
  */
+import { isMidStair, stairRiseMm } from '../core/midLevels';
+import { midMarksAbove, midMarksBelow } from '../core/midGeometry';
+import { dropFlightsIfReshaped, midGroupOf, moveMidOf, placeStair, settleMidLevels } from '../core/stairEdit';
 import { panelRevealShift, passThrough } from './panelReveal';
 import { POST_KIND_LABEL, OUTDOOR_TYPES, type BuildingModel, type BuiltinVariant, type Floor, type FurnitureItem, type FurnitureKind, type Opening, type Post, type PostKind, type Room, type Vec2, type Wall, FLOOR_OFFSET_PRESETS, VOID_GUARDS, VOID_GUARD_LABEL, type VoidGuard } from '../core/types';
 import { floorName } from '../core/basement';
@@ -108,6 +111,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     if (commitTimer) clearTimeout(commitTimer);
     commitTimer = null;
     works.forEach((w, i) => (model.floors[i] = w.floor));
+    settleMidLevels(model);
     const fl = [...furn].filter(([, v]) => v).map(([level, v]) => ({ level, items: v! }));
     if (fl.length) model.furniture = fl;
     else delete model.furniture;
@@ -939,7 +943,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     const stairMode = tool === 'stairs';
     const drawStair = (st: Stair, parent: Element, on: boolean, ghost = false) => {
       // CAD の表記（清書平面図と同じ）: 段鼻・側桁・歩行線（○→矢じり）・UP/DN と段数。切断線より上は破線
-      const dr = stairDrawing(st, f.height || 2900, { cut: true });
+      const dr = stairDrawing(st, stairRiseMm(st, st.goesUp ? f : works.find((w) => w.floor.level === f.level - 1)?.floor, f.height || 2900), { cut: true });
       const g = el('g', { class: 'pe-stair', 'pointer-events': stairMode && !ghost ? 'auto' : 'none', opacity: ghost ? 0.7 : stairMode ? 1 : 0.8 }, parent) as SVGGElement;
       if (st.tilt) g.setAttribute('transform', tiltTransform(st));
       g.dataset.id = st.id;
@@ -957,7 +961,21 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       const t = el('text', { transform: `translate(${dr.label.x} ${dr.label.y}) rotate(${dr.label.angle})`, 'font-size': Math.max(140, fs * 0.7), 'text-anchor': 'middle', 'dominant-baseline': 'middle', fill: ink, 'pointer-events': 'none', 'font-weight': 600, stroke: '#fff', 'stroke-width': 30, 'paint-order': 'stroke' }, g);
       t.textContent = dr.label.text;
     };
-    for (const st of f.stairs) drawStair(st, gStairs, stairMode && stairSel === st.id);
+    // 途中の高さの床: 上の階の図では床と高さ、床のある階の図では頭の上の破線
+    {
+      const fm = { floors: works.map((w) => w.floor) };
+      for (const [m, over] of [...midMarksBelow(fm, f).map((x) => [x, false] as const), ...midMarksAbove(fm, f).map((x) => [x, true] as const)]) {
+        el('polygon', { points: m.polygon.map((p) => `${p.x},${p.y}`).join(' '), fill: over ? 'none' : '#fff', 'fill-opacity': 0.85, stroke: '#3a3d42', 'stroke-width': 9, ...(over ? { 'stroke-dasharray': '150 90' } : {}), 'pointer-events': 'none' }, gStairs);
+        for (const [a, b] of over ? [] : m.guards) el('line', { x1: a.x, y1: a.y, x2: b.x, y2: b.y, stroke: '#3a3d42', 'stroke-width': 22, 'pointer-events': 'none' }, gStairs);
+        const b = { x: (Math.min(...m.polygon.map((p) => p.x)) + Math.max(...m.polygon.map((p) => p.x))) / 2, y: (Math.min(...m.polygon.map((p) => p.y)) + Math.max(...m.polygon.map((p) => p.y))) / 2 };
+        [over ? `上部${m.name}` : m.name, m.text].forEach((str, i) => {
+          const t = el('text', { x: b.x, y: b.y + (i ? 190 : 0), 'font-size': 150, 'text-anchor': 'middle', fill: '#3a3d42', 'pointer-events': 'none', stroke: '#fff', 'stroke-width': 30, 'paint-order': 'stroke' }, gStairs);
+          t.textContent = str;
+        });
+      }
+    }
+    // 途中の床から昇る階段は、この階では頭の上（上の階の図に描く。階段の道具のときだけ、選べるように出す）
+    for (const st of f.stairs) if (stairMode || !(st.goesUp && isMidStair(st) && st.fromMid != null)) drawStair(st, gStairs, stairMode && stairSel === st.id);
     // 上下階の道具: 下の階の階段を薄く重ねる（階段は上下階で必ず同じ位置に通る）
     if (lowerW) for (const st of lowerW.floor.stairs) drawStair(st, gGhost, false, true);
     // 家具（家具の道具のときだけ操作できる）
@@ -1482,7 +1500,9 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
         const edit = (fn: (x: Stair) => void) => {
           pushUndo();
           const x = W().floor.stairs.find((q) => q.id === st.id);
+          const was = x ? { ...x } : null;
           if (x) fn(x);
+          if (x && was) dropFlightsIfReshaped(was, x);
           markChanged();
           draw();
         };
@@ -2614,12 +2634,22 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       const dx = p.x - stairDrag.sx;
       const dy = p.y - stairDrag.sy;
       if (!stairDrag.moved && Math.hypot(dx, dy) < 3 * px) return;
+      const st = W().floor.stairs.find((x) => x.id === stairDrag!.id);
+      // 途中の高さの床につながる階段は、床と上下の列ごと動かす
+      const all = { floors: works.map((w) => w.floor) };
+      const group = st ? (midGroupOf(all, W().floor.level, st)?.stairs.filter((g) => g.st !== st) ?? []) : [];
       if (!stairDrag.moved) {
+        const fi0 = fi;
+        for (const w of works) if (w !== works[fi0] && group.some((g) => g.f === w.floor)) {
+          fi = works.indexOf(w);
+          pushUndo();
+        }
+        fi = fi0;
         pushUndo();
         stairDrag.moved = true;
       }
-      const st = W().floor.stairs.find((x) => x.id === stairDrag!.id);
       if (st) {
+        const from = { x: st.minX, y: st.minY };
         const w = st.maxX - st.minX;
         const d = st.maxY - st.minY;
         // 方眼の格子に乗せて動かす（Alt で自由に）
@@ -2628,6 +2658,10 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
         st.minY = step ? onGrid(stairDrag.oy + dy, gridBase.phaseY, step) : Math.round((stairDrag.oy + dy) / 10) * 10;
         st.maxX = st.minX + w;
         st.maxY = st.minY + d;
+        if (group.length) {
+          moveMidOf(all, W().floor.level, st, st.minX - from.x, st.minY - from.y);
+          for (const g of group) placeStair(g.st, g.st.minX + st.minX - from.x, g.st.minY + st.minY - from.y);
+        }
         markChanged();
         draw();
       }
@@ -3095,7 +3129,10 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       pushUndo();
       const st = W().floor.stairs.find((x) => x.id === stairSel);
       const order: Stair['entry'][] = ['n', 'e', 's', 'w'];
-      if (st) st.entry = order[(order.indexOf(st.entry) + (e.shiftKey ? 3 : 1)) % 4];
+      if (st) {
+        st.entry = order[(order.indexOf(st.entry) + (e.shiftKey ? 3 : 1)) % 4];
+        delete st.flights;
+      }
       markChanged();
       draw();
     } else if (tool === 'furniture' && furnSel && e.key.toLowerCase() === 'r') {
@@ -3197,6 +3234,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     root.remove();
     if (apply && changed) {
       works.forEach((w, i) => (model.floors[i] = w.floor));
+      settleMidLevels(model);
       const fl = [...furn].filter(([, v]) => v).map(([level, v]) => ({ level, items: v! }));
       if (fl.length) model.furniture = fl;
       else delete model.furniture;

@@ -5,7 +5,8 @@
  * - 回す: 外形を中心で 90° 回し（幅と奥行が入れ替わる）、昇り口の辺も同じだけ回す。曲がる向き（昇る人から見て左右）は変わらない
  * - 動かす・回した後は、方眼の格子（通り芯の位相）に角をそろえる
  */
-import type { BuildingModel, Floor, Stair, Wall } from './types';
+import { midLevelsOf } from './midLevels';
+import type { BuildingModel, Floor, MidLevel, Stair, Wall } from './types';
 
 export interface StairRef {
   f: Floor;
@@ -14,6 +15,8 @@ export interface StairRef {
 
 /** 同じ階段の上下の片割れ（UP の上の階の DN、DN の下の階の UP。角が 300 mm 以内） */
 export function linkedStairs(model: Pick<BuildingModel, 'floors'>, level: number, st: Stair): StairRef[] {
+  const mid = midGroupOf(model, level, st);
+  if (mid) return mid.stairs.filter((x) => x.st !== st);
   const other = model.floors.find((f) => f.level === (st.goesUp ? level + 1 : level - 1));
   if (!other) return [];
   return other.stairs.filter((s) => s.id !== st.id && s.goesUp !== st.goesUp && Math.abs(s.minX - st.minX) < 300 && Math.abs(s.minY - st.minY) < 300).map((s) => ({ f: other, st: s }));
@@ -132,4 +135,55 @@ function segmentCrossesRect(a: { x: number; y: number }, b: { x: number; y: numb
 export function wallsThroughStair(f: Pick<Floor, 'walls'>, st: Stair, margin = 120): Wall[] {
   const r = { minX: st.minX + margin, minY: st.minY + margin, maxX: st.maxX - margin, maxY: st.maxY - margin };
   return f.walls.filter((w) => segmentCrossesRect(w.a, w.b, r));
+}
+
+/**
+ * 途中の高さの床（core/midLevels.ts）につながる階段のひとまとまり: 床に着く階段・床から出る階段・上の階の図の同じ列。
+ * 1 本の階段を床で 2 つに分けて持っているので、動かす・消すときは床ごと一緒にする
+ */
+export function midGroupOf(model: Pick<BuildingModel, 'floors'>, level: number, st: Stair): { lo: Floor; mid: MidLevel; stairs: StairRef[] } | null {
+  const id = st.toMid ?? st.fromMid;
+  const lo = model.floors.find((f) => f.level === (st.goesUp ? level : level - 1));
+  const mid = id != null ? midLevelsOf(lo).find((m) => m.id === id) : undefined;
+  if (!lo || !mid) return null;
+  const up = model.floors.find((f) => f.level === lo.level + 1);
+  const of = (f: Floor | undefined, goesUp: boolean) => (f?.stairs ?? []).filter((s) => s.goesUp === goesUp && (s.toMid === id || s.fromMid === id)).map((s) => ({ f: f!, st: s }));
+  return { lo, mid, stairs: [...of(lo, true), ...of(up, false)] };
+}
+
+/** 途中の床だけを動かす（階段は、呼ぶ側が linkedStairs で動かす） */
+export function moveMidOf(model: Pick<BuildingModel, 'floors'>, level: number, st: Stair, dx: number, dy: number): void {
+  const g = midGroupOf(model, level, st);
+  if (g) g.mid.polygon = g.mid.polygon.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+}
+
+/** 種類・昇り口・大きさを人が変えた階段は、図から読んだ列の並び（flights）をやめて、その種類の形で立てる */
+export function dropFlightsIfReshaped(before: Stair, st: Stair): void {
+  if (!st.flights) return;
+  const size = (s: Stair) => [s.kind, s.entry, s.turn, s.steps, Math.round(s.maxX - s.minX), Math.round(s.maxY - s.minY)].join();
+  if (size(before) !== size(st)) delete st.flights;
+}
+
+/**
+ * 着く階段か出る階段の無くなった途中の床を外す（方眼・3D で階段を消したあと）。残った階段は、図の列の並びをやめて、階から階までの階段に戻す。
+ * 途中の床から昇るだけの階段は、下の階からつながらないので外す
+ */
+export function settleMidLevels(model: Pick<BuildingModel, 'floors'>): void {
+  for (const lo of model.floors) {
+    const up = model.floors.find((f) => f.level === lo.level + 1);
+    for (const m of [...(lo.midLevels ?? [])]) {
+      if (lo.stairs.some((s) => s.goesUp && s.toMid === m.id) && lo.stairs.some((s) => s.goesUp && s.fromMid === m.id)) continue;
+      lo.midLevels = lo.midLevels!.filter((x) => x !== m);
+      if (!lo.midLevels.length) delete lo.midLevels;
+      for (const f of [lo, up]) {
+        if (!f) continue;
+        f.stairs = f.stairs.filter((s) => !(s.fromMid === m.id && s.goesUp === (f === lo)));
+        for (const s of f.stairs)
+          if (s.toMid === m.id && s.goesUp === (f === lo)) {
+            delete s.toMid;
+            delete s.flights;
+          }
+      }
+    }
+  }
 }

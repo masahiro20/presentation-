@@ -30,7 +30,7 @@ import type { Stair, StairBuild, StairFrame, StairLook, StairRail, StairStringer
 import { STAIR_ENTRY_LABEL, STAIR_KIND_LABEL, wrapFlights } from '../core/stairs';
 import { STAIR_BUILD_LABEL, STAIR_BUILDS, STAIR_FRAME_LABEL, STAIR_FRAMES, STAIR_RAIL_LABEL, STAIR_RAILS, STAIR_STRINGER_LABEL, STAIR_STRINGERS, STAIR_TREAD_LABEL, STAIR_TREADS, stairLevels, stairNoteFor, stairNoteIndexToEdit } from '../core/focus';
 import { focusNotes, openFocusDialog, setStairBuild, setStairLookAt, stairBuildNow } from './focusNotes';
-import { keepInsideFloor, linkedStairs, movedCorner, placeStair, rotateStair, stairAtPoint, wallsThroughStair, type StairGrid, type StairRef } from '../core/stairEdit';
+import { dropFlightsIfReshaped, keepInsideFloor, linkedStairs, midGroupOf, movedCorner, moveMidOf, settleMidLevels, placeStair, rotateStair, stairAtPoint, wallsThroughStair, type StairGrid, type StairRef } from '../core/stairEdit';
 
 /** 階段の短い名前（トースト・パネルの見出し） */
 const STAIR_SHORT: Record<Stair['kind'], string> = { straight: '直階段', u: '折り返し階段', uOpen: 'コの字階段', l: 'かね折れ階段' };
@@ -222,6 +222,11 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
   };
   /** 右（dir = 1）・左へ 90° 回す。上下の階の同じ階段も同じだけ回して、角の位置をそろえる */
   const turnStair = (s: StairRef, linked: StairRef[], q: number) => {
+    if (midGroupOf(model()!, s.f.level, s.st)) {
+      toast('途中の高さの床につながる階段は、回せません（ドラッグで、床と上下の列ごと動かせます）', 'info', 3500);
+      showStairSel();
+      return;
+    }
     const g = stairGrid(false);
     for (let i = 0; i < Math.abs(q); i++) {
       const dir = q > 0 ? 1 : -1;
@@ -264,8 +269,11 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
   const editStair = (fn: (st: Stair) => void, msg: string) => {
     const s = selectedStair();
     if (!s) return;
-    const linked = linkedStairs(model()!, s.f.level, s.st);
+    // 途中の高さの床につながる階段: 列ごとに形が違うので、選んだ列だけを変える
+    const linked = midGroupOf(model()!, s.f.level, s.st) ? [] : linkedStairs(model()!, s.f.level, s.st);
+    const was = { ...s.st };
     fn(s.st);
+    dropFlightsIfReshaped(was, s.st);
     for (const l of linked) fn(l.st);
     afterStairEdit(s, msg);
   };
@@ -405,6 +413,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     const step = e.ctrlKey || e.metaKey ? (model()?.module?.grid ?? 455) : e.shiftKey ? 100 : 10;
     const mv = (dx: number, dy: number) => {
       handled();
+      moveMidOf(model()!, s.f.level, s.st, dx, dy);
       for (const x of [s, ...linked]) placeStair(x.st, x.st.minX + dx, x.st.minY + dy);
       commit();
     };
@@ -431,6 +440,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     const linked = linkedStairs(model()!, s.f.level, s.st);
     s.f.stairs = s.f.stairs.filter((x) => x.id !== s.st.id);
     for (const l of linked) l.f.stairs = l.f.stairs.filter((x) => x.id !== l.st.id);
+    settleMidLevels(model()!);
     stairSel = null;
     toast(`${floorName(s.f.level)}の${STAIR_SHORT[s.st.kind]}を消しました${linked.length ? `（${linked.map((l) => `${floorName(l.f.level)}`).join('・')}の同じ階段も）` : ''}`, 'ok', 3000);
     commit();
@@ -564,6 +574,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
       }
       const dx = d.preview.minX - d.o.minX;
       const dy = d.preview.minY - d.o.minY;
+      moveMidOf(model()!, d.f.level, d.st, dx, dy);
       placeStair(d.st, d.preview.minX, d.preview.minY);
       for (const l of d.linked) placeStair(l.st, l.st.minX + dx, l.st.minY + dy);
       afterStairEdit(d, `階段を動かしました${d.linked.length ? `（${d.linked.map((l) => `${floorName(l.f.level)}`).join('・')}の同じ階段も）` : ''}`);

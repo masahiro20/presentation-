@@ -2,6 +2,8 @@
  * プレゼン用の清書平面図（SVG）
  * 部屋を色分けし、壁・建具・室名・帖数・寸法・方位を描く。
  */
+import { isMidStair, stairRiseMm } from '../core/midLevels';
+import { midDrawnRooms, midHoles, midMarksAbove, midMarksBelow, voidWithoutMid } from '../core/midGeometry';
 import { planDimTicks } from '../core/dims';
 import { floorName } from '../core/basement';
 import { postInWall } from '../core/posts';
@@ -375,7 +377,14 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
   const vb = { x: minX - pad, y: minY - pad, w: maxX - minX + pad * 2, h: maxY - minY + pad * 2 + 900 };
   let s = '';
   /** 上の階の吹抜の範囲（「上部吹抜」の文字を、室名のあとで置く）。中庭の真上（この階には床が無い）は「中庭（上は空）」「吹抜（屋根なし）」 */
-  const voidLabels: { poly: Vec2[]; text: string; size?: number }[] = [];
+  const voidLabels: { poly: Vec2[]; text: string; size?: number; at?: Vec2 }[] = [];
+  /** 途中の高さの床（core/midGeometry.ts）を部屋として足した、描くための部屋。途中の床が無ければ f.rooms のまま */
+  /** 途中の床の中の、上から k の所（狭い床に 2 行並べるので、文字の場所は決め打ち） */
+  const midAt = (poly: Vec2[], k: number, dy: number): Vec2 => {
+    const ys = poly.map((p) => p.y);
+    return { x: polygonCentroid(poly).x, y: Math.min(...ys) + (Math.max(...ys) - Math.min(...ys)) * k + dy };
+  };
+  const drawnRooms = midDrawnRooms(counted, f);
   const land = f.level === 1 && opts.showLandscape !== false ? landscapeOf(model) : null;
   // 外構の舗装（駐車場・アプローチ）と車
   if (land) {
@@ -398,7 +407,7 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
     }
   }
   // 部屋
-  for (const r of f.rooms) {
+  for (const r of drawnRooms) {
     const fin = FINISH[r.type] ?? 'wood';
     const xs0 = r.polygon.map((p) => p.x);
     const ys0 = r.polygon.map((p) => p.y);
@@ -428,6 +437,11 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
       for (let y = y0 + 1820; y < y1 - 100; y += 1820) s += `<line x1="${x0}" y1="${y}" x2="${x1}" y2="${y}" stroke="${tc}" stroke-width="${hl ? 7 : 12}"/>`;
     }
   }
+  // 途中の高さの床: 縁の手すりの線と高さ（下の階の床から）
+  for (const m of midMarksBelow(counted, f)) {
+    for (const [a, b] of m.guards) s += `<line x1="${a.x.toFixed(0)}" y1="${a.y.toFixed(0)}" x2="${b.x.toFixed(0)}" y2="${b.y.toFixed(0)}" stroke="#333" stroke-width="22"/>`;
+    voidLabels.push({ poly: m.polygon, text: m.text, size: 150, at: midAt(m.polygon, 0.5, 270) }); // 真ん中の室名の下
+  }
   // 中庭の真上（この階には床も屋根も無い）: 対角線の ×（中庭・吹抜と同じ表記）と、「中庭（上は空）」「吹抜（屋根なし）」の文字
   for (const m of skyMarks(f)) {
     if (m.polygon.length < 3) continue;
@@ -444,15 +458,22 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
   // 上の階の吹抜（この階から見上げる範囲）: 破線で囲み「上部吹抜」（木造の平面図の一般的な表記。御社の図面も同じ）
   {
     const upperF = counted.floors.find((u) => u.level === f.level + 1);
+    const midOver = midMarksAbove(counted, f);
     const haloS = `stroke="#fff" stroke-width="40" stroke-linejoin="round" paint-order="stroke"`;
     if (upperF)
       for (const v of upperF.rooms) {
         if (v.type !== 'void' || v.polygon.length < 3) continue;
-        const pts = v.polygon.map((p) => `${p.x.toFixed(0)},${p.y.toFixed(0)}`).join(' ');
+        const open = midOver.length ? voidWithoutMid(v.polygon, midHoles(counted, upperF)) : v.polygon;
+        const pts = open.map((p) => `${p.x.toFixed(0)},${p.y.toFixed(0)}`).join(' ');
         s += `<polygon points="${pts}" fill="none" stroke="#333" stroke-width="${hl ? 7 : 9}" stroke-dasharray="150 90"/>`;
         // 「上部吹抜」の文字は、室名を置いたあとで、室名・家具と重ならない所に置く（下の室名の所）
-        voidLabels.push({ poly: v.polygon, text: '上部吹抜' });
+        voidLabels.push({ poly: open, text: '上部吹抜' });
       }
+    // 頭の上を渡る途中の高さの床（この階の床からの高さ）
+    for (const m of midOver) {
+      s += `<polygon points="${m.polygon.map((p) => `${p.x.toFixed(0)},${p.y.toFixed(0)}`).join(' ')}" fill="none" stroke="#333" stroke-width="${hl ? 7 : 9}" stroke-dasharray="150 90"/>`;
+      voidLabels.push({ poly: m.polygon, text: `上部${m.name}`, size: 150, at: midAt(m.polygon, 0.2, 0) }, { poly: m.polygon, text: m.text, size: 150, at: midAt(m.polygon, 0.2, 190) });
+    }
     // 手で足した庇: 壁の外面から出る範囲を破線で（平面図の庇の表記）
     for (const c of model.canopies ?? []) {
       if (c.level !== f.level) continue;
@@ -507,7 +528,9 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
   if (opts.showFurniture !== false) s += furnitureSvg(furnitureOf(model, f.level), hl);
   // 階段（CAD の表記: 段鼻の線・側桁・歩行線（○→矢じり）・UP/DN と段数・切断線。切断線より上は破線）
   for (const st of f.stairs) {
-    const dr = stairDrawing(st, f.height || 2900, { cut: hl });
+    // 途中の高さの床から昇る階段は、この階では頭の上（上の階の図に描く）
+    if (st.goesUp && isMidStair(st) && st.fromMid != null) continue;
+    const dr = stairDrawing(st, stairRiseMm(st, st.goesUp ? f : model.floors.find((q) => q.level === f.level - 1), f.height || 2900), { cut: hl });
     const ink = hl ? "#111" : "#777";
     const thin = hl ? 6 : 8;
     const seg = (q: { a: { x: number; y: number }; b: { x: number; y: number }; above: boolean }, wd: number) =>
@@ -805,7 +828,7 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
           })
       : [];
   const takenBoxes: LabelBox[] = [];
-  for (const r of f.rooms) {
+  for (const r of drawnRooms) {
     if (r.type === 'stairs') continue;
     const name = r.name.normalize('NFKC');
     // 名前の無い区画（線の読み違いの隙間）は書かない
@@ -896,7 +919,7 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
     if (r.floorOffset) s += `<text x="${c.x}" y="${(c.y + fs * (big ? 1.7 : 1.1)).toFixed(0)}" font-size="${(fs * 0.62).toFixed(0)}" text-anchor="middle" fill="#7a7a7a" ${halo}>FL${r.floorOffset > 0 ? '+' : '−'}${Math.abs(r.floorOffset)}</text>`;
   }
   // 「上部吹抜」: 吹抜の範囲の中で、室名・家具と重ならない所に（範囲の重心が基本）
-  for (const { poly, text: vText, size: vSize = 170 } of voidLabels) {
+  for (const { poly, text: vText, size: vSize = 170, at: fixed } of voidLabels) {
     const k = vSize / 170;
     const cc = polygonCentroid(poly);
     const vx = poly.map((p) => p.x);
@@ -905,7 +928,7 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
     const vh = Math.max(...vy) - Math.min(...vy);
     const vHalo = `stroke="#fff" stroke-width="40" stroke-linejoin="round" paint-order="stroke"`;
     // 幅の狭い吹抜（階段まわり・廊下の上）は縦に積む: 横書きのままだと、吹抜の外の室名に重なる
-    if (vw < 1000 && vh > 1300) {
+    if (vw < 1000 && vh > 1300 && !fixed) {
       const vChars = [...vText];
       const half = (vChars.length * 190 * k) / 2 + 20;
       const rel: LabelBox = { x0: -120 * k, x1: 120 * k, y0: -half, y1: half };
@@ -916,7 +939,7 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
     }
     const halfW = Math.max(420, (textEm(vText) * 184 * k) / 2 + 40);
     const rel: LabelBox = { x0: -halfW, x1: halfW, y0: -130 * k, y1: 110 * k };
-    const at = placeLabel({ at: { x: cc.x, y: cc.y + 60 }, rel, within: poly, obstacles: furnBoxes, taken: takenBoxes, reach: 3200 });
+    const at = fixed ?? placeLabel({ at: { x: cc.x, y: cc.y + 60 }, rel, within: poly, obstacles: furnBoxes, taken: takenBoxes, reach: 3200 });
     takenBoxes.push(boxAt(at, rel));
     s += `<text x="${at.x.toFixed(0)}" y="${at.y.toFixed(0)}" font-size="${vSize}" text-anchor="middle" fill="#333" letter-spacing="${(14 * k).toFixed(0)}" ${vHalo}>${esc(vText)}</text>`;
   }

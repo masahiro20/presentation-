@@ -21,7 +21,7 @@ import { MM } from './building';
 import { effectiveStair, stairFrame } from '../core/stairs';
 import { planStairs } from '../core/stairPlan';
 import { retitleSection, settleSection, showpieceSection } from './sectionCut';
-import { AERIAL_ELEV, extPickOn, pickExterior, type ExteriorFacts, type ExteriorPick, type ExtPose } from './exteriorPick';
+import { AERIAL_ELEV, extPickOn, extUprightOn, pickExterior, type ExteriorFacts, type ExteriorPick, type ExtPose, type RoofFace } from './exteriorPick';
 import { frameStats, frameStatsUnless, frameSubjects, furnClass, isBlankWallKey, rateFrame, shotCost, sureFailLimits, thinWindowShare, topCutShare, type FrameBox, type FrameGoal, type FrameRating, type FrameRect, type FrameScene, type FrameStats, type RayFn, type WinQuad } from './shotFrame';
 
 export interface Shot {
@@ -104,6 +104,29 @@ function sunForView(pos: THREE.Vector3, target: THREE.Vector3, sideSign = -1, el
   const h = back.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), ang);
   const el = (elevDeg * Math.PI) / 180;
   return new THREE.Vector3(h.x * Math.cos(el), Math.sin(el), h.z * Math.cos(el)).normalize();
+}
+
+/** 太陽とカメラの真ん中の向きと、屋根の面の向きの差がこれより小さいと、金属の屋根が日を照り返して白っぽく写る（度） */
+const ROOF_GLARE_DEG = 20;
+/** 屋根のうち、日の照り返しがカメラへ向かう面の割合（0〜1） */
+export function roofGlare(sun: THREE.Vector3, pos: THREE.Vector3, target: THREE.Vector3, roofs: RoofFace[]): number {
+  const h = pos.clone().sub(target).normalize().add(sun).normalize();
+  const lim = Math.cos((ROOF_GLARE_DEG * Math.PI) / 180);
+  const all = roofs.reduce((s, f) => s + f.area, 0);
+  return all > 0 ? roofs.reduce((s, f) => s + (f.n.dot(h) > lim ? f.area : 0), 0) / all : 0;
+}
+/** 上空から見る絵の太陽。濃い色の屋根が照り返しで薄い灰色に見えない向きを選ぶ（now = いまの太陽。照り返さなければそのまま） */
+export function aerialSun(pos: THREE.Vector3, target: THREE.Vector3, roofs: RoofFace[] = [], now = sunForView(pos, target, -1, 45)): THREE.Vector3 {
+  let best = { sun: now, g: roofGlare(now, pos, target, roofs) };
+  if ((globalThis as { __NO_ROOF_GLARE?: boolean }).__NO_ROOF_GLARE) return now;
+  for (const side of [55, 75, 95])
+    for (const sign of [-1, 1]) {
+      if (best.g < 0.1) return best.sun;
+      const sun = sunForView(pos, target, sign, 45, side);
+      const g = roofGlare(sun, pos, target, roofs);
+      if (g < best.g - 1e-6) best = { sun, g };
+    }
+  return best.sun;
 }
 
 /**
@@ -467,6 +490,25 @@ export function exteriorShots(meta: BuildingMeta, site: SiteInfo, roof: RoofInfo
     }
     return best;
   };
+  /** 水平の視線（縦の線がまっすぐ）で、建物を画面のまん中に収める */
+  const aimLevel = (pos: THREE.Vector3, dir: THREE.Vector3, fov: number): CameraView => {
+    const dist = Math.hypot(center.x - pos.x, center.z - pos.z);
+    // 視線は、建物の見かけの左右の真ん中へ振る（左右の余白をそろえる）
+    const span = hSpan(pts, pos, dir);
+    const fwd = span ? panDir(dir, span.pan) : dir.clone().setY(0).normalize();
+    // シフト量は、建物の上端と下端の見かけの高さの真ん中に合わせる（以前は高さの 4 割に固定で、3 階建てでは屋根が切れていた）
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const p of pts) {
+      const r = p.clone().sub(pos);
+      const z = r.dot(fwd);
+      if (z < 0.5) continue;
+      lo = Math.min(lo, r.y / z);
+      hi = Math.max(hi, r.y / z);
+    }
+    const midTan = Number.isFinite(lo) ? (lo + hi) / 2 : (topY * 0.4 - pos.y) / dist;
+    return { pos, target: pos.clone().addScaledVector(fwd, dist).setY(pos.y + midTan * dist), fov, architectural: true };
+  };
   let lastClear = 1;
   const mk = (id: string, title: string, caption: string, fromDir0: THREE.Vector3, tod: Shot['timeOfDay'] = 'day', sideSign = -1, sun?: THREE.Vector3): Shot => {
     // 余白: 横は建物の幅の 2 割（御社スタッフの外観パースは、家が画面の幅の 7〜8 割を占める。以前は 3 割で、
@@ -486,21 +528,7 @@ export function exteriorShots(meta: BuildingMeta, site: SiteInfo, roof: RoofInfo
     const pos = pos0.setY(ey);
     // 寄ったときは、建物が収まる画角へ広げる（余白は少し詰める）
     const fov = dist < placed.dist - 0.01 ? Math.min(maxFov, Math.max(vfov, fitFov(pts, pos, dir, aspect, fovMargin, true))) : vfov;
-    // 視線は、建物の見かけの左右の真ん中へ振る（左右の余白をそろえる）
-    const span = hSpan(pts, pos, dir);
-    const fwd = span ? panDir(dir, span.pan) : dir.clone().setY(0).normalize();
-    // シフト量は、建物の上端と下端の見かけの高さの真ん中に合わせる（以前は高さの 4 割に固定で、3 階建てでは屋根が切れていた）
-    let lo = Infinity;
-    let hi = -Infinity;
-    for (const p of pts) {
-      const r = p.clone().sub(pos);
-      const z = r.dot(fwd);
-      if (z < 0.5) continue;
-      lo = Math.min(lo, r.y / z);
-      hi = Math.max(hi, r.y / z);
-    }
-    const midTan = Number.isFinite(lo) ? (lo + hi) / 2 : (topY * 0.4 - ey) / dist;
-    const target = pos.clone().addScaledVector(fwd, dist).setY(ey + midTan * dist);
+    const { target } = aimLevel(pos, dir, fov);
     // 時間帯ごとの太陽: 昼は高く（38°）、朝は低く横から（長い影と靄）、夕景はさらに低く逆光気味
     const elev = tod === 'morning' ? 16 : tod === 'evening' ? 9 : 38;
     let side = tod === 'morning' ? 88 : tod === 'evening' ? 112 : 55;
@@ -552,6 +580,24 @@ export function exteriorShots(meta: BuildingMeta, site: SiteInfo, roof: RoofInfo
     const target = center.clone().setY(topY * 0.62);
     return { id: 'ext-low', kind: 'exterior', title, caption, view: { pos, target, fov: 48, architectural: false }, sunDir: sunForView(pos, target, -1, 42, 60), timeOfDay: 'day' };
   };
+  /**
+   * 見上げ（縦の線をまっすぐに保つ）: 視線は水平のまま、レンズの上下のシフトで上を入れる（建築写真の撮り方）。
+   * 目の高さ 0.4 m・少し広い画角で近くに立つので、壁の高さと空の広がりは残り、壁が後ろへ倒れて見えない
+   */
+  const uprightLow = (fromDir: THREE.Vector3): CameraView => {
+    const dir = fromDir.clone().negate().normalize();
+    const fov = portrait ? 70 : 56;
+    const ground = (p: THREE.Vector3) => (site.groundAt ? site.groundAt(p.x, p.z) : 0);
+    let lowEye = 0.4;
+    let pos = center.clone();
+    // 傾斜地: 立つ所の地面の高さで距離が変わるので、2 回で合わせる
+    for (let i = 0; i < 2; i++) {
+      pos = center.clone().addScaledVector(dir, -fitDistance(pts, center, dir, lowEye, fov, aspect, 1.12, true, 1.16)).setY(lowEye);
+      lowEye = 0.4 + ground(pos);
+    }
+    pos.setY(lowEye);
+    return aimLevel(pos, dir, fov);
+  };
   if (picking) {
     // 写る物で選んだ外観（exteriorPick.ts）。撮る物が無いカットは出さない
     const poseAt = (d: THREE.Vector3): ExtPose => {
@@ -562,7 +608,13 @@ export function exteriorShots(meta: BuildingMeta, site: SiteInfo, roof: RoofInfo
     for (const r of pick.roles) {
       if (r.id === 'ext-low') {
         // 玄関の寄りは、全体のカット（正面・別アングル・庭側）の次に置く
-        shots.push(lowShot(r.dir, r.title, r.caption));
+        const s = lowShot(r.dir, r.title, r.caption);
+        if (extUprightOn()) {
+          s.view = uprightLow(r.dir);
+          // 日の当て方も、ほかの昼のカットと同じ（主役の面に斜めから当てる）
+          s.sunDir = mk('', '', '', r.dir).sunDir;
+        }
+        shots.push(s);
         continue;
       }
       const tod = r.id === 'ext-morning' ? 'morning' : r.id === 'ext-evening' ? 'evening' : r.id === 'ext-night' ? 'night' : 'day';
@@ -579,7 +631,7 @@ export function exteriorShots(meta: BuildingMeta, site: SiteInfo, roof: RoofInfo
     const el = (AERIAL_ELEV * Math.PI) / 180;
     const d = fitOblique(pts, tgt, pick.aerial.dir, el, 40, aspect, 1.25);
     const apos = tgt.clone().addScaledVector(pick.aerial.dir, d * Math.cos(el)).add(new THREE.Vector3(0, d * Math.sin(el), 0));
-    shots.push({ id: 'aerial', kind: 'aerial', title: '鳥瞰パース', caption: pick.aerial.caption, view: { pos: apos, target: tgt, fov: 40 }, sunDir: sunForView(apos, tgt, -1, 45), timeOfDay: 'day' });
+    shots.push({ id: 'aerial', kind: 'aerial', title: '鳥瞰パース', caption: pick.aerial.caption, view: { pos: apos, target: tgt, fov: 40 }, sunDir: aerialSun(apos, tgt, facts!.roofs), timeOfDay: 'day' });
   } else {
     shots.push(mk('ext-front', '外観パース（道路側）', '道路から見た正面の外観。玄関まわりのデザインと全体のバランスをご確認いただけます。', frontDir));
     const otherDir = road.clone().multiplyScalar(Math.cos(0.7)).addScaledVector(along, -entSide * Math.sin(0.7)).normalize();

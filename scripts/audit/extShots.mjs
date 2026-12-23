@@ -1,4 +1,4 @@
-// 点検用: お客様に出す外観のカットの構図を数字にする（外観どうしの似すぎ・建物の画面占有・玄関の見え・題と写っている物の一致・空と月）。
+// 点検用: お客様に出す外観のカットの構図を数字にする（外観どうしの似すぎ・のっぺりした壁の大写し・建物の画面占有・玄関の見え・題と写っている物の一致・空と月）。
 //   node scripts/audit/extShots.mjs <model.json のフォルダ> <出力フォルダ> [ベース URL]
 //   ONLY=<id,…> で邸を絞る。NOIMG=1 で絵を撮らず数字だけ。FLAGS=__NO_X,… で点検用の切り替えを入れる。
 // model.json は shoot.mjs が書き出したもの（<id>.model.json）。お客様の図面・出力はリポジトリに入れない。
@@ -115,6 +115,49 @@ const measure = (id) => {
     ent = draw();
     for (const o of other) o.visible = true;
   }
+  // のっぺりした壁: 同じ向きの壁の画素だけでできた、いちばん大きな四角（建物の画素に対する %）。向きは 3D の面の法線を塗って読む
+  const nm = new THREE.MeshNormalMaterial({ flatShading: true, side: THREE.DoubleSide, fog: false, toneMapped: false });
+  for (const [o] of swapped) o.material = nm;
+  const npx = new Float32Array(w * h * 4);
+  r.setRenderTarget(rt);
+  r.clear();
+  r.render(sc, cam);
+  r.readRenderTargetPixels(rt, 0, 0, w, h, npx);
+  r.setRenderTarget(null);
+  nm.dispose();
+  const plainWall = () => {
+    const S = 6;
+    const W2 = w / S;
+    const H2 = h / S;
+    const same = (i, j) => Math.abs(npx[i * 4] - npx[j * 4]) + Math.abs(npx[i * 4 + 1] - npx[j * 4 + 1]) + Math.abs(npx[i * 4 + 2] - npx[j * 4 + 2]) < 0.06;
+    const cell = [];
+    for (let y = 0; y < H2; y++)
+      for (let x = 0; x < W2; x++) {
+        const c = (y * S + 3) * w + x * S + 3;
+        let ok = full[c] === ID.wall;
+        for (let b = 0; b < S && ok; b++) for (let a = 0; a < S && ok; a++) {
+          const k = (y * S + b) * w + x * S + a;
+          ok = full[k] === ID.wall && same(k, c);
+        }
+        cell.push(ok ? c : -1);
+      }
+    let best = 0;
+    for (let y0 = 0; y0 < H2; y0++)
+      for (let x0 = 0; x0 < W2; x0++) {
+        const c = cell[y0 * W2 + x0];
+        if (c < 0) continue;
+        let lim = W2;
+        for (let y = y0; y < H2; y++) {
+          let x = x0;
+          while (x < lim && cell[y * W2 + x] >= 0 && same(cell[y * W2 + x], c)) x++;
+          lim = x;
+          if (lim === x0) break;
+          best = Math.max(best, (lim - x0) * (y - y0 + 1));
+        }
+      }
+    return best * S * S;
+  };
+  const flatPx = plainWall();
   const n = w * h;
   const cnt = (m, f) => m.reduce((a, c) => a + (f(c) ? 1 : 0), 0);
   const isB = (c) => (c >= ID.wall && c <= ID.shutter) || c === ID.other;
@@ -195,6 +238,7 @@ const measure = (id) => {
     // 建物: 画面の幅・高さに占める割合 (%)、切れている縁、手前の物に隠れる割合 (%)、まん中 1/3 を木が隠す割合 (%)
     width: x1 < 0 ? 0 : Math.round(((x1 - x0 + 1) / w) * 100), height: y1 < 0 ? 0 : Math.round(((y1 - y0 + 1) / h) * 100), area: pct(bArea),
     cut: [x0 <= 0 && '左', x1 >= w - 1 && '右', y1 >= h - 1 && '上', y0 <= 0 && '下'].filter(Boolean).join(''),
+    plain: bArea ? Math.round((flatPx / bArea) * 100) : 0,
     covered: bArea ? Math.round((cover / bArea) * 100) : 0, midPlant: midAll ? Math.round((midPlant / midAll) * 100) : 0,
     // 玄関戸: 見えている画素（画面の %）、戸だけを描いたときに対する割合 (%)、画面の高さに対する戸の高さ (%)
     entrance: pct(entSee), entranceSeen: entAll ? Math.round((entSee / entAll) * 100) : 0, entranceH: ey1 >= ey0 ? Math.round(((ey1 - ey0 + 1) / h) * 100) : 0,
@@ -332,6 +376,8 @@ for (const f of readdirSync(dir).filter((x) => x.endsWith('.model.json')).sort()
       id, shots: ext.length, alikePairs: pairs.length, pairs,
       widthAvg: Math.round(whole.reduce((s, r) => s + r.width, 0) / Math.max(1, whole.length)), widthMin: Math.min(...whole.map((r) => r.width)),
       cut: whole.filter((r) => r.cut).map((r) => `${r.id}:${r.cut}`), entranceBest: Math.max(0, ...ext.map((r) => (r.entranceSeen >= 60 ? r.entranceH : 0))), entranceShots: ext.filter((r) => r.entranceSeen >= 60).length,
+      // のっぺりした壁が建物の 35% を超えるカット
+      plain: whole.filter((r) => r.plain > 35).map((r) => `${r.id}:${r.plain}`), plainMax: Math.max(...whole.map((r) => r.plain)),
       midPlantMax: Math.max(...whole.map((r) => r.midPlant)), wrongWords: rows.filter((r) => r.words.length).map((r) => `${r.id}:${r.words.join('・')}`), loadMs, shotMs, ...time, errors,
     };
     writeFileSync(path.join(out, `${id}.ext.json`), JSON.stringify({ sum, rows }, null, 1));

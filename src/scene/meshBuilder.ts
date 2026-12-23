@@ -475,7 +475,7 @@ export class MeshBuilder {
       geo.dispose();
       return;
     }
-    const g = geo.toNonIndexed().applyMatrix4(m);
+    const g = (geo.index ? geo.toNonIndexed() : geo).applyMatrix4(m);
     geo.dispose();
     const pos = g.getAttribute('position');
     const nor = g.getAttribute('normal');
@@ -762,6 +762,26 @@ function autoAxes(n: V3): [V3, V3] {
   if (Math.abs(n.y) > 0.7) return [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1)];
   const u = new THREE.Vector3(-n.z, 0, n.x).normalize();
   return [u, new THREE.Vector3(0, 1, 0)];
+}
+
+/** 形を作らない MeshBuilder。家具の置き場所だけが要るとき（方眼・カット選び）に使う */
+export class NoMesh extends MeshBuilder {
+  tri() {}
+  quad() {}
+  quadN() {}
+  polygon() {}
+  box() {}
+  aabb() {}
+  cylinder() {}
+  sphere() {}
+  addGeometry() {}
+  roundedBox() {}
+  cushion() {}
+  drape() {}
+  tube() {}
+  tubePath() {}
+  glowPlane() {}
+  card() {}
 }
 
 export const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);

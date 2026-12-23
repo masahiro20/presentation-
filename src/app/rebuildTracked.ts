@@ -31,6 +31,17 @@ export interface OpenedFloor {
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 
+/** 開いたときの階を、何も変えずに作り直した結果。元に戻してまた形を変えるたびに同じ計算をしないように覚えておく（__NO_OPENED_MEMO で切る） */
+const openedMemo = new WeakMap<Floor, { key: string; floor: Floor }>();
+function rebuiltAsOpened(opened: OpenedFloor, northAngleDeg: number): Floor {
+  const key = JSON.stringify([opened, northAngleDeg]);
+  const hit = openedMemo.get(opened.floor);
+  if (hit?.key === key && !(globalThis as { __NO_OPENED_MEMO?: boolean }).__NO_OPENED_MEMO) return hit.floor;
+  const floor = rebuildFloor(clone(opened.floor), clone(opened.labels), northAngleDeg, [], { rooms: clone(opened.floor.rooms), removed: [] });
+  openedMemo.set(opened.floor, { key, floor });
+  return floor;
+}
+
 /** 床面積に効く設計の指紋（壁・階段・札の区分）。作り直しの前後で比べる */
 export function workSignature(floor: Floor, labels: RoomLabel[]): string {
   return areaDesignSignature(
@@ -77,7 +88,7 @@ export function rebuildFloorTracked(o: { work: RebuildWork; floors: Floor[]; nor
   } else if (!had && o.opened) {
     // 形を変えた最初の作り直し: 開いたときの階を何も変えずに作り直して、くせだけを量る
     try {
-      const b = rebuildFloor(clone(o.opened.floor), clone(o.opened.labels), o.northAngleDeg, [], { rooms: clone(o.opened.floor.rooms), removed: [] });
+      const b = rebuiltAsOpened(o.opened, o.northAngleDeg);
       d = sub(measure(b), measure(o.opened.floor));
     } catch {
       /* 量れなければ 0（形を変えた分に、くせが混ざる） */

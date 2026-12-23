@@ -490,7 +490,7 @@ function clusterPlans(walls: WWall[], ext?: BBox, mergeGap = 600, minPart = 2500
  * 分ける所は、室名も、帯に平行な壁も無い 2m 以上の帯で、中に寸法の数字が並ぶ所（階と階の間の寸法の欄）。
  * 両側にそれぞれ室名が 3 つ以上・別の階の見出しがあるときだけ。元の動きに戻す切り替え: globalThis.__NO_SPLIT_STACKED
  */
-function splitStackedPlans(groups: WWall[][], texts: MmText[], ext: BBox): WWall[][] {
+export function splitStackedPlans(groups: WWall[][], texts: MmText[], ext: BBox): WWall[][] {
   if ((globalThis as { __NO_SPLIT_STACKED?: boolean }).__NO_SPLIT_STACKED) return groups;
   const names = texts.filter((t) => classifyRoomName(t.str) != null || parseAreaLabel(t.str) != null);
   const dims = texts.filter((t) => /^\d{1,2},\d{3}$|^\d{3,5}$/.test(normalizeText(t.str)));
@@ -5605,7 +5605,6 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     for (const n of fx.notes) warnings.push(`${level}階 ${n.text}`);
     if (g.__ctxTrace) g.__ctxTrace.push(...fx.trace.map((t) => `点数の読み ${t}`));
   }
-  if ((globalThis as any).__DBG_FIX) (globalThis as any).__DBG_FIX.push(JSON.parse(JSON.stringify({ level, segs: plan.segs, arcs: plan.arcs, rooms, walls: outWalls, openings, stairs, texts: plan.texts, items: mergedItems, loose: !!plan.loose, scan: !!plan.scan })));
   if (!plan.scan && !plan.loose) {
     domaBeforeStairs(rooms, stairs, plan.texts, plan.segs);
   }

@@ -710,7 +710,7 @@ function mainName<T extends { type: RoomType; size: number }>(names: T[], areaM2
  * 「※」以降の注記・括弧の帖数は除く。
  */
 export function cleanRoomName(raw: string): string | null {
-  let s0 = raw.trim().replace(/[\uff61-\uff9f]+/g, (m) => m.normalize('NFKC')).replace(/[※＊*].*$/, '').replace(/[（(][^）)]*[）)]?$/, '').trim();
+  let s0 = raw.trim().replace(/[\uff61-\uff9f]+/g, (m) => m.normalize('NFKC')).replace(/[※＊*].*$/, '').replace((globalThis as { __NO_ROOM_NUMBER?: boolean }).__NO_ROOM_NUMBER ? /[（(][^）)]*[）)]?$/ : /[（(](?![0-9０-９A-Za-zＡ-Ｚ][）)]$)[^）)]*[）)]?$/, '').trim();
   // 室名の後ろの【…】は但し書き（申請上の用途・仕様）。前の語だけを室名として見る
   if (!(globalThis as { __NO_NAME_BRACKET?: boolean }).__NO_NAME_BRACKET) s0 = s0.replace(/(.{2,})[【〔［].*$/, '$1').trim();
   if (!s0) return null;

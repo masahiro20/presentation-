@@ -301,6 +301,40 @@ export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [
         }
         return at;
       };
+      /**
+       * 片引き戸: 柱と柱の間の半分に戸の板（2 本 1 組の線）、もう半分は戸を引き込む壁（戸袋・控え壁）。
+       * 壁の側には、壁の面・仕上げの線が、戸の板の側より多く通る。通れるのは板の描かれた半分だけ。返すのは壁の側の区間
+       */
+      const slidePocket = (t0: number, t1: number): [number, number] | null => {
+        const w = t1 - t0;
+        if (w < 1250 || w > 2700 || (globalThis as { __NO_BAY_POCKET?: boolean }).__NO_BAY_POCKET) return null;
+        const inside = near.filter((l) => l.t0 > t0 - 40 && l.t1 < t1 + 40 && l.t1 - l.t0 >= w * 0.38 && l.t1 - l.t0 <= w * 0.62);
+        /** 面・仕上げの線の数（位置の違うものだけ数える） */
+        const faces = (p: number, q: number) => {
+          const os: number[] = [];
+          for (const l of near) {
+            if (Math.abs(l.o - o) < d / 2 - 12 || Math.min(l.t1, q) - Math.max(l.t0, p) < (q - p) * 0.85) continue;
+            if (!os.some((v) => Math.abs(v - l.o) < 5)) os.push(l.o);
+          }
+          return os.length;
+        };
+        // 外壁（片側に骨組みが無い）で、両側に障子がある所は、引き違いの窓。全体が開口。
+        // 家の中では、引き込んだ戸の位置をもう一度描くことが多いので、両側に板があっても片引き戸のことがある
+        const beside = (sg: number) => mem.some((m) => (m.o - o) * sg > 800 && m.t > t0 - 1500 && m.t < t1 + 1500);
+        const inside2 = beside(1) && beside(-1);
+        const leafIn = (p: number, q: number) =>
+          inside.some((l) => inside.some((m) => m.o - l.o >= 12 && m.o - l.o <= 46 && Math.abs(l.t0 - m.t0) <= 25 && Math.abs(l.t1 - m.t1) <= 25 && Math.min(l.t1, q) - Math.max(l.t0, p) >= (q - p) * 0.8));
+        for (const l of inside)
+          for (const m of inside) {
+            if (m.o - l.o < 16 || m.o - l.o > 52 || Math.abs(l.t0 - m.t0) > 12 || Math.abs(l.t1 - m.t1) > 12) continue;
+            const first = l.t0 - t0 < t1 - l.t1;
+            if ((first ? l.t0 - t0 : t1 - l.t1) > 120) continue;
+            const wall: [number, number] = first ? [l.t1, t1] : [t0, l.t0];
+            const nW = faces(wall[0], wall[1]);
+            if (nW >= 1 && nW > faces(l.t0, l.t1) && (inside2 || !leafIn(wall[0], wall[1]))) return wall;
+          }
+        return null;
+      };
       const framed = (t0: number, t1: number): [number, number] | null => {
         const at = jambs(t0, t1);
         let best: [number, number] | null = null;
@@ -354,7 +388,7 @@ export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [
           const lo = Math.min(ca, cb);
           const hi = Math.max(ca, cb);
           const k = inner(cur.t1, t0);
-          solid = (hi >= 0.6 && stuffed(cur.t1, t0)) || (gap > 400 && swung(cur.t1, t0) ? false : gap <= 520 ? hi >= 0.8 && lo >= 0.35 && k < 2 : gap <= (studStyle ? 1000 : 4000) && lo >= 0.85 && k < (studStyle ? 1 : 2));
+          solid = (gap <= 3700 && hi >= 0.6 && lo >= 0.3 && stuffed(cur.t1, t0)) || (gap > 400 && swung(cur.t1, t0) ? false : gap <= 520 ? hi >= 0.8 && lo >= 0.35 && k < 2 : gap <= (studStyle ? 1000 : 4000) && lo >= 0.85 && k < (studStyle ? 1 : 2));
         }
         const win: [number, number] | null = solid && gap > 400 && !(globalThis as { __NO_BAY_FRAME?: boolean }).__NO_BAY_FRAME ? framed(cur.t1, t0) : null;
         if (win) {
@@ -371,7 +405,7 @@ export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [
           const link = linked(cur.t1, t0);
           if (link) cur.lone = true;
           let from = t0;
-          if (gap > 750 && !(globalThis as { __NO_BAY_TRIM?: boolean }).__NO_BAY_TRIM) {
+          if (gap > 750 && gap <= 4200 && !(globalThis as { __NO_BAY_TRIM?: boolean }).__NO_BAY_TRIM) {
             // 柱と柱の間が、途中の枠まで壁・その先が戸: 両面の線が通り、中に戸や窓の線の無い側は壁に入れる
             const js = jambs(cur.t1, t0);
             const wallUpTo = (p: number, q: number) => q - p >= 100 && Math.min(coverage(fa, p, q), coverage(fb, p, q)) >= 0.9 && inner(p, q) === 0;
@@ -380,7 +414,13 @@ export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [
             const R = js.filter((q) => q.t - s0 >= 480 && wallUpTo(q.t1, t0)).map((q) => q.t1);
             const l = L.length ? Math.max(...L) : s0;
             const r = R.length ? Math.min(...R) : t0;
-            if (r - l >= 480) {
+            const pk = slidePocket(s0, t0);
+            if (pk) {
+              if (pk[0] <= s0) {
+                cur.t1 = pk[1];
+                cur.lone = true;
+              } else from = pk[0];
+            } else if (r - l >= 480) {
               if (l > s0) {
                 cur.t1 = l;
                 cur.lone = true;

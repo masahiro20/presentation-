@@ -6,8 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LoadGate } from '../src/scene/loadGate';
 import { buildBuilding } from '../src/scene/building';
 import { buildFurniture, setFurnitureLighting, setModelsAvailable } from '../src/scene/furniture';
-import { chairPeeks, interiorShots } from '../src/scene/shots';
-import type { FrameBox } from '../src/scene/shotFrame';
+import { chairPeeks, doorTooWide, interiorShots, stairOverDoor } from '../src/scene/shots';
+import type { FrameBox, FrameStats } from '../src/scene/shotFrame';
 import { keyedRay, shotRayParts } from '../src/scene/shotRay';
 import { keepShadowDue, skinShadowSide } from '../src/scene/viewer';
 import { exteriorById } from '../src/styles/presets';
@@ -16,7 +16,7 @@ import type { BuildingModel, Floor, FurnitureItem, Opening, Room, Vec2, Wall } f
 
 setModelsAvailable(false);
 const g = globalThis as Record<string, unknown>;
-const FLAGS = ['LOAD_GATE', 'LATE_MODEL_SKIP', 'MIRROR_UNDER_WINDOW', 'ENTRY_DOOR_FACING', 'SKIN_CAST', 'PROBE_SHADOW', 'CHAIR_PEEK'];
+const FLAGS = ['LOAD_GATE', 'LATE_MODEL_SKIP', 'MIRROR_UNDER_WINDOW', 'ENTRY_DOOR_FACING', 'SKIN_CAST', 'PROBE_SHADOW', 'CHAIR_PEEK', 'ENTRY_DOOR_WIDE'];
 afterEach(() => {
   for (const k of FLAGS) delete g[`__NO_${k}`];
   vi.useRealTimers();
@@ -245,5 +245,28 @@ describe('縦位置の玄関は、戸を真横から見ない', () => {
     expect(s.floor).toBeGreaterThanOrEqual(0.08);
     off('ENTRY_DOOR_FACING');
     expect(shot().deg).toBeGreaterThan(57);
+  });
+});
+
+describe('玄関ホールの絵を、戸の大写しでふさがない', () => {
+  const st = (o: Partial<FrameStats>) => ({ stairs: 0, open: 0, door: 0, mid: 0.25, sanitary: 0, nearWall: 0, block: 0, wall: 0.45, floor: 0.2, depth: 3.5, cut: 0, ...o }) as FrameStats;
+
+  it('戸が 1/3 をふさぎ、階段も写っている絵だけが対象', () => {
+    const wide = st({ door: 0.4, stairs: 0.07 });
+    expect(doorTooWide(wide)).toBe(true);
+    expect(doorTooWide(st({ door: 0.3, stairs: 0.07 }))).toBe(false);
+    expect(doorTooWide(st({ door: 0.4 }))).toBe(false);
+    off('ENTRY_DOOR_WIDE');
+    expect(doorTooWide(wide)).toBe(false);
+  });
+
+  it('階段が今より大きく写り、戸が 1 割以下・壁ばかりでないときだけ替える', () => {
+    const old = st({ door: 0.4, stairs: 0.08 });
+    expect(stairOverDoor(old, st({ stairs: 0.12 }))).not.toBeNull();
+    expect(stairOverDoor(old, st({ stairs: 0.06 }))).toBeNull();
+    expect(stairOverDoor(old, st({ stairs: 0.12, door: 0.15 }))).toBeNull();
+    expect(stairOverDoor(old, st({ stairs: 0.12, wall: 0.8 }))).toBeNull();
+    // 下の縁で家具が切れない方を選ぶ
+    expect(stairOverDoor(old, st({ stairs: 0.12 }))!).toBeGreaterThan(stairOverDoor(old, st({ stairs: 0.12, cut: 0.3 }))!);
   });
 });

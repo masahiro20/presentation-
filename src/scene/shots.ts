@@ -1124,8 +1124,10 @@ interface Cand {
   frontal: boolean;
   /** 部屋の主役の家具（ベッド・机・食卓）の全体が画面に入っている割合（0〜1。主役の家具を決めていない部屋は 1） */
   whole: number;
-  /** 手前の椅子の肘掛けが縁にのぞく絵だけに付く: のぞかない所へ少しずらした絵（無ければ自分）を返す */
+  /** 手前の椅子の肘掛けが縁にのぞく絵・戸の大写しがふさぐ玄関の絵だけに付く: それをよけてずらした絵（無ければ自分）を返す */
   clear?: () => Cand;
+  /** 縦位置 3:4 で出す（画角は TALL_VFOV） */
+  portrait?: boolean;
 }
 
 /**
@@ -1185,6 +1187,19 @@ export function chairPeeks(boxes: FrameBox[], floorY: number, pos: THREE.Vector3
     return share > 0 && share < 0.5;
   });
 }
+
+/** 玄関・ホールの横長の絵で、戸の大写しが画面の 1/3 をふさいでいて、階段も写っているか（__NO_ENTRY_DOOR_WIDE で切る） */
+export const doorTooWide = (st: FrameStats): boolean => !(globalThis as { __NO_ENTRY_DOOR_WIDE?: boolean }).__NO_ENTRY_DOOR_WIDE && st.door >= 0.35 && st.stairs + st.open >= 0.04;
+
+/** 戸の大写しの絵（old）の代わりに、階段を主役にした縦位置の絵（st）を出してよいか。よければ点、だめなら null */
+export function stairOverDoor(old: FrameStats, st: FrameStats): number | null {
+  const stairs = st.stairs + st.open;
+  if (st.door > 0.1 || stairs < Math.max(0.06, old.stairs + old.open) || st.mid < 0.2 || st.sanitary > 0 || st.nearWall > 0.12 || st.block > 0.03 || st.wall > 0.7 || st.floor < 0.08) return null;
+  return Math.min(stairs, 0.25) * 14 + Math.min(st.mid, 0.6) * 4 + st.depth * 0.3 - st.door * 20 - st.wall * 4 - st.nearWall * 10 - st.cut * 4;
+}
+
+/** 縦位置のカットの縦の画角（横 62°） */
+const TALL_VFOV = (Math.atan(Math.tan((62 * Math.PI) / 360) / PORTRAIT_ASPECT) * 360) / Math.PI;
 
 interface EvalOpts {
   /** 点検用: 光線を飛ばす前・途中で落とした候補の数を、理由ごとに足し込む入れ物 */
@@ -1425,6 +1440,36 @@ function evalViews(ctx: ShotCtx, sc: FrameScene, pts: THREE.Vector3[], axisDeg: 
   }
   // 細かく見直すのは、条件を満たす候補から先に（点が高くても落ちる候補で 48 件が埋まると、残りの良い候補を見ないままになる）
   coarse.sort((a, b) => (b.c.rate.ok ? 1 : 0) - (a.c.rate.ok ? 1 : 0) || b.c.score - a.c.score);
+  /** その立ち位置に立てるか（部屋の中・家具と戸の際を避ける） */
+  const canStand = (pos: THREE.Vector3): boolean => {
+    const foot = pos.clone().setY(sc.floorY);
+    if (sc.room && (!inPoly2(pos.x, pos.z, sc.room) || distToPoly2(foot, sc.room) < 0.35)) return false;
+    if (sc.boxes.some((b) => b.y1 - sc.floorY > 0.25 && b.y0 - sc.floorY < 2 && pos.x > b.minX - 0.25 && pos.x < b.maxX + 0.25 && pos.z > b.minZ - 0.25 && pos.z < b.maxZ + 0.25)) return false;
+    return !(sc.leaves ?? []).some((l) => distToSeg2(foot, new THREE.Vector3(l.ax, 0, l.az), new THREE.Vector3(l.bx, 0, l.bz)) < 0.5);
+  };
+  /**
+   * 玄関・ホールの絵で、戸の大写しが画面の 1/3 をふさぐとき（doorTooWide）、階段を主役にした縦位置の絵に替える（向きは 50°・位置は 0.6m まで）。
+   * 細いホールでは、横長のまま戸をよけると、すぐ横の壁が画面の 8 割になる。階段が今より大きく真ん中に写り、戸が 1 割以下に収まるときだけ。無ければ元のまま
+   */
+  const clearOfDoor = (f: Cand): Cand => {
+    const side = new THREE.Vector3(-f.dir.z, 0, f.dir.x);
+    let best: Cand | null = null;
+    let bestScore = -Infinity;
+    for (const along of [0, -0.3, -0.6, 0.3])
+      for (const across of [0, 0.3, -0.3, 0.6, -0.6])
+        for (let turn = -50; turn <= 50; turn += 5) {
+          const pos = f.pos.clone().addScaledVector(f.dir, along).addScaledVector(side, across);
+          if ((along || across) && !canStand(pos)) continue;
+          const dir = rotY(f.dir.clone(), turn);
+          const st = frameStats(sc, pos, dir, tilt, TALL_VFOV, PORTRAIT_ASPECT, 9, 12);
+          const score = stairOverDoor(f.st, st);
+          if (score !== null && score > bestScore) {
+            bestScore = score;
+            best = { ...f, pos, dir, st, frontal: false, portrait: true };
+          }
+        }
+    return best ?? f;
+  };
   /** 椅子が縁にのぞく絵を、ほぼ同じ構図のまま、のぞかない所へ少しずらす（0.6m・12° まで）。点が大きく落ちるなら元のまま */
   const clearOfChair = (f: Cand, each: number[]): Cand => {
     const side = new THREE.Vector3(-f.dir.z, 0, f.dir.x);
@@ -1435,12 +1480,7 @@ function evalViews(ctx: ShotCtx, sc: FrameScene, pts: THREE.Vector3[], axisDeg: 
           const pos = f.pos.clone().addScaledVector(f.dir, along).addScaledVector(side, across);
           const dir = rotY(f.dir.clone(), turn);
           if (chairPeeks(sc.boxes, sc.floorY, pos, dir, tilt, o.vfov, ctx.aspect)) continue;
-          if (along || across) {
-            const foot = pos.clone().setY(sc.floorY);
-            if (sc.room && (!inPoly2(pos.x, pos.z, sc.room) || distToPoly2(foot, sc.room) < 0.35)) continue;
-            if (sc.boxes.some((b) => b.y1 - sc.floorY > 0.25 && b.y0 - sc.floorY < 2 && pos.x > b.minX - 0.25 && pos.x < b.maxX + 0.25 && pos.z > b.minZ - 0.25 && pos.z < b.maxZ + 0.25)) continue;
-            if ((sc.leaves ?? []).some((l) => distToSeg2(foot, new THREE.Vector3(l.ax, 0, l.az), new THREE.Vector3(l.bx, 0, l.bz)) < 0.5)) continue;
-          }
+          if ((along || across) && !canStand(pos)) continue;
           const g = rateOf(pos, dir, f.frontal && !turn, each, 15, 9);
           if (!g || !g.rate.ok || (best && g.score <= best.score)) continue;
           g.st.topCrop = topCutShare(sc, pos, dir, tilt, o.vfov, ctx.aspect);
@@ -1458,6 +1498,7 @@ function evalViews(ctx: ShotCtx, sc: FrameScene, pts: THREE.Vector3[], axisDeg: 
       f.st.topCrop = topCutShare(sc, f.pos, f.dir, tilt, o.vfov, ctx.aspect);
       if (chairPeeks(sc.boxes, sc.floorY, f.pos, f.dir, tilt, o.vfov, ctx.aspect)) f.clear = () => clearOfChair(f, each);
     }
+    if (o.goal === 'entry' && f.rate.ok && doorTooWide(f.st)) f.clear = () => clearOfDoor(f);
     fine.push(f);
   }
   fine.sort((a, b) => b.score - a.score);
@@ -1715,7 +1756,7 @@ export function interiorShots(model: BuildingModel, meta: BuildingMeta, occupanc
     const seesVoid = c.st.open >= 0.05 && voidsAbove(ri).length > 0;
     const target = c.pos.clone().addScaledVector(c.dir, v.lookL).setY(ri.floorY + (seesVoid ? 1.75 : v.lookY));
     const subjects = frameSubjects(c.st, placeOf(ri.room.type));
-    return { id, kind: 'interior', title, caption, view: { pos: c.pos, target, fov: v.vfov, architectural: true }, sunDir: null, roomId: ri.room.id, level: ri.floor.level, frame: c.st, subjects };
+    return { id, kind: 'interior', title, caption, view: { pos: c.pos, target, fov: c.portrait ? TALL_VFOV : v.vfov, architectural: true }, sunDir: null, roomId: ri.room.id, level: ri.floor.level, frame: c.st, subjects, ...(c.portrait ? { portrait: true } : {}) };
   };
 
   const shots: Shot[] = [];
@@ -2295,7 +2336,8 @@ function entranceShot(ctx: ShotCtx, viewsOf: ViewsOf, mkShot: MkShot, labelOf: (
     if (c && (!best || c.score > best.c.score)) best = { ri, c, v };
   }
   if (!best) return null;
-  const { ri, c, v } = best;
+  const { ri, v } = best;
+  const c = best.c.clear?.() ?? best.c;
   const st = c.st;
   const sees = [st.stairs + st.open >= 0.04 ? '階段' : '', st.fit + st.wood >= 0.05 ? '造り付けの収納' : '', st.win >= 0.05 ? '窓の光' : ''].filter(Boolean);
   // 玄関に続くホールは「玄関ホール」。図面に別の名前（縁側・土間 など）があれば、その名前のまま

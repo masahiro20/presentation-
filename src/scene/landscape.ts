@@ -18,7 +18,8 @@ import { basementSite } from './basementGround';
 import { nearestOnPolygon, plantSpaceOf } from './plantSpace';
 import { APPROACH_W, DRIVE_GAP_MAX, PORCH_REACH, STALL_L, STALL_W, groundOpenings, inPoly, routeApproach, routeRects, zoneOverlap } from './exteriorWorks';
 import { buildPlanCar } from './planCar3d';
-import { stepExits, stepTopAt } from './exteriorSteps3d';
+import { stepExits, stepTopAt, type StepSolid } from './exteriorSteps3d';
+import type { StepFoot } from '../core/stepGround';
 
 /** 駐車場の土間コンクリートの目地（materials.ts） */
 export const DRIVEWAY_JOINT_KEY = 'l.drivewayJoint';
@@ -1642,6 +1643,10 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
     for (const sd of roadSides) roadWidths[sd] = sd === roadSide ? roadW : clampW(siteData?.roads.find((r) => r.side === sd)?.widthMm, roadW);
     const approachRect = ent ? rectOfPts([toWorld(entAlong - 0.65, frontEdge, 0), toWorld(entAlong + 0.65, siteEdge, 0)]) : null;
     const parkingRect = rectOfPts([toWorld(parkA[0], pd0, 0), toWorld(parkA[1], pd1, 0)]);
+    // 図面から立てた段があれば、アプローチは段の足元から（足元の高さのまま道路の側へ、道路との差は際の階段で）
+    const sp = meta.stepPlan;
+    const feet = (sp?.feet ?? []).filter((q) => q.for === 'door');
+    const fromSteps = feet.length ? stepApproach(feet, road, toWorld, siteEdge, steps, groundPolys, parkingRect) : null;
     const terrainMb = new MeshBuilder();
     tl = buildTerrainLandscape(
       {
@@ -1657,9 +1662,10 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
         roadSide,
         roadSides,
         roadWidths,
-        approach: approachRect,
+        approach: fromSteps ? fromSteps.rect : approachRect,
         parking: parkingRect,
         glRects,
+        ...(sp ? { steps: { digs: sp.digs.map((q) => ({ r: mmRect(q.r), y: q.y / 1000 })), landings: sp.feet.map((q) => ({ r: mmRect(q.landing), y: q.y / 1000 })), under: (x: number, z: number) => steps.some((s) => inPoly(x, z, s.poly)) }, approachY: fromSteps?.y ?? 0 } : {}),
         basement: bsm?.zones(min, max),
       },
       terrainMb,
@@ -1673,6 +1679,8 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
       pr.box.translate(V(0, H(c.x, c.z), 0));
     }
     for (const pl of plants) {
+      // 土間の上の植栽は、土間の高さに置いてある
+      if (sp && stepTopAt(steps, pl.x, pl.z) > 0.02) continue;
       pl.mb.offsetY(H);
       pl.top += H(pl.x, pl.z);
     }
@@ -1745,6 +1753,39 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
     site: { min, max, roadDir: road, roadCenter, parking, fences, trees: siteTrees, ...(siteCars.length ? { cars: siteCars } : {}), ...(tl ? { groundAt: tl.height } : {}) },
     plan,
   };
+}
+
+const mmRect = (r: { minX: number; minY: number; maxX: number; maxY: number }): Rect => ({ x0: r.minX / 1000, z0: r.minY / 1000, x1: r.maxX / 1000, z1: r.maxY / 1000 });
+
+/**
+ * 傾斜地の、図面の段の足元から道路の際までの通路（幅 1.3m の帯）と、その高さ。段が両側にあれば短い方。
+ * 足元がもう道路の際なら rect = null。建物・ほかの段を横切る帯しか取れないときも敷かない
+ */
+function stepApproach(feet: StepFoot[], road: THREE.Vector3, toWorld: (a: number, d: number, y: number) => THREE.Vector3, siteEdge: number, steps: StepSolid[], house: { x: number; z: number }[][], parking: Rect): { rect: Rect | null; y: number } {
+  if (feet.some((f) => f.atRoad)) return { rect: null, y: 0 };
+  const sg = road.x + road.z;
+  const alongX = road.x === 0;
+  const c = feet.flatMap((f) => {
+    const l = mmRect(f.landing);
+    const [a0, a1, d0, d1] = alongX ? [l.x0, l.x1, l.z0, l.z1] : [l.z0, l.z1, l.x0, l.x1];
+    const start = sg > 0 ? d1 : d0;
+    const len = (siteEdge - start) * sg;
+    const half = Math.min(0.65, (a1 - a0) / 2);
+    const m = (a0 + a1) / 2;
+    if (len < 0.05) return [];
+    const p = [toWorld(m - half, start, 0), toWorld(m + half, siteEdge, 0)];
+    const rect: Rect = { x0: Math.min(p[0].x, p[1].x), x1: Math.max(p[0].x, p[1].x), z0: Math.min(p[0].z, p[1].z), z1: Math.max(p[0].z, p[1].z) };
+    let hit = 0;
+    for (let i = 0; i <= 12; i++)
+      for (const s of [-0.9, 0, 0.9]) {
+        const q = toWorld(m + half * s, start + sg * (0.05 + ((len - 0.1) * i) / 12), 0);
+        if (house.some((pl) => inPoly(q.x, q.z, pl)) || steps.some((t) => inPoly(q.x, q.z, t.poly))) return [];
+        if (q.x > parking.x0 && q.x < parking.x1 && q.z > parking.z0 && q.z < parking.z1) hit++;
+      }
+    return [{ rect, y: f.y / 1000, score: len + hit * 0.5 }];
+  });
+  const best = c.sort((p, q) => p.score - q.score)[0];
+  return best ?? { rect: null, y: 0 };
 }
 
 /** 多角形（x・z）の面積 */

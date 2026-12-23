@@ -2358,7 +2358,7 @@ function stairDrawing(st, riseMm, opts = {}) {
 //#region src/core/stairPlan.ts
 var RISER_MAX$1 = 230;
 var area = (r) => Math.max(0, r.maxX - r.minX) * Math.max(0, r.maxY - r.minY);
-var overlap$1 = (a, b) => {
+var overlap$2 = (a, b) => {
 	const ix = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
 	const iy = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY);
 	return ix > 0 && iy > 0 ? ix * iy / Math.max(1, Math.min(area(a), area(b))) : 0;
@@ -2880,10 +2880,10 @@ function planStairs(model) {
 		}));
 		const noEvidence = globalThis.__NO_STAIR_FLIP_EVIDENCE === true;
 		const linked = lows.length + downs.length > 0;
-		const flipLow = bottom ? lo.stairs.filter((s) => !s.goesUp && !ups.some((q) => overlap$1(q, s) >= .2)) : [];
-		const flipTop = top ? up.stairs.filter((s) => s.goesUp && !downs.some((q) => overlap$1(q.s, s) >= .2)) : [];
-		const lowOk = (s) => noEvidence || up.stairs.some((q) => overlap$1(q, s) >= .2) || stairSpaceShare(up, s, true) >= .5;
-		const topOk = (s) => noEvidence || lo.stairs.some((q) => overlap$1(q, s) >= .2) || stairSpaceShare(lo, s, false) >= .5;
+		const flipLow = bottom ? lo.stairs.filter((s) => !s.goesUp && !ups.some((q) => overlap$2(q, s) >= .2)) : [];
+		const flipTop = top ? up.stairs.filter((s) => s.goesUp && !downs.some((q) => overlap$2(q.s, s) >= .2)) : [];
+		const lowOk = (s) => noEvidence || up.stairs.some((q) => overlap$2(q, s) >= .2) || stairSpaceShare(up, s, true) >= .5;
+		const topOk = (s) => noEvidence || lo.stairs.some((q) => overlap$2(q, s) >= .2) || stairSpaceShare(lo, s, false) >= .5;
 		const sure = /* @__PURE__ */ new Set([...flipLow.filter(lowOk), ...flipTop.filter(topOk)]);
 		if (!linked && !sure.size) {
 			const only = [...flipLow, ...flipTop].sort((a, b) => area(b) - area(a))[0];
@@ -2923,7 +2923,7 @@ function planStairs(model) {
 			let mate = null;
 			let best = .2;
 			for (const u of up.stairs) {
-				const ov = overlap$1(L.s, u);
+				const ov = overlap$2(L.s, u);
 				if (ov >= best) {
 					best = ov;
 					mate = u;
@@ -2944,8 +2944,8 @@ function planStairs(model) {
 			});
 		}
 		for (const U of downs) {
-			if (lows.some((L) => overlap$1(L.s, U.s) >= .2)) continue;
-			const under = lo.stairs.find((q) => overlap$1(q, U.s) >= .2) ?? null;
+			if (lows.some((L) => overlap$2(L.s, U.s) >= .2)) continue;
+			const under = lo.stairs.find((q) => overlap$2(q, U.s) >= .2) ?? null;
 			const b = U.flipped ? {
 				...U.s,
 				goesUp: true
@@ -3056,13 +3056,13 @@ function planStairs(model) {
 }
 //#endregion
 //#region src/core/stairCheck.ts
-var areaOf$1 = (r) => Math.max(0, r.maxX - r.minX) * Math.max(0, r.maxY - r.minY);
+var areaOf$2 = (r) => Math.max(0, r.maxX - r.minX) * Math.max(0, r.maxY - r.minY);
 var interOf = (a, b) => Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX)) * Math.max(0, Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY));
 /** 小さいほうに対する重なり（片方がもう片方に納まっていれば 1） */
-var overlapMin = (a, b) => interOf(a, b) / Math.max(1, Math.min(areaOf$1(a), areaOf$1(b)));
+var overlapMin = (a, b) => interOf(a, b) / Math.max(1, Math.min(areaOf$2(a), areaOf$2(b)));
 var iouOf = (a, b) => {
 	const i = interOf(a, b);
-	return i / Math.max(1, areaOf$1(a) + areaOf$1(b) - i);
+	return i / Math.max(1, areaOf$2(a) + areaOf$2(b) - i);
 };
 var bboxOfPoly = (r) => {
 	const xs = r.polygon.map((p) => p.x);
@@ -4658,7 +4658,7 @@ function overlapArea$2(a, b) {
 	}
 	return s;
 }
-var areaOf = (rs) => rs.reduce((s, r) => s + rectArea$1(r), 0);
+var areaOf$1 = (rs) => rs.reduce((s, r) => s + rectArea$1(r), 0);
 function distToPolygon(p, poly) {
 	let d = Infinity;
 	for (let i = 0; i < poly.length; i++) d = Math.min(d, distPointSegment(p, poly[i], poly[(i + 1) % poly.length]));
@@ -4752,9 +4752,9 @@ function aboveKind(q) {
 function isOpenAbove(f, q, qr, free) {
 	const kind = aboveKind(q);
 	if (!kind) return false;
-	const a = areaOf(qr);
+	const a = areaOf$1(qr);
 	const ov = overlapArea$2(qr, free);
-	if (a <= 0 || ov < a * .85 || ov < areaOf(free) * .5) return false;
+	if (a <= 0 || ov < a * .85 || ov < areaOf$1(free) * .5) return false;
 	if (kind === "court") return true;
 	if (openingsFacing(f, q.polygon).some(({ o }) => o.kind === "door" || o.kind === "entrance" || o.kind === "open" || o.kind === "shutter")) return false;
 	return enclosedByWalls(f, q);
@@ -4951,7 +4951,7 @@ function openCourtyards(model) {
 		if (insideLoops$1(c, f.outline)) edits[k].cut.push(r.polygon);
 		for (let j = 0; j < k; j++) if (insideLoops$1(c, floors[j].outline)) edits[j].under.push(r.polygon);
 		let col = polygonToRects([r.polygon]);
-		const full = areaOf(col);
+		const full = areaOf$1(col);
 		for (let j = k + 1; j < floors.length && col.length; j++) {
 			const fj = floors[j];
 			const cands = fj.rooms.filter((q) => !edits[j].remove.has(q) && q.polygon.length >= 3).map((q) => ({
@@ -4971,7 +4971,7 @@ function openCourtyards(model) {
 			}
 			const outline = edits[j].cut.reduce((ls, p) => subtractPolygon(ls, p), fj.outline);
 			col = rectsMinus(col, outline.length ? polygonToRects(outline) : []).filter((x) => Math.min(x.maxX - x.minX, x.maxY - x.minY) >= 300);
-			if (areaOf(col) < Math.max(1e6, full * .1)) break;
+			if (areaOf$1(col) < Math.max(1e6, full * .1)) break;
 		}
 	}
 	let changed = false;
@@ -21406,7 +21406,7 @@ var mergeSpans = (spans, gap) => {
 	}
 	return out;
 };
-var overlap = (a, b) => Math.min(a[1], b[1]) - Math.max(a[0], b[0]);
+var overlap$1 = (a, b) => Math.min(a[1], b[1]) - Math.max(a[0], b[0]);
 /** a から b の区間を引いた残り */
 var minus = (a, bs) => {
 	let rest = [a];
@@ -21435,7 +21435,7 @@ function findSeams(lines) {
 	const sorted = lines.slice().sort((a, b) => a.c - b.c);
 	const groups = [];
 	for (const l of sorted) {
-		const g = groups.find((q) => l.c - q.c / q.n <= 30 && overlap([q.lo, q.hi], [l.lo, l.hi]) >= Math.min(q.hi - q.lo, l.hi - l.lo) * .5);
+		const g = groups.find((q) => l.c - q.c / q.n <= 30 && overlap$1([q.lo, q.hi], [l.lo, l.hi]) >= Math.min(q.hi - q.lo, l.hi - l.lo) * .5);
 		if (g) {
 			g.c += l.c;
 			g.n++;
@@ -21457,7 +21457,7 @@ function findSeams(lines) {
 	const gaps = [];
 	for (let i = 0; i < gs.length; i++) for (let j = i + 1; j < gs.length && gs[j].c - gs[i].c <= PITCH_MAX; j++) {
 		const d = gs[j].c - gs[i].c;
-		if (d >= PITCH_MIN && overlap([gs[i].lo, gs[i].hi], [gs[j].lo, gs[j].hi]) > 300) gaps.push(d);
+		if (d >= PITCH_MIN && overlap$1([gs[i].lo, gs[i].hi], [gs[j].lo, gs[j].hi]) > 300) gaps.push(d);
 	}
 	if (gaps.length < 5) return null;
 	let pitch = 0;
@@ -21491,7 +21491,7 @@ function findSeams(lines) {
 	for (let k = 0; k + 1 < chain.length; k++) {
 		const a = gs[chain[k]];
 		const b = gs[chain[k + 1]];
-		if (gs.some((g) => g.c > a.c + 30 && g.c < b.c - 30 && overlap([g.lo, g.hi], [a.lo, a.hi]) > 300 && overlap([g.lo, g.hi], [b.lo, b.hi]) > 300)) between++;
+		if (gs.some((g) => g.c > a.c + 30 && g.c < b.c - 30 && overlap$1([g.lo, g.hi], [a.lo, a.hi]) > 300 && overlap$1([g.lo, g.hi], [b.lo, b.hi]) > 300)) between++;
 	}
 	if (between > (chain.length - 1) * .2) return null;
 	const used = new Set(chain);
@@ -21526,12 +21526,12 @@ function findSeams(lines) {
 */
 function seamRegion(seams, pitch, edges, inUpper) {
 	const out = [];
-	const edgeBetween = (cLo, cHi, span) => edges.find((e) => e.c > cLo + 5 && e.c < cHi - 5 && overlap([e.lo, e.hi], span) >= (span[1] - span[0]) * .7);
+	const edgeBetween = (cLo, cHi, span) => edges.find((e) => e.c > cLo + 5 && e.c < cHi - 5 && overlap$1([e.lo, e.hi], span) >= (span[1] - span[0]) * .7);
 	for (let i = 0; i + 1 < seams.length; i++) {
 		const a = seams[i];
 		const b = seams[i + 1];
 		const both = [];
-		for (const p of a.spans) for (const q of b.spans) if (overlap(p, q) > 1) both.push([Math.max(p[0], q[0]), Math.min(p[1], q[1])]);
+		for (const p of a.spans) for (const q of b.spans) if (overlap$1(p, q) > 1) both.push([Math.max(p[0], q[0]), Math.min(p[1], q[1])]);
 		for (const [s0, s1] of both) out.push({
 			c0: a.c,
 			c1: b.c,
@@ -21571,7 +21571,7 @@ function seamRegion(seams, pitch, edges, inUpper) {
 	const first = seams[0];
 	const last = seams[seams.length - 1];
 	for (const sp of first.spans) {
-		const e = edges.filter((q) => q.c < first.c - 5 && q.c >= first.c - pitch - 8 && overlap([q.lo, q.hi], sp) >= (sp[1] - sp[0]) * .7).sort((p, q) => p.c - q.c)[0];
+		const e = edges.filter((q) => q.c < first.c - 5 && q.c >= first.c - pitch - 8 && overlap$1([q.lo, q.hi], sp) >= (sp[1] - sp[0]) * .7).sort((p, q) => p.c - q.c)[0];
 		if (e) out.push({
 			c0: e.c,
 			c1: first.c,
@@ -21580,7 +21580,7 @@ function seamRegion(seams, pitch, edges, inUpper) {
 		});
 	}
 	for (const sp of last.spans) {
-		const e = edges.filter((q) => q.c > last.c + 5 && q.c <= last.c + pitch + 8 && overlap([q.lo, q.hi], sp) >= (sp[1] - sp[0]) * .7).sort((p, q) => q.c - p.c)[0];
+		const e = edges.filter((q) => q.c > last.c + 5 && q.c <= last.c + pitch + 8 && overlap$1([q.lo, q.hi], sp) >= (sp[1] - sp[0]) * .7).sort((p, q) => q.c - p.c)[0];
 		if (e) out.push({
 			c0: last.c,
 			c1: e.c,
@@ -51812,6 +51812,1101 @@ function effectiveOpening(o, ceilingHeight, spec) {
 	};
 }
 //#endregion
+//#region src/core/siteTerrain.ts
+/** 法面の勾配（高さ 1 に対する水平の長さ） */
+var SLOPE_RUN = 1.5;
+/** 点の三角形分割（点の番号の 3 つ組）。3 点未満・一直線なら [] */
+function delaunay(pts) {
+	const n = pts.length;
+	if (n < 3) return [];
+	let minX = Infinity;
+	let minY = Infinity;
+	let maxX = -Infinity;
+	let maxY = -Infinity;
+	for (const p of pts) {
+		minX = Math.min(minX, p.x);
+		minY = Math.min(minY, p.y);
+		maxX = Math.max(maxX, p.x);
+		maxY = Math.max(maxY, p.y);
+	}
+	const d = Math.max(maxX - minX, maxY - minY, 1) * 20;
+	const cx = (minX + maxX) / 2;
+	const cy = (minY + maxY) / 2;
+	const all = [
+		...pts.map((p) => ({
+			x: p.x,
+			y: p.y
+		})),
+		{
+			x: cx - d,
+			y: cy - d
+		},
+		{
+			x: cx + d,
+			y: cy - d
+		},
+		{
+			x: cx,
+			y: cy + d
+		}
+	];
+	const circ = (a, b, c) => {
+		const A = all[a];
+		const B = all[b];
+		const C = all[c];
+		const D = 2 * (A.x * (B.y - C.y) + B.x * (C.y - A.y) + C.x * (A.y - B.y));
+		if (Math.abs(D) < 1e-12) return {
+			a,
+			b,
+			c,
+			ox: 0,
+			oy: 0,
+			r2: Infinity
+		};
+		const a2 = A.x * A.x + A.y * A.y;
+		const b2 = B.x * B.x + B.y * B.y;
+		const c2 = C.x * C.x + C.y * C.y;
+		const ox = (a2 * (B.y - C.y) + b2 * (C.y - A.y) + c2 * (A.y - B.y)) / D;
+		const oy = (a2 * (C.x - B.x) + b2 * (A.x - C.x) + c2 * (B.x - A.x)) / D;
+		return {
+			a,
+			b,
+			c,
+			ox,
+			oy,
+			r2: (A.x - ox) ** 2 + (A.y - oy) ** 2
+		};
+	};
+	let tris = [circ(n, n + 1, n + 2)];
+	for (let i = 0; i < n; i++) {
+		const p = all[i];
+		const bad = [];
+		const keep = [];
+		for (const t of tris) ((p.x - t.ox) ** 2 + (p.y - t.oy) ** 2 < t.r2 * (1 + 1e-9) ? bad : keep).push(t);
+		const edges = /* @__PURE__ */ new Map();
+		for (const t of bad) for (const [u, v] of [
+			[t.a, t.b],
+			[t.b, t.c],
+			[t.c, t.a]
+		]) {
+			const k = u < v ? `${u},${v}` : `${v},${u}`;
+			if (edges.has(k)) edges.delete(k);
+			else edges.set(k, [u, v]);
+		}
+		tris = keep;
+		for (const [u, v] of edges.values()) tris.push(circ(u, v, i));
+	}
+	return tris.filter((t) => t.a < n && t.b < n && t.c < n).filter((t) => {
+		const A = pts[t.a];
+		const B = pts[t.b];
+		const C = pts[t.c];
+		return Math.abs((B.x - A.x) * (C.y - A.y) - (C.x - A.x) * (B.y - A.y)) > 1e-6;
+	}).map((t) => [
+		t.a,
+		t.b,
+		t.c
+	]);
+}
+function segClosest(px, py, a, b) {
+	const dx = b.x - a.x;
+	const dy = b.y - a.y;
+	const L2 = dx * dx + dy * dy;
+	const t = L2 > 0 ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / L2)) : 0;
+	const qx = a.x + dx * t;
+	const qy = a.y + dy * t;
+	return {
+		d2: (px - qx) ** 2 + (py - qy) ** 2,
+		z: a.z + (b.z - a.z) * t
+	};
+}
+function heightSurface(pts) {
+	if (!pts.length) return { at: () => 0 };
+	if (pts.length === 1) return { at: () => pts[0].z };
+	const tris = delaunay(pts);
+	if (!tris.length) {
+		let a = pts[0];
+		let b = pts[1];
+		let best = -1;
+		for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
+			const d = (pts[i].x - pts[j].x) ** 2 + (pts[i].y - pts[j].y) ** 2;
+			if (d > best) {
+				best = d;
+				a = pts[i];
+				b = pts[j];
+			}
+		}
+		const dx = b.x - a.x;
+		const dy = b.y - a.y;
+		const L2 = dx * dx + dy * dy || 1;
+		const sorted = pts.map((p) => ({
+			t: ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2,
+			z: p.z
+		})).sort((p, q) => p.t - q.t);
+		return { at(x, y) {
+			const t = ((x - a.x) * dx + (y - a.y) * dy) / L2;
+			if (t <= sorted[0].t) return sorted[0].z;
+			for (let i = 1; i < sorted.length; i++) if (t <= sorted[i].t) {
+				const s0 = sorted[i - 1];
+				const s1 = sorted[i];
+				const u = s1.t - s0.t > 1e-9 ? (t - s0.t) / (s1.t - s0.t) : 0;
+				return s0.z + (s1.z - s0.z) * u;
+			}
+			return sorted[sorted.length - 1].z;
+		} };
+	}
+	const count = /* @__PURE__ */ new Map();
+	for (const [a, b, c] of tris) for (const [u, v] of [
+		[a, b],
+		[b, c],
+		[c, a]
+	]) {
+		const k = u < v ? `${u},${v}` : `${v},${u}`;
+		const e = count.get(k);
+		if (e) e[2]++;
+		else count.set(k, [
+			u,
+			v,
+			1
+		]);
+	}
+	const hull = [...count.values()].filter((e) => e[2] === 1).map(([u, v]) => [pts[u], pts[v]]);
+	return { at(x, y) {
+		for (const [ia, ib, ic] of tris) {
+			const A = pts[ia];
+			const B = pts[ib];
+			const C = pts[ic];
+			const det = (B.y - C.y) * (A.x - C.x) + (C.x - B.x) * (A.y - C.y);
+			const l1 = ((B.y - C.y) * (x - C.x) + (C.x - B.x) * (y - C.y)) / det;
+			const l2 = ((C.y - A.y) * (x - C.x) + (A.x - C.x) * (y - C.y)) / det;
+			const l3 = 1 - l1 - l2;
+			if (l1 >= -1e-9 && l2 >= -1e-9 && l3 >= -1e-9) return l1 * A.z + l2 * B.z + l3 * C.z;
+		}
+		let best = Infinity;
+		let z = 0;
+		for (const [a, b] of hull) {
+			const r = segClosest(x, y, a, b);
+			if (r.d2 < best) {
+				best = r.d2;
+				z = r.z;
+			}
+		}
+		return z;
+	} };
+}
+/** 点が段の線のどちら側か（+1 / -1）。線の上は +1 */
+function stepSide(s, x, y) {
+	return (s.b.x - s.a.x) * (y - s.a.y) - (s.b.y - s.a.y) * (x - s.a.x) >= 0 ? 1 : -1;
+}
+/** 段の線までの距離 (mm)（線は両方向に延ばしたもの） */
+function stepDistance(s, x, y) {
+	const dx = s.b.x - s.a.x;
+	const dy = s.b.y - s.a.y;
+	const L = Math.hypot(dx, dy) || 1;
+	return Math.abs(dx * (y - s.a.y) - dy * (x - s.a.x)) / L;
+}
+/** 線への投影 */
+function projectOnStep(s, x, y) {
+	const dx = s.b.x - s.a.x;
+	const dy = s.b.y - s.a.y;
+	const L2 = dx * dx + dy * dy || 1;
+	const t = ((x - s.a.x) * dx + (y - s.a.y) * dy) / L2;
+	return {
+		x: s.a.x + dx * t,
+		y: s.a.y + dy * t
+	};
+}
+var isWallStep = (s) => (s.kind ?? "rc") !== "slope";
+/** 辺に沿った位置 0〜1（top/bottom は x、left/right は y） */
+function alongSide(side, ext, x, y) {
+	if (side === "top" || side === "bottom") return (x - ext.minX) / Math.max(1, ext.maxX - ext.minX);
+	return (y - ext.minY) / Math.max(1, ext.maxY - ext.minY);
+}
+/**
+* 地形を評価する関数を作る。ext は敷地の外接枠（道路の両端の位置に使う）。
+* 段の区画に点が 1 つも無ければ、全部の点で補間する
+*/
+function evalTerrain(t, ext) {
+	const steps = t.steps ?? [];
+	const wallSteps = steps.filter(isWallStep);
+	const sig = (x, y, flip = -1) => wallSteps.map((s, i) => (i === flip ? -stepSide(s, x, y) : stepSide(s, x, y)) > 0 ? "+" : "-").join("");
+	const whole = heightSurface(t.points.map((p) => ({
+		x: p.x,
+		y: p.y,
+		z: p.mm
+	})));
+	const groups = /* @__PURE__ */ new Map();
+	const surfaceOf = (region) => {
+		let s = groups.get(region);
+		if (s) return s;
+		const pts = t.points.filter((p) => sig(p.x, p.y) === region).map((p) => ({
+			x: p.x,
+			y: p.y,
+			z: p.mm
+		}));
+		s = pts.length ? heightSurface(pts) : whole;
+		groups.set(region, s);
+		return s;
+	};
+	const slopeSteps = steps.filter((s) => !isWallStep(s));
+	const slopeSide = /* @__PURE__ */ new Map();
+	for (const s of slopeSteps) {
+		const pos = t.points.filter((p) => stepSide(s, p.x, p.y) > 0).map((p) => ({
+			x: p.x,
+			y: p.y,
+			z: p.mm
+		}));
+		const neg = t.points.filter((p) => stepSide(s, p.x, p.y) < 0).map((p) => ({
+			x: p.x,
+			y: p.y,
+			z: p.mm
+		}));
+		slopeSide.set(s, {
+			pos: pos.length ? heightSurface(pos) : whole,
+			neg: neg.length ? heightSurface(neg) : whole
+		});
+	}
+	const base = (region, x, y) => {
+		if (!slopeSteps.length) return surfaceOf(region).at(x, y);
+		let h = surfaceOf(region).at(x, y);
+		for (const s of slopeSteps) {
+			const sd = slopeSide.get(s);
+			const side = stepSide(s, x, y);
+			const mine = side > 0 ? sd.pos : sd.neg;
+			const other = side > 0 ? sd.neg : sd.pos;
+			const q = projectOnStep(s, x, y);
+			const hMineQ = mine.at(q.x, q.y);
+			const hOtherQ = other.at(q.x, q.y);
+			if (hOtherQ <= hMineQ + 1) continue;
+			const L = (hOtherQ - hMineQ) * SLOPE_RUN;
+			const d = stepDistance(s, x, y);
+			if (d < L) h = hOtherQ + (h - hOtherQ) * (d / L);
+		}
+		return h;
+	};
+	const roads = t.roads ?? {};
+	return {
+		glMm: t.glMm,
+		natural: (x, y) => base(sig(x, y), x, y),
+		region: (x, y) => sig(x, y),
+		naturalIn: (region, x, y) => base(region, x, y),
+		road(side, x, y) {
+			const r = roads[side];
+			if (!r) return 0;
+			const u = Math.max(0, Math.min(1, alongSide(side, ext, x, y)));
+			return r[0] + (r[1] - r[0]) * u;
+		},
+		neighbor(side, x, y) {
+			const cx = Math.max(ext.minX, Math.min(ext.maxX, x));
+			const cy = Math.max(ext.minY, Math.min(ext.maxY, y));
+			return base(sig(cx, cy), cx, cy) + (t.neighborStepMm?.[side] ?? 0);
+		}
+	};
+}
+/** 辺の中点 */
+function sideMid(side, ext) {
+	if (side === "top") return {
+		x: (ext.minX + ext.maxX) / 2,
+		y: ext.minY
+	};
+	if (side === "bottom") return {
+		x: (ext.minX + ext.maxX) / 2,
+		y: ext.maxY
+	};
+	if (side === "left") return {
+		x: ext.minX,
+		y: (ext.minY + ext.maxY) / 2
+	};
+	return {
+		x: ext.maxX,
+		y: (ext.minY + ext.maxY) / 2
+	};
+}
+/**
+* 傾斜地で駐車場を道路の高さに下げるか: 明示の指定（parkingAtRoad の true／false）があればそれ、
+* 無ければ「建物の地盤が前面道路より 90 cm 以上高い」とき下げる（車が道路から入れない台地にしない）
+*/
+function parkingAtRoadOf(lv, ext, roadSide) {
+	if (!lv) return false;
+	if (lv.parkingAtRoad != null) return lv.parkingAtRoad;
+	const t = lv.terrain;
+	if (!t?.points.length || !roadSide) return false;
+	const ev = evalTerrain(t, ext);
+	const m = sideMid(roadSide, ext);
+	return t.glMm - ev.road(roadSide, m.x, m.y) >= 900;
+}
+//#endregion
+//#region src/core/stepGround.ts
+/**
+* 高低差・地形のある敷地と、地下のある家の、玄関まわりの土間と段の高さ（DOM・3D に依存しない。3D・外構・要確認で同じ結果を使う）。
+*
+* 平地の家は「1 階の床の少し下から GL まで」を段の数で割れば足りる。ここでは、段の足元の地面が GL とは限らないので、次の順に決める:
+*  1. 足元の地面の高さ = 段を下りきった所の地形（宅盤の中なら GL、道路の際なら路面）。土間からの高低差を図面の段の数で割り、
+*     1 段が 75〜220mm に入れば、図面のとおりに立てる
+*  2. 入らなければ、足元を GL の宅盤（敷地をならした高さ）にして同じように見る
+*  3. それでも合わないとき、無理な蹴上にはしない:
+*     - 段が余る（高低差が小さい）→ 上から要る段だけ立てる
+*     - 段が足りない → 標準の踏面（300）を足す。足元に余地があれば外へ、道路の際なら土間の側へ。足すのは図面の段の 1/3 まで
+*     - どれも合わない → 段は立てず、土間だけを図面の形で立てる
+*  4. 車路・車庫の口・ドライエリアに掛かる段は立てない
+* どれを採ったかは StepPlan.notes に残し、「要確認」に出す（core/exteriorUnknown.ts）。
+* globalThis.__NO_SLOPE_STEPS = true で立てない（元の動き: 標準のポーチ）。
+*/
+/** 戸の下端から土間までの下がり・標準の踏面の奥行・段の下の平らな所の奥行 (mm) */
+var DROP$1 = 30;
+var TREAD$1 = 300;
+var LANDING = 900;
+var RISE_GOOD = 210;
+/** スロープの勾配の上限 */
+var RAMP_MAX = 1 / 6;
+/** 段の先から敷地の際までがこれより短ければ、足元は道路の路面 (mm) */
+var AT_ROAD = 1200;
+/** 宅盤: 地下のある家で、1 階だけが載る所・玄関の前をならす幅（scene/basementGround.ts と同じ） */
+var BASEMENT_PAD = 600;
+var ENTRANCE_PAD = 1600;
+var grow = (r, d) => ({
+	minX: r.minX - d,
+	minY: r.minY - d,
+	maxX: r.maxX + d,
+	maxY: r.maxY + d
+});
+var has = (r, p) => p.x >= r.minX && p.x <= r.maxX && p.y >= r.minY && p.y <= r.maxY;
+var overlap = (a, b) => Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX)) * Math.max(0, Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY));
+var boxOf = (p) => {
+	const b = bboxOf$3(p);
+	return {
+		minX: b.minX,
+		minY: b.minY,
+		maxX: b.maxX,
+		maxY: b.maxY
+	};
+};
+var areaOf = (r) => (r.maxX - r.minX) * (r.maxY - r.minY);
+var along = (p, d, k) => ({
+	x: p.x + d.x * k,
+	y: p.y + d.y * k
+});
+/** 辺と外向き（polygonArea の符号で向きを決める） */
+function edges(poly) {
+	const s = polygonArea$2(poly) > 0 ? 1 : -1;
+	return poly.map((a, i) => {
+		const b = poly[(i + 1) % poly.length];
+		const len = Math.hypot(b.x - a.x, b.y - a.y) || 1e-9;
+		return {
+			a,
+			b,
+			len,
+			n: {
+				x: s * (b.y - a.y) / len,
+				y: -s * (b.x - a.x) / len
+			}
+		};
+	});
+}
+/** 高低差・地形のある敷地か（地下のある家を含む）。違えば、平地の決まり（scene/exteriorSteps3d.ts）で立てる */
+function hasSlopedGround(model) {
+	return hasBasement(model) || !!model.siteLevels?.terrain?.points.length;
+}
+/** 玄関の外向き（1 階の玄関の戸） */
+function entranceOf(f) {
+	for (const o of f.openings) {
+		if (o.kind !== "entrance") continue;
+		const w = f.walls.find((x) => x.id === o.wallId);
+		if (!w) continue;
+		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+		const u = {
+			x: (w.b.x - w.a.x) / L,
+			y: (w.b.y - w.a.y) / L
+		};
+		const at = along(w.a, u, (o.t0 + o.t1) / 2);
+		const left = {
+			x: -u.y,
+			y: u.x
+		};
+		const inL = f.outline.some((l) => pointInPolygon(along(at, left, w.thickness / 2 + 300), l));
+		const sg = inL === f.outline.some((l) => pointInPolygon(along(at, left, -(w.thickness / 2 + 300)), l)) ? w.outsideSign ?? 1 : inL ? -1 : 1;
+		return {
+			at,
+			out: {
+				x: left.x * sg,
+				y: left.y * sg
+			},
+			width: o.t1 - o.t0
+		};
+	}
+	return null;
+}
+/** 外構（scene/landscape.ts）と同じ決め方の、主の道路の側と敷地の四角 */
+function siteFrame(model) {
+	const pts = model.floors.flatMap((f) => f.walls.flatMap((w) => [w.a, w.b]));
+	if (pts.length < 3) return null;
+	const box = boxOf(pts);
+	const f = groundFloorOf(model);
+	const ent = f ? entranceOf(f) : null;
+	const bd = model.site?.bounds ?? {};
+	const depth = (s) => bd[s] == null ? null : s === "top" ? box.minY - bd[s] : s === "bottom" ? bd[s] - box.maxY : s === "left" ? box.minX - bd[s] : bd[s] - box.maxX;
+	const list = model.site?.roads ?? [];
+	const score = (r) => {
+		const d = depth(r.side);
+		const v = sideVec(r.side);
+		return (ent ? (v.x * ent.out.x + v.y * ent.out.y) * 6 : 0) + (d == null ? 0 : d >= 5500 ? 8 : d >= 3e3 ? 2 : -8) + (r.widthMm ?? 4e3) / 1e3 + (r.source === "manual" ? 100 : 0);
+	};
+	const e = ent?.out ?? {
+		x: 0,
+		y: 1
+	};
+	const low = list.length ? null : basementShape(model)?.lowSide;
+	const road = list.length ? list.slice().sort((a, b) => score(b) - score(a))[0].side : low ?? (Math.abs(e.x) > Math.abs(e.y) ? e.x > 0 ? "right" : "left" : e.y < 0 ? "top" : "bottom");
+	const opp = {
+		top: "bottom",
+		bottom: "top",
+		left: "right",
+		right: "left"
+	};
+	const edge = (s) => {
+		const d0 = depth(s);
+		const d = d0 == null ? s === road ? 6e3 : s === opp[road] ? 2200 : 1600 : Math.max(300, Math.min(2e4, d0));
+		return s === "left" ? box.minX - d : s === "right" ? box.maxX + d : s === "top" ? box.minY - d : box.maxY + d;
+	};
+	const roads = /* @__PURE__ */ new Set([road]);
+	for (const r of list) if (r.source === "manual") roads.add(r.side);
+	for (const g of model.site?.edges ?? []) {
+		if (g.kind !== "road") continue;
+		const L = Math.hypot(g.b.x - g.a.x, g.b.y - g.a.y);
+		let n = {
+			x: -(g.b.y - g.a.y) / (L || 1),
+			y: (g.b.x - g.a.x) / (L || 1)
+		};
+		if (L < 50 || Math.min(Math.abs(n.x), Math.abs(n.y)) > .35 && L < 4500) continue;
+		const m = {
+			x: (g.a.x + g.b.x) / 2 - (box.minX + box.maxX) / 2,
+			y: (g.a.y + g.b.y) / 2 - (box.minY + box.maxY) / 2
+		};
+		if (n.x * m.x + n.y * m.y < 0) n = {
+			x: -n.x,
+			y: -n.y
+		};
+		roads.add(Math.abs(n.x) >= Math.abs(n.y) ? n.x >= 0 ? "right" : "left" : n.y >= 0 ? "bottom" : "top");
+	}
+	return {
+		box,
+		site: {
+			minX: edge("left"),
+			maxX: edge("right"),
+			minY: edge("top"),
+			maxY: edge("bottom")
+		},
+		road,
+		roads
+	};
+}
+function basementCuts(shape, site) {
+	return shape.open.map((o) => {
+		const d = o.thickness / 2;
+		const horiz = Math.abs(o.out.x) >= Math.abs(o.out.y);
+		const toEdge = horiz ? o.out.x > 0 ? site.maxX - o.a.x : o.a.x - site.minX : o.out.y > 0 ? site.maxY - o.a.y : o.a.y - site.minY;
+		const dep = d + (o.kind === "car" ? Math.max(1e3, toEdge) : o.kind === "door" ? 1500 : 1200);
+		const m = o.kind === "car" ? 250 : 300;
+		const q = boxOf([along(o.a, o.out, d), along(o.b, o.out, dep)]);
+		return {
+			r: horiz ? {
+				...q,
+				minY: q.minY - m,
+				maxY: q.maxY + m
+			} : {
+				...q,
+				minX: q.minX - m,
+				maxX: q.maxX + m
+			},
+			y: o.kind === "window" ? o.floorMm + Math.max(0, o.sillMm - 300) : o.floorMm - 40
+		};
+	});
+}
+function groundOf(model, f) {
+	const fr = siteFrame(model);
+	if (!fr) return null;
+	const { box, site, roads } = fr;
+	const shape = basementShape(model);
+	const lv = model.siteLevels ?? {};
+	const terrain = lv.terrain?.points.length ? lv.terrain : shape ? basementTerrain(shape) : null;
+	if (!terrain) return null;
+	const poly = model.site?.polygon;
+	const ev = evalTerrain(terrain, poly && poly.length >= 3 ? boxOf(poly) : site);
+	const gl = terrain.glMm;
+	const cuts = shape ? basementCuts(shape, site) : [];
+	const pads = [];
+	if (shape) {
+		pads.push(...shape.upperOnly.map((r) => grow(r, BASEMENT_PAD)));
+		const e = entranceOf(f);
+		if (e) {
+			const u = {
+				x: -e.out.y,
+				y: e.out.x
+			};
+			pads.push(boxOf([-1, 1].flatMap((s) => [0, ENTRANCE_PAD].map((d) => along(along(e.at, u, s * (e.width / 2 + 600)), e.out, d)))));
+		}
+	} else pads.push(grow(box, terrain.padMm ?? 1e3));
+	const at = (p) => {
+		const nat = ev.natural(p.x, p.y) - gl;
+		const c = cuts.find((q) => has(q.r, p));
+		if (c) return Math.min(c.y, nat);
+		if (pads.some((r) => has(r, p))) return 0;
+		if ((lv.retaining ?? "rc") !== "slope" || shape) return nat;
+		const q = pads[0];
+		const d = Math.hypot(Math.max(q.minX - p.x, 0, p.x - q.maxX), Math.max(q.minY - p.y, 0, p.y - q.maxY));
+		const L = Math.abs(nat) * SLOPE_RUN;
+		return d < L ? nat * d / L : nat;
+	};
+	const cars = (f.exterior?.cars ?? []).map((c) => {
+		const a = c.rot * Math.PI / 180;
+		const hx = Math.abs(Math.cos(a)) * 2350 + Math.abs(Math.sin(a)) * 950;
+		const hy = Math.abs(Math.sin(a)) * 2350 + Math.abs(Math.cos(a)) * 950;
+		return {
+			minX: c.x - hx,
+			maxX: c.x + hx,
+			minY: c.y - hy,
+			maxY: c.y + hy
+		};
+	});
+	const gate = f.openings.filter((o) => o.kind === "shutter").flatMap((o) => {
+		const w = f.walls.find((x) => x.id === o.wallId);
+		if (!w) return [];
+		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+		const u = {
+			x: (w.b.x - w.a.x) / L,
+			y: (w.b.y - w.a.y) / L
+		};
+		const m = along(w.a, u, (o.t0 + o.t1) / 2);
+		const n = [{
+			x: -u.y,
+			y: u.x
+		}, {
+			x: u.y,
+			y: -u.x
+		}].find((q) => !f.outline.some((l) => pointInPolygon(along(m, q, w.thickness / 2 + 300), l)));
+		return n ? [boxOf([along(w.a, u, o.t0), along(along(w.a, u, o.t1), n, 5e3)])] : [];
+	});
+	return {
+		at,
+		roadAt: (s, p) => ev.road(s, p.x, p.y) - gl,
+		site,
+		roads,
+		taken: [
+			...cuts.map((c) => c.r),
+			...cars,
+			...gate
+		]
+	};
+}
+function flightsOf(steps) {
+	const low = steps.filter((s) => s.kind !== "slab" || s.top < .999);
+	const touch = (a, b) => polygonToRects([a.polygon]).some((r) => polygonToRects([b.polygon]).some((q) => overlap(grow(r, 30), grow(q, 30)) > 12e3));
+	const left = new Set(low);
+	const out = [];
+	while (left.size) {
+		const seed = [...left][0];
+		left.delete(seed);
+		const parts = [seed];
+		for (let i = 0; i < parts.length; i++) for (const s of [...left]) if (touch(parts[i], s)) {
+			left.delete(s);
+			parts.push(s);
+		}
+		const of = parts[0].of;
+		const plain = parts.every((s) => s.kind === "tread" && s.of === of && s.depth && Math.abs(s.top - (1 - s.depth / (of + 1))) < .02);
+		out.push({
+			parts,
+			plain,
+			for: parts[0].for
+		});
+	}
+	return out;
+}
+/** 下りる辺: いちばん下の段の辺のうち、建物・ほかの段・土間に付いていないもの。長い順 */
+function exitsOf(parts, others, inHouse) {
+	return parts.flatMap((s) => edges(s.polygon).filter((e) => {
+		if (e.len < 800 || s.dir && e.n.x * s.dir.x + e.n.y * s.dir.y < .9) return false;
+		const mid = {
+			x: (e.a.x + e.b.x) / 2,
+			y: (e.a.y + e.b.y) / 2
+		};
+		return [
+			50,
+			200,
+			500
+		].every((d) => {
+			const q = along(mid, e.n, d);
+			return !inHouse(q) && !others.some((o) => pointInPolygon(q, o));
+		});
+	})).sort((a, b) => b.len - a.len);
+}
+var mid = (e) => ({
+	x: (e.a.x + e.b.x) / 2,
+	y: (e.a.y + e.b.y) / 2
+});
+var strip = (e, d0, d1) => [
+	along(e.a, e.n, d0),
+	along(e.b, e.n, d0),
+	along(e.b, e.n, d1),
+	along(e.a, e.n, d1)
+];
+/** 下りる辺の外側の、幅 d0〜d1 の踏面。角を回る段（2 辺以上）は、角も埋める */
+function ring(es, d0, d1) {
+	const out = es.map((e) => strip(e, d0, d1));
+	for (let i = 0; i < es.length; i++) for (let j = 0; j < i; j++) {
+		const [p, q] = [es[i], es[j]];
+		const c = [p.a, p.b].find((v) => [q.a, q.b].some((w) => Math.hypot(v.x - w.x, v.y - w.y) < 5));
+		if (!c || Math.abs(p.n.x * q.n.x + p.n.y * q.n.y) > .1) continue;
+		const at = (u, v) => along(along(c, p.n, u), q.n, v);
+		if (d0 > 0) out.push([
+			at(d0, 0),
+			at(d1, 0),
+			at(d1, d1),
+			at(d0, d1)
+		], [
+			at(0, d0),
+			at(d0, d0),
+			at(d0, d1),
+			at(0, d1)
+		]);
+		else out.push([
+			at(0, 0),
+			at(d1, 0),
+			at(d1, d1),
+			at(0, d1)
+		]);
+	}
+	return out;
+}
+var cache = /* @__PURE__ */ new WeakMap();
+/** 高低差・地下のある家の土間と段。図面に段・土間が無い／平地の家なら null */
+function slopedStepPlan(model) {
+	const sw = globalThis;
+	if (sw.__NO_EXT_STEPS || sw.__NO_SLOPE_STEPS || !model.floors.length || !hasSlopedGround(model)) return null;
+	const f = groundFloorOf(model);
+	const steps = f?.exterior?.steps;
+	if (!f || f.level < 1 || !steps?.length) return null;
+	const key = JSON.stringify([
+		f.elevation,
+		f.outline,
+		steps,
+		f.exterior?.cars,
+		f.openings,
+		model.siteLevels,
+		model.site,
+		model.floors.map((x) => [
+			x.elevation,
+			x.walls,
+			x.level < 1 ? [x.outline, x.openings] : 0
+		])
+	]);
+	const hit = cache.get(f);
+	if (hit?.key === key) return hit.plan;
+	const plan = makePlan(model, f, steps);
+	cache.set(f, {
+		key,
+		plan
+	});
+	return plan;
+}
+function makePlan(model, f, steps) {
+	const G = groundOf(model, f);
+	const H = f.elevation - DROP$1;
+	if (!G || H < 50) return null;
+	const inHouse = (p) => f.outline.some((l) => pointInPolygon(p, l)) || f.walls.some((w) => {
+		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+		if (L < 1) return false;
+		const u = {
+			x: (w.b.x - w.a.x) / L,
+			y: (w.b.y - w.a.y) / L
+		};
+		const t = (p.x - w.a.x) * u.x + (p.y - w.a.y) * u.y;
+		return t > -40 && t < L + 40 && Math.abs((p.x - w.a.x) * -u.y + (p.y - w.a.y) * u.x) < w.thickness / 2 + 30;
+	});
+	const blocked = (poly, ratio = .05) => {
+		const b = boxOf(poly);
+		return G.taken.some((r) => overlap(b, r) > ratio * areaOf(b));
+	};
+	const notes = [];
+	const all = steps.filter((s) => s.polygon.length >= 3 && !f.outline.some((l) => pointInPolygon(interiorPoint$1(s.polygon), l)));
+	const isTop = (s) => s.kind === "slab" && s.top >= .999;
+	const slabs = all.filter((s) => isTop(s) && !blocked(s.polygon));
+	if (all.some((s) => isTop(s) && !slabs.includes(s))) notes.push({
+		kind: "blocked",
+		for: "door",
+		drawn: 0,
+		built: 0,
+		diff: 0,
+		rise: 0,
+		foot: "ground"
+	});
+	if (!slabs.length) return null;
+	let tops = slabs.map((s) => ({
+		poly: s.polygon,
+		for: s.for
+	}));
+	const low = [];
+	const feet = [];
+	/** 足元の地面の高さと、道路の際か */
+	const footOf = (e) => {
+		const m = mid(e);
+		const s = Math.abs(e.n.x) >= Math.abs(e.n.y) ? e.n.x > 0 ? "right" : "left" : e.n.y > 0 ? "bottom" : "top";
+		const gap = s === "right" ? G.site.maxX - m.x : s === "left" ? m.x - G.site.minX : s === "bottom" ? G.site.maxY - m.y : m.y - G.site.minY;
+		if (G.roads.has(s) && gap < AT_ROAD) return {
+			y: G.roadAt(s, m),
+			atRoad: true
+		};
+		const ys = [
+			.2,
+			.5,
+			.8
+		].map((t) => G.at(along({
+			x: e.a.x + (e.b.x - e.a.x) * t,
+			y: e.a.y + (e.b.y - e.a.y) * t
+		}, e.n, LANDING / 2)));
+		return {
+			y: Math.round(ys.reduce((a, b) => a + b, 0) / ys.length),
+			atRoad: false
+		};
+	};
+	/** n 段で下りるときの足元: 今の地面で 1 段の高さが収まればそれ、だめなら GL の宅盤。どちらも合わなければ null */
+	const settle = (e, n, min) => {
+		const g = footOf(e);
+		return [g, ...g.atRoad ? [] : [{
+			y: 0,
+			atRoad: false
+		}]].find((c) => (H - c.y) / n >= min && (H - c.y) / n <= RISE_GOOD) ?? null;
+	};
+	const addFeet = (es, y, atRoad, kind) => {
+		for (const e of es) {
+			const r = boxOf(strip(e, 0, LANDING));
+			const c = {
+				minX: Math.max(r.minX, G.site.minX),
+				maxX: Math.min(r.maxX, G.site.maxX),
+				minY: Math.max(r.minY, G.site.minY),
+				maxY: Math.min(r.maxY, G.site.maxY)
+			};
+			feet.push({
+				at: mid(e),
+				out: e.n,
+				width: e.len,
+				y,
+				landing: c,
+				atRoad,
+				for: kind
+			});
+		}
+	};
+	const clear = (poly) => {
+		const pts = [...poly, interiorPoint$1(poly)].map((p, _i, a) => ({
+			x: p.x + (a[a.length - 1].x - p.x) * .05,
+			y: p.y + (a[a.length - 1].y - p.y) * .05
+		}));
+		return !blocked(poly, .02) && pts.every((p) => has(G.site, p) && !inHouse(p) && !all.some((s) => pointInPolygon(p, s.polygon)));
+	};
+	/** 袖の壁・外壁の中に入っている端を、壁の面まで縮める */
+	const trim = (e) => {
+		const u = {
+			x: (e.b.x - e.a.x) / e.len,
+			y: (e.b.y - e.a.y) / e.len
+		};
+		let [i, j] = [0, 0];
+		while (i < 300 && [30, 200].some((d) => inHouse(along(along(e.a, u, i), e.n, d)))) i += 20;
+		while (j < 300 && [30, 200].some((d) => inHouse(along(along(e.b, u, -j), e.n, d)))) j += 20;
+		return {
+			...e,
+			a: along(e.a, u, i),
+			b: along(e.b, u, -j),
+			len: e.len - i - j
+		};
+	};
+	const footKind = (a) => a.atRoad ? "road" : Math.abs(a.y) < 30 ? "gl" : "ground";
+	const ent = entranceOf(f);
+	for (const fl of flightsOf(all.filter((s) => !isTop(s)))) {
+		if (!fl.parts.some((s) => slabs.some((t) => polygonToRects([s.polygon]).some((r) => polygonToRects([t.polygon]).some((q) => overlap(grow(r, 60), grow(q, 60)) > 0))))) continue;
+		const drawn = Math.max(0, ...fl.parts.map((s) => s.of ?? 0)) + (fl.parts.some((s) => s.of) ? 1 : 0);
+		if (fl.parts.some((s) => blocked(s.polygon))) {
+			notes.push({
+				kind: "blocked",
+				for: fl.for,
+				drawn,
+				built: 0,
+				diff: 0,
+				rise: 0,
+				foot: "ground"
+			});
+			continue;
+		}
+		const others = all.filter((s) => !fl.parts.includes(s)).map((s) => s.polygon);
+		const lasts = fl.parts.filter((s) => s.kind === "tread" && s.depth === s.of || s.kind === "ramp" && s.low < .02);
+		const exits = exitsOf(lasts, fl.parts.map((s) => s.polygon).concat(others), inHouse);
+		if (!exits.length) {
+			notes.push({
+				kind: "none",
+				for: fl.for,
+				drawn,
+				built: 0,
+				diff: 0,
+				rise: 0,
+				foot: "ground"
+			});
+			continue;
+		}
+		const near = footOf(exits[0]);
+		const cands = near.atRoad || Math.abs(near.y) < 30 ? [near] : [near, {
+			y: 0,
+			atRoad: false
+		}];
+		/** 図面の段の数のまま立てたときの、1 段の高さとスロープの勾配 */
+		const fits = (y) => {
+			const D = H - y;
+			const rises = fl.parts.filter((s) => s.kind === "tread").map((s) => D * (s.top / (1 - s.depth / (s.of + 1))) / (s.of + 1));
+			const ramps = fl.parts.filter((s) => s.kind === "ramp" && s.dir).map((s) => {
+				const b = boxOf(s.polygon);
+				return D * (s.top - s.low) / Math.max(1, Math.abs(s.dir.x) > .5 ? b.maxX - b.minX : b.maxY - b.minY);
+			});
+			return {
+				D,
+				rise: rises.length ? Math.max(...rises) : 0,
+				ok: D > 30 && rises.every((r) => r >= 75 && r <= 220) && ramps.every((r) => r <= RAMP_MAX)
+			};
+		};
+		const good = cands.map((c) => ({
+			c,
+			t: fits(c.y)
+		})).find((o) => o.t.ok);
+		if (good) {
+			const { c, t } = good;
+			for (const s of fl.parts) low.push({
+				kind: s.kind,
+				poly: s.polygon,
+				y: c.y + t.D * s.top,
+				low: c.y + t.D * s.low,
+				dir: s.dir,
+				for: s.for,
+				last: lasts.includes(s)
+			});
+			addFeet(exits, c.y, c.atRoad, fl.for);
+			notes.push({
+				kind: "drawn",
+				for: fl.for,
+				drawn,
+				built: drawn,
+				diff: Math.round(t.D),
+				rise: Math.round(t.rise),
+				foot: footKind(c)
+			});
+			continue;
+		}
+		const D = H - near.y;
+		const put = (n, y, extraOut, extraIn, last, atRoad, kind) => {
+			const d = H - y;
+			const at = (k) => H - d * k / n;
+			extraIn.forEach((p, i) => low.push({
+				kind: "tread",
+				poly: p,
+				y: at(i + 1),
+				low: at(i + 1),
+				for: fl.for,
+				last: false
+			}));
+			let deepest = 0;
+			for (const s of fl.parts) {
+				const k = s.depth + extraIn.length;
+				if (k >= n) continue;
+				deepest = Math.max(deepest, k);
+				low.push({
+					kind: "tread",
+					poly: s.polygon,
+					y: at(k),
+					low: at(k),
+					for: fl.for,
+					last: k === n - 1
+				});
+			}
+			extraOut.forEach((q, i) => q.forEach((p) => low.push({
+				kind: "tread",
+				poly: p,
+				y: at(deepest + i + 1),
+				low: at(deepest + i + 1),
+				for: fl.for,
+				last: deepest + i + 1 === n - 1
+			})));
+			if (extraIn.length) tops = tops.flatMap((t) => extraIn.some((p) => pointInPolygon(interiorPoint$1(p), t.poly)) ? polygonMinusPolygons(t.poly, extraIn).filter((q) => Math.abs(polygonArea$2(q)) > 4e4).map((q) => ({
+				poly: q,
+				for: t.for
+			})) : [t]);
+			addFeet(last, y, atRoad, fl.for);
+			notes.push({
+				kind,
+				for: fl.for,
+				drawn,
+				built: n,
+				diff: Math.round(d),
+				rise: Math.round(d / n),
+				foot: footKind({
+					y,
+					atRoad
+				})
+			});
+		};
+		let done = false;
+		if (fl.plain && D > 30 && D / drawn < 75) for (let n = drawn - 1; n >= 1 && !done; n--) {
+			const top = fl.parts.filter((s) => s.depth === n - 1);
+			const from = n === 1 ? slabs.filter((s) => fl.parts.some((p) => p.depth === 1 && polygonToRects([p.polygon]).some((r) => polygonToRects([s.polygon]).some((q) => overlap(grow(r, 60), grow(q, 60)) > 0)))) : top;
+			const ex = exitsOf(from, all.filter((s) => !from.includes(s) && !(fl.parts.includes(s) && s.depth >= n)).map((s) => s.polygon), inHouse).filter((e) => e.n.x * exits[0].n.x + e.n.y * exits[0].n.y > .9);
+			if (!ex.length) continue;
+			const g = settle(ex[0], n, 130);
+			if (!g) continue;
+			put(n, g.y, [], [], ex, g.atRoad, "fewer");
+			done = true;
+		}
+		else if (fl.plain && D / drawn > 220) {
+			const room = Math.max(1, Math.floor(drawn / 3));
+			for (let k = 1; k <= room && !done && !near.atRoad; k++) {
+				const add = Array.from({ length: k }, (_, i) => ring(exits.map(trim), i * TREAD$1, (i + 1) * TREAD$1));
+				if (!add.every((q) => q.every(clear))) break;
+				const next = exits.map(trim).map((e) => ({
+					...e,
+					a: along(e.a, e.n, k * TREAD$1),
+					b: along(e.b, e.n, k * TREAD$1)
+				}));
+				const g = settle(next[0], drawn + k, 75);
+				if (!g) continue;
+				put(drawn + k, g.y, add, [], next, g.atRoad, "more");
+				done = true;
+			}
+			const first = fl.parts.filter((s) => s.depth === 1);
+			if (!done && first.length === 1 && exits.length === 1) {
+				const n = exits[0].n;
+				const e = edges(first[0].polygon).filter((x) => x.n.x * -n.x + x.n.y * -n.y > .9).sort((a, b) => b.len - a.len)[0];
+				for (let k = 1; e && k <= room && !done; k++) {
+					if (D / (drawn + k) > RISE_GOOD) continue;
+					const add = Array.from({ length: k }, (_, i) => strip(e, (k - 1 - i) * TREAD$1, (k - i) * TREAD$1));
+					if (!add.every((p) => [...p, interiorPoint$1(p)].every((q) => {
+						const c = interiorPoint$1(p);
+						const t = {
+							x: q.x + (c.x - q.x) * .2,
+							y: q.y + (c.y - q.y) * .2
+						};
+						return tops.some((s) => pointInPolygon(t, s.poly)) && !inHouse(t) && (!ent || Math.hypot(q.x - ent.at.x, q.y - ent.at.y) > 1200 + ent.width / 2);
+					}))) break;
+					put(drawn + k, near.y, [], add, exits, near.atRoad, "more");
+					done = true;
+				}
+			}
+		}
+		if (!done) notes.push({
+			kind: "none",
+			for: fl.for,
+			drawn,
+			built: 0,
+			diff: Math.round(D),
+			rise: Math.round(D / Math.max(1, drawn)),
+			foot: footKind(near)
+		});
+	}
+	const rd = [...G.roads].map(sideVec)[0];
+	for (const s of slabs.filter((q) => q.stepless)) {
+		const free = edges(s.polygon).map(trim).filter((e) => e.len >= 800 && [
+			.2,
+			.5,
+			.8
+		].every((t) => [
+			50,
+			300,
+			700
+		].every((d) => {
+			const q = along({
+				x: e.a.x + (e.b.x - e.a.x) * t,
+				y: e.a.y + (e.b.y - e.a.y) * t
+			}, e.n, d);
+			return !inHouse(q) && !slabs.some((o) => o !== s && pointInPolygon(q, o.polygon));
+		}))).sort((a, b) => b.len + (rd ? (b.n.x * rd.x + b.n.y * rd.y) * 4e3 : 0) - a.len - (rd ? (a.n.x * rd.x + a.n.y * rd.y) * 4e3 : 0));
+		let done = false;
+		for (const e of free) {
+			for (let n = 1; n <= 8 && !done; n++) {
+				const add = Array.from({ length: n - 1 }, (_, i) => strip(e, i * TREAD$1, (i + 1) * TREAD$1));
+				if (!add.every(clear)) break;
+				const e2 = {
+					...e,
+					a: along(e.a, e.n, (n - 1) * TREAD$1),
+					b: along(e.b, e.n, (n - 1) * TREAD$1)
+				};
+				const g = settle(e2, n, n > 1 ? 130 : 30);
+				if (!g) continue;
+				const D = H - g.y;
+				add.forEach((p, i) => low.push({
+					kind: "tread",
+					poly: p,
+					y: H - D * (i + 1) / n,
+					low: H - D * (i + 1) / n,
+					for: s.for,
+					last: i === n - 2
+				}));
+				addFeet([e2], g.y, g.atRoad, s.for);
+				notes.push({
+					kind: "more",
+					for: s.for,
+					drawn: 0,
+					built: n,
+					diff: Math.round(D),
+					rise: Math.round(D / n),
+					foot: footKind(g)
+				});
+				done = true;
+			}
+			if (done) break;
+		}
+		if (!done) notes.push({
+			kind: "none",
+			for: s.for,
+			drawn: 0,
+			built: 0,
+			diff: Math.round(H),
+			rise: 0,
+			foot: "ground"
+		});
+	}
+	const solids = [...tops.map((t) => ({
+		kind: "slab",
+		poly: t.poly,
+		y: H,
+		low: H,
+		for: t.for,
+		last: false
+	})), ...low];
+	const digs = [];
+	return {
+		solids: solids.map((s) => {
+			const b = boxOf(s.poly);
+			const gs = [
+				...s.poly,
+				...edges(s.poly).map(mid),
+				interiorPoint$1(s.poly)
+			].flatMap((p) => [p, {
+				x: p.x + Math.sign(p.x - (b.minX + b.maxX) / 2) * 60,
+				y: p.y + Math.sign(p.y - (b.minY + b.maxY) / 2) * 60
+			}]).map((p) => G.at(p));
+			const foot = feet.length ? Math.min(...feet.filter((q) => overlap(grow(q.landing, 2720), b) > 0).map((q) => q.y), 0) : 0;
+			if (Math.max(...gs) > Math.min(s.y, s.low) - 60) {
+				const y = Math.min(foot, Math.min(s.y, s.low) - 50);
+				for (const r of polygonToRects([s.poly])) digs.push({
+					r,
+					y
+				});
+			}
+			return {
+				...s,
+				base: Math.round(Math.min(...gs, foot, s.low) - 100)
+			};
+		}),
+		digs,
+		feet,
+		notes,
+		top: H,
+		source: model.siteLevels?.terrain?.points.length ? model.siteLevels.source === "dem" ? "dem" : "input" : "basement"
+	};
+}
+//#endregion
 //#region src/core/doorFinish.ts
 var isLdk = (t) => t === "ldk" || t === "living" || t === "dining";
 var isPassage = (t) => t === "hall" || t === "entrance" || t === "stairs";
@@ -51963,7 +53058,8 @@ function edgesOf(poly) {
 	});
 }
 /** 建物の外形・外に立つ壁の中か (m) */
-function houseTest(model) {
+/** dropNil = 長さの無い壁（形を整えた残り）を数えない。数えると、どの点も「家の中」になって段の側面が抜ける。平地の家の絵を変えないため、高低差のある家だけに使う */
+function houseTest(model, dropNil = false) {
 	const f = groundFloorOf(model);
 	if (!f) return () => false;
 	return (p) => {
@@ -51974,6 +53070,7 @@ function houseTest(model) {
 		if (f.outline.some((l) => pointInPolygon(q, l))) return true;
 		return f.walls.some((w) => {
 			const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+			if (dropNil && L <= 1) return false;
 			const u = {
 				x: (w.b.x - w.a.x) / L,
 				y: (w.b.y - w.a.y) / L
@@ -51987,7 +53084,26 @@ function stepSolidsOf(model) {
 	if (globalThis.__NO_EXT_STEPS || !model.floors.length) return [];
 	const f = groundFloorOf(model);
 	const steps = f?.exterior?.steps;
-	if (!f || !steps?.length || model.siteLevels?.terrain?.points.length || model.floors.some((x) => x.level < 1)) return [];
+	if (!f || !steps?.length) return [];
+	if (hasSlopedGround(model)) {
+		const m = (p) => ({
+			x: p.x / 1e3,
+			z: p.y / 1e3
+		});
+		return (slopedStepPlan(model)?.solids ?? []).map((s) => ({
+			kind: s.kind,
+			poly: s.poly.map(m),
+			y: s.y / 1e3,
+			low: s.low / 1e3,
+			dir: s.dir ? {
+				x: s.dir.x,
+				z: s.dir.y
+			} : void 0,
+			for: s.for,
+			last: s.last,
+			base: s.base / 1e3
+		}));
+	}
 	const H = f.elevation / 1e3 - DROP;
 	if (H < .05) return [];
 	const house = houseTest(model);
@@ -52094,10 +53210,11 @@ function stepsCover(solids, polygon) {
 	})))).reduce((t, r) => t + Math.abs(polygonArea$2(r)), 0) / area;
 }
 function buildStepSolids(mb, solids, model) {
-	const house = houseTest(model);
+	const house = houseTest(model, solids.some((x) => x.base !== void 0));
 	const up = V(0, 1, 0);
 	for (const s of solids) {
-		const top = s.poly.map((p) => V(p.x, Math.max(.012, rampY(s, p)), p.z));
+		const base = s.base ?? 0;
+		const top = s.poly.map((p) => V(p.x, Math.max(base + .012, rampY(s, p)), p.z));
 		let n = up;
 		if (s.kind === "ramp" && s.dir) {
 			const t = s.poly.map((q) => q.x * s.dir.x + q.z * s.dir.z);
@@ -52120,12 +53237,12 @@ function buildStepSolids(mb, solids, model) {
 				return house(p) || solids.some((o) => o !== s && inside(p, o.poly) && rampY(o, p) >= rampY(s, p) - .002);
 			})) return;
 			const p = [
-				V(a.x, 0, a.z),
-				V(b.x, 0, b.z),
+				V(a.x, base, a.z),
+				V(b.x, base, b.z),
 				b,
 				a
 			];
-			const c = p[1].clone().sub(p[0]).cross(p[3].clone().sub(p[0]).setY(Math.max(.01, p[3].y)));
+			const c = p[1].clone().sub(p[0]).cross(p[3].clone().sub(p[0]).setY(Math.max(.01, p[3].y - base)));
 			if (c.x * e.n.x + c.z * e.n.z >= 0) mb.quad("l.porch", p[0], p[1], p[2], p[3]);
 			else mb.quad("l.porch", p[1], p[0], p[3], p[2]);
 		});
@@ -52743,6 +53860,7 @@ function outlineStub(f, w) {
 }
 function buildBuilding(model, opts) {
 	const drawnSteps = stepSolidsOf(model);
+	const input = model;
 	model = modelForBuild(model);
 	underStairWallTop = underStairWallTops(model);
 	const mb = new MeshBuilder();
@@ -52776,6 +53894,7 @@ function buildBuilding(model, opts) {
 		}
 	}
 	meta.steps = drawnSteps;
+	meta.stepPlan = drawnSteps.length ? slopedStepPlan(input) : null;
 	buildStepSolids(mb, meta.steps, model);
 	for (const f of model.floors) {
 		if (cutF && f.level > cutF.level) continue;
@@ -61466,329 +62585,6 @@ function buildTown(f, seed = 7) {
 	return town;
 }
 //#endregion
-//#region src/core/siteTerrain.ts
-/** 法面の勾配（高さ 1 に対する水平の長さ） */
-var SLOPE_RUN = 1.5;
-/** 点の三角形分割（点の番号の 3 つ組）。3 点未満・一直線なら [] */
-function delaunay(pts) {
-	const n = pts.length;
-	if (n < 3) return [];
-	let minX = Infinity;
-	let minY = Infinity;
-	let maxX = -Infinity;
-	let maxY = -Infinity;
-	for (const p of pts) {
-		minX = Math.min(minX, p.x);
-		minY = Math.min(minY, p.y);
-		maxX = Math.max(maxX, p.x);
-		maxY = Math.max(maxY, p.y);
-	}
-	const d = Math.max(maxX - minX, maxY - minY, 1) * 20;
-	const cx = (minX + maxX) / 2;
-	const cy = (minY + maxY) / 2;
-	const all = [
-		...pts.map((p) => ({
-			x: p.x,
-			y: p.y
-		})),
-		{
-			x: cx - d,
-			y: cy - d
-		},
-		{
-			x: cx + d,
-			y: cy - d
-		},
-		{
-			x: cx,
-			y: cy + d
-		}
-	];
-	const circ = (a, b, c) => {
-		const A = all[a];
-		const B = all[b];
-		const C = all[c];
-		const D = 2 * (A.x * (B.y - C.y) + B.x * (C.y - A.y) + C.x * (A.y - B.y));
-		if (Math.abs(D) < 1e-12) return {
-			a,
-			b,
-			c,
-			ox: 0,
-			oy: 0,
-			r2: Infinity
-		};
-		const a2 = A.x * A.x + A.y * A.y;
-		const b2 = B.x * B.x + B.y * B.y;
-		const c2 = C.x * C.x + C.y * C.y;
-		const ox = (a2 * (B.y - C.y) + b2 * (C.y - A.y) + c2 * (A.y - B.y)) / D;
-		const oy = (a2 * (C.x - B.x) + b2 * (A.x - C.x) + c2 * (B.x - A.x)) / D;
-		return {
-			a,
-			b,
-			c,
-			ox,
-			oy,
-			r2: (A.x - ox) ** 2 + (A.y - oy) ** 2
-		};
-	};
-	let tris = [circ(n, n + 1, n + 2)];
-	for (let i = 0; i < n; i++) {
-		const p = all[i];
-		const bad = [];
-		const keep = [];
-		for (const t of tris) ((p.x - t.ox) ** 2 + (p.y - t.oy) ** 2 < t.r2 * (1 + 1e-9) ? bad : keep).push(t);
-		const edges = /* @__PURE__ */ new Map();
-		for (const t of bad) for (const [u, v] of [
-			[t.a, t.b],
-			[t.b, t.c],
-			[t.c, t.a]
-		]) {
-			const k = u < v ? `${u},${v}` : `${v},${u}`;
-			if (edges.has(k)) edges.delete(k);
-			else edges.set(k, [u, v]);
-		}
-		tris = keep;
-		for (const [u, v] of edges.values()) tris.push(circ(u, v, i));
-	}
-	return tris.filter((t) => t.a < n && t.b < n && t.c < n).filter((t) => {
-		const A = pts[t.a];
-		const B = pts[t.b];
-		const C = pts[t.c];
-		return Math.abs((B.x - A.x) * (C.y - A.y) - (C.x - A.x) * (B.y - A.y)) > 1e-6;
-	}).map((t) => [
-		t.a,
-		t.b,
-		t.c
-	]);
-}
-function segClosest(px, py, a, b) {
-	const dx = b.x - a.x;
-	const dy = b.y - a.y;
-	const L2 = dx * dx + dy * dy;
-	const t = L2 > 0 ? Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / L2)) : 0;
-	const qx = a.x + dx * t;
-	const qy = a.y + dy * t;
-	return {
-		d2: (px - qx) ** 2 + (py - qy) ** 2,
-		z: a.z + (b.z - a.z) * t
-	};
-}
-function heightSurface(pts) {
-	if (!pts.length) return { at: () => 0 };
-	if (pts.length === 1) return { at: () => pts[0].z };
-	const tris = delaunay(pts);
-	if (!tris.length) {
-		let a = pts[0];
-		let b = pts[1];
-		let best = -1;
-		for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) {
-			const d = (pts[i].x - pts[j].x) ** 2 + (pts[i].y - pts[j].y) ** 2;
-			if (d > best) {
-				best = d;
-				a = pts[i];
-				b = pts[j];
-			}
-		}
-		const dx = b.x - a.x;
-		const dy = b.y - a.y;
-		const L2 = dx * dx + dy * dy || 1;
-		const sorted = pts.map((p) => ({
-			t: ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2,
-			z: p.z
-		})).sort((p, q) => p.t - q.t);
-		return { at(x, y) {
-			const t = ((x - a.x) * dx + (y - a.y) * dy) / L2;
-			if (t <= sorted[0].t) return sorted[0].z;
-			for (let i = 1; i < sorted.length; i++) if (t <= sorted[i].t) {
-				const s0 = sorted[i - 1];
-				const s1 = sorted[i];
-				const u = s1.t - s0.t > 1e-9 ? (t - s0.t) / (s1.t - s0.t) : 0;
-				return s0.z + (s1.z - s0.z) * u;
-			}
-			return sorted[sorted.length - 1].z;
-		} };
-	}
-	const count = /* @__PURE__ */ new Map();
-	for (const [a, b, c] of tris) for (const [u, v] of [
-		[a, b],
-		[b, c],
-		[c, a]
-	]) {
-		const k = u < v ? `${u},${v}` : `${v},${u}`;
-		const e = count.get(k);
-		if (e) e[2]++;
-		else count.set(k, [
-			u,
-			v,
-			1
-		]);
-	}
-	const hull = [...count.values()].filter((e) => e[2] === 1).map(([u, v]) => [pts[u], pts[v]]);
-	return { at(x, y) {
-		for (const [ia, ib, ic] of tris) {
-			const A = pts[ia];
-			const B = pts[ib];
-			const C = pts[ic];
-			const det = (B.y - C.y) * (A.x - C.x) + (C.x - B.x) * (A.y - C.y);
-			const l1 = ((B.y - C.y) * (x - C.x) + (C.x - B.x) * (y - C.y)) / det;
-			const l2 = ((C.y - A.y) * (x - C.x) + (A.x - C.x) * (y - C.y)) / det;
-			const l3 = 1 - l1 - l2;
-			if (l1 >= -1e-9 && l2 >= -1e-9 && l3 >= -1e-9) return l1 * A.z + l2 * B.z + l3 * C.z;
-		}
-		let best = Infinity;
-		let z = 0;
-		for (const [a, b] of hull) {
-			const r = segClosest(x, y, a, b);
-			if (r.d2 < best) {
-				best = r.d2;
-				z = r.z;
-			}
-		}
-		return z;
-	} };
-}
-/** 点が段の線のどちら側か（+1 / -1）。線の上は +1 */
-function stepSide(s, x, y) {
-	return (s.b.x - s.a.x) * (y - s.a.y) - (s.b.y - s.a.y) * (x - s.a.x) >= 0 ? 1 : -1;
-}
-/** 段の線までの距離 (mm)（線は両方向に延ばしたもの） */
-function stepDistance(s, x, y) {
-	const dx = s.b.x - s.a.x;
-	const dy = s.b.y - s.a.y;
-	const L = Math.hypot(dx, dy) || 1;
-	return Math.abs(dx * (y - s.a.y) - dy * (x - s.a.x)) / L;
-}
-/** 線への投影 */
-function projectOnStep(s, x, y) {
-	const dx = s.b.x - s.a.x;
-	const dy = s.b.y - s.a.y;
-	const L2 = dx * dx + dy * dy || 1;
-	const t = ((x - s.a.x) * dx + (y - s.a.y) * dy) / L2;
-	return {
-		x: s.a.x + dx * t,
-		y: s.a.y + dy * t
-	};
-}
-var isWallStep = (s) => (s.kind ?? "rc") !== "slope";
-/** 辺に沿った位置 0〜1（top/bottom は x、left/right は y） */
-function alongSide(side, ext, x, y) {
-	if (side === "top" || side === "bottom") return (x - ext.minX) / Math.max(1, ext.maxX - ext.minX);
-	return (y - ext.minY) / Math.max(1, ext.maxY - ext.minY);
-}
-/**
-* 地形を評価する関数を作る。ext は敷地の外接枠（道路の両端の位置に使う）。
-* 段の区画に点が 1 つも無ければ、全部の点で補間する
-*/
-function evalTerrain(t, ext) {
-	const steps = t.steps ?? [];
-	const wallSteps = steps.filter(isWallStep);
-	const sig = (x, y, flip = -1) => wallSteps.map((s, i) => (i === flip ? -stepSide(s, x, y) : stepSide(s, x, y)) > 0 ? "+" : "-").join("");
-	const whole = heightSurface(t.points.map((p) => ({
-		x: p.x,
-		y: p.y,
-		z: p.mm
-	})));
-	const groups = /* @__PURE__ */ new Map();
-	const surfaceOf = (region) => {
-		let s = groups.get(region);
-		if (s) return s;
-		const pts = t.points.filter((p) => sig(p.x, p.y) === region).map((p) => ({
-			x: p.x,
-			y: p.y,
-			z: p.mm
-		}));
-		s = pts.length ? heightSurface(pts) : whole;
-		groups.set(region, s);
-		return s;
-	};
-	const slopeSteps = steps.filter((s) => !isWallStep(s));
-	const slopeSide = /* @__PURE__ */ new Map();
-	for (const s of slopeSteps) {
-		const pos = t.points.filter((p) => stepSide(s, p.x, p.y) > 0).map((p) => ({
-			x: p.x,
-			y: p.y,
-			z: p.mm
-		}));
-		const neg = t.points.filter((p) => stepSide(s, p.x, p.y) < 0).map((p) => ({
-			x: p.x,
-			y: p.y,
-			z: p.mm
-		}));
-		slopeSide.set(s, {
-			pos: pos.length ? heightSurface(pos) : whole,
-			neg: neg.length ? heightSurface(neg) : whole
-		});
-	}
-	const base = (region, x, y) => {
-		if (!slopeSteps.length) return surfaceOf(region).at(x, y);
-		let h = surfaceOf(region).at(x, y);
-		for (const s of slopeSteps) {
-			const sd = slopeSide.get(s);
-			const side = stepSide(s, x, y);
-			const mine = side > 0 ? sd.pos : sd.neg;
-			const other = side > 0 ? sd.neg : sd.pos;
-			const q = projectOnStep(s, x, y);
-			const hMineQ = mine.at(q.x, q.y);
-			const hOtherQ = other.at(q.x, q.y);
-			if (hOtherQ <= hMineQ + 1) continue;
-			const L = (hOtherQ - hMineQ) * SLOPE_RUN;
-			const d = stepDistance(s, x, y);
-			if (d < L) h = hOtherQ + (h - hOtherQ) * (d / L);
-		}
-		return h;
-	};
-	const roads = t.roads ?? {};
-	return {
-		glMm: t.glMm,
-		natural: (x, y) => base(sig(x, y), x, y),
-		region: (x, y) => sig(x, y),
-		naturalIn: (region, x, y) => base(region, x, y),
-		road(side, x, y) {
-			const r = roads[side];
-			if (!r) return 0;
-			const u = Math.max(0, Math.min(1, alongSide(side, ext, x, y)));
-			return r[0] + (r[1] - r[0]) * u;
-		},
-		neighbor(side, x, y) {
-			const cx = Math.max(ext.minX, Math.min(ext.maxX, x));
-			const cy = Math.max(ext.minY, Math.min(ext.maxY, y));
-			return base(sig(cx, cy), cx, cy) + (t.neighborStepMm?.[side] ?? 0);
-		}
-	};
-}
-/** 辺の中点 */
-function sideMid(side, ext) {
-	if (side === "top") return {
-		x: (ext.minX + ext.maxX) / 2,
-		y: ext.minY
-	};
-	if (side === "bottom") return {
-		x: (ext.minX + ext.maxX) / 2,
-		y: ext.maxY
-	};
-	if (side === "left") return {
-		x: ext.minX,
-		y: (ext.minY + ext.maxY) / 2
-	};
-	return {
-		x: ext.maxX,
-		y: (ext.minY + ext.maxY) / 2
-	};
-}
-/**
-* 傾斜地で駐車場を道路の高さに下げるか: 明示の指定（parkingAtRoad の true／false）があればそれ、
-* 無ければ「建物の地盤が前面道路より 90 cm 以上高い」とき下げる（車が道路から入れない台地にしない）
-*/
-function parkingAtRoadOf(lv, ext, roadSide) {
-	if (!lv) return false;
-	if (lv.parkingAtRoad != null) return lv.parkingAtRoad;
-	const t = lv.terrain;
-	if (!t?.points.length || !roadSide) return false;
-	const ev = evalTerrain(t, ext);
-	const m = sideMid(roadSide, ext);
-	return t.glMm - ev.road(roadSide, m.x, m.y) >= 900;
-}
-//#endregion
 //#region src/scene/terrainLandscape.ts
 /**
 * 傾斜地の外構（SiteLevels.terrain があるとき）: 敷地の地面・敷地の外の地面・道路の坂・擁壁を作る。
@@ -61838,7 +62634,7 @@ var UZ = V(0, 0, 1);
 * 境の線 A→B に沿って、両側の高さの差の擁壁を作る。n は A 側の向き（単位・水平）。fA・fB は線の両側の地面の高さ。
 * skip(p) が true の所は作らない。差が 6 cm 未満の所は作らない
 */
-function wallAlong(walls, key, A, B, n, fA, fB, skip, step = .25) {
+function wallAlong(walls, key, A, B, n, fA, fB, skip, step = .25, thick = WALL_T) {
 	const len = Math.hypot(B.x - A.x, B.z - A.z);
 	if (len < .05) return;
 	const cnt = Math.max(1, Math.ceil(len / step));
@@ -61880,10 +62676,10 @@ function wallAlong(walls, key, A, B, n, fA, fB, skip, step = .25) {
 		const hi1 = Math.max(q1.hA, q1.hB) + .02;
 		const want = hd.clone().negate();
 		faceQuad(walls, key, q0.p.clone().setY(lo0), q1.p.clone().setY(lo1), q1.p.clone().setY(hi1), q0.p.clone().setY(hi0), want);
-		faceQuad(walls, key, q0.p.clone().setY(hi0), q1.p.clone().setY(hi1), q1.p.clone().addScaledVector(hd, WALL_T).setY(hi1), q0.p.clone().addScaledVector(hd, WALL_T).setY(hi0), UP);
+		faceQuad(walls, key, q0.p.clone().setY(hi0), q1.p.clone().setY(hi1), q1.p.clone().addScaledVector(hd, thick).setY(hi1), q0.p.clone().addScaledVector(hd, thick).setY(hi0), UP);
 		const dir = q1.p.clone().sub(q0.p).normalize();
-		if (!s0.ok || i === 0 || !ss[i - 1].ok) faceQuad(walls, key, q0.p.clone().setY(lo0), q0.p.clone().setY(hi0), q0.p.clone().addScaledVector(hd, WALL_T).setY(hi0), q0.p.clone().addScaledVector(hd, WALL_T).setY(lo0), dir.clone().negate());
-		if (!s1.ok || i === cnt - 1 || !ss[i + 2]?.ok) faceQuad(walls, key, q1.p.clone().setY(lo1), q1.p.clone().setY(hi1), q1.p.clone().addScaledVector(hd, WALL_T).setY(hi1), q1.p.clone().addScaledVector(hd, WALL_T).setY(lo1), dir);
+		if (!s0.ok || i === 0 || !ss[i - 1].ok) faceQuad(walls, key, q0.p.clone().setY(lo0), q0.p.clone().setY(hi0), q0.p.clone().addScaledVector(hd, thick).setY(hi0), q0.p.clone().addScaledVector(hd, thick).setY(lo0), dir.clone().negate());
+		if (!s1.ok || i === cnt - 1 || !ss[i + 2]?.ok) faceQuad(walls, key, q1.p.clone().setY(lo1), q1.p.clone().setY(hi1), q1.p.clone().addScaledVector(hd, thick).setY(hi1), q1.p.clone().addScaledVector(hd, thick).setY(lo1), dir);
 	}
 }
 function buildTerrainLandscape(inp, mb, walls) {
@@ -61956,6 +62752,14 @@ function buildTerrainLandscape(inp, mb, walls) {
 		y: c.y,
 		cut: true
 	}));
+	inp.steps?.digs.forEach((c, i) => zones.push({
+		key: `zd${i}`,
+		r: c.r,
+		y: c.y,
+		cut: true
+	}));
+	/** アプローチの帯の高さ */
+	const ay = inp.approachY ?? 0;
 	const roadMidY = (() => {
 		const s = inp.roadSide;
 		const x = s === "left" ? min.x : s === "right" ? max.x : (min.x + max.x) / 2;
@@ -61974,11 +62778,11 @@ function buildTerrainLandscape(inp, mb, walls) {
 	if (inp.approach && !bz?.noApproach) {
 		const a = inp.approach;
 		const ry = roadAt((a.x0 + a.x1) / 2, (a.z0 + a.z1) / 2);
-		stairDiff = ry;
+		stairDiff = ry - ay;
 		const L = rd === "top" || rd === "bottom" ? a.z1 - a.z0 : a.x1 - a.x0;
-		if (Math.abs(ry) >= .03) {
-			const st = stepCount(ry * 1e3);
-			const want = inp.approachKind === "ramp" ? Math.max(1, Math.abs(ry) * 8) : st.runMm / 1e3;
+		if (Math.abs(stairDiff) >= .03) {
+			const st = stepCount(stairDiff * 1e3);
+			const want = inp.approachKind === "ramp" ? Math.max(1, Math.abs(stairDiff) * 8) : st.runMm / 1e3;
 			const run = Math.max(.3, Math.min(L - .3, want));
 			stairsRect = rd === "top" ? {
 				...a,
@@ -62009,7 +62813,7 @@ function buildTerrainLandscape(inp, mb, walls) {
 			zones.push({
 				key: "zs",
 				r: stairsRect,
-				y: Math.min(ry, 0),
+				y: Math.min(ry, ay),
 				stairs: true
 			});
 		} else flatApproach = a;
@@ -62023,8 +62827,13 @@ function buildTerrainLandscape(inp, mb, walls) {
 	if (flatApproach) zones.push({
 		key: "za",
 		r: flatApproach,
-		y: 0
+		y: ay
 	});
+	inp.steps?.landings.forEach((c, i) => zones.push({
+		key: `zl${i}`,
+		r: c.r,
+		y: c.y
+	}));
 	inp.glRects.forEach((r, i) => zones.push({
 		key: `zg${i}`,
 		r,
@@ -62041,12 +62850,13 @@ function buildTerrainLandscape(inp, mb, walls) {
 		y: 0
 	});
 	const zoneByKey = new Map(zones.map((z) => [z.key, z]));
-	const classify = (x, z) => {
-		for (const zn of zones) if (rectHas(zn.r, x, z)) return zn.key;
+	const classify = (x, z, noDig = false) => {
+		for (const zn of zones) if (rectHas(zn.r, x, z) && !(noDig && zn.key.startsWith("zd"))) return zn.key;
 		return "n" + ev.region(x * 1e3, z * 1e3);
 	};
 	const hOf = (key, x, z) => {
 		const zn = zoneByKey.get(key);
+		if (zn?.key.startsWith("zd")) return Math.min(zn.y, hOf(classify(x, z, true), x, z));
 		if (zn) return zn.cut ? Math.min(zn.y, natural(ev.region(x * 1e3, z * 1e3), x, z)) : zn.y;
 		return natural(key.slice(1), x, z);
 	};
@@ -62093,8 +62903,9 @@ function buildTerrainLandscape(inp, mb, walls) {
 		if (!ex.length) return base;
 		return [...base.filter((v, i) => i === 0 || i === n || !ex.some((e) => Math.abs(e - v) < .06)), ...ex].sort((p, q) => p - q).filter((v, i, arr) => i === 0 || v - arr[i - 1] > 1e-4);
 	};
-	const GX = gridLines(min.x, max.x, bz?.xs);
-	const GZ = gridLines(min.y, max.y, bz?.zs);
+	const sr = [...inp.steps?.digs ?? [], ...inp.steps?.landings ?? []].map((c) => c.r);
+	const GX = gridLines(min.x, max.x, sr.length ? [...bz?.xs ?? [], ...sr.flatMap((r) => [r.x0, r.x1])] : bz?.xs);
+	const GZ = gridLines(min.y, max.y, sr.length ? [...bz?.zs ?? [], ...sr.flatMap((r) => [r.z0, r.z1])] : bz?.zs);
 	const nx = GX.length - 1;
 	const nz = GZ.length - 1;
 	const gx = (i) => GX[i];
@@ -62209,6 +63020,78 @@ function buildTerrainLandscape(inp, mb, walls) {
 			faceQuad(mb, "l.curb", at(as[k], CURB, y0), at(as[k + 1], CURB, y1), at(as[k + 1], CURB, y1 + .12), at(as[k], CURB, y0 + .12), out);
 		}
 	}
+	/**
+	* 図面の段があるときの擁壁: 段の掘り込み・踊り場の縁の線で区切って作る。
+	* 区切らないと、25cm おきの高さの間をつなぐ斜めの切れ端が、段の上に突き出る
+	*/
+	const edgeWall = (w, key, A, B, n, fA, fB, skip) => {
+		if (!sr.length) return wallAlong(w, key, A, B, n, fA, fB, skip);
+		const dx = B.x - A.x;
+		const dz = B.z - A.z;
+		const ts = [0, 1];
+		for (const { r } of zones) {
+			if (Math.abs(dx) > 1e-6) ts.push((r.x0 - A.x) / dx, (r.x1 - A.x) / dx);
+			if (Math.abs(dz) > 1e-6) ts.push((r.z0 - A.z) / dz, (r.z1 - A.z) / dz);
+		}
+		const len = Math.hypot(dx, dz);
+		if (len < 1e-6) return;
+		const cut = ts.filter((v) => v >= 0 && v <= 1).sort((p, q) => p - q).filter((v, i, arr) => i === 0 || (v - arr[i - 1]) * len > .001);
+		const at = (v) => [A.x + dx * v, A.z + dz * v];
+		const hs = (v) => {
+			const [x, z] = at(v);
+			return [fA(x + n.x * .04, z + n.z * .04), fB(x - n.x * .04, z - n.z * .04)];
+		};
+		const parts = [];
+		for (let i = 0; i + 1 < cut.length; i++) {
+			const [a, b] = [cut[i], cut[i + 1]];
+			const mid = hs((a + b) / 2);
+			const part = {
+				a,
+				b,
+				ok: Math.abs(mid[0] - mid[1]) >= .06 && !skip?.(...at((a + b) / 2)),
+				sg: mid[0] > mid[1] ? 1 : -1,
+				thick: WALL_T
+			};
+			for (const v of [
+				.1,
+				.5,
+				.9
+			]) {
+				const [hA, hB] = hs(a + (b - a) * v);
+				if (Math.abs(hA - hB) < .06) continue;
+				const [x, z] = at(a + (b - a) * v);
+				const sg = hA > hB ? 1 : -1;
+				for (let d = .06; d < part.thick; d += .02) {
+					const [px, pz] = [x + n.x * sg * d, z + n.z * sg * d];
+					if (!inside(px, pz)) break;
+					if (ground(px, pz) < Math.max(hA, hB) - .1) part.thick = d - .02;
+				}
+			}
+			const last = parts[parts.length - 1];
+			const e = Math.min(.01, (b - a) * len / 4) / len;
+			if (last?.ok && part.ok && last.sg === part.sg && Math.abs(last.thick - part.thick) < .03) {
+				const [h0, h1] = [hs(a - e), hs(a + e)];
+				if (Math.abs(h0[0] - h1[0]) < .06 && Math.abs(h0[1] - h1[1]) < .06) {
+					last.b = b;
+					last.thick = Math.min(last.thick, part.thick);
+					continue;
+				}
+			}
+			parts.push(part);
+		}
+		for (const q of parts) {
+			const P = V(at(q.a)[0], 0, at(q.a)[1]);
+			const Q = V(at(q.b)[0], 0, at(q.b)[1]);
+			const l = (q.b - q.a) * len;
+			const e = Math.min(.01, l / 4);
+			const own = (f) => (x, z) => {
+				const u = ((x - P.x) * dx + (z - P.z) * dz) / len;
+				const k = (Math.min(l - e, Math.max(e, u)) - u) / len;
+				return f(x + dx * k, z + dz * k);
+			};
+			wallAlong(w, key, P, Q, n, own(fA), own(fB), skip && own(skip), .25, q.thick);
+		}
+	};
 	const site = inp.poly && inp.poly.length >= 3 ? inp.poly : [
 		V(min.x, 0, min.y),
 		V(max.x, 0, min.y),
@@ -62227,8 +63110,16 @@ function buildTerrainLandscape(inp, mb, walls) {
 		if (nIn.dot(cen.clone().sub(mid)) < 0) nIn = nIn.negate();
 		const sd = sideOfOutward(-nIn.x, -nIn.z);
 		const isRoad = inp.roadSides.has(sd);
-		wallAlong(walls, wallKey(inp.retain === "slope" ? "rc" : inp.retain), A, B, nIn, (x, z) => ground(x, z), (x, z) => isRoad ? roadH(sd, x, z) : nbH(sd, x, z));
+		edgeWall(walls, wallKey(inp.retain === "slope" ? "rc" : inp.retain), A, B, nIn, (x, z) => ground(x, z), (x, z) => isRoad ? roadH(sd, x, z) : nbH(sd, x, z));
 	}
+	/** 図面の段・その足元に譲った所（区画の内側が、実際は段の区画）。その区画の縁の擁壁は立てない（段の区画の縁が受ける） */
+	const given = (zn, x, z, ox, oz) => {
+		if (!inp.steps) return false;
+		if (/^z[dl]/.test(zn.key)) return !!inp.steps.under?.(ox, oz);
+		const inHigh = hOf(zn.key, x, z) >= ground(ox, oz);
+		if (inp.steps.under?.(inHigh ? x : ox, inHigh ? z : oz)) return true;
+		return /^z[dl]/.test(classify(x, z));
+	};
 	for (const zn of zones) {
 		const r = zn.r;
 		const corners = [
@@ -62246,7 +63137,7 @@ function buildTerrainLandscape(inp, mb, walls) {
 			const rc = V((r.x0 + r.x1) / 2, 0, (r.z0 + r.z1) / 2);
 			if (nIn.dot(rc.clone().sub(mid)) < 0) nIn = nIn.negate();
 			if (zn.stairs && nIn.dot(V(-(rd === "right" ? 1 : rd === "left" ? -1 : 0), 0, -(rd === "bottom" ? 1 : rd === "top" ? -1 : 0))) < -.5) continue;
-			wallAlong(walls, wallKey(inp.retain === "slope" ? "rc" : inp.retain), A, B, nIn, (x, z) => hOf(zn.key, x, z), (x, z) => ground(x, z), (x, z) => !inside(x, z) || !inside(x - nIn.x * .12, z - nIn.z * .12) || hole(x - nIn.x * .12, z - nIn.z * .12) || hole(x + nIn.x * .12, z + nIn.z * .12));
+			edgeWall(walls, wallKey(inp.retain === "slope" ? "rc" : inp.retain), A, B, nIn, (x, z) => hOf(zn.key, x, z), (x, z) => ground(x, z), (x, z) => given(zn, x + nIn.x * .04, z + nIn.z * .04, x - nIn.x * .12, z - nIn.z * .12) || !inside(x, z) || !inside(x - nIn.x * .12, z - nIn.z * .12) || hole(x - nIn.x * .12, z - nIn.z * .12) || hole(x + nIn.x * .12, z + nIn.z * .12));
 		}
 	}
 	for (const c of bz?.cuts ?? []) {
@@ -62283,14 +63174,19 @@ function buildTerrainLandscape(inp, mb, walls) {
 		let n = V(-dir.z, 0, dir.x);
 		const probe = A.clone().add(B).multiplyScalar(.5).addScaledVector(n, .5);
 		if (stepSide(s, probe.x * 1e3, probe.z * 1e3) < 0) n = n.negate();
-		wallAlong(walls, wallKey(s.kind), A, B, n, (x, z) => ground(x, z), (x, z) => ground(x, z), (x, z) => !inside(x + n.x * .12, z + n.z * .12) || !inside(x - n.x * .12, z - n.z * .12));
+		edgeWall(walls, wallKey(s.kind), A, B, n, (x, z) => ground(x, z), (x, z) => ground(x, z), (x, z) => !inside(x + n.x * .12, z + n.z * .12) || !inside(x - n.x * .12, z - n.z * .12));
 	}
 	if (flatApproach) {
 		const r = flatApproach;
-		if (r.x1 - r.x0 > .05 && r.z1 - r.z0 > .05) faceQuad(mb, "l.approach", V(r.x0, .018, r.z0), V(r.x1, .018, r.z0), V(r.x1, .018, r.z1), V(r.x0, .018, r.z1), UP);
+		if (r.x1 - r.x0 > .05 && r.z1 - r.z0 > .05) faceQuad(mb, "l.approach", V(r.x0, ay + .018, r.z0), V(r.x1, ay + .018, r.z0), V(r.x1, ay + .018, r.z1), V(r.x0, ay + .018, r.z1), UP);
+	}
+	for (const c of inp.steps?.landings ?? []) {
+		const r = c.r;
+		if (r.x1 - r.x0 > .1 && r.z1 - r.z0 > .1) faceQuad(mb, "l.approach", V(r.x0, c.y + .016, r.z0), V(r.x1, c.y + .016, r.z0), V(r.x1, c.y + .016, r.z1), V(r.x0, c.y + .016, r.z1), UP);
 	}
 	if (stairsRect && inp.approach) {
 		const r = stairsRect;
+		/** 道路の路面（階段の下の端）と、上がりきった帯の高さ ay との差 */
 		const ry = stairDiff;
 		const runLen = rd === "top" || rd === "bottom" ? r.z1 - r.z0 : r.x1 - r.x0;
 		const fromRoad = (d0, d1) => {
@@ -62315,7 +63211,7 @@ function buildTerrainLandscape(inp, mb, walls) {
 				x1: r.x1 - d0
 			};
 		};
-		const yLow = Math.min(ry, 0) - .02;
+		const yLow = ay + Math.min(ry, 0) - .02;
 		if (inp.approachKind === "ramp") {
 			const q0 = fromRoad(0, runLen);
 			const p = rd === "top" ? [
@@ -62339,6 +63235,7 @@ function buildTerrainLandscape(inp, mb, walls) {
 				V(q0.x1, ry + .02, q0.z1),
 				V(q0.x0, .02, q0.z1)
 			];
+			if (ay) for (const q of p) q.y += ay;
 			faceQuad(walls, "l.approach", p[0], p[1], p[2], p[3], UP);
 		} else {
 			const sc = stepCount(ry * 1e3);
@@ -62346,7 +63243,7 @@ function buildTerrainLandscape(inp, mb, walls) {
 			const tread = runLen / n;
 			const riser = Math.abs(ry) / n;
 			for (let i = 0; i < n; i++) {
-				const top = ry < 0 ? ry + riser * (i + 1) : ry - riser * (i + 1);
+				const top = ay + (ry < 0 ? ry + riser * (i + 1) : ry - riser * (i + 1));
 				const q = fromRoad(i * tread, (i + 1) * tread);
 				walls.aabb("l.approach", V(q.x0, yLow, q.z0), V(q.x1, Math.max(top, yLow + .02), q.z1));
 			}
@@ -64978,6 +65875,9 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 		for (const sd of roadSides) roadWidths[sd] = sd === roadSide ? roadW : clampW(siteData?.roads.find((r) => r.side === sd)?.widthMm, roadW);
 		const approachRect = ent ? rectOfPts([toWorld(entAlong - .65, frontEdge, 0), toWorld(entAlong + .65, siteEdge, 0)]) : null;
 		const parkingRect = rectOfPts([toWorld(parkA[0], pd0, 0), toWorld(parkA[1], pd1, 0)]);
+		const sp = meta.stepPlan;
+		const feet = (sp?.feet ?? []).filter((q) => q.for === "door");
+		const fromSteps = feet.length ? stepApproach(feet, road, toWorld, siteEdge, steps, groundPolys, parkingRect) : null;
 		const terrainMb = new MeshBuilder();
 		tl = buildTerrainLandscape({
 			terrain,
@@ -64992,9 +65892,23 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 			roadSide,
 			roadSides,
 			roadWidths,
-			approach: approachRect,
+			approach: fromSteps ? fromSteps.rect : approachRect,
 			parking: parkingRect,
 			glRects,
+			...sp ? {
+				steps: {
+					digs: sp.digs.map((q) => ({
+						r: mmRect(q.r),
+						y: q.y / 1e3
+					})),
+					landings: sp.feet.map((q) => ({
+						r: mmRect(q.landing),
+						y: q.y / 1e3
+					})),
+					under: (x, z) => steps.some((s) => inPoly(x, z, s.poly))
+				},
+				approachY: fromSteps?.y ?? 0
+			} : {},
 			basement: bsm?.zones(min, max)
 		}, terrainMb, walls);
 		const H = tl.height;
@@ -65005,6 +65919,7 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 			pr.box.translate(V(0, H(c.x, c.z), 0));
 		}
 		for (const pl of plants) {
+			if (sp && stepTopAt(steps, pl.x, pl.z) > .02) continue;
 			pl.mb.offsetY(H);
 			pl.top += H(pl.x, pl.z);
 		}
@@ -65087,6 +66002,68 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 			...tl ? { groundAt: tl.height } : {}
 		},
 		plan
+	};
+}
+var mmRect = (r) => ({
+	x0: r.minX / 1e3,
+	z0: r.minY / 1e3,
+	x1: r.maxX / 1e3,
+	z1: r.maxY / 1e3
+});
+/**
+* 傾斜地の、図面の段の足元から道路の際までの通路（幅 1.3m の帯）と、その高さ。段が両側にあれば短い方。
+* 足元がもう道路の際なら rect = null。建物・ほかの段を横切る帯しか取れないときも敷かない
+*/
+function stepApproach(feet, road, toWorld, siteEdge, steps, house, parking) {
+	if (feet.some((f) => f.atRoad)) return {
+		rect: null,
+		y: 0
+	};
+	const sg = road.x + road.z;
+	const alongX = road.x === 0;
+	return feet.flatMap((f) => {
+		const l = mmRect(f.landing);
+		const [a0, a1, d0, d1] = alongX ? [
+			l.x0,
+			l.x1,
+			l.z0,
+			l.z1
+		] : [
+			l.z0,
+			l.z1,
+			l.x0,
+			l.x1
+		];
+		const start = sg > 0 ? d1 : d0;
+		const len = (siteEdge - start) * sg;
+		const half = Math.min(.65, (a1 - a0) / 2);
+		const m = (a0 + a1) / 2;
+		if (len < .05) return [];
+		const p = [toWorld(m - half, start, 0), toWorld(m + half, siteEdge, 0)];
+		const rect = {
+			x0: Math.min(p[0].x, p[1].x),
+			x1: Math.max(p[0].x, p[1].x),
+			z0: Math.min(p[0].z, p[1].z),
+			z1: Math.max(p[0].z, p[1].z)
+		};
+		let hit = 0;
+		for (let i = 0; i <= 12; i++) for (const s of [
+			-.9,
+			0,
+			.9
+		]) {
+			const q = toWorld(m + half * s, start + sg * (.05 + (len - .1) * i / 12), 0);
+			if (house.some((pl) => inPoly(q.x, q.z, pl)) || steps.some((t) => inPoly(q.x, q.z, t.poly))) return [];
+			if (q.x > parking.x0 && q.x < parking.x1 && q.z > parking.z0 && q.z < parking.z1) hit++;
+		}
+		return [{
+			rect,
+			y: f.y / 1e3,
+			score: len + hit * .5
+		}];
+	}).sort((p, q) => p.score - q.score)[0] ?? {
+		rect: null,
+		y: 0
 	};
 }
 /** 多角形（x・z）の面積 */

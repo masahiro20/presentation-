@@ -54,6 +54,12 @@ export interface TerrainLandscapeInput {
   glRects: Rect[];
   /** 地下階の取り合い（scene/basementGround.ts が作る）。無ければ今までどおり */
   basement?: BasementZones;
+  /**
+   * 図面から立てた土間・段の足元（core/stepGround.ts）。digs = 段が埋まらないように下げる所、landings = 段の下の平らな所。
+   * approachY = アプローチの帯の高さ（段の足元の高さ。既定は GL = 0）
+   */
+  steps?: { digs: { r: Rect; y: number }[]; landings: { r: Rect; y: number }[]; under?: (x: number, z: number) => boolean };
+  approachY?: number;
 }
 
 /** 地下階のある建物の、地面の区画（ワールド m） */
@@ -123,7 +129,7 @@ const UZ = V(0, 0, 1);
  * 境の線 A→B に沿って、両側の高さの差の擁壁を作る。n は A 側の向き（単位・水平）。fA・fB は線の両側の地面の高さ。
  * skip(p) が true の所は作らない。差が 6 cm 未満の所は作らない
  */
-export function wallAlong(walls: MeshBuilder, key: string, A: THREE.Vector3, B: THREE.Vector3, n: THREE.Vector3, fA: (x: number, z: number) => number, fB: (x: number, z: number) => number, skip?: (x: number, z: number) => boolean, step = 0.25) {
+export function wallAlong(walls: MeshBuilder, key: string, A: THREE.Vector3, B: THREE.Vector3, n: THREE.Vector3, fA: (x: number, z: number) => number, fB: (x: number, z: number) => number, skip?: (x: number, z: number) => boolean, step = 0.25, thick = WALL_T) {
   const len = Math.hypot(B.x - A.x, B.z - A.z);
   if (len < 0.05) return;
   const cnt = Math.max(1, Math.ceil(len / step));
@@ -159,11 +165,11 @@ export function wallAlong(walls: MeshBuilder, key: string, A: THREE.Vector3, B: 
     // 低い側に向いた面
     faceQuad(walls, key, q0.p.clone().setY(lo0), q1.p.clone().setY(lo1), q1.p.clone().setY(hi1), q0.p.clone().setY(hi0), want);
     // 天端（高い側へ厚み）
-    faceQuad(walls, key, q0.p.clone().setY(hi0), q1.p.clone().setY(hi1), q1.p.clone().addScaledVector(hd, WALL_T).setY(hi1), q0.p.clone().addScaledVector(hd, WALL_T).setY(hi0), UP);
+    faceQuad(walls, key, q0.p.clone().setY(hi0), q1.p.clone().setY(hi1), q1.p.clone().addScaledVector(hd, thick).setY(hi1), q0.p.clone().addScaledVector(hd, thick).setY(hi0), UP);
     // 端の小口（隣が擁壁でない所）
     const dir = q1.p.clone().sub(q0.p).normalize();
-    if (!s0.ok || i === 0 || !ss[i - 1].ok) faceQuad(walls, key, q0.p.clone().setY(lo0), q0.p.clone().setY(hi0), q0.p.clone().addScaledVector(hd, WALL_T).setY(hi0), q0.p.clone().addScaledVector(hd, WALL_T).setY(lo0), dir.clone().negate());
-    if (!s1.ok || i === cnt - 1 || !ss[i + 2]?.ok) faceQuad(walls, key, q1.p.clone().setY(lo1), q1.p.clone().setY(hi1), q1.p.clone().addScaledVector(hd, WALL_T).setY(hi1), q1.p.clone().addScaledVector(hd, WALL_T).setY(lo1), dir);
+    if (!s0.ok || i === 0 || !ss[i - 1].ok) faceQuad(walls, key, q0.p.clone().setY(lo0), q0.p.clone().setY(hi0), q0.p.clone().addScaledVector(hd, thick).setY(hi0), q0.p.clone().addScaledVector(hd, thick).setY(lo0), dir.clone().negate());
+    if (!s1.ok || i === cnt - 1 || !ss[i + 2]?.ok) faceQuad(walls, key, q1.p.clone().setY(lo1), q1.p.clone().setY(hi1), q1.p.clone().addScaledVector(hd, thick).setY(hi1), q1.p.clone().addScaledVector(hd, thick).setY(lo1), dir);
   }
 }
 
@@ -218,6 +224,9 @@ export function buildTerrainLandscape(inp: TerrainLandscapeInput, mb: MeshBuilde
   const hole = bz?.hole ?? (() => false);
   // 地下階: 掘り下げる四角は、ほかの区画より優先
   bz?.cuts.forEach((c, i) => zones.push({ key: `zc${i}`, r: c.r, y: c.y, cut: true }));
+  inp.steps?.digs.forEach((c, i) => zones.push({ key: `zd${i}`, r: c.r, y: c.y, cut: true }));
+  /** アプローチの帯の高さ */
+  const ay = inp.approachY ?? 0;
   const roadMidY = (() => {
     const s = inp.roadSide;
     const x = s === 'left' ? min.x : s === 'right' ? max.x : (min.x + max.x) / 2;
@@ -238,31 +247,34 @@ export function buildTerrainLandscape(inp: TerrainLandscapeInput, mb: MeshBuilde
     const ax = (a.x0 + a.x1) / 2;
     const az = (a.z0 + a.z1) / 2;
     const ry = roadAt(ax, az);
-    stairDiff = ry;
+    stairDiff = ry - ay;
     const L = rd === 'top' || rd === 'bottom' ? a.z1 - a.z0 : a.x1 - a.x0;
-    if (Math.abs(ry) >= 0.03) {
-      const st = stepCount(ry * 1000);
-      const want = inp.approachKind === 'ramp' ? Math.max(1.0, Math.abs(ry) * 8) : st.runMm / 1000;
+    if (Math.abs(stairDiff) >= 0.03) {
+      const st = stepCount(stairDiff * 1000);
+      const want = inp.approachKind === 'ramp' ? Math.max(1.0, Math.abs(stairDiff) * 8) : st.runMm / 1000;
       const run = Math.max(0.3, Math.min(L - 0.3, want));
       stairsRect = rd === 'top' ? { ...a, z1: a.z0 + run } : rd === 'bottom' ? { ...a, z0: a.z1 - run } : rd === 'left' ? { ...a, x1: a.x0 + run } : { ...a, x0: a.x1 - run };
       flatApproach = rd === 'top' ? { ...a, z0: a.z0 + run } : rd === 'bottom' ? { ...a, z1: a.z1 - run } : rd === 'left' ? { ...a, x0: a.x0 + run } : { ...a, x1: a.x1 - run };
-      zones.push({ key: 'zs', r: stairsRect, y: Math.min(ry, 0), stairs: true });
+      zones.push({ key: 'zs', r: stairsRect, y: Math.min(ry, ay), stairs: true });
     } else flatApproach = a;
   }
   const parkingY = inp.parking ? (inp.parkingAtRoad ? roadAt((inp.parking.x0 + inp.parking.x1) / 2, (inp.parking.z0 + inp.parking.z1) / 2) : 0) : 0;
   if (inp.parking) zones.push({ key: 'zp', r: inp.parking, y: parkingY });
-  if (flatApproach) zones.push({ key: 'za', r: flatApproach, y: 0 });
+  if (flatApproach) zones.push({ key: 'za', r: flatApproach, y: ay });
+  inp.steps?.landings.forEach((c, i) => zones.push({ key: `zl${i}`, r: c.r, y: c.y }));
   inp.glRects.forEach((r, i) => zones.push({ key: `zg${i}`, r, y: 0 }));
   if (bz) bz.pads.forEach((r, i) => zones.push({ key: `zb${i}`, r, y: 0 }));
   else zones.push({ key: 'zb', r: padRect, y: 0 });
   const zoneByKey = new Map(zones.map((z) => [z.key, z]));
 
-  const classify = (x: number, z: number): string => {
-    for (const zn of zones) if (rectHas(zn.r, x, z)) return zn.key;
+  const classify = (x: number, z: number, noDig = false): string => {
+    for (const zn of zones) if (rectHas(zn.r, x, z) && !(noDig && zn.key.startsWith('zd'))) return zn.key;
     return 'n' + ev.region(x * 1000, z * 1000);
   };
   const hOf = (key: string, x: number, z: number): number => {
     const zn = zoneByKey.get(key);
+    // 段の下の掘り込みは、そこの元の地面（宅盤・自然の地面）より下げるだけ。元の地面のほうが低ければそのまま
+    if (zn?.key.startsWith('zd')) return Math.min(zn.y, hOf(classify(x, z, true), x, z));
     // 掘り下げる四角は、自然の地面がすでに低い所では地面を持ち上げない
     if (zn) return zn.cut ? Math.min(zn.y, natural(ev.region(x * 1000, z * 1000), x, z)) : zn.y;
     return natural(key.slice(1), x, z);
@@ -320,8 +332,9 @@ export function buildTerrainLandscape(inp: TerrainLandscapeInput, mb: MeshBuilde
     if (!ex.length) return base;
     return [...base.filter((v, i) => i === 0 || i === n || !ex.some((e) => Math.abs(e - v) < 0.06)), ...ex].sort((p, q) => p - q).filter((v, i, arr) => i === 0 || v - arr[i - 1] > 1e-4);
   };
-  const GX = gridLines(min.x, max.x, bz?.xs);
-  const GZ = gridLines(min.y, max.y, bz?.zs);
+  const sr = [...(inp.steps?.digs ?? []), ...(inp.steps?.landings ?? [])].map((c) => c.r);
+  const GX = gridLines(min.x, max.x, sr.length ? [...(bz?.xs ?? []), ...sr.flatMap((r) => [r.x0, r.x1])] : bz?.xs);
+  const GZ = gridLines(min.y, max.y, sr.length ? [...(bz?.zs ?? []), ...sr.flatMap((r) => [r.z0, r.z1])] : bz?.zs);
   const nx = GX.length - 1;
   const nz = GZ.length - 1;
   const gx = (i: number) => GX[i];
@@ -437,6 +450,72 @@ export function buildTerrainLandscape(inp: TerrainLandscapeInput, mb: MeshBuilde
   }
 
   // ---- 擁壁 ----
+  /**
+   * 図面の段があるときの擁壁: 段の掘り込み・踊り場の縁の線で区切って作る。
+   * 区切らないと、25cm おきの高さの間をつなぐ斜めの切れ端が、段の上に突き出る
+   */
+  const edgeWall: typeof wallAlong = (w, key, A, B, n, fA, fB, skip) => {
+    if (!sr.length) return wallAlong(w, key, A, B, n, fA, fB, skip);
+    const dx = B.x - A.x;
+    const dz = B.z - A.z;
+    const ts = [0, 1];
+    for (const { r } of zones) {
+      if (Math.abs(dx) > 1e-6) ts.push((r.x0 - A.x) / dx, (r.x1 - A.x) / dx);
+      if (Math.abs(dz) > 1e-6) ts.push((r.z0 - A.z) / dz, (r.z1 - A.z) / dz);
+    }
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-6) return;
+    const cut = ts.filter((v) => v >= 0 && v <= 1).sort((p, q) => p - q).filter((v, i, arr) => i === 0 || (v - arr[i - 1]) * len > 1e-3);
+    const at = (v: number): [number, number] => [A.x + dx * v, A.z + dz * v];
+    const hs = (v: number): [number, number] => {
+      const [x, z] = at(v);
+      return [fA(x + n.x * 0.04, z + n.z * 0.04), fB(x - n.x * 0.04, z - n.z * 0.04)];
+    };
+    type Part = { a: number; b: number; ok: boolean; sg: number; thick: number };
+    const parts: Part[] = [];
+    for (let i = 0; i + 1 < cut.length; i++) {
+      const [a, b] = [cut[i], cut[i + 1]];
+      const mid = hs((a + b) / 2);
+      const part: Part = { a, b, ok: Math.abs(mid[0] - mid[1]) >= 0.06 && !skip?.(...at((a + b) / 2)), sg: mid[0] > mid[1] ? 1 : -1, thick: WALL_T };
+      // 高い側の土が、すぐ先でまた低くなる所（段と駐車場の間の細い残り）: 天端が宙に出ないよう、厚みを残りの幅までにする
+      for (const v of [0.1, 0.5, 0.9]) {
+        const [hA, hB] = hs(a + (b - a) * v);
+        if (Math.abs(hA - hB) < 0.06) continue;
+        const [x, z] = at(a + (b - a) * v);
+        const sg = hA > hB ? 1 : -1;
+        for (let d = 0.06; d < part.thick; d += 0.02) {
+          const [px, pz] = [x + n.x * sg * d, z + n.z * sg * d];
+          if (!inside(px, pz)) break;
+          if (ground(px, pz) < Math.max(hA, hB) - 0.1) part.thick = d - 0.02; // 低くなる手前まで（小口が反対の面に出ない）
+        }
+      }
+      // 続きの擁壁は 1 枚につなぐ（つなぎ目の小口が、細い黒い線に見える）
+      const last = parts[parts.length - 1];
+      const e = Math.min(0.01, ((b - a) * len) / 4) / len;
+      if (last?.ok && part.ok && last.sg === part.sg && Math.abs(last.thick - part.thick) < 0.03) {
+        const [h0, h1] = [hs(a - e), hs(a + e)];
+        if (Math.abs(h0[0] - h1[0]) < 0.06 && Math.abs(h0[1] - h1[1]) < 0.06) {
+          last.b = b;
+          last.thick = Math.min(last.thick, part.thick);
+          continue;
+        }
+      }
+      parts.push(part);
+    }
+    for (const q of parts) {
+      const P = V(at(q.a)[0], 0, at(q.a)[1]);
+      const Q = V(at(q.b)[0], 0, at(q.b)[1]);
+      // 端の高さは、区切りの内側で測る（線の上は隣の区画に入る）
+      const l = (q.b - q.a) * len;
+      const e = Math.min(0.01, l / 4);
+      const own = <T,>(f: (x: number, z: number) => T) => (x: number, z: number): T => {
+        const u = ((x - P.x) * dx + (z - P.z) * dz) / len;
+        const k = (Math.min(l - e, Math.max(e, u)) - u) / len;
+        return f(x + dx * k, z + dz * k);
+      };
+      wallAlong(w, key, P, Q, n, own(fA), own(fB), skip && own(skip), 0.25, q.thick);
+    }
+  };
   const site = inp.poly && inp.poly.length >= 3 ? inp.poly : [V(min.x, 0, min.y), V(max.x, 0, min.y), V(max.x, 0, max.y), V(min.x, 0, max.y)];
   const cen = V((min.x + max.x) / 2, 0, (min.y + max.y) / 2);
   // 敷地の境界: 内 = 敷地の地面、外 = 道路の路面・隣地の地盤
@@ -451,8 +530,18 @@ export function buildTerrainLandscape(inp: TerrainLandscapeInput, mb: MeshBuilde
     if (nIn.dot(cen.clone().sub(mid)) < 0) nIn = nIn.negate();
     const sd = sideOfOutward(-nIn.x, -nIn.z);
     const isRoad = inp.roadSides.has(sd);
-    wallAlong(walls, wallKey(inp.retain === 'slope' ? 'rc' : inp.retain), A, B, nIn, (x, z) => ground(x, z), (x, z) => (isRoad ? roadH(sd, x, z) : nbH(sd, x, z)));
+    edgeWall(walls, wallKey(inp.retain === 'slope' ? 'rc' : inp.retain), A, B, nIn, (x, z) => ground(x, z), (x, z) => (isRoad ? roadH(sd, x, z) : nbH(sd, x, z)));
   }
+  /** 図面の段・その足元に譲った所（区画の内側が、実際は段の区画）。その区画の縁の擁壁は立てない（段の区画の縁が受ける） */
+  const given = (zn: Zone, x: number, z: number, ox: number, oz: number) => {
+    if (!inp.steps) return false;
+    // 段の区画どうしの境で、外側も段の下: 段の蹴込みと同じ面に擁壁が重なってちらつく
+    if (/^z[dl]/.test(zn.key)) return !!inp.steps.under?.(ox, oz);
+    // 高い側が段の下にある縁: 段の側面が低い地面まで下りているので、擁壁はいらない
+    const inHigh = hOf(zn.key, x, z) >= ground(ox, oz);
+    if (inp.steps.under?.(inHigh ? x : ox, inHigh ? z : oz)) return true;
+    return /^z[dl]/.test(classify(x, z));
+  };
   // 区画の縁（宅盤・アプローチ・駐車場・階段の両脇）: 内 = 区画の高さ、外 = 隣の地面
   for (const zn of zones) {
     const r = zn.r;
@@ -469,7 +558,7 @@ export function buildTerrainLandscape(inp: TerrainLandscapeInput, mb: MeshBuilde
       if (zn.stairs && nIn.dot(V(-(rd === 'right' ? 1 : rd === 'left' ? -1 : 0), 0, -(rd === 'bottom' ? 1 : rd === 'top' ? -1 : 0))) < -0.5) continue;
       // 外側が敷地の外の所（敷地の境界に重なる辺）は、境界の擁壁に任せる
       // 地下の外壁に沿う辺は、地下の壁が土を受けるので作らない
-      wallAlong(walls, wallKey(inp.retain === 'slope' ? 'rc' : inp.retain), A, B, nIn, (x, z) => hOf(zn.key, x, z), (x, z) => ground(x, z), (x, z) => !inside(x, z) || !inside(x - nIn.x * 0.12, z - nIn.z * 0.12) || hole(x - nIn.x * 0.12, z - nIn.z * 0.12) || hole(x + nIn.x * 0.12, z + nIn.z * 0.12));
+      edgeWall(walls, wallKey(inp.retain === 'slope' ? 'rc' : inp.retain), A, B, nIn, (x, z) => hOf(zn.key, x, z), (x, z) => ground(x, z), (x, z) => given(zn, x + nIn.x * 0.04, z + nIn.z * 0.04, x - nIn.x * 0.12, z - nIn.z * 0.12) || !inside(x, z) || !inside(x - nIn.x * 0.12, z - nIn.z * 0.12) || hole(x - nIn.x * 0.12, z - nIn.z * 0.12) || hole(x + nIn.x * 0.12, z + nIn.z * 0.12));
     }
   }
   // 地下の車の出入口の前の舗装（車路）
@@ -511,16 +600,22 @@ export function buildTerrainLandscape(inp: TerrainLandscapeInput, mb: MeshBuilde
     let n = V(-dir.z, 0, dir.x);
     const probe = A.clone().add(B).multiplyScalar(0.5).addScaledVector(n, 0.5);
     if (stepSide(s, probe.x * 1000, probe.z * 1000) < 0) n = n.negate();
-    wallAlong(walls, wallKey(s.kind), A, B, n, (x, z) => ground(x, z), (x, z) => ground(x, z), (x, z) => !inside(x + n.x * 0.12, z + n.z * 0.12) || !inside(x - n.x * 0.12, z - n.z * 0.12));
+    edgeWall(walls, wallKey(s.kind), A, B, n, (x, z) => ground(x, z), (x, z) => ground(x, z), (x, z) => !inside(x + n.x * 0.12, z + n.z * 0.12) || !inside(x - n.x * 0.12, z - n.z * 0.12));
   }
 
   // ---- 玄関の階段・スロープと、平らなアプローチ ----
   if (flatApproach) {
     const r = flatApproach;
-    if (r.x1 - r.x0 > 0.05 && r.z1 - r.z0 > 0.05) faceQuad(mb, 'l.approach', V(r.x0, 0.018, r.z0), V(r.x1, 0.018, r.z0), V(r.x1, 0.018, r.z1), V(r.x0, 0.018, r.z1), UP);
+    if (r.x1 - r.x0 > 0.05 && r.z1 - r.z0 > 0.05) faceQuad(mb, 'l.approach', V(r.x0, ay + 0.018, r.z0), V(r.x1, ay + 0.018, r.z0), V(r.x1, ay + 0.018, r.z1), V(r.x0, ay + 0.018, r.z1), UP);
+  }
+  // 段の下の平らな所（アプローチと同じ仕上げ）
+  for (const c of inp.steps?.landings ?? []) {
+    const r = c.r;
+    if (r.x1 - r.x0 > 0.1 && r.z1 - r.z0 > 0.1) faceQuad(mb, 'l.approach', V(r.x0, c.y + 0.016, r.z0), V(r.x1, c.y + 0.016, r.z0), V(r.x1, c.y + 0.016, r.z1), V(r.x0, c.y + 0.016, r.z1), UP);
   }
   if (stairsRect && inp.approach) {
     const r = stairsRect;
+    /** 道路の路面（階段の下の端）と、上がりきった帯の高さ ay との差 */
     const ry = stairDiff;
     const along = rd === 'top' || rd === 'bottom';
     // 道路側の端から建物側へ
@@ -531,10 +626,11 @@ export function buildTerrainLandscape(inp: TerrainLandscapeInput, mb: MeshBuilde
       if (rd === 'left') return { ...r, x0: r.x0 + d0, x1: r.x0 + d1 };
       return { ...r, x0: r.x1 - d1, x1: r.x1 - d0 };
     };
-    const yLow = Math.min(ry, 0) - 0.02;
+    const yLow = ay + Math.min(ry, 0) - 0.02;
     if (inp.approachKind === 'ramp') {
       const q0 = fromRoad(0, runLen);
       const p = rd === 'top' ? [V(q0.x0, ry + 0.02, q0.z0), V(q0.x1, ry + 0.02, q0.z0), V(q0.x1, 0.02, q0.z1), V(q0.x0, 0.02, q0.z1)] : rd === 'bottom' ? [V(q0.x0, 0.02, q0.z0), V(q0.x1, 0.02, q0.z0), V(q0.x1, ry + 0.02, q0.z1), V(q0.x0, ry + 0.02, q0.z1)] : rd === 'left' ? [V(q0.x0, ry + 0.02, q0.z0), V(q0.x1, 0.02, q0.z0), V(q0.x1, 0.02, q0.z1), V(q0.x0, ry + 0.02, q0.z1)] : [V(q0.x0, 0.02, q0.z0), V(q0.x1, ry + 0.02, q0.z0), V(q0.x1, ry + 0.02, q0.z1), V(q0.x0, 0.02, q0.z1)];
+      if (ay) for (const q of p) q.y += ay;
       faceQuad(walls, 'l.approach', p[0], p[1], p[2], p[3], UP);
     } else {
       const sc = stepCount(ry * 1000);
@@ -542,7 +638,7 @@ export function buildTerrainLandscape(inp: TerrainLandscapeInput, mb: MeshBuilde
       const tread = runLen / n;
       const riser = Math.abs(ry) / n;
       for (let i = 0; i < n; i++) {
-        const top = ry < 0 ? ry + riser * (i + 1) : ry - riser * (i + 1);
+        const top = ay + (ry < 0 ? ry + riser * (i + 1) : ry - riser * (i + 1));
         const q = fromRoad(i * tread, (i + 1) * tread);
         walls.aabb('l.approach', V(q.x0, yLow, q.z0), V(q.x1, Math.max(top, yLow + 0.02), q.z1));
       }

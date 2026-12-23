@@ -1169,7 +1169,7 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       const op = classifyGap(ax.g, ax.o, ax.d, gs, ge, groups[ax.g], lines[ax.g], infills, isPost(occ[k]) && isPost(occ[k + 1]), O.fillWalls ? 60 : undefined);
       // 仕上げと下地を重ねて太線で描く図面では、壁は太線・窓と戸は中に線がある。壁厚の幅に細線 2 本だけが通り、中に何も無い所は、
       // 上に壁か梁があるだけの通り抜け（戸の無い開口）。切り替え: globalThis.__NO_LINTEL_GAP
-      if (op.kind === 'window' && layeredStyle && !(globalThis as { __NO_LINTEL_GAP?: boolean }).__NO_LINTEL_GAP && emptyBand(ax.g, ax.o, ax.d, gs, ge)) {
+      if (op.kind === 'window' && (layeredStyle || O.fillWalls) && !(globalThis as { __NO_LINTEL_GAP?: boolean }).__NO_LINTEL_GAP && emptyBand(ax.g, ax.o, ax.d, gs, ge)) {
         if (gap > 2800 || occ[k].op || occ[k + 1].op) continue;
         op.kind = 'open';
         op.confidence = 0.5;
@@ -1241,7 +1241,7 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
         const op = classifyGap(ax.g, ax.o, ax.d, gs, ge, grp, lines[ax.g], infills, false, O.fillWalls ? 60 : undefined);
         if (op.kind !== 'window' || op.confidence < 0.7) continue;
         // 中に何も無い細線 2 本だけの所は、上に梁・下がり壁があるだけ（上の隙間の分類と同じ）
-        if (layeredStyle && !(globalThis as { __NO_LINTEL_GAP?: boolean }).__NO_LINTEL_GAP && emptyBand(ax.g, ax.o, ax.d, gs, ge)) {
+        if ((layeredStyle || O.fillWalls) && !(globalThis as { __NO_LINTEL_GAP?: boolean }).__NO_LINTEL_GAP && emptyBand(ax.g, ax.o, ax.d, gs, ge)) {
           if (ge - gs > 2800) continue;
           op.kind = 'open';
           op.confidence = 0.5;

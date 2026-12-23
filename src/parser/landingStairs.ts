@@ -71,6 +71,14 @@ export function foldAtLanding(floors: Floor[], warnings?: string[]): number {
       const n = drawn + 1 + Math.round((F.Ls + (lo.overrun ?? 0)) / lo.treadPitch) + 1;
       if (rise / n <= MAX_RISER && n <= 22) lo.steps = n;
       back.u.turn = turn;
+      // 上の階の側は、踊り場から戻る列の端まで（下の階の階段の範囲＋伸びた分）を同じ階段の範囲にする
+      const reach = { minX: lo.minX, minY: lo.minY, maxX: lo.maxX, maxY: lo.maxY };
+      const e = lo.overrun ?? 0;
+      if (lo.entry === 'w') reach.minX -= e;
+      else if (lo.entry === 'e') reach.maxX += e;
+      else if (lo.entry === 'n') reach.minY -= e;
+      else reach.maxY += e;
+      Object.assign(back.u, reach, { kind: 'u' });
       done++;
       (globalThis as { __stairTrace?: string[] }).__stairTrace?.push(`${floors[i].level}F 踊り場で折り返す階段: 昇り始め ${drawn} 段＋踊り場 ${land}mm＋戻る列 ${Math.round(F.Ls + (lo.overrun ?? 0))}mm turn=${turn} steps=${lo.steps ?? '-'}`);
       warnings?.push(

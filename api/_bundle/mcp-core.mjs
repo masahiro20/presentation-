@@ -39023,6 +39023,18 @@ function foldAtLanding(floors, warnings) {
 			const n = drawn + 1 + Math.round((F.Ls + (lo.overrun ?? 0)) / lo.treadPitch) + 1;
 			if (rise / n <= 230 && n <= 22) lo.steps = n;
 			back.u.turn = turn;
+			const reach = {
+				minX: lo.minX,
+				minY: lo.minY,
+				maxX: lo.maxX,
+				maxY: lo.maxY
+			};
+			const e = lo.overrun ?? 0;
+			if (lo.entry === "w") reach.minX -= e;
+			else if (lo.entry === "e") reach.maxX += e;
+			else if (lo.entry === "n") reach.minY -= e;
+			else reach.maxY += e;
+			Object.assign(back.u, reach, { kind: "u" });
 			done++;
 			globalThis.__stairTrace?.push(`${floors[i].level}F 踊り場で折り返す階段: 昇り始め ${drawn} 段＋踊り場 ${land}mm＋戻る列 ${Math.round(F.Ls + (lo.overrun ?? 0))}mm turn=${turn} steps=${lo.steps ?? "-"}`);
 			warnings?.push(`${floors[i].level}階: 階段は、図の ${drawn} 段（踏面 ${Math.round(lo.treadPitch)}mm）の先が踊り場で、${floors[i + 1].level}階の図の半分の幅の列へ折り返す形に読みました（${lo.steps ? `約 ${lo.steps} 段・` : ""}${drawn} 段だけでは${floors[i + 1].level}階まで届かないため）。途中に高さの違う床（中二階）があるときは形が違います。方眼の「階段」で段数と着く位置を確かめてください`);

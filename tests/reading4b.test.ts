@@ -6,6 +6,7 @@ import type { Floor, RoofPatch, Room, Stair, Vec2 } from '../src/core/types';
 import type { Seg } from '../src/parser/walls';
 import { applyEaveRoofs, dashLines, eaveRoofM2, readEaveRoofs } from '../src/parser/eaveLines';
 import { foldAtLanding } from '../src/parser/landingStairs';
+import { stairRangeGap } from '../src/core/stairCheck';
 import { classifyRoomName, fixLongVowel } from '../src/parser/labels';
 
 const g = globalThis as Record<string, unknown>;
@@ -74,7 +75,7 @@ describe('踊り場で折り返す階段', () => {
     return { lo, up, floors: [floor(1, o, { stairs: [lo], rooms: [room(box(2000, 0, 2000 + 5 * 227.5 + depth, 1820))] }), floor(2, o, { stairs: [up] })] };
   };
   it('5 段の先が踊り場で、上の階の半分の幅の列が同じ端から戻る → 踊り場まで含めた折り返し', () => {
-    const { lo, floors } = make();
+    const { lo, up, floors } = make();
     const w: string[] = [];
     expect(foldAtLanding(floors, w)).toBe(1);
     expect(lo.kind).toBe('u');
@@ -82,6 +83,7 @@ describe('踊り場で折り返す階段', () => {
     expect(Math.round(lo.maxX)).toBe(Math.round(2000 + 5 * 227.5 + 910 - 0.5));
     expect(lo.overrun).toBeGreaterThan(600);
     expect(2900 / lo.steps!).toBeLessThanOrEqual(230);
+    expect(stairRangeGap(lo, up).mismatch).toBe(false);
     expect(w[0]).toContain('確かめてください');
   });
   it('踊り場が無い・上の階の列が無い・段が階高に足りる・決まりを切ったときは、そのまま', () => {

@@ -582,6 +582,8 @@ export interface PlanData {
   pageIndex: number;
   /** 実施図（平面詳細図）を「薄い線の対を壁にしない」読み方で読んだ区画 */
   detail?: boolean;
+  /** 柱・間柱の印から壁を読んだ図（framingWalls.ts） */
+  framed?: boolean;
   bbox: BBox;
   floorHint: number | null;
   /** 見出しが「ガレージ階」「車庫階」（地下とは書いていない）。1 階の見出しが別に無ければ、この図が 1 階 */
@@ -2054,7 +2056,10 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   splitMergedRegions(grid, plan);
   if ((globalThis as any).__DBG_STAGE === 2) (globalThis as any).__DBG_GRID?.(grid, plan, level, grid.labelComponents().labels);
   // 色塗りの線で割れて名前の無い断片になった所は、その線を外して隣の部屋に戻す
-  if (fillCells.length) {
+  // 室名の書かれていない図面（電灯図・設備図）では、名前の無いことは断片の証拠にならないので、区画をそのまま残す（__NO_KEEP_UNNAMED で元の動き）
+  const roomNameCount = plan.texts.filter((t) => { const nm = cleanRoomName(t.str); const ty = nm ? classifyRoomName(nm) : null; return ty != null && ty !== 'stairs'; }).length;
+  const keepUnnamed = !!plan.framed && roomNameCount < 3 && !(globalThis as { __NO_KEEP_UNNAMED?: boolean }).__NO_KEEP_UNNAMED;
+  if (fillCells.length && !keepUnnamed) {
     const named = plan.texts.filter((t) => {
       const nm = cleanRoomName(t.str);
       return (nm && (classifyRoomName(nm) != null || looksLikeRoomName(nm))) || parseAreaLabel(t.str) != null || parseStairMark(t.str) != null;
@@ -6123,7 +6128,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       const postMarks = loose || scan ? [] : squareMarksOf(page.colorFills.filter((f) => f.poly.every((q) => inBox(q.x, q.y, margin)) && !inSkin(f.poly)), wallColors);
       // 開口を白抜きで描く図面で、この図の範囲の白抜きがすべて開口として読めた（窓の無い部屋は図面どおり、と言える）
       const maskDrawn = maskInfo.style && !loose && !scan && !maskInfo.missed.some((q) => q.x > bbox.minX - 300 && q.x < bbox.maxX + 300 && q.y > bbox.minY - 300 && q.y < bbox.maxY + 300);
-      plans.push({ pageIndex: page.pageIndex, ...(detailPlan ? { detail: true } : {}), bbox, floorHint: null, walls: g, texts, segs, arcs: page.arcs, siteTexts, siteSegs, wallPolys, sashPolys, ...(wideMasks.length ? { wideMasks } : {}), roomFills, sketchLines, loose, scan, ...(scan && page.scanColor ? { scanColor: { ...page.scanColor } } : {}), ...(maskDrawn ? { maskDrawn } : {}), ...(trimBands.length ? { trimBands } : {}), ...(woodBands.length ? { woodBands } : {}), ...(joineryFills.length ? { joineryFills } : {}), ...(postMarks.length ? { postMarks } : {}), ...(cutPolys.length ? { cutPolys } : {}) });
+      plans.push({ pageIndex: page.pageIndex, ...(detailPlan ? { detail: true } : {}), ...(page.framed ? { framed: true } : {}), bbox, floorHint: null, walls: g, texts, segs, arcs: page.arcs, siteTexts, siteSegs, wallPolys, sashPolys, ...(wideMasks.length ? { wideMasks } : {}), roomFills, sketchLines, loose, scan, ...(scan && page.scanColor ? { scanColor: { ...page.scanColor } } : {}), ...(maskDrawn ? { maskDrawn } : {}), ...(trimBands.length ? { trimBands } : {}), ...(woodBands.length ? { woodBands } : {}), ...(joineryFills.length ? { joineryFills } : {}), ...(postMarks.length ? { postMarks } : {}), ...(cutPolys.length ? { cutPolys } : {}) });
     }
   }
   assignFloorTitles(plans, pages);

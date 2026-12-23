@@ -5,17 +5,18 @@ import { localDate, sunDirectionWorld, sunPosition } from '../src/sun/solar';
 import { buildStudyOccluder, clearStudyOccluderCache, disposeStudyOccluder, isShadedStudy } from '../src/sunstudy/analysis';
 import { rebuildEnvironment } from '../src/sunstudy/environment';
 import type { StudyScene } from '../src/sunstudy/scene';
+import { buildTerrainMesh, sampleHeight } from '../src/sunstudy/terrain';
 import { fitShadowBox } from '../src/sunstudy/shadowFit';
 import { study } from '../src/sunstudy/state';
-import { attachTown, mergedCaster, shadowRegion, syncTown, townInput } from '../src/sunstudy/townLook';
+import { attachTown, drawnGround, mergedCaster, shadowRegion, syncTown, townInput } from '../src/sunstudy/townLook';
 import type { Neighbor } from '../src/sunstudy/types';
 import { frameFromLocal } from '../src/sunstudy/types';
 import { drawTown } from '../src/town/draw';
 import { ringSigned } from '../src/town/geom';
 import { lumRGB, skyIrradiance, splitAmbient, townLight, type RGB } from '../src/town/light';
-import { findCrossings, GRASS, groundMap, inStalls, lotMarks, openDetail, findStalls, PAVE, SOIL, GRAVEL } from '../src/town/lots';
+import { findCrossings, GRASS, groundMap, inStalls, groundMarks, openDetail, findStalls, PAVE, SOIL, GRAVEL } from '../src/town/ground';
 import { readPhoto } from '../src/town/photoRead';
-import { planTown } from '../src/town/plan';
+import { planSteps, planTown } from '../src/town/plan';
 import { buildRoadField, roadDist } from '../src/town/roadField';
 import { makeSkyTexture } from '../src/scene/sky';
 import type { EN, Photo, TownInput } from '../src/town/types';
@@ -84,11 +85,11 @@ function fakeScene(): StudyScene {
   const names = ['terrain', 'neighbors', 'building', 'town', 'site', 'sunpath', 'overlay', 'markers', 'align', 'select'];
   return { groups: Object.fromEntries(names.map((n) => [n, new THREE.Group()])), userData: {}, sunDir: new THREE.Vector3(0.3, 0.6, 0.7).normalize(), invalidate: () => {} } as unknown as StudyScene;
 }
-type Switch = '__NO_townLight' | '__NO_townShadowFit' | '__NO_townLots';
+type Switch = '__NO_townLight' | '__NO_townShadowFit' | '__NO_townStalls';
 const flags = globalThis as unknown as Record<Switch, boolean | undefined>;
 afterEach(() => {
   clearStudyOccluderCache();
-  for (const k of ['__NO_townLight', '__NO_townShadowFit', '__NO_townLots'] as const) delete flags[k];
+  for (const k of ['__NO_townLight', '__NO_townShadowFit', '__NO_townStalls'] as const) delete flags[k];
 });
 describe('決まりを切ると、直す前の困りごとが戻る', () => {
   it('光: 切ると、夕方の影は日なたの半分より明るく、読めない', () => {
@@ -106,7 +107,7 @@ describe('決まりを切ると、直す前の困りごとが戻る', () => {
   it('区画と横断歩道: 切ると出ない', () => {
     const inp: TownInput = { radius: 90, buildings: [], ...ROADS, photo: photo(lotPhoto), site: null, house: null, groundY: () => 0 };
     expect(planTown(inp).summary.stallsFromPhoto).toBeGreaterThan(4);
-    flags.__NO_townLots = true;
+    flags.__NO_townStalls = true;
     const off = planTown(inp).summary;
     expect([off.stallsFromPhoto, off.crossingsFromPhoto]).toEqual([0, 0]);
   });
@@ -263,6 +264,23 @@ describe('地面: 写真の色むらを貼らず、読み取った物を描き�
     expect(Math.min(off, 2.5 - off)).toBeLessThan(0.4);
     expect(Math.abs(r.o.n + (r.v.n * r.depth) / 2 - 22.5)).toBeLessThan(1.3);
   });
+  it('植え込み・畑の土・青い屋根・濃い日陰の、同じ間隔の縞は区画にしない', () => {
+    // 白線と同じ並び（2.5 m おき）を、舗装でない地面に描く
+    const on = (g: [number, number, number], line: [number, number, number]) =>
+      photo((e, n) => {
+        const w = lotPhoto(e, n);
+        if (e < 14 || e > 46 || n < 14 || n > 31) return ASPHALT;
+        return w[0] > 230 ? line : g;
+      });
+    const count = (q: Photo) => findStalls(q, openDetail(q, field, [], 90), field, [], null, 80).reduce((a, r) => a + r.count, 0);
+    expect(count(on(ASPHALT, [240, 240, 238]))).toBeGreaterThan(5);
+    const other: Record<string, Photo> = { 植え込み: on([70, 98, 62], [120, 150, 105]), 畑の土: on([122, 102, 84], [170, 148, 122]), 青い屋根: on([80, 128, 150], [150, 200, 215]), 日陰: on([38, 46, 58], [66, 74, 84]) };
+    for (const [k, q] of Object.entries(other)) expect(count(q), k).toBe(0);
+    // 決まりを切ると、縞だけで区画と読み違える
+    (globalThis as { __NO_townPaved?: boolean }).__NO_townPaved = true;
+    expect(Math.max(...Object.values(other).map(count))).toBeGreaterThan(3);
+    delete (globalThis as { __NO_townPaved?: boolean }).__NO_townPaved;
+  });
   it('区画は計画の敷地に入らない', () => {
     const site = rect(28, 18, 12, 9);
     const rows = findStalls(p, openDetail(p, field, [], 90), field, [], site, 80);
@@ -273,7 +291,7 @@ describe('地面: 写真の色むらを貼らず、読み取った物を描き�
     expect(cr.length).toBe(1);
     expect(Math.abs(cr[0].c.e + 8.25)).toBeLessThan(0.8);
     expect(cr[0].left + cr[0].right).toBeCloseTo(8, 0);
-    const marks = lotMarks([], cr);
+    const marks = groundMarks([], cr);
     const stop = marks.filter((m) => Math.abs(m.b.e - m.a.e) < 0.1);
     expect(stop.length).toBe(1);
     // 西から東へ向かう車は、左 = 北の車線
@@ -301,9 +319,45 @@ describe('地面: 写真の色むらを貼らず、読み取った物を描き�
     const inp: TownInput = { radius: 90, buildings, ...ROADS, photo: p, site: null, house: null, groundY: () => 0 };
     const a = planTown(inp);
     expect(a.summary.stallsFromPhoto).toBeGreaterThan(4);
-    for (const b of [...a.street.boxes.map((x) => x.c), ...a.street.shrubs, ...a.street.cars.map((c) => c.c)]) expect(inStalls(a.lots!.rows, b)).toBe(false);
-    expect(JSON.stringify(planTown(inp).lots!.rows)).toBe(JSON.stringify(a.lots!.rows));
+    for (const b of [...a.street.boxes.map((x) => x.c), ...a.street.shrubs, ...a.street.cars.map((c) => c.c)]) expect(inStalls(a.ground!.rows, b)).toBe(false);
+    expect(JSON.stringify(planTown(inp).ground!.rows)).toBe(JSON.stringify(a.ground!.rows));
+    // 段に分けて間を空けて進めても、続けて作ったものと同じ（画面を固めないための分け方で、中身は変わらない）
+    const g = planSteps(inp);
+    let steps = 0;
+    let r = g.next();
+    for (; !r.done; r = g.next()) steps++;
+    expect(steps).toBeGreaterThan(20);
+    expect(JSON.stringify([r.value.ground, r.value.street.boxes, r.value.trees, r.value.summary])).toBe(JSON.stringify([a.ground, a.street.boxes, a.trees, a.summary]));
     // 描画のまとまりは増えない
     expect(drawTown(a, inp).stats.meshes).toBeLessThanOrEqual(22);
+  });
+});
+
+describe('地面に沿わせる物の高さ', () => {
+  it('敷物・あぜ・白線は、画面に見えている地形の面の高さに置く（土手の裾で一部だけ突き出さない）', () => {
+    // 5 m おきの標高。まん中に 2 m の土手
+    const nx = 40;
+    const values = new Float32Array(nx * nx);
+    for (let j = 0; j < nx; j++) for (let i = 0; i < nx; i++) values[j * nx + i] = 10 + (i + j > 42 ? 2 : 0);
+    const grid = { west: -100, east: 100, south: -100, north: 100, nx, ny: nx, values, source: 'dem5a', resolution: 5 } as unknown as Parameters<typeof buildTerrainMesh>[0];
+    const mesh = buildTerrainMesh(grid, 10);
+    const smooth = (e: number, n: number) => sampleHeight(grid, e, n) - 10;
+    const g = drawnGround(mesh, smooth);
+    const ray = new THREE.Raycaster();
+    const gap = (f: typeof g) => {
+      let m = 0;
+      for (let k = 0; k < 600; k++) {
+        const e = ((k * 37.13) % 190) - 95;
+        const n = ((k * 71.77) % 190) - 95;
+        ray.set(new THREE.Vector3(e, 100, -n), new THREE.Vector3(0, -1, 0));
+        m = Math.max(m, Math.abs(ray.intersectObject(mesh)[0].point.y - f(e, n)));
+      }
+      return m;
+    };
+    expect(gap(g)).toBeLessThan(0.001);
+    expect(gap(smooth)).toBeGreaterThan(0.1);
+    // 網の外・地形なしは、もとの高さのまま
+    expect(drawnGround(undefined, () => 3)(0, 0)).toBe(3);
+    expect(drawnGround(mesh, () => 7)(500, 0)).toBe(7);
   });
 });

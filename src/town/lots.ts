@@ -1,754 +1,545 @@
 /**
- * 道と家の間の地面を、航空写真から読み取る（three に依らない純粋な関数）。
- *
- * 写真をそのまま貼ると、車の跡・ぼけた白線・圧縮の色むらまで地面の模様になる。そこで写真からは
- *  - 地面の種類（舗装・コンクリート・砂利・土・草）と、大きな明るさの違いだけ
- *  - 駐車場の区画の並び（向き・幅・位置）
- *  - 横断歩道の場所
- * を読み、絵は描き直す。写真で場所が分からない物（マンホールなど）は作らない
+ * 家 1 軒ごとの敷地の割り付け（three に依らない純粋な関数）: ひな壇の擁壁と階段・塀・門柱・アプローチ・駐車場・カーポート・物置・庭の敷物・植栽。
+ * すべて推測（日本の住宅地の決まり: 塀は敷地の境、駐車場と門柱は道路側、庭は南、物置は奥）。庭の種類（芝・土・舗装）は航空写真の色に合わせる。
+ * 道・計画の敷地・ほかの建物の中には何も置かない
  */
-import { area2, boundRect, clamp, inRing, mainAxis, ringSigned } from './geom';
-import { pixelOf, type PhotoRead } from './photoRead';
-import { roadDist, type RoadField, type RoadLine } from './roadField';
-import type { EN, Photo } from './types';
+import { area2, boundRect, clamp, rectPoint, ringSigned, rng, toRect } from './geom';
+import { hexRgb, shade, type Box, type HouseLook } from './house';
+import { siteGap, type StreetCtx, type StreetPlan } from './street';
+import type { EN, Rect } from './types';
 
-/** 地面の種類 */
-export const PAVE = 0;
-export const CONCRETE = 1;
-export const GRAVEL = 2;
-export const SOIL = 3;
-export const GRASS = 4;
-/** 種類ごとの色（sRGB 0..255） */
-const TONE: [number, number, number][] = [
-  [126, 126, 125],
-  [150, 148, 142],
-  [150, 143, 130],
-  [143, 127, 106],
-  [108, 114, 82],
-];
-
-export interface GroundMap {
-  /** 1 辺のます数・ますの大きさ (m)・範囲の半分 (m)。原点はピン、行は南から */
+/** 敷物の種類: 0 コンクリート 1 石・タイル敷き 2 砂利 3 芝 4 土・植え込み 5 畑のうね 6 草 */
+export type PatchKind = 0 | 1 | 2 | 3 | 4 | 5 | 6;
+export interface Patch {
+  /** 四角形（反時計回り） */
+  pts: [EN, EN, EN, EN];
+  kind: PatchKind;
+  color: string;
+  /** 重なる順（大きいほど上） */
+  z: number;
+  /** 高さ（ワールド y）。無ければ地面に沿わせる */
+  y?: number;
+}
+export interface YardTree {
+  e: number;
   n: number;
-  cell: number;
-  half: number;
-  kind: Uint8Array;
-  /** RGB と、A = 草の強さ */
-  rgba: Uint8Array;
-}
-
-/** 駐車場の区画の並び。o から u の向きに count 台、奥行は v の向き */
-export interface StallRow {
-  o: EN;
-  u: EN;
-  v: EN;
-  count: number;
-  width: number;
-  depth: number;
-  /** 確かさ 0..1 */
-  score: number;
-}
-
-/** 横断歩道: 道の中心 c、道の向き u、渡る幅（左右の端まで）、奥行 */
-export interface Crossing {
-  c: EN;
-  u: EN;
-  left: number;
-  right: number;
-  depth: number;
-}
-
-const lum = (r: number, g: number, b: number) => 0.299 * r + 0.587 * g + 0.114 * b;
-
-/** 半径 r の箱の合計（縦横に分けて、足し引きで動かす） */
-function boxSum(v: Float32Array, w: number, h: number, r: number): Float32Array {
-  const t = new Float32Array(w * h);
-  for (let y = 0; y < h; y++) {
-    let a = 0;
-    const o = y * w;
-    for (let x = 0; x < Math.min(r, w); x++) a += v[o + x];
-    for (let x = 0; x < w; x++) {
-      if (x + r < w) a += v[o + x + r];
-      if (x - r - 1 >= 0) a -= v[o + x - r - 1];
-      t[o + x] = a;
-    }
-  }
-  const out = new Float32Array(w * h);
-  const col = new Float32Array(w);
-  for (let y = 0; y < Math.min(r, h); y++) for (let x = 0; x < w; x++) col[x] += t[y * w + x];
-  for (let y = 0; y < h; y++) {
-    const add = y + r < h ? (y + r) * w : -1;
-    const sub = y - r - 1 >= 0 ? (y - r - 1) * w : -1;
-    const o = y * w;
-    for (let x = 0; x < w; x++) {
-      if (add >= 0) col[x] += t[add + x];
-      if (sub >= 0) col[x] -= t[sub + x];
-      out[o + x] = col[x];
-    }
-  }
-  return out;
-}
-
-/** 写真の細かい明暗: まわりの平均に対する比 − 1（日なた・影のどちらでも同じ強さで出る） */
-export interface Detail {
-  w: number;
+  y: number;
+  r: number;
   h: number;
-  /** 明暗。開けた地面でない所は 0 */
-  d: Float32Array;
-  /** 開けた地面か */
-  open: Uint8Array;
 }
 
-export function openDetail(p: Photo, field: RoadField | null, rings: EN[][], half: number): Detail {
-  const { width: w, height: h, data } = p;
-  const mx = (p.east - p.west) / w;
-  const my = (p.north - p.south) / h;
-  const open = new Uint8Array(w * h);
-  const L = new Float32Array(w * h);
-  const wt = new Float32Array(w * h);
-  const q = { e: 0, n: 0 };
-  for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++) {
-      const k = y * w + x;
-      q.e = p.west + (x + 0.5) * mx;
-      q.n = p.north - (y + 0.5) * my;
-      if (Math.abs(q.e) > half || Math.abs(q.n) > half) continue;
-      L[k] = lum(data[k * 4], data[k * 4 + 1], data[k * 4 + 2]);
-      if (!field || roadDist(field, q) < -0.4) open[k] = 1;
-    }
-  // 建物は、写真の倒れ込みの分（2 画素）広げて除く
-  const hit: number[] = [];
-  for (const ring of rings) {
-    const pts = ring.map((q) => pixelOf(p, q)).map((q) => ({ e: q.x, n: q.y }));
-    const x0 = clamp(Math.floor(Math.min(...pts.map((q) => q.e))), 2, w - 3);
-    const x1 = clamp(Math.ceil(Math.max(...pts.map((q) => q.e))), 2, w - 3);
-    const y0 = clamp(Math.floor(Math.min(...pts.map((q) => q.n))), 2, h - 3);
-    const y1 = clamp(Math.ceil(Math.max(...pts.map((q) => q.n))), 2, h - 3);
-    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (inRing({ e: x + 0.5, n: y + 0.5 }, pts)) hit.push(y * w + x);
-  }
-  for (const k of hit) {
-    open[k] = 0;
-    for (const o of [-1, 1, -2, 2]) open[k + o] = open[k + o * w] = 0;
-  }
-  for (let k = 0; k < wt.length; k++) wt[k] = open[k];
-  const r = Math.max(2, Math.round(1.6 / mx));
-  const sw = boxSum(wt, w, h, r);
-  for (let k = 0; k < wt.length; k++) wt[k] *= L[k];
-  const sv = boxSum(wt, w, h, r);
-  const d = new Float32Array(w * h);
-  for (let k = 0; k < d.length; k++)
-    if (open[k]) {
-      const m = sv[k] / Math.max(1, sw[k]);
-      d[k] = clamp((L[k] - m) / (m + 12), -0.45, 0.45);
-    }
-  return { w, h, d, open };
+/** 造成した平らな面（ひな壇の 1 段）。長方形は家の長方形の座標 */
+interface Terrace {
+  r: Rect;
+  s0: number;
+  s1: number;
+  t0: number;
+  t1: number;
+  y: number;
+  /** 階段・掘り込みの駐車場で欠けた所 */
+  cuts: { s0: number; s1: number; t0: number; t1: number }[];
 }
 
-/**
- * 駐車場の区画: 白線（と、並んだ車）は 2.3〜2.9 m おきに、奥行 4 m 以上そろって繰り返す。
- * 道・家の向きに合わせた 10 × 4.5 m の窓ごとに、奥行の各段で繰り返しの強さと位相を測り、位相がそろっている所だけを区画とする
- */
-export function findStalls(p: Photo, det: Detail, field: RoadField | null, rings: EN[][], site: EN[] | null, radius: number): StallRow[] {
-  const mx = (p.east - p.west) / det.w;
-  const my = (p.north - p.south) / det.h;
-  const px = (e: number, n: number) => {
-    const x = (e - p.west) / mx - 0.5;
-    const y = (p.north - n) / my - 0.5;
-    const i = Math.floor(x);
-    const j = Math.floor(y);
-    if (i < 0 || j < 0 || i + 1 >= det.w || j + 1 >= det.h) return NaN;
-    const k = j * det.w + i;
-    if (!det.open[k] || !det.open[k + 1] || !det.open[k + det.w] || !det.open[k + det.w + 1]) return NaN;
-    const a = x - i;
-    const b = y - j;
-    return (det.d[k] * (1 - a) + det.d[k + 1] * a) * (1 - b) + (det.d[k + det.w] * (1 - a) + det.d[k + det.w + 1] * a) * b;
-  };
-  const raw = (e: number, n: number) => {
-    const k = (clamp(Math.floor((p.north - n) / my), 0, det.h - 1) * det.w + clamp(Math.floor((e - p.west) / mx), 0, det.w - 1)) * 4;
-    return lum(p.data[k], p.data[k + 1], p.data[k + 2]);
-  };
-  const NV = 9;
-  const DV = 0.5;
-  const DU = 0.3;
-  const periods = [2.3, 2.4, 2.5, 2.6, 2.7, 2.85];
-  const table = new Map<string, { c: Float32Array; s: Float32Array }>();
-  const basis = (per: number, nu: number) => {
-    const key = `${per}|${nu}`;
-    let t = table.get(key);
-    if (!t) {
-      t = { c: new Float32Array(nu), s: new Float32Array(nu) };
-      for (let i = 0; i < nu; i++) {
-        const a = (((i + 0.5) * DU - (nu * DU) / 2) / per) * Math.PI * 2;
-        // 端をなめらかに落とす（窓の端の影響を減らす）
-        const win = 0.5 - 0.5 * Math.cos(((i + 0.5) / nu) * Math.PI * 2);
-        t.c[i] = Math.cos(a) * win;
-        t.s[i] = Math.sin(a) * win;
-      }
-      table.set(key, t);
-    }
-    return t;
-  };
-  const buf = new Float32Array(NV * 64);
-  /** 中心 c・並びの向き u の窓。len = 長さ (m) */
-  const test = (c: EN, u: EN, len: number, pers: number[]) => {
-    const nu = Math.min(64, Math.round(len / DU));
-    let ok = 0;
-    for (let j = 0; j < NV; j++) {
-      const t = (j - (NV - 1) / 2) * DV;
-      for (let i = 0; i < nu; i++) {
-        const s = (i + 0.5) * DU - (nu * DU) / 2;
-        const v = px(c.e + u.e * s - u.n * t, c.n + u.n * s + u.e * t);
-        if (v === v) {
-          buf[j * nu + i] = v;
-          ok++;
-        } else buf[j * nu + i] = 0;
-      }
-      if (j === 2 && ok < nu * 3 * 0.8) return null;
-    }
-    if (ok < nu * NV * 0.88) return null;
-    let best: { score: number; per: number; phase: number; amp: number; coh: number } | null = null;
-    for (const per of pers) {
-      const b = basis(per, nu);
-      let C = 0;
-      let S = 0;
-      let A = 0;
-      let E = 0;
-      for (let j = 0; j < NV; j++) {
-        let cc = 0;
-        let ss = 0;
-        for (let i = 0; i < nu; i++) {
-          const v = buf[j * nu + i];
-          cc += v * b.c[i];
-          ss += v * b.s[i];
-          E += v * v;
-        }
-        C += cc;
-        S += ss;
-        A += Math.hypot(cc, ss);
-      }
-      const amp = (Math.hypot(C, S) * 4) / (nu * NV);
-      const coh = Math.hypot(C, S) / Math.max(1e-6, A);
-      const share = (amp * amp) / 2 / Math.max(1e-6, E / (nu * NV));
-      const score = coh * Math.min(1, amp / 0.05) * Math.min(1, share / 0.22);
-      if (!best || score > best.score) best = { score, per, phase: Math.atan2(S, C), amp, coh };
-    }
-    return best;
-  };
+type Near = (p: EN, r: number) => HouseLook[];
+const BLOCK = ['#bab8b2', '#aeaca6', '#c4c1b9', '#a5a29b'];
+const RETAIN = ['#b3b0a8', '#a8a59d', '#bdbab2'];
+const SHED = ['#cfd0cb', '#8a8279', '#b3b8b8', '#75777a'];
 
-  // 向きの候補: 近くの道と家の向き（区画はどちらかに直角・平行に切られる）
-  const axes: { p: EN; a: number }[] = [];
-  const fold = (e: number, n: number) => {
-    const a = Math.atan2(n, e) % (Math.PI / 2);
-    return a < 0 ? a + Math.PI / 2 : a;
-  };
-  for (const r of field?.roads ?? [])
-    for (let i = 0; i + 1 < r.pts.length; i++) {
-      const a = r.pts[i];
-      const b = r.pts[i + 1];
-      const l = Math.hypot(b.e - a.e, b.n - a.n);
-      for (let s = 4; s < l; s += 12) axes.push({ p: { e: a.e + ((b.e - a.e) * s) / l, n: a.n + ((b.n - a.n) * s) / l }, a: fold(b.e - a.e, b.n - a.n) });
-    }
-  for (const r of rings) {
-    const u = mainAxis(r);
-    axes.push({ p: boundRect(r).c, a: fold(u.e, u.n) });
+export function* lotSteps(o: StreetCtx, out: StreetPlan, near: Near, rd: (p: EN) => number): Generator<void, void> {
+  const list = o.houses
+    .filter((h) => h.cls === 'house' && !h.skip && Math.abs(area2(h.ring)) / 2 >= 30)
+    .map((h) => ({ h, r: boundRect(h.ring) }))
+    .filter((x) => Math.hypot(x.r.c.e, x.r.c.n) < (o.light ? 70 : Math.min(130, o.radius - 12)));
+  const rank = new Map(list.map((x) => [x.h.id, x.h.seed] as const));
+  o = { ...o, nearHouses: near, roadAt: rd };
+  const lots: Lot[] = [];
+  for (const [k, { h, r }] of list.entries()) {
+    lots.push(survey(o, h, r, near, rd));
+    if (k % 8 === 7) yield;
   }
-  // 向きの候補は 12 m のます目ごとに 1 度だけ選ぶ
-  const seen = new Map<number, number[]>();
-  const near = (c0: EN) => {
-    const gx = Math.floor(c0.e / 12);
-    const gy = Math.floor(c0.n / 12);
-    const key = gx * 1000 + gy;
-    const old = seen.get(key);
-    if (old) return old;
-    const c = { e: (gx + 0.5) * 12, n: (gy + 0.5) * 12 };
-    const got: number[] = [];
-    seen.set(key, got);
-    for (const x of axes.map((q) => ({ a: q.a, d: Math.hypot(q.p.e - c.e, q.p.n - c.n) })).filter((q) => q.d < 34).sort((q, r) => q.d - r.d)) {
-      if (got.every((g) => Math.min(Math.abs(g - x.a), Math.PI / 2 - Math.abs(g - x.a)) > 0.055)) got.push(x.a);
-      if (got.length >= 3) break;
+  yield;
+  // 1. 造成の段（先に全部決める。塀や車の高さがこれに従う）
+  const terraces: Terrace[] = [];
+  const cells = new Map<string, Terrace[]>();
+  const G = 20;
+  for (const [k, l] of lots.entries()) {
+    if (k % 8 === 7) yield;
+    const t = terrace(o, l);
+    if (!t) continue;
+    l.terrace = t;
+    terraces.push(t);
+    const c = [[t.s0, t.t0], [t.s1, t.t0], [t.s1, t.t1], [t.s0, t.t1]].map(([s, q]) => rectPoint(t.r, s, q));
+    for (let x = Math.floor(Math.min(...c.map((p) => p.e)) / G); x <= Math.floor(Math.max(...c.map((p) => p.e)) / G); x++)
+      for (let y = Math.floor(Math.min(...c.map((p) => p.n)) / G); y <= Math.floor(Math.max(...c.map((p) => p.n)) / G); y++) {
+        const k = `${x},${y}`;
+        (cells.get(k) ?? cells.set(k, []).get(k)!).push(t);
+      }
+  }
+  /** 造成の後の地面の高さ */
+  const level = (p: EN): number => {
+    let y = o.groundY(p.e, p.n);
+    for (const t of cells.get(`${Math.floor(p.e / G)},${Math.floor(p.n / G)}`) ?? []) {
+      if (t.y <= y) continue;
+      const q = toRect(t.r, p);
+      if (q.s < t.s0 - 0.06 || q.s > t.s1 + 0.06 || q.t < t.t0 - 0.06 || q.t > t.t1 + 0.06 || t.cuts.some((c) => q.s > c.s0 && q.s < c.s1 && q.t > c.t0 && q.t < c.t1)) continue;
+      y = t.y;
     }
-    return got;
+    return y;
   };
-  const cand: { c: EN; u: EN; score: number; per: number; phase: number }[] = [];
-  const STEP = 3;
-  for (let n = -radius + 6; n <= radius - 6; n += STEP)
-    for (let e = -radius + 6; e <= radius - 6; e += STEP) {
-      const c = { e, n };
-      if (e * e + n * n > radius * radius) continue;
-      if (Number.isNaN(px(e, n)) || (site && site.length > 2 && inRing(c, site))) continue;
-      for (const a0 of near(c))
-        for (const a of [a0, a0 + Math.PI / 2]) {
-          const u = { e: Math.cos(a), n: Math.sin(a) };
-          const r = test(c, u, 10.2, periods);
-          if (r && r.score > 0.42) cand.push({ c, u, score: r.score, per: r.per, phase: r.phase });
+  out.level = level;
+  yield;
+  for (const [k, l] of lots.entries()) {
+    dress(o, out, l, near, rd, level, rank);
+    if (k % 6 === 5) yield;
+  }
+  for (const l of lots) if (l.terrace) emitTerrace(o, out, l.terrace, l.h);
+}
+
+type SideKind = 'road' | 'house' | 'open';
+interface Lot {
+  h: HouseLook;
+  r: Rect;
+  /** 0: +t 1: −t 2: +s 3: −s の外にある物・そこまでの距離 */
+  sides: { t: SideKind; d: number; other?: HouseLook }[];
+  /** 家の面から敷地の境まで (m) */
+  ext: number[];
+  terrace?: Terrace;
+}
+
+/** 4 辺の外に何があるか（道・隣の建物・空き地）を調べ、敷地の境までの距離を決める */
+function survey(o: StreetCtx, h: HouseLook, r: Rect, near: Near, rd: (p: EN) => number): Lot {
+  const hl = r.long / 2;
+  const hs = r.short / 2;
+  const at = (side: number, k: number, d: number) => {
+    const sg = side % 2 ? -1 : 1;
+    return side < 2 ? rectPoint(r, k * hl, sg * (hs + d)) : rectPoint(r, sg * (hl + d), k * hs);
+  };
+  const sides = [0, 1, 2, 3].map((side) => {
+    const hits: { d: number; t: SideKind; other?: HouseLook }[] = [];
+    for (const k of [-0.6, 0, 0.6]) {
+      let hit: { d: number; t: SideKind; other?: HouseLook } = { d: 7, t: 'open' };
+      for (let d = 0.15; d < 7; d += 0.25) {
+        const q = at(side, k, d);
+        if (rd(q) > 0) {
+          hit = { d, t: 'road' };
+          break;
         }
+        const other = near(q, 0.1).find((x) => x !== h && ringSigned(q, x.ring) < 0);
+        if (other) {
+          hit = { d, t: 'house', other };
+          break;
+        }
+      }
+      hits.push(hit);
     }
-  cand.sort((a, b) => b.score - a.score);
-  const out: StallRow[] = [];
-  const overlaps = (c: EN, pad: number) =>
-    out.some((r) => {
-      const x = (c.e - r.o.e) * r.u.e + (c.n - r.o.n) * r.u.n;
-      const y = (c.e - r.o.e) * r.v.e + (c.n - r.o.n) * r.v.n;
-      return x > -pad && x < r.count * r.width + pad && y > -pad && y < r.depth + pad;
+    const roads = hits.filter((x) => x.t === 'road');
+    if (roads.length >= 2) return { t: 'road' as const, d: Math.min(...roads.map((x) => x.d)) };
+    const hs2 = hits.filter((x) => x.t === 'house');
+    if (hs2.length) return { t: 'house' as const, d: Math.min(...hs2.map((x) => x.d)), other: hs2[0].other };
+    return { t: 'open' as const, d: 7 };
+  });
+  const ext = sides.map((s) => (s.t === 'road' ? Math.max(0, s.d - 0.12) : s.t === 'house' ? s.d / 2 : 2.4));
+  return { h, r, sides, ext };
+}
+
+/** 敷地の長方形が、道・計画の敷地・ほかの建物に掛からない所まで縮める。[−t側, +t側, −s側, +s側] の出 */
+function fitted(o: StreetCtx, l: Lot, near: Near | null, rd: ((p: EN) => number) | null, deep: ((p: EN) => boolean) | null): number[] {
+  const { r, h } = l;
+  const hl = r.long / 2;
+  const hs = r.short / 2;
+  const e = l.ext.map((v) => Math.min(v, 6.8));
+  for (let pass = 0; pass < 20; pass++) {
+    const cut = [0, 0, 0, 0];
+    const s0 = -hl - e[3];
+    const s1 = hl + e[2];
+    const t0 = -hs - e[1];
+    const t1 = hs + e[0];
+    const test = (s: number, t: number) => {
+      const p = rectPoint(r, s, t);
+      const bad = (rd && rd(p) > -0.05) || siteGap(o, p) < 0.3 || (near && near(p, 0.2).some((x) => x !== h && ringSigned(p, x.ring) < 0.12)) || deep?.(p);
+      if (!bad) return;
+      // 家の面から一番はみ出している向きを縮める
+      const v = [t - hs, -hs - t, s - hl, -hl - s];
+      const k = v.indexOf(Math.max(...v));
+      cut[k] = 1;
+    };
+    const ns = Math.max(2, Math.ceil((s1 - s0) / 1.2));
+    const nt = Math.max(2, Math.ceil((t1 - t0) / 1.2));
+    for (let i = 0; i <= ns; i++) for (const t of [t0, t1]) test(s0 + ((s1 - s0) * i) / ns, t);
+    for (let i = 1; i < nt; i++) for (const s of [s0, s1]) test(s, t0 + ((t1 - t0) * i) / nt);
+    if (!cut.some((v) => v)) break;
+    cut.forEach((c, k) => {
+      if (c) e[k] = Math.max(0, e[k] - (pass < 14 ? 0.25 : 0.6));
     });
-  for (const k of cand) {
-    if (overlaps(k.c, 1)) continue;
-    // 向き・奥行の位置・間隔を細かく合わせる
-    let best = { ...k, score: 0 };
-    const a0 = Math.atan2(k.u.n, k.u.e);
-    for (const da of [0, -0.035, 0.035, -0.07, 0.07]) {
-      const u = { e: Math.cos(a0 + da), n: Math.sin(a0 + da) };
-      for (let t = -2; t <= 2; t += 0.5) {
-        const c = { e: k.c.e - u.n * t, n: k.c.n + u.e * t };
-        const r = test(c, u, 10.2, [k.per - 0.07, k.per, k.per + 0.07]);
-        if (r && r.score * (1 + r.amp) > best.score) best = { c, u, score: r.score * (1 + r.amp), per: r.per, phase: r.phase };
-      }
-    }
-    if (best.score < 0.6) continue;
-    const { u, per } = best;
-    // 白線（明るい所）の位置
-    const s0 = (best.phase / (Math.PI * 2)) * per;
-    const at = (s: number): EN => ({ e: best.c.e + u.e * s, n: best.c.n + u.n * s });
-    const good = (s: number) => {
-      const c = at(s + per / 2);
-      if (site && site.length > 2 && ringSigned(c, site) < 3) return false;
-      if (overlaps(c, 0.6)) return false;
-      const r = test(c, u, per * 2.6, [per]);
-      if (!r || r.score < 0.33) return false;
-      const d = Math.abs(((((r.phase / (Math.PI * 2)) * per + (s + per / 2) - s0) % per) + per * 1.5) % per - per / 2);
-      return d < per * 0.24;
-    };
-    let i0 = 0;
-    let i1 = 0;
-    while (i0 > -30 && good(s0 + (i0 - 1) * per)) i0--;
-    while (i1 < 30 && good(s0 + i1 * per)) i1++;
-    const v = { e: -u.n, n: u.e };
-    const depth = 4.8;
-    // 前か後ろに、車が出入りできる通路（道でもよい）がある所だけ
-    const aisle = (sg: number) => {
-      let ok = 0;
-      let all = 0;
-      for (let i = i0; i < i1; i++)
-        for (const d of [3.2, 4.4, 5.6]) {
-          const c = at(s0 + (i + 0.5) * per);
-          const q = { e: c.e + v.e * sg * d, n: c.n + v.n * sg * d };
-          all++;
-          if (px(q.e, q.n) === px(q.e, q.n) || (field && roadDist(field, q) > -0.6)) ok++;
-        }
-      return ok / Math.max(1, all);
-    };
-    const way = [aisle(-1), aisle(1)];
-    if (i1 - i0 < 3 || Math.max(...way) < 0.8 || (i1 - i0 === 3 && best.score < 0.85)) continue;
-    // 並びの全体で、線に重なる明るさが一番大きくなる間隔・位置・向きに合わせ直す（窓ごとの測りのずれを溜めない）
-    const half = (i0 + i1) / 2;
-    const mid0 = at(s0 + half * per);
-    const lineAt = (ang: number, pp: number, off: number, i: number) => {
-      const uu = { e: Math.cos(ang), n: Math.sin(ang) };
-      const x = (i - half) * pp + off;
-      let a = 0;
-      let c = 0;
-      for (const y of [-1.8, -0.9, 0, 0.9, 1.8]) {
-        const d0 = px(mid0.e + uu.e * x - uu.n * y, mid0.n + uu.n * x + uu.e * y);
-        if (d0 !== d0) continue;
-        a += d0;
-        c++;
-      }
-      return c ? a / c : 0;
-    };
-    const ang0 = Math.atan2(u.n, u.e);
-    let fit = { v: -Infinity, ang: ang0, pp: per, off: 0 };
-    for (const da of [0, -0.02, 0.02, -0.04, 0.04])
-      for (let pp = per - 0.16; pp <= per + 0.161; pp += 0.04)
-        for (let off = -0.6; off <= 0.61; off += 0.15) {
-          let v2 = 0;
-          for (let i = i0; i <= i1; i++) v2 += lineAt(ang0 + da, pp, off, i);
-          if (v2 > fit.v + 1e-9) fit = { v: v2, ang: ang0 + da, pp, off };
-        }
-    // 1 台ぶんの明るい跡だけで並びと取り違えない: 半分以上の線が、それぞれはっきり見えること
-    const each: number[] = [];
-    for (let i = i0; i <= i1; i++) each.push(lineAt(fit.ang, fit.pp, fit.off, i));
-    each.sort((x, y) => x - y);
-    if (each[each.length >> 1] < 0.022 || each[Math.floor(each.length * 0.3)] < 0.01) continue;
-    const U = { e: Math.cos(fit.ang), n: Math.sin(fit.ang) };
-    const V = { e: -U.n, n: U.e };
-    const on2 = (s: number, y: number) => raw(mid0.e + U.e * s + V.e * y, mid0.n + U.n * s + V.n * y);
-    // 明るい筋が白線（細い）でなく並んだ白い車（太い）なら、半区画ずらす
-    const strip = (s: number) => {
-      let a = 0;
-      for (const x of [-0.6, -0.3, 0, 0.3, 0.6]) for (const y of [-1, 0, 1]) a += on2(s + x, y);
-      return a / 15;
-    };
-    let on = 0;
-    let off = 0;
-    for (let i = i0; i < i1; i++) {
-      on += strip((i - half) * fit.pp + fit.off) / (i1 - i0);
-      off += strip((i + 0.5 - half) * fit.pp + fit.off) / (i1 - i0);
-    }
-    const cars = on > off * 1.2;
-    let count = i1 - i0 + (cars ? 1 : 0);
-    let x0 = (i0 - (cars ? 0.5 : 0) - half) * fit.pp + fit.off;
-    // 先に決めた並びと重なる端の区画は外す（角で直角に並ぶ所）
-    const taken = (x: number) => [-0.45, 0, 0.45].some((k2) => [-2, 0, 2].some((y) => overlaps({ e: mid0.e + U.e * (x + (0.5 + k2) * fit.pp) + V.e * y, n: mid0.n + U.n * (x + (0.5 + k2) * fit.pp) + V.n * y }, 0)));
-    while (count > 0 && taken(x0)) {
-      x0 += fit.pp;
-      count--;
-    }
-    while (count > 0 && taken(x0 + (count - 1) * fit.pp)) count--;
-    // 3 台以下の並びは、家の影や 1 台の車と見分けにくいので描かない
-    if (count < 4) continue;
-    out.push({ o: { e: mid0.e + U.e * x0 - (V.e * depth) / 2, n: mid0.n + U.n * x0 - (V.n * depth) / 2 }, u: U, v: V, count, width: fit.pp, depth, score: Math.min(1, best.score) });
   }
-  return out;
+  return e;
 }
 
-/** その点が区画の並びの中か */
-export function inStalls(rows: StallRow[], p: EN, pad = 0): boolean {
-  return rows.some((r) => {
-    const x = (p.e - r.o.e) * r.u.e + (p.n - r.o.n) * r.u.n;
-    const y = (p.e - r.o.e) * r.v.e + (p.n - r.o.n) * r.v.n;
-    return x > -pad && x < r.count * r.width + pad && y > -pad && y < r.depth + pad;
-  });
-}
-
-/** 小さな飛び地は、まわりの種類に合わせる（1 か所だけ色の違う斑を残さない） */
-function dropSmall(kind: Uint8Array, n: number, cell: number) {
-  const seen = new Uint8Array(kind.length);
-  const min = [60, 90, 45, 45, 18].map((a) => a / (cell * cell));
-  for (let s = 0; s < kind.length; s++) {
-    if (seen[s]) continue;
-    const k0 = kind[s];
-    const list = [s];
-    const rim = new Uint32Array(5);
-    seen[s] = 1;
-    for (let q = 0; q < list.length; q++) {
-      const k = list[q];
-      const i = k % n;
-      for (const [o, ok] of [[-1, i > 0], [1, i < n - 1], [-n, k >= n], [n, k < kind.length - n]] as [number, boolean][]) {
-        if (!ok) continue;
-        if (kind[k + o] !== k0) rim[kind[k + o]]++;
-        else if (!seen[k + o]) {
-          seen[k + o] = 1;
-          list.push(k + o);
-        }
-      }
+/** ひな壇の 1 段: 敷地の高低差が 0.7 m 以上あるとき、家の床の高さに平らな面を作る。低い側は擁壁（高さ 3 m まで） */
+function terrace(o: StreetCtx, l: Lot): Terrace | null {
+  if ((globalThis as { __NO_townTerrace?: boolean }).__NO_townTerrace) return null;
+  const { r, h } = l;
+  const hl = r.long / 2;
+  const hs = r.short / 2;
+  const y = h.baseY - 0.03;
+  let lo = Infinity;
+  for (const s of [-hl - l.ext[3], 0, hl + l.ext[2]])
+    for (const t of [-hs - l.ext[1], 0, hs + l.ext[0]]) {
+      const p = rectPoint(r, s, t);
+      lo = Math.min(lo, o.groundY(p.e, p.n));
     }
-    if (list.length >= min[k0]) continue;
-    let b = -1;
-    for (let m = 0; m < 5; m++) if (rim[m] && (b < 0 || rim[m] > rim[b])) b = m;
-    if (b >= 0) for (const k of list) kind[k] = b;
+  if (y - lo < 0.55) return null;
+  const near = o.nearHouses!;
+  const e = fitted(o, l, near, o.roadAt!, (p) => y - o.groundY(p.e, p.n) > 3);
+  l.ext = l.ext.map((v, i) => Math.min(v, e[i]));
+  return { r, s0: -hl - e[3], s1: hl + e[2], t0: -hs - e[1], t1: hs + e[0], y, cuts: [] };
+}
+
+function emitTerrace(o: StreetCtx, out: StreetPlan, t: Terrace, h: HouseLook) {
+  // 欠けた所の両端で切って、残りを箱に
+  const ss = [...new Set([t.s0, t.s1, ...t.cuts.flatMap((c) => [clamp(c.s0, t.s0, t.s1), clamp(c.s1, t.s0, t.s1)])])].sort((a, b) => a - b);
+  const ts = [...new Set([t.t0, t.t1, ...t.cuts.flatMap((c) => [clamp(c.t0, t.t0, t.t1), clamp(c.t1, t.t0, t.t1)])])].sort((a, b) => a - b);
+  const color = RETAIN[h.seed % RETAIN.length];
+  for (let i = 0; i + 1 < ss.length; i++) {
+    // 同じ列で続くます目は 1 つの箱に
+    let from = -1;
+    const flush = (to: number) => {
+      if (from < 0) return;
+      const [t0, t1] = [ts[from], ts[to]];
+      from = -1;
+      if (t1 - t0 < 0.05) return;
+      let lo = Infinity;
+      for (const s of [ss[i], (ss[i] + ss[i + 1]) / 2, ss[i + 1]])
+        for (const q of [t0, (t0 + t1) / 2, t1]) {
+          const p = rectPoint(t.r, s, q);
+          lo = Math.min(lo, o.groundY(p.e, p.n));
+        }
+      if (lo > t.y - 0.03) return;
+      out.boxes.push({ c: rectPoint(t.r, (ss[i] + ss[i + 1]) / 2, (t0 + t1) / 2), y: lo - 0.4, u: t.r.u, lx: ss[i + 1] - ss[i], ly: t.y - lo + 0.4, lz: t1 - t0, color, prov: 'assumed', part: 'retain' });
+    };
+    if (ss[i + 1] - ss[i] < 0.05) continue;
+    for (let j = 0; j + 1 < ts.length; j++) {
+      const s = (ss[i] + ss[i + 1]) / 2;
+      const q = (ts[j] + ts[j + 1]) / 2;
+      const gone = t.cuts.some((c) => s > c.s0 && s < c.s1 && q > c.t0 && q < c.t1);
+      if (gone) flush(j);
+      else if (from < 0) from = j;
+    }
+    flush(ts.length - 1);
   }
 }
 
-/**
- * 家のまわり（壁から 4.5 m まで）は、1 軒ごとに 1 種類にそろえる。隣との境は 2 軒のまん中のまっすぐな線になり、
- * 写真の色むらの形がそのまま庭の形にならない
- */
-function yards(kind: Uint8Array, fixed: Uint8Array, rings: EN[][], n: number, cell: number, H: number) {
-  const own = new Int32Array(n * n).fill(-1);
-  const d = new Float32Array(n * n).fill(1e6);
-  rings.forEach((r, id) => {
-    const px = (v: number) => clamp(Math.floor((v + H) / cell), 0, n - 1);
-    for (let j = px(Math.min(...r.map((q) => q.n))); j <= px(Math.max(...r.map((q) => q.n))); j++)
-      for (let i = px(Math.min(...r.map((q) => q.e))); i <= px(Math.max(...r.map((q) => q.e))); i++)
-        if (inRing({ e: (i + 0.5) * cell - H, n: (j + 0.5) * cell - H }, r)) {
-          own[j * n + i] = id;
-          d[j * n + i] = 0;
+function dress(o: StreetCtx, out: StreetPlan, l: Lot, near: Near, rd: (p: EN) => number, level: (p: EN) => number, rank: Map<string, number>) {
+  const { h, r, sides, ext } = l;
+  const rnd = rng(h.seed ^ 0x9e37);
+  const hl = r.long / 2;
+  const hs = r.short / 2;
+  const old = h.roofStyle === 0;
+  const push = (c: EN, y: number, u: EN, lx: number, ly: number, lz: number, color: string, part: string) => out.boxes.push({ c, y, u, lx, ly, lz, color, prov: 'assumed', part } as Box);
+  const P = (side: number, k: number, d: number) => {
+    const sg = side % 2 ? -1 : 1;
+    return side < 2 ? rectPoint(r, k * hl, sg * (hs + d)) : rectPoint(r, sg * (hl + d), k * hs);
+  };
+  const ok = (p: EN, self = 0.25) => rd(p) < -0.06 && siteGap(o, p) > 0.35 && near(p, 0.4).every((x) => ringSigned(p, x.ring) > self);
+
+  // --- 庭の敷物: 写真の色から種類を決める ---
+  /** 隣の家の敷物と重なった所でちらつかないよう、家ごとに高さを少し変える */
+  const order = (h.seed % 7) * 0.55;
+  const e = l.terrace ? ext : fitted(o, l, near, rd, null);
+  const box = { s0: -hl - e[3], s1: hl + e[2], t0: -hs - e[1], t1: hs + e[0] };
+  const patch = (s0: number, s1: number, t0: number, t1: number, kind: Patch['kind'], color: string, z: number) => {
+    if (s1 - s0 < 0.15 || t1 - t0 < 0.15) return;
+    out.patches.push({ pts: [rectPoint(r, s0, t0), rectPoint(r, s1, t0), rectPoint(r, s1, t1), rectPoint(r, s0, t1)], kind, color, z: z + order, ...(l.terrace ? { y: l.terrace.y } : {}) });
+  };
+  /** 道に向く主な辺 */
+  const front = [0, 1, 2, 3].filter((s) => sides[s].t === 'road').sort((a, b) => (h.door ? dist(P(a, 0, 0), h.door.p) - dist(P(b, 0, 0), h.door.p) : sides[a].d - sides[b].d))[0] ?? -1;
+  const surf = (side: number): { kind: Patch['kind']; color: string } => {
+    const q = o.yard?.(P(side, 0, Math.max(0.6, Math.min(e[side], sides[side].d) * 0.6)));
+    const x = rnd();
+    const tone = (hex: string, k = 0.45) => {
+      if (!q) return hex;
+      const a = hexRgb(hex);
+      const m = (a[0] + a[1] + a[2]) / Math.max(60, q.rgb[0] + q.rgb[1] + q.rgb[2]);
+      return `#${a.map((v, i) => Math.round(clamp(v * (1 - k) + q.rgb[i] * clamp(m, 0.7, 1.4) * k, 0, 255)).toString(16).padStart(2, '0')).join('')}`;
+    };
+    const south = [P(side, 0, 1).n - P(side, 0, 0).n][0] < -0.5;
+    if (q && q.green > 0.32) return { kind: 3, color: '#666f4a' };
+    if (e[side] < 1.1) return x < 0.6 ? { kind: 2, color: tone('#99958b') } : { kind: 0, color: tone('#a19e97') };
+    if (side === front) return x < 0.5 ? { kind: 0, color: tone('#a5a29b') } : x < 0.8 ? { kind: 2, color: tone('#9c988e') } : { kind: 1, color: tone('#a1988c', 0.3) };
+    if (south && x < 0.42) return { kind: 3, color: '#69714d' };
+    return x < 0.5 ? { kind: 2, color: tone('#99958a') } : x < 0.72 ? { kind: 4, color: '#7b7064' } : { kind: 0, color: tone('#9e9b94') };
+  };
+  const covers = [surf(0), surf(1), surf(2), surf(3)];
+  patch(box.s0, box.s1, hs - 0.02, box.t1, covers[0].kind, covers[0].color, 1);
+  patch(box.s0, box.s1, box.t0, -hs + 0.02, covers[1].kind, covers[1].color, 1);
+  patch(hl - 0.02, box.s1, -hs, hs, covers[2].kind, covers[2].color, 1);
+  patch(box.s0, -hl + 0.02, -hs, hs, covers[3].kind, covers[3].color, 1);
+
+  // L 字の家のへこみ
+  if (Math.abs(area2(h.ring)) / 2 < r.long * r.short * 0.94) patch(-hl, hl, -hs, hs, covers[Math.max(0, front)].kind, covers[Math.max(0, front)].color, 1);
+
+  /** 線に沿って、置ける所だけ塀・生垣を置く */
+  const run = (a: EN, b: EN, kind: 'block' | 'low' | 'mesh' | 'hedge' | 'panel', height: number, gaps: [EN, number][]) => {
+    const L = dist(a, b);
+    if (L < 0.8) return;
+    const u = { e: (b.e - a.e) / L, n: (b.n - a.n) / L };
+    const at = (s: number): EN => ({ e: a.e + u.e * s, n: a.n + u.n * s });
+    const step = 0.4;
+    let s0 = -1;
+    const flush = (s1: number) => {
+      if (s0 < 0 || s1 - s0 < 0.9) {
+        s0 = -1;
+        return;
+      }
+      // 坂では 2.4 m ごとに段を付ける
+      const parts = Math.max(1, Math.ceil((s1 - s0) / 2.4));
+      for (let i = 0; i < parts; i++) {
+        const p0 = at(s0 + ((s1 - s0) * i) / parts);
+        const p1 = at(s0 + ((s1 - s0) * (i + 1)) / parts);
+        const c = { e: (p0.e + p1.e) / 2, n: (p0.n + p1.n) / 2 };
+        const len = (s1 - s0) / parts;
+        const g0 = level(p0);
+        const g1 = level(p1);
+        const lo = Math.min(g0, g1, o.groundY(p0.e, p0.n), o.groundY(p1.e, p1.n));
+        const hi = Math.max(g0, g1);
+        if (kind === 'hedge') {
+          out.hedges.push({ a: p0, b: p1, y0: g0, y1: g1, h: height, w: 0.55 });
+          continue;
         }
-  });
-  const pass = (from: number, to: number, st: number, nb: [number, number, number][]) => {
-    for (let j = from; j !== to; j += st)
-      for (let i = from; i !== to; i += st) {
-        const k = j * n + i;
-        for (const [dx, dy, w] of nb) {
-          const x = i + dx;
-          const y = j + dy;
-          if (x < 0 || y < 0 || x >= n || y >= n) continue;
-          const v = d[y * n + x] + w * cell;
-          if (v < d[k]) {
-            d[k] = v;
-            own[k] = own[y * n + x];
+        const col = BLOCK[h.seed % BLOCK.length];
+        const base = kind === 'low' || kind === 'panel' || kind === 'mesh' ? 0.42 : height;
+        const face = kind === 'panel' ? shade(h.wall, 0.97) : col;
+        push(c, lo - 0.15, u, len + (i < parts - 1 ? 0.01 : 0), hi - lo + (kind === 'panel' ? height : base) + 0.15, 0.12, face, 'fence');
+        if (kind === 'block' || kind === 'panel') push(c, hi + (kind === 'panel' ? height : base), u, len, 0.05, 0.16, shade(face, 1.06), 'fence');
+        if (kind === 'mesh') {
+          const y = hi + base;
+          const c2 = h.seed % 3 ? '#c9cac7' : '#5d5049';
+          for (const q of [0.12, height - base - 0.03]) push(c, y + q, u, len, 0.03, 0.03, c2, 'fence');
+          const n = Math.max(1, Math.round(len / (Math.hypot(c.e, c.n) < 45 ? 0.15 : 0.4)));
+          const posts = Math.max(1, Math.round(n / Math.max(1, Math.round(len / 1.2))));
+          for (let k = 0; k <= n; k += o.light ? 3 : 1) {
+            const t = (k / n - 0.5) * len;
+            const w = k % posts === 0 ? 0.045 : 0.014;
+            push({ e: c.e + u.e * t, n: c.n + u.n * t }, y, u, w, height - base, w, c2, 'fence');
           }
         }
       }
+      s0 = -1;
+    };
+    for (let s = 0; s <= L; s += step) {
+      const p = at(s);
+      const good = ok(p, kind === 'hedge' ? 0.5 : 0.2) && gaps.every(([g, w]) => Math.abs((p.e - g.e) * u.e + (p.n - g.n) * u.n) > w / 2);
+      if (good && s0 < 0) s0 = s;
+      if (!good && s0 >= 0) flush(s - step);
+    }
+    if (s0 >= 0) flush(L);
   };
-  pass(0, n, 1, [[-1, 0, 1], [0, -1, 1], [-1, -1, 1.414], [1, -1, 1.414]]);
-  pass(n - 1, -1, -1, [[1, 0, 1], [0, 1, 1], [1, 1, 1.414], [-1, 1, 1.414]]);
-  const cnt = new Float32Array(rings.length * 5);
-  for (let k = 0; k < kind.length; k++) if (own[k] >= 0 && d[k] > 0 && d[k] < 4.5) cnt[own[k] * 5 + kind[k]]++;
-  const pick = rings.map((_, id) => {
-    const c = cnt.subarray(id * 5, id * 5 + 5);
-    const all = c[0] + c[1] + c[2] + c[3] + c[4] || 1;
-    if (c[GRASS] / all > 0.45) return GRASS;
-    if ((c[SOIL] + c[GRAVEL] + c[GRASS]) / all > 0.3) return c[SOIL] > c[GRAVEL] ? SOIL : GRAVEL;
-    return c[CONCRETE] / all > 0.4 ? CONCRETE : PAVE;
+
+  // --- 隣との境: ブロック塀かフェンス（2 軒のうち番号の若い方が 1 本だけ建てる） ---
+  sides.forEach((s, side) => {
+    if (s.t !== 'house' || s.d < 0.9 || !s.other) return;
+    const mine = rank.get(s.other.id);
+    if (mine != null && (mine < h.seed || (mine === h.seed && s.other.id < h.id))) return;
+    const along = side < 2 ? hl : hs;
+    const [e0, e1] = side < 2 ? [ext[3], ext[2]] : [ext[1], ext[0]];
+    const q = rnd();
+    const block = q < (old ? 0.7 : 0.35);
+    run(P(side, -1 - Math.min(e0, 3.2) / along, ext[side]), P(side, 1 + Math.min(e1, 3.2) / along, ext[side]), block ? 'block' : 'mesh', block ? 1.2 : 1.1, []);
   });
-  const small = rings.map((r) => Math.abs(area2(r)) / 2 < 160);
-  for (let k = 0; k < kind.length; k++) {
-    if (fixed[k] || own[k] < 0 || d[k] >= 4.5) continue;
-    // 舗装と読めた小さな家のまわりは、壁から 2.2 m までをコンクリートの犬走り・土間に（道の舗装と見分けるため。推測）
-    kind[k] = pick[own[k]] === PAVE && small[own[k]] && d[k] < 2.2 ? CONCRETE : pick[own[k]];
-  }
-}
 
-/** 写真の色から、地面の種類の地図を作る。細かい斑は多数決で消す */
-export function groundMap(p: Photo, read: PhotoRead, rows: StallRow[], rings: EN[][], half: number): GroundMap {
-  const cell = 1;
-  const H = Math.min(half, -p.west, p.east, -p.south, p.north);
-  const n = Math.max(8, Math.round((H * 2) / cell));
-  const N = n * n;
-  const col = new Float32Array(N * 3);
-  const green = new Float32Array(N);
-  for (let j = 0; j < n; j++)
+  // --- 道路側 ---
+  const roads = [0, 1, 2, 3].filter((s) => sides[s].t === 'road').sort((a, b) => (a === front ? -1 : b === front ? 1 : 0));
+  roads.forEach((side, idx) => {
+    const d = ext[side];
+    if (d < 0.35) return;
+    const along = side < 2 ? hl : hs;
+    const [i0, i1] = side < 2 ? [3, 2] : [1, 0];
+    const k0 = -1 - (sides[i0].t === 'road' ? Math.max(0, ext[i0] - 0.1) : Math.min(ext[i0], 3)) / along;
+    const k1 = 1 + (sides[i1].t === 'road' ? Math.max(0, ext[i1] - 0.1) : Math.min(ext[i1], 3)) / along;
+    const A = P(side, k0, d);
+    const B = P(side, k1, d);
+    const gaps: [EN, number][] = [];
+    const o0 = P(side, 0, 0);
+    const o1 = P(side, 0, 1);
+    const outDir = { e: o1.e - o0.e, n: o1.n - o0.n };
+    const uu = { e: -outDir.n, n: outDir.e };
+    /** この間口に沿った位置（m） */
+    const alongOf = (p: EN) => (p.e - o0.e) * uu.e + (p.n - o0.n) * uu.n;
+    const L0 = Math.min(alongOf(A), alongOf(B));
+    const L1 = Math.max(alongOf(A), alongOf(B));
+    const pt = (al: number, dd: number): EN => ({ e: o0.e + outDir.e * dd + uu.e * al, n: o0.n + outDir.n * dd + uu.n * al });
+    /** 造成の面の、この間口から見た長方形の欠け */
+    const cutAt = (al0: number, al1: number, d0: number, d1: number) => {
+      const q = [toRect(r, pt(al0, d0)), toRect(r, pt(al1, d1))];
+      l.terrace?.cuts.push({ s0: Math.min(q[0].s, q[1].s), s1: Math.max(q[0].s, q[1].s), t0: Math.min(q[0].t, q[1].t), t1: Math.max(q[0].t, q[1].t) });
+    };
+    const lay = (al0: number, al1: number, d0: number, d1: number, kind: Patch['kind'], color: string, z: number) => {
+      const q: Patch['pts'] = [pt(al0, d0), pt(al1, d0), pt(al1, d1), pt(al0, d1)];
+      const c = pt((al0 + al1) / 2, (d0 + d1) / 2);
+      if (![...q, c].every((p) => rd(p) < 0.12 && siteGap(o, p) > 0.2)) return;
+      out.patches.push({ pts: area2(q) < 0 ? [q[0], q[3], q[2], q[1]] : q, kind, color, z: z + order, ...(l.terrace && level(c) === l.terrace.y ? { y: l.terrace.y } : {}) });
+    };
+    let gateSide = 1;
+    let doorAl = 0;
+    if (idx === 0) {
+      doorAl = h.door ? clamp(alongOf(h.door.p), L0 + 0.8, L1 - 0.8) : (L0 + L1) / 2;
+      gateSide = doorAl > (L0 + L1) / 2 ? -1 : 1;
+      // 駐車場: 道路側の空きか、家の脇の空きに 1〜2 台
+      const spots: { al: number; back: number }[] = [];
+      if (d >= 4.6) {
+        const n = L1 - L0 > 9 ? 2 : 1;
+        const left = doorAl > (L0 + L1) / 2;
+        for (let i = 0; i < n; i++) spots.push({ al: left ? L0 + 1.6 + i * 2.6 : L1 - 1.6 - i * 2.6, back: d - 0.35 });
+      } else {
+        const sgn = alongOf(P(side, 1, 0)) > 0 ? 1 : -1;
+        for (const [i, sg] of [[i0, -1], [i1, 1]]) if (sides[i].t !== 'road' && ext[i] >= 2.55) spots.push({ al: sg * sgn * (along + Math.min(ext[i], 3) / 2 + 0.1), back: d - 0.35 });
+      }
+      spots.slice(0, 2).forEach((sp) => {
+        const f = pt(sp.al, sp.back);
+        const c = pt(sp.al, sp.back - 2.45);
+        // 4 隅と中心が、建物・道・敷地に掛からない所だけ
+        const corners = [[-1.2, 0], [1.2, 0], [-1.2, -4.9], [1.2, -4.9], [0, -2.4]].map(([a, b]) => pt(sp.al + a, sp.back + b));
+        if (!corners.every((q) => siteGap(o, q) > 0.6 && rd(q) < 0.05 && near(q, 0.3).every((x) => ringSigned(q, x.ring) > 0.05))) return;
+        const ys = corners.map((q) => o.groundY(q.e, q.n));
+        const lo = Math.min(...ys);
+        let y = Math.max(...ys);
+        // 車の向き（奥→道）と横の勾配。ゆるい坂なら、駐車場も車も地面の傾きに合わせる
+        const fall = (ys[0] + ys[1] - ys[2] - ys[3]) / 2 / 4.9;
+        const side2 = (ys[1] + ys[3] - ys[0] - ys[2]) / 2 / 2.4;
+        const flat = ys.every((v, i) => Math.abs(v - (ys[4] + fall * [2.4, 2.4, -2.5, -2.5, 0][i] + side2 * [-1.2, 1.2, -1.2, 1.2, 0][i])) < 0.07) && Math.abs(fall) < 0.13 && Math.abs(side2) < 0.1;
+        const dug = !!l.terrace && l.terrace.y - y > 0.15;
+        if (flat) y = ys[4];
+        // 平らな面を作るときは、道の側に段が付かない所だけ（奥は盛り土で受ける）
+        else if (y - lo > 1.4 || y - Math.min(ys[0], ys[1]) > 0.25) return;
+        gaps.push([f, 2.8]);
+        // ひな壇: 道の高さに掘り込む
+        if (dug) cutAt(sp.al - 1.42, sp.al + 1.42, sp.back - 5.05, d + 0.5);
+        if (!flat) push(c, lo - 0.12, uu, 2.6, y - lo + 0.15, 5.0, rnd() < 0.7 ? '#a9a69f' : '#98958e', 'pad');
+        lay(sp.al - 1.3, sp.al + 1.3, flat ? sp.back - 5 : sp.back - 0.02, d + 0.1, 0, '#a3a099', 3);
+        const up = flat ? { e: -(outDir.e * fall + uu.e * side2), n: -(outDir.n * fall + uu.n * side2) } : undefined;
+        if (rnd() < 0.62) out.cars.push({ c, y: y + 0.03, up, dir: rnd() < 0.3 ? outDir : { e: -outDir.e, n: -outDir.n }, tone: Math.floor(rnd() * 6) });
+        if (rnd() < 0.42) carport(out, c, y, uu, outDir, rnd);
+      });
+      // 門柱と、玄関までのアプローチ（石・タイル敷き。段があれば階段）
+      if (d > 0.7) {
+        gaps.push([pt(doorAl, d), 1.5]);
+        const road = pt(doorAl, d + 0.15);
+        const gr = o.groundY(road.e, road.n);
+        const H = l.terrace ? l.terrace.y - gr : 0;
+        const pave = ['#a19a8e', '#99958d', '#aba598', '#827e79'][Math.floor(rnd() * 4)];
+        let stairs = 0;
+        if (H > 0.28) {
+          const n = clamp(Math.round(H / 0.175), 2, 18);
+          stairs = Math.min(n * 0.28, d - 0.35);
+          if (stairs > 0.5) {
+            cutAt(doorAl - 0.65, doorAl + 0.65, d - stairs, d + 0.5);
+            for (let i = 0; i < n; i++) {
+              const dd = d - (stairs * (i + 0.5)) / n;
+              const c = pt(doorAl, dd);
+              const top = Math.max(gr + (H * (i + 1)) / n, o.groundY(c.e, c.n) + 0.02);
+              push(c, gr - 0.4, uu, 1.3, top - gr + 0.4, stairs / n + 0.01, '#bcb8af', 'step');
+            }
+          } else stairs = 0;
+        }
+        if (d - stairs > 0.4) lay(doorAl - 0.6, doorAl + 0.6, 0.02, d - stairs, 1, pave, 4);
+        const gp = pt(doorAl + gateSide, d - 0.25);
+        if (d > 1.1 && ok(gp, 0.3)) {
+          const y = level(gp);
+          const gc = old ? '#b7b2a7' : rnd() < 0.5 ? '#e2ded5' : '#8b8984';
+          push(gp, y - 0.1, uu, old ? 0.36 : 0.6, 1.5, old ? 0.36 : 0.18, gc, 'gate');
+          const f = old ? 0.19 : 0.1;
+          push({ e: gp.e + outDir.e * f, n: gp.n + outDir.n * f }, y + 0.88, uu, 0.34, 0.14, 0.03, '#4a4b4d', 'gate');
+        }
+      }
+    }
+    const q = rnd();
+    const kind = old ? (q < 0.5 ? 'block' : q < 0.84 ? 'hedge' : 'mesh') : q < 0.3 ? null : q < 0.46 ? 'low' : q < 0.64 ? 'mesh' : q < 0.78 ? 'panel' : 'hedge';
+    // 生垣は塀の線の内側に植える
+    const back = kind === 'hedge' ? Math.min(0.38, d * 0.4) : 0;
+    const shift = (p: EN): EN => ({ e: p.e - outDir.e * back, n: p.n - outDir.n * back });
+    if (kind) run(shift(A), shift(B), kind, kind === 'block' ? 1.25 : kind === 'low' ? 0.42 : kind === 'panel' ? 1.05 : kind === 'hedge' ? 1.2 : 1.1, gaps);
+    // 塀の内側の植え込み: 細い帯の土に、大きさの違う低木を寄せて植える
+    const free = (p: EN, w = 0.3) => gaps.every(([g, gw]) => Math.abs((p.e - g.e) * uu.e + (p.n - g.n) * uu.n) > gw / 2 + w);
+    if (d > 1.3 && kind !== 'hedge') {
+      const w = Math.min(0.75, d * 0.3);
+      for (let al = L0 + 0.5; al < L1 - 1.2; ) {
+        const len = 1.4 + rnd() * 1.8;
+        const c = pt(al + len / 2, d - 0.2 - w / 2);
+        if (rnd() < 0.62 && al + len < L1 - 0.3 && [al, al + len / 2, al + len].every((a) => free(pt(a, d - 0.4), 0.15) && ok(pt(a, d - 0.35), 0.5))) {
+          lay(al, al + len, d - 0.2 - w, d - 0.18, 4, '#6d5f4e', 5);
+          const n = Math.round(len / 0.55);
+          for (let i = 0; i < n; i++) {
+            const p = pt(al + ((i + 0.5) / n) * len + (rnd() - 0.5) * 0.25, d - 0.2 - w * (0.3 + rnd() * 0.4));
+            const r0 = 0.17 + rnd() * rnd() * 0.3;
+            if (ok(p, 0.4)) out.shrubs.push({ ...p, y: level(p), r: r0, h: r0 * (1.1 + rnd() * 1.6) });
+          }
+        } else if (rnd() < 0.35 && ok(c, 0.5) && free(c)) out.shrubs.push({ ...c, y: level(c), r: 0.2 + rnd() * 0.18, h: 0.4 + rnd() * 0.5 });
+        al += len + 0.6 + rnd() * 1.2;
+      }
+    }
+    // 玄関先の 1 本（シンボルツリー）
+    if (idx === 0 && d > 1.9 && rnd() < 0.5) {
+      const p = pt(doorAl + gateSide * (1.7 + rnd() * 0.5), d - 1.0 - rnd() * 0.3);
+      if (ok(p, 0.75) && free(p, 0.5) && siteGap(o, p) > 1.4) {
+        const rr = 0.6 + rnd() * 0.45;
+        out.trees.push({ ...p, y: level(p), r: rr, h: 2.3 + rr * 1.5 + rnd() * 0.6 });
+        lay(alongOf(p) - 0.55, alongOf(p) + 0.55, (p.e - o0.e) * outDir.e + (p.n - o0.n) * outDir.n - 0.45, (p.e - o0.e) * outDir.e + (p.n - o0.n) * outDir.n + 0.45, 4, '#6d5f4e', 5);
+      }
+    }
+  });
+
+  // --- 奥の庭: 物置と、南の庭の木 ---
+  const back = [0, 1, 2, 3].filter((s) => s !== front && sides[s].t !== 'road' && e[s] > 1.25);
+  if (back.length && rnd() < (old ? 0.42 : 0.3)) {
+    const side = back[Math.floor(rnd() * back.length)];
+    const along = side < 2 ? hl : hs;
+    const lz = 0.85;
+    const lx = 1.3 + rnd() * 0.9;
+    const k = (rnd() < 0.5 ? -1 : 1) * Math.max(0, 1 - (lx / 2 + 0.2) / along);
+    const c = P(side, k, Math.min(e[side], 2.6) - lz / 2 - 0.12);
+    const u = side < 2 ? r.u : { e: -r.u.n, n: r.u.e };
+    const cs = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => ({ e: c.e + (u.e * a * lx - u.n * b * lz) / 2, n: c.n + (u.n * a * lx + u.e * b * lz) / 2 }));
+    if (cs.every((p) => ok(p, 0.15))) {
+      const y = Math.max(...cs.map(level));
+      const col = SHED[h.seed % SHED.length];
+      const hgt = 1.55 + rnd() * 0.3;
+      push(c, Math.min(...cs.map(level)) - 0.1, u, lx, y - Math.min(...cs.map(level)) + hgt + 0.1, lz, col, 'storage');
+      push(c, y + hgt, u, lx + 0.1, 0.06, lz + 0.12, shade(col, 0.72), 'storage');
+      // 引き戸 2 枚: 少しずらした面と、取っ手の縦の線
+      for (const sg of [-1, 1]) {
+        push({ e: c.e + u.e * sg * lx * 0.235, n: c.n + u.n * sg * lx * 0.235 }, y + 0.1, u, lx * 0.46, hgt - 0.2, lz + (sg > 0 ? 0.05 : 0.025), shade(col, sg > 0 ? 1.05 : 0.97), 'storage');
+        push({ e: c.e + u.e * sg * lx * 0.4, n: c.n + u.n * sg * lx * 0.4 }, y + hgt * 0.42, u, 0.03, 0.3, lz + 0.09, '#4d4f52', 'storage');
+      }
+    }
+  }
+  const south = back.filter((s) => P(s, 0, 1).n - P(s, 0, 0).n < -0.3 && e[s] > 1.8)[0];
+  if (south != null) {
+    const along = south < 2 ? hl : hs;
+    const n = old ? 3 : 2;
     for (let i = 0; i < n; i++) {
-      const x0 = Math.round((((i + 0.5) * cell - H - p.west) / (p.east - p.west)) * p.width);
-      const y0 = Math.round(((p.north - (j + 0.5) * cell + H) / (p.north - p.south)) * p.height);
-      const k = j * n + i;
-      let c = 0;
-      for (let y = Math.max(0, y0 - 1); y <= Math.min(read.h - 1, y0 + 1); y++)
-        for (let x = Math.max(0, x0 - 1); x <= Math.min(read.w - 1, x0 + 1); x++) {
-          const s = y * read.w + x;
-          for (let m = 0; m < 3; m++) col[k * 3 + m] += read.ground[s * 3 + m];
-          green[k] += read.green[s];
-          c++;
-        }
-      for (let m = 0; m < 3; m++) col[k * 3 + m] /= Math.max(1, c);
-      green[k] /= Math.max(1, c);
+      if (rnd() < 0.45) continue;
+      const p = P(south, (rnd() * 2 - 1) * Math.max(0, 1 - 0.6 / along), Math.min(e[south], 4) - 0.75);
+      if (!ok(p, 0.8) || siteGap(o, p) < 1.4) continue;
+      if (rnd() < 0.5) {
+        const rr = 0.55 + rnd() * 0.5;
+        out.trees.push({ ...p, y: level(p), r: rr, h: 1.9 + rr * 1.5 });
+      } else out.shrubs.push({ ...p, y: level(p), r: 0.28 + rnd() * 0.25, h: 0.6 + rnd() * 0.6 });
     }
-  const Y = new Float32Array(N);
-  for (let k = 0; k < N; k++) Y[k] = lum(col[k * 3], col[k * 3 + 1], col[k * 3 + 2]);
-  const some = Y.filter((_, i) => i % 7 === 0).sort();
-  const med = some[some.length >> 1] || 1;
-  let kind = new Uint8Array(N);
-  for (let k = 0; k < N; k++) {
-    const r = col[k * 3];
-    const g = col[k * 3 + 1];
-    const b = col[k * 3 + 2];
-    // 赤・紫のかぶりは地面の色ではない（車・看板・圧縮のにじみ）: 黄みだけを土の手がかりにする
-    const warm = (Math.min(r, g * 1.06) * 0.5 + g * 0.5 - b) / (Y[k] + 1);
-    kind[k] = green[k] > 0.42 ? GRASS : warm > 0.115 ? SOIL : warm > 0.06 ? GRAVEL : Y[k] > med * 1.2 ? CONCRETE : PAVE;
   }
-  // 区画の並びとその前の通路は、ひと続きの舗装
-  const fixed = new Uint8Array(N);
-  for (const r of rows) {
-    const L = r.count * r.width;
-    for (let x = -1.4; x <= L + 1.4; x += cell / 2)
-      for (let y = -1.4; y <= r.depth + 1.4; y += cell / 2) {
-        const i = Math.floor((r.o.e + r.u.e * x + r.v.e * y + H) / cell);
-        const j = Math.floor((r.o.n + r.u.n * x + r.v.n * y + H) / cell);
-        if (i < 0 || j < 0 || i >= n || j >= n) continue;
-        kind[j * n + i] = PAVE;
-        fixed[j * n + i] = 1;
-      }
-  }
-  // 細かい斑は、まわりの多数決で消す
-  const best = new Float32Array(N);
-  for (const R of [2, 3]) {
-    const from = kind;
-    const v = new Float32Array(N);
-    const to = kind.slice();
-    for (let k = 0; k < N; k++) best[k] = 0;
-    for (let m = 0; m < 5; m++) {
-      for (let k = 0; k < N; k++) v[k] = from[k] === m ? 1 : 0;
-      const c = boxSum(v, n, n, R);
-      for (let k = 0; k < N; k++) {
-        // 同数なら、もとの種類を残す
-        const s = c[k] + (from[k] === m ? 0.5 : 0);
-        if (s > best[k]) {
-          best[k] = s;
-          if (!fixed[k]) to[k] = m;
-        }
-      }
-    }
-    kind = to;
-  }
-  dropSmall(kind, n, cell);
-  yards(kind, fixed, rings, n, cell, H);
-  // 大きな明るさの違い（6 m の平均）だけは写真のまま
-  const R = Math.round(6 / cell);
-  const wide = boxSum(Y, n, n, R);
-  const area = (i: number) => Math.min(n - 1, i + R) - Math.max(0, i - R) + 1;
-  const rgba = new Uint8Array(N * 4);
-  for (let k = 0; k < N; k++) {
-    const t = TONE[kind[k]];
-    const g = clamp(Math.pow(wide[k] / (area(k % n) * area(Math.floor(k / n))) / med, 0.45), 0.9, 1.1);
-    for (let m = 0; m < 3; m++) rgba[k * 4 + m] = clamp(Math.round(t[m] * g), 0, 255);
-    rgba[k * 4 + 3] = kind[k] === GRASS ? 255 : 0;
-  }
-  return { n, cell: (H * 2) / n, half: H, kind, rgba };
 }
 
-/**
- * 横断歩道: 交差点から 2.5〜13 m の所で、道の幅いっぱいに、前後の舗装よりはっきり明るい奥行 2.5〜5 m の帯。
- * 車・日なたと影の境と間違えないよう、道の左右どちらの半分でも明るいことを求める
- */
-export function findCrossings(p: Photo, field: RoadField | null, radius: number): Crossing[] {
-  if (!field) return [];
-  const out: Crossing[] = [];
-  const L = (q: EN) => {
-    const a = pixelOf(p, q);
-    const x = Math.floor(a.x);
-    const y = Math.floor(a.y);
-    if (x < 0 || y < 0 || x >= p.width || y >= p.height) return NaN;
-    const k = (y * p.width + x) * 4;
-    return lum(p.data[k], p.data[k + 1], p.data[k + 2]);
-  };
-  const arm = (r: RoadLine, pts: EN[], left: number, right: number) => {
-    const j = pts[0];
-    if (Math.hypot(j.e, j.n) > radius - 12 || !field.junctions.some((q) => Math.hypot(q.e - j.e, q.n - j.n) < 2)) return;
-    let total = 0;
-    for (let i = 0; i + 1 < pts.length; i++) total += Math.hypot(pts[i + 1].e - pts[i].e, pts[i + 1].n - pts[i].n);
-    const at = (s: number) => {
-      for (let i = 0; i + 1 < pts.length; i++) {
-        const a = pts[i];
-        const b = pts[i + 1];
-        const l = Math.hypot(b.e - a.e, b.n - a.n) || 1;
-        if (s <= l || i + 2 === pts.length) return { p: { e: a.e + ((b.e - a.e) * s) / l, n: a.n + ((b.n - a.n) * s) / l }, u: { e: (b.e - a.e) / l, n: (b.n - a.n) / l } };
-        s -= l;
-      }
-      return { p: pts[0], u: { e: 1, n: 0 } };
-    };
-    const max = Math.min(26, total - 1);
-    const DS = 0.5;
-    const side: [number[], number[]] = [[], []];
-    for (let s = 0; s <= max; s += DS) {
-      const q = at(s);
-      for (const h of [0, 1]) {
-        const w = (h ? right : left) - r.walk - 0.5;
-        const v: number[] = [];
-        for (let t = 0.4; t < w; t += 0.4) {
-          const x = L({ e: q.p.e + (h ? q.u.n : -q.u.n) * t, n: q.p.n + (h ? -q.u.e : q.u.e) * t });
-          if (x === x) v.push(x);
-        }
-        side[h].push(v.length > 2 ? v.reduce((a, b) => a + b, 0) / v.length : NaN);
-      }
-    }
-    const mean = (a: number[], i0: number, i1: number) => {
-      let s = 0;
-      for (let i = i0; i < i1; i++) s += a[i];
-      return s / (i1 - i0);
-    };
-    let best: { s: number; d: number; k: number } | null = null;
-    for (let d = 5; d <= 9; d += 2)
-      for (let i = 5; i + d + 5 < side[0].length && i * DS < 15; i++) {
-        let k = Infinity;
-        for (const a of side) {
-          const m = mean(a, i, i + d);
-          const b0 = mean(a, i - 4, i - 1);
-          const b1 = mean(a, i + d + 1, i + d + 4);
-          k = Math.min(k, m / Math.max(1, b0, b1));
-        }
-        if (k > 1.13 && (!best || k > best.k)) best = { s: (i + d / 2) * DS, d: d * DS, k };
-      }
-    if (!best) return;
-    const q = at(best.s);
-    // 道の本当の端に合わせる
-    const edge = (sg: number) => {
-      let t = 0.5;
-      while (t < 14 && roadDist(field, { e: q.p.e - q.u.n * sg * t, n: q.p.n + q.u.e * sg * t }) > r.walk + 0.05) t += 0.1;
-      return t;
-    };
-    const el = edge(1);
-    const er = edge(-1);
-    if (el + er < 4 || el > left + 2.5 || er > right + 2.5) return;
-    if (out.some((x) => Math.hypot(x.c.e - q.p.e, x.c.n - q.p.n) < 5)) return;
-    out.push({ c: q.p, u: q.u, left: el, right: er, depth: clamp(best.d, 3, 4) });
-  };
-  for (const r of field.roads) {
-    if (r.width < 4.8) continue;
-    arm(r, r.pts, r.left, r.right);
-    arm(r, r.pts.slice().reverse(), r.right, r.left);
+const dist = (a: EN, b: EN) => Math.hypot(a.e - b.e, a.n - b.n);
+
+/** カーポート: 片持ちの柱 2 本・梁・薄い屋根 */
+function carport(out: StreetPlan, c: EN, y: number, u: EN, outDir: EN, rnd: () => number) {
+  const col = rnd() < 0.6 ? '#c4c5c3' : '#55504b';
+  const sg = rnd() < 0.5 ? 1 : -1;
+  const at = (a: number, b: number): EN => ({ e: c.e + u.e * a + outDir.e * b, n: c.n + u.n * a + outDir.n * b });
+  const add = (p: EN, y0: number, lx: number, ly: number, lz: number, color: string) => out.boxes.push({ c: p, y: y0, u, lx, ly, lz, color, prov: 'assumed', part: 'carport' });
+  for (const b of [-1.5, 1.5]) {
+    add(at(sg * 1.25, b), y - 0.1, 0.12, 2.35, 0.14, col);
+    add(at(0, b), y + 2.22, 2.6, 0.09, 0.08, col);
   }
-  return out;
-}
-
-/** 区画に止まっている車: 写真で、区画の中が舗装と違う明るさ・色になっている所（色も写真から） */
-export interface LotCar {
-  c: EN;
-  dir: EN;
-  /** 0 白 1 銀 2 黒 3 灰 4 紺 5 赤 */
-  tone: number;
-}
-export function parkedCars(p: Photo, rows: StallRow[], max: number): LotCar[] {
-  const out: LotCar[] = [];
-  const patch = (c: EN, u: EN, v: EN, a: number, b: number) => {
-    const s = [0, 0, 0];
-    let n = 0;
-    for (let x = -a; x <= a + 1e-6; x += 0.4)
-      for (let y = -b; y <= b + 1e-6; y += 0.4) {
-        const q = pixelOf(p, { e: c.e + u.e * x + v.e * y, n: c.n + u.n * x + v.n * y });
-        const k = (clamp(Math.floor(q.y), 0, p.height - 1) * p.width + clamp(Math.floor(q.x), 0, p.width - 1)) * 4;
-        for (let m = 0; m < 3; m++) s[m] += p.data[k + m];
-        n++;
-      }
-    return s.map((v2) => v2 / n);
-  };
-  for (const r of rows) {
-    const cells = Array.from({ length: r.count }, (_, i) => {
-      const x = (i + 0.5) * r.width;
-      const c = { e: r.o.e + r.u.e * x + (r.v.e * r.depth) / 2, n: r.o.n + r.u.n * x + (r.v.n * r.depth) / 2 };
-      return { c, rgb: patch(c, r.u, r.v, 0.6, 1.6) };
-    });
-    // 舗装の明るさ: 前後の通路と空いた区画のうち、暗い方から 3 割の所
-    const base = [...[-4.4, 4.4].map((d) => patch({ e: r.o.e + (r.u.e * r.count * r.width) / 2 + r.v.e * (r.depth / 2 + d), n: r.o.n + (r.u.n * r.count * r.width) / 2 + r.v.n * (r.depth / 2 + d) }, r.u, r.v, (r.count * r.width) / 3, 0.8)), ...cells.map((q) => q.rgb)]
-      .map((q) => lum(q[0], q[1], q[2]))
-      .sort((x, y) => x - y);
-    const m = Math.max(60, base[Math.floor(base.length * 0.3)]);
-    cells.forEach(({ c, rgb }, i) => {
-      const [R, G, B] = rgb;
-      const l = lum(R, G, B);
-      const red = R - G > 26;
-      const blue = B - R > 24;
-      if (!red && !blue && l < m * 1.18 && l > m * 0.7) return;
-      const tone = red ? 5 : blue ? 4 : l > m * 1.32 ? 0 : l > m * 1.12 ? 1 : l < m * 0.7 ? 2 : 3;
-      // 前向き・後ろ向きは写真では分からない: 並びの中でおおむねそろえる
-      const back = (i * 7 + r.count) % 5 !== 0;
-      out.push({ c, dir: back ? r.v : { e: -r.v.e, n: -r.v.n }, tone });
-    });
-  }
-  return out.sort((a, b) => Math.hypot(a.c.e, a.c.n) - Math.hypot(b.c.e, b.c.n)).slice(0, max);
-}
-
-export interface LotPlan {
-  ground: GroundMap | null;
-  rows: StallRow[];
-  crossings: Crossing[];
-  cars: LotCar[];
-}
-
-/** 写真（色かぶりを直した後）から、地面の一式を読む。時間がかかるので、段ごとに手を止められる形にする（yield の所で画面の操作を通す） */
-export function* lotSteps(o: { photo: Photo; read: PhotoRead; field: RoadField | null; rings: EN[][]; site: EN[] | null; house: EN[] | null; radius: number; light?: boolean }): Generator<void, LotPlan> {
-  // 建物の形が分かっている範囲（150 m）の内側だけで区画を探す（外では屋根を地面と取り違える）
-  const R = o.radius - 20;
-  const det = openDetail(o.photo, o.field, o.rings, o.radius);
-  yield;
-  const keep = [...(o.site ?? []), ...(o.house ?? [])];
-  const site = o.site && o.site.length > 2 ? o.site : o.house && o.house.length > 2 ? o.house : null;
-  // __NO_townLots: 区画線・横断歩道を写真から読まない
-  const off = (globalThis as { __NO_townLots?: boolean }).__NO_townLots;
-  const rows = (off ? [] : findStalls(o.photo, det, o.field, o.rings, site, R)).filter((r) => !keep.some((q) => inStalls([r], q, 1)));
-  yield;
-  return { ground: groundMap(o.photo, o.read, rows, o.rings, o.radius + 25), rows, crossings: off ? [] : findCrossings(o.photo, o.field, o.radius), cars: parkedCars(o.photo, rows, o.light ? 30 : 90) };
-}
-
-/** 白い線の帯（区画線・横断歩道・停止線）。地形に沿わせて敷く */
-export function lotMarks(rows: StallRow[], crossings: Crossing[]): { a: EN; b: EN; w: number }[] {
-  const out: { a: EN; b: EN; w: number }[] = [];
-  for (const r of rows)
-    for (let i = 0; i <= r.count; i++) {
-      const a = { e: r.o.e + r.u.e * i * r.width, n: r.o.n + r.u.n * i * r.width };
-      out.push({ a, b: { e: a.e + r.v.e * r.depth, n: a.n + r.v.n * r.depth }, w: 0.13 });
-    }
-  for (const c of crossings) {
-    const at = (s: number, t: number): EN => ({ e: c.c.e + c.u.e * s - c.u.n * t, n: c.c.n + c.u.n * s + c.u.e * t });
-    const h = c.depth / 2;
-    const W = c.left + c.right - 0.5;
-    const k = Math.max(3, Math.round((W + 0.45) / 0.9));
-    for (let i = 0; i < k; i++) {
-      const t = -c.right + 0.25 + 0.225 + ((W - 0.45) * i) / (k - 1);
-      out.push({ a: at(-h, t), b: at(h, t), w: 0.45 });
-    }
-    // 停止線: 交差点へ向かう車（左側通行）の車線だけ。横断歩道の 2 m 手前
-    out.push({ a: at(h + 2.2, -0.15), b: at(h + 2.2, -c.right + 0.5), w: 0.42 });
-  }
-  return out;
+  add(at(0, 0), y + 2.31, 2.75, 0.05, 5.0, '#8f979c');
+  for (const e of [-1, 1]) add(at(e * 1.36, 0), y + 2.27, 0.06, 0.13, 5.04, col);
 }

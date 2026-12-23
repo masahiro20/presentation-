@@ -8,8 +8,8 @@
  */
 import * as THREE from 'three';
 import { fetchRoadData, type RoadData } from '../town/gsiRoads';
-import { drawTown, farGround, type TownScene } from '../town/draw';
-import { addLotSteps, planTown, type TownPlan } from '../town/plan';
+import { drawSteps, drawTown, farGround, type TownScene } from '../town/draw';
+import { planSteps, type TownPlan } from '../town/plan';
 import type { EN, Photo, TownBuilding, TownInput, TownRoofKind } from '../town/types';
 import type { StudyScene } from './scene';
 import { clearGroup } from './scene';
@@ -118,6 +118,7 @@ export function townBuildings(list: Neighbor[], root: THREE.Object3D): TownBuild
       height: Math.max(1, bb.max.y - baseY),
       storeys: nb.plateau?.storeys ?? est?.storeys,
       usage: nb.plateau?.usage,
+      label: nb.source === 'gsi' ? nb.label : undefined,
       wallColor: nb.wallColor,
       roofColor: nb.roofColor,
       skip,
@@ -282,14 +283,42 @@ export function setTownShown(scene: StudyScene, on: boolean): void {
 const isLight = () => typeof matchMedia !== 'undefined' && (matchMedia('(pointer: coarse)').matches || matchMedia('(max-width: 820px)').matches);
 const rest = () => new Promise((r) => setTimeout(r, 0));
 
+/**
+ * 画面に見えている地面（地形の三角形の面）の高さ。地形の網は格子を取り直して作るので、格子の補間とは傾きの変わり目で
+ * 数 cm〜数十 cm 違う。敷物・あぜ・白線を格子の高さに置くと、土手の裾で一部だけが地面から突き出て、とがった濃い欠けに見える。
+ * 見た目だけに使い、日照の計算には使わない
+ */
+export function drawnGround(mesh: THREE.Mesh | undefined, fallback: (e: number, n: number) => number): (e: number, n: number) => number {
+  const pos = mesh?.geometry.getAttribute('position');
+  if (!pos || pos.count < 4 || (globalThis as { __NO_townDrawnGround?: boolean }).__NO_townDrawnGround) return fallback;
+  let cols = 1;
+  while (cols < pos.count && pos.getZ(cols) === pos.getZ(0)) cols++;
+  const rows = pos.count / cols;
+  if (cols < 2 || rows < 2 || !Number.isInteger(rows)) return fallback;
+  const [w, z0] = [pos.getX(0), pos.getZ(0)];
+  const dx = (pos.getX(cols - 1) - w) / (cols - 1);
+  const dz = (pos.getZ(pos.count - 1) - z0) / (rows - 1);
+  return (e, n) => {
+    const x = (e - w) / dx;
+    const y = (-n - z0) / dz;
+    if (!(x >= 0 && y >= 0 && x <= cols - 1 && y <= rows - 1)) return fallback(e, n);
+    const i = Math.min(cols - 2, Math.floor(x));
+    const j = Math.min(rows - 2, Math.floor(y));
+    const [s, t] = [x - i, y - j];
+    const a = j * cols + i;
+    const [b, c] = [pos.getY(a + 1), pos.getY(a + cols)];
+    // 三角形は buildTerrainMesh と同じ割り方（右上と左下を結ぶ）
+    return s + t <= 1 ? pos.getY(a) + (b - pos.getY(a)) * s + (c - pos.getY(a)) * t : pos.getY(a + cols + 1) * (s + t - 1) + b * (1 - t) + c * (1 - s);
+  };
+}
+
 export function townInput(scene: StudyScene, src: TownSource, roads: RoadData, photo: Photo | null, light = false): TownInput {
-  return { radius: TOWN_RADIUS, buildings: townBuildings(src.neighbors, scene.groups.neighbors), roads: roads.roads, edges: roads.edges, photo, site: src.site, house: src.house, groundY: src.groundY, light };
+  return { radius: TOWN_RADIUS, buildings: townBuildings(src.neighbors, scene.groups.neighbors), roads: roads.roads, edges: roads.edges, water: roads.water, spots: roads.spots, photo, site: src.site, house: src.house, groundY: drawnGround(terrainMesh(scene), src.groundY), light };
 }
 
 /** 割り付けから形を作り、groups.town に置いて出す */
-export function attachTown(scene: StudyScene, plan: TownPlan, input: TownInput): TownScene {
+export function attachTown(scene: StudyScene, plan: TownPlan, input: TownInput, town: TownScene = drawTown(plan, input)): TownScene {
   const c = ctl(scene)!;
-  const town = drawTown(plan, input);
   const terrain = terrainMesh(scene);
   // 太陽の向きは、画面の太陽と同じものを見る
   town.guard.uSun.value = scene.sunDir;
@@ -324,23 +353,34 @@ async function build(scene: StudyScene, c: TownState, run: number): Promise<void
     const t0 = performance.now();
     const input = townInput(scene, src, roads, readAerial(), isLight());
     const t1 = performance.now();
-    const plan = planTown(input, false);
+    // 割り付けと描画で 1〜2 秒かかる。続けて行うと画面が固まるので、約 20 ms ごとに操作と描画を通す
+    let maxStep = 0;
+    const paced = async <T>(g: Generator<void, T>): Promise<T | null> => {
+      let from = performance.now();
+      for (;;) {
+        const r = g.next();
+        const ms = performance.now() - from;
+        maxStep = Math.max(maxStep, ms);
+        if (r.done) return r.value;
+        if (ms < 20) continue;
+        await rest();
+        if (c.run !== run) return null;
+        from = performance.now();
+      }
+    };
+    const plan = await paced(planSteps(input));
+    if (!plan) return;
     const t2 = performance.now();
-    // 割り付け・地面の読み取り・描画の間で、画面の操作を 1 回ずつ通す
-    let lotsMs = 0;
-    const steps = addLotSteps(plan, input);
-    for (let done = false; !done; ) {
-      await rest();
-      if (c.run !== run) return;
-      const tl = performance.now();
-      done = !!steps.next().done;
-      lotsMs = Math.max(lotsMs, Math.round(performance.now() - tl));
-    }
     await rest();
     if (c.run !== run) return;
+    const town = await paced(drawSteps(plan, input));
+    if (!town) return;
+    await rest();
+    if (c.run !== run) return town.dispose();
     const t3 = performance.now();
-    const town = attachTown(scene, plan, input);
-    scene.userData.townStats = { ...town.stats, ...plan.summary, readMs: Math.round(t1 - t0), planMs: Math.round(t2 - t1), lotsMs, drawMs: Math.round(performance.now() - t3) };
+    attachTown(scene, plan, input, town);
+    const t4 = performance.now();
+    scene.userData.townStats = { ...town.stats, ...plan.summary, readMs: Math.round(t1 - t0), planMs: Math.round(t2 - t1), drawMs: Math.round(t4 - t2), longestMs: Math.round(Math.max(maxStep, t4 - t3)) };
   } catch (e) {
     console.warn('想定の街並みを作れませんでした', e);
   } finally {

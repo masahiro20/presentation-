@@ -214,3 +214,11 @@ export function coverRects(ringIn: EN[], maxRects = 4, minCover = 0.93): Rect[] 
   }
   return out.length && got >= total * minCover && got <= total * 1.12 ? out : null;
 }
+
+/** 段に分けた計算（generator）を、最後まで続けて行う */
+export function drain<T>(g: Generator<void, T>): T {
+  for (;;) {
+    const r = g.next();
+    if (r.done) return r.value;
+  }
+}

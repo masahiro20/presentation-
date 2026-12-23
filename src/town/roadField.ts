@@ -6,7 +6,7 @@
  * 結果は「道の端までの距離」（道路の中が正）の格子。描く側は、この距離だけで舗装・側溝・歩道・外側線を地形の上に
  * 塗り分ける（別の板を敷かないので、坂でも浮かない・ちらつかない）。
  */
-import { clamp, segDist } from './geom';
+import { clamp, drain, segDist } from './geom';
 import type { EN, TownRoad } from './types';
 
 export interface RoadLine {
@@ -101,7 +101,12 @@ export function findJunctions(roads: { pts: EN[] }[]): EN[] {
   return [...m.values()].filter((v) => v.n >= 3).map((v) => v.p);
 }
 
-export function buildRoadField(roadsIn: TownRoad[], edges: EN[][], half: number, cell = 0.25): RoadField {
+export function buildRoadField(...a: Parameters<typeof fieldSteps>): RoadField {
+  return drain(fieldSteps(...a));
+}
+
+/** 段に分けて作る（画面では yield の所で操作と描画を通す） */
+export function* fieldSteps(roadsIn: TownRoad[], edges: EN[][], half: number, cell = 0.25): Generator<void, RoadField> {
   const n = Math.round((half * 2) / cell);
   const N = n * n;
   const dist = new Float32Array(N).fill(-FIELD_RANGE);
@@ -158,11 +163,13 @@ export function buildRoadField(roadsIn: TownRoad[], edges: EN[][], half: number,
     }
   };
 
+  yield;
   // 1. 中心線のまわり（道路になりうる範囲）と、縁の無い道の距離
   const near = new Float32Array(N).fill(Infinity);
   const can = new Uint8Array(N);
   const seedPx: number[] = [];
-  for (const r of roads) {
+  for (const [ri, r] of roads.entries()) {
+    if (ri % 12 === 11) yield;
     const cap = r.measured ? Math.max(r.left, r.right) * 1.45 + 1.2 : r.width / 2;
     for (let i = 0; i + 1 < r.pts.length; i++)
       band(r.pts[i], r.pts[i + 1], Math.max(cap, r.width / 2) + 3, (k, d) => {
@@ -178,17 +185,20 @@ export function buildRoadField(roadsIn: TownRoad[], edges: EN[][], half: number,
         } else dist[k] = Math.max(dist[k], r.width / 2 - d);
       });
   }
+  yield;
   // 2. 道路縁までの距離と、縁の線の画素（塗り広げを止める壁）
   const ed = new Float32Array(N).fill(FIELD_RANGE);
   const seg = new Int32Array(N).fill(-1);
-  segs.forEach((s, si) =>
+  for (const [si, s] of segs.entries()) {
+    if (si % 150 === 149) yield;
     band(s[0], s[1], FIELD_RANGE, (k, d) => {
       if (d < ed[k]) {
         ed[k] = d;
         seg[k] = si;
       }
-    }),
-  );
+    });
+  }
+  yield;
   const wall = cell * 0.72;
   // 3. 中心線から、縁の線に当たるまで塗り広げる
   const road = new Uint8Array(N);
@@ -212,9 +222,11 @@ export function buildRoadField(roadsIn: TownRoad[], edges: EN[][], half: number,
     if (k >= n) visit(k - n);
     if (k < N - n) visit(k + n);
   }
+  yield;
   // 4. 距離に符号を付ける。縁の線の上の画素は、近くの道路の画素と線の同じ側かどうかで決める
   const side = (s: [EN, EN], e: number, nn: number) => (s[1].e - s[0].e) * (nn - s[0].n) - (s[1].n - s[0].n) * (e - s[0].e);
-  for (let j = 0; j < n; j++)
+  for (let j = 0; j < n; j++) {
+    if (j % 200 === 199) yield;
     for (let i = 0; i < n; i++) {
       const k = j * n + i;
       let inRoad = road[k] === 1;
@@ -234,6 +246,8 @@ export function buildRoadField(roadsIn: TownRoad[], edges: EN[][], half: number,
       if (inRoad) dist[k] = Math.max(dist[k], Math.min(ed[k], FIELD_RANGE));
       else if (dist[k] < 0) dist[k] = Math.max(dist[k], -Math.min(ed[k], FIELD_RANGE));
     }
+  }
+  yield;
   // 5. 交差点の中には白線を引かない
   const junctions = findJunctions(roads).filter((p) => Math.abs(p.e) < half && Math.abs(p.n) < half);
   for (const c of junctions) {

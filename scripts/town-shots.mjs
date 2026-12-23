@@ -3,17 +3,16 @@
 //   node scripts/town-shots.mjs fetch <data.json>            公開データを取って 1 つの JSON に保存（以後は通信しない）
 //   node scripts/town-shots.mjs shoot <data.json> <outDir>   撮る（SHOTS=eye-noon,… で絞る・TOWN=off で想定の街並みを切る）
 //   node scripts/town-shots.mjs probe <data.json> <outDir>   影の点検: 日なたと影の画面の明るさ・計算した影と画面の影の一致（TIMES=noon,… で絞る）
-// 場所は、お客様と関係のない公開の場所: 名鉄 左京山駅の北東 約 500 m（名古屋市緑区。PLATEAU は箱形〈LOD1〉だけの住宅地）。PIN=緯度,経度 でほかの場所
+// 場所は PLACE=<鍵> で選ぶ（town-places.mjs。どれもお客様と関係のない公開の場所。無指定は第 1 段階の左京山駅の北東）
+// PLACE を , で並べると、data.json と outDir を「場所ごとのフォルダ」として続けて行う（<data.json>/<鍵>.json・<outDir>/<鍵>/）
+// NOROADS=1 で道の線、NOPHOTO=1 で航空写真を取れなかったときの見え方を撮る
 import { chromium } from 'playwright-core';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { PLACES } from './town-places.mjs';
 
 const [mode, dataPath, outDir] = process.argv.slice(2);
 const base = process.env.BASE ?? 'http://localhost:8831';
-const [LAT, LON] = (process.env.PIN ?? '35.07793,136.95936').split(',').map(Number);
-const PIN = { lat: LAT, lon: LON };
-/** 仮の敷地（ピンからの東・北 m） */
-const SITE = [[-7.6, 8.2], [4.6, 11.2], [8.6, -7.8], [-3.6, -11]];
-const HEADING = 344;
+const placeKeys = (process.env.PLACE ?? 'sakyoyama').split(',');
 /** 春分の昼・冬至の朝・春分の夕・冬至の昼・夏至の昼・冬至の日の入り前 */
 const TIMES = { noon: [3, 20, 12], morning: [12, 22, 8.5], evening: [3, 20, 16.75], winter: [12, 22, 12], summer: [6, 21, 12], dusk: [12, 22, 16.2] };
 
@@ -26,7 +25,14 @@ let failed = 0;
 page.on('pageerror', (e) => { failed++; console.log('[pageerror]', e.message); });
 page.on('console', (m) => { if (/error|warn/.test(m.type()) && !/404|CERT|ERR_|GPU stall|GL Driver/.test(m.text())) console.log(`[${m.type()}]`, m.text().slice(0, 400)); });
 
-if (mode === 'fetch') {
+const many = placeKeys.length > 1 || !dataPath.endsWith('.json');
+const dataOf = (key) => (many ? `${dataPath}/${key}.json` : dataPath);
+const outOf = (dir, key) => (many ? `${dir}/${key}` : dir);
+let body = '';
+
+if (mode === 'fetch') for (const key of placeKeys) {
+  const PLACE = PLACES[key];
+  const PIN = { lat: PLACE.lat, lon: PLACE.lon };
   await page.goto(`${base}/sun.html`, { waitUntil: 'domcontentloaded', timeout: 180000 });
   await page.waitForFunction(() => window.__ready === true, null, { timeout: 180000 });
   await page.locator('input.coord-latlon').fill(`${PIN.lat}, ${PIN.lon}`);
@@ -39,44 +45,46 @@ if (mode === 'fetch') {
   await page.getByRole('button', { name: /サンプル/ }).first().click();
   await page.waitForFunction(() => window.study?.model, null, { timeout: 120000 });
   await page.waitForTimeout(1500);
-  const json = await page.evaluate(async ({ PIN, SITE, HEADING }) => {
+  const json = await page.evaluate(async ({ PIN, P }) => {
     const st = window.study;
     st.name = '街並みの確認用';
     st.customer = '';
-    st.frame.address = '確認の場所';
+    st.frame.address = P.name;
     const mLat = 111132.9, mLon = 111319.5 * Math.cos((PIN.lat * Math.PI) / 180);
-    st.sitePolygon = SITE.map(([e, n]) => ({ lat: PIN.lat + n / mLat, lon: PIN.lon + e / mLon }));
-    st.placement.headingDeg = HEADING;
-    st.placement.offsetE = 0.5;
-    st.placement.offsetN = 1.5;
+    st.sitePolygon = P.site.map(([e, n]) => ({ lat: PIN.lat + n / mLat, lon: PIN.lon + e / mLon }));
+    st.placement.headingDeg = P.heading;
+    st.placement.offsetE = P.offset[0];
+    st.placement.offsetN = P.offset[1];
     const m = await import('/src/sunstudy/project.ts');
     return JSON.stringify(m.serializeProject());
-  }, { PIN, SITE, HEADING });
-  writeFileSync(dataPath, json);
-  console.log('saved', (json.length / 1e6).toFixed(1), 'MB');
+  }, { PIN, P: PLACE });
+  writeFileSync(dataOf(key), json);
+  console.log('saved', key, (json.length / 1e6).toFixed(1), 'MB');
 } else {
-  mkdirSync(outDir, { recursive: true });
-  const body = readFileSync(dataPath, 'utf8');
   await page.route('**/__town.json', (r) => r.fulfill({ contentType: 'application/json', body }));
-  if (mode === 'probe') await probe(outDir);
-  if (mode !== 'probe' || process.env.SHOTS) await shoot(outDir, process.env.SHOTS);
-  // LIVE=<ファイル>: 見ながら直すとき。ファイルに「出力先 カットの並び」を書くと、読み込み直して撮り足す（LIVE_MIN 分まで。quit で終わる）
+  if (process.env.NOROADS) await page.route('**/optimal_bvmap-v1/**', (r) => r.abort());
+  for (const key of placeKeys) {
+    if (mode === 'probe') await probe(outDir, key);
+    if (mode !== 'probe' || process.env.SHOTS) await shoot(outDir, key, process.env.SHOTS);
+  }
+  // LIVE=<ファイル>: 見ながら直すとき。ファイルに「出力先 カットの並び on|off 場所の並び」を書くと、読み込み直して撮り足す（LIVE_MIN 分まで。quit で終わる）
   const until = Date.now() + Number(process.env.LIVE_MIN ?? 12) * 60000;
   while (process.env.LIVE && Date.now() < until) {
     await new Promise((r) => setTimeout(r, 1000));
     if (!existsSync(process.env.LIVE)) continue;
-    const [dir, shots, off] = readFileSync(process.env.LIVE, 'utf8').trim().split(/\s+/);
+    const [dir, shots, off, keys] = readFileSync(process.env.LIVE, 'utf8').trim().split(/\s+/);
     rmSync(process.env.LIVE);
     if (dir === 'quit') break;
-    mkdirSync(dir, { recursive: true });
-    await (/^probe/.test(shots) ? probe(dir, shots === 'probe-bare') : shoot(dir, shots, off === 'off')).catch((e) => console.log('[error]', e.message));
+    for (const key of (keys ?? placeKeys.join(',')).split(',')) await (/^probe/.test(shots) ? probe(dir, key, shots === 'probe-bare') : shoot(dir, key, shots, off === 'off')).catch((e) => console.log('[error]', e.message));
     writeFileSync(`${dir}/done`, '');
   }
 }
 await browser.close();
 process.exit(failed ? 1 : 0);
 
-async function open() {
+async function open(key) {
+  body = readFileSync(dataOf(key), 'utf8');
+  if (process.env.NOPHOTO) { const j = JSON.parse(body); j.env.aerial = null; body = JSON.stringify(j); }
   await page.goto("about:blank");
   await page.goto(`${base}/sun.html?project=${encodeURIComponent(base + '/__town.json')}#sim`, { waitUntil: 'domcontentloaded', timeout: 180000 });
   await page.waitForFunction(() => window.__ready === true, null, { timeout: 180000 });
@@ -86,14 +94,19 @@ async function open() {
   await page.waitForFunction(() => !window.__studyScene.userData.townPending, null, { timeout: 120000 });
 }
 
-async function shoot(outDir, shots, off = process.env.TOWN === 'off') {
-  await open();
+async function shoot(dir, key, shots, off = process.env.TOWN === 'off') {
+  const PLACE = PLACES[key];
+  const outDir = outOf(dir, key);
+  mkdirSync(outDir, { recursive: true });
+  await open(key);
   if (process.env.UI) await page.screenshot({ path: `${outDir}/ui.png` });
   const views = {
     // 人の目の高さ: 前の道の、少し離れた所から敷地の方を見る
-    eye: { pos: [40, 1.6, 2.6], target: [4, 3.0, 3], fov: 52 },
+    eye: { pos: [PLACE.eye.from[0], 1.6, -PLACE.eye.from[1]], target: [PLACE.eye.to[0], 3.0, -PLACE.eye.to[1]], fov: PLACE.eye.fov },
     // 人の目の高さ: 道の先を見通す
-    street: { pos: [-17, 1.6, 19.6], target: [40, 2.4, 3.5], fov: 55 },
+    street: { pos: [PLACE.street.from[0], 1.6, -PLACE.street.from[1]], target: [PLACE.street.to[0], 2.4, -PLACE.street.to[1]], fov: PLACE.street.fov },
+    // 人の目の高さ: 家の前を近くから
+    yard: { pos: [PLACE.yard.from[0], 1.6, -PLACE.yard.from[1]], target: [PLACE.yard.to[0], 2.2, -PLACE.yard.to[1]], fov: PLACE.yard.fov },
     oblique: { pos: [38, 26, 44], target: [2, 1, -2], fov: 45 },
     bird: { pos: [70, 95, 120], target: [0, 0, -8], fov: 42 },
     top: { pos: [0, 190, 0.01], target: [0, 0, 0], fov: 40 },
@@ -124,7 +137,7 @@ async function shoot(outDir, shots, off = process.env.TOWN === 'off') {
       return { url, n, town: s.userData.townStats };
     }, { v: views[v], t: TIMES[t], W, H, off });
     writeFileSync(`${outDir}/${name}.jpg`, Buffer.from(r.url.split(',')[1], 'base64'));
-    console.log(name, JSON.stringify(r.n), r.town ? JSON.stringify(r.town) : '');
+    console.log(key, name, JSON.stringify(r.n), r.town ? JSON.stringify(r.town) : '');
   }
 }
 
@@ -133,8 +146,10 @@ async function shoot(outDir, shots, off = process.env.TOWN === 'off') {
  * 1. 日なたと影の画面の明るさ（0..255）と比
  * 2. 地面の点ごとに、解析と同じ計算（isShadedStudy）と、画面の影が合うか
  */
-async function probe(outDir, bareArg = !!process.env.BARE) {
-  await open();
+async function probe(dir, key, bareArg = !!process.env.BARE) {
+  const outDir = outOf(dir, key);
+  mkdirSync(outDir, { recursive: true });
+  await open(key);
   const out = {};
   // BARE=1: 想定の部品（軒・塀・車など）を隠し、実測の形の影だけで合わせる
   const bare = bareArg;
@@ -220,7 +235,7 @@ async function probe(outDir, bareArg = !!process.env.BARE) {
     writeFileSync(`${outDir}/probe${bare ? '-bare' : ''}-${t}.jpg`, Buffer.from(r.url.split(',')[1], 'base64'));
     delete r.url;
     out[t] = r;
-    console.log(bare ? 'probe-bare' : 'probe', t, JSON.stringify(r));
+    console.log(key, bare ? 'probe-bare' : 'probe', t, JSON.stringify(r));
   }
   writeFileSync(`${outDir}/probe${bare ? '-bare' : ''}.json`, JSON.stringify(out, null, 1));
 }

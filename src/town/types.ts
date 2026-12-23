@@ -48,6 +48,8 @@ export interface TownBuilding {
   solid?: { roof: Float32Array; wall: Float32Array };
   storeys?: number;
   usage?: string;
+  /** 国土地理院の種別（普通建物・堅ろう建物・高層建物・無壁舎） */
+  label?: string;
   /** 利用者が現況写真から入れた色 */
   wallColor?: string;
   roofColor?: string;
@@ -62,6 +64,15 @@ export interface TownRoad {
   pts: EN[];
   /** 幅員区分の代表値 (m)。道路縁の線があれば、そちらで測り直す */
   width: number;
+  /** 歩行者だけの道（徒歩道・石段・庭園の道）: 白線・電柱を付けない */
+  foot?: boolean;
+}
+
+/** 地図の記号・注記から分かる、その場所の使われ方（実測。名前は持たない） */
+export type SpotKind = 'paddy' | 'field' | 'orchard' | 'wild' | 'school' | 'temple' | 'public';
+export interface MapSpot {
+  p: EN;
+  kind: SpotKind;
 }
 
 export interface TownInput {
@@ -71,6 +82,10 @@ export interface TownInput {
   roads: TownRoad[];
   /** 道路縁（国土地理院 RdEdg） */
   edges: EN[][];
+  /** 水面（国土地理院 WA） */
+  water?: EN[][];
+  /** 地図記号（田・畑・学校・寺社など） */
+  spots?: MapSpot[];
   photo: Photo | null;
   /** 敷地の輪郭 */
   site: EN[] | null;

@@ -55193,6 +55193,8 @@ function emitSectionPoche(mb, model, clip) {
 */
 var currentOcc = null;
 var currentPlan = null;
+/** 後から届くラウンジチェアの置き場所の印（内観のカットで、肘掛けだけが画面の縁にのぞく絵を避ける） */
+var CHAIR_KEY = "f.lateChair";
 var currentModels = [];
 var currentRoomId = "";
 /**
@@ -56489,7 +56491,8 @@ function emitItemBody(it, env) {
 				minZ: p.z - .4,
 				maxZ: p.z + .4,
 				maxY: p.y + .8,
-				baseY: p.y
+				baseY: p.y,
+				key: CHAIR_KEY
 			});
 			break;
 		}
@@ -56535,7 +56538,7 @@ function emitItemBody(it, env) {
 			washstand(fr, it.w ?? .77, it.washStyle ?? "unit", it.washStyle == null && wetLook() ? {
 				span: backWallSpan(it, env, 840, 1440),
 				glassAt: (u) => windowBehind(it, env, u)
-			} : void 0);
+			} : void 0, (y, top) => mirrorTop(it, env, it.w ?? .77, y, top));
 			break;
 		case "washer":
 			fr.box("f.white", 0, 0, .6, .6, 0, .9);
@@ -56744,24 +56747,52 @@ function backWallSpan(it, env, y0Mm, y1Mm, far = 3e3, reach = Infinity) {
 */
 function windowBehind(it, env, u) {
 	if (off("MIRROR_ON_WINDOW") || !env.openings || !env.walls) return false;
+	return env.openings.some((o) => {
+		if (o.kind !== "window" || o.sill > 1200 || o.sill + o.height < 1500) return false;
+		const at = alongBack(it, env, o);
+		return !!at && at.u0 < u && at.u1 > u;
+	});
+}
+/** 開口が家具の背の壁にあるとき、基準点から左右どこからどこまでか（m）。背の壁に無ければ null */
+function alongBack(it, env, o) {
+	const w = env.walls?.find((x) => x.id === o.wallId);
+	if (!w) return null;
 	const r = it.rot / DEG;
 	const ax = Math.cos(r);
 	const ay = Math.sin(r);
-	return env.openings.some((o) => {
-		if (o.kind !== "window" || o.sill > 1200 || o.sill + o.height < 1500) return false;
-		const w = env.walls.find((x) => x.id === o.wallId);
-		if (!w) return false;
-		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
-		const at = [o.t0, o.t1].map((t) => {
-			const qx = w.a.x + (w.b.x - w.a.x) / L * t - it.x;
-			const qy = w.a.y + (w.b.y - w.a.y) / L * t - it.y;
-			return {
-				u: qx * ax + qy * ay,
-				v: -qx * ay + qy * ax
-			};
-		});
-		return at.every((q) => q.v > -400 && q.v < 120) && Math.min(at[0].u, at[1].u) < u * 1e3 && Math.max(at[0].u, at[1].u) > u * 1e3;
+	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+	const at = [o.t0, o.t1].map((t) => {
+		const qx = w.a.x + (w.b.x - w.a.x) / L * t - it.x;
+		const qy = w.a.y + (w.b.y - w.a.y) / L * t - it.y;
+		return {
+			u: (qx * ax + qy * ay) * MM$1,
+			v: -qx * ay + qy * ax
+		};
 	});
+	if (!at.every((q) => q.v > -400 && q.v < 120)) return null;
+	return {
+		u0: Math.min(at[0].u, at[1].u),
+		u1: Math.max(at[0].u, at[1].u)
+	};
+}
+/**
+* 壁いっぱいの鏡の上端の高さ（m）。背の窓が鏡に掛かるときは、窓の下に収める（間の照明の帯の分も空ける）。
+* 窓は 3D に出来上がる高さで見る（高窓は上端を天井にそろえる）。鏡と照明の間の 2cm から窓の外の空がのぞき、ちらついて見えていた。
+* 腰高の低い窓（鏡の高さが 40cm 取れない）はそのまま。__NO_MIRROR_UNDER_WINDOW で切る
+*/
+function mirrorTop(it, env, w, y, top) {
+	if (off("MIRROR_UNDER_WINDOW") || !env.openings || !env.walls || !env.floor) return top;
+	const spec = furnitureLighting.spec ?? BUILDER_SPECS[0];
+	let t = top;
+	for (const o of env.openings) {
+		if (o.kind !== "window") continue;
+		const at = alongBack(it, env, o);
+		if (!at || at.u1 < -w / 2 + .02 || at.u0 > w / 2 - .02) continue;
+		const eff = effectiveOpening(o, env.floor.ceilingHeight, spec);
+		const sill = eff.sill * MM$1;
+		if (sill + eff.height * .001 > y && sill - .06 < t && sill - .06 >= y + .4) t = sill - .06;
+	}
+	return t;
 }
 /** 四角い鏡。壁から 45 持ち出す（器具の位置が壁の面より少し奥に読めた家で、鏡が壁に埋もれて「鏡の無い洗面」になっていた） */
 function mirrorPlate(fr, w, y, h) {
@@ -56772,7 +56803,7 @@ function mirrorPlate(fr, w, y, h) {
 	fr.box("f.handle", 0, 0, w - .02, .036, y + .01, h - .02);
 	fr.box("f.mirror", 0, .035, w, .01, y, h);
 }
-function washstand(fr, w, style, real) {
+function washstand(fr, w, style, real, topOf = (_, top) => top) {
 	if (real) {
 		const d = .5;
 		fr.box("f.wood", 0, 0, w, d, .8, .04);
@@ -56808,8 +56839,9 @@ function washstand(fr, w, style, real) {
 			fr.cyl("f.handle", bu, off("MIRROR_PROUD") ? .03 : .06, .012, 1, .16, 10);
 			fr.box("f.handle", bu, .1, .02, .18, 1.15, .02);
 		}
-		mirrorPlate(fr, w, 1.05, .8);
-		fr.box("f.white", 0, .03, w, .04, 1.87, .03);
+		const top = topOf(1.05, 1.85);
+		mirrorPlate(fr, w, 1.05, top - 1.05);
+		fr.box("f.white", 0, .03, w, .04, top + .02, .03);
 		fr.box("f.fabric2", -w / 2 + .25, .1, .3, .2, .41, .08);
 		fr.cyl("f.white", w / 2 - .2, .2, .06, .85, .1, 16);
 		return;
@@ -56817,7 +56849,7 @@ function washstand(fr, w, style, real) {
 	fr.box("f.cabinet", 0, 0, w - .02, .5, 0, .78);
 	fr.box("f.counter", 0, 0, w, .52, .78, .05);
 	fr.box("f.white", 0, .1, Math.min(.45, w - .2), .32, .8, .06);
-	mirrorPlate(fr, w - .05, 1.05, .85);
+	mirrorPlate(fr, w - .05, 1.05, topOf(1.05, 1.9) - 1.05);
 	fr.box("f.chrome", 0, .05, .03, .12, .83, .15);
 	if (w >= 1.2) fr.box("f.joint", 0, .497, .004, .012, .1, .6);
 }

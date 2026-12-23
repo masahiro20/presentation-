@@ -252,6 +252,7 @@ export async function exportRoomPanoramas(ctx: StepCtx, shots: Shot[], face = 10
       if (pm.signal.aborted) break;
       pm.set(i / pts.length, `${pts[i].title}（${i + 1}/${pts.length}）`);
       await new Promise((r) => setTimeout(r, 30));
+      await v.assetsReady();
       images.push({ title: pts[i].title, canvas: shootPano(ctx, pts[i], face) });
     }
   } finally {
@@ -270,6 +271,7 @@ export async function exportPanoramaHere(ctx: StepCtx, face = 1024) {
   const pm = progressModal('360° ビューを作っています', false);
   try {
     await new Promise((r) => setTimeout(r, 30));
+    await v.assetsReady();
     const canvas = shootPano(ctx, { pos: view.pos.clone(), heading }, face);
     openPreview([{ title: 'この位置', canvas }]);
   } finally {

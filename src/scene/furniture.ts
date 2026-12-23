@@ -4,13 +4,14 @@
  */
 import * as THREE from 'three';
 import { openCourtyards } from '../core/courtyard';
-import { excludedFromFloorArea, roomFloorOffsetMm, type BuildingModel, type BuiltinVariant, type Floor, type Room, type FurnitureItem, type FurnitureKind, type Wall, type Vec2 } from '../core/types';
+import { excludedFromFloorArea, roomFloorOffsetMm, type BuildingModel, type BuiltinVariant, type Floor, type Room, type FurnitureItem, type FurnitureKind, type Opening, type Wall, type Vec2 } from '../core/types';
 import { mergeIntervals, pointInPolygon, subtractIntervals } from '../core/geometry';
 import { isSpecialRoomName } from '../parser/labels';
 import { largestInnerRect, rectsMinus, type Rect } from '../core/rects';
 import { faultsOk, furnitureFaults, isElevatorRoom, itemFaults, FIT_SKIP, type FurnitureFault } from '../core/furnitureFit';
 import { MeshBuilder, topClip, type ClipPlane, type CushionShape, V } from './meshBuilder';
 import { MM } from './building';
+import { BUILDER_SPECS, effectiveOpening, type BuilderSpec } from '../styles/spec';
 
 export type Side = 'n' | 's' | 'e' | 'w';
 type V3 = THREE.Vector3;
@@ -67,6 +68,8 @@ export interface ModelPlacement {
   /** 'top' = 上端を pos に合わせる（天井から吊るペンダント）。既定は底面 */
   anchor?: 'top' | 'bottom';
 }
+/** 後から届くラウンジチェアの置き場所の印（内観のカットで、肘掛けだけが画面の縁にのぞく絵を避ける） */
+export const CHAIR_KEY = 'f.lateChair';
 let currentModels: ModelPlacement[] = [];
 let currentRoomId = '';
 /**
@@ -1049,7 +1052,7 @@ function emitItemBody(it: FurnitureItem, env: ItemEnv) {
       const p = fr.point(0, 0, 0);
       currentModels.push({ id: 'modern_arm_chair_01', pos: p, rotY: Math.atan2(fr.inward.x, fr.inward.z), height: 0.82 });
       if (currentPlan) currentPlan.push({ key: 'f.fabric', shape: 'box', cx: p.x, cz: p.z, w: 0.75, d: 0.8, ax: fr.along.x, az: fr.along.z, r: 0, top: 0.8, roomId });
-      if (currentOcc) currentOcc.push({ minX: p.x - 0.4, maxX: p.x + 0.4, minZ: p.z - 0.4, maxZ: p.z + 0.4, maxY: p.y + 0.8, baseY: p.y });
+      if (currentOcc) currentOcc.push({ minX: p.x - 0.4, maxX: p.x + 0.4, minZ: p.z - 0.4, maxZ: p.z + 0.4, maxY: p.y + 0.8, baseY: p.y, key: CHAIR_KEY });
       break;
     }
     case 'bed':
@@ -1093,7 +1096,7 @@ function emitItemBody(it: FurnitureItem, env: ItemEnv) {
       break;
     case 'washstand':
       // 作りを選んでいない洗面は、御社の建った家の造作カウンター（選んだ「ユニット」「造作」はそのまま）
-      washstand(fr, it.w ?? 0.77, it.washStyle ?? 'unit', it.washStyle == null && wetLook() ? { span: backWallSpan(it, env, 840, 1440), glassAt: (u) => windowBehind(it, env, u) } : undefined);
+      washstand(fr, it.w ?? 0.77, it.washStyle ?? 'unit', it.washStyle == null && wetLook() ? { span: backWallSpan(it, env, 840, 1440), glassAt: (u) => windowBehind(it, env, u) } : undefined, (y, top) => mirrorTop(it, env, it.w ?? 0.77, y, top));
       break;
     case 'washer':
       fr.box('f.white', 0, 0, 0.6, 0.6, 0, 0.9);
@@ -1306,21 +1309,49 @@ function backWallSpan(it: FurnitureItem, env: ItemEnv, y0Mm: number, y1Mm: numbe
  */
 function windowBehind(it: FurnitureItem, env: ItemEnv, u: number): boolean {
   if (off('MIRROR_ON_WINDOW') || !env.openings || !env.walls) return false;
+  return env.openings.some((o) => {
+    if (o.kind !== 'window' || o.sill > 1200 || o.sill + o.height < 1500) return false;
+    const at = alongBack(it, env, o);
+    return !!at && at.u0 < u && at.u1 > u;
+  });
+}
+
+/** 開口が家具の背の壁にあるとき、基準点から左右どこからどこまでか（m）。背の壁に無ければ null */
+function alongBack(it: FurnitureItem, env: ItemEnv, o: Opening): { u0: number; u1: number } | null {
+  const w = env.walls?.find((x) => x.id === o.wallId);
+  if (!w) return null;
   const r = it.rot / DEG;
   const ax = Math.cos(r);
   const ay = Math.sin(r);
-  return env.openings.some((o) => {
-    if (o.kind !== 'window' || o.sill > 1200 || o.sill + o.height < 1500) return false;
-    const w = env.walls!.find((x) => x.id === o.wallId);
-    if (!w) return false;
-    const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
-    const at = [o.t0, o.t1].map((t) => {
-      const qx = w.a.x + ((w.b.x - w.a.x) / L) * t - it.x;
-      const qy = w.a.y + ((w.b.y - w.a.y) / L) * t - it.y;
-      return { u: qx * ax + qy * ay, v: -qx * ay + qy * ax };
-    });
-    return at.every((q) => q.v > -400 && q.v < 120) && Math.min(at[0].u, at[1].u) < u * 1000 && Math.max(at[0].u, at[1].u) > u * 1000;
+  const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+  const at = [o.t0, o.t1].map((t) => {
+    const qx = w.a.x + ((w.b.x - w.a.x) / L) * t - it.x;
+    const qy = w.a.y + ((w.b.y - w.a.y) / L) * t - it.y;
+    return { u: (qx * ax + qy * ay) * MM, v: -qx * ay + qy * ax };
   });
+  if (!at.every((q) => q.v > -400 && q.v < 120)) return null;
+  return { u0: Math.min(at[0].u, at[1].u), u1: Math.max(at[0].u, at[1].u) };
+}
+
+/**
+ * 壁いっぱいの鏡の上端の高さ（m）。背の窓が鏡に掛かるときは、窓の下に収める（間の照明の帯の分も空ける）。
+ * 窓は 3D に出来上がる高さで見る（高窓は上端を天井にそろえる）。鏡と照明の間の 2cm から窓の外の空がのぞき、ちらついて見えていた。
+ * 腰高の低い窓（鏡の高さが 40cm 取れない）はそのまま。__NO_MIRROR_UNDER_WINDOW で切る
+ */
+function mirrorTop(it: FurnitureItem, env: ItemEnv, w: number, y: number, top: number): number {
+  if (off('MIRROR_UNDER_WINDOW') || !env.openings || !env.walls || !env.floor) return top;
+  const spec = furnitureLighting.spec ?? BUILDER_SPECS[0];
+  let t = top;
+  for (const o of env.openings) {
+    if (o.kind !== 'window') continue;
+    const at = alongBack(it, env, o);
+    if (!at || at.u1 < -w / 2 + 0.02 || at.u0 > w / 2 - 0.02) continue;
+    const eff = effectiveOpening(o, env.floor.ceilingHeight, spec);
+    const sill = eff.sill * MM;
+    // 照明の帯（下端 = 鏡の上 2cm・厚み 3cm）まで窓の下に
+    if (sill + eff.height * MM > y && sill - 0.06 < t && sill - 0.06 >= y + 0.4) t = sill - 0.06;
+  }
+  return t;
 }
 
 /** 四角い鏡。壁から 45 持ち出す（器具の位置が壁の面より少し奥に読めた家で、鏡が壁に埋もれて「鏡の無い洗面」になっていた） */
@@ -1333,7 +1364,7 @@ function mirrorPlate(fr: Frame, w: number, y: number, h: number) {
   fr.box('f.mirror', 0, 0.035, w, 0.01, y, h);
 }
 
-function washstand(fr: Frame, w: number, style: 'unit' | 'custom', real?: { span: { u0: number; u1: number } | null; glassAt?: (u: number) => boolean }) {
+function washstand(fr: Frame, w: number, style: 'unit' | 'custom', real?: { span: { u0: number; u1: number } | null; glassAt?: (u: number) => boolean }, topOf: (y: number, top: number) => number = (_, top) => top) {
   if (real) {
     // 御社の建った家の洗面: 造作のカウンター 10/12（木かグレーの天板・下は開けて棚板）、置き型のボウル 8、丸い鏡、タイルの壁（事例ライブラリ）。
     // 木の天板（厚 40）を壁から持ち出し、下に棚板 1 枚。丸い鏡 φ550（中心 1.5m）。タイルはカウンターの上 600 を、壁の入隅から入隅まで
@@ -1377,8 +1408,9 @@ function washstand(fr: Frame, w: number, style: 'unit' | 'custom', real?: { span
       fr.box('f.handle', bu, 0.1, 0.02, 0.18, 1.15, 0.02);
     }
     // 壁いっぱいの鏡（H800）と、その上の間接照明の帯
-    mirrorPlate(fr, w, 1.05, 0.8);
-    fr.box('f.white', 0, 0.03, w, 0.04, 1.87, 0.03);
+    const top = topOf(1.05, 1.85);
+    mirrorPlate(fr, w, 1.05, top - 1.05);
+    fr.box('f.white', 0, 0.03, w, 0.04, top + 0.02, 0.03);
     // 棚の上の小物（タオル・器）
     fr.box('f.fabric2', -w / 2 + 0.25, 0.1, 0.3, 0.2, 0.41, 0.08);
     fr.cyl('f.white', w / 2 - 0.2, 0.2, 0.06, 0.85, 0.1, 16);
@@ -1387,7 +1419,7 @@ function washstand(fr: Frame, w: number, style: 'unit' | 'custom', real?: { span
   fr.box('f.cabinet', 0, 0, w - 0.02, 0.5, 0, 0.78);
   fr.box('f.counter', 0, 0, w, 0.52, 0.78, 0.05);
   fr.box('f.white', 0, 0.1, Math.min(0.45, w - 0.2), 0.32, 0.8, 0.06);
-  mirrorPlate(fr, w - 0.05, 1.05, 0.85);
+  mirrorPlate(fr, w - 0.05, 1.05, topOf(1.05, 1.9) - 1.05);
   fr.box('f.chrome', 0, 0.05, 0.03, 0.12, 0.83, 0.15);
   if (w >= 1.2) {
     // 幅広のユニットは扉の割りと脇の棚
@@ -1519,8 +1551,9 @@ function coffeeTable(fr: Frame, u: number, v: number, rect?: { w: number; d: num
 }
 
 /** 家具まわりの間接照明（納まりの「間接照明」と同じ設定。浮かせたテレビボードの下の光）。組み立て前に設定する */
-let furnitureLighting = { indirect: true };
-export function setFurnitureLighting(o: { indirect: boolean }) {
+let furnitureLighting: { indirect: boolean; spec?: BuilderSpec } = { indirect: true };
+/** spec = 工務店の仕様（窓の上端を天井にそろえるか）。洗面の鏡を、3D に出来上がる窓の下に収めるのに使う */
+export function setFurnitureLighting(o: { indirect: boolean; spec?: BuilderSpec }) {
   furnitureLighting = o;
 }
 

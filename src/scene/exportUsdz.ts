@@ -9,6 +9,7 @@ import { prepareMaterials, restoreMaterials } from './photoFinish';
 import { stripUnexportableTextures } from './exportAr';
 
 export async function exportUsdz(viewer: Viewer, opts: { landscape?: boolean; scale?: number } = {}): Promise<Uint8Array> {
+  await viewer.assetsReady();
   const g = viewer.groups;
   const roots = [g.building, g.roof, g.furniture, ...(opts.landscape ? [g.landscape] : [])].filter((o) => o.visible);
   // 想定の街並み（パースの背景）は書き出さない（AR で実物の場所に置くと、想像の隣家が邪魔になる）

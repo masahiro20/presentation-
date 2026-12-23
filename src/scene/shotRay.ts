@@ -8,12 +8,19 @@ import * as THREE from 'three';
 import { buildOccluderFrom, type OccluderPart } from '../sun/analysis';
 import type { RayFn } from './shotFrame';
 
-/** root の下のメッシュを、材質キーごとの区分として並べる（prefix = 'b' 建物・屋根、'f' 家具） */
+/**
+ * root の下のメッシュを、材質キーごとの区分として並べる（prefix = 'b' 建物・屋根、'f' 家具）。
+ * 後から届く実物モデル（椅子）は入れない: 届く前に選んだときと後に選んだときで、同じ家の絵が変わらないようにする
+ * （椅子が縁にのぞく絵は、選んだあとに shots.ts の clearOfChair でよける）。__NO_LATE_MODEL_SKIP で、届いた椅子も入れる（以前のまま）
+ */
 export function shotRayParts(root: THREE.Object3D, prefix: string): OccluderPart[] {
   const parts: OccluderPart[] = [];
-  root.traverse((o) => {
+  const walk = (o: THREE.Object3D) => {
+    if (o.userData.model && !(globalThis as { __NO_LATE_MODEL_SKIP?: boolean }).__NO_LATE_MODEL_SKIP) return;
     if ((o as THREE.Mesh).isMesh) parts.push({ root: o, kind: `${prefix}:${(o.userData.matKey as string | undefined) ?? o.name ?? ''}` });
-  });
+    o.children.forEach(walk);
+  };
+  walk(root);
   return parts;
 }
 

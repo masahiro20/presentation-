@@ -73,6 +73,8 @@ function skyDome(tex: THREE.Texture, rotY: number, intensity: number, radius: nu
 }
 
 async function renderStudioOnce(viewer: Viewer, opts: StudioOptions): Promise<{ url: string; check: ShotImageCheck }> {
+  // 露出・影を撮影用に変える前に、後から届く椅子・素材を待つ
+  await viewer.assetsReady();
   const renderer = viewer.renderer;
   const scene = viewer.scene;
   const night = viewer.design.timeOfDay === 'night';

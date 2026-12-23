@@ -1,7 +1,7 @@
 // 読み取りの 7 巡目（チケット 52）の決まり。どれも作り物の形で、決まりを切ると直す前に戻ることまで確かめる
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Floor, FurnitureItem, Room, Stair, Vec2 } from '../src/core/types';
-import { cleanRoomName, dropSmallNotes, dropSymbolLetters, splitStackedPlans, type MmText, type PageMm } from '../src/parser/assemble';
+import { cleanRoomName, dropSmallNotes, dropSymbolLetters, keepsPlans, splitStackedPlans, type MmText, type PageMm } from '../src/parser/assemble';
 import { desketchedPage } from '../src/parser/desketch';
 import { readFixtures } from '../src/parser/fixtureRead';
 import { FRAME_WALL_COLOR, framedPage } from '../src/parser/framingWalls';
@@ -287,6 +287,14 @@ describe('手描き風の線・縮尺・2 枚並んだ図', () => {
     expect(desketchedPage(pg)).toBe(pg);
     no('DESKETCH');
     expect(desketchedPage({ segs: wavy }).segs).toHaveLength(120);
+  });
+  it('読み直して図の数が減っても、階らしい図と室名が減らなければ採る', () => {
+    // 図ごとの室名の数。1 つの階が 10 と 2 に分かれていた → 12
+    expect(keepsPlans([9, 10, 2], [9, 12])).toBe(true);
+    // 2 つの階が 1 つにくっついた・室名を取りこぼした
+    expect([keepsPlans([9, 10], [19]), keepsPlans([9, 10, 2], [9, 10])]).toEqual([false, false]);
+    no('SOFT_REJOIN');
+    expect(keepsPlans([9, 10, 2], [9, 12])).toBe(false);
   });
   it('2 つの階が 1 つにつながった図は、間の寸法の欄で分ける', () => {
     const w = (x0: number, y0: number, x1: number, y1: number) => { const L = Math.hypot(x1 - x0, y1 - y0); return { a: P(x0, y0), b: P(x1, y1), u: P((x1 - x0) / L, (y1 - y0) / L), n: P(-(y1 - y0) / L, (x1 - x0) / L), o: x0 === x1 ? -x0 : y0, t0: x0 === x1 ? y0 : x0, t1: (x0 === x1 ? y0 : x0) + L, d: 120, openings: [] } as unknown as Parameters<typeof splitStackedPlans>[0][number][number]; };

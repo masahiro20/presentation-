@@ -486,6 +486,18 @@ function clusterPlans(walls: WWall[], ext?: BBox, mergeGap = 600, minPart = 2500
 }
 
 /**
+ * 壁を読み直した後の図が、前の図をすべて含むか。before / after = 図ごとの室名の数。
+ * 階らしい図（室名の数が、いちばん多い図の半分以上）の数が減らず、室名も取りこぼさないこと。
+ * 元の動きに戻す切り替え: globalThis.__NO_SOFT_REJOIN
+ */
+export function keepsPlans(before: number[], after: number[]): boolean {
+  if ((globalThis as { __NO_SOFT_REJOIN?: boolean }).__NO_SOFT_REJOIN) return false;
+  const count = (a: number[]) => a.filter((n) => n > 0 && n >= Math.max(...before) * 0.5).length;
+  const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+  return count(before) > 0 && count(after) >= count(before) && sum(after) >= sum(before);
+}
+
+/**
  * 1 枚の紙に 2 つの階が並び、敷地の線・寸法線・通り芯が「壁」になって 1 つの図につながったものを、階ごとに分ける。
  * 分ける所は、室名も、帯に平行な壁も無い 2m 以上の帯で、中に寸法の数字が並ぶ所（階と階の間の寸法の欄）。
  * 両側にそれぞれ室名が 3 つ以上・別の階の見出しがあるときだけ。元の動きに戻す切り替え: globalThis.__NO_SPLIT_STACKED
@@ -5973,15 +5985,11 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
         if (cov2.on > cov1.on + Math.max(2, cov1.n * 0.01)) {
           const g2 = clusterPlans(ww2, pageExt);
           // 1 つの階が、壁の読めない所で分かれて 2 つの図に数えられていることがある（読み直すと 1 つにつながって、図の数は減る）。
-          // 図の数ではなく、階らしい図（室名の数が、いちばん多い図の半分以上）の数が減らないことと、室名を取りこぼさないことで確かめる。
-          // 元の動きに戻す切り替え: globalThis.__NO_SOFT_REJOIN
+          // 図の数ではなく、室名の数で確かめる（keepsPlans）
           const named = (gs: WWall[][]) => gs.map((g) => { const b = bboxOf(g.flatMap((w) => [w.a, w.b])); return roomLabelPts.filter((t) => t.x > b.minX && t.x < b.maxX && t.y > b.minY && t.y < b.maxY).length; });
           const [n1, n2] = [named(groups), named(g2)];
-          const count = (a: number[]) => a.filter((n) => n > 0 && n >= Math.max(...n1) * 0.5).length;
-          const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
-          const rejoined = !(globalThis as { __NO_SOFT_REJOIN?: boolean }).__NO_SOFT_REJOIN && count(n1) > 0 && count(n2) >= count(n1) && sum(n2) >= sum(n1);
           (globalThis as { __softTrace?: string[] }).__softTrace?.push(`図 ${n1.join('/')} → ${n2.join('/')}`);
-          if (g2.length >= groups.length || rejoined) {
+          if (g2.length >= groups.length || keepsPlans(n1, n2)) {
             ww = ww2;
             groups = g2;
             maskInfo = { style: !!det2.maskStyle, missed: det2.maskMissed ?? [] };

@@ -45980,6 +45980,17 @@ function clusterPlans(walls, ext, mergeGap = 600, minPart = 2500, windowSegs, ne
 	return groups;
 }
 /**
+* 壁を読み直した後の図が、前の図をすべて含むか。before / after = 図ごとの室名の数。
+* 階らしい図（室名の数が、いちばん多い図の半分以上）の数が減らず、室名も取りこぼさないこと。
+* 元の動きに戻す切り替え: globalThis.__NO_SOFT_REJOIN
+*/
+function keepsPlans(before, after) {
+	if (globalThis.__NO_SOFT_REJOIN) return false;
+	const count = (a) => a.filter((n) => n > 0 && n >= Math.max(...before) * .5).length;
+	const sum = (a) => a.reduce((x, y) => x + y, 0);
+	return count(before) > 0 && count(after) >= count(before) && sum(after) >= sum(before);
+}
+/**
 * 1 枚の紙に 2 つの階が並び、敷地の線・寸法線・通り芯が「壁」になって 1 つの図につながったものを、階ごとに分ける。
 * 分ける所は、室名も、帯に平行な壁も無い 2m 以上の帯で、中に寸法の数字が並ぶ所（階と階の間の寸法の欄）。
 * 両側にそれぞれ室名が 3 つ以上・別の階の見出しがあるときだけ。元の動きに戻す切り替え: globalThis.__NO_SPLIT_STACKED
@@ -52002,11 +52013,8 @@ function detectPlans(pages, warnings, dopts = {}) {
 						return roomLabelPts.filter((t) => t.x > b.minX && t.x < b.maxX && t.y > b.minY && t.y < b.maxY).length;
 					});
 					const [n1, n2] = [named(groups), named(g2)];
-					const count = (a) => a.filter((n) => n > 0 && n >= Math.max(...n1) * .5).length;
-					const sum = (a) => a.reduce((x, y) => x + y, 0);
-					const rejoined = !globalThis.__NO_SOFT_REJOIN && count(n1) > 0 && count(n2) >= count(n1) && sum(n2) >= sum(n1);
 					globalThis.__softTrace?.push(`図 ${n1.join("/")} → ${n2.join("/")}`);
-					if (g2.length >= groups.length || rejoined) {
+					if (g2.length >= groups.length || keepsPlans(n1, n2)) {
 						ww = ww2;
 						groups = g2;
 						maskInfo = {

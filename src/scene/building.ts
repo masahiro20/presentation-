@@ -746,7 +746,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
             (ext.accentRule === 'lower' && f.level === 1) ||
             (ext.accentRule === 'entrance' && w.exterior && isEntranceColumn(w, entranceRanges))));
       if (!(globalThis as { __NO_CARRY_WALLS?: boolean }).__NO_CARRY_WALLS && carriesUpperFloor(w, upperOutlinesOf(model, f))) carryingWalls.add(w);
-      buildWall(mb, f, w, ops, fl, top, isBasementLevel(f.level) ? BASEMENT_WALL_KEY : accentHere ? 'ext.accent' : 'ext.wall', isTop, spec, accentSides.get(w));
+      buildWall(mb, f, w, ops, fl, top - (underUpperRoom(model, f, w) ? UNDER_FLOOR : 0), isBasementLevel(f.level) ? BASEMENT_WALL_KEY : accentHere ? 'ext.accent' : 'ext.wall', isTop, spec, accentSides.get(w));
       for (const o of ops) buildOpening(mb, f, w, o, fl, meta, spec, upperOutlinesOf(model, f), drawnRoofsOf(model, f));
     }
     // 吹抜の縁（壁の無い所）の落下防止
@@ -2098,6 +2098,34 @@ function wallSideRooms(f: Floor, w: Wall): [Room | null | undefined, Room | null
   const ny = (w.b.x - w.a.x) / L;
   const at = (sign: 1 | -1) => roomAt(f, (w.a.x + w.b.x) / 2 + nx * sign * (w.thickness / 2 + 80), (w.a.y + w.b.y) / 2 + ny * sign * (w.thickness / 2 + 80));
   return [at(1), at(-1)];
+}
+
+/** 上の階の部屋の下に入る外壁の天端を、床の面より下げる量（m） */
+const UNDER_FLOOR = 0.006;
+
+/**
+ * 上の階の部屋の真下を通る外壁か（上の階が張り出した家・引っ込んだ家）。外壁の天端は上の階の床と同じ高さなので、部屋の中を通る所では
+ * 床材と面が重なり、寝室の床にグレーの帯（壁の天端）が見えていた。壁の芯が、上の階の部屋の縁から壁の半分 + 30mm より内側に入る所があれば true。
+ * globalThis.__NO_WALL_UNDER_FLOOR = true で切る
+ */
+export function underUpperRoom(model: BuildingModel, f: Floor, w: Wall): boolean {
+  if ((globalThis as { __NO_WALL_UNDER_FLOOR?: boolean }).__NO_WALL_UNDER_FLOOR) return false;
+  const upper = model.floors[model.floors.indexOf(f) + 1];
+  if (!upper) return false;
+  const edge = w.thickness / 2 + 30;
+  const inside = (x: number, y: number) =>
+    upper.rooms.some((r) => {
+      if (r.type === 'void' || r.polygon.length < 3 || !pointInPolygon({ x, y }, r.polygon)) return false;
+      return r.polygon.every((a, i) => {
+        const b = r.polygon[(i + 1) % r.polygon.length];
+        const L2 = (b.x - a.x) ** 2 + (b.y - a.y) ** 2 || 1;
+        const t = Math.max(0, Math.min(1, ((x - a.x) * (b.x - a.x) + (y - a.y) * (b.y - a.y)) / L2));
+        return Math.hypot(x - a.x - t * (b.x - a.x), y - a.y - t * (b.y - a.y)) >= edge;
+      });
+    });
+  const n = Math.max(2, Math.ceil(Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) / 300));
+  for (let i = 0; i <= n; i++) if (inside(w.a.x + ((w.b.x - w.a.x) * i) / n, w.a.y + ((w.b.y - w.a.y) * i) / n)) return true;
+  return false;
 }
 
 /** 上の階の外形の真下にあって上の階を受ける壁（塀にしない）。壁を作る直前に入れる。globalThis.__NO_CARRY_WALLS = true で元の動き（離れた壁はすべて塀） */

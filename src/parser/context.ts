@@ -9,6 +9,7 @@
  *   浴室の 1,300〜1,800 × 650〜850 は浴槽、便所の 600〜850 × 350〜520 は便器、玄関の壁沿い 300〜450 奥行は靴箱。
  * 記号辞書（symbolDict）に同じ形の答えがあればそれを優先する（修正画面で直した結果を図面ごとに覚える）。
  */
+import { faucetBowls, type Basin } from './basinSymbols';
 import type { FurnitureItem, FurnitureKind, Room, RoomType, Vec2, Wall } from '../core/types';
 import { distPointSegment, pointInPolygon, polygonArea } from '../core/geometry';
 import type { Seg, Arc } from './walls';
@@ -320,6 +321,8 @@ export function readContextItems(segs: Seg[], arcs: Arc[], rooms: Room[], walls:
     rects.push(l);
   }
   const circles = findCircles(arcs);
+  let bowlMemo: Basin[] | null = null;
+  const bowls = () => (bowlMemo ??= faucetBowls(segs));
   // 丸い記号（コンロの輪・排水口・丸椅子など）
   const rings = findLoops(segs, 120, 700);
   const ringsIn = (r: PlanRect, grow = 0) => rings.filter((g) => (g.minX + g.maxX) / 2 > r.minX - grow && (g.minX + g.maxX) / 2 < r.maxX + grow && (g.minY + g.maxY) / 2 > r.minY - grow && (g.minY + g.maxY) / 2 < r.maxY + grow);
@@ -788,6 +791,8 @@ export function readContextItems(segs: Seg[], arcs: Arc[], rooms: Room[], walls:
     }
     if (t === 'toilet' || t === 'washroom') {
       for (const c of free()) {
+        // 縁を水栓がまたぐ四角は、手洗いのボウル（便器ではない）
+        if (bowls().some((b) => Math.abs((b.minX + b.maxX) / 2 - c.cx) < 60 && Math.abs((b.minY + b.maxY) / 2 - c.cy) < 60)) continue;
         if (within(c.S, 340, 540) && within(c.L, 580, 900) && (t === 'toilet' || c.rect.arcs > 0)) {
           c.note = '便器';
           used.add(c);

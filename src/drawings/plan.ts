@@ -9,7 +9,7 @@ import { floorAreaOf, floorAreaSummary, tsuboOf } from '../core/floorArea';
 import { countedFloor, countedModel, skyMarks } from '../core/courtyard';
 import { displayBuildArea, takeoff } from '../estimate/areas';
 import { excludedFromFloorArea, type BuildingModel, type Floor, type RoomType, type Vec2, roomFloorOffsetMm } from '../core/types';
-import { stairDrawing } from '../core/stairs';
+import { stairDrawing, tiltTransform } from '../core/stairs';
 import { leafOf, leafSymbol } from '../core/doorLeaf';
 import { pointInPolygon, polygonCentroid } from '../core/geometry';
 import { isArcChord } from '../core/arcWalls';
@@ -512,6 +512,7 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
     const thin = hl ? 6 : 8;
     const seg = (q: { a: { x: number; y: number }; b: { x: number; y: number }; above: boolean }, wd: number) =>
       `<line x1="${q.a.x.toFixed(0)}" y1="${q.a.y.toFixed(0)}" x2="${q.b.x.toFixed(0)}" y2="${q.b.y.toFixed(0)}" stroke="${q.above ? "#999" : ink}" stroke-width="${wd}"${q.above ? " stroke-dasharray=\"70 50\"" : ""}/>`;
+    if (st.tilt) s += `<g transform="${tiltTransform(st)}">`;
     // 下地（塗り）: 御社の図面は塗りなし。提案図面では薄く
     if (!hl) s += `<rect x="${st.minX}" y="${st.minY}" width="${st.maxX - st.minX}" height="${st.maxY - st.minY}" fill="#f7f5f0" stroke="none"/>`;
     if (dr.well) s += `<rect x="${dr.well.minX.toFixed(0)}" y="${dr.well.minY.toFixed(0)}" width="${(dr.well.maxX - dr.well.minX).toFixed(0)}" height="${(dr.well.maxY - dr.well.minY).toFixed(0)}" fill="${hl ? "#fff" : "#ece9e2"}" stroke="${ink}" stroke-width="${thin}"/>`;
@@ -523,6 +524,7 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
     s += `<polygon points="${dr.arrow.map((q) => `${q.x.toFixed(0)},${q.y.toFixed(0)}`).join(" ")}" fill="${ink}"/>`;
     if (dr.cut) s += `<polyline points="${dr.cut.map((q) => `${q.x.toFixed(0)},${q.y.toFixed(0)}`).join(" ")}" fill="none" stroke="${ink}" stroke-width="7"/>`;
     s += `<text transform="translate(${dr.label.x.toFixed(0)} ${dr.label.y.toFixed(0)}) rotate(${dr.label.angle.toFixed(0)})" font-size="${hl ? 150 : 160}" text-anchor="middle" dominant-baseline="middle" fill="${ink}"${hl ? "" : ` stroke="#fff" stroke-width="40" paint-order="stroke"`}>${dr.label.text}</text>`;
+    if (st.tilt) s += '</g>';
   }
   // 木造モジュールの格子（1 間ごと。部屋の上・壁の下に薄く）
   const mod = model.module;

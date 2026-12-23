@@ -1093,7 +1093,7 @@ function emitItemBody(it: FurnitureItem, env: ItemEnv) {
       break;
     case 'washstand':
       // 作りを選んでいない洗面は、御社の建った家の造作カウンター（選んだ「ユニット」「造作」はそのまま）
-      washstand(fr, it.w ?? 0.77, it.washStyle ?? 'unit', it.washStyle == null && wetLook() ? { span: backWallSpan(it, env, 840, 1440), glassAt: (u) => windowBehind(it, env, u) } : undefined);
+      washstand(fr, it.w ?? 0.77, it.washStyle ?? 'unit', it.washStyle == null && wetLook() ? { span: backWallSpan(it, env, 840, 1440), glassAt: (u) => windowBehind(it, env, u) } : undefined, it.bowls);
       break;
     case 'washer':
       fr.box('f.white', 0, 0, 0.6, 0.6, 0, 0.9);
@@ -1333,7 +1333,7 @@ function mirrorPlate(fr: Frame, w: number, y: number, h: number) {
   fr.box('f.mirror', 0, 0.035, w, 0.01, y, h);
 }
 
-function washstand(fr: Frame, w: number, style: 'unit' | 'custom', real?: { span: { u0: number; u1: number } | null; glassAt?: (u: number) => boolean }) {
+function washstand(fr: Frame, w: number, style: 'unit' | 'custom', real?: { span: { u0: number; u1: number } | null; glassAt?: (u: number) => boolean }, drawn?: number[]) {
   if (real) {
     // 御社の建った家の洗面: 造作のカウンター 10/12（木かグレーの天板・下は開けて棚板）、置き型のボウル 8、丸い鏡、タイルの壁（事例ライブラリ）。
     // 木の天板（厚 40）を壁から持ち出し、下に棚板 1 枚。丸い鏡 φ550（中心 1.5m）。タイルはカウンターの上 600 を、壁の入隅から入隅まで
@@ -1342,7 +1342,7 @@ function washstand(fr: Frame, w: number, style: 'unit' | 'custom', real?: { span
     fr.box('f.wood', 0, 0, w - 0.06, d - 0.1, 0.36, 0.025);
     for (const du of [-w / 2 + 0.015, w / 2 - 0.015]) fr.box('f.wood', du, 0, 0.03, d - 0.1, 0.36, 0.44);
     if (real.span) fr.box(KITCHEN_TILE_KEY, (real.span.u0 + real.span.u1) / 2, 0, real.span.u1 - real.span.u0, 0.01, 0.84, 0.6);
-    const bowls = w >= 1.5 ? [-w / 4, w / 4] : [0];
+    const bowls = drawn ?? (w >= 1.5 ? [-w / 4, w / 4] : [0]);
     for (const bu of bowls) {
       fr.cyl('f.white', bu, d * 0.55, 0.18, 0.84, 0.11, 24);
       if (real.glassAt?.(bu)) {
@@ -1370,7 +1370,7 @@ function washstand(fr: Frame, w: number, style: 'unit' | 'custom', real?: { span
     fr.box('f.wood', 0, 0, w, d - 0.08, 0.38, 0.03);
     for (const du of [-w / 2 + 0.02, w / 2 - 0.02]) fr.box('f.wood', du, 0, 0.03, d - 0.08, 0.38, 0.45);
     // 置き型ボウル（円筒）と壁出し水栓（黒）
-    const bowls = w >= 1.5 ? [-w / 4, w / 4] : [0];
+    const bowls = drawn ?? (w >= 1.5 ? [-w / 4, w / 4] : [0]);
     for (const bu of bowls) {
       fr.cyl('f.white', bu, d * 0.55, 0.19, 0.85, 0.12, 24);
       fr.cyl('f.handle', bu, off('MIRROR_PROUD') ? 0.03 : 0.06, 0.012, 1.0, 0.16, 10);

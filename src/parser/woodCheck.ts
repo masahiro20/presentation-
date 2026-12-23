@@ -431,6 +431,10 @@ export function woodCheckRaw(model: BuildingModel): WoodIssue[] {
       // 戸を補う側（parser/ensureOpenings.ts）と同じ見方（parser/roomAccess.ts の openRun）。そろえないと、補わない部屋が
       // 「出入口が読めていません」のまま残り、自動の直し（planRepair）でも「戸を置く壁が決まりません」と出ていた
       if (!hasDoor && !hasOpenEdge && !(globalThis as { __NO_EDGE_RUN?: boolean }).__NO_EDGE_RUN && f.rooms.some((o) => o !== r && o.type !== 'void' && openRun(r, o, f.walls, f.rooms))) continue;
+      if (!hasDoor && !hasOpenEdge && r.doorNotDrawn) {
+        out.push({ id: `nodoordrawn-${f.level}-${r.id}`, level: f.level, severity: 'info', title: `${f.level}階 ${r.name}: 図面に戸が描かれていません`, detail: '四方が壁で描かれた収納です。戸の位置が決まっていないのか、描き忘れかを設計に確かめ、方眼の「戸」で置いてください（戸は推定で置いていません）', marks: [{ level: f.level, rects: [{ minX: Math.min(...r.polygon.map((p) => p.x)), maxX: Math.max(...r.polygon.map((p) => p.x)), minY: Math.min(...r.polygon.map((p) => p.y)), maxY: Math.max(...r.polygon.map((p) => p.y)) }], label: r.name }] });
+        continue;
+      }
       if (!hasDoor && !hasOpenEdge) out.push({ id: `nodoor-${f.level}-${r.id}`, level: f.level, severity: 'warn', title: `${f.level}階 ${r.name}: 出入口が読めていません`, detail: '壁に囲まれていて戸が見つかりません。引戸・開き戸の記号が読めなかったか、壁を読みすぎています。修正画面で戸を置くか壁を消してください', marks: [{ level: f.level, rects: [bboxOf(r.polygon)], label: '出入口なし' }] });
     }
   }

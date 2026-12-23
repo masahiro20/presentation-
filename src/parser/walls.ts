@@ -1012,6 +1012,12 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       if (!spans.length) continue;
       const maxCover = Math.max(...spans.map((s) => s.cover));
       const fullThr = Math.max(0.5, Math.min(0.75, maxCover));
+      // 壁の半分ほどにしか掛からず、壁の面からもはみ出している細い白帯（壁の脇の物の白抜き）: 壁のもう半分が塗りのまま残っているので、
+      // 通り抜けられる開口ではない（間仕切りをまたぐ幅 2.4m の引戸に読めていた）。元に戻す切り替え: globalThis.__NO_HALF_MASK
+      if (maxCover < 0.6 && !(globalThis as { __NO_HALF_MASK?: boolean }).__NO_HALF_MASK) {
+        const ss = poly.map((q) => q.x * grp.n.x + q.y * grp.n.y - ax.o);
+        if (Math.min(...ss) < -ax.d / 2 - 8 || Math.max(...ss) > ax.d / 2 + 8) continue;
+      }
       if ((globalThis as any).__WALLDBG) console.log('MASK', Math.round(ax.o), 'd', Math.round(ax.d), spans.map((s) => `${Math.round(s.t0)}-${Math.round(s.t1)} c${s.cover.toFixed(2)}`).join(' '), 'pieces', ax.pieces.map((p) => `${Math.round(p.t0)}-${Math.round(p.t1)}`).join(' '), 'ops', ax.openings.map((p) => `${Math.round(p.t0)}-${Math.round(p.t1)}`).join(' '));
       for (const sp of spans) {
         const { t0, t1 } = sp;

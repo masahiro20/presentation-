@@ -433,7 +433,7 @@ export function stairOverRooms(p: PlannedStair, lo: Floor, riseMm: number): { ro
  */
 export function wallsUnderStair(p: PlannedStair, lo: Floor, riseMm: number): Map<Wall, number> {
   const out = new Map<Wall, number>();
-  if (!p.reshaped) return out;
+  if (!p.reshaped || p.stair.tilt) return out;
   const riser = riseMm / p.steps;
   const treads = stairLayout(p.stair, p.steps).pieces.filter((q) => q.kind === 'tread');
   const foot = stairFootprint(p.stair);

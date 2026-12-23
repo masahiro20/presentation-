@@ -177,16 +177,31 @@ export function moveDoorsOffStairs(walls: Wall[], openings: Opening[], rooms: Ro
   return notes;
 }
 
+export interface EnsureOptions {
+  /**
+   * 戸に通り口の印（両端に丸の付いた短い線）を付けて描く家か。描き方のはっきりした図面なので、
+   *  - 四方が壁の物入（中に入らない収納）は、図面に無い戸を作らず「要確認」にする（Room.doorNotDrawn）
+   *  - 人の入る部屋の推定の戸は、幅の広い引戸にせず、標準の片開きにする
+   * 元に戻す切り替え: globalThis.__NO_DRAWN_DOORS_ONLY
+   */
+  marksDoors?: boolean;
+}
+
+/** 中に入って使う収納（出入口が要る） */
+const WALK_IN = /W\.?\s?I\.?\s?C|ウォーク|ウオーク|S\.?\s?I?\.?\s?C|シューズ|靴|土間|パントリー|pantry|ランドリー|納戸|倉庫|室|ロフト|小屋裏/i;
+
 /**
  * 戸・シャッター・玄関ドアの無い部屋に、常識の位置で補う。戻り値は注記（方眼で直してもらう文）
  */
-export function ensureOpenings(walls: Wall[], openings: Opening[], rooms: Room[], level: number): string[] {
+export function ensureOpenings(walls: Wall[], openings: Opening[], rooms: Room[], level: number, opts: EnsureOptions = {}): string[] {
   const notes: string[] = [];
   const f = { walls, openings };
   const segs = sharedSegments(walls, rooms);
   const segsOf = (r: Room) => segs.filter((s) => s.plus === r || s.minus === r);
   const other = (s: Shared, r: Room) => (s.plus === r ? s.minus : s.plus);
   const area = (r: Room) => r.area;
+  const marksDoors = !!opts.marksDoors && !(globalThis as { __NO_DRAWN_DOORS_ONLY?: boolean }).__NO_DRAWN_DOORS_ONLY;
+  const drawnDoors = openings.some((o) => (o.kind === 'door' || o.kind === 'sliding') && (o.confidence ?? 1) > 0.5);
 
   // 2. ビルトインガレージのシャッター
   for (const g of rooms) {
@@ -283,6 +298,7 @@ export function ensureOpenings(walls: Wall[], openings: Opening[], rooms: Room[]
   for (const r of rooms) {
     const builtinGarage = r.type === 'garage' && (!r.garageKind || r.garageKind === 'builtin');
     if (!NEEDS_DOOR.includes(r.type) && !builtinGarage) continue;
+    if (r.doorNotDrawn) continue;
     if (r.type === 'closet' && area(r) < 1.0) continue; // 小さな物入は折れ戸が読めなくても目立たない
     const mine = segsOf(r);
     if (!mine.length) continue;
@@ -306,19 +322,27 @@ export function ensureOpenings(walls: Wall[], openings: Opening[], rooms: Room[]
     // （壁なしのつながりを見ない切り替え __NO_OPEN_EDGE_ACCESS のときは、こちらも見ない）
     const g = globalThis as { __NO_REACH_SKIP?: boolean; __NO_OPEN_EDGE_ACCESS?: boolean };
     if (!builtinGarage && !g.__NO_REACH_SKIP && !g.__NO_OPEN_EDGE_ACCESS && reachesGoal(r, rooms, walls, openings, segs, (o) => isCirculation(o.type) || o.type === 'entrance')) continue;
+    // （戸を 1 つも描いていない階は、戸を省いた図なので、ほかの部屋と同じに推定で置く）
+    if (marksDoors && drawnDoors && (r.type === 'closet' || r.type === 'storage') && !WALK_IN.test(r.name.normalize('NFKC'))) {
+      r.doorNotDrawn = true;
+      notes.push(`${level}階 ${r.name}: 図面に戸が描かれていないので、戸を置いていません（要確認。戸があるときは方眼の「戸」で置いてください）`);
+      continue;
+    }
     const want = builtinGarage ? ['entrance', 'hall', 'storage'] : null;
     const rank = (o: Room) => {
       if (want) return want.includes(o.type) ? 10 - want.indexOf(o.type) : -1;
       return doorPartnerRank(r, o);
     };
     const width = DOOR_W[r.type] ?? 780;
+    // 廊下の突き当たりの壁（幅半間）: 標準の戸に少し足りなくても、通路に面した壁を先に使う（隣の収納の中を通る戸にしない）
+    const need = (o: Room) => (marksDoors && /^(bedroom|kids|study|japanese)$/.test(r.type) && isCirculation(o.type) ? Math.min(width + MARGIN * 2, 700) : width + MARGIN * 2);
     const best = partners
-      .map(({ s, o }) => ({ s, o, rank: rank(o), span: freeSpans(s, openings).find((sp) => sp.t1 - sp.t0 >= width + MARGIN * 2) }))
+      .map(({ s, o }) => ({ s, o, rank: rank(o), span: freeSpans(s, openings).find((sp) => sp.t1 - sp.t0 >= need(o)) }))
       .filter((x) => x.rank >= 0 && x.span)
       .sort((a, b) => b.rank - a.rank || b.span!.t1 - b.span!.t0 - (a.span!.t1 - a.span!.t0))[0];
     if (!best) continue;
     // 収納は幅があれば引戸（折れ戸・引違い）
-    const sliding = (r.type === 'closet' || r.type === 'storage') && best.span!.t1 - best.span!.t0 >= 1640 + MARGIN * 2;
+    const sliding = !marksDoors && (r.type === 'closet' || r.type === 'storage') && best.span!.t1 - best.span!.t0 >= 1640 + MARGIN * 2;
     const kind: Opening['kind'] = sliding ? 'sliding' : 'door';
     const sw = doorSwingFor(r.type, best.o.type);
     const into = sw === 'a' ? r : sw === 'b' ? best.o : r;

@@ -18,6 +18,7 @@ import { leafOf, subLeafOf } from '../core/doorLeaf';
 import { stairLayout, effectiveStepCount, stairFootprint } from '../core/stairs';
 import { planStairs, stairOverRooms, wallsUnderStair, type PlannedStair, type StairPlan } from '../core/stairPlan';
 import { isArcChord, sameArc, withSmoothArcWalls } from '../core/arcWalls';
+import { arcGuardMates, cleanGuards, isGuardNub, uncoveredSpans } from '../core/guardRuns';
 import { polygonMinusPolygons } from '../core/polyMinus';
 import { absorbStubWalls } from '../core/stubWalls';
 import { closeWallCorners, sealWallEnds, startShift } from '../core/wallCorners';
@@ -731,10 +732,10 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
     }
 
     // ---- 壁 ----
-    const stub = (w: Wall) => outlineStub(f, w);
+    const stub = (w: Wall) => outlineStub(f, w) || guardNubs.has(w.id);
     const pieces: { w: Wall; ops: Opening[] }[] = [];
     // 吹抜の縁の手すりは、壁ごと・辺ごとの区間を集めて、つながるものを 1 本にまとめてから作る
-    beginGuards();
+    beginGuards(f, spec);
     for (const w0 of f.walls) {
       if (stub(w0)) continue;
       // 仕様に合わせて開口の高さを調整（フルハイトドア・サッシ上端＝天井）
@@ -762,15 +763,18 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       if (!(globalThis as { __NO_CARRY_WALLS?: boolean }).__NO_CARRY_WALLS && carriesUpperFloor(w, upperOutlinesOf(model, f))) carryingWalls.add(w);
       buildWall(mb, f, w, ops, fl, top - (underUpperRoom(model, f, w) ? UNDER_FLOOR : 0), isBasementLevel(f.level) ? BASEMENT_WALL_KEY : accentHere ? 'ext.accent' : 'ext.wall', isTop, spec, accentSides.get(w));
       for (const o of ops) buildOpening(mb, f, w, o, fl, meta, spec, upperOutlinesOf(model, f), drawnRoofsOf(model, f));
+      if (w.topMm == null && !isRail(voidGuardOfWall(f, w, spec))) buildVoidWallDrop(mb, model, f, w, fl);
       if (!isBasementLevel(f.level)) buildOverhangSkirt(mb, model, f, w, fl, accentHere ? 'ext.accent' : 'ext.wall');
     }
     // 吹抜の縁（壁の無い所）の落下防止
-    buildVoidGuardsOnOpenEdges(mb, f, fl, spec);
+    buildVoidGuardsOnOpenEdges(mb, f, fl, spec, f.level < 2 ? [] : stairVoidsFor(model, f));
     flushGuards(mb);
     // 手で足した庇
     buildCanopies(mb, model, f, fl);
     // 斜めの壁の継ぎ目（外側の角のくさび状の隙間）を丸柱で埋める
-    for (const j of diagonalJoints(f.walls.filter((w) => !stub(w)))) {
+    // 手すりに替わった壁は壁が無いので、継ぎ目に数えない（以前は、手すりが天井までの壁に突き当たる所に、天井までの丸柱が 1 本立っていた）
+    const jointWalls = f.walls.filter((w) => !stub(w) && (noGuardRuns() || (!guardMates.has(w.id) && jointTop(f, w, fl, spec) !== null)));
+    for (const j of diagonalJoints(jointWalls)) {
       const w = j.w;
       const outdoorAt = (x: number, y: number) => {
         const r = roomAt(f, x, y);
@@ -1277,6 +1281,59 @@ export function polygonMinusRects(poly: P2[], rects: Rect[]): P2[][] {
   return pieces;
 }
 
+/** 辺 a→b を、穴の角が乗る所（3mm 以内）で区切る。0〜1 の割合を小さい順に */
+function holeCuts(a: Vec2, b: Vec2, corners: Vec2[]): number[] {
+  const L = Math.hypot(b.x - a.x, b.y - a.y);
+  const ux = (b.x - a.x) / L;
+  const uy = (b.y - a.y) / L;
+  const out = [0, 1];
+  for (const c of corners) {
+    const t = (c.x - a.x) * ux + (c.y - a.y) * uy;
+    if (t < 5 || t > L - 5 || Math.abs((c.x - a.x) * uy - (c.y - a.y) * ux) > 3) continue;
+    if (!out.some((o) => Math.abs(o - t / L) * L < 1)) out.push(t / L);
+  }
+  return out.sort((p, q) => p - q);
+}
+
+/**
+ * 吹抜と階段・吹抜と吹抜の境に立つ上の階の壁の下: 両側とも床が無いので、床の小口も幕板も付かず、下の階の壁の天端（天井の高さ）と
+ * 上の階の壁の下端（床の高さ）の間が、天井の懐の高さ（約 0.5m）だけ横長に開いて、向こうの階段が見えていた。壁をそこまで下ろす。
+ * globalThis.__NO_VOID_WALL_DROP = true で元の動き
+ */
+function buildVoidWallDrop(mb: MeshBuilder, model: BuildingModel, f: Floor, w: Wall, fl: number) {
+  const lower = model.floors[model.floors.indexOf(f) - 1];
+  if (!lower || w.exterior || (globalThis as { __NO_VOID_WALL_DROP?: boolean }).__NO_VOID_WALL_DROP) return;
+  const y0 = (lower.elevation + lower.ceilingHeight) * MM;
+  const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+  if (fl - y0 < 0.02 || L < 100) return;
+  const ux = (w.b.x - w.a.x) / L;
+  const uy = (w.b.y - w.a.y) / L;
+  const holes = stairVoidsFor(model, f);
+  const inHole = (x: number, y: number) => holes.some((r) => x > r.minX && x < r.maxX && y > r.minY && y < r.maxY);
+  const inVoid = (x: number, y: number) => roomAt(f, x, y)?.type === 'void';
+  const off = w.thickness / 2 + 30;
+  // 両側とも穴で、少なくとも片側が吹抜（階段の途中を横切る壁を下ろすと、階段をふさぐ）
+  const on = (s: number) => {
+    const x = w.a.x + ux * s;
+    const y = w.a.y + uy * s;
+    const [px, py, qx, qy] = [x - uy * off, y + ux * off, x + uy * off, y - ux * off];
+    return inHole(px, py) && inHole(qx, qy) && (inVoid(px, py) || inVoid(qx, qy));
+  };
+  const n = Math.max(1, Math.ceil(L / 50));
+  for (let k = 0, from = -1; k <= n; k++) {
+    const hit = k < n && on((L * (k + 0.5)) / n);
+    if (hit && from < 0) from = k;
+    if (hit || from < 0) continue;
+    // 端は、床の縁の幕板・直交する壁の中まで届かせる
+    const s0 = Math.max(0, (L * from) / n - 50);
+    const s1 = Math.min(L, (L * k) / n + 50);
+    from = -1;
+    if (s1 - s0 < 150) continue;
+    const m = (s0 + s1) / 2;
+    mb.box(['int.wall', 'int.wall', null, 'int.wall', 'int.wall', 'int.wall'], V((w.a.x + ux * m) * MM, y0, (w.a.y + uy * m) * MM), V(ux, 0, uy), (s1 - s0) * MM, fl - y0, w.thickness * MM);
+  }
+}
+
 /**
  * @param fascia 吹抜・階段の穴の縁に張る小口（幕板）: rects = 穴（この縁にだけ張る）、y0 = 下端（下の階の天井の高さ）、y1 = 上端（この階の床の高さ）。
  *   張らないと、下の階から穴の縁を見上げたときに、床の厚みと天井懐のすき間から上の階の部屋の中（家具の裏）が見える
@@ -1289,6 +1346,7 @@ function emitSlab(mb: MeshBuilder, key: string, polyMm: { x: number; y: number }
     const inRects = (rs: Rect[], x: number, y: number) => rs.some((r) => x > r.minX && x < r.maxX && y > r.minY && y < r.maxY);
     const inHole = (x: number, y: number) => (exactPcs ? exact!.polys.some((h) => pointInPolygon({ x, y }, h)) || inRects(exact!.faceRects ?? exact!.rects, x, y) : inRects(fascia.rects, x, y));
     const toPoly = (r: Rect): P2[] => [{ x: r.minX, y: r.minY }, { x: r.maxX, y: r.minY }, { x: r.maxX, y: r.maxY }, { x: r.minX, y: r.maxY }];
+    const holeCorners = [...(exactPcs ? exact!.polys.flat() : []), ...(exactPcs ? (exact!.faceRects ?? exact!.rects) : fascia.rects).flatMap(toPoly)];
     const pieces: P2[][] = exactPcs ?? (isRectilinear(polyMm, 2) ? rectsMinus(polygonToRects([polyMm], 3), voidsMm).map(toPoly) : polygonMinusRects(polyMm, voidsMm));
     for (const pc of pieces) {
       for (let i = 0; i < pc.length; i++) {
@@ -1302,15 +1360,26 @@ function emitSlab(mb: MeshBuilder, key: string, polyMm: { x: number; y: number }
         const my = (a.y + b.y) / 2;
         // 部品の外向きを求め、その先が穴（吹抜・階段）のときだけ張る（部品どうしの継ぎ目・外周には張らない）
         const insidePiece = pointInPolygon({ x: mx + nx * 10, y: my + ny * 10 }, pc);
+        // 1 枚の部品の辺の一部だけが穴に接することがある（吹抜の丸い角で帯に切った所・2 つの穴が並ぶ所）。
+        // 以前は辺の真ん中 1 点だけを見ていたので、辺ごと張られず、床の厚みと天井の懐が開いて見えた
         const ox = insidePiece ? -nx : nx;
         const oy = insidePiece ? -ny : ny;
-        if (!inHole(mx + ox * 10, my + oy * 10)) continue;
-        const pa = V(a.x * MM, fascia.y0, a.y * MM);
-        const pb = V(b.x * MM, fascia.y0, b.y * MM);
-        const ta = V(a.x * MM, fascia.y1, a.y * MM);
-        const tb = V(b.x * MM, fascia.y1, b.y * MM);
-        if (insidePiece) mb.quad('int.wall', pa, pb, tb, ta);
-        else mb.quad('int.wall', pb, pa, ta, tb);
+        const whole = (globalThis as { __NO_FASCIA_SPANS?: boolean }).__NO_FASCIA_SPANS;
+        const cuts = whole ? [0, 1] : holeCuts(a, b, holeCorners);
+        for (let k = 0, from = -1; k < cuts.length; k++) {
+          const tm = k + 1 < cuts.length ? (cuts[k] + cuts[k + 1]) / 2 : 0;
+          const on = k + 1 < cuts.length && inHole(a.x + (b.x - a.x) * tm + ox * 10, a.y + (b.y - a.y) * tm + oy * 10);
+          if (on && from < 0) from = cuts[k];
+          if (on || from < 0) continue;
+          const at = (t: number, y: number) => V((a.x + (b.x - a.x) * t) * MM, y, (a.y + (b.y - a.y) * t) * MM);
+          const pa = at(from, fascia.y0);
+          const pb = at(cuts[k], fascia.y0);
+          const ta = at(from, fascia.y1);
+          const tb = at(cuts[k], fascia.y1);
+          if (insidePiece) mb.quad('int.wall', pa, pb, tb, ta);
+          else mb.quad('int.wall', pb, pa, ta, tb);
+          from = -1;
+        }
       }
     }
   }
@@ -1558,14 +1627,34 @@ interface GuardSeg {
 }
 let guardSegs: GuardSeg[] | null = null;
 
-/** これ以降の buildVoidGuard を集め始める（flushGuards でまとめて作る） */
-function beginGuards() {
+/** 曲がった手すりの続きの弦と、手すりの線の上に残った切れ端（core/guardRuns.ts）。その階の壁を作る直前に入れる */
+let guardMates = new Set<string>();
+let guardNubs = new Set<string>();
+const noGuardRuns = () => !!(globalThis as { __NO_GUARD_RUNS?: boolean }).__NO_GUARD_RUNS;
+const isRail = (g: VoidGuard | null) => g === 'steel' || g === 'iron' || g === 'glass';
+
+/**
+ * これ以降の buildVoidGuard を集め始める（flushGuards でまとめて作る）。
+ * globalThis.__NO_GUARD_RUNS = true で元の動き（切れ端・重なり・途切れをそのまま立てる）
+ */
+function beginGuards(f: Floor, spec: BuilderSpec) {
   guardSegs = [];
+  guardMates = new Set();
+  guardNubs = new Set();
+  if (noGuardRuns() || f.level < 2) return;
+  guardMates = new Set(arcGuardMates(f.walls, (w) => isRail(voidGuardOfWall(f, w, spec))).map((w) => w.id));
+  const rails = f.walls.filter((w) => guardMates.has(w.id) || isRail(voidGuardOfWall(f, w, spec)));
+  if (!rails.length) return;
+  for (const w of f.walls) {
+    if (w.exterior || w.drawn === 'cut' || !(w.topMm != null && w.topMm <= 1200)) continue;
+    if (isGuardNub(w, rails)) guardNubs.add(w.id);
+  }
 }
 
 /** 集めた区間を、端がつながるものどうし 1 本の折れ線にまとめて作る（角・曲がった縁・途中で分かれた壁で、支柱が重ならないように） */
 function flushGuards(mb: MeshBuilder) {
-  const segs = guardSegs ?? [];
+  const mm2 = (p: THREE.Vector3) => ({ x: p.x / MM, y: p.z / MM });
+  const segs = noGuardRuns() ? (guardSegs ?? []) : cleanGuards((guardSegs ?? []).map((g) => ({ a: mm2(g.a), b: mm2(g.b), g }))).map((x) => x.g);
   guardSegs = null;
   // 辺ごとに室内側へ 60mm 寄せた区間どうしは、直角の角で端が 85mm 離れる
   const near = (p: THREE.Vector3, q: THREE.Vector3) => Math.hypot(p.x - q.x, p.z - q.z) < 0.1;
@@ -1582,7 +1671,15 @@ function flushGuards(mb: MeshBuilder) {
   };
   const used = segs.map(() => false);
   /** 点 p に端が付く区間（self 以外。同じ種類・同じ階） */
-  const touching = (p: THREE.Vector3, self: number) => segs.map((_, j) => j).filter((j) => j !== self && segs[j].kind === segs[self].kind && Math.abs(segs[j].fl - segs[self].fl) < 0.01 && (near(segs[j].a, p) || near(segs[j].b, p)));
+  const touchingAll = (p: THREE.Vector3, self: number) => segs.map((_, j) => j).filter((j) => j !== self && segs[j].kind === segs[self].kind && Math.abs(segs[j].fl - segs[self].fl) < 0.01 && (near(segs[j].a, p) || near(segs[j].b, p)));
+  // 短い弦の並びの端では、隣の弦だけでなくその次の弦の端も 100mm 以内に入る。いちばん近い 1 本がはっきり近ければ、それだけにつなぐ
+  const gapTo = (p: THREE.Vector3, j: number) => Math.min(Math.hypot(segs[j].a.x - p.x, segs[j].a.z - p.z), Math.hypot(segs[j].b.x - p.x, segs[j].b.z - p.z));
+  const touching = (p: THREE.Vector3, self: number) => {
+    const t = touchingAll(p, self);
+    if (t.length < 2 || noGuardRuns()) return t;
+    t.sort((u, v) => gapTo(p, u) - gapTo(p, v));
+    return gapTo(p, t[1]) - gapTo(p, t[0]) > 0.01 ? t.slice(0, 1) : t;
+  };
   for (let i = 0; i < segs.length; i++) {
     if (used[i]) continue;
     used[i] = true;
@@ -1596,7 +1693,7 @@ function flushGuards(mb: MeshBuilder) {
         if (t.length !== 1 || used[t[0]]) break;
         const j = t[0];
         used[j] = true;
-        const [q0, q1] = near(segs[j].a, tip) ? [segs[j].a, segs[j].b] : [segs[j].b, segs[j].a];
+        const [q0, q1] = near(segs[j].a, tip) && (noGuardRuns() || segs[j].a.distanceTo(tip) <= segs[j].b.distanceTo(tip)) ? [segs[j].a, segs[j].b] : [segs[j].b, segs[j].a];
         // 角: 2 本の線の交点に合わせる（端どうしが少し離れていても、手すりが辺と平行のまま角で出会う）
         const prev = head ? pts[1] : pts[pts.length - 2];
         const x = cross(prev, tip, q0, q1);
@@ -1644,7 +1741,7 @@ export function guardKindOf(r: Room | null | undefined, spec: BuilderSpec): Void
  * 壁の無い吹抜の縁（図面で手すりの細い線だけ、または何も描かれていない縁）にも仕様の落下防止を付ける。
  * 吹抜の多角形の辺ごとに、壁が沿っていなければ、外側（部屋側）に向けて手すり／腰壁／ガラス／壁を作る
  */
-function buildVoidGuardsOnOpenEdges(mb: MeshBuilder, f: Floor, fl: number, spec: BuilderSpec) {
+function buildVoidGuardsOnOpenEdges(mb: MeshBuilder, f: Floor, fl: number, spec: BuilderSpec, openings: Rect[]) {
   if (f.level < 2) return;
   const distToSeg = (p: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }) => {
     const dx = b.x - a.x;
@@ -1664,13 +1761,14 @@ function buildVoidGuardsOnOpenEdges(mb: MeshBuilder, f: Floor, fl: number, spec:
       if (len < 80) continue;
       const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
       const ang = Math.atan2(q.y - p.y, q.x - p.x);
+      // 曲がった手すりの脇に残る短い辺（角の切り欠き）は、壁から作る手すりが通っている
+      if (!noGuardRuns() && len < 300 && f.walls.some((w) => (guardMates.has(w.id) || isRail(voidGuardOfWall(f, w, spec))) && distToSeg(mid, w.a, w.b) < 150)) continue;
       // 壁が沿っていれば buildWall 側で処理済み
       const hasWall = f.walls.some((w) => {
         let d = Math.abs(Math.atan2(w.b.y - w.a.y, w.b.x - w.a.x) - ang) % Math.PI;
         d = Math.min(d, Math.PI - d);
         return d < (8 * Math.PI) / 180 && distToSeg(mid, w.a, w.b) < 150;
       });
-      if (hasWall) continue;
       // 外向き（吹抜の外）を求め、その側が部屋なら落下防止が要る
       let nx = -(q.y - p.y) / len;
       let ny = (q.x - p.x) / len;
@@ -1678,15 +1776,23 @@ function buildVoidGuardsOnOpenEdges(mb: MeshBuilder, f: Floor, fl: number, spec:
         nx = -nx;
         ny = -ny;
       }
-      const other = roomAt(f, mid.x + nx * 200, mid.y + ny * 200);
+      // 辺の途中までしか壁（手すり）が無い所は、残りの区間に付ける（以前は辺の真ん中だけを見ていて、壁が途中から始まる縁が
+      // 0.8m 開いたままだった）。途中で開いた区間が階段の降り口なら付けない
+      const spans: [number, number][] = noGuardRuns() || len < 600 ? (hasWall ? [] : [[0, 1]]) : hasWall ? uncoveredSpans({ a: p, b: q }, f.walls, 150, 300) : [[0, 1]];
+      for (const [s0, s1] of spans) {
+      const at = (t: number) => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
+      const c = at((s0 + s1) / 2);
+      const other = roomAt(f, c.x + nx * 200, c.y + ny * 200);
       if (!other || other.type === 'void' || outdoorRoom(other)) continue;
-      const A = V(p.x * MM, 0, p.y * MM);
-      const B = V(q.x * MM, 0, q.y * MM);
+      if (hasWall && (other.type === 'stairs' || openings.some((h) => c.x + nx * 200 > h.minX && c.x + nx * 200 < h.maxX && c.y + ny * 200 > h.minY && c.y + ny * 200 < h.maxY))) continue;
+      const A = V(at(s0).x * MM, 0, at(s0).y * MM);
+      const B = V(at(s1).x * MM, 0, at(s1).y * MM);
       const dir = new THREE.Vector3().subVectors(B, A).normalize();
       const L = A.distanceTo(B);
       const midV = A.clone().addScaledVector(dir, L / 2);
       // 縁から部屋側へ少し（6cm）寄せて、床の小口に重ねない
-      const inset = new THREE.Vector3(nx, 0, ny).multiplyScalar(0.06);
+      // （途中から始まる手すりの壁の続きなら、その壁と同じ線に）
+      const inset = new THREE.Vector3(nx, 0, ny).multiplyScalar(hasWall ? 0 : 0.06);
       const kind = guardKindOf(r, spec);
       // 腰壁の天端も壁と同じ仕上げ（塗り回し）。以前は白い板の色で、グレーの壁の家では天端だけ白く浮いていた
       const wallKeys = ['int.wall', 'int.wall', 'int.wall', 'int.wall', 'int.wall', 'int.wall'];
@@ -1699,6 +1805,7 @@ function buildVoidGuardsOnOpenEdges(mb: MeshBuilder, f: Floor, fl: number, spec:
         voidGlassOnTop(mb, A.clone().add(inset), B.clone().add(inset), fl + 0.9);
       } else if (kind === 'wall') mb.box(wallKeys, midV.clone().add(inset).setY(fl), dir, L, f.ceilingHeight * MM, 0.12);
       else buildVoidGuard(mb, kind, A.clone().add(inset), B.clone().add(inset), fl);
+      }
     }
   }
 }
@@ -2095,6 +2202,7 @@ export function accentRoomIdsOf(model: BuildingModel, hints: { level: number; x:
  * 'steel'・'iron'・'glass' は壁を立てずに手すりだけ（buildWall）。アクセントの面にも選ばない（accentFacesOf）
  */
 function voidGuardOf(f: Floor, w: Wall, spec: BuilderSpec, rPlus: Room | null | undefined, rMinus: Room | null | undefined): VoidGuard {
+  if (guardMates.has(w.id)) return guardKindOf(rPlus?.type === 'void' ? rPlus : rMinus?.type === 'void' ? rMinus : null, spec);
   const facesOutdoor = outdoorRoom(rPlus ?? null) || outdoorRoom(rMinus ?? null);
   const voidPlus = rPlus?.type === 'void';
   const voidMinus = rMinus?.type === 'void';

@@ -6,6 +6,7 @@ import { desketchedPage } from '../src/parser/desketch';
 import { readFixtures } from '../src/parser/fixtureRead';
 import { FRAME_WALL_COLOR, framedPage } from '../src/parser/framingWalls';
 import { detectScale, PT_TO_MM } from '../src/parser/scale';
+import { judgeFloorAlign } from '../src/parser/floorAlignEvidence';
 import { finishByNumbers, mergeNumberedStairs, readNumberedStairs, stepNumberShift } from '../src/parser/stepNumbers';
 import { bendByUpperMouth, joinStraightRuns } from '../src/parser/straightRun';
 import { detectWalls, type Arc, type Seg } from '../src/parser/walls';
@@ -212,6 +213,14 @@ describe('上下 2 枚の図から 1 本の階段', () => {
     no('STRAIGHT_RUN_JOIN');
     expect(joinStraightRuns(make())).toBe(0);
   });
+  it('昇り口から降り口までの踏面の枚数を、上下階の重ね位置の検算に使う', () => {
+    const wall = (x0: number, y0: number, x1: number, y1: number, i: number) => ({ id: `w${i}`, a: P(x0, y0), b: P(x1, y1), thickness: 120 });
+    const house = (level: number, s: Stair) => ({ ...fl(level, s), outline: [[P(0, 0), P(5460, 0), P(5460, 5460), P(0, 5460)]], walls: [wall(0, 0, 5460, 0, 1), wall(5460, 0, 5460, 5460, 2), wall(5460, 5460, 0, 5460, 3), wall(0, 5460, 0, 0, 4)] }) as unknown as Floor;
+    const v = () => judgeFloorAlign({ floor: house(1, st({ minY: 1800, maxY: 3200 })) }, { floor: house(2, st({ minY: 0, maxY: 2000, entry: 'n', goesUp: false })) });
+    expect(v().current.yes).toContain('climb');
+    no('ALIGN_CLIMB');
+    expect(v().current.yes).not.toContain('climb');
+  });
   it('昇り口と降り口が直角なら、かね折れ', () => {
     // 下の階: 奥（左）の縁に沿って上へ。上の階: 右の辺から降りる 2 列幅
     const make = () => [fl(1, st({ minX: 0, maxX: 910, minY: 900, maxY: 2700 })), fl(2, st({ minX: 0, maxX: 2700, minY: 0, maxY: 2700, kind: 'u', entry: 'e', goesUp: false }))];
@@ -250,6 +259,15 @@ describe('点数で読む設備', () => {
     expect(read(r(), pan)).toContain('washer');
     no('SCORE_WASHER');
     expect(read(r(), pan)).not.toContain('washer');
+  });
+  it('キッチン: 部屋の中ほどの台に、コンロの丸と流し', () => {
+    const ring = (x: number, y: number, q: number) => [0, 1, 2, 3].map((i) => arc(P(x, y), q, (i * Math.PI) / 2, 1));
+    const segs = [...box(2000, 2000, 4600, 2900), ...box(2300, 2200, 3050, 2650), ...box(2640, 2400, 2700, 2460)];
+    const cs = [...ring(4000, 2300, 90), ...ring(4300, 2300, 90), ...ring(4150, 2550, 80)];
+    const r = () => room('LDK', 'ldk', 7280, 5460);
+    expect(read(r(), segs, cs)).toEqual(['kitchen']);
+    no('SCORE_KITCHEN');
+    expect(read(r(), segs, cs)).toEqual([]);
   });
   it('洗面台: 台の前の線と、二重の鉢', () => {
     const basin = [...box(40, 40, 940, 560), ...box(240, 120, 740, 460), ...box(290, 160, 690, 420), ...box(470, 270, 510, 310)];

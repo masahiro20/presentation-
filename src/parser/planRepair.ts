@@ -30,7 +30,7 @@ import { takeoff } from '../estimate/areas';
 import { computeEstimate, newChoice } from '../estimate/calc';
 import { DEFAULT_DESIGN, exteriorById } from '../styles/presets';
 import { compareStats, readingStats, type ReadingStats } from './readingGate';
-import { woodCheck, type WoodIssue } from './woodCheck';
+import { woodCheckRaw, type WoodIssue } from './woodCheck';
 import { ensureOpenings } from './ensureOpenings';
 import { openingSides } from './livingCheck';
 
@@ -476,7 +476,7 @@ function ensureDrafts(model: BuildingModel, wood: WoodIssue[], d: Draft) {
   };
   const woodHas = (m: BuildingModel, id: string) => {
     try {
-      return woodCheck(m).some((i) => i.id === id);
+      return woodCheckRaw(m).some((i) => i.id === id);
     } catch {
       return false;
     }
@@ -554,7 +554,7 @@ function propose(model: BuildingModel): Draft {
   const issues = buildCheck(model);
   let wood: WoodIssue[] = [];
   try {
-    wood = woodCheck(model);
+    wood = woodCheckRaw(model);
   } catch {
     wood = [];
   }

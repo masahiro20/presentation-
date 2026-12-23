@@ -71,6 +71,8 @@ export interface PlanEditorHandle {
   destroy(): void;
   /** 表示している階を変える（読み取りチェックの「方眼で確認」など） */
   showLevel(level: number): void;
+  /** その階を開き、その場所（図面座標 mm）を大きく出して枠で示す（読み取りチェックの「方眼でこの場所を開く」）。枠は、図面を押すと消える */
+  focusAt(level: number, rects: { minX: number; minY: number; maxX: number; maxY: number }[]): void;
   /** 読み取り精度の評価用に、自動の読み取りと直した正解を保存 */
   saveTruth(): void;
 }
@@ -690,6 +692,15 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
   const defs = document.createElementNS(NS, 'defs');
   defs.innerHTML = '<pattern id="pe-hatch" patternUnits="userSpaceOnUse" width="320" height="320" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="320" stroke="#c0392b" stroke-width="36" stroke-opacity="0.3"/></pattern>';
   svg.append(defs, gGrid, gGhost, gRooms, gStairs, gFurn, gWalls, gOps, gPosts, gLabels, gRoof, gDims, gPreviewStatic, gPreview);
+  // 「ここです」の枠（focusAt）。描き直しでは消さず、図面を押したら消す
+  const gFocus = document.createElementNS(NS, 'g');
+  gFocus.setAttribute('class', 'pe-focus');
+  gFocus.setAttribute('pointer-events', 'none');
+  svg.append(gFocus);
+  const clearFocus = () => {
+    while (gFocus.firstChild) gFocus.removeChild(gFocus.firstChild);
+  };
+  svg.addEventListener('pointerdown', clearFocus);
 
   // ---- 屋根（屋根伏せ図風） ----
   /** いま直している階の壁で作った建物の、屋根の塊の一覧（手で描いた屋根・屋根なしの範囲も含む）。draw のたびに作り直す */
@@ -3199,7 +3210,35 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       fi = i;
       sel = null;
       wallStart = null;
+      clearFocus();
       draw();
+    },
+    focusAt(level, rects) {
+      const i = works.findIndex((w) => w.floor.level === level);
+      if (i < 0 || !rects.length) return;
+      fi = i;
+      sel = null;
+      wallStart = null;
+      // 開いた直後は、最初の全体表示（requestAnimationFrame の fit）のあとに寄せる
+      requestAnimationFrame(() => {
+        const [x0, x1, y0, y1] = [Math.min(...rects.map((r) => r.minX)), Math.max(...rects.map((r) => r.maxX)), Math.min(...rects.map((r) => r.minY)), Math.max(...rects.map((r) => r.maxY))];
+        const box = svg.getBoundingClientRect();
+        const aspect = box.width > 0 && box.height > 0 ? box.width / box.height : 1.4;
+        // まわりの部屋が分かるように、6m 四方より小さくは寄らない
+        let w = Math.max(6000, (x1 - x0) * 1.5);
+        let hh = Math.max(6000, (y1 - y0) * 1.5);
+        if (w / hh > aspect) hh = w / aspect;
+        else w = hh * aspect;
+        vb = { x: (x0 + x1) / 2 - w / 2, y: (y0 + y1) / 2 - hh / 2, w, h: hh };
+        applyVb();
+        draw();
+        clearFocus();
+        const px = mmPerPx();
+        for (const r of rects) {
+          const pad = 90 + 4 * px;
+          el('rect', { x: r.minX - pad, y: r.minY - pad, width: r.maxX - r.minX + pad * 2, height: r.maxY - r.minY + pad * 2, rx: 6 * px, fill: '#d23b2a', 'fill-opacity': 0.08, stroke: '#d23b2a', 'stroke-width': 3 * px }, gFocus);
+        }
+      });
     },
   };
 }

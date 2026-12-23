@@ -596,7 +596,10 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
         20,
       ),
     );
-  const lines = groupLines.map(mergeCollinear);
+  // 骨組みから作った帯は、同じ位置を通る細い線（戸の下枠・見切り）とつなげない（つなげると戸の所まで壁になる）
+  const lines = groupLines.map((ls) =>
+    O.fillWalls ? [...mergeCollinear(ls.filter((l) => l.fill)), ...mergeCollinear(ls.filter((l) => !l.fill))].sort((a, b) => a.o - b.o || a.t0 - b.t0) : mergeCollinear(ls),
+  );
   // 点線を短い線分で描いたもの（引込み戸の隠れ線など）の並び
   const trains = lines.map(dashTrains);
   // 線種が破線の線（1 本の線に破線の指定が付いたもの）も同じ隠れ線。30cm 以上のものだけ
@@ -1189,6 +1192,11 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       }
       // 住宅の窓は最大でも 4.5m 程度。それより広い隙間は別の図（隣の階の図面・屋根の斜線など）
       if (op.kind === 'window' && gap > 4600) continue;
+      // 骨組みから読んだ壁: 両側に別の壁が並ぶ（外壁ではない）所の 2.8m を超える隙間は、家具・カウンターの縁や床の見切りの線
+      if (O.fillWalls && op.kind === 'window' && gap > 2800) {
+        const beside = (sg: 1 | -1) => axes.some((a) => a.g === ax.g && (a.o - ax.o) * sg > 800 && a.pieces.some((q) => Math.min(q.t1, ge) - Math.max(q.t0, gs) > gap * 0.3));
+        if (beside(1) && beside(-1)) continue;
+      }
       if (op.kind === 'open') {
         // 壁の途中の開口（両端が自由端）の場合のみ開口とみなす。廊下の通り抜けは開口にしない
         if (occ[k].op || occ[k + 1].op) continue;

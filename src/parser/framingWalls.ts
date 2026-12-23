@@ -13,7 +13,7 @@
  */
 import { intervalsLength, mergeIntervals } from '../core/geometry';
 import type { Vec2 } from '../core/types';
-import { circleOf, detectWalls, type Arc, type Seg } from './walls';
+import { circleOf, type Arc, type Seg } from './walls';
 import type { PageMm } from './assemble';
 
 /** 骨組みの 1 つ（柱・間柱）。angle = 壁の走る向き（柱は angle とその直角の両方） */
@@ -142,6 +142,76 @@ function coverage(iv: [number, number][], t0: number, t1: number): number {
     e = Math.max(e, b);
   }
   return t1 > t0 ? c / (t1 - t0) : 1;
+}
+
+/**
+ * 柱の描かれていない角・突き当たりをつなぐ: 壁の端の先 500mm までに、直交する壁（またはその切れ目 1m まで）の芯があり、
+ * 端から先にも壁の面の線が続いているとき、そこまで伸ばす。切れ目の側も、外の面の線が通っていればつなぐ。
+ * 戸は 550mm より狭くは作らないので、戸の幅をふさぐことはない
+ */
+function closeCorners(runs: FrameRun[], segs: Seg[]): FrameRun[] {
+  if ((globalThis as { __NO_FRAME_CORNER?: boolean }).__NO_FRAME_CORNER) return runs;
+  const long = segs.filter((s) => s.source !== 'fill' && !s.dashed && lenOf(s) > 60);
+  /** 区間 a→b の両側の面の線の通り具合のうち、大きい方 */
+  const faceInk = (a: Vec2, b: Vec2, d: number): number => {
+    const L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+    const iv: [[number, number][], [number, number][]] = [[], []];
+    for (const s of long) {
+      const oa = -(s.a.x - a.x) * u.y + (s.a.y - a.y) * u.x;
+      const ob = -(s.b.x - a.x) * u.y + (s.b.y - a.y) * u.x;
+      if (Math.abs(oa - ob) > 6 || Math.abs(oa) < d / 2 - 12 || Math.abs(oa) > d / 2 + 45) continue;
+      const ta = (s.a.x - a.x) * u.x + (s.a.y - a.y) * u.y;
+      const tb = (s.b.x - a.x) * u.x + (s.b.y - a.y) * u.y;
+      iv[oa > 0 ? 0 : 1].push([Math.min(ta, tb) - 3, Math.max(ta, tb) + 3]);
+    }
+    return Math.max(coverage(iv[0], 0, L), coverage(iv[1], 0, L));
+  };
+  const out = runs.map((r) => ({ a: { ...r.a }, b: { ...r.b }, depth: r.depth }));
+  const added: FrameRun[] = [];
+  for (const r of out)
+    for (const key of ['a', 'b'] as const) {
+      const e = r[key];
+      const f = r[key === 'a' ? 'b' : 'a'];
+      const L = Math.hypot(e.x - f.x, e.y - f.y);
+      if (L < r.depth * 1.5) continue;
+      const u = { x: (e.x - f.x) / L, y: (e.y - f.y) / L };
+      let best: { s: number; q: Vec2; join: FrameRun | null } | null = null;
+      for (const w of out) {
+        const wl = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+        const v = { x: (w.b.x - w.a.x) / wl, y: (w.b.y - w.a.y) / wl };
+        if (Math.abs(u.x * v.x + u.y * v.y) > 0.05) continue;
+        const s = (w.a.x - e.x) * u.x + (w.a.y - e.y) * u.y;
+        if (s <= w.depth / 2 + 5 || s > 500 || (best && best.s <= s)) continue;
+        const q = { x: e.x + u.x * s, y: e.y + u.y * s };
+        const t = (q.x - w.a.x) * v.x + (q.y - w.a.y) * v.y;
+        if (t >= -10 && t <= wl + 10) {
+          best = { s, q, join: null };
+          continue;
+        }
+        // 同じ通りの、切れ目の向こう側の壁
+        const near = t < 0 ? w.a : w.b;
+        const sg = t < 0 ? -1 : 1;
+        const over = Math.abs(t < 0 ? t : t - wl);
+        const mate = out.find((m) => {
+          if (m === w) return false;
+          for (const g of [m.a, m.b]) {
+            const tt = ((g.x - near.x) * v.x + (g.y - near.y) * v.y) * sg;
+            const oo = -(g.x - near.x) * v.y + (g.y - near.y) * v.x;
+            if (Math.abs(oo) <= 20 && tt > over && tt <= 1000 && faceInk(near, g, w.depth) >= 0.9) return true;
+          }
+          return false;
+        });
+        if (mate) {
+          const g = [mate.a, mate.b].sort((p, q2) => Math.hypot(p.x - near.x, p.y - near.y) - Math.hypot(q2.x - near.x, q2.y - near.y))[0];
+          best = { s, q, join: { a: near, b: g, depth: w.depth } };
+        } else if (over <= 500 && faceInk(near, q, w.depth) >= 0.8) best = { s, q, join: { a: near, b: q, depth: w.depth } };
+      }
+      if (!best || faceInk(e, best.q, r.depth) < 0.8) continue;
+      r[key] = best.q;
+      if (best.join) added.push({ a: { ...best.join.a }, b: { ...best.join.b }, depth: best.join.depth });
+    }
+  return [...out, ...added];
 }
 
 /** 骨組みの並びから壁の区間を読む */
@@ -302,52 +372,10 @@ export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [
       flush();
     }
   }
-  return runs;
+  return closeCorners(runs, segs);
 }
 
-/**
- * 今までの読み（平行な線の対）で、骨組みの壁がどれだけ読めているか（0〜1）。
- * 骨組みの並びを説明できた割合 ×（骨組みに沿っていない壁の少なさ）。柱を描いた普通の平面図では 0.74 以上、
- * 仕上げ・下地・断熱材まで描いた詳細図では 0.45 以下に分かれる（柱のある図面 8 件で確認）
- */
-export function framingExplained(page: Pick<PageMm, 'segs' | 'arcs' | 'masks'>, posts: FrameMember[], runs: FrameRun[]): number {
-  const det = detectWalls(page.segs, page.arcs, {}, page.masks);
-  const pcs = det.pieces.map((p) => ({ ...p, u: det.groups[p.g].u, n: det.groups[p.g].n }));
-  const rs = runs.map((q) => {
-    const L = Math.hypot(q.b.x - q.a.x, q.b.y - q.a.y) || 1;
-    return { a: q.a, L, ux: (q.b.x - q.a.x) / L, uy: (q.b.y - q.a.y) / L };
-  });
-  let all = 0;
-  let on = 0;
-  for (const q of rs)
-    for (let t = 50; t < q.L; t += 100) {
-      const x = q.a.x + q.ux * t;
-      const y = q.a.y + q.uy * t;
-      all++;
-      if (pcs.some((p) => Math.abs(p.u.x * q.ux + p.u.y * q.uy) > 0.99 && Math.abs(p.n.x * x + p.n.y * y - p.o) < 30 && p.u.x * x + p.u.y * y > p.t0 - 60 && p.u.x * x + p.u.y * y < p.t1 + 60)) on++;
-    }
-  const x0 = Math.min(...posts.map((p) => p.x)) - 500;
-  const x1 = Math.max(...posts.map((p) => p.x)) + 500;
-  const y0 = Math.min(...posts.map((p) => p.y)) - 500;
-  const y1 = Math.max(...posts.map((p) => p.y)) + 500;
-  let len = 0;
-  let stray = 0;
-  for (const p of pcs)
-    for (let t = p.t0 + 50; t < p.t1; t += 100) {
-      const x = p.u.x * t + p.n.x * p.o;
-      const y = p.u.y * t + p.n.y * p.o;
-      if (x < x0 || x > x1 || y < y0 || y > y1) continue;
-      len++;
-      const hit = rs.some((q) => {
-        const s = (x - q.a.x) * q.ux + (y - q.a.y) * q.uy;
-        return Math.abs(q.ux * p.u.x + q.uy * p.u.y) > 0.99 && Math.abs(-(x - q.a.x) * q.uy + (y - q.a.y) * q.ux) < 30 && s > -300 && s < q.L + 300;
-      });
-      if (!hit) stray++;
-    }
-  return all && len ? (on / all) * (1 - stray / len) : 0;
-}
-
-/** 骨組みから読んだ壁（骨組みが少ない図面・今までの読みで足りている図面は null） */
+/** 骨組みから読んだ壁（骨組みが少ない図面・壁を塗りで描いた図面は null） */
 function frameOf(page: PageMm): FrameRun[] | null {
   const posts = findPosts(page.segs);
   if (posts.length < 12) return null;
@@ -355,10 +383,10 @@ function frameOf(page: PageMm): FrameRun[] | null {
   const runs = framingRuns(page.segs, members, page.arcs);
   const total = runs.reduce((s, r) => s + Math.hypot(r.b.x - r.a.x, r.b.y - r.a.y), 0);
   if (total < 12000) return null;
-  const explained = framingExplained(page, posts, runs);
-  (globalThis as { __frameTrace?: string[] }).__frameTrace?.push(`p${page.pageIndex + 1} 柱 ${posts.length}・間柱 ${members.length - posts.length}・壁 ${runs.length} 本 ${(total / 1000).toFixed(1)}m・今までの読み ${explained.toFixed(2)}`);
-  // 今までの読みで壁がほぼ読めている図面（柱の印の付いた普通の平面図）は、今までどおり読む
-  return explained >= (Number(process.env.FQ) || 0.6) ? null : runs;
+  // 壁を塗りで描いた図面は、塗りの輪郭がいちばん確かな壁。柱の印が付いていても、塗りのまま読む
+  const fillLen = page.segs.reduce((n, q) => n + (q.source === 'fill' && lenOf(q) >= 300 ? lenOf(q) : 0), 0);
+  (globalThis as { __frameTrace?: string[] }).__frameTrace?.push(`p${page.pageIndex + 1} 柱 ${posts.length}・間柱 ${members.length - posts.length}・壁 ${runs.length} 本 ${(total / 1000).toFixed(1)}m・塗り ${(fillLen / 1000).toFixed(0)}m`);
+  return fillLen >= total ? null : runs;
 }
 
 /** 同じページを読み直すときに、骨組みを探し直さないための覚え */

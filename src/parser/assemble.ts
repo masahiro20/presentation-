@@ -65,6 +65,7 @@ import { stairSideRails } from './stairBands';
 import { readUKitchens } from './uKitchens';
 import { readLineSofas } from './lineSofas';
 import { readKitchenIslands } from './kitchenIslands';
+import { finishByNumbers, mergeNumberedStairs, readNumberedStairs, stepNumberShift } from './stepNumbers';
 import { bendByUpperMouth, joinStraightRuns } from './straightRun';
 import { readFixtures } from './fixtureRead';
 import { readWetSymbols } from './wetSymbols';
@@ -4569,6 +4570,16 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     stairs.push(stair);
   }
   dedupeStairs(stairs, level);
+  // 段の番号（1・2・3…）のある図面: 線で読めない・短く読めた階段を、番号の並びから読む（stepNumbers.ts）
+  {
+    const markAt = (k: 'up' | 'down') => plan.texts.filter((t) => parseStairMark(t.str) === k).map((t) => ({ x: t.x, y: t.y }));
+    const numbered = mergeNumberedStairs(stairs, readNumberedStairs(plan.texts, plan.segs, (p) => sideState(p) === WALL), level, { up: markAt('up'), down: markAt('down') }, (p) => outline.some((l) => pointInPolygon(p, l)));
+    for (const st of numbered) {
+      stairMarkSides.set(st, { up: st.goesUp ? st.entry : null, down: st.goesUp ? null : st.entry, arrowTail: null, downPos: null });
+      stairEvidence.set(st, { treads: 6, flights: st.kind === 'straight' ? 1 : 2, mixed: st.kind === 'l' });
+      (globalThis as { __stairTrace?: string[] }).__stairTrace?.push(`${level}F 段の番号から: ${st.kind} ${Math.round(st.minX)},${Math.round(st.minY)}-${Math.round(st.maxX)},${Math.round(st.maxY)} 昇り口=${st.entry}`);
+    }
+  }
   // 階段の中の壁（折り返しの中壁・手すり壁）にある「引戸・開口」は建具ではない。
   // 手すり壁は細い二重線で描かれ、全長が引戸として読まれて階段と吹抜を戸でつないでいた（舟橋様邸 2 階の S2625）
   for (let i = openings.length - 1; i >= 0; i--) {
@@ -6725,6 +6736,7 @@ export function reconcileStairs(
   joinShortLegStairs(floors, evidence.marksOf ?? ((f) => floorStairMarks.get(f)), warnings);
   joinStraightRuns(floors, warnings);
   bendByUpperMouth(floors, warnings);
+  finishByNumbers(floors, warnings);
   if (!(globalThis as { __NO_CORNER_STAIR_JOIN?: boolean }).__NO_CORNER_STAIR_JOIN) joinCornerStairs(floors, warnings);
   if (!(globalThis as { __NO_UTURN_RECONCILE?: boolean }).__NO_UTURN_RECONCILE) {
     widenLowerToUTurn(floors, warnings, evidence.flightsOf);
@@ -8382,6 +8394,16 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
       });
       const level = floors[i].level;
       if (dbgE) console.log(`[align-evidence] ${level}階 judge ${Math.round(performance.now() - tJ)}ms`);
+      // 上下の図に同じ段の番号が振ってあれば、番号が重なる位置（今の位置から半間の格子で動かす）を採る
+      const byNo = stepNumberShift(planOf.get(floors[i - 1])?.texts ?? [], planOf.get(floors[i])?.texts ?? []);
+      if (byNo) {
+        const g = mfit?.grid ?? 455;
+        const snap = (q: number) => (Math.abs(q - Math.round(q / g) * g) <= 120 ? Math.round(q / g) * g : Math.round(q));
+        const d = { x: snap(byNo.x), y: snap(byNo.y) };
+        v.uncertain = false;
+        v.move = d.x || d.y ? d : null;
+        if (v.move) v.best = { ...v.best, d, yes: ['stairs'] };
+      }
       if (v.move) {
         const d = v.move;
         for (let k = i; k < floors.length; k++) {

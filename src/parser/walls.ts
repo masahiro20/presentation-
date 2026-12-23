@@ -1192,6 +1192,8 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       if (op.kind === 'open') {
         // 壁の途中の開口（両端が自由端）の場合のみ開口とみなす。廊下の通り抜けは開口にしない
         if (occ[k].op || occ[k + 1].op) continue;
+        // 骨組みから読んだ壁では、柱 1 本だけの間は通り抜け（部屋の中の独立柱・通り芯の並び）
+        if (O.fillWalls && (gap > 1900 || isPost(occ[k]) || isPost(occ[k + 1]))) continue;
         // 両端が別の壁に接する隙間は廊下の通り抜け。片端だけ接する隙間は、扉の幅までなら出入口とみなす
         // （壁の端と直交壁の交点の間の 800mm 程度の切れ目を無視すると、外壁に穴が開いたまま 3D になる）
         const jA = endJoined(ax, gs);
@@ -2078,6 +2080,16 @@ function classifyGap(
   // infill（壁の間の平行線）による判定
   const inf = infills.filter((f) => f.g === g && Math.abs(f.o - o) < 20 && f.t0 < ge && f.t1 > gs);
   const infCover = intervalsLength(mergeIntervals(inf.map((f) => [Math.max(gs, f.t0), Math.min(ge, f.t1)] as [number, number])));
+  const passes = (at: number): boolean => {
+    let lo = false;
+    let hi = false;
+    for (const l of lines) {
+      if (Math.abs(l.o - at) > 3) continue;
+      if (l.t0 < gs - 150 && l.t1 > gs - 1500) lo = true;
+      if (l.t1 > ge + 150 && l.t0 < ge + 1500) hi = true;
+    }
+    return lo && hi;
+  };
   // 帯の中の平行線（サッシ・引戸）: 2本以上の異なる位置の線が開口の大部分を覆う
   const inBand = lines.filter(
     (l) =>
@@ -2085,7 +2097,9 @@ function classifyGap(
       Math.min(l.t1, ge) - Math.max(l.t0, gs) >= Math.min(150, gap * 0.3) &&
       // サッシ・引戸の線は開口内に収まる（壁面の線のように開口外へ長く伸びない）
       l.t0 > gs - 150 &&
-      l.t1 < ge + 150,
+      l.t1 < ge + 150 &&
+      // 骨組みから読んだ壁の間: 通り芯（一点鎖線）は同じ位置の線が両隣へ続く。サッシ・引戸の線ではない
+      !(pad > 4 && passes(l.o)),
   );
   const bandIv = mergeIntervals(inBand.map((l) => [Math.max(gs, l.t0), Math.min(ge, l.t1)] as [number, number]), 40);
   const bandCover = intervalsLength(bandIv);
@@ -2098,7 +2112,7 @@ function classifyGap(
   // 階段の曲がり角を天井までの壁が横切っていた）
   // 見るのは、両端が柱だけ（壁の塗りが無い）で 2m を超える隙間だけ: 壁と壁の間の窓は今までどおり
   const sashLike = (): boolean => {
-    if (!betweenPosts || gap <= 2000 || (globalThis as { __NO_GAP_SASH_CHECK?: boolean }).__NO_GAP_SASH_CHECK) return true;
+    if ((!betweenPosts && pad <= 4) || gap <= (pad > 4 ? 1000 : 2000) || (globalThis as { __NO_GAP_SASH_CHECK?: boolean }).__NO_GAP_SASH_CHECK) return true;
     const sorted = [...inBand].sort((a, b) => a.o - b.o);
     const groupsByOff: [number, number][][] = [];
     let lastO = -Infinity;

@@ -2,7 +2,7 @@
  * 平面図 PDF → 建物モデル
  */
 import { desketchedPage } from './desketch';
-import { framedPage } from './framingWalls';
+import { framedPage, type FrameMemo } from './framingWalls';
 import { alignByTiltedStairs } from './tiltedStairs';
 import { repairPlan, repairWarnings } from './planRepair';
 import { areaCountOf } from '../core/floorArea';
@@ -28,6 +28,9 @@ import { extractPageVectors, type PageVectors, type PdfPageLike } from './pdfExt
 import { detectScale, PT_TO_MM, STANDARD } from './scale';
 import { assembleModel, pageToMm, moduleScaleFromWalls, dominantTilt, rotatePageMm, type PageMm } from './assemble';
 import type { ModuleMode } from './module';
+/** 骨組みの読みの覚え（ページ × 縮尺） */
+const frameMemos = new WeakMap<PageVectors, Map<number, FrameMemo>>();
+
 export { moduleScaleFromWalls };
 export type { ModuleMode };
 import { thickStrokeMask } from './rasterWalls';
@@ -242,7 +245,11 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   const floorShifted: { level: number; dx: number; dy: number }[] = [];
   const toMm = (p: PageVectors) => {
     const q = desketchedPage(pageToMm(p, sc.mmPerPt));
-    return framedPage(q) ?? q;
+    const memos = frameMemos.get(p) ?? new Map<number, FrameMemo>();
+    frameMemos.set(p, memos);
+    const memo = memos.get(sc.mmPerPt) ?? {};
+    memos.set(sc.mmPerPt, memo);
+    return framedPage(q, memo) ?? q;
   };
   let mmPages = straighten(pages.map(toMm));
   // 読み直すときは、前の読み取りのメモ（帖数の食い違いなど）を捨てる

@@ -43,8 +43,8 @@ export interface FootprintInput {
 export interface Footprint {
   /** 軒先の外形（外周と穴。向きは不定） */
   loops: Vec2[][];
-  /** この屋根の下に入る袖壁（外形の先へ伸びる外壁の区間） */
-  sleeves: { a: Vec2; b: Vec2 }[];
+  /** この屋根の下に入る袖壁（外形の先へ伸びる外壁の区間）。root = 付け根から壁に沿って 150mm 建物側へ入った点 */
+  sleeves: { a: Vec2; b: Vec2; root: Vec2 }[];
   /** ならした段の升目の数 */
   smoothed: number;
   /** 切り落とした斜めの辺の数 */
@@ -450,7 +450,7 @@ export function shedFootprint(o: FootprintInput): Footprint {
   }
   cuts = done.size;
   if (done.size) loops = loops.map(cleanLoop).filter((l) => l.length >= 3);
-  return { loops, sleeves: sleeves.map((p) => ({ a: p.a, b: p.b })), smoothed, cuts };
+  return { loops, sleeves: sleeves.map((p) => ({ a: p.a, b: p.b, root: p.root })), smoothed, cuts };
 }
 
 /**

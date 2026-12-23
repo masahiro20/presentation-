@@ -49059,8 +49059,10 @@ var MeshBuilder = class {
 	/**
 	* 向き付きの直方体。center は底面中心、dir は長手方向（水平）、size = [長さ, 高さ, 奥行]
 	* faceKeys: [+n側, -n側, 上, 下, 始端, 終端]
+	* lap: ±n の面だけを、始端・終端・下・上へ延ばす長さ（m）。同じ面で隣り合う箱との継ぎ目を重ねて、頂点の合わない継ぎ目から
+	* 裏が 1 画素だけ覗くのを防ぐ（外の寸法・小口・切り口は変わらない）
 	*/
-	box(keys, base, dir, len, height, depth) {
+	box(keys, base, dir, len, height, depth, lap) {
 		const k = typeof keys === "string" ? [
 			keys,
 			keys,
@@ -49095,8 +49097,23 @@ var MeshBuilder = class {
 		const side = (key) => grain(key, u, len, up, height) ?? [u, up];
 		const flat = (key) => grain(key, u, len, n, depth) ?? [void 0, void 0];
 		const end = (key) => grain(key, n, depth, up, height) ?? [n, up];
-		if (k[0]) this.quad(k[0], c[3], c[2], c[6], c[7], ...side(k[0]));
-		if (k[1]) this.quad(k[1], c[1], c[0], c[4], c[5], ...side(k[1]));
+		const f = lap ? [-hd, hd].flatMap((t) => [
+			P(-hl - lap.start, -lap.bottom, t),
+			P(hl + lap.end, -lap.bottom, t),
+			P(hl + lap.end, height + lap.top, t),
+			P(-hl - lap.start, height + lap.top, t)
+		]) : [
+			c[0],
+			c[1],
+			c[5],
+			c[4],
+			c[3],
+			c[2],
+			c[6],
+			c[7]
+		];
+		if (k[0]) this.quad(k[0], f[4], f[5], f[6], f[7], ...side(k[0]));
+		if (k[1]) this.quad(k[1], f[1], f[0], f[3], f[2], ...side(k[1]));
 		if (k[2]) this.quad(k[2], c[4], c[7], c[6], c[5], ...flat(k[2]));
 		if (k[3]) this.quad(k[3], c[0], c[1], c[2], c[3], ...flat(k[3]));
 		if (k[4]) this.quad(k[4], c[0], c[3], c[7], c[4], ...end(k[4]));
@@ -51097,6 +51114,7 @@ function buildBuilding(model, opts) {
 			if (!globalThis.__NO_CARRY_WALLS && carriesUpperFloor(w, upperOutlinesOf(model, f))) carryingWalls.add(w);
 			buildWall(mb, f, w, ops, fl, top, isBasementLevel(f.level) ? BASEMENT_WALL_KEY : accentHere ? "ext.accent" : "ext.wall", isTop, spec, accentSides.get(w));
 			for (const o of ops) buildOpening(mb, f, w, o, fl, meta, spec, upperOutlinesOf(model, f), drawnRoofsOf(model, f));
+			if (!isBasementLevel(f.level)) buildOverhangSkirt(mb, model, f, w, fl, accentHere ? "ext.accent" : "ext.wall");
 		}
 		buildVoidGuardsOnOpenEdges(mb, f, fl, spec);
 		flushGuards(mb);
@@ -52561,8 +52579,58 @@ function wallSideRooms(f, w) {
 	const at = (sign) => roomAt(f, (w.a.x + w.b.x) / 2 + nx * sign * (w.thickness / 2 + 80), (w.a.y + w.b.y) / 2 + ny * sign * (w.thickness / 2 + 80));
 	return [at(1), at(-1)];
 }
+/**
+* 張り出し（下の階の壁が無い所）の外壁を、床の小口の下（軒天の 5mm 下）まで下ろす。床の小口は外壁の芯にあるので、下ろさないと
+* 外壁の下の面が 80mm の棚になって残り、張り出しの下の際に黒い点線が走る。globalThis.__NO_OVERHANG_SKIRT = true で元の動き
+*/
+function buildOverhangSkirt(mb, model, f, w, fl, key) {
+	const lower = model.floors[model.floors.indexOf(f) - 1];
+	if (!lower || f.level < 2 || !w.exterior || isArcChord(w) || globalThis.__NO_OVERHANG_SKIRT) return;
+	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+	if (L < 100) return;
+	const ux = (w.b.x - w.a.x) / L;
+	const uy = (w.b.y - w.a.y) / L;
+	const near = w.thickness;
+	/** 壁の芯の点の下に、下の階（外形の中・外形の壁）が無いか */
+	const open = (s) => {
+		const p = {
+			x: w.a.x + ux * s,
+			y: w.a.y + uy * s
+		};
+		if (insideLoops$1(p, lower.outline)) return false;
+		return !lower.outline.some((l) => l.some((a, i) => {
+			const b = l[(i + 1) % l.length];
+			const dx = b.x - a.x;
+			const dy = b.y - a.y;
+			const u = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+			return Math.hypot(a.x + dx * u - p.x, a.y + dy * u - p.y) < near;
+		}));
+	};
+	const n = Math.max(1, Math.ceil(L / 50));
+	let from = null;
+	for (let k = 0; k <= n; k++) {
+		const on = k < n && open(L * (k + .5) / n);
+		if (on && from == null) from = L * k / n;
+		if (on || from == null) continue;
+		const s0 = from < 1 ? 0 : Math.max(0, from - near);
+		const s1 = k === n ? L : Math.min(L, L * k / n + near);
+		from = null;
+		if (s1 - s0 < 100) continue;
+		const c = V((w.a.x + ux * (s0 + s1) / 2) * MM$1, fl - .255, (w.a.y + uy * (s0 + s1) / 2) * MM$1);
+		mb.box([
+			key,
+			key,
+			null,
+			key,
+			key,
+			key
+		], c, V(ux, 0, uy), (s1 - s0) * MM$1, .255, w.thickness * MM$1);
+	}
+}
 /** 上の階の外形の真下にあって上の階を受ける壁（塀にしない）。壁を作る直前に入れる。globalThis.__NO_CARRY_WALLS = true で元の動き（離れた壁はすべて塀） */
 var carryingWalls = /* @__PURE__ */ new WeakSet();
+/** 壁の面の継ぎ目を重ねる長さ（m） */
+var SEAM_LAP = .0015;
 function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 	const A = V(w.a.x * MM$1, 0, w.a.y * MM$1);
 	const B = V(w.b.x * MM$1, 0, w.b.y * MM$1);
@@ -52621,9 +52689,16 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 	const topKey = w.exterior || facesOutdoor ? "ext.wallTop" : "int.wall";
 	if (guard === "halfGlass") voidGlassOnTop(mb, A, B, fl + .9);
 	const jambKey = w.exterior ? spec.windows.interiorReveal === "plaster" ? "int.wall" : "int.trim" : spec.doors.frame === "casing" ? "int.trim" : "int.wall";
-	const seg = (s0, s1, y0, y1, startCap, endCap) => {
+	const oldSeams = !!globalThis.__NO_WALL_SEAMS;
+	const seg = (s0, s1, y0, y1, startCap, endCap, infill = false) => {
 		if (s1 - s0 < .005 || y1 - y0 < .005) return;
 		const base = A.clone().addScaledVector(dir, (s0 + s1) / 2).setY(y0);
+		const lap = oldSeams ? void 0 : {
+			start: infill && s0 > .005 ? SEAM_LAP : 0,
+			end: infill && s1 < L - .005 ? SEAM_LAP : 0,
+			bottom: y0 === bottom && f.elevation > 1500 ? SEAM_LAP : 0,
+			top: 0
+		};
 		mb.box([
 			kPlus,
 			kMinus,
@@ -52631,7 +52706,15 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 			spec.windows.interiorReveal === "plaster" ? "int.wall" : "int.wallTop",
 			startCap,
 			endCap
-		], base, dir, s1 - s0, y1 - y0, t);
+		], base, dir, s1 - s0, y1 - y0, t, lap);
+	};
+	/** 開口の脇の小口 1 枚（s = 壁の始点からの位置、face = 小口の向く側。+1 = 終点の側） */
+	const jamb = (key, s, y0, y1, face) => {
+		if (y1 - y0 < .005) return;
+		const c = A.clone().addScaledVector(dir, s);
+		const side = new THREE.Vector3(-dir.z, 0, dir.x).multiplyScalar(t / 2 * face);
+		const at = (sg, y) => c.clone().addScaledVector(side, sg).setY(y);
+		mb.quad(key, at(1, y0), at(-1, y0), at(-1, y1), at(1, y1), side.clone().normalize(), V(0, 1, 0));
 	};
 	let cursor = 0;
 	const endKey = w.exterior || facesOutdoor ? extKey : jambKey;
@@ -52644,15 +52727,23 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 		const o = ops[i];
 		const s0 = Math.max(0, o.t0 * MM$1);
 		const s1 = Math.min(L, o.t1 * MM$1);
-		seg(cursor, s0, bottom, wallTop, i === 0 ? firstCap : jambKeyFor(ops[i - 1], w.exterior, jambKey), jambKeyFor(o, w.exterior, jambKey));
+		const jk = jambKeyFor(o, w.exterior, jambKey);
+		if (oldSeams) seg(cursor, s0, bottom, wallTop, i === 0 ? firstCap : jambKeyFor(ops[i - 1], w.exterior, jambKey), jk);
+		else seg(cursor, s0, bottom, wallTop, i === 0 ? firstCap : null, null);
 		const base = o.kind === "shutter" && f.level === 1 || isGarageServiceDoor(f, w, o) ? GARAGE_FLOOR_Y : fl;
 		const sill = base + o.sill * MM$1;
 		const head = Math.min(wallTop, base + (o.sill + o.height) * MM$1);
-		if (o.sill > 0) seg(s0, s1, bottom, sill, null, null);
-		if (head < wallTop - .005) seg(s0, s1, head, wallTop, null, null);
+		if (o.sill > 0) seg(s0, s1, bottom, sill, null, null, true);
+		if (head < wallTop - .005) seg(s0, s1, head, wallTop, null, null, true);
+		if (!oldSeams) {
+			const y0 = o.sill > 0 ? Math.max(bottom, sill) : bottom;
+			const y1 = head < wallTop - .005 ? head : wallTop;
+			if (s0 - cursor >= .005) jamb(jk, s0, y0, y1, 1);
+			if ((ops[i + 1] ? Math.max(0, ops[i + 1].t0 * .001) : L) - s1 >= .005) jamb(jk, s1, y0, y1, -1);
+		}
 		cursor = s1;
 	}
-	seg(cursor, L, bottom, wallTop, ops.length === 0 ? firstCap : jambKeyFor(ops[ops.length - 1], w.exterior, jambKey), w.joinedB ? null : endKey);
+	seg(cursor, L, bottom, wallTop, ops.length === 0 ? firstCap : oldSeams ? jambKeyFor(ops[ops.length - 1], w.exterior, jambKey) : null, w.joinedB ? null : endKey);
 	if (woodTrim && !w.exterior && !facesOutdoor && !parapet && ops.length === 0 && wallTop - fl >= .3 && wallTop < fl + wallCeilingMm(f, w) * .001 - .4 && L > .2) {
 		const e0 = w.joinedA ? 0 : .01;
 		const e1 = w.joinedB ? 0 : .01;

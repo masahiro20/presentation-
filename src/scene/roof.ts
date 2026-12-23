@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import type { BuildingModel, RoofHigh, RoofKind, RoofPatch, Vec2 } from '../core/types';
 import { insideLoops } from '../core/geometry';
-import { maximalRectCoverMask, type Rect } from '../core/rects';
+import { maximalRectCoverMask, offsetPolygon, type Rect } from '../core/rects';
 import { cellIndex, floorGrid, gridOfLoops, manualLoopsOf, maskComponents, patchFor, patchLoop, roofLoops, type RoofGrid } from '../core/roofGrid';
 import { openCourtyards } from '../core/courtyard';
 import { groupLoops, shedFootprint, strayVertices } from '../core/roofFootprint';
@@ -106,6 +106,8 @@ interface RoofCtx {
   clips?: { nx: number; nz: number; d: number }[];
   /** 今の四角形の壁の上端（m）。斜めの壁の上の立ち上がりに使う */
   wallTopY?: number;
+  /** 四角ごとの壁の立ち上がりを作らない（外形の壁の線に沿って別に立てるとき） */
+  noRise?: boolean;
 }
 
 export interface RoofInfo {
@@ -342,12 +344,23 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
             continue;
           }
         }
+        // 壁の立ち上がりは、斜めに建つ家では四角ごとではなく外形の壁の線に沿って立てる。四角の辺（図面の縦横）に沿って立てると、
+        // 斜めの壁の面から箱の角が何か所も出入りして、軒下に短い縦の黒い筋と明るい四角が並ぶ。globalThis.__NO_TILT_RISE = true で元の動き
+        const tilted = !(globalThis as { __NO_TILT_RISE?: boolean }).__NO_TILT_RISE && diag.length > 0;
+        sub.noRise = tilted;
         for (const r of comp.rects) {
           const R = { minX: r.minX * MM, maxX: r.maxX * MM, minZ: r.minY * MM, maxZ: r.maxY * MM };
           sub.clips = clipsFor(r);
           sub.wallTopY = H;
           const y = shedRoofPlane(sub, R, H, high, G);
           info.maxY = Math.max(info.maxY, y);
+        }
+        if (tilted) {
+          const hiC = high === 'n' ? G.minZ : high === 's' ? G.maxZ : high === 'w' ? G.minX : G.maxX;
+          const sgn = high === 'n' || high === 'w' ? 1 : -1;
+          // 屋根の下面（shedRoofPlane と同じ面）の少し上まで。屋根の厚みの中で止まる
+          const under = (x: number, z: number) => H + 0.04 + (span - ((alongZ ? z : x) - hiC) * sgn) * slope + 0.02;
+          outlineRises(sub, g, cmask, drawn?.risePolys ?? polys, riser(sub, H, under));
         }
         if (isTop) info.eaveY = Math.max(info.eaveY, H);
         continue;
@@ -544,7 +557,7 @@ function roofPlane(ctx: RoofCtx, topIn: V3[], eaveEdgesIn: number[], downhill: V
     }
   }
   // 斜めの壁で切った辺の下: 壁の上端から屋根の下面まで壁を立ち上げる（隙間から屋根裏・天井が見えないように）
-  if (top !== topIn && ctx.wallTopY != null && ctx.clips) {
+  if (top !== topIn && ctx.wallTopY != null && ctx.clips && !ctx.noRise) {
     const pn = new THREE.Vector3().subVectors(top[1], top[0]).cross(new THREE.Vector3().subVectors(top[2], top[0]));
     const yAt = (x: number, z: number) => (Math.abs(pn.y) < 1e-9 ? top[0].y : top[0].y - (pn.x * (x - top[0].x) + pn.z * (z - top[0].z)) / pn.y);
     const off = ctx.eaves + ctx.wallT / 2;
@@ -977,6 +990,7 @@ function shedRoofPlane(
   const fasciaEdges = [bW0 ? 0 : -1, bLow ? 1 : -1, bW1 ? 2 : -1, bHi ? 3 : -1].filter((i) => i >= 0);
   roofPlane(ctx, top, fasciaEdges, V(dh.x, -slope, dh.z));
   if (bLow) gutter(ctx, top[1], top[2], dh.clone().normalize());
+  if (ctx.noRise) return yTop(s0);
   const t = ctx.wallT;
   const wn = alongZ ? V(1, 0, 0) : V(0, 0, 1);
   // 側面（台形）
@@ -1002,6 +1016,102 @@ function shedRoofPlane(
 
 /** これ未満の外形の段（mm）は、軒先をまっすぐ通す（壁はそのまま） */
 const EAVE_JOG_MM = 300;
+
+type Rise = (a: Vec2, b: Vec2, n: Vec2 | null, extA: number, extB: number) => void;
+
+/** 壁の線 a→b（mm）に沿って、壁の天端 H から屋根の下面 under(x, z) まで壁を立ち上げる関数を作る（n = 外向き、extA・extB = 端の延ばし mm） */
+function riser(ctx: RoofCtx, H: number, under: (x: number, z: number) => number): Rise {
+  return (a, b, n, extA, extB) => {
+    const L = Math.hypot(b.x - a.x, b.y - a.y);
+    if (L < 30) return;
+    const ux = (b.x - a.x) / L;
+    const uy = (b.y - a.y) / L;
+    const ax = (a.x - ux * extA) * MM;
+    const az = (a.y - uy * extA) * MM;
+    const bx = (b.x + ux * extB) * MM;
+    const bz = (b.y + uy * extB) * MM;
+    const ya = under(ax, az);
+    const yb = under(bx, bz);
+    if (Math.max(ya, yb) - H < 0.012) return;
+    const t = ctx.wallT - inset();
+    const nrm = n ? V(n.x, 0, n.y) : V(-uy, 0, ux);
+    const sh = n ? nrm.clone().multiplyScalar((ctx.wallT - t) / 2) : V(0, 0, 0);
+    const pts = [V(ax, H - 0.01, az), V(bx, H - 0.01, bz), V(bx, Math.max(H, yb), bz), V(ax, Math.max(H, ya), az)].map((p) => p.add(sh));
+    const key = ctx.gableKeyAt && n ? ctx.gableKeyAt((ax + bx) / 2, (az + bz) / 2, nrm.x, nrm.z) : ctx.gableKey;
+    prism(ctx.mb, key, pts, nrm, t, true);
+  };
+}
+
+/** 外形の壁の線（斜めの壁も）のうち、この塊の下にある区間に、壁を立ち上げる。出隅では隣の壁の面まで延ばす */
+function outlineRises(ctx: RoofCtx, g: Pick<RoofGrid, 'xs' | 'zs' | 'nx' | 'maskUpper'>, cmask: Uint8Array, risePolys: Vec2[][], rise: Rise) {
+  const { xs, zs, nx } = g;
+  const compAt = (x: number, y: number) => {
+    const i = cellIndex(xs, x);
+    const j = cellIndex(zs, y);
+    return i >= 0 && j >= 0 && cmask[j * nx + i] === 1;
+  };
+  const halfT = ctx.wallT / MM / 2;
+  for (const l of risePolys) {
+    const m = l.length;
+    const es = l.map((a, i) => {
+      const b = l[(i + 1) % m];
+      const L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+      const ux = (b.x - a.x) / L;
+      const uy = (b.y - a.y) / L;
+      let ox = uy;
+      let oy = -ux;
+      if (insideLoops({ x: (a.x + b.x) / 2 + ox * 60, y: (a.y + b.y) / 2 + oy * 60 }, risePolys)) [ox, oy] = [-ox, -oy];
+      return { a, b, L, ux, uy, ox, oy };
+    });
+    // 角の延ばし: 出隅（前の辺の外向きが、この辺の進む向きと逆）なら 壁厚の半分 × tan(曲がる角の半分)
+    const ext = (p: (typeof es)[number], q: (typeof es)[number]) => {
+      if (p.ox * q.ux + p.oy * q.uy >= -1e-6) return 0;
+      const cos = Math.max(-1, Math.min(1, p.ux * q.ux + p.uy * q.uy));
+      return Math.max(0, Math.min(halfT, halfT * Math.tan(Math.acos(cos) / 2)) - 3);
+    };
+    es.forEach((ed, i) => {
+      if (ed.L < 20) return;
+      const ts = [0, ed.L];
+      if (Math.abs(ed.ux) > 1e-6) for (const x of xs) ts.push((x - ed.a.x) / ed.ux);
+      if (Math.abs(ed.uy) > 1e-6) for (const z of zs) ts.push((z - ed.a.y) / ed.uy);
+      const cuts = [...new Set(ts.filter((t) => t >= 0 && t <= ed.L).map((t) => Math.round(t * 10) / 10))].sort((p, q) => p - q);
+      let run: [number, number] | null = null;
+      const flush = () => {
+        if (!run) return;
+        const [ta, tb] = run;
+        run = null;
+        const prev = es[(i + m - 1) % m];
+        const next = es[(i + 1) % m];
+        rise(
+          { x: ed.a.x + ed.ux * ta, y: ed.a.y + ed.uy * ta },
+          { x: ed.a.x + ed.ux * tb, y: ed.a.y + ed.uy * tb },
+          { x: ed.ox, y: ed.oy },
+          ta < 0.5 ? ext(prev, ed) : 0,
+          tb > ed.L - 0.5 ? ext(ed, next) : 0,
+        );
+      };
+      // 斜めの壁では、縦横の升目の中心が外形の外に出て、屋根の升目から落ちる所がある。そこは隣の区間に合わせる
+      // （落とすと、壁の立ち上がりが 10〜数十 cm ごとに途切れ、軒下に縦の黒い筋が並ぶ）
+      const state = (tm: number): boolean | null => {
+        const x = ed.a.x + ed.ux * tm - ed.ox * 60;
+        const y = ed.a.y + ed.uy * tm - ed.oy * 60;
+        if (compAt(x, y)) return true;
+        const i0 = cellIndex(xs, x);
+        const j0 = cellIndex(zs, y);
+        if (i0 < 0 || j0 < 0 || g.maskUpper[j0 * nx + i0] || Math.min(Math.abs(ed.ux), Math.abs(ed.uy)) < 0.02) return false;
+        return insideLoops({ x: (xs[i0] + xs[i0 + 1]) / 2, y: (zs[j0] + zs[j0 + 1]) / 2 }, risePolys) ? false : null;
+      };
+      const parts = cuts.slice(0, -1).map((c, k) => ({ c0: c, c1: cuts[k + 1] })).filter((q) => q.c1 - q.c0 >= 0.5).map((q) => ({ ...q, on: state((q.c0 + q.c1) / 2) }));
+      parts.forEach((q, k) => {
+        const near = (list: typeof parts) => list.find((r) => r.on != null)?.on;
+        const on = q.on ?? !!(near(parts.slice(0, k).reverse()) || near(parts.slice(k + 1)));
+        if (on) run = run ? [run[0], q.c1] : [q.c0, q.c1];
+        else flush();
+      });
+      flush();
+    });
+  }
+}
 
 /**
  * 片流れ屋根を、塊ごとに 1 枚の屋根として架ける。
@@ -1058,9 +1168,12 @@ function shedRoofComp(
   const uAxis = new THREE.Vector3().crossVectors(downhill, new THREE.Vector3(0, 1, 0)).normalize();
   const vAxis = downhill.clone().normalize();
   let maxY = base;
+  // 小口の下の部分は屋根の下面より 40mm 垂らすので、下面の縁が小口と同じ位置だと、小口の面の途中に下面の色が点・点線になって出る。
+  // 下面の縁を 3mm だけ内へ引く（すき間は垂らした小口に隠れる）。globalThis.__NO_SOFFIT_INSET = true で元の動き
+  const inEdge = ctx.fasciaBand && !(globalThis as { __NO_SOFFIT_INSET?: boolean }).__NO_SOFFIT_INSET ? 3 : 0;
   for (const grp of groupLoops(fp.loops)) {
     mb.polygon('ext.roof', grp.outer.map((p) => P(p)), normal, uAxis, vAxis, grp.holes.map((h) => h.map((p) => P(p))));
-    mb.polygon('ext.soffit', grp.outer.map((p) => P(p, -T)), normal.clone().negate(), uAxis, vAxis, grp.holes.map((h) => h.map((p) => P(p, -T))));
+    mb.polygon('ext.soffit', offsetPolygon(grp.outer, -inEdge).map((p) => P(p, -T)), normal.clone().negate(), uAxis, vAxis, grp.holes.map((h) => offsetPolygon(h, inEdge).map((p) => P(p, -T))));
   }
   // 鼻隠し: 外形の辺ごと（外周も穴も）
   for (const l of fp.loops)
@@ -1086,81 +1199,9 @@ function shedRoofComp(
   // 壁の立ち上がり（壁の天端から屋根の下面の少し上まで。屋根の厚みの中で止まるので、壁と屋根の間にすき間が出ない）
   const topAdd = o.exact ? -0.003 : 0.02;
   const under = (x: number, z: number) => yTop(x, z) - T + topAdd;
-  const rise = (a: Vec2, b: Vec2, n: Vec2 | null, extA: number, extB: number) => {
-    const L = Math.hypot(b.x - a.x, b.y - a.y);
-    if (L < 30) return;
-    const ux = (b.x - a.x) / L;
-    const uy = (b.y - a.y) / L;
-    const ax = (a.x - ux * extA) * MM;
-    const az = (a.y - uy * extA) * MM;
-    const bx = (b.x + ux * extB) * MM;
-    const bz = (b.y + uy * extB) * MM;
-    const ya = under(ax, az);
-    const yb = under(bx, bz);
-    if (Math.max(ya, yb) - H < 0.012) return;
-    const t = ctx.wallT - inset();
-    const nrm = n ? V(n.x, 0, n.y) : V(-uy, 0, ux);
-    const sh = n ? nrm.clone().multiplyScalar((ctx.wallT - t) / 2) : V(0, 0, 0);
-    const pts = [V(ax, H - 0.01, az), V(bx, H - 0.01, bz), V(bx, Math.max(H, yb), bz), V(ax, Math.max(H, ya), az)].map((p) => p.add(sh));
-    const key = ctx.gableKeyAt && n ? ctx.gableKeyAt((ax + bx) / 2, (az + bz) / 2, nrm.x, nrm.z) : ctx.gableKey;
-    prism(mb, key, pts, nrm, t, true);
-  };
-  const compAt = (x: number, y: number) => {
-    const i = cellIndex(xs, x);
-    const j = cellIndex(zs, y);
-    return i >= 0 && j >= 0 && cmask[j * nx + i] === 1;
-  };
-  const halfT = ctx.wallT / MM / 2;
+  const rise = riser(ctx, H, under);
   // 1) 外形の壁の線（斜めの壁も）: この塊の下にある区間だけ。出隅では隣の壁の面まで延ばす
-  for (const l of o.risePolys) {
-    const m = l.length;
-    const es = l.map((a, i) => {
-      const b = l[(i + 1) % m];
-      const L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-      const ux = (b.x - a.x) / L;
-      const uy = (b.y - a.y) / L;
-      let ox = uy;
-      let oy = -ux;
-      if (insideLoops({ x: (a.x + b.x) / 2 + ox * 60, y: (a.y + b.y) / 2 + oy * 60 }, o.risePolys)) [ox, oy] = [-ox, -oy];
-      return { a, b, L, ux, uy, ox, oy };
-    });
-    // 角の延ばし: 出隅（前の辺の外向きが、この辺の進む向きと逆）なら 壁厚の半分 × tan(曲がる角の半分)
-    const ext = (p: (typeof es)[number], q: (typeof es)[number]) => {
-      if (p.ox * q.ux + p.oy * q.uy >= -1e-6) return 0;
-      const cos = Math.max(-1, Math.min(1, p.ux * q.ux + p.uy * q.uy));
-      return Math.max(0, Math.min(halfT, halfT * Math.tan(Math.acos(cos) / 2)) - 3);
-    };
-    es.forEach((ed, i) => {
-      if (ed.L < 20) return;
-      const ts = [0, ed.L];
-      if (Math.abs(ed.ux) > 1e-6) for (const x of xs) ts.push((x - ed.a.x) / ed.ux);
-      if (Math.abs(ed.uy) > 1e-6) for (const z of zs) ts.push((z - ed.a.y) / ed.uy);
-      const cuts = [...new Set(ts.filter((t) => t >= 0 && t <= ed.L).map((t) => Math.round(t * 10) / 10))].sort((p, q) => p - q);
-      let run: [number, number] | null = null;
-      const flush = () => {
-        if (!run) return;
-        const [ta, tb] = run;
-        run = null;
-        const prev = es[(i + m - 1) % m];
-        const next = es[(i + 1) % m];
-        rise(
-          { x: ed.a.x + ed.ux * ta, y: ed.a.y + ed.uy * ta },
-          { x: ed.a.x + ed.ux * tb, y: ed.a.y + ed.uy * tb },
-          { x: ed.ox, y: ed.oy },
-          ta < 0.5 ? ext(prev, ed) : 0,
-          tb > ed.L - 0.5 ? ext(ed, next) : 0,
-        );
-      };
-      for (let k = 0; k + 1 < cuts.length; k++) {
-        if (cuts[k + 1] - cuts[k] < 0.5) continue;
-        const tm = (cuts[k] + cuts[k + 1]) / 2;
-        const inComp = compAt(ed.a.x + ed.ux * tm - ed.ox * 60, ed.a.y + ed.uy * tm - ed.oy * 60);
-        if (inComp) run = run ? [run[0], cuts[k + 1]] : [cuts[k], cuts[k + 1]];
-        else flush();
-      }
-      flush();
-    });
-  }
+  outlineRises(ctx, g, cmask, o.risePolys, rise);
   if (!o.exact) {
     // 2) 建物の中の境（屋根なしのバルコニー・別に描いた屋根との境）: 升目の辺に沿って
     const nz = zs.length - 1;
@@ -1198,7 +1239,12 @@ function shedRoofComp(
       const my = (w.a.y + w.b.y) / 2;
       if (!insideLoops({ x: mx, y: my }, fp.loops)) continue;
       const sg = (mx - (G.minX + G.maxX) / 2 / MM) * -uy + (my - (G.minZ + G.maxZ) / 2 / MM) * ux >= 0 ? 1 : -1;
-      rise(w.a, w.b, { x: -uy * sg, y: ux * sg }, 0, 0);
+      // 付け根は、壁に沿って建物の側へ 150mm 延ばして、外形の壁の立ち上がりに重ねる。袖壁の区間は 50mm 刻みで拾うので、
+      // 付け根で止めると、斜めの壁の角との間に数 cm のすき間が残り、軒下の外壁に短い縦の黒い筋になっていた。
+      // globalThis.__NO_SLEEVE_ROOT = true で元の動き
+      const reach = (globalThis as { __NO_SLEEVE_ROOT?: boolean }).__NO_SLEEVE_ROOT ? 0 : 150;
+      const rootAtA = Math.hypot(w.root.x - w.a.x, w.root.y - w.a.y) < Math.hypot(w.root.x - w.b.x, w.root.y - w.b.y);
+      rise(w.a, w.b, { x: -uy * sg, y: ux * sg }, rootAtA ? reach : 0, rootAtA ? 0 : reach);
     }
   }
   return maxY;

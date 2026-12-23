@@ -7,7 +7,7 @@ import { postInWall, postSpan } from '../core/posts';
 import { ATTACHED_WALL_REACH, carriesUpperFloor } from '../core/supportWalls';
 import { DOMA_DROP_MM, isDomaRoom, isHabitable, isExteriorWorks, isSeparateGarage, roomFloorOffsetMm, type BuildingModel, type Floor, type Opening, type Room, type Stair, type StairBuild, type StairLook, type StairRail, type StairStringer, type Vec2, type VoidGuard, type Wall } from '../core/types';
 import { basementShape, groundFloorOf, isBasementLevel, type BasementShape } from '../core/basement';
-import { pointInPolygon, isHoleLoop, bboxOf, mergeIntervals, subtractIntervals } from '../core/geometry';
+import { pointInPolygon, insideLoops, isHoleLoop, bboxOf, mergeIntervals, subtractIntervals } from '../core/geometry';
 import { isOpenSkyBalcony } from '../core/balcony';
 import { courtMarked, openCourtyards, splitWallAtCourt } from '../core/courtyard';
 import { fenceTopM, groundOutdoorWall, raiseTopForWindows } from '../core/gardenWall';
@@ -748,6 +748,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       if (!(globalThis as { __NO_CARRY_WALLS?: boolean }).__NO_CARRY_WALLS && carriesUpperFloor(w, upperOutlinesOf(model, f))) carryingWalls.add(w);
       buildWall(mb, f, w, ops, fl, top, isBasementLevel(f.level) ? BASEMENT_WALL_KEY : accentHere ? 'ext.accent' : 'ext.wall', isTop, spec, accentSides.get(w));
       for (const o of ops) buildOpening(mb, f, w, o, fl, meta, spec, upperOutlinesOf(model, f), drawnRoofsOf(model, f));
+      if (!isBasementLevel(f.level)) buildOverhangSkirt(mb, model, f, w, fl, accentHere ? 'ext.accent' : 'ext.wall');
     }
     // 吹抜の縁（壁の無い所）の落下防止
     buildVoidGuardsOnOpenEdges(mb, f, fl, spec);
@@ -2100,8 +2101,51 @@ function wallSideRooms(f: Floor, w: Wall): [Room | null | undefined, Room | null
   return [at(1), at(-1)];
 }
 
+/**
+ * 張り出し（下の階の壁が無い所）の外壁を、床の小口の下（軒天の 5mm 下）まで下ろす。床の小口は外壁の芯にあるので、下ろさないと
+ * 外壁の下の面が 80mm の棚になって残り、張り出しの下の際に黒い点線が走る。globalThis.__NO_OVERHANG_SKIRT = true で元の動き
+ */
+function buildOverhangSkirt(mb: MeshBuilder, model: BuildingModel, f: Floor, w: Wall, fl: number, key: string) {
+  const lower = model.floors[model.floors.indexOf(f) - 1];
+  // 1 階の足元は基礎の帯が受ける（地下のある家で、帯の上に重ねない）
+  if (!lower || f.level < 2 || !w.exterior || isArcChord(w) || (globalThis as { __NO_OVERHANG_SKIRT?: boolean }).__NO_OVERHANG_SKIRT) return;
+  const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+  if (L < 100) return;
+  const ux = (w.b.x - w.a.x) / L;
+  const uy = (w.b.y - w.a.y) / L;
+  const near = w.thickness;
+  /** 壁の芯の点の下に、下の階（外形の中・外形の壁）が無いか */
+  const open = (s: number) => {
+    const p = { x: w.a.x + ux * s, y: w.a.y + uy * s };
+    if (insideLoops(p, lower.outline)) return false;
+    return !lower.outline.some((l) => l.some((a, i) => {
+      const b = l[(i + 1) % l.length];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const u = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+      return Math.hypot(a.x + dx * u - p.x, a.y + dy * u - p.y) < near;
+    }));
+  };
+  const n = Math.max(1, Math.ceil(L / 50));
+  let from: number | null = null;
+  for (let k = 0; k <= n; k++) {
+    const on = k < n && open((L * (k + 0.5)) / n);
+    if (on && from == null) from = (L * k) / n;
+    if (on || from == null) continue;
+    // 下の階の壁に当たる側は、その壁の中まで延ばす
+    const s0 = from < 1 ? 0 : Math.max(0, from - near);
+    const s1 = k === n ? L : Math.min(L, (L * k) / n + near);
+    from = null;
+    if (s1 - s0 < 100) continue;
+    const c = V((w.a.x + (ux * (s0 + s1)) / 2) * MM, fl - 0.255, (w.a.y + (uy * (s0 + s1)) / 2) * MM);
+    mb.box([key, key, null, key, key, key], c, V(ux, 0, uy), (s1 - s0) * MM, 0.255, w.thickness * MM);
+  }
+}
+
 /** 上の階の外形の真下にあって上の階を受ける壁（塀にしない）。壁を作る直前に入れる。globalThis.__NO_CARRY_WALLS = true で元の動き（離れた壁はすべて塀） */
 const carryingWalls = new WeakSet<Wall>();
+/** 壁の面の継ぎ目を重ねる長さ（m） */
+const SEAM_LAP = 0.0015;
 
 function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: number, top: number, extKey: string, isTop: boolean, spec: BuilderSpec, accentSides?: Set<1 | -1>) {
   const A = V(w.a.x * MM, 0, w.a.y * MM);
@@ -2186,10 +2230,24 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
       : 'int.wall';
   void isTop;
 
-  const seg = (s0: number, s1: number, y0: number, y1: number, startCap: string | null, endCap: string | null) => {
+  // 開口の脇の小口は、開口の高さ（窓台〜まぐさ）だけに張る。壁の高さいっぱいに張ると、腰壁・垂れ壁との継ぎ目の奥に見えない小口が
+  // 埋まり、外壁に縦の細い黒い筋になって出る。継ぎ目は面どうしを 1.5mm 重ねて閉じる（頂点の合わない継ぎ目から、暗い裏が点になって覗く）。
+  // globalThis.__NO_WALL_SEAMS = true で元の動き
+  const oldSeams = !!(globalThis as { __NO_WALL_SEAMS?: boolean }).__NO_WALL_SEAMS;
+  const seg = (s0: number, s1: number, y0: number, y1: number, startCap: string | null, endCap: string | null, infill = false) => {
     if (s1 - s0 < 0.005 || y1 - y0 < 0.005) return;
     const base = A.clone().addScaledVector(dir, (s0 + s1) / 2).setY(y0);
-    mb.box([kPlus, kMinus, topKey, spec.windows.interiorReveal === 'plaster' ? 'int.wall' : 'int.wallTop', startCap, endCap], base, dir, s1 - s0, y1 - y0, t);
+    // 腰壁・垂れ壁は両脇の壁へ、上の階の壁は下の階の壁へ重ねる
+    const lap = oldSeams ? undefined : { start: infill && s0 > 0.005 ? SEAM_LAP : 0, end: infill && s1 < L - 0.005 ? SEAM_LAP : 0, bottom: y0 === bottom && f.elevation > 1500 ? SEAM_LAP : 0, top: 0 };
+    mb.box([kPlus, kMinus, topKey, spec.windows.interiorReveal === 'plaster' ? 'int.wall' : 'int.wallTop', startCap, endCap], base, dir, s1 - s0, y1 - y0, t, lap);
+  };
+  /** 開口の脇の小口 1 枚（s = 壁の始点からの位置、face = 小口の向く側。+1 = 終点の側） */
+  const jamb = (key: string, s: number, y0: number, y1: number, face: 1 | -1) => {
+    if (y1 - y0 < 0.005) return;
+    const c = A.clone().addScaledVector(dir, s);
+    const side = new THREE.Vector3(-dir.z, 0, dir.x).multiplyScalar((t / 2) * face);
+    const at = (sg: 1 | -1, y: number) => c.clone().addScaledVector(side, sg).setY(y);
+    mb.quad(key, at(1, y0), at(-1, y0), at(-1, y1), at(1, y1), side.clone().normalize(), V(0, 1, 0));
   };
 
   let cursor = 0;
@@ -2206,16 +2264,24 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
     const s0 = Math.max(0, o.t0 * MM);
     const s1 = Math.min(L, o.t1 * MM);
     // 小口は開口ごと（クロスになじむ戸の開口は、枠付きの仕様でも壁と同じ仕上げ）
-    seg(cursor, s0, bottom, wallTop, i === 0 ? firstCap : jambKeyFor(ops[i - 1], w.exterior, jambKey), jambKeyFor(o, w.exterior, jambKey));
+    const jk = jambKeyFor(o, w.exterior, jambKey);
+    if (oldSeams) seg(cursor, s0, bottom, wallTop, i === 0 ? firstCap : jambKeyFor(ops[i - 1], w.exterior, jambKey), jk);
+    else seg(cursor, s0, bottom, wallTop, i === 0 ? firstCap : null, null);
     // シャッターは土間（GL+40）から立ち上がる（家の床の高さに合わせると、車の乗り入れ口に段差ができる）
     const base = (o.kind === 'shutter' && f.level === 1) || isGarageServiceDoor(f, w, o) ? GARAGE_FLOOR_Y : fl;
     const sill = base + o.sill * MM;
     const head = Math.min(wallTop, base + (o.sill + o.height) * MM);
-    if (o.sill > 0) seg(s0, s1, bottom, sill, null, null);
-    if (head < wallTop - 0.005) seg(s0, s1, head, wallTop, null, null);
+    if (o.sill > 0) seg(s0, s1, bottom, sill, null, null, true);
+    if (head < wallTop - 0.005) seg(s0, s1, head, wallTop, null, null, true);
+    if (!oldSeams) {
+      const y0 = o.sill > 0 ? Math.max(bottom, sill) : bottom;
+      const y1 = head < wallTop - 0.005 ? head : wallTop;
+      if (s0 - cursor >= 0.005) jamb(jk, s0, y0, y1, 1);
+      if ((ops[i + 1] ? Math.max(0, ops[i + 1].t0 * MM) : L) - s1 >= 0.005) jamb(jk, s1, y0, y1, -1);
+    }
     cursor = s1;
   }
-  seg(cursor, L, bottom, wallTop, ops.length === 0 ? firstCap : jambKeyFor(ops[ops.length - 1], w.exterior, jambKey), w.joinedB ? null : endKey);
+  seg(cursor, L, bottom, wallTop, ops.length === 0 ? firstCap : oldSeams ? jambKeyFor(ops[ops.length - 1], w.exterior, jambKey) : null, w.joinedB ? null : endKey);
   // 木の見切りのテイスト: 室内の腰壁（天端が天井より 0.4m 以上低い壁）に木の笠木（厚 24・両側に 10 出す）。
   // 他の壁につながらない端は 10 出す
   if (woodTrim && !w.exterior && !facesOutdoor && !parapet && ops.length === 0 && wallTop - fl >= 0.3 && wallTop < fl + wallCeilingMm(f, w) * MM - 0.4 && L > 0.2) {

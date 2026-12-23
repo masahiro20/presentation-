@@ -205,8 +205,10 @@ export class MeshBuilder {
   /**
    * 向き付きの直方体。center は底面中心、dir は長手方向（水平）、size = [長さ, 高さ, 奥行]
    * faceKeys: [+n側, -n側, 上, 下, 始端, 終端]
+   * lap: ±n の面だけを、始端・終端・下・上へ延ばす長さ（m）。同じ面で隣り合う箱との継ぎ目を重ねて、頂点の合わない継ぎ目から
+   * 裏が 1 画素だけ覗くのを防ぐ（外の寸法・小口・切り口は変わらない）
    */
-  box(keys: string | (string | null)[], base: V3, dir: V3, len: number, height: number, depth: number) {
+  box(keys: string | (string | null)[], base: V3, dir: V3, len: number, height: number, depth: number, lap?: { start: number; end: number; bottom: number; top: number }) {
     const k = typeof keys === 'string' ? [keys, keys, keys, keys, keys, keys] : [...keys];
     const u = dir.clone().setY(0).normalize();
     const up = new THREE.Vector3(0, 1, 0);
@@ -237,10 +239,14 @@ export class MeshBuilder {
     const side = (key: string): [V3, V3] => grain(key, u, len, up, height) ?? [u, up];
     const flat = (key: string): [V3 | undefined, V3 | undefined] => grain(key, u, len, n, depth) ?? [undefined, undefined];
     const end = (key: string): [V3, V3] => grain(key, n, depth, up, height) ?? [n, up];
+    // ±n 面の四隅（継ぎ目を重ねるときは、その分だけ延ばす）
+    const f = lap
+      ? [-hd, hd].flatMap((t) => [P(-hl - lap.start, -lap.bottom, t), P(hl + lap.end, -lap.bottom, t), P(hl + lap.end, height + lap.top, t), P(-hl - lap.start, height + lap.top, t)])
+      : [c[0], c[1], c[5], c[4], c[3], c[2], c[6], c[7]];
     // +n 面
-    if (k[0]) this.quad(k[0], c[3], c[2], c[6], c[7], ...side(k[0]));
+    if (k[0]) this.quad(k[0], f[4], f[5], f[6], f[7], ...side(k[0]));
     // -n 面
-    if (k[1]) this.quad(k[1], c[1], c[0], c[4], c[5], ...side(k[1]));
+    if (k[1]) this.quad(k[1], f[1], f[0], f[3], f[2], ...side(k[1]));
     // 上
     if (k[2]) this.quad(k[2], c[4], c[7], c[6], c[5], ...flat(k[2]));
     // 下

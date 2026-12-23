@@ -407,12 +407,17 @@ const sweepPlanEditor = async () => {
         await page.keyboard.press('Control+z');
         await page.waitForTimeout(250);
         // 自動の塊（この階の屋根）をクリックして掛け方を切妻に → おまかせに戻す
+        // 角のつまみのドラッグなどで見える範囲がずれ、塊が画面の外に出ることがあるので、先に「全体」で戻す
+        await page.locator('button', { hasText: /^全体$/ }).first().click({ timeout: 2000 }).catch(() => {});
+        await page.waitForTimeout(300);
         const massPt = await page.evaluate(() => {
           const lv = document.querySelector('.pe-tabs .dark')?.textContent?.replace(/[^0-9]/g, '') ?? '1';
           const g = document.querySelector(`.pe-roof[data-level="${lv}"]`) ?? document.querySelector('.pe-roof');
           return g ? { x: +g.dataset.cx, y: +g.dataset.cy } : null;
         });
         const inA = await svgPoint(massPt?.x ?? inside.x, massPt?.y ?? inside.y);
+        const onRoof = await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('svg'), [inA.x, inA.y]);
+        if (!onRoof) log.push({ step: cur, kind: 'note', msg: '屋根の塊の真ん中が画面の外かパネルの下にある' });
         await page.mouse.click(inA.x, inA.y);
         await page.waitForTimeout(300);
         const gable = page.locator('.pe-panel .segmented button', { hasText: /^切妻$/ }).first();

@@ -31,6 +31,7 @@ import type { RepairRecord } from '../core/repair';
 import { resetShotCost, shotCost, withBoxes, type FrameBox } from './shotFrame';
 import { keyedRay, shotRayParts } from './shotRay';
 import { bakeWorldTriangles, buildOccluder, externalHasVisibleMesh, occluderFromTriangles } from '../sun/analysis';
+import { stepSolidsOf } from './exteriorSteps3d';
 import { buildLandscape, planExteriorOf, type SiteInfo, type LandscapePlan } from './landscape';
 import { hiddenForCut, rootedOverBasement } from './plantSpace';
 import { buildExteriorLights, windowPortals, type WindowPortal } from './interiorLights';
@@ -1560,6 +1561,8 @@ export class Viewer {
   /** 外構だけを作り直す（3D 画面で植栽・フェンス・車などを置いたとき。建物・屋根・家具はそのまま） */
   rebuildLandscape(model: BuildingModel) {
     if (!this.state) return;
+    // 敷地の高低差が変わると、玄関の土間・段（建物の側で作る）の高さも変わる
+    if (JSON.stringify(stepSolidsOf(model)) !== JSON.stringify(this.state.meta.steps ?? [])) return this.setModel(model);
     clearGroup(this.groups.landscape);
     const resolve = (k: string) => this.registry.get(k);
     const land = this.addLandscape(model, this.state.meta, exteriorFor(this.design), resolve);

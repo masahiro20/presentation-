@@ -3,11 +3,12 @@
  *
  * 平面図に高さは無いので、戸の下端（1 階の床）の 30mm 下を土間の高さとし、段は読み取りの割合（段の数で等分）で下げる。
  * 図面に段が無い土間は、1 段 21cm 以下になる数の標準の踏み段を、建物に付いていない辺に足す（「要確認」に出す）。
- * 地下階・地形のある敷地では立てない（地面の高さが場所ごとに違う。今までどおりの標準のポーチ）。
+ * 地下階・地形のある敷地は、段の足元の地面の高さから決める（core/stepGround.ts）。
  * globalThis.__NO_EXT_STEPS = true で立てない（元の動き）。
  */
 import type { BuildingModel } from '../core/types';
 import { groundFloorOf } from '../core/basement';
+import { hasSlopedGround, slopedStepPlan } from '../core/stepGround';
 import { interiorPoint, pointInPolygon, polygonArea } from '../core/geometry';
 import { polygonMinusPolygons } from '../core/polyMinus';
 import { MeshBuilder, V } from './meshBuilder';
@@ -26,6 +27,8 @@ export interface StepSolid {
   for: 'door' | 'window';
   /** ここから先が地面（いちばん下の段・地面に着くスロープ） */
   last: boolean;
+  /** 側面の下の端 (m)。無ければ 0（平地） */
+  base?: number;
 }
 
 /** 戸の下端から土間までの下がり (m) */
@@ -47,7 +50,8 @@ export function edgesOf(poly: P2[]): { a: P2; b: P2; n: P2; len: number }[] {
 }
 
 /** 建物の外形・外に立つ壁の中か (m) */
-function houseTest(model: BuildingModel): (p: P2) => boolean {
+/** dropNil = 長さの無い壁（形を整えた残り）を数えない。数えると、どの点も「家の中」になって段の側面が抜ける。平地の家の絵を変えないため、高低差のある家だけに使う */
+function houseTest(model: BuildingModel, dropNil = false): (p: P2) => boolean {
   const f = groundFloorOf(model);
   if (!f) return () => false;
   return (p) => {
@@ -55,6 +59,7 @@ function houseTest(model: BuildingModel): (p: P2) => boolean {
     if (f.outline.some((l) => pointInPolygon(q, l))) return true;
     return f.walls.some((w) => {
       const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+      if (dropNil && L <= 1) return false;
       const u = { x: (w.b.x - w.a.x) / L, y: (w.b.y - w.a.y) / L };
       const t = (q.x - w.a.x) * u.x + (q.y - w.a.y) * u.y;
       return t > -40 && t < L + 40 && Math.abs((q.x - w.a.x) * -u.y + (q.y - w.a.y) * u.x) < w.thickness / 2 + 30;
@@ -66,7 +71,11 @@ export function stepSolidsOf(model: BuildingModel): StepSolid[] {
   if ((globalThis as { __NO_EXT_STEPS?: boolean }).__NO_EXT_STEPS || !model.floors.length) return [];
   const f = groundFloorOf(model);
   const steps = f?.exterior?.steps;
-  if (!f || !steps?.length || model.siteLevels?.terrain?.points.length || model.floors.some((x) => x.level < 1)) return [];
+  if (!f || !steps?.length) return [];
+  if (hasSlopedGround(model)) {
+    const m = (p: { x: number; y: number }) => ({ x: p.x / 1000, z: p.y / 1000 });
+    return (slopedStepPlan(model)?.solids ?? []).map((s) => ({ kind: s.kind, poly: s.poly.map(m), y: s.y / 1000, low: s.low / 1000, dir: s.dir ? { x: s.dir.x, z: s.dir.y } : undefined, for: s.for, last: s.last, base: s.base / 1000 }));
+  }
   const H = f.elevation / 1000 - DROP;
   if (H < 0.05) return [];
   const house = houseTest(model);
@@ -119,10 +128,11 @@ export function stepsCover(solids: StepSolid[], polygon: { x: number; y: number 
 }
 
 export function buildStepSolids(mb: MeshBuilder, solids: StepSolid[], model: BuildingModel): void {
-  const house = houseTest(model);
+  const house = houseTest(model, solids.some((x) => x.base !== undefined));
   const up = V(0, 1, 0);
   for (const s of solids) {
-    const top = s.poly.map((p) => V(p.x, Math.max(0.012, rampY(s, p)), p.z));
+    const base = s.base ?? 0;
+    const top = s.poly.map((p) => V(p.x, Math.max(base + 0.012, rampY(s, p)), p.z));
     let n = up;
     if (s.kind === 'ramp' && s.dir) {
       const t = s.poly.map((q) => q.x * s.dir!.x + q.z * s.dir!.z);
@@ -139,8 +149,8 @@ export function buildStepSolids(mb: MeshBuilder, solids: StepSolid[], model: Bui
         return house(p) || solids.some((o) => o !== s && inside(p, o.poly) && rampY(o, p) >= rampY(s, p) - 0.002);
       });
       if (hid) return;
-      const p = [V(a.x, 0, a.z), V(b.x, 0, b.z), b, a] as const;
-      const c = p[1].clone().sub(p[0]).cross(p[3].clone().sub(p[0]).setY(Math.max(0.01, p[3].y)));
+      const p = [V(a.x, base, a.z), V(b.x, base, b.z), b, a] as const;
+      const c = p[1].clone().sub(p[0]).cross(p[3].clone().sub(p[0]).setY(Math.max(0.01, p[3].y - base)));
       if (c.x * e.n.x + c.z * e.n.z >= 0) mb.quad('l.porch', p[0], p[1], p[2], p[3]);
       else mb.quad('l.porch', p[1], p[0], p[3], p[2]);
     });

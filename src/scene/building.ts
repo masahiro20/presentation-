@@ -23,6 +23,7 @@ import { absorbStubWalls } from '../core/stubWalls';
 import { closeWallCorners, sealWallEnds, startShift } from '../core/wallCorners';
 import type { ExteriorStyle } from '../styles/presets';
 import { BUILDER_SPECS, effectiveOpening, type BuilderSpec } from '../styles/spec';
+import { slopedStepPlan, type StepPlan } from '../core/stepGround';
 import { ldkEntryPair } from '../core/doorFinish';
 import { DOOR_FINISH_KEYS, finishLeaf, finishPull, jambKeyFor, slideLeafWidth, slidePanels } from './doorFinish';
 import { buildStepSolids, stepSolidsOf, stepsCover, stepTopAt, type StepSolid } from './exteriorSteps3d';
@@ -102,6 +103,8 @@ export interface BuildingMeta {
   downlights: { pos: THREE.Vector3; roomId: string; lamps: number }[];
   /** 図面から読んで立てた外の土間・段・スロープ（exteriorSteps3d.ts）。外構・植栽・アプローチはこれをよける／ここから始める */
   steps?: StepSolid[];
+  /** 高低差・地下のある家の段の足元（core/stepGround.ts）。外構は、足元の平らな所と道路までの通路をここから作る */
+  stepPlan?: StepPlan | null;
 }
 
 export interface SashInfo {
@@ -685,6 +688,7 @@ function outlineStub(f: Floor, w: Wall): boolean {
 export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: MeshBuilder; meta: BuildingMeta } {
   // 図面に描かれた外の土間・段・スロープ（あれば、標準のポーチ・踏み段は作らない）
   const drawnSteps = stepSolidsOf(model);
+  const input = model;
   model = modelForBuild(model);
   underStairWallTop = underStairWallTops(model);
   const mb = new MeshBuilder();
@@ -709,6 +713,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       }
 
   meta.steps = drawnSteps;
+  meta.stepPlan = drawnSteps.length ? slopedStepPlan(input) : null;
   buildStepSolids(mb, meta.steps, model);
 
   for (const f of model.floors) {

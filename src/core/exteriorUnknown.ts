@@ -4,7 +4,50 @@
  */
 import type { BuildingModel } from './types';
 import { groundFloorOf } from './basement';
+import { hasSlopedGround, slopedStepPlan, type StepPlan } from './stepGround';
 import type { UnknownItem } from './readiness';
+
+const m2 = (mm: number) => `${(Math.abs(mm) / 1000).toFixed(2)}m`;
+const SOURCE: Record<StepPlan['source'], string> = {
+  basement: '地盤の高さは、地下の床の高さから置いた仮の地形（推定）',
+  dem: '地盤の高さは、公開されている標高データからの推定',
+  input: '地盤の高さは、「敷地と道路の高低差」に入れた値',
+};
+
+/** 高低差・地下のある家: 立てた段と、図面の段の数に合わなかった所の理由 */
+function slopedText(p: StepPlan): { value: string[]; why: string[]; confidence: number } {
+  const value: string[] = [];
+  const why: string[] = [];
+  let confidence = p.source === 'input' ? 0.6 : 0.45;
+  for (const n of p.notes) {
+    const at = n.for === 'door' ? '玄関の前' : '窓の前';
+    const foot = n.foot === 'road' ? '道路の高さ' : n.foot === 'gl' ? '敷地をならした高さ' : '段の下の地面の高さ';
+    const built = n.rise ? `${at}の段 ${n.built} 段（1 段 ${n.rise}mm・高低差 ${m2(n.diff)}）` : `${at}のスロープ（高低差 ${m2(n.diff)}）`;
+    if (n.kind === 'drawn') {
+      value.push(built);
+      why.push(`${at}: 段の数は図面のとおり。足元は${foot}`);
+    } else if (n.kind === 'fewer') {
+      value.push(built);
+      why.push(`${at}: 図面の段は ${n.drawn} 段だが、${foot}までは ${m2(n.diff)} しかなく、上の ${n.built} 段だけ立てた。地面が実際はもっと低いのかもしれない`);
+      confidence = Math.min(confidence, 0.35);
+    } else if (n.kind === 'more') {
+      value.push(built);
+      why.push(n.drawn ? `${at}: 図面の段は ${n.drawn} 段だが、${foot}まで ${m2(n.diff)} あり、1 段が高くなりすぎる。足りない ${n.built - n.drawn} 段を標準の踏み面で足した` : `${at}: 上がる段が図面に描かれていないので、標準の踏み段にした。足元は${foot}`);
+      confidence = Math.min(confidence, 0.35);
+    } else if (n.kind === 'none') {
+      value.push(`${at}の段は立てていない`);
+      why.push(n.drawn && n.diff ? `${at}: 図面の ${n.drawn} 段と、${foot}までの高低差 ${n.diff < 0 ? '（地面の方が高い）' : m2(n.diff)} が合わない${n.diff > 0 ? `（1 段 ${n.rise}mm になる）` : ''}` : `${at}: 段の足元の高さが決まらない`);
+      confidence = 0.3;
+    } else {
+      value.push('車庫・車路に掛かる段は立てていない');
+      why.push('図面の土間か段が、車の出入口や地下の戸・窓の前に重なる');
+      confidence = 0.3;
+    }
+  }
+  if (!value.length) value.push(`土間・ポーチの高さ ${Math.round(p.top)}mm`);
+  why.push(SOURCE[p.source]);
+  return { value: [...new Set(value)], why: [...new Set(why)], confidence };
+}
 
 export function exteriorStepUnknowns(model: BuildingModel): UnknownItem[] {
   if ((globalThis as { __NO_EXT_STEPS_UNKNOWN?: boolean }).__NO_EXT_STEPS_UNKNOWN) return [];
@@ -16,7 +59,13 @@ export function exteriorStepUnknowns(model: BuildingModel): UnknownItem[] {
   const value: string[] = [];
   const why: string[] = [];
   let confidence = 0.7;
-  if (steps.length && (model.floors.some((f) => f.level < 1) || model.siteLevels?.terrain?.points.length)) {
+  const sloped = steps.length ? slopedStepPlan(model) : null;
+  if (sloped) {
+    const t = slopedText(sloped);
+    value.push(...t.value);
+    why.push(...t.why);
+    confidence = t.confidence;
+  } else if (steps.length && hasSlopedGround(model)) {
     value.push('ポーチの段は標準の形');
     why.push('図面に土間・段の線があるが、地盤に高低差のある家なので、どの高さから上がるかが決まらない');
     confidence = 0.4;
@@ -54,7 +103,7 @@ export function exteriorStepUnknowns(model: BuildingModel): UnknownItem[] {
       confidence,
       impact: 'mid',
       affects: '玄関まわりの見え方・外構の見積',
-      howToFix: '外構図・矩計図の高さと見比べて、合っていれば「確認した」を押す。床の高さは読み込みの「方位・高さ」で直すと、段の高さも合わせて変わる',
+      howToFix: sloped ? '段の足元と戸の下の高さを、測量図・外構図で確かめる。地盤の高さは「敷地と道路の高低差」で、床の高さは「方位・高さ」で直すと、段も合わせて変わる' : '外構図・矩計図の高さと見比べて、合っていれば「確認した」を押す。床の高さは読み込みの「方位・高さ」で直すと、段の高さも合わせて変わる',
     },
   ];
 }

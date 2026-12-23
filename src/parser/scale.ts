@@ -4,6 +4,7 @@
  *  2. 図面上の「S=1/100」「1:100」表記
  *  3. 既定値 1/100
  */
+import { classifyRoomName, parseAreaLabel } from './labels';
 import type { PageVectors, RawSegment, RawText } from './pdfExtract';
 
 export const PT_TO_MM = 25.4 / 72;
@@ -85,6 +86,11 @@ export function estimateFromDimensions(page: PageVectors): { mmPerPt: number; ma
       ratios.push(val / L);
     }
   }
+  return modeOf(ratios);
+}
+
+/** 比の最頻値（±2%） */
+function modeOf(ratios: number[]): { mmPerPt: number; matches: number } | null {
   if (ratios.length < 2) return null;
   // 対数ヒストグラムで最頻値を探す
   ratios.sort((a, b) => a - b);
@@ -102,9 +108,38 @@ export function estimateFromDimensions(page: PageVectors): { mmPerPt: number; ma
   return { mmPerPt: bestCenter, matches: bestCount };
 }
 
+/**
+ * 寸法の並びから: 1 列に並ぶ寸法値は、隣どうしの中心の距離が「2 つの値の半分ずつの和」になる。
+ * 寸法線が手描き風に揺れている・途切れているなど、線の長さから読めない図面でも縮尺が分かる
+ */
+export function estimateFromChains(page: PageVectors): { mmPerPt: number; matches: number } | null {
+  const dims = page.texts.map((t) => ({ t, v: parseDimensionValue(t.str) })).filter((d): d is { t: RawText; v: number } => d.v != null);
+  const ratios: number[] = [];
+  for (const { t, v } of dims) {
+    const ux = Math.cos(t.angle);
+    const uy = Math.sin(t.angle);
+    let best: { d: number; v: number } | null = null;
+    for (const q of dims) {
+      if (q.t === t || Math.abs(Math.sin(q.t.angle - t.angle)) > 0.05) continue;
+      const dx = q.t.cx - t.cx;
+      const dy = q.t.cy - t.cy;
+      const along = dx * ux + dy * uy;
+      if (along <= t.size || Math.abs(dy * ux - dx * uy) > t.size * 0.5) continue;
+      if (!best || along < best.d) best = { d: along, v: q.v };
+    }
+    if (best) ratios.push((v + best.v) / 2 / best.d);
+  }
+  return modeOf(ratios.sort((a, b) => a - b));
+}
+
 export function detectScale(pages: PageVectors[]): ScaleResult {
   // 寸法から
-  const dimResults = pages.map(estimateFromDimensions).filter((x): x is { mmPerPt: number; matches: number } => !!x);
+  // 平面図のページ（室名の文字がいちばん多いページ）の寸法を先に見る: 意匠図一式では、立面図・矩計図・展開図の縮尺が平面図と違い、
+  // 寸法の数はそちらが多いことがある。平面図のページで 6 か所以上そろえば、そのページで決める。切り替え: globalThis.__NO_PLAN_PAGE_SCALE
+  const nameCount = pages.map((p) => p.texts.filter((t) => parseAreaLabel(t.str) != null || classifyRoomName(t.str) != null).length);
+  const top = Math.max(0, ...nameCount);
+  const onPlan = (globalThis as { __NO_PLAN_PAGE_SCALE?: boolean }).__NO_PLAN_PAGE_SCALE || top < 5 ? [] : pages.filter((_, i) => nameCount[i] >= top * 0.5).map((p) => { const e = estimateFromDimensions(p); return e && e.matches >= 6 ? e : estimateFromChains(p); }).filter((x): x is { mmPerPt: number; matches: number } => !!x && x.matches >= 6);
+  const dimResults = onPlan.length ? onPlan : pages.map(estimateFromDimensions).filter((x): x is { mmPerPt: number; matches: number } => !!x);
   const textDen = parseScaleText(pages.flatMap((p) => p.texts));
   if (dimResults.length) {
     const best = dimResults.sort((a, b) => b.matches - a.matches)[0];

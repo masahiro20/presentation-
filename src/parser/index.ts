@@ -1,6 +1,8 @@
 /**
  * 平面図 PDF → 建物モデル
  */
+import { desketchedPage } from './desketch';
+import { framedPage } from './framingWalls';
 import { alignByTiltedStairs } from './tiltedStairs';
 import { repairPlan, repairWarnings } from './planRepair';
 import { areaCountOf } from '../core/floorArea';
@@ -238,7 +240,11 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
       return rotatePageMm(p, -tilt);
     });
   const floorShifted: { level: number; dx: number; dy: number }[] = [];
-  let mmPages = straighten(pages.map((p) => pageToMm(p, sc.mmPerPt)));
+  const toMm = (p: PageVectors) => {
+    const q = desketchedPage(pageToMm(p, sc.mmPerPt));
+    return framedPage(q) ?? q;
+  };
+  let mmPages = straighten(pages.map(toMm));
   // 読み直すときは、前の読み取りのメモ（帖数の食い違いなど）を捨てる
   let wAsm = warnings.length;
   let res = assembleModel(mmPages, opts.name ?? '新築計画', warnings, { module: opts.module, ...detail });
@@ -253,7 +259,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
         sc = { ...sc, mmPerPt: sc.mmPerPt * m.factor, denominator: STANDARD.includes(den) ? den : null };
         scaleSource = 'module';
         warnings.push(`壁の間隔（910mm モジュール）から縮尺を推定しました（約1/${Math.round(sc.mmPerPt / PT_TO_MM)}）`);
-        mmPages = straighten(pages.map((p) => pageToMm(p, sc.mmPerPt)));
+        mmPages = straighten(pages.map(toMm));
         // 前の読み取りのメモを捨てる（スキャンの断り書きと縮尺の推定の説明は残す）
         const keep = warnings.splice(-2);
         warnings.splice(wAsm);
@@ -291,7 +297,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
           ? `縮尺表記が見つからないため、帖数表記から縮尺を推定しました (約1/${shown})`
           : `図面の縮尺表記と帖数が合わないため、帖数から縮尺を補正しました（縮小印刷の可能性・約1/${shown}）`,
       );
-      mmPages = pages.map((p) => pageToMm(p, sc.mmPerPt));
+      mmPages = pages.map(toMm);
       const note = warnings.pop()!;
       warnings.splice(wAsm);
       warnings.push(note);
@@ -320,7 +326,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
           warnings.splice(wAsm);
           warnings.push(`立面図の建物の幅（${chk.n} 面）が平面図の ${chk.k.toFixed(2)} 倍だったため、平面図の縮尺を 約1/${Math.round(den0)} → 1/${Math.round(snap)} に直しました`);
           wAsm = warnings.length;
-          mmPages = straighten(pages.map((p) => pageToMm(p, sc.mmPerPt)));
+          mmPages = straighten(pages.map(toMm));
           res = assembleModel(mmPages, opts.name ?? '新築計画', warnings, { module: opts.module, ...detail });
         }
       }

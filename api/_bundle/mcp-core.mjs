@@ -49196,16 +49196,22 @@ function wallCeilingMm(f, w) {
 	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
 	const nx = -(w.b.y - w.a.y) / L;
 	const ny = (w.b.x - w.a.x) / L;
-	const mx = (w.a.x + w.b.x) / 2;
-	const my = (w.a.y + w.b.y) / 2;
+	if (!f.rooms.some((r) => r.ceilingHeight)) return f.ceilingHeight;
+	const old = !!globalThis.__NO_WALL_HIGH_SIDE;
+	const n = old ? 1 : Math.max(1, Math.ceil(L / 455));
 	let best = 0;
-	for (const sg of [1, -1]) {
-		const p = {
-			x: mx + nx * sg * (w.thickness / 2 + 100),
-			y: my + ny * sg * (w.thickness / 2 + 100)
-		};
-		const r = f.rooms.find((q) => pointInPolygon(p, q.polygon));
-		if (r?.ceilingHeight) best = Math.max(best, r.ceilingHeight);
+	for (let i = 0; i < n; i++) {
+		const k = (i + .5) / n;
+		const mx = w.a.x + (w.b.x - w.a.x) * k;
+		const my = w.a.y + (w.b.y - w.a.y) * k;
+		for (const sg of [1, -1]) {
+			const p = {
+				x: mx + nx * sg * (w.thickness / 2 + 100),
+				y: my + ny * sg * (w.thickness / 2 + 100)
+			};
+			const r = f.rooms.find((q) => pointInPolygon(p, q.polygon));
+			if (r && (r.ceilingHeight || !old)) best = Math.max(best, roomCeilingMm(f, r));
+		}
 	}
 	return best || f.ceilingHeight;
 }

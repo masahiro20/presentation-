@@ -134,7 +134,8 @@ function placeDoor(f: { walls: Wall[]; openings: Opening[] }, s: Shared, span: {
 function doorPartnerRank(r: Room, o: Room): number {
   if (isCirculation(o.type)) return 10;
   if (r.type === 'closet' && (o.type === 'bedroom' || o.type === 'kids' || o.type === 'japanese' || o.type === 'washroom')) return 8;
-  if (r.type === 'bath' && o.type === 'washroom') return 9;
+  // 浴室の戸は脱衣室へ（洗濯機だけのランドリー・洗面だけの部屋が並んでいても）
+  if (r.type === 'bath' && o.type === 'washroom') return /脱衣/.test(o.name) ? 9.5 : 9;
   if (r.type === 'storage' && (o.type === 'entrance' || o.type === 'ldk' || o.type === 'kitchen')) return 8;
   if (ROOM_KNOWLEDGE[r.type].adjacent.includes(o.type)) return 5;
   if (o.type === 'bath' || o.type === 'toilet' || o.type === 'closet' || o.type === 'storage' || o.type === 'void' || o.type === 'stairs') return -1;

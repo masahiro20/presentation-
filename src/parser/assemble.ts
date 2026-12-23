@@ -43,7 +43,7 @@ import type { PageVectors } from './pdfExtract';
 import { detectWalls, heavyWidthThreshold, polylineArcs, type Arc, type DetectedOpening, type Seg, type WallDetection } from './walls';
 import { rasterizeSegments, dominantAngles, detectWallsRaster, detectWallsRasterAuto, type BinaryImage } from './rasterWalls';
 import { Grid, WALL, OUTSIDE, FREE, dilateMask, erodeMask, traceMask } from './raster';
-import { classifyRoomName, parseAreaLabel, parseFloorTitle, parseStairMark, normalizeText, parseSashCode, parseFlOffset, parseStepCount, isOpenMark, parseSashKind, withBasementPrefix, isGarageFloorTitle } from './labels';
+import { classifyRoomName, fixLongVowel, parseAreaLabel, parseFloorTitle, parseStairMark, normalizeText, parseSashCode, parseFlOffset, parseStepCount, isOpenMark, parseSashKind, withBasementPrefix, isGarageFloorTitle } from './labels';
 import { floorName, groundFloorOf, settleBasement } from '../core/basement';
 import { cornerSquares, detectStairs, isStairFlightFill, stairEntryFromArrow,
   stairSideOf, stairMarkDist, stairMarkReach, STAIR_MARK_RANGE, cornerFlight, splitWalledStairs, wrapShape } from './stairs';
@@ -67,6 +67,8 @@ import { adoptOuterWallsAll, collectStrayWalls, translateStrayWalls, type StrayW
 import { describeAlignShift, judgeFloorAlign, type AlignSide } from './floorAlignEvidence';
 import { alignEvidenceText, floorAlignRel } from '../core/floorAlign';
 import { readPlanRoofs, type PlanRoof } from './planRoof';
+import { foldAtLanding } from './landingStairs';
+import { readEaveRoofs, type EaveReading } from './eaveLines';
 import { attachDrawnExterior } from './exteriorSteps';
 
 export interface MmText {
@@ -108,7 +110,7 @@ export function pageToMm(p: PageVectors, k: number): PageMm {
     // 以前は「ベジェ曲線が 8 本未満の図面だけ」だったが、ARCHITREND の提案図は戸の円弧を折れ線で、植栽・車・家具の記号をベジェで描く。
     // 植栽や車のある図面（14 件中 7 件）では戸の記号が 1 つも読めず、開き戸が窓・開口になっていた（吉田様邸 1st-2 の玄関ドア・田中様邸・酒井様邸・市岡様邸・伊藤様邸・有元様邸）
     arcs: [...curves, ...polylineArcs(segs.filter((s) => s.source !== 'fill'))],
-    texts: p.texts.map((t) => ({ str: t.str, x: t.cx * k, y: t.cy * k, size: t.size * k, angle: t.angle })),
+    texts: p.texts.map((t) => ({ str: fixLongVowel(t.str), x: t.cx * k, y: t.cy * k, size: t.size * k, angle: t.angle })),
     fills: p.fills.map((f) => ({ polygon: f.polygon.map(sc), color: f.color.toLowerCase() })),
     // 引込み戸の白抜きは L 字（6 点）・T 字（8 点）＋閉じる点なので 12 点まで
     masks: p.fills.filter((f) => /^#f[a-f0-9]f[a-f0-9]f[a-f0-9]$/i.test(f.color) && f.polygon.length >= 4 && f.polygon.length <= 12).map((f) => f.polygon.map(sc)),
@@ -7733,7 +7735,7 @@ export interface AssembleOptions {
   seen?: { detail: boolean };
 }
 
-export function assembleModel(pages: PageMm[], name: string, warnings: string[], opts: AssembleOptions = {}): Omit<BuildingModel, 'report'> & { thicknesses: number[]; northDetected: boolean; areaTable: Record<number, number>; floorPages: Record<number, number>; maskLevels: number[]; alignChecks: FloorAlignCheck[]; planRoofs: PlanRoof[] } {
+export function assembleModel(pages: PageMm[], name: string, warnings: string[], opts: AssembleOptions = {}): Omit<BuildingModel, 'report'> & { thicknesses: number[]; northDetected: boolean; areaTable: Record<number, number>; floorPages: Record<number, number>; maskLevels: number[]; alignChecks: FloorAlignCheck[]; planRoofs: PlanRoof[]; eaveRoofs: EaveReading | null } {
   let plans = detectPlans(pages, warnings, { detailMin: opts.detailMin, seen: opts.seen });
   // 見出しの読めないスキャン図面が複数ページにある場合は、別案（打合せ用の比較案など）の可能性が高いので1ページ目だけを使う
   if (plans.length && plans.every((p) => p.scan && p.floorHint == null)) {
@@ -8240,6 +8242,8 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   // （上下階の検算で階を組み立て直したあとにも、もう一度）
   finishTopFloorStairs(floors);
   splitStackedStairs(floors);
+  // 踊り場で折り返す階段の、昇り始めの列だけが短い直階段に読まれたもの（部屋の区画が決まってから見る）
+  foldAtLanding(floors, warnings);
   reconcileStairs(floors);
   finishWrapStairs(floors);
   openMarkedStairMouths(floors, warnings);
@@ -8289,9 +8293,13 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
     const p = planOf.get(f);
     return p ? [...p.segs, ...(p.siteSegs ?? [])] : undefined;
   }, originShift);
+  // 1 階の平面図に破線で描かれた軒先の線（屋根付きテラス・ポーチ）。面積表の建築面積に合うときだけ
+  const ground = floors.find((f) => f.level === 1);
+  const gp = ground && planOf.get(ground);
+  const eaveRoofs = gp && !gp.scan && !gp.loose ? readEaveRoofs(floors, [...gp.segs, ...(gp.siteSegs ?? [])], originShift, areaTable.build) : null;
   // 1 階の平面図に描かれた、外の土間・段・スロープと、建物から離れて立つ塀・門柱
   attachDrawnExterior(floors, (f) => planOf.get(f), site, originShift);
-  return { name, floors, northAngleDeg: north, site: site ?? undefined, module: moduleInfo, thicknesses: [...thicknesses].sort((a, b) => a - b), northDetected: northDeg != null, areaTable, floorPages, maskLevels, alignChecks, planRoofs };
+  return { name, floors, northAngleDeg: north, site: site ?? undefined, module: moduleInfo, thicknesses: [...thicknesses].sort((a, b) => a - b), northDetected: northDeg != null, areaTable, floorPages, maskLevels, alignChecks, planRoofs, eaveRoofs };
 }
 
 export function translateFloor(f: Floor, dx: number, dy: number) {

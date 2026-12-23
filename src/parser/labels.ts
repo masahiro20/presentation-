@@ -3,8 +3,17 @@
  */
 import type { RoomType } from '../core/types';
 
+/**
+ * カタカナのあとの長音を、横棒の別の文字（全角ハイフン・ダッシュ・マイナスなど。CAD の書体・打ち間違い）で書いた文字を「ー」に直す。
+ * 「ランドリ－」が用途の分からない部屋になっていた。次が数字・英字のときは番号の区切り（タイプ－2）なので直さない
+ */
+export function fixLongVowel(s: string): string {
+  if ((globalThis as { __NO_LONG_VOWEL?: boolean }).__NO_LONG_VOWEL) return s;
+  return s.replace(/([ァ-ヺｦ-ﾟ])[－‐‑‒–—―−─-](?![\s0-9０-９A-Za-zＡ-Ｚａ-ｚ①-⑳])/g, '$1ー');
+}
+
 export function normalizeText(s: string): string {
-  return s
+  return fixLongVowel(s)
     // 半角カナ（ﾗﾝﾄﾞﾘｰ など）は全角に
     .replace(/[\uff61-\uff9f]+/g, (m) => m.normalize('NFKC'))
     .replace(/[０-９Ａ-Ｚａ-ｚ．，：／＝（）]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))

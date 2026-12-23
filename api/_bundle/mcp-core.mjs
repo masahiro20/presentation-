@@ -12551,8 +12551,16 @@ function interiorById(id) {
 }
 //#endregion
 //#region src/parser/labels.ts
+/**
+* カタカナのあとの長音を、横棒の別の文字（全角ハイフン・ダッシュ・マイナスなど。CAD の書体・打ち間違い）で書いた文字を「ー」に直す。
+* 「ランドリ－」が用途の分からない部屋になっていた。次が数字・英字のときは番号の区切り（タイプ－2）なので直さない
+*/
+function fixLongVowel(s) {
+	if (globalThis.__NO_LONG_VOWEL) return s;
+	return s.replace(/([ァ-ヺｦ-ﾟ])[－‐‑‒–—―−─-](?![\s0-9０-９A-Za-zＡ-Ｚａ-ｚ①-⑳])/g, "$1ー");
+}
 function normalizeText(s) {
-	return s.replace(/[\uff61-\uff9f]+/g, (m) => m.normalize("NFKC")).replace(/[０-９Ａ-Ｚａ-ｚ．，：／＝（）]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 65248)).replace(/\s+/g, "").toUpperCase();
+	return fixLongVowel(s).replace(/[\uff61-\uff9f]+/g, (m) => m.normalize("NFKC")).replace(/[０-９Ａ-Ｚａ-ｚ．，：／＝（）]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 65248)).replace(/\s+/g, "").toUpperCase();
 }
 var RULES$1 = [
 	[/吹抜|吹き抜け|VOID/, "void"],
@@ -14859,6 +14867,366 @@ function entranceDoorOf(f) {
 	return garage;
 }
 //#endregion
+//#region src/core/roofFootprint.ts
+var uniq = (vals, tol) => {
+	const s = vals.slice().sort((a, b) => a - b);
+	const out = [];
+	for (const v of s) if (!out.length || v - out[out.length - 1] > tol) out.push(v);
+	return out;
+};
+/** 四角形の集まり（重なってよい）を、座標を圧縮した升目に塗って、重ならない四角形にまとめ直す。skip の升目は塗らない */
+function unionRects(rects, skip) {
+	const X = uniq(rects.flatMap((r) => [r.minX, r.maxX]), .5);
+	const Y = uniq(rects.flatMap((r) => [r.minY, r.maxY]), .5);
+	const nx = X.length - 1;
+	const ny = Y.length - 1;
+	if (nx <= 0 || ny <= 0) return [];
+	const m = new Uint8Array(nx * ny);
+	const idx = (axis, v) => {
+		let best = 0;
+		for (let i = 1; i < axis.length; i++) if (Math.abs(axis[i] - v) < Math.abs(axis[best] - v)) best = i;
+		return best;
+	};
+	for (const r of rects) {
+		const i0 = idx(X, r.minX);
+		const i1 = idx(X, r.maxX);
+		const j0 = idx(Y, r.minY);
+		const j1 = idx(Y, r.maxY);
+		for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) m[j * nx + i] = 1;
+	}
+	if (skip) {
+		for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (m[j * nx + i] && skip((X[i] + X[i + 1]) / 2, (Y[j] + Y[j + 1]) / 2)) m[j * nx + i] = 0;
+	}
+	const runs = [];
+	for (let j = 0; j < ny; j++) {
+		let i = 0;
+		while (i < nx) {
+			if (!m[j * nx + i]) {
+				i++;
+				continue;
+			}
+			let k = i;
+			while (k + 1 < nx && m[j * nx + k + 1]) k++;
+			const prev = runs.find((r) => r.j1 === j - 1 && r.i0 === i && r.i1 === k);
+			if (prev) prev.j1 = j;
+			else runs.push({
+				j0: j,
+				j1: j,
+				i0: i,
+				i1: k
+			});
+			i = k + 1;
+		}
+	}
+	return runs.map((r) => ({
+		minX: X[r.i0],
+		maxX: X[r.i1 + 1],
+		minY: Y[r.j0],
+		maxY: Y[r.j1 + 1]
+	}));
+}
+/** 輪の集まりを、外周とその中の穴の組に分ける（入れ子の深さが偶数 = 外周） */
+function groupLoops(loops) {
+	const inside = (p, l) => insideLoops$1(p, [l]);
+	const probe = (l) => ({
+		x: (l[0].x + l[1].x) / 2,
+		y: (l[0].y + l[1].y) / 2
+	});
+	const depth = loops.map((l, i) => loops.filter((m, k) => k !== i && inside(probe(l), m)).length);
+	const out = [];
+	loops.forEach((l, i) => {
+		if (depth[i] % 2 === 0) out.push({
+			outer: l,
+			holes: []
+		});
+	});
+	loops.forEach((l, i) => {
+		if (depth[i] % 2 === 0) return;
+		let best = -1;
+		loops.forEach((m, k) => {
+			if (k === i || depth[k] % 2 !== 0 || !inside(probe(l), m)) return;
+			if (best < 0 || depth[k] > depth[best]) best = k;
+		});
+		const g = out.find((x) => x.outer === loops[best]);
+		if (g) g.holes.push(l);
+	});
+	return out;
+}
+//#endregion
+//#region src/parser/eaveLines.ts
+/** 破線とみなす 1 本の長さの上限（mm） */
+var DASH_MAX = 260;
+/** 軒先の線の最小の長さ（mm） */
+var MIN_LEN$1 = 1500;
+/** 軒先の線から外壁までの深さの上限（mm） */
+var MAX_DEPTH = 4600;
+/** 面積表の建築面積と合っているとする差 */
+var FIT = .01;
+/** 短い線（破線の 1 本ずつ）を、同じ線の上に並ぶものどうしでつないで、長い破線にする。2 本ひと組（150mm 以内）は真ん中の 1 本に */
+function dashLines(segs) {
+	const out = [];
+	for (const axis of ["h", "v"]) {
+		const bits = [];
+		for (const s of segs) {
+			if (s.source !== "stroke" || s.width > .3) continue;
+			const [ac, bc, a, b] = axis === "h" ? [
+				s.a.y,
+				s.b.y,
+				s.a.x,
+				s.b.x
+			] : [
+				s.a.x,
+				s.b.x,
+				s.a.y,
+				s.b.y
+			];
+			const len = Math.abs(a - b);
+			if (Math.abs(ac - bc) > 2 || len < 15 || len > DASH_MAX && !s.dashed) continue;
+			bits.push({
+				c: (ac + bc) / 2,
+				lo: Math.min(a, b),
+				hi: Math.max(a, b)
+			});
+		}
+		bits.sort((p, q) => p.c - q.c || p.lo - q.lo);
+		const lines = [];
+		for (let i = 0; i < bits.length;) {
+			let j = i;
+			while (j < bits.length && bits[j].c - bits[i].c <= 5) j++;
+			const row = bits.slice(i, j).sort((p, q) => p.lo - q.lo);
+			i = j;
+			let run = null;
+			const c = row.reduce((t, q) => t + q.c, 0) / row.length;
+			const flush = () => {
+				if (run && run.hi - run.lo >= MIN_LEN$1 && run.n >= 8 && run.ink >= (run.hi - run.lo) * .4 && run.ink <= (run.hi - run.lo) * .92) lines.push({
+					axis,
+					c,
+					lo: run.lo,
+					hi: run.hi
+				});
+				run = null;
+			};
+			for (const b of row) if (run && b.lo - run.hi <= 200) {
+				run.ink += Math.max(0, b.hi - Math.max(run.hi, b.lo));
+				if (b.lo - run.hi > 5) run.n++;
+				run.hi = Math.max(run.hi, b.hi);
+			} else {
+				flush();
+				run = {
+					lo: b.lo,
+					hi: b.hi,
+					n: 1,
+					ink: b.hi - b.lo
+				};
+			}
+			flush();
+		}
+		const used = /* @__PURE__ */ new Set();
+		for (const p of lines) {
+			if (used.has(p)) continue;
+			used.add(p);
+			const q = lines.find((l) => !used.has(l) && l.c - p.c > 0 && l.c - p.c <= 150 && Math.min(l.hi, p.hi) - Math.max(l.lo, p.lo) >= Math.min(l.hi - l.lo, p.hi - p.lo) * .8);
+			if (q) used.add(q);
+			out.push(q ? {
+				axis,
+				c: (p.c + q.c) / 2,
+				lo: Math.min(p.lo, q.lo),
+				hi: Math.max(p.hi, q.hi)
+			} : p);
+		}
+	}
+	return out;
+}
+/** 点がどれかの階の外形の中か（階ごとに見る。上下の階の輪を一緒に偶奇で数えると、重なった所が外になる） */
+var insideAny = (p, floors) => floors.some((l) => insideLoops$1(p, l));
+/**
+* 破線から建物の外壁までの範囲（四角の集まり）。線のどこからも、同じ側に MAX_DEPTH 以内で外壁に当たること
+* （一部しか当たらない線 = 庭・駐車場の線は屋根ではない）。hit = 外壁に当たった側
+*/
+function spanToWall(line, outlines) {
+	const loops = outlines.flat();
+	const along = (p) => line.axis === "h" ? p.x : p.y;
+	const across = (p) => line.axis === "h" ? p.y : p.x;
+	const at = (s, c) => line.axis === "h" ? {
+		x: s,
+		y: c
+	} : {
+		x: c,
+		y: s
+	};
+	const ends = [...new Set(loops.flat().map(along))];
+	const snap = (v) => ends.filter((e) => Math.abs(e - v) <= 250).sort((a, b) => Math.abs(a - v) - Math.abs(b - v))[0] ?? v;
+	const lo = snap(line.lo);
+	const hi = snap(line.hi);
+	if (hi - lo < MIN_LEN$1) return null;
+	const cuts = [
+		lo,
+		...ends.filter((e) => e > lo + 1 && e < hi - 1).sort((a, b) => a - b),
+		hi
+	];
+	const faces = [...new Set(loops.flat().map(across))];
+	for (const dir of [-1, 1]) {
+		const rects = [];
+		for (let i = 0; i + 1 < cuts.length; i++) {
+			const m = (cuts[i] + cuts[i + 1]) / 2;
+			if (insideAny(at(m, line.c), outlines)) break;
+			const wall = faces.filter((f) => (f - line.c) * dir > 0 && Math.abs(f - line.c) <= MAX_DEPTH && insideAny(at(m, f + dir * 20), outlines)).sort((a, b) => Math.abs(a - line.c) - Math.abs(b - line.c))[0];
+			if (wall == null) break;
+			const c0 = Math.min(wall, line.c);
+			const c1 = Math.max(wall, line.c);
+			rects.push(line.axis === "h" ? {
+				minX: cuts[i],
+				maxX: cuts[i + 1],
+				minY: c0,
+				maxY: c1
+			} : {
+				minX: c0,
+				maxX: c1,
+				minY: cuts[i],
+				maxY: cuts[i + 1]
+			});
+		}
+		if (rects.length === cuts.length - 1 && rects.some((r) => (line.axis === "h" ? r.maxY - r.minY : r.maxX - r.minX) >= 300)) return {
+			rects,
+			side: line.axis === "h" ? dir < 0 ? "n" : "s" : dir < 0 ? "w" : "e"
+		};
+	}
+	return null;
+}
+var sum = (rs) => unionRects(rs).reduce((s, r) => s + rectArea$1(r), 0) / 1e6;
+/** 1 階の図の線（図の座標。shift でモデル座標へ）と面積表の建築面積から、軒先の線の屋根を読む */
+function readEaveRoofs(floors, segs, shift, table) {
+	if (globalThis.__NO_EAVE_LINES || !segs?.length || !table || table <= 5) return null;
+	const ground = floors.find((f) => f.level === 1);
+	const outlines = floors.filter((f) => f.level >= 1).map((f) => f.outline.filter((l) => l.length >= 3));
+	const loops = outlines.flat();
+	if (!ground?.outline.length || !loops.length) return null;
+	const solid = unionRects(floors.filter((f) => f.level >= 1).flatMap((f) => f.outline.length ? polygonToRects(f.outline) : []));
+	const before = sum(solid);
+	if (before >= table * (1 - FIT * 2)) return null;
+	const xs = loops.flat().map((p) => p.x);
+	const ys = loops.flat().map((p) => p.y);
+	const box = {
+		minX: Math.min(...xs) - MAX_DEPTH,
+		maxX: Math.max(...xs) + MAX_DEPTH,
+		minY: Math.min(...ys) - MAX_DEPTH,
+		maxY: Math.max(...ys) + MAX_DEPTH
+	};
+	const moved = segs.map((s) => ({
+		...s,
+		a: {
+			x: s.a.x + shift.x,
+			y: s.a.y + shift.y
+		},
+		b: {
+			x: s.b.x + shift.x,
+			y: s.b.y + shift.y
+		}
+	})).filter((s) => [s.a, s.b].every((p) => p.x > box.minX && p.x < box.maxX && p.y > box.minY && p.y < box.maxY));
+	const zones = dashLines(moved).map((l) => spanToWall(l, outlines)).filter((z) => !!z).map((z) => ({
+		...z,
+		rects: rectsMinus(z.rects, solid)
+	})).filter((z) => sum(z.rects) >= .8).sort((a, b) => sum(b.rects) - sum(a.rects)).slice(0, 8);
+	globalThis.__DBG_EAVES?.({
+		before,
+		table,
+		lines: dashLines(moved),
+		zones: zones.map((z) => ({
+			side: z.side,
+			m2: sum(z.rects),
+			rects: z.rects
+		}))
+	});
+	let best = null;
+	for (let mask = 1; mask < 1 << zones.length; mask++) {
+		const set = zones.filter((_, i) => mask & 1 << i);
+		const after = before + sum(set.flatMap((z) => z.rects));
+		const err = Math.abs(after - table) / table;
+		if (err > FIT) continue;
+		if (!best || err < best.err - .001 || err < best.err + .001 && set.length < best.set.length) best = {
+			set,
+			after,
+			err
+		};
+	}
+	if (!best) return null;
+	const roofs = [];
+	for (const g of groupLoops(rectsOutline(unionRects(best.set.flatMap((z) => z.rects))))) {
+		const loop = g.outer.map((p) => ({
+			x: Math.round(p.x),
+			y: Math.round(p.y)
+		}));
+		const touch = {
+			n: 0,
+			s: 0,
+			e: 0,
+			w: 0
+		};
+		for (let i = 0; i < loop.length; i++) {
+			const a = loop[i];
+			const b = loop[(i + 1) % loop.length];
+			const L = Math.hypot(b.x - a.x, b.y - a.y);
+			const m = {
+				x: (a.x + b.x) / 2,
+				y: (a.y + b.y) / 2
+			};
+			const sides = Math.abs(a.y - b.y) < 1 ? [["n", {
+				x: m.x,
+				y: m.y - 60
+			}], ["s", {
+				x: m.x,
+				y: m.y + 60
+			}]] : [["w", {
+				x: m.x - 60,
+				y: m.y
+			}], ["e", {
+				x: m.x + 60,
+				y: m.y
+			}]];
+			for (const [k, p] of sides) if (insideAny(p, outlines)) touch[k] += L;
+		}
+		const high = Object.keys(touch).sort((a, b) => touch[b] - touch[a])[0];
+		roofs.push({
+			level: 1,
+			loop,
+			high,
+			areaM2: sum(polygonToRects([loop]))
+		});
+	}
+	return {
+		roofs,
+		before,
+		after: best.after,
+		table
+	};
+}
+/** 読んだ軒先の線を、足した屋根（RoofPatch。source = 'plan'）として入れる。掛け方・高さは推定のまま。返り値: 読み込み結果に出す文 */
+function applyEaveRoofs(model, r) {
+	const add = r.roofs.map((e, i) => {
+		const big = polygonToRects([e.loop]).sort((a, b) => rectArea$1(b) - rectArea$1(a))[0];
+		return {
+			id: `E${e.level}-${i + 1}`,
+			level: e.level,
+			at: {
+				x: Math.round((big.minX + big.maxX) / 2),
+				y: Math.round((big.minY + big.maxY) / 2)
+			},
+			loop: e.loop,
+			high: e.high,
+			source: "plan"
+		};
+	});
+	model.roofPatches = [...model.roofPatches ?? [], ...add];
+	return `1階: 建物の外に破線で描かれた軒先の線から、テラス・ポーチなどの屋根 ${r.roofs.length} か所（${r.roofs.map((e) => `${e.areaM2.toFixed(1)}㎡`).join("・")}）を読みました。足すと建築面積が ${r.after.toFixed(2)}㎡ になり、面積表の ${r.table.toFixed(2)}㎡ と合います（屋根の高さと勾配は図面に無いので推定です。3D・方眼の「屋根」の道具で直せます）`;
+}
+/** 外形の外に掛かる、図面から読んだ軒先の線の屋根の面積（㎡）。面積表の建築面積と比べるときに足す */
+function eaveRoofM2(model) {
+	const loops = (model.roofPatches ?? []).filter((p) => p.source === "plan" && p.id.startsWith("E") && (p.loop?.length ?? 0) >= 3).map((p) => p.loop);
+	if (!loops.length) return 0;
+	const solid = model.floors.filter((f) => f.level >= 1 && f.outline.length).flatMap((f) => polygonToRects(f.outline));
+	return sum(rectsMinus(loops.flatMap((l) => polygonToRects([l])), solid));
+}
+//#endregion
 //#region src/parser/tatamiCheck.ts
 var TATAMI_M2$3 = 1.62;
 /** 部屋として一続きになり得ない種類 */
@@ -15298,7 +15666,7 @@ function compute(model, issues, legacy) {
 				}
 			}
 			if (!widerIssue && table.build != null && table.build > 5) {
-				const union = overlay(floors).union;
+				const union = overlay(floors).union + eaveRoofM2(model);
 				const err = Math.abs(union - table.build) / table.build;
 				const lost = err > .08 || !legacy && err >= .05 ? 8 : !legacy && err >= .03 ? 3 : 0;
 				if (lost) {
@@ -15913,7 +16281,7 @@ function placeDoor(f, s, span, kind, width, into, level) {
 function doorPartnerRank(r, o) {
 	if (isCirculation(o.type)) return 10;
 	if (r.type === "closet" && (o.type === "bedroom" || o.type === "kids" || o.type === "japanese" || o.type === "washroom")) return 8;
-	if (r.type === "bath" && o.type === "washroom") return 9;
+	if (r.type === "bath" && o.type === "washroom") return /脱衣/.test(o.name) ? 9.5 : 9;
 	if (r.type === "storage" && (o.type === "entrance" || o.type === "ldk" || o.type === "kitchen")) return 8;
 	if (ROOM_KNOWLEDGE[r.type].adjacent.includes(o.type)) return 5;
 	if (o.type === "bath" || o.type === "toilet" || o.type === "closet" || o.type === "storage" || o.type === "void" || o.type === "stairs") return -1;
@@ -21024,92 +21392,6 @@ function describeRoofHints(hints, northDeg) {
 		].filter(Boolean).join("・");
 		return `${name} ${KIND_JA$1[h.kind]}（${detail}・${h.facings.map((f) => FACING_JA[f]).join("")}面）`;
 	}).join("／");
-}
-//#endregion
-//#region src/core/roofFootprint.ts
-var uniq = (vals, tol) => {
-	const s = vals.slice().sort((a, b) => a - b);
-	const out = [];
-	for (const v of s) if (!out.length || v - out[out.length - 1] > tol) out.push(v);
-	return out;
-};
-/** 四角形の集まり（重なってよい）を、座標を圧縮した升目に塗って、重ならない四角形にまとめ直す。skip の升目は塗らない */
-function unionRects(rects, skip) {
-	const X = uniq(rects.flatMap((r) => [r.minX, r.maxX]), .5);
-	const Y = uniq(rects.flatMap((r) => [r.minY, r.maxY]), .5);
-	const nx = X.length - 1;
-	const ny = Y.length - 1;
-	if (nx <= 0 || ny <= 0) return [];
-	const m = new Uint8Array(nx * ny);
-	const idx = (axis, v) => {
-		let best = 0;
-		for (let i = 1; i < axis.length; i++) if (Math.abs(axis[i] - v) < Math.abs(axis[best] - v)) best = i;
-		return best;
-	};
-	for (const r of rects) {
-		const i0 = idx(X, r.minX);
-		const i1 = idx(X, r.maxX);
-		const j0 = idx(Y, r.minY);
-		const j1 = idx(Y, r.maxY);
-		for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) m[j * nx + i] = 1;
-	}
-	if (skip) {
-		for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (m[j * nx + i] && skip((X[i] + X[i + 1]) / 2, (Y[j] + Y[j + 1]) / 2)) m[j * nx + i] = 0;
-	}
-	const runs = [];
-	for (let j = 0; j < ny; j++) {
-		let i = 0;
-		while (i < nx) {
-			if (!m[j * nx + i]) {
-				i++;
-				continue;
-			}
-			let k = i;
-			while (k + 1 < nx && m[j * nx + k + 1]) k++;
-			const prev = runs.find((r) => r.j1 === j - 1 && r.i0 === i && r.i1 === k);
-			if (prev) prev.j1 = j;
-			else runs.push({
-				j0: j,
-				j1: j,
-				i0: i,
-				i1: k
-			});
-			i = k + 1;
-		}
-	}
-	return runs.map((r) => ({
-		minX: X[r.i0],
-		maxX: X[r.i1 + 1],
-		minY: Y[r.j0],
-		maxY: Y[r.j1 + 1]
-	}));
-}
-/** 輪の集まりを、外周とその中の穴の組に分ける（入れ子の深さが偶数 = 外周） */
-function groupLoops(loops) {
-	const inside = (p, l) => insideLoops$1(p, [l]);
-	const probe = (l) => ({
-		x: (l[0].x + l[1].x) / 2,
-		y: (l[0].y + l[1].y) / 2
-	});
-	const depth = loops.map((l, i) => loops.filter((m, k) => k !== i && inside(probe(l), m)).length);
-	const out = [];
-	loops.forEach((l, i) => {
-		if (depth[i] % 2 === 0) out.push({
-			outer: l,
-			holes: []
-		});
-	});
-	loops.forEach((l, i) => {
-		if (depth[i] % 2 === 0) return;
-		let best = -1;
-		loops.forEach((m, k) => {
-			if (k === i || depth[k] % 2 !== 0 || !inside(probe(l), m)) return;
-			if (best < 0 || depth[k] > depth[best]) best = k;
-		});
-		const g = out.find((x) => x.outer === loops[best]);
-		if (g) g.holes.push(l);
-	});
-	return out;
 }
 //#endregion
 //#region src/parser/planRoof.ts
@@ -38674,6 +38956,81 @@ function describeAlignShift(d) {
 	return [d.x ? `${d.x > 0 ? "右" : "左"}へ ${Math.abs(Math.round(d.x)).toLocaleString()} mm` : "", d.y ? `${d.y > 0 ? "下" : "上"}へ ${Math.abs(Math.round(d.y)).toLocaleString()} mm` : ""].filter(Boolean).join("・");
 }
 //#endregion
+//#region src/parser/landingStairs.ts
+function foldAtLanding(floors, warnings) {
+	if (globalThis.__NO_LANDING_FOLD) return 0;
+	let done = 0;
+	for (let i = 0; i + 1 < floors.length; i++) {
+		const rise = floors[i].height || 2900;
+		for (const lo of floors[i].stairs) {
+			if (!lo.goesUp || lo.kind !== "straight" || lo.steps || !lo.treadPitch || lo.treadPitch < 180 || lo.treadPitch > 300) continue;
+			const F = stairFrame(lo);
+			const k = F.Ls / lo.treadPitch;
+			const drawn = Math.round(k);
+			if (drawn < 2 || Math.abs(k - drawn) > .15 || F.Lt < 1500 || F.Lt > 2800 || (drawn + 1) * 230 >= rise * .6) continue;
+			const at = (s, t) => ({
+				x: F.o.x + F.u.x * s + F.r.x * t,
+				y: F.o.y + F.u.y * s + F.r.y * t
+			});
+			const room = floors[i].rooms.find((r) => r.type === "stairs" && pointInPolygon(at(F.Ls / 2, F.Lt / 2), r.polygon));
+			if (!room) continue;
+			const depth = Math.min(...[
+				.2,
+				.5,
+				.8
+			].map((v) => {
+				let d = 0;
+				while (d <= 1600 && pointInPolygon(at(F.Ls + d + 1, F.Lt * v), room.polygon)) d += 1;
+				return d;
+			}));
+			if (depth < 700 || depth > 1500) continue;
+			const local = (st) => {
+				const ps = [{
+					x: st.minX,
+					y: st.minY
+				}, {
+					x: st.maxX,
+					y: st.maxY
+				}].map((p) => ({
+					s: (p.x - F.o.x) * F.u.x + (p.y - F.o.y) * F.u.y,
+					t: (p.x - F.o.x) * F.r.x + (p.y - F.o.y) * F.r.y
+				}));
+				return {
+					s0: Math.min(ps[0].s, ps[1].s),
+					s1: Math.max(ps[0].s, ps[1].s),
+					t0: Math.min(ps[0].t, ps[1].t),
+					t1: Math.max(ps[0].t, ps[1].t)
+				};
+			};
+			const back = floors[i + 1].stairs.filter((u) => !u.goesUp && u.entry === lo.entry).map((u) => ({
+				u,
+				...local(u)
+			})).find((b) => {
+				const w = b.t1 - b.t0;
+				return Math.abs(b.t0) <= 200 !== Math.abs(b.t1 - F.Lt) <= 200 && w >= 600 && w <= F.Lt * .65 && Math.abs(b.s1 - F.Ls) <= 300 && b.s0 <= F.Ls * .5;
+			});
+			if (!back) continue;
+			const turn = Math.abs(back.t1 - F.Lt) <= 200 ? "right" : "left";
+			const over = -back.s0;
+			const land = Math.round(depth);
+			if (lo.entry === "w") lo.maxX += land;
+			else if (lo.entry === "e") lo.minX -= land;
+			else if (lo.entry === "n") lo.maxY += land;
+			else lo.minY -= land;
+			lo.kind = "u";
+			lo.turn = turn;
+			if (over >= 300) lo.overrun = Math.abs(Math.round(over / 455) * 455 - over) <= 100 ? Math.round(over / 455) * 455 : Math.round(over);
+			const n = drawn + 1 + Math.round((F.Ls + (lo.overrun ?? 0)) / lo.treadPitch) + 1;
+			if (rise / n <= 230 && n <= 22) lo.steps = n;
+			back.u.turn = turn;
+			done++;
+			globalThis.__stairTrace?.push(`${floors[i].level}F 踊り場で折り返す階段: 昇り始め ${drawn} 段＋踊り場 ${land}mm＋戻る列 ${Math.round(F.Ls + (lo.overrun ?? 0))}mm turn=${turn} steps=${lo.steps ?? "-"}`);
+			warnings?.push(`${floors[i].level}階: 階段は、図の ${drawn} 段（踏面 ${Math.round(lo.treadPitch)}mm）の先が踊り場で、${floors[i + 1].level}階の図の半分の幅の列へ折り返す形に読みました（${lo.steps ? `約 ${lo.steps} 段・` : ""}${drawn} 段だけでは${floors[i + 1].level}階まで届かないため）。途中に高さの違う床（中二階）があるときは形が違います。方眼の「階段」で段数と着く位置を確かめてください`);
+		}
+	}
+	return done;
+}
+//#endregion
 //#region src/parser/exteriorFences.ts
 /** 外形からこの距離までの塀を採る (mm)。それより遠いものは別の図の一部 */
 var REACH$1 = 3500;
@@ -39749,7 +40106,7 @@ function pageToMm(p, k) {
 		segs,
 		arcs: [...curves, ...polylineArcs(segs.filter((s) => s.source !== "fill"))],
 		texts: p.texts.map((t) => ({
-			str: t.str,
+			str: fixLongVowel(t.str),
 			x: t.cx * k,
 			y: t.cy * k,
 			size: t.size * k,
@@ -48645,6 +49002,7 @@ function assembleModel(pages, name, warnings, opts = {}) {
 	for (const f of floors) if (keepOneBasementGarageEntrance(f, (site?.roads ?? []).map((r) => r.side))) warnings.push(`${floorName(f.level)} 車庫: 車の出入口（シャッター）を${site?.roads.length ? "道路側の" : ""} 1 面にしました（ほかの面は土に面した壁。違えば方眼の「シャッター」で直せます）`);
 	finishTopFloorStairs(floors);
 	splitStackedStairs(floors);
+	foldAtLanding(floors, warnings);
 	reconcileStairs(floors);
 	finishWrapStairs(floors);
 	openMarkedStairMouths(floors, warnings);
@@ -48693,6 +49051,9 @@ function assembleModel(pages, name, warnings, opts = {}) {
 		const p = planOf.get(f);
 		return p ? [...p.segs, ...p.siteSegs ?? []] : void 0;
 	}, originShift);
+	const ground = floors.find((f) => f.level === 1);
+	const gp = ground && planOf.get(ground);
+	const eaveRoofs = gp && !gp.scan && !gp.loose ? readEaveRoofs(floors, [...gp.segs, ...gp.siteSegs ?? []], originShift, areaTable.build) : null;
 	attachDrawnExterior(floors, (f) => planOf.get(f), site, originShift);
 	return {
 		name,
@@ -48706,7 +49067,8 @@ function assembleModel(pages, name, warnings, opts = {}) {
 		floorPages,
 		maskLevels,
 		alignChecks,
-		planRoofs
+		planRoofs,
+		eaveRoofs
 	};
 }
 function translateFloor(f, dx, dy) {
@@ -49643,6 +50005,7 @@ function modelFromVectorsOnce(pages, opts, detail) {
 	} catch (e) {
 		warnings.push(`平面図の屋根の線を読めませんでした（${e.message}）`);
 	}
+	if (res.eaveRoofs) warnings.push(applyEaveRoofs(roofHolder, res.eaveRoofs));
 	const pageMap = buildPageMap(pages, res.floorPages, views, elevationWindows, !!elev);
 	let finishTable;
 	try {
@@ -49661,7 +50024,7 @@ function modelFromVectorsOnce(pages, opts, detail) {
 	const nameKey = (t) => t.normalize("NFKC").replace(/[\s()（）]/g, "");
 	const pageStrs = new Set(pages.flatMap((p) => p.texts.filter((t) => /[・･]/.test(t.str)).map((t) => nameKey(t.str))));
 	const drawnNames = [...new Set(res.floors.flatMap((f) => f.rooms.map((r) => r.name)))].filter((n) => /[・･]/.test(n) && pageStrs.has(nameKey(n)));
-	const { thicknesses, areaTable, floorPages: _fp, maskLevels, alignChecks, planRoofs: _pr, ...model } = res;
+	const { thicknesses, areaTable, floorPages: _fp, maskLevels, alignChecks, planRoofs: _pr, eaveRoofs: _er, ...model } = res;
 	const built = {
 		...model,
 		...heights ? { heights } : {},

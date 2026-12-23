@@ -9,6 +9,7 @@ import { basementIssueWords } from '../core/basement';
 import { stairCheck } from '../core/stairCheck';
 import { entranceDoorOf } from '../core/entrance';
 import { builtinGarageArea, floorAreaOf } from '../core/floorArea';
+import { eaveRoofM2 } from './eaveLines';
 import { overlay } from '../estimate/areas';
 import { isSpecialRoomName } from './labels';
 import { sharedEdges } from './tatamiCheck';
@@ -223,7 +224,8 @@ function compute(model: BuildingModel, issues: WoodIssue[], legacy: boolean): Re
       // 建築面積（各階の外形を真上から重ねた面積）が図面の面積表と合わない → 上下階の重ね位置がずれている疑い
       // （有元様邸: 3 階を 2 階ではなく 1 階に合わせていて 1.82m ずれ、建築面積 68.31 → 82.2 ㎡・屋根と軒天が 2 割増しになっていた）
       if (!widerIssue && table.build != null && table.build > 5) {
-        const union = overlay(floors).union;
+        // 建物の外に破線で描かれた屋根（屋根付きテラス・ポーチ）も建築面積に入る
+        const union = overlay(floors).union + eaveRoofM2(model);
         const err = Math.abs(union - table.build) / table.build;
         const lost = err > 0.08 || (!legacy && err >= 0.05) ? 8 : !legacy && err >= 0.03 ? 3 : 0;
         if (lost) {

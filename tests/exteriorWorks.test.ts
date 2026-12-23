@@ -10,7 +10,10 @@ import * as THREE from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildBuilding } from '../src/scene/building';
 import { buildLandscape, planExteriorOf } from '../src/scene/landscape';
-import { groundOpenings, inPoly, routeApproach, PLAN_CAR_KEY, STALL_L, STALL_W } from '../src/scene/exteriorWorks';
+import { groundOpenings, inPoly, routeApproach, STALL_L, STALL_W } from '../src/scene/exteriorWorks';
+import { PLAN_CAR_KEY, buildPlanCar } from '../src/scene/planCar3d';
+import { applyGroundMix, applyThinLineFade } from '../src/scene/groundMix';
+import { MeshBuilder } from '../src/scene/meshBuilder';
 import { keepOwnSiteMarks, type SiteText } from '../src/parser/site';
 import { unknownsOf } from '../src/core/readiness';
 import { exteriorById } from '../src/styles/presets';
@@ -20,9 +23,9 @@ import type { BuildingModel, Floor, Opening, Room, SiteData, Vec2, Wall } from '
 const P = (x: number, y: number): Vec2 => ({ x, y });
 const report = { pages: 1, scaleDenominator: 100, mmPerPt: 0.3528, scaleSource: 'text' as const, wallThicknesses: [], warnings: [], timingsMs: {} };
 const wallsOf = (O: Vec2[]): Wall[] => O.map((a, i) => ({ id: `w${i}`, a, b: O[(i + 1) % O.length], thickness: 150, exterior: true, outsideSign: 1 as const }));
-const flags = globalThis as { __NO_OPENING_CLEAR?: boolean; __NO_PLAN_STALLS?: boolean; __PLAN_CARS?: boolean; __NO_APPROACH_ROUTE?: boolean; __NO_SITE_CLIP?: boolean; __NO_SITE_OWN?: boolean; __NO_SITE_UNKNOWN?: boolean };
+const flags = globalThis as { __NO_OPENING_CLEAR?: boolean; __NO_PLAN_STALLS?: boolean; __PLAN_CARS?: boolean; __NO_APPROACH_ROUTE?: boolean; __NO_SITE_CLIP?: boolean; __NO_SITE_OWN?: boolean; __NO_SITE_UNKNOWN?: boolean; __NO_STALL_FIT?: boolean; __NO_STALL_DRIVE?: boolean; __NO_GROUND_MIX?: boolean; __NO_DRIP_CLEAN?: boolean };
 afterEach(() => {
-  for (const k of ['__NO_OPENING_CLEAR', '__NO_PLAN_STALLS', '__PLAN_CARS', '__NO_APPROACH_ROUTE', '__NO_SITE_CLIP', '__NO_SITE_OWN', '__NO_SITE_UNKNOWN'] as const) delete flags[k];
+  for (const k of ['__NO_OPENING_CLEAR', '__NO_PLAN_STALLS', '__PLAN_CARS', '__NO_APPROACH_ROUTE', '__NO_SITE_CLIP', '__NO_SITE_OWN', '__NO_SITE_UNKNOWN', '__NO_STALL_FIT', '__NO_STALL_DRIVE', '__NO_GROUND_MIX', '__NO_DRIP_CLEAN'] as const) delete flags[k];
 });
 
 const SITE: SiteData = { roads: [{ side: 'top', source: 'manual', widthMm: 4000 }], bounds: { top: -7000, bottom: 11000, left: -3000, right: 11500 } };
@@ -251,5 +254,108 @@ describe('標準にした外構は「要確認」に出る', () => {
     flags.__NO_SITE_UNKNOWN = true;
     const m = house([ENT_N], [], { roads: [{ side: 'top', source: 'inferred' }], bounds: { top: -7000 } });
     expect(unknownsOf(m).some((u) => u.key === 'exterior')).toBe(false);
+  });
+});
+
+describe('窓が道路側いっぱいの家の、標準の駐車場', () => {
+  // 道路側（北）の壁がほぼ全部、掃き出し窓
+  const WIN: Opening[] = [
+    { id: 'n1', wallId: 'w0', kind: 'window', t0: 2200, t1: 7800, sill: 0, height: 2000 },
+  ];
+  const near = (l: ReturnType<typeof land>) => Math.max(...paving(l, 'l.driveway').map((b) => b.z1));
+  it('奥行があれば、建物から 2m 離して道路側へ寄せる（2 台分のまま）', () => {
+    const l = land(house([ENT_N, ...WIN], [], { ...SITE, bounds: { ...SITE.bounds, top: -8000 } }));
+    expect(near(l)).toBeLessThan(-1.9);
+    expect(paving(l, 'l.driveway').some((b) => b.x1 - b.x0 > 5)).toBe(true);
+  });
+  it('__NO_STALL_FIT で切ると、窓のすぐ前に残る', () => {
+    flags.__NO_STALL_FIT = true;
+    expect(near(land(house([ENT_N, ...WIN], [], { ...SITE, bounds: { ...SITE.bounds, top: -8000 } })))).toBeGreaterThan(-0.5);
+  });
+  it('奥行が足りなければ 1 台分の幅にして、窓に掛かる長さを減らす', () => {
+    const d = paving(land(house([ENT_N, ...WIN], [], { ...SITE, bounds: { ...SITE.bounds, top: -5600 } })), 'l.driveway');
+    expect(d).toHaveLength(1);
+    expect(d[0].x1 - d[0].x0).toBeCloseTo(STALL_W, 2);
+  });
+});
+
+describe('高低差のある敷地の、図面の駐車区画', () => {
+  const m = (roadMm: number) => {
+    const mm = house([ENT_N, SWEEP_S], [{ x: 6500, y: -3000, rot: 90 }]);
+    mm.siteLevels = { roadMm };
+    return mm;
+  };
+  it('段差が小さければ、区画から道路までを斜めの土間でつなぐ（標準の 2 台分は重ねない）', () => {
+    const l = land(m(-150));
+    const d = (l.plan.paving as unknown as { key: string; pts: { x: number; y: number; z: number }[] }[]).filter((p) => p.key === 'l.driveway');
+    for (const p of d) expect(Math.max(...p.pts.map((q) => q.x)) - Math.min(...p.pts.map((q) => q.x))).toBeCloseTo(STALL_W, 1);
+    const ys = d.flatMap((p) => p.pts.map((q) => q.y));
+    expect(Math.min(...ys)).toBeCloseTo(-0.138, 2);
+    expect(Math.max(...ys)).toBeCloseTo(0.012, 3);
+  });
+  it('段差が大きければ斜めにしない（勾配 1/6 を超える）。区画の幅にはそろえる', () => {
+    const d = paving(land(m(-600)), 'l.driveway');
+    expect(d.every((b) => b.x1 - b.x0 < STALL_W + 0.05)).toBe(true);
+  });
+  it('__NO_STALL_DRIVE で切ると、標準の駐車場（2 台分の幅）が重なる', () => {
+    flags.__NO_STALL_DRIVE = true;
+    expect(paving(land(m(-150)), 'l.driveway').some((b) => b.x1 - b.x0 > STALL_W + 1)).toBe(true);
+  });
+});
+
+describe('地面と基礎の見え方', () => {
+  it('水切りの細い線は、1 画素より細く写る所で壁の色になじむ（点線に見えない）。__NO_DRIP_CLEAN で元の線', () => {
+    const src = () => {
+      const m = new THREE.MeshStandardMaterial();
+      applyThinLineFade(m, 0.02, '#aaaaaa');
+      const sh = { fragmentShader: THREE.ShaderLib.standard.fragmentShader, vertexShader: '', uniforms: {} };
+      m.onBeforeCompile(sh as never, undefined as never);
+      return sh.fragmentShader;
+    };
+    expect(src()).toContain('metalnessFactor *= 1.0 - tlFade');
+    expect(src()).toContain('diffuseColor.rgb = mix(');
+    flags.__NO_DRIP_CLEAN = true;
+    expect(src()).not.toContain('tlFade');
+  });
+  it('基礎の上の水切りは、窓枠と別の材料（なじませるのは水切りだけ）', () => {
+    let n = 0;
+    buildBuilding(house([ENT_N]), { exterior: style }).mb.build(() => new THREE.MeshBasicMaterial()).traverse((o) => { if (o.userData.matKey === 'ext.drip') n++; });
+    expect(n).toBe(1);
+  });
+  it('広い地面の素材は、2 枚を混ぜてくり返しを消す。2 度足さない。__NO_GROUND_MIX で足さない', () => {
+    const mat = () => new THREE.MeshStandardMaterial({ map: new THREE.Texture() });
+    const src = (m: THREE.MeshStandardMaterial) => {
+      const sh = { fragmentShader: THREE.ShaderLib.standard.fragmentShader, vertexShader: '', uniforms: {} };
+      m.onBeforeCompile(sh as never, undefined as never);
+      return sh.fragmentShader;
+    };
+    const a = mat();
+    applyGroundMix(a);
+    applyGroundMix(a);
+    expect(src(a).split('float gmNoise(').length).toBe(2);
+    expect(src(a)).toContain('gmUv2( vNormalMapUv )');
+    flags.__NO_GROUND_MIX = true;
+    const b = mat();
+    applyGroundMix(b);
+    expect(src(b)).not.toContain('gmNoise');
+  });
+});
+
+describe('図面の車の形', () => {
+  it('1 台 1,500 面以下・全長 4.5m 以内・区画（5.4 × 2.7m）に収まる', () => {
+    const mb = new MeshBuilder();
+    buildPlanCar(mb, new THREE.Vector3(0, 0, 0), new THREE.Vector3(1, 0, 0));
+    let tri = 0;
+    const bb = new THREE.Box3();
+    mb.build(() => new THREE.MeshBasicMaterial()).traverse((o) => {
+      const g = (o as THREE.Mesh).geometry;
+      if (!g) return;
+      tri += g.getAttribute('position').count / 3;
+      bb.union(g.boundingBox!);
+    });
+    expect(tri).toBeLessThanOrEqual(1500);
+    expect(bb.max.x - bb.min.x).toBeLessThan(4.5);
+    expect(bb.max.z - bb.min.z).toBeLessThan(2.1);
+    expect(bb.min.y).toBeGreaterThan(-0.01);
   });
 });

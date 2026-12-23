@@ -60,6 +60,7 @@ import { adoptOuterWallsAll, collectStrayWalls, translateStrayWalls, type StrayW
 import { describeAlignShift, judgeFloorAlign, type AlignSide } from './floorAlignEvidence';
 import { alignEvidenceText, floorAlignRel } from '../core/floorAlign';
 import { readPlanRoofs, type PlanRoof } from './planRoof';
+import { attachDrawnExterior } from './exteriorSteps';
 
 export interface MmText {
   str: string;
@@ -7786,6 +7787,8 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
     const p = planOf.get(f);
     return p ? [...p.segs, ...(p.siteSegs ?? [])] : undefined;
   }, originShift);
+  // 1 階の平面図に描かれた、外の土間・段・スロープと、建物から離れて立つ塀・門柱
+  attachDrawnExterior(floors, (f) => planOf.get(f), site, originShift);
   return { name, floors, northAngleDeg: north, site: site ?? undefined, module: moduleInfo, thicknesses: [...thicknesses].sort((a, b) => a - b), northDetected: northDeg != null, areaTable, floorPages, maskLevels, alignChecks, planRoofs };
 }
 
@@ -7813,6 +7816,8 @@ export function translateFloor(f: Floor, dx: number, dy: number) {
   if (f.exterior) {
     f.exterior.cars = f.exterior.cars.map((c) => ({ ...c, x: Math.round(c.x + dx), y: Math.round(c.y + dy) }));
     f.exterior.trees = f.exterior.trees.map((t) => ({ ...t, x: Math.round(t.x + dx), y: Math.round(t.y + dy) }));
+    if (f.exterior.steps) f.exterior.steps = f.exterior.steps.map((s) => ({ ...s, polygon: s.polygon.map(tr) }));
+    if (f.exterior.fences) f.exterior.fences = f.exterior.fences.map((w) => ({ ...w, a: tr(w.a), b: tr(w.b) }));
   }
 }
 

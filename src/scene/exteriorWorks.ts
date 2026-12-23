@@ -1,18 +1,15 @@
 /**
  * 外構の決まり（landscape.ts から使う部品）
  *
- *  - 図面の車: 車 1 台ごとの区画（目地で割る）と、道路までの乗り入れ、車の量塊（無彩色）
+ *  - 図面の車: 車 1 台ごとの区画（目地で割る）と、道路までの乗り入れ（車の形は planCar3d.ts）
  *  - 玄関アプローチ: ポーチの先から道路の際まで、建物を横切らない道筋でつなぐ
  *  - 窓・戸の前: 地面に近い大きな窓（掃き出し）と外に出る戸の前は、標準の駐車場・デッキでふさがない
  *
  * どれも「図面に描いてあればそのとおり、無ければ標準」。標準で置いた所は core/readiness の「外構」で要確認に出す。
  */
 import * as THREE from 'three';
-import { MeshBuilder, V } from './meshBuilder';
+import { V } from './meshBuilder';
 import type { BuildingMeta } from './building';
-
-/** 図面の車の量塊の材料（materials.ts）。無彩色の明るいグレー: 建物より目立たせない */
-export const PLAN_CAR_KEY = 'l.planCar';
 
 /** 駐車 1 台の区画（m）: 長さ 5.4 × 幅 2.7 */
 export const STALL_L = 5.4;
@@ -160,6 +157,10 @@ export function routeApproach(o: {
   blocked: P2[][];
   /** 通りたくない所（駐車の区画・芝） */
   slow: { x0: number; x1: number; z0: number; z1: number }[];
+  /** 始点のまわり（0.9m）は、壁・段の際まで寄ってよい（壁ぎわの段を下りた所から出る） */
+  tightStart?: boolean;
+  /** 図面の土間・段（建物ほど離れなくてよい。0.3m まで寄れる）。渡したときは、車の区画をより強くよける */
+  steps?: P2[][];
 }): P2[] | null {
   const G = 0.25;
   const nx = Math.max(2, Math.round((o.max.x - o.min.x) / G));
@@ -178,8 +179,9 @@ export function routeApproach(o: {
       const atRoad = o.road.x > 0 ? x > o.max.x - half - G : o.road.x < 0 ? x < o.min.x + half + G : o.road.z > 0 ? z > o.max.z - half - G : z < o.min.z + half + G;
       if (o.site && o.site.length >= 3 && (!inPoly(x, z, o.site) || (!atRoad && edgeDist(x, z, o.site) < half - 0.25))) c = Infinity;
       else if (!atRoad && (x < o.min.x + half - 0.1 || x > o.max.x - half + 0.1 || z < o.min.z + half - 0.1 || z > o.max.z - half + 0.1)) c = Infinity;
-      else if (o.blocked.some((pl) => inPoly(x, z, pl) || edgeDist(x, z, pl) < half)) c = Infinity;
-      else if (o.slow.some((r) => x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1)) c = 2.5;
+      else if (o.blocked.some((pl) => inPoly(x, z, pl) || edgeDist(x, z, pl) < (o.tightStart && Math.hypot(x - o.start.x, z - o.start.z) < 0.9 ? 0.3 : half))) c = Infinity;
+      else if (o.steps?.some((pl) => inPoly(x, z, pl) || edgeDist(x, z, pl) < 0.3)) c = Infinity;
+      else if (o.slow.some((r) => x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1)) c = o.steps ? 6 : 2.5;
       cost[i * nz + j] = c;
     }
   const cell = (p: P2): [number, number] => [Math.max(0, Math.min(nx - 1, Math.floor((p.x - o.min.x) / ((o.max.x - o.min.x) / nx)))), Math.max(0, Math.min(nz - 1, Math.floor((p.z - o.min.z) / ((o.max.z - o.min.z) / nz))))];
@@ -286,22 +288,4 @@ export function routeRects(pts: P2[], w: number): { x0: number; x1: number; z0: 
     }
   }
   return out.filter((r) => r.x1 - r.x0 > 0.05 && r.z1 - r.z0 > 0.05);
-}
-
-/**
- * 図面の車の量塊: 角を丸めた箱 2 つ（車体・キャビン）と、窓の帯、タイヤ。色は無彩色の明るいグレー（建物より目立たせない）。
- * c = 車の中心（地面）、dir = 車の前後の向き
- */
-export function buildPlanCar(mb: MeshBuilder, c: THREE.Vector3, dir: THREE.Vector3): void {
-  const L = 4.5;
-  const W = 1.76;
-  const H = 1.5;
-  const d = dir.clone().setY(0).normalize();
-  mb.roundedBox(PLAN_CAR_KEY, c.clone().setY(c.y + 0.2), d, L, 0.64, W, 0.14, 1);
-  mb.roundedBox(PLAN_CAR_KEY, c.clone().addScaledVector(d, -L * 0.06).setY(c.y + 0.8), d, L * 0.56, H - 0.84, W - 0.1, 0.16, 1);
-  // 窓の帯: 前後（キャビンより少し長く、幅は内側）と、両横（キャビンより少し幅広く、長さは内側）。横から見ても車と分かる
-  mb.box('x.carGlass', c.clone().addScaledVector(d, -L * 0.06).setY(c.y + 0.9), d, L * 0.58, H - 1.12, W - 0.34);
-  mb.box('x.carGlass', c.clone().addScaledVector(d, -L * 0.06).setY(c.y + 0.9), d, L * 0.48, H - 1.12, W - 0.06);
-  const side = V(d.z, 0, -d.x);
-  for (const du of [-L * 0.31, L * 0.31]) for (const dv of [-W / 2 + 0.1, W / 2 - 0.1]) mb.box('x.tire', c.clone().addScaledVector(d, du).addScaledVector(side, dv).setY(c.y), d, 0.6, 0.5, 0.2);
 }

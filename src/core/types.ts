@@ -310,7 +310,7 @@ export interface Floor {
   /** 家具の判定に使った図面の長方形（修正画面で直した答えを記号辞書に覚えるため） */
   symbolCandidates?: { id: number; cx: number; cy: number; w: number; h: number; inner: number; arcs?: number; roomId: string; kind?: FurnitureKind }[];
   /** 図面の記号から読み取った外構（車・植栽。図面座標 mm） */
-  exterior?: { cars: { x: number; y: number; rot: number }[]; trees: { x: number; y: number; r: number }[] };
+  exterior?: { cars: { x: number; y: number; rot: number }[]; trees: { x: number; y: number; r: number }[]; steps?: ExteriorStep[]; fences?: ExteriorFence[] };
   /** 図面に書かれた設計士のメモ（吹き出しの説明文） */
   notes?: { text: string; x: number; y: number; roomId?: string }[];
   /**
@@ -325,6 +325,36 @@ export interface Floor {
    * self = この階の床面積の数え方が動いた分／upper = この階を作り直したことで、すぐ上の階の数え方（階段室の吹抜）が動いた分／garage = この階の車庫の面積が動いた分
    */
   areaDrift?: { self: number; upper?: number; garage?: number };
+}
+
+/**
+ * 図面の線から読んだ、外の土間（ポーチ・テラス）・段・スロープ（parser/exteriorSteps.ts。図面座標 mm）。
+ * top・low は「1 階の戸の下端を 1・地面を 0」とした高さの割合（平面図に高さは無いので、段の数で等分した目安）。low はスロープの低い側
+ */
+export interface ExteriorStep {
+  kind: 'slab' | 'tread' | 'ramp';
+  polygon: Vec2[];
+  top: number;
+  low: number;
+  /** スロープが下る向き */
+  dir?: Vec2;
+  /** 上の土間から数えて何段目か・その並びの踏面の数（段だけ） */
+  depth?: number;
+  of?: number;
+  /** 何の前の土間か */
+  for: 'door' | 'window';
+  /** 図面に段が描かれていない（3D では標準の踏み段を足し、「要確認」に出す） */
+  stepless?: boolean;
+  /** タイルの目地が描かれている */
+  tile?: boolean;
+}
+
+/** 図面に描かれた、建物から離れて立つ塀・門柱（parser/exteriorFences.ts。図面座標 mm） */
+export interface ExteriorFence {
+  a: Vec2;
+  b: Vec2;
+  thickness: number;
+  kind: 'fence' | 'post';
 }
 
 /** 柱の種類: 管柱（その階だけ）・通し柱（1 階から 2 階の上まで）・独立柱（壁から離れて立つ柱。張り出しの足元・ポーチ・吹抜など） */

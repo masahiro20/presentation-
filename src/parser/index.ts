@@ -27,7 +27,7 @@ import { basementWords, floorName, hasBasement, isBasementLevel, settleBasement 
 import { extractPageVectors, type PageVectors, type PdfPageLike } from './pdfExtract';
 import { detectScale, PT_TO_MM, STANDARD } from './scale';
 import { byFileName, joinPages, pageScaleRatios, pageWorth, uprightPage } from './pageFrame';
-import { floorSheetNotes } from './floorSheets';
+import { floorSheetNotes, roomTextCount } from './floorSheets';
 import { assembleModel, pageToMm, moduleScaleFromWalls, dominantTilt, rotatePageMm, type PageMm } from './assemble';
 import type { ModuleMode } from './module';
 export { moduleScaleFromWalls };
@@ -301,6 +301,14 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   const floorShifted: { level: number; dx: number; dy: number }[] = [];
   // 平面図のページごとの縮尺（1 階だけ 1/50 など）。縮尺を手で指定したときは、全ページをその縮尺で読む
   const ownScale = scaleSource === 'manual' ? new Map<number, number>() : pageScaleRatios(pages, sc.mmPerPt);
+  // 書類全体の縮尺は、室名のいちばん多い平面図のページにそろえる（根拠の無い平面図のページも、立面図や屋根伏図ではなくこの縮尺で読む）
+  const ref = ownScale.size ? (ownScale.get(pages.reduce((a, b) => (roomTextCount(b.texts) > roomTextCount(a.texts) ? b : a)).pageIndex) ?? 1) : 1;
+  if (ref !== 1) {
+    const den = (sc.mmPerPt * ref) / PT_TO_MM;
+    sc = { ...sc, mmPerPt: sc.mmPerPt * ref, denominator: STANDARD.find((n) => Math.abs(n / den - 1) < 0.015) ?? null };
+    if (scaleSource === 'default') scaleSource = 'text';
+    for (const [pg, r] of [...ownScale]) ownScale.set(pg, Math.abs(r / ref - 1) < 0.03 ? 1 : r / ref);
+  }
   const toMm = (p: PageVectors) => {
     const q = desketchedPage(pageToMm(p, sc.mmPerPt * (ownScale.get(p.pageIndex) ?? 1)));
     return framedPage(q) ?? q;
@@ -580,7 +588,6 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   if (baseRatio !== 1) {
     const den = (sc.mmPerPt * baseRatio) / PT_TO_MM;
     sc = { ...sc, mmPerPt: sc.mmPerPt * baseRatio, denominator: Math.abs(den - Math.round(den)) < 0.02 && STANDARD.includes(Math.round(den)) ? Math.round(den) : null };
-    if (scaleSource === 'default') scaleSource = 'text';
   }
   const sheetNotes = floorSheetNotes({ floors: res.floors, pages, areaTable, guessed: floorGuessed, dropped: sheetsDropped, scaleGuessed: scaleSource === 'default', ...(scanned && !pages.some((p) => p.texts.length > 20) && scaleSource !== 'manual' ? { scanned: { denominator: Math.round(sc.mmPerPt / PT_TO_MM) } } : {}), skippedPages: opts.skippedPages });
   const built: BuildingModel = {

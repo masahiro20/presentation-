@@ -100,6 +100,12 @@ describe('同じ階の図が何枚もある PDF', () => {
     G.__NO_ONE_SHEET = true;
     expect(run().plans).toHaveLength(4);
   });
+  it('室名の合わない図は 2 枚目の図ではなく別の階: 落とさない', () => {
+    const up = plan(1, 0, 0, ['主寝室', '洋室', '納戸', 'ホール'], 1);
+    const r = oneSheetPerFloor([plan(0, 0, 0, names1, 1), up], [pages[0], { pageIndex: 1, texts: [T('1階平面図', 0, 0), T('2階平面図', 9000, 0)] }]);
+    expect(r.dropped).toEqual([]);
+    expect(up.floorHint).toBe(2);
+  });
   it('室名の少ない図（部分図）は、名前が平面図でも選ばない', () => {
     const r = oneSheetPerFloor([plan(0, 0, 0, names1, 1), plan(1, 0, 0, ['玄関'], 1)], pages);
     expect(r.plans.map((p) => p.pageIndex)).toEqual([0]);
@@ -179,7 +185,10 @@ describe('ページごとの読み方', () => {
   });
   it('階ごとに縮尺が違っても同じ広さ', () => {
     expect(shape([F1(100), F2(50)])).toEqual(want);
-    expect([...pageScaleRatios([F1(100), F2(50)], 100 * PT_TO_MM)].map(([p, r]) => [p, Math.round(r * 100) / 100])).toEqual([[1, 0.5]]);
+    expect([...pageScaleRatios([F1(100), F2(50)], 100 * PT_TO_MM)].map(([p, r]) => [p, Math.round(r * 100) / 100])).toEqual([[0, 1], [1, 0.5]]);
+    // 縮尺の違うページが多数でも（立面図・屋根伏図が 1/60）、平面図の縮尺で報告する
+    const roof = { ...sheet(2, 50, ['', '', '', ''], '屋根伏図'), texts: sheet(2, 50, ['', '', '', ''], '屋根伏図').texts.flatMap((t) => (t.str ? [t] : [])) };
+    expect(modelFromVectors([F1(100), F2(100), roof]).report.scaleDenominator).toBe(100);
     G.__NO_PAGE_SCALE = true;
     expect(shape([F1(100), F2(50)])).not.toEqual(want);
   });

@@ -222,6 +222,8 @@ const off = (name: string) => !!(globalThis as Record<string, unknown>)[`__NO_${
 /** この階に置いた家具（手修正の初期値・平面図に使う） */
 let currentItems: FurnitureItem[] | null = null;
 let itemSeq = 0;
+/** この階に描かれた（手で置いた）ベッドの全部。並んだ 2 台の枕の数を決めるのに使う */
+let floorBeds: FurnitureItem[] = [];
 const DEG = 180 / Math.PI;
 
 export const FURNITURE_LABEL: Record<FurnitureKind, string> = {
@@ -405,6 +407,17 @@ function findSpot(ctx: RoomCtx, s: Side, w: number, len: number, prefer = 0): nu
   return null;
 }
 
+/** 辺を順に見て、幅 w の物の背が全部壁に付く所（戸・窓の前は避ける）。無ければ null（findSpot と違い、壁の無い所には置かない） */
+function backedSpot(ctx: RoomCtx, order: Side[], w: number): { f: Frame; u: number; len: number } | null {
+  for (const s of order) {
+    const { f, len } = sideFrame(ctx, s);
+    const u = findSpot(ctx, s, w, len, 0);
+    if (u == null || ctx.open?.[s]?.some(([a, b]) => a < u + w / 2 - 0.05 && b > u - w / 2 + 0.05)) continue;
+    return { f, u, len };
+  }
+  return null;
+}
+
 /** 実物モデルを使える環境か（ブラウザ）。使えない場合は簡易形状で植物を描く */
 let modelsAvailable = typeof document !== 'undefined';
 export function setModelsAvailable(v: boolean) {
@@ -461,9 +474,10 @@ export function buildFurniture(
     items.set(f.level, currentItems);
     // 手で置き直した階は、その家具だけを置く（天井の照明は自動のまま）
     const override = model.furniture?.find((o) => o.level === f.level);
+    floorBeds = (override?.items ?? f.planItems ?? []).filter((x) => x.kind === 'bed');
     const env: ItemEnv = { mb, y: f.elevation * MM, ceilingY: f.ceilingHeight * MM, lights, walls: f.walls, floor: f, openings: f.openings };
     // 洗面台・洗濯機は、図面に描いてあればその分だけ。無ければ階に 1 組（洗面室・ランドリー・脱衣室のどれか 1 室ずつ）
-    const wash = washRoomsOf(f);
+    const wash = washRoomsOf(f, model);
     for (const room of f.rooms) {
       let inner = largestInnerRect(room.polygon, 5);
       if (!inner) continue;
@@ -746,7 +760,7 @@ interface WashPlan {
   washstand: string | null;
   washer: string | null;
 }
-function washRoomsOf(f: Floor): WashPlan {
+function washRoomsOf(f: Floor, model?: BuildingModel): WashPlan {
   const rooms = f.rooms.filter((r) => r.type === 'washroom');
   if (off('WASH_DEDUP')) return { washstand: '*', washer: '*' };
   const planned = (k: FurnitureKind) => (f.planItems ?? []).some((it) => it.kind === k && f.rooms.find((r) => r.id === it.roomId)?.type !== 'toilet');
@@ -759,8 +773,22 @@ function washRoomsOf(f: Floor): WashPlan {
   };
   return {
     washstand: planned('washstand') ? null : pick([/洗面/, /脱衣/, /ランドリー|家事/]),
-    washer: planned('washer') ? null : pick([/ランドリー|家事/, /脱衣/, /洗面/]),
+    washer: planned('washer') || (model && !off('WASHER_ONE_HOUSE') && washerLevel(model) !== f.level) ? null : pick([/ランドリー|家事/, /脱衣/, /洗面/]),
   };
+}
+
+/**
+ * 自動で洗濯機を足してよい階（1 邸に 1 か所）。どこかの階の図面に洗濯機が描いてあれば、どの階にも足さない（null）。
+ * 以前は階ごとに見ていて、2 階に洗濯機の描いてある家の 3 階の洗面にも足し、図面に無い洗濯機が洗面のカウンターの前をふさいでいた
+ */
+function washerLevel(model: BuildingModel): number | null {
+  if (model.floors.some((f) => (f.planItems ?? []).some((it) => it.kind === 'washer'))) return null;
+  const rank = (f: Floor) => {
+    const names = f.rooms.filter((r) => r.type === 'washroom').map((r) => r.name.normalize('NFKC'));
+    return !names.length ? 9 : names.some((n) => /ランドリー|家事/.test(n)) ? 0 : names.some((n) => /脱衣/.test(n)) ? 1 : 2;
+  };
+  const best = model.floors.slice().sort((a, b) => rank(a) - rank(b) || a.level - b.level)[0];
+  return best && rank(best) < 9 ? best.level : null;
 }
 
 /** その位置に置けるか（置かずに確かめるだけ） */
@@ -1025,7 +1053,7 @@ function emitItemBody(it: FurnitureItem, env: ItemEnv) {
       break;
     }
     case 'bed':
-      bed(fr, 0, 0, it.w ?? 1.4);
+      bed(fr, 0, 0, it.w ?? 1.4, twinSide(it));
       break;
     case 'nightstand':
       nightstand(fr, 0, 0, env.lights, roomId);
@@ -1065,7 +1093,7 @@ function emitItemBody(it: FurnitureItem, env: ItemEnv) {
       break;
     case 'washstand':
       // 作りを選んでいない洗面は、御社の建った家の造作カウンター（選んだ「ユニット」「造作」はそのまま）
-      washstand(fr, it.w ?? 0.77, it.washStyle ?? 'unit', it.washStyle == null && wetLook() ? { span: backWallSpan(it, env, 840, 1440) } : undefined);
+      washstand(fr, it.w ?? 0.77, it.washStyle ?? 'unit', it.washStyle == null && wetLook() ? { span: backWallSpan(it, env, 840, 1440), glassAt: (u) => windowBehind(it, env, u) } : undefined);
       break;
     case 'washer':
       fr.box('f.white', 0, 0, 0.6, 0.6, 0, 0.9);
@@ -1272,6 +1300,29 @@ function backWallSpan(it: FurnitureItem, env: ItemEnv, y0Mm: number, y1Mm: numbe
   return { u0: -(left - 4) / 1000, u1: (right - 4) / 1000 };
 }
 
+/**
+ * 洗面の背の、基準点から横へ u（m）の所が窓のガラスか（丸い鏡の下端 1.2m より低い所から、鏡の真ん中 1.5m より上まで開いている窓だけ）。
+ * 高窓は数えない（鏡は窓の下に掛かる）。__NO_MIRROR_ON_WINDOW で切る
+ */
+function windowBehind(it: FurnitureItem, env: ItemEnv, u: number): boolean {
+  if (off('MIRROR_ON_WINDOW') || !env.openings || !env.walls) return false;
+  const r = it.rot / DEG;
+  const ax = Math.cos(r);
+  const ay = Math.sin(r);
+  return env.openings.some((o) => {
+    if (o.kind !== 'window' || o.sill > 1200 || o.sill + o.height < 1500) return false;
+    const w = env.walls!.find((x) => x.id === o.wallId);
+    if (!w) return false;
+    const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+    const at = [o.t0, o.t1].map((t) => {
+      const qx = w.a.x + ((w.b.x - w.a.x) / L) * t - it.x;
+      const qy = w.a.y + ((w.b.y - w.a.y) / L) * t - it.y;
+      return { u: qx * ax + qy * ay, v: -qx * ay + qy * ax };
+    });
+    return at.every((q) => q.v > -400 && q.v < 120) && Math.min(at[0].u, at[1].u) < u * 1000 && Math.max(at[0].u, at[1].u) > u * 1000;
+  });
+}
+
 /** 四角い鏡。壁から 45 持ち出す（器具の位置が壁の面より少し奥に読めた家で、鏡が壁に埋もれて「鏡の無い洗面」になっていた） */
 function mirrorPlate(fr: Frame, w: number, y: number, h: number) {
   if (off('MIRROR_PROUD')) {
@@ -1282,7 +1333,7 @@ function mirrorPlate(fr: Frame, w: number, y: number, h: number) {
   fr.box('f.mirror', 0, 0.035, w, 0.01, y, h);
 }
 
-function washstand(fr: Frame, w: number, style: 'unit' | 'custom', real?: { span: { u0: number; u1: number } | null }) {
+function washstand(fr: Frame, w: number, style: 'unit' | 'custom', real?: { span: { u0: number; u1: number } | null; glassAt?: (u: number) => boolean }) {
   if (real) {
     // 御社の建った家の洗面: 造作のカウンター 10/12（木かグレーの天板・下は開けて棚板）、置き型のボウル 8、丸い鏡、タイルの壁（事例ライブラリ）。
     // 木の天板（厚 40）を壁から持ち出し、下に棚板 1 枚。丸い鏡 φ550（中心 1.5m）。タイルはカウンターの上 600 を、壁の入隅から入隅まで
@@ -1294,11 +1345,19 @@ function washstand(fr: Frame, w: number, style: 'unit' | 'custom', real?: { span
     const bowls = w >= 1.5 ? [-w / 4, w / 4] : [0];
     for (const bu of bowls) {
       fr.cyl('f.white', bu, d * 0.55, 0.18, 0.84, 0.11, 24);
+      if (real.glassAt?.(bu)) {
+        // 窓の前の洗面: 鏡は掛けず（ガラスの前に鏡が浮いて見えた）、水栓は天板から立ち上げる
+        fr.cyl('f.handle', bu, 0.05, 0.012, 0.84, 0.3, 10);
+        fr.box('f.handle', bu, 0.12, 0.02, 0.16, 1.12, 0.02);
+        continue;
+      }
       fr.cyl('f.handle', bu, 0.03, 0.012, 0.98, 0.16, 10);
       fr.box('f.handle', bu, 0.1, 0.02, 0.16, 1.12, 0.02);
       // 鏡は壁から 45 持ち出す（器具の位置が壁の面より少し奥に読めた家でも、壁に埋もれない）
       fr.mb.tube('f.handle', fr.point(bu, 0, 1.5), fr.point(bu, 0.045, 1.5), 0.287, 0.287, 32);
-      fr.mb.tube('f.mirror', fr.point(bu, 0.041, 1.5), fr.point(bu, 0.045, 1.5), 0.275, 0.002, 32);
+      if (off('MIRROR_FLAT')) fr.mb.tube('f.mirror', fr.point(bu, 0.041, 1.5), fr.point(bu, 0.045, 1.5), 0.275, 0.002, 32);
+      // 鏡の面は平らな円板（以前は真ん中が 4mm 高い浅い円すいで、映る絵がくさび形に割れていた）
+      else fr.mb.polygon('f.mirror', Array.from({ length: 40 }, (_, i) => fr.point(bu + 0.275 * Math.cos((i * Math.PI) / 20), 0.0455, 1.5 + 0.275 * Math.sin((i * Math.PI) / 20))), fr.inward);
     }
     fr.box('f.fabric2', -w / 2 + 0.2, 0.1, 0.26, 0.2, 0.385, 0.08);
     return;
@@ -2934,7 +2993,7 @@ function dressLiving(ctx: RoomCtx) {
   }
 }
 
-function bed(fr: Frame, u: number, v: number, w: number) {
+function bed(fr: Frame, u: number, v: number, w: number, twin: -1 | 0 | 1 = 0) {
   const L = 2.0;
   // 御社の建った家の寝室: 頭板なしの低いマットレス 7/7（事例ライブラリ）。台は奥に引いた低い箱（高さ 250）、その上に厚 200 のマットレス。
   // 以前は木の枠と高さ 900 の木の頭板で、白い部屋の中で木の板が目立っていた。__NO_WHITE_BEDROOM で元の形
@@ -2953,21 +3012,51 @@ function bed(fr: Frame, u: number, v: number, w: number) {
   // 掛け布団: ふくらみのある厚い 1 枚が、両脇と足元へ垂れる。枕元は折り返して、裏の白が帯に見える
   // （以前は薄い板を載せた形で、板のように硬く見えていた）
   const d0 = 0.66;
-  fr.soft('f.fabric2', u, v + d0, w + 0.1, L - d0 + 0.05, top - 0.02, 0.085, 0.04);
-  for (const sg of [-1, 1]) fr.soft('f.fabric2', u + sg * (w / 2 + 0.03), v + d0 + 0.02, 0.05, L - d0 + 0.02, top - 0.2, 0.25, 0.024);
-  fr.soft('f.fabric2', u, v + L + 0.005, w + 0.1, 0.05, top - 0.2, 0.25, 0.024);
-  fr.soft('f.bedding', u, v + d0 - 0.03, w + 0.1, 0.26, top + 0.035, 0.07, 0.034);
+  // 並んだ 2 台のくっついた側は、布を垂らさず、マットレスの縁で止める（2 台の布が重なって、1 枚の大きな布に見えていた）
+  const over = (sg: -1 | 1, e: number) => (twin === sg ? -0.012 : e);
+  const cover = (key: string, e: number, dv: number, d: number, y0: number, h: number, r: number) => fr.soft(key, u + (over(1, e) - over(-1, e)) / 2, dv, w + over(1, e) + over(-1, e), d, y0, h, r);
+  cover('f.fabric2', 0.05, v + d0, L - d0 + 0.05, top - 0.02, 0.085, 0.04);
+  for (const sg of [-1, 1] as const) if (twin !== sg) fr.soft('f.fabric2', u + sg * (w / 2 + 0.03), v + d0 + 0.02, 0.05, L - d0 + 0.02, top - 0.2, 0.25, 0.024);
+  cover('f.fabric2', 0.05, v + L + 0.005, 0.05, top - 0.2, 0.25, 0.024);
+  cover('f.bedding', 0.05, v + d0 - 0.03, 0.26, top + 0.035, 0.07, 0.034);
   // 足元に畳んだスロー（濃い色の布）を掛ける（写真の「生活感」。両脇へ少し垂れる）
-  fr.soft('f.fabric', u, v + 1.38, w + 0.14, 0.5, top + 0.062, 0.03, 0.014);
-  for (const sg of [-1, 1]) fr.soft('f.fabric', u + sg * (w / 2 + 0.065), v + 1.38, 0.03, 0.5, top - 0.13, 0.215, 0.014);
+  cover('f.fabric', 0.07, v + 1.38, 0.5, top + 0.062, 0.03, 0.014);
+  for (const sg of [-1, 1] as const) if (twin !== sg) fr.soft('f.fabric', u + sg * (w / 2 + 0.065), v + 1.38, 0.03, 0.5, top - 0.13, 0.215, 0.014);
   // 枕: 奥に立て掛ける大きめの枕と、手前に寝かせる枕
-  const np = w > 1.2 ? 2 : 1;
+  if (off('BED_PILLOW')) {
+    const np = w > 1.2 ? 2 : 1;
+    for (let i = 0; i < np; i++) {
+      const pu = np === 2 ? u + (i === 0 ? -w / 4 : w / 4) : u;
+      const pw = np === 2 ? w / 2 - 0.08 : Math.min(0.7, w - 0.2);
+      fr.soft('f.bedding', pu, v + 0.03, pw, 0.16, top - 0.01, 0.36, 0.07);
+      fr.soft('f.fabric2', pu, v + 0.2, pw - 0.06, 0.38, top - 0.005, 0.13, 0.06);
+    }
+    return;
+  }
+  // 1 台に 2 人分。2 台をくっつけて並べた寝室は 1 台に 1 人分（4 つの枕が一列に並んで、1 台の大きな台に見えていた）
+  const np = w > 1.2 && !twin ? 2 : 1;
+  const pw = Math.min(0.68, np === 2 ? w / 2 - 0.08 : w - 0.2);
   for (let i = 0; i < np; i++) {
     const pu = np === 2 ? u + (i === 0 ? -w / 4 : w / 4) : u;
-    const pw = np === 2 ? w / 2 - 0.08 : Math.min(0.7, w - 0.2);
-    fr.soft('f.bedding', pu, v + 0.03, pw, 0.16, top - 0.01, 0.36, 0.07);
-    fr.soft('f.fabric2', pu, v + 0.2, pw - 0.06, 0.38, top - 0.005, 0.13, 0.06);
+    // 奥の枕は壁へもたせ掛け、手前の枕は寝かせる。まん中がふくらみ、縁へ薄くなる（以前は角の丸い箱で、白い板が立って見えた）
+    fr.cushion('f.bedding', pu, v + 0.17, top + 0.18, pw, 0.13, 0.4, { stand: true, lean: 0.42, r: 0.05, crownTop: 0.035, crownBottom: 0.02, pinch: 0.02 });
+    fr.cushion('f.fabric2', pu, v + 0.42, top + 0.065, pw - 0.06, 0.1, 0.36, { r: 0.045, crownTop: 0.035, crownSide: 0.004, pinch: 0.018 });
   }
+}
+
+/** くっついて並ぶもう 1 台のベッドがどちら側にあるか（同じ向き・頭の位置がそろい、すき間 0.3m まで）。無ければ 0 */
+function twinSide(it: FurnitureItem): -1 | 0 | 1 {
+  const a = (it.rot * Math.PI) / 180;
+  if (off('BED_PILLOW')) return 0;
+  for (const o of floorBeds) {
+    if (o.id === it.id || o.kind !== 'bed' || o.roomId !== it.roomId || Math.abs((((o.rot - it.rot + 540) % 360) + 360) % 360 - 180) > 5) continue;
+    const dx = (o.x - it.x) * MM;
+    const dy = (o.y - it.y) * MM;
+    const along = dx * Math.cos(a) + dy * Math.sin(a);
+    if (Math.abs(-dx * Math.sin(a) + dy * Math.cos(a)) > 0.3) continue;
+    if (Math.abs(along) > 0.3 && Math.abs(along) - ((it.w ?? 1.4) + (o.w ?? 1.4)) / 2 < 0.3) return along > 0 ? 1 : -1;
+  }
+  return 0;
 }
 
 /**
@@ -3344,10 +3433,15 @@ function layoutEntrance(ctx: RoomCtx, f0?: Floor) {
   // シューズクローク・土間収納のある家は、玄関に下足入れを置かない（靴はそちらにしまう。御社のご提案: 大崎様邸の玄関は何も置かない）
   if (f0?.rooms.some((r) => r.id !== ctx.room.id && /シューズ|ｼｭｰｽﾞ|SIC|SCL|S\.?C\.?L|土間収納|下足/i.test(r.name.normalize('NFKC')))) return;
   const order = (['n', 's', 'e', 'w'] as Side[]).sort((a, b) => ctx.blocked[a].length - ctx.blocked[b].length);
-  const s = order[0];
-  const { f, len } = sideFrame(ctx, s);
-  const u = findSpot(ctx, s, 1.2, len, 0);
-  if (u == null) return;
+  // 背に壁のある辺だけに置く（玄関とホールの境は壁が無く、下足入れが通り道のまん中に浮いて、上がり口と玄関戸をふさいでいた）
+  let spot: { f: Frame; u: number; len: number } | null = null;
+  if (off('SHOE_BACKED')) {
+    const { f, len } = sideFrame(ctx, order[0]);
+    const u = findSpot(ctx, order[0], 1.2, len, 0);
+    spot = u == null ? null : { f, u, len };
+  } else spot = backedSpot(ctx, order, 1.2);
+  if (!spot) return;
+  const { f, u, len } = spot;
   if (!place('shoeCabinet', f, u, 0, ctx.env)) return;
   // 下足入れの脇に、丸い鉢の細い木を 1 本（御社の提案パースの玄関ホール）。ただし大きい鉢は 1 邸に 1 つなので、
   // LDK に置かなかった家だけ（全部の部屋を置き終えてから決める）

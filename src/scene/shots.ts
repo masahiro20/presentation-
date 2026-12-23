@@ -1760,6 +1760,7 @@ export function interiorShots(model: BuildingModel, meta: BuildingMeta, occupanc
   const used = new Set(shots.map((s) => s.roomId));
   // ホームエレベーター（室名 EV）は部屋ではないので、内観のカットにしない（第 4 部 種類 27）
   const rest = meta.rooms.filter((r) => !used.has(r.room.id) && r !== bedDone && (isHabitable(r.room.type) || (r.room.type === 'other' && !isElevatorRoom(r.room))) && r.room.area >= 5 && !livings.includes(r));
+  const furnished = !(globalThis as { __NO_BARE_ROOM_SKIP?: boolean }).__NO_BARE_ROOM_SKIP && [...occupancy.values()].some((o) => o.some((b) => b.maxY >= 0.3));
   const extras: { ri: RI; c: Cand; v: ReturnType<typeof viewsOf> }[] = [];
   const seenNames = new Set<string>();
   /** 主寝室のほかの寝室・子ども室（1 室だけ） */
@@ -1781,7 +1782,10 @@ export function interiorShots(model: BuildingModel, meta: BuildingMeta, occupanc
     if (misplaced(ri)) continue;
     const goal: FrameGoal = ri.room.type === 'bedroom' || ri.room.type === 'kids' ? 'bedroom' : ri.room.type === 'study' ? 'study' : LIVING_TYPES.includes(ri.room.type) || ri.room.type === 'kitchen' ? 'ldk' : 'room';
     const v = viewsOf(ri, goal);
-    const c = v.cands.find((x) => x.rate.ok);
+    // 用途の決まった部屋（ジム・音楽室など。type other）は、家具か階段・吹抜が写る向きだけ。床と壁と窓だけの空き部屋の絵は、お客様に何も伝わらない
+    // （図面に描かれていない器械・道具は足さない。家具を描かない設定の家は、どの部屋も家具が無いので見ない）
+    const bare = (x: Cand) => ri.room.type === 'other' && furnished && x.st.furnW < 0.03 && x.st.stairs + x.st.open < 0.1;
+    const c = v.cands.find((x) => x.rate.ok && !bare(x));
     if (!c) continue;
     seenNames.add(name);
     extras.push({ ri, c, v });
@@ -1815,6 +1819,16 @@ export function interiorShots(model: BuildingModel, meta: BuildingMeta, occupanc
   // ---- 6. 洗面・トイレ（縦位置）: こだわりが出る所。器具の正面に立てる部屋だけ ----
   for (const s of wetShots(ctx, labelOf)) if (!(s.id === 'int-entry-tall' && s.frame && weakEntryTall(s.frame, shots))) shots.push(s);
 
+  // ---- 7. 小さな個室（6 帖まで）を縦位置で 1 枚: 横長の画面ではベッド・机の全体が入らず、1 枚も出せなかった部屋から、いちばん良く撮れる 1 室 ----
+  const shown = new Set(shots.map((s) => s.roomId));
+  const named = (label: string) => meta.rooms.filter((r) => shown.has(r.room.id) && labelOf(r) === label).length;
+  // 同じ名前の部屋がもう 2 室出ている家では足さない（「洋室・もう一室」が 2 枚並ぶ）。内観が 10 枚ある家にも足さない
+  if (shots.length < 10) {
+    const small = meta.rooms.filter((r) => !shown.has(r.room.id) && ['bedroom', 'kids', 'study'].includes(r.room.type) && r.room.area >= 5 && r.room.area < 10 && named(labelOf(r)) < 2 && !misplaced(r));
+    const s3 = smallRoomTall(ctx, small, (ri) => (named(labelOf(ri)) ? '・もう一室' : ''), labelOf);
+    if (s3) shots.push(s3);
+  }
+
   // 内観の光: 部屋の窓から日が斜めに差し込む向きを選ぶ（写真家が時間を選ぶのと同じ）
   for (const sh of shots) {
     if (sh.kind !== 'interior' || sh.sunDir || !sh.roomId) continue;
@@ -1834,6 +1848,56 @@ export function interiorShots(model: BuildingModel, meta: BuildingMeta, occupanc
 }
 
 type RoomInfoT = BuildingMeta['rooms'][number];
+
+/**
+ * 小さな個室の縦位置のカット（洗面・玄関と同じ 3:4・横の画角 62°）。御社の建った家の写真も、狭い部屋は縦位置で撮っている。
+ * 窓が 4.5% 以上、ベッド・机の全体が画面に入り、手前が家具でふさがらない立ち位置・向きだけ。無ければ null。__NO_SMALL_ROOM_TALL で切る
+ */
+function smallRoomTall(ctx: ShotCtx, rooms: RoomInfoT[], suffix: (ri: RoomInfoT) => string, labelOf: (ri: RoomInfoT) => string): Shot | null {
+  if ((globalThis as { __NO_SMALL_ROOM_TALL?: boolean }).__NO_SMALL_ROOM_TALL) return null;
+  const vfov = (Math.atan(Math.tan((62 * Math.PI) / 360) / PORTRAIT_ASPECT) * 360) / Math.PI;
+  const eyeH = 1.4;
+  const lookY = 1.05;
+  const lookL = 2.2;
+  const tilt = (lookY - eyeH) / lookL;
+  let best: { ri: RoomInfoT; pos: THREE.Vector3; dir: THREE.Vector3; st: FrameStats; score: number } | null = null;
+  for (const ri of rooms) {
+    const bed = ri.room.type !== 'study';
+    // 主役: 寝室はベッド、書斎は机（天面 0.3〜1.1m・0.35㎡ 以上の布か木の箱のうち、いちばん大きい物）
+    const main = (ctx.occupancy.get(ri.room.id) ?? [])
+      .filter((o) => o.maxY >= 0.3 && o.maxY <= 1.1 && (o.maxX - o.minX) * (o.maxZ - o.minZ) >= 0.35 && (bed ? furnClass(o.key) === 'bed' || furnClass(o.key) === 'seat' : furnClass(o.key) === 'wood'))
+      .sort((p, q) => (q.maxX - q.minX) * (q.maxZ - q.minZ) - (p.maxX - p.minX) * (p.maxZ - p.minZ))[0];
+    if (!main) continue;
+    const box: FrameBox = { minX: main.minX, maxX: main.maxX, minZ: main.minZ, maxZ: main.maxZ, y0: ri.floorY + main.maxY - 0.02, y1: ri.floorY + main.maxY, cls: furnClass(main.key) };
+    const sc = sceneOf(ctx, ri);
+    const wins = windowsOf(ctx.model, ri.floor.level, ri.room, ri.floorY);
+    if (!wins.length) continue;
+    for (const p of standPoints(ctx, ri, 0.3, 0.45, true)) {
+      const pos = p.clone().setY(ri.floorY + eyeH);
+      if ([0, 90, 180, 270].some((a) => ctx.ray(pos, rotY(new THREE.Vector3(1, 0, 0), a + roomAxisDeg(ri.poly)), 1) < 0.18)) continue;
+      for (let deg = 0; deg < 360; deg += 15) {
+        const a = (deg * Math.PI) / 180;
+        const dir = new THREE.Vector3(Math.cos(a), 0, Math.sin(a));
+        // 光線を使う前に: 窓が画面の内側にあり、主役の家具の全体が入る向きだけ
+        if (!wins.some((w) => Math.abs(angleBetween(dir, w.center.clone().sub(pos).setY(0).normalize())) < 26)) continue;
+        const whole = boxInFrame(box, ri.floorY, pos, dir, tilt, vfov, PORTRAIT_ASPECT);
+        if (whole < 1) continue;
+        const st = frameStats(sc, pos, dir, tilt, vfov, PORTRAIT_ASPECT, 9, 12);
+        const own = bed ? st.bed + st.seat : st.wood;
+        if (st.win < 0.045 || st.cut > 0.6 || own < (bed ? 0.07 : 0.04) || st.wall > 0.6 || st.nearWall > 0.12 || st.block > 0.04 || st.glass > 0.1 || st.sanitary > 0 || st.foreAll > 0.36 || st.depth < 1.8) continue;
+        const score = Math.min(st.win, 0.2) * 12 + Math.min(own, 0.2) * 12 + whole * 3 + st.depth * 0.5 - Math.max(0, st.wall - 0.4) * 10 - st.nearWall * 10 - Math.max(0, st.sideWall - 0.5) * 3 - st.cut * 2;
+        if (!best || score > best.score + 1e-6) best = { ri, pos, dir, st, score };
+      }
+    }
+  }
+  if (!best) return null;
+  const { ri, pos, dir, st } = best as { ri: RoomInfoT; pos: THREE.Vector3; dir: THREE.Vector3; st: FrameStats };
+  const label = labelOf(ri);
+  const target = pos.clone().addScaledVector(dir, lookL).setY(ri.floorY + lookY);
+  const light = lightPhrase(st);
+  const what = ri.room.type === 'study' ? `${light}机に向かって集中できる部屋です。` : `${light.replace(/、$/, '')}個室です。`;
+  return { id: `int-${ri.room.id}`, kind: 'interior', title: `内観パース（${label}${suffix(ri)}）`, caption: `${tatamiOf(ri, ctx.meta.rooms)}帖の${label}。${what}`, view: { pos, target, fov: vfov, architectural: true }, sunDir: null, roomId: ri.room.id, level: ri.floor.level, frame: st, subjects: frameSubjects(st, placeOf(ri.room.type)), portrait: true };
+}
 type Views = { cands: Cand[]; vfov: number; eyeH: number; lookY: number; lookL: number };
 type ViewsOf = (ri: RoomInfoT, goal: FrameGoal, extra?: EvalOpts['extra']) => Views;
 type MkShot = (id: string, title: string, caption: string, ri: RoomInfoT, c: Cand, v: { vfov: number; lookY: number; lookL: number }) => Shot;
@@ -1911,12 +1975,13 @@ function wetShots(ctx: ShotCtx, labelOf: (ri: RoomInfoT) => string): Shot[] {
     const er = meta.rooms.find((r) => r.room.type === 'entrance' && r.floor.level === e.level && distToPoly2(c, r.poly) < 0.6);
     let b = best as Tall | null;
     const doorAt = c.clone().setY((er ?? b?.ri)?.floorY ?? 0).setY(((er ?? b?.ri)?.floorY ?? 0) + 0.95);
+    const aimOf = (t: Tall) => (!t.target || t.target === doorAt ? 0 : t.target.y > (er?.floorY ?? 0) + 0.75 ? 1 : 2);
     /** 画面の内訳での点。同じ所のすぐ隣（0.4m 以内・向き 6° 以内）は数え直さず、良い順に 24 件まで */
     const bestSeen = (list: Tall[]): { t: Tall; score: number } | null => {
       const kept: Tall[] = [];
       for (const t of list.slice().sort((p, q) => q.score - p.score)) {
         if (kept.length >= 24) break;
-        if (!kept.some((k) => k.pos.distanceTo(t.pos) < 0.4 && (k.target === doorAt) === (t.target === doorAt))) kept.push(t);
+        if (!kept.some((k) => k.pos.distanceTo(t.pos) < 0.4 && aimOf(k) === aimOf(t))) kept.push(t);
       }
       let top: { t: Tall; score: number } | null = null;
       for (const t of kept) {
@@ -1955,6 +2020,8 @@ function wetShots(ctx: ShotCtx, labelOf: (ri: RoomInfoT) => string): Shot[] {
           const toC = c.clone().sub(p).setY(0);
           const dc = toC.length();
           if (!noTallPick() && ray(eye, toC.clone().normalize(), dc) >= dc - 0.35) second.push({ ri, pos: eye, d: dc, score, target: doorAt });
+          // その間（土間と戸の両方が入る向き）も比べる。ごく小さい玄関では、戸を真ん中に置くと片側の 1/3 が袖壁で埋まり、窮屈な絵になる
+          if (!noTallMid()) second.push({ ri, pos: eye, d: (d + dc) / 2, score, target: g.clone().lerp(c, 0.5).setY(er.floorY + 0.82) });
           if (noTallPick()) break;
         }
       }
@@ -2056,6 +2123,9 @@ export function toiletWhole(d: number, eyeH: number, lookY: number, vfov: number
 /** __NO_ENTRY_TALL_PICK を立てると、縦位置の玄関を以前のまま（下がれる距離だけで）選ぶ */
 const noTallPick = () => !!(globalThis as { __NO_ENTRY_TALL_PICK?: boolean }).__NO_ENTRY_TALL_PICK;
 
+/** __NO_ENTRY_TALL_MID を立てると、土間と戸の間を向く構図を比べない・片側の壁を引かない（以前のまま） */
+const noTallMid = () => !!(globalThis as { __NO_ENTRY_TALL_MID?: boolean }).__NO_ENTRY_TALL_MID;
+
 /**
  * 縦位置の玄関のカットの足し引き（画面の内訳から）。
  * 目の高さをふさぐ物・手前の家具・ガラス戸ごし・すぐ横の壁・隣の部屋の家具（食卓の向こうに戸が小さく見えるだけの絵）を引き、玄関戸と土間がしっかり写る分を足す。
@@ -2063,7 +2133,7 @@ const noTallPick = () => !!(globalThis as { __NO_ENTRY_TALL_PICK?: boolean }).__
  */
 export function entryTallBonus(st: FrameStats): number {
   if (noTallPick()) return 0;
-  return Math.min(st.door, 0.16) * 6 + Math.min(st.floor, 0.25) * 3 - st.block * 14 - st.foreAll * 5 - st.glass * 5 - st.nearWall * 5 - (st.wood + st.seat) * 4 - Math.max(0, st.wall - 0.45) * 4;
+  return Math.min(st.door, 0.16) * 6 + Math.min(st.floor, 0.25) * 3 - st.block * 14 - st.foreAll * 5 - st.glass * 5 - st.nearWall * 5 - (st.wood + st.seat) * 4 - Math.max(0, st.wall - 0.45) * 4 - (noTallMid() ? 0 : Math.max(0, st.sideWall - 0.6) * 2);
 }
 
 /**

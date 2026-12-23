@@ -49,6 +49,7 @@ import { floorName, groundFloorOf, settleBasement } from '../core/basement';
 import { cornerSquares, detectStairs, isStairFlightFill, stairEntryFromArrow,
   stairSideOf, stairMarkDist, stairMarkReach, STAIR_MARK_RANGE, cornerFlight, splitWalledStairs, wrapShape } from './stairs';
 import { inferNamelessRoom, doorSwingFor, isCirculation, mustSeparate, ROOM_KNOWLEDGE } from './roomKnowledge';
+import { traceScanOutline } from './scanOutline';
 import { guessScanRooms, roomPaint, type ScanColor } from './scanColors';
 import { splitEntranceFloor } from './entranceFloor';
 import { detectSite, translateSite, nearestSide, SIDES, keepOwnSiteMarks } from './site';
@@ -5895,6 +5896,13 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
         const w2all = makeWalls(det2);
         joinWalls(w2all);
         const w2 = (globalThis as { __NO_SCAN_DEBRIS?: boolean }).__NO_SCAN_DEBRIS ? w2all : dropScanDebris(w2all);
+        // 途切れた外壁を、図面の線の続く所だけつなぐ（外周が開くと、床も屋根も無い板だけの家が立つ。scanOutline.ts）
+        const outer = traceScanOutline(w2, page.rasterMask, collinearGaps(w2, 6500, 90));
+        if (outer.length) {
+          w2.push(...outer);
+          joinWalls(w2);
+          (globalThis as { __scanTrace?: string[] }).__scanTrace?.push(...outer.map((w) => `外周 ${Math.round(w.a.x)},${Math.round(w.a.y)}-${Math.round(w.b.x)},${Math.round(w.b.y)} 窓 ${w.openings.map((q) => Math.round(q.t1 - q.t0)).join('/') || '-'}`));
+        }
         const g2 = clusterPlans(w2, pageExt, 1200, 600);
         if (g2.length) {
           ww = w2;

@@ -618,6 +618,21 @@ export function alignUpperWalls(model: BuildingModel): BuildingModel {
 
 /** 部屋ごとの天井高 (mm)。無ければ階の天井高 */
 export const roomCeilingMm = (f: Floor, r: Room): number => r.ceilingHeight ?? f.ceilingHeight;
+/** 3D に立てている家の、階のすぐ上の階（builtCeilingMm が見る） */
+const upperFloorOf = new WeakMap<Floor, Floor | null>();
+/**
+ * 3D に張れる天井の高さ (mm): 図面の天井高が階高より高い部屋（吹抜・高天井）は、上に部屋が載る所では階の天井高、
+ * 屋根の下では軒の高さまで。そのまま立てると、間仕切りが上の階の部屋の中や屋根の上に出る。
+ * globalThis.__NO_CEILING_CAP = true で元の動き
+ */
+function builtCeilingMm(f: Floor, r: Room, p: Vec2): number {
+  const c = roomCeilingMm(f, r);
+  if (c <= f.height - 100 || !upperFloorOf.has(f) || (globalThis as { __NO_CEILING_CAP?: boolean }).__NO_CEILING_CAP) return c;
+  const up = upperFloorOf.get(f);
+  const over = up?.rooms.find((q) => pointInPolygon(p, q.polygon));
+  if (over?.type === 'void') return Math.min(c, f.height + up!.ceilingHeight);
+  return over ? Math.min(f.ceilingHeight, c) : Math.min(c, f.height);
+}
 /** 内壁の高さ (mm): 壁の両側の部屋の天井高の高い方（部屋が無ければ階の天井高） */
 export function wallCeilingMm(f: Floor, w: Wall): number {
   const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
@@ -637,7 +652,7 @@ export function wallCeilingMm(f: Floor, w: Wall): number {
     for (const sg of [1, -1]) {
       const p = { x: mx + nx * sg * (w.thickness / 2 + 100), y: my + ny * sg * (w.thickness / 2 + 100) };
       const r = f.rooms.find((q) => pointInPolygon(p, q.polygon));
-      if (r && (r.ceilingHeight || !old)) best = Math.max(best, roomCeilingMm(f, r));
+      if (r && (r.ceilingHeight || !old)) best = Math.max(best, builtCeilingMm(f, r, p));
     }
   }
   return best || f.ceilingHeight;
@@ -703,6 +718,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
   const input = model;
   model = modelForBuild(model);
   underStairWallTop = underStairWallTops(model);
+  model.floors.forEach((f, i) => upperFloorOf.set(f, model.floors[i + 1] ?? null));
   const mb = new MeshBuilder();
   const meta: BuildingMeta = { bbox: new THREE.Box3(), rooms: [], wallTop: [], outlines: [], topY: 0, doorLeaves: [], doors: [], sashes: [], downlights: [] };
   const ext = opts.exterior;
@@ -885,7 +901,17 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
         continue;
       }
       // LDK の天井は別の素材にできる（コーディネートの「天井」で板張りを選ぶと LDK だけに張る）
-      emitFlat(mb, MAIN_CEILING_ROOMS.has(r.type) ? 'int.ceilingMain' : PRIVATE_ROOMS.has(r.type) ? PRIVATE_CEILING_KEY : 'int.ceiling', r.polygon, ceilVoids, fl + roomCeilingMm(f, r) * MM, false, ceilExact);
+      const ceilKey = MAIN_CEILING_ROOMS.has(r.type) ? 'int.ceilingMain' : PRIVATE_ROOMS.has(r.type) ? PRIVATE_CEILING_KEY : 'int.ceiling';
+      const ceilMm = roomCeilingMm(f, r);
+      if (upper && ceilMm > f.height - 100 && !(globalThis as { __NO_CEILING_CAP?: boolean }).__NO_CEILING_CAP) {
+        // 階高より高い天井（吹抜の LDK など）: 上の階の部屋が載る所はこの階の天井高、吹抜の上だけを図面の高さに
+        const over = polygonToRects(upper.rooms.filter((q) => q.type !== 'void').map((q) => q.polygon));
+        const bb = bboxOf(r.polygon);
+        emitFlat(mb, ceilKey, r.polygon, [...ceilVoids, ...rectsMinus([bb], over)], fl + f.ceilingHeight * MM, false);
+        emitFlat(mb, ceilKey, r.polygon, over, fl + Math.min(ceilMm, f.height + upper.ceilingHeight) * MM, false);
+        continue;
+      }
+      emitFlat(mb, ceilKey, r.polygon, ceilVoids, fl + (upper ? ceilMm : Math.min(ceilMm, Math.max(f.height - 20, f.ceilingHeight))) * MM, false, ceilExact);
     }
     // ---- 天井の設備（ダウンライト・間接照明） ----
     buildCeilingDetails(mb, f, fl, spec, ceilVoids, meta.downlights);

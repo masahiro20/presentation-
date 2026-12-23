@@ -187,8 +187,17 @@ export function auditEnvelopeOf(model: BuildingModel, targets: THREE.Object3D[] 
         for (let t = 250; t < L - 250; t += 400) {
           const p = { x: a.x + ux * t, y: a.y + uy * t };
           wallSamples++;
-          const o = new THREE.Vector3((p.x + nx * 1500) * MMv, y, (p.y + ny * 1500) * MMv);
-          const hit = cast(o, new THREE.Vector3(-nx, 0, -ny), 2.2);
+          // 1.5m 外から当てる。幅 1.5m に満たない外壁のくぼみ（ポーチ・植栽の置き場）では、向かいの部屋の中から当てることになり、
+          // 室内の面を「外壁の抜け」と数えていた。向かいの外壁までの真ん中から当てる。切り替え: globalThis.__NO_NARROW_COURT_RAY
+          let back = 1500;
+          if (!(globalThis as { __NO_NARROW_COURT_RAY?: boolean }).__NO_NARROW_COURT_RAY)
+            for (let d = 300; d <= 1600; d += 50)
+              if (inOutline({ x: p.x + nx * d, y: p.y + ny * d }, f.outline)) {
+                back = d / 2;
+                break;
+              }
+          const o = new THREE.Vector3((p.x + nx * back) * MMv, y, (p.y + ny * back) * MMv);
+          const hit = cast(o, new THREE.Vector3(-nx, 0, -ny), 0.7 + back * MMv);
           const k = keyOf(hit);
           const ok = k.startsWith('ext.') || k.startsWith('mat.ext') || /glass|frame|door|shutter|sash|canopy|balcony|terrace/i.test(k);
           if (ok) {

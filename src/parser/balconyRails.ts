@@ -57,7 +57,12 @@ const RES = 20;
 export function findBalconyRails(input: BalconyRailInput): BalconyFound[] {
   if (!input.labels.length || !input.lines.length) return [];
   const solid = dropBrokenLines(input.lines.filter((sg) => Math.hypot(sg.b.x - sg.a.x, sg.b.y - sg.a.y) >= 150));
-  const found = findWithLines(input, input.labels, solid);
+  const first = findWithLines(input, input.labels, solid);
+  // 手前に描いた植栽の白抜きで、手すりの二重線の端が消えていると、壁まで届かず囲めない。二重線（笠木の 2 本の縁）が長く続いていれば、
+  // その先の壁まで延ばし、その線と壁だけで（床板の線で細かく割れないように）もう一度探す。切り替え: globalThis.__NO_RAIL_EXTEND
+  const left = input.labels.filter((p) => !first.some((f) => f.label === p));
+  const ext = left.length && !(globalThis as { __NO_RAIL_EXTEND?: boolean }).__NO_RAIL_EXTEND ? extendRailPairs(solid, input.walls) : [];
+  const found = ext.length ? [...first, ...findWithLines(input, left, ext).filter((f) => f.rails.some((r) => ext.some((d) => sameLine(r, d))))] : first;
   if ((globalThis as { __NO_DASHED_RAILS?: boolean }).__NO_DASHED_RAILS) return found;
   // 実線では囲めなかった室名: 二重の破線（見通しのきく手すり・上が開いた手すり壁の描き方）も手すりの線として、もう一度囲みを探す。
   // 1 本だけの破線（軒先・上の階の輪郭・通り芯）は手すりではないので使わない
@@ -67,6 +72,65 @@ export function findBalconyRails(input: BalconyRailInput): BalconyFound[] {
   if (!pairs.length) return found;
   const more = findWithLines(input, rest, [...solid, ...pairs]).filter((f) => f.rails.some((r) => pairs.some((d) => nearLine(r, d))));
   return [...found, ...more.map((f) => ({ ...f, dashed: true }))];
+}
+
+/** 手すり r の線の上（±250mm）に、線分 d が乗っているか */
+function sameLine(r: { a: Vec2; b: Vec2 }, d: { a: Vec2; b: Vec2 }): boolean {
+  const rl = Math.hypot(r.b.x - r.a.x, r.b.y - r.a.y) || 1;
+  const n = { x: -(r.b.y - r.a.y) / rl, y: (r.b.x - r.a.x) / rl };
+  return [d.a, d.b].every((q) => Math.abs((q.x - r.a.x) * n.x + (q.y - r.a.y) * n.y) <= 250);
+}
+
+/** 手すりの二重線の端が壁まで届いていないとき、壁までの足りない区間（延ばすのは 1.1m まで） */
+const RAIL_EXTEND = 1100;
+/**
+ * 平行な 2 本の線（間隔 40〜200mm・重なり 2m 以上 = 手すり壁の笠木の両縁）の端を、同じ向きの先にある壁まで延ばす（元の線 + 足りない区間を 1 本にして返す）。
+ * 両端とも壁に届くものだけ（片方が宙に浮く線は、床板の線・屋根の線かもしれない）
+ */
+export function extendRailPairs(lines: { a: Vec2; b: Vec2 }[], walls: { a: Vec2; b: Vec2; d: number }[]): { a: Vec2; b: Vec2 }[] {
+  const out: { a: Vec2; b: Vec2 }[] = [];
+  const long = lines.filter((l) => Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y) >= 2000);
+  /** 点 p から向き u へ進んで壁の面に当たるまでの長さ（当たらなければ null） */
+  const reach = (p: Vec2, u: Vec2): number | null => {
+    let best: number | null = null;
+    for (const w of walls) {
+      const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+      const wu = { x: (w.b.x - w.a.x) / L, y: (w.b.y - w.a.y) / L };
+      const wn = { x: -wu.y, y: wu.x };
+      const dot = u.x * wn.x + u.y * wn.y;
+      if (Math.abs(dot) < 0.7) continue;
+      const off = (p.x - w.a.x) * wn.x + (p.y - w.a.y) * wn.y;
+      const t = Math.max(0, -off / dot - w.d / 2 / Math.abs(dot));
+      if (-off / dot < -w.d) continue;
+      const along = (p.x + u.x * t - w.a.x) * wu.x + (p.y + u.y * t - w.a.y) * wu.y;
+      if (along < -200 || along > L + 200) continue;
+      if (best == null || t < best) best = t;
+    }
+    return best;
+  };
+  for (const l of long) {
+    const L = Math.hypot(l.b.x - l.a.x, l.b.y - l.a.y);
+    const u = { x: (l.b.x - l.a.x) / L, y: (l.b.y - l.a.y) / L };
+    const n = { x: -u.y, y: u.x };
+    const paired = long.some((m) => {
+      if (m === l) return false;
+      const oa = (m.a.x - l.a.x) * n.x + (m.a.y - l.a.y) * n.y;
+      const ob = (m.b.x - l.a.x) * n.x + (m.b.y - l.a.y) * n.y;
+      if (Math.abs(oa - ob) > 10 || Math.abs(oa) < 40 || Math.abs(oa) > 200) return false;
+      const ta = (m.a.x - l.a.x) * u.x + (m.a.y - l.a.y) * u.y;
+      const tb = (m.b.x - l.a.x) * u.x + (m.b.y - l.a.y) * u.y;
+      return Math.min(L, Math.max(ta, tb)) - Math.max(0, Math.min(ta, tb)) >= 2000;
+    });
+    if (!paired) continue;
+    const back = { x: -u.x, y: -u.y };
+    const r0 = reach(l.a, back);
+    const r1 = reach(l.b, u);
+    if (r0 == null || r1 == null || r0 > RAIL_EXTEND || r1 > RAIL_EXTEND) continue;
+    const e0 = r0 > 20 ? r0 + 40 : 0;
+    const e1 = r1 > 20 ? r1 + 40 : 0;
+    out.push({ a: { x: l.a.x - u.x * e0, y: l.a.y - u.y * e0 }, b: { x: l.b.x + u.x * e1, y: l.b.y + u.y * e1 } });
+  }
+  return out;
 }
 
 /** 手すり r が線 d に沿っているか（平行で 200mm 以内・長さの半分以上が重なる） */

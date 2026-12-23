@@ -483,7 +483,7 @@ export function pickExterior(f: ExteriorFacts, road: THREE.Vector3, ent: Buildin
   // 夕景・夜景: 灯りのともる窓と玄関がよく見える向き
   const evening = best((c) => c.road > 0 && c.pose.clear > 0.5 && (glass(c) >= 0.25 || entSee(c) >= 0.5), (c) => 1.1 * glass(c) + 0.7 * entSee(c) + 0.3 * c.road - bad(c), EXT_APART, 1, 0.45) ?? front;
   add('ext-evening', evening, '夕景パース', evening.see.windows >= 0.01 ? '夕暮れどき、室内の灯りがともる外観。帰宅したくなる佇まいです。' : '夕暮れどきの外観。やわらかい空の色に、建物の形が浮かびます。');
-  const night = best((c) => c.pose.clear > 0.5 && (glass(c) >= 0.25 || entSee(c) >= 0.5), (c) => 1.1 * glass(c) + (0.65 + 0.9 * (1 - glow)) * entSee(c) + 0.15 * c.road + (glow < 0.5 && entOut ? 0.8 * entOut.dot(c.dir) : 0) - bad(c), EXT_APART, glow < 0.5 ? 3 : 1, glow < 0.5 ? 0.15 : 0.45) ?? front;
+  const night = best((c) => c.pose.clear > 0.5 && (glass(c) >= 0.25 || entSee(c) >= 0.5), (c) => 1.1 * glass(c) + (0.65 + 0.9 * (1 - glow)) * entSee(c) + 0.15 * c.road + (glow < 0.5 && entOut ? 0.8 * entOut.dot(c.dir) * entSee(c) : 0) - bad(c), EXT_APART, glow < 0.5 ? 3 : 1, glow < 0.5 ? 0.15 : 0.45) ?? front;
   add('ext-night', night, '夜景パース', night.see.windows >= 0.01 ? '夜の外観。窓からこぼれる灯りが、暮らしのぬくもりを伝えます。' : night.see.entrance >= ENTRANCE_MIN ? '夜の外観。玄関の灯りが、帰る人を迎えます。' : '夜の外観。静かな夜に、建物の形が浮かびます。');
 
   return { roles, entry: ent ? pickEntry(f, ent, aspect) : null, aerial: pickAerial(f, road, ent) };

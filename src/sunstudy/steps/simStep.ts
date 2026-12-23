@@ -24,6 +24,7 @@ import { analysisNeighborsForScene, groundYWorld, loadEnvironment, rebuildEnviro
 import { makeManualNeighbor } from '../neighbors';
 import { downloadProject } from '../project';
 import { diagramHours, presetForRegion } from '../diagramOptions';
+import { TOWN_NOTE, setTownShown, syncTown } from '../townLook';
 import { SOURCE_SHORT, bearingEN, disclosureLines, measuredHeightPreset, neighborDisclosure, neighborWhere, plateauAttribution, plateauSourceLabels, ringDistance, ringMean } from '../disclosure';
 import { plateauInfoLines } from '../plateauNeighbors';
 import { assumptionItems, downloadReport, fmtSigned, neighborCounts, openReport } from '../report';
@@ -277,11 +278,15 @@ export const simStep: StudyStep = {
     let R = Math.max(22, buildingExtent() * 1.6);
     let bh = currentPlaced()?.dimensions().h ?? 0;
 
+    /** 想定の街並みを出している間の短い断り（図の左下の出典の行に添える。下で設定） */
+    let renderTownNote: () => void = () => {};
     const applyShow = () => {
       scene.groups.neighbors.visible = study.show.neighbors;
       scene.groups.site.visible = study.show.site;
       scene.groups.markers.visible = study.show.points;
       sunPath.setVisible(study.show.sunPath);
+      syncTown(scene);
+      renderTownNote();
       scene.invalidate();
     };
     /** 周辺建物を作り直した後に呼ぶ（選んで隠すモードの半透明の表示・選択・隠した建物の一覧。下で設定） */
@@ -503,8 +508,10 @@ export const simStep: StudyStep = {
       parts.push(`地形: ${DEM_LABEL[study.grid?.source ?? 'flat'] ?? study.grid?.source ?? ''}`);
       // 「周辺建物: PLATEAU（国土交通省 3D都市モデル）東京都世田谷区・2025年度・LOD2」（データセットは study.env.plateau から）
       if (study.neighborSources.includes('plateau')) parts.push(plateauAttribution());
+      if (study.show.town && study.show.neighbors && earthMode(scene) === 'off') parts.push('窓・塀・植栽などは想定（影の計算に入れず）');
       attribution.textContent = parts.join(' ／ ');
     };
+    renderTownNote = renderAttribution;
     const note = h('div', { class: 'stage-note', style: 'display:none' });
     const setNote = (t: string | null) => {
       const txt = t ?? (landOnly ? '建物なしで土地の日当たりを見ています' : null);
@@ -795,6 +802,21 @@ export const simStep: StudyStep = {
         '表示',
         showCheck('aerial', '航空写真（地面に貼る）', () => rebuildEnv()),
         neighborsCheck,
+        h(
+          'label',
+          { class: 'check', title: TOWN_NOTE },
+          h('input', {
+            type: 'checkbox',
+            'data-role': 'town',
+            checked: study.show.town,
+            onchange: (e: Event) => {
+              setTownShown(scene, (e.target as HTMLInputElement).checked);
+              applyShow();
+            },
+          }),
+          '想定の街並み（見た目だけ）',
+        ),
+        h('p', { class: 'hint', style: 'margin:0 0 6px 22px' }, '窓・塀・電柱・植栽などを想定で足します。影の計算には入れていません。'),
         showCheck('sunPath', '方位の輪といまの太陽の位置'),
         showCheck('site', '敷地の輪郭'),
         showCheck('points', '測定点'),

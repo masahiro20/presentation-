@@ -12,6 +12,7 @@
 import { download } from '../app/dom';
 import { formatHM, keyDates } from '../sun/solar';
 import { buildingExclusionEN, currentPlaced } from './building';
+import { TOWN_NOTE } from './townLook';
 import { SOURCE_SHORT, disclosureLines, hideReasonText, neighborDisclosure, neighborWhere, plannedLine, plateauDisclosureText, plateauSourceLabels } from './disclosure';
 import type { NeighborDisclosure } from './disclosure';
 import { analysisNeighborsForScene } from './environment';
@@ -388,6 +389,8 @@ export function buildReportHtml(): string {
     // PLATEAU を使ったときの共通の開示文（LOD1 の天端は点群の中央値・年度以降の新築・解体）
     ...(study.neighborSources.includes('plateau') ? [plateauDisclosureText()] : []),
     '建物の寸法・方位・位置・GL は上記「前提」の値を用いています。3D データの単位の設定が違うと縮尺が変わります。',
+    // 3D の画像に想定の街並みが写っているとき
+    ...(study.show.town && study.show.neighbors && (study.results.images.length || study.results.heatmapUrl || study.results.facadeUrl) ? [`3D の画像の${TOWN_NOTE}。`] : []),
     '樹木・塀・電柱など、データに無いものの影は含みません。窓ガラスの反射や空の明るさ（天空光）は含まず、直射日光のみを計算しています。',
     '窓のガラスは日が通るものとして計算しています（窓の枠・壁・屋根は日を止めます。ガラスで日差しが弱まる分は見込んでいません）。日影図だけは、建物を窓もふさがった塊として描いています。',
     `周辺建物の扱い: ${disclosureLines({ disclosure: disc }).join('。').replace(/^周辺建物の扱い: /, '')}。計算から除外した建物は理由とともに「周辺建物の扱い」に一覧にしています。「表示だけ隠した建物」は 3D の画面・画像には描いていませんが、影・日照の解析・日影図には含めています。`,

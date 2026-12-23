@@ -280,6 +280,8 @@ const sweepPlanEditor = async () => {
         // 点を打って四角の屋根を足す → 選ぶ → パネルを触る → Delete で消す → 屋根なしの範囲も描いて消す
         await page.keyboard.press('Escape');
         await page.waitForTimeout(150);
+        // 図面から読んだ屋根（軒先の線）が初めからある家では、その数と比べる
+        const before = await page.evaluate(() => (window.__state.model.roofPatches ?? []).filter((p) => p.loop).length);
         for (const p of sq) {
           const c = await svgPoint(p.x, p.y);
           await page.mouse.move(c.x, c.y);
@@ -289,7 +291,7 @@ const sweepPlanEditor = async () => {
         await page.keyboard.press('Enter');
         await page.waitForTimeout(400);
         const added = await page.evaluate(() => (window.__state.model.roofPatches ?? []).filter((p) => p.loop).length);
-        if (!added) log.push({ step: cur, kind: 'check', msg: '点を打った屋根が足されなかった' });
+        if (added !== before + 1) log.push({ step: cur, kind: 'check', msg: '点を打った屋根が足されなかった' });
         const mid = await svgPoint((sq[0].x + sq[2].x) / 2, (sq[0].y + sq[2].y) / 2);
         await page.mouse.click(mid.x, mid.y);
         await page.waitForTimeout(300);
@@ -321,7 +323,7 @@ const sweepPlanEditor = async () => {
         await page.keyboard.press('Delete');
         await page.waitForTimeout(300);
         const left = await page.evaluate(() => (window.__state.model.roofPatches ?? []).filter((p) => p.loop).length);
-        if (left) log.push({ step: cur, kind: 'check', msg: `Delete で消えなかった（残り ${left}）` });
+        if (left !== before) log.push({ step: cur, kind: 'check', msg: `Delete で消えなかった（残り ${left}・足す前 ${before}）` });
         // Ctrl+Z で戻し、もう一度 Ctrl+Z で足す前へ
         await page.keyboard.press('Control+z');
         await page.waitForTimeout(250);

@@ -604,17 +604,26 @@ export function alignUpperWalls(model: BuildingModel): BuildingModel {
 /** 部屋ごとの天井高 (mm)。無ければ階の天井高 */
 export const roomCeilingMm = (f: Floor, r: Room): number => r.ceilingHeight ?? f.ceilingHeight;
 /** 内壁の高さ (mm): 壁の両側の部屋の天井高の高い方（部屋が無ければ階の天井高） */
-function wallCeilingMm(f: Floor, w: Wall): number {
+export function wallCeilingMm(f: Floor, w: Wall): number {
   const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
   const nx = -(w.b.y - w.a.y) / L;
   const ny = (w.b.x - w.a.x) / L;
-  const mx = (w.a.x + w.b.x) / 2;
-  const my = (w.a.y + w.b.y) / 2;
+  // 個別の天井高がある部屋に接していなければ、階の天井高のまま
+  if (!f.rooms.some((r) => r.ceilingHeight)) return f.ceilingHeight;
+  const old = !!(globalThis as { __NO_WALL_HIGH_SIDE?: boolean }).__NO_WALL_HIGH_SIDE;
+  // 長い壁はいくつもの部屋に接するので、半間ごとに見る。天井高を決めていない側は階の天井高として数える
+  // （数えないと、隣の部屋の天井だけ下げたときに壁まで低くなり、高い側の部屋で天井との間にすき間があく）
+  const n = old ? 1 : Math.max(1, Math.ceil(L / 455));
   let best = 0;
-  for (const sg of [1, -1]) {
-    const p = { x: mx + nx * sg * (w.thickness / 2 + 100), y: my + ny * sg * (w.thickness / 2 + 100) };
-    const r = f.rooms.find((q) => pointInPolygon(p, q.polygon));
-    if (r?.ceilingHeight) best = Math.max(best, r.ceilingHeight);
+  for (let i = 0; i < n; i++) {
+    const k = (i + 0.5) / n;
+    const mx = w.a.x + (w.b.x - w.a.x) * k;
+    const my = w.a.y + (w.b.y - w.a.y) * k;
+    for (const sg of [1, -1]) {
+      const p = { x: mx + nx * sg * (w.thickness / 2 + 100), y: my + ny * sg * (w.thickness / 2 + 100) };
+      const r = f.rooms.find((q) => pointInPolygon(p, q.polygon));
+      if (r && (r.ceilingHeight || !old)) best = Math.max(best, roomCeilingMm(f, r));
+    }
   }
   return best || f.ceilingHeight;
 }

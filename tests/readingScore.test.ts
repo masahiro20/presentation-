@@ -38,7 +38,7 @@ function model(): BuildingModel {
   const a2 = room('洋室1', 'bedroom', rect(0, 0, 4000, 4000), { labeledTatami: 9.9 });
   const b2 = room('洋室2', 'bedroom', rect(4000, 0, 8000, 4000), { labeledTatami: 9.9 });
   const walls2: Wall[] = [wall('n2', o2[0], o2[1], true), wall('e2', o2[1], o2[2], true), wall('s2', o2[2], o2[3], true), wall('w2', o2[3], o2[0], true), wall('i21', { x: 4000, y: 0 }, { x: 4000, y: 4000 }, false)];
-  const ops2: Opening[] = [op('w21', 's2', 'window', 1000, 1690), op('w22', 's2', 'window', 5000, 1690), op('d21', 'i21', 'door', 1000, 780), op('d22', 'n2', 'open', 3000, 1600)];
+  const ops2: Opening[] = [op('w21', 's2', 'window', 1000, 1690), op('w22', 's2', 'window', 5000, 1690), op('d21', 'i21', 'door', 1000, 780), op('d22', 'n2', 'open', 3000, 1600), op('d23', 's2', 'door', 2750, 780)];
   const f2: Floor = { level: 2, elevation: 3400, height: 2900, ceilingHeight: 2400, outline: [outline2], rooms: [a2, b2, stairs2, hall2], walls: walls2, openings: ops2, stairs: [{ id: 'st2', minX: 4000, minY: 4000, maxX: 6000, maxY: 5800, goesUp: false, kind: 'u', entry: 's' }] };
   return { name: 't', floors: [f1, f2], northAngleDeg: 0, report: { pages: 1, scaleDenominator: 100, mmPerPt: 0.3528, scaleSource: 'text', wallThicknesses: [], warnings: [], timingsMs: {}, areaTable: { 1: 60.8, 2: 39.2 } } };
 }
@@ -184,13 +184,14 @@ describe('readingScore', () => {
     expect(half.fixes.some((f) => /1階 洋室: 窓が読めていません/.test(f.title))).toBe(false);
     expect(half.parts.find((p) => p.id === 'openings')!.got).toBeGreaterThan(o0.got);
   });
-  it('点数は 0〜100 に収まり、まず直す所は失った点の大きい順', () => {
+  it('点数は 0〜100 に収まり、重大な所が先・その中では失った点の大きい順', () => {
     const m = model();
     m.floors[0].stairs = [];
     m.floors[0].rooms[0].labeledTatami = 10;
     const rs = readingScore(m);
     expect(rs.score).toBeGreaterThanOrEqual(0);
     expect(rs.score).toBeLessThanOrEqual(100);
-    for (let i = 1; i < rs.fixes.length; i++) expect(rs.fixes[i - 1].lost).toBeGreaterThanOrEqual(rs.fixes[i].lost);
+    const w = (f: (typeof rs.fixes)[number]) => (f.critical ? 1000 : 0) + f.lost;
+    for (let i = 1; i < rs.fixes.length; i++) expect(w(rs.fixes[i - 1])).toBeGreaterThanOrEqual(w(rs.fixes[i]));
   });
 });

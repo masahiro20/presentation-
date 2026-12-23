@@ -314,8 +314,8 @@ export class App {
   private buildNavBar(v: Viewer) {
     const bar = this.navBar;
     type Mode = 'orbit' | 'pan' | 'walk';
-    const orbit = h('button', { class: 'nav-btn', title: '回転（ドラッグで建物の周りを回る。押した所を軸に回ります。空や遠くを押したときは家のまん中が軸）\n室内では、その場で見回します', onclick: () => setMode('orbit') }, h('span', { class: 'ic' }, '⟲'), '回転');
-    const pan = h('button', { class: 'nav-btn', title: '移動（画面を掴んで上下左右にずらす）\nスペースキーを押している間も移動になります', onclick: () => setMode('pan') }, h('span', { class: 'ic' }, '✋'), '移動');
+    const orbit = h('button', { class: 'nav-btn', 'data-nav': 'rot', title: '回転（ドラッグで建物の周りを回る。押した所を軸に回ります。空や遠くを押したときは家のまん中が軸）\n室内では、その場で見回します', onclick: () => setMode('orbit') }, h('span', { class: 'ic' }, '⟲'), '回転');
+    const pan = h('button', { class: 'nav-btn', 'data-nav': 'pan', title: '移動（画面を掴んで上下左右にずらす）\nスペースキーを押している間も移動になります', onclick: () => setMode('pan') }, h('span', { class: 'ic' }, '✋'), '移動');
     const walk = h('button', { class: 'nav-btn', title: '目線（身長 170cm の人の目の高さで歩く）\nドラッグで見回し、ホイールまたは W/S・↑/↓ で前後、←/→ で向きを変える、A/D で横歩き。階段も上れます\n床をクリックするとそこへ歩き、戸はクリックで開閉。V で広角、右下の地図を押すとその場所へ移動します', onclick: () => setMode('walk') }, h('span', { class: 'ic' }, '👁'), '目線');
     // 表示の重さ: 閲覧（軽快）が既定。仕上げ表示は止まったときだけ GTAO・SMAA 込みで描く。保存・書き出しは常に高品質
     const finish = h(
@@ -427,10 +427,10 @@ export class App {
       this.extTool.button,
       this.editTool.button,
       h('div', { class: 'nav-sep' }),
-      h('button', { class: 'nav-btn', title: 'ズームイン', onclick: () => v.zoomBy(0.75) }, h('span', { class: 'ic' }, '＋')),
-      h('button', { class: 'nav-btn', title: 'ズームアウト', onclick: () => v.zoomBy(1.33) }, h('span', { class: 'ic' }, '－')),
+      h('button', { class: 'nav-btn', 'data-nav': 'zoom', title: 'ズームイン', onclick: () => v.zoomBy(0.75) }, h('span', { class: 'ic' }, '＋')),
+      h('button', { class: 'nav-btn', 'data-nav': 'zoom', title: 'ズームアウト', onclick: () => v.zoomBy(1.33) }, h('span', { class: 'ic' }, '－')),
       // 迷ったときにひと押しで戻れる
-      h('button', { class: 'nav-btn', title: '全体を見る（家の全体が見える所へ戻ります）', onclick: () => {
+      h('button', { class: 'nav-btn', 'data-nav': 'fit', title: '全体を見る（家の全体が見える所へ戻ります）', onclick: () => {
         if (v.navMode === 'walk') setMode('orbit');
         v.viewAll();
       } }, h('span', { class: 'ic' }, '⤢'), '全体'),

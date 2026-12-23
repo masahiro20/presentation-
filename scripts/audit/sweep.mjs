@@ -347,6 +347,8 @@ const sweepPlanEditor = async () => {
         // 図面から読んだ屋根（loop を持つ手直し）が元からある家がある: 数ではなく id で、足したものだけを見る
         const loops = () => page.evaluate(() => (window.__state.model.roofPatches ?? []).filter((p) => p.loop).map((p) => p.id));
         const had = await loops();
+        // 屋根の道具では右にパネルが出る。最初に決めた四角がその下に隠れる家があるので、パネルを避けて取り直す
+        const sq = await yardSquare();
         for (const p of sq) {
           const c = await svgPoint(p.x, p.y);
           await page.mouse.move(c.x, c.y);

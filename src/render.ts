@@ -9,7 +9,8 @@ window.addEventListener('unhandledrejection', () => ((window as unknown as { __f
 import * as THREE from 'three';
 import { buildRenderJob } from './scene/renderJob';
 import { Viewer } from './scene/viewer';
-import { shotSize, type Shot } from './scene/shots';
+import { aerialSun, shotSize, type Shot } from './scene/shots';
+import { roofFaces } from './scene/exteriorPick';
 import { auditCorners, auditEnvelope, auditPartitions, type CornerAudit, type EnvelopeAudit, type PartitionAudit } from './scene/selfCheck';
 import { setModelRepaired, type ElevationRepairResult } from './scene/elevationRepair';
 import { applyShotPatches, inspectShot, inspectShotCanvas, planShotRepairs, shotProbeOf, type ShotImageCheck, type ShotRepairPlan } from './scene/shotRepair';
@@ -197,8 +198,13 @@ w.__renderShot = async (id, W, H, grade) => {
   const pos = new THREE.Vector3(c.x + Math.sin(a) * Math.cos(e) * r, c.y + Math.sin(e) * r, c.z + Math.cos(a) * Math.cos(e) * r);
   viewer.setCut(null);
   viewer.applyView({ pos, target: c, fov: 40, architectural: false });
+  // 上空からの絵は、屋根が日を照り返す向きだと色が違って見えるので、太陽をずらして撮る（ほかの向きの絵には残さない）
+  const sun = viewer.sunDir.clone();
+  if (el >= 40) viewer.setSunDirection(aerialSun(pos, c, roofFaces((viewer as unknown as { groups: { roof: THREE.Object3D } }).groups.roof), sun));
   await new Promise((res) => setTimeout(res, 300));
-  return viewer.capture(W, H, 'image/png');
+  const url = await viewer.capture(W, H, 'image/png');
+  if (!viewer.sunDir.equals(sun)) viewer.setSunDirection(sun);
+  return url;
 };
 (w as unknown as { __auditScene: () => EnvelopeAudit }).__auditScene = () => auditEnvelope(viewer);
 // 間取りの壁（内壁も）が 3D に立っているか（壁が無くて隣の部屋が丸見えの所）

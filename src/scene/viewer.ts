@@ -25,7 +25,7 @@ import { distantTreeBand, outsideDistantBand } from './distant';
 import type { TownTree } from './town';
 import { clearMorning, hdriScreenTexture, loadHdri, smallMoon, type Hdri, type SkyMode } from './hdri';
 import { retitleSection } from './sectionCut';
-import { eaveCorners, exteriorFacts, extPickOn, gardenSpots, type ExteriorFacts, type ExteriorPick } from './exteriorPick';
+import { eaveCorners, exteriorFacts, extPickOn, gardenSpots, roofFaces, type ExteriorFacts, type ExteriorPick } from './exteriorPick';
 import { exteriorShots, sectionShots, interiorShots, facadeWindows, portraitFov, type Shot, type ShotPickProbe } from './shots';
 import { applyShotPatches, declinedShotKey, planShotRepairs, recordShotRepairs, shotProbeOf, type ShotRepairPlan } from './shotRepair';
 import { isRepairDeclined } from '../core/repairLog';
@@ -3961,6 +3961,7 @@ export class Viewer {
       if (extPickOn()) {
         const wins = facadeWindows(s.model);
         const facts = exteriorFacts(s.model, s.meta, s.roof, s.site, wins, gardenSpots([this.groups.landscape, this.groups.building]), fn, this.town, eaveCorners(this.groups.roof));
+        facts.roofs = roofFaces(this.groups.roof);
         // 画面の形（スマホの縦長など）で向きが変わらないように、横長の画面で決める
         const t1 = performance.now();
         exteriorShots(s.meta, s.site, s.roof, 16 / 9, s.model.northAngleDeg, wins, facts, this.shotCache.ext);

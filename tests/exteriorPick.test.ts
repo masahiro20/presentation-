@@ -4,8 +4,10 @@
 //  - 朝の空は晴れた朝（灰色の靄にしない）、夜の月は実物に近い大きさ
 import * as THREE from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
-import { compassOf, eaveCorners, exteriorFacts, EXT_APART, sightOf, type ExteriorFacts } from '../src/scene/exteriorPick';
-import { exteriorShots, type FacadeWindow, type Shot } from '../src/scene/shots';
+import { blankOf, compassOf, eaveCorners, exteriorFacts, EXT_APART, PLAIN_MAX, roofFaces, sightOf, type ExteriorFacts } from '../src/scene/exteriorPick';
+import { wallBlank } from '../src/scene/wallBlank';
+import { keyedRay, shotRayParts } from '../src/scene/shotRay';
+import { aerialSun, exteriorShots, roofGlare, type FacadeWindow, type Shot } from '../src/scene/shots';
 import { duskGlow, moonGlow, skyPhoto } from '../src/scene/hdri';
 import type { SiteInfo } from '../src/scene/landscape';
 import type { BuildingMeta } from '../src/scene/building';
@@ -14,7 +16,7 @@ import type { BuildingModel } from '../src/core/types';
 const V = (x: number, z: number, y = 0) => new THREE.Vector3(x, y, z);
 const flags = globalThis as unknown as Record<string, boolean | undefined>;
 afterEach(() => {
-  for (const k of ['__NO_EXT_PICK', '__NO_MORNING_SKY', '__NO_SMALL_MOON']) delete flags[k];
+  for (const k of ['__NO_EXT_PICK', '__NO_MORNING_SKY', '__NO_SMALL_MOON', '__NO_EXT_FACE', '__NO_EXT_UPRIGHT', '__NO_ROOF_GLARE']) delete flags[k];
 });
 
 /** 10 × 8 m・総二階の家。道路は +z（南）、玄関は道路の面。敷地 20 × 20 m */
@@ -197,5 +199,147 @@ describe('朝と夜の光', () => {
     expect(duskGlow(1.2)).toBe(1.2);
     expect(duskGlow(28)).toBeLessThan(4);
     expect(duskGlow(10)).toBeGreaterThan(duskGlow(4));
+  });
+});
+
+/** 3D の光線を持つ家: 箱と、付けたい出っ張り */
+const solid = (boxes: [number, number, number, number, number, number][]) => {
+  const g = new THREE.Group();
+  for (const [x0, y0, z0, x1, y1, z1] of boxes) g.add(new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0).translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2)));
+  g.updateMatrixWorld(true);
+  return keyedRay(shotRayParts(g, 'b')).ray;
+};
+const HOUSE: [number, number, number, number, number, number] = [0, 0, 0, 10, 6.5, 8];
+
+describe('のっぺりした壁', () => {
+  const view = { pos: V(5, 24, 1.5), target: V(5, 8, 3.2), fov: 40 };
+  const hull = [0, 10].flatMap((x) => [0, 8].flatMap((z) => [0, 6.5].map((y) => V(x, z, y))));
+  const quad = (x: number, y: number, w: number, h: number) => ({ corners: [V(x - w / 2, 8, y - h / 2), V(x + w / 2, 8, y - h / 2), V(x + w / 2, 8, y + h / 2), V(x - w / 2, 8, y + h / 2)] });
+  it('窓も折れ目も無い 1 枚の壁は、ほぼ全部。窓・段差があると、残った四角だけ', () => {
+    const wall = solid([HOUSE]);
+    expect(wallBlank(wall, view, hull, []).blank).toBeGreaterThan(0.85);
+    const windows = [quad(2.5, 1.6, 1.6, 1.2), quad(7.5, 1.6, 1.6, 1.2), quad(2.5, 4.8, 1.6, 1.2), quad(7.5, 4.8, 1.6, 1.2)];
+    expect(wallBlank(wall, view, hull, windows).blank).toBeLessThan(0.4);
+    // 手前へ 1.2 m 張り出した上の階・玄関の箱
+    expect(wallBlank(solid([HOUSE, [0, 3, 8, 6, 6.5, 9.2], [7, 0, 8, 10, 3, 9.5]]), view, hull, []).blank).toBeLessThan(0.45);
+  });
+  it('斜めから見た平らな壁は、折れ目に数えない。家の角だけで切れる', () => {
+    const v = { pos: V(21, 24, 1.5), target: V(5, 4, 3.2), fov: 40 };
+    const b = wallBlank(solid([HOUSE]), v, hull, []).blank;
+    expect(b).toBeGreaterThan(0.35);
+    expect(b).toBeLessThan(0.75);
+  });
+  it('地面の下の壁（地下階）は、壁の広さに足さない', () => {
+    const deep = solid([[0, -3, 0, 10, 6.5, 8]]);
+    const low = [...hull, V(0, 8, -3), V(10, 8, -3)];
+    const quads = [quad(5, 3.2, 9.8, 0.6)];
+    expect(wallBlank(deep, view, low, quads).blank).toBeLessThan(wallBlank(deep, view, low, quads, 16 / 9, () => -9).blank - 0.1);
+  });
+
+  /** 南（道路）と東に表情があり、西は端に縦長の窓が 1 つだけの大きな壁、北は窓なし */
+  const plainWins = [door, win(7, 8, 0, 1), win(7, 8, 0, 1, 1.6, 1.1, 0.9, 4.8), win(2.5, 8, 0, 1, 1.6, 1.1, 0.9, 4.8), win(10, 2, 1, 0, 1.6, 1.4), win(10, 6, 1, 0, 1.6, 1.4), win(10, 2, 1, 0, 1.6, 1.1, 0.9, 4.8), win(10, 6, 1, 0, 1.6, 1.1, 0.9, 4.8), win(0, 1, -1, 0, 1.8, 5, 0.7, 3.2)];
+  const body = solid([HOUSE, [5, 2.8, 8, 10, 3, 9.2]]);
+  const seenBy = (l: Shot[], f: ExteriorFacts) => l.filter((s) => s.kind === 'exterior' && !['ext-entry', 'ext-low'].includes(s.id)).map((s) => ({ id: s.id, b: blankOf(f, { pos: s.view.pos, target: s.view.target, fov: s.view.fov ?? 40 }) }));
+  const pick = (north = 0) => {
+    const m = { northAngleDeg: north, exteriorItems: [] } as unknown as BuildingModel;
+    const f = exteriorFacts(m, meta(), roof as never, site(), plainWins, [], body);
+    return { f, l: exteriorShots(meta(), site(), roof as never, 16 / 9, north, plainWins, f) };
+  };
+  it('のっぺりした壁の大写しを出さない（切ると、裏の壁を撮る）', () => {
+    const on = pick();
+    for (const x of seenBy(on.l, on.f)) expect(x.b, x.id).toBeLessThanOrEqual(PLAIN_MAX);
+    flags.__NO_EXT_FACE = true;
+    const off = pick();
+    expect(Math.max(...seenBy(off.l, off.f).map((x) => x.b))).toBeGreaterThan(PLAIN_MAX);
+  });
+  it('のっぺりしていない役は、動かさない', () => {
+    const on = pick();
+    const keep = new Map(on.l.map((s) => [s.id, s.view.pos.toArray().map((v) => v.toFixed(3)).join()]));
+    flags.__NO_EXT_FACE = true;
+    const off = pick();
+    const fine = seenBy(off.l, off.f).filter((x) => x.b <= PLAIN_MAX);
+    expect(fine.length).toBeGreaterThan(2);
+    for (const x of fine) expect(by(off.l, x.id)!.view.pos.toArray().map((v) => v.toFixed(3)).join(), x.id).toBe(keep.get(x.id));
+  });
+  it('玄関の写る正面は、壁が広くても、玄関の写らない正面に替えない', () => {
+    // 南（道路）は玄関の戸だけの大きな壁。窓は東の面にだけ並ぶ
+    const porch = win(7, 8, 0, 1, 0.9, 2.2, 0, 1.6, 'entrance');
+    const east = [porch, win(10, 2, 1, 0, 1.6, 1.4), win(10, 6, 1, 0, 1.6, 1.4), win(10, 2, 1, 0, 1.6, 1.1, 0.9, 4.8), win(10, 6, 1, 0, 1.6, 1.1, 0.9, 4.8)];
+    // 戸の東側に袖壁: 窓の見える東寄りの正面からは、戸が隠れる
+    const wing = solid([HOUSE, [porch.center.x + 0.7, 0, 8, porch.center.x + 0.9, 3, 11]]);
+    const f = exteriorFacts({ northAngleDeg: 0, exteriorItems: [] } as unknown as BuildingModel, meta(), roof as never, site(), east, [], wing);
+    const s = by(exteriorShots(meta(), site(), roof as never, 16 / 9, 0, east, f), 'ext-front')!;
+    const v = { pos: s.view.pos, target: s.view.target, fov: s.view.fov ?? 40 };
+    expect(sightOf(f, v).entrance).toBeGreaterThan(0.5);
+  });
+  it('選び直しても、似た組は増えすぎない', () => {
+    expect(same(pick().l)).toBeLessThanOrEqual(3);
+  });
+});
+
+describe('見上げ', () => {
+  it('縦の線がまっすぐな撮り方で、建物が画面に収まる（切ると、上を向いたカメラ）', () => {
+    const s = by(shots(), 'ext-low')!;
+    expect(s.view.architectural).toBe(true);
+    expect(s.view.pos.y).toBeLessThan(0.7);
+    const { pos, target } = s.view;
+    const fwd = target.clone().sub(pos).setY(0).normalize();
+    const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+    const t = Math.tan(((s.view.fov ?? 40) * Math.PI) / 360);
+    const shift = (target.y - pos.y) / Math.hypot(target.x - pos.x, target.z - pos.z);
+    // レンズの上下のシフトは、画面の高さの 9 割まで（viewer の applyView の上限）
+    expect(Math.abs(shift / t)).toBeLessThan(0.9);
+    for (const c of square) for (const y of [0, 6.5]) {
+      const p = new THREE.Vector3(c.x, y, c.y).sub(pos);
+      const z = p.dot(fwd);
+      expect(Math.abs(p.dot(right) / z)).toBeLessThan(t * (16 / 9));
+      expect(Math.abs(p.y / z - shift)).toBeLessThan(t);
+    }
+    flags.__NO_EXT_UPRIGHT = true;
+    expect(by(shots(), 'ext-low')!.view.architectural).toBe(false);
+  });
+});
+
+describe('鳥瞰の説明文', () => {
+  it('木の下に隠れた小さな芝だけなら、庭と書かない（切ると、庭と書く）', () => {
+    const trees = [2, 4.5, 7].flatMap((z) => [11.5, 13.5].map((x) => ({ x, z, r: 2.2 })));
+    const cap = (o: Partial<SiteInfo>) => by(shots({ greens: lawn, site: site(o) }), 'aerial')!.caption;
+    expect(cap({})).toMatch(/庭/);
+    expect(cap({ trees } as Partial<SiteInfo>)).not.toMatch(/庭/);
+    flags.__NO_EXT_FACE = true;
+    expect(cap({ trees } as Partial<SiteInfo>)).toMatch(/庭/);
+  });
+});
+
+describe('上空から見た屋根の色', () => {
+  const target = V(5, 4, 4);
+  // ほぼ平らな屋根（0.5 寸）
+  const flat = [{ n: V(0, 0.05, 1).normalize(), area: 80 }];
+  it('日の照り返しがまっすぐ返る太陽は使わない（切ると、そのまま）', () => {
+    const pos = target.clone().add(V(0, 12, 15));
+    // カメラの向かい側・同じ高さの太陽 = 屋根が鏡のように照り返す
+    const facing = V(0, -12, 15).normalize();
+    expect(roofGlare(facing, pos, target, flat)).toBe(1);
+    const sun = aerialSun(pos, target, flat, facing);
+    expect(roofGlare(sun, pos, target, flat)).toBe(0);
+    expect(sun.y).toBeGreaterThan(0.6);
+    flags.__NO_ROOF_GLARE = true;
+    expect(aerialSun(pos, target, flat, facing)).toBe(facing);
+  });
+  it('照り返さない太陽は動かさない。急な勾配の屋根では、面の向きで判る', () => {
+    const pos = target.clone().add(V(0, 12, 12));
+    const usual = aerialSun(pos, target);
+    expect(aerialSun(pos, target, flat)).toEqual(usual);
+    const steep = [{ n: pos.clone().sub(target).normalize().add(usual).normalize(), area: 60 }];
+    expect(roofGlare(usual, pos, target, steep)).toBe(1);
+    expect(roofGlare(aerialSun(pos, target, steep), pos, target, steep)).toBe(0);
+  });
+  it('屋根の 3D から、上を向いた面だけを向きごとに集める', () => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(10, 0.2, 8));
+    m.userData.matKey = 'ext.roof';
+    const f = roofFaces(m);
+    expect(f.length).toBe(1);
+    expect(f[0].area).toBeCloseTo(80, 3);
+    expect(f[0].n.y).toBeCloseTo(1, 5);
   });
 });

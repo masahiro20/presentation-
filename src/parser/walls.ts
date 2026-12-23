@@ -1157,6 +1157,19 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
   /** 壁の帯の中（面から 25mm より内側）に、開口の線が 1 本も無いか */
   const emptyBand = (g: number, o: number, d: number, a: number, b: number) =>
     !lines[g].some((l) => Math.abs(l.o - o) < d / 2 - 25 && Math.min(l.t1, b) - Math.max(l.t0, a) >= Math.min(200, (b - a) * 0.2));
+  /**
+   * 骨組みから読んだ壁の切れ目に、引き戸の描き方があるか:
+   *  - 壁の面の外に沿う戸の板（2〜5cm 離れた 2 本 1 組。壁の外を滑る引き戸）
+   *  - 壁の中を通る 1 本の線（敷居・レール）で、両端が枠の手前で止まるもの
+   */
+  const slidesHere = (ax: Axis, gs: number, ge: number): boolean => {
+    const gap = ge - gs;
+    if (!O.fillWalls || gap < 550 || gap > 2000 || (globalThis as { __NO_GAP_SLIDE?: boolean }).__NO_GAP_SLIDE) return false;
+    const own = lines[ax.g].filter((l) => !l.fill && Math.abs(l.o - ax.o) <= ax.d / 2 + 90 && l.t0 >= gs - 60 && l.t1 <= ge + 60);
+    if (own.some((l) => Math.abs(l.o - ax.o) < ax.d / 2 - 15 && l.t1 - l.t0 >= gap * 0.85 && l.t0 - gs >= 5 && ge - l.t1 >= 5)) return true;
+    const out = own.filter((l) => Math.abs(l.o - ax.o) > ax.d / 2 && l.t1 - l.t0 >= gap * 0.8);
+    return out.some((l) => out.some((m) => m.o - l.o >= 16 && m.o - l.o <= 52 && Math.abs(l.t0 - m.t0) <= 40 && Math.abs(l.t1 - m.t1) <= 40));
+  };
   /** 骨組みから読んだ壁: 両側に別の壁が並ぶ（外壁ではない）所の 2.8m を超える隙間は、家具・カウンターの縁や床の見切りの線（窓・戸ではない） */
   const furnitureGap = (ax: Axis, gs: number, ge: number): boolean => {
     if (!O.fillWalls || ge - gs <= 2800) return false;
@@ -1203,7 +1216,7 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       if (op.kind === 'window' && furnitureGap(ax, gs, ge)) continue;
       // 仕上げと下地を重ねて太線で描く図面では、壁は太線・窓と戸は中に線がある。壁厚の幅に細線 2 本だけが通り、中に何も無い所は、
       // 上に壁か梁があるだけの通り抜け（戸の無い開口）。切り替え: globalThis.__NO_LINTEL_GAP
-      if (op.kind === 'window' && (layeredStyle || O.fillWalls) && !(globalThis as { __NO_LINTEL_GAP?: boolean }).__NO_LINTEL_GAP && emptyBand(ax.g, ax.o, ax.d, gs, ge)) {
+      if (op.kind === 'window' && (layeredStyle || O.fillWalls) && !(globalThis as { __NO_LINTEL_GAP?: boolean }).__NO_LINTEL_GAP && emptyBand(ax.g, ax.o, ax.d, gs, ge) && !slidesHere(ax, gs, ge)) {
         if (gap > 2800 || occ[k].op || occ[k + 1].op) continue;
         op.kind = 'open';
         op.confidence = 0.5;
@@ -1226,6 +1239,10 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       }
       // 住宅の窓は最大でも 4.5m 程度。それより広い隙間は別の図（隣の階の図面・屋根の斜線など）
       if (op.kind === 'window' && gap > 4600) continue;
+      if (op.kind === 'open' && slidesHere(ax, gs, ge)) {
+        op.kind = 'window';
+        op.confidence = 0.7;
+      }
       if (op.kind === 'open') {
         // 壁の途中の開口（両端が自由端）の場合のみ開口とみなす。廊下の通り抜けは開口にしない
         if (occ[k].op || occ[k + 1].op) continue;

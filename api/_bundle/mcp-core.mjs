@@ -61827,7 +61827,7 @@ function buildTerrainLandscape(inp, mb, walls) {
 				for (let d = .06; d < part.thick; d += .02) {
 					const [px, pz] = [x + n.x * sg * d, z + n.z * sg * d];
 					if (!inside(px, pz)) break;
-					if (ground(px, pz) < Math.max(hA, hB) - .1) part.thick = d;
+					if (ground(px, pz) < Math.max(hA, hB) - .1) part.thick = d - .02;
 				}
 			}
 			const last = parts[parts.length - 1];

@@ -486,7 +486,7 @@ export function buildTerrainLandscape(inp: TerrainLandscapeInput, mb: MeshBuilde
         for (let d = 0.06; d < part.thick; d += 0.02) {
           const [px, pz] = [x + n.x * sg * d, z + n.z * sg * d];
           if (!inside(px, pz)) break;
-          if (ground(px, pz) < Math.max(hA, hB) - 0.1) part.thick = d;
+          if (ground(px, pz) < Math.max(hA, hB) - 0.1) part.thick = d - 0.02; // 低くなる手前まで（小口が反対の面に出ない）
         }
       }
       // 続きの擁壁は 1 枚につなぐ（つなぎ目の小口が、細い黒い線に見える）

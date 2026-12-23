@@ -746,6 +746,7 @@ export function sectionShots(model: BuildingModel, meta: BuildingMeta, roadDir: 
   if (stair) {
     const F = stairFrame(stair);
     n1 = new THREE.Vector3(F.r.x, 0, F.r.y).normalize();
+    if (stair.tilt) n1.applyAxisAngle(new THREE.Vector3(0, 1, 0), (-stair.tilt * Math.PI) / 180);
     through = new THREE.Vector3(((stair.minX + stair.maxX) / 2) * MM, 0, ((stair.minY + stair.maxY) / 2) * MM);
     // 折り返し階段（2 列の間に腰壁）は、真ん中で切ると腰壁の中を切ることになり、切り口が白い板 1 枚になって段が 1 段も見えない。
     // 手前の列の真ん中（幅の 1/4 だけカメラ側）で切って、踏板の切り口と、その奥の桁・腰壁を見せる

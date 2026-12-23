@@ -332,6 +332,13 @@ function roofSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetInfo, 
       const q = [r.a, r.b, { x: r.b.x + o.x * eave, y: r.b.y + o.y * eave }, { x: r.a.x + o.x * eave, y: r.a.y + o.y * eave }];
       s += `<polygon points="${pts(q)}" fill="${C.eaves}" fill-opacity="0.5" stroke="${C.eaves}" stroke-width="10"/>`;
     }
+  // 外形の外に足した屋根（図面の軒先の線・手で足した屋根）
+  if (rb.added > 0)
+    for (const l of rb.addedLoops) {
+      s += `<polygon points="${pts(l)}" fill="${C.roof}" fill-opacity="0.3" stroke="${C.eaves}" stroke-width="16"/>`;
+      const c = polygonCentroid(l);
+      s += label(c.x, c.y, ['外形の外の屋根'], 180, '#1b3f6b');
+    }
   // 各階の外形（下の階は点線）
   for (const l of rb.loops) s += `<polygon points="${pts(l.loop)}" fill="none" stroke="${l.level === rb.topLevel ? '#1d1d1d' : '#555'}" stroke-width="${l.level === rb.topLevel ? 26 : 16}"${l.level === rb.topLevel ? '' : ' stroke-dasharray="260 140"'}/>`;
   // 張り出しの床下（上の階が下の階の外にある所）: ハッチ
@@ -356,7 +363,7 @@ function roofSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetInfo, 
   }
   // 見出し
   const cx = (bb.minX + bb.maxX) / 2;
-  s += label(cx, bb.minY - pad - 300, [`屋根面積 ${f1(rb.roofArea)} ㎡ ＝（平面 ${f2(rb.union)} ＋ 軒の出 ${f2(rb.eaveArea)}）× 勾配 ${rb.slope.toFixed(3)}`, `${rb.roofName}　軒の出 ${(rb.eavesM * 1000).toFixed(0)} mm × 軒先の総延長 ${f1(rb.eaveLen)} m`], 320);
+  s += label(cx, bb.minY - pad - 300, [`屋根面積 ${f1(rb.roofArea)} ㎡ ＝（平面 ${f2(rb.union)} ＋ 軒の出 ${f2(rb.eaveArea)}${rb.added > 0 ? ` ＋ 外形の外の屋根 ${f2(rb.added)}` : ''}）× 勾配 ${rb.slope.toFixed(3)}`, `${rb.roofName}　軒の出 ${(rb.eavesM * 1000).toFixed(0)} mm × 軒先の総延長 ${f1(rb.eaveLen)} m`], 320);
   const cen = { x: cx, y: (bb.minY + bb.maxY) / 2 };
   s += label(cen.x, cen.y, [`屋根の平面 ${f2(rb.union)} ㎡`, '各階の外形を真上から重ねた面積（吹抜の上にも屋根はある）'], 300, '#1b3f6b');
   s += boxedTitle(cx, bb.maxY + pad - 300, `屋根伏せ（拾い） S:1/{{SCALE}}`, 300);
@@ -365,11 +372,12 @@ function roofSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetInfo, 
   const rows: string[][] = [
     ['屋根の平面', `${f2(rb.union)} ㎡`, '各階の外形の重ね合わせ'],
     ['＋ 軒の出', `${f2(rb.eaveArea)} ㎡`, `${f1(rb.eaveLen)} m × ${rb.eavesM.toFixed(2)} m`],
+    ...(rb.added > 0 ? [['＋ 外形の外の屋根', `${f2(rb.added)} ㎡`, 'ポーチ・テラスなどの屋根（軒の出と重なる分は除く）']] : []),
     ['× 勾配の倍率', rb.slope.toFixed(3), rb.roofName],
     ['屋根面積', `${f1(rb.roofArea)} ㎡`, ovNote(bo.overrides, 'roofArea', rb.roofArea)],
     ['軒先（鼻隠し）', `${f1(a.eaveLen)} m`, opts.roofType === 'gable' ? '長手 2 辺＋軒の出' : opts.roofType === 'shed' ? '短辺 1 辺（水下）＋下屋の塊の短辺' : '外周'],
     ['棟長さ', `${f1(a.ridgeLen)} m`, opts.roofType === 'shed' ? '片流れは社内の既定 10 m' : opts.roofType === 'flat' ? 'なし' : '長手'],
-    ['軒天面積', `${f1(rb.soffitArea)} ㎡`, `軒の出 ${f2(rb.eaveArea)} ＋ 張り出しの裏 ${f2(rb.overhang)}${rb.garageCeil + rb.porchCeil > 0 ? ` ＋ ガレージ・ポーチの天井 ${f2(rb.garageCeil + rb.porchCeil)}` : ''}`],
+    ['軒天面積', `${f1(rb.soffitArea)} ㎡`, `軒の出 ${f2(rb.eaveArea)} ＋ 張り出しの裏 ${f2(rb.overhang)}${rb.garageCeil + rb.porchCeil > 0 ? ` ＋ ガレージ・ポーチの天井 ${f2(rb.garageCeil + rb.porchCeil)}` : ''}${rb.added > 0 ? ` ＋ 外形の外の屋根 ${f2(rb.added)}` : ''}`],
     ['断熱（天井＆外部床）', `${f1(rb.insulArea)} ㎡`, `平面 ${f2(rb.union)} − ガレージ・ポーチの上 ${f2(rb.garageCeil + rb.porchCeil)} ＋ 外気に接する床 ${f2(rb.overhang)}`],
   ];
   const tbl = svgTable(0, 0, '屋根・軒天・断熱（見積の拾い）', [{ label: '項目', w: 3400 }, { label: '数量', w: 2300, align: 'right' }, { label: '根拠', w: 6200 }], rows, { fontSize: 230, rowH: 420 });

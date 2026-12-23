@@ -45,6 +45,37 @@ export class MeshBuilder {
   /** 切断面（null = 切らない） */
   clip: ClipPlane | null = null;
 
+  /**
+   * fn の中で足した面を、点 (cx, cz) のまわりに平面で rad だけ回す（図面で時計回りが正。斜めに振れた階段）。
+   * 切断面は、同じ分だけ逆に回して当てる（切り口は実際の面に載る）
+   */
+  turned(rad: number, cx: number, cz: number, fn: () => void) {
+    const from = new Map([...this.buckets].map(([k, b]) => [k, b.pos.length]));
+    const c = Math.cos(rad);
+    const s = Math.sin(rad);
+    const keep = this.clip;
+    if (keep) {
+      const n = new THREE.Vector3(keep.n.x * c + keep.n.z * s, keep.n.y, -keep.n.x * s + keep.n.z * c);
+      // 回す前の点 p は、回した後に p' = C + R(p − C)。n'・p' = d ⇔ n・p = d − n'・C + n・C
+      const C = new THREE.Vector3(cx, 0, cz);
+      this.clip = { ...keep, n, d: keep.d - keep.n.dot(C) + n.dot(C) };
+    }
+    fn();
+    this.clip = keep;
+    for (const [k, b] of this.buckets) {
+      for (let i = from.get(k) ?? 0; i < b.pos.length; i += 3) {
+        const x = b.pos[i] - cx;
+        const z = b.pos[i + 2] - cz;
+        b.pos[i] = cx + x * c - z * s;
+        b.pos[i + 2] = cz + x * s + z * c;
+        const nx = b.nor[i];
+        const nz = b.nor[i + 2];
+        b.nor[i] = nx * c - nz * s;
+        b.nor[i + 2] = nx * s + nz * c;
+      }
+    }
+  }
+
   /** 切断面からの符号付き距離（正 = 取り除く側） */
   private cf(p: V3) {
     return p.dot(this.clip!.n) - this.clip!.d;

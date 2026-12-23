@@ -11,7 +11,7 @@ import { pointInPolygon } from '../core/geometry';
 import type { BuildingMeta } from '../scene/building';
 import type { SiteInfo } from '../scene/landscape';
 import type { Shot } from '../scene/shots';
-import { stairLayout, stairFrame, effectiveStepCount } from '../core/stairs';
+import { stairLayout, stairFrame, tiltPoint, effectiveStepCount } from '../core/stairs';
 
 export interface CamSample {
   pos: THREE.Vector3;
@@ -363,17 +363,25 @@ export function walkthroughProgram(model: BuildingModel, meta: BuildingMeta, sit
     if (target && walkTo(target)) {
       const lay = stairLayout(stair, effectiveStepCount((f2.elevation - (f1?.elevation ?? 0)) || 2900, stair));
       const F = stairFrame(stair);
+      // 斜めに振れた階段は、実際の位置・向きに回す
+      const at = (x: number, y: number) => tiltPoint(stair, { x, y });
+      const o0 = at(F.o.x, F.o.y);
+      const u1 = at(F.o.x + F.u.x, F.o.y + F.u.y);
+      const dir = { x: u1.x - o0.x, y: u1.y - o0.y };
       const rise = f2y - f1y;
-      const entryPt = new THREE.Vector3((F.o.x + F.r.x * (F.Lt / 2) - F.u.x * 700) * MM, f1y + eye, (F.o.y + F.r.y * (F.Lt / 2) - F.u.y * 700) * MM);
+      const e0 = at(F.o.x + F.r.x * (F.Lt / 2) - F.u.x * 700, F.o.y + F.r.y * (F.Lt / 2) - F.u.y * 700);
+      const entryPt = new THREE.Vector3(e0.x * MM, f1y + eye, e0.y * MM);
       moveTo([entryPt]);
-      segs.push({ kind: 'hold', dur: 1.0, pos: entryPt, look0: entryPt.clone().add(new THREE.Vector3(F.u.x, 0, F.u.y).multiplyScalar(2.5)).setY(f1y + eye - 0.1), look1: entryPt.clone().add(new THREE.Vector3(F.u.x, 0.6, F.u.y).multiplyScalar(2.5)).setY(f1y + eye + 0.9), caption: '2階へ' });
+      segs.push({ kind: 'hold', dur: 1.0, pos: entryPt, look0: entryPt.clone().add(new THREE.Vector3(dir.x, 0, dir.y).multiplyScalar(2.5)).setY(f1y + eye - 0.1), look1: entryPt.clone().add(new THREE.Vector3(F.u.x, 0.6, F.u.y).multiplyScalar(2.5)).setY(f1y + eye + 0.9), caption: '2階へ' });
       const climb: THREE.Vector3[] = [];
       for (const p of lay.pieces) {
         if (p.i % 2 && p.i !== lay.n) continue; // 2 段おきに点を打つ（なめらかに）
-        climb.push(new THREE.Vector3(((p.minX + p.maxX) / 2) * MM, f1y + eye + (rise * p.i) / lay.n, ((p.minY + p.maxY) / 2) * MM));
+        const q = at((p.minX + p.maxX) / 2, (p.minY + p.maxY) / 2);
+        climb.push(new THREE.Vector3(q.x * MM, f1y + eye + (rise * p.i) / lay.n, q.y * MM));
       }
       const last = lay.pieces[lay.pieces.length - 1];
-      const top = new THREE.Vector3(((last.minX + last.maxX) / 2 + last.dir.x * 900) * MM, f2y + eye, ((last.minY + last.maxY) / 2 + last.dir.y * 900) * MM);
+      const t0 = at((last.minX + last.maxX) / 2 + last.dir.x * 900, (last.minY + last.maxY) / 2 + last.dir.y * 900);
+      const top = new THREE.Vector3(t0.x * MM, f2y + eye, t0.y * MM);
       climb.push(top);
       moveTo(climb);
       const climbSeg = segs[segs.length - 1];

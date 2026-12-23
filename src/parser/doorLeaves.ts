@@ -106,7 +106,7 @@ interface Quarter {
   e1: Vec2;
 }
 
-function circleOf(a: Vec2, b: Vec2, c: Vec2): { c: Vec2; r: number } | null {
+export function circleOf(a: Vec2, b: Vec2, c: Vec2): { c: Vec2; r: number } | null {
   const d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
   if (Math.abs(d) < 1e-6) return null;
   const a2 = a.x * a.x + a.y * a.y;
@@ -117,7 +117,7 @@ function circleOf(a: Vec2, b: Vec2, c: Vec2): { c: Vec2; r: number } | null {
   return { c: { x: ux, y: uy }, r: Math.hypot(a.x - ux, a.y - uy) };
 }
 
-function bez(a: Arc, t: number): Vec2 {
+export function bez(a: Arc, t: number): Vec2 {
   const m = 1 - t;
   return {
     x: m * m * m * a.p0.x + 3 * m * m * t * a.p1.x + 3 * m * t * t * a.p2.x + t * t * t * a.p3.x,

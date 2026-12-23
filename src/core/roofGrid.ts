@@ -156,6 +156,8 @@ export function gridOfLoops(polys: Vec2[][], higher: Vec2[][][], exclude: Vec2[]
           }
         }
         if (!near) continue;
+        // 横に長い升目は、端が辺に近いだけで、反対の端が建物から何 m も離れることがある（屋根の細い棒が突き出る）。遠い点のある升目には掛けない
+        if (!(globalThis as { __NO_ROOF_FAR_CELL?: boolean }).__NO_ROOF_FAR_CELL && [0, 1].some((fx) => [0, 1].some((fy) => distToLoops({ x: xs[i + fx], y: zs[j + fy] }, polys) > 1500))) continue;
         if ((exclude.length && inside(exclude, i, j) >= 5) || (open.length && inside(open, i, j) >= 3) || higher.some((h) => inside(h, i, j) >= 5)) continue;
         mask[j * nx + i] = 1;
       }
@@ -173,6 +175,98 @@ export function floorGrid(floors: Floor[], k: number, exclude: Vec2[][] = []): R
   // 上の階に載る中庭（地下の上の中庭など）の下には、この階の屋根を掛けない（core/courtyard.ts）
   const courts = courtsAbove(f);
   return { f, ...gridOfLoops(roofLoops(f), higher, courts.length ? [...exclude, ...courts] : exclude, open) };
+}
+
+/** 点から輪郭までの距離（中なら 0） */
+export function distToLoops(p: Vec2, loops: Vec2[][]): number {
+  if (insideLoops(p, loops)) return 0;
+  let best = Infinity;
+  for (const l of loops)
+    l.forEach((a, i) => {
+      const b = l[(i + 1) % l.length];
+      const [dx, dy] = [b.x - a.x, b.y - a.y];
+      const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+      best = Math.min(best, Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y));
+    });
+  return best;
+}
+
+/** 凸の多角形を、直線（a → b）の両側に分ける */
+function splitConvex(poly: Vec2[], a: Vec2, b: Vec2): Vec2[][] {
+  const L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+  const d = poly.map((p) => ((p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x)) / L);
+  if (d.every((v) => v > -1) || d.every((v) => v < 1)) return [poly];
+  const pos: Vec2[] = [];
+  const neg: Vec2[] = [];
+  poly.forEach((p, i) => {
+    const j = (i + 1) % poly.length;
+    if (d[i] >= 0) pos.push(p);
+    if (d[i] <= 0) neg.push(p);
+    if (d[i] * d[j] < 0) {
+      const t = d[i] / (d[i] - d[j]);
+      const c = { x: p.x + (poly[j].x - p.x) * t, y: p.y + (poly[j].y - p.y) * t };
+      pos.push(c);
+      neg.push(c);
+    }
+  });
+  return [pos, neg].filter((q) => q.length >= 3);
+}
+
+const areaOf = (q: Vec2[]) => Math.abs(q.reduce((s, p, i) => s + p.x * q[(i + 1) % q.length].y - q[(i + 1) % q.length].x * p.y, 0)) / 2;
+
+/**
+ * 斜めの上の階の壁の際に残る三角（下屋の屋根が届かない所）。
+ * 升目が上の階に載るかは半分以上で決めるので、上の階の斜めの壁が通る升目では、壁の外の三角に屋根が掛からず、
+ * 上から下の階の床が見える穴になる（地下の車庫の上に、振れた 1 階が載る家）。
+ * 塊（cmask）に続く升目だけを、上の階の外形の線で正確に切り分け、壁の外・この階の中の切れ端を返す。
+ */
+export function upperWedges(g: RoofGrid, cmask: Uint8Array, higher: Vec2[][][], blocked: (p: Vec2) => boolean, used: Set<number> = new Set()): Vec2[][] {
+  if ((globalThis as { __NO_ROOF_WEDGES?: boolean }).__NO_ROOF_WEDGES || !higher.length) return [];
+  const { xs, zs, nx, nz, maskUpper, polys } = g;
+  const ring = (l: Vec2[]) => l.map((a, i) => ({ a, b: l[(i + 1) % l.length] }));
+  const up = higher.flat().flatMap(ring);
+  if (!up.some((e) => Math.abs(e.a.x - e.b.x) > 30 && Math.abs(e.a.y - e.b.y) > 30)) return [];
+  const own = polys.flatMap(ring);
+  const out: Vec2[][] = [];
+  const stack = [...cmask.keys()].filter((c) => cmask[c]);
+  while (stack.length) {
+    const c = stack.pop()!;
+    const ci = c % nx;
+    const cj = (c - ci) / nx;
+    for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const i = ci + di;
+      const j = cj + dj;
+      const k = j * nx + i;
+      if (i < 0 || j < 0 || i >= nx || j >= nz || !maskUpper[k] || used.has(k)) continue;
+      const [x0, x1, y0, y1] = [xs[i], xs[i + 1], zs[j], zs[j + 1]];
+      const hits = (e: { a: Vec2; b: Vec2 }) => {
+        // 線分を升目で切り取った長さが残るか
+        let t0 = 0;
+        let t1 = 1;
+        for (const [p, d, lo, hi] of [[e.a.x, e.b.x - e.a.x, x0, x1], [e.a.y, e.b.y - e.a.y, y0, y1]]) {
+          if (Math.abs(d) < 1e-6) {
+            if (p <= lo + 1 || p >= hi - 1) return false;
+            continue;
+          }
+          const [u, v] = [(lo - p) / d, (hi - p) / d];
+          t0 = Math.max(t0, Math.min(u, v));
+          t1 = Math.min(t1, Math.max(u, v));
+        }
+        return (t1 - t0) * Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y) > 5;
+      };
+      let parts: Vec2[][] = [[{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }]];
+      for (const e of [...up, ...own]) if (hits(e)) parts = parts.flatMap((q) => splitConvex(q, e.a, e.b));
+      const keep = parts.filter((q) => {
+        const m = { x: q.reduce((s, p) => s + p.x, 0) / q.length, y: q.reduce((s, p) => s + p.y, 0) / q.length };
+        return areaOf(q) > 400 && insideLoops(m, polys) && !higher.some((h) => insideLoops(m, h)) && !blocked(m);
+      });
+      if (!keep.length) continue;
+      used.add(k);
+      out.push(...keep);
+      stack.push(k);
+    }
+  }
+  return out;
 }
 
 /** 格子の座標 v が入る区間の番号（無ければ -1） */

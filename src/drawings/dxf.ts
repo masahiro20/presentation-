@@ -3,6 +3,7 @@
  *  - 階ごとに横に並べ、レイヤは「1F_WALL」「1F_OPENING」「1F_TEXT」「1F_STAIR」「1F_OUTLINE」
  *  - 単位 mm、Y は上向き（図面の y は下向きなので反転）
  */
+import { stairQuad } from '../core/stairs';
 import { leafOf, leafSymbol } from '../core/doorLeaf';
 import type { BuildingModel, Floor } from '../core/types';
 import { floorName, floorShort } from '../core/basement';
@@ -126,12 +127,7 @@ function floorEntities(f: Floor, ox: number): string {
   for (const e of openingSchedule(f)) s += text(`${L}_TEXT`, ox + e.x, Y(e.y), 150, e.tag);
   // 階段
   for (const st of f.stairs) {
-    const c = [
-      [st.minX, st.minY],
-      [st.maxX, st.minY],
-      [st.maxX, st.maxY],
-      [st.minX, st.maxY],
-    ];
+    const c = stairQuad(st).map((p) => [p.x, p.y]);
     for (let i = 0; i < 4; i++) {
       const a = c[i];
       const b = c[(i + 1) % 4];

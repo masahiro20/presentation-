@@ -153,7 +153,7 @@ export function findBrokenXBoxes(segs: XBoxSeg[]): XBoxRect[] {
  * @param cands 文脈読みの長方形の候補（種類の付いていない正方形のうち、対角線のあるものを足す）
  * @param existing 読めている家具（×印に重なる洗濯機・冷蔵庫は置き直す。×印の無い所の洗濯機・冷蔵庫は外す）
  */
-export function readXBoxes(boxes: XBoxRect[], cands: XBoxRect[], segs: XBoxSeg[], rooms: Room[], existing: FurnitureItem[], level: number): XBoxResult {
+export function readXBoxes(boxes: XBoxRect[], cands: XBoxRect[], segs: XBoxSeg[], rooms: Room[], existing: FurnitureItem[], level: number, texts: { str: string; x: number; y: number }[] = []): XBoxResult {
   const trace: string[] = [];
   // `__NO_XBOX_ROOMS` で以前の動き（部屋の種類だけで決める・候補の×印は読まない）
   if ((globalThis as { __NO_XBOX_ROOMS?: boolean }).__NO_XBOX_ROOMS) return { items: existing, trace };
@@ -182,6 +182,13 @@ export function readXBoxes(boxes: XBoxRect[], cands: XBoxRect[], segs: XBoxSeg[]
     const room = roomAt({ x: r.cx, y: r.cy });
     if (!room || ['bath', 'balcony', 'terrace', 'porch', 'garage', 'void', 'stairs', 'toilet', 'entrance'].includes(room.type)) continue;
     const name = room.name.normalize('NFKC');
+    // 枠の中の字が床に置く設備（給湯器・室外機）なら、洗濯機・冷蔵庫ではない（AC は上の壁のエアコンなので、下に冷蔵庫があってよい）。`__NO_XBOX_WORDS` で以前の動き（字を見ない）
+    const inR = texts.filter((q) => Math.abs(q.x - r.cx) <= r.w / 2 && Math.abs(q.y - r.cy) <= r.h / 2);
+    const eq = inR.find((q) => /給湯器|室外機|エコキュート|蓄電池/.test(q.str.normalize('NFKC')));
+    if (eq && !inR.some((q) => /洗濯|乾燥機|乾太|冷蔵|冷凍/.test(q.str.normalize('NFKC'))) && !(globalThis as { __NO_XBOX_WORDS?: boolean }).__NO_XBOX_WORDS) {
+      trace.push(`${level}F ${room.name}: ×印の四角の字「${eq.str}」→ 設備（家具にしない）`);
+      continue;
+    }
     let kind: Hit['kind'] | null = null;
     if (WASH_NAME.test(name) || room.type === 'washroom') kind = 'washer';
     else if (FOOD_NAME.test(name) || ['ldk', 'kitchen', 'dining'].includes(room.type)) kind = 'fridge';

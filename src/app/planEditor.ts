@@ -31,7 +31,7 @@ import { isGardenWall } from '../core/gardenWall';
 import { leafOf, leafPanels, leafSymbol } from '../core/doorLeaf';
 import { SASH_QUICK_WIDTHS, isStandardSashWidth, nearestSashWidth, sashWidthLabel } from '../core/sash';
 import { siteSize, syncSiteFromPolygon } from '../parser/site';
-import { stairDrawing } from '../core/stairs';
+import { stairDrawing, tiltTransform } from '../core/stairs';
 import { SOFA_SHAPES, LEG_SIDES, WASH_STYLES } from '../scene/furniture';
 import { roofMasses, patchLoop, pickedRoofMass, type RoofMass, type RoofPick } from '../scene/roof';
 import { rectsOutline } from '../core/rects';
@@ -941,6 +941,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       // CAD の表記（清書平面図と同じ）: 段鼻・側桁・歩行線（○→矢じり）・UP/DN と段数。切断線より上は破線
       const dr = stairDrawing(st, f.height || 2900, { cut: true });
       const g = el('g', { class: 'pe-stair', 'pointer-events': stairMode && !ghost ? 'auto' : 'none', opacity: ghost ? 0.7 : stairMode ? 1 : 0.8 }, parent) as SVGGElement;
+      if (st.tilt) g.setAttribute('transform', tiltTransform(st));
       g.dataset.id = st.id;
       const ink = on ? '#b4621e' : '#3a3d42';
       el('rect', { x: st.minX, y: st.minY, width: st.maxX - st.minX, height: st.maxY - st.minY, fill: on ? '#f3c89a' : '#f1efe9', stroke: on ? '#d9822b' : 'none', 'stroke-width': 24 }, g);

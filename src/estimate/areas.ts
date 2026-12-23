@@ -5,6 +5,7 @@
 import { excludedFromFloorArea, isSeparateGarage, type BuildingModel, type Floor, type Room, type RoomType, type Vec2 } from '../core/types';
 import { isHoleLoop, pointInPolygon, polygonArea } from '../core/geometry';
 import { isOpenSkyBalcony } from '../core/balcony';
+import { patchLoop } from '../core/roofGrid';
 import { estimateFloorArea, floorAreaSummary, isStairwellVoid, tableBuildArea } from '../core/floorArea';
 import { countedModel, courtsAbove } from '../core/courtyard';
 import type { Grade } from './catalog';
@@ -363,6 +364,39 @@ export function uncoveredArea(poly: Vec2[], uppers: Floor[], step = 50): number 
   return area;
 }
 
+/**
+ * 図面の軒先の線から読んだ屋根・手で足した屋根（ポーチ・テラス・カーポート。RoofPatch の範囲）のうち、外形にも軒の出の帯にも入らない面積 (㎡)。
+ * 外形の重ね合わせだけで拾うと、3D に描いている屋根が見積の屋根・軒天から丸ごと抜けていた（チケット 46）。
+ * 屋根なし（omit）の範囲は数えない。重なった範囲は 1 度だけ数える
+ */
+export function addedRoofArea(model: Pick<BuildingModel, 'floors' | 'roofPatches'>, eaveM: number, step = 50): number {
+  if ((globalThis as { __NO_ADDED_ROOF_AREA?: boolean }).__NO_ADDED_ROOF_AREA) return 0;
+  const loops = (model.roofPatches ?? []).filter((p) => !p.omit).map(patchLoop).filter((l): l is Vec2[] => !!l);
+  if (!loops.length) return 0;
+  const outs = model.floors.flatMap((f) => f.outline);
+  const eave = eaveM * 1000;
+  const near = (p: Vec2) =>
+    outs.some((l) =>
+      l.some((a, i) => {
+        const b = l[(i + 1) % l.length];
+        const [dx, dy] = [b.x - a.x, b.y - a.y];
+        const L2 = dx * dx + dy * dy || 1;
+        const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2;
+        return t >= 0 && t <= 1 && Math.abs((p.x - a.x) * dy - (p.y - a.y) * dx) / Math.sqrt(L2) < eave;
+      }),
+    );
+  const bb = bboxOf(loops.flat());
+  const cell = (step * step) / 1e6;
+  let area = 0;
+  for (let x = bb.minX + step / 2; x < bb.maxX; x += step)
+    for (let y = bb.minY + step / 2; y < bb.maxY; y += step) {
+      if (!loops.some((l) => inPoly(l, x, y)) || model.floors.some((f) => inFloor(f, x, y))) continue;
+      if (eave > 0 && near({ x, y })) continue;
+      area += cell;
+    }
+  return Math.round(area * 100) / 100;
+}
+
 function inPoly(poly: Vec2[], x: number, y: number): boolean {
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
@@ -549,7 +583,9 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
   // 屋根を掛けず、防水のバルコニーとして拾う）を除く
   const roofPlan = Math.max(0, ov.union - ov.openSky);
   const slope = opts.roofType === 'flat' ? 1 : Math.sqrt(1 + (opts.pitch / 10) ** 2);
-  const roofArea = r2((roofPlan + (topPerim + lowerEdges) * eaveOut) * slope);
+  // 図面の軒先の線から読んだ屋根・手で足した屋根（外形の外。軒の出の帯と重なる所は 2 度数えない）
+  const addedRoof = addedRoofArea(model, eaveOut);
+  const roofArea = r2((roofPlan + (topPerim + lowerEdges) * eaveOut + addedRoof) * slope);
   const overhang = exposedFloors;
   // 軒先: 切妻・片流れは長手の辺、寄棟・陸屋根（パラペット）は外周
   const bb = top ? bboxOf(top.outline.flat()) : null;
@@ -585,7 +621,7 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
   }
   const insulArea = r2(Math.max(0, roofPlan - garageCeil - porchCeil + overhang));
   // 軒天: 軒の出の裏 ＋ 上階が下階より張り出す部分の裏（オーバーハング・ピロティ）＋ 屋根の下の屋外の天井（ビルトインガレージ・ポーチ。御社の積算は外部天井 PB として軒天に数える）
-  const soffitArea = r2((topPerim + lowerEdges) * eaveOut + overhang + garageCeil + porchCeil);
+  const soffitArea = r2((topPerim + lowerEdges) * eaveOut + overhang + garageCeil + porchCeil + addedRoof);
   const insulWall = r2(Math.max(0, extWall - garageWall));
   const siteEdge = r2(model.site?.polygon?.length ? perimeter(model.site.polygon) / 1000 : Math.max(40, 4 * Math.sqrt(buildArea * 2.4)));
   const doors = floors.reduce((s, f) => s + interiorDoors(f).length, 0);

@@ -1,6 +1,7 @@
 /**
  * 平面図 PDF → 建物モデル
  */
+import { alignByTiltedStairs } from './tiltedStairs';
 import { repairPlan, repairWarnings } from './planRepair';
 import { areaCountOf } from '../core/floorArea';
 import { compareReadings } from './readingGate';
@@ -358,6 +359,16 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
     if (words.length) {
       settleBasement(res);
       warnings.push(`図面の書き込みから高さを読みました（${words.join('・')}）`);
+    }
+  }
+  // 地下と 1 階の図に同じ斜めの階段があれば、それで重ねる（parser/tiltedStairs.ts）
+  {
+    const a = alignByTiltedStairs(res.floors);
+    if (a) {
+      const i = warnings.findIndex((w) => /重ね位置を、斜めの壁の重なりで決めました/.test(w));
+      const text = `${floorName(a.level)}と${floorName(a.level + 1)}の重ね位置を、両方の図にある斜めの階段の重なりで決めました（方眼の「上下階」で重なりを確かめてください）`;
+      if (i >= 0) warnings[i] = text;
+      else warnings.push(text);
     }
   }
   // 立面図の 4 面（窓の並び）: 上下階の重ね位置を確かめる（1 枚の立面図の中では 1 階と 2 階の窓の位置関係が正しい）

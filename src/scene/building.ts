@@ -15,7 +15,7 @@ import { isRectilinear, polygonToRects, rectsMinus, offsetPolygon, type Rect } f
 import { MeshBuilder, SCALLOP, topClip, type ClipPlane, V } from './meshBuilder';
 import { leafDoorParts } from './doorLeaves3d';
 import { leafOf, subLeafOf } from '../core/doorLeaf';
-import { stairLayout, effectiveStepCount, stairFootprint } from '../core/stairs';
+import { stairLayout, effectiveStepCount, stairFootprint, stairQuad, tiltPoint } from '../core/stairs';
 import { planStairs, stairOverRooms, wallsUnderStair, type PlannedStair, type StairPlan } from '../core/stairPlan';
 import { isArcChord, sameArc, withSmoothArcWalls } from '../core/arcWalls';
 import { polygonMinusPolygons } from '../core/polyMinus';
@@ -336,8 +336,13 @@ interface ExactVoids {
   /** 縁に幕板を張る穴（吹抜・階段）の長方形。rects に中庭・土間など「幕板を張らない穴」を足したときに、元の分を入れる */
   faceRects?: Rect[];
 }
+/** この階の床に穴をあける、斜めに振れた階段（下の階から昇ってくるもの） */
+function tiltedStairsUnder(model: BuildingModel, f: Floor): Stair[] {
+  const below = model.floors[model.floors.indexOf(f) - 1];
+  return below ? stairPlanOf(model).stairs.filter((p) => p.level === below.level && p.stair.tilt).map((p) => p.stair) : [];
+}
 function exactVoidsFor(model: BuildingModel, f: Floor): ExactVoids | undefined {
-  const polys = f.rooms.filter(isCurvedVoid).map((r) => r.polygon);
+  const polys = [...f.rooms.filter(isCurvedVoid).map((r) => r.polygon), ...tiltedStairsUnder(model, f).map((s) => stairQuad(s))];
   return polys.length ? { rects: stairVoidsFor(model, f, true), polys } : undefined;
 }
 
@@ -389,7 +394,8 @@ export function stairVoidsFor(model: BuildingModel, f: Floor, skipCurved = false
   // 開口は、下の階から実際に立てる階段の形（stairFootprint）だけ。かね折れ階段は L 字の範囲（矩形いっぱいに穴をあけると、角の所の床まで抜ける）。
   // 以前は「下の階の昇る階段」と「相手の無い上の階の降りる階段」の範囲を別々に抜いていたので、上下で読みの違う家は、
   // 階段の無い所まで床が抜けたり、立てていない階段の穴だけがあいたりしていた
-  if (below) for (const p of stairPlanOf(model).stairs) if (p.level === below.level) out.push(...stairFootprint(p.stair));
+  if (below) for (const p of stairPlanOf(model).stairs) if (p.level === below.level && !p.stair.tilt) out.push(...stairFootprint(p.stair));
+  if (!skipCurved) for (const s of tiltedStairsUnder(model, f)) out.push(...voidRects(stairQuad(s)));
   // 吹抜: 形どおりに抜く（L 字・角の丸い吹抜を外接の四角で抜くと、吹抜の脇の廊下の床と、その下の天井まで欠ける。林様邸 2 階）
   for (const r of f.rooms) if (r.type === 'void' && !(skipCurved && isCurvedVoid(r))) out.push(...voidRects(r.polygon));
   return out;
@@ -879,7 +885,13 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
     // 行き先の階の無い「昇る階段」も）。踏面の取れない読み取りは、成り立つ形に直した形で立つ
     for (const planned of upper ? stairPlanOf(model).stairs.filter((p) => p.level === f.level) : []) {
       const s = planned.stair;
-      buildStairs(mb, s, fl, upper!.elevation * MM, f, opts.stairBuild, { glow: spec.indirectLighting, stringer: opts.stairStringer });
+      const build = (at: Floor) => buildStairs(mb, s, fl, upper!.elevation * MM, at, opts.stairBuild, { glow: spec.indirectLighting, stringer: opts.stairStringer });
+      if (s.tilt) {
+        // 斜めに振れた階段: まわりの壁・部屋を、傾きを戻した位置に置いた階で組み、できた形を傾きの分だけ回す
+        mb.turned((s.tilt * Math.PI) / 180, ((s.minX + s.maxX) / 2) * MM, ((s.minY + s.maxY) / 2) * MM, () => build(untilted(f, s)));
+        continue;
+      }
+      build(f);
       buildStairSoffits(mb, planned, f, fl, upper!.elevation * MM);
       // 階段の下の床の下敷き（コの字の 3 方回り）: 階段の範囲に、まわりの部屋の床材を 1 枚（床の面より 3mm 下）。
       // 吹抜を囲む腰壁の二重線を壁の升目として読んだ図面は、階段の下の区画とまわりの部屋の間に床の無い帯が残り、黒い筋に見えていた（林様邸）。
@@ -3308,6 +3320,21 @@ function orientedBoxFrame(m: THREE.Matrix4, lx: number, ly: number, lz: number):
 /** 踏板の素材のキー（指定が無い・「床に合わせる」は int.stairs） */
 const treadKeyOf = (look: StairLook | undefined): string => (look?.tread && look.tread !== 'floor' ? `int.stairs@${look.tread}` : 'int.stairs');
 /** 鉄の骨組み・手すりの素材のキー（黒 = テイストの金物の色、白 = 白く塗った鉄） */
+/** 斜めの階段の傾きを戻した向きで見た階（壁・部屋の位置だけ） */
+function untilted(f: Floor, s: Stair): Floor {
+  const q = (p: Vec2) => tiltPoint(s, p, true);
+  // 斜めの壁は、戻すと縦横の壁になる（わずかなずれは、手すり・桁の「壁に沿う側」の判定が吸収する）
+  const near = (w: Wall) => Math.abs(w.a.x - w.b.x) < 12 || Math.abs(w.a.y - w.b.y) < 12;
+  const walls = f.walls.map((w) => {
+    const v = { ...w, a: q(w.a), b: q(w.b) };
+    if (!near(v)) return v;
+    if (Math.abs(v.a.x - v.b.x) < 12) v.a.x = v.b.x = (v.a.x + v.b.x) / 2;
+    else v.a.y = v.b.y = (v.a.y + v.b.y) / 2;
+    return v;
+  });
+  return { ...f, walls, rooms: f.rooms.map((r) => ({ ...r, polygon: r.polygon.map(q) })) };
+}
+
 /** 浴室・トイレなどの小窓（曇りガラス）: 木の額縁を回さない（水まわりは樹脂の枠のまま） */
 const frosted0 = (o: Opening): boolean => o.windowStyle === 'small';
 

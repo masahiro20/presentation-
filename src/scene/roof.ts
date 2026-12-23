@@ -8,8 +8,9 @@ import * as THREE from 'three';
 import type { BuildingModel, RoofHigh, RoofKind, RoofPatch, Vec2 } from '../core/types';
 import { insideLoops } from '../core/geometry';
 import { maximalRectCoverMask, offsetPolygon, type Rect } from '../core/rects';
-import { cellIndex, floorGrid, gridOfLoops, manualLoopsOf, maskComponents, patchFor, patchLoop, roofLoops, type RoofGrid } from '../core/roofGrid';
-import { openCourtyards } from '../core/courtyard';
+import { cellIndex, distToLoops, floorGrid, gridOfLoops, manualLoopsOf, maskComponents, patchFor, patchLoop, roofLoops, upperWedges, type RoofGrid } from '../core/roofGrid';
+import { courtsAbove, openCourtyards } from '../core/courtyard';
+import { isOpenSkyBalcony } from '../core/balcony';
 import { groupLoops, shedFootprint, strayVertices } from '../core/roofFootprint';
 import { MeshBuilder, type ClipPlane, V } from './meshBuilder';
 import { MM, alignUpperWalls, wallTopOf } from './building';
@@ -166,6 +167,27 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
   const na = (model.northAngleDeg * Math.PI) / 180;
   const north = { x: Math.sin(na), y: -Math.cos(na) };
 
+  /** 自動で掛けた片流れの面（図面の軒先の線に掛ける屋根が、隣の屋根の続きかを見る） */
+  const planes: { level: number; H: number; high: RoofHigh; slope: number; S: number; hiC: number; cells: Rect[] }[] = [];
+  /**
+   * 図面の軒先の線から読んだ屋根が、同じ向き・同じ勾配の隣の屋根と 6cm 未満しか違わないときは、隣の面の続きにする。
+   * 別々の高さで掛けると、ひと続きのはずの屋根の途中に 2cm ほどの段ができ、細い点線に見えていた
+   */
+  const continued = (level: number, H: number, high: RoofHigh, slope: number, own: { S: number; hiC: number }, cells: Rect[]) => {
+    if ((globalThis as { __NO_ROOF_CONTINUE?: boolean }).__NO_ROOF_CONTINUE) return undefined;
+    const sgn = high === 'n' || high === 'w' ? 1 : -1;
+    return planes.find(
+      (q) =>
+        q.level === level &&
+        q.high === high &&
+        Math.abs(q.H - H) < 1e-3 &&
+        Math.abs(q.slope - slope) < 1e-4 &&
+        Math.abs((q.S + q.hiC * sgn - own.S - own.hiC * sgn) * slope) < 0.06 &&
+        // 辺で接している（角だけの接しは続きにしない）
+        cells.some((a) => q.cells.some((b) => Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX) > -30 && Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY) > -30 && Math.max(Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX), Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY)) > 300)),
+    );
+  };
+
   /** 1 つの範囲（階の外形、または手で描いた範囲）の格子に、塊ごとに屋根を掛ける */
   const drawComps = (
     g: RoofGrid,
@@ -291,6 +313,10 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
     };
     // 塊（上の階が載らない範囲のつながった所）ごとに掛ける。塊ごとの手直し（model.roofPatches）があればそれを優先。
     // 最上階は全体の掛け方、下屋は緩い片流れ（全体が陸屋根なら下屋も陸屋根）
+    // 屋根を掛けない所（手で描いた範囲・中庭・空に開いたバルコニー）: 斜めの壁の際の三角でもふさがない
+    const k0 = floors.indexOf(f);
+    const noRoof = [...manualLoopsOf(model.roofPatches, f.level), ...courtsAbove(f), ...f.rooms.filter((r) => isOpenSkyBalcony(floors, k0, r)).map((r) => r.polygon)];
+    const wedgeUsed = new Set<number>();
     for (const comp of comps) {
       const patch = patchOf(comp);
       const kind: RoofKind = patch?.kind ?? defaultKind;
@@ -328,14 +354,20 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
         // 下屋は 0.5〜1 寸の緩い片流れ。最上階は高い側の壁の立ち上がりが 2.4m を超えない勾配まで（手直しで勾配を決めたときはそのまま）
         const slope = patch?.pitch != null ? patch.pitch / 10 : isTop ? Math.min(cctx.slope, 2.4 / Math.max(0.5, span)) : Math.min(cctx.slope, 0.1);
         const sub: RoofCtx = { ...cctx, slope };
+        const own = { S: span, hiC: high === 'n' ? G.minZ : high === 's' ? G.maxZ : high === 'w' ? G.minX : G.maxX };
         // 塊ごとに軒先の外形を 1 つ作り、上面・下面・鼻隠しをその外形から作る（入隅・斜めの角・小さな段でも鼻隠しが切れない）
         if (!(globalThis as { __NO_ROOF_OUTLINE?: boolean }).__NO_ROOF_OUTLINE) {
           sub.wallTopY = H;
+          if (!drawn) planes.push({ ...own, level: f.level, H, high, slope, cells: comp.rects });
           const y = shedRoofComp(sub, g, cmask, H, high, G, {
+            plane: drawn ? continued(f.level, H, high, slope, own, comp.rects) : undefined,
             risePolys: drawn?.risePolys ?? polys,
             sleeves: f.walls.filter((w) => w.exterior && !w.arc).map((w) => ({ a: w.a, b: w.b })),
             exact: !!drawn,
             building: floors.flatMap((x) => x.outline),
+            wedges: drawn
+              ? []
+              : upperWedges(g, cmask, floors.filter((x) => x.level > f.level).map((h) => roofLoops(h)), (p) => noRoof.some((l) => insideLoops(p, [l])), wedgeUsed),
           });
           // 軒先の外形が作れなかった塊（斜めの辺の切り落としが効かず、軒先が外形から大きく外れる）は、元の作り方（四角ごと）で架ける
           if (y != null) {
@@ -349,6 +381,12 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
         const tilted = !(globalThis as { __NO_TILT_RISE?: boolean }).__NO_TILT_RISE && diag.length > 0;
         sub.noRise = tilted;
         for (const r of comp.rects) {
+          // 斜めの辺の際に足した升目のうち、軒の出より外に離れて残る切れ端（宙に浮いた小さな板になる）は張らない
+          if (!(globalThis as { __NO_ROOF_FAR_CELL?: boolean }).__NO_ROOF_FAR_CELL) {
+            const at = [0, 0.25, 0.5, 0.75, 1];
+            const d = Math.min(...at.flatMap((u) => at.map((v) => distToLoops({ x: r.minX + (r.maxX - r.minX) * u, y: r.minY + (r.maxY - r.minY) * v }, polys))));
+            if (d > Math.max(sub.eaves, sub.verge) / MM + extT / MM / 2 + 50) continue;
+          }
           const R = { minX: r.minX * MM, maxX: r.maxX * MM, minZ: r.minY * MM, maxZ: r.maxY * MM };
           sub.clips = clipsFor(r);
           sub.wallTopY = H;
@@ -362,6 +400,7 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
           const under = (x: number, z: number) => H + 0.04 + (span - ((alongZ ? z : x) - hiC) * sgn) * slope + 0.02;
           outlineRises(sub, g, cmask, drawn?.risePolys ?? polys, riser(sub, H, under));
         }
+        roofUnderlay(mb, g, cmask, high, { ...own, base: H + 0.04 + sub.T, slope });
         if (isTop) info.eaveY = Math.max(info.eaveY, H);
         continue;
       }
@@ -1039,6 +1078,32 @@ function shedRoofPlane(
   return yTop(s0);
 }
 
+/**
+ * 四角ごとに張る屋根の継ぎ目の下敷き。四角どうしの角が辺の途中に来る所は、描くと 1 画素ほどの明るい点が抜ける。
+ * 屋根面の 5mm 下に、継ぎ目の向きを変えた（縦の列ごとの）同じ色の面を敷く。外形からはみ出す升目には敷かない
+ */
+function roofUnderlay(mb: MeshBuilder, g: RoofGrid, cmask: Uint8Array, high: RoofHigh, o: { S: number; hiC: number; base: number; slope: number }) {
+  if ((globalThis as { __NO_ROOF_UNDERLAY?: boolean }).__NO_ROOF_UNDERLAY) return;
+  const { xs, zs, nx, nz } = g;
+  const alongZ = high === 'n' || high === 's';
+  const sgn = high === 'n' || high === 'w' ? 1 : -1;
+  const P = (x: number, z: number) => V(x * MM, o.base - 0.005 + (o.S - ((alongZ ? z : x) * MM - o.hiC) * sgn) * o.slope, z * MM);
+  const dh = alongZ ? V(0, 0, sgn) : V(sgn, 0, 0);
+  const downhill = V(dh.x, -o.slope, dh.z);
+  const normal = V(dh.x * o.slope, 1, dh.z * o.slope).normalize();
+  const uAxis = new THREE.Vector3().crossVectors(downhill, new THREE.Vector3(0, 1, 0)).normalize();
+  const ok = (i: number, j: number) =>
+    cmask[j * nx + i] === 1 && [xs[i] + 1, xs[i + 1] - 1].every((x) => [zs[j] + 1, zs[j + 1] - 1].every((z) => insideLoops({ x, y: z }, g.polys)));
+  for (let i = 0; i < nx; i++)
+    for (let j = 0; j < nz; j++) {
+      if (!ok(i, j)) continue;
+      let k = j;
+      while (k + 1 < nz && ok(i, k + 1)) k++;
+      mb.polygon('ext.roof', [P(xs[i], zs[j]), P(xs[i + 1], zs[j]), P(xs[i + 1], zs[k + 1]), P(xs[i], zs[k + 1])], normal, uAxis, downhill.clone().normalize());
+      j = k;
+    }
+}
+
 /** これ未満の外形の段（mm）は、軒先をまっすぐ通す（壁はそのまま） */
 const EAVE_JOG_MM = 300;
 
@@ -1151,14 +1216,15 @@ function shedRoofComp(
   H: number,
   high: RoofHigh,
   G: Region,
-  o: { risePolys: Vec2[][]; sleeves: { a: Vec2; b: Vec2 }[]; exact: boolean; building: Vec2[][] },
+  o: { risePolys: Vec2[][]; sleeves: { a: Vec2; b: Vec2 }[]; exact: boolean; building: Vec2[][]; wedges: Vec2[][]; /** 隣の屋根の面（同じ面の続きにする） */ plane?: { S: number; hiC: number; cells: Rect[] } },
 ): number | null {
   const { mb, slope, eaves: e, verge: gv, T } = ctx;
   const { xs, zs, nx } = g;
-  const base = H + 0.04 + T;
+  // 隣の屋根の続きは、隣の軒（壁厚の半分ほど重なる）の線が面にのぞかないよう 4mm だけ上に
+  const base = H + 0.04 + T + (o.plane ? 0.004 : 0);
   const alongZ = high === 'n' || high === 's';
-  const S = alongZ ? G.maxZ - G.minZ : G.maxX - G.minX;
-  const hiC = high === 'n' ? G.minZ : high === 's' ? G.maxZ : high === 'w' ? G.minX : G.maxX;
+  const S = o.plane?.S ?? (alongZ ? G.maxZ - G.minZ : G.maxX - G.minX);
+  const hiC = o.plane?.hiC ?? (high === 'n' ? G.minZ : high === 's' ? G.maxZ : high === 'w' ? G.minX : G.maxX);
   const sgn = high === 'n' || high === 'w' ? 1 : -1;
   // 屋根面の高さ（m）: 高い側の壁芯からの距離で下がる
   const yTop = (x: number, z: number) => base + (S - ((alongZ ? z : x) - hiC) * sgn) * slope;
@@ -1181,17 +1247,22 @@ function shedRoofComp(
     sleeveHalf: ctx.wallT / MM / 2,
   });
   if (!fp.loops.length) return base;
-  // 軒先が建物（どの階の外形）からも「軒の出＋壁厚＋50cm」より外へ出る頂点があれば、この外形は使わない（呼ぶ側が四角ごとの作り方に戻す）。
-  // 斜めの辺の切り落としが効かない形（ほぼ一直線に続く斜めの辺の入隅など）で、軒先が何十 cm ものこぎりの歯になるのを出さない。
-  // 図面から読んだ屋根（exact）は図面の線のままなので見ない
-  const maxOutMm = Math.max(outOf('n'), outOf('e'), outOf('s'), outOf('w'), Math.max(o.exact ? 0 : e, minOut) / MM);
-  if (!o.exact && strayVertices(fp.loops, o.building, maxOutMm + ctx.wallT / MM + 500) > 0) return null;
   const P = (p: Vec2, dy = 0) => V(p.x * MM, yTop(p.x * MM, p.y * MM) + dy, p.y * MM);
   const dh = alongZ ? V(0, 0, sgn) : V(sgn, 0, 0);
   const downhill = V(dh.x, -slope, dh.z);
   const normal = V(dh.x * slope, 1, dh.z * slope).normalize();
   const uAxis = new THREE.Vector3().crossVectors(downhill, new THREE.Vector3(0, 1, 0)).normalize();
   const vAxis = downhill.clone().normalize();
+  // 斜めの上の階の壁の際に残る三角（core/roofGrid の upperWedges）: 同じ屋根面の続き（四角ごとの作り方に戻すときも、面の式は同じなのでここで張る）
+  for (const q of o.wedges) {
+    mb.polygon('ext.roof', q.map((p) => P(p)), normal, uAxis, vAxis);
+    mb.polygon('ext.soffit', q.map((p) => P(p, -T)), normal.clone().negate(), uAxis, vAxis);
+  }
+  // 軒先が建物（どの階の外形）からも「軒の出＋壁厚＋50cm」より外へ出る頂点があれば、この外形は使わない（呼ぶ側が四角ごとの作り方に戻す）。
+  // 斜めの辺の切り落としが効かない形（ほぼ一直線に続く斜めの辺の入隅など）で、軒先が何十 cm ものこぎりの歯になるのを出さない。
+  // 図面から読んだ屋根（exact）は図面の線のままなので見ない
+  const maxOutMm = Math.max(outOf('n'), outOf('e'), outOf('s'), outOf('w'), Math.max(o.exact ? 0 : e, minOut) / MM);
+  if (!o.exact && strayVertices(fp.loops, o.building, maxOutMm + ctx.wallT / MM + 500) > 0) return null;
   let maxY = base;
   // 小口の下の部分は屋根の下面より 40mm 垂らすので、下面の縁が小口と同じ位置だと、小口の面の途中に下面の色が点・点線になって出る。
   // 下面の縁を 3mm だけ内へ引く（すき間は垂らした小口に隠れる）。globalThis.__NO_SOFFIT_INSET = true で元の動き
@@ -1210,6 +1281,13 @@ function shedRoofComp(
       let ox = (b.y - a.y) / L;
       let oy = -(b.x - a.x) / L;
       if (insideLoops({ x: (a.x + b.x) / 2 + ox * 5, y: (a.y + b.y) / 2 + oy * 5 }, fp.loops)) [ox, oy] = [-ox, -oy];
+      // 隣の屋根の続きの所は、鼻隠しを張らない（4mm の縁が点線に見える）
+      const beside = (t: number) => o.plane!.cells.some((r) => {
+        const x = a.x + (b.x - a.x) * t + ox * 40;
+        const y = a.y + (b.y - a.y) * t + oy * 40;
+        return x > r.minX && x < r.maxX && y > r.minY && y < r.maxY;
+      });
+      if (o.plane && [0.05, 0.35, 0.65, 0.95].every(beside)) continue;
       const A = P(a);
       const B = P(b);
       const A2 = P(a, -T);

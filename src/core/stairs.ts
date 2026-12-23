@@ -6,6 +6,32 @@
  */
 import type { Stair } from './types';
 
+/** 斜めに振れた階段（Stair.tilt）: 傾きを戻した図の点 → 実際の位置（inverse = 逆） */
+export function tiltPoint(s: Pick<Stair, 'minX' | 'minY' | 'maxX' | 'maxY' | 'tilt'>, p: { x: number; y: number }, inverse = false): { x: number; y: number } {
+  if (!s.tilt) return { x: p.x, y: p.y };
+  const r = ((inverse ? -s.tilt : s.tilt) * Math.PI) / 180;
+  const cx = (s.minX + s.maxX) / 2;
+  const cy = (s.minY + s.maxY) / 2;
+  const dx = p.x - cx;
+  const dy = p.y - cy;
+  return { x: cx + dx * Math.cos(r) - dy * Math.sin(r), y: cy + dx * Math.sin(r) + dy * Math.cos(r) };
+}
+
+/** 階段の四角の、実際の 4 隅（傾きを入れたもの） */
+export function stairQuad(s: Pick<Stair, 'minX' | 'minY' | 'maxX' | 'maxY' | 'tilt'>): { x: number; y: number }[] {
+  return [
+    { x: s.minX, y: s.minY },
+    { x: s.maxX, y: s.minY },
+    { x: s.maxX, y: s.maxY },
+    { x: s.minX, y: s.maxY },
+  ].map((p) => tiltPoint(s, p));
+}
+
+/** 図（SVG）の回し方。傾きの無い階段は空 */
+export function tiltTransform(s: Pick<Stair, 'minX' | 'minY' | 'maxX' | 'maxY' | 'tilt'>): string {
+  return s.tilt ? `rotate(${s.tilt} ${(s.minX + s.maxX) / 2} ${(s.minY + s.maxY) / 2})` : '';
+}
+
 export interface StairPiece {
   /** tread = 直線の段、landing = 踊り場（四角）、winder = 角の回り段（三角・台形。形は poly） */
   kind: 'tread' | 'landing' | 'winder';

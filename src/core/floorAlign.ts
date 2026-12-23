@@ -65,7 +65,7 @@ export function translateRoofPatches(patches: RoofPatch[] | undefined, level: nu
 }
 
 /** 重ね位置の根拠の種類（parser/floorAlignEvidence.ts が確かめる）と、お知らせ・画面に出す呼び名 */
-export type AlignEvidenceKind = 'sheet' | 'area' | 'stairs' | 'arrive' | 'labels' | 'gridline' | 'roof' | 'void' | 'walls' | 'overhang';
+export type AlignEvidenceKind = 'sheet' | 'area' | 'stairs' | 'arrive' | 'labels' | 'gridline' | 'roof' | 'void' | 'walls' | 'overhang' | 'climb';
 export const ALIGN_EVIDENCE_LABEL: Record<AlignEvidenceKind, string> = {
   sheet: '用紙の上の図の並び',
   area: '面積表の建築面積',
@@ -77,6 +77,7 @@ export const ALIGN_EVIDENCE_LABEL: Record<AlignEvidenceKind, string> = {
   void: '吹抜の下の部屋',
   walls: '壁の重なり',
   overhang: '外形のはみ出し',
+  climb: '階段の昇り口から降り口までの長さ',
 };
 /** 根拠の種類の並びを「面積表の建築面積・階段の重なり」の形に（無ければ「なし」） */
 export function alignEvidenceText(kinds: string[]): string {

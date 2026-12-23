@@ -64,6 +64,8 @@ import { stairSideRails } from './stairBands';
 import { readUKitchens } from './uKitchens';
 import { readLineSofas } from './lineSofas';
 import { readKitchenIslands } from './kitchenIslands';
+import { bendByUpperMouth, joinStraightRuns } from './straightRun';
+import { readFixtures } from './fixtureRead';
 import { readWetSymbols } from './wetSymbols';
 import { readChairDesks } from './chairDesks';
 import { northCandidates, pickNorth } from './north';
@@ -5515,6 +5517,15 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     rails.forEach((r, i) => outWalls.push({ id: `F${level}-WB${i + 1}`, a: r.a, b: r.b, thickness: r.thickness, exterior: false, topMm: 1100, drawn: 'thin' }));
     if (rails.length) warnings.push(`${level}階: 階段の脇の、木の色の帯で描かれた ${rails.length} か所を、手すり壁（高さ 1,100mm）として読みました。天井までの壁のときは、3D の「窓・戸」の道具で壁をクリックして高さを直してください`);
   }
+  // 設備の点数の読み（部屋の名前・置かれ方・大きさ・形・文字の合計。描き方に頼らない）。parser/fixtureRead.ts
+  if (!plan.scan && !plan.loose) {
+    const fx = readFixtures(plan.segs, plan.arcs, rooms, plan.texts, mergedItems, level, inStair);
+    mergedItems = fx.items;
+    notes.push(...fx.notes);
+    for (const n of fx.notes) warnings.push(`${level}階 ${n.text}`);
+    if (g.__ctxTrace) g.__ctxTrace.push(...fx.trace.map((t) => `点数の読み ${t}`));
+  }
+  if ((globalThis as any).__DBG_FIX) (globalThis as any).__DBG_FIX.push(JSON.parse(JSON.stringify({ level, segs: plan.segs, arcs: plan.arcs, rooms, walls: outWalls, openings, stairs, texts: plan.texts, items: mergedItems, loose: !!plan.loose, scan: !!plan.scan })));
   if (!plan.scan && !plan.loose) {
     domaBeforeStairs(rooms, stairs, plan.texts, plan.segs);
   }
@@ -5853,7 +5864,16 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
         // 読み直しのほうが、描かれた壁を 1% 以上多く説明できるときだけ切り替える
         if (cov2.on > cov1.on + Math.max(2, cov1.n * 0.01)) {
           const g2 = clusterPlans(ww2, pageExt);
-          if (g2.length >= groups.length) {
+          // 1 つの階が、壁の読めない所で分かれて 2 つの図に数えられていることがある（読み直すと 1 つにつながって、図の数は減る）。
+          // 図の数ではなく、階らしい図（室名の数が、いちばん多い図の半分以上）の数が減らないことと、室名を取りこぼさないことで確かめる。
+          // 元の動きに戻す切り替え: globalThis.__NO_SOFT_REJOIN
+          const named = (gs: WWall[][]) => gs.map((g) => { const b = bboxOf(g.flatMap((w) => [w.a, w.b])); return roomLabelPts.filter((t) => t.x > b.minX && t.x < b.maxX && t.y > b.minY && t.y < b.maxY).length; });
+          const [n1, n2] = [named(groups), named(g2)];
+          const count = (a: number[]) => a.filter((n) => n > 0 && n >= Math.max(...n1) * 0.5).length;
+          const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+          const rejoined = !(globalThis as { __NO_SOFT_REJOIN?: boolean }).__NO_SOFT_REJOIN && count(n1) > 0 && count(n2) >= count(n1) && sum(n2) >= sum(n1);
+          (globalThis as { __softTrace?: string[] }).__softTrace?.push(`図 ${n1.join('/')} → ${n2.join('/')}`);
+          if (g2.length >= groups.length || rejoined) {
             ww = ww2;
             groups = g2;
             maskInfo = { style: !!det2.maskStyle, missed: det2.maskMissed ?? [] };
@@ -6606,6 +6626,8 @@ export function reconcileStairs(
   evidence: { flightsOf?: (st: Stair) => { flights: number; mixed: boolean } | undefined; marksOf?: (f: Floor) => { up: Vec2[] } | undefined } = {},
 ): void {
   joinShortLegStairs(floors, evidence.marksOf ?? ((f) => floorStairMarks.get(f)), warnings);
+  joinStraightRuns(floors, warnings);
+  bendByUpperMouth(floors, warnings);
   if (!(globalThis as { __NO_CORNER_STAIR_JOIN?: boolean }).__NO_CORNER_STAIR_JOIN) joinCornerStairs(floors, warnings);
   if (!(globalThis as { __NO_UTURN_RECONCILE?: boolean }).__NO_UTURN_RECONCILE) {
     widenLowerToUTurn(floors, warnings, evidence.flightsOf);

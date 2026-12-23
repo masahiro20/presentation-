@@ -408,10 +408,29 @@ const sweep3dTool = async () => {
   // 3D の最初の描画が重い間はクリックが通らないことがあるので、構図が出て落ち着くまで待つ
   await page.waitForFunction(() => !!window.__viewer && document.querySelectorAll('.shot-card').length > 0, null, { timeout: 60000 }).catch(() => {});
   await page.waitForTimeout(3000);
+  // 大きな家では、構図が出たあとも素材・小さな絵の用意で画面が十数秒固まる。応答が 3 回続けて 300ms 未満になるまで待ってから押す（最長 90 秒）
+  const settle0 = Date.now();
+  let worst = 0;
+  for (let calm = 0; calm < 3 && Date.now() - settle0 < 90000; ) {
+    const t = Date.now();
+    await page.evaluate(() => 1);
+    const ms = Date.now() - t;
+    worst = Math.max(worst, ms);
+    calm = ms < 300 ? calm + 1 : 0;
+    await page.waitForTimeout(300);
+  }
+  const waited = `押す前に ${Math.round((Date.now() - settle0) / 1000)} 秒待ち、応答は最長 ${(worst / 1000).toFixed(1)} 秒`;
   try {
     await nav.click({ timeout: 20000 });
+    console.log(`[${cur}] ${waited}`);
   } catch (e) {
-    log.push({ step: cur, kind: 'check', msg: `窓・戸の道具を開けなかった: ${String(e.message).split('\n')[0].slice(0, 100)}` });
+    // 固まっているだけか、別の要素が重なっているかを分ける
+    const top = await nav.first().evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      const t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return el.contains(t) ? 'ボタン自身' : t ? `${t.tagName}.${t.className}` : '無し';
+    }).catch(() => '不明');
+    log.push({ step: cur, kind: 'check', msg: `窓・戸の道具を開けなかった（最前面 = ${top}、${waited}）: ${String(e.message).split('\n')[0].slice(0, 100)}` });
     return;
   }
   await page.waitForTimeout(500);

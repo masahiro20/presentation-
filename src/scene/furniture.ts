@@ -10,7 +10,7 @@ import { isSpecialRoomName } from '../parser/labels';
 import { largestInnerRect, rectsMinus, type Rect } from '../core/rects';
 import { faultsOk, furnitureFaults, isElevatorRoom, itemFaults, FIT_SKIP, type FurnitureFault } from '../core/furnitureFit';
 import { MeshBuilder, topClip, type ClipPlane, type CushionShape, V } from './meshBuilder';
-import { MM } from './building';
+import { MM, stairVoidsFor } from './building';
 import { BUILDER_SPECS, effectiveOpening, type BuilderSpec } from '../styles/spec';
 
 export type Side = 'n' | 's' | 'e' | 'w';
@@ -218,6 +218,10 @@ interface ItemEnv {
   room?: Room;
   /** この階の開口（キッチンの背面のタイルを、窓・戸のある壁に張らない） */
   openings?: Floor['openings'];
+  /** 真上に上の階の床があるか（図面 mm。吹抜・階段の穴なら false。最上階は、いつも天井がある） */
+  floorAbove?: (x: number, y: number) => boolean;
+  /** 吊る照明の付く天井の高さ（この階の床から m）。真上が吹抜なら、吹抜の上の天井 */
+  hangY?: (x: number, y: number) => number;
 }
 
 /** 決まりを切る（点検・テスト用）: globalThis.__NO_<名前> = true */
@@ -478,7 +482,7 @@ export function buildFurniture(
     // 手で置き直した階は、その家具だけを置く（天井の照明は自動のまま）
     const override = model.furniture?.find((o) => o.level === f.level);
     floorBeds = (override?.items ?? f.planItems ?? []).filter((x) => x.kind === 'bed');
-    const env: ItemEnv = { mb, y: f.elevation * MM, ceilingY: f.ceilingHeight * MM, lights, walls: f.walls, floor: f, openings: f.openings };
+    const env: ItemEnv = { mb, y: f.elevation * MM, ceilingY: f.ceilingHeight * MM, lights, walls: f.walls, floor: f, openings: f.openings, floorAbove: floorAboveOf(model, f), hangY: hangYOf(model, f) };
     // 洗面台・洗濯機は、図面に描いてあればその分だけ。無ければ階に 1 組（洗面室・ランドリー・脱衣室のどれか 1 室ずつ）
     const wash = washRoomsOf(f, model);
     for (const room of f.rooms) {
@@ -981,6 +985,76 @@ function emitItemRaw(it: FurnitureItem, env: ItemEnv) {
   }
 }
 
+function floorAboveOf(model: BuildingModel, f: Floor): (x: number, y: number) => boolean {
+  const upper = model.floors[model.floors.indexOf(f) + 1];
+  let holes: ReturnType<typeof stairVoidsFor> | null = null;
+  return (x, y) => {
+    if (!upper) return true;
+    holes ??= stairVoidsFor(model, upper);
+    if (holes.some((h) => x > h.minX && x < h.maxX && y > h.minY && y < h.maxY)) return false;
+    return upper.rooms.some((r) => r.type !== 'void' && r.polygon.length >= 3 && pointInPolygon({ x, y }, r.polygon));
+  };
+}
+
+/**
+ * 吊る照明の付く天井の高さ。吹抜の下の食卓のペンダントが、床の無い所（この階の天井の高さ）で線が途切れて宙に浮いていたので、
+ * 吹抜の上の天井まで線を延ばす。globalThis.__NO_VOID_PENDANT = true で元の動き
+ */
+function hangYOf(model: BuildingModel, f: Floor): (x: number, y: number) => number {
+  return (x, y) => {
+    let top = f.ceilingHeight;
+    if (off('VOID_PENDANT')) return top * MM;
+    for (const u of model.floors.slice(model.floors.indexOf(f) + 1)) {
+      const r = u.rooms.find((q) => q.type === 'void' && q.polygon.length >= 3 && pointInPolygon({ x, y }, q.polygon));
+      if (!r) break;
+      top = u.elevation - f.elevation + (r.ceilingHeight ?? u.ceilingHeight);
+    }
+    return top * MM;
+  };
+}
+
+/** 室内の木の、指定の高さに対する葉の先の高さ（indoorTree の形から実測した最大） */
+const TREE_TOP = 1.16;
+
+/**
+ * 室内の木を、上の階の床に当てない: 以前は図面の指定の高さのまま四方へ枝を張り、階段の吹抜の脇の木が 2 階の廊下の床と手すりを突き抜けていた。
+ *  - 幹の真上に床がある: 葉の先が天井の 10cm 下に収まる高さまで下げる
+ *  - 幹の真上は吹抜・階段の穴: 高さはそのまま、床の側へ張り出す枝葉だけを穴の中へ寄せる（刈り込んだ形。階段の吹抜を上る木の見どころを残す）
+ * globalThis.__NO_TREE_FIT = true で元の動き
+ */
+function treeRoom(it: FurnitureItem, env: ItemEnv): { h: number; under?: (x: number, z: number) => boolean } {
+  const h = it.h!;
+  if (off('TREE_FIT') || !env.floorAbove || h * TREE_TOP <= env.ceilingY - 0.1) return { h };
+  const above = env.floorAbove;
+  if (above(it.x, it.y)) return { h: Math.min(h, (env.ceilingY - 0.1) / TREE_TOP) };
+  return { h, under: (x, z) => above(x / MM, z / MM) };
+}
+
+/**
+ * 壁ぎわの造作の棚の奥行（m）: 手前が階段の段に少し（15cm まで）掛かるときは、段の手前で止める（棚板が踏板を貫いていた）。
+ * globalThis.__NO_SHELF_STAIR_FIT = true で元の動き
+ */
+function fitDepthToStairs(it: FurnitureItem, env: ItemEnv, d: number): number {
+  if (off('SHELF_STAIR_FIT')) return d;
+  const r = it.rot / DEG;
+  const v = { x: -Math.sin(r), y: Math.cos(r) };
+  const half = (it.w ?? 1) * 500 - 20;
+  let out = d;
+  for (const st of env.floor?.stairs ?? []) {
+    const inside = (u: number, t: number) => {
+      const x = it.x + Math.cos(r) * u + v.x * t;
+      const y = it.y + Math.sin(r) * u + v.y * t;
+      return x > st.minX && x < st.maxX && y > st.minY && y < st.maxY;
+    };
+    const us = [-half, -half / 2, 0, half / 2, half];
+    if (!us.some((u) => inside(u, d * 1000)) || us.some((u) => inside(u, d * 1000 - 150))) continue;
+    let t = d * 1000;
+    while (t > 100 && us.some((u) => inside(u, t))) t -= 5;
+    out = Math.min(out, (t - 15) / 1000);
+  }
+  return out;
+}
+
 function emitItemBody(it: FurnitureItem, env: ItemEnv) {
   currentItems?.push(it);
   const r = it.rot / DEG;
@@ -1015,7 +1089,7 @@ function emitItemBody(it: FurnitureItem, env: ItemEnv) {
       hangerPipe(fr, it.w ?? 1.8);
       break;
     case 'dining':
-      diningSet(fr, 0, 0, env.lights, roomId, env.ceilingY, it.w, it.round);
+      diningSet(fr, 0, 0, env.lights, roomId, env.ceilingY, it.w, it.round, env.hangY);
       break;
     case 'sofa':
       sofa(fr, 0, 0, it.w ?? 2.1, it.shape === 'l' ? { side: it.legSide ?? 'right', depth: Math.max(1.2, it.leg ?? 1.6) } : undefined);
@@ -1037,7 +1111,8 @@ function emitItemBody(it: FurnitureItem, env: ItemEnv) {
       const under = (currentOcc ?? []).filter((o) => o.maxY > 0.3 && p.x > o.minX && p.x < o.maxX && p.z > o.minZ && p.z < o.maxZ);
       // 高さ 2m 以上の指定は、地植えの室内の木（階段の吹抜・階段ヌックのシンボルツリー）
       if ((it.h ?? 0) >= 2) {
-        indoorTree(fr, it.h!);
+        const tree = treeRoom(it, env);
+        indoorTree(fr, tree.h, tree.under);
         addProp();
         break;
       }
@@ -1071,7 +1146,7 @@ function emitItemBody(it: FurnitureItem, env: ItemEnv) {
       openShelf(fr, 0, 0, it.id);
       break;
     case 'builtin':
-      builtinFurniture(fr, it, env.ceilingY, it.variant === 'counter' && it.seats ? openEnds(it, env) : undefined);
+      builtinFurniture(fr, { ...it, d: fitDepthToStairs(it, env, it.d ?? BUILTIN_VARIANTS[it.variant ?? 'wallShelf'].d) }, env.ceilingY, it.variant === 'counter' && it.seats ? openEnds(it, env) : undefined);
       break;
     case 'lowTable':
       fr.box('f.wood', 0, -0.4, 1.2, 0.8, 0.3, 0.05);
@@ -1686,8 +1761,9 @@ export function plant(fr: Frame, u: number, v: number, scale = 1) {
 /**
  * 室内の木（地植えの株立ち。アオダモ・シマトネリコ風）: 床の丸い土（砂利）から細い幹が 3 本立ち、上で枝分かれして葉を付ける。
  * 高さ h (m)。階段の吹抜・階段ヌックに立つシンボルツリー（御社のご提案: 階段が木を囲んで回り、玄関からも見える）
+ * under(x, z)（m）= 真上に上の階の床がある所。そこへ張り出す枝葉は、幹の方へ寄せる
  */
-export function indoorTree(fr: Frame, h: number) {
+export function indoorTree(fr: Frame, h: number, under?: (x: number, z: number) => boolean) {
   const p = fr.point(0, 0, 0);
   if (currentPlan) currentPlan.push({ key: 'f.pot', shape: 'circle', cx: p.x, cz: p.z, w: 0, d: 0, ax: 1, az: 0, r: 0.42, top: 1, roomId: currentRoomId });
   // 植え枡: 床と面一の丸い土（φ700）と、細い鉄の縁
@@ -1702,14 +1778,28 @@ export function indoorTree(fr: Frame, h: number) {
     return d.clone().applyAxisAngle(ax, minA + rnd() * (maxA - minA)).lerp(up, 0.2).normalize();
   };
   const leafSize = Math.max(0.26, h * 0.085);
+  /** q のまわり pad が床の下に掛かるなら、掛からない所まで幹の方へ寄せる */
+  const confine = (q: THREE.Vector3, pad: number): THREE.Vector3 => {
+    if (!under) return q;
+    const hits = (x: number, z: number) => [0, 1, 2, 3, 4, 5, 6, 7].some((k) => under(x + Math.cos((k * Math.PI) / 4) * pad, z + Math.sin((k * Math.PI) / 4) * pad));
+    if (!hits(q.x, q.z)) return q;
+    // 縁に沿って並ぶように、まず x・z のどちらか片方だけを幹へ寄せてみる
+    for (const [kx, kz] of [[1, 0], [0, 1], [1, 1]])
+      for (let k = 0.1; k < 1.001; k += 0.1) {
+        const x = q.x + (p.x - q.x) * k * kx;
+        const z = q.z + (p.z - q.z) * k * kz;
+        if (!hits(x, z)) return new THREE.Vector3(x, q.y, z);
+      }
+    return new THREE.Vector3(p.x, q.y, p.z);
+  };
   const leaves = (a: THREE.Vector3, b: THREE.Vector3, n: number) => {
     for (let i = 0; i < n; i++) {
       const q = a.clone().lerp(b, 0.3 + 0.7 * rnd()).add(new THREE.Vector3((rnd() - 0.5) * 0.14, (rnd() - 0.5) * 0.1, (rnd() - 0.5) * 0.14));
-      fr.mb.card('l.leafSpray', q, leafSize * (0.75 + rnd() * 0.5), new THREE.Euler((rnd() - 0.5) * 1.5, rnd() * Math.PI * 2, (rnd() - 0.5) * 1.5));
+      fr.mb.card('l.leafSpray', confine(q, leafSize * 0.66), leafSize * (0.75 + rnd() * 0.5), new THREE.Euler((rnd() - 0.5) * 1.5, rnd() * Math.PI * 2, (rnd() - 0.5) * 1.5));
     }
   };
   const grow = (a: THREE.Vector3, dir: THREE.Vector3, len: number, r: number, level: number) => {
-    const b = a.clone().addScaledVector(dir, len);
+    const b = confine(a.clone().addScaledVector(dir, len), 0.05);
     fr.mb.tube('l.trunk', a, b, r, r * 0.72, 7);
     if (level >= 4) {
       leaves(a, b, 5);
@@ -1753,7 +1843,11 @@ function rug(fr: Frame, u: number, v: number, w: number, d: number) {
   fr.box('f.rug', u, v, w, d, 0.002, 0.012);
 }
 
-function diningSet(fr: Frame, u: number, v: number, lights: LightPoint[], roomId: string, ceilingY: number, width?: number, drawnRound?: boolean) {
+function diningSet(fr: Frame, u: number, v: number, lights: LightPoint[], roomId: string, ceilingY: number, width?: number, drawnRound?: boolean, hangY?: (x: number, y: number) => number) {
+  const hangAt = (du: number) => {
+    const q = fr.point(du, v, 0);
+    return hangY?.(q.x / MM, q.z / MM) ?? ceilingY;
+  };
   // v = テーブル中心までの距離。無垢の一枚板（厚 4cm）を 2 枚の板脚で受ける、設計事務所らしい端正なテーブル
   const tw = width ?? 1.8;
   const td = 0.9;
@@ -1836,7 +1930,7 @@ function diningSet(fr: Frame, u: number, v: number, lights: LightPoint[], roomId
     const us = tw >= 2.3 && !round && vocab.pendant !== 'paper' ? [-tw / 4, tw / 4] : [0];
     for (const du of us) {
       const y = vocab.pendant === 'paper' ? 1.62 : 1.5;
-      pendant(fr, u + du, v, y, ceilingY, vocab.pendant);
+      pendant(fr, u + du, v, y, hangAt(u + du), vocab.pendant);
       lights.push({ pos: fr.point(u + du, v, y - 0.12), kind: 'pendant', roomId });
     }
     return;
@@ -1849,9 +1943,9 @@ function diningSet(fr: Frame, u: number, v: number, lights: LightPoint[], roomId
     const mh = 0.62;
     const top = y + mh - 0.02;
     currentModels.push({ id: 'modern_ceiling_lamp_01', pos: fr.point(u + du, v, top), rotY: 0, height: mh, anchor: 'top' });
-    if (modelsAvailable && ceilingY > top + 0.02) fr.cyl('f.metal', u + du, v, 0.004, top, ceilingY - top, 8);
+    if (modelsAvailable && hangAt(u + du) > top + 0.02) fr.cyl('f.metal', u + du, v, 0.004, top, hangAt(u + du) - top, 8);
     if (!modelsAvailable) {
-      fr.box('f.metal', u + du, v - 0.004, 0.006, 0.006, y + 0.16, ceilingY - y - 0.16);
+      fr.box('f.metal', u + du, v - 0.004, 0.006, 0.006, y + 0.16, hangAt(u + du) - y - 0.16);
       fr.cyl('f.lampShade', u + du, v, 0.11, y, 0.16, 18);
       fr.sphere('f.lamp', u + du, v, y + 0.01, 0.045);
     }

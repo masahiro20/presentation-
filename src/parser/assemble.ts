@@ -60,6 +60,7 @@ import { readBasins, readDetailToilets, readWasherWords } from './basinSymbols';
 import { readTiltedStairs } from './tiltedStairs';
 import { freeSwingDoors, panelRunSliding } from './doorWidths';
 import { domaBeforeStairs, joinSplitHalls, studyWithChairs } from './roomJoins';
+import { RegionCut, regionCutOff } from './regionCut';
 import { stairSideRails } from './stairBands';
 import { readUKitchens } from './uKitchens';
 import { readLineSofas } from './lineSofas';
@@ -901,6 +902,8 @@ function splitMergedRegions(grid: Grid, plan: PlanData): boolean {
     .filter((o) => o.nm && classifyRoomName(o.nm) != null)
     .map((o) => ({ x: o.t.x, y: o.t.y, nm: o.nm!, type: classifyRoomName(o.nm!)!, tatami: undefined as number | undefined }));
   if (names.length < 2) return false;
+  // 候補の線ごとの塗り広げ（regionCut.ts）。同じ配列を使い回す
+  const cut = new RegionCut(grid.w, grid.h);
   // 室名のそばの帖数（「6帖」「40.1帖」）: 区切りの候補が複数あるとき、帖数に合う面積になる線を選ぶ
   for (const t of plan.texts) {
     const area = parseAreaLabel(t.str);
@@ -1065,6 +1068,9 @@ function splitMergedRegions(grid: Grid, plan: PlanData): boolean {
       const total = sizes[l] ?? 0;
       const A = distinct[0];
       for (const B of distinct.slice(1)) {
+        const [ax, ay] = grid.cellOf(A);
+        const [bx, by] = grid.cellOf(B);
+        cut.begin(labels, l, ay * grid.w + ax, by * grid.w + bx);
         // 収納・トイレ・個室が他の部屋と一続きになっているときは、1.5 間までの線も使う（普通の戸は 2m まで）
         const strict = mustSeparate(A.type, B.type);
         for (const pass of [0, 1] as const) {
@@ -1075,40 +1081,20 @@ function splitMergedRegions(grid: Grid, plan: PlanData): boolean {
             if (cd.maxPiece > (strict ? 2730 : 2000) || cd.L > 6000) continue;
           } else if (cd.L > 2000 && !strict) continue;
           const cells = cd.cells;
-          const blocked = new Set(cells);
-          const [ax, ay] = grid.cellOf(A);
-          const [bx, by] = grid.cellOf(B);
-          const start = ay * grid.w + ax;
-          const goal = by * grid.w + bx;
-          if (blocked.has(start) || blocked.has(goal)) continue;
-          const seen = new Uint8Array(labels.length);
-          const q = [start];
-          seen[start] = 1;
-          let reached = false;
-          let count = 0;
-          while (q.length) {
-            const i = q.pop()!;
-            count++;
-            if (i === goal) {
-              reached = true;
-              break;
-            }
-            const x = i % grid.w;
-            for (const j of [x > 0 ? i - 1 : -1, x < grid.w - 1 ? i + 1 : -1, i - grid.w, i + grid.w]) {
-              if (j < 0 || j >= labels.length || seen[j] || labels[j] !== l || blocked.has(j)) continue;
-              seen[j] = 1;
-              q.push(j);
-            }
-          }
-          if (reached) continue;
+          // 帖数の照合は点を足すだけなので、線の長さだけでもう今の候補に負けている線は、塗り広げるまでもない
+          const base = combo ? Math.round(cd.L / 300) * 300 * 10 : cd.L;
+          if (best && base >= best.score && !regionCutOff()) continue;
+          // A から塗り広げて B に届くなら、この線では分かれていない（線が室名の上に乗るときも使わない）
+          const count = cut.sideOf(cells);
+          if (count == null) continue;
           const area = (count * grid.res * grid.res) / 1e6;
           if (area < 0.6) continue;
           // 帖数との照合（延長線の組だけ）: A 側・B 側それぞれ、室名が 1 種類だけで帖数が分かるときは面積のずれを見る
           // （線の長さが同じ候補どうしの決め手。長さが違えば短い線が優先）
-          let score = combo ? Math.round(cd.L / 300) * 300 * 10 : cd.L;
+          let score = base;
           const sideA = ns.filter((n) => {
             const [x, y] = grid.cellOf(n);
-            return seen[y * grid.w + x] === 1;
+            return cut.inSide(y * grid.w + x);
           });
           const sideB = ns.filter((n) => !sideA.includes(n));
           const otherArea = ((total - count - cells.length) * grid.res * grid.res) / 1e6;

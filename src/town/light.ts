@@ -36,15 +36,15 @@ export function townLight(elev: number): TownLight {
   const up = Math.max(0, Math.min(1, elev / 0.1));
   /** 日の低さ 0（35°以上）..1（地平線） */
   const low = 1 - ease(0, 0.62, elev);
-  const sun = mix(4.5, 2.5, low) * up;
-  const sunColor: RGB = [1, mix(0.94, 0.74, low), mix(0.86, 0.48, low)];
+  const sun = mix(4.8, 3.1, low) * up;
+  const sunColor: RGB = [1, mix(0.97, 0.84, low), mix(0.93, 0.66, low)];
   const direct = sun * Math.max(s, 0.03) * lumRGB(sunColor);
   // 影 ÷ 日なた。実際の晴れの日は 0.12〜0.3。日なたが飛ばず影の中の物も見えるよう、昼は少し明るめに
-  const shade = mix(0.3, 0.33, low) + 0.7 * (1 - up);
+  const shade = mix(0.27, 0.32, low) + 0.7 * (1 - up);
   const amb = up > 0 ? (direct * Math.min(shade, 0.9)) / (1 - Math.min(shade, 0.9)) : 0;
   // __NO_townLight: 第 1 段階の動き（間接光が日の高さによらずほぼ一定）
   const a = (globalThis as { __NO_townLight?: boolean }).__NO_townLight ? 2 : Math.max(amb, 0.12);
-  const tint: RGB = [mix(0.98, 0.985, low), mix(0.995, 0.99, low), mix(1.08, 1.06, low)];
+  const tint: RGB = [mix(0.95, 0.94, low), mix(1, 0.995, low), mix(1.12, 1.13, low)];
   const k = a / lumRGB(tint);
   const ambient: RGB = [tint[0] * k, tint[1] * k, tint[2] * k];
   // 照り返し: 日の当たった地面の色。日が低いほど弱い
@@ -52,7 +52,7 @@ export function townLight(elev: number): TownLight {
   const bounce: RGB = [b * 1.08 * sunColor[0], b * 1.06 * mix(1, sunColor[1], 0.6), b * mix(1, sunColor[2], 0.6)];
   // 日なたの地面の明るさが、昼の 1 に対して日の入り前で 0.8 になるまで目を慣らす
   const lit = direct + a;
-  const exposure = Math.min(4.4, (3.6 * mix(1, 0.8, low)) / Math.max(0.25, lit));
+  const exposure = Math.min(5.6, (4.9 * mix(1, 0.86, low)) / Math.max(0.25, lit));
   return { sun, sunColor, ambient, bounce, shade: a / lit, exposure };
 }
 

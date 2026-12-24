@@ -502,7 +502,7 @@ export class StudyScene {
   setTownMode(t: ShadowRegion | null): void {
     if (!t && !this.town) return;
     this.town = t;
-    this.scene.fog = t ? new THREE.Fog('#c9d3dc', 140, 1700) : null;
+    this.scene.fog = t ? new THREE.Fog('#c9d3dc', 190, 900) : null;
     // 影の縁: 街並みでは建物の影の形をはっきり読ませる
     this.sun.shadow.radius = t ? 1.5 : 2.5;
     this.setSunDirection(this.sunDir, true);

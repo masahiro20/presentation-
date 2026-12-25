@@ -90,6 +90,8 @@ async function open(key) {
   await page.waitForFunction(() => window.__ready === true, null, { timeout: 180000 });
   await page.waitForFunction(() => window.shell.currentId === 'sim' && window.__studyScene, null, { timeout: 60000 }).catch(async () => { await page.evaluate(() => window.shell.go('sim')); });
   await page.waitForTimeout(1500);
+  // 見た目の確認が済むまで、想定の街並みは初めは出ていない（TOWN_READY）。撮るときは入れる
+  if (process.env.TOWN !== 'off') await page.evaluate(async () => (await import('/src/sunstudy/townLook.ts')).setTownShown(window.__studyScene, true));
   // 想定の街並みは周辺が出てから後で足す: 出来上がりを待つ
   await page.waitForFunction(() => !window.__studyScene.userData.townPending, null, { timeout: 120000 });
 }

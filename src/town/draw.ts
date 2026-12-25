@@ -796,7 +796,7 @@ export function* drawSteps(plan: TownPlan, input: TownInput): Generator<void, To
     im.computeBoundingSphere();
   };
   const canTex = typeof document !== 'undefined';
-  const leafTex = canTex ? leafCardTexture('#858f74', '#a7b092', 3, 0.11) : new THREE.Texture();
+  const leafTex = canTex ? leafCardTexture('#8f9c86', '#b3bca4', 3, 0.11) : new THREE.Texture();
   const leaf = leafMaterial(leafTex, '#ffffff');
   const tint = (s: number): P3 => {
     const k = 0.86 + ((s >>> 5) % 100) / 260;
@@ -893,7 +893,7 @@ export function* drawSteps(plan: TownPlan, input: TownInput): Generator<void, To
     const mb = new MeshBuilder();
     buildPlanCar(mb, new THREE.Vector3(), new THREE.Vector3(1, 0, 0));
     const { body, rest } = carGeometries(mb);
-    const tones: P3[] = [lin('#e9e9e6'), lin('#c9ccce'), lin('#2c2e31'), lin('#6f7377'), lin('#39424f'), lin('#e2dfd7'), lin('#713a37')];
+    const tones: P3[] = [lin('#e9e9e6'), lin('#c9ccce'), lin('#2c2e31'), lin('#6f7377'), lin('#39424f'), lin('#e2dfd7'), lin('#8a6a66')];
     const list = plan.street.cars.map((c) => ({ x: c.c.e, y: c.y, z: -c.c.n, sx: 0.94, sy: 1.06, sz: 0.92, ry: Math.atan2(c.dir.n, c.dir.e), up: c.up, c: tones[c.tone % 6] }));
     // 駐車場の車: 写真に写っていた区画にだけ置く（赤は写真で赤かった所だけ）
     const slope = (q: EN): EN => ({ e: (input.groundY(q.e - 1, q.n) - input.groundY(q.e + 1, q.n)) / 2, n: (input.groundY(q.e, q.n - 1) - input.groundY(q.e, q.n + 1)) / 2 });

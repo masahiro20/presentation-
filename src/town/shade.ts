@@ -18,13 +18,13 @@ vec3 tBump(vec3 pos, vec3 N, float h, float face){ vec3 sx=dFdx(pos), sy=dFdy(po
 
 /** 写真と建物の外の、遠くの家並みの印象（屋根の色のます目・道・緑）。近くで見る所ではない */
 const FAR = `
-vec3 farTown(vec2 p, vec3 base){ vec3 c=base*(0.85+0.3*tNoise(p*0.012)); vec2 q=mat2(0.94,0.34,-0.34,0.94)*p; float fwq=max(fwidth(q.x),fwidth(q.y));
+vec3 farTown(vec2 p, vec3 base){ vec3 c=mix(vec3(dot(base,vec3(0.3,0.59,0.11))),vec3(0.36,0.385,0.40),0.7)*(0.94+0.12*tNoise(p*0.012)); vec2 q=mat2(0.94,0.34,-0.34,0.94)*p; float fwq=max(fwidth(q.x),fwidth(q.y));
         /* 家並みに見える大きさの、屋根の色のます目と、間の道・緑（遠目の印象だけ） */
         vec2 cell=floor(q/vec2(13.0,11.0)); vec2 f=fract(q/vec2(13.0,11.0)); float r=tHash(cell), r2=tHash(cell+17.0);
         float in1=smoothstep(0.1,0.16,f.x)*smoothstep(0.9,0.84,f.x)*smoothstep(0.12,0.18,f.y)*smoothstep(0.88,0.82,f.y)*step(0.18,r2)*step(0.12,fract(cell.y/4.0+0.01));
-        vec3 roof=mix(vec3(0.16,0.165,0.18),vec3(0.42,0.40,0.38),r*r); roof=mix(roof,vec3(0.27,0.18,0.15),step(0.94,r2)); roof*=f.y<0.5?1.15:0.8;
-        float ft=1.0-smoothstep(3.0,14.0,fwq); c=mix(c,roof,in1*ft*0.6); c=mix(c,mix(c,vec3(0.24,0.235,0.23),0.6),1.0-ft);
-        c=mix(c,vec3(0.07,0.10,0.045),0.75*smoothstep(0.56,0.7,tNoise(p*0.011+31.0)+0.15*(tNoise(p*0.2)-0.5)));  return c; }
+        vec3 roof=mix(vec3(0.27,0.285,0.31),vec3(0.52,0.53,0.54),r*r); roof=mix(roof,vec3(0.40,0.33,0.30),step(0.94,r2)); roof*=f.y<0.5?1.15:0.8;
+        float ft=1.0-smoothstep(3.0,14.0,fwq); c=mix(c,roof,in1*ft*0.32); c=mix(c,mix(c,vec3(0.36,0.38,0.395),0.6),1.0-ft);
+        c=mix(c,vec3(0.19,0.25,0.16),0.6*smoothstep(0.56,0.7,tNoise(p*0.011+31.0)+0.15*(tNoise(p*0.2)-0.5)));  return c; }
 `;
 
 interface Hooks {
@@ -95,14 +95,14 @@ export function roofMaterial(): THREE.MeshStandardMaterial {
   return patterned(
     { color: '#ffffff', vertexColors: true, roughness: 0.8 },
     {
-      key: 'town-roof-2',
+      key: 'town-roof-3',
       vPars: 'attribute vec2 aRoof; attribute vec2 aUv; varying vec2 vRoof; varying vec2 vTu;',
       vMain: 'vRoof=aRoof; vTu=aUv;',
       fPars: 'varying vec2 vRoof; varying vec2 vTu;',
       color: `
         float u=vTu.x, v=vTu.y; vec2 fw=fwidth(vTu)+1e-4; float aa=max(fw.x,fw.y); float st=vRoof.x, s=vRoof.y*53.0;
         float mid=1.0-smoothstep(0.05,0.17,aa); float near=1.0-smoothstep(0.02,0.08,aa);
-        vec3 c=diffuseColor.rgb; float big=tFbm(vec2(u*0.5+s,v*0.35)); c*=0.9+0.2*big;
+        vec3 c=diffuseColor.rgb; float big=tFbm(vec2(u*0.5+s,v*0.35)); c*=0.9+0.2*big; /* 計画の家を引き立てるため、まわりの屋根は色を少し抑えて明るめに */ c=mix(c,vec3(dot(c,vec3(0.3,0.59,0.11))),0.35); c=c*0.88+vec3(0.036,0.040,0.045);
         if(st<0.5){ float row=floor(v/0.235); float x=u/0.265; float cell=floor(x); float wv=0.5+0.5*cos((x-cell)*6.2832); float t=fract(v/0.235);
           float r=tHash(vec2(cell,row)+s); c*=mix(1.0,0.9+0.18*r,mid); c*=mix(1.0,(0.74+0.36*wv)*(0.8+0.28*smoothstep(0.0,0.22,t)),mid); tH=(wv*0.035+(1.0-t)*0.022)*mid; tRough=0.52; }
         else if(st<1.5){ float row=floor(v/0.182); float uu=u+tHash(vec2(row,s))*0.9; float cell=floor(uu/0.303); float t=fract(v/0.182);
@@ -152,12 +152,12 @@ export function glassMaterial(): THREE.MeshStandardMaterial {
   return patterned(
     { color: '#ffffff', vertexColors: true, roughness: 0.05, envMapIntensity: 2.8 },
     {
-      key: 'town-glass-2',
+      key: 'town-glass-3',
       vPars: 'attribute vec2 aUv; varying vec2 vTu;',
       vMain: 'vTu=aUv;',
       fPars: 'varying vec2 vTu;',
       color: `
-        vec3 c=diffuseColor.rgb; float cur=smoothstep(0.08,0.2,c.g); float fw=fwidth(vTu.x)+1e-4; float mid=1.0-smoothstep(0.02,0.08,fw);
+        vec3 c=diffuseColor.rgb; float cur=smoothstep(0.08,0.2,c.g); /* カーテンの無いガラスは、空の色をうっすら帯びる（黒い穴に見せない） */ c=mix(c,vec3(0.17,0.225,0.29),0.6*(1.0-cur)); float fw=fwidth(vTu.x)+1e-4; float mid=1.0-smoothstep(0.02,0.08,fw);
         /* カーテンのひだと、上ほど暗い室内 */
         float fold=0.5+0.5*sin(vTu.x*62.0+2.2*sin(vTu.x*9.0)); c*=mix(1.0,mix(0.88,0.72+0.36*fold,mid),cur); c*=mix(1.0,0.8,cur*smoothstep(0.6,2.0,vTu.y));
         diffuseColor.rgb=c;`,
@@ -188,7 +188,7 @@ export function groundMaterial(t: GroundTextures, far: THREE.Color): THREE.MeshS
   return patterned(
     { color: '#ffffff', roughness: 0.95 },
     {
-      key: 'town-ground-5',
+      key: 'town-ground-7',
       uniforms: {
         uField: { value: t.field },
         uGround: { value: t.ground },
@@ -222,7 +222,7 @@ export function groundMaterial(t: GroundTextures, far: THREE.Color): THREE.MeshS
         float stone=mix(0.5,tNoise(en*19.0)*0.5+tNoise(en*41.0)*0.5,mid); vec3 dirt=c*(0.72+0.22*speck+0.34*stone);
         float weed=smoothstep(0.60,0.74,tNoise(en*0.55+19.0)*0.7+tNoise(en*2.6)*0.3);
         float blade=mix(0.5,tNoise(vec2(en.x*57.0+en.y*21.0,en.y*63.0-en.x*17.0))*0.6+tNoise(en*22.0)*0.4,mid);
-        vec3 turf=mix(c,vec3(0.105,0.15,0.05),0.45)*(0.55+0.9*blade);
+        vec3 turf=mix(c,vec3(0.17,0.225,0.10),0.55)*(0.55+0.9*blade);
         c=mix(pave,mix(dirt,turf,weed*0.6),soil); c=mix(c,turf,grass);
         tH=(fine*0.004*(1.0-grass)+blade*0.03*grass+soil*tNoise(en*14.0)*0.01)*near;
         /* --- 仮の敷地: 静かな整地 --- */
@@ -231,7 +231,7 @@ export function groundMaterial(t: GroundTextures, far: THREE.Color): THREE.MeshS
         float rd=smoothstep(-ad,ad,d);
         if(rd>0.0){
           float lum=dot(base,vec3(0.3,0.59,0.11));
-          vec3 asp=mix(vec3(0.185,0.186,0.188),vec3(lum),0.34)*(0.92+0.17*big);
+          vec3 asp=mix(vec3(0.262,0.27,0.28),vec3(lum),0.2)*(0.92+0.17*big);
           float patchN=smoothstep(0.60,0.64,tNoise(en*0.17+11.0)); asp*=1.0-0.13*patchN;
           float crack=1.0-smoothstep(0.0,0.02+aa*0.6,abs(tFbm(en*0.62+2.0)-0.5)*0.42); asp*=1.0-0.09*crack*mid*(1.0-patchN);
           float gr=mix(0.5,tNoise(en*88.0)*0.55+tNoise(en*170.0)*0.45,near); asp*=0.8+0.4*gr; tH=mix(tH,gr*0.004*near,rd);
@@ -351,7 +351,7 @@ export function farGroundMaterial(color: THREE.Color): THREE.MeshStandardMateria
   return patterned(
     { color, roughness: 1 },
     {
-      key: 'town-far-4',
+      key: 'town-far-6',
       vPars: 'varying vec3 vGw;',
       vMain: 'vGw=(modelMatrix*vec4(transformed,1.0)).xyz;',
       fPars: `${FAR} varying vec3 vGw;`,

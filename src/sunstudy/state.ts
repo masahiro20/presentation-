@@ -72,7 +72,7 @@ export interface StudyState {
 }
 
 /** 想定の街並みを画面に出すか。局長の見た目の確認が済むまでは出さない（チェックも出さない）。出すときは true にするだけ */
-export const TOWN_READY = false;
+export const TOWN_READY = true;
 
 export const study: StudyState = {
   name: '〇〇様邸 日照検討',

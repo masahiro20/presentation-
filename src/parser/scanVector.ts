@@ -829,7 +829,8 @@ export function vectorizeScan(gray: Uint8Array, w: number, h: number, scale: num
     if (a < 0.5 * mm || (a < small && !(b <= 0.45 * mm && a >= b * 3))) for (const i of px) thin[i] = 0;
   });
   const allThin = thin.slice();
-  const lines = [...bars(thin, w, h, true, Math.round(0.9 * mm), Math.round(0.75 * mm), 2.5, 9 * mm), ...bars(thin, w, h, false, Math.round(0.9 * mm), Math.round(0.75 * mm), 2.5, 9 * mm)];
+  const lines: Bar[] = [...bars(thin, w, h, true, Math.round(0.9 * mm), Math.round(0.75 * mm), 2.5, 9 * mm), ...bars(thin, w, h, false, Math.round(0.9 * mm), Math.round(0.75 * mm), 2.5, 9 * mm)];
+  rejoin(lines, 0.35 * mm);
   const dashed = dashedBars(lines, mm);
   /** 線の太さ: 幅の画素数は 1 画素の差が大きすぎるので、線を横切る濃さの合計を、黒い線の幅に直す */
   const inkWidth = (b: Bar): number => {
@@ -848,12 +849,15 @@ export function vectorizeScan(gray: Uint8Array, w: number, h: number, scale: num
     v.sort((x, y) => x - y);
     return Math.max(0.5, v[N >> 1] / 235);
   };
+  const walls = thick.filter((b) => !loose.has(b));
   for (const b of lines) {
+    const wide = Math.ceil(b.d / 2) + 1;
+    const at = b.o;
+    b.o = ontoFace(b, walls, mm);
     const a = b.hor ? { x: b.t0, y: b.o } : { x: b.o, y: b.t0 };
     const c = b.hor ? { x: b.t1, y: b.o } : { x: b.o, y: b.t1 };
     out.segments.push({ a: pt(a), b: pt(c), width: inkWidth(b) / scale, dashed: dashed.has(b), source: 'stroke', color: INK });
-    const hw = Math.ceil(b.d / 2) + 1;
-    for (let o = Math.max(0, Math.floor(b.o) - hw); o <= Math.min((b.hor ? h : w) - 1, Math.floor(b.o) + hw); o++) for (let t = b.t0; t < b.t1; t++) thin[b.hor ? o * w + t : t * w + o] = 0;
+    for (let o = Math.max(0, Math.floor(at) - wide); o <= Math.min((b.hor ? h : w) - 1, Math.floor(at) + wide); o++) for (let t = b.t0; t < b.t1; t++) thin[b.hor ? o * w + t : t * w + o] = 0;
   }
   // --- 残り（斜めの線・弧）
   eachBlob(thin, w, h, (px, x0, y0, x1, y1) => {
@@ -935,6 +939,44 @@ export function vectorizeScan(gray: Uint8Array, w: number, h: number, scale: num
     }
   }
   return out;
+}
+
+/** 方眼の線・交わる線の所で切れた細い線を、1 本に戻す（切れたままだと、窓の枠の半分だけが壁の面の対に読める） */
+export function rejoin(lines: Bar[], maxGap: number): void {
+  lines.sort((a, b) => +a.hor - +b.hor || a.t0 - b.t0);
+  for (let i = 0; i < lines.length; i++) {
+    const a = lines[i];
+    for (let j = i + 1; j < lines.length; j++) {
+      const b = lines[j];
+      if (b.hor !== a.hor || b.t0 - a.t1 > maxGap) break;
+      if (Math.abs(b.o - a.o) > 1 || b.t0 - a.t1 < -maxGap || b.t1 <= a.t1) continue;
+      const [p, q] = [a.t1 - a.t0, b.t1 - b.t0];
+      a.o = (a.o * p + b.o * q) / (p + q);
+      a.d = (a.d * p + b.d * q) / (p + q);
+      a.t1 = b.t1;
+      lines.splice(j, 1);
+      j = i;
+    }
+  }
+}
+
+/**
+ * 壁の切れ目に、壁の面の続きとして引かれた線（窓・戸の枠）は、壁の面にそろえる。
+ * 画像では線の太さの半分ほど壁の外へずれていて、「壁の帯の中を通る線」に数えられない
+ */
+export function ontoFace(line: Bar, walls: Bar[], mm: number): number {
+  let best: { gap: number; o: number } | null = null;
+  for (const w of walls) {
+    if (w.hor !== line.hor || w.d < 0.9 * mm) continue;
+    const gap = Math.max(w.t0 - line.t1, line.t0 - w.t1);
+    if (gap < -1.2 * mm || gap > 2 * mm) continue;
+    for (const s of [-1, 1]) {
+      const face = w.o + (s * w.d) / 2;
+      const out = (line.o - face) * s;
+      if (out > 0 && out <= 0.35 * mm && (!best || gap < best.gap)) best = { gap, o: face };
+    }
+  }
+  return best ? best.o : line.o;
 }
 
 /**

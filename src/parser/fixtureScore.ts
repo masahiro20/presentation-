@@ -82,7 +82,30 @@ export function scoreToilets(room: Room, segs: ShapeSeg[], arcs: ShapeArc[], tra
       }
     }
   }
-  out.sort((p, q) => q.score - p.score);if(process.env.FX&&prior>1)console.error('WC',room.name,room.area,out[0]);return out;
+  return out.sort((p, q) => q.score - p.score);
+}
+
+/**
+ * 画像から起こした線の浴槽: 輪郭は切れ切れで、まわりの洗い場の枠とも近い。向かい合う 2 つの丸みを両端とみなし、
+ * その四角の縁に沿う線だけを集めて 1 つの形にする
+ */
+function tubPairs(chains: ShapeSeg[][]): Shape[] {
+  const all = chains.map(shapeOf);
+  const round = all.filter((s) => s.curve >= 0.45 && Math.max(s.maxX - s.minX, s.maxY - s.minY) >= 200).slice(0, 60);
+  const out: Shape[] = [];
+  for (let i = 0; i < round.length; i++)
+    for (let j = i + 1; j < round.length; j++) {
+      const [p, q] = [round[i], round[j]];
+      const b = { minX: Math.min(p.minX, q.minX), minY: Math.min(p.minY, q.minY), maxX: Math.max(p.maxX, q.maxX), maxY: Math.max(p.maxY, q.maxY) };
+      const [w, h] = [b.maxX - b.minX, b.maxY - b.minY];
+      const [L, S] = [Math.max(w, h), Math.min(w, h)];
+      if (L < 950 || L > 1800 || S < 450 || S > 1000) continue;
+      const on = (v: { x: number; y: number }) => v.x > b.minX - 40 && v.x < b.maxX + 40 && v.y > b.minY - 40 && v.y < b.maxY + 40 && Math.min(v.x - b.minX, b.maxX - v.x, v.y - b.minY, b.maxY - v.y) < 130;
+      const segs = [...new Set([...p.segs, ...q.segs, ...chains.flat().filter((g) => on(g.a) && on(g.b))])];
+      const s = shapeOf(segs);
+      if (Math.max(s.maxX - s.minX, s.maxY - s.minY) <= 1800) out.push(s);
+    }
+  return out;
 }
 
 const BATH_NAME = /UB|浴|バス|風呂|bath/i;
@@ -94,7 +117,7 @@ export function scoreBaths(room: Room, segs: ShapeSeg[], arcs: ShapeArc[], trace
     const poly = room.polygon.map(f.to);
     const ls = linesInRoom(room, segs, arcs, f, 45);
     const chains = chainsOf(ls);
-    const cl = [...chains.map(shapeOf), ...clusterShapes(chains, 4, 1750), ...(traced ? [15, 30, 60].flatMap((g) => clusterShapes(chains, g, 1750)) : [])];
+    const cl = [...chains.map(shapeOf), ...clusterShapes(chains, 4, 1750), ...(traced ? tubPairs(chains) : [])];
     for (const s of cl) {
       const w = s.maxX - s.minX;
       const h = s.maxY - s.minY;
@@ -394,6 +417,5 @@ export function guessWetRoom(room: Room, segs: ShapeSeg[], arcs: ShapeArc[]): 't
   const bath = area >= 1.8 && area <= 5 ? (scoreBaths(room, segs, arcs, true)[0]?.score ?? 0) : 0;
   if (Math.max(wc, bath) < 4.4) return null;
   // 浴槽の片側だけの丸みも便器の形に見えるので、浴室の広さがあれば浴槽を先に見る
-  if(process.env.FX)console.error('GW',room.area,wc,bath);
   return bath >= 4.4 || bath > wc ? 'bath' : 'toilet';
 }

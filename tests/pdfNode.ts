@@ -14,5 +14,6 @@ export async function parseSample(file: string) {
   return parseFloorPlanPdf(data, pdfjs as any, {
     cMapUrl: path.join(pdfjsDir, 'cmaps') + '/',
     standardFontDataUrl: path.join(pdfjsDir, 'standard_fonts') + '/',
+    ocrUrl: new URL('../public/ocr/', import.meta.url).href,
   });
 }

@@ -43,6 +43,7 @@ export async function parsePdfInBrowser(data: Uint8Array | { name: string; data:
     cMapUrl: `${base}pdfjs/cmaps/`,
     standardFontDataUrl: `${base}pdfjs/standard_fonts/`,
     wasmUrl: `${base}pdfjs/wasm/`,
+    ocrUrl: `${base}ocr/`,
     BinaryDataFactory: FallbackBinaryDataFactory,
   };
   return Array.isArray(data) ? parseFloorPlanPdfs(data, pdfjs as any, o) : parseFloorPlanPdf(data, pdfjs as any, o);

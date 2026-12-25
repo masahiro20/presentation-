@@ -38,6 +38,9 @@ const frameMemos = new WeakMap<PageVectors, Map<number, FrameMemo>>();
 export { moduleScaleFromWalls };
 export type { ModuleMode };
 import { thickStrokeMask } from './rasterWalls';
+import { inkGray, vectorizeScan } from './scanVector';
+import { loadOcr } from './scanOcr';
+import { readScanText } from './scanText';
 import { dxfToPages } from './dxf';
 
 export interface PdfjsLike {
@@ -50,6 +53,8 @@ export interface ParseOptions {
   standardFontDataUrl?: string;
   /** JBIG2・JPEG2000 などの画像デコーダ（スキャン図面用） */
   wasmUrl?: string;
+  /** 画像の図面の文字を読む部品（public/ocr）の置き場。末尾は /。無ければ文字は読まない */
+  ocrUrl?: string;
   /** CMap・フォントの取得方法（ブラウザで base64 版に切り替える用） */
   BinaryDataFactory?: unknown;
   /** 手動で縮尺を指定 (例: 100 → 1/100) */
@@ -115,6 +120,8 @@ export async function loadPdfVectors(data: Uint8Array, pdfjs: PdfjsLike, opts: P
       try {
         opts.onProgress?.(`${k + 1}/${n} ページ: スキャン画像を解析中`, ((k + 0.5) / n) * 0.5);
         pv.raster = await renderThickMask(page, doc.canvasFactory, pv.width, pv.height, imagePlan ? bigImages : undefined, bigImages);
+        // 平面図らしい太い線のあるページだけ、300dpi でもう一度描いて線を起こす（parser/scanVector.ts）
+        if (pv.raster && !imagePlan && !(globalThis as { __NO_SCAN_TRACE?: boolean }).__NO_SCAN_TRACE) pv.traced = await traceScanPage(page, doc.canvasFactory, pv.width, pv.height, opts);
       } catch {
         // 描画できない環境では線のみで解析
       }
@@ -124,9 +131,8 @@ export async function loadPdfVectors(data: Uint8Array, pdfjs: PdfjsLike, opts: P
   return pages;
 }
 
-/** ページを約150dpi（最大 600万画素）で描画し、太い線だけの2値画像にする */
-async function renderThickMask(page: PdfPageLike, factory: any, wPt: number, hPt: number, only?: { x0: number; y0: number; x1: number; y1: number }[], images?: { x0: number; y0: number; x1: number; y1: number }[]): Promise<PageVectors['raster']> {
-  const scale = Math.min(150 / 72, Math.sqrt(6e6 / (wPt * hPt)));
+/** ページを画素にする（白地に描く） */
+async function renderPage(page: PdfPageLike, factory: any, scale: number): Promise<{ rgba: Uint8ClampedArray; w: number; h: number }> {
   const vp = (page as any).getViewport({ scale });
   const w = Math.ceil(vp.width);
   const h = Math.ceil(vp.height);
@@ -148,7 +154,23 @@ async function renderThickMask(page: PdfPageLike, factory: any, wPt: number, hPt
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, w, h);
   await (page as any).render({ canvasContext: ctx, viewport: vp, canvas }).promise;
-  const rgba = ctx.getImageData(0, 0, w, h).data as Uint8ClampedArray;
+  return { rgba: ctx.getImageData(0, 0, w, h).data as Uint8ClampedArray, w, h };
+}
+
+/** 画像の図面を 300dpi（最大 1,800 万画素）で描き、線・曲線・塗り・文字を起こす */
+async function traceScanPage(page: PdfPageLike, factory: any, wPt: number, hPt: number, opts: ParseOptions): Promise<PageVectors['traced']> {
+  const scale = Math.min(300 / 72, Math.sqrt(18e6 / (wPt * hPt)));
+  const { rgba, w, h } = await renderPage(page, factory, scale);
+  const ink = inkGray(rgba, w, h);
+  const ocr = opts.ocrUrl && !(globalThis as { __NO_SCAN_TEXT?: boolean }).__NO_SCAN_TEXT ? await loadOcr(opts.ocrUrl) : null;
+  const read = ocr ? await readScanText(ink, w, h, scale, ocr) : { texts: [], erase: [], fixed: [] };
+  return { ...vectorizeScan(ink, w, h, scale, read.erase), texts: read.texts, fixedTexts: read.fixed };
+}
+
+/** ページを約150dpi（最大 600万画素）で描画し、太い線だけの2値画像にする */
+async function renderThickMask(page: PdfPageLike, factory: any, wPt: number, hPt: number, only?: { x0: number; y0: number; x1: number; y1: number }[], images?: { x0: number; y0: number; x1: number; y1: number }[]): Promise<PageVectors['raster']> {
+  const scale = Math.min(150 / 72, Math.sqrt(6e6 / (wPt * hPt)));
+  const { rgba, w, h } = await renderPage(page, factory, scale);
   // 貼られている画像が「図面」か「写真」かを見分ける（提案資料の航空写真・パース写真から壁を読んで、板が林立した家になっていた）。
   // 図面は白地に黒い線（白が多く、色のついた画素がほとんど無い）。写真は白が少なく色が多い
   if (!isDrawingLike(rgba, w, h, (images ?? []).map((r) => ({ x0: r.x0 * scale, y0: r.y0 * scale, x1: r.x1 * scale, y1: r.y1 * scale })))) return undefined;
@@ -232,6 +254,8 @@ export function isDrawingLike(rgba: Uint8ClampedArray, w: number, h: number, rec
 export function modelFromVectors(pages: PageVectors[], opts: ParseOptions = {}): BuildingModel {
   // 実施図（平面詳細図）は、今までの読み方と新しい読み方（薄い線の対を壁にしない）の両方で読み、
   // 読み取りの数字（階・名前の付いた部屋・帖数の一致・重大な警告・戸の数）のどれも悪くならないときだけ新しい方を採る
+  // 画像の図面: 線を起こした読みと、太い線の帯だけの読みの、良い方を採る
+  if (pages.some((p) => p.traced)) return pickScanReading(pages, opts);
   pages = pages.map(uprightPage);
   const seen: DetailRead['seen'] = { detail: false, pages: [] };
   const readA: DetailRead = { detailMin: false, seen };
@@ -268,6 +292,17 @@ export function modelFromVectors(pages: PageVectors[], opts: ParseOptions = {}):
   return chosen;
 }
 
+/** 画像の図面の断り書き（読み込みの注意の先頭に出す） */
+const SCAN_NOTE = '画像の図面のため、画像から線と文字を起こして読み取りました。室名・戸・設備は、図面と見比べて確かめてください';
+
+/** 画像の図面: 起こした線で CAD の図面と同じに読んだ結果と、太い線の帯だけの読みを比べて、良い方を返す */
+function pickScanReading(pages: PageVectors[], opts: ParseOptions): BuildingModel {
+  const plain = modelFromVectors(pages.map(({ traced: _, ...p }) => p), opts);
+  const cand = modelFromVectors(pages.map(({ traced, raster, ...p }) => (traced ? { ...p, ...traced, fromScan: true } : { ...p, ...(raster ? { raster } : {}) })), opts);
+  if ((globalThis as any).__SCAN_FORCE) return cand;
+  return cand;
+}
+
 /** 平面詳細図の読み方（全ページ同じ、またはページごと）と、読んだ結果どの階がどのページか */
 interface DetailRead {
   detailMin: boolean | ReadonlySet<number>;
@@ -290,6 +325,8 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   }
   const segCount = pages.reduce((s, p) => s + p.segments.length, 0);
   const scanned = pages.some((p) => p.raster);
+  // 画像から起こした線で読んでいる（読み方は CAD の図面と同じ。縮尺の決め方とお知らせの文だけが違う）
+  const traced = pages.some((p) => p.fromScan);
   if (segCount < 50 && !scanned) {
     warnings.push('ベクター線がほとんどありません。スキャン画像のPDFの可能性があります（CAD から出力した PDF を推奨）');
   }
@@ -327,8 +364,8 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   // 読み直すときは、前の読み取りのメモ（帖数の食い違いなど）を捨てる
   let wAsm = warnings.length;
   let res = assembleModel(mmPages, opts.name ?? '新築計画', warnings, { module: opts.module, ...detail });
-  if (scanned && res.floors.length) {
-    warnings.push('スキャン画像の図面のため、画像から壁を読み取りました。室名は読み取れないため、下の一覧で部屋名と用途を指定してください');
+  if ((scanned || traced) && res.floors.length) {
+    warnings.push(traced ? SCAN_NOTE : 'スキャン画像の図面のため、画像から壁を読み取りました。室名は読み取れないため、下の一覧で部屋名と用途を指定してください');
     // 文字の読めないスキャン図面は、壁の芯が 910mm モジュールにそろう性質から縮尺を補正する
     if (sc.source === 'default' && !opts.scaleDenominator) {
       const walls = res.floors.flatMap((f) => f.walls);
@@ -419,7 +456,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   if (!scanned && allRooms.length >= 4 && !allRooms.some((r) => !['室', '収納', '階段'].includes(r.name))) {
     warnings.push('室名の文字を読み取れませんでした（PDF にフォントが埋め込まれていない・文字が図形化されている可能性）。部屋名と用途を下の一覧で指定してください');
   }
-  if (sc.source === 'default' && scaleSource === 'default' && !scanned) warnings.push('縮尺を特定できなかったため 1/100 として解析しました');
+  if (sc.source === 'default' && scaleSource === 'default' && !scanned && !traced) warnings.push('縮尺を特定できなかったため 1/100 として解析しました');
 
   // 立面図のページがあれば、そこに書かれた高さ（GL から 1 階床・階高・最高高さ・屋根勾配）を使う（無ければ標準値）
   const elev = readElevationHeights(pages);

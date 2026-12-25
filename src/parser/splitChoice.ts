@@ -10,8 +10,11 @@ import type { Vec2 } from '../core/types';
 
 const off = () => (globalThis as { __NO_SPLIT_ALIGN?: boolean }).__NO_SPLIT_ALIGN === true;
 
-/** どの壁の続きでもない線に足す長さ（mm） */
-const LOOSE_PENALTY = 1500;
+/**
+ * どの壁の続きでもない線に足す長さ（mm）。長さがほぼ同じ候補どうしの決め手にとどめる。
+ * 1,500 にすると、壁の続きでない所にある本当の境（階段のわき・収納の口）まで後回しになり、初めて読む図面で部屋が合わなくなった
+ */
+const LOOSE_PENALTY = 300;
 /** 壁の続きと認める、線の先の壁の長さ（mm）。直角の壁の厚み（〜200mm）では足りない長さ */
 const RUN_MIN = 400;
 
@@ -27,27 +30,6 @@ export function wallRunBeyond(isWall: (x: number, y: number) => boolean, start: 
 
 export function loosePenalty(runMm: number): number {
   return off() || runMm >= RUN_MIN ? 0 : LOOSE_PENALTY;
-}
-
-type S = { a: Vec2; b: Vec2; dashed?: boolean };
-/** 図面の線が、床の板目・タイルの目地・棚板のように同じ長さで何本も並ぶ線の 1 本か（部屋の境ではない） */
-export function repeatedLine(s: S, segs: readonly S[]): boolean {
-  if (off()) return false;
-  const L = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
-  if (L < 1) return false;
-  const u = { x: (s.b.x - s.a.x) / L, y: (s.b.y - s.a.y) / L };
-  const offs: number[] = [];
-  for (const q of segs) {
-    if (q === s) continue;
-    const da = (q.a.x - s.a.x) * -u.y + (q.a.y - s.a.y) * u.x;
-    const db = (q.b.x - s.a.x) * -u.y + (q.b.y - s.a.y) * u.x;
-    if (Math.abs(da - db) > 25 || Math.abs(da) < 40 || Math.abs(da) > 700) continue;
-    const ta = (q.a.x - s.a.x) * u.x + (q.a.y - s.a.y) * u.y;
-    const tb = (q.b.x - s.a.x) * u.x + (q.b.y - s.a.y) * u.y;
-    if (Math.min(L, Math.max(ta, tb)) - Math.max(0, Math.min(ta, tb)) < L * 0.7) continue;
-    if (!offs.some((o) => Math.abs(o - da) < 30)) offs.push(da);
-  }
-  return offs.length >= 4;
 }
 
 /**
@@ -76,5 +58,3 @@ export function markCut(m: { a: Vec2; b: Vec2 }, isWall: (p: Vec2) => boolean, r
   const W = Math.hypot(b.x - a.x, b.y - a.y);
   return W >= 500 && W <= 1900 ? { a, b } : null;
 }
-
-export { LOOSE_PENALTY };

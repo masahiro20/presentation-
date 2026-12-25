@@ -19,7 +19,7 @@ import { addFramedPanes, findFramedPanes } from './framedPanes';
 import { splitWallsByExposure } from './exposureSplit';
 import { bandsAtMarks } from './markBands';
 import { areDiagonalsOf, crossInWalls, innerCross, dashDiagonals } from './dashDiagonals';
-import { LOOSE_PENALTY, loosePenalty, markCut, repeatedLine, wallRunBeyond } from './splitChoice';
+import { loosePenalty, markCut, wallRunBeyond } from './splitChoice';
 import { futurePartitions } from './futurePartition';
 import { detectPassMarks, markedSpan, marksCrossing, soleMarkAt, type PassMark } from './passMarks';
 import { restBeyondClosetFront } from './closetFront';
@@ -1051,7 +1051,7 @@ function splitMergedRegions(grid: Grid, plan: PlanData, marks: readonly PassMark
         cells: lineCells(grid, sg.a, sg.b),
         L: Math.hypot(sg.b.x - sg.a.x, sg.b.y - sg.a.y),
         maxPiece: Math.hypot(sg.b.x - sg.a.x, sg.b.y - sg.a.y),
-        pen: repeatedLine(sg, plan.segs) ? LOOSE_PENALTY : 0,
+        pen: 0,
       }));
       // 将来の間仕切り（壁の厚みの 2 本の破線。futurePartition.ts）: 個室どうしの間なら、2m より長くても区切りに使う
       const future = new Set<number[]>();

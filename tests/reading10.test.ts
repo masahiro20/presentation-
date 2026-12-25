@@ -9,7 +9,7 @@ import { classifyRoomName } from '../src/parser/labels';
 import { openGarageFronts } from '../src/parser/openGarage';
 import type { RawText } from '../src/parser/pdfExtract';
 import { findPostGlass } from '../src/parser/postGlass';
-import { loosePenalty, markCut, repeatedLine } from '../src/parser/splitChoice';
+import { loosePenalty, markCut } from '../src/parser/splitChoice';
 import { dropOverprint, mergeTwoLineNames } from '../src/parser/textMerge';
 import type { Seg } from '../src/parser/walls';
 
@@ -45,15 +45,11 @@ const areaOf = (f: Floor, re: RegExp) => f.rooms.filter((r) => re.test(r.name)).
 const FRAME = (w: number, h: number): W[] => [[0, 0, w, 0], [0, h, w, h], [0, 0, 0, h], [w, 0, w, h]];
 
 describe('区切り線の選び方', () => {
-  it('どの壁の続きでもない線は後回し。目地・板目の 1 本は使わない', () => {
-    expect(loosePenalty(120)).toBeGreaterThan(1000);
+  it('どの壁の続きでもない線は後回し', () => {
+    expect(loosePenalty(120)).toBeGreaterThan(0);
     expect(loosePenalty(900)).toBe(0);
-    const boards = Array.from({ length: 6 }, (_, i) => ln(0, i * 150, 1800, i * 150));
-    expect(repeatedLine(boards[2], boards)).toBe(true);
-    expect(repeatedLine(boards[2], [boards[2], ln(0, 900, 1800, 900)])).toBe(false);
     no('SPLIT_ALIGN');
     expect(loosePenalty(120)).toBe(0);
-    expect(repeatedLine(boards[2], boards)).toBe(false);
   });
   it('通り口の印の真ん中を横切る線を、両側の壁まで延ばす', () => {
     const wall = (p: Vec2) => p.y < 0 || p.y > 900;

@@ -20,6 +20,8 @@ import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { makeSkyTexture } from '../scene/sky';
 import { ORBIT_RULES, OrbitGuide, centerOn, fitView, scopeFor, type OrbitScope } from '../scene/orbitRules';
 import { PivotMark } from '../scene/pivotMark';
+import { skyIrradiance, splitAmbient, townLight, type RGB } from '../town/light';
+import { fitShadowBox, type ShadowRegion } from './shadowFit';
 
 export interface CameraView {
   pos: THREE.Vector3;
@@ -60,6 +62,8 @@ export class StudyScene {
     terrain: new THREE.Group(),
     neighbors: new THREE.Group(),
     building: new THREE.Group(),
+    /** 想定の街並み（見た目だけ。解析は読まない） */
+    town: new THREE.Group(),
     site: new THREE.Group(),
     sunpath: new THREE.Group(),
     overlay: new THREE.Group(),
@@ -187,6 +191,7 @@ export class StudyScene {
     this.groups.terrain.name = 'terrain';
     this.groups.neighbors.name = 'neighbors';
     this.groups.building.name = 'building';
+    this.groups.town.name = 'town';
     this.groups.site.name = 'site';
     this.groups.sunpath.name = 'sunpath';
     this.groups.overlay.name = 'overlay';
@@ -471,13 +476,36 @@ export class StudyScene {
     const elev = Math.asin(Math.max(-1, Math.min(1, this.sunDir.y)));
     const k = Math.max(0, Math.min(1, elev / 0.12));
     const warm = 1 - Math.min(1, Math.max(0, elev / 0.6));
-    this.sun.color.setRGB(1, 0.93 - 0.25 * warm, 0.84 - 0.45 * warm);
-    this.sun.intensity = 5.5 * k;
-    this.sun.visible = k > 0.001;
-    this.hemi.intensity = 0.08 + 0.12 * Math.min(1, Math.max(0, elev * 3));
+    if (this.town) {
+      const L = townLight(elev);
+      this.sun.color.setRGB(...L.sunColor);
+      this.sun.intensity = L.sun;
+      this.sun.visible = L.sun > 0.001;
+    } else {
+      this.sun.color.setRGB(1, 0.93 - 0.25 * warm, 0.84 - 0.45 * warm);
+      this.sun.intensity = 5.5 * k;
+      this.sun.visible = k > 0.001;
+      this.hemi.intensity = 0.08 + 0.12 * Math.min(1, Math.max(0, elev * 3));
+      this.hemi.color.set('#dbe8ff');
+      this.hemi.groundColor.set('#6b6a5e');
+    }
     this.applyShadowFit();
     if (envUpdate) this.updateEnvironment();
+    else if (this.town) this.applyTownAmbient();
     this.invalidate();
+  }
+
+  /** 想定の街並みを出しているときの、影の範囲（null = 街並み無し。光も今までどおり）。計算には関わらない */
+  private town: ShadowRegion | null = null;
+  /** 今の空の絵が水平な面に当てる光（強さ 1 のとき） */
+  private skyE: RGB = [1, 1, 1];
+  setTownMode(t: ShadowRegion | null): void {
+    if (!t && !this.town) return;
+    this.town = t;
+    this.scene.fog = t ? new THREE.Fog('#c9d3dc', 190, 900) : null;
+    // 影の縁: 街並みでは建物の影の形をはっきり読ませる
+    this.sun.shadow.radius = t ? 1.5 : 2.5;
+    this.setSunDirection(this.sunDir, true);
   }
 
   /** 影の範囲を合わせる（中心と半径 m。建物中心 ± 45m 程度）。建物を動かしたら呼び直す */
@@ -495,6 +523,18 @@ export class StudyScene {
    * bias は深度 [0,1] 単位なので、far-near で割ってワールドで約 2cm に保つ。
    */
   private applyShadowFit() {
+    if (this.town) {
+      // 街並みを出しているときは、街の全体（遠くの家の影まで）。光から見た形に合わせるので、広げても縁は粗くならない
+      const b = fitShadowBox(this.sunDir, this.town);
+      const { left, right, top, bottom, near, far } = b;
+      Object.assign(this.sun.shadow.camera, { left, right, top, bottom, near, far });
+      this.sun.shadow.camera.updateProjectionMatrix();
+      this.sun.position.set(...b.position);
+      this.sun.target.position.set(...b.target);
+      this.sun.target.updateMatrixWorld();
+      this.sun.shadow.bias = -0.02 / (far - near);
+      return;
+    }
     const r = this.shadowRadius;
     const D = r * 2 + TERRAIN_RADIUS_M;
     const cam = this.sun.shadow.camera;
@@ -515,14 +555,46 @@ export class StudyScene {
   updateEnvironment(): void {
     if (this.contextLost) return;
     this.skyTex?.dispose();
-    this.skyTex = makeSkyTexture({ sunDir: this.sunDir, mode: 'day', sunDisk: false, width: 512 });
+    // 街並みを出しているときは、日の低さに合わせて朝・夕の空にする
+    const lowSun = this.town && this.sunDir.y < 0.46;
+    this.skyTex = makeSkyTexture({ sunDir: this.sunDir, mode: lowSun ? (this.sunDir.x > 0 ? 'morning' : 'evening') : 'day', sunDisk: false, width: 512 });
     this.envRT?.dispose();
     this.envRT = this.pmrem.fromEquirectangular(this.skyTex);
     this.scene.environment = this.envRT.texture;
     this.scene.background = this.skyTex;
-    this.scene.environmentIntensity = 0.6;
-    this.renderer.toneMappingExposure = 0.9;
+    if (this.town) {
+      const im = this.skyTex.image;
+      this.skyE = skyIrradiance(im.data as Float32Array, im.width as number, im.height as number);
+      this.applyTownAmbient();
+    } else {
+      this.scene.environmentIntensity = 0.6;
+      this.scene.backgroundIntensity = 1;
+      this.renderer.toneMappingExposure = 0.9;
+    }
+    if (this.scene.fog) {
+      // 霞の色は、地平線のすぐ上の空の平均（太陽の高さで変わる）
+      const d = this.skyTex.image.data as Float32Array;
+      const w = this.skyTex.image.width as number;
+      const row = Math.round((this.skyTex.image.height as number) * 0.515);
+      const c = [0, 0, 0];
+      for (let i = 0; i < w; i++) for (let j = 0; j < 3; j++) c[j] += (d[(row * w + i) * 4 + j] / w) * this.scene.backgroundIntensity;
+      this.scene.fog.color.setRGB(c[0], c[1], c[2], THREE.LinearSRGBColorSpace);
+    }
     this.dirty = true;
+  }
+
+  /** 街並みの間接光・露出: 影と日なたの差が決めた比になるように、空の絵と半球の光に分ける（src/town/light.ts） */
+  private applyTownAmbient() {
+    const L = townLight(Math.asin(Math.max(-1, Math.min(1, this.sunDir.y))));
+    const { env, hemi } = splitAmbient(L.ambient, this.skyE);
+    this.scene.environmentIntensity = env;
+    // 半球の光の強さは 1 に固定し、色に強さを持たせる
+    this.hemi.intensity = 1;
+    this.hemi.color.setRGB(...hemi);
+    this.hemi.groundColor.setRGB(...L.bounce);
+    this.renderer.toneMappingExposure = L.exposure;
+    // 背景の空は、露出を上げても飛ばない明るさに
+    this.scene.backgroundIntensity = 0.78 / L.exposure;
   }
 
   /** ポインタイベント → NDC */

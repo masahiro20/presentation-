@@ -11,6 +11,7 @@
  *  - sheet   同じ用紙に横（縦）に並べた各階の図は、通りの位置がそろえて置いてある
  *  - area    各階の外形を重ねた面積が、面積表の建築面積と合う
  *  - stairs  読めている階段の範囲が、上下で同じ所に重なる
+ *  - climb   下の階の直階段の昇り口から、上の階の直階段の降り口までが、住宅の階段の長さ（短すぎ・長すぎは昇れない）
  *  - arrive  下の階の昇り階段の真上は、上の階の床の中（外壁の外へ出ない）。上の階の降り階段の真下は、下の階の中
  *  - labels  上下に通る物の文字（階段・EV・PS・DS）が、上下の図で同じ位置にある
  *  - gridline 通り芯の記号（X1・Y3 など）が、上下の図で同じ通りにある
@@ -25,6 +26,7 @@ import type { Floor, Stair, Vec2 } from '../core/types';
 import { distPointSegment, insideLoops, pointInPolygon, polygonArea, type BBox } from '../core/geometry';
 import type { AlignEvidenceKind } from '../core/floorAlign';
 import { normalizeText } from './labels';
+import { climbable, climbLength } from './straightRun';
 
 export type { AlignEvidenceKind };
 
@@ -337,6 +339,22 @@ export function judgeFloorAlign(lower: AlignSide, upper: AlignSide, opts: AlignJ
     return false;
   };
 
+  // climb: 切断線で短い直階段どうしは、910 の格子のどの位置でも「小さいほうが相手の範囲に入る」ので、重なりだけでは決まらない。
+  // 昇り口（下の階）から降り口（上の階）までの踏面の枚数で確かめる。元の動きに戻す切り替え: globalThis.__NO_ALIGN_CLIMB
+  const climbPairs = (globalThis as { __NO_ALIGN_CLIMB?: boolean }).__NO_ALIGN_CLIMB ? [] : pairs.filter(([a, b]) => pairs.length === 1 && a.kind === 'straight' && b.kind === 'straight');
+  const climbOk = (d: Vec2): boolean | null => {
+    let seen = false;
+    for (const [a, b] of climbPairs) {
+      // 通りが合わない位置も「昇れない」（口が向かい合い、段の間隔が読めている組だけを見る）
+      const at = climbLength(a, b, { x: (a.minX + a.maxX - b.minX - b.maxX) / 2, y: (a.minY + a.maxY - b.minY - b.maxY) / 2 });
+      if (at == null) continue;
+      seen = true;
+      const t = climbLength(a, b, d);
+      if (t != null && climbable(t)) return true;
+    }
+    return seen ? false : null;
+  };
+
   // arrive: 下の階の昇り階段の真上は上の階の床の中。上の階の降り階段の真下は下の階の中（外階段は扱わない = 外形の中の階段だけ）
   const upStairs = lf.stairs.filter((s) => s.goesUp && rectInside(s, lf.outline) >= 0.9);
   const dnStairs = uf.stairs.filter((s) => !s.goesUp && rectInside(s, uf.outline) >= 0.9);
@@ -442,6 +460,7 @@ export function judgeFloorAlign(lower: AlignSide, upper: AlignSide, opts: AlignJ
     const areaErr = areaErrAt(d);
     put('area', areaErr == null ? null : areaErr <= AREA_TOL);
     put('stairs', stairsOk(d));
+    put('climb', climbOk(d), true);
     put('arrive', arriveOk(d), true);
     put('labels', labelsOk(d));
     put('gridline', gridlineOk(d));

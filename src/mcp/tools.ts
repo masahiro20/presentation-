@@ -193,6 +193,7 @@ export function summarizeModel(model: BuildingModel, modelId?: string) {
     scale: { denominator: model.report.scaleDenominator, source: model.report.scaleSource },
     wall_thicknesses_mm: model.report.wallThicknesses,
     site: model.site ? { roads: model.site.roads.map((r) => ({ side: r.side, width_mm: r.widthMm ?? null, source: r.source })), area_m2: model.site.areaM2 ?? null } : null,
+    ...(model.report.sheetNotes?.length ? { to_check: model.report.sheetNotes.map((n) => `${n.title}。${n.detail}`) } : {}),
     warnings: model.report.warnings,
     wood_check: issues.map((i) => ({ severity: i.severity, title: i.title })),
     // 成り立たない所を自動で直した一覧と、根拠が足りず直さなかった所（理由つき）。お客様には出さず、設計の確認に使う
@@ -266,7 +267,7 @@ export const TOOLS: ToolDef[] = [
         return fail('pdf_base64・pdf_url・dxf_text・project のどれかを指定してください');
       }
       const rooms = model.floors.reduce((s, f) => s + f.rooms.length, 0);
-      if (!model.floors.length || rooms === 0) return fail('平面図を認識できませんでした。CAD から出力したベクター形式の PDF（スキャン画像ではないもの）をお試しください。warnings: ' + model.report.warnings.join(' / '));
+      if (!model.floors.length || rooms === 0) return fail((model.report.sheetNotes?.map((n) => `${n.title}。${n.detail}`).join(' ') || '平面図を認識できませんでした。CAD から出した平面図の PDF を渡してください') + ' warnings: ' + model.report.warnings.join(' / '));
       const id = storeModel(ctx, model);
       const summary = summarizeModel(model, id);
       const out = bool(args.include_model, false) ? { ...summary, model } : summary;

@@ -1,6 +1,7 @@
 /**
  * 解析結果（壁片・開口・文字）から建物モデルを組み立てる
  */
+import { moreFloorTitles, oneSheetPerFloor } from './floorSheets';
 import { titleBlockKind, PAGE_KIND_LABEL } from './pageMap';
 import { ensureGarageShutters, fitShuttersToPosts, fitGarageShutterWalls, keepOneBasementGarageEntrance } from './garageShutter';
 import { applyDoorLeaves, hasCrossTick } from './doorLeaves';
@@ -65,6 +66,8 @@ import { stairSideRails } from './stairBands';
 import { readUKitchens } from './uKitchens';
 import { readLineSofas } from './lineSofas';
 import { readKitchenIslands } from './kitchenIslands';
+import { bendByUpperMouth, joinStraightRuns } from './straightRun';
+import { readFixtures } from './fixtureRead';
 import { readWetSymbols } from './wetSymbols';
 import { readChairDesks } from './chairDesks';
 import { northCandidates, pickNorth } from './north';
@@ -105,6 +108,10 @@ export interface PageMm {
   rasterMask?: BinaryImage;
   /** スキャン図面を縮小した色の画像（mm 座標）。着色した図面の部屋の色を読む */
   scanColor?: ScanColor;
+  /** 壁を骨組み（柱・間柱）から読んで塗りの帯に置き換えたページ（parser/framingWalls.ts） */
+  framed?: number[];
+  /** 何枚かの PDF を一度に入れたときの、元のファイルの名前 */
+  source?: string;
 }
 
 export function pageToMm(p: PageVectors, k: number): PageMm {
@@ -116,6 +123,7 @@ export function pageToMm(p: PageVectors, k: number): PageMm {
   const curves: Arc[] = p.curves.filter((c) => !c.dashed).map((c) => ({ p0: sc(c.p0), p1: sc(c.p1), p2: sc(c.p2), p3: sc(c.p3), width: c.width }));
   return {
     pageIndex: p.pageIndex,
+    ...(p.source ? { source: p.source } : {}),
     segs,
     // 折れ線から円弧（開き戸の軌跡）を復元して足す。
     // 以前は「ベジェ曲線が 8 本未満の図面だけ」だったが、ARCHITREND の提案図は戸の円弧を折れ線で、植栽・車・家具の記号をベジェで描く。
@@ -481,6 +489,72 @@ function clusterPlans(walls: WWall[], ext?: BBox, mergeGap = 600, minPart = 2500
 }
 
 /**
+ * 1 枚の紙に 2 つの階が並び、敷地の線・寸法線・通り芯が「壁」になって 1 つの図につながったものを、階ごとに分ける。
+ * 分ける所は、室名も、帯に平行な壁も無い 2m 以上の帯で、中に寸法の数字が並ぶ所（階と階の間の寸法の欄）。
+ * 両側にそれぞれ室名が 3 つ以上・別の階の見出しがあるときだけ。元の動きに戻す切り替え: globalThis.__NO_SPLIT_STACKED
+ */
+function splitStackedPlans(groups: WWall[][], texts: MmText[], ext: BBox): WWall[][] {
+  if ((globalThis as { __NO_SPLIT_STACKED?: boolean }).__NO_SPLIT_STACKED) return groups;
+  const names = texts.filter((t) => classifyRoomName(t.str) != null || parseAreaLabel(t.str) != null);
+  const dims = texts.filter((t) => /^\d{1,2},\d{3}$|^\d{3,5}$/.test(normalizeText(t.str)));
+  const titles = texts.flatMap((t) => {
+    const m = /^([1-5])階(平面|$)/.exec(normalizeText(t.str).replace(/\s/g, ''));
+    return m ? [{ x: t.x, y: t.y, n: Number(m[1]) }] : [];
+  });
+  const out: WWall[][] = [];
+  const todo = [...groups];
+  for (let guard = 0; todo.length && guard < 20; guard++) {
+    const g = todo.pop()!;
+    const b = bboxOf(g.flatMap((w) => [w.a, w.b]));
+    let done = false;
+    for (const ax of ['y', 'x'] as const) {
+      const other = ax === 'y' ? 'x' : 'y';
+      const lo = ax === 'y' ? b.minX : b.minY;
+      const hi = ax === 'y' ? b.maxX : b.maxY;
+      const inRange = (t: Vec2) => t[other] > lo && t[other] < hi;
+      const within = (t: Vec2) => t.x > b.minX && t.x < b.maxX && t.y > b.minY && t.y < b.maxY;
+      const nm = names.filter(within);
+      if (nm.length < 6) break;
+      // 帯に平行な壁（向きが軸に直角）の位置と、室名の位置
+      const par = g.filter((w) => Math.abs(w.u[ax]) < 0.3).map((w) => (w.a[ax] + w.b[ax]) / 2);
+      const at = [...par, ...nm.map((t) => t[ax])].sort((p, q) => p - q);
+      let best: [number, number] | null = null;
+      for (let i = 1; i < at.length; i++) {
+        const [p, q] = [at[i - 1], at[i]];
+        if (q - p < 2000 || (best && q - p <= best[1] - best[0])) continue;
+        const side = (f: (v: number) => boolean) => nm.filter((t) => f(t[ax])).length >= 3 && par.filter(f).length >= 3;
+        if (!side((v) => v <= p) || !side((v) => v >= q)) continue;
+        if (dims.filter((t) => inRange(t) && t[ax] > p && t[ax] < q).length < 3) continue;
+        const mid = (p + q) / 2;
+        // 見出しは図の下（または上）にあるので、帯の向こう側の 1 枚ぶんの範囲で見る
+        const near = titles.filter((t) => t[other] > lo - 1000 && t[other] < hi + 1000);
+        const A = new Set(near.filter((t) => t[ax] < mid + (q - p) / 2).map((t) => t.n));
+        const B = new Set(near.filter((t) => t[ax] > mid - (q - p) / 2).map((t) => t.n));
+        if (new Set([...A, ...B]).size < 2) continue;
+        best = [p, q];
+      }
+      if (!best) continue;
+      const [p, q] = [best[0] + 100, best[1] - 100];
+      const ws = [...g];
+      for (const w of g) {
+        const [s, e] = [w.a[ax], w.b[ax]];
+        if (Math.max(s, e) <= p || Math.min(s, e) >= q || Math.abs(w.u[ax]) < 0.3) continue;
+        const T = (v: number) => w.t0 + ((v - (w.u[ax] > 0 ? Math.min(s, e) : Math.max(s, e))) / w.u[ax]);
+        const [ta, tb] = [T(p), T(q)];
+        cutWallSpans(ws, w, [[Math.min(ta, tb), Math.max(ta, tb)]]);
+      }
+      const m = (p + q) / 2;
+      for (const part of [ws.filter((w) => (w.a[ax] + w.b[ax]) / 2 < m), ws.filter((w) => (w.a[ax] + w.b[ax]) / 2 >= m)]) todo.push(...clusterPlans(part, ext));
+      (globalThis as { __splitTrace?: string[] }).__splitTrace?.push(`${ax} ${Math.round(p)}〜${Math.round(q)}`);
+      done = true;
+      break;
+    }
+    if (!done) out.push(g);
+  }
+  return out;
+}
+
+/**
  * スキャン図面: どの壁にもつながらない短い壁（つながった塊の合計が 3m 未満）は、壁ではない太い線として捨てる。
  * 画像から太い線を壁として拾うので、図面の枠・面積表の罫線・太い文字・寸法の印・樹木の塊も「短い壁」になる。
  * 窓で途切れた壁は、同じ軸上の壁片と開口をつないだ 1 本の壁になっているので消えない。
@@ -513,6 +587,8 @@ export interface PlanData {
   detail?: boolean;
   bbox: BBox;
   floorHint: number | null;
+  /** 平面図の見出し以外で階を決めたとき、その根拠（parser/floorSheets.ts） */
+  floorBy?: 'title' | 'entrance' | 'file';
   /** 見出しが「ガレージ階」「車庫階」（地下とは書いていない）。1 階の見出しが別に無ければ、この図が 1 階 */
   garageFloorTitle?: boolean;
   walls: WWall[];
@@ -652,6 +728,8 @@ export function cleanRoomName(raw: string): string | null {
   // 建具の仕様（引き違い・透明・型板…）と家具・器具の名前（背面収納・手洗い器・カップボード…）は室名ではない
   if (/引き?違い?|片開き|両開き|片引き?|引込み?|折れ?戸|親子|^透明|型板|型ガラス|網入|LOW-?E|複層|アルミ|樹脂|障子|ふすま|襖|^FIX|床付け?|天付け?|^TW$|^APW|サーモス|^YKK|^LIXIL|クロス|見切|サッシ|ｻｯｼ|換気|框/i.test(n)) return null;
   if (/背面収納|カップボード|食器棚|^手洗い?器?$|洗面台|洗面化粧台|エアコン|^TV|テレビ|ソファ|ベッド|デスク|^机$|椅子|タンス|本棚|物干|ハンガー|下駄箱|靴箱|可動棚|枕棚|パイプ|洗濯機|乾燥機|便器|浴槽|給湯器|分電盤|換気扇|レンジ|コンロ|シンク|IH$/i.test(n)) return null;
+  // 平面詳細図・設備図の注記（張り方向・カーテンBOX・床下エアコン・玄関ドア・点検口・煙感知器…）。元の動きに戻す切り替え: globalThis.__NO_NOTE_WORDS
+  if (!(globalThis as { __NO_NOTE_WORDS?: boolean }).__NO_NOTE_WORDS && /方向$|BOX|全体に?$|ドア$|FD付?$|^床下(?!収納)|点検口|[給排]気口?$|感知器|警報器|^煙$|^AC$|^HP|薄壁|[垂タ]れ?壁|ﾀﾚ壁|腰壁|アウトセット|引き?戸$|手摺り?$|手すり$|金物$|立水栓|室外機|化粧台/i.test(n)) return null;
   return s0;
 }
 
@@ -5502,6 +5580,15 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     rails.forEach((r, i) => outWalls.push({ id: `F${level}-WB${i + 1}`, a: r.a, b: r.b, thickness: r.thickness, exterior: false, topMm: 1100, drawn: 'thin' }));
     if (rails.length) warnings.push(`${level}階: 階段の脇の、木の色の帯で描かれた ${rails.length} か所を、手すり壁（高さ 1,100mm）として読みました。天井までの壁のときは、3D の「窓・戸」の道具で壁をクリックして高さを直してください`);
   }
+  // 設備の点数の読み（部屋の名前・置かれ方・大きさ・形・文字の合計。描き方に頼らない）。parser/fixtureRead.ts
+  if (!plan.scan && !plan.loose) {
+    const fx = readFixtures(plan.segs, plan.arcs, rooms, plan.texts, mergedItems, level, inStair);
+    mergedItems = fx.items;
+    notes.push(...fx.notes);
+    for (const n of fx.notes) warnings.push(`${level}階 ${n.text}`);
+    if (g.__ctxTrace) g.__ctxTrace.push(...fx.trace.map((t) => `点数の読み ${t}`));
+  }
+  if ((globalThis as any).__DBG_FIX) (globalThis as any).__DBG_FIX.push(JSON.parse(JSON.stringify({ level, segs: plan.segs, arcs: plan.arcs, rooms, walls: outWalls, openings, stairs, texts: plan.texts, items: mergedItems, loose: !!plan.loose, scan: !!plan.scan })));
   if (!plan.scan && !plan.loose) {
     domaBeforeStairs(rooms, stairs, plan.texts, plan.segs);
   }
@@ -5727,10 +5814,27 @@ function nearestTitleIsElevation(bbox: BBox, texts: MmText[]): boolean {
 }
 
 export interface DetectPlansOptions {
-  /** 実施図（平面詳細図）で 90mm 未満の線の対を壁にしない（既定 true）。false で今までの読み方 */
-  detailMin?: boolean;
+  /** 実施図（平面詳細図）で 90mm 未満の線の対を壁にしない（既定 true）。false で今までの読み方。ページの番号の集まりなら、そのページだけ */
+  detailMin?: boolean | ReadonlySet<number>;
   /** 実施図のページがあったか（呼び出し側が読み方を比べるため） */
-  seen?: { detail: boolean };
+  seen?: { detail: boolean; pages?: number[] };
+}
+
+/**
+ * 平面詳細図は、室名をそろった大きさで書き、造作・下地の注記を小さく書く。注記にも室名の語が入る（「脱衣室全体に…」「玄関収納 L1600」）ので、
+ * 室名の大きさ（はっきりした室名の中央値）より 2 割以上小さい室名らしい文字は、室名の候補から外す。元の動きに戻す切り替え: globalThis.__NO_SMALL_NOTES
+ */
+export function dropSmallNotes(texts: MmText[]): MmText[] {
+  if ((globalThis as { __NO_SMALL_NOTES?: boolean }).__NO_SMALL_NOTES) return texts;
+  const nameOf = (t: MmText) => cleanRoomName(t.str);
+  const sizes = texts.filter((t) => { const n = nameOf(t); return n != null && n.length <= 6 && classifyRoomName(n) != null; }).map((t) => t.size).sort((a, b) => a - b);
+  if (sizes.length < 4) return texts;
+  const lim = sizes[sizes.length >> 1] * 0.8;
+  return texts.filter((t) => {
+    if (t.size >= lim || parseAreaLabel(t.str) != null || parseStairMark(t.str) != null) return true;
+    const n = nameOf(t);
+    return n == null || (classifyRoomName(n) == null && !looksLikeRoomName(n));
+  });
 }
 
 export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPlansOptions = {}): PlanData[] {
@@ -5767,9 +5871,12 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
     // ご契約後の実施図（平面詳細図 1/50）: 壁は「仕上げ・下地（約 50mm）・柱」の多重の線で描かれ、50mm の板の対まで壁と読むと
     // 壁が二重・三重になり、間に細い区画と偽の戸ができる（岡﨑様邸・中田様邸・大河内様邸・金田様邸）。この図面では 90mm 未満の対を壁にしない
     const detailPage = page.texts.some((t) => /平面詳細図|詳細平面図/.test(t.str.replace(/\s/g, '')));
-    if (detailPage && dopts.seen) dopts.seen.detail = true;
-    const detailPlan = detailPage && dopts.detailMin !== false && !(globalThis as { __NO_DETAIL_MIN?: boolean }).__NO_DETAIL_MIN;
-    const det0 = detectWalls(page.segs, page.arcs, { ...((globalThis as { __wallBands?: boolean }).__wallBands ? { bands: true } : {}), ...(detailPlan ? { minThickness: 90 } : {}) }, page.masks);
+    if (detailPage && dopts.seen) {
+      dopts.seen.detail = true;
+      dopts.seen.pages?.push(page.pageIndex);
+    }
+    const detailPlan = detailPage && (typeof dopts.detailMin === 'object' ? dopts.detailMin.has(page.pageIndex) : dopts.detailMin !== false) && !(globalThis as { __NO_DETAIL_MIN?: boolean }).__NO_DETAIL_MIN;
+    const det0 = detectWalls(page.segs, page.arcs, { ...((globalThis as { __wallBands?: boolean }).__wallBands ? { bands: true } : {}), ...(page.framed ? { fillWalls: page.framed } : detailPlan ? { minThickness: 90 } : {}) }, page.masks);
     let ww = makeWalls(det0);
     // 開口を白抜きで描く図面か（読めなかった白抜きの位置つき）。壁を読み直したら、その結果のものに替える
     let maskInfo: { style: boolean; missed: Vec2[] } = { style: !!det0.maskStyle, missed: det0.maskMissed ?? [] };
@@ -5832,7 +5939,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       const soft = softFillColors(page.colorFills, wallColors);
       const cov1 = wallStripCoverage(page.colorFills, wallColors, ww);
       if (soft.size && cov1.n >= 20 && cov1.on < cov1.n) {
-        const det2 = detectWalls(page.segs, page.arcs, { ...((globalThis as { __wallBands?: boolean }).__wallBands ? { bands: true } : {}), softFillColors: soft }, page.masks);
+        const det2 = detectWalls(page.segs, page.arcs, { ...((globalThis as { __wallBands?: boolean }).__wallBands ? { bands: true } : {}), ...(page.framed ? { fillWalls: page.framed } : {}), softFillColors: soft }, page.masks);
         const ww2 = makeWalls(det2);
         joinWalls(ww2);
         const cov2 = wallStripCoverage(page.colorFills, wallColors, ww2);
@@ -5840,7 +5947,16 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
         // 読み直しのほうが、描かれた壁を 1% 以上多く説明できるときだけ切り替える
         if (cov2.on > cov1.on + Math.max(2, cov1.n * 0.01)) {
           const g2 = clusterPlans(ww2, pageExt);
-          if (g2.length >= groups.length) {
+          // 1 つの階が、壁の読めない所で分かれて 2 つの図に数えられていることがある（読み直すと 1 つにつながって、図の数は減る）。
+          // 図の数ではなく、階らしい図（室名の数が、いちばん多い図の半分以上）の数が減らないことと、室名を取りこぼさないことで確かめる。
+          // 元の動きに戻す切り替え: globalThis.__NO_SOFT_REJOIN
+          const named = (gs: WWall[][]) => gs.map((g) => { const b = bboxOf(g.flatMap((w) => [w.a, w.b])); return roomLabelPts.filter((t) => t.x > b.minX && t.x < b.maxX && t.y > b.minY && t.y < b.maxY).length; });
+          const [n1, n2] = [named(groups), named(g2)];
+          const count = (a: number[]) => a.filter((n) => n > 0 && n >= Math.max(...n1) * 0.5).length;
+          const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+          const rejoined = !(globalThis as { __NO_SOFT_REJOIN?: boolean }).__NO_SOFT_REJOIN && count(n1) > 0 && count(n2) >= count(n1) && sum(n2) >= sum(n1);
+          (globalThis as { __softTrace?: string[] }).__softTrace?.push(`図 ${n1.join('/')} → ${n2.join('/')}`);
+          if (g2.length >= groups.length || rejoined) {
             ww = ww2;
             groups = g2;
             maskInfo = { style: !!det2.maskStyle, missed: det2.maskMissed ?? [] };
@@ -5862,6 +5978,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
         stripTrace.push(`p${page.pageIndex + 1} ${f.color}${softC.has(f.color) ? '(soft)' : ''} 幅 ${Math.round(fillWidth(f.poly))} 範囲 ${Math.round(bb.maxX - bb.minX)}×${Math.round(bb.maxY - bb.minY)} @${Math.round(bb.minX)},${Math.round(bb.minY)} 頂点 ${f.poly.length}`);
       }
     }
+    if (!scan) groups = splitStackedPlans(groups, page.texts, pageExt);
     if (!groups.length && !page.rasterMask) warnings.push(`${page.pageIndex + 1}ページ目: 平面図の壁を検出できませんでした`);
     if (!loose && !scan) pageWallsOf.set(page.pageIndex, ww);
     // 平面図でないもの（立面図・図面枠・表・カタログ）を除く
@@ -5879,12 +5996,15 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       if (bbox.maxX - bbox.minX > (ext.maxX - ext.minX) * 0.8 && bbox.maxY - bbox.minY > (ext.maxY - ext.minY) * 0.8) continue;
       // 室名・帖数が1つも無い（立面図・表など）
       const roomTexts = page.texts.filter((t) => t.x > bbox.minX && t.x < bbox.maxX && t.y > bbox.minY && t.y < bbox.maxY && isRoomText(t)).length;
-      if (pageHasRooms && roomTexts === 0) continue;
+      // 骨組み（柱・間柱）から壁を読んだページは、室名が無くても平面図（電灯・設備の図は室名を書かないことがある）。ページでいちばん大きい図だけ
+      const framedMain = !!page.framed && groups.every((q) => q.length <= g.length) && !boxes.some((b) => page.texts.some((t) => t.x > b.minX && t.x < b.maxX && t.y > b.minY && t.y < b.maxY && isRoomText(t)));
+      if (pageHasRooms && roomTexts === 0 && !framedMain) continue;
       // 平面図と立面図が同じページに並ぶ図面: 立面図の見出しが付く区画は読まない
       if (roomTexts === 0 && nearestTitleIsElevation(bbox, page.texts)) continue;
       const margin = 400;
       const inBox = (x: number, y: number, m: number) => x > bbox.minX - m && x < bbox.maxX + m && y > bbox.minY - m && y < bbox.maxY + m;
-      const texts = page.texts.filter((t) => inBox(t.x, t.y, margin));
+      const texts0 = page.texts.filter((t) => inBox(t.x, t.y, margin));
+      const texts = page.framed ? dropSmallNotes(texts0) : texts0;
       const segs = page.segs.filter((s) => inBox((s.a.x + s.b.x) / 2, (s.a.y + s.b.y) / 2, margin));
       const siteTexts = page.texts.filter((t) => inBox(t.x, t.y, 30000));
       const siteSegs = page.segs.filter((s) => inBox(s.a.x, s.a.y, 30000) || inBox(s.b.x, s.b.y, 30000));
@@ -5986,6 +6106,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
     }
   }
   assignFloorTitles(plans, pages);
+  moreFloorTitles(plans, pages);
   // 玄関のある図は 1 階（見出しが図面名欄にしか無く、別の図に 1 階が割り当たっていたら入れ替える）
   for (const page of pages) {
     const onPage = plans.filter((p) => p.pageIndex === page.pageIndex);
@@ -6593,6 +6714,8 @@ export function reconcileStairs(
   evidence: { flightsOf?: (st: Stair) => { flights: number; mixed: boolean } | undefined; marksOf?: (f: Floor) => { up: Vec2[] } | undefined } = {},
 ): void {
   joinShortLegStairs(floors, evidence.marksOf ?? ((f) => floorStairMarks.get(f)), warnings);
+  joinStraightRuns(floors, warnings);
+  bendByUpperMouth(floors, warnings);
   if (!(globalThis as { __NO_CORNER_STAIR_JOIN?: boolean }).__NO_CORNER_STAIR_JOIN) joinCornerStairs(floors, warnings);
   if (!(globalThis as { __NO_UTURN_RECONCILE?: boolean }).__NO_UTURN_RECONCILE) {
     widenLowerToUTurn(floors, warnings, evidence.flightsOf);
@@ -7943,11 +8066,11 @@ export interface AssembleOptions {
   /** 木造のモジュール: auto = 図面から判定（尺／メーター）, shaku = 910, meter = 1000, none = 寄せない */
   module?: ModuleMode;
   /** 実施図の壁の読み方（detectPlans へ渡す） */
-  detailMin?: boolean;
-  seen?: { detail: boolean };
+  detailMin?: boolean | ReadonlySet<number>;
+  seen?: { detail: boolean; pages?: number[] };
 }
 
-export function assembleModel(pages: PageMm[], name: string, warnings: string[], opts: AssembleOptions = {}): Omit<BuildingModel, 'report'> & { thicknesses: number[]; northDetected: boolean; areaTable: Record<number, number>; floorPages: Record<number, number>; maskLevels: number[]; alignChecks: FloorAlignCheck[]; planRoofs: PlanRoof[]; eaveRoofs: EaveReading | null } {
+export function assembleModel(pages: PageMm[], name: string, warnings: string[], opts: AssembleOptions = {}): Omit<BuildingModel, 'report'> & { thicknesses: number[]; northDetected: boolean; areaTable: Record<number, number>; floorPages: Record<number, number>; floorGuessed: number[]; sheetsDropped: { page: number; level: number; kept: number }[]; maskLevels: number[]; alignChecks: FloorAlignCheck[]; planRoofs: PlanRoof[]; eaveRoofs: EaveReading | null } {
   let plans = detectPlans(pages, warnings, { detailMin: opts.detailMin, seen: opts.seen });
   // 見出しの読めないスキャン図面が複数ページにある場合は、別案（打合せ用の比較案など）の可能性が高いので1ページ目だけを使う
   if (plans.length && plans.every((p) => p.scan && p.floorHint == null)) {
@@ -7957,6 +8080,10 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
       warnings.push(`スキャン図面が複数ページあり階を判別できないため、${first + 1}ページ目の図面だけを解析しました（他のページは別案の可能性があります）`);
     }
   }
+  // 同じ階の図が別のページにもあれば 1 枚だけ使う（parser/floorSheets.ts）
+  const sheets = oneSheetPerFloor(plans, pages);
+  plans = sheets.plans;
+  for (const d of sheets.dropped) warnings.push(`${d.plan.pageIndex + 1}ページ目: ${floorName(d.level)}の図が ${d.kept.pageIndex + 1} ページ目にもあるので読んでいません`);
   // 階の決定
   const hinted = plans.filter((p) => p.floorHint != null);
   const wallLen = (p: PlanData) => p.walls.reduce((s0, w) => s0 + Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y), 0);
@@ -8069,9 +8196,12 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   if (samePageUnhinted && floors.length > 1) {
     // 同じ敷地の上の離れた区画（車庫・離れ・物置）: 階段が無く、母屋より小さいものは「上の階」ではなく 1 階の一部
     const areaOf = (f: Floor) => f.rooms.reduce((s0, r) => s0 + r.area, 0);
+    const boxArea = (b: BBox) => (b.maxX - b.minX) * (b.maxY - b.minY);
     const base = floors[0];
     for (const f of floors.slice(1)) {
       if (f.stairs.length || areaOf(f) >= areaOf(base) * 0.6) continue;
+      // 画像の図面は部屋の壁が途切れて広さを数えられない。図の大きさが母屋の 4 割以上なら、上の階の図のまま（階は「見る所」で確かめてもらう）
+      if (!(globalThis as { __NO_SCAN_UPPER?: boolean }).__NO_SCAN_UPPER && planOf.get(f)?.scan && boxArea(planOf.get(f)!.bbox) >= boxArea(planOf.get(base)!.bbox) * 0.4) continue;
       base.walls.push(...f.walls);
       base.openings.push(...f.openings);
       base.rooms.push(...f.rooms);
@@ -8080,6 +8210,16 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
       floors.splice(floors.indexOf(f), 1);
       warnings.push('離れた区画（車庫・離れなど）を上の階ではなく 1 階の一部として読みました（修正画面で確認してください）');
     }
+    // 上の階として残した図は、用紙に並べて描かれたまま（1 階の何メートルも横）になっているので、下の階に重ねる
+    if (!(globalThis as { __NO_SCAN_UPPER?: boolean }).__NO_SCAN_UPPER)
+      for (let i = 1; i < floors.length; i++) {
+        const lo = planOf.get(floors[i - 1])!;
+        const up = planOf.get(floors[i])!;
+        translatePlan(up, alignOffset(lo, up));
+        const nf = buildFloor(up, floors[i].level, north, [], areaHint(floors[i].level), { singleStorey, marksDoors });
+        planOf.set(nf, up);
+        floors[i] = nf;
+      }
     // 落ちた区画（敷地の枠など）の分だけ階番号が飛んでいたら詰める
     let lv = 1;
     let e = 500;
@@ -8491,6 +8631,10 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   }
   // 階ごとの元のページ（読み込み結果の「PDF の中身」で、どのページを何階として読んだかを見せる）
   const floorPages: Record<number, number> = {};
+  // 見出しも玄関も無く、図の並び順で決めた階。1 階が分かっていて残りが 1 つだけなら、並び順でなくても決まるので数えない
+  const openPlans = floors.filter((f) => { const p = planOf.get(f); return p && p.floorHint == null; });
+  const entranceOnly = floors.length === 1 && floors[0].rooms.some((r) => r.type === 'entrance');
+  const floorGuessed = entranceOnly || (openPlans.length === 1 && floors.some((f) => f.level === 1 && planOf.get(f)?.floorHint === 1)) ? [] : openPlans.map((f) => f.level);
   for (const f of floors) {
     const pg = planOf.get(f)?.pageIndex;
     if (pg != null) floorPages[f.level] = pg;
@@ -8519,7 +8663,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   }, originShift, warnings);
   // 1 階の平面図に描かれた、外の土間・段・スロープと、建物から離れて立つ塀・門柱
   attachDrawnExterior(floors, (f) => planOf.get(f), site, originShift);
-  return { name, floors, northAngleDeg: north, site: site ?? undefined, module: moduleInfo, thicknesses: [...thicknesses].sort((a, b) => a - b), northDetected: northDeg != null, areaTable, floorPages, maskLevels, alignChecks, planRoofs, eaveRoofs };
+  return { name, floors, northAngleDeg: north, site: site ?? undefined, module: moduleInfo, thicknesses: [...thicknesses].sort((a, b) => a - b), northDetected: northDeg != null, areaTable, floorPages, floorGuessed, sheetsDropped: sheets.dropped.map((d) => ({ page: d.plan.pageIndex, level: d.level, kept: d.kept.pageIndex })), maskLevels, alignChecks, planRoofs, eaveRoofs };
 }
 
 export function translateFloor(f: Floor, dx: number, dy: number) {

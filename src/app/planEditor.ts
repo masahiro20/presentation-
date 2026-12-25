@@ -2400,7 +2400,13 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
         return;
       }
       const q = snap(p, null, true, e.altKey).p;
-      if (hasPostNear(f.posts, q, 60)) return;
+      // 柱は方眼に吸い付いて立つので、拡大していると、押した所が印の当たり判定から外れることがある。同じ所の柱があれば、足さずにそれを選ぶ
+      const near = f.posts?.find((x) => hasPostNear([x], q, 60));
+      if (near) {
+        postSel = near.id;
+        draw();
+        return;
+      }
       pushUndo();
       const kind: PostKind = postKind === 'toshi' && f.level !== 1 ? 'kuda' : postKind;
       const id = `F${f.level}-P${++seq}-${Math.round(q.x)}-${Math.round(q.y)}`;

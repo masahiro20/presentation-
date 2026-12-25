@@ -438,7 +438,7 @@ function interiorSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetIn
     ['フロアタイル', `${f2(ib.byCat.tile)} ㎡`, '洗面脱衣・トイレ・収納（土間の収納を除く）', ovNote(bo.overrides, 'floorTileArea', a.floorTileArea)],
     ['畳', `${ib.tatamiCount} 枚`, `畳の部屋 ${f2(ib.byCat.tatami)} ㎡ ÷ 1.62`, ovNote(bo.overrides, 'tatami1', a.tatami1, '枚')],
     ['内部ポーチ（玄関土間）', `${f2(ib.byCat.doma)} ㎡`, '玄関＋土間の収納', ovNote(bo.overrides, 'porchIn', a.porchIn)],
-    ['外部ポーチ（土間コン）', `${f2(a.porchOut)} ㎡`, ib.byCat.porch + ib.byCat.garage > 0 ? `ポーチ ${f2(ib.byCat.porch)} ＋ ガレージ土間 ${f2(ib.byCat.garage)}` : 'ポーチの区画が無いので標準 1,365×1,820', ovNote(bo.overrides, 'porchOut', a.porchOut)],
+    ['外部ポーチ（土間コン）', `${f2(a.porchOut)} ㎡`, ib.byCat.porch + ib.byCat.garage > 0 ? `ポーチ ${f2(ib.byCat.porch)}${a.rcGarage ? '（地下の車庫の床は RC の底盤）' : ` ＋ ガレージ土間 ${f2(ib.byCat.garage)}`}` : 'ポーチの区画が無いので標準 1,365×1,820', ovNote(bo.overrides, 'porchOut', a.porchOut)],
     ['建具（室内）', `${ib.doors} 箇所`, '片開き戸・引戸（玄関ドア・勝手口は除く）', ovNote(bo.overrides, 'doors', a.doors, '箇所')],
     ['トイレ', `${ib.toilets} ヵ所`, '便所の区画＋「洗面・トイレ」の区画', ovNote(bo.overrides, 'toilets', a.toilets, 'ヵ所')],
     ['階段', `${ib.stairs} ヵ所`, a.rcArea != null ? '地上の階数 − 1（地下の階段は RC の躯体で）' : '階数 − 1', ovNote(bo.overrides, 'stairs', a.stairs, 'ヵ所')],
@@ -450,7 +450,9 @@ function interiorSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetIn
   let notes = '';
   if (bo.notes?.length) {
     notes += `<text x="0" y="${(tbl.h + 600 + lg.h + 600).toFixed(0)}" font-size="240" font-weight="600" fill="#222">標準外・検討する項目（間取りから）</text>`;
-    bo.notes.slice(0, 10).forEach((n, i) => (notes += `<text x="0" y="${(tbl.h + 600 + lg.h + 600 + 380 * (i + 1)).toFixed(0)}" font-size="210" fill="#333">・${esc(n)}</text>`));
+    // 右の余白に収まる長さで切る（全文は画面の「検討するオプション」）
+    const cut = (t: string) => (t.length > 62 ? `${t.slice(0, 61)}…` : t);
+    bo.notes.slice(0, 10).forEach((n, i) => (notes += `<text x="0" y="${(tbl.h + 600 + lg.h + 600 + 380 * (i + 1)).toFixed(0)}" font-size="210" fill="#333">・${esc(cut(n))}</text>`));
   }
   const right = { svg: tbl.svg + lg.svg + notes, w: tbl.w, h: tbl.h + 600 + lg.h + (bo.notes?.length ? 600 + 380 * Math.min(10, bo.notes.length) + 200 : 0) };
   const title = '数量の根拠（床仕上げ・建具）';

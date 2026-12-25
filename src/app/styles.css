@@ -954,7 +954,7 @@ body.cinema .main { grid-template-columns: 1fr; }
 .area-row { display: grid; grid-template-columns: 1fr 76px 28px 18px; align-items: center; gap: 6px; font-size: 14px; }
 .area-row input { width: 100%; text-align: right; font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 .area-row input.changed { border-color: #b08a3a; background: #fff8e8; }
-.area-row .est-mark { margin-left: 5px; padding: 0 4px; font-size: 11px; color: #8a5a12; border: 1px solid #d9b26a; border-radius: 4px; }
+.area-row .est-mark { display: inline-block; white-space: nowrap; margin-left: 5px; padding: 0 4px; font-size: 11px; color: #8a5a12; border: 1px solid #d9b26a; border-radius: 4px; }
 .area-row .unit { color: var(--ink3); font-size: 13.5px; }
 .opt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; font-size: 14px; }
 .opt { display: flex; gap: 6px; align-items: center; }

@@ -12245,7 +12245,7 @@ var CATEGORIES = [
 			{
 				id: "found.rcShoreFee",
 				spec: "山留工事",
-				desc: "山留めの現場諸経費 8% ※予算組",
+				desc: "山留めの現場諸経費 ※予算組",
 				unit: "㎡",
 				cost: 2288,
 				qty: shoreArea,
@@ -12256,7 +12256,7 @@ var CATEGORIES = [
 			{
 				id: "found.rcDig",
 				spec: "掘削工事",
-				desc: "掘削・積込（現場諸経費 8% 込み） ※予算組・数量は推定",
+				desc: "掘削・積込 ※予算組・数量は推定",
 				unit: "㎥",
 				cost: 2160,
 				qty: digVolume,
@@ -12267,7 +12267,7 @@ var CATEGORIES = [
 			{
 				id: "found.rcBackfill",
 				spec: "掘削工事",
-				desc: "埋戻し・転圧（現場諸経費 8% 込み） ※予算組・数量は推定",
+				desc: "埋戻し・転圧 ※予算組・数量は推定",
 				unit: "㎥",
 				cost: 3240,
 				qty: backfillVolume,
@@ -12278,7 +12278,7 @@ var CATEGORIES = [
 			{
 				id: "found.rcDigSet",
 				spec: "掘削工事",
-				desc: "重機回送・敷鉄板・湧水対策・安全設備（現場諸経費 8% 込み） ※予算組",
+				desc: "重機回送・敷鉄板・湧水対策・安全設備 ※予算組",
 				unit: "式",
 				cost: 648e3,
 				when: isRc,

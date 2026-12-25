@@ -889,7 +889,9 @@ export function vectorizeScan(gray: Uint8Array, w: number, h: number, scale: num
       // 戸の弧は縦横から縦横まで。端は、枠や壁の線に重なって行き過ぎる・手前で止まるので、縦横の向きにそろえる
       const q = Math.PI / 2;
       const [a, b] = [Math.round(A.a0 / q) * q, Math.round((A.a0 + A.sweep) / q) * q];
-      if (Math.abs(b - a - q) < 0.01 && Math.abs(a - A.a0) < 0.3 && Math.abs(b - A.a0 - A.sweep) < 0.3) [A.a0, A.sweep] = [a, q];
+      const [da, db] = [Math.abs(a - A.a0), Math.abs(b - A.a0 - A.sweep)];
+      // 片端がぴったりなら、もう片端は接する線（壁の面・枠）の上へ大きく行き過ぎていてもよい
+      if (Math.abs(b - a - q) < 0.01 && Math.max(da, db) < (Math.min(da, db) < 0.1 ? 0.45 : 0.3)) [A.a0, A.sweep] = [a, q];
     }
     if (A && ((A.sweep >= 1.1 && A.sweep <= 2.1) || A.sweep > 5.6)) whole.push(A);
   }
@@ -956,7 +958,9 @@ export function closedSide(c: Circle, a0: number, sweep: number, bands: Bar[], m
     const cross = (t: number) => bands.some((b) => b.hor !== hor && Math.abs(b.o - t) <= b.d / 2 + near && b.t0 - near <= o && b.t1 + near >= o);
     const band = lo ?? hi ?? null;
     if (!band) return none;
-    return { s: (lo ? 1 : cross(t0) ? 0.8 : 0) + (hi ? 1 : cross(t1) ? 0.8 : 0), hor, t0, t1, band };
+    // 閉じた戸は壁の厚みの中、開いた板は壁の面の外に描かれる
+    const inside = Math.abs(o - band.o) < band.d / 2 - 0.05 * mm ? 0.1 : 0;
+    return { s: (lo ? 1 : cross(t0) ? 0.8 : 0) + (hi ? 1 : cross(t1) ? 0.8 : 0) + inside, hor, t0, t1, band };
   };
   const [p, q] = ends.map(score);
   const [best, other, tip] = p.s >= q.s ? [p, q, ends[1]] : [q, p, ends[0]];

@@ -146,7 +146,7 @@ export function unknownsOf(model: BuildingModel): UnknownItem[] {
   }
   const windows = floors.flatMap((f) => f.openings.filter((o) => o.kind === 'window'));
   if (windows.length) {
-    const read = windows.filter((o) => o.heightFrom === 'elevation' || o.heightFrom === '3d').length;
+    const read = windows.filter((o) => o.heightFrom === 'elevation' || o.heightFrom === '3d' || o.heightFrom === 'note').length;
     if (read < windows.length * 0.5)
       out.push({ key: 'windowHeights', label: '窓の腰高・高さ', value: `${windows.length - read} / ${windows.length} か所が推定`, basis: '部屋の種類と窓の幅から推定（腰窓 900 など）', confidence: 0.55, impact: 'mid', affects: '外観・内観の窓の見え方', howToFix: '立面図を足す、または 3D の「窓・戸」の道具で直す' });
   }

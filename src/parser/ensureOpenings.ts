@@ -243,7 +243,7 @@ export function ensureOpenings(walls: Wall[], openings: Opening[], rooms: Room[]
       // 外に面した区間に幅 700 以上の「窓」だけがある玄関: 玄関ドア（袖付き・親子）の記号を窓と読んだものなので玄関ドアにする（伊藤様邸）
       const outer = mine.map((s) => ({ s, o: other(s, e) })).filter(({ o }) => !o || o.type === 'porch' || o.type === 'carport');
       const misread = outer
-        .flatMap(({ s }) => openings.filter((op) => op.wallId === s.wall.id && op.kind === 'window' && op.t1 - op.t0 >= 700 && op.t1 > s.t0 + 50 && op.t0 < s.t1 - 50))
+        .flatMap(({ s }) => openings.filter((op) => op.wallId === s.wall.id && op.kind === 'window' && !(op.heightFrom === 'note' && op.sill > 300) && op.t1 - op.t0 >= 700 && op.t1 > s.t0 + 50 && op.t0 < s.t1 - 50))
         .sort((a, b) => b.t1 - b.t0 - (a.t1 - a.t0))[0];
       if (misread) {
         misread.kind = 'entrance';

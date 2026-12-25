@@ -1474,13 +1474,25 @@ function buildVoidWallDrop(mb: MeshBuilder, model: BuildingModel, f: Floor, w: W
   const holes = stairVoidsFor(model, f);
   const inHole = (x: number, y: number) => holes.some((r) => x > r.minX && x < r.maxX && y > r.minY && y < r.maxY);
   const inVoid = (x: number, y: number) => roomAt(f, x, y)?.type === 'void';
+  // 下から昇ってくる折り返し階段の中壁（往復の 2 列の間の、列に沿った壁）: 下の階の中壁と 1 枚の壁なので、床の厚みぶん下ろしてつなぐ
+  // （下ろさないと、階段の上に壁が浮いて見える）。切り替え: globalThis.__NO_STAIR_CORE_DROP
+  const core =
+    !(globalThis as { __NO_STAIR_CORE_DROP?: boolean }).__NO_STAIR_CORE_DROP &&
+    lower.stairs.some((s) => {
+      if (s.kind !== 'u' || !s.goesUp || s.tilt) return false;
+      const ew = s.entry === 'e' || s.entry === 'w';
+      if (Math.abs(ew ? ux : uy) < 0.99) return false;
+      const [lo, hi] = ew ? [s.minY, s.maxY] : [s.minX, s.maxX];
+      const c = ew ? (w.a.y + w.b.y) / 2 : (w.a.x + w.b.x) / 2;
+      return Math.abs(c - (lo + hi) / 2) < (hi - lo) * 0.15;
+    });
   const off = w.thickness / 2 + 30;
   // 両側とも穴で、少なくとも片側が吹抜（階段の途中を横切る壁を下ろすと、階段をふさぐ）
   const on = (s: number) => {
     const x = w.a.x + ux * s;
     const y = w.a.y + uy * s;
     const [px, py, qx, qy] = [x - uy * off, y + ux * off, x + uy * off, y - ux * off];
-    return inHole(px, py) && inHole(qx, qy) && (inVoid(px, py) || inVoid(qx, qy));
+    return inHole(px, py) && inHole(qx, qy) && (core || inVoid(px, py) || inVoid(qx, qy));
   };
   const n = Math.max(1, Math.ceil(L / 50));
   for (let k = 0, from = -1; k <= n; k++) {

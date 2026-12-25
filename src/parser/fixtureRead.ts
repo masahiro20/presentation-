@@ -7,7 +7,7 @@
  */
 import type { FurnitureItem, Room, Vec2 } from '../core/types';
 import { pointInPolygon, polygonArea } from '../core/geometry';
-import { findStoves, readKitchenParts, scoreBasins, scoreBaths, scoreToilets, scoreWashers, type Hit, type KitchenRead, type Strip } from './fixtureScore';
+import { findStoves, readKitchenParts, scoreBasins, scoreBaths, scoreToilets, scoreWashers, inOvalRow, type Hit, type KitchenRead, type Strip } from './fixtureScore';
 import { classifyRoomName } from './labels';
 import { withoutGlowRings, type ShapeArc, type ShapeSeg } from './fixtureShapes';
 
@@ -16,7 +16,7 @@ export interface FixtureResult {
   notes: { text: string; x: number; y: number; roomId?: string }[];
   trace: string[];
 }
-type G = { __NO_UNNAMED_WET?: boolean; __NO_KITCHEN_REPLACE?: boolean; __NO_UNNAMED_KITCHEN?: boolean; __NO_WASHER_TWIN?: boolean; __NO_HATCH_BOX?: boolean; __NO_BASIN_COUNTER?: boolean; __NO_SCORE_TOILET?: boolean; __NO_SCORE_BATH?: boolean; __NO_SCORE_WASHER?: boolean; __NO_SCORE_BASIN?: boolean; __NO_SCORE_KITCHEN?: boolean };
+type G = { __NO_OVAL_ROW?: boolean; __NO_UNNAMED_WET?: boolean; __NO_KITCHEN_REPLACE?: boolean; __NO_UNNAMED_KITCHEN?: boolean; __NO_WASHER_TWIN?: boolean; __NO_HATCH_BOX?: boolean; __NO_BASIN_COUNTER?: boolean; __NO_SCORE_TOILET?: boolean; __NO_SCORE_BATH?: boolean; __NO_SCORE_WASHER?: boolean; __NO_SCORE_BASIN?: boolean; __NO_SCORE_KITCHEN?: boolean };
 
 const rotOf = (inward: Vec2) => Math.round((((Math.atan2(-inward.x, inward.y) * 180) / Math.PI) % 360) + 360) % 360;
 const axes = (rot: number) => {
@@ -241,6 +241,8 @@ export function readFixtures(segs: ShapeSeg[], arcs0: ShapeArc[], rooms: Room[],
       // 床の高さの札（楕円の中の「+716」「FL±0」）は化粧台ではない
       if (counter && h.score < 6.9 && texts.some((t) => d2(t, h.c) < 200 && /^(FL)?[+±\-−]\s?\d{1,4}$|^CH[=:]?\d/i.test(t.str.normalize('NFKC').trim()))) continue;
       if ((h.score < (h.firm ? 6.9 : 5.9) && !counter) || h.along < (counter ? 330 : 380)) continue;
+      // 同じ楕円が 3 つ以上並ぶ置物はボウルではない
+      if (!g.__NO_OVAL_ROW && inOvalRow(h, segs, arcs)) continue;
       // 四角だけの物は、70cm 以上の台の中にあるときだけ
       if (!h.firm && !(h.top && h.top[1] - h.top[0] >= 750)) continue;
       const wet = (it: FurnitureItem) => (it.kind === 'washstand' || it.kind === 'washer' || it.kind === 'toilet' || it.kind === 'kitchen' || it.kind === 'fridge') && (near(h, centre(it, 550), 250) || (it.kind === 'washstand' && covers(it, h.c)));

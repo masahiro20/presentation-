@@ -235,4 +235,16 @@ describe('設備', () => {
     read(q, tub, [], [{ str: '1616', x: 860, y: 1300 }]);
     expect(q.type).toBe('other');
   });
+  it('同じ楕円が 3 つ並ぶ置物を洗面ボウルにしない。2 つ並びはボウル', () => {
+    const oval = (cx: number, cy: number, rx: number, ry: number) => {
+      const p = Array.from({ length: 33 }, (_, i) => P(cx + rx * Math.cos((i * Math.PI) / 16), cy + ry * Math.sin((i * Math.PI) / 16)));
+      return p.slice(1).map((q, i) => ({ p0: p[i], p1: p[i], p2: q, p3: q }));
+    };
+    const top = [ln(0, 600, 2600, 600)];
+    const n = (k: number) => readFixtures(top, [500, 1200, 1900].slice(0, k).flatMap((x) => oval(x, 290, 230, 170)), [room('ホール', 'hall', 2600, 1800)], [], [], 1, undefined, false).items.filter((i) => i.kind === 'washstand').length;
+    expect(n(2)).toBeGreaterThan(0);
+    expect(n(3)).toBe(0);
+    no('OVAL_ROW');
+    expect(n(3)).toBeGreaterThan(0);
+  });
 });

@@ -58,6 +58,22 @@ describe('床の小口と天井の懐', () => {
   });
 });
 
+describe('折り返し階段の中壁', () => {
+  it('上の階の中壁を、下の階の天井の高さまで下ろして 1 枚につなぐ（浮かせない）', () => {
+    const st = { id: 'F1-S1', minX: 3000, minY: 0, maxX: 4820, maxY: 2730, kind: 'u', turn: 'left', entry: 's', goesUp: true } as Floor['stairs'][number];
+    const m = model([room('h', 'hall', O)], [wall('core', P(3910, 910), P(3910, 2730), { drawn: 'cut' })], [], [st]);
+    // 中壁の面に、上下の階の間（天井 2.9m〜床 3.4m）の高さの点があるか
+    const filled = () => {
+      const g = building(m);
+      g.updateMatrixWorld(true);
+      return new THREE.Raycaster(new THREE.Vector3(3.4, 3.15, 1.8), new THREE.Vector3(1, 0, 0), 0, 0.6).intersectObject(g, true).length > 0;
+    };
+    expect(filled()).toBe(true);
+    cut('STAIR_CORE_DROP');
+    expect(filled()).toBe(false);
+  });
+});
+
 describe('吹抜の手すり', () => {
   it('縁の途中から始まる手すりの壁の、残りの区間にも手すりを付ける', () => {
     const m = model([room('h', 'hall', rect(0, 0, 4000, 6000)), room('v', 'void', rect(4000, 0, 8000, 6000))], [wall('g', P(4000, 1000), P(4000, 6000), { drawn: 'thin' })]);

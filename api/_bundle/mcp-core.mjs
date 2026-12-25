@@ -44599,6 +44599,43 @@ function scoreBasins(room, segs, arcs) {
 	}
 	return out.sort((p, q) => q.score - p.score);
 }
+/**
+* 同じ大きさの楕円・丸が 3 つ以上、1 列に並んでいるうちの 1 つか（水栓も排水口も描かれていない置物・置き家具）。
+* 2 つ並びの洗面ボウルはふつうなので、3 つから。部屋の境をまたいで並ぶことがあるので、部屋の形では切らない
+*/
+function inOvalRow(h, segs, arcs) {
+	const R = 2600;
+	const all = chainsOf(linesInRoom({ polygon: [
+		{
+			x: h.c.x - R,
+			y: h.c.y - R
+		},
+		{
+			x: h.c.x + R,
+			y: h.c.y - R
+		},
+		{
+			x: h.c.x + R,
+			y: h.c.y + R
+		},
+		{
+			x: h.c.x - R,
+			y: h.c.y + R
+		}
+	] }, segs, arcs, frameOf(0), 0).filter((q) => !q.dashed)).map(shapeOf);
+	const mid = (q) => ({
+		x: (q.minX + q.maxX) / 2,
+		y: (q.minY + q.maxY) / 2
+	});
+	const size = (q) => [q.maxX - q.minX, q.maxY - q.minY];
+	const ovals = all.filter((q) => q.curve > .55 && q.ring > .9 && Math.min(...size(q)) >= 200);
+	const me = ovals.find((q) => Math.hypot(mid(q).x - h.c.x, mid(q).y - h.c.y) < 60);
+	if (!me) return false;
+	if (all.some((q) => q !== me && q.minX > me.minX && q.maxX < me.maxX && q.minY > me.minY && q.maxY < me.maxY && Math.max(...size(q)) < 230 && Math.max(...size(q)) > 15)) return false;
+	const same = ovals.filter((q) => q !== me && size(q).every((v, i) => Math.abs(v - size(me)[i]) < 40));
+	const row = (k) => same.filter((q) => Math.abs(mid(q)[k] - mid(me)[k]) < 60).length;
+	return Math.max(row("x"), row("y")) >= 2;
+}
 /** 四角の 2 本の対角線が、斜めの線（破線でも）でどれだけ描かれているか（0〜1。2 本のうち少ない方） */
 function crossOf(s) {
 	const at = (p, q) => {
@@ -45176,6 +45213,7 @@ function readFixtures(segs, arcs0, rooms, texts, items, level, inStair = () => f
 			].includes(room.type);
 			if (counter && h.score < 6.9 && texts.some((t) => d2(t, h.c) < 200 && /^(FL)?[+±\-−]\s?\d{1,4}$|^CH[=:]?\d/i.test(t.str.normalize("NFKC").trim()))) continue;
 			if (h.score < (h.firm ? 6.9 : 5.9) && !counter || h.along < (counter ? 330 : 380)) continue;
+			if (!g.__NO_OVAL_ROW && inOvalRow(h, segs, arcs)) continue;
 			if (!h.firm && !(h.top && h.top[1] - h.top[0] >= 750)) continue;
 			const wet = (it) => (it.kind === "washstand" || it.kind === "washer" || it.kind === "toilet" || it.kind === "kitchen" || it.kind === "fridge") && (near$1(h, centre(it, 550), 250) || it.kind === "washstand" && covers(it, h.c));
 			if (out.some(wet)) continue;
@@ -67757,6 +67795,14 @@ function buildVoidWallDrop(mb, model, f, w, fl) {
 	const holes = stairVoidsFor(model, f);
 	const inHole = (x, y) => holes.some((r) => x > r.minX && x < r.maxX && y > r.minY && y < r.maxY);
 	const inVoid = (x, y) => roomAt(f, x, y)?.type === "void";
+	const core = !globalThis.__NO_STAIR_CORE_DROP && lower.stairs.some((s) => {
+		if (s.kind !== "u" || !s.goesUp || s.tilt) return false;
+		const ew = s.entry === "e" || s.entry === "w";
+		if (Math.abs(ew ? ux : uy) < .99) return false;
+		const [lo, hi] = ew ? [s.minY, s.maxY] : [s.minX, s.maxX];
+		const c = ew ? (w.a.y + w.b.y) / 2 : (w.a.x + w.b.x) / 2;
+		return Math.abs(c - (lo + hi) / 2) < (hi - lo) * .15;
+	});
 	const off = w.thickness / 2 + 30;
 	const on = (s) => {
 		const x = w.a.x + ux * s;
@@ -67767,7 +67813,7 @@ function buildVoidWallDrop(mb, model, f, w, fl) {
 			x + uy * off,
 			y - ux * off
 		];
-		return inHole(px, py) && inHole(qx, qy) && (inVoid(px, py) || inVoid(qx, qy));
+		return inHole(px, py) && inHole(qx, qy) && (core || inVoid(px, py) || inVoid(qx, qy));
 	};
 	const n = Math.max(1, Math.ceil(L / 50));
 	for (let k = 0, from = -1; k <= n; k++) {

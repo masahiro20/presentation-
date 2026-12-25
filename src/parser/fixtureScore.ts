@@ -217,6 +217,26 @@ export function scoreBasins(room: Room, segs: ShapeSeg[], arcs: ShapeArc[]): Hit
   return out.sort((p, q) => q.score - p.score);
 }
 
+/**
+ * 同じ大きさの楕円・丸が 3 つ以上、1 列に並んでいるうちの 1 つか（水栓も排水口も描かれていない置物・置き家具）。
+ * 2 つ並びの洗面ボウルはふつうなので、3 つから。部屋の境をまたいで並ぶことがあるので、部屋の形では切らない
+ */
+export function inOvalRow(h: Hit, segs: ShapeSeg[], arcs: ShapeArc[]): boolean {
+  const R = 2600;
+  const zone = { polygon: [{ x: h.c.x - R, y: h.c.y - R }, { x: h.c.x + R, y: h.c.y - R }, { x: h.c.x + R, y: h.c.y + R }, { x: h.c.x - R, y: h.c.y + R }] } as Room;
+  const all = chainsOf(linesInRoom(zone, segs, arcs, frameOf(0), 0).filter((q) => !q.dashed)).map(shapeOf);
+  const mid = (q: Shape) => ({ x: (q.minX + q.maxX) / 2, y: (q.minY + q.maxY) / 2 });
+  const size = (q: Shape) => [q.maxX - q.minX, q.maxY - q.minY];
+  const ovals = all.filter((q) => q.curve > 0.55 && q.ring > 0.9 && Math.min(...size(q)) >= 200);
+  const me = ovals.find((q) => Math.hypot(mid(q).x - h.c.x, mid(q).y - h.c.y) < 60);
+  if (!me) return false;
+  // 中に水栓・排水口などの小さな形があれば、ボウル
+  if (all.some((q) => q !== me && q.minX > me.minX && q.maxX < me.maxX && q.minY > me.minY && q.maxY < me.maxY && Math.max(...size(q)) < 230 && Math.max(...size(q)) > 15)) return false;
+  const same = ovals.filter((q) => q !== me && size(q).every((v, i) => Math.abs(v - size(me)[i]) < 40));
+  const row = (k: 'x' | 'y') => same.filter((q) => Math.abs(mid(q)[k] - mid(me)[k]) < 60).length;
+  return Math.max(row('x'), row('y')) >= 2;
+}
+
 /** 四角の 2 本の対角線が、斜めの線（破線でも）でどれだけ描かれているか（0〜1。2 本のうち少ない方） */
 export function crossOf(s: Shape): number {
   const at = (p: Vec2, q: Vec2) => {

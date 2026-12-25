@@ -44,7 +44,7 @@ import type { PageVectors } from './pdfExtract';
 import { detectWalls, heavyWidthThreshold, polylineArcs, type Arc, type DetectedOpening, type Seg, type WallDetection } from './walls';
 import { rasterizeSegments, dominantAngles, detectWallsRaster, detectWallsRasterAuto, type BinaryImage } from './rasterWalls';
 import { Grid, WALL, OUTSIDE, FREE, dilateMask, erodeMask, traceMask } from './raster';
-import { classifyRoomName, fixLongVowel, parseAreaLabel, parseFloorTitle, parseStairMark, normalizeText, parseSashCode, parseFlOffset, parseStepCount, isOpenMark, parseSashKind, withBasementPrefix, isGarageFloorTitle } from './labels';
+import { classifyRoomName, fixLongVowel, parseAreaLabel, parseFloorTitle, parseStairMark, normalizeText, parseSashCode, parseFlOffset, parseStepCount, isOpenMark, parseSashKind, withBasementPrefix, isGarageFloorTitle, isSpecialRoomName } from './labels';
 import { floorName, groundFloorOf, settleBasement } from '../core/basement';
 import { cornerSquares, detectStairs, isStairFlightFill, stairEntryFromArrow,
   stairSideOf, stairMarkDist, stairMarkReach, STAIR_MARK_RANGE, cornerFlight, splitWalledStairs, wrapShape } from './stairs';
@@ -66,6 +66,7 @@ import { stairSideRails } from './stairBands';
 import { readUKitchens } from './uKitchens';
 import { readLineSofas } from './lineSofas';
 import { readKitchenIslands } from './kitchenIslands';
+import { finishByNumbers, mergeNumberedStairs, readNumberedStairs, stepNumberShift } from './stepNumbers';
 import { bendByUpperMouth, joinStraightRuns } from './straightRun';
 import { readFixtures } from './fixtureRead';
 import { readWetSymbols } from './wetSymbols';
@@ -489,11 +490,23 @@ function clusterPlans(walls: WWall[], ext?: BBox, mergeGap = 600, minPart = 2500
 }
 
 /**
+ * 壁を読み直した後の図が、前の図をすべて含むか。before / after = 図ごとの室名の数。
+ * 階らしい図（室名の数が、いちばん多い図の半分以上）の数が減らず、室名も取りこぼさないこと。
+ * 元の動きに戻す切り替え: globalThis.__NO_SOFT_REJOIN
+ */
+export function keepsPlans(before: number[], after: number[]): boolean {
+  if ((globalThis as { __NO_SOFT_REJOIN?: boolean }).__NO_SOFT_REJOIN) return false;
+  const count = (a: number[]) => a.filter((n) => n > 0 && n >= Math.max(...before) * 0.5).length;
+  const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
+  return count(before) > 0 && count(after) >= count(before) && sum(after) >= sum(before);
+}
+
+/**
  * 1 枚の紙に 2 つの階が並び、敷地の線・寸法線・通り芯が「壁」になって 1 つの図につながったものを、階ごとに分ける。
  * 分ける所は、室名も、帯に平行な壁も無い 2m 以上の帯で、中に寸法の数字が並ぶ所（階と階の間の寸法の欄）。
  * 両側にそれぞれ室名が 3 つ以上・別の階の見出しがあるときだけ。元の動きに戻す切り替え: globalThis.__NO_SPLIT_STACKED
  */
-function splitStackedPlans(groups: WWall[][], texts: MmText[], ext: BBox): WWall[][] {
+export function splitStackedPlans(groups: WWall[][], texts: MmText[], ext: BBox): WWall[][] {
   if ((globalThis as { __NO_SPLIT_STACKED?: boolean }).__NO_SPLIT_STACKED) return groups;
   const names = texts.filter((t) => classifyRoomName(t.str) != null || parseAreaLabel(t.str) != null);
   const dims = texts.filter((t) => /^\d{1,2},\d{3}$|^\d{3,5}$/.test(normalizeText(t.str)));
@@ -585,6 +598,8 @@ export interface PlanData {
   pageIndex: number;
   /** 実施図（平面詳細図）を「薄い線の対を壁にしない」読み方で読んだ区画 */
   detail?: boolean;
+  /** 柱・間柱の印から壁を読んだ図（framingWalls.ts） */
+  framed?: boolean;
   bbox: BBox;
   floorHint: number | null;
   /** 平面図の見出し以外で階を決めたとき、その根拠（parser/floorSheets.ts） */
@@ -716,7 +731,9 @@ function mainName<T extends { type: RoomType; size: number }>(names: T[], areaM2
  * 「※」以降の注記・括弧の帖数は除く。
  */
 export function cleanRoomName(raw: string): string | null {
-  let s0 = raw.trim().replace(/[\uff61-\uff9f]+/g, (m) => m.normalize('NFKC')).replace(/[※＊*].*$/, '').replace(/[（(][^）)]*[）)]?$/, '').trim();
+  let s0 = raw.trim().replace(/[\uff61-\uff9f]+/g, (m) => m.normalize('NFKC')).replace(/[※＊*].*$/, '').replace((globalThis as { __NO_ROOM_NUMBER?: boolean }).__NO_ROOM_NUMBER ? /[（(][^）)]*[）)]?$/ : /[（(](?![0-9０-９A-Za-zＡ-Ｚ][）)]$)[^）)]*[）)]?$/, '').trim();
+  // 室名の後ろの【…】は但し書き（申請上の用途・仕様）。前の語だけを室名として見る
+  if (!(globalThis as { __NO_NAME_BRACKET?: boolean }).__NO_NAME_BRACKET) s0 = s0.replace(/(.{2,})[【〔［].*$/, '$1').trim();
   if (!s0) return null;
   const n = normalizeText(s0);
   // 説明文: 長い、または助詞・動詞の語尾を含む
@@ -730,6 +747,11 @@ export function cleanRoomName(raw: string): string | null {
   if (/背面収納|カップボード|食器棚|^手洗い?器?$|洗面台|洗面化粧台|エアコン|^TV|テレビ|ソファ|ベッド|デスク|^机$|椅子|タンス|本棚|物干|ハンガー|下駄箱|靴箱|可動棚|枕棚|パイプ|洗濯機|乾燥機|便器|浴槽|給湯器|分電盤|換気扇|レンジ|コンロ|シンク|IH$/i.test(n)) return null;
   // 平面詳細図・設備図の注記（張り方向・カーテンBOX・床下エアコン・玄関ドア・点検口・煙感知器…）。元の動きに戻す切り替え: globalThis.__NO_NOTE_WORDS
   if (!(globalThis as { __NO_NOTE_WORDS?: boolean }).__NO_NOTE_WORDS && /方向$|BOX|全体に?$|ドア$|FD付?$|^床下(?!収納)|点検口|[給排]気口?$|感知器|警報器|^煙$|^AC$|^HP|薄壁|[垂タ]れ?壁|ﾀﾚ壁|腰壁|アウトセット|引き?戸$|手摺り?$|手すり$|金物$|立水栓|室外機|化粧台/i.test(n)) return null;
+  // 引き出し線の行き先（「中庭照明へ」）・設備の名前・住まいの略語に無い英字 2〜3 字（LAN・ET・HB…）は室名ではない
+  if (!(globalThis as { __NO_NOTE_CODES?: boolean }).__NO_NOTE_CODES) {
+    if (/へ$|照明|電盤$|シリーズ|床暖房|^タレ壁/.test(n)) return null;
+    if (/^[A-Z]{2,3}$/.test(n) && classifyRoomName(n) == null && !isSpecialRoomName(n)) return null;
+  }
   return s0;
 }
 
@@ -2052,7 +2074,10 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   splitMergedRegions(grid, plan);
   if ((globalThis as any).__DBG_STAGE === 2) (globalThis as any).__DBG_GRID?.(grid, plan, level, grid.labelComponents().labels);
   // 色塗りの線で割れて名前の無い断片になった所は、その線を外して隣の部屋に戻す
-  if (fillCells.length) {
+  // 室名の書かれていない図面（電灯図・設備図）では、名前の無いことは断片の証拠にならないので、区画をそのまま残す（__NO_KEEP_UNNAMED で元の動き）
+  const roomNameCount = plan.texts.filter((t) => { const nm = cleanRoomName(t.str); const ty = nm ? classifyRoomName(nm) : null; return ty != null && ty !== 'stairs'; }).length;
+  const keepUnnamed = !!plan.framed && roomNameCount < 3 && !(globalThis as { __NO_KEEP_UNNAMED?: boolean }).__NO_KEEP_UNNAMED;
+  if (fillCells.length && !keepUnnamed) {
     const named = plan.texts.filter((t) => {
       const nm = cleanRoomName(t.str);
       return (nm && (classifyRoomName(nm) != null || looksLikeRoomName(nm))) || parseAreaLabel(t.str) != null || parseStairMark(t.str) != null;
@@ -4568,6 +4593,16 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     stairs.push(stair);
   }
   dedupeStairs(stairs, level);
+  // 段の番号（1・2・3…）のある図面: 線で読めない・短く読めた階段を、番号の並びから読む（stepNumbers.ts）
+  {
+    const markAt = (k: 'up' | 'down') => plan.texts.filter((t) => parseStairMark(t.str) === k).map((t) => ({ x: t.x, y: t.y }));
+    const numbered = mergeNumberedStairs(stairs, readNumberedStairs(plan.texts, plan.segs, (p) => sideState(p) === WALL), level, { up: markAt('up'), down: markAt('down') }, (p) => outline.some((l) => pointInPolygon(p, l)));
+    for (const st of numbered) {
+      stairMarkSides.set(st, { up: st.goesUp ? st.entry : null, down: st.goesUp ? null : st.entry, arrowTail: null, downPos: null });
+      stairEvidence.set(st, { treads: 6, flights: st.kind === 'straight' ? 1 : 2, mixed: st.kind === 'l' });
+      (globalThis as { __stairTrace?: string[] }).__stairTrace?.push(`${level}F 段の番号から: ${st.kind} ${Math.round(st.minX)},${Math.round(st.minY)}-${Math.round(st.maxX)},${Math.round(st.maxY)} 昇り口=${st.entry}`);
+    }
+  }
   // 階段の中の壁（折り返しの中壁・手すり壁）にある「引戸・開口」は建具ではない。
   // 手すり壁は細い二重線で描かれ、全長が引戸として読まれて階段と吹抜を戸でつないでいた（舟橋様邸 2 階の S2625）
   for (let i = openings.length - 1; i >= 0; i--) {
@@ -5588,7 +5623,6 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     for (const n of fx.notes) warnings.push(`${level}階 ${n.text}`);
     if (g.__ctxTrace) g.__ctxTrace.push(...fx.trace.map((t) => `点数の読み ${t}`));
   }
-  if ((globalThis as any).__DBG_FIX) (globalThis as any).__DBG_FIX.push(JSON.parse(JSON.stringify({ level, segs: plan.segs, arcs: plan.arcs, rooms, walls: outWalls, openings, stairs, texts: plan.texts, items: mergedItems, loose: !!plan.loose, scan: !!plan.scan })));
   if (!plan.scan && !plan.loose) {
     domaBeforeStairs(rooms, stairs, plan.texts, plan.segs);
   }
@@ -5837,6 +5871,18 @@ export function dropSmallNotes(texts: MmText[]): MmText[] {
   });
 }
 
+/**
+ * 図面に散らばった記号の 1 文字（煙感知器の S・スイッチの W など）は室名ではない: 英字 1 字の同じ文字が 3 つ以上あれば外す。
+ * 切り替え: globalThis.__NO_SYMBOL_LETTER
+ */
+export function dropSymbolLetters(texts: MmText[]): MmText[] {
+  if ((globalThis as { __NO_SYMBOL_LETTER?: boolean }).__NO_SYMBOL_LETTER) return texts;
+  const n = new Map<string, number>();
+  const key = (t: MmText) => t.str.normalize('NFKC').trim().toUpperCase();
+  for (const t of texts) if (/^[A-Z]$/.test(key(t))) n.set(key(t), (n.get(key(t)) ?? 0) + 1);
+  return texts.filter((t) => (n.get(key(t)) ?? 0) < 3);
+}
+
 export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPlansOptions = {}): PlanData[] {
   const plans: PlanData[] = [];
   // 面積表の領域名（中庭）を、同じ記号（A3 など）のある区画の室名として足す
@@ -5948,15 +5994,11 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
         if (cov2.on > cov1.on + Math.max(2, cov1.n * 0.01)) {
           const g2 = clusterPlans(ww2, pageExt);
           // 1 つの階が、壁の読めない所で分かれて 2 つの図に数えられていることがある（読み直すと 1 つにつながって、図の数は減る）。
-          // 図の数ではなく、階らしい図（室名の数が、いちばん多い図の半分以上）の数が減らないことと、室名を取りこぼさないことで確かめる。
-          // 元の動きに戻す切り替え: globalThis.__NO_SOFT_REJOIN
+          // 図の数ではなく、室名の数で確かめる（keepsPlans）
           const named = (gs: WWall[][]) => gs.map((g) => { const b = bboxOf(g.flatMap((w) => [w.a, w.b])); return roomLabelPts.filter((t) => t.x > b.minX && t.x < b.maxX && t.y > b.minY && t.y < b.maxY).length; });
           const [n1, n2] = [named(groups), named(g2)];
-          const count = (a: number[]) => a.filter((n) => n > 0 && n >= Math.max(...n1) * 0.5).length;
-          const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
-          const rejoined = !(globalThis as { __NO_SOFT_REJOIN?: boolean }).__NO_SOFT_REJOIN && count(n1) > 0 && count(n2) >= count(n1) && sum(n2) >= sum(n1);
           (globalThis as { __softTrace?: string[] }).__softTrace?.push(`図 ${n1.join('/')} → ${n2.join('/')}`);
-          if (g2.length >= groups.length || rejoined) {
+          if (g2.length >= groups.length || keepsPlans(n1, n2)) {
             ww = ww2;
             groups = g2;
             maskInfo = { style: !!det2.maskStyle, missed: det2.maskMissed ?? [] };
@@ -6004,7 +6046,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       const margin = 400;
       const inBox = (x: number, y: number, m: number) => x > bbox.minX - m && x < bbox.maxX + m && y > bbox.minY - m && y < bbox.maxY + m;
       const texts0 = page.texts.filter((t) => inBox(t.x, t.y, margin));
-      const texts = page.framed ? dropSmallNotes(texts0) : texts0;
+      const texts = dropSymbolLetters(page.framed ? dropSmallNotes(texts0) : texts0);
       const segs = page.segs.filter((s) => inBox((s.a.x + s.b.x) / 2, (s.a.y + s.b.y) / 2, margin));
       const siteTexts = page.texts.filter((t) => inBox(t.x, t.y, 30000));
       const siteSegs = page.segs.filter((s) => inBox(s.a.x, s.a.y, 30000) || inBox(s.b.x, s.b.y, 30000));
@@ -6102,7 +6144,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       const postMarks = loose || scan ? [] : squareMarksOf(page.colorFills.filter((f) => f.poly.every((q) => inBox(q.x, q.y, margin)) && !inSkin(f.poly)), wallColors);
       // 開口を白抜きで描く図面で、この図の範囲の白抜きがすべて開口として読めた（窓の無い部屋は図面どおり、と言える）
       const maskDrawn = maskInfo.style && !loose && !scan && !maskInfo.missed.some((q) => q.x > bbox.minX - 300 && q.x < bbox.maxX + 300 && q.y > bbox.minY - 300 && q.y < bbox.maxY + 300);
-      plans.push({ pageIndex: page.pageIndex, ...(detailPlan ? { detail: true } : {}), bbox, floorHint: null, walls: g, texts, segs, arcs: page.arcs, siteTexts, siteSegs, wallPolys, sashPolys, ...(wideMasks.length ? { wideMasks } : {}), roomFills, sketchLines, loose, scan, ...(scan && page.scanColor ? { scanColor: { ...page.scanColor } } : {}), ...(maskDrawn ? { maskDrawn } : {}), ...(trimBands.length ? { trimBands } : {}), ...(woodBands.length ? { woodBands } : {}), ...(joineryFills.length ? { joineryFills } : {}), ...(postMarks.length ? { postMarks } : {}), ...(cutPolys.length ? { cutPolys } : {}) });
+      plans.push({ pageIndex: page.pageIndex, ...(detailPlan ? { detail: true } : {}), ...(page.framed ? { framed: true } : {}), bbox, floorHint: null, walls: g, texts, segs, arcs: page.arcs, siteTexts, siteSegs, wallPolys, sashPolys, ...(wideMasks.length ? { wideMasks } : {}), roomFills, sketchLines, loose, scan, ...(scan && page.scanColor ? { scanColor: { ...page.scanColor } } : {}), ...(maskDrawn ? { maskDrawn } : {}), ...(trimBands.length ? { trimBands } : {}), ...(woodBands.length ? { woodBands } : {}), ...(joineryFills.length ? { joineryFills } : {}), ...(postMarks.length ? { postMarks } : {}), ...(cutPolys.length ? { cutPolys } : {}) });
     }
   }
   assignFloorTitles(plans, pages);
@@ -6716,6 +6758,7 @@ export function reconcileStairs(
   joinShortLegStairs(floors, evidence.marksOf ?? ((f) => floorStairMarks.get(f)), warnings);
   joinStraightRuns(floors, warnings);
   bendByUpperMouth(floors, warnings);
+  finishByNumbers(floors, warnings);
   if (!(globalThis as { __NO_CORNER_STAIR_JOIN?: boolean }).__NO_CORNER_STAIR_JOIN) joinCornerStairs(floors, warnings);
   if (!(globalThis as { __NO_UTURN_RECONCILE?: boolean }).__NO_UTURN_RECONCILE) {
     widenLowerToUTurn(floors, warnings, evidence.flightsOf);
@@ -8390,6 +8433,16 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
       });
       const level = floors[i].level;
       if (dbgE) console.log(`[align-evidence] ${level}階 judge ${Math.round(performance.now() - tJ)}ms`);
+      // 上下の図に同じ段の番号が振ってあれば、番号が重なる位置（今の位置から半間の格子で動かす）を採る
+      const byNo = stepNumberShift(planOf.get(floors[i - 1])?.texts ?? [], planOf.get(floors[i])?.texts ?? []);
+      if (byNo) {
+        const g = mfit?.grid ?? 455;
+        const snap = (q: number) => (Math.abs(q - Math.round(q / g) * g) <= 120 ? Math.round(q / g) * g : Math.round(q));
+        const d = { x: snap(byNo.x), y: snap(byNo.y) };
+        v.uncertain = false;
+        v.move = d.x || d.y ? d : null;
+        if (v.move) v.best = { ...v.best, d, yes: ['stairs'] };
+      }
       if (v.move) {
         const d = v.move;
         for (let k = i; k < floors.length; k++) {
@@ -8423,8 +8476,11 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
     const f1 = floors[0];
     const f2 = floors[1];
     const pts: Vec2[] = [];
+    // 室名の書かれていない図面（電灯図・設備図）では、「室名が無い」ことは庭の手がかりにならない。切り替え: globalThis.__NO_COURT_NEEDS_NAMES
+    const named = planOf.get(f1)!.texts.filter((t) => { const nm = cleanRoomName(t.str); const ty = nm ? classifyRoomName(nm) : null; return ty != null && ty !== 'stairs' && ty !== 'hall'; }).length;
+    const readable = named >= 3 || !!(globalThis as { __NO_COURT_NEEDS_NAMES?: boolean }).__NO_COURT_NEEDS_NAMES;
     for (const r of f1.rooms) {
-      if (r.name !== '室' || r.area < 6 || r.area > 40) continue;
+      if (!readable || r.name !== '室' || r.area < 6 || r.area > 40) continue;
       const c = polygonCentroid(r.polygon);
       if (f2.outline.some((l) => pointInPolygon(c, l))) continue;
       // 区画の周囲のうち、窓・引戸・開口が占める長さ

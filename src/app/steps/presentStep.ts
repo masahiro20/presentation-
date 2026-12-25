@@ -744,7 +744,7 @@ export function buildDeckAll(opts: { disclosure?: SunDisclosure | null } = {}): 
             null,
             head(no('Budget'), 'Budget Plan', '資金計画（概算）'),
             h('dl', { class: 'ov' }, ...rows.flatMap(([k, v]) => [h('dt', null, k), h('dd', { class: /合計/.test(k) ? 'total' : '' }, v)])),
-            h('p', { class: 'budget-note' }, `${sm.grade} シリーズ・施工面積 ${sm.tsubo.toFixed(1)} 坪（${sm.constArea.toFixed(2)} ㎡）・坪単価 ${yenJ(sm.tsuboPrice)}（建物工事 税込）。概算です。詳細は御見積書・資金計画書をご覧ください。`),
+            h('p', { class: 'budget-note' }, `${sm.grade} シリーズ・施工面積 ${sm.tsubo.toFixed(1)} 坪（${sm.constArea.toFixed(2)} ㎡）・坪単価 ${yenJ(sm.tsuboPrice)}（建物工事 税込）。概算です。詳細は御見積書・資金計画書をご覧ください。${sm.notes.map((t) => ` ※ ${t}`).join('')}`),
           ),
           h('div', { class: 'ph' }, photo(exts[1] ?? exts[0] ?? hero)),
         ),

@@ -9,6 +9,8 @@ import { yenMan } from '../core/planDiff';
 import { shareDialog } from './share';
 import { saveProjectFile, openProjectFile, purgeLegacyAutosave } from './project';
 import { Viewer } from '../scene/viewer';
+import { breathe, prepareViewer, viewerPrepOff } from '../scene/prepareViewer';
+import { preloadPhotoTextures } from '../styles/photoTextures';
 import { elevationRepairMessage, probeFromViewer, repairElevation } from '../scene/elevationRepair';
 import { shotRepairMessage } from '../scene/shotRepair';
 import { auditEnvelope, auditPartitions } from '../scene/selfCheck';
@@ -30,6 +32,8 @@ export interface Step {
   /** 狭い画面で使う短い名前 */
   short?: string;
   needsModel: boolean;
+  /** 開いたときにカットの一覧を使うか（先に少しずつ用意しておく） */
+  usesShots?: boolean;
   /** 3D ビューアを使うか */
   uses3d: boolean;
   mount(ctx: StepCtx): void | Promise<void>;
@@ -592,10 +596,29 @@ export class App {
     );
   }
 
+  /** 最初の 3D を、画面へ返しながら組み立てる（この間も、ほかのステップへ移れる）。途中でやめたら false */
+  async openScene(alive: () => boolean): Promise<boolean> {
+    if (!this._viewer && !viewerPrepOff()) {
+      if (!(await prepareViewer(state.design, alive))) return false;
+      this.viewer.pause(true);
+      await breathe();
+      if (!alive()) return false;
+    }
+    this.ensureScene();
+    await breathe();
+    return alive();
+  }
+
+  /** 画面を移った回数（下ごしらえの途中で別の画面へ移ったら、続きをやめる） */
+  private goTurn = 0;
+  /** いまのステップの画面を出し終えたか */
+  private mounted = false;
   async go(id: string) {
     const s = this.steps.find((x) => x.id === id);
     if (!s || (s.needsModel && !state.model)) return;
-    this.current?.unmount?.();
+    const turn = ++this.goTurn;
+    if (this.mounted) this.current?.unmount?.();
+    this.mounted = false;
     if (!s.uses3d) {
       this.furnTool?.setActive(false);
       this.extTool?.setActive(false);
@@ -609,6 +632,20 @@ export class App {
     // 3D を見せないステップでは描画ループを止める（隠れたまま毎コマ高品質で描き続けると、図面・見積・資料の画面が重くなる。
     // 撮影（capture）は明示的に描くので止めていても動く）
     this._viewer?.pause(!s.uses3d);
+    if (s.uses3d && !this._viewer && !viewerPrepOff()) {
+      const alive = () => turn === this.goTurn;
+      this.side.appendChild(h('div', { class: 'side-inner' }, h('p', { class: 'info-box' }, '3D を組み立てています…')));
+      if (!(await this.openScene(alive))) return;
+      const v = this.viewer;
+      const el = this.viewerHost;
+      if (s.usesShots) await v.prepareShots(el.clientWidth / Math.max(1, el.clientHeight), breathe, alive);
+      if (!alive()) return;
+      v.pause(false);
+      clear(this.side);
+    } else if (!s.uses3d && state.model && !viewerPrepOff()) {
+      // 図面を見ている間に、実写の素材を読み込んでおく
+      window.setTimeout(() => void preloadPhotoTextures(), 1500);
+    }
     if (s.uses3d) {
       this.ensureScene();
       // 日照の太陽の軌道・周辺建物・ヒートマップは日照ステップだけ（そのステップが自分で表示する）
@@ -619,6 +656,7 @@ export class App {
     }
     const inner = h('div', { class: 'side-inner' });
     this.side.appendChild(inner);
+    this.mounted = true;
     await s.mount({ app: this, stage: this.stepHost, side: inner });
     location.hash = id;
   }

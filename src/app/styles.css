@@ -345,6 +345,9 @@ body.cover.cover-settings .side { border-left: 1px solid var(--line); }
 /* 図面のプレビュー（読み込み結果・図面ステップ）。中身は拡大縮小の入れ物（.zp-inner）に入り、そこで横に並べる */
 .plan-view { position: absolute; inset: 0; overflow: auto; padding: 20px; background: #efece6; }
 .plan-view > .zp-size > .zp-inner { display: flex; flex-wrap: wrap; gap: 20px; align-content: flex-start; justify-content: center; }
+/* 図面を作っている間の知らせ（前の図面は見えたまま） */
+.making { position: absolute; left: 50%; top: 20px; transform: translateX(-50%); z-index: 5; padding: 8px 18px; border-radius: 999px; background: rgba(28, 29, 32, 0.8); color: #fff; font-size: 14px; pointer-events: none; }
+.making[hidden] { display: none; }
 .plan-view .sheet { background: #fff; border-radius: 10px; box-shadow: var(--shadow); padding: 10px; width: min(820px, 100%); }
 .plan-view .sheet svg { width: 100%; height: auto; display: block; }
 .plan-view .sheet.wide { width: min(1600px, 100%); }
@@ -954,6 +957,7 @@ body.cinema .main { grid-template-columns: 1fr; }
 .area-row { display: grid; grid-template-columns: 1fr 76px 28px 18px; align-items: center; gap: 6px; font-size: 14px; }
 .area-row input { width: 100%; text-align: right; font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
 .area-row input.changed { border-color: #b08a3a; background: #fff8e8; }
+.area-row .est-mark { display: inline-block; white-space: nowrap; margin-left: 5px; padding: 0 4px; font-size: 11px; color: #8a5a12; border: 1px solid #d9b26a; border-radius: 4px; }
 .area-row .unit { color: var(--ink3); font-size: 13.5px; }
 .opt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 10px; font-size: 14px; }
 .opt { display: flex; gap: 6px; align-items: center; }

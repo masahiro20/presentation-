@@ -21,6 +21,7 @@ export function exteriorQuantityRows(model: BuildingModel, opts: TakeoffOptions)
     rows.push(['施工面積', `${a.constArea.toFixed(2)} ㎡`, `${a.constTsubo.toFixed(2)} 坪`]);
     if (a.balconyArea > 0) rows.push(['バルコニー', `${a.balconyArea.toFixed(2)} ㎡`, '']);
     if (a.garageArea > 0) rows.push(['ガレージ（土間）', `${a.garageArea.toFixed(2)} ㎡`, '施工面積に']);
+    if (a.rcGarage) rows.push(['地下の車庫', `${a.rcGarage.toFixed(2)} ㎡`, 'RC 躯体に']);
     rows.push(['断熱 天井＆外部床', `${a.insulArea.toFixed(1)} ㎡`, '']);
   } catch {
     rows.push(['外壁面積', '—', '拾えませんでした']);

@@ -11,6 +11,7 @@
  *
  * 元の動きに戻す切り替え: globalThis.__NO_FRAMING_WALLS
  */
+import { intervalsLength, mergeIntervals } from '../core/geometry';
 import type { Vec2 } from '../core/types';
 import { circleOf, type Arc, type Seg } from './walls';
 import type { PageMm } from './assemble';
@@ -143,6 +144,76 @@ function coverage(iv: [number, number][], t0: number, t1: number): number {
   return t1 > t0 ? c / (t1 - t0) : 1;
 }
 
+/**
+ * 柱の描かれていない角・突き当たりをつなぐ: 壁の端の先 500mm までに、直交する壁（またはその切れ目 1m まで）の芯があり、
+ * 端から先にも壁の面の線が続いているとき、そこまで伸ばす。切れ目の側も、外の面の線が通っていればつなぐ。
+ * 戸は 550mm より狭くは作らないので、戸の幅をふさぐことはない
+ */
+function closeCorners(runs: FrameRun[], segs: Seg[]): FrameRun[] {
+  if ((globalThis as { __NO_FRAME_CORNER?: boolean }).__NO_FRAME_CORNER) return runs;
+  const long = segs.filter((s) => s.source !== 'fill' && !s.dashed && lenOf(s) > 60);
+  /** 区間 a→b の両側の面の線の通り具合のうち、大きい方 */
+  const faceInk = (a: Vec2, b: Vec2, d: number): number => {
+    const L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+    const iv: [[number, number][], [number, number][]] = [[], []];
+    for (const s of long) {
+      const oa = -(s.a.x - a.x) * u.y + (s.a.y - a.y) * u.x;
+      const ob = -(s.b.x - a.x) * u.y + (s.b.y - a.y) * u.x;
+      if (Math.abs(oa - ob) > 6 || Math.abs(oa) < d / 2 - 12 || Math.abs(oa) > d / 2 + 45) continue;
+      const ta = (s.a.x - a.x) * u.x + (s.a.y - a.y) * u.y;
+      const tb = (s.b.x - a.x) * u.x + (s.b.y - a.y) * u.y;
+      iv[oa > 0 ? 0 : 1].push([Math.min(ta, tb) - 3, Math.max(ta, tb) + 3]);
+    }
+    return Math.max(coverage(iv[0], 0, L), coverage(iv[1], 0, L));
+  };
+  const out = runs.map((r) => ({ a: { ...r.a }, b: { ...r.b }, depth: r.depth }));
+  const added: FrameRun[] = [];
+  for (const r of out)
+    for (const key of ['a', 'b'] as const) {
+      const e = r[key];
+      const f = r[key === 'a' ? 'b' : 'a'];
+      const L = Math.hypot(e.x - f.x, e.y - f.y);
+      if (L < r.depth * 1.5) continue;
+      const u = { x: (e.x - f.x) / L, y: (e.y - f.y) / L };
+      let best: { s: number; q: Vec2; join: FrameRun | null } | null = null;
+      for (const w of out) {
+        const wl = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+        const v = { x: (w.b.x - w.a.x) / wl, y: (w.b.y - w.a.y) / wl };
+        if (Math.abs(u.x * v.x + u.y * v.y) > 0.05) continue;
+        const s = (w.a.x - e.x) * u.x + (w.a.y - e.y) * u.y;
+        if (s <= w.depth / 2 + 5 || s > 500 || (best && best.s <= s)) continue;
+        const q = { x: e.x + u.x * s, y: e.y + u.y * s };
+        const t = (q.x - w.a.x) * v.x + (q.y - w.a.y) * v.y;
+        if (t >= -10 && t <= wl + 10) {
+          best = { s, q, join: null };
+          continue;
+        }
+        // 同じ通りの、切れ目の向こう側の壁
+        const near = t < 0 ? w.a : w.b;
+        const sg = t < 0 ? -1 : 1;
+        const over = Math.abs(t < 0 ? t : t - wl);
+        const mate = out.find((m) => {
+          if (m === w) return false;
+          for (const g of [m.a, m.b]) {
+            const tt = ((g.x - near.x) * v.x + (g.y - near.y) * v.y) * sg;
+            const oo = -(g.x - near.x) * v.y + (g.y - near.y) * v.x;
+            if (Math.abs(oo) <= 20 && tt > over && tt <= 1000 && faceInk(near, g, w.depth) >= 0.9) return true;
+          }
+          return false;
+        });
+        if (mate) {
+          const g = [mate.a, mate.b].sort((p, q2) => Math.hypot(p.x - near.x, p.y - near.y) - Math.hypot(q2.x - near.x, q2.y - near.y))[0];
+          best = { s, q, join: { a: near, b: g, depth: w.depth } };
+        } else if (over <= 500 && faceInk(near, q, w.depth) >= 0.8) best = { s, q, join: { a: near, b: q, depth: w.depth } };
+      }
+      if (!best || faceInk(e, best.q, r.depth) < 0.8) continue;
+      r[key] = best.q;
+      if (best.join) added.push({ a: { ...best.join.a }, b: { ...best.join.b }, depth: best.join.depth });
+    }
+  return [...out, ...added];
+}
+
 /** 骨組みの並びから壁の区間を読む */
 export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = []): FrameRun[] {
   if (!members.some((m) => m.post)) return [];
@@ -180,6 +251,10 @@ export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [
       ...segs.filter((s) => s.source !== 'fill' && lenOf(s) < 160 && angDiff(Math.atan2(s.b.y - s.a.y, s.b.x - s.a.x), t) > 5 * DEG).map((s) => ({ a: s.a, b: s.b })),
       ...arcs.filter((c) => Math.hypot(c.p3.x - c.p0.x, c.p3.y - c.p0.y) < 160).map((c) => ({ a: c.p0, b: c.p3 })),
     ].map((s) => ({ o: (N(s.a) + N(s.b)) / 2, t: (T(s.a) + T(s.b)) / 2 }));
+    // 壁を横切る短い線（窓・戸の縦枠の候補）
+    const crosses = segs
+      .filter((s) => s.source !== 'fill' && lenOf(s) >= 8 && lenOf(s) < 320 && angDiff(Math.atan2(s.b.y - s.a.y, s.b.x - s.a.x), mod(t + Math.PI / 2, Math.PI)) < 3 * DEG)
+      .map((s) => ({ t: (T(s.a) + T(s.b)) / 2, o0: Math.min(N(s.a), N(s.b)), o1: Math.max(N(s.a), N(s.b)) }));
     // 開き戸の軌跡: 吊元と、弧の両端
     const swings = arcs.flatMap((c) => {
       const mid = { x: (c.p0.x + 3 * c.p1.x + 3 * c.p2.x + c.p3.x) / 8, y: (c.p0.y + 3 * c.p1.y + 3 * c.p2.y + c.p3.y) / 8 };
@@ -208,6 +283,73 @@ export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [
         }
         return os.length;
       };
+      const rowCross = crosses.filter((c) => c.o1 > o - d / 2 && c.o0 < o + d / 2).sort((p, q) => p.t - q.t);
+      /**
+       * 壁の面の線が柱から柱まで通っていても、間に窓・戸の枠があれば、その間は壁ではない:
+       * 壁の厚みの大半を横切る線の束が 2 か所あり、その間に、面と別の位置の線が 2 本以上通っている
+       */
+      /** 区間の中で、壁の厚みの半分以上を横切る線の束（枠・壁の小口）の位置。t0・t1 = 束の手前と奥 */
+      const jambs = (t0: number, t1: number): { t: number; t0: number; t1: number }[] => {
+        const at: { t: number; t0: number; t1: number }[] = [];
+        const ins = rowCross.filter((c) => c.t > t0 + 5 && c.t < t1 - 5);
+        for (let p = 0; p < ins.length; ) {
+          let q = p + 1;
+          while (q < ins.length && ins[q].t - ins[p].t < 45) q++;
+          const w = intervalsLength(mergeIntervals(ins.slice(p, q).map((c) => [Math.max(c.o0, o - d / 2), Math.min(c.o1, o + d / 2)] as [number, number])));
+          if (w >= d * 0.5) at.push({ t: (ins[p].t + ins[q - 1].t) / 2, t0: ins[p].t, t1: ins[q - 1].t });
+          p = q;
+        }
+        return at;
+      };
+      /**
+       * 片引き戸: 柱と柱の間の半分に戸の板（2 本 1 組の線）、もう半分は戸を引き込む壁（戸袋・控え壁）。
+       * 壁の側には、壁の面・仕上げの線が、戸の板の側より多く通る。通れるのは板の描かれた半分だけ。返すのは壁の側の区間
+       */
+      const slidePocket = (t0: number, t1: number): [number, number] | null => {
+        const w = t1 - t0;
+        if (w < 1250 || w > 2700 || (globalThis as { __NO_BAY_POCKET?: boolean }).__NO_BAY_POCKET) return null;
+        const inside = near.filter((l) => l.t0 > t0 - 40 && l.t1 < t1 + 40 && l.t1 - l.t0 >= w * 0.38 && l.t1 - l.t0 <= w * 0.62);
+        /** 面・仕上げの線の数（位置の違うものだけ数える） */
+        const faces = (p: number, q: number) => {
+          const os: number[] = [];
+          for (const l of near) {
+            if (Math.abs(l.o - o) < d / 2 - 12 || Math.min(l.t1, q) - Math.max(l.t0, p) < (q - p) * 0.85) continue;
+            if (!os.some((v) => Math.abs(v - l.o) < 5)) os.push(l.o);
+          }
+          return os.length;
+        };
+        // 外壁（片側に骨組みが無い）で、両側に障子がある所は、引き違いの窓。全体が開口。
+        // 家の中では、引き込んだ戸の位置をもう一度描くことが多いので、両側に板があっても片引き戸のことがある
+        const beside = (sg: number) => mem.some((m) => (m.o - o) * sg > 800 && m.t > t0 - 1500 && m.t < t1 + 1500);
+        const inside2 = beside(1) && beside(-1);
+        const leafIn = (p: number, q: number) =>
+          inside.some((l) => inside.some((m) => m.o - l.o >= 12 && m.o - l.o <= 46 && Math.abs(l.t0 - m.t0) <= 25 && Math.abs(l.t1 - m.t1) <= 25 && Math.min(l.t1, q) - Math.max(l.t0, p) >= (q - p) * 0.8));
+        for (const l of inside)
+          for (const m of inside) {
+            if (m.o - l.o < 16 || m.o - l.o > 52 || Math.abs(l.t0 - m.t0) > 12 || Math.abs(l.t1 - m.t1) > 12) continue;
+            const first = l.t0 - t0 < t1 - l.t1;
+            if ((first ? l.t0 - t0 : t1 - l.t1) > 120) continue;
+            const wall: [number, number] = first ? [l.t1, t1] : [t0, l.t0];
+            const nW = faces(wall[0], wall[1]);
+            if (nW >= 1 && nW > faces(l.t0, l.t1) && (inside2 || !leafIn(wall[0], wall[1]))) return wall;
+          }
+        return null;
+      };
+      const framed = (t0: number, t1: number): [number, number] | null => {
+        const at = jambs(t0, t1);
+        let best: [number, number] | null = null;
+        for (const p of at)
+          for (const q of at) {
+            if (q.t - p.t < 380 || q.t - p.t > 4000) continue;
+            const os: number[] = [];
+            for (const l of near) {
+              if (Math.min(l.t1, q.t) - Math.max(l.t0, p.t) < (q.t - p.t) * 0.6 || l.t0 < p.t - 120 || l.t1 > q.t + 120) continue;
+              if (!os.some((v) => Math.abs(v - l.o) < 6)) os.push(l.o);
+            }
+            if (os.length >= 2 && (!best || q.t - p.t > best[1] - best[0])) best = [p.t, q.t];
+          }
+        return best;
+      };
       const rowBits = bits.filter((q) => Math.abs(q.o - o) < d / 2 + 8);
       /** 断熱材の入った区間: 細かい線が、区間のほぼ全体に詰まっている（窓・戸の中には無い） */
       const stuffed = (t0: number, t1: number) => {
@@ -230,7 +372,7 @@ export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [
         cur = null;
       };
       /** 隣の骨組みまでの間に、壁の面か窓・戸の線が続いているか */
-      const linked = (t0: number, t1: number) => t1 - t0 <= 4200 && (Math.max(coverage(fa, t0, t1), coverage(fb, t0, t1)) >= 0.5 || inner(t0, t1) >= 2);
+      const linked = (t0: number, t1: number) => t1 - t0 <= 4200 && (inner(t0, t1) >= 2 || (Math.min(coverage(fa, t0, t1), coverage(fb, t0, t1)) >= 0.5 && Math.max(coverage(fa, t0, t1), coverage(fb, t0, t1)) >= 0.8));
       for (const m of row) {
         const t0 = m.t - m.half;
         const t1 = m.t + m.half;
@@ -238,42 +380,87 @@ export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [
           cur = { t0, t1, k: 1 };
           continue;
         }
-        const gap = t0 - cur.t1;
-        let solid = gap <= 30;
+        const gap: number = t0 - cur.t1;
+        let solid: boolean = gap <= 30;
         if (!solid) {
           const ca = coverage(fa, cur.t1, t0);
           const cb = coverage(fb, cur.t1, t0);
           const lo = Math.min(ca, cb);
           const hi = Math.max(ca, cb);
           const k = inner(cur.t1, t0);
-          solid = (hi >= 0.6 && stuffed(cur.t1, t0)) || (gap > 400 && swung(cur.t1, t0) ? false : gap <= 520 ? hi >= 0.8 && lo >= 0.35 && k < 2 : gap <= 4000 && lo >= 0.85 && k < (studStyle ? 1 : 2));
+          solid = (gap <= 3700 && hi >= 0.6 && lo >= 0.3 && stuffed(cur.t1, t0)) || (gap > 400 && swung(cur.t1, t0) ? false : gap <= 520 ? hi >= 0.8 && lo >= 0.35 && k < 2 : gap <= (studStyle ? 1000 : 4000) && lo >= 0.85 && k < (studStyle ? 1 : 2));
         }
-        (globalThis as any).__frameGap?.push({ ux: u.x, uy: u.y, o, d, t0: cur.t1, t1: t0, solid, ca: coverage(fa, cur.t1, t0), cb: coverage(fb, cur.t1, t0), k: inner(cur.t1, t0) });
+        const win: [number, number] | null = solid && gap > 400 && !(globalThis as { __NO_BAY_FRAME?: boolean }).__NO_BAY_FRAME ? framed(cur.t1, t0) : null;
+        if (win) {
+          cur.t1 = win[0];
+          cur.lone = true;
+          flush();
+          cur = { t0: win[1], t1, k: 1, lone: true };
+          continue;
+        }
         if (solid) {
           cur.t1 = Math.max(cur.t1, t1);
           cur.k++;
         } else {
           const link = linked(cur.t1, t0);
           if (link) cur.lone = true;
+          let from = t0;
+          if (gap > 750 && gap <= 4200 && !(globalThis as { __NO_BAY_TRIM?: boolean }).__NO_BAY_TRIM) {
+            // 柱と柱の間が、途中の枠まで壁・その先が戸: 両面の線が通り、中に戸や窓の線の無い側は壁に入れる
+            const js = jambs(cur.t1, t0);
+            const wallUpTo = (p: number, q: number) => q - p >= 100 && Math.min(coverage(fa, p, q), coverage(fb, p, q)) >= 0.9 && inner(p, q) === 0;
+            const s0 = cur.t1;
+            const L = js.filter((q) => t0 - q.t >= 480 && wallUpTo(s0, q.t0)).map((q) => q.t0);
+            const R = js.filter((q) => q.t - s0 >= 480 && wallUpTo(q.t1, t0)).map((q) => q.t1);
+            const l = L.length ? Math.max(...L) : s0;
+            const r = R.length ? Math.min(...R) : t0;
+            const pk = slidePocket(s0, t0);
+            if (pk) {
+              if (pk[0] <= s0) {
+                cur.t1 = pk[1];
+                cur.lone = true;
+              } else from = pk[0];
+            } else if (r - l >= 480) {
+              if (l > s0) {
+                cur.t1 = l;
+                cur.lone = true;
+              }
+              from = r;
+            }
+          }
           flush();
-          cur = { t0, t1, k: 1, lone: link };
+          cur = { t0: from, t1, k: 1, lone: link || from < t0 };
         }
       }
       flush();
     }
   }
-  return runs;
+  return closeCorners(runs, segs);
 }
 
-/** 骨組みで描いた図面なら、壁を塗りの帯に置き換えたページを返す（骨組みが少なければ null） */
-export function framedPage(page: PageMm): PageMm | null {
-  if ((globalThis as { __NO_FRAMING_WALLS?: boolean }).__NO_FRAMING_WALLS || page.rasterMask) return null;
+/** 骨組みから読んだ壁（骨組みが少ない図面・壁を塗りで描いた図面は null） */
+function frameOf(page: PageMm): FrameRun[] | null {
   const posts = findPosts(page.segs);
   if (posts.length < 12) return null;
   const members = [...posts, ...findStuds(page.segs)];
   const runs = framingRuns(page.segs, members, page.arcs);
   const total = runs.reduce((s, r) => s + Math.hypot(r.b.x - r.a.x, r.b.y - r.a.y), 0);
   if (total < 12000) return null;
+  // 壁を塗りで描いた図面は、塗りの輪郭がいちばん確かな壁。柱の印が付いていても、塗りのまま読む
+  const fillLen = page.segs.reduce((n, q) => n + (q.source === 'fill' && lenOf(q) >= 300 ? lenOf(q) : 0), 0);
+  (globalThis as { __frameTrace?: string[] }).__frameTrace?.push(`p${page.pageIndex + 1} 柱 ${posts.length}・間柱 ${members.length - posts.length}・壁 ${runs.length} 本 ${(total / 1000).toFixed(1)}m・塗り ${(fillLen / 1000).toFixed(0)}m`);
+  return fillLen >= total ? null : runs;
+}
+
+/** 同じページを読み直すときに、骨組みを探し直さないための覚え */
+export type FrameMemo = { runs?: FrameRun[] | null };
+
+/** 骨組みで描いた図面なら、壁を塗りの帯に置き換えたページを返す（そうでなければ null） */
+export function framedPage(page: PageMm, memo: FrameMemo = {}): PageMm | null {
+  if ((globalThis as { __NO_FRAMING_WALLS?: boolean }).__NO_FRAMING_WALLS || page.rasterMask) return null;
+  if (memo.runs === undefined) memo.runs = frameOf(page);
+  const runs = memo.runs;
+  if (!runs) return null;
   const bands = runs.map((r) => {
     const L = Math.hypot(r.b.x - r.a.x, r.b.y - r.a.y) || 1;
     const u = { x: (r.b.x - r.a.x) / L, y: (r.b.y - r.a.y) / L };
@@ -318,7 +505,6 @@ export function framedPage(page: PageMm): PageMm | null {
     return [c(b.r.a, 1), c(b.r.b, 1), c(b.r.b, -1), c(b.r.a, -1)];
   });
   for (const poly of polys) for (let i = 0; i < 4; i++) segs.push({ a: poly[i], b: poly[(i + 1) % 4], width: 0, dashed: false, source: 'fill', color: FRAME_WALL_COLOR });
-  (globalThis as { __frameTrace?: string[] }).__frameTrace?.push(`p${page.pageIndex + 1} 柱 ${posts.length}・間柱 ${members.length - posts.length}・壁 ${runs.length} 本 ${(total / 1000).toFixed(1)}m`);
   return {
     ...page,
     segs,

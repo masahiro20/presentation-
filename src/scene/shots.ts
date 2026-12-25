@@ -1768,10 +1768,39 @@ function lightPhrase(st: FrameStats): string {
   return st.win >= 0.12 ? '大きな窓から光が入る、' : st.win >= 0.04 ? '窓からの光が届く、' : '';
 }
 
+/** カット選びを途中で止めたしるし（PausableRun.pause が投げる。続きは同じ PausableRun でもう一度呼ぶ） */
+export const SHOT_PAUSE = Symbol('カット選びの途中');
+
+/**
+ * カット選びを、画面へ返しながら少しずつ進めるための控え。
+ * 時間の大半は「部屋ごとの候補の採点」なので、1 部屋終えるごとに控えに残し、時間を使い切っていたら止める。
+ * もう一度呼ぶと控えのある所まではすぐ進む。決まるカットは、止めずに 1 回で行ったときと同じ
+ */
+export class PausableRun {
+  readonly views = new Map<unknown, Map<string, unknown>>();
+  /** 途中で止めるか（false なら最後まで行う） */
+  pausable = false;
+  private t0 = 0;
+  private fresh = 0;
+  constructor(private readonly budget = 40, private readonly now = () => performance.now()) {}
+  /** 呼び直すたびに */
+  resume(pausable: boolean) {
+    this.pausable = pausable;
+    this.t0 = this.now();
+    this.fresh = 0;
+  }
+  /** 重い仕事の前に呼ぶ。この回に 1 つは進めていて、時間を使い切っていれば止める */
+  check() {
+    if (this.pausable && this.fresh > 0 && this.now() - this.t0 > this.budget) throw SHOT_PAUSE;
+    this.fresh++;
+  }
+}
+
 /**
  * @param probe 点検用（ShotPickProbe）。渡したときだけ、部屋ごとの候補と出せない理由を記録する
+ * @param run 途中で止めながら進めるときの控え（PausableRun）
  */
-export function interiorShots(model: BuildingModel, meta: BuildingMeta, occupancy: Map<string, Footprint[]>, aspect = 16 / 9, rayIn?: RayFn, probe?: ShotPickProbe): Shot[] {
+export function interiorShots(model: BuildingModel, meta: BuildingMeta, occupancy: Map<string, Footprint[]>, aspect = 16 / 9, rayIn?: RayFn, probe?: ShotPickProbe, run?: PausableRun): Shot[] {
   // 中庭の真上の「部屋ではない区画」は部屋に数えない（空中に視点を置いた内観パースを作らない。core/courtyard.ts）
   model = openCourtyards(model);
   const ctx = makeShotCtx(model, meta, occupancy, aspect, rayIn, probe);
@@ -1790,13 +1819,16 @@ export function interiorShots(model: BuildingModel, meta: BuildingMeta, occupanc
    * 部屋 1 つの候補を良い順に。同じ部屋を同じ目的で 2 度たずねられたら（玄関に続くホールは、玄関のカットとホールのカットの両方で見る）、
    * 数え直さずに前の結果を返す（結果は同じ。光線を飛ばす回数だけが減る）
    */
-  const viewsMemo = new Map<RI, Map<FrameGoal, Views>>();
+  const viewsMemo = (run?.views ?? new Map()) as Map<RI, Map<FrameGoal, Views>>;
   const viewsOf = (ri: RI, goal: FrameGoal, extra?: EvalOpts['extra']): Views => {
     if (extra) return viewsOfRoom(ri, goal, extra);
     let m = viewsMemo.get(ri);
     if (!m) viewsMemo.set(ri, (m = new Map()));
     let v = m.get(goal);
-    if (!v) m.set(goal, (v = viewsOfRoom(ri, goal)));
+    if (!v) {
+      run?.check();
+      m.set(goal, (v = viewsOfRoom(ri, goal)));
+    }
     return v;
   };
   const viewsOfRoom = (ri: RI, goal: FrameGoal, extra?: EvalOpts['extra']): Views => {

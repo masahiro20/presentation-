@@ -16,6 +16,7 @@ import type { BuildingModel, Floor, Opening, RoofPatch, Room, Vec2, Wall } from 
 import { OUTDOOR_TYPES } from '../core/types';
 import { REPAIR_MAX_ROUNDS, type RepairLeft, type RepairRecord } from '../core/repair';
 import { pointInPolygon, insideLoops } from '../core/geometry';
+import { skipDecks, skipOpenings } from '../core/skipFloor';
 import { isBasementLevel } from '../core/basement';
 import { isCourtyardRoom } from '../core/courtyard';
 import { compareReadings } from '../parser/readingGate';
@@ -392,6 +393,7 @@ export function inspectElevation(probe: ElevationProbe): ElevationInspection {
   const { model, targets } = probe;
   const issues: ElevationIssue[] = [];
   const floors = model.floors.slice().sort((a, b) => a.level - b.level);
+  const skips = skipDecks(model);
   const env = auditEnvelopeOf(model, new TriGrid(targets));
   // 壁の面だけ（窓・戸の点検用。枠・ガラス・戸・巾木は壁ではない）
   const grid = new TriGrid(targets, (k) => WALL_FACE.test(k));
@@ -653,7 +655,7 @@ export function inspectElevation(probe: ElevationProbe): ElevationInspection {
     return ys.length ? Math.round(Math.max(...ys) / MM - f.elevation) : null;
   };
   for (const f of floors) {
-    for (const o0 of f.openings) {
+    for (const o0 of skipOpenings(skips, f)) {
       // 3D は、仕様（サッシの上端 = 天井・天井までの戸）で高さをそろえてから作る。点検も同じ高さで見る
       const o = { ...o0, ...effectiveOpening(o0, f.ceilingHeight, probe.spec) };
       const w = f.walls.find((x) => x.id === o.wallId);

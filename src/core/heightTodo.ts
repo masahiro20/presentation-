@@ -2,10 +2,12 @@
  * 図面の高さの書き込みのうち、図面だけでは決まらなかったもの（heightNotes の state: 'ask'）を、確かめる一覧に出す文と、押したら当てる直しにする。
  * もう直した所（部屋に高さが入った・階高や 1 階の床を変えた・立面図を足した）は出さない
  */
-import type { BuildingModel, Floor, HeightNote, Room } from './types';
+import type { BuildingModel, Floor, HeightNote, MidLevel, Room, Vec2, Wall } from './types';
 import { pointInPolygon } from './geometry';
 import { effectiveStepCount } from './stairs';
 import { floorName, settleBasement } from './basement';
+import { HABITABLE_CEILING, HEAD_ROOM, doorsWithoutStep, headIssues, setSkipFloor, skipDecks, skipLabel, skipSteps } from './skipFloor';
+import { isHabitable, OUTDOOR_TYPES } from './types';
 import { MID_FLOOR_THICK, midBox, midFlights, midLevelsOf, midOffset, riseAbove, stairRiseMm } from './midLevels';
 
 export interface HeightTodo {
@@ -19,6 +21,8 @@ export interface HeightTodo {
   rects?: { minX: number; minY: number; maxX: number; maxY: number }[];
   /** 押したら当てる直し（値と範囲が書き込みから出せるときだけ） */
   fix?: { label: string; apply: (m: BuildingModel) => void };
+  /** 選んで決めるもの（どれか 1 つを押す） */
+  choices?: { label: string; apply: (m: BuildingModel) => void }[];
 }
 
 const n = (v: number) => Math.round(v).toLocaleString('ja-JP');
@@ -148,7 +152,7 @@ export function heightTodos(model: BuildingModel): HeightTodo[] {
         });
       }
     }
-  out.push(...midTodos(model));
+  out.push(...midTodos(model), ...skipTodos(model));
   return out;
 }
 
@@ -163,10 +167,10 @@ function midTodos(model: BuildingModel): HeightTodo[] {
       const h = midOffset(m, rise);
       const b = midBox(m.polygon);
       const name = `${floorName(f.level)}と${floorName(up.level)}の間の${m.name ?? '床'}`;
-      const add = (what: string, level: number, title: string, detail: string, rects = [b]) => {
+      const add = (what: string, level: number, title: string, detail: string, rects = [b], choices?: HeightTodo['choices']) => {
         const key = `height:${level}:mid-${what}:${m.id}`;
         if (model.confirmed?.[key]) return;
-        out.push({ level, key, title, detail, rects, note: { kind: 'mid', state: 'ask', text: m.name ?? m.id, x: Math.round((b.minX + b.maxX) / 2), y: Math.round((b.minY + b.maxY) / 2) } });
+        out.push({ level, key, title, detail, rects, ...(choices ? { choices } : {}), note: { kind: 'mid', state: 'ask', text: m.name ?? m.id, x: Math.round((b.minX + b.maxX) / 2), y: Math.round((b.minY + b.maxY) / 2) } });
       };
       if (m.risers) add('height', f.level, `${name}の高さ +${n(h)} mm は、図の段数から推定しています`, `${floorName(f.level)}の床から ${m.risers.below} 段、そこから ${m.risers.total - m.risers.below} 段で${floorName(up.level)}（蹴上 約 ${n(rise / m.risers.total)} mm）。床の高さは図面に書かれていないので、断面図・矩計図で確かめてください`);
       const head = h - MID_FLOOR_THICK;
@@ -179,9 +183,93 @@ function midTodos(model: BuildingModel): HeightTodo[] {
         const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
         const at = (t: number) => ({ x: w.a.x + ((w.b.x - w.a.x) * t) / L, y: w.a.y + ((w.b.y - w.a.y) * t) / L });
         const [p, q] = [at(o.t0), at(o.t1)];
-        add(`door-${id}`, up.level, `${name}に向いた戸の、先の部屋の床の高さが分かりません`, `戸は${floorName(up.level)}の図にあり、途中の床からは約 ${n(rise - h)} mm 高い所になります。先の部屋が途中の高さなのか、${floorName(up.level)}の高さなのかを確かめてください。3D は${floorName(up.level)}の高さのままです`, [{ minX: Math.min(p.x, q.x) - 150, maxX: Math.max(p.x, q.x) + 150, minY: Math.min(p.y, q.y) - 150, maxY: Math.max(p.y, q.y) + 150 }]);
+        add(`door-${id}`, up.level, `${name}に向いた戸の、先の部屋の床の高さが分かりません`, `戸は${floorName(up.level)}の図にあり、途中の床からは約 ${n(rise - h)} mm 高い所になります。先の部屋が途中の高さなのか、${floorName(up.level)}の高さなのかを確かめてください。3D は${floorName(up.level)}の高さのままです`, [{ minX: Math.min(p.x, q.x) - 150, maxX: Math.max(p.x, q.x) + 150, minY: Math.min(p.y, q.y) - 150, maxY: Math.max(p.y, q.y) + 150 }], doorChoices(model, f, up, m, h, `height:${up.level}:mid-door-${id}:${m.id}`, w, at((o.t0 + o.t1) / 2)));
       }
     }
   });
+  return out;
+}
+
+/** 途中の床に向いた戸の、先の部屋の床の高さの選び方: 上の階のまま／途中の床と同じ高さにする */
+function doorChoices(model: BuildingModel, lo: Floor, up: Floor, m: MidLevel, h: number, key: string, w: Wall, c: Vec2): HeightTodo['choices'] {
+  const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+  const n1 = { x: (-(w.b.y - w.a.y) / L) * (w.thickness / 2 + 150), y: ((w.b.x - w.a.x) / L) * (w.thickness / 2 + 150) };
+  const far = [1, -1].map((k) => ({ x: c.x + n1.x * k, y: c.y + n1.y * k })).find((p) => !pointInPolygon(p, m.polygon));
+  const room = far && up.rooms.find((r) => pointInPolygon(far, r.polygon));
+  if (!far || !room || room.type === 'void' || room.type === 'stairs' || OUTDOOR_TYPES.includes(room.type)) return undefined;
+  const settle = (x: BuildingModel) => (x.confirmed = { ...x.confirmed, [key]: new Date().toISOString() });
+  return [
+    { label: `${room.name}は${floorName(up.level)}の高さのまま`, apply: settle },
+    {
+      label: `${room.name}も途中の高さ（${skipLabel({ lo, h })}）にする`,
+      apply: (x) => {
+        const g = x.floors.find((q) => q.level === up.level);
+        const r = g?.rooms.find((q) => pointInPolygon(far, q.polygon));
+        const made = g && r && setSkipFloor(x, g, r, 'up', h);
+        if (!made) return;
+        made.steps = []; // 途中の床と同じ高さで続くので、段は要らない
+        settle(x);
+      },
+    },
+  ];
+}
+
+/** 人が入れたスキップフロアのうち、図面・法令・納まりで確かめてほしいこと */
+function skipTodos(model: BuildingModel): HeightTodo[] {
+  const out: HeightTodo[] = [];
+  const decks = skipDecks(model);
+  const add = (what: string, name: string, level: number, title: string, detail: string, rects: HeightTodo['rects'], fix?: HeightTodo['fix']) => {
+    const key = `height:${level}:skip-${what}:${name}`;
+    if (model.confirmed?.[key] || out.some((t) => t.key === key)) return;
+    const r = rects?.[0];
+    out.push({ level, key, title, detail, rects, ...(fix ? { fix } : {}), note: { kind: 'skip', state: 'ask', text: name, x: r ? Math.round((r.minX + r.maxX) / 2) : 0, y: r ? Math.round((r.minY + r.maxY) / 2) : 0 } });
+  };
+  for (const i of headIssues(model)) {
+    const name = i.room?.name ?? '階段';
+    const live = !!i.room && isHabitable(i.room.type);
+    if (i.read && !live) continue; // 使い方と一緒に midTodos が高さを出している
+    const why = i.where === 'steps' || i.where === 'stairs' || !live
+      ? `頭が当たらないかの目安 ${n(HEAD_ROOM)} mm（社内で確認する値）に足りません`
+      : `居室の天井の高さは ${n(HABITABLE_CEILING)} mm 以上（建築基準法施行令 21 条。高さの違う部分がある部屋は平均の高さ）に足りません`;
+    const title =
+      i.where === 'above' ? `${floorName(i.level)} ${name}: 床の上の高さが 約 ${n(i.head)} mm しかありません`
+      : i.where === 'under' ? `${floorName(i.level)} ${name}: 途中の床の下が 約 ${n(i.head)} mm しかありません`
+      : i.where === 'steps' ? `${floorName(i.level)} ${name}: 上り下りの段の上が、低い所で 約 ${n(i.head)} mm しかありません`
+      : `${floorName(i.level)} 階段: 途中の床の下をくぐる所が、低い所で 約 ${n(i.head)} mm しかありません`;
+    const tail = i.where === 'above' ? '床を下げる、上を吹抜にする、天井を上げる、のどれかを検討してください' : i.where === 'under' ? `床の厚みを ${n(MID_FLOOR_THICK)} mm と見ています。下を収納にする・ふさぐ、床を上げる、のどれかを検討してください` : '段の位置か、床の高さを見直してください';
+    add(`head-${i.where}`, `${name}の頭の上`, i.level, title, `${why}。${tail}`, i.rects);
+  }
+  for (const d of decks) {
+    const b = [midBox(d.room.polygon)];
+    const steps = skipSteps(model, decks, d);
+    const name = `${floorName(d.g.level)} ${d.room.name}`;
+    if (steps.length) {
+      const high = steps.filter((s) => s.to - s.from > 1000);
+      add('steps', `${d.room.name}の段`, d.g.level, `${name}: 上り下りの段 ${steps.map((s) => `${s.risers} 段`).join('・')}は、高低差からの推定です`,
+        `${steps.map((s) => `高低差 ${n(s.to - s.from)} mm・蹴上 約 ${n(s.riser)} mm・踏面 250 mm・幅 ${n(s.width)} mm`).join('、')}。位置と段数を図面で確かめてください（住宅の階段は、蹴上 23cm 以下・踏面 15cm 以上: 建築基準法施行令 23 条）${high.length ? '。高さ 1m を超える段には手すりが要ります（同 25 条。3D では両側に付けています）' : ''}`,
+        steps.map((s) => s.rect));
+    } else add('nosteps', `${d.room.name}への上り下り`, d.g.level, `${name}: この床への上り下りの段がありません`, '隣の途中の床や階段からそのまま入るなら、このままで大丈夫です。段が要るときは、方眼の「途中の床」でこの床を選んで足してください', b);
+    for (const q of doorsWithoutStep(model, decks, d))
+      add(`door-${Math.round(q.x / 100)}-${Math.round(q.y / 100)}`, `${d.room.name}の戸の段差`, d.g.level, `${name}: 戸の前に ${n(q.gap)} mm の段差があります`, `戸の向こうの${q.other}と床の高さが違います。戸は高い側の床に合わせて描いています。戸を使うなら段を付けてください`, [{ minX: q.x - 500, maxX: q.x + 500, minY: q.y - 500, maxY: q.y + 500 }], {
+        label: 'この戸の前に段を付ける',
+        apply: (m) => {
+          const ds = skipDecks(m);
+          const t = ds.find((x) => x.m.id === d.m.id && x.lo.level === d.lo.level);
+          if (t) t.m.steps = [...skipSteps(m, ds, t).map((s) => ({ ...s.step, width: Math.round(s.width) })), { x: q.x, y: q.y, up: q.up, width: q.width }];
+        },
+      });
+    const wins = d.g.openings.filter((o) => {
+      const w = o.kind === 'window' && d.g.walls.find((x) => x.id === o.wallId && x.exterior);
+      if (!w) return false;
+      const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+      const t = (o.t0 + o.t1) / 2 / L;
+      const c = { x: w.a.x + (w.b.x - w.a.x) * t, y: w.a.y + (w.b.y - w.a.y) * t };
+      return [1, -1].some((k) => pointInPolygon({ x: c.x - ((w.b.y - w.a.y) / L) * 200 * k, y: c.y + ((w.b.x - w.a.x) / L) * 200 * k }, d.room.polygon));
+    });
+    if (wins.length)
+      add('windows', `${d.room.name}の窓`, d.g.level, `${name}: 窓 ${wins.length} か所の高さを確かめてください`, d.m.in === 'up' ? `床が${floorName(d.g.level)}より低いので、窓を${floorName(d.g.level)}の床の高さまで下げて描いています。床の低い側（下の階の壁）に窓を付けるかは、立面図で決めてください` : '床に合わせて窓も上げて描いています。天井に近い所では、窓の高さを詰めています', b);
+  }
+  if (decks.length)
+    add('law', 'スキップフロアの面積と階数', decks[0].lo.level, 'スキップフロアの床面積・階数の扱いは、設計・審査機関に確認してください', `見積と面積の表では、${decks.map((d) => d.room.name).slice(0, 3).join('・')}を、図面に描かれた階の部屋として数えています。途中の高さの床を階に数えるか・床面積に入れるか・高さの制限への影響は、ツールでは決めていません`, decks.map((d) => midBox(d.room.polygon)));
   return out;
 }

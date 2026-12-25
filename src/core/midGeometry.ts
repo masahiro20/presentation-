@@ -6,6 +6,7 @@ import type { BuildingModel, Floor, Room, Stair, Vec2, Wall } from './types';
 import { MID_FLOOR_THICK, midBox, midLabel, midFlights, midLevelsOf, midOffset, stairSpan } from './midLevels';
 import type { MidLevel } from './types';
 import { pointInPolygon, polygonArea } from './geometry';
+import { skipDecks, skipHoles } from './skipFloor';
 import { effectiveStepCount, stairFootprint, stairLayout } from './stairs';
 
 export type Rect = { minX: number; minY: number; maxX: number; maxY: number };
@@ -99,6 +100,9 @@ export function midSides(model: Pick<BuildingModel, 'floors'>, f: Floor, m: MidL
   // 着く階段の範囲は、下の階の壁の上の懐だけ（下の階の床から昇る段の脇は、下の階の壁のとおり）
   const zones: { r: Rect; s?: Stair; fill: boolean }[] = [{ r: bb, fill: true }, ...out.map((s) => ({ r: rectOf(s), s, fill: true })), ...into.map((s) => ({ r: rectOf(s), s, fill: false }))];
   const res: MidSide[] = [];
+  // 向こう側もスキップフロア（同じく途中の高さ）の壁は、床の高さまで下ろした壁と戸を作るので、ここではふさがない
+  const beside = skipHoles(skipDecks(model), up);
+  const besideSkip = (w: Wall, p: Vec2) => beside.some((d) => [1, -1].some((k) => pointInPolygon(w.a.y === w.b.y ? { x: p.x, y: p.y + k * (w.thickness / 2 + 80) } : { x: p.x + k * (w.thickness / 2 + 80), y: p.y }, d.room.polygon)));
   const done = new Map<string, Run[]>();
   for (const { r, s, fill } of zones)
     for (const [a, b] of [
@@ -117,6 +121,7 @@ export function midSides(model: Pick<BuildingModel, 'floors'>, f: Floor, m: MidL
         const todo = minus(wallRuns(up, a, b, (q) => q === w), had.map(([p, q]): Run => [p - org, q - org]));
         done.set(w.id, [...had, ...todo.map(([p, q]): Run => [p + org, q + org])]);
         const put = (t0: number, t1: number, low: number, cavity: boolean, lowB = low) => {
+          if (beside.length && besideSkip(w, pt((t0 + t1) / 2, w))) return;
           if (t1 - t0 >= 20 && rise - Math.max(low, lowB) >= 20) res.push({ a: pt(t0, w), b: pt(t1, w), thickness: w.thickness, low, ...(lowB !== low ? { lowB } : {}), cavity });
         };
         const line = s && slopeLine(s, f, rise, alongX, org);

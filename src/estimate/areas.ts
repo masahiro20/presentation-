@@ -3,6 +3,7 @@
  * 設計士が直せるように、すべての値は上書きできる（areasOverride）。
  */
 import { midTakeoff } from '../core/midGeometry';
+import { skipTakeoff } from '../core/skipFloor';
 import { midLevelsOf } from '../core/midLevels';
 import { takesDoorFinish } from '../core/doorFinish';
 import { RC_FIELDS, rcHouse, rcTakeoff, type RcAreas } from './basementRc';
@@ -781,7 +782,7 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
     paintWallArea: 0,
     woodCeilArea: 0,
     // 途中の高さの床（中間のホール・スキップフロア）の縁の手すり。階段の手すりは階段の金額に入っている
-    handrailLen: midTakeoff(model)?.guard ?? 0,
+    handrailLen: (midTakeoff(model)?.guard ?? 0) + (skipTakeoff(model)?.guard ?? 0),
     // 「クロスになじむ戸」を選んだ戸: 戸にもクロスを張る（価格表の「建具クロス張り」）
     doorCloth: floors.reduce((s, f) => s + interiorDoors(f).filter((o) => o.finish === 'blend' && takesDoorFinish(f, o)).length, 0),
     soStyle: 0,

@@ -172,6 +172,7 @@ export function settleMidLevels(model: Pick<BuildingModel, 'floors'>): void {
   for (const lo of model.floors) {
     const up = model.floors.find((f) => f.level === lo.level + 1);
     for (const m of [...(lo.midLevels ?? [])]) {
+      if (m.hand) continue; // 人が入れた床は階段と結び付いていない
       if (lo.stairs.some((s) => s.goesUp && s.toMid === m.id) && lo.stairs.some((s) => s.goesUp && s.fromMid === m.id)) continue;
       lo.midLevels = lo.midLevels!.filter((x) => x !== m);
       if (!lo.midLevels.length) delete lo.midLevels;

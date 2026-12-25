@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { floorName } from '../core/basement';
 import type { BuildingModel, Room } from '../core/types';
 import { isHabitable, ROOM_TYPE_LABEL } from '../core/types';
+import { skipDecks, skipOpenings } from '../core/skipFloor';
 import { largestInnerRect } from '../core/rects';
 import { pointInPolygon } from '../core/geometry';
 import { isElevatorRoom } from '../core/furnitureFit';
@@ -355,10 +356,11 @@ export interface FacadeWindow {
 
 export function facadeWindows(model: BuildingModel): FacadeWindow[] {
   const out: FacadeWindow[] = [];
+  const decks = skipDecks(model);
   for (const f of model.floors) {
     const segs: number[][] = [];
     for (const l of f.outline) for (let i = 0; i < l.length; i++) segs.push([l[i].x * MM, l[i].y * MM, l[(i + 1) % l.length].x * MM, l[(i + 1) % l.length].y * MM]);
-    for (const op of f.openings) {
+    for (const op of skipOpenings(decks, f)) {
       // ガレージの扉も、正面の表情（道路側の面のいちばん大きな要素）として数える
       if (op.kind !== 'window' && op.kind !== 'sliding' && op.kind !== 'entrance' && op.kind !== 'shutter') continue;
       const w = f.walls.find((x) => x.id === op.wallId);
@@ -980,8 +982,9 @@ function polyRay(meta: BuildingMeta): RayFn {
 function makeShotCtx(model: BuildingModel, meta: BuildingMeta, occupancy: Map<string, Footprint[]>, aspect: number, ray: RayFn | undefined, probe?: ShotPickProbe): ShotCtx {
   const wins: WinQuad[] = [];
   const winSpots = new Map<number, FrameRect[]>();
+  const decks = skipDecks(model);
   for (const f of model.floors) {
-    for (const o of f.openings) {
+    for (const o of skipOpenings(decks, f)) {
       if (o.kind !== 'window' || o.interior) continue;
       const w = f.walls.find((x) => x.id === o.wallId);
       if (!w) continue;
@@ -1063,7 +1066,8 @@ function sceneOf(ctx: ShotCtx, ri: BuildingMeta['rooms'][number], ownOnly = fals
     beds: lv.beds,
     ray: ctx.ray,
     floorY: ri.floorY,
-    ceilY: ri.floorY + (ri.room.ceilingHeight ?? ri.floor.ceilingHeight) * MM,
+    // スキップフロアの天井は階の床から測る（床だけが動いている）
+    ceilY: ri.floor.elevation * MM + (ri.room.ceilingHeight ?? ri.floor.ceilingHeight) * MM,
     boxes: lv.boxes,
     wins: ctx.wins,
     stairs: lv.stairs,

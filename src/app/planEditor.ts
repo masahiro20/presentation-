@@ -27,6 +27,9 @@ import { h, clear, toast, useSelect, modal } from './dom';
 import { useValueOf, applyUseValue } from '../core/roomUse';
 import { chooseModule } from '../parser/module';
 import { SHUTTER_LAYOUTS, applyShutterLayout, shutterLayoutOf, autoShutterLayout } from '../core/shutter';
+import { createSkipTool, drawSkipMarks, syncSkipLabels } from './skipFloorTool';
+import { joinCut } from '../core/skipFloor';
+import { moveCut } from '../core/midLevels';
 import { carryDoorFinish } from '../core/doorFinish';
 import { doorFinishControls } from './doorFinishPanel';
 import { OPENING_LABEL, OPENING_DEFAULT, OPENING_KINDS, WINDOW_SHAPES, applyWindowShape, applyOpeningKind, setInteriorWindow, setOpeningWidth, flipHinge, flipSwing, openingSummary, openingLabel, setExteriorDoorRole, DOOR_LEAF_CHOICES, setDoorLeaf, isSlidingWindow, clampToWall, dragOpeningEnd } from '../core/openings';
@@ -45,7 +48,7 @@ import { state } from './state';
 import { massName, massSourceTag, massState, roofPatchControls } from './roofPatchPanel';
 import { alignEvidenceText, floorAlignRel, floorAlignReport, offsetText, stairAlignOffset, translateFloor, translateRoofPatches, translateXY, wallAlignOffset } from '../core/floorAlign';
 
-type Tool = 'select' | 'wall' | 'window' | 'door' | 'sliding' | 'shutter' | 'label' | 'furniture' | 'stairs' | 'post' | 'ceiling' | 'roof' | 'align';
+type Tool = 'select' | 'wall' | 'window' | 'door' | 'sliding' | 'shutter' | 'label' | 'furniture' | 'stairs' | 'post' | 'ceiling' | 'skip' | 'roof' | 'align';
 type Sel = { kind: 'wall'; id: string } | { kind: 'opening'; id: string } | { kind: 'label'; index: number } | null;
 
 interface FloorWork {
@@ -86,11 +89,17 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
   const autoFloors = clone(model.floors);
   // 屋根の手直しは model に直接書く（階の壁のように作業用の写しを持たない）ので、「やめる」で戻せるように開いたときの物を取っておく
   const roofPatches0 = clone(model.roofPatches ?? null);
+  /** 作り直しの元にする部屋: スキップフロアに切り出した範囲は、元の部屋に戻しておく（範囲は札が持ち、作り直しのたびに切る） */
+  const uncut = (f: Floor): Room[] => {
+    const rooms = clone(f.rooms);
+    for (const r of rooms.filter((q) => q.cut)) joinCut({ rooms, walls: f.walls, openings: f.openings }, r);
+    return rooms;
+  };
   const works: FloorWork[] = model.floors.map((f) => ({
     floor: clone(f),
-    labels: f.rooms.filter((r) => r.type !== 'stairs').map((r) => ({ name: r.name, x: r.labelPos.x, y: r.labelPos.y, ...(r.court ? { court: true } : {}), ceilingHeight: r.ceilingHeight, floorOffset: r.floorOffset, voidGuard: r.voidGuard, floorFinish: r.floorFinish })),
+    labels: f.rooms.filter((r) => r.type !== 'stairs').map((r) => ({ name: r.name, x: r.labelPos.x, y: r.labelPos.y, ...(r.court ? { court: true } : {}), ceilingHeight: r.ceilingHeight, floorOffset: r.floorOffset, ...(r.cut ? { cut: { ...r.cut }, type: r.type } : {}), voidGuard: r.voidGuard, floorFinish: r.floorFinish })),
     removed: [],
-    original: clone(f.rooms),
+    original: uncut(f),
   }));
   // 開いたときの各階（札も）。形を変えた最初の作り直しで、作り直しのくせを量る基準にする
   const openedLabels = works.map((w) => clone(w.labels));
@@ -112,6 +121,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     commitTimer = null;
     works.forEach((w, i) => (model.floors[i] = w.floor));
     settleMidLevels(model);
+    syncSkipLabels(works);
     const fl = [...furn].filter(([, v]) => v).map(([level, v]) => ({ level, items: v! }));
     if (fl.length) model.furniture = fl;
     else delete model.furniture;
@@ -166,7 +176,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
   let seq = 0;
 
   const W = () => works[fi];
-  const snapshot = () => JSON.stringify({ floor: W().floor, labels: W().labels, removed: W().removed, furn: furn.get(W().floor.level) ?? null, site: model.site ?? null, roof: model.roofPatches ?? null });
+  const snapshot = () => JSON.stringify({ floor: W().floor, labels: W().labels, removed: W().removed, furn: furn.get(W().floor.level) ?? null, site: model.site ?? null, roof: model.roofPatches ?? null, mids: works.map((w) => w.floor.midLevels ?? null) });
   // 修正にかかった操作の回数と時間（正解データに添えて、手直しの手間を測る。操作の間が 2 分を超えたら休みとして数えない）
   const edits = { ops: 0, activeMs: 0, firstAt: '', lastAt: 0 };
   const pushUndo = () => {
@@ -188,6 +198,8 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     W().removed = o.removed;
     W().sig = workSignature(W().floor, W().labels);
     furn.set(W().floor.level, o.furn ?? null);
+    // 途中の床は下の階が持つので、ほかの階の分も戻す
+    if (o.mids) works.forEach((w, k) => { if (o.mids[k]) w.floor.midLevels = o.mids[k]; else delete w.floor.midLevels; });
     if ('site' in o) {
       if (o.site) model.site = o.site;
       else delete model.site;
@@ -249,6 +261,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     for (const w of targets) {
       translateFloor(w.floor, d);
       translateXY(w.labels, d);
+      for (const l of w.labels) moveCut(l, d.x, d.y);
       for (const r of w.removed) {
         r.a = { x: r.a.x + d.x, y: r.a.y + d.y };
         r.b = { x: r.b.x + d.x, y: r.b.y + d.y };
@@ -285,6 +298,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     ['furniture', '家具', '家具をドラッグで移動、R キーで回転（矢印が部屋側・手前）、Delete で削除。右の一覧から追加できます。キッチンは型・コンロ・冷蔵庫・フードを選べます'],
     ['stairs', '階段', '空いている所をドラッグして階段の範囲を描きます。既存の階段はクリックで選び、ドラッグで移動、R キーで昇り口を回転、Delete で削除'],
     ['ceiling', '天井高', '部屋をドラッグで囲む（またはクリック）と、その範囲の部屋だけ右の天井高になります（例: LDK と水まわりだけ 3,500）。同じ高さをもう一度当てると階の天井高に戻ります'],
+    ['skip', '途中の床', 'スキップフロア・中二階。部屋をクリックして右で高さを押すと、その部屋の床が途中の高さになります。部屋の一部だけなら、範囲をドラッグで囲みます（方眼・壁に止まる。Alt でフリー）。できた床もクリックで選んで、高さ・形・段・手すりを直せます。Delete で元に戻します'],
     ['post', '柱', 'クリックで柱を置きます（方眼・壁の端に止まる。Alt でフリー）。柱をクリックで選んで種類・太さを変える、Delete で削除。柱はその階の床から立ちます: 2 階の張り出しの足元の柱は「1 階」に置きます（点線が上の階の外形）。通し柱は 1 階に置くと 2 階の上まで通ります'],
     ['roof', '屋根', '屋根伏せ図のように上から見た屋根を直します。屋根をクリックして選ぶと右で掛け方・向き・勾配・軒の出を変えられます。何も無い所をクリックすると点を打って屋根の形を描き始めます（最初の点をクリック／Enter／ダブルクリックで閉じる、Backspace で 1 点戻す、Esc でやめる）。描いた屋根の角はドラッグで動かせ、「屋根なしの範囲」にもできます'],
     ['align', '上下階', '下の階（青）を透かして、この階ごと動かして重ね位置を直します。図面の上でドラッグ（半間の格子に止まる。Shift で 10 mm・Alt でフリー）、矢印キー、右の「階段で合わせる」「壁で合わせる」。いちばん下の階は基準なので動きません'],
@@ -606,8 +620,18 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       });
       // 作り直すと開口は新しく作られる: 選んであった戸の仕上げ（クロスになじむ・木・ガラス）を同じ位置の戸へ引き継ぐ
       carryDoorFinish(wk.floor, nf);
+      // 途中の床に向いた戸（下の階が id で持つ）も、同じ位置の戸へ
+      for (const m of works.find((w) => w.floor.level === nf.level - 1)?.floor.midLevels ?? []) {
+        if (!m.askDoors) continue;
+        m.askDoors = m.askDoors.flatMap((id) => {
+          const c = centerOf(wk.floor, { kind: 'opening', id });
+          const to = c && nf.openings.find((o) => { const q = centerOf(nf, { kind: 'opening', id: o.id }); return q && Math.hypot(q.x - c.x, q.y - c.y) < 200; });
+          return to ? [to.id] : [];
+        });
+      }
       wk.floor = nf;
       wk.sig = sig;
+      syncSkipLabels(works);
       if (keepSel?.p) {
         let best: { s: Sel; d: number } | null = null;
         if (keepSel.kind === 'wall') {
@@ -974,6 +998,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
         });
       }
     }
+    drawSkipMarks({ el }, works.map((w) => w.floor), f, gStairs, fs);
     // 途中の床から昇る階段は、この階では頭の上（上の階の図に描く。階段の道具のときだけ、選べるように出す）
     for (const st of f.stairs) if (stairMode || !(st.goesUp && isMidStair(st) && st.fromMid != null)) drawStair(st, gStairs, stairMode && stairSel === st.id);
     // 上下階の道具: 下の階の階段を薄く重ねる（階段は上下階で必ず同じ位置に通る）
@@ -1068,6 +1093,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       svg.style.cursor = roofDraw ? 'crosshair' : 'default';
     }
     drawDims(f, fs);
+    if (tool === 'skip') skipTool.drawSel(gPreviewStatic);
     renderPanel();
     renderTabs();
   };
@@ -1454,7 +1480,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     if (embedded) {
       tipLine.textContent = tip;
       // 選んだ物の詳細と、家具・階段・柱・上下階の一覧があるときだけ浮かべる
-      panel.hidden = !sel && tool !== 'furniture' && tool !== 'stairs' && tool !== 'post' && tool !== 'ceiling' && tool !== 'roof' && tool !== 'align';
+      panel.hidden = !sel && tool !== 'furniture' && tool !== 'stairs' && tool !== 'post' && tool !== 'ceiling' && tool !== 'skip' && tool !== 'roof' && tool !== 'align';
       if (panel.hidden) return;
     } else {
       panel.append(h('h3', null, `${floorName(f.level)}の修正`));
@@ -1466,6 +1492,10 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     }
     if (tool === 'align') {
       renderAlignPanel(f);
+      return;
+    }
+    if (tool === 'skip') {
+      skipTool.panel(panel);
       return;
     }
     if (tool === 'post') renderPostPanel(f);
@@ -2045,6 +2075,29 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     );
   };
 
+  /** 方眼の「途中の床」の道具（スキップフロア） */
+  const skipTool = createSkipTool({
+    floor: () => W().floor,
+    floors: () => works.map((w) => w.floor),
+    labels: () => W().labels,
+    works: () => works,
+    pushUndo,
+    undoLast: () => {
+      const s = undo.pop();
+      if (s) restore(s);
+    },
+    rebuild,
+    markChanged,
+    draw: () => draw(),
+    grid: (v, alt) => {
+      const step = alt ? null : snapStep();
+      return step ? { x: onGrid(v.x, gridBase.phaseX, step), y: onGrid(v.y, gridBase.phaseY, step) } : { x: Math.round(v.x / 10) * 10, y: Math.round(v.y / 10) * 10 };
+    },
+    px: () => mmPerPx(),
+    el,
+    status: (t) => (status.textContent = t),
+  });
+
   const deleteSel = () => {
     if (tool === 'roof') {
       const ms = selectedRoof(roofMassList());
@@ -2085,6 +2138,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       draw();
       return;
     }
+    if (tool === 'skip') return skipTool.remove();
     if (!sel) return;
     pushUndo();
     const wk = W();
@@ -2116,6 +2170,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     stairDrag = null;
     postSel = null;
     ceilDraw = null;
+    skipTool.reset();
     roofSel = null;
     roofDraw = null;
     roofDrag = null;
@@ -2304,6 +2359,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
         stairDrag = null;
         stairDraw = null;
         ceilDraw = null;
+        skipTool.cancel();
         roofDrag = null;
         while (gPreview.firstChild) gPreview.removeChild(gPreview.firstChild);
         try {
@@ -2414,6 +2470,11 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       postSel = id;
       markChanged();
       draw();
+      return;
+    }
+    if (tool === 'skip') {
+      skipTool.down(p, e.target as Element);
+      svg.setPointerCapture(e.pointerId);
       return;
     }
     if (tool === 'ceiling') {
@@ -2706,6 +2767,10 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       } else status.textContent = (e.target as SVGElement).closest?.('.pe-roof') ? 'クリックで選ぶ' : 'クリックで点を打って屋根を描き始めます';
       return;
     }
+    if (tool === 'skip' && skipTool.busy()) {
+      skipTool.move(p, e.altKey, gPreview);
+      return;
+    }
     if (ceilDraw) {
       ceilDraw.b = p;
       const x = Math.min(ceilDraw.a.x, ceilDraw.b.x);
@@ -2986,6 +3051,11 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       draw();
       return;
     }
+    if (tool === 'skip' && skipTool.busy()) {
+      while (gPreview.firstChild) gPreview.removeChild(gPreview.firstChild);
+      skipTool.up(e.altKey);
+      return;
+    }
     if (ceilDraw) {
       const { a, b } = ceilDraw;
       ceilDraw = null;
@@ -3113,7 +3183,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       renderPanel();
       return;
     }
-    if ((e.key === 'Delete' || e.key === 'Backspace') && (sel || (tool === 'furniture' && furnSel) || (tool === 'stairs' && stairSel) || (tool === 'post' && postSel) || (tool === 'roof' && roofSel))) {
+    if ((e.key === 'Delete' || e.key === 'Backspace') && (sel || (tool === 'furniture' && furnSel) || (tool === 'stairs' && stairSel) || (tool === 'post' && postSel) || (tool === 'skip' && skipTool.hasSel()) || (tool === 'roof' && roofSel))) {
       e.preventDefault();
       deleteSel();
     } else if (e.key === 'Escape') {
@@ -3129,6 +3199,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       stairDraw = null;
       postSel = null;
       roofSel = null;
+      skipTool.reset();
       draw();
     } else if (tool === 'stairs' && stairSel && e.key.toLowerCase() === 'r') {
       e.preventDefault();

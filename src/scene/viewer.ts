@@ -2941,9 +2941,19 @@ export class Viewer {
       const top = ri.floorY + Math.max(2.1, (ri.floor.ceilingHeight ?? 2400) * MM);
       if (p.y < ri.floorY - 0.05 || p.y > ri.floorY + ri.floor.height * MM + 0.05) continue;
       if (!pointInPolygon({ x: p.x, y: p.z }, ri.poly)) continue;
+      if (best && Math.abs(best.ri.floorY - ri.floorY) > 0.1 && (this.onSkip(ri) || this.onSkip(best.ri))) {
+        // スキップフロアと、その下の部屋が重なる所: 目の下にある、いちばん近い床の部屋
+        if (ri.floorY > best.ri.floorY === ri.floorY <= p.y - 1) best = { ri, top };
+        continue;
+      }
       if (!best || ri.room.area < best.ri.room.area) best = { ri, top };
     }
     return best;
+  }
+
+  /** 床が階の床と違う高さにある部屋（スキップフロア） */
+  private onSkip(ri: RoomInfo): boolean {
+    return Math.abs(ri.floorY - ri.floor.elevation * MM) > 0.05;
   }
 
   /**

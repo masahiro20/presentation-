@@ -18,6 +18,7 @@ import { findRoomPiece } from './roomPieces';
 import { addFramedPanes, findFramedPanes } from './framedPanes';
 import { splitWallsByExposure } from './exposureSplit';
 import { bandsAtMarks } from './markBands';
+import { futurePartitions } from './futurePartition';
 import { detectPassMarks, markedSpan, marksCrossing, soleMarkAt } from './passMarks';
 import { restBeyondClosetFront } from './closetFront';
 import { longestSpan, sillBandSpan } from './sillBand';
@@ -932,6 +933,7 @@ function splitMergedRegions(grid: Grid, plan: PlanData): boolean {
     .filter((o) => o.nm && classifyRoomName(o.nm) != null)
     .map((o) => ({ x: o.t.x, y: o.t.y, nm: o.nm!, type: classifyRoomName(o.nm!)!, tatami: undefined as number | undefined }));
   if (names.length < 2) return false;
+  const partitions = futurePartitions(plan.segs);
   // 候補の線ごとの塗り広げ（regionCut.ts）。同じ配列を使い回す
   const cut = new RegionCut(grid.w, grid.h);
   // 室名のそばの帖数（「6帖」「40.1帖」）: 区切りの候補が複数あるとき、帖数に合う面積になる線を選ぶ
@@ -998,6 +1000,30 @@ function splitMergedRegions(grid: Grid, plan: PlanData): boolean {
       // 区切りの候補: 図面の線（戸・間仕切り）と、壁の端からその壁の向きに延ばして 2m 以内で別の壁に当たる線
       // （戸の開口・壁の端にある出入口。収納の折れ戸や、壁の端と直角の壁の間の出入口がこれで閉じる）
       const candCells: { cells: number[]; L: number; maxPiece: number }[] = cands.map((sg) => ({ cells: lineCells(grid, sg.a, sg.b), L: Math.hypot(sg.b.x - sg.a.x, sg.b.y - sg.a.y), maxPiece: Math.hypot(sg.b.x - sg.a.x, sg.b.y - sg.a.y) }));
+      // 将来の間仕切り（壁の厚みの 2 本の破線。futurePartition.ts）: 個室どうしの間なら、2m より長くても区切りに使う
+      const future = new Set<number[]>();
+      for (const f of partitions) {
+        const m = { x: (f.a.x + f.b.x) / 2, y: (f.a.y + f.b.y) / 2 };
+        const [mx, my] = grid.cellOf(m);
+        if (grid.get(mx, my) == null || labels[my * grid.w + mx] !== l) continue;
+        const L = Math.hypot(f.b.x - f.a.x, f.b.y - f.a.y);
+        const u = { x: (f.b.x - f.a.x) / L, y: (f.b.y - f.a.y) / L };
+        // 破線の端は壁の面の手前で切れるので、15cm まで壁のほうへ延ばす
+        const reach = (q: Vec2, sgn: number): Vec2 | null => {
+          for (let k = 0; k <= 150; k += grid.res) {
+            const e = { x: q.x + u.x * sgn * k, y: q.y + u.y * sgn * k };
+            const [x, y] = grid.cellOf(e);
+            if (grid.get(x, y) === WALL) return e;
+          }
+          return null;
+        };
+        const a = reach(f.a, -1);
+        const b = reach(f.b, 1);
+        if (!a || !b) continue;
+        const cells = lineCells(grid, a, b);
+        future.add(cells);
+        candCells.push({ cells, L, maxPiece: L });
+      }
       /** 壁の端から延ばした線（同じ行・列ごとに集め、壁をはさんで一直線に並ぶものはまとめて 1 本の仮想の間仕切りにする） */
       const extended: { cells: number[]; L: number; axis: 'h' | 'v'; line: number; from: number; to: number }[] = [];
       {
@@ -1109,7 +1135,7 @@ function splitMergedRegions(grid: Grid, plan: PlanData): boolean {
           if (combo !== (pass === 1)) continue;
           if (combo) {
             if (cd.maxPiece > (strict ? 2730 : 2000) || cd.L > 6000) continue;
-          } else if (cd.L > 2000 && !strict) continue;
+          } else if (cd.L > 2000 && !strict && !(future.has(cd.cells) && isPrivate(A.type) && isPrivate(B.type))) continue;
           const cells = cd.cells;
           // 帖数の照合は点を足すだけなので、線の長さだけでもう今の候補に負けている線は、塗り広げるまでもない
           const base = combo ? Math.round(cd.L / 300) * 300 * 10 : cd.L;
@@ -1152,6 +1178,9 @@ function splitMergedRegions(grid: Grid, plan: PlanData): boolean {
   }
   return changed;
 }
+
+/** 個室（寝室・子供室） */
+const isPrivate = (t: RoomType) => t === 'bedroom' || t === 'kids';
 
 /** 太線を画像にして壁を検出する（手描き風の図面用） */
 function rasterWallDetection(page: PageMm): WallDetection | null {

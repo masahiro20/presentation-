@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Floor, Opening, Stair, Vec2, Wall } from '../src/core/types';
 import { buildFloor, detectPlans, type MmText, type PageMm } from '../src/parser/assemble';
 import { foldFronts, hasOutsetSlider } from '../src/parser/doorLeaves';
+import { futurePartitions } from '../src/parser/futurePartition';
 import { detectPassMarks, markedSpan, soleMarkAt } from '../src/parser/passMarks';
 import { detectStairs, dropMouthSliders, isTwinFlight } from '../src/parser/stairs';
 import { detectWalls, type Arc, type Seg } from '../src/parser/walls';
@@ -172,6 +173,21 @@ describe('壁の切れ目として読めない戸', () => {
     expect(at([leaf[0], track])).toBe(false); // 線が 1 本
     no('OUTSET_SLIDER');
     expect(at([...leaf, track])).toBe(false);
+  });
+});
+
+describe('将来の間仕切り', () => {
+  it('壁の厚みの 2 本の破線（短い線の並び）を 1 本の区切りにする', () => {
+    const dashes = (y: number, n = 40) => Array.from({ length: n }, (_, i) => ln(i * 60, y, i * 60 + 30, y));
+    const got = futurePartitions([...dashes(0), ...dashes(130)]);
+    expect(got).toHaveLength(1);
+    expect(got[0].a.y).toBe(65);
+    expect(got[0].b.x - got[0].a.x).toBe(39 * 60 + 30);
+    expect(futurePartitions(dashes(0))).toHaveLength(0); // 1 本だけ（梁・吊戸棚の線）
+    expect(futurePartitions([...dashes(0), ...dashes(400)])).toHaveLength(0); // 壁の厚みでない
+    expect(futurePartitions([...dashes(0, 12), ...dashes(130, 12)])).toHaveLength(0); // 短い
+    no('FUTURE_PARTITION');
+    expect(futurePartitions([...dashes(0), ...dashes(130)])).toHaveLength(0);
   });
 });
 

@@ -202,3 +202,24 @@ export function marksCrossing(marks: PassMark[], a: Vec2, b: Vec2, t0: number, t
   }
   return count;
 }
+
+/** 壁 a–b の区間 [t0, t1] を横切る印が 1 本だけのとき、その位置（壁の始点からの距離）。0 本・2 本以上（引違い・連窓）は null */
+export function soleMarkAt(marks: PassMark[], a: Vec2, b: Vec2, t0: number, t1: number): number | null {
+  const L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+  const on = marks.filter((k) => marksCrossing([k], a, b, t0, t1, 0) > 0);
+  if (on.length !== 1) return null;
+  const k = on[0];
+  return (((k.a.x + k.b.x) / 2 - a.x) * (b.x - a.x) + ((k.a.y + k.b.y) / 2 - a.y) * (b.y - a.y)) / L;
+}
+
+/**
+ * 印は建具の真ん中を横切る。壁の切れ目の片側に寄った所に印が 1 本だけあれば、戸は印をはさんで左右同じ幅（近いほうの端まで）で、
+ * 残りは戸袋か、となりの切れ目（引込み戸の戸袋・となりの棚の前まで、1 つの幅の広い引戸に読んでいた）。
+ * 印が真ん中にある（引違い・両引き）、戸の幅が 55cm に満たないときは null。元に戻す切り替え: globalThis.__NO_MARKED_SPAN
+ */
+export function markedSpan(t0: number, t1: number, at: number): { span: [number, number]; rest: [number, number] } | null {
+  if ((globalThis as { __NO_MARKED_SPAN?: boolean }).__NO_MARKED_SPAN) return null;
+  const half = Math.min(at - t0, t1 - at);
+  if (t1 - t0 < 1200 || half * 2 < 550 || t1 - t0 - half * 2 < 350) return null;
+  return at - t0 < t1 - at ? { span: [t0, at + half], rest: [at + half, t1] } : { span: [at - half, t1], rest: [t0, at - half] };
+}

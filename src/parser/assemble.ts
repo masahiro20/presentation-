@@ -18,7 +18,7 @@ import { findRoomPiece } from './roomPieces';
 import { addFramedPanes, findFramedPanes } from './framedPanes';
 import { splitWallsByExposure } from './exposureSplit';
 import { bandsAtMarks } from './markBands';
-import { detectPassMarks, marksCrossing } from './passMarks';
+import { detectPassMarks, markedSpan, marksCrossing, soleMarkAt } from './passMarks';
 import { restBeyondClosetFront } from './closetFront';
 import { longestSpan, sillBandSpan } from './sillBand';
 import { cellsOutsideRails, type Rail } from './voidRails';
@@ -1764,7 +1764,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   // 通り口の印（ARCHITREND の提案図: 人が通る建具に付く、両端に丸の付いた短い線。passMarks.ts）
   const passMarks = plan.scan || plan.loose || (globalThis as { __NO_PASS_MARKS?: boolean }).__NO_PASS_MARKS ? [] : detectPassMarks(plan.segs, plan.arcs);
   /** 印を使う図面か（4 個以上あれば、印の有無を建具の判断に使う） */
-  const usesMarks = passMarks.length >= 4;
+  // 戸の少ない階は印が 2〜3 個のことがある。同じ図面のほかの階で印が使われていれば、2 個から使う。切り替え: globalThis.__NO_MARKS_BY_SET
+  const usesMarks = passMarks.length >= 4 || (!!hints?.marksDoors && passMarks.length >= 2 && !(globalThis as { __NO_MARKS_BY_SET?: boolean }).__NO_MARKS_BY_SET);
   // 枠の線だけで描いた幅の広い引戸・引込戸（塗りの壁の図面で、壁ごと消えていた）。切り替え: globalThis.__NO_MARK_BAND
   if (usesMarks)
     bandsAtMarks(passMarks, plan.segs, (p) => walls.some((w) => distPointSegment(p, w.a, w.b) <= w.d / 2 + 15)).forEach((q, i) => {
@@ -3691,6 +3692,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       let windowStyle: WindowStyle | undefined;
       let sash: SashMark | undefined;
       let interiorWindow = false;
+      let cutOpen: [number, number] | null = null;
       // 外壁扱いの壁でも、両側が室内（中庭に面する壁の、ホール側の区間など）なら室内の建具として扱う
       const outdoorType = (t: RoomType | undefined) => !t || OUTDOOR_TYPES.includes(t);
       const bothInside = !!inRoom && !!otherRoom && !outdoorType(inRoom.type) && !outdoorType(otherRoom.type);
@@ -3780,6 +3782,19 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         // 「開口」の注記 = 建具なしの開口部。「引違」「FIX」の注記があれば引戸／固定として扱う
         if (noteOpen) kind = 'open';
         else if (noteKind === 'sliding' && kind !== 'door') kind = 'sliding';
+        if (usesMarks && !noteOpen && (kind === 'sliding' || kind === 'open') && !interiorWindow && (inRoom || otherRoom)) {
+          const m = soleMarkAt(passMarks, w.a, w.b, t0, t1);
+          // 印の横切る切れ目は、線が読めなくても建具（通り抜けには印を描かない）。切り替え: globalThis.__NO_MARKED_IS_DOOR
+          if (m != null && kind === 'open' && width <= 2800 && !(globalThis as { __NO_MARKED_IS_DOOR?: boolean }).__NO_MARKED_IS_DOOR) kind = 'sliding';
+          if (m != null && kind === 'sliding') {
+            const cut = markedSpan(t0, t1, m);
+            if (cut) {
+              // 残りが戸 1 枚ぶんより広ければ、戸袋ではなく建具の無い切れ目
+              if (cut.rest[1] - cut.rest[0] > (cut.span[1] - cut.span[0]) * 1.35) cutOpen = cut.rest;
+              [t0, t1] = cut.span;
+            }
+          }
+        }
         height = 2000;
         if (noteSash && Math.abs(noteSash.width - width) <= Math.max(300, width * 0.35)) height = noteSash.height >= 1800 ? noteSash.height : 2000;
         void otherRoom;
@@ -3817,6 +3832,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
             : undefined),
         confidence: op.confidence,
       });
+      if (cutOpen) openings.push({ id: `${id}-O${openings.length + 1}`, wallId: id, kind: 'open', t0: cutOpen[0], t1: cutOpen[1], sill: 0, height: 2000, confidence: 0.5 });
     }
   });
 

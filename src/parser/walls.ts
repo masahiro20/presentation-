@@ -1055,10 +1055,15 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
         return best;
       }
     : undefined;
-  // 通り口の印（passMarks.ts）は、閉じた戸の真ん中を直角に横切る。弧の両端のうち、印が横切るほうが閉じた位置。
+  // 通り口の印（passMarks.ts）は、閉じた戸の真ん中（両開きは 2 枚の合わせ目 = 弧の端）を直角に横切る。弧の両端のうち、印が横切るほうが閉じた位置。
   // 元に戻す切り替え: globalThis.__NO_DOOR_SIDE_MARK
   const passMarks = arcs.length && !(globalThis as { __NO_DOOR_SIDE_MARK?: boolean }).__NO_DOOR_SIDE_MARK ? detectPassMarks(allSegs, arcs) : [];
-  const marked = passMarks.length ? (c: Vec2, e: Vec2): boolean => marksCrossing(passMarks, c, e, 0, Math.hypot(e.x - c.x, e.y - c.y), -Math.hypot(e.x - c.x, e.y - c.y) * 0.25) > 0 : undefined;
+  const marked = passMarks.length
+    ? (c: Vec2, e: Vec2): boolean => {
+        const L = Math.hypot(e.x - c.x, e.y - c.y);
+        return marksCrossing(passMarks, c, e, L * 0.25, L * 1.08, 0) > 0;
+      }
+    : undefined;
   const doors = detectDoorSymbols(arcs, allSegs, groups, heavyT, inWall, marked);
   if ((globalThis as any).__WALLDBG) for (const dr of doors) console.log('DOOR', dr.g, Math.round(dr.o), Math.round(dr.t0), Math.round(dr.t1), 'curvedUsed', curved.used.size, 'arcsLeft', arcs.length);
   for (const dr of doors) {
@@ -1934,7 +1939,15 @@ export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[]
     // 円弧であることの確認
     const q = bez(a, 0.25);
     if (Math.abs(Math.hypot(q.x - circ.c.x, q.y - circ.c.y) - circ.r) > circ.r * 0.03) continue;
-    const m = parts.find((p) => Math.hypot(p.c.x - circ.c.x, p.c.y - circ.c.y) < 25 && Math.abs(p.r - circ.r) < 25);
+    // 背中合わせに並んだ 2 枚の戸（吊元が 1 本の方立の両側にあり、2〜3cm しか離れていない）は、それぞれが 1/4 円。
+    // 1 つの弧の続きとしてつなぐと半円になり、2 枚とも戸でなくなっていた。元に戻す切り替え: globalThis.__NO_BACK_TO_BACK_DOORS
+    const chord = (e0: Vec2, e1: Vec2, r: number) => Math.hypot(e0.x - e1.x, e0.y - e1.y) / r;
+    const apart = (p: A) =>
+      !(globalThis as { __NO_BACK_TO_BACK_DOORS?: boolean }).__NO_BACK_TO_BACK_DOORS &&
+      [chord(p.e0, p.e1, p.r), chord(a.p0, a.p3, circ.r)].every((q) => q > 1.25 && q < 1.55) &&
+      Math.hypot(p.c.x - circ.c.x, p.c.y - circ.c.y) > 8 &&
+      Math.max(...[a.p0, a.p3].map((q) => Math.min(Math.hypot(q.x - p.e0.x, q.y - p.e0.y), Math.hypot(q.x - p.e1.x, q.y - p.e1.y)))) > circ.r * 0.5;
+    const m = parts.find((p) => Math.hypot(p.c.x - circ.c.x, p.c.y - circ.c.y) < 25 && Math.abs(p.r - circ.r) < 25 && !apart(p));
     if (m) {
       // 端点をつなげる
       const pts = [m.e0, m.e1, a.p0, a.p3];
@@ -1980,7 +1993,10 @@ export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[]
     const v0 = { x: p.e0.x - p.c.x, y: p.e0.y - p.c.y };
     const v1 = { x: p.e1.x - p.c.x, y: p.e1.y - p.c.y };
     const cosang = (v0.x * v1.x + v0.y * v1.y) / (Math.hypot(v0.x, v0.y) * Math.hypot(v1.x, v1.y));
-    if (Math.abs(cosang) > 0.26) continue; // 約90度
+    // 開きかけで描いた戸（浴室・収納の両開き）: 弧が 45〜76° で止まり、板は斜め。片方の端だけが壁の向きにぴったり乗っていて（閉じた位置）、
+    // もう片方の端に、吊元からの板がある。元に戻す切り替え: globalThis.__NO_AJAR_DOOR
+    const ajar = cosang > 0.24 && cosang < 0.71 && !p.poly && !(globalThis as { __NO_AJAR_DOOR?: boolean }).__NO_AJAR_DOOR;
+    if (Math.abs(cosang) > 0.26 && !ajar) continue; // 約90度
     // 扉の線（吊元→戸先）がある端点を T とする
     // 折れ線から復元した円弧は端が数度手前で終わることがあり（83° など）、戸の板は厚み 30〜40 の長方形で描かれる。
     // 端点どうしの距離だけで見ると 60mm を超えて「板なし」になる（田中様の玄関ドア・勝手口）ので、
@@ -2009,14 +2025,35 @@ export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[]
     const l1 = !!le1;
     // 折れ線の円弧は家具・設備の曲線も多いので、扉の線（吊元→戸先）があるものだけ
     if (p.poly && !l0 && !l1) continue;
-    const candidates: [Vec2, Vec2][] = l0 && !l1 ? [[p.e1, p.e0]] : l1 && !l0 ? [[p.e0, p.e1]] : [[p.e0, p.e1], [p.e1, p.e0]];
+    let closedEnd: Vec2 | null = null;
+    if (ajar) {
+      /** 弧の端の向きと、いちばん近い壁の向きとの差 */
+      const off = (e: Vec2) => Math.min(...groups.map((g) => Math.asin(Math.min(1, Math.abs((e.x - p.c.x) * g.n.x + (e.y - p.c.y) * g.n.y) / p.r))));
+      const near = 4.5 * (Math.PI / 180);
+      const a0 = off(p.e0) < near;
+      const a1 = off(p.e1) < near;
+      /** 斜めの板（骨組みから壁の帯を作った図では、帯の中にかかる根元が切り取られているので、戸先から吊元へ向かう線で見る） */
+      const slantLeaf = (e: Vec2) =>
+        segs.some((s) => {
+          const [tip, root] = Math.hypot(s.a.x - e.x, s.a.y - e.y) < Math.hypot(s.b.x - e.x, s.b.y - e.y) ? [s.a, s.b] : [s.b, s.a];
+          const len = Math.hypot(tip.x - root.x, tip.y - root.y);
+          if (s.dashed || Math.hypot(tip.x - e.x, tip.y - e.y) > 30 || len < p.r * 0.6 || len > p.r + 40) return false;
+          return Math.abs((p.c.x - tip.x) * (root.y - tip.y) - (p.c.y - tip.y) * (root.x - tip.x)) / len < 25 && Math.hypot(root.x - p.c.x, root.y - p.c.y) < p.r * 0.4;
+        });
+      const s0 = l0 || slantLeaf(p.e0);
+      const s1 = l1 || slantLeaf(p.e1);
+      if (a0 && s1 && (!a1 || !s0)) closedEnd = p.e0;
+      else if (a1 && s0 && (!a0 || !s1)) closedEnd = p.e1;
+      if (!closedEnd && Math.abs(cosang) > 0.26) continue;
+    }
+    const candidates: [Vec2, Vec2][] = closedEnd ? [[closedEnd, closedEnd === p.e0 ? p.e1 : p.e0]] : l0 && !l1 ? [[p.e1, p.e0]] : l1 && !l0 ? [[p.e0, p.e1]] : [[p.e0, p.e1], [p.e1, p.e0]];
     // 戸の板が弧のどちらの端にあるか決まらないとき（壁の面の線が吊元から出ていると、両方に板があるように見える）は、
     // 太線の壁の中を通る側を「閉じた位置」にしない。切り替え: globalThis.__NO_DOOR_SIDE_WALL
     if (candidates.length === 2 && !(globalThis as { __NO_DOOR_SIDE_WALL?: boolean }).__NO_DOOR_SIDE_WALL && throughWall(p.c, candidates[0][0], p.r) && !throughWall(p.c, candidates[1][0], p.r)) candidates.reverse();
-    const m0 = !!marked?.(p.c, p.e0);
-    const m1 = !!marked?.(p.c, p.e1);
+    const m0 = !closedEnd && !!marked?.(p.c, p.e0);
+    const m1 = !closedEnd && !!marked?.(p.c, p.e1);
     if (m0 !== m1) candidates.splice(0, candidates.length, m0 ? [p.e0, p.e1] : [p.e1, p.e0]);
-    else if (inWall) {
+    else if (inWall && !closedEnd) {
       const w0 = inWall(p.c, p.e0);
       const w1 = inWall(p.c, p.e1);
       if (w0 > 0.5 && w1 > 0.5) continue;
@@ -2026,7 +2063,7 @@ export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[]
       // 板（吊元→戸先 T）が分かっているときは、閉じた位置 S は板に直角の向き。
       // 折れ線の弧は端が手前で終わる（83° など）ので、弧の端そのものを使うと壁の向きから 7° ずれて落ちていた
       let S = S0;
-      const tip = l0 !== l1 ? (T === p.e0 ? le0 : le1) : null;
+      const tip = !closedEnd && l0 !== l1 ? (T === p.e0 ? le0 : le1) : null;
       if (tip) {
         const tl = Math.hypot(tip.x - p.c.x, tip.y - p.c.y) || 1;
         const vx = (tip.x - p.c.x) / tl;
@@ -2042,7 +2079,7 @@ export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[]
           let d = Math.abs(g.theta - th) % Math.PI;
           if (d > Math.PI / 2) d = Math.PI - d;
           // 折れ線から復元した円弧は端点が数 mm ずれるので少し甘く
-          return d < ((p.poly || inWall ? 6 : 3) * Math.PI) / 180;
+          return d < ((p.poly || inWall || closedEnd ? 6 : 3) * Math.PI) / 180;
         });
       };
       let gi = groupAt(S);
@@ -2063,7 +2100,7 @@ export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[]
         kind: 'door',
         hingeAtStart: tc < ts,
         swingSign: sw > 0 ? 1 : -1,
-        confidence: l0 !== l1 ? 0.95 : 0.75,
+        confidence: closedEnd ? 0.9 : l0 !== l1 ? 0.95 : 0.75,
         r: p.r,
       });
       // 小さい両開きは、向かい合う相手があった向きだけが残るので、どちらの向きも候補にする
@@ -2076,14 +2113,15 @@ export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[]
   // 吊元の高さが 1〜2mm 違う 2 枚は同じ軸として、位置の順に並べる（芯の差だけで並ぶと、左右が逆に並んで両開きにまとまらない）
   if (smallPair) {
     const axis = new Map<DoorSym, number>();
-    out.forEach((d, i) => axis.set(d, i && out[i - 1].g === d.g && d.o - out[i - 1].o < 5 ? axis.get(out[i - 1])! : i));
+    out.forEach((d, i) => axis.set(d, i && out[i - 1].g === d.g && d.o - out[i - 1].o < 12 ? axis.get(out[i - 1])! : i));
     out.sort((a, b) => axis.get(a)! - axis.get(b)! || a.t0 - b.t0);
   }
   const merged: (DoorSym & { r: number; pair?: boolean })[] = [];
   for (const d of out) {
     const last = merged[merged.length - 1];
     if (last && last.g === d.g && Math.abs(last.o - d.o) < 30 && d.t0 - last.t1 < 60 && d.t0 >= last.t0) {
-      if (last.r < 400 !== d.r < 400) {
+      // すでに 2 枚の合わさった両開きの隣は、別の両開き
+      if (last.r < 400 !== d.r < 400 || (last.pair && d.hingeAtStart && !(globalThis as { __NO_BACK_TO_BACK_DOORS?: boolean }).__NO_BACK_TO_BACK_DOORS)) {
         merged.push({ ...d });
         continue;
       }

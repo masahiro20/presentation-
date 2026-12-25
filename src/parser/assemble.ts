@@ -3265,6 +3265,14 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       [rm.name, rm.type, rm.inferred] = [wet === 'bath' ? '浴室' : 'トイレ', wet, true];
       autoNamed.delete(idx);
     }
+  // 同じく、その階に LDK・居間・台所の名前が 1 つも無ければ、名前の無いいちばん広い区画（16㎡ 以上）を LDK とする
+  if (plan.traced && !(globalThis as { __NO_SCAN_WET_GUESS?: boolean }).__NO_SCAN_WET_GUESS && !rooms.some((r) => ['ldk', 'living', 'dining', 'kitchen'].includes(r.type))) {
+    const big = [...autoNamed].filter((i) => rooms[i].name === '室' && rooms[i].area >= 16).sort((a, b) => rooms[b].area - rooms[a].area)[0];
+    if (big != null) {
+      [rooms[big].name, rooms[big].type, rooms[big].inferred] = ['LDK', 'ldk', true];
+      autoNamed.delete(big);
+    }
+  }
   // 室名の無い区画の名前を、隣の部屋から推定する（玄関の隣 → シューズクローク、キッチンの隣 → パントリー、寝室の隣 → WIC …）
   for (const idx of autoNamed) {
     const rm = rooms[idx];

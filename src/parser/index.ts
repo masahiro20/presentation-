@@ -25,7 +25,7 @@ import { classifyPage, type PageInfo } from './pageMap';
 import { readExteriorFinishTable } from './finishTable';
 import type { BuildingModel, RoofPatch } from '../core/types';
 import { basementWords, floorName, hasBasement, isBasementLevel, settleBasement } from '../core/basement';
-import { extractPageVectors, type PageVectors, type PdfPageLike } from './pdfExtract';
+import { extractPageVectors, type RawText, type PageVectors, type PdfPageLike } from './pdfExtract';
 import { detectScale, PT_TO_MM, STANDARD } from './scale';
 import { headsAboveStorey } from './sashTags';
 import { byFileName, joinPages, pageScaleRatios, pageWorth, thinPages, uprightPage } from './pageFrame';
@@ -164,7 +164,18 @@ async function traceScanPage(page: PdfPageLike, factory: any, wPt: number, hPt: 
   const ink = inkGray(rgba, w, h);
   const ocr = opts.ocrUrl && !(globalThis as { __NO_SCAN_TEXT?: boolean }).__NO_SCAN_TEXT ? await loadOcr(opts.ocrUrl) : null;
   const read = ocr ? await readScanText(ink, w, h, scale, ocr) : { texts: [], erase: [], fixed: [] };
-  return { ...vectorizeScan(ink, w, h, scale, read.erase), texts: read.texts, fixedTexts: read.fixed };
+  const { tiles, ...lines } = vectorizeScan(ink, w, h, scale, read.erase);
+  return { ...lines, texts: [...read.texts, ...tilePorches(tiles, read.texts)], fixedTexts: read.fixed };
+}
+
+/** 玄関のとなりの、タイルの目地が並び、名前の読めなかった所はポーチ（目地に字が重なっていると読めない） */
+export function tilePorches(tiles: { x0: number; y0: number; x1: number; y1: number }[], texts: RawText[]): RawText[] {
+  return tiles.flatMap((t) => {
+    const [cx, cy] = [(t.x0 + t.x1) / 2, (t.y0 + t.y1) / 2];
+    if (texts.some((q) => q.cx > t.x0 && q.cx < t.x1 && q.cy > t.y0 && q.cy < t.y1)) return [];
+    const door = texts.find((q) => /玄関/.test(q.str) && Math.hypot(q.cx - cx, q.cy - cy) < 85);
+    return door ? [{ ...door, str: 'ポーチ', cx, cy, angle: 0 }] : [];
+  });
 }
 
 /** ページを約150dpi（最大 600万画素）で描画し、太い線だけの2値画像にする */

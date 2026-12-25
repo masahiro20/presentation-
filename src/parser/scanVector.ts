@@ -17,6 +17,8 @@ export interface ScanVectors {
   segments: RawSegment[];
   curves: RawCurve[];
   fills: RawFill[];
+  /** タイル・方眼の目地が並ぶ所の四角（線としては渡さない） */
+  tiles: { x0: number; y0: number; x1: number; y1: number }[];
 }
 
 const INK = '#000000';
@@ -695,7 +697,7 @@ export function dashedBars(bars: Bar[], mm: number): Set<Bar> {
  */
 export function vectorizeScan(gray: Uint8Array, w: number, h: number, scale: number, erase: { x0: number; y0: number; x1: number; y1: number }[] = []): ScanVectors {
   const mm = (scale * 72) / 25.4; // 紙の 1mm の画素数
-  const out: ScanVectors = { segments: [], curves: [], fills: [] };
+  const out: ScanVectors = { segments: [], curves: [], fills: [], tiles: [] };
   const pt = (p: Vec2): Vec2 => ({ x: p.x / scale, y: p.y / scale });
   // --- 太い実線・黒い塗り
   const bin = new Uint8Array(w * h);
@@ -850,13 +852,15 @@ export function vectorizeScan(gray: Uint8Array, w: number, h: number, scale: num
     return Math.max(0.5, v[N >> 1] / 235);
   };
   const walls = thick.filter((b) => !loose.has(b));
+  const tiles = (globalThis as { __NO_SCAN_TILES?: boolean }).__NO_SCAN_TILES ? new Set<Bar>() : tileLines(lines, mm);
+  for (const g of tileAreas(tiles, mm)) out.tiles.push({ x0: g[0] / scale, y0: g[1] / scale, x1: g[2] / scale, y1: g[3] / scale });
   for (const b of lines) {
     const wide = Math.ceil(b.d / 2) + 1;
     const at = b.o;
     b.o = ontoFace(b, walls, mm);
     const a = b.hor ? { x: b.t0, y: b.o } : { x: b.o, y: b.t0 };
     const c = b.hor ? { x: b.t1, y: b.o } : { x: b.o, y: b.t1 };
-    out.segments.push({ a: pt(a), b: pt(c), width: inkWidth(b) / scale, dashed: dashed.has(b), source: 'stroke', color: INK });
+    if (!tiles.has(b)) out.segments.push({ a: pt(a), b: pt(c), width: inkWidth(b) / scale, dashed: dashed.has(b), source: 'stroke', color: INK });
     for (let o = Math.max(0, Math.floor(at) - wide); o <= Math.min((b.hor ? h : w) - 1, Math.floor(at) + wide); o++) for (let t = b.t0; t < b.t1; t++) thin[b.hor ? o * w + t : t * w + o] = 0;
   }
   // --- 残り（斜めの線・弧）
@@ -958,6 +962,45 @@ export function rejoin(lines: Bar[], maxGap: number): void {
       j = i;
     }
   }
+}
+
+/** タイル・方眼の目地: 4 本以上の線と交わる線が、縦にも横にも並んでいる所。片方の向きだけが階段の段の線に読めてしまう */
+export function tileLines(lines: Bar[], mm: number): Set<Bar> {
+  const tol = 0.6 * mm;
+  let set = lines.filter((b) => b.t1 - b.t0 >= 3 * mm);
+  for (let n = -1; n !== set.length; ) {
+    n = set.length;
+    set = set.filter((a) => {
+      const at = set.filter((b) => b.hor !== a.hor && b.o >= a.t0 - tol && b.o <= a.t1 + tol && a.o >= b.t0 - tol && a.o <= b.t1 + tol).map((b) => b.o).sort((p, q) => p - q);
+      // 近い間隔（紙の 1〜6mm）で続く本数
+      let run = 1;
+      let best = 1;
+      for (let i = 1; i < at.length; i++) {
+        const g = at[i] - at[i - 1];
+        if (g < 0.8 * mm) continue;
+        run = g <= 6 * mm ? run + 1 : 1;
+        best = Math.max(best, run);
+      }
+      return best >= 4;
+    });
+  }
+  return new Set(set);
+}
+
+/** 目地のひとまとまり（紙の 6mm 角以上）ごとの四角 [x0, y0, x1, y1] */
+export function tileAreas(tiles: Set<Bar>, mm: number): number[][] {
+  const box = (b: Bar) => (b.hor ? [b.t0, b.o, b.t1, b.o] : [b.o, b.t0, b.o, b.t1]);
+  let groups: number[][] = [];
+  for (const t of tiles) {
+    let b = box(t);
+    const rest: number[][] = [];
+    for (const g of groups) {
+      if (g[0] - mm <= b[2] && b[0] - mm <= g[2] && g[1] - mm <= b[3] && b[1] - mm <= g[3]) b = [Math.min(g[0], b[0]), Math.min(g[1], b[1]), Math.max(g[2], b[2]), Math.max(g[3], b[3])];
+      else rest.push(g);
+    }
+    groups = [...rest, b];
+  }
+  return groups.filter((g) => Math.min(g[2] - g[0], g[3] - g[1]) >= 6 * mm);
 }
 
 /**

@@ -71,7 +71,7 @@ export interface StudyState {
   };
 }
 
-/** 想定の街並みを画面に出すか。局長の見た目の確認が済むまでは出さない（チェックも出さない）。出すときは true にするだけ */
+/** 想定の街並みを画面に出すか（見た目は 2026-12-25 に局長 OK）。止めるときは false にするだけ（チェックも消える） */
 export const TOWN_READY = true;
 
 export const study: StudyState = {

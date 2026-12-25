@@ -4,6 +4,7 @@
 import { desketchedPage } from './desketch';
 import { framedPage, type FrameMemo } from './framingWalls';
 import { alignByTiltedStairs } from './tiltedStairs';
+import { dropCoveredWalls } from './coveredWalls';
 import { repairPlan, repairWarnings } from './planRepair';
 import { areaCountOf } from '../core/floorArea';
 import { compareReadings, readingStats } from './readingGate';
@@ -642,6 +643,8 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
       ...(drawnNames.length ? { drawnNames } : {}),
     },
   };
+  // 二重に読めた壁が、玄関ドア・窓を塞がないようにする
+  for (const f of built.floors) dropCoveredWalls(f);
   // 建物として成り立たない所のうち、根拠が十分なものだけを自動で直す（docs/specs/auto-repair/spec.md の「図面の読み込み」のタイミング）。
   // 修正前の形を report.autoFixes に残すので取り消せる。直さなかった所は理由つきで report.repairLeft に残る
   if (!(globalThis as { __NO_AUTOFIX?: boolean }).__NO_AUTOFIX) {

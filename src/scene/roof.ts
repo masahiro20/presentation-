@@ -107,6 +107,11 @@ interface RoofCtx {
   clips?: { nx: number; nz: number; d: number }[];
   /** 今の四角形の壁の上端（m）。斜めの壁の上の立ち上がりに使う */
   wallTopY?: number;
+  /**
+   * 外に面する辺の出の下限（m）。軒の出の小さい外観（8mm）で外壁の芯から測ると、屋根の縁が壁の面より内側で止まり、
+   * 日なたの壁の天端が白い線になって見える（切妻・寄棟・四角ごとの片流れ）。globalThis.__NO_ROOF_MIN_OUT = true で元の動き
+   */
+  minOut?: number;
   /** 四角ごとの壁の立ち上がりを作らない（外形の壁の線に沿って別に立てるとき） */
   noRise?: boolean;
 }
@@ -212,6 +217,7 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
       verge: style.roof.verge * MM,
       slope: (pitchOverride ?? style.roof.pitch) / 10,
       wallT: extT,
+      minOut: drawn || (globalThis as { __NO_ROOF_MIN_OUT?: boolean }).__NO_ROOF_MIN_OUT ? 0 : extT / 2 + 0.015,
       gableKey: upperAccent ? 'ext.accent' : 'ext.wall',
       gableKeyAt: upperAccent ? undefined : gableKeyAt,
       gutter: style.roof.gutter,
@@ -840,7 +846,7 @@ function gableRoof(ctx: RoofCtx, R: { minX: number; maxX: number; minZ: number; 
   const alongX = ridge ? ridge === 'x' : R.maxX - R.minX >= R.maxZ - R.minZ;
   const base = H + 0.04 + T;
   // 辺ごとの出（屋根を片側だけ伸ばす）。上の階に取り付く辺は壁の面で止める
-  const o = (s: RoofHigh, v: number) => (attached?.has(s) ? -ctx.wallT / 2 : (ctx.eavesBy?.[s] ?? v));
+  const o = (s: RoofHigh, v: number) => (attached?.has(s) ? -ctx.wallT / 2 : Math.max(ctx.eavesBy?.[s] ?? v, ctx.minOut ?? 0));
   if (alongX) {
     const eN = o('n', e);
     const eS = o('s', e);
@@ -888,7 +894,8 @@ function gableRoof(ctx: RoofCtx, R: { minX: number; maxX: number; minZ: number; 
 
 /** 寄棟。ridge = 棟の向き（省略時は長い辺に沿う）。軒は 4 辺とも同じ出（隅で面が合うため） */
 function hipRoof(ctx: RoofCtx, R: { minX: number; maxX: number; minZ: number; maxZ: number }, H: number, ridge?: 'x' | 'z'): number {
-  const { slope, eaves: e, T } = ctx;
+  const { slope, T } = ctx;
+  const e = Math.max(ctx.eaves, ctx.minOut ?? 0);
   const X0 = R.minX - e;
   const X1 = R.maxX + e;
   const Z0 = R.minZ - e;
@@ -1043,10 +1050,10 @@ function shedRoofPlane(
   const lowSide: RoofHigh = high === 'n' ? 's' : high === 's' ? 'n' : high === 'w' ? 'e' : 'w';
   const w0Side: RoofHigh = alongZ ? 'w' : 'n';
   const w1Side: RoofHigh = alongZ ? 'e' : 's';
-  const oHi = bHi ? (ctx.eavesBy?.[high] ?? e) : 0;
-  const oLow = bLow ? (ctx.eavesBy?.[lowSide] ?? e) : 0;
-  const oW0 = bW0 ? (ctx.eavesBy?.[w0Side] ?? g) : 0;
-  const oW1 = bW1 ? (ctx.eavesBy?.[w1Side] ?? g) : 0;
+  const oHi = bHi ? Math.max(ctx.eavesBy?.[high] ?? e, ctx.minOut ?? 0) : 0;
+  const oLow = bLow ? Math.max(ctx.eavesBy?.[lowSide] ?? e, ctx.minOut ?? 0) : 0;
+  const oW0 = bW0 ? Math.max(ctx.eavesBy?.[w0Side] ?? g, ctx.minOut ?? 0) : 0;
+  const oW1 = bW1 ? Math.max(ctx.eavesBy?.[w1Side] ?? g, ctx.minOut ?? 0) : 0;
   const s0 = sA - oHi;
   const s1 = sB + oLow;
   const top = [W(s0, w0 - oW0, yTop(s0)), W(s1, w0 - oW0, yTop(s1)), W(s1, w1 + oW1, yTop(s1)), W(s0, w1 + oW1, yTop(s0))];

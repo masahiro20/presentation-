@@ -407,6 +407,8 @@ export function shedFootprint(o: FootprintInput): Footprint {
   const half = (o.sleeveHalf ?? 0) + 15;
   const sleeves = sleeveParts(polys, o.sleeves ?? []).filter((p) => {
     const L = Math.hypot(p.b.x - p.a.x, p.b.y - p.a.y) || 1;
+    // 外壁の面から 150mm も出ない短い壁（柱型・壁の端の切れ残り）の上に、屋根の小さな出っ張りを作らない
+    if (L < 150 + (o.sleeveHalf ?? 0) && !(globalThis as { __ROOF_SHORT_SLEEVE?: boolean }).__ROOF_SHORT_SLEEVE) return false;
     const px = (-(p.b.y - p.a.y) / L) * 60;
     const py = ((p.b.x - p.a.x) / L) * 60;
     return compAt(p.root.x + px, p.root.y + py) || compAt(p.root.x - px, p.root.y - py);

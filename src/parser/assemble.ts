@@ -48,7 +48,7 @@ import { rasterizeSegments, dominantAngles, detectWallsRaster, detectWallsRaster
 import { Grid, WALL, OUTSIDE, FREE, dilateMask, erodeMask, traceMask } from './raster';
 import { classifyRoomName, fixLongVowel, parseAreaLabel, parseFloorTitle, parseStairMark, normalizeText, parseSashCode, parseFlOffset, parseStepCount, isOpenMark, parseSashKind, withBasementPrefix, isGarageFloorTitle, isSpecialRoomName } from './labels';
 import { floorName, groundFloorOf, settleBasement } from '../core/basement';
-import { cornerSquares, detectStairs, isStairFlightFill, stairEntryFromArrow,
+import { cornerSquares, detectStairs, isTwinFlight, isStairFlightFill, stairEntryFromArrow,
   stairSideOf, stairMarkDist, stairMarkReach, STAIR_MARK_RANGE, cornerFlight, splitWalledStairs, wrapShape } from './stairs';
 import { inferNamelessRoom, doorSwingFor, isCirculation, mustSeparate, ROOM_KNOWLEDGE } from './roomKnowledge';
 import { guessScanRooms, roomPaint, type ScanColor } from './scanColors';
@@ -3989,7 +3989,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   for (const c of stairCands) {
     const why = (globalThis as { __stairTrace?: string[] }).__stairTrace;
     // 「UP・DN・階段」の文字が近くに無いもの（タイル目地・デッキ材など）は階段にしない
-    if (stairMarks.length && !supported.has(c)) {
+    // ただし、中壁をはさんで同じ長さ・同じ間隔の段が 4 本以上ずつ 2 列並ぶもの（折り返しの往復）は、文字が無くても階段（床の目地は途中で切れない）
+    if (stairMarks.length && !supported.has(c) && !isTwinFlight(c)) {
       why?.push(`${level}F skip(no mark) ${Math.round(c.minX)},${Math.round(c.minY)}`);
       continue;
     }

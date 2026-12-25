@@ -1262,7 +1262,10 @@ function shedRoofComp(
   // 斜めの辺の切り落としが効かない形（ほぼ一直線に続く斜めの辺の入隅など）で、軒先が何十 cm ものこぎりの歯になるのを出さない。
   // 図面から読んだ屋根（exact）は図面の線のままなので見ない
   const maxOutMm = Math.max(outOf('n'), outOf('e'), outOf('s'), outOf('w'), Math.max(o.exact ? 0 : e, minOut) / MM);
-  if (!o.exact && strayVertices(fp.loops, o.building, maxOutMm + ctx.wallT / MM + 500) > 0) return null;
+  // 屋根が袖壁の上まで延びるのは狙いどおりの形なので、袖壁の線の近くは外れと数えない（袖壁が 1m ほど出る家で四角ごとの作り方に戻り、
+  // 屋根の縁が外壁の面より内側で止まって、日なたの壁の天端が白い点線に見えていた）。globalThis.__NO_SLEEVE_STRAY = true で元の動き
+  const known = (globalThis as { __NO_SLEEVE_STRAY?: boolean }).__NO_SLEEVE_STRAY ? o.building : [...o.building, ...fp.sleeves.map((q) => [q.a, q.b])];
+  if (!o.exact && strayVertices(fp.loops, known, maxOutMm + ctx.wallT / MM + 500) > 0) return null;
   let maxY = base;
   // 小口の下の部分は屋根の下面より 40mm 垂らすので、下面の縁が小口と同じ位置だと、小口の面の途中に下面の色が点・点線になって出る。
   // 下面の縁を 3mm だけ内へ引く（すき間は垂らした小口に隠れる）。globalThis.__NO_SOFFIT_INSET = true で元の動き

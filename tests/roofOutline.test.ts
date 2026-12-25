@@ -111,6 +111,27 @@ describe('片流れの屋根を 1 つの軒先の外形で作る', () => {
     expect(fasciaClosed(r2.mb)).toBe(true);
     expect(roofCovers(r2.mb, 8900, 6000)).toBe(false);
   });
+  it('外形から 1m 出る袖壁がある家でも、屋根の縁は外壁の面より外で終わり、袖壁の先端まで覆う', () => {
+    const wall = (id: string, a: Vec2, b: Vec2): Wall => ({ id, a, b, thickness: 160, exterior: true }) as Wall;
+    const walls = [
+      wall('n', { x: 0, y: 0 }, { x: 7000, y: 0 }),
+      wall('e', { x: 7000, y: -960 }, { x: 7000, y: 9000 }),
+      wall('s', { x: 7000, y: 9000 }, { x: 0, y: 9000 }),
+      wall('w', { x: 0, y: 9000 }, { x: 0, y: 0 }),
+    ];
+    const m = model([floor(1, 500, [rect(0, 0, 7000, 9000)], walls)]);
+    const g = globalThis as { __NO_SLEEVE_STRAY?: boolean };
+    const r = buildRoofs(m, style, 'shed', 0.5);
+    expect(roofCovers(r.mb, -85, 4500)).toBe(true); // 西の外壁の面（芯から 80）のすぐ外
+    expect(roofCovers(r.mb, 7000, -950)).toBe(true); // 袖壁の先端
+    expect(roofCovers(r.mb, 3000, -500)).toBe(false); // 袖壁の脇は覆わない
+    g.__NO_SLEEVE_STRAY = true;
+    try {
+      expect(roofCovers(buildRoofs(m, style, 'shed', 0.5).mb, -85, 4500)).toBe(false); // 元は壁の面より内側で止まっていた
+    } finally {
+      delete g.__NO_SLEEVE_STRAY;
+    }
+  });
   it('斜めの角: 鼻隠しは角を斜めにつなぎ、斜めの壁の先へ伸びる袖壁の先端まで屋根で覆う', () => {
     // 北西の角を 1820 × 1820 で斜めに落とした家。北と西の外壁は、斜めの壁の端から 455 先まで伸びる（袖壁）
     const o: Vec2[] = [

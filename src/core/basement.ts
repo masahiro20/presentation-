@@ -14,6 +14,7 @@
 import type { BuildingModel, Floor, OpeningKind, PlanSide, SiteData, SiteTerrain, TerrainPoint, Vec2 } from './types';
 import { isHoleLoop, pointInPolygon } from './geometry';
 import { polygonToRects, rectsMinus, type Rect } from './rects';
+import { syncSkipFloors } from './skipFloor';
 
 /** 地下の階か（1 階より下） */
 export const isBasementLevel = (level: number): boolean => level < 1;
@@ -89,6 +90,13 @@ export function groundFloorOf<F extends { level: number }>(model: { floors: F[] 
  * その値を「1 階の床の高さ」として読み替える。floor1Mm を渡せば、その値を 1 階の床の高さにする。地下が無ければ何もしない（false）
  */
 export function settleBasement(model: { floors: Floor[] }, floor1Mm?: number): boolean {
+  const done = settleBasementFloors(model, floor1Mm);
+  // スキップフロアの高さは下の階の床から。階高が変わったら、上の階の図の部屋の段差を入れ直す
+  syncSkipFloors(model);
+  return done;
+}
+
+function settleBasementFloors(model: { floors: Floor[] }, floor1Mm?: number): boolean {
   if (!hasBasement(model)) return false;
   const fl = model.floors.slice().sort((a, b) => a.level - b.level);
   model.floors.splice(0, model.floors.length, ...fl);

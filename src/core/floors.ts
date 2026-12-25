@@ -5,6 +5,7 @@
  */
 import type { BuildingModel } from './types';
 import { hasBasement, settleBasement } from './basement';
+import { syncSkipFloors } from './skipFloor';
 
 /** 階を消し、上の階の番号を詰める（床の高さも下の階から積み直す）。無い階なら false */
 export function removeFloor(model: BuildingModel, level: number): boolean {
@@ -42,6 +43,7 @@ export function removeFloor(model: BuildingModel, level: number): boolean {
   const sorted = model.floors.slice().sort((a, b) => a.level - b.level);
   for (let i = 1; i < sorted.length; i++) sorted[i].elevation = sorted[i - 1].elevation + sorted[i - 1].height;
   if (floor1 != null) settleBasement(model, floor1);
+  else syncSkipFloors(model);
   return true;
 }
 

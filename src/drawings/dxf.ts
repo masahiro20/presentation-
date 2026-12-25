@@ -4,6 +4,7 @@
  *  - 単位 mm、Y は上向き（図面の y は下向きなので反転）
  */
 import { isMidStair } from '../core/midLevels';
+import { skipLabel, skipMarks, stepLines, type SkipMarks } from '../core/skipFloor';
 import { midMarksBelow, type MidMark } from '../core/midGeometry';
 import { stairQuad } from '../core/stairs';
 import { leafOf, leafSymbol } from '../core/doorLeaf';
@@ -27,7 +28,7 @@ function text(layer: string, x: number, y: number, h: number, str: string, align
   return s;
 }
 
-function floorEntities(f: Floor, ox: number, midMarks: MidMark[] = []): string {
+function floorEntities(f: Floor, ox: number, midMarks: MidMark[] = [], skip: SkipMarks | null = null): string {
   const L = `${floorShort(f.level)}`;
   const Y = (y: number) => -y; // 図面 y 下向き → CAD y 上向き
   let s = '';
@@ -136,6 +137,22 @@ function floorEntities(f: Floor, ox: number, midMarks: MidMark[] = []): string {
     const c = polygonCentroid(m.polygon);
     s += text(`${L}_TEXT`, ox + c.x, Y(c.y), 150, m.text);
   }
+  // スキップフロア: 高さ・段・手すり。下の階の図には、頭の上を渡る床の縁
+  for (const d of skip?.here ?? []) s += text(`${L}_TEXT`, ox + d.room.labelPos.x, Y(d.room.labelPos.y) - 500, 150, skipLabel(d));
+  for (const d of skip?.over ?? []) {
+    d.room.polygon.forEach((a, i) => {
+      const b = d.room.polygon[(i + 1) % d.room.polygon.length];
+      s += line(`${L}_STAIR`, ox + a.x, Y(a.y), ox + b.x, Y(b.y));
+    });
+    const c = polygonCentroid(d.room.polygon);
+    s += text(`${L}_TEXT`, ox + c.x, Y(c.y) - 700, 150, `上部${d.room.name} ${skipLabel(d)}`);
+  }
+  for (const [a, b] of skip?.guards ?? []) s += line(`${L}_STAIR`, ox + a.x, Y(a.y), ox + b.x, Y(b.y));
+  for (const st of skip?.steps ?? []) {
+    const l = stepLines(st);
+    for (const [a, b] of [...l.lines, [l.from, l.to] as const]) s += line(`${L}_STAIR`, ox + a.x, Y(a.y), ox + b.x, Y(b.y));
+    s += text(`${L}_TEXT`, ox + l.at.x, Y(l.at.y), 120, l.text);
+  }
   // 階段
   for (const st of f.stairs) {
     // 途中の床から昇る階段は、この階では頭の上（上の階の図に描く）
@@ -175,7 +192,7 @@ export function modelToDxf(model: BuildingModel): string {
   s += pair(0, 'SECTION') + pair(2, 'ENTITIES');
   let ox = 0;
   for (const f of model.floors) {
-    s += floorEntities(f, ox, midMarksBelow(model, f));
+    s += floorEntities(f, ox, midMarksBelow(model, f), skipMarks(model, f));
     const xs = f.walls.flatMap((w) => [w.a.x, w.b.x]).concat(f.outline.flat().map((p) => p.x));
     const w = xs.length ? Math.max(...xs) - Math.min(...xs) : 10000;
     ox += w + 6000;

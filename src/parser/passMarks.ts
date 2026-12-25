@@ -58,7 +58,7 @@ export function detectPassMarks(segs: Seg[], arcs: Arc[] = []): PassMark[] {
       tinyCount++;
     }
   }
-  const barbed = barbedMarks(segs);
+  const barbed = [...barbedMarks(segs), ...scribbledMarks(segs)];
   if (tinyCount < 16) return barbed;
   /** 線の端 p から外向き u の先に丸があるか */
   const circleAt = (p: Vec2, u: Vec2): boolean => {
@@ -177,6 +177,55 @@ function barbedMarks(segs: Seg[]): PassMark[] {
     out.push({ a: s.a, b: s.b, len });
   }
   return out;
+}
+
+/**
+ * 手描き風に書き出した図面の印: 線の両端の丸が、鉛筆でぐるぐる塗りつぶした短い線のかたまり（1 辺 4〜45mm が 10 本以上、大きさ 25〜95mm）になる。
+ * 線そのものは 1 本のまま。両端ともかたまりのある短い線だけを印にする（片方だけなら引き出し線の黒丸）。
+ * 元に戻す切り替え: globalThis.__NO_SCRIBBLE_MARKS
+ */
+function scribbledMarks(segs: Seg[]): PassMark[] {
+  if ((globalThis as { __NO_SCRIBBLE_MARKS?: boolean }).__NO_SCRIBBLE_MARKS) return [];
+  const cell = 100;
+  const bits = new Map<string, { m: Vec2; len: number }[]>();
+  const shafts: { s: Seg; len: number }[] = [];
+  for (const s of segs) {
+    if (s.source !== 'stroke' || s.dashed) continue;
+    const len = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
+    if (len >= MIN_LEN && len <= MAX_LEN) shafts.push({ s, len });
+    if (len < 2 || len > 45) continue;
+    const m = { x: (s.a.x + s.b.x) / 2, y: (s.a.y + s.b.y) / 2 };
+    const k = `${Math.floor(m.x / cell)},${Math.floor(m.y / cell)}`;
+    const l = bits.get(k);
+    if (l) l.push({ m, len });
+    else bits.set(k, [{ m, len }]);
+  }
+  const blobAt = (p: Vec2, u: Vec2): boolean => {
+    const cx = Math.floor(p.x / cell);
+    const cy = Math.floor(p.y / cell);
+    const al: number[] = [];
+    const pe: number[] = [];
+    let total = 0;
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++)
+        for (const q of bits.get(`${cx + dx},${cy + dy}`) ?? []) {
+          const a = (q.m.x - p.x) * u.x + (q.m.y - p.y) * u.y;
+          const e = -(q.m.x - p.x) * u.y + (q.m.y - p.y) * u.x;
+          if (a < -10 || a > 95 || Math.abs(e) > 60) continue;
+          al.push(a);
+          pe.push(e);
+          total += q.len;
+        }
+    if (al.length < 10) return false;
+    const w = Math.max(...al) - Math.min(...al);
+    const h = Math.max(...pe) - Math.min(...pe);
+    // 大きさのわりに線が多い（塗りつぶし）。草木・タイルの短い線は、広い範囲に薄く散らばる
+    return w >= 25 && w <= 95 && h >= 14 && h <= 70 && Math.abs((Math.max(...pe) + Math.min(...pe)) / 2) < 20 && total > (w + h) * 1.8;
+  };
+  return shafts.filter(({ s, len }) => {
+    const u = { x: (s.b.x - s.a.x) / len, y: (s.b.y - s.a.y) / len };
+    return blobAt(s.b, u) && blobAt(s.a, { x: -u.x, y: -u.y });
+  }).map(({ s, len }) => ({ a: s.a, b: s.b, len }));
 }
 
 /**

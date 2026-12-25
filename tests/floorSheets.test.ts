@@ -197,6 +197,18 @@ describe('ページごとの読み方', () => {
     G.__NO_UPRIGHT = true;
     expect(uprightPage(rotatePage(F1(), 1)).width).toBe(842);
   });
+  it('横倒しの立面図は、縦書きの寸法が多くても見出しの向きで起こす。見出しが 4 つ無ければ動かさない', () => {
+    const elev = (n: number): PageVectors => {
+      const p = F1();
+      const mk = (str: string, i: number, angle: number) => ({ ...p.texts[0], str, cx: 100 + i * 60, cy: 300, angle });
+      const texts = [...['南側', '立面図', '東側', '立面図'].slice(0, n).map((s, i) => mk(s, i, 0)), ...Array.from({ length: 6 }, (_, i) => mk('2,850（階高）', i, -Math.PI / 2))];
+      return { ...p, texts };
+    };
+    const w = elev(4).width;
+    expect(uprightPage(rotatePage(elev(4), 1)).width).toBe(w);
+    expect(uprightPage(rotatePage(elev(2), 1)).width).not.toBe(w);
+    expect(uprightPage(elev(4)).width).toBe(w);
+  });
   it('1 つの PDF でも、階ごとに分けた PDF でも、選んだ順が違っても同じ', () => {
     const files = [{ name: '2階.pdf', pages: [{ ...F2(), pageIndex: 0 }] }, { name: '1階.pdf', pages: [F1()] }];
     const joined = joinPages([...files].sort(byFileName));

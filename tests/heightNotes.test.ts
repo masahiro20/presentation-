@@ -67,6 +67,14 @@ describe('部屋に入れる・入れない', () => {
     expect(readFloorHeightNotes(h, [t('FL+900', 1800, 7500)])).toEqual([]);
     expect(h.bath.floorOffset).toBeUndefined();
   });
+  it('「スイッチニッチ」「笠木」のすぐ下の FL+ は、その物の取付の高さ。床を上げない', () => {
+    const f = house();
+    readFloorHeightNotes(f, [t('スイッチニッチ', 3000, 2000), t('FL+1300', 3000, 2250)]);
+    expect(f.ldk.floorOffset ?? 0).toBe(0);
+    const far = house();
+    readFloorHeightNotes(far, [t('スイッチニッチ', 500, 500), t('FL+150', 4500, 4000)]);
+    expect(far.ldk.floorOffset).toBe(150);
+  });
   it('居室の中の DN は段差の要確認。階段のそばの DN は何も言わない', () => {
     expect(readFloorHeightNotes(house(), [t('DN', 3000, 3000)])).toMatchObject([{ kind: 'step', state: 'ask' }]);
     const st = { id: 's', minX: 3200, maxX: 4200, minY: 2000, maxY: 4500 } as Stair;

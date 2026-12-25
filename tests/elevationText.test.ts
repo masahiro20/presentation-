@@ -23,4 +23,21 @@ describe('elevation heights', () => {
   it('ignores pages without an elevation', () => {
     expect(readElevationHeights([{ texts: [t('LDK', 10, 10), t('2,580（階高）', 20, 20)] }])).toBeNull();
   });
+
+  describe('平屋（2 階 FL が無い）', () => {
+    const one = (extra: RawText[] = []) => [
+      t('南側 立面図', 380, 370), t('東側 立面図', 800, 370),
+      t('最高高さ', 78, 42), t('1階軒高', 78, 70), t('GL', 73, 169), t('3,000', 62, 115), t('400', 62, 166), t('3,450', 47, 122), t('950', 47, 59), t('4,400', 33, 108),
+      t('1階軒高', 709, 70), t('1階FL', 709, 152), t('2,850', 722, 114), t('600', 722, 163), ...extra,
+    ];
+    it('1階軒高と 1階FL の間を階高、FL の下を床高、足して合う値を最高高さに読む', () => {
+      expect(readElevationHeights([{ texts: one() }])).toMatchObject({ storyHeights: [2850], floor1: 600, maxHeight: 4400 });
+    });
+    it('足した値（床高＋階高）が紙に書かれていなければ決めない', () => {
+      expect(readElevationHeights([{ texts: one().filter((q) => q.str !== '3,450') }])?.storyHeights ?? []).toEqual([]);
+    });
+    it('2 階のある家には使わない', () => {
+      expect(readElevationHeights([{ texts: one([t('2階軒高', 709, 10)]) }])?.storyHeights ?? []).toEqual([]);
+    });
+  });
 });

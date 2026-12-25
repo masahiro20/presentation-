@@ -1,7 +1,7 @@
 /**
  * 階段（踏面の平行線の繰り返し）の検出
  */
-import type { Vec2 } from '../core/types';
+import type { Opening, Stair, Vec2, Wall } from '../core/types';
 import type { Seg } from './walls';
 
 export interface StairCandidate {
@@ -1093,4 +1093,43 @@ export function rectPoly(r: { minX: number; minY: number; maxX: number; maxY: nu
     { x: r.maxX, y: r.maxY },
     { x: r.minX, y: r.maxY },
   ];
+}
+
+/**
+ * 折り返し・コの字階段の口の辺いっぱいに渡る「引戸」は、建具ではなく、ホールの床の縁（上がり框・手すり壁）の線。
+ * 往復の 2 列のうち、通れるのは片方の列だけで、もう片方は切断線の先か吹抜。2 列ぶんの幅の戸は付かない。
+ * 細い線だけが根拠（確信度 0.7 以下）で、通り口の印の無いものを、建具なしの開口にする。直した数を返す。
+ * 元に戻す切り替え: globalThis.__NO_STAIR_MOUTH_OPEN
+ */
+export function dropMouthSliders(
+  walls: Pick<Wall, 'id' | 'a' | 'b'>[],
+  openings: Opening[],
+  stairs: Pick<Stair, 'minX' | 'minY' | 'maxX' | 'maxY' | 'kind' | 'entry'>[],
+  marked: (a: Vec2, b: Vec2, t0: number, t1: number) => boolean = () => false,
+): number {
+  if ((globalThis as { __NO_STAIR_MOUTH_OPEN?: boolean }).__NO_STAIR_MOUTH_OPEN) return 0;
+  let n = 0;
+  for (const o of openings) {
+    if (o.kind !== 'sliding' || (o.confidence ?? 1) > 0.7) continue;
+    const w = walls.find((q) => q.id === o.wallId);
+    if (!w) continue;
+    const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+    const at = (t: number) => ({ x: w.a.x + ((w.b.x - w.a.x) * t) / L, y: w.a.y + ((w.b.y - w.a.y) * t) / L });
+    const p = at(o.t0);
+    const q = at(o.t1);
+    const hit = stairs.some((s) => {
+      if (s.kind !== 'u') return false;
+      const h = s.entry === 'n' || s.entry === 's';
+      const edge = s.entry === 'n' ? s.minY : s.entry === 's' ? s.maxY : s.entry === 'w' ? s.minX : s.maxX;
+      const [lo, hi] = h ? [s.minX, s.maxX] : [s.minY, s.maxY];
+      const off = h ? [p.y, q.y] : [p.x, q.x];
+      const al = h ? [p.x, q.x] : [p.y, q.y];
+      if (off.some((v) => Math.abs(v - edge) > 150) || hi - lo < 1300) return false;
+      return Math.min(hi, Math.max(...al)) - Math.max(lo, Math.min(...al)) >= (hi - lo) * 0.85;
+    });
+    if (!hit || marked(w.a, w.b, o.t0, o.t1)) continue;
+    o.kind = 'open';
+    n++;
+  }
+  return n;
 }

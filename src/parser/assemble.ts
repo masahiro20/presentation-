@@ -4,7 +4,7 @@
 import { moreFloorTitles, oneSheetPerFloor } from './floorSheets';
 import { titleBlockKind, PAGE_KIND_LABEL } from './pageMap';
 import { ensureGarageShutters, fitShuttersToPosts, fitGarageShutterWalls, keepOneBasementGarageEntrance } from './garageShutter';
-import { applyDoorLeaves, foldFronts, hasCrossTick } from './doorLeaves';
+import { applyDoorLeaves, foldFronts, hasCrossTick, hasOutsetSlider } from './doorLeaves';
 import { moveDoorsOffStairs, ensureOpenings, relocateAutoShutters } from './ensureOpenings';
 import { chooseEntrance } from './entranceChoice';
 import { readFloorHeightNotes } from './heightNotes';
@@ -49,7 +49,7 @@ import { Grid, WALL, OUTSIDE, FREE, dilateMask, erodeMask, traceMask } from './r
 import { classifyRoomName, fixLongVowel, parseAreaLabel, parseFloorTitle, parseStairMark, normalizeText, parseSashCode, parseFlOffset, parseStepCount, isOpenMark, parseSashKind, withBasementPrefix, isGarageFloorTitle, isSpecialRoomName } from './labels';
 import { floorName, groundFloorOf, settleBasement } from '../core/basement';
 import { cornerSquares, detectStairs, isTwinFlight, isStairFlightFill, stairEntryFromArrow,
-  stairSideOf, stairMarkDist, stairMarkReach, STAIR_MARK_RANGE, cornerFlight, splitWalledStairs, wrapShape } from './stairs';
+  stairSideOf, stairMarkDist, stairMarkReach, STAIR_MARK_RANGE, cornerFlight, splitWalledStairs, wrapShape, dropMouthSliders } from './stairs';
 import { inferNamelessRoom, doorSwingFor, isCirculation, mustSeparate, ROOM_KNOWLEDGE } from './roomKnowledge';
 import { guessScanRooms, roomPaint, type ScanColor } from './scanColors';
 import { splitEntranceFloor } from './entranceFloor';
@@ -1798,6 +1798,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       walls.push({ a, b, u, n, d: 100, t0, t1: t0 + L, o, g, openings: [{ g, o, d: 100, t0: t0 + 30, t1: t0 + L - 30, kind: 'window', confidence: 0.8 }], joinedA: true, joinedB: true });
       (globalThis as { __foldTrace?: string[] }).__foldTrace?.push(`L${level} 折れ戸の間口 ${Math.round(L)}`);
     });
+  /** 通り口の印がその区間を横切っているか */
+  const opMarksAt = (a: Vec2, b: Vec2, t0: number, t1: number) => marksCrossing(passMarks, a, b, t0, t1) > 0;
   const wallPoint = (w: WWall, t: number): Vec2 => ({ x: w.u.x * t + w.n.x * w.o, y: w.u.y * t + w.n.y * w.o });
   const opMarked = (w: WWall, op: { t0: number; t1: number }) => marksCrossing(passMarks, wallPoint(w, op.t0), wallPoint(w, op.t1), 0, op.t1 - op.t0) > 0;
   /**
@@ -3807,6 +3809,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
             }
           }
         }
+        if (kind === 'open' && !noteOpen && hasOutsetSlider(plan.segs, w.a, w.u, t0, t1, w.d / 2)) kind = 'sliding';
         height = 2000;
         if (noteSash && Math.abs(noteSash.width - width) <= Math.max(300, width * 0.35)) height = noteSash.height >= 1800 ? noteSash.height : 2000;
         void otherRoom;
@@ -4655,6 +4658,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     const inStairRect = (p: Vec2) => stairs.some((st) => p.x > st.minX && p.x < st.maxX && p.y > st.minY && p.y < st.maxY);
     if (inStairRect({ x: c.x - uy * off, y: c.y + ux * off }) && inStairRect({ x: c.x + uy * off, y: c.y - ux * off })) openings.splice(i, 1);
   }
+  dropMouthSliders(outWalls, openings, stairs, opMarksAt);
   // 階段の部屋ラベルを補正（階段が大部分を占める部屋）
   for (const st of stairs) {
     const c = { x: (st.minX + st.maxX) / 2, y: (st.minY + st.maxY) / 2 };

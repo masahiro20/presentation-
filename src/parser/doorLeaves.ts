@@ -421,3 +421,43 @@ export function hasCrossTick(segs: Seg[], a: Vec2, u: Vec2, t0: number, t1: numb
   }
   return false;
 }
+
+/**
+ * アウトセット（壁の外側に付く）引戸: 開口の外側に、板の 2 本線（間 18〜45mm、開口をほぼ覆う長さ）があり、
+ * その板の線の続きに、開けたときの位置を示す破線が片側へ板の 6 割以上のびている。壁の切れ目そのものには線が無いので、
+ * 建具なしの開口と読んでいた。a = 壁の始点、u = 壁の向き、half = 壁厚の半分。元に戻す切り替え: globalThis.__NO_OUTSET_SLIDER
+ */
+export function hasOutsetSlider(segs: Seg[], a: Vec2, u: Vec2, t0: number, t1: number, half: number): boolean {
+  if ((globalThis as { __NO_OUTSET_SLIDER?: boolean }).__NO_OUTSET_SLIDER) return false;
+  const w = t1 - t0;
+  if (w < 550 || w > 2000) return false;
+  const leaf: number[] = [];
+  const track: { o: number; t0: number; t1: number }[] = [];
+  for (const s of segs) {
+    if (s.source !== 'stroke') continue;
+    const ta = (s.a.x - a.x) * u.x + (s.a.y - a.y) * u.y;
+    const tb = (s.b.x - a.x) * u.x + (s.b.y - a.y) * u.y;
+    const na = -(s.a.x - a.x) * u.y + (s.a.y - a.y) * u.x;
+    const nb = -(s.b.x - a.x) * u.y + (s.b.y - a.y) * u.x;
+    if (Math.abs(na - nb) > 5 || Math.abs(na) > half + 130) continue;
+    const lo = Math.min(ta, tb);
+    const hi = Math.max(ta, tb);
+    if (s.dashed) {
+      if (hi - lo >= w * 0.6 && hi - lo <= w * 1.4) track.push({ o: na, t0: lo, t1: hi });
+      continue;
+    }
+    if (hi - lo < w * 0.9 || hi - lo > w * 1.3 || Math.min(hi, t1) - Math.max(lo, t0) < w * 0.85) continue;
+    leaf.push(na);
+  }
+  return leaf.some((p) =>
+    leaf.some(
+      (q) =>
+        q - p >= 18 &&
+        q - p <= 45 &&
+        // 板は壁の芯ではなく、片方の面の側
+        Math.abs(p + q) / 2 >= 20 &&
+        p * q > 0 &&
+        track.some((k) => k.o >= p - 8 && k.o <= q + 8 && (k.t1 <= t0 + w * 0.15 || k.t0 >= t1 - w * 0.15)),
+    ),
+  );
+}

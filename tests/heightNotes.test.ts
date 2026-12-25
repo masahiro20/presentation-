@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { applyHouseHeightNotes, parseCeilingMark, parseLevelMark, readFloorHeightNotes, readHouseHeightNotes } from '../src/parser/heightNotes';
 import type { Floor, Opening, Room, RoomType, Stair, Vec2, Wall } from '../src/core/types';
 
-const g = globalThis as { __NO_HEIGHT_NOTES?: boolean };
-afterEach(() => { delete g.__NO_HEIGHT_NOTES; });
+const g = globalThis as { __NO_HEIGHT_NOTES?: boolean; __NO_STAIR_STORY?: boolean };
+afterEach(() => { delete g.__NO_HEIGHT_NOTES; delete g.__NO_STAIR_STORY; });
 
 const rect = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
 const room = (id: string, name: string, type: RoomType, p: Vec2[]): Room => ({ id, name, type, polygon: p, labelPos: { x: (p[0].x + p[2].x) / 2, y: (p[0].y + p[2].y) / 2 }, area: 10 }) as Room;
@@ -109,6 +109,19 @@ describe('家ぜんたいの書き込み', () => {
     expect(f[0].height).toBe(2900);
     expect(f[0].elevation).toBe(550);
     expect(f[0].heightNotes!.map((n) => [n.kind, n.state, n.value])).toEqual([['story', 'ask', 2850], ['footing', 'ask', 200], ['riser', 'ask', undefined]]);
+  });
+  it('段数とそろって書いてある階高は、2 階建てなら 1 階から 2 階へ昇る高さ（1 段 150〜230mm のとき）', () => {
+    const f = floors();
+    applyHouseHeightNotes(f, readHouseHeightNotes(['階高：3300', '段数：16段']), false);
+    expect(f[0].height).toBe(3300);
+    expect(f[1].elevation).toBe(f[0].elevation + 3300);
+    const odd = floors();
+    applyHouseHeightNotes(odd, readHouseHeightNotes(['階高：3300', '段数：8段']), false);
+    expect(odd[0].height).toBe(2900);
+    g.__NO_STAIR_STORY = true;
+    const was = floors();
+    applyHouseHeightNotes(was, readHouseHeightNotes(['階高：3300', '段数：16段']), false);
+    expect(was[0].height).toBe(2900);
   });
   it('立面図の高さがあれば、平面図の書き込みでは動かさない（食い違うときだけ要確認）', () => {
     const f = floors();

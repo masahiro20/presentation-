@@ -780,7 +780,7 @@ export function cleanRoomName(raw: string): string | null {
  */
 export function isProductNote(raw: string, name: string): boolean {
   if ((globalThis as { __NO_PRODUCT_NAME?: boolean }).__NO_PRODUCT_NAME) return false;
-  if (/用(フロア|床材?|手摺)|^システム(キッチン|バス|収納)|^壁面収納|^スリッパ収納|水栓(柱|金具)?$|^壁開口|^ニッチ|合板|カーペット|下地|モルタル|膳板|タオル(掛|リング|バー)|(ステンレス|外)流し$|シェード$|ブラケット$|コントロール$|センサー|ヒートポンプ|エコキュート|コンディショナー?$|シンボルツリー|屋根線|位置確認|図参照$|^(テラス|雨|網|格子|親子|すべり|辷り)戸$/.test(name)) return true;
+  if (/用(フロア|床材?|手摺)|^システム(キッチン|収納)|^壁面収納|^スリッパ収納|水栓(柱|金具)?$|^壁開口|^ニッチ|合板|カーペット|下地|モルタル|膳板|タオル(掛|リング|バー)|(ステンレス|外)流し$|シェード$|ブラケット$|コントロール$|センサー|ヒートポンプ|エコキュート|コンディショナー?$|シンボルツリー|屋根線|位置確認|図参照$|^(テラス|雨|網|格子|親子|すべり|辷り)戸$/.test(name)) return true;
   // 括弧の中が、品番・大きさ・メーカー（英字の名前、「/」で区切った物）
   const m = raw.normalize('NFKC').match(/[(]([^)]*)[)]?\s*$/);
   if (!m || /帖|畳|㎡|m2|CH|FL|坪/i.test(m[1])) return false;
@@ -1205,7 +1205,8 @@ function splitMergedRegions(grid: Grid, plan: PlanData, marks: readonly PassMark
           } else if (cd.L > 2000 && !strict && !(future.has(cd.cells) && isPrivate(A.type) && isPrivate(B.type))) continue;
           const cells = cd.cells;
           // 帖数の照合は点を足すだけなので、線の長さだけでもう今の候補に負けている線は、塗り広げるまでもない
-          const base = combo ? Math.round(cd.L / 300) * 300 * 10 : cd.L + cd.pen;
+          // 壁の続きでない線の後回し（pen > 0）は、面積が書いてある帖数にぴったり合えば取り消すので、まだ足さない
+          const base = combo ? Math.round(cd.L / 300) * 300 * 10 : cd.L + Math.min(0, cd.pen);
           if (best && base >= best.score && !regionCutOff()) continue;
           // A から塗り広げて B に届くなら、この線では分かれていない（線が室名の上に乗るときも使わない）
           const count = cut.sideOf(cells);
@@ -1221,14 +1222,17 @@ function splitMergedRegions(grid: Grid, plan: PlanData, marks: readonly PassMark
           });
           const sideB = ns.filter((n) => !sideA.includes(n));
           const otherArea = ((total - count - cells.length) * grid.res * grid.res) / 1e6;
-          for (const [side, ar] of combo ? ([[sideA, area], [sideB, otherArea]] as [typeof ns, number][]) : []) {
+          let fits = false;
+          for (const [side, ar] of [[sideA, area], [sideB, otherArea]] as [typeof ns, number][]) {
             const kinds = [...new Set(side.map((n) => n.nm))];
             if (kinds.length !== 1) continue;
             const tat = side.find((n) => n.tatami != null)?.tatami;
             if (tat == null) continue;
-            const want = tat * 1.62;
-            score += Math.min(2999, (Math.abs(ar - want) / want) * 3000);
+            const err = Math.abs(ar - tat * 1.62) / (tat * 1.62);
+            if (combo) score += Math.min(2999, err * 3000);
+            else if (err < TATAMI_FIT) fits = true;
           }
+          if (!combo && cd.pen > 0 && !fits) score += cd.pen;
           if (!best || score < best.score) best = { cells, score };
         }
         if (best) break;
@@ -1249,6 +1253,9 @@ function splitMergedRegions(grid: Grid, plan: PlanData, marks: readonly PassMark
   }
   return changed;
 }
+
+/** 区切った区画の面積が、書いてある帖数に「合う」とみなすずれ */
+const TATAMI_FIT = 0.08;
 
 /** 個室（寝室・子供室） */
 const isPrivate = (t: RoomType) => t === 'bedroom' || t === 'kids';

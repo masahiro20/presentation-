@@ -218,6 +218,8 @@ export interface HouseHeightNotes {
   story: Map<number, { value: number; text: string }>;
   /** 階の名前の無い階高（どの階か決まらない） */
   storyAny?: { value: number; text: string };
+  /** 「段数：16段」。階の名前の無い階高とそろって書いてあれば、その階高は階段の昇る高さ */
+  steps?: number;
   floor1?: { value: number; text: string };
   /** 「基礎を〜上げる」: value = 上げる量（書いてあるとき）。definite = 言い切っている */
   footing?: { value?: number; text: string };
@@ -236,6 +238,11 @@ export function readHouseHeightNotes(strs: string[]): HouseHeightNotes {
         if (m[1]) out.story.set(Number(m[1]), { value: v, text: normNote(raw) });
         else out.storyAny ??= { value: v, text: normNote(raw) };
       }
+      continue;
+    }
+    m = /^(?:階段)?段数[=:は]?(\d{1,2})段?$/.exec(s);
+    if (m) {
+      out.steps ??= Number(m[1]);
       continue;
     }
     m = /^(?:1(?:階|F)?(?:床高?)?FL|1階床高?|1階の?床)[=:は]?(?:設計)?GL\+(\d{3,4})(?:mm)?$/i.exec(s);
@@ -344,8 +351,11 @@ export function applyHouseHeightNotes(floors: Floor[], notes: HouseHeightNotes, 
     words.push(`${level} 階の階高 ${n.value.toLocaleString()}`);
   }
   if (notes.storyAny && !hasElevation && !notes.story.size) {
-    // 平屋なら階は 1 つしか無い
-    if (ups.length === 1) {
+    // 平屋なら階は 1 つしか無い。2 階建てで段数とそろって書いてあり、1 段が 150〜230mm になるなら、1 階から 2 階へ昇る高さ = 1 階の階高
+    const riser = notes.steps ? notes.storyAny.value / notes.steps : 0;
+    const byStair = ups.length === 2 && riser >= 150 && riser <= 230 && !(globalThis as { __NO_STAIR_STORY?: boolean }).__NO_STAIR_STORY;
+    if (byStair) moved = true;
+    if (ups.length === 1 || byStair) {
       g.height = notes.storyAny.value;
       add(g, { kind: 'story', state: 'applied', house: true, text: notes.storyAny.text, ...c, value: notes.storyAny.value });
       words.push(`階高 ${notes.storyAny.value.toLocaleString()}`);

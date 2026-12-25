@@ -10,7 +10,7 @@ import * as THREE from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildBuilding } from '../src/scene/building';
 import { buildLandscape, planExteriorOf } from '../src/scene/landscape';
-import { groundOpenings, inPoly, routeApproach, STALL_L, STALL_W } from '../src/scene/exteriorWorks';
+import { beforeCarGate, groundOpenings, inPoly, routeApproach, STALL_L, STALL_W } from '../src/scene/exteriorWorks';
 import { PLAN_CAR_KEY, buildPlanCar } from '../src/scene/planCar3d';
 import { applyGroundMix, applyThinLineFade } from '../src/scene/groundMix';
 import { MeshBuilder } from '../src/scene/meshBuilder';
@@ -166,6 +166,17 @@ describe('開口の前を空ける', () => {
   it('__NO_OPENING_CLEAR で切ると、掃き出し窓の前に駐車場が掛かる', () => {
     flags.__NO_OPENING_CLEAR = true;
     expect(paving(land(m()), 'l.driveway').some((b) => before(b) > 1)).toBe(true);
+  });
+});
+
+describe('車の口の前', () => {
+  it('間口の前 5m には木を植えない。脇と先は植えてよい', () => {
+    const gate = [{ a: { x: 0, z: 0 }, b: { x: 3, z: 0 } }] as unknown as Parameters<typeof beforeCarGate>[0];
+    expect(beforeCarGate(gate, { x: 1.5, z: -2 }, 0.5)).toBe(true);
+    expect(beforeCarGate(gate, { x: 3.4, z: -2 }, 0.5)).toBe(true);
+    expect(beforeCarGate(gate, { x: 4, z: -2 }, 0.5)).toBe(false);
+    expect(beforeCarGate(gate, { x: 1.5, z: -6 }, 0.5)).toBe(false);
+    expect(beforeCarGate(undefined, { x: 1.5, z: -2 })).toBe(false);
   });
 });
 

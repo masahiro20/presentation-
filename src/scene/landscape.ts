@@ -16,7 +16,7 @@ import { buildTerrainLandscape, type Rect } from './terrainLandscape';
 import { parkingAtRoadOf } from '../core/siteTerrain';
 import { basementSite } from './basementGround';
 import { nearestOnPolygon, plantSpaceOf } from './plantSpace';
-import { APPROACH_W, DRIVE_GAP_MAX, PORCH_REACH, STALL_L, STALL_W, groundOpenings, inPoly, routeApproach, routeRects, zoneOverlap } from './exteriorWorks';
+import { APPROACH_W, DRIVE_GAP_MAX, PORCH_REACH, STALL_L, STALL_W, beforeCarGate, groundOpenings, inPoly, routeApproach, routeRects, zoneOverlap } from './exteriorWorks';
 import { buildPlanCar } from './planCar3d';
 import { stepExits, stepTopAt, type StepSolid } from './exteriorSteps3d';
 import type { StepFoot } from '../core/stepGround';
@@ -707,7 +707,7 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
   const shrubJobs: { p: THREE.Vector3; s: number; clip?: THREE.Vector2[] }[] = [];
   /** 低木（葉カードの小さな塊）。exact = 図面・手で決めた位置（空き地の判定をしない） */
   function shrub(p: THREE.Vector3, s: number, exact = false, clip?: THREE.Vector2[]) {
-    if (!exact && !spotOk(p, s * 0.5)) return;
+    if ((!exact && !spotOk(p, s * 0.5)) || (!clip && beforeCarGate(meta.carGates, p, s * 0.5))) return;
     plan.shrubs.push({ x: p.x, z: p.z, r: s * 0.75 });
     shrubJobs.push({ p: p.clone().setY(0), s, clip });
   }
@@ -952,6 +952,8 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
         }
       }
     }
+    // 車の口の前には植えない（手で置いた木・中庭の木はそのまま）
+    if (!hold && !clip && beforeCarGate(meta.carGates, p, 0.5)) return false;
     const mark = { x: p.x, z: p.z, r: h * (kind === 'modern' ? 0.26 : 0.3) };
     plan.trees.push(mark);
     treeJobs.push({ p, h, kind, clip, mark });

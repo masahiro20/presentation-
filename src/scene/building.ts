@@ -94,6 +94,8 @@ export interface BuildingMeta {
   rooms: RoomInfo[];
   entrance?: { pos: THREE.Vector3; outward: THREE.Vector3; width: number; level: number; openingId: string };
   wallTop: number[];
+  /** 1 階の車の口（シャッター・前面が開いた車庫の間口）。前に木を植えない */
+  carGates?: { a: THREE.Vector3; b: THREE.Vector3 }[];
   /** 地下階の形と、外に開く所（地面との取り合いに使う。地下が無ければ null。core/basement.ts） */
   basement?: BasementShape | null;
   /** 開いた扉の位置（カメラの干渉判定用） */
@@ -341,13 +343,12 @@ export function isBuiltinGarage(r: Room | null | undefined): boolean {
   return !!r && r.type === 'garage' && !isSeparateGarage(r);
 }
 
-/** 1 階のシャッターの口（m の線分）。基礎・水切りをここで切る */
+/** 1 階の車の口（シャッターと、前面が開いた車庫の間口。m の線分）。基礎・水切りをここで切り、前に木を植えない */
 function shutterGaps(f: Floor): { a: THREE.Vector3; b: THREE.Vector3; dir: THREE.Vector3 }[] {
   const out: { a: THREE.Vector3; b: THREE.Vector3; dir: THREE.Vector3 }[] = [];
   for (const o of f.openings) {
-    if (o.kind !== 'shutter') continue;
     const w = f.walls.find((x) => x.id === o.wallId);
-    if (!w) continue;
+    if (!w || (o.kind !== 'shutter' && !isOpenGarageFront(f, w, o))) continue;
     const A = V(w.a.x * MM, 0, w.a.y * MM);
     const B = V(w.b.x * MM, 0, w.b.y * MM);
     const dir = new THREE.Vector3().subVectors(B, A).normalize();
@@ -1027,6 +1028,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
   if (f1) {
     // シャッターの口（車の乗り入れ口）には基礎の立ち上がりを出さない: 土間から道路へ段差なしで続く
     const gaps = shutterGaps(f1);
+    meta.carGates = gaps.map(({ a, b }) => ({ a, b }));
     /** 線分 A→B（m）を、シャッターの口に重なる部分を除いた区間に分ける */
     const splitByGaps = (A: THREE.Vector3, B: THREE.Vector3): [number, number][] => {
       const L = A.distanceTo(B);
@@ -2190,7 +2192,17 @@ function buildCanopies(mb: MeshBuilder, model: BuildingModel, f: Floor, fl: numb
 
 /** ガレージ（土間）の通用口か: 勝手口（service）で、戸のどちらかの側がビルトインガレージ。戸はガレージの土間から立ち上げる */
 function isGarageServiceDoor(f: Floor, w: Wall, o: Opening): boolean {
-  if (o.kind !== 'door' || !o.service || !w.exterior || f.level !== 1) return false;
+  return o.kind === 'door' && !!o.service && w.exterior && f.level === 1 && besideGarage(f, w, o);
+}
+
+/** 前面が開いた車庫（シャッターの無いビルトインガレージ）の間口か。切り替え: globalThis.__NO_OPEN_GARAGE_GATE */
+function isOpenGarageFront(f: Floor, w: Wall, o: Opening): boolean {
+  if ((globalThis as { __NO_OPEN_GARAGE_GATE?: boolean }).__NO_OPEN_GARAGE_GATE) return false;
+  return o.kind === 'open' && w.exterior && f.level === 1 && o.t1 - o.t0 >= 2200 && besideGarage(f, w, o);
+}
+
+/** 開口のどちらかの側が、家に組み込まれた車庫か */
+function besideGarage(f: Floor, w: Wall, o: Opening): boolean {
   const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
   const ux = (w.b.x - w.a.x) / L;
   const uy = (w.b.y - w.a.y) / L;
@@ -2640,7 +2652,7 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
     if (oldSeams) seg(cursor, s0, bottom, wallTop, i === 0 ? firstCap : jambKeyFor(ops[i - 1], w.exterior, jambKey), jk);
     else seg(cursor, s0, bottom, wallTop, i === 0 ? firstCap : null, null);
     // シャッターは土間（GL+40）から立ち上がる（家の床の高さに合わせると、車の乗り入れ口に段差ができる）
-    const base = (o.kind === 'shutter' && f.level === 1) || isGarageServiceDoor(f, w, o) ? GARAGE_FLOOR_Y : fl;
+    const base = (o.kind === 'shutter' && f.level === 1) || isGarageServiceDoor(f, w, o) || isOpenGarageFront(f, w, o) ? GARAGE_FLOOR_Y : fl;
     const sill = base + o.sill * MM;
     let head = Math.min(wallTop, base + (o.sill + o.height) * MM);
     if (o.sill > 0) seg(s0, s1, bottom, sill, null, null, true);

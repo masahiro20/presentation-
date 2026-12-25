@@ -654,11 +654,11 @@ function isDomaRoom(r) {
 }
 //#endregion
 //#region src/core/midLevels.ts
-var off$10 = () => !!globalThis.__NO_MID_FLOOR;
+var off$11 = () => !!globalThis.__NO_MID_FLOOR;
 /** この階段は、途中の床に着く・途中の床から出る階段か */
-var isMidStair = (s) => !off$10() && (s.fromMid != null || s.toMid != null);
+var isMidStair = (s) => !off$11() && (s.fromMid != null || s.toMid != null);
 /** 図面から読んだ途中の床。人が入れたスキップフロア（hand。部屋として持つ）は core/skipFloor.ts */
-var midLevelsOf = (f) => off$10() || !f?.midLevels ? [] : f.midLevels.some((m) => m.hand) ? f.midLevels.filter((m) => !m.hand) : f.midLevels;
+var midLevelsOf = (f) => off$11() || !f?.midLevels ? [] : f.midLevels.some((m) => m.hand) ? f.midLevels.filter((m) => !m.hand) : f.midLevels;
 /** 途中の床の、その階の床からの高さ (mm)。rise = その階の床から上の階の床まで */
 function midOffset(m, rise) {
 	return m.risers ? Math.round(rise * m.risers.below / m.risers.total) : m.offsetMm;
@@ -1772,7 +1772,7 @@ function stairDrawing(st, riseMm, opts = {}) {
 //#endregion
 //#region src/core/skipFloor.ts
 init_geometry();
-var off$9 = () => !!globalThis.__NO_SKIP_FLOOR;
+var off$10 = () => !!globalThis.__NO_SKIP_FLOOR;
 /** 段の蹴上の目安と、住宅の階段の蹴上の上限（mm。建築基準法施行令 23 条: 住宅の階段は 23cm 以下） */
 var RISER_AIM = 200;
 var RISER_MAX$2 = 230;
@@ -1786,7 +1786,7 @@ var hasFloor = (r) => r.type !== "void" && !OUTDOOR_TYPES.includes(r.type);
 var handMids = (f) => (f?.midLevels ?? []).filter((m) => m.hand);
 /** 家じゅうのスキップフロア（部屋と結び付いたものだけ） */
 function skipDecks(model) {
-	if (off$9() || !model.floors.some((f) => f.midLevels?.some((m) => m.hand))) return [];
+	if (off$10() || !model.floors.some((f) => f.midLevels?.some((m) => m.hand))) return [];
 	return model.floors.flatMap((lo) => {
 		const up = upOf(model, lo);
 		return handMids(lo).flatMap((m) => {
@@ -2636,7 +2636,7 @@ function basementTerrain(shape) {
 //#region src/parser/desketch.ts
 var TOL = 32;
 /** 点 p の、線 ab からの離れ */
-var off$8 = (p, a, b) => {
+var off$9 = (p, a, b) => {
 	const L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
 	return Math.abs((p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x)) / L;
 };
@@ -2666,7 +2666,7 @@ function desketch(segs) {
 			const l2 = len$10(q.a, q.b);
 			if (l2 < 1) continue;
 			const cos = ((e.x - p.x) * (q.b.x - q.a.x) + (e.y - p.y) * (q.b.y - q.a.y)) / ((l1 || 1) * l2);
-			if (cos < .906 || pts.some((v) => off$8(v, pts[0], q.b) > TOL)) break;
+			if (cos < .906 || pts.some((v) => off$9(v, pts[0], q.b) > TOL)) break;
 			if (cos < .99995) bent = true;
 			pts.push(q.b);
 			sum += l2;
@@ -25878,7 +25878,7 @@ function clearStairWalls(f) {
 * globalThis.__NO_HEIGHT_NOTES = true で読まない（元の動き）。
 */
 init_geometry();
-var off$7 = () => globalThis.__NO_HEIGHT_NOTES === true;
+var off$8 = () => globalThis.__NO_HEIGHT_NOTES === true;
 var normNote = (s) => s.normalize("NFKC").replace(/[−–—‐]/g, "-").replace(/(\d),(\d{3})/g, "$1$2").trim();
 var toMm = (v, unit) => Math.round(parseFloat(v) * (/^m$/i.test(unit ?? "") || /\./.test(v) && parseFloat(v) < 10 ? 1e3 : /^cm$/i.test(unit ?? "") ? 10 : 1));
 /** 床の段差として読める範囲（mm）。50 未満は見切り、1,500 超は階（中二階は名前で分かる）の高さ */
@@ -26006,7 +26006,7 @@ function roomsBeyondLine(t, rooms, segs) {
 * すでに天井高の注記を読んだ部屋（applyCeilingNotes）の値は変えない
 */
 function readFloorHeightNotes(f, inner, segs = [], around = []) {
-	if (off$7()) return [];
+	if (off$8()) return [];
 	const out = [];
 	const { rooms } = f;
 	const ps = rooms.flatMap((r) => r.polygon);
@@ -26155,7 +26155,7 @@ function readFloorHeightNotes(f, inner, segs = [], around = []) {
 }
 function readHouseHeightNotes(strs) {
 	const out = { story: /* @__PURE__ */ new Map() };
-	if (off$7()) return out;
+	if (off$8()) return out;
 	for (const raw of strs) {
 		const s = normNote(raw).replace(/\s+/g, "");
 		let m = /^(?:([1-4])(?:階|F))?(?:の)?階高[=:は]?(\d(?:\.\d+)?m|\d{4})(?:mm)?$/i.exec(s);
@@ -26171,6 +26171,11 @@ function readHouseHeightNotes(strs) {
 					text: normNote(raw)
 				};
 			}
+			continue;
+		}
+		m = /^(?:階段)?段数[=:は]?(\d{1,2})段?$/.exec(s);
+		if (m) {
+			out.steps ??= Number(m[1]);
 			continue;
 		}
 		m = /^(?:1(?:階|F)?(?:床高?)?FL|1階床高?|1階の?床)[=:は]?(?:設計)?GL\+(\d{3,4})(?:mm)?$/i.exec(s);
@@ -26201,7 +26206,7 @@ function readHouseHeightNotes(strs) {
 * globalThis.__NO_STAIR_TABLE = true で読まない
 */
 function storyFromStairTable(texts, out) {
-	if (off$7() || globalThis.__NO_STAIR_TABLE) return;
+	if (off$8() || globalThis.__NO_STAIR_TABLE) return;
 	const ts = texts.map((t) => ({
 		...t,
 		s: normNote(t.str).replace(/\s+/g, "")
@@ -26232,7 +26237,7 @@ var OVER_CEILING = 300;
 * 上げた階高は推定なので、要確認に出す。globalThis.__NO_STORY_FIT = true で元の動き
 */
 function fitGuessedStories(floors, drawn) {
-	if (off$7() || globalThis.__NO_STORY_FIT) return [];
+	if (off$8() || globalThis.__NO_STORY_FIT) return [];
 	const ups = floors.filter((f) => f.level >= 1).sort((a, b) => a.level - b.level);
 	const words = [];
 	ups.forEach((f, i) => {
@@ -26279,7 +26284,7 @@ function fitGuessedStories(floors, drawn) {
 * hasElevation: 立面図から高さを読めている（立面図の値を優先し、食い違うときだけ要確認）
 */
 function applyHouseHeightNotes(floors, notes, hasElevation) {
-	if (off$7()) return [];
+	if (off$8()) return [];
 	const words = [];
 	const ups = floors.filter((f) => f.level >= 1).sort((a, b) => a.level - b.level);
 	const g = ups[0];
@@ -26318,7 +26323,10 @@ function applyHouseHeightNotes(floors, notes, hasElevation) {
 		words.push(`${level} 階の階高 ${n.value.toLocaleString()}`);
 	}
 	if (notes.storyAny && !hasElevation && !notes.story.size) {
-		if (ups.length === 1) {
+		const riser = notes.steps ? notes.storyAny.value / notes.steps : 0;
+		const byStair = ups.length === 2 && riser >= 150 && riser <= 230 && !globalThis.__NO_STAIR_STORY;
+		if (byStair) moved = true;
+		if (ups.length === 1 || byStair) {
 			g.height = notes.storyAny.value;
 			add(g, {
 				kind: "story",
@@ -32080,9 +32088,12 @@ function crossInWalls(A, B, walls) {
 }
 //#endregion
 //#region src/parser/splitChoice.ts
-var off$6 = () => globalThis.__NO_SPLIT_ALIGN === true;
-/** どの壁の続きでもない線に足す長さ（mm） */
-var LOOSE_PENALTY = 1500;
+var off$7 = () => globalThis.__NO_SPLIT_ALIGN === true;
+/**
+* どの壁の続きでもない線に足す長さ（mm）。長さがほぼ同じ候補どうしの決め手にとどめる。
+* 1,500 にすると、壁の続きでない所にある本当の境（階段のわき・収納の口）まで後回しになり、初めて読む図面で部屋が合わなくなった
+*/
+var LOOSE_PENALTY = 300;
 /** 壁の続きと認める、線の先の壁の長さ（mm）。直角の壁の厚み（〜200mm）では足りない長さ */
 var RUN_MIN = 400;
 /** 格子の上の線（start の次から dir へ進み end で壁に当たる）の両端で、同じ向きに壁が何 mm 続いているか（長い方） */
@@ -32095,29 +32106,7 @@ function wallRunBeyond(isWall, start, end, dir, res) {
 	return Math.max(run(start[0], start[1], -dir[0], -dir[1]), run(end[0], end[1], dir[0], dir[1]));
 }
 function loosePenalty(runMm) {
-	return off$6() || runMm >= RUN_MIN ? 0 : LOOSE_PENALTY;
-}
-/** 図面の線が、床の板目・タイルの目地・棚板のように同じ長さで何本も並ぶ線の 1 本か（部屋の境ではない） */
-function repeatedLine(s, segs) {
-	if (off$6()) return false;
-	const L = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
-	if (L < 1) return false;
-	const u = {
-		x: (s.b.x - s.a.x) / L,
-		y: (s.b.y - s.a.y) / L
-	};
-	const offs = [];
-	for (const q of segs) {
-		if (q === s) continue;
-		const da = (q.a.x - s.a.x) * -u.y + (q.a.y - s.a.y) * u.x;
-		const db = (q.b.x - s.a.x) * -u.y + (q.b.y - s.a.y) * u.x;
-		if (Math.abs(da - db) > 25 || Math.abs(da) < 40 || Math.abs(da) > 700) continue;
-		const ta = (q.a.x - s.a.x) * u.x + (q.a.y - s.a.y) * u.y;
-		const tb = (q.b.x - s.a.x) * u.x + (q.b.y - s.a.y) * u.y;
-		if (Math.min(L, Math.max(ta, tb)) - Math.max(0, Math.min(ta, tb)) < L * .7) continue;
-		if (!offs.some((o) => Math.abs(o - da) < 30)) offs.push(da);
-	}
-	return offs.length >= 4;
+	return off$7() || runMm >= RUN_MIN ? 0 : LOOSE_PENALTY;
 }
 /**
 * 通り口の印の真ん中を直角に横切る線を、両側の壁まで延ばした物（戸の閉じた位置）。幅 500〜1,900mm。
@@ -50071,7 +50060,7 @@ function cleanRoomName(raw) {
 */
 function isProductNote(raw, name) {
 	if (globalThis.__NO_PRODUCT_NAME) return false;
-	if (/用(フロア|床材?|手摺)|^システム(キッチン|バス|収納)|^壁面収納|^スリッパ収納|水栓(柱|金具)?$|^壁開口|^ニッチ|合板|カーペット|下地|モルタル|膳板|タオル(掛|リング|バー)|(ステンレス|外)流し$|シェード$|ブラケット$|コントロール$|センサー|ヒートポンプ|エコキュート|コンディショナー?$|シンボルツリー|屋根線|位置確認|図参照$|^(テラス|雨|網|格子|親子|すべり|辷り)戸$/.test(name)) return true;
+	if (/用(フロア|床材?|手摺)|^システム(キッチン|収納)|^壁面収納|^スリッパ収納|水栓(柱|金具)?$|^壁開口|^ニッチ|合板|カーペット|下地|モルタル|膳板|タオル(掛|リング|バー)|(ステンレス|外)流し$|シェード$|ブラケット$|コントロール$|センサー|ヒートポンプ|エコキュート|コンディショナー?$|シンボルツリー|屋根線|位置確認|図参照$|^(テラス|雨|網|格子|親子|すべり|辷り)戸$/.test(name)) return true;
 	const m = raw.normalize("NFKC").match(/[(]([^)]*)[)]?\s*$/);
 	if (!m || /帖|畳|㎡|m2|CH|FL|坪/i.test(m[1])) return false;
 	return /[WDHLt]\s?=?\s?\d{2}|^[A-Za-z]{4,}$|.\/[^\d]/.test(m[1]);
@@ -50350,7 +50339,7 @@ function splitMergedRegions(grid, plan, marks = [], doors = []) {
 				cells: lineCells(grid, sg.a, sg.b),
 				L: Math.hypot(sg.b.x - sg.a.x, sg.b.y - sg.a.y),
 				maxPiece: Math.hypot(sg.b.x - sg.a.x, sg.b.y - sg.a.y),
-				pen: repeatedLine(sg, plan.segs) ? LOOSE_PENALTY : 0
+				pen: 0
 			}));
 			const future = /* @__PURE__ */ new Set();
 			for (const f of partitions) {
@@ -50532,7 +50521,7 @@ function splitMergedRegions(grid, plan, marks = [], doors = []) {
 							if (cd.maxPiece > (strict ? 2730 : 2e3) || cd.L > 6e3) continue;
 						} else if (cd.L > 2e3 && !strict && !(future.has(cd.cells) && isPrivate(A.type) && isPrivate(B.type))) continue;
 						const cells = cd.cells;
-						const base = combo ? Math.round(cd.L / 300) * 300 * 10 : cd.L + cd.pen;
+						const base = combo ? Math.round(cd.L / 300) * 300 * 10 : cd.L + Math.min(0, cd.pen);
 						if (best && base >= best.score && !regionCutOff()) continue;
 						const count = cut.sideOf(cells);
 						if (count == null) continue;
@@ -50545,13 +50534,16 @@ function splitMergedRegions(grid, plan, marks = [], doors = []) {
 						});
 						const sideB = ns.filter((n) => !sideA.includes(n));
 						const otherArea = (total - count - cells.length) * grid.res * grid.res / 1e6;
-						for (const [side, ar] of combo ? [[sideA, area], [sideB, otherArea]] : []) {
+						let fits = false;
+						for (const [side, ar] of [[sideA, area], [sideB, otherArea]]) {
 							if ([...new Set(side.map((n) => n.nm))].length !== 1) continue;
 							const tat = side.find((n) => n.tatami != null)?.tatami;
 							if (tat == null) continue;
-							const want = tat * 1.62;
-							score += Math.min(2999, Math.abs(ar - want) / want * 3e3);
+							const err = Math.abs(ar - tat * 1.62) / (tat * 1.62);
+							if (combo) score += Math.min(2999, err * 3e3);
+							else if (err < TATAMI_FIT) fits = true;
 						}
+						if (!combo && cd.pen > 0 && !fits) score += cd.pen;
 						if (!best || score < best.score) best = {
 							cells,
 							score
@@ -50575,6 +50567,8 @@ function splitMergedRegions(grid, plan, marks = [], doors = []) {
 	}
 	return changed;
 }
+/** 区切った区画の面積が、書いてある帖数に「合う」とみなすずれ */
+var TATAMI_FIT = .08;
 /** 個室（寝室・子供室） */
 var isPrivate = (t) => t === "bedroom" || t === "kids";
 /** 太線を画像にして壁を検出する（手描き風の図面用） */
@@ -66565,13 +66559,12 @@ var BASEMENT_WALL_KEY = "ext.basement";
 function isBuiltinGarage(r) {
 	return !!r && r.type === "garage" && !isSeparateGarage(r);
 }
-/** 1 階のシャッターの口（m の線分）。基礎・水切りをここで切る */
+/** 1 階の車の口（シャッターと、前面が開いた車庫の間口。m の線分）。基礎・水切りをここで切り、前に木を植えない */
 function shutterGaps(f) {
 	const out = [];
 	for (const o of f.openings) {
-		if (o.kind !== "shutter") continue;
 		const w = f.walls.find((x) => x.id === o.wallId);
-		if (!w) continue;
+		if (!w || o.kind !== "shutter" && !isOpenGarageFront(f, w, o)) continue;
 		const A = V(w.a.x * MM$1, 0, w.a.y * MM$1);
 		const B = V(w.b.x * MM$1, 0, w.b.y * MM$1);
 		const dir = new THREE.Vector3().subVectors(B, A).normalize();
@@ -67153,9 +67146,27 @@ function buildBuilding(model, opts) {
 		}
 		const holes = f.outline.filter((l) => isHoleLoop(l, f.outline));
 		const domaRects = polygonToRects(f.rooms.filter((r) => r.type !== "void" && roomFloorOffsetMm(r) !== 0).map((r) => r.polygon));
+		const gateRects = f.level !== 1 ? [] : f.openings.flatMap((o) => {
+			const w = f.walls.find((x) => x.id === o.wallId);
+			if (!w || !isOpenGarageFront(f, w, o)) return [];
+			const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+			const [ux, uy] = [(w.b.x - w.a.x) / L, (w.b.y - w.a.y) / L];
+			const at = (t, n) => ({
+				x: w.a.x + ux * t - uy * n,
+				y: w.a.y + uy * t + ux * n
+			});
+			const n = w.thickness / 2 + 20;
+			return polygonToRects([[
+				at(o.t0, -n),
+				at(o.t1, -n),
+				at(o.t1, n),
+				at(o.t0, n)
+			]]);
+		});
 		const holeRects = [
 			...holes.length ? polygonToRects(holes) : [],
 			...garageRects,
+			...gateRects,
 			...domaRects
 		];
 		const lower = model.floors[model.floors.indexOf(f) - 1];
@@ -67274,6 +67285,10 @@ function buildBuilding(model, opts) {
 	meta.basement = basementShape(model);
 	if (f1) {
 		const gaps = shutterGaps(f1);
+		meta.carGates = gaps.map(({ a, b }) => ({
+			a,
+			b
+		}));
 		/** 線分 A→B（m）を、シャッターの口に重なる部分を除いた区間に分ける */
 		const splitByGaps = (A, B) => {
 			const L = A.distanceTo(B);
@@ -68599,7 +68614,15 @@ function buildCanopies(mb, model, f, fl) {
 }
 /** ガレージ（土間）の通用口か: 勝手口（service）で、戸のどちらかの側がビルトインガレージ。戸はガレージの土間から立ち上げる */
 function isGarageServiceDoor(f, w, o) {
-	if (o.kind !== "door" || !o.service || !w.exterior || f.level !== 1) return false;
+	return o.kind === "door" && !!o.service && w.exterior && f.level === 1 && besideGarage(f, w, o);
+}
+/** 前面が開いた車庫（シャッターの無いビルトインガレージ）の間口か。切り替え: globalThis.__NO_OPEN_GARAGE_GATE */
+function isOpenGarageFront(f, w, o) {
+	if (globalThis.__NO_OPEN_GARAGE_GATE) return false;
+	return o.kind === "open" && w.exterior && f.level === 1 && o.t1 - o.t0 >= 2200 && besideGarage(f, w, o);
+}
+/** 開口のどちらかの側が、家に組み込まれた車庫か */
+function besideGarage(f, w, o) {
 	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
 	const ux = (w.b.x - w.a.x) / L;
 	const uy = (w.b.y - w.a.y) / L;
@@ -69022,7 +69045,7 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 		const jk = jambKeyFor(o, w.exterior, jambKey);
 		if (oldSeams) seg(cursor, s0, bottom, wallTop, i === 0 ? firstCap : jambKeyFor(ops[i - 1], w.exterior, jambKey), jk);
 		else seg(cursor, s0, bottom, wallTop, i === 0 ? firstCap : null, null);
-		const base = o.kind === "shutter" && f.level === 1 || isGarageServiceDoor(f, w, o) ? GARAGE_FLOOR_Y : fl;
+		const base = o.kind === "shutter" && f.level === 1 || isGarageServiceDoor(f, w, o) || isOpenGarageFront(f, w, o) ? GARAGE_FLOOR_Y : fl;
 		const sill = base + o.sill * MM$1;
 		let head = Math.min(wallTop, base + (o.sill + o.height) * MM$1);
 		if (o.sill > 0) seg(s0, s1, bottom, sill, null, null, true);
@@ -77334,6 +77357,17 @@ function groundOpenings(meta) {
 	}
 	return out;
 }
+/** 点が、車の口（線分 a〜b）の前後の奥行 GATE_CLEAR・両脇 r の帯に入るか。切り替え: globalThis.__NO_OPEN_GARAGE_GATE */
+function beforeCarGate(gates, p, r = 0) {
+	if (!gates || globalThis.__NO_OPEN_GARAGE_GATE) return false;
+	return gates.some(({ a, b }) => {
+		const L = Math.hypot(b.x - a.x, b.z - a.z);
+		if (L < .5) return false;
+		const [ux, uz] = [(b.x - a.x) / L, (b.z - a.z) / L];
+		const t = (p.x - a.x) * ux + (p.z - a.z) * uz;
+		return t > -r && t < L + r && Math.abs((p.x - a.x) * -uz + (p.z - a.z) * ux) < 5;
+	});
+}
 /** 四角（x0〜x1・z0〜z1）が、開口の前の帯（奥行 depth）に掛かる長さ (m)。掛からなければ 0 */
 function zoneOverlap(z, x0, x1, z0, z1, depth) {
 	const u = z.b.clone().sub(z.a);
@@ -78545,7 +78579,7 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 	const shrubJobs = [];
 	/** 低木（葉カードの小さな塊）。exact = 図面・手で決めた位置（空き地の判定をしない） */
 	function shrub(p, s, exact = false, clip) {
-		if (!exact && !spotOk(p, s * .5)) return;
+		if (!exact && !spotOk(p, s * .5) || !clip && beforeCarGate(meta.carGates, p, s * .5)) return;
 		plan.shrubs.push({
 			x: p.x,
 			z: p.z,
@@ -78796,6 +78830,7 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 				}
 			}
 		}
+		if (!hold && !clip && beforeCarGate(meta.carGates, p, .5)) return false;
 		const mark = {
 			x: p.x,
 			z: p.z,

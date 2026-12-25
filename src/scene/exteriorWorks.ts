@@ -120,6 +120,20 @@ export function groundOpenings(meta: BuildingMeta): OpeningZone[] {
   return out;
 }
 
+/** 車の口の前で木を植えない奥行 (m)。車 1 台ぶん */
+export const GATE_CLEAR = 5;
+/** 点が、車の口（線分 a〜b）の前後の奥行 GATE_CLEAR・両脇 r の帯に入るか。切り替え: globalThis.__NO_OPEN_GARAGE_GATE */
+export function beforeCarGate(gates: readonly { a: THREE.Vector3; b: THREE.Vector3 }[] | undefined, p: { x: number; z: number }, r = 0): boolean {
+  if (!gates || (globalThis as { __NO_OPEN_GARAGE_GATE?: boolean }).__NO_OPEN_GARAGE_GATE) return false;
+  return gates.some(({ a, b }) => {
+    const L = Math.hypot(b.x - a.x, b.z - a.z);
+    if (L < 0.5) return false;
+    const [ux, uz] = [(b.x - a.x) / L, (b.z - a.z) / L];
+    const t = (p.x - a.x) * ux + (p.z - a.z) * uz;
+    return t > -r && t < L + r && Math.abs((p.x - a.x) * -uz + (p.z - a.z) * ux) < GATE_CLEAR;
+  });
+}
+
 /** 四角（x0〜x1・z0〜z1）が、開口の前の帯（奥行 depth）に掛かる長さ (m)。掛からなければ 0 */
 export function zoneOverlap(z: OpeningZone, x0: number, x1: number, z0: number, z1: number, depth: number): number {
   const u = z.b.clone().sub(z.a);

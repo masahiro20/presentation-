@@ -10,6 +10,7 @@
  */
 import { trimGapToLines } from './thinLines';
 import type { Vec2 } from '../core/types';
+import { detectPassMarks, marksCrossing } from './passMarks';
 import { mergeIntervals, subtractIntervals, intervalsLength, pointInPolygon } from '../core/geometry';
 
 export interface Seg {
@@ -1054,7 +1055,11 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
         return best;
       }
     : undefined;
-  const doors = detectDoorSymbols(arcs, allSegs, groups, heavyT, inWall);
+  // 通り口の印（passMarks.ts）は、閉じた戸の真ん中を直角に横切る。弧の両端のうち、印が横切るほうが閉じた位置。
+  // 元に戻す切り替え: globalThis.__NO_DOOR_SIDE_MARK
+  const passMarks = arcs.length && !(globalThis as { __NO_DOOR_SIDE_MARK?: boolean }).__NO_DOOR_SIDE_MARK ? detectPassMarks(allSegs, arcs) : [];
+  const marked = passMarks.length ? (c: Vec2, e: Vec2): boolean => marksCrossing(passMarks, c, e, 0, Math.hypot(e.x - c.x, e.y - c.y), -Math.hypot(e.x - c.x, e.y - c.y) * 0.25) > 0 : undefined;
+  const doors = detectDoorSymbols(arcs, allSegs, groups, heavyT, inWall, marked);
   if ((globalThis as any).__WALLDBG) for (const dr of doors) console.log('DOOR', dr.g, Math.round(dr.o), Math.round(dr.t0), Math.round(dr.t1), 'curvedUsed', curved.used.size, 'arcsLeft', arcs.length);
   for (const dr of doors) {
     const span = (a: Axis) => {
@@ -1089,6 +1094,19 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
     ax.openings.push(op);
     openings.push(op);
   }
+
+  // 戸の枠: 弧の半径は戸の板の幅で、壁の切れ目はその両脇の枠・戸当たりのぶん（片側 20cm まで）広い。残った細いすき間は
+  // 通り抜けられる所ではなく枠なので、戸の開口を壁の端まで広げる（すき間から部屋がつながり、隣の部屋と 1 つになっていた）。
+  // 元に戻す切り替え: globalThis.__NO_DOOR_FRAME_FILL
+  if (passMarks.length && !(globalThis as { __NO_DOOR_FRAME_FILL?: boolean }).__NO_DOOR_FRAME_FILL)
+    for (const ax of axes)
+      for (const op of ax.openings) {
+        const others = ax.openings.filter((q) => q !== op);
+        const lo = Math.max(-Infinity, ...ax.pieces.filter((p) => p.t1 <= op.t0 + 5).map((p) => p.t1), ...others.filter((q) => q.t1 <= op.t0).map((q) => q.t1));
+        const hi = Math.min(Infinity, ...ax.pieces.filter((p) => p.t0 >= op.t1 - 5).map((p) => p.t0), ...others.filter((q) => q.t0 >= op.t1).map((q) => q.t0));
+        if (op.t0 - lo >= 2 && op.t0 - lo <= 200) op.t0 = lo;
+        if (hi - op.t1 >= 2 && hi - op.t1 <= 200) op.t1 = hi;
+      }
 
   // ---- 白い塗りで抜かれた部分（窓）----
   // 壁の塗りの上に白い長方形を重ねてガラス部分を表す描き方。壁から除き、窓とする。
@@ -1897,7 +1915,7 @@ export function curvedWallChords(arcs: Arc[], segs: Seg[], heavyT: number | null
   return { segs: out, used };
 }
 
-export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[], heavyT: number | null = null, inWall?: (c: Vec2, e: Vec2) => number): DoorSym[] {
+export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[], heavyT: number | null = null, inWall?: (c: Vec2, e: Vec2) => number, marked?: (c: Vec2, e: Vec2) => boolean): DoorSym[] {
   // 連続するベジェを同一円弧にまとめる
   interface A {
     c: Vec2;
@@ -1995,7 +2013,10 @@ export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[]
     // 戸の板が弧のどちらの端にあるか決まらないとき（壁の面の線が吊元から出ていると、両方に板があるように見える）は、
     // 太線の壁の中を通る側を「閉じた位置」にしない。切り替え: globalThis.__NO_DOOR_SIDE_WALL
     if (candidates.length === 2 && !(globalThis as { __NO_DOOR_SIDE_WALL?: boolean }).__NO_DOOR_SIDE_WALL && throughWall(p.c, candidates[0][0], p.r) && !throughWall(p.c, candidates[1][0], p.r)) candidates.reverse();
-    if (inWall) {
+    const m0 = !!marked?.(p.c, p.e0);
+    const m1 = !!marked?.(p.c, p.e1);
+    if (m0 !== m1) candidates.splice(0, candidates.length, m0 ? [p.e0, p.e1] : [p.e1, p.e0]);
+    else if (inWall) {
       const w0 = inWall(p.c, p.e0);
       const w1 = inWall(p.c, p.e1);
       if (w0 > 0.5 && w1 > 0.5) continue;

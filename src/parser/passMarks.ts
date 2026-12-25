@@ -58,7 +58,8 @@ export function detectPassMarks(segs: Seg[], arcs: Arc[] = []): PassMark[] {
       tinyCount++;
     }
   }
-  if (tinyCount < 16) return [];
+  const barbed = barbedMarks(segs);
+  if (tinyCount < 16) return barbed;
   /** 線の端 p から外向き u の先に丸があるか */
   const circleAt = (p: Vec2, u: Vec2): boolean => {
     const cx = Math.floor(p.x / cell);
@@ -104,6 +105,7 @@ export function detectPassMarks(segs: Seg[], arcs: Arc[] = []): PassMark[] {
     const u = { x: (s.b.x - s.a.x) / len, y: (s.b.y - s.a.y) / len };
     if (circleAt(s.a, { x: -u.x, y: -u.y }) && circleAt(s.b, u)) out.push({ a: s.a, b: s.b, len });
   }
+  out.push(...barbed);
   // 同じ線が二重に描かれている図面: 重なるものは 1 つにする
   const uniq: PassMark[] = [];
   for (const k of out) {
@@ -111,6 +113,70 @@ export function detectPassMarks(segs: Seg[], arcs: Arc[] = []): PassMark[] {
     uniq.push(k);
   }
   return uniq;
+}
+
+/**
+ * 両端に片羽の付いた印: 短い線の両端から、短い斜めの線が 1 本ずつ、線の真ん中のほうへ戻る（片側だけの矢じり）。
+ * 丸の付いた印と同じく、人が通る建具を壁に直角に横切って描かれる（CAD によって、丸か片羽のどちらかになる）。
+ * 2 本の羽は点対称（線の反対側）に付く。ふつうの矢印は片方の端だけに羽が 2 本付くので、混ざらない。
+ * 床の張り方向の印も同じ形だが、部屋の真ん中にあって壁を横切らないので、開口の判断には効かない。
+ * 元に戻す切り替え: globalThis.__NO_BARB_MARKS
+ */
+function barbedMarks(segs: Seg[]): PassMark[] {
+  if ((globalThis as { __NO_BARB_MARKS?: boolean }).__NO_BARB_MARKS) return [];
+  const JOIN = 8;
+  const cell = 40;
+  const ends = new Map<string, { e: Vec2; o: Vec2; len: number }[]>();
+  const add = (e: Vec2, o: Vec2, len: number) => {
+    const k = `${Math.floor(e.x / cell)},${Math.floor(e.y / cell)}`;
+    const l = ends.get(k);
+    if (l) l.push({ e, o, len });
+    else ends.set(k, [{ e, o, len }]);
+  };
+  const shafts: { s: Seg; len: number }[] = [];
+  for (const s of segs) {
+    if (s.source !== 'stroke' || s.dashed) continue;
+    const len = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
+    if (len < 40) continue;
+    if (len <= 260) {
+      add(s.a, s.b, len);
+      add(s.b, s.a, len);
+    }
+    if (len >= 300 && len <= MAX_LEN) shafts.push({ s, len });
+  }
+  /** 線の端 p（u = 端から真ん中への向き）から戻る羽。長さと、どちら側に出るか。1 本でなければ null */
+  const barbAt = (p: Vec2, u: Vec2, shaft: number): { len: number; side: 1 | -1 } | null => {
+    const seen: { len: number; side: 1 | -1; o: Vec2 }[] = [];
+    const cx = Math.floor(p.x / cell);
+    const cy = Math.floor(p.y / cell);
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++)
+        for (const q of ends.get(`${cx + dx},${cy + dy}`) ?? []) {
+          if (Math.hypot(q.e.x - p.x, q.e.y - p.y) > JOIN || q.len > shaft * 0.4) continue;
+          const vx = (q.o.x - q.e.x) / q.len;
+          const vy = (q.o.y - q.e.y) / q.len;
+          const cos = vx * u.x + vy * u.y;
+          const sin = -vx * u.y + vy * u.x;
+          const o = q.o;
+          // 二重に描かれた同じ線は 1 本に
+          if (seen.some((r) => Math.hypot(r.o.x - o.x, r.o.y - o.y) < JOIN)) continue;
+          // 真ん中へ 8〜45° で戻る線だけが羽。ほかの線が付いていれば印ではない
+          if (cos < 0.7 || Math.abs(sin) < 0.14) return null;
+          seen.push({ len: q.len, side: sin > 0 ? 1 : -1, o });
+        }
+    return seen.length === 1 ? seen[0] : null;
+  };
+  const out: PassMark[] = [];
+  for (const { s, len } of shafts) {
+    const u = { x: (s.b.x - s.a.x) / len, y: (s.b.y - s.a.y) / len };
+    const p = barbAt(s.a, u, len);
+    if (!p) continue;
+    const q = barbAt(s.b, { x: -u.x, y: -u.y }, len);
+    // 羽の側は「端から真ん中を見て」同じ側 = 点対称
+    if (!q || p.side !== q.side || Math.abs(p.len - q.len) > Math.max(p.len, q.len) * 0.25) continue;
+    out.push({ a: s.a, b: s.b, len });
+  }
+  return out;
 }
 
 /**

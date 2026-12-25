@@ -1988,7 +1988,7 @@ function detectWalls(allSegs, arcs, opts = {}, masks = []) {
 	/** 軸 g の位置 o（±6mm）で、区間 [t0,t1] のうち「壁の色の塗り」の輪郭が通っている長さ */
 	const wallFillCover = (g, o, t0, t1) => intervalsLength(mergeIntervals(wallFillLines[g].filter((l) => Math.abs(l.o - o) <= 6).map((l) => [Math.max(t0, l.t0), Math.min(t1, l.t1)]).filter(([a, b]) => b > a), 20));
 	let fillDrawn = false;
-	const lines = groupLines.map((ls) => O.fillWalls ? [...mergeCollinear$1(ls.filter((l) => l.fill)), ...mergeCollinear$1(ls.filter((l) => !l.fill))].sort((a, b) => a.o - b.o || a.t0 - b.t0) : mergeCollinear$1(ls));
+	const lines = groupLines.map(mergeCollinear$1);
 	const trains = lines.map(dashTrains);
 	if (!globalThis.__NO_DASH_POCKET) for (const s of allSegs) {
 		if (!s.dashed || s.source === "fill" || segLen$2(s) < 300) continue;

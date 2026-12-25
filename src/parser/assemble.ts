@@ -64,6 +64,7 @@ import { joinShortLegStairs } from './shortLegStair';
 import { dropItemClashes } from './itemClash';
 import { hallJoinSpans } from './hallJoin';
 import { findPostGlass } from './postGlass';
+import { openGarageFronts } from './openGarage';
 import { detectSymbols, dashedOutlines, dashedCarSymbols, symbolsToItems, detectNotes } from './symbols';
 import { findLoops, memoHintKind, readContextItems } from './context';
 import { readBasins, readDetailToilets, readWasherWords } from './basinSymbols';
@@ -751,6 +752,7 @@ export function cleanRoomName(raw: string): string | null {
   if (!(globalThis as { __NO_NAME_BRACKET?: boolean }).__NO_NAME_BRACKET) s0 = s0.replace(/(.{2,})[【〔［].*$/, '$1').trim();
   if (!s0) return null;
   const n = normalizeText(s0);
+  if (isProductNote(raw, n)) return null;
   // 説明文: 長い、または助詞・動詞の語尾を含む
   // （「階段下１ｍくらいの収納」のような引き出し線の注記が室名になり、洋室が 2 つに割れていた: 田中様）
   const sentence = /(から|まで|ため|する|して|できる|ように|ません|ます|です|だけ|の空|を|が見|に使|予定|検討|想定|可能|くらい|ぐらい|ほどの|程度|あたり|^ここ|^この|近くに|つなが|飾る|欲しい|ほしい|希望|として|活用|^上は|^下は|ちゃん)/.test(n);
@@ -768,6 +770,20 @@ export function cleanRoomName(raw: string): string | null {
     if (/^[A-Z]{2,3}$/.test(n) && classifyRoomName(n) == null && !isSpecialRoomName(n)) return null;
   }
   return s0;
+}
+
+/**
+ * 引き出し線で書いた、仕上げ・建具・設備の品名（「トイレ用フロア（…/大建）」「システムキッチン（タカラ）」「壁面収納（Dinos）」「収納（W2,700/…）」）。
+ * 室名の辞書の言葉を含むので部屋の名前として読まれ、トイレ・LDK が品名の所で 2 つに割れていた（実施図。チケット 62）。
+ * 切り替え: globalThis.__NO_PRODUCT_NAME
+ */
+export function isProductNote(raw: string, name: string): boolean {
+  if ((globalThis as { __NO_PRODUCT_NAME?: boolean }).__NO_PRODUCT_NAME) return false;
+  if (/用(フロア|床材?|手摺)|^システム(キッチン|バス|収納)|^壁面収納|^スリッパ収納|水栓(柱|金具)?$|^壁開口|^ニッチ|合板|カーペット|下地|モルタル|膳板|タオル(掛|リング|バー)|(ステンレス|外)流し$|シェード$|ブラケット$|コントロール$|センサー|ヒートポンプ|エコキュート|コンディショナー?$|シンボルツリー|屋根線|位置確認|図参照$|^(テラス|雨|網|格子|親子|すべり|辷り)戸$/.test(name)) return true;
+  // 括弧の中が、品番・大きさ・メーカー（英字の名前、「/」で区切った物）
+  const m = raw.normalize('NFKC').match(/[(]([^)]*)[)]?\s*$/);
+  if (!m || /帖|畳|㎡|m2|CH|FL|坪/i.test(m[1])) return false;
+  return /[WDHLt]\s?=?\s?\d{2}|^[A-Za-z]{4,}$|.\/[^\d]/.test(m[1]);
 }
 
 /** 室名らしい短い語（説明文・寸法・記号は除く） */
@@ -839,7 +855,6 @@ export function voidRectangles(plan: { traced?: boolean; segs: Seg[]; texts: MmT
   // 短い破線だけの×印（dashDiagonals.ts）
   const solid = diag.length;
   diag.push(...dashDiagonals(raw.filter((_, j) => !used[j])));
-  (globalThis as any).__voidTrace?.push(`L${level} texts=${voidTexts.map((t) => t.str + '@' + Math.round(t.x) + ',' + Math.round(t.y)).join(' ')} raw=${raw.length} diag=${diag.map((q) => [q.a.x, q.a.y, q.b.x, q.b.y].map(Math.round).join(',')).join(' / ')}`);
   const out: VoidRect[] = [];
   // 階段の回り込みの内側だけの小さな×印（1 本は角から角、もう 1 本は階段の上まで延びた大きな×印の一部）。切り替え: globalThis.__NO_VOID_INNER
   if (!(globalThis as { __NO_VOID_INNER?: boolean }).__NO_VOID_INNER)
@@ -961,6 +976,9 @@ function splitMergedRegions(grid: Grid, plan: PlanData, marks: readonly PassMark
     .map((t) => ({ t, nm: cleanRoomName(t.str) }))
     .filter((o) => o.nm && classifyRoomName(o.nm) != null)
     .map((o) => ({ x: o.t.x, y: o.t.y, nm: o.nm!, type: classifyRoomName(o.nm!)!, tatami: undefined as number | undefined }));
+  // 洗濯機の置き場の札「洗」は、ほかに水まわりの室名があれば室名ではない（ランドリーが札の所で 2 つに割れていた）。切り替え: __NO_PRODUCT_NAME
+  if (!(globalThis as { __NO_PRODUCT_NAME?: boolean }).__NO_PRODUCT_NAME && names.some((n) => n.type === 'washroom' && n.nm !== '洗'))
+    for (let i = names.length - 1; i >= 0; i--) if (names[i].nm === '洗') names.splice(i, 1);
   if (names.length < 2) return false;
   const partitions = futurePartitions(plan.segs);
   // 候補の線ごとの塗り広げ（regionCut.ts）。同じ配列を使い回す
@@ -1880,6 +1898,18 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       walls.push({ a: { x: u.x * t0 + n.x * o, y: u.y * t0 + n.y * o }, b: { x: u.x * t1 + n.x * o, y: u.y * t1 + n.y * o }, u, n, d: r.d, t0, t1, o, g, openings: [{ g, o, d: r.d, t0: t + 20, t1: t + L - 20, kind: 'window', confidence: 0.75 }], joinedA: true, joinedB: true });
       (globalThis as { __glassTrace?: string[] }).__glassTrace?.push(`L${level} 柱の間のガラス ${Math.round(r.a.x)},${Math.round(r.a.y)}-${Math.round(r.b.x)},${Math.round(r.b.y)}`);
     });
+  // 前面が開いた車庫の間口（openGarage.ts）
+  if (!plan.scan && !plan.loose)
+    openGarageFronts(plan.texts.filter((t) => { const nm = cleanRoomName(t.str); return nm != null && classifyRoomName(nm) === 'garage'; }), plan.segs, walls).forEach(({ a, b, d }, i) => {
+      const L = Math.hypot(b.x - a.x, b.y - a.y);
+      const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+      const n = { x: -u.y, y: u.x };
+      const t0 = a.x * u.x + a.y * u.y;
+      const o = a.x * n.x + a.y * n.y;
+      const g = -(9300 + i);
+      walls.push({ a, b, u, n, d, t0, t1: t0 + L, o, g, openings: [{ g, o, d, t0: t0 + d / 2, t1: t0 + L - d / 2, kind: 'open', confidence: 0.6 }], joinedA: true, joinedB: true });
+      (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F 前面が開いた車庫の間口 ${Math.round(L)}`);
+    });
   // 収納の前いっぱいの折れ戸（壁の切れ目が無く、戸も間仕切りも読めていなかった。doorLeaves.ts）
   if (!plan.scan && !plan.loose)
     foldFronts(plan.segs, walls).forEach(({ a, b }, i) => {
@@ -2641,7 +2671,24 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       if (l) (typesOf.get(l) ?? typesOf.set(l, new Set()).get(l)!).add(ty ?? 'other');
     }
     const onlyHall = (l: number) => { const q = typesOf.get(l); return !!q && q.size === 1 && q.has('hall'); };
-    const spans = hallJoinSpans(walls, labAt, onlyHall, (l) => !typesOf.has(l) && !hallBeyondStep.has(l), plan.segs, res);
+    // 壁の無い切れ目（同じ直線上の壁の端と端を 2m まで結んだだけの区切り）も同じに見る（吹抜の区画はつながない）。切り替え: globalThis.__NO_HALL_GAP_JOIN
+    const gapWalls: WWall[] = (globalThis as { __NO_HALL_GAP_JOIN?: boolean }).__NO_HALL_GAP_JOIN
+      ? []
+      : collinearGaps(walls, 2000).map(({ a, b, d }) => {
+          const L = Math.hypot(b.x - a.x, b.y - a.y);
+          const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+          const n = { x: -u.y, y: u.x };
+          const t0 = a.x * u.x + a.y * u.y;
+          const o = a.x * n.x + a.y * n.y;
+          return { a, b, u, n, d, t0, t1: t0 + L, o, g: -9900, openings: [{ g: -9900, o, d, t0, t1: t0 + L, kind: 'open', confidence: 0.5 }], joinedA: true, joinedB: true } as WWall;
+        });
+    const voidLabels = new Set<number>();
+    for (let i = 0; i < labels.length; i++) {
+      if (!labels[i] || voidLabels.has(labels[i])) continue;
+      const p = grid.centerOf(i % grid.w, (i / grid.w) | 0);
+      if (voidRects.some((v) => p.x > v.minX + 100 && p.x < v.maxX - 100 && p.y > v.minY + 100 && p.y < v.maxY - 100)) voidLabels.add(labels[i]);
+    }
+    const spans = hallJoinSpans([...walls, ...gapWalls], labAt, onlyHall, (l) => !typesOf.has(l) && !hallBeyondStep.has(l) && !voidLabels.has(l), plan.segs, res);
     // 袖壁で少しくびれているだけの 1 部屋（ウォークインの真ん中の袖壁など）: 建具の線の無い切れ目の先の、室名の無い床を足すと、
     // 図面に書いた広さ（帖・㎡）に合うなら、ひと続き。切り替え: globalThis.__NO_AREA_SPAN_JOIN
     if (!(globalThis as { __NO_AREA_SPAN_JOIN?: boolean }).__NO_AREA_SPAN_JOIN) {
@@ -2652,11 +2699,24 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         const l = m2 ? labelNear(grid, labels, t) : 0;
         if (l) (want.get(l) ?? want.set(l, []).get(l)!).push(m2);
       }
+      // 室名の字と広さの字が、袖壁の線をはさんだ別々の区画に入っている（同じ書き込みの上下の行）: 広さは室名の区画のもの
+      const nameAt = plan.texts.filter((t) => { const nm = cleanRoomName(t.str); return parseAreaLabel(t.str) == null && nm != null && classifyRoomName(nm) != null; }).map((t) => ({ t, l: labelNear(grid, labels, t) }));
+      const moved = new Set<number>();
+      for (const t of plan.texts) {
+        const l = parseAreaLabel(t.str) ? labelNear(grid, labels, t) : 0;
+        if (!l || nameAt.some((q) => q.l === l) || want.get(l)?.length !== 1) continue;
+        const own = nameAt.filter((q) => q.l && Math.abs(q.t.x - t.x) < 60 && t.y - q.t.y > 0 && t.y - q.t.y < 400);
+        if (own.length !== 1 || want.has(own[0].l)) continue;
+        want.set(own[0].l, want.get(l)!);
+        want.delete(l);
+        moved.add(l);
+      }
       const m2Of = (l: number) => ((sizes[l] ?? 0) * res * res) / 1e6 / 0.93; // 升の面積は壁の厚みぶん小さい
       const short = (l: number) => want.get(l)?.length === 1 && m2Of(l) < want.get(l)![0] * 0.85 && !onlyHall(l);
       const named = new Set(plan.texts.filter((t) => { const nm = cleanRoomName(t.str); return parseAreaLabel(t.str) != null || (nm != null && (classifyRoomName(nm) != null || looksLikeRoomName(nm))); }).map((t) => labelNear(grid, labels, t)));
-      for (const sp of hallJoinSpans(walls.filter((w) => w.openings.some((op) => op.kind === 'open')), labAt, short, (l) => !named.has(l), plan.segs, res))
-        if (Math.abs(m2Of(sp.from) + m2Of(sp.to) - want.get(sp.to)![0]) < want.get(sp.to)![0] * 0.1) {
+      for (const l of moved) named.delete(l);
+      for (const sp of hallJoinSpans([...walls.filter((w) => w.openings.some((op) => op.kind === 'open' || (op.kind === 'window' && op.confidence <= 0.7))), ...gapWalls], labAt, short, (l) => !named.has(l) && !voidLabels.has(l), plan.segs, res))
+        if (Math.abs(m2Of(sp.from) + m2Of(sp.to) + ((sp.t1 - sp.t0) * sp.wall.d) / 1e6 - want.get(sp.to)![0]) < want.get(sp.to)![0] * 0.1) {
           spans.push(sp);
           (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F 図面の広さに合うよう続きの床をつないだ ${want.get(sp.to)![0].toFixed(1)}㎡`);
         }
@@ -2683,7 +2743,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         sizes[v] += sizes[u];
         sizes[u] = 0;
       }
-      for (const w of new Set(spans.map((sp) => sp.wall))) cutWallSpans(walls, w, spans.filter((sp) => sp.wall === w && to.get(sp.from) === sp.to).map((sp) => [sp.t0, sp.t1] as [number, number]));
+      for (const w of new Set(spans.map((sp) => sp.wall))) if (!gapWalls.includes(w)) cutWallSpans(walls, w, spans.filter((sp) => sp.wall === w && to.get(sp.from) === sp.to).map((sp) => [sp.t0, sp.t1] as [number, number]));
       (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F ホールの続きの床を ${to.size} か所つないだ`);
     }
   }
@@ -2739,8 +2799,18 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       if (type) a.names.push({ str: nm!, type, size: t.size, x: t.x, y: t.y });
       else if (nm && !area && !st && looksLikeRoomName(nm)) a.others.push({ str: nm, size: t.size, x: t.x, y: t.y });
     }
+    // 室名は無いが、「※中庭の照明…」のような中庭のことを書いた注記が中にある区画は、中庭（屋根の無い庭が「室」になっていた）。切り替え: globalThis.__NO_COURT_NOTE
+    if (!(globalThis as { __NO_COURT_NOTE?: boolean }).__NO_COURT_NOTE)
+      for (const t of plan.texts) {
+        const n = normalizeText(t.str);
+        if (!/^[※＊*].*(中庭|坪庭)/.test(n) || /へ$/.test(n)) continue;
+        const l = labelAt({ x: t.x, y: t.y });
+        const a = l && (!only || only.has(l)) ? acc.get(l) : undefined;
+        if (a && !a.names.length && !a.others.length) a.names.push({ str: '中庭', type: 'balcony', size: t.size, x: t.x, y: t.y });
+      }
     // 帖数は、室名に最も近い表記を採用（1つの領域に複数の部屋が入った場合）
     for (const a of acc.values()) {
+      if (a.names.length > 1 && a.names.some((n) => n.str !== '洗') && !(globalThis as { __NO_PRODUCT_NAME?: boolean }).__NO_PRODUCT_NAME) a.names = a.names.filter((n) => n.str !== '洗');
       if (!a.areas.length || (only && !only.has(a.id))) continue;
       const ref = mainName(a.names) ?? a.others[0];
       const near = ref ? a.areas.slice().sort((p, q) => Math.hypot(p.x - ref.x, p.y - ref.y) - Math.hypot(q.x - ref.x, q.y - ref.y))[0] : a.areas[0];

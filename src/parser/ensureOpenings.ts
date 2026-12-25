@@ -208,6 +208,8 @@ export function ensureOpenings(walls: Wall[], openings: Opening[], rooms: Room[]
     if (g.type !== 'garage' || (g.garageKind && g.garageKind !== 'builtin')) continue;
     const mine = segsOf(g);
     if (mine.some((s) => openings.some((o) => o.wallId === s.wall.id && o.kind === 'shutter'))) continue;
+    // 前面が開いた車庫（扉の無い間口が読めている。openGarage.ts）は、そこが車の出入口
+    if (!(globalThis as { __NO_OPEN_GARAGE?: boolean }).__NO_OPEN_GARAGE && mine.some((s) => s.wall.exterior && !other(s, g) && openings.some((o) => o.wallId === s.wall.id && o.kind === 'open' && o.t1 - o.t0 >= 2200))) continue;
     // 外に面した区間（反対側に部屋が無い）のうち最も長いもの
     const outer = mine.filter((s) => !other(s, g) && s.t1 - s.t0 >= 2500).sort((a, b) => b.t1 - b.t0 - (a.t1 - a.t0));
     const s = outer[0];

@@ -5,6 +5,7 @@
  * 壁の読み取りからは何も出ず、中庭がまわりの LDK・廊下とひと続きの大きな 1 部屋になっていた（チケット 62）。
  *  A. 柱の間: 幅いっぱいに渡る平行線 2 本以上が柱の太さの中に収まり、少なくとも片端がどの壁にも属さない柱
  *  B. 柱の塗りの無い図面: 壁厚の両面の線と、その真ん中の太めのガラスの線の 3 本組（引違いは中の太い線が 2 本）。両端が壁・ほかの 3 本組に届く
+ *  C. 柱と壁の端の間の、閉まった引戸 1 枚（戸の厚みの平行線）。切り替え: globalThis.__NO_POST_PANEL
  * 切り替え: globalThis.__NO_POST_GLASS
  */
 import type { Vec2 } from '../core/types';
@@ -99,6 +100,34 @@ export function findPostGlass(segs: readonly Seg[], polys: readonly (readonly Ve
           break;
         }
       }
+  // ---- C. 柱と壁の端の間の、閉まった引戸 1 枚（アウトセットの引戸・引込み戸） ----
+  if (!(globalThis as { __NO_POST_PANEL?: boolean }).__NO_POST_PANEL) {
+    const boxes = polys.map((p) => ({ x0: Math.min(...p.map((q) => q.x)), x1: Math.max(...p.map((q) => q.x)), y0: Math.min(...p.map((q) => q.y)), y1: Math.max(...p.map((q) => q.y)) }));
+    for (const p of posts)
+      for (const v of [0, 1] as const)
+        for (const dir of [1, -1] as const) {
+          const face = v ? (dir > 0 ? p.y1 : p.y0) : dir > 0 ? p.x1 : p.x0;
+          const [o0, o1] = v ? [p.x0, p.x1] : [p.y0, p.y1];
+          const o = (o0 + o1) / 2;
+          // 戸の厚み（28〜45mm）の平行線の組。柱の幅の中か、面から 6cm まで
+          const from = lines.filter((l) => l.v === v && l.o > o0 - 60 && l.o < o1 + 60 && l.t1 - l.t0 > 600 && l.t1 - l.t0 < 1800 && Math.abs((dir > 0 ? l.t0 : l.t1) - face) < 60);
+          const set = from.find((l) => from.some((q) => q.o - l.o > 27 && q.o - l.o < 46 && Math.abs(q.t0 - l.t0) < 6 && Math.abs(q.t1 - l.t1) < 6));
+          if (!set) continue;
+          const far = dir > 0 ? set.t1 : set.t0;
+          const hit = [-60, 0, 60].map((k) => at(v, far + dir * 40, o + k));
+          const A = at(v, Math.min(face, far), o);
+          const B = at(v, Math.max(face, far), o);
+          let e = -1;
+          if (walls.some((x) => inBand(hit[1], x, 15))) e = 100;
+          else {
+            // 壁として読めていない短い壁（戸の引込みの壁）に着く: その壁の先まで壁にする
+            const box = boxes.find((b) => hit.some((h) => h.x > b.x0 && h.x < b.x1 && h.y > b.y0 && h.y < b.y1) && (v ? b.x1 - b.x0 : b.y1 - b.y0) >= 80 && (v ? b.x1 - b.x0 : b.y1 - b.y0) < 160);
+            if (box) e = dir > 0 ? (v ? box.y1 : box.x1) - far : far - (v ? box.y0 : box.x0);
+          }
+          if (e < 0 || e > 1800) continue;
+          add({ a: A, b: B, d: Math.min(150, o1 - o0), e0: dir > 0 ? 60 : e, e1: dir > 0 ? e : 60 });
+        }
+  }
   // ---- B. 壁厚の両面＋真ん中の太いガラスの線 ----
   const panes: GlassRun[] = [];
   for (const m of lines) {

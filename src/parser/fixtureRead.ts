@@ -216,7 +216,7 @@ export function readFixtures(segs: ShapeSeg[], arcs0: ShapeArc[], rooms: Room[],
         if (it.kind !== 'washer' || it.roomId !== room.id) return true;
         const c = centre(it, 700);
         const w = texts.filter((t) => d2(t, c) < 420).map((t) => t.str.normalize('NFKC'));
-        if (!g.__NO_HATCH_BOX && !w.some((t) => /洗濯|乾燥/.test(t)) && (w.some((t) => /点検口/.test(t)) || hatchFrame(segs, c))) {
+        if (!g.__NO_HATCH_BOX && !w.some((t) => /洗濯|乾燥/.test(t)) && (w.some((t) => /点検口/.test(t)) || hatchFrame(segs, c) || scoreWashers(room, segs, arcs, texts).some((h) => d2(h.c, c) < 250 && hatchFrame(segs, h.c)))) {
           say(room, `点検口の四角は洗濯機ではない`);
           return false;
         }

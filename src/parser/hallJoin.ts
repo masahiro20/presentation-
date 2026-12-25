@@ -53,7 +53,7 @@ export function hallJoinSpans<W extends JoinWall>(
       const ta = s.a.x * w.u.x + s.a.y * w.u.y;
       const tb = s.b.x * w.u.x + s.b.y * w.u.y;
       const L = Math.abs(tb - ta);
-      if (L < 130) bits.push({ t0: Math.min(ta, tb), t1: Math.max(ta, tb), o: oa });
+      if (L >= 6 && L < 1000) bits.push({ t0: Math.min(ta, tb), t1: Math.max(ta, tb), o: oa });
       if (L >= 60) drawn.push([Math.min(ta, tb), Math.max(ta, tb)]);
     }
     // 通り芯の一点鎖線（長い線と点が交互に並ぶ）は、床に描かれた区切りではない。切り替え: globalThis.__NO_HALL_CHAIN_LINE
@@ -93,10 +93,14 @@ export function hallJoinSpans<W extends JoinWall>(
   return out;
 }
 
-/** 一点鎖線の部品（長い線 40mm 以上と、その 1/3 以下の点が、すき間 40mm 以下で交互に 6 つ以上続くもの） */
+/**
+ * 一点鎖線の部品: 長い線と、その 1/3 以下の点が、同じくらいのすき間（10cm 以下）で交互に並ぶもの。
+ * 6 つ以上続くか、同じ長さの長い線 2 本の間に点が 1 つある形（切れ端）が見えていれば、そう読む
+ */
 export function chainBits<T extends { t0: number; t1: number; o: number }>(bits: T[]): T[] {
   const out: T[] = [];
   const left = bits.slice().sort((a, b) => a.t0 - b.t0);
+  const len = (q: T) => q.t1 - q.t0;
   while (left.length) {
     const run = [left.shift()!];
     for (let i = 0; i < left.length; i++) {
@@ -104,13 +108,17 @@ export function chainBits<T extends { t0: number; t1: number; o: number }>(bits:
       const q = left[i];
       if (Math.abs(q.o - p.o) > 3) continue;
       const gap = q.t0 - p.t1;
-      if (gap > 40) break;
-      const [s, l] = [p.t1 - p.t0, q.t1 - q.t0].sort((a, b) => a - b);
-      if (gap < 1 || l < 40 || s > l / 3) continue;
+      if (gap > 100) break;
+      const [s, l] = [len(p), len(q)].sort((a, b) => a - b);
+      if (gap < 1 || l < 40 || s > l / 3 || gap > s * 1.6 + 25) continue;
+      const g0 = run.length > 1 ? p.t0 - run[run.length - 2].t1 : gap;
+      if (Math.abs(gap - g0) > g0 * 0.4 + 6) continue;
       run.push(q);
-      left.splice(i--, 1);
     }
-    if (run.length >= 6) out.push(...run);
+    const piece = run.length >= 3 && run.some((q, i) => i >= 2 && len(q) > 3 * len(run[i - 1]) && Math.abs(len(q) - len(run[i - 2])) < len(q) * 0.05 && Math.abs(q.t0 - run[i - 1].t1 - (run[i - 1].t0 - run[i - 2].t1)) < 6);
+    if (run.length < 6 && !piece) continue;
+    out.push(...run);
+    for (const q of run) if (left.includes(q)) left.splice(left.indexOf(q), 1);
   }
   return out;
 }

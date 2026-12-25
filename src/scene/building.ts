@@ -357,6 +357,20 @@ function shutterGaps(f: Floor): { a: THREE.Vector3; b: THREE.Vector3; dir: THREE
   return out;
 }
 
+/** 線分 A→B（m）のうち、車の口に沿わない区間（0〜1）。床の小口が、開いた間口を横切る桟に見えないように抜く */
+function outsideGates(A: THREE.Vector3, B: THREE.Vector3, gates: ReturnType<typeof shutterGaps>): [number, number][] {
+  const L = A.distanceTo(B);
+  if (L < 0.01) return [[0, 1]];
+  const dir = B.clone().sub(A).divideScalar(L);
+  let runs: [number, number][] = [[0, 1]];
+  for (const g of gates) {
+    if (Math.abs(g.dir.dot(dir)) < 0.95 || g.a.clone().sub(A).cross(dir).length() > 0.3) continue;
+    const t = [g.a, g.b].map((q) => q.clone().sub(A).dot(dir) / L).sort((p, q) => p - q);
+    runs = runs.flatMap(([p, q]): [number, number][] => [[p, Math.min(q, t[0])], [Math.max(p, t[1]), q]]).filter(([p, q]) => q - p > 1e-4);
+  }
+  return runs;
+}
+
 /** 斜め・曲線の辺のある吹抜か（床・天井を、帯の近似ではなく形どおりに抜く） */
 const isCurvedVoid = (r: Room) => r.type === 'void' && r.polygon.length >= 3 && !isRectilinear(r.polygon, 2);
 
@@ -926,7 +940,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       if (holes.includes(poly)) continue;
       // 外周の小口は外から見える（2階の跳ね出しの下など）ので外壁の仕上げ。吹抜・階段の穴の縁には、下の階の天井からこの階の床まで幕板を張る
       const fasciaY0 = lower ? Math.min(fl - 0.24, lower.elevation * MM + lower.ceilingHeight * MM) : fl - 0.24;
-      emitSlab(mb, 'int.slab', poly, [...voids, ...holeRects], fl - 0.24, fl - 0.005, 'ext.wall', lower ? { rects: decks.length ? [...voids, ...skipRects(decks, f)] : voids, y0: fasciaY0, y1: fl } : undefined, exactV && { rects: [...exactV.rects, ...holeRects], polys: exactV.polys, faceRects: exactV.rects });
+      emitSlab(mb, 'int.slab', poly, [...voids, ...holeRects], fl - 0.24, fl - 0.005, 'ext.wall', lower ? { rects: decks.length ? [...voids, ...skipRects(decks, f)] : voids, y0: fasciaY0, y1: fl } : undefined, exactV && { rects: [...exactV.rects, ...holeRects], polys: exactV.polys, faceRects: exactV.rects }, f.level === 1 ? shutterGaps(f) : []);
       // 下階からはみ出した部分（オーバーハング・ピロティの天井）は軒天の仕上げで見せる
       if (lower) emitFlat(mb, 'ext.soffit', poly, [...voids, ...holeRects, ...lowerRects], fl - 0.25, false, exactV && { rects: [...exactV.rects, ...holeRects, ...lowerRects], polys: exactV.polys });
     }
@@ -1487,7 +1501,7 @@ function buildVoidWallDrop(mb: MeshBuilder, model: BuildingModel, f: Floor, w: W
  * @param fascia 吹抜・階段の穴の縁に張る小口（幕板）: rects = 穴（この縁にだけ張る）、y0 = 下端（下の階の天井の高さ）、y1 = 上端（この階の床の高さ）。
  *   張らないと、下の階から穴の縁を見上げたときに、床の厚みと天井懐のすき間から上の階の部屋の中（家具の裏）が見える
  */
-function emitSlab(mb: MeshBuilder, key: string, polyMm: { x: number; y: number }[], voidsMm: Rect[], y0: number, y1: number, edgeKey = key, fascia?: { rects: Rect[]; y0: number; y1: number }, exact?: ExactVoids) {
+function emitSlab(mb: MeshBuilder, key: string, polyMm: { x: number; y: number }[], voidsMm: Rect[], y0: number, y1: number, edgeKey = key, fascia?: { rects: Rect[]; y0: number; y1: number }, exact?: ExactVoids, gates: ReturnType<typeof shutterGaps> = []) {
   emitFlat(mb, key, polyMm, voidsMm, y0, false, exact);
   if (fascia?.rects.length) {
     const exactPcs = exactPieces(polyMm, exact);
@@ -1545,12 +1559,11 @@ function emitSlab(mb: MeshBuilder, key: string, polyMm: { x: number; y: number }
     const nrm = new THREE.Vector3(b.y - a.y, 0, -(b.x - a.x)).normalize();
     const mid = { x: (a.x + b.x) / 2 + nrm.x * 0.01, y: (a.y + b.y) / 2 + nrm.z * 0.01 };
     const inside = pointInPolygon(mid, pts);
-    const pa = V(a.x, y0, a.y);
-    const pb = V(b.x, y0, b.y);
-    const ta = V(a.x, y1, a.y);
-    const tb = V(b.x, y1, b.y);
-    if (inside) mb.quad(edgeKey, pa, pb, tb, ta);
-    else mb.quad(edgeKey, pb, pa, ta, tb);
+    for (const [s0, s1] of outsideGates(V(a.x, 0, a.y), V(b.x, 0, b.y), gates)) {
+      const at = (t: number, y: number) => V(a.x + (b.x - a.x) * t, y, a.y + (b.y - a.y) * t);
+      if (inside) mb.quad(edgeKey, at(s0, y0), at(s1, y0), at(s1, y1), at(s0, y1));
+      else mb.quad(edgeKey, at(s1, y0), at(s0, y0), at(s0, y1), at(s1, y1));
+    }
     // 吹抜がこの階の外周に接している辺: 下の階の天井からこの階の床まで（天井の懐）を、吹抜の側から塗り壁でふさぐ。
     // 以前は床の小口（外壁の仕上げ・厚み 24cm）しか無く、その下の 26cm から屋根裏が見え、小口は外壁の色の帯に見えていた
     // （大崎様邸: 吹抜の東の縁は 2 階の外壁で、その下の 1 階は壁の無い小上がり）

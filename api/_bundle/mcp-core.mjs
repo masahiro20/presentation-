@@ -66576,6 +66576,19 @@ function shutterGaps(f) {
 	}
 	return out;
 }
+/** 線分 A→B（m）のうち、車の口に沿わない区間（0〜1）。床の小口が、開いた間口を横切る桟に見えないように抜く */
+function outsideGates(A, B, gates) {
+	const L = A.distanceTo(B);
+	if (L < .01) return [[0, 1]];
+	const dir = B.clone().sub(A).divideScalar(L);
+	let runs = [[0, 1]];
+	for (const g of gates) {
+		if (Math.abs(g.dir.dot(dir)) < .95 || g.a.clone().sub(A).cross(dir).length() > .3) continue;
+		const t = [g.a, g.b].map((q) => q.clone().sub(A).dot(dir) / L).sort((p, q) => p - q);
+		runs = runs.flatMap(([p, q]) => [[p, Math.min(q, t[0])], [Math.max(p, t[1]), q]]).filter(([p, q]) => q - p > 1e-4);
+	}
+	return runs;
+}
 /** 斜め・曲線の辺のある吹抜か（床・天井を、帯の近似ではなく形どおりに抜く） */
 var isCurvedVoid = (r) => r.type === "void" && r.polygon.length >= 3 && !isRectilinear(r.polygon, 2);
 /** この階の床に穴をあける、斜めに振れた階段（下の階から昇ってくるもの） */
@@ -67146,27 +67159,9 @@ function buildBuilding(model, opts) {
 		}
 		const holes = f.outline.filter((l) => isHoleLoop(l, f.outline));
 		const domaRects = polygonToRects(f.rooms.filter((r) => r.type !== "void" && roomFloorOffsetMm(r) !== 0).map((r) => r.polygon));
-		const gateRects = f.level !== 1 ? [] : f.openings.flatMap((o) => {
-			const w = f.walls.find((x) => x.id === o.wallId);
-			if (!w || !isOpenGarageFront(f, w, o)) return [];
-			const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
-			const [ux, uy] = [(w.b.x - w.a.x) / L, (w.b.y - w.a.y) / L];
-			const at = (t, n) => ({
-				x: w.a.x + ux * t - uy * n,
-				y: w.a.y + uy * t + ux * n
-			});
-			const n = w.thickness / 2 + 20;
-			return polygonToRects([[
-				at(o.t0, -n),
-				at(o.t1, -n),
-				at(o.t1, n),
-				at(o.t0, n)
-			]]);
-		});
 		const holeRects = [
 			...holes.length ? polygonToRects(holes) : [],
 			...garageRects,
-			...gateRects,
 			...domaRects
 		];
 		const lower = model.floors[model.floors.indexOf(f) - 1];
@@ -67182,7 +67177,7 @@ function buildBuilding(model, opts) {
 				rects: [...exactV.rects, ...holeRects],
 				polys: exactV.polys,
 				faceRects: exactV.rects
-			});
+			}, f.level === 1 ? shutterGaps(f) : []);
 			if (lower) emitFlat(mb, "ext.soffit", poly, [
 				...voids,
 				...holeRects,
@@ -67798,7 +67793,7 @@ function buildVoidWallDrop(mb, model, f, w, fl) {
 * @param fascia 吹抜・階段の穴の縁に張る小口（幕板）: rects = 穴（この縁にだけ張る）、y0 = 下端（下の階の天井の高さ）、y1 = 上端（この階の床の高さ）。
 *   張らないと、下の階から穴の縁を見上げたときに、床の厚みと天井懐のすき間から上の階の部屋の中（家具の裏）が見える
 */
-function emitSlab(mb, key, polyMm, voidsMm, y0, y1, edgeKey = key, fascia, exact) {
+function emitSlab(mb, key, polyMm, voidsMm, y0, y1, edgeKey = key, fascia, exact, gates = []) {
 	emitFlat(mb, key, polyMm, voidsMm, y0, false, exact);
 	if (fascia?.rects.length) {
 		const exactPcs = exactPieces(polyMm, exact);
@@ -67879,12 +67874,11 @@ function emitSlab(mb, key, polyMm, voidsMm, y0, y1, edgeKey = key, fascia, exact
 			x: (a.x + b.x) / 2 + nrm.x * .01,
 			y: (a.y + b.y) / 2 + nrm.z * .01
 		}, pts);
-		const pa = V(a.x, y0, a.y);
-		const pb = V(b.x, y0, b.y);
-		const ta = V(a.x, y1, a.y);
-		const tb = V(b.x, y1, b.y);
-		if (inside) mb.quad(edgeKey, pa, pb, tb, ta);
-		else mb.quad(edgeKey, pb, pa, ta, tb);
+		for (const [s0, s1] of outsideGates(V(a.x, 0, a.y), V(b.x, 0, b.y), gates)) {
+			const at = (t, y) => V(a.x + (b.x - a.x) * t, y, a.y + (b.y - a.y) * t);
+			if (inside) mb.quad(edgeKey, at(s0, y0), at(s1, y0), at(s1, y1), at(s0, y1));
+			else mb.quad(edgeKey, at(s1, y0), at(s0, y0), at(s0, y1), at(s1, y1));
+		}
 		if (fascia) {
 			const sgn = inside ? 1 : -1;
 			const L = Math.hypot(b.x - a.x, b.y - a.y);

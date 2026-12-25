@@ -655,7 +655,19 @@ function roofPlane(ctx: RoofCtx, topIn: V3[], eaveEdgesIn: number[], downhill: V
   const vAxis = downhill.clone().normalize();
   mb.polygon('ext.roof', pts, normal, uAxis, vAxis);
   const bottom = top.map((p) => p.clone().setY(p.y - T));
-  mb.polygon('ext.soffit', bottom.slice().reverse().map((p) => p), normal.clone().negate(), uAxis, vAxis);
+  // 下面の縁は小口より 3mm 内へ引く（shedRoofComp と同じ。同じ位置だと、垂らした小口の途中に下面の色が点線で出る）
+  const soffit = bottom.map((p) => p.clone());
+  if (ctx.fasciaBand && !(globalThis as { __NO_SOFFIT_INSET?: boolean }).__NO_SOFFIT_INSET) {
+    const c = top.reduce((q, p) => q.add(p), new THREE.Vector3()).multiplyScalar(1 / top.length);
+    for (const i of eaveEdges) {
+      const j = (i + 1) % top.length;
+      const e = new THREE.Vector3(-(top[j].z - top[i].z), 0, top[j].x - top[i].x).normalize().multiplyScalar(0.003);
+      if (e.x * (c.x - top[i].x) + e.z * (c.z - top[i].z) < 0) e.negate();
+      soffit[i].add(e);
+      soffit[j].add(e);
+    }
+  }
+  mb.polygon('ext.soffit', soffit.reverse(), normal.clone().negate(), uAxis, vAxis);
   // 外周の小口
   for (const i of eaveEdges) {
     const a = top[i];
@@ -667,7 +679,9 @@ function roofPlane(ctx: RoofCtx, topIn: V3[], eaveEdgesIn: number[], downhill: V
     const cen = top.reduce((s, p) => s.add(p), new THREE.Vector3()).multiplyScalar(1 / top.length);
     const out = mid.clone().sub(cen).setY(0);
     const qn = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(a2, a));
-    fasciaQuad(ctx, a, b, a2, b2, qn.dot(out) >= 0, out);
+    // 軒を出さない屋根では、壁との 15mm のすき間を下から見上げても暗い点線にならないよう、壁に 5cm ほどかぶせる
+    const flush = !!ctx.minOut && Math.max(ctx.eaves, ctx.verge) <= ctx.minOut;
+    fasciaQuad(ctx, a, b, a2, b2, qn.dot(out) >= 0, out, flush ? 0.09 : 0.04);
   }
 }
 
@@ -678,7 +692,7 @@ export const FASCIA_LOW_KEY = 'ext.fascia:low';
  * 屋根の小口（a-b が上の辺、a2-b2 が下の辺）。笠木の見付けが決まっていれば、上の細い帯だけ鼻隠しの色にし、下は外壁の色にする
  * （御社の建った家: 屋根の際は見付け 30〜60 の細い笠木。厚み 160 の小口を全部黒くすると、太い黒い帯に見えていた）
  */
-function fasciaQuad(ctx: RoofCtx, a: V3, b: V3, a2: V3, b2: V3, front: boolean, out: V3) {
+function fasciaQuad(ctx: RoofCtx, a: V3, b: V3, a2: V3, b2: V3, front: boolean, out: V3, dropM = 0.04) {
   const q = (key: string, p0: V3, p1: V3, p2: V3, p3: V3) => (front ? ctx.mb.quad(key, p0, p1, p2, p3) : ctx.mb.quad(key, p1, p0, p3, p2));
   const band = ctx.fasciaBand ?? 0;
   const k = band > 0 ? band / Math.max(band, a.distanceTo(a2)) : 1;
@@ -691,7 +705,7 @@ function fasciaQuad(ctx: RoofCtx, a: V3, b: V3, a2: V3, b2: V3, front: boolean, 
   q('ext.fascia', a, b, bm, am);
   // 笠木の下は外壁の色（屋根の際の出はプリセットで 8mm ほどにしてあり、外壁とほぼ同じ面に見える）
   // 下の辺は屋根の下面より 40 下まで垂らす（外壁の天端との継ぎ目を覆う。継ぎ目には影の粗さの暗い点々が出る）
-  const drop = new THREE.Vector3(0, -0.04, 0);
+  const drop = new THREE.Vector3(0, -dropM, 0);
   q(FASCIA_LOW_KEY, am, bm, b2.clone().add(drop), a2.clone().add(drop));
   void out;
 }

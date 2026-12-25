@@ -34,7 +34,7 @@ const loaded = new Map<string, Promise<OcrEngine | null>>();
 /** @param base 部品の置き場（末尾は /） */
 export function loadOcr(base: string): Promise<OcrEngine | null> {
   let p = loaded.get(base);
-  if (!p) loaded.set(base, (p = start(base).catch((e) => ((globalThis as { __ocrTrace?: unknown[] }).__ocrTrace?.push(e), null))));
+  if (!p) loaded.set(base, (p = start(base).catch((e) => ((globalThis as { __ocrTrace?: unknown[] }).__ocrTrace?.push(e), loaded.delete(base), null))));
   return p;
 }
 

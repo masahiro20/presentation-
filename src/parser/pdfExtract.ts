@@ -72,6 +72,7 @@ export interface PageVectors {
   traced?: { segments: RawSegment[]; curves: RawCurve[]; fills: RawFill[]; texts: RawText[]; fixedTexts?: string[] };
   /** 線・文字が、画像から起こした物である（読み方の細かい所と、お知らせの文に使う） */
   fromScan?: boolean;
+  fixedTexts?: string[];
 }
 
 type Mat = [number, number, number, number, number, number];

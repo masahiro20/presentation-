@@ -237,6 +237,8 @@ export function floorSheetNotes(o: {
   scaleGuessed?: boolean;
   /** 画像の図面から読んだ（縮尺は denominator の推定） */
   scanned?: { denominator: number };
+  /** 画像の図面から線と文字を起こして読んだ。guessed: 名前が読めず推定した部屋、fixed: あいまいな字を室名の言葉に直した物 */
+  traced?: { denominator: number; guessed: string[]; fixed: string[] };
   /** 読まなかったページの数（ページの多い PDF） */
   skippedPages?: number;
 }): ReadingNote[] {
@@ -275,7 +277,15 @@ export function floorSheetNotes(o: {
   for (const l of [...(o.guessed ?? [])].sort((a, b) => a - b)) if (have.has(l)) out.push({ id: `floor-guess:${l}`, level: l, sev: 'check', title: `${floorName(l)}の見出しが図面にありません`, detail: `図の並び順で${floorName(l)}としました。違う階なら、階の見出し（「2階平面図」など）のある PDF を読み込んでください` });
   for (const d of o.dropped ?? []) out.push({ id: `floor-dup:${d.page}`, sev: 'check', title: `${floorName(d.level)}の図が 2 枚あります（${d.kept + 1}・${d.page + 1} ページ目）`, detail: `${d.kept + 1} ページ目を使いました。${d.page + 1} ページ目が新しい図なら、そのページだけの PDF で読み直してください` });
   if (o.scanned) out.push({ id: 'scan', sev: 'check', title: '画像の図面から壁を読みました', detail: `室名の文字は読めないので、方眼で部屋名を入れてください。縮尺は約 1/${o.scanned.denominator} とみなしました。違うときは「読み込みのやり直し」で指定してください` });
-  else if (o.scaleGuessed) out.push({ id: 'scale-guess', sev: 'check', title: '縮尺が図面から読めません', detail: '1/100 として読みました。違うときは「読み込みのやり直し」で縮尺を指定してください' });
+  else if (o.traced) {
+    const t = o.traced;
+    out.push({
+      id: 'scan',
+      sev: 'check',
+      title: '画像の図面から線と文字を起こして読みました',
+      detail: `室名・戸・設備を図面と見比べてください。${t.guessed.length ? `名前が読めず、中の設備・広さ・となりから推定した部屋: ${t.guessed.join('・')}。` : ''}${t.fixed.length ? `字があいまいで、近い室名に直した所: ${t.fixed.join('・')}。` : ''}${o.scaleGuessed ? `縮尺は約 1/${t.denominator} とみなしました。違うときは「読み込みのやり直し」で指定してください` : ''}`,
+    });
+  } else if (o.scaleGuessed) out.push({ id: 'scale-guess', sev: 'check', title: '縮尺が図面から読めません', detail: '1/100 として読みました。違うときは「読み込みのやり直し」で縮尺を指定してください' });
   if (o.skippedPages) out.push({ id: 'pages-skipped', sev: 'check', title: `読んでいないページが ${o.skippedPages} ページあります`, detail: '平面図・立面図らしいページを選んで読みました。足りない階があれば、そのページだけの PDF も一緒に選んで読み直してください' });
   return out;
 }

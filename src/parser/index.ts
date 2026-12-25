@@ -121,7 +121,7 @@ export async function loadPdfVectors(data: Uint8Array, pdfjs: PdfjsLike, opts: P
         opts.onProgress?.(`${k + 1}/${n} ページ: スキャン画像を解析中`, ((k + 0.5) / n) * 0.5);
         pv.raster = await renderThickMask(page, doc.canvasFactory, pv.width, pv.height, imagePlan ? bigImages : undefined, bigImages);
         // 平面図らしい太い線のあるページだけ、300dpi でもう一度描いて線を起こす（parser/scanVector.ts）
-        if (pv.raster && !imagePlan && !(globalThis as { __NO_SCAN_TRACE?: boolean }).__NO_SCAN_TRACE) pv.traced = await traceScanPage(page, doc.canvasFactory, pv.width, pv.height, opts);
+        if (pv.raster && !imagePlan && !(globalThis as { __NO_SCAN_TRACE?: boolean }).__NO_SCAN_TRACE) pv.traced = await traceScanPage(page, doc.canvasFactory, pv.width, pv.height, opts, (t) => opts.onProgress?.(`${k + 1}/${n} ページ: ${t}`, ((k + 0.5) / n) * 0.5));
       } catch {
         // 描画できない環境では線のみで解析
       }
@@ -158,12 +158,14 @@ async function renderPage(page: PdfPageLike, factory: any, scale: number): Promi
 }
 
 /** 画像の図面を 300dpi（最大 1,800 万画素）で描き、線・曲線・塗り・文字を起こす */
-async function traceScanPage(page: PdfPageLike, factory: any, wPt: number, hPt: number, opts: ParseOptions): Promise<PageVectors['traced']> {
+async function traceScanPage(page: PdfPageLike, factory: any, wPt: number, hPt: number, opts: ParseOptions, say: (text: string) => void): Promise<PageVectors['traced']> {
   const scale = Math.min(300 / 72, Math.sqrt(18e6 / (wPt * hPt)));
   const { rgba, w, h } = await renderPage(page, factory, scale);
   const ink = inkGray(rgba, w, h);
   const ocr = opts.ocrUrl && !(globalThis as { __NO_SCAN_TEXT?: boolean }).__NO_SCAN_TEXT ? await loadOcr(opts.ocrUrl) : null;
-  const read = ocr ? await readScanText(ink, w, h, scale, ocr) : { texts: [], erase: [], fixed: [] };
+  const read = ocr ? await readScanText(ink, w, h, scale, ocr, (d, all) => say(`画像の文字を読んでいます（${d}/${all}）`)) : { texts: [], erase: [], fixed: [] };
+  say('画像から線を起こしています');
+  await new Promise((r) => setTimeout(r, 0));
   const { tiles, ...lines } = vectorizeScan(ink, w, h, scale, read.erase);
   return { ...lines, texts: [...read.texts, ...tilePorches(tiles, read.texts)], fixedTexts: read.fixed };
 }
@@ -306,12 +308,24 @@ export function modelFromVectors(pages: PageVectors[], opts: ParseOptions = {}):
 /** 画像の図面の断り書き（読み込みの注意の先頭に出す） */
 const SCAN_NOTE = '画像の図面のため、画像から線と文字を起こして読み取りました。室名・戸・設備は、図面と見比べて確かめてください';
 
-/** 画像の図面: 起こした線で CAD の図面と同じに読んだ結果と、太い線の帯だけの読みを比べて、良い方を返す */
+/**
+ * 起こした線の読みを家として出してよいか。壁を中空の 2 本線で描いた実施図のスキャンなどは、線は起こせても部屋にならず、
+ * 切れ端だけの家ができる。そのときは「読めない」と知らせる方が正しい
+ */
+export function tracedReadable(m: BuildingModel): boolean {
+  if (!m.floors.length) return false;
+  const area = Math.max(...m.floors.map((f) => f.rooms.reduce((n, r) => n + (r.type === 'balcony' || r.type === 'porch' ? 0 : r.area), 0)));
+  const read = m.floors.flatMap((f) => f.rooms).filter((r) => !r.inferred && !/^(室|収納|通路)$/.test(r.name)).length;
+  const st = readingStats(m);
+  return area >= 28 && read >= 4 && st.score >= 60 && st.critical <= 3 * st.floors;
+}
+
+/** 画像の図面: 起こした線で CAD の図面と同じに読んだ結果が、家として成り立っていて、太い線の帯だけの読みより階が減らなければ、そちらを返す */
 function pickScanReading(pages: PageVectors[], opts: ParseOptions): BuildingModel {
-  const plain = modelFromVectors(pages.map(({ traced: _, ...p }) => p), opts);
   const cand = modelFromVectors(pages.map(({ traced, raster, ...p }) => (traced ? { ...p, ...traced, fromScan: true } : { ...p, ...(raster ? { raster } : {}) })), opts);
-  if ((globalThis as any).__SCAN_FORCE) return cand;
-  return cand;
+  const ok = tracedReadable(cand);
+  const plain = modelFromVectors(pages.map(({ traced: _, ...p }) => p), opts);
+  return ok && cand.floors.length >= plain.floors.length ? cand : plain;
 }
 
 /** 平面詳細図の読み方（全ページ同じ、またはページごと）と、読んだ結果どの階がどのページか */
@@ -663,7 +677,17 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
     const den = (sc.mmPerPt * baseRatio) / PT_TO_MM;
     sc = { ...sc, mmPerPt: sc.mmPerPt * baseRatio, denominator: Math.abs(den - Math.round(den)) < 0.02 && STANDARD.includes(Math.round(den)) ? Math.round(den) : null };
   }
-  const sheetNotes = floorSheetNotes({ floors: res.floors, pages, areaTable, guessed: floorGuessed, dropped: sheetsDropped, scaleGuessed: scaleSource === 'default', ...(scanned && !pages.some((p) => p.texts.length > 20) && scaleSource !== 'manual' ? { scanned: { denominator: Math.round(sc.mmPerPt / PT_TO_MM) } } : {}), skippedPages: opts.skippedPages });
+  const sheetNotes = floorSheetNotes({ floors: res.floors, pages, areaTable, guessed: floorGuessed, dropped: sheetsDropped, scaleGuessed: scaleSource === 'default', ...(scanned && !pages.some((p) => p.texts.length > 20) && scaleSource !== 'manual' ? { scanned: { denominator: Math.round(sc.mmPerPt / PT_TO_MM) } } : {}), skippedPages: opts.skippedPages,
+    ...(traced
+      ? {
+          traced: {
+            denominator: Math.round(sc.mmPerPt / PT_TO_MM),
+            guessed: res.floors.flatMap((f) => f.rooms.filter((r) => r.inferred && r.type !== 'other' && r.type !== 'void').map((r) => `${f.level}階 ${r.name}`)),
+            fixed: [...new Set(pages.flatMap((p) => p.fixedTexts ?? []))],
+          },
+        }
+      : {}),
+  });
   const built: BuildingModel = {
     ...model,
     ...(heights ? { heights } : {}),

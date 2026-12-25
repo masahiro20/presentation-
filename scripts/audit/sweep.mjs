@@ -340,6 +340,24 @@ const sweepPlanEditor = async () => {
         const n1 = await posts();
         if (n1 !== n0) log.push({ step: cur, kind: 'check', msg: `柱を選んで Delete しても消えなかった（${n0} → ${n1}）` });
       }
+      if (label === '途中の床') {
+        // 建物の中の部屋を選ぶ → 高さの候補を押す → 途中の床が 1 つ増える → Delete で元に戻る
+        const hand = () => page.evaluate(() => window.__state.model.floors.reduce((k, f) => k + (f.midLevels ?? []).filter((m) => m.hand).length, 0));
+        const n0 = await hand();
+        await page.mouse.click(a.x, a.y);
+        await page.waitForTimeout(300);
+        const preset = page.locator('.pe-panel .segmented button').first();
+        if (await preset.count()) {
+          await preset.click({ timeout: 3000 });
+          await page.waitForTimeout(600);
+          if ((await hand()) !== n0 + 1) log.push({ step: cur, kind: 'check', msg: '高さを押しても途中の床ができない' });
+          await sweepIn(`${cur}:パネル`, page.locator('.pe-panel'), { skip: /消す|やめる|戻す|削除/ });
+          await page.mouse.move(a.x, a.y);
+          await page.keyboard.press('Delete');
+          await page.waitForTimeout(600);
+          if ((await hand()) !== n0) log.push({ step: cur, kind: 'check', msg: '途中の床を Delete しても消えない' });
+        }
+      }
       if (label === '屋根') {
         // 点を打って四角の屋根を足す → 選ぶ → パネルを触る → Delete で消す → 屋根なしの範囲も描いて消す
         await page.keyboard.press('Escape');

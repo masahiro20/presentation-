@@ -215,7 +215,8 @@ export function createSkipTool(host: SkipToolHost) {
       if (wasCut) host.labels().splice(host.labels().indexOf(l), 1);
     }
     at = null;
-    host.rebuild();
+    // 部屋ごとのときは作り直さない（壁の無い境目が動かないように）
+    if (wasCut) host.rebuild();
     done(wasCut ? '切り出した床を、元の部屋に戻しました' : `${d.room.name}の床を、階の高さに戻しました`);
   };
 

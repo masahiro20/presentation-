@@ -5,7 +5,7 @@ import type { Floor, Stair, Vec2 } from '../src/core/types';
 import { effectiveStair, effectiveStepCount, mouthSpan, stairDrawing, stairFootprint, stairLayout } from '../src/core/stairs';
 import { stairArrivalBlock, stairFirstStepBlock, stairMouthBlock } from '../src/core/stairCheck';
 import { bendStackedStairs, buildFloor, detectPlans, reconcileStairs, splitStackedStairs, type MmText, type PageMm } from '../src/parser/assemble';
-import { cornerMouth, endCorner, joinUpperCorner, straightenNarrow } from '../src/parser/stairCorners';
+import { cornerMouth, endCorner, joinUpperCorner, noteLeg, straightenNarrow, yieldLeg } from '../src/parser/stairCorners';
 import { mergeNumberedStairs, readNumberedStairs, stepNumberShift } from '../src/parser/stepNumbers';
 import type { Seg } from '../src/parser/walls';
 
@@ -82,6 +82,26 @@ describe('端だけ曲がる階段（列の片方の端に角の升）', () => {
     const walk = (y: number) => [ln(545, 455, 2900, 455), ln(545, 455, 545, y)];
     expect(endCorner({ ...base, segs: walk(950) })).toMatchObject({ out: 's', by: 'walk' });
     expect(endCorner({ ...base, segs: walk(1365) })).toBeNull();
+  });
+  it('升の先に短い脚（段 2 枚）が続く: 脚の長さまで範囲に入れる。歩行線が升の縁で切れて少しずれていても読む', () => {
+    // 升 90〜1000 の中の L、升の下の脚（線は 60 ずれる）、脚の段の線 2 本
+    const segs = [ln(480, 455, 1000, 455), ln(1000, 480, 2900, 480), ln(480, 455, 480, 910), ln(540, 910, 540, 1370), ln(90, 1140, 1000, 1140), ln(90, 1370, 1000, 1370)];
+    expect(endCorner({ ...base, segs })).toMatchObject({ end: 'w', out: 's', steps: 1, by: 'walk', leg: 460 });
+    // 先の線が列の側へ戻る（折り返し）・段の線が無い: 違う
+    expect(endCorner({ ...base, segs: [...segs, ln(540, 1370, 2900, 1370)] })).toBeNull();
+    expect(endCorner({ ...base, segs: segs.slice(0, 4) })).toBeNull();
+    no('CORNER_LEG');
+    expect(endCorner({ ...base, segs })).toBeNull();
+  });
+  it('隣の階の図で 2 つの脚が読めていれば、短い脚の読みは外して任せる。1 列しか読めていなければそのまま', () => {
+    const run = (flights: number) => {
+      const lo = st(0, 0, 3000, 1190, { kind: 'l', entry: 'e', turn: 'left', cornerSteps: 1, flightWidth: 900 });
+      noteLeg(lo, { end: 'w', depth: 900, out: 's', steps: 1, by: 'walk', leg: 280 });
+      yieldLeg([floor(1, [lo]), floor(2, [st(0, 0, 3000, 1820, { kind: 'l', entry: 's', goesUp: false })])], () => flights);
+      return lo;
+    };
+    expect(run(2)).toMatchObject({ kind: 'straight', entry: 'e', maxY: 910 });
+    expect(run(1)).toMatchObject({ kind: 'l', maxY: 1190 });
   });
   it('口が反対の端なら、まっすぐ進んだ先の升で曲がる', () => {
     const c = { end: 'e', depth: 910, out: 's', steps: 2, by: 'winder' } as const;
@@ -175,6 +195,17 @@ describe('同じ場所に、下からの階段と上への階段が描かれて�
     no('NARROW_STRAIGHT');
     splitStackedStairs(g, [], marks('w'));
     expect(g[1].stairs[0].kind).toBe('u');
+  });
+  it('下の階の階段が、升の先の短い脚まで読めてかね折れになっていても分ける', () => {
+    const f = floors();
+    const lo = st(910, 0, 3185, 1370, { kind: 'l', entry: 'w', turn: 'right', cornerSteps: 1, flightWidth: 910 });
+    noteLeg(lo, { end: 'e', depth: 910, out: 's', steps: 1, by: 'walk', leg: 460 });
+    f[0].stairs = [lo];
+    splitStackedStairs(f, [], marks('w'));
+    bendStackedStairs(f);
+    expect(f[1].stairs[0]).toMatchObject({ kind: 'straight', entry: 'w' });
+    expect(f[0].stairs[0]).toMatchObject({ kind: 'l', entry: 'w', turn: 'right' });
+    expect(box(f[0].stairs[0])).toEqual([910, 0, 3185, 2275]);
   });
   it('直線の側の昇り口が、この階の範囲より先にあれば、そこまで', () => {
     const f = floors(910);

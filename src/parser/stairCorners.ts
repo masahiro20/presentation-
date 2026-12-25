@@ -26,6 +26,8 @@ export interface EndCorner {
   steps: 1 | 2 | 3;
   /** 何から分かったか */
   by: 'winder' | 'walk' | 'number';
+  /** 升の先に続く短い脚（段 1〜4 枚）の長さ。無ければ升からそのまま出入りする（切り替え: globalThis.__NO_CORNER_LEG） */
+  leg?: number;
 }
 
 /**
@@ -71,6 +73,14 @@ export function endCorner(q: { r: Rect; alongX: boolean; gapLo: number | null; g
         if (near(sg.a) !== near(sg.b) && !angles[k].some((v) => Math.abs(v - deg) <= 10)) angles[k].push(deg);
       }
     }
+    /** 升の横の縁の先に続く短い脚の長さ: 升の幅いっぱいの線（段の線）が、縁から 180〜300 の間隔で 1〜4 本並ぶ所まで */
+    const leg = (hi: boolean, lines: typeof along, x0: number, x1: number): number => {
+      const cs = lines.filter((l) => Math.min(l.hi, x1) - Math.max(l.lo, x0) >= (x1 - x0) * 0.7 && l.hi - l.lo <= (x1 - x0) * 1.4).map((l) => (hi ? l.c - c1 : c0 - l.c)).sort((p, v) => p - v);
+      let end = 0;
+      let n = 0;
+      for (const d of cs) if (d - end >= 180 && d - end <= 300) { end = d; n++; }
+      return n <= 4 ? end : 0;
+    };
     const markSide = (): Side | null => {
       const ks = q.marks.filter((t) => A(t) > s0 - 150 && A(t) < s1 + 100 && (C(t) < c0 + 50 || C(t) > c1 - 50) && C(t) > c0 - 900 && C(t) < c1 + 900).map((t) => C(t) > (c0 + c1) / 2);
       return ks.length && ks.every((k) => k === ks[0]) ? lateral(ks[0]) : null;
@@ -88,20 +98,41 @@ export function endCorner(q: { r: Rect; alongX: boolean; gapLo: number | null; g
     if (angles[0].length !== angles[1].length && !(angles[0].length && angles[1].length)) {
       const hi = angles[1].length > 0;
       const out = lateral(hi);
-      return (m && m !== out) || twin(hi) ? null : made(out, 1 + angles[hi ? 1 : 0].length, 'winder');
+      if ((m && m !== out) || twin(hi)) return null;
+      const legLen = off('__NO_CORNER_LEG') ? 0 : leg(hi, along, s0, s1);
+      return { ...made(out, 1 + angles[hi ? 1 : 0].length, 'winder'), ...(legLen ? { leg: legLen } : {}) };
     }
     if (angles[0].length) return null; // ×印（収納・吹抜）
-    // 歩行線: 列の真ん中の線が升まで来て、そこから横の縁へ折れる
+    // 歩行線: 列の真ん中の線が升まで来て、そこから横の縁へ折れる。
+    // 線は升の縁で切れて、列の側・横の脚の側で少し（80 まで）ずれて描き直されていることがある
+    const chain = !off('__NO_CORNER_LEG');
+    /** 位置 v の辺りで折れて、列の側へ続く「列に沿う線」（升の中だけの線は、升の縁から続きがあること） */
+    const toLane = (c: number, v: number): boolean =>
+      along.some((l) => {
+        if (Math.abs(l.c - c) > 40 || Math.abs((lo ? l.lo : l.hi) - v) > 60) return false;
+        const far = lo ? l.hi - a0 : a1 - l.lo;
+        if (far > 150) return true;
+        return chain && far >= -60 && along.some((k) => k !== l && Math.abs(k.c - c) <= 80 && (lo ? Math.abs(k.lo - l.hi) <= 60 && k.hi > a0 + 150 : Math.abs(k.hi - l.lo) <= 60 && k.lo < a1 - 150));
+      });
     for (const x of across) {
       if (x.a < s0 + gap * 0.25 || x.a > s1 - gap * 0.25) continue;
       for (const [from, to, hi] of [[x.lo, x.hi, true], [x.hi, x.lo, false]] as const) {
         if (Math.abs(from - (c0 + c1) / 2) > lane * 0.2) continue;
-        // 横の縁まで（隣の列の真ん中まで続く線は、折り返しの踊り場を渡る歩行線）
-        const past = hi ? to - c1 : c0 - to;
-        if (past < -120 || past > 330) continue;
-        const joined = along.some((l) => Math.abs(l.c - from) <= 40 && (lo ? Math.abs(l.lo - x.a) <= 60 && l.hi > a0 + 150 : Math.abs(l.hi - x.a) <= 60 && l.lo < a1 - 150));
+        // 横の縁まで
+        let past = hi ? to - c1 : c0 - to;
+        if (past < -120) continue;
+        if (!toLane(from, x.a)) continue;
+        // 横の縁の先へ続く線の端。その端から列の側へ折れて戻るなら、折り返しの踊り場を渡る歩行線
+        let tip = to;
+        if (chain) for (const k of across) if (k !== x && Math.abs(k.a - x.a) <= 80 && (hi ? k.lo - tip <= 60 && k.hi > tip : tip - k.hi <= 60 && k.lo < tip)) tip = hi ? k.hi : k.lo;
+        past = hi ? tip - c1 : c0 - tip;
+        const back = along.some((l) => Math.abs(l.c - tip) <= 60 && (lo ? Math.abs(l.lo - x.a) <= 90 && l.hi > a0 - 60 : Math.abs(l.hi - x.a) <= 90 && l.lo < a1 + 60));
+        if (back || past > (chain ? 1100 : 330)) continue;
+        const legLen = chain ? leg(hi, along, s0, s1) : 0;
+        // 縁よりはっきり先（330 超）まで線が続くのに、そこに段の線が無ければ、階段の歩行線とは決めない
+        if (past > 330 && !legLen) continue;
         const out = lateral(hi);
-        if (joined && (!m || m === out)) return made(out, 1, 'walk');
+        if (!m || m === out) return { ...made(out, 1, 'walk'), ...(legLen ? { leg: legLen } : {}) };
       }
     }
     // 段の番号: 升の中の番号と、列のいちばん近い段の番号が続いている
@@ -117,7 +148,7 @@ export function endCorner(q: { r: Rect; alongX: boolean; gapLo: number | null; g
   };
   /** 横の口が開いているか: 升の横の縁の 1/4・1/2・3/4 から外へ 250 までに、3 本のうち 2 本以上で壁に当たれば、ふさがっている */
   const open = (e: EndCorner | null): EndCorner | null => {
-    if (!e || !q.wallAt) return e;
+    if (!e || !q.wallAt || e.leg) return e;
     const lowEnd = e.end === 'w' || e.end === 'n';
     const lowSide = e.out === 'n' || e.out === 'w';
     const hits = [0.25, 0.5, 0.75].filter((k) => {
@@ -142,6 +173,58 @@ export function endCorner(q: { r: Rect; alongX: boolean; gapLo: number | null; g
 export function cornerMouth(c: EndCorner, mouth: Side): { entry: Side; turn: 'left' | 'right' } {
   if (mouth === OPPOSITE[c.end]) return { entry: mouth, turn: RIGHT_OF[mouth] === c.out ? 'right' : 'left' };
   return { entry: c.out, turn: RIGHT_OF[c.out] === OPPOSITE[c.end] ? 'right' : 'left' };
+}
+
+const legs = new WeakMap<Stair, { end: Side; out: Side; leg: number }>();
+/** 升の先の短い脚まで読んだ階段を覚えておく（yieldLeg で使う） */
+export const noteLeg = (s: Stair, c: EndCorner | null): void => {
+  if (c?.leg) legs.set(s, { end: c.end, out: c.out, leg: c.leg });
+};
+
+/** 短い脚を外した直階段の範囲と口（脚まで読んだ階段でなければ null） */
+export function withoutLeg(s: Stair): Stair | null {
+  const g = legs.get(s);
+  if (!g || s.kind !== 'l') return null;
+  const o: Stair = { ...s, kind: 'straight', entry: s.entry === g.out ? g.end : s.entry };
+  if (g.out === 'n') o.minY += g.leg;
+  else if (g.out === 's') o.maxY -= g.leg;
+  else if (g.out === 'w') o.minX += g.leg;
+  else o.maxX -= g.leg;
+  delete o.turn;
+  delete o.cornerSteps;
+  delete o.flightWidth;
+  return o;
+}
+/** 短い脚を外して、直階段に戻す */
+export function dropLeg(s: Stair): void {
+  const o = withoutLeg(s);
+  if (!o) return;
+  legs.delete(s);
+  delete s.turn;
+  delete s.cornerSteps;
+  delete s.flightWidth;
+  Object.assign(s, o);
+}
+
+/**
+ * 升の先の短い脚は、切断線で途中まで（段 1〜2 枚）しか描かれていないことがある。隣の階の図で同じ階段の 2 つの脚が段の列として読めていれば、
+ * 形と範囲はそちらに任せる: 脚を外した直階段に戻し、上下階を合わせる決まり（joinShortLegStairs など）に渡す
+ */
+export function yieldLeg(floors: Floor[], flightsOf: (s: Stair) => number | undefined): void {
+  floors.forEach((f, i) => {
+    for (const s of f.stairs) {
+      if (!legs.has(s) || s.kind !== 'l') continue;
+      const mate = floors[s.goesUp ? i + 1 : i - 1]?.stairs.find((o) => {
+        if (o.goesUp === s.goesUp || o.kind === 'straight' || (flightsOf(o) ?? 0) < 2) return false;
+        const w = Math.min(s.maxX, o.maxX) - Math.max(s.minX, o.minX);
+        const d = Math.min(s.maxY, o.maxY) - Math.max(s.minY, o.minY);
+        return w > 0 && d > 0 && w * d >= 0.4 * Math.min((s.maxX - s.minX) * (s.maxY - s.minY), (o.maxX - o.minX) * (o.maxY - o.minY));
+      });
+      if (!mate) continue;
+      dropLeg(s);
+      trace(`${f.level}F 升の先の短い脚は、隣の階の 2 列の読みに任せる`);
+    }
+  });
 }
 
 const narrowed = new WeakSet<Stair>();

@@ -199,7 +199,9 @@ export function bars(mask: Uint8Array, w: number, h: number, hor: boolean, minRu
     let i = 0;
     for (const r of cur) {
       while (i < prev.length && prev[i].b < r.a - 1) i++;
-      for (let k = i; k < prev.length && prev[k].a <= r.b + 1; k++) parent[find(r.g)] = find(prev[k].g);
+      // 帯は、長さの近い行どうしだけをつなぐ（直交する厚い壁の行を伝って、離れた壁までひとつながりになる）
+      for (let k = i; k < prev.length && prev[k].a <= r.b + 1; k++)
+        if (straight || Math.min(prev[k].b, r.b) - Math.max(prev[k].a, r.a) >= 0.4 * Math.max(prev[k].b - prev[k].a, r.b - r.a)) parent[find(r.g)] = find(prev[k].g);
     }
     prev = cur;
   }
@@ -224,14 +226,14 @@ export function bars(mask: Uint8Array, w: number, h: number, hor: boolean, minRu
     const ds = [...cnt].filter((v) => v > 0).sort((a, b) => a - b);
     const d = ds[ds.length >> 1];
     if (!d || d > maxD) continue;
-    let O = 0;
-    let c = 0;
-    for (let k = 0; k < cnt.length; k++)
-      if (cnt[k] && cnt[k] <= d * 1.5 + 1) {
-        O += sum[k] / cnt[k];
-        c++;
-      }
-    if (!c || t1 - t0 < d * minAspect) continue;
+    // 芯は、列ごとの芯の真ん中の値（直交する壁の付いた列に引っぱられない）
+    const mids: number[] = [];
+    for (let k = 0; k < cnt.length; k++) if (cnt[k] && cnt[k] <= d * 1.5 + 1) mids.push(sum[k] / cnt[k]);
+    if (!mids.length || t1 - t0 < d * minAspect) continue;
+    mids.sort((a, b) => a - b);
+    const q = mids.length >> 2;
+    const core = mids.slice(q, mids.length - q);
+    const O = core.reduce((a, b) => a + b, 0) / core.length;
     if (straight) {
       // 弧の、縦横に近い所（戸の弧の端）は線にしない: 両端と中ほどの芯が同じ直線に乗らなければ、曲がっている
       const mid = (f0: number, f1: number) => {
@@ -244,7 +246,7 @@ export function bars(mask: Uint8Array, w: number, h: number, hor: boolean, minRu
       const [p, q, r] = [mid(0, 0.15), mid(0.42, 0.58), mid(0.85, 1)];
       if (t1 - t0 < straight ? Math.abs(q - (p + r) / 2) > 0.7 || Math.abs(p - r) > 1.6 : Math.abs(p - r) > Math.max(3, (t1 - t0) * 0.012)) continue;
     }
-    out.push({ hor, o: O / c, d, t0, t1 });
+    out.push({ hor, o: O, d, t0, t1 });
   }
   return out;
 }
@@ -489,43 +491,165 @@ function fitPath(p: Vec2[], line: (a: Vec2, b: Vec2) => void, arc: (c: Circle, a
 }
 
 /**
- * 壁の帯をそろえる: 厚みが 1 割ほどしか違わない帯は同じ厚みとみなし（画素のにじみ）、
- * 同じ線の上で少しだけ切れている帯（方眼の線が横切った跡）は 1 本につなぐ
+ * 壁の帯をそろえる。画素のにじみは縮尺 1/100 で 8mm になり、CAD の線を読む決まり（面のずれ 3〜6mm まで）には粗すぎるので、
+ * 同じはずの物を同じ値にしてから渡す:
+ *  1. 長さの方向に裂けている帯（壁の中を方眼の線が通った跡）を 1 本に戻す
+ *  2. 厚みが 1 割ほどしか違わない帯は、同じ厚みにする
+ *  3. 芯が 2 画素ほどしかずれていない帯は、同じ線の上にそろえる
+ *  4. 家具の塗りに面を削られて細くなった帯は、続きの壁と同じ厚みに戻す
+ *  5. 同じ線の上で少しだけ切れている帯は、1 本につなぐ
+ *  6. ほかの帯の中に収まる切れ端を捨てる
  */
-export function tidyBands(list: Bar[], mm: number): Bar[] {
+export function tidyBands(list: Bar[], mm: number, inked?: (hor: boolean, o: number, t0: number, t1: number) => number): Bar[] {
   const out = list.map((b) => ({ ...b }));
-  const ds = [...out].sort((a, b) => a.d - b.d);
+  const len = (b: Bar) => b.t1 - b.t0;
+  const alive = () => out.filter((b) => b.d > 0);
+  // 1（3 枚に裂けていることもあるので、つながる物が無くなるまで）
+  for (let again = true, n = 0; again && n < 4; n++) {
+    again = false;
+    for (const a of out) for (const b of out) {
+      if (a === b || !a.d || !b.d || a.hor !== b.hor || a.d < b.d) continue;
+      const gap = Math.abs(a.o - b.o) - (a.d + b.d) / 2;
+      const ov = Math.min(a.t1, b.t1) - Math.max(a.t0, b.t0);
+      if (gap < -1 || gap > 0.45 * mm || ov < 0.7 * Math.min(len(a), len(b)) || len(b) < 0.6 * len(a) || a.d + b.d > 3 * mm) continue;
+      const lo = Math.min(a.o - a.d / 2, b.o - b.d / 2);
+      const hi = Math.max(a.o + a.d / 2, b.o + b.d / 2);
+      a.o = (lo + hi) / 2;
+      a.d = hi - lo;
+      a.t0 = Math.min(a.t0, b.t0);
+      a.t1 = Math.max(a.t1, b.t1);
+      b.d = 0;
+      again = true;
+    }
+  }
+  // 2
+  const ds = alive().sort((a, b) => a.d - b.d);
   for (let i = 0; i < ds.length; ) {
     let j = i;
     const d0 = ds[i].d;
     while (j < ds.length && ds[j].d <= Math.max(d0 * 1.14, d0 + 1.5)) j++;
-    const L = ds.slice(i, j).reduce((s, b) => s + b.t1 - b.t0, 0);
+    const L = ds.slice(i, j).reduce((s, b) => s + len(b), 0);
     let c = 0;
     let d = d0;
     for (const b of ds.slice(i, j)) {
       d = b.d;
-      if ((c += b.t1 - b.t0) * 2 >= L) break;
+      if ((c += len(b)) * 2 >= L) break;
     }
     for (const b of ds.slice(i, j)) b.d = d;
     i = j;
   }
+  /** いちばん長く使われている厚み = ふつうの壁 */
+  const total = new Map<number, number>();
+  for (const b of alive()) total.set(b.d, (total.get(b.d) ?? 0) + len(b));
+  const usual = [...total].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
   for (const hor of [true, false]) {
-    const ls = out.filter((b) => b.hor === hor).sort((a, b) => a.t0 - b.t0);
+    const ls = alive().filter((b) => b.hor === hor);
+    // 3
+    const os = [...ls].sort((a, b) => a.o - b.o);
+    for (let i = 0; i < os.length; ) {
+      let j = i + 1;
+      let w = len(os[i]);
+      let o = os[i].o;
+      while (j < os.length && os[j].o - o <= Math.max(2, 0.17 * mm)) {
+        o = (o * w + os[j].o * len(os[j])) / (w + len(os[j]));
+        w += len(os[j++]);
+      }
+      for (const b of os.slice(i, j)) b.o = o;
+      i = j;
+    }
+    // 4
+    for (const b of ls)
+      for (const a of ls) {
+        if (a === b || a.d <= b.d || b.d < 0.5 * a.d || b.d < 0.7 * mm) continue;
+        const gap = Math.max(a.t0 - b.t1, b.t0 - a.t1);
+        // 引戸の戸袋の所も、壁は半分の厚みで描かれる（間に戸の幅が空く）
+        if (gap > 14 * mm || gap < -0.3 * len(b)) continue;
+        if (b.o - b.d / 2 < a.o - a.d / 2 - 1.5 || b.o + b.d / 2 > a.o + a.d / 2 + 1.5) continue;
+        [b.d, b.o] = [a.d, a.o];
+      }
+    // 続きの壁の無い半分の壁（引戸の戸袋だけでできた壁）: 直交する壁に突き当たっていれば、ふつうの壁の厚みにする。
+    // 広げるのは、戸の線・点線のある側。線のはっきりしている物から決め、同じ並びの物はそれにそろえる
+    if (usual && inked) {
+      const half = ls
+        .filter((b) => b.d >= 0.42 * usual && b.d <= 0.87 * usual && len(b) >= 3 * usual)
+        .map((b) => {
+          const at = (from: number, dir: number) => {
+            let best = 0;
+            for (let k = 3; k <= (usual - b.d) * 1.1; k++) best = Math.max(best, inked(hor, from + dir * k, b.t0, b.t1));
+            return best;
+          };
+          const [p, q] = [at(b.o - b.d / 2, -1), at(b.o + b.d / 2, 1)];
+          return { b, p, q };
+        })
+        .sort((x, y) => Math.max(y.p, y.q) - Math.max(x.p, x.q));
+      for (const { b, p, q } of half) {
+        const [lo, hi] = [b.o - b.d / 2, b.o + b.d / 2];
+        const line = ls.filter((a) => a !== b && a.d >= 0.87 * usual && lo >= a.o - a.d / 2 - 2 && hi <= a.o + a.d / 2 + 2).sort((x, y) => Math.max(x.t0 - b.t1, b.t0 - x.t1) - Math.max(y.t0 - b.t1, b.t0 - y.t1))[0];
+        if (line) {
+          [b.o, b.d] = [line.o, line.d];
+          continue;
+        }
+        // となりに重なって並ぶ壁があれば、それ自体が 1 枚の壁
+        if (Math.max(p, q) < 0.35 || ls.some((a) => a !== b && a.d >= 0.2 * usual && Math.abs(a.o - b.o) < usual && Math.min(a.t1, b.t1) - Math.max(a.t0, b.t0) > 0.3 * len(b))) continue;
+        if (!alive().some((a) => a.hor !== hor && a.d >= 0.42 * usual && lo < a.t1 + 2 && hi > a.t0 - 2 && [b.t0, b.t1].some((t) => Math.abs(t - a.o) <= a.d / 2 + 0.5 * mm))) continue;
+        b.o = p > q ? hi - usual / 2 : lo + usual / 2;
+        b.d = usual;
+      }
+    }
+    // 5
+    ls.sort((a, b) => a.t0 - b.t0);
     for (let i = 0; i < ls.length; i++) {
       const a = ls[i];
       if (!a.d) continue;
       for (let j = i + 1; j < ls.length; j++) {
         const b = ls[j];
-        if (!b.d || b.d !== a.d || Math.abs(a.o - b.o) > Math.max(1.5, a.d * 0.12) || b.t0 - a.t1 > 0.9 * mm || b.t0 < a.t0) continue;
-        const [la, lb] = [a.t1 - a.t0, b.t1 - b.t0];
-        a.o = (a.o * la + b.o * lb) / (la + lb);
+        if (!b.d || b.d !== a.d || Math.abs(a.o - b.o) > 0.5 || b.t0 - a.t1 > 0.9 * mm) continue;
         a.t1 = Math.max(a.t1, b.t1);
         b.d = 0;
         j = i;
       }
     }
+    // 6. ほかの帯の中に収まる切れ端と、壁の面に張り付いた細い筋を捨てる
+    for (const b of ls)
+      for (const a of ls) {
+        if (a === b || !a.d || !b.d || b.d > a.d || (b.d === a.d && len(b) > len(a))) continue;
+        if (b.t0 < a.t0 - 0.3 * mm || b.t1 > a.t1 + 0.3 * mm) continue;
+        const out = Math.max(a.o - a.d / 2 - (b.o - b.d / 2), b.o + b.d / 2 - (a.o + a.d / 2));
+        if (out <= 2 || (b.d < 0.42 * usual && Math.abs(a.o - b.o) - (a.d + b.d) / 2 <= 0.2 * mm)) b.d = 0;
+      }
   }
-  return out.filter((b) => b.d > 0);
+  return alive();
+}
+
+/** 家具の枠: つながった帯の集まりで、差し渡しが紙の 14mm（1/100 で 1.4m）より小さく、ふつうの壁の並びの中に収まっていない物 */
+export function looseBands(bands: Bar[], mm: number): Set<Bar> {
+  const box = (b: Bar) => (b.hor ? [b.t0, b.o - b.d / 2, b.t1, b.o + b.d / 2] : [b.o - b.d / 2, b.t0, b.o + b.d / 2, b.t1]);
+  const bs = bands.map(box);
+  const parent = bands.map((_, i) => i);
+  const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const g = 0.4 * mm;
+  for (let i = 0; i < bs.length; i++)
+    for (let j = i + 1; j < bs.length; j++) {
+      const [p, q] = [bs[i], bs[j]];
+      if (p[0] - g <= q[2] && q[0] - g <= p[2] && p[1] - g <= q[3] && q[1] - g <= p[3]) parent[find(i)] = find(j);
+    }
+  const sets = new Map<number, number[]>();
+  bands.forEach((_, i) => sets.set(find(i), [...(sets.get(find(i)) ?? []), i]));
+  const extent = (is: number[]) => Math.max(Math.max(...is.map((i) => bs[i][2])) - Math.min(...is.map((i) => bs[i][0])), Math.max(...is.map((i) => bs[i][3])) - Math.min(...is.map((i) => bs[i][1])));
+  const out = new Set<Bar>();
+  const big = [...sets.values()].filter((is) => extent(is) >= 14 * mm).flat().map((i) => bands[i]);
+  if (!big.length) return out;
+  for (const is of sets.values()) {
+    if (extent(is) >= 14 * mm) continue;
+    // 窓の間の方立・独立した袖壁: どの帯も、続きの壁の幅の中にある
+    const inLine = (b: Bar) => big.some((a) => {
+      const [x0, y0, x1, y1] = box(b);
+      const [lo, hi] = a.hor ? [y0, y1] : [x0, x1];
+      return lo >= a.o - a.d / 2 - 2 && hi <= a.o + a.d / 2 + 2;
+    });
+    if (!is.every((i) => inLine(bands[i]))) for (const i of is) out.add(bands[i]);
+  }
+  return out;
 }
 
 /**
@@ -586,7 +710,9 @@ export function vectorizeScan(gray: Uint8Array, w: number, h: number, scale: num
   const poly = (pts: Vec2[], color: string) => {
     const q = pts.map(pt);
     out.fills.push({ polygon: q, color });
-    q.forEach((a, i) => out.segments.push({ a, b: q[(i + 1) % q.length], width: 0, dashed: false, source: 'fill', color }));
+    // 家具の塊の輪郭は、壁の塗りの面ではなく線として渡す
+    const line = color === SCAN_BLOCK;
+    q.forEach((a, i) => out.segments.push({ a, b: q[(i + 1) % q.length], width: line ? 0.1 : 0, dashed: false, source: line ? 'stroke' : 'fill', color }));
   };
   const outline = (m0: Uint8Array, minPx: number, color: string) =>
     eachBlob(m0, w, h, (px, x0, y0, x1, y1) => {
@@ -603,7 +729,6 @@ export function vectorizeScan(gray: Uint8Array, w: number, h: number, scale: num
       if (loops.length) poly(loops[0], color);
     });
   if (cores.some((v) => v)) {
-    outline(cores, 1, SCAN_BLOCK);
     const wide = grow(cores, w, h, 2);
     // 塊と壁の濃さが違えば（黒い台所の後ろの灰色の壁）、塊に接した壁の画素は残す
     const mid = (hist: Uint32Array) => {
@@ -623,7 +748,24 @@ export function vectorizeScan(gray: Uint8Array, w: number, h: number, scale: num
     });
     solid.set(grow(shrink(solid, w, h, k), w, h, k));
   }
-  const thick = tidyBands([...bars(solid, w, h, true, Math.round(2 * mm), Math.round(3.6 * mm), 1.2), ...bars(solid, w, h, false, Math.round(2 * mm), Math.round(3.6 * mm), 1.2)], mm);
+  /** 横（縦）の線 o の上（±1 画素）に、墨のある割合 */
+  const inked = (hor: boolean, o: number, t0: number, t1: number): number => {
+    let n = 0;
+    for (let t = t0; t < t1; t++) {
+      for (let k = -1; k <= 1; k++) {
+        const v = Math.round(o - 0.5) + k;
+        if (v < 0 || v >= (hor ? h : w)) continue;
+        if (gray[hor ? v * w + t : t * w + v] < 170) {
+          n++;
+          break;
+        }
+      }
+    }
+    return n / Math.max(1, t1 - t0);
+  };
+  const thick = tidyBands([...bars(solid, w, h, true, Math.round(2 * mm), Math.round(3.6 * mm), 1.2), ...bars(solid, w, h, false, Math.round(2 * mm), Math.round(3.6 * mm), 1.2)], mm, inked);
+  // 壁から離れた、小さな帯の集まり（濃い色の椅子・机の枠）は家具
+  const loose = looseBands(thick, mm);
   const rest = solid.slice();
   /** 帯の並びの先にある小さな塊（出隅の柱・方立）は、面を帯の面にそろえる */
   const post = (x0: number, y0: number, x1: number, y1: number): [number, number, number, number] => {
@@ -642,9 +784,27 @@ export function vectorizeScan(gray: Uint8Array, w: number, h: number, scale: num
   for (const b of thick) {
     const lo = b.o - b.d / 2;
     const hi = b.o + b.d / 2;
-    poly(b.hor ? [{ x: b.t0, y: lo }, { x: b.t1, y: lo }, { x: b.t1, y: hi }, { x: b.t0, y: hi }] : [{ x: lo, y: b.t0 }, { x: hi, y: b.t0 }, { x: hi, y: b.t1 }, { x: lo, y: b.t1 }], SCAN_FILL);
+    poly(b.hor ? [{ x: b.t0, y: lo }, { x: b.t1, y: lo }, { x: b.t1, y: hi }, { x: b.t0, y: hi }] : [{ x: lo, y: b.t0 }, { x: hi, y: b.t0 }, { x: hi, y: b.t1 }, { x: lo, y: b.t1 }], loose.has(b) ? SCAN_BLOCK : SCAN_FILL);
     for (let o = Math.max(0, Math.floor(lo - 2)); o < Math.min(b.hor ? h : w, hi + 2); o++) for (let t = b.t0; t < b.t1; t++) rest[b.hor ? o * w + t : t * w + o] = 0;
   }
+  // 家具の塊は、壁の帯と重なる所を除いてから輪郭にする（壁の面の内側に家具の線が入ると、壁が引戸に読める）
+  const free = cores.slice();
+  for (const b of thick) {
+    if (loose.has(b)) continue;
+    const [lo, hi] = [Math.max(0, Math.floor(b.o - b.d / 2) - 1), Math.min(b.hor ? h : w, Math.ceil(b.o + b.d / 2) + 1)];
+    for (let o = lo; o < hi; o++) for (let t = b.t0; t < b.t1; t++) free[b.hor ? o * w + t : t * w + o] = 0;
+  }
+  if (free.some((v) => v)) outline(grow(shrink(free, w, h, k), w, h, k), 1, SCAN_BLOCK);
+  // 壁の突き当たり: 窓と窓の間に間仕切りだけが来る所は、外壁の帯が無い。外壁の並びの上に、間仕切りの幅だけの帯を足す（CAD の壁の塗りと同じ形）
+  for (const v of thick)
+    if (!loose.has(v)) for (const end of [v.t0, v.t1]) {
+      const on = thick.filter((q) => !loose.has(q) && q.hor !== v.hor && end >= q.o - q.d / 2 - 2 && end <= q.o + q.d / 2 + 2);
+      if (!on.length || on.some((q) => q.t0 < v.o + v.d / 2 + 1 && q.t1 > v.o - v.d / 2 - 1)) continue;
+      const q = on.map((e) => ({ e, gap: Math.max(e.t0 - v.o, v.o - e.t1) })).sort((a, b) => a.gap - b.gap)[0];
+      if (q.gap > 32 * mm) continue;
+      const [lo, hi] = [q.e.o - q.e.d / 2, q.e.o + q.e.d / 2];
+      poly(v.hor ? [{ x: lo, y: v.o - v.d / 2 }, { x: hi, y: v.o - v.d / 2 }, { x: hi, y: v.o + v.d / 2 }, { x: lo, y: v.o + v.d / 2 }] : [{ x: v.o - v.d / 2, y: lo }, { x: v.o + v.d / 2, y: lo }, { x: v.o + v.d / 2, y: hi }, { x: v.o - v.d / 2, y: hi }], SCAN_FILL);
+    }
   outline(rest, 1.6 * mm * k * 2, SCAN_FILL);
   // --- 細い線: まわり（紙・塗り）より暗い、幅 0.8mm までの所
   const R = Math.max(2, Math.round(0.42 * mm));
@@ -725,6 +885,12 @@ export function vectorizeScan(gray: Uint8Array, w: number, h: number, scale: num
     if (whole.some((A) => onArc(mid, A, tol))) continue;
     const A = growArc(allThin, w, h, f, 0.9 * mm);
     // 戸の弧（90° 前後）と丸い机・柱（1 周）。間の物は、角の丸い浴槽・家具の辺まで円としてたどっている
+    if (A && A.sweep >= 1.2 && A.sweep <= 2.1) {
+      // 戸の弧は縦横から縦横まで。端は、枠や壁の線に重なって行き過ぎる・手前で止まるので、縦横の向きにそろえる
+      const q = Math.PI / 2;
+      const [a, b] = [Math.round(A.a0 / q) * q, Math.round((A.a0 + A.sweep) / q) * q];
+      if (Math.abs(b - a - q) < 0.01 && Math.abs(a - A.a0) < 0.3 && Math.abs(b - A.a0 - A.sweep) < 0.3) [A.a0, A.sweep] = [a, q];
+    }
     if (A && ((A.sweep >= 1.1 && A.sweep <= 2.1) || A.sweep > 5.6)) whole.push(A);
   }
   if (whole.length) {

@@ -8,7 +8,8 @@
 
 /** 1 行ぶんの画像（明るさ。白地に黒い字）から文字を読む。conf は 0〜100 */
 export interface OcrEngine {
-  line(gray: Uint8Array, w: number, h: number): { text: string; conf: number };
+  /** digits: 数字だけの行として読む（寸法の数字を、かな・漢字と取り違えない） */
+  line(gray: Uint8Array, w: number, h: number, digits?: boolean): { text: string; conf: number };
 }
 
 async function bytes(url: string): Promise<Uint8Array> {
@@ -46,8 +47,10 @@ async function start(base: string): Promise<OcrEngine> {
   if (api.Init(null, 'jpn', 1, '') !== 0) throw new Error('Tesseract の準備ができません');
   api.SetVariable('tessedit_pageseg_mode', '7');
   api.SetVariable('debug_file', '/dev/null');
+  let mode = false;
   return {
-    line(gray, w, h) {
+    line(gray, w, h, digits = false) {
+      if (digits !== mode) api.SetVariable('tessedit_char_whitelist', (mode = digits) ? '0123456789.,' : '');
       // PGM（白黒の生データ）で渡す
       const head = new TextEncoder().encode(`P5\n${w} ${h}\n255\n`);
       const file = new Uint8Array(head.length + gray.length);

@@ -106,18 +106,18 @@ export function findTextLines(gray: Uint8Array, w: number, h: number, scale: num
     lines: out.filter((g) => {
       const T = g.upright ? g.x1 - g.x0 : g.y1 - g.y0;
       const L = g.upright ? g.y1 - g.y0 : g.x1 - g.x0;
-      return T >= 1.1 * mm && T <= 6 * mm && L >= 1.8 * mm;
+      return T >= 1.1 * mm && T <= 6 * mm && L >= 1.4 * mm;
     }),
   };
 }
 
 /** 1 行を、字の高さ 40 画素の白地の画像に切り出す（文字のない所の線は消す） */
-export function lineImage(gray: Uint8Array, ink: Uint8Array, w: number, h: number, g: TextLine, textH = 40): { gray: Uint8Array; w: number; h: number } {
+export function lineImage(gray: Uint8Array, ink: Uint8Array, w: number, h: number, g: TextLine, stretch = 1, blur = 1, textH = 40): { gray: Uint8Array; w: number; h: number } {
   const T = g.upright ? g.x1 - g.x0 : g.y1 - g.y0;
   const L = g.upright ? g.y1 - g.y0 : g.x1 - g.x0;
   const k = T / textH;
   const pad = 12;
-  const W = Math.max(8, Math.round(L / k)) + 2 * pad;
+  const W = Math.max(8, Math.round((L / k) * stretch)) + 2 * pad;
   const H = textH + 2 * pad;
   const out = new Uint8Array(W * H).fill(255);
   // 文字の画素から 2 画素より離れた所は紙とみなす
@@ -137,13 +137,30 @@ export function lineImage(gray: Uint8Array, ink: Uint8Array, w: number, h: numbe
   };
   for (let v = 0; v < H; v++)
     for (let u = 0; u < W; u++) {
-      const a = (u - pad + 0.5) * k - 0.5;
+      const a = ((u - pad + 0.5) * k) / stretch - 0.5;
       const b = (v - pad + 0.5) * k - 0.5;
+      // 行の外（すぐ上・下の行の字の端、寸法線）は紙とみなす
+      if (b < -1 || b > T + 1) continue;
       const val = g.upright ? lin(g.x0 + b, g.y1 - 1 - a) : lin(g.x0 + a, g.y0 + b);
       // 薄い字も黒くする
       out[v * W + u] = val >= 215 ? 255 : val <= 70 ? 0 : Math.round(((val - 70) / 145) * 255);
     }
-  return { gray: out, w: W, h: H };
+  return { gray: soften(out, W, H, Math.max(1, Math.round(2 * ((0.9 * textH) / T) ** 2 * blur))), w: W, h: H };
+}
+
+/** 小さい字を引きのばしたときの階段状の輪郭をならす（ぎざぎざのままだと、数字を漢字・かなに読み違える） */
+function soften(src: Uint8Array, w: number, h: number, times: number): Uint8Array {
+  let a = src;
+  for (let k = 0; k < Math.min(times, 40); k++) {
+    const b = a.slice();
+    for (let y = 1; y < h - 1; y++)
+      for (let x = 1; x < w - 1; x++) {
+        const i = y * w + x;
+        b[i] = (4 * a[i] + 2 * (a[i - 1] + a[i + 1] + a[i - w] + a[i + w]) + a[i - w - 1] + a[i - w + 1] + a[i + w - 1] + a[i + w + 1]) >> 4;
+      }
+    a = b;
+  }
+  return a;
 }
 /** 図面の室名としてよく使う言葉（読み違いを 1〜2 文字直すときの答え） */
 const NAMES = [
@@ -182,6 +199,12 @@ export function planWord(raw: string, conf: number): { str: string; fixed?: bool
   // 帖数（小数点が空きになって読めることが多い）。片側のかっこだけのものは、頭の数字が欠けている
   m = /^\(?\s?(\d{1,2})(?:\s?[.,\s]\s?(\d))?\s?[帖畳貼]\s?\)?$/.exec(spaced);
   if (m && conf >= 60 && /^\(/.test(spaced) === /\)$/.test(spaced)) return { str: `${m[1]}${m[2] ? `.${m[2]}` : ''}帖` };
+  // かっこ付きの「数字＋漢字 1 文字」は、帖の読み違い（図面でこの形になるのは帖数だけ）
+  m = /^\(\s?(\d{1,2})(?:\s?[.,\s]\s?(\d))?\s?[一-龥]{1,2}\s?\)$/.exec(spaced);
+  if (m && conf >= 45 && !/[人台室階]/.test(spaced)) return { str: `${m[1]}${m[2] ? `.${m[2]}` : ''}帖` };
+  // 室名の前後に、線の切れ端が 1 文字ぶん付いて読めている（「し LDK」）
+  m = /^(?:[^A-Z\s]\s)?(LDK|WIC|SIC)(?:\s[^A-Z\s\d])?$/.exec(spaced.replace(/[|_'"`~]/g, ''));
+  if (m && conf >= 55) return { str: m[1] };
   m = /^(?:S=)?1\/(\d{2,3})$/.exec(s);
   if (m && conf >= 70) return { str: `1/${m[1]}` };
   if (parseFloorTitle(s) != null && conf >= 70 && /階|平面|PLAN/.test(s)) return { str: s };
@@ -189,7 +212,10 @@ export function planWord(raw: string, conf: number): { str: string; fixed?: bool
   if (SHORT.test(s)) return conf >= 55 ? { str: s } : null;
   const core = s.replace(/[①-⑳\d]+$/, '');
   const no = s.slice(core.length);
-  if (NAMES.includes(core)) return conf >= 40 || core.length >= 4 ? { str: s } : null;
+  if (NAMES.includes(core)) return conf >= [0, 60, 40, 15][Math.min(3, core.length)] ? { str: s } : null;
+  // 後ろに付いた丸数字などが、別の 1 文字に読めている（「洋室 し」）
+  const head = NAMES.filter((n) => n.length >= 2 && core.length === n.length + 1 && core.startsWith(n))[0];
+  if (head && conf >= 60) return { str: head };
   const ch = [...core];
   if (!/^[ぁ-んァ-ヺー一-龥・]+$/.test(core.replace(/LDK/g, '')) && ch.length > 14) return null;
   // 1 文字違い（長い名前は 3 割まで）で、答えが 1 つに決まるとき
@@ -211,6 +237,8 @@ export async function readScanText(gray: Uint8Array, w: number, h: number, scale
   const texts: RawText[] = [];
   const erase: TextLine[] = [];
   const fixed: string[] = [];
+  const mm = (scale * 72) / 25.4;
+  let retry = 150;
   let done = 0;
   let last = Date.now();
   for (const g of lines.slice(0, 400)) {
@@ -221,15 +249,37 @@ export async function readScanText(gray: Uint8Array, w: number, h: number, scale
       await new Promise((r) => setTimeout(r, 0));
       last = Date.now();
     }
-    const im = lineImage(gray, ink, w, h, g);
+    const T = g.upright ? g.x1 - g.x0 : g.y1 - g.y0;
+    // 字が大きく写っていれば、ならすのは少しだけ
+    const b0 = T < 20 ? 1 : 0.35;
+    const im = lineImage(gray, ink, w, h, g, 1, b0);
     if (im.w > 2400) continue;
-    const r = ocr.line(im.gray, im.w, im.h);
-    const word = planWord(r.text, r.conf);
+    let r = ocr.line(im.gray, im.w, im.h);
+    let word = planWord(r.text, r.conf);
+    const long = im.w / im.h;
+    if (!word && long < 9 && T < 4.5 * mm && retry-- > 0) {
+      // 読めなかった行の読み直し: ならし方を弱く・強く → 数字だけとして → 幅の狭い字（半角のカナ）を広げて
+      const tries: (() => { text: string; conf: number })[] = [
+        ...(b0 < 1 ? [0, 1] : [0.6, 1.7]).map((b) => () => at(b)),
+        ...(/\d/.test(r.text) && long < 4 ? [() => ocr.line(im.gray, im.w, im.h, true)] : []),
+        () => at(b0, 1.7),
+      ];
+      const at = (blur: number, stretch = 1) => {
+        const q = lineImage(gray, ink, w, h, g, stretch, blur);
+        return ocr.line(q.gray, q.w, q.h);
+      };
+      for (const t of tries) {
+        const d = t();
+        const v = planWord(d.text, d.conf);
+        if (!v) continue;
+        [r, word] = [d, v];
+        break;
+      }
+    }
     (globalThis as { __ocrLines?: string[] }).__ocrLines?.push(`${r.conf} ${r.text} → ${word?.str ?? '-'}${word?.fixed ? '（直した）' : ''}`);
     if (word || (r.conf >= 75 && /[ぁ-んァ-ヺ一-龥]{2}|\d{2}/.test(r.text.replace(/\s/g, '')))) erase.push(g);
     if (!word) continue;
     if (word.fixed) fixed.push(word.str);
-    const T = g.upright ? g.x1 - g.x0 : g.y1 - g.y0;
     const L = g.upright ? g.y1 - g.y0 : g.x1 - g.x0;
     texts.push({ str: word.str, cx: (g.x0 + g.x1) / 2 / scale, cy: (g.y0 + g.y1) / 2 / scale, size: T / 0.9 / scale, width: L / scale, angle: g.upright ? -Math.PI / 2 : 0 });
   }

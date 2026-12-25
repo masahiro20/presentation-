@@ -172,3 +172,29 @@ describe('ensureOpenings: 浴室の戸の相手', () => {
     expect(openings.some((o) => o.wallId === walls[4].id)).toBe(true);
   });
 });
+
+describe('玄関ドアは 1 つ', () => {
+  it('ポーチに面した玄関に玄関ドアを補ったら、ホールへ入るもう 1 つの外の戸は勝手口にする（玄関ドアは 1 つ）', () => {
+    // ポーチ (0..1365, 0..1365) | 玄関 (1365..2730, 0..1365)、下にホール (0..2730, 1365..3640)。ホールの西の外壁に開き戸
+    const walls = [wall(1365, 0, 1365, 1365), wall(0, 1365, 2730, 1365), wall(0, 1365, 0, 3640, true), wall(2730, 0, 2730, 3640, true), wall(1365, 0, 2730, 0, true)];
+    const rooms = [room('ポーチ', 'porch', rect(0, 0, 1365, 1365)), room('玄関', 'entrance', rect(1365, 0, 2730, 1365)), room('ホール', 'hall', rect(0, 1365, 2730, 3640))];
+    const run = () => {
+      const openings: Opening[] = [
+        { id: 'hall', wallId: walls[2].id, kind: 'entrance', t0: 600, t1: 1320, sill: 0, height: 2200 },
+        { id: 'porch', wallId: walls[0].id, kind: 'door', t0: 300, t1: 1200, sill: 0, height: 2000 },
+      ];
+      ensureOpenings(walls, openings, rooms, 1);
+      return openings;
+    };
+    const o = run();
+    expect(o.filter((x) => x.kind === 'entrance').map((x) => x.id)).toEqual(['porch']);
+    expect(o.find((x) => x.id === 'hall')).toMatchObject({ kind: 'door', service: true });
+    const g = globalThis as { __NO_ONE_ENTRANCE?: boolean };
+    g.__NO_ONE_ENTRANCE = true;
+    try {
+      expect(run().filter((x) => x.kind === 'entrance')).toHaveLength(2);
+    } finally {
+      delete g.__NO_ONE_ENTRANCE;
+    }
+  });
+});

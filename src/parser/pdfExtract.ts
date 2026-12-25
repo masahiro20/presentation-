@@ -68,6 +68,11 @@ export interface PageVectors {
     h: number;
     scale: number;
   };
+  /** スキャン図面: 画像から起こした線・曲線・塗りと、読めた文字（parser/scanVector.ts・scanText.ts） */
+  traced?: { segments: RawSegment[]; curves: RawCurve[]; fills: RawFill[]; texts: RawText[]; fixedTexts?: string[] };
+  /** 線・文字が、画像から起こした物である（読み方の細かい所と、お知らせの文に使う） */
+  fromScan?: boolean;
+  fixedTexts?: string[];
 }
 
 type Mat = [number, number, number, number, number, number];

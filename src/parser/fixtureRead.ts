@@ -44,9 +44,11 @@ function pick(hits: Hit[], min: number, max: number, taken: Hit[] = []): Hit[] {
 const PLAIN_ROOM = /^(通路|廊下|ホール|物入|収納|部屋|その他)?$/;
 const KITCHEN_ROOM: Room['type'][] = ['ldk', 'kitchen', 'dining', 'living'];
 
-export function readFixtures(segs: ShapeSeg[], arcs0: ShapeArc[], rooms: Room[], texts: { str: string; x: number; y: number }[], items: FurnitureItem[], level: number, inStair: (p: Vec2) => boolean = () => false): FixtureResult {
+export function readFixtures(segs: ShapeSeg[], arcs0: ShapeArc[], rooms: Room[], texts: { str: string; x: number; y: number }[], items: FurnitureItem[], level: number, inStair: (p: Vec2) => boolean = () => false, traced = false): FixtureResult {
   const g = globalThis as G;
   const arcs = withoutGlowRings(arcs0);
+  // 画像から起こした線は輪郭が切れ切れなので、少し足りない点でも採る
+  const slack = traced ? 1.2 : 0;
   const notes: FixtureResult['notes'] = [];
   const trace: string[] = [];
   let out = [...items];
@@ -66,9 +68,9 @@ export function readFixtures(segs: ShapeSeg[], arcs0: ShapeArc[], rooms: Room[],
       const named = room.type === 'toilet' || /トイレ|便所|WC/i.test(nm);
       const plain = !named && area >= 0.7 && area <= 3.4 && PLAIN_ROOM.test(nm) && ['hall', 'other', 'storage'].includes(room.type);
       if (named || plain) {
-        const [h] = scoreToilets(room, segs, arcs);
+        const [h] = scoreToilets(room, segs, arcs, traced);
         // 名前の無い小部屋は、形だけで満点に近いとき（名前の点 −1 を含めて 5.4 以上）
-        if (h && !inStair(h.c) && h.score >= (named ? 6.9 : 5.4)) {
+        if (h && !inStair(h.c) && h.score >= (named ? 6.9 : 5.4) - slack) {
           claimed.push(h);
           const mine = out.filter((it) => it.kind === 'toilet' && (it.roomId === room.id || pointInPolygon(it, room.polygon)));
           if (!mine.some((it) => near(h, centre(it, 700), 150))) {
@@ -86,8 +88,8 @@ export function readFixtures(segs: ShapeSeg[], arcs0: ShapeArc[], rooms: Room[],
     }
     // --- 浴槽 ---
     if (!g.__NO_SCORE_BATH && (room.type === 'bath' || /UB|浴室|バスルーム/i.test(nm)) && area <= 12) {
-      const [h] = scoreBaths(room, segs, arcs);
-      if (h && h.score >= 6.9) {
+      const [h] = scoreBaths(room, segs, arcs, traced);
+      if (h && h.score >= 6.9 - slack) {
         claimed.push(h);
         const mine = out.filter((it) => it.kind === 'bath' && it.roomId === room.id);
         if (!mine.some((it) => near(h, centre(it, 700)) && Math.abs(Math.cos(((it.rot - rotOf(h.inward)) * Math.PI) / 180)) > 0.7 && d2(h.c, centre(it, 700)) < 450)) {

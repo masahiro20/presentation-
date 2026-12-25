@@ -270,6 +270,25 @@ export function ensureOpenings(walls: Wall[], openings: Opening[], rooms: Room[]
     }
   }
 
+  // 玄関ドアは 1 つ: 玄関の部屋に戸が読めない間に、ホールなどへ入る外の開き戸が玄関ドアに選ばれていて（entranceChoice.ts）、
+  // 上でポーチに面した玄関に玄関ドアが付くと 2 つになり、庇と段がホール側の戸に付いていた。玄関の部屋に面さない方は勝手口にする。
+  // 親子ドアは玄関ドアの描き方なので残す。元に戻す切り替え: globalThis.__NO_ONE_ENTRANCE
+  if (level === 1 && !(globalThis as { __NO_ONE_ENTRANCE?: boolean }).__NO_ONE_ENTRANCE) {
+    const ents = openings.filter((o) => o.kind === 'entrance');
+    const facing = (o: Opening) => segs.filter((s) => s.wall.id === o.wallId && o.t1 > s.t0 + 50 && o.t0 < s.t1 - 50);
+    const type = (o: Opening) => facing(o).flatMap((s) => [s.plus?.type, s.minus?.type]);
+    const main = ents.find((o) => facing(o).some((s) => (s.plus?.type === 'entrance' && s.minus?.type === 'porch') || (s.minus?.type === 'entrance' && s.plus?.type === 'porch')));
+    if (main)
+      for (const o of ents) {
+        if (o === main || o.leaf === 'oyako' || !facing(o).length || type(o).includes('entrance')) continue;
+        o.kind = 'door';
+        o.height = 2000;
+        o.service = true;
+        const w = walls.find((x) => x.id === o.wallId);
+        if (w?.outsideSign) o.swingSide = w.outsideSign;
+      }
+  }
+
   // 5. 玄関とホールの境（上がり框）: 玄関の土間と家の床の境は框の線で、戸は無い。線が 2 本に読めると壁になり、玄関が閉じた箱になる
   //    （田中様邸・吉田様邸 1st: 玄関とホールの間に 130 の壁が 1 本読まれ、玄関からどこへも行けなかった）。
   //    玄関から通路（ホール・廊下・階段・LDK）へ戸も開口も無く、壁の無い辺でもつながっていなければ、いちばん良い共有区間に開口（戸無し）を置く

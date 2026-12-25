@@ -549,7 +549,7 @@ export const importStep: Step = {
             h('li', null, '方位記号（N）から真北の向きを読み取ります'),
             h('li', null, '「前面道路」「幅員4.0m」などの文字と敷地境界線から、道路に面する側と敷地の広さを読み取ります'),
             h('li', null, '「S=1/100」のまま縮小印刷された図面も、帖数表記から実際の縮尺に補正します'),
-            h('li', null, 'スキャン画像の PDF は読み取り精度が下がります'),
+            h('li', null, 'スキャン画像の PDF も線と文字を起こして読みますが、読み取り精度は下がります（室名・戸・設備は見比べてください）'),
           ),
         ),
       );
@@ -1715,7 +1715,7 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
   rows.push({
     ok: unnamed.length === 0 && hasLdk,
     label: '部屋',
-    detail: `${allRooms.length}室${hasLdk ? '' : '（LDK／リビングが見つかりません）'}${unnamed.length ? `、用途が分からない部屋 ${unnamed.length}（${unnamed.slice(0, 3).map((r) => r.name).join('・')}${unnamed.length > 3 ? '…' : ''}）` : ''}${inferred.length ? `、名前が無く隣の部屋から推定 ${inferred.length}（${[...new Set(inferred.map((r) => r.name))].slice(0, 4).join('・')}）` : ''}`,
+    detail: `${allRooms.length}室${hasLdk ? '' : '（LDK／リビングが見つかりません）'}${unnamed.length ? `、用途が分からない部屋 ${unnamed.length}（${unnamed.slice(0, 3).map((r) => r.name).join('・')}${unnamed.length > 3 ? '…' : ''}）` : ''}${inferred.length ? `、名前が読めず、隣の部屋・中の設備から推定 ${inferred.length}（${[...new Set(inferred.map((r) => r.name))].slice(0, 4).join('・')}）` : ''}`,
     action: unnamed.length || !hasLdk ? { label: '部屋名を直す', fn: openEditor } : undefined,
   });
   // 窓・ドア

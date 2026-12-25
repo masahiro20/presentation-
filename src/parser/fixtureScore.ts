@@ -44,7 +44,8 @@ const vec = (f: Frame, d: Vec2) => {
   return { x: p.x - o.x, y: p.y - o.y };
 };
 
-export function scoreToilets(room: Room, segs: ShapeSeg[], arcs: ShapeArc[]): Hit[] {
+/** traced: 画像から起こした線。文字や設備どうしの重なりで輪郭が切れているので、離れた線まで 1 つの記号に寄せて見る */
+export function scoreToilets(room: Room, segs: ShapeSeg[], arcs: ShapeArc[], traced = false): Hit[] {
   const nm = TOILET_NAME.test(nameOf(room));
   const prior = room.type === 'toilet' ? 2 : nm ? 1.5 : room.type === 'washroom' ? 0 : -1;
   const out: Hit[] = [];
@@ -53,11 +54,11 @@ export function scoreToilets(room: Room, segs: ShapeSeg[], arcs: ShapeArc[]): Hi
     const poly = room.polygon.map(f.to);
     const ls = linesInRoom(room, segs, arcs, f, 45).filter((s) => segLen(s) <= 800);
     const chains = chainsOf(ls);
-    const cl = [...clusterShapes(chains, 12, 880), ...chains.map(shapeOf)];
+    const cl = [...clusterShapes(chains, 12, 880), ...chains.map(shapeOf), ...(traced ? clusterShapes(chains, 90, 880) : [])];
     for (const s of cl) {
       const w = s.maxX - s.minX;
       const h = s.maxY - s.minY;
-      if (Math.min(w, h) < 280 || Math.max(w, h) > 900 || Math.max(w, h) < 480) continue;
+      if (Math.min(w, h) < 280 || Math.max(w, h) > 900 || Math.max(w, h) < (traced ? 440 : 480)) continue;
       const c = { x: (s.minX + s.maxX) / 2, y: (s.minY + s.maxY) / 2 };
       for (const back of DIRS) {
         const horiz = back.x !== 0;
@@ -84,8 +85,31 @@ export function scoreToilets(room: Room, segs: ShapeSeg[], arcs: ShapeArc[]): Hi
   return out.sort((p, q) => q.score - p.score);
 }
 
+/**
+ * 画像から起こした線の浴槽: 輪郭は切れ切れで、まわりの洗い場の枠とも近い。向かい合う 2 つの丸みを両端とみなし、
+ * その四角の縁に沿う線だけを集めて 1 つの形にする
+ */
+function tubPairs(chains: ShapeSeg[][]): Shape[] {
+  const all = chains.map(shapeOf);
+  const round = all.filter((s) => s.curve >= 0.45 && Math.max(s.maxX - s.minX, s.maxY - s.minY) >= 200).slice(0, 60);
+  const out: Shape[] = [];
+  for (let i = 0; i < round.length; i++)
+    for (let j = i + 1; j < round.length; j++) {
+      const [p, q] = [round[i], round[j]];
+      const b = { minX: Math.min(p.minX, q.minX), minY: Math.min(p.minY, q.minY), maxX: Math.max(p.maxX, q.maxX), maxY: Math.max(p.maxY, q.maxY) };
+      const [w, h] = [b.maxX - b.minX, b.maxY - b.minY];
+      const [L, S] = [Math.max(w, h), Math.min(w, h)];
+      if (L < 950 || L > 1800 || S < 450 || S > 1000) continue;
+      const on = (v: { x: number; y: number }) => v.x > b.minX - 40 && v.x < b.maxX + 40 && v.y > b.minY - 40 && v.y < b.maxY + 40 && Math.min(v.x - b.minX, b.maxX - v.x, v.y - b.minY, b.maxY - v.y) < 130;
+      const segs = [...new Set([...p.segs, ...q.segs, ...chains.flat().filter((g) => on(g.a) && on(g.b))])];
+      const s = shapeOf(segs);
+      if (Math.max(s.maxX - s.minX, s.maxY - s.minY) <= 1800) out.push(s);
+    }
+  return out;
+}
+
 const BATH_NAME = /UB|浴|バス|風呂|bath/i;
-export function scoreBaths(room: Room, segs: ShapeSeg[], arcs: ShapeArc[]): Hit[] {
+export function scoreBaths(room: Room, segs: ShapeSeg[], arcs: ShapeArc[], traced = false): Hit[] {
   const prior = room.type === 'bath' || BATH_NAME.test(nameOf(room)) ? 2 : -1;
   const out: Hit[] = [];
   for (const deg of roomAngles(room)) {
@@ -93,7 +117,7 @@ export function scoreBaths(room: Room, segs: ShapeSeg[], arcs: ShapeArc[]): Hit[
     const poly = room.polygon.map(f.to);
     const ls = linesInRoom(room, segs, arcs, f, 45);
     const chains = chainsOf(ls);
-    const cl = [...chains.map(shapeOf), ...clusterShapes(chains, 4, 1750)];
+    const cl = [...chains.map(shapeOf), ...clusterShapes(chains, 4, 1750), ...(traced ? tubPairs(chains) : [])];
     for (const s of cl) {
       const w = s.maxX - s.minX;
       const h = s.maxY - s.minY;
@@ -381,4 +405,17 @@ export function readKitchenParts(room: Room, segs: ShapeSeg[], arcs: ShapeArc[])
     if (stoveStrip || best) out.push({ room, frame: f, stove, stoveStrip, sink: best, sinkStrip: best?.strip ?? null });
   }
   return out;
+}
+
+/**
+ * 画像の図面で室名の読めなかった小部屋の用途を、中の設備の形から推定する（便器 → トイレ、浴槽 → 浴室）。
+ * 名前の点（−1）を含めた点数なので、形だけで満点に近い物だけが残る
+ */
+export function guessWetRoom(room: Room, segs: ShapeSeg[], arcs: ShapeArc[]): 'toilet' | 'bath' | null {
+  const area = room.area;
+  const wc = area >= 0.9 && area <= 3.4 ? (scoreToilets(room, segs, arcs, true).find((h) => h.along <= 560)?.score ?? 0) : 0;
+  const bath = area >= 1.8 && area <= 5 ? (scoreBaths(room, segs, arcs, true)[0]?.score ?? 0) : 0;
+  if (Math.max(wc, bath) < 4.4) return null;
+  // 浴槽の片側だけの丸みも便器の形に見えるので、浴室の広さがあれば浴槽を先に見る
+  return bath >= 4.4 || bath > wc ? 'bath' : 'toilet';
 }

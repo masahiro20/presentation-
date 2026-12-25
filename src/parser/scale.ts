@@ -150,6 +150,11 @@ export function detectScale(pages: PageVectors[]): ScaleResult {
   const top = Math.max(0, ...nameCount);
   const onPlan = (globalThis as { __NO_PLAN_PAGE_SCALE?: boolean }).__NO_PLAN_PAGE_SCALE || top < 5 ? [] : pages.filter((_, i) => nameCount[i] >= top * 0.5).map((p) => { const e = estimateFromDimensions(p); return e && e.matches >= 6 ? e : estimateFromChains(p); }).filter((x): x is { mmPerPt: number; matches: number } => !!x && x.matches >= 6);
   const dimResults = onPlan.length ? onPlan : pages.map(estimateFromDimensions).filter((x): x is { mmPerPt: number; matches: number } => !!x);
+  // 画像から起こした図面: 寸法線は目盛りの点で切れず 1 本につながるので、長さでは比べられない。数字の並びの間隔からも読む
+  for (const p of pages) if (p.fromScan) {
+    const e = estimateFromChains(p);
+    if (e && e.matches >= 3) dimResults.push(e);
+  }
   const textDen = parseScaleText(pages.flatMap((p) => p.texts));
   if (dimResults.length) {
     const best = dimResults.sort((a, b) => b.matches - a.matches)[0];

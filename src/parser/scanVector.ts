@@ -11,7 +11,7 @@
  */
 import type { Vec2 } from '../core/types';
 import type { RawCurve, RawFill, RawSegment } from './pdfExtract';
-import { dilateMask, erodeMask, Grid, traceMask } from './raster';
+import { Grid, traceMask } from './raster';
 
 export interface ScanVectors {
   segments: RawSegment[];
@@ -22,6 +22,8 @@ export interface ScanVectors {
 const INK = '#000000';
 /** 壁・黒い塗りの色（黒の塗りは白抜きの相手・文字とまぎれるので、わずかに外した色にする） */
 export const SCAN_FILL = '#404040';
+/** 壁より厚い黒い塊（台所・食卓・車）の色 */
+export const SCAN_BLOCK = '#1c1c1c';
 
 /**
  * 色の画像から墨の明るさを作る。明るさは R・G・B の最大（マーカーの色・色の線は明るくなって消える）。
@@ -57,30 +59,59 @@ export function inkGray(rgba: Uint8ClampedArray | Uint8Array, w: number, h: numb
 
 /** 縦横それぞれの幅 2r+1 の最大（max = true）・最小 */
 function slide(src: Uint8Array, w: number, h: number, r: number, max: boolean): Uint8Array {
-  const pass = (a: Uint8Array, n: number, m: number, at: (i: number, j: number) => number): Uint8Array => {
-    const out = new Uint8Array(a.length);
-    const L = 2 * r + 1;
-    // van Herk: 区切りごとの前からの最大・後ろからの最大の組で、幅によらず 1 画素 3 回の比較
-    const f = new Uint8Array(n + 2 * r);
-    const g = new Uint8Array(n + 2 * r);
-    const pad = max ? 0 : 255;
-    const op = max ? Math.max : Math.min;
-    for (let j = 0; j < m; j++) {
-      const N = n + 2 * r;
-      const v = (i: number) => (i < r || i >= n + r ? pad : a[at(i - r, j)]);
-      for (let i = 0; i < N; i++) f[i] = i % L === 0 ? v(i) : op(f[i - 1], v(i));
-      for (let i = N - 1; i >= 0; i--) g[i] = i === N - 1 || (i + 1) % L === 0 ? v(i) : op(g[i + 1], v(i));
-      for (let i = 0; i < n; i++) out[at(i, j)] = op(g[i], f[i + 2 * r]);
+  if (r < 1) return src.slice();
+  const L = 2 * r + 1;
+  const pad = max ? 0 : 255;
+  // van Herk: 幅ごとの区切りの、前からの最大と後ろからの最大の組。幅によらず 1 画素 3 回の比較で済む。縦は行をまとめて進める
+  const mid = new Uint8Array(w * h);
+  const N = w + 2 * r;
+  const v = new Uint8Array(N).fill(pad);
+  const f = new Uint8Array(N);
+  const g = new Uint8Array(N);
+  for (let y = 0; y < h; y++) {
+    const o = y * w;
+    for (let x = 0; x < w; x++) v[x + r] = src[o + x];
+    for (let i = 0; i < N; i++) {
+      const p = i % L ? f[i - 1] : pad;
+      f[i] = max ? (p > v[i] ? p : v[i]) : i % L === 0 || v[i] < p ? v[i] : p;
     }
-    return out;
-  };
-  return pass(pass(src, w, h, (i, j) => j * w + i), h, w, (i, j) => i * w + j);
+    for (let i = N - 1; i >= 0; i--) {
+      const edge = i === N - 1 || (i + 1) % L === 0;
+      g[i] = edge ? v[i] : max ? (g[i + 1] > v[i] ? g[i + 1] : v[i]) : g[i + 1] < v[i] ? g[i + 1] : v[i];
+    }
+    for (let x = 0; x < w; x++) {
+      const p = g[x];
+      const q = f[x + 2 * r];
+      mid[o + x] = max ? (p > q ? p : q) : p < q ? p : q;
+    }
+  }
+  const out = new Uint8Array(w * h);
+  const M = h + 2 * r;
+  const blank = new Uint8Array(w).fill(pad);
+  const row = (i: number) => (i < r || i >= h + r ? blank : mid.subarray((i - r) * w, (i - r + 1) * w));
+  const F = new Uint8Array(M * w);
+  for (let i = 0; i < M; i++) {
+    const c = row(i);
+    if (i % L === 0) F.set(c, i * w);
+    else for (let x = 0, k = i * w; x < w; x++, k++) F[k] = max ? (F[k - w] > c[x] ? F[k - w] : c[x]) : F[k - w] < c[x] ? F[k - w] : c[x];
+  }
+  const G = new Uint8Array(w);
+  for (let i = M - 1; i >= 0; i--) {
+    const c = row(i);
+    if (i === M - 1 || (i + 1) % L === 0) G.set(c);
+    else for (let x = 0; x < w; x++) G[x] = max ? (G[x] > c[x] ? G[x] : c[x]) : G[x] < c[x] ? G[x] : c[x];
+    if (i < h) for (let x = 0, k = i * w, q = (i + 2 * r) * w; x < w; x++, k++, q++) out[k] = max ? (G[x] > F[q] ? G[x] : F[q]) : G[x] < F[q] ? G[x] : F[q];
+  }
+  return out;
 }
+
+const grow = (m: Uint8Array, w: number, h: number, k: number) => slide(m, w, h, k, true);
+const shrink = (m: Uint8Array, w: number, h: number, k: number) => slide(m, w, h, k, false);
 
 /** 8 方向につながる塊ごとに、外枠と画素の並びを渡す */
 export function eachBlob(mask: Uint8Array, w: number, h: number, fn: (px: Int32Array, x0: number, y0: number, x1: number, y1: number) => void): void {
   const seen = new Uint8Array(w * h);
-  const q = new Int32Array(w * h);
+  let q = new Int32Array(1 << 16);
   for (let s = 0; s < mask.length; s++) {
     if (!mask[s] || seen[s]) continue;
     let head = 0;
@@ -107,6 +138,11 @@ export function eachBlob(mask: Uint8Array, w: number, h: number, fn: (px: Int32A
           const j = Y * w + X;
           if (mask[j] && !seen[j]) {
             seen[j] = 1;
+            if (tail === q.length) {
+              const big = new Int32Array(q.length * 2);
+              big.set(q);
+              q = big;
+            }
             q[tail++] = j;
           }
         }
@@ -196,7 +232,7 @@ export function bars(mask: Uint8Array, w: number, h: number, hor: boolean, minRu
         c++;
       }
     if (!c || t1 - t0 < d * minAspect) continue;
-    if (straight && t1 - t0 < straight) {
+    if (straight) {
       // 弧の、縦横に近い所（戸の弧の端）は線にしない: 両端と中ほどの芯が同じ直線に乗らなければ、曲がっている
       const mid = (f0: number, f1: number) => {
         const a = Math.floor(cnt.length * f0);
@@ -206,7 +242,7 @@ export function bars(mask: Uint8Array, w: number, h: number, hor: boolean, minRu
         return v.length ? v.reduce((x, y) => x + y, 0) / v.length : NaN;
       };
       const [p, q, r] = [mid(0, 0.15), mid(0.42, 0.58), mid(0.85, 1)];
-      if (Math.abs(q - (p + r) / 2) > 0.7 || Math.abs(p - r) > 1.6) continue;
+      if (t1 - t0 < straight ? Math.abs(q - (p + r) / 2) > 0.7 || Math.abs(p - r) > 1.6 : Math.abs(p - r) > Math.max(3, (t1 - t0) * 0.012)) continue;
     }
     out.push({ hor, o: O / c, d, t0, t1 });
   }
@@ -453,6 +489,83 @@ function fitPath(p: Vec2[], line: (a: Vec2, b: Vec2) => void, arc: (c: Circle, a
 }
 
 /**
+ * 壁の帯をそろえる: 厚みが 1 割ほどしか違わない帯は同じ厚みとみなし（画素のにじみ）、
+ * 同じ線の上で少しだけ切れている帯（方眼の線が横切った跡）は 1 本につなぐ
+ */
+export function tidyBands(list: Bar[], mm: number): Bar[] {
+  const out = list.map((b) => ({ ...b }));
+  const ds = [...out].sort((a, b) => a.d - b.d);
+  for (let i = 0; i < ds.length; ) {
+    let j = i;
+    const d0 = ds[i].d;
+    while (j < ds.length && ds[j].d <= Math.max(d0 * 1.14, d0 + 1.5)) j++;
+    const L = ds.slice(i, j).reduce((s, b) => s + b.t1 - b.t0, 0);
+    let c = 0;
+    let d = d0;
+    for (const b of ds.slice(i, j)) {
+      d = b.d;
+      if ((c += b.t1 - b.t0) * 2 >= L) break;
+    }
+    for (const b of ds.slice(i, j)) b.d = d;
+    i = j;
+  }
+  for (const hor of [true, false]) {
+    const ls = out.filter((b) => b.hor === hor).sort((a, b) => a.t0 - b.t0);
+    for (let i = 0; i < ls.length; i++) {
+      const a = ls[i];
+      if (!a.d) continue;
+      for (let j = i + 1; j < ls.length; j++) {
+        const b = ls[j];
+        if (!b.d || b.d !== a.d || Math.abs(a.o - b.o) > Math.max(1.5, a.d * 0.12) || b.t0 - a.t1 > 0.9 * mm || b.t0 < a.t0) continue;
+        const [la, lb] = [a.t1 - a.t0, b.t1 - b.t0];
+        a.o = (a.o * la + b.o * lb) / (la + lb);
+        a.t1 = Math.max(a.t1, b.t1);
+        b.d = 0;
+        j = i;
+      }
+    }
+  }
+  return out.filter((b) => b.d > 0);
+}
+
+/**
+ * 破線・一点鎖線の切れ端: 同じ線の上に、同じくらいの隙間で 4 本以上続く物。
+ * 通り芯の一点鎖線は壁の真ん中を通るので、実線のままだと壁の面の線と組になって、細い壁に化ける
+ */
+export function dashedBars(bars: Bar[], mm: number): Set<Bar> {
+  const out = new Set<Bar>();
+  for (const hor of [true, false]) {
+    const ls = bars.filter((b) => b.hor === hor).sort((a, b) => a.o - b.o);
+    const used = new Set<Bar>();
+    for (let i = 0; i < ls.length; i++) {
+      if (used.has(ls[i])) continue;
+      const row: Bar[] = [];
+      for (let j = i; j < ls.length && ls[j].o - ls[i].o <= 0.2 * mm + 1; j++) if (!used.has(ls[j])) row.push(ls[j]);
+      row.sort((a, b) => a.t0 - b.t0);
+      let run: Bar[] = [];
+      const flush = () => {
+        if (run.length >= 4) {
+          const gaps = run.slice(1).map((b, k) => b.t0 - run[k].t1);
+          const mid = [...gaps].sort((a, b) => a - b)[gaps.length >> 1];
+          if (gaps.filter((g) => Math.abs(g - mid) <= Math.max(0.25 * mm, mid * 0.3)).length >= gaps.length * 0.6) for (const b of run) {
+            out.add(b);
+            used.add(b);
+          }
+        }
+        run = [];
+      };
+      for (const b of row) {
+        const gap = run.length ? b.t0 - run[run.length - 1].t1 : 0;
+        if (run.length && (gap < 0.25 * mm || gap > 2.5 * mm)) flush();
+        run.push(b);
+      }
+      flush();
+    }
+  }
+  return out;
+}
+
+/**
  * 墨の画像（明るさ 0〜255）を線・曲線・塗りにする。戻り値の座標はページの pt（1pt = scale 画素）
  * @param erase 文字として読めた所（画素の四角）。線にしない
  */
@@ -462,37 +575,82 @@ export function vectorizeScan(gray: Uint8Array, w: number, h: number, scale: num
   const pt = (p: Vec2): Vec2 => ({ x: p.x / scale, y: p.y / scale });
   // --- 太い実線・黒い塗り
   const bin = new Uint8Array(w * h);
-  for (let i = 0; i < bin.length; i++) bin[i] = gray[i] < 150 ? 1 : 0;
+  for (let i = 0; i < bin.length; i++) bin[i] = gray[i] < 165 ? 1 : 0;
   const k = Math.max(1, Math.round(0.27 * mm));
   // 帯の中の細い切れ（方眼の線が横切った跡・外壁の中の細い線）は埋める
   const c = Math.max(1, Math.round(0.13 * mm));
-  const solid = erodeMask(dilateMask(dilateMask(erodeMask(bin, w, h, k), w, h, k), w, h, c), w, h, c);
-  const thick = [...bars(solid, w, h, true, Math.round(2 * mm), Math.round(3.6 * mm), 1.2), ...bars(solid, w, h, false, Math.round(2 * mm), Math.round(3.6 * mm), 1.2)];
-  const poly = (pts: Vec2[]) => {
+  const solid = shrink(grow(grow(shrink(bin, w, h, k), w, h, k), w, h, c), w, h, c);
+  // 壁より厚い塊（黒く塗った台所・食卓・車）は、壁の帯と分けて別の色の塗りにする。壁に付いた家具が、壁の線をくずさない
+  const cr = Math.round(2.1 * mm);
+  const cores = slide(slide(solid, w, h, cr, false), w, h, cr, true);
+  const poly = (pts: Vec2[], color: string) => {
     const q = pts.map(pt);
-    out.fills.push({ polygon: q, color: SCAN_FILL });
-    q.forEach((a, i) => out.segments.push({ a, b: q[(i + 1) % q.length], width: 0, dashed: false, source: 'fill', color: SCAN_FILL }));
+    out.fills.push({ polygon: q, color });
+    q.forEach((a, i) => out.segments.push({ a, b: q[(i + 1) % q.length], width: 0, dashed: false, source: 'fill', color }));
   };
+  const outline = (m0: Uint8Array, minPx: number, color: string) =>
+    eachBlob(m0, w, h, (px, x0, y0, x1, y1) => {
+      if (Math.max(x1 - x0, y1 - y0) < 1.6 * mm || px.length < minPx) return;
+      const g = new Grid(x1 - x0 + 3, y1 - y0 + 3, 1, x0 - 1, y0 - 1);
+      const m = new Uint8Array(g.w * g.h);
+      for (const i of px) m[(((i / w) | 0) - y0 + 1) * g.w + (i % w) - x0 + 1] = 1;
+      // ほぼ四角の塊（柱・袖壁の端）は、まっすぐな四角にする（角の丸まりで斜めの辺になると、壁の面にならない）
+      if (px.length >= 0.86 * (x1 - x0 + 1) * (y1 - y0 + 1)) {
+        const [a, b, c, d] = color === SCAN_FILL ? post(x0, y0, x1 + 1, y1 + 1) : [x0, y0, x1 + 1, y1 + 1];
+        return poly([{ x: a, y: b }, { x: c, y: b }, { x: c, y: d }, { x: a, y: d }], color);
+      }
+      const loops = traceMask(m, g, 1.5);
+      if (loops.length) poly(loops[0], color);
+    });
+  if (cores.some((v) => v)) {
+    outline(cores, 1, SCAN_BLOCK);
+    const wide = grow(cores, w, h, 2);
+    // 塊と壁の濃さが違えば（黒い台所の後ろの灰色の壁）、塊に接した壁の画素は残す
+    const mid = (hist: Uint32Array) => {
+      const n = hist.reduce((a, b) => a + b, 0);
+      let c = 0;
+      for (let v = 0; v < 256; v++) if ((c += hist[v]) * 2 >= n && n) return v;
+      return 0;
+    };
+    const wh = new Uint32Array(256);
+    for (let i = 0; i < solid.length; i++) if (solid[i] && !wide[i]) wh[gray[i]]++;
+    const vw = mid(wh);
+    eachBlob(wide, w, h, (px) => {
+      const ch = new Uint32Array(256);
+      for (const i of px) if (cores[i]) ch[gray[i]]++;
+      const vc = mid(ch);
+      for (const i of px) if (Math.abs(vc - vw) < 18 || Math.abs(gray[i] - vc) <= Math.abs(gray[i] - vw)) solid[i] = 0;
+    });
+    solid.set(grow(shrink(solid, w, h, k), w, h, k));
+  }
+  const thick = tidyBands([...bars(solid, w, h, true, Math.round(2 * mm), Math.round(3.6 * mm), 1.2), ...bars(solid, w, h, false, Math.round(2 * mm), Math.round(3.6 * mm), 1.2)], mm);
   const rest = solid.slice();
+  /** 帯の並びの先にある小さな塊（出隅の柱・方立）は、面を帯の面にそろえる */
+  const post = (x0: number, y0: number, x1: number, y1: number): [number, number, number, number] => {
+    const r: [number, number, number, number] = [x0, y0, x1, y1];
+    for (const hor of [true, false]) {
+      const [a, b] = hor ? [y0, y1] : [x0, x1];
+      const near = thick
+        .filter((q) => q.hor === hor && Math.min(b, q.o + q.d / 2) - Math.max(a, q.o - q.d / 2) >= 0.8 * Math.min(q.d, b - a) && b - a <= 1.6 * q.d && b - a >= 0.6 * q.d)
+        .map((q) => ({ q, gap: hor ? Math.max(q.t0 - x1, x0 - q.t1) : Math.max(q.t0 - y1, y0 - q.t1) }))
+        .filter((e) => e.gap < 40 * mm)
+        .sort((e, f) => e.gap - f.gap)[0];
+      if (near) [r[hor ? 1 : 0], r[hor ? 3 : 2]] = [near.q.o - near.q.d / 2, near.q.o + near.q.d / 2];
+    }
+    return r;
+  };
   for (const b of thick) {
     const lo = b.o - b.d / 2;
     const hi = b.o + b.d / 2;
-    poly(b.hor ? [{ x: b.t0, y: lo }, { x: b.t1, y: lo }, { x: b.t1, y: hi }, { x: b.t0, y: hi }] : [{ x: lo, y: b.t0 }, { x: hi, y: b.t0 }, { x: hi, y: b.t1 }, { x: lo, y: b.t1 }]);
+    poly(b.hor ? [{ x: b.t0, y: lo }, { x: b.t1, y: lo }, { x: b.t1, y: hi }, { x: b.t0, y: hi }] : [{ x: lo, y: b.t0 }, { x: hi, y: b.t0 }, { x: hi, y: b.t1 }, { x: lo, y: b.t1 }], SCAN_FILL);
     for (let o = Math.max(0, Math.floor(lo - 2)); o < Math.min(b.hor ? h : w, hi + 2); o++) for (let t = b.t0; t < b.t1; t++) rest[b.hor ? o * w + t : t * w + o] = 0;
   }
-  const lump = Math.round(1.6 * mm);
-  eachBlob(rest, w, h, (px, x0, y0, x1, y1) => {
-    if (Math.max(x1 - x0, y1 - y0) < lump || px.length < lump * k * 2) return;
-    const g = new Grid(x1 - x0 + 3, y1 - y0 + 3, 1, x0 - 1, y0 - 1);
-    const m = new Uint8Array(g.w * g.h);
-    for (const i of px) m[(((i / w) | 0) - y0 + 1) * g.w + (i % w) - x0 + 1] = 1;
-    const loops = traceMask(m, g, 1.5);
-    if (loops.length) poly(loops[0]);
-  });
+  outline(rest, 1.6 * mm * k * 2, SCAN_FILL);
   // --- 細い線: まわり（紙・塗り）より暗い、幅 0.8mm までの所
   const R = Math.max(2, Math.round(0.42 * mm));
   const closed = slide(slide(gray, w, h, R, true), w, h, R, false);
-  const near = dilateMask(solid, w, h, 2);
+  for (let i = 0; i < solid.length; i++) if (cores[i]) solid[i] = 1;
+  const near = grow(solid, w, h, 2);
   const thin = new Uint8Array(w * h);
   // はっきりした所（48 以上）から、続いている薄い所（26 以上）までを 1 本の線とみなす（かすれた線・細い線の途切れを減らす）
   const faint = new Uint8Array(w * h);
@@ -510,11 +668,30 @@ export function vectorizeScan(gray: Uint8Array, w: number, h: number, scale: num
     const b = Math.min(x1 - x0, y1 - y0) + 1;
     if (a < 0.5 * mm || (a < small && !(b <= 0.45 * mm && a >= b * 3))) for (const i of px) thin[i] = 0;
   });
+  const allThin = thin.slice();
   const lines = [...bars(thin, w, h, true, Math.round(0.9 * mm), Math.round(0.75 * mm), 2.5, 9 * mm), ...bars(thin, w, h, false, Math.round(0.9 * mm), Math.round(0.75 * mm), 2.5, 9 * mm)];
+  const dashed = dashedBars(lines, mm);
+  /** 線の太さ: 幅の画素数は 1 画素の差が大きすぎるので、線を横切る濃さの合計を、黒い線の幅に直す */
+  const inkWidth = (b: Bar): number => {
+    const hw = Math.ceil(b.d / 2) + 2;
+    const N = 24;
+    const v: number[] = [];
+    for (let i = 0; i < N; i++) {
+      const t = Math.round(b.t0 + ((i + 0.5) * (b.t1 - b.t0)) / N);
+      let q = 0;
+      for (let o = Math.max(0, Math.round(b.o) - hw); o <= Math.min((b.hor ? h : w) - 1, Math.round(b.o) + hw); o++) {
+        const j = b.hor ? o * w + t : t * w + o;
+        q += Math.max(0, closed[j] - gray[j]);
+      }
+      v.push(q);
+    }
+    v.sort((x, y) => x - y);
+    return Math.max(0.5, v[N >> 1] / 235);
+  };
   for (const b of lines) {
     const a = b.hor ? { x: b.t0, y: b.o } : { x: b.o, y: b.t0 };
     const c = b.hor ? { x: b.t1, y: b.o } : { x: b.o, y: b.t1 };
-    out.segments.push({ a: pt(a), b: pt(c), width: b.d / scale, dashed: false, source: 'stroke', color: INK });
+    out.segments.push({ a: pt(a), b: pt(c), width: inkWidth(b) / scale, dashed: dashed.has(b), source: 'stroke', color: INK });
     const hw = Math.ceil(b.d / 2) + 1;
     for (let o = Math.max(0, Math.floor(b.o) - hw); o <= Math.min((b.hor ? h : w) - 1, Math.floor(b.o) + hw); o++) for (let t = b.t0; t < b.t1; t++) thin[b.hor ? o * w + t : t * w + o] = 0;
   }
@@ -522,25 +699,117 @@ export function vectorizeScan(gray: Uint8Array, w: number, h: number, scale: num
   eachBlob(thin, w, h, (px, x0, y0, x1, y1) => {
     if (Math.max(x1 - x0, y1 - y0) < 0.5 * mm) for (const i of px) thin[i] = 0;
   });
+  const found: { c: Circle; a0: number; sweep: number }[] = [];
   const paths = joinPaths(tracePaths(thinMask(thin, w, h), w), Math.round(0.8 * mm));
   const width = Math.max(0.1, 2.5 / scale);
   for (const p of paths)
     fitPath(
       p,
       (a, b) => out.segments.push({ a: pt(a), b: pt(b), width, dashed: false, source: 'stroke', color: INK }),
-      (c, a0, sweep) => {
-        const n = Math.ceil(Math.abs(sweep) / (Math.PI / 2) - 0.05) || 1;
-        const st = sweep / n;
-        const kk = (4 / 3) * Math.tan(st / 4) * c.r;
-        for (let i = 0; i < n; i++) {
-          const [s, e] = [a0 + st * i, a0 + st * (i + 1)];
-          const A = { x: c.c.x + Math.cos(s) * c.r, y: c.c.y + Math.sin(s) * c.r };
-          const B = { x: c.c.x + Math.cos(e) * c.r, y: c.c.y + Math.sin(e) * c.r };
-          out.curves.push({ p0: pt(A), p1: pt({ x: A.x - Math.sin(s) * kk, y: A.y + Math.cos(s) * kk }), p2: pt({ x: B.x + Math.sin(e) * kk, y: B.y - Math.cos(e) * kk }), p3: pt(B), width, dashed: false });
-        }
-      },
+      (c, a0, sweep) => found.push({ c, a0, sweep }),
       Math.max(1.1, 0.12 * mm),
       0.4 * mm,
     );
+  // --- 切れ切れの弧を 1 本に: 見つかった弧の円の上を、もとの墨のある限りたどる（弧の端は縦横の線として先に拾われ、短く切れている）
+  const whole: { c: Circle; a0: number; sweep: number }[] = [];
+  const onArc = (q: Vec2, A: { c: Circle; a0: number; sweep: number }, tol: number) => {
+    if (Math.abs(Math.hypot(q.x - A.c.c.x, q.y - A.c.c.y) - A.c.r) > tol) return false;
+    const t = (((Math.atan2(q.y - A.c.c.y, q.x - A.c.c.x) - A.a0) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+    return t <= A.sweep + tol / A.c.r || t >= 2 * Math.PI - tol / A.c.r;
+  };
+  const tol = Math.max(2, 0.2 * mm);
+  const G = globalThis as { __NO_SCAN_ARC_GROW?: boolean };
+  for (const f of G.__NO_SCAN_ARC_GROW ? [] : [...found].sort((p, q) => Math.abs(q.sweep) * q.c.r - Math.abs(p.sweep) * p.c.r)) {
+    if (f.c.r < 2.5 * mm || f.c.r > 25 * mm) continue;
+    const mid = { x: f.c.c.x + Math.cos(f.a0 + f.sweep / 2) * f.c.r, y: f.c.c.y + Math.sin(f.a0 + f.sweep / 2) * f.c.r };
+    if (whole.some((A) => onArc(mid, A, tol))) continue;
+    const A = growArc(allThin, w, h, f, 0.9 * mm);
+    // 戸の弧（90° 前後）と丸い机・柱（1 周）。間の物は、角の丸い浴槽・家具の辺まで円としてたどっている
+    if (A && ((A.sweep >= 1.1 && A.sweep <= 2.1) || A.sweep > 5.6)) whole.push(A);
+  }
+  if (whole.length) {
+    // たどれた弧の上の切れ端（弧・斜めの短い線・短い縦横の線）は捨てる
+    const px = (q: Vec2) => ({ x: q.x * scale, y: q.y * scale });
+    out.segments = out.segments.filter((g) => {
+      if (g.source === 'fill') return true;
+      const [a, b] = [px(g.a), px(g.b)];
+      const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      return !whole.some((A) => Math.hypot(a.x - b.x, a.y - b.y) < A.c.r * 0.7 && onArc(a, A, tol) && onArc(b, A, tol) && onArc(m, A, tol));
+    });
+  }
+  const rest2 = found.filter((f) => !whole.some((A) => [0.1, 0.5, 0.9].every((k) => onArc({ x: f.c.c.x + Math.cos(f.a0 + f.sweep * k) * f.c.r, y: f.c.c.y + Math.sin(f.a0 + f.sweep * k) * f.c.r }, A, tol))));
+  for (const { c, a0, sweep } of [...whole, ...rest2]) {
+    const n = Math.ceil(Math.abs(sweep) / (Math.PI / 2) - 0.05) || 1;
+    const st = sweep / n;
+    const kk = (4 / 3) * Math.tan(st / 4) * c.r;
+    for (let i = 0; i < n; i++) {
+      const [s, e] = [a0 + st * i, a0 + st * (i + 1)];
+      const A = { x: c.c.x + Math.cos(s) * c.r, y: c.c.y + Math.sin(s) * c.r };
+      const B = { x: c.c.x + Math.cos(e) * c.r, y: c.c.y + Math.sin(e) * c.r };
+      out.curves.push({ p0: pt(A), p1: pt({ x: A.x - Math.sin(s) * kk, y: A.y + Math.cos(s) * kk }), p2: pt({ x: B.x + Math.sin(e) * kk, y: B.y - Math.cos(e) * kk }), p3: pt(B), width, dashed: false });
+    }
+  }
   return out;
+}
+
+/** 弧の切れ端の円の上を、墨の続く限り両側へたどって 1 本の弧にする。たどるたびに円を合わせ直す */
+function growArc(ink: Uint8Array, w: number, h: number, f: { c: Circle; a0: number; sweep: number }, maxGap: number): { c: Circle; a0: number; sweep: number } | null {
+  let c = f.c;
+  let lo = Math.min(f.a0, f.a0 + f.sweep);
+  let hi = Math.max(f.a0, f.a0 + f.sweep);
+  const hit = (t: number): Vec2 | null => {
+    let sx = 0;
+    let sy = 0;
+    let n = 0;
+    for (let d = -3; d <= 3; d++) {
+      const x = Math.round(c.c.x + Math.cos(t) * (c.r + d) - 0.5);
+      const y = Math.round(c.c.y + Math.sin(t) * (c.r + d) - 0.5);
+      if (x < 0 || y < 0 || x >= w || y >= h || !ink[y * w + x]) continue;
+      sx += x + 0.5;
+      sy += y + 0.5;
+      n++;
+    }
+    // 円を横切る線（引手・壁）は、幅いっぱいに墨がある
+    return n && n < 7 ? { x: sx / n, y: sy / n } : null;
+  };
+  for (let round = 0; round < 6; round++) {
+    const st = 1 / c.r;
+    const pts: Vec2[] = [];
+    for (let t = lo; t <= hi; t += st) {
+      const p = hit(t);
+      if (p) pts.push(p);
+    }
+    if (pts.length < (hi - lo) * c.r * 0.6) return null;
+    // 1 回にのばすのは今の弧の長さの半分まで（円の合わせ直しをはさむ）
+    const ext = Math.max(0.15, (hi - lo) * 0.5);
+    let grew = false;
+    for (const dir of [1, -1]) {
+      let gap = 0;
+      let end = dir > 0 ? hi : lo;
+      for (let k = 1; k * st <= ext; k++) {
+        const t = (dir > 0 ? hi : lo) + dir * k * st;
+        const p = hit(t);
+        if (p) {
+          pts.push(p);
+          end = t;
+          gap = 0;
+        } else if ((gap += 1) > maxGap) break;
+      }
+      if (Math.abs(end - (dir > 0 ? hi : lo)) > 2 * st) grew = true;
+      if (dir > 0) hi = end;
+      else lo = end;
+    }
+    const q = fitCircle(pts);
+    if (!q || q.r < c.r * 0.6 || q.r > c.r * 1.6) return null;
+    // 円が動いた分だけ、両端の向きを合わせ直す
+    const [pl, ph] = [lo, hi].map((t) => ({ x: c.c.x + Math.cos(t) * c.r, y: c.c.y + Math.sin(t) * c.r }));
+    const L = Math.atan2(pl.y - q.c.y, pl.x - q.c.x);
+    let H = Math.atan2(ph.y - q.c.y, ph.x - q.c.x);
+    while (H < L) H += 2 * Math.PI;
+    c = q;
+    lo = L;
+    hi = H;
+    if (hi - lo > 6 || !grew) break;
+  }
+  return { c, a0: lo, sweep: hi - lo };
 }

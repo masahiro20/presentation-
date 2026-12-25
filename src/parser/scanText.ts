@@ -79,9 +79,27 @@ export function findTextLines(gray: Uint8Array, w: number, h: number, scale: num
   const wide = (g: TextLine) => g.x1 - g.x0 >= 1.5 * (g.y1 - g.y0);
   const hs = group(cs, true);
   const out = hs.filter(wide);
+  // 桁の点のあとの空きが広い数字（「1, 365」）: 行の頭の少し左に離れた 1 文字を、行に含める
+  const lead = (g: TextLine, hor: boolean) => {
+    const T = hor ? g.y1 - g.y0 : g.x1 - g.x0;
+    for (const c of cs) {
+      const gap = hor ? g.x0 - c.x1 : c.y0 - g.y1;
+      if (gap < 0 || gap > 1.25 * T) continue;
+      const [size, len, ov] = hor ? [c.y1 - c.y0, c.x1 - c.x0, Math.min(c.y1, g.y1) - Math.max(c.y0, g.y0)] : [c.x1 - c.x0, c.y1 - c.y0, Math.min(c.x1, g.x1) - Math.max(c.x0, g.x0)];
+      if (size < 0.75 * T || size > 1.25 * T || len > T || ov < 0.7 * T) continue;
+      if (hor) g.x0 = c.x0;
+      else g.y1 = c.y1;
+      break;
+    }
+  };
+  for (const g of out) lead(g, true);
   // 横に並ばなかった塊: 縦に積まれていれば、回して書かれた数字。残りは、字の間の広い・2 文字だけの名前（U B・CL）
   const inside = (c: TextLine) => out.some((g) => c.x0 >= g.x0 - 1 && c.x1 <= g.x1 + 1 && c.y0 >= g.y0 - 1 && c.y1 <= g.y1 + 1);
-  for (const g of group(cs.filter((c) => !inside(c)), false)) if (g.y1 - g.y0 >= 1.8 * (g.x1 - g.x0)) out.push({ ...g, upright: true });
+  for (const g of group(cs.filter((c) => !inside(c)), false)) if (g.y1 - g.y0 >= 1.8 * (g.x1 - g.x0)) {
+    const v = { ...g, upright: true };
+    lead(v, false);
+    out.push(v);
+  }
   for (const g of group(cs.filter((c) => !inside(c)), true, 1.6)) if (g.x1 - g.x0 >= 1.05 * (g.y1 - g.y0)) out.push(g);
   return {
     ink: bin,

@@ -1,8 +1,8 @@
 // 立面図から窓の高さ・上下階の重ね位置・平面図の縮尺を読む（parser/elevationWindows）
 import { describe, expect, it } from 'vitest';
-import { applyElevationWindows, axisForFacing, findElevationTitles, findRects, floorShiftsFromElevation, planScaleFromElevation, readElevationViews, styleFor, windowUnits, type ElevationView } from '../src/parser/elevationWindows';
+import { applyElevationWindows, axisForFacing, findElevationTitles, findRects, glazeBalconySlides, floorShiftsFromElevation, openingNormal, planScaleFromElevation, readElevationViews, styleFor, windowUnits, type ElevationView } from '../src/parser/elevationWindows';
 import type { PageVectors, RawSegment, RawText } from '../src/parser/pdfExtract';
-import type { Floor, Opening, Vec2, Wall } from '../src/core/types';
+import type { Floor, Opening, Room, Vec2, Wall } from '../src/core/types';
 
 const seg = (ax: number, ay: number, bx: number, by: number, width = 0.36, color = '#000000'): RawSegment => ({ a: { x: ax, y: ay }, b: { x: bx, y: by }, width, dashed: false, source: 'stroke', color });
 const box = (x0: number, y0: number, x1: number, y1: number, width = 0.36): RawSegment[] => [seg(x0, y0, x1, y0, width), seg(x1, y0, x1, y1, width), seg(x1, y1, x0, y1, width), seg(x0, y1, x0, y0, width)];
@@ -209,7 +209,7 @@ describe('立面図の図と図の境', () => {
    * 1 段に、幅の広い南面（x 150..660 = 18.0m）と狭い東面（x 720..1000 = 9.9m）。見出しは 355 と 900 にあり、
    * その中間（627.5）は南面の中（右端の壁 660 より左）。図と図の間の空き（670..710）で切れば、どちらの外形も正しく読める
    */
-  const page = (): PageVectors => {
+  const page = (long = false): PageVectors => {
     const one = (x0: number, x1: number): RawSegment[] => [
       seg(x0 - 10, 331, x1 - 60, 331), seg(x1 - 60, 331, x1 + 10, 331), // GL（壁の所で切れた 2 本）
       seg(x0, 331, x0, 150), seg(x1, 331, x1, 150), seg((x0 + x1) / 2, 331, (x0 + x1) / 2, 150), // 壁
@@ -221,14 +221,14 @@ describe('立面図の図と図の境', () => {
       pageIndex: 0,
       width: 1191,
       height: 842,
-      segments: [...one(150, 660), ...one(720, 1000)],
+      segments: [...one(150, 660), ...one(720, 1000), ...(long ? [seg(100, 331, 700, 331), seg(690, 331, 1010, 331)] : [])],
       curves: [],
       fills: [],
       texts: [txt('南側立面図', 355, 372, 11.3, 60), txt('東側立面図', 900, 372, 11.3, 60), txt('GL', 97, 328, 6, 10)],
     };
   };
-  const widths = () => {
-    const views = readElevationViews([page()], 35.28, null);
+  const widths = (long = false) => {
+    const views = readElevationViews([page(long)], 35.28, null);
     return { s: views.find((v) => v.facing === 'S')?.width ?? 0, e: views.find((v) => v.facing === 'E')?.width ?? 0 };
   };
 
@@ -248,5 +248,59 @@ describe('立面図の図と図の境', () => {
     } finally {
       delete g.__NO_ELEV_GAP_SPLIT;
     }
+  });
+
+  it('隣り合う図の GL の線が途中まで重なっていても、GL を数えずに図と図の間の空きで切る', () => {
+    const w = widths(true);
+    expect(Math.abs(w.s - 510 * 35.28)).toBeLessThan(40);
+    expect(Math.abs(w.e - 280 * 35.28)).toBeLessThan(40);
+    const g = globalThis as { __NO_ELEV_GAP_RETRY?: boolean };
+    g.__NO_ELEV_GAP_RETRY = true;
+    try {
+      expect(widths(true).e).toBeGreaterThan(280 * 35.28 + 1800);
+    } finally {
+      delete g.__NO_ELEV_GAP_RETRY;
+    }
+  });
+});
+
+describe('開口の外向き（バルコニーの奥の窓）', () => {
+  const sq = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
+  const room = (id: string, type: Room['type'], polygon: Vec2[]) => ({ id, name: id, type, polygon, area: 1, labelPos: polygon[0] }) as Room;
+  /** 南に奥行 1,820 のバルコニー。間の壁（y=5460）は外壁の印が無い */
+  const floor = (outside: Room['type']): Floor => {
+    const f = boxFloor(2, 3400, []);
+    f.rooms = [room('l', 'ldk', sq(0, 0, 9100, 5460)), room('b', outside, sq(0, 5460, 9100, 7280))];
+    f.walls.push({ id: 'mid', a: { x: 0, y: 5460 }, b: { x: 9100, y: 5460 }, thickness: 120, exterior: false });
+    f.openings = [{ id: 'k', wallId: 'mid', kind: 'window', t0: 2000, t1: 3690, sill: 0, height: 2000, windowStyle: 'hakidashi' }];
+    return f;
+  };
+  const of = (f: Floor) => openingNormal(f, f.walls[4], f.openings[0]);
+  it('室内とバルコニーの間の壁の窓は、バルコニーの側を向いた奥の窓', () => {
+    expect(of(floor('balcony'))).toMatchObject({ behind: true, to: 'balcony', n: { y: 1 } });
+  });
+  it('部屋どうしの間の窓・室内窓は立面の面にしない', () => {
+    expect(of(floor('bedroom'))).toBeNull();
+    const f = floor('balcony');
+    f.openings[0].interior = true;
+    expect(of(f)).toBeNull();
+  });
+  it('バルコニーとの境の引戸は掃き出し窓にする。部屋・車庫との境の引戸はそのまま', () => {
+    const kindOf = (outside: Room['type']) => {
+      const f = floor(outside);
+      Object.assign(f.openings[0], { kind: 'sliding', windowStyle: undefined });
+      glazeBalconySlides(f, f.walls, f.openings);
+      return f.openings[0].kind;
+    };
+    expect([kindOf('balcony'), kindOf('bedroom'), kindOf('garage')]).toEqual(['window', 'sliding', 'sliding']);
+  });
+  it('立面図の窓の高さを奥の窓にも当てる。手すりで隠れた下端は使わない', () => {
+    const f = floor('balcony');
+    const w = (z0: number) => view('S', [{ x0: 2000, x1: 3690, z0, z1: 5600 }]);
+    applyElevationWindows([f], [w(3400)], 0);
+    expect(f.openings[0]).toMatchObject({ sill: 0, height: 2200, heightFrom: 'elevation' });
+    const g = floor('balcony');
+    applyElevationWindows([g], [w(4500)], 0);
+    expect(g.openings[0]).toMatchObject({ sill: 0, height: 2200 });
   });
 });

@@ -122,10 +122,11 @@ export interface Opening {
    */
   service?: boolean;
   /**
-   * 腰高・高さの出どころ: 立面図の窓の線から読んだ／設計の 3D データで測った／造作から決めた（カウンター席の前の窓は、カウンターの天端から立ち上がる横長の窓）。
+   * 腰高・高さの出どころ: 立面図の窓の線から読んだ／設計の 3D データで測った／造作から決めた（カウンター席の前の窓は、カウンターの天端から立ち上がる横長の窓）／
+   * note = 平面図の窓の札（天井付・床付・FL+ と 5 桁の呼称）から読んだ。
    * 図面どおり・造作どおりの高さなので、仕様の「サッシ上端＝天井」でそろえ直さない
    */
-  heightFrom?: 'elevation' | '3d' | 'joinery';
+  heightFrom?: 'elevation' | '3d' | 'joinery' | 'note';
   /**
    * 図面の窓の記号から読んだ開き方: awning = すべり出し（外に三角の記号。人は出入りしない）／fix = FIX（ガラスの線が端から端まで）／slide = 引違い。
    * 高さは平面図に無いが、設計の意図は記号に出る: すべり出しは高い位置の横長、居間・畳コーナーの FIX は床に近い高さからの大きな窓
@@ -409,8 +410,8 @@ export interface ExteriorFence {
 
 /** 図面の高さの書き込み 1 つ */
 export interface HeightNote {
-  /** ceiling = 部屋の天井高／lowCeiling = 天井が低い（高さか範囲が決まらない）／level = 床の高さ／step = 段差の印（UP・DN）／skip = スキップフロア／story = 階高／floor1 = 1 階の床／footing = 基礎を上げる／riser = 蹴上をそろえる／mid = 途中の高さの床があるようだが、段のつながりが読めない */
-  kind: 'ceiling' | 'lowCeiling' | 'level' | 'step' | 'skip' | 'story' | 'floor1' | 'footing' | 'riser' | 'mid';
+  /** ceiling = 部屋の天井高／lowCeiling = 天井が低い（高さか範囲が決まらない）／level = 床の高さ／step = 段差の印（UP・DN）／skip = スキップフロア／story = 階高／floor1 = 1 階の床／footing = 基礎を上げる／riser = 蹴上をそろえる／mid = 途中の高さの床があるようだが、段のつながりが読めない／storyFit = 階高が図面に無く、書いてある天井高が納まる高さに上げた */
+  kind: 'ceiling' | 'lowCeiling' | 'level' | 'step' | 'skip' | 'story' | 'storyFit' | 'floor1' | 'footing' | 'riser' | 'mid';
   /** applied = 図面の書き込みどおりに 3D へ入れた／ask = 形は変えず、確かめてもらう */
   state: 'applied' | 'ask';
   /** 図面の文字 */

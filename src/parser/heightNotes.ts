@@ -65,6 +65,12 @@ const roomAt = (rooms: Room[], p: Vec2) => rooms.find((r) => r.type !== 'void' &
 const indoor = (r: Room) => r.type !== 'void' && !OUTDOOR_TYPES.includes(r.type);
 const at = (r: Room) => ({ x: r.labelPos.x, y: r.labelPos.y, name: r.name });
 
+/** 壁や天井に付ける物の名前。床の高さの印がこのすぐそばにあれば、その物の取付の高さ */
+const FIXTURE = /ニッチ|スイッチ|コンセント|笠木|手摺|手すり|棚|物干|カウンター|吊戸|腰壁|垂壁|垂れ壁|照明|ブラケット|鏡|ミラー|水栓|リモコン|インターホン|エアコン|開口|下端|上端|天端|取付/;
+function ofFixture(t: NoteText, texts: NoteText[]): boolean {
+  return texts.some((q) => q !== t && FIXTURE.test(normNote(q.str)) && Math.abs(q.y - t.y) <= Math.max(t.size, q.size) * 1.8 && Math.abs(q.x - t.x) <= Math.max(t.size, q.size) * 6);
+}
+
 /** 窓・戸のそばの文字か（壁に沿って開口の幅＋350、壁から 900 以内。assemble の窓の注記と同じ見方） */
 function nearOpening(p: Vec2, walls: Wall[], openings: Opening[]): boolean {
   return openings.some((o) => {
@@ -160,6 +166,9 @@ export function readFloorHeightNotes(f: { rooms: Room[]; walls: Wall[]; openings
   const marks = texts
     .map((t) => ({ t, m: parseLevelMark(t.str), r: roomAt(rooms, t) }))
     .filter((x): x is { t: NoteText; m: LevelMark; r: Room } => !!x.m && !!x.r && !used.has(x.t))
+    // 物の取付の高さ（「スイッチニッチ／FL+1300」「笠木／FL+1100」のように、物の名前のすぐ下・横に書いた値）は床の高さではない。
+    // LDK の床が 1.3m 持ち上がり、窓も床の下になっていた。切り替え: globalThis.__NO_FIXTURE_LEVEL
+    .filter((x) => (globalThis as { __NO_FIXTURE_LEVEL?: boolean }).__NO_FIXTURE_LEVEL || x.m.strength !== 'fl' || RAISED_NAME.test(normNote(x.r.name)) || !ofFixture(x.t, texts))
     .filter((x) => !nearOpening(x.t, f.walls, f.openings) || x.m.value === 0);
   // 「+150」だけの印は、同じ図に ±0 か FL の印があるとき（床の高さを書き分けた図）か、段差のある名前の部屋のときだけ床の高さ
   const levelled = marks.some((x) => x.m.strength === 'fl' || (x.m.strength === 'bare' && x.m.value === 0));
@@ -244,6 +253,69 @@ export function readHouseHeightNotes(strs: string[]): HouseHeightNotes {
     if (/蹴上/.test(s) && /そろえ|揃え|合わせ|同じ/.test(s)) out.riser ??= { text: normNote(raw) };
   }
   return out;
+}
+
+/**
+ * 階段の表（「1F〜2F・踏面・蹴上」の見出しと、その下の数字）から階高を読む。
+ * 階段の昇る高さ = 階高。昇る高さ ÷ 蹴上 が段数（8〜20 の整数）になるときだけ採る（列の読み違い・別の表を除く）。
+ * globalThis.__NO_STAIR_TABLE = true で読まない
+ */
+export function storyFromStairTable(texts: { str: string; cx: number; cy: number; size: number }[], out: HouseHeightNotes): void {
+  if (off() || (globalThis as { __NO_STAIR_TABLE?: boolean }).__NO_STAIR_TABLE) return;
+  const ts = texts.map((t) => ({ ...t, s: normNote(t.str).replace(/\s+/g, '') }));
+  const below = (h: (typeof ts)[number]) =>
+    ts
+      .filter((t) => /^\d+(?:\.\d+)?$/.test(t.s) && t.cy > h.cy + h.size * 0.5 && t.cy < h.cy + h.size * 4 && Math.abs(t.cx - h.cx) < h.size * 2.5)
+      .sort((a, b) => a.cy - b.cy)[0];
+  for (const h of ts) {
+    const m = /^([1-3])(?:F|階)[~〜～-]([2-4])(?:F|階)$/i.exec(h.s);
+    if (!m || Number(m[2]) !== Number(m[1]) + 1 || out.story.has(Number(m[1]))) continue;
+    const rise = below(h);
+    const head = ts.filter((t) => /^蹴上げ?$/.test(t.s) && Math.abs(t.cy - h.cy) < h.size).sort((a, b) => Math.abs(a.cx - h.cx) - Math.abs(b.cx - h.cx))[0];
+    const riser = head && below(head);
+    if (!rise || !riser) continue;
+    const [v, r] = [Number(rise.s), Number(riser.s)];
+    const steps = Math.round(v / r);
+    if (v < 2000 || v > 4500 || r < 130 || r > 230 || steps < 8 || steps > 20 || Math.abs(v - steps * r) > steps * 0.06 + 1) continue;
+    out.story.set(Number(m[1]), { value: Math.round(v), text: `階段の表 ${h.s} ${v.toLocaleString('ja-JP')}（蹴上 ${r}）` });
+  }
+}
+
+/** 天井の上に要る、床組み・屋根の厚みの目安（mm） */
+const OVER_CEILING = 300;
+/**
+ * 階高が図面に無い階（標準の 2,900 のまま）で、その高さに納まらない天井高が書いてあるとき、階高を「天井高 + 300」まで上げる。
+ * 天井高は図面の文字・階高は仮の値なので、食い違ったら図面の文字を生かす（仮の階高のままだと、間仕切りが屋根の上に出る）。
+ * 上が吹抜・上の階の載らない部屋（高天井）は、この階の階高では決まらないので数えない（平屋・最上階は屋根を受けるので数える）。
+ * 上げた階高は推定なので、要確認に出す。globalThis.__NO_STORY_FIT = true で元の動き
+ */
+export function fitGuessedStories(floors: Floor[], drawn: (level: number) => boolean): string[] {
+  if (off() || (globalThis as { __NO_STORY_FIT?: boolean }).__NO_STORY_FIT) return [];
+  const ups = floors.filter((f) => f.level >= 1).sort((a, b) => a.level - b.level);
+  const words: string[] = [];
+  ups.forEach((f, i) => {
+    if (drawn(f.level)) return;
+    const up = ups[i + 1];
+    let high: Room | null = null;
+    for (const r of f.rooms) {
+      if (!r.ceilingHeight || (up && r.type === 'void') || OUTDOOR_TYPES.includes(r.type)) continue;
+      if (up) {
+        const over = up.rooms.find((q) => pointInPolygon(r.labelPos, q.polygon));
+        if (!over || over.type === 'void' || r.ceilingHeight > 3600) continue;
+      }
+      if (!high || r.ceilingHeight > high.ceilingHeight!) high = r;
+    }
+    if (!high) return;
+    const need = Math.ceil((high.ceilingHeight! + OVER_CEILING) / 10) * 10;
+    if (need <= f.height || (!up && need > 6000)) return;
+    const was = f.height;
+    f.height = need;
+    const p = { x: high.labelPos.x, y: high.labelPos.y };
+    f.heightNotes = [...(f.heightNotes ?? []), { kind: 'storyFit', state: 'ask', house: true, text: `${high.name} CH ${high.ceilingHeight}`, ...p, value: need, was, rooms: [{ ...p, name: high.name }] }];
+    words.push(`${f.level}階の階高は図面に無いので推定です。標準の ${was.toLocaleString()} では「${high.name}」の天井高 ${high.ceilingHeight!.toLocaleString()} が納まらないため、${need.toLocaleString()} にしました（要確認）`);
+  });
+  if (words.length) for (let i = 1; i < ups.length; i++) ups[i].elevation = ups[i - 1].elevation + ups[i - 1].height;
+  return words;
 }
 
 /**

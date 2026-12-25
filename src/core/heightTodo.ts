@@ -118,6 +118,14 @@ export function heightTodos(model: BuildingModel): HeightTodo[] {
               }
             : {}),
         });
+      } else if (h.kind === 'storyFit') {
+        // 階高を直した・立面図を足した・部屋の天井高を下げたら出さない
+        if (h.value == null || f.height !== h.value || fromElevation) continue;
+        out.push({
+          ...base,
+          title: `${floorName(f.level)}の階高 ${n(h.value)} mm は推定です`,
+          detail: `階高は図面に書かれていません。標準の ${n(h.was ?? 2900)} mm では、図面の天井高（${h.text}）が納まらないので、天井高 ＋ 300 mm にしています。建物の高さが変わるので、立面図・矩計図の寸法で確かめてください（「方位・高さ」で直せます）`,
+        });
       } else if (h.kind === 'floor1' || h.kind === 'footing') {
         if (h.was != null && f.elevation !== h.was) continue;
         if (h.kind === 'footing' && fromElevation) continue;

@@ -198,7 +198,34 @@ export function wallTopOf(model: BuildingModel, f: Floor, opts?: { topWallHeight
   const idx = model.floors.indexOf(f);
   const next = model.floors[idx + 1];
   if (next) return next.elevation;
-  return f.elevation + (opts?.topWallHeight ?? 2750);
+  return f.elevation + (opts?.topWallHeight ?? Math.max(2750, readHeadMm(f) + 150, highCeilingMm(f) + 150));
+}
+
+/**
+ * 最上階の部屋の天井高のうち、いちばん高いもの（階高まで。屋外は数えない）。外壁の上端がこれに届かないと、
+ * 間仕切りと天井が屋根の上に突き出る（天井高 3,200 の吹抜の間仕切りが、2,750 の軒の上に出ていた）。globalThis.__NO_CEILING_WALL_TOP = true で元の動き
+ */
+function highCeilingMm(f: Floor): number {
+  if ((globalThis as { __NO_CEILING_WALL_TOP?: boolean }).__NO_CEILING_WALL_TOP) return 0;
+  return Math.max(0, ...f.rooms.filter((r) => r.ceilingHeight && !outdoorRoom(r)).map((r) => Math.min(r.ceilingHeight!, f.height)));
+}
+
+/**
+ * 図面から読めた窓の上端が、その階の壁の上端より上にあるとき、3D の窓を壁の中（上端から 60mm 下）で止める。
+ * 壁の穴は壁の上端で切れるのに、枠とガラスが下屋の屋根を突き抜けていた。モデルの高さは変えない（parser/sashTags の headsAboveStorey が知らせる）
+ */
+function clipHead(o: Opening, wallTopMm: number): Opening {
+  if (o.kind !== 'window' || (o.heightFrom !== 'note' && o.heightFrom !== 'elevation') || o.sill + o.height <= wallTopMm) return o;
+  return { ...o, height: Math.max(100, wallTopMm - 60 - o.sill) };
+}
+
+/**
+ * 最上階で、図面から読めた外壁の窓の上端の、いちばん高い所（床から）。壁の上端（既定 2,750）がこれに届かないと、
+ * 「FL+3,030」のような高窓が屋根に隠れて細い線になる。推定の高さの窓では上げない。切り替え: globalThis.__NO_HEAD_WALL_TOP
+ */
+function readHeadMm(f: Floor): number {
+  if ((globalThis as { __NO_HEAD_WALL_TOP?: boolean }).__NO_HEAD_WALL_TOP) return 0;
+  return Math.max(0, ...f.openings.filter((o) => o.kind === 'window' && !o.interior && (o.heightFrom === 'note' || o.heightFrom === 'elevation') && f.walls.some((w) => w.id === o.wallId && w.exterior)).map((o) => o.sill + o.height));
 }
 
 function roomAt(f: Floor, x: number, y: number): Room | null {
@@ -618,6 +645,21 @@ export function alignUpperWalls(model: BuildingModel): BuildingModel {
 
 /** 部屋ごとの天井高 (mm)。無ければ階の天井高 */
 export const roomCeilingMm = (f: Floor, r: Room): number => r.ceilingHeight ?? f.ceilingHeight;
+/** 3D に立てている家の、階のすぐ上の階（builtCeilingMm が見る） */
+const upperFloorOf = new WeakMap<Floor, Floor | null>();
+/**
+ * 3D に張れる天井の高さ (mm): 図面の天井高が階高より高い部屋（吹抜・高天井）は、上に部屋が載る所では階の天井高、
+ * 屋根の下では軒の高さまで。そのまま立てると、間仕切りが上の階の部屋の中や屋根の上に出る。
+ * globalThis.__NO_CEILING_CAP = true で元の動き
+ */
+function builtCeilingMm(f: Floor, r: Room, p: Vec2): number {
+  const c = roomCeilingMm(f, r);
+  if (c <= f.height - 100 || !upperFloorOf.has(f) || (globalThis as { __NO_CEILING_CAP?: boolean }).__NO_CEILING_CAP) return c;
+  const up = upperFloorOf.get(f);
+  const over = up?.rooms.find((q) => pointInPolygon(p, q.polygon));
+  if (over?.type === 'void') return Math.min(c, f.height + up!.ceilingHeight);
+  return over ? Math.min(f.ceilingHeight, c) : Math.min(c, f.height);
+}
 /** 内壁の高さ (mm): 壁の両側の部屋の天井高の高い方（部屋が無ければ階の天井高） */
 export function wallCeilingMm(f: Floor, w: Wall): number {
   const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
@@ -637,7 +679,7 @@ export function wallCeilingMm(f: Floor, w: Wall): number {
     for (const sg of [1, -1]) {
       const p = { x: mx + nx * sg * (w.thickness / 2 + 100), y: my + ny * sg * (w.thickness / 2 + 100) };
       const r = f.rooms.find((q) => pointInPolygon(p, q.polygon));
-      if (r && (r.ceilingHeight || !old)) best = Math.max(best, roomCeilingMm(f, r));
+      if (r && (r.ceilingHeight || !old)) best = Math.max(best, builtCeilingMm(f, r, p));
     }
   }
   return best || f.ceilingHeight;
@@ -703,6 +745,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
   const input = model;
   model = modelForBuild(model);
   underStairWallTop = underStairWallTops(model);
+  model.floors.forEach((f, i) => upperFloorOf.set(f, model.floors[i + 1] ?? null));
   const mb = new MeshBuilder();
   const meta: BuildingMeta = { bbox: new THREE.Box3(), rooms: [], wallTop: [], outlines: [], topY: 0, doorLeaves: [], doors: [], sashes: [], downlights: [] };
   const ext = opts.exterior;
@@ -752,7 +795,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       // 仕様に合わせて開口の高さを調整（フルハイトドア・サッシ上端＝天井）
       const ops0 = f.openings
         .filter((o) => o.wallId === w0.id)
-        .map((o) => ({ ...o, ...effectiveOpening(o, f.ceilingHeight, spec) }))
+        .map((o) => clipHead({ ...o, ...effectiveOpening(o, f.ceilingHeight, spec) }, top * 1000 - f.elevation))
         .sort((a, b) => a.t0 - b.t0);
       pieces.push(
         ...splitAtVoid(f, w0, ops0)
@@ -885,7 +928,17 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
         continue;
       }
       // LDK の天井は別の素材にできる（コーディネートの「天井」で板張りを選ぶと LDK だけに張る）
-      emitFlat(mb, MAIN_CEILING_ROOMS.has(r.type) ? 'int.ceilingMain' : PRIVATE_ROOMS.has(r.type) ? PRIVATE_CEILING_KEY : 'int.ceiling', r.polygon, ceilVoids, fl + roomCeilingMm(f, r) * MM, false, ceilExact);
+      const ceilKey = MAIN_CEILING_ROOMS.has(r.type) ? 'int.ceilingMain' : PRIVATE_ROOMS.has(r.type) ? PRIVATE_CEILING_KEY : 'int.ceiling';
+      const ceilMm = roomCeilingMm(f, r);
+      if (upper && ceilMm > f.height - 100 && !(globalThis as { __NO_CEILING_CAP?: boolean }).__NO_CEILING_CAP) {
+        // 階高より高い天井（吹抜の LDK など）: 上の階の部屋が載る所はこの階の天井高、吹抜の上だけを図面の高さに
+        const over = polygonToRects(upper.rooms.filter((q) => q.type !== 'void').map((q) => q.polygon));
+        const bb = bboxOf(r.polygon);
+        emitFlat(mb, ceilKey, r.polygon, [...ceilVoids, ...rectsMinus([bb], over)], fl + f.ceilingHeight * MM, false);
+        emitFlat(mb, ceilKey, r.polygon, over, fl + Math.min(ceilMm, f.height + upper.ceilingHeight) * MM, false);
+        continue;
+      }
+      emitFlat(mb, ceilKey, r.polygon, ceilVoids, fl + (upper ? ceilMm : Math.min(ceilMm, Math.max(f.height - 20, f.ceilingHeight))) * MM, false, ceilExact);
     }
     // ---- 天井の設備（ダウンライト・間接照明） ----
     buildCeilingDetails(mb, f, fl, spec, ceilVoids, meta.downlights);
@@ -2510,6 +2563,15 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
     buildArcChord(mb, w, A, B, t, bottom, wallTop, kPlus, kMinus, topKey, firstCap, w.joinedB ? null : endKey);
     return;
   }
+  // 上下 2 段の窓（同じ区間に、高さの重ならない窓が 2 つ）: 下の窓で壁を切り、上の窓の分は、その上の壁にもう 1 つ穴を開ける
+  const upperOf = new Map<Opening, Opening[]>();
+  ops = ops.filter((o) => {
+    const low = ops.find((q) => q !== o && Math.abs(q.t0 - o.t0) < 1 && Math.abs(q.t1 - o.t1) < 1 && q.sill + q.height <= o.sill + 5);
+    if (!low) return true;
+    const base = ops.filter((q) => Math.abs(q.t0 - o.t0) < 1 && Math.abs(q.t1 - o.t1) < 1).sort((p, q) => p.sill - q.sill)[0];
+    upperOf.set(base, [...(upperOf.get(base) ?? []), o].sort((p, q) => p.sill - q.sill));
+    return false;
+  });
   for (let i = 0; i < ops.length; i++) {
     const o = ops[i];
     const s0 = Math.max(0, o.t0 * MM);
@@ -2521,8 +2583,13 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
     // シャッターは土間（GL+40）から立ち上がる（家の床の高さに合わせると、車の乗り入れ口に段差ができる）
     const base = (o.kind === 'shutter' && f.level === 1) || isGarageServiceDoor(f, w, o) ? GARAGE_FLOOR_Y : fl;
     const sill = base + o.sill * MM;
-    const head = Math.min(wallTop, base + (o.sill + o.height) * MM);
+    let head = Math.min(wallTop, base + (o.sill + o.height) * MM);
     if (o.sill > 0) seg(s0, s1, bottom, sill, null, null, true);
+    for (const up of upperOf.get(o) ?? []) {
+      const y = Math.min(wallTop, base + up.sill * MM);
+      if (y > head + 0.005) seg(s0, s1, head, y, null, null, true);
+      head = Math.min(wallTop, base + (up.sill + up.height) * MM);
+    }
     if (head < wallTop - 0.005) seg(s0, s1, head, wallTop, null, null, true);
     if (!oldSeams) {
       const y0 = o.sill > 0 ? Math.max(bottom, sill) : bottom;

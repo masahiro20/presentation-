@@ -27,6 +27,8 @@ import { findBalconyRails } from './balconyRails';
 import { doorlessInferredPorches, findBalconyGaps, looksLikeTreeCourt, markCourtWallsContinuingUp, refineBalconyEdges } from './outdoorZones';
 import { matchStairs, overhangArea, stairIoU, wallFitRatio } from '../core/floorAlign';
 import { readSashMark, type SashMark } from './windowMarks';
+import { glazeBalconySlides } from './elevationWindows';
+import { applySashTags } from './sashTags';
 import { markWindowEvidence, settleWindowHeights } from './windowHeights';
 import { isWoodFillColor, joineryRectOf, readJoineryFills, type JoineryFill } from './joineryFills';
 import { readWallTvs } from './wallTv';
@@ -49,6 +51,7 @@ import { floorName, groundFloorOf, settleBasement } from '../core/basement';
 import { cornerSquares, detectStairs, isStairFlightFill, stairEntryFromArrow,
   stairSideOf, stairMarkDist, stairMarkReach, STAIR_MARK_RANGE, cornerFlight, splitWalledStairs, wrapShape } from './stairs';
 import { inferNamelessRoom, doorSwingFor, isCirculation, mustSeparate, ROOM_KNOWLEDGE } from './roomKnowledge';
+import { traceScanOutline } from './scanOutline';
 import { guessScanRooms, roomPaint, type ScanColor } from './scanColors';
 import { splitEntranceFloor } from './entranceFloor';
 import { detectSite, translateSite, nearestSide, SIDES, keepOwnSiteMarks } from './site';
@@ -3898,6 +3901,11 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     freeSwingDoors(outWalls, openings, plan.arcs);
     panelRunSliding(outWalls, openings, plan.segs);
   }
+  glazeBalconySlides({ level, rooms } as Floor, outWalls, openings);
+  // 窓の札（天井付・床付・FL+ と 5 桁の呼称）で、設計士が決めた窓の高さを入れる（parser/sashTags.ts）
+  const sashTags = applySashTags({ level, walls: outWalls, openings, rooms }, [...plan.texts, ...plan.siteTexts]);
+  warnings.push(...sashTags.notes);
+  for (const [i, inf] of winInfo) if (openings[i]?.heightFrom === 'note') inf.drawn = true;
   applyWindowVocabulary(openings, winInfo);
   // 図面に高さの根拠（サッシ記号・FL の注記・通り口の印）がある窓は、あとの決め直し（windowHeights.ts）で変えない
   for (const [i, inf] of winInfo) if (inf.drawn && openings[i]) markWindowEvidence(openings[i]);
@@ -3905,7 +3913,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   if (gapWalls.size)
     walls.forEach((w, wi) => {
       if (!gapWalls.has(w)) return;
-      for (const o of openings) if (o.wallId === outWalls[wi].id && o.kind === 'window') Object.assign(o, { sill: 0, height: 2000, windowStyle: 'hakidashi' as WindowStyle });
+      for (const o of openings) if (o.wallId === outWalls[wi].id && o.kind === 'window' && !o.heightFrom) Object.assign(o, { sill: 0, height: 2000, windowStyle: 'hakidashi' as WindowStyle });
     });
   // 玄関ドアは 1 つ: 残りの外壁の開き戸は勝手口（ガレージの通用口を含む）、塀・袖壁の戸は開口にする
   if (level === 1) chooseEntrance({ walls: outWalls, openings, rooms, outline });
@@ -5941,6 +5949,13 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
         const w2all = makeWalls(det2);
         joinWalls(w2all);
         const w2 = (globalThis as { __NO_SCAN_DEBRIS?: boolean }).__NO_SCAN_DEBRIS ? w2all : dropScanDebris(w2all);
+        // 途切れた外壁を、図面の線の続く所だけつなぐ（外周が開くと、床も屋根も無い板だけの家が立つ。scanOutline.ts）
+        const outer = traceScanOutline(w2, page.rasterMask, collinearGaps(w2, 6500, 90));
+        if (outer.length) {
+          w2.push(...outer);
+          joinWalls(w2);
+          (globalThis as { __scanTrace?: string[] }).__scanTrace?.push(...outer.map((w) => `外周 ${Math.round(w.a.x)},${Math.round(w.a.y)}-${Math.round(w.b.x)},${Math.round(w.b.y)} 窓 ${w.openings.map((q) => Math.round(q.t1 - q.t0)).join('/') || '-'}`));
+        }
         const g2 = clusterPlans(w2, pageExt, 1200, 600);
         if (g2.length) {
           ww = w2;
@@ -8411,7 +8426,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
         .map((c) => ({ poly: c.poly, bb: bboxOf(c.poly) }))
         .filter((c) => c.bb.maxX - c.bb.minX > 2000 && c.bb.maxY - c.bb.minY > 2000 && c.bb.minX < box.maxX && c.bb.maxX > box.minX && c.bb.minY < box.maxY && c.bb.maxY > box.minY)
         .map((c) => c.poly.map((q) => ({ x: q.x + shift.x, y: q.y + shift.y })));
-      return { floor: f, texts: p.texts, sheet: { page: p.pageIndex, bbox: box, shift }, fills };
+      return { floor: f, texts: p.texts, around: p.siteTexts, sheet: { page: p.pageIndex, bbox: box, shift }, fills };
     };
     // 壁の重なりで最初に置いた位置からの、すぐ下の階に対する動き（ここまでの検算の分も含む）
     const movedSinceFirst = (i: number): Vec2 => {

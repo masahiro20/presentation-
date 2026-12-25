@@ -103,7 +103,10 @@ export function guessScanRooms(rooms: { area: number; polygon: Vec2[]; paint?: R
   const doma = rooms.map((r, i) => i).filter((i) => !out[i] && rooms[i].paint && rooms[i].paint!.n >= 12 && rooms[i].paint!.gray >= 0.5 && tatami(i) >= 1.5 && tatami(i) <= 12);
   doma.sort((a, b) => rooms[b].area - rooms[a].area);
   doma.forEach((i, k) => (out[i] = k === 0 ? { name: '玄関', type: 'entrance' } : { name: '土間', type: 'porch' }));
-  const ldkCand = rooms.map((_, i) => i).filter((i) => !out[i] && tatami(i) >= 13 && (!colored || isWood(i)));
+  const wide = rooms.map((_, i) => i).filter((i) => !out[i] && tatami(i) >= 13);
+  let ldkCand = wide.filter((i) => !colored || isWood(i));
+  // 淡い色・家具の塗りで床の色が読めない図面: 広い部屋があるのに木の色の部屋が 1 つも無ければ、広さだけで決める
+  if (!ldkCand.length && !(globalThis as { __NO_SCAN_OUTLINE?: boolean }).__NO_SCAN_OUTLINE) ldkCand = wide.filter((i) => rooms[i].paint!.gray < 0.5);
   ldkCand.sort((a, b) => rooms[b].area - rooms[a].area);
   if (ldkCand.length) out[ldkCand[0]] = { name: 'LDK', type: 'ldk' };
   if (colored)

@@ -9,11 +9,12 @@ import { areaCountOf } from '../core/floorArea';
 import { compareReadings, readingStats } from './readingGate';
 import { guessedOf } from './readingScore';
 import { legacyOverhangPosts, overhangNotes, planOverhangPosts } from '../core/posts';
+import { oneScanLdk, scanEntrance } from './scanOutline';
 import { repairEnvelope, mergeStackedWalls } from './envelope';
 import { closeWallCorners } from '../core/wallCorners';
 import { clearStairWalls } from './stairWalls';
 import { settleThinWalls, thinWallNotes } from './thinLines';
-import { applyHouseHeightNotes, readHouseHeightNotes } from './heightNotes';
+import { applyHouseHeightNotes, fitGuessedStories, readHouseHeightNotes, storyFromStairTable } from './heightNotes';
 import { readElevationHeights, applyElevationHeights, type ElevationHeights } from './elevationText';
 import { readElevationViews, applyElevationWindows, floorShiftsFromElevation, planScaleFromElevation, type ElevationView } from './elevationWindows';
 import { applyRoofHints, describeRoofHints, roofHintsFromElevation } from './elevationRoof';
@@ -26,6 +27,7 @@ import type { BuildingModel, RoofPatch } from '../core/types';
 import { basementWords, floorName, hasBasement, isBasementLevel, settleBasement } from '../core/basement';
 import { extractPageVectors, type PageVectors, type PdfPageLike } from './pdfExtract';
 import { detectScale, PT_TO_MM, STANDARD } from './scale';
+import { headsAboveStorey } from './sashTags';
 import { byFileName, joinPages, pageScaleRatios, pageWorth, thinPages, uprightPage } from './pageFrame';
 import { floorSheetNotes, roomTextCount } from './floorSheets';
 import { assembleModel, pageToMm, moduleScaleFromWalls, dominantTilt, rotatePageMm, type PageMm } from './assemble';
@@ -438,11 +440,18 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   }
   // 平面図のページの高さの書き込み（「1階階高 3,000」「1FL=GL+600」「基礎を 200 上げる」「蹴上をそろえる」）
   {
-    const words = applyHouseHeightNotes(res.floors, readHouseHeightNotes(pages.filter((p) => Object.values(res.floorPages).includes(p.pageIndex)).flatMap((p) => p.texts.map((t) => t.str))), !!elev);
+    const planPages = pages.filter((p) => Object.values(res.floorPages).includes(p.pageIndex));
+    const house = readHouseHeightNotes(planPages.flatMap((p) => p.texts.map((t) => t.str)));
+    for (const p of planPages) storyFromStairTable(p.texts, house);
+    const words = applyHouseHeightNotes(res.floors, house, !!elev);
     if (words.length) {
       settleBasement(res);
       warnings.push(`図面の書き込みから高さを読みました（${words.join('・')}）`);
     }
+    // 階高が図面に無い階: 書いてある天井高が納まる高さにする（間仕切りが屋根の上に出ないように）
+    const fit = fitGuessedStories(res.floors, (lv) => !!elev?.storyHeights[lv - 1] || house.story.has(lv) || (!!house.storyAny && !elev));
+    if (fit.length) settleBasement(res);
+    warnings.push(...fit);
   }
   // 地下と 1 階の図に同じ斜めの階段があれば、それで重ねる（parser/tiltedStairs.ts）
   {
@@ -492,6 +501,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
     views = [];
   }
 
+  if (scanned) oneScanLdk(res.floors);
   // 外皮の後処理: 一部だけ外に面する内壁を分け、外形に沿って壁の無い区間を外壁で補う（3D で家に穴が開かないように）
   for (const f of res.floors) {
     const stacked = mergeStackedWalls(f);
@@ -503,6 +513,13 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
     if (!(globalThis as { __NO_THIN_LINES?: boolean }).__NO_THIN_LINES) warnings.push(...thinWallNotes(f.level, settleThinWalls(f)));
     const r = repairEnvelope(f);
     if (r.added) warnings.push(`${f.level}階: 外形に沿って壁が読めなかった ${r.added} か所（計 ${(r.addedLen / 1000).toFixed(1)} m）に外壁を補いました${r.glazed ? `（うち LDK の ${r.glazed} か所は掃き出し窓）` : ''}。修正画面で確認してください`);
+  }
+
+  // 画像の図面: 玄関ドアが 1 つも読めない 1 階に、ポーチに面した開口を玄関ドアとして置く（scanOutline.ts）
+  if (scanned) {
+    const f1 = res.floors.find((f) => f.level === 1);
+    const note = f1 && scanEntrance(f1);
+    if (note) warnings.push(note);
   }
 
   // 角・継ぎ目の閉じ直し: 壁の分割・補い・外壁の折りたたみがすべて済んだあとに、直交する壁の取り合いを 1 回閉じ直す
@@ -546,6 +563,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   } catch (e) {
     warnings.push(`立面図の窓を読めませんでした（${(e as Error).message}）`);
   }
+  warnings.push(...headsAboveStorey(res.floors));
   // 立面図の屋根の線から、屋根の塊ごとの掛け方（片流れの高い側・切妻の棟の向き・寄棟・勾配）。
   // 平面図には屋根の形が無く、これまでは外観テイストの掛け方（最上階）と「上の階に接する側が高い片流れ」（下屋）の推定だった
   const roofHolder: { floors: typeof res.floors; roofPatches?: RoofPatch[] } = { floors: res.floors };

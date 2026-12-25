@@ -15,8 +15,10 @@
  * 東側は左が南・右が北、西側は左が北・右が南。図面上の北（上）と真北がずれていても、いちばん近い面に当てる。
  */
 import type { PageVectors, RawSegment, RawText } from './pdfExtract';
-import type { Floor, Opening, Vec2, WindowStyle } from '../core/types';
+import type { Floor, Opening, RoomType, Vec2, WindowStyle } from '../core/types';
 import type { ElevationHeights } from './elevationText';
+import { OUTDOOR_TYPES } from '../core/types';
+import { pointInPolygon } from '../core/geometry';
 
 export type Facing = 'S' | 'N' | 'E' | 'W';
 export const FACING_JA: Record<Facing, string> = { S: '南', N: '北', E: '東', W: '西' };
@@ -136,31 +138,51 @@ function regionsOf(titles: ElevationTitle[], page: { width: number; height: numb
       if (!byGap || !segs?.length || b.cx - a.cx < 20) return mid;
       const y1 = Math.min(a.cy - a.size * 0.7, b.cy - b.size * 0.7);
       // 2 つの見出しの間で、線のある横の範囲を集める（段を通して引かれた横線 = 2 つの図をまたぐ GL の線・枠は、切れ目を埋めてしまうので数えない）
-      const spans: [number, number][] = [];
-      for (const s of segs) {
-        const sy0 = Math.min(s.a.y, s.b.y);
-        const sy1 = Math.max(s.a.y, s.b.y);
-        if (sy1 < above || sy0 > y1) continue;
-        const sx0 = Math.max(a.cx, Math.min(s.a.x, s.b.x));
-        const sx1 = Math.min(b.cx, Math.max(s.a.x, s.b.x));
-        if (sx1 < sx0) continue;
-        if (sy1 - sy0 < 0.25 && sx1 - sx0 >= (b.cx - a.cx) * 0.8) continue;
-        spans.push([sx0, sx1]);
-      }
-      spans.sort((p, q) => p[0] - q[0]);
-      // いちばん広い空き（同じ広さなら見出しの中間に近い方）。4pt に満たなければ図がつながっているので中間で切る
-      let best: [number, number] | null = null;
-      let reach = a.cx;
-      const consider = (g0: number, g1: number) => {
-        if (g1 - g0 < 4) return;
-        if (!best || g1 - g0 > best[1] - best[0] + 0.5 || (Math.abs(g1 - g0 - (best[1] - best[0])) <= 0.5 && Math.abs((g0 + g1) / 2 - mid) < Math.abs((best[0] + best[1]) / 2 - mid))) best = [g0, g1];
+      // 2 つの図の GL の線が途中まで重なっている（どちらも見出しの間の半分ほど）と、空きが 1 つも見つからない。そのときは、同じ高さでつながって
+      // 見出しの間を端から端まで覆う横線だけを数えずに探し直す（軒の線などは数える。外すと建物の中を空きと取り違える）。
+      // 見出しが図の真下に無い図面で、中間で切って隣の図を混ぜて読み、その 2 面の窓が当たらなかった。切り替え: globalThis.__NO_ELEV_GAP_RETRY
+      const flat = segs.filter((s) => Math.abs(s.a.y - s.b.y) < 0.25 && s.a.y >= above && s.a.y <= y1).map((s) => ({ s, y: s.a.y, x0: Math.min(s.a.x, s.b.x), x1: Math.max(s.a.x, s.b.x) }));
+      /** 同じ高さの横線をつなぐと、2 つの見出しの間を端から端まで覆う線（2 つの図の GL） */
+      const overlapped = () => {
+        const out = new Set<RawSegment>();
+        for (const y of new Set(flat.filter((h) => h.x1 - h.x0 >= 40).map((h) => Math.round(h.y * 2) / 2))) {
+          const at = flat.filter((h) => Math.abs(h.y - y) < 0.6).sort((p, q) => p.x0 - q.x0);
+          let reach = a.cx;
+          for (const h of at) if (h.x0 <= reach + 0.5) reach = Math.max(reach, h.x1);
+          if (reach >= b.cx) for (const h of at) out.add(h.s);
+        }
+        return out;
       };
-      for (const [s0, s1] of spans) {
-        if (s0 > reach) consider(reach, s0);
-        reach = Math.max(reach, s1);
-      }
-      if (b.cx > reach) consider(reach, b.cx);
-      return best ? ((best as [number, number])[0] + (best as [number, number])[1]) / 2 : mid;
+      const widest = (skip?: Set<RawSegment>): [number, number] | null => {
+        const spans: [number, number][] = [];
+        for (const s of segs) {
+          const sy0 = Math.min(s.a.y, s.b.y);
+          const sy1 = Math.max(s.a.y, s.b.y);
+          if (sy1 < above || sy0 > y1) continue;
+          const sx0 = Math.max(a.cx, Math.min(s.a.x, s.b.x));
+          const sx1 = Math.min(b.cx, Math.max(s.a.x, s.b.x));
+          if (sx1 < sx0) continue;
+          if (sy1 - sy0 < 0.25 && sx1 - sx0 >= (b.cx - a.cx) * 0.8) continue;
+          if (skip?.has(s)) continue;
+          spans.push([sx0, sx1]);
+        }
+        spans.sort((p, q) => p[0] - q[0]);
+        // いちばん広い空き（同じ広さなら見出しの中間に近い方）。4pt に満たなければ図がつながっているので中間で切る
+        let best: [number, number] | null = null;
+        let reach = a.cx;
+        const consider = (g0: number, g1: number) => {
+          if (g1 - g0 < 4) return;
+          if (!best || g1 - g0 > best[1] - best[0] + 0.5 || (Math.abs(g1 - g0 - (best[1] - best[0])) <= 0.5 && Math.abs((g0 + g1) / 2 - mid) < Math.abs((best[0] + best[1]) / 2 - mid))) best = [g0, g1];
+        };
+        for (const [s0, s1] of spans) {
+          if (s0 > reach) consider(reach, s0);
+          reach = Math.max(reach, s1);
+        }
+        if (b.cx > reach) consider(reach, b.cx);
+        return best;
+      };
+      const best = widest() ?? ((globalThis as { __NO_ELEV_GAP_RETRY?: boolean }).__NO_ELEV_GAP_RETRY ? null : widest(overlapped()));
+      return best ? (best[0] + best[1]) / 2 : mid;
     };
     const cuts = row.map((t, i) => (i + 1 < row.length ? splitX(t, row[i + 1]) : page.width));
     row.forEach((t, i) => {
@@ -600,6 +622,8 @@ interface FacadeWin {
   op: Opening;
   s0: number;
   s1: number;
+  /** バルコニーなどの屋外の区画の奥の壁にある（立面図では、下の方が手すりで隠れて描かれる） */
+  behind?: boolean;
 }
 
 /** 面の外向きの法線（平面図の座標: x 右・y 下）と、その面を外から見たときの右手の向き */
@@ -639,6 +663,47 @@ function wallNormal(w: Floor['walls'][number]): Vec2 | null {
   return { x: (-dy / L) * w.outsideSign, y: (dx / L) * w.outsideSign };
 }
 
+/**
+ * 開口の外向きの法線。外壁はその向き。間仕切り扱いの壁でも、片側が屋外の区画（バルコニー・テラス・ポーチ・中庭）で、もう片側が室内なら、
+ * 立面図に描かれる面（バルコニー越しに見える掃き出し窓・戸）。屋内どうし・屋外どうしは null。
+ */
+export function openingNormal(f: Floor, w: Floor['walls'][number], op: Opening): { n: Vec2; behind: boolean; to?: RoomType } | null {
+  const wn = wallNormal(w);
+  if (wn) return { n: wn, behind: false };
+  if (w.exterior || op.interior) return null;
+  const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+  if (L < 1) return null;
+  const u = { x: (w.b.x - w.a.x) / L, y: (w.b.y - w.a.y) / L };
+  const n = { x: -u.y, y: u.x };
+  const t = (op.t0 + op.t1) / 2;
+  const at = (sg: number) => {
+    const p = { x: w.a.x + u.x * t + n.x * sg * (w.thickness / 2 + 150), y: w.a.y + u.y * t + n.y * sg * (w.thickness / 2 + 150) };
+    return f.rooms.find((r) => r.polygon.length >= 3 && pointInPolygon(p, r.polygon));
+  };
+  const a = at(1);
+  const b = at(-1);
+  if (!a || !b) return null;
+  const oa = OUTDOOR_TYPES.includes(a.type);
+  const ob = OUTDOOR_TYPES.includes(b.type);
+  if (oa === ob) return null;
+  return { n: oa ? n : { x: -n.x, y: -n.y }, behind: true, to: (oa ? a : b).type };
+}
+
+/**
+ * バルコニー・テラス・デッキとの境の「引戸」は、外に出るガラスの掃き出し窓（室内の木の引戸にしない。立面の面にも窓として出る）。
+ * 並んだ窓のうち 1 つだけが引戸になっていた。元に戻す切り替え: globalThis.__NO_BALCONY_SLIDE
+ */
+export function glazeBalconySlides(f: Floor, walls: Floor['walls'], openings: Opening[]): void {
+  if ((globalThis as { __NO_BALCONY_SLIDE?: boolean }).__NO_BALCONY_SLIDE) return;
+  for (const o of openings) {
+    if (o.kind !== 'sliding' || o.interior) continue;
+    const w = walls.find((x) => x.id === o.wallId);
+    const on = w && openingNormal(f, w, o);
+    if (!on?.behind || !on.to || !['balcony', 'terrace', 'deck'].includes(on.to)) continue;
+    Object.assign(o, { kind: 'window', sill: 0, height: Math.max(o.height, 2000), windowStyle: 'hakidashi', sash: 'slide' });
+  }
+}
+
 /** 面の左右の端（外壁の外面の、右手方向の最小・最大） */
 export function facadeExtent(floors: Floor[], r: Vec2): [number, number] {
   let lo = Infinity;
@@ -660,15 +725,16 @@ function facadeWindows(floors: Floor[], axis: number, kinds: Opening['kind'][]):
   const out: FacadeWin[] = [];
   floors.forEach((f, fi) => {
     for (const w of f.walls) {
-      const wn = wallNormal(w);
-      if (!wn || dot(wn, n) < 0.95) continue;
       const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
       const at = (t: number) => dot({ x: w.a.x + ((w.b.x - w.a.x) * t) / L, y: w.a.y + ((w.b.y - w.a.y) * t) / L }, r);
       for (const op of f.openings) {
         if (op.wallId !== w.id || !kinds.includes(op.kind)) continue;
+        const on = openingNormal(f, w, op);
+        // 元に戻す切り替え: globalThis.__NO_BALCONY_FACE（外壁の窓だけを立面図と合わせる）
+        if (!on || dot(on.n, n) < 0.95 || (on.behind && (globalThis as { __NO_BALCONY_FACE?: boolean }).__NO_BALCONY_FACE)) continue;
         const a = at(op.t0);
         const b = at(op.t1);
-        out.push({ fi, floor: f, op, s0: Math.min(a, b), s1: Math.max(a, b) });
+        out.push({ fi, floor: f, op, s0: Math.min(a, b), s1: Math.max(a, b), ...(on.behind ? { behind: true } : {}) });
       }
     }
   });
@@ -963,11 +1029,18 @@ export function applyElevationWindows(floorsIn: Floor[], views: ElevationView[],
     let matchedHere = 0;
     for (const pr of pairs) {
       const f = pr.pw.floor;
-      const sill = Math.max(0, Math.round((pr.z0 - f.elevation) / 10) * 10);
-      const height = Math.round((pr.z1 - pr.z0) / 10) * 10;
+      let sill = Math.max(0, Math.round((pr.z0 - f.elevation) / 10) * 10);
+      let height = Math.round((pr.z1 - pr.z0) / 10) * 10;
+      // バルコニーの奥の窓: 立面図の下端は手すりの天端のことがある。手すりの高さあたりなら、下端は今のまま、上端だけ使う
+      if (pr.pw.behind && sill >= 700 && sill <= 1500 && sill + height - pr.pw.op.sill >= 600 && pr.pw.op.sill < sill) {
+        height += sill - pr.pw.op.sill;
+        sill = pr.pw.op.sill;
+      }
       if (height < 150 || sill > 2600 || sill + height > f.height + 300) continue;
       matchedHere++;
       const op = pr.pw.op;
+      // 平面図の札に設計士が書いた高さは、立面図の線の読み取りより確か（塀の陰・段窓で、立面図の側が別の線を拾うことがある）
+      if (op.heightFrom === 'note') continue;
       const width = op.t1 - op.t0;
       if (Math.abs(op.sill - sill) >= 30 || Math.abs(op.height - height) >= 30) {
         op.sill = sill;
@@ -996,7 +1069,7 @@ export function applyElevationWindows(floorsIn: Floor[], views: ElevationView[],
       const pf = pairs.filter((p) => p.pw.fi === fi);
       if (pf.length < 2 || pf.reduce((s0, p) => s0 + p.iou, 0) / pf.length < 0.6) return;
       for (const pw of facadeWindows(floors, fit.axis, ['window'])) {
-        if (pw.fi !== fi || pairedOps.has(pw.op) || pw.op.heightFrom === 'elevation') continue;
+        if (pw.fi !== fi || pairedOps.has(pw.op) || pw.op.heightFrom === 'elevation' || pw.op.heightFrom === 'note') continue;
         res.unmatched.push({ level: f.level, facing: v.facing, id: pw.op.id, width: Math.round(pw.op.t1 - pw.op.t0) });
       }
     });

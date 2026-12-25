@@ -6,6 +6,7 @@
  */
 import type { Floor, RoofPatch, Stair, Vec2 } from './types';
 import { distPointSegment, insideLoops } from './geometry';
+import { moveCut, moveMidLevel } from './midLevels';
 
 const mv = (p: Vec2, d: Vec2): Vec2 => ({ x: p.x + d.x, y: p.y + d.y });
 
@@ -27,6 +28,7 @@ export function translateFloor(f: Floor, d: Vec2): void {
   for (const r of f.rooms) {
     r.polygon = r.polygon.map((p) => mv(p, d));
     r.labelPos = mv(r.labelPos, d);
+    moveCut(r, d.x, d.y);
   }
   for (const s of f.stairs) {
     s.minX += d.x;
@@ -34,7 +36,7 @@ export function translateFloor(f: Floor, d: Vec2): void {
     s.minY += d.y;
     s.maxY += d.y;
   }
-  for (const m of f.midLevels ?? []) m.polygon = m.polygon.map((p) => mv(p, d));
+  for (const m of f.midLevels ?? []) moveMidLevel(m, (p) => mv(p, d));
   f.outline = f.outline.map((loop) => loop.map((p) => mv(p, d)));
   translateXY(f.posts, d);
   translateXY(f.planItems, d);

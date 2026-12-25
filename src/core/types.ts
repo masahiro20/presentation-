@@ -180,6 +180,8 @@ export interface Room {
   floorFinish?: FloorFinish;
   /** 床の FL からの段差 (mm)。小上がり +300〜400、ダウンリビング −300〜400、中二階 +1,400 など。無ければ 0（玄関の土間は isDomaRoom で −180） */
   floorOffset?: number;
+  /** 壁の無い所で、大きな部屋からこの範囲だけを切り出した区画（スキップフロア）。作り直しのたびに同じ範囲で切り直す */
+  cut?: { minX: number; minY: number; maxX: number; maxY: number };
   /** 吹抜（type 'void'）の落下防止の種類。無ければテイスト（仕様）の既定 */
   voidGuard?: VoidGuard;
   /**
@@ -376,6 +378,31 @@ export interface MidLevel {
   risers?: { below: number; total: number };
   /** この床に向いて開く戸のうち、戸の先の床の高さが図から決まらないもの（上の階の開口の id） */
   askDoors?: string[];
+  /** 人が方眼で入れたスキップフロア（core/skipFloor.ts）。部屋（または部屋から切り出した範囲）の床がこの高さにある。形・名前は部屋に合わせる */
+  hand?: true;
+  /** hand: 部屋がどちらの階の図にあるか（lo = この階、up = 上の階） */
+  in?: 'lo' | 'up';
+  /** hand: 部屋の中の 1 点（部屋の id は作り直しで変わるので、位置で結ぶ） */
+  at?: Vec2;
+  /** hand: 部屋の floorOffset に入れた値。部屋の側で変えられたら、そちらに合わせる */
+  applied?: number;
+  /** hand: 床の下（部屋がこの階の図にあるとき）。open = 床を薄い板にして下をあける。無ければふさぐ */
+  under?: 'open';
+  /** hand: 縁の落下防止。無ければ鉄骨手すり */
+  guard?: 'half' | 'none';
+  /** hand: 上り下りの段。無ければ自動で置く（段なしは空の配列） */
+  steps?: MidStep[];
+}
+
+/** スキップフロアの縁に付ける段。高さは両側の床から、段数は蹴上から決める（core/skipFloor.ts） */
+export interface MidStep {
+  /** 段の真ん中（床の縁の上の点） */
+  x: number;
+  y: number;
+  /** true = この床から高い側へ昇る、false = この床へ低い側から昇る */
+  up: boolean;
+  /** 幅 (mm) */
+  width?: number;
 }
 
 /**

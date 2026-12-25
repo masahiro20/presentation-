@@ -18,7 +18,8 @@ export const MID_FLOOR_THICK = 180;
 /** この階段は、途中の床に着く・途中の床から出る階段か */
 export const isMidStair = (s: Pick<Stair, 'fromMid' | 'toMid'>): boolean => !off() && (s.fromMid != null || s.toMid != null);
 
-export const midLevelsOf = (f: Pick<Floor, 'midLevels'> | undefined): MidLevel[] => (off() ? [] : (f?.midLevels ?? []));
+/** 図面から読んだ途中の床。人が入れたスキップフロア（hand。部屋として持つ）は core/skipFloor.ts */
+export const midLevelsOf = (f: Pick<Floor, 'midLevels'> | undefined): MidLevel[] => (off() || !f?.midLevels ? [] : f.midLevels.some((m) => m.hand) ? f.midLevels.filter((m) => !m.hand) : f.midLevels);
 
 /** 途中の床の、その階の床からの高さ (mm)。rise = その階の床から上の階の床まで */
 export function midOffset(m: MidLevel, rise: number): number {
@@ -55,3 +56,15 @@ export const midBox = (p: Vec2[]) => ({ minX: Math.min(...p.map((q) => q.x)), mi
 
 /** 図面・一覧に出す高さの文字（「+1,994」） */
 export const midLabel = (m: MidLevel, rise: number): string => `+${midOffset(m, rise).toLocaleString('ja-JP')}`;
+
+/** 途中の床を、図の位置ごと動かす（階の移動・原点の引き直し） */
+export function moveMidLevel(m: MidLevel, tr: (p: Vec2) => Vec2): void {
+  m.polygon = m.polygon.map(tr);
+  if (m.at) m.at = tr(m.at);
+  for (const s of m.steps ?? []) Object.assign(s, tr({ x: s.x, y: s.y }));
+}
+
+/** 部屋から切り出した範囲（Room.cut）を動かす */
+export const moveCut = <T extends { cut?: { minX: number; minY: number; maxX: number; maxY: number } }>(r: T, dx: number, dy: number): void => {
+  if (r.cut) r.cut = { minX: r.cut.minX + dx, maxX: r.cut.maxX + dx, minY: r.cut.minY + dy, maxY: r.cut.maxY + dy };
+};

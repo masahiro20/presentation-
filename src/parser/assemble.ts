@@ -40,6 +40,8 @@ import { applyThinSpans, classifyThinWalls, restoreTrimmedIntoVoid, trimmedSpans
 import { OUTDOOR_TYPES, excludedFromFloorArea, isExteriorWorks, type BuildingModel, type Floor, type FurnitureKind, type Opening, type PlanSide, type Room, type RoomType, type Stair, type Vec2, type Wall, type WindowStyle, type GarageKind, floorOffsetByName, type VoidGuard, type FloorFinish, type FloorAlignCheck } from '../core/types';
 import { bboxGap, bboxOf, distPointSegment, pointInPolygon, polygonArea, polygonCentroid, type BBox } from '../core/geometry';
 import { effectiveStepCount, stairFootprint, stairLayout } from '../core/stairs';
+import { moveCut, moveMidLevel } from '../core/midLevels';
+import { cutRoom } from '../core/skipFloor';
 import { stairMouthBlock } from '../core/stairCheck';
 import { smoothArcWalls } from '../core/arcWalls';
 import type { PageVectors } from './pdfExtract';
@@ -8739,6 +8741,7 @@ export function translateFloor(f: Floor, dx: number, dy: number) {
   for (const r of f.rooms) {
     r.polygon = r.polygon.map(tr);
     r.labelPos = tr(r.labelPos);
+    moveCut(r, dx, dy);
   }
   for (const s of f.stairs) {
     s.minX += dx;
@@ -8746,7 +8749,7 @@ export function translateFloor(f: Floor, dx: number, dy: number) {
     s.minY += dy;
     s.maxY += dy;
   }
-  for (const m of f.midLevels ?? []) m.polygon = m.polygon.map(tr);
+  for (const m of f.midLevels ?? []) moveMidLevel(m, tr);
   f.outline = f.outline.map((l) => l.map(tr));
   if (f.planItems) for (const it of f.planItems) { it.x = Math.round(it.x + dx); it.y = Math.round(it.y + dy); }
   if (f.notes) for (const n of f.notes) { n.x = Math.round(n.x + dx); n.y = Math.round(n.y + dy); }
@@ -8777,6 +8780,8 @@ export interface RoomLabel {
   court?: boolean;
   /** 床の FL からの段差 (mm)（小上がり・ダウンリビング。修正画面・3D で指定） */
   floorOffset?: number;
+  /** 大きな部屋から切り出した範囲（スキップフロア。Room.cut） */
+  cut?: Room['cut'];
   /** 吹抜の落下防止の種類 */
   voidGuard?: VoidGuard;
   /** 床の仕上げの上書き（3D で指定） */
@@ -8845,7 +8850,7 @@ export function rebuildFloor(f: Floor, labels: RoomLabel[], northAngleDeg: numbe
     bbox,
     floorHint: f.level,
     walls,
-    texts: labels.map((l) => ({ str: l.name, x: l.x, y: l.y, size: 250, angle: 0 })),
+    texts: labels.filter((l) => !l.cut).map((l) => ({ str: l.name, x: l.x, y: l.y, size: 250, angle: 0 })),
     segs: [],
     arcs: [],
     siteTexts: [],
@@ -8932,6 +8937,18 @@ export function rebuildFloor(f: Floor, labels: RoomLabel[], northAngleDeg: numbe
     }
     nf.rooms = out;
   }
+  // 大きな部屋から切り出した範囲（スキップフロア）は、作り直して 1 つに戻っていたら同じ範囲で切り直す
+  for (const l of labels) {
+    if (!l.cut) continue;
+    const k = nf.rooms.findIndex((r) => pointInPolygon({ x: l.x, y: l.y }, r.polygon));
+    if (k < 0) continue;
+    // 元の部屋（keep.rooms）をそのまま使っていることがあるので、写しを切る
+    const host = (nf.rooms[k] = { ...nf.rooms[k] });
+    const b = bboxOf(host.polygon);
+    if (b.minX < l.cut.minX - 50 || b.maxX > l.cut.maxX + 50 || b.minY < l.cut.minY - 50 || b.maxY > l.cut.maxY + 50) {
+      cutRoom(nf, host, l.cut);
+    } else host.cut = l.cut;
+  }
   // 部屋名は、その部屋の中に置かれたラベルの名前に（手で付け直した名前・用途を反映）
   for (const r of nf.rooms) {
     const l = labels.find((x) => pointInPolygon({ x: x.x, y: x.y }, r.polygon));
@@ -8961,5 +8978,5 @@ export function rebuildFloor(f: Floor, labels: RoomLabel[], northAngleDeg: numbe
   // 図面から読んだ家具は、部屋が描き直されても同じ位置にあるものとして部屋を引き直す
   const planItems = f.planItems?.map((it) => ({ ...it, roomId: nf.rooms.find((r) => pointInPolygon({ x: it.x, y: it.y }, r.polygon))?.id ?? it.roomId }));
   const notes = f.notes?.map((n) => ({ ...n, roomId: nf.rooms.find((r) => pointInPolygon({ x: n.x, y: n.y }, r.polygon))?.id ?? n.roomId }));
-  return { ...nf, elevation: f.elevation, height: f.height, ceilingHeight: f.ceilingHeight, stairs: f.stairs, planItems, exterior: f.exterior, notes, ...(f.heightNotes ? { heightNotes: f.heightNotes } : {}), ...(f.posts ? { posts: f.posts } : {}) };
+  return { ...nf, elevation: f.elevation, height: f.height, ceilingHeight: f.ceilingHeight, stairs: f.stairs, planItems, exterior: f.exterior, notes, ...(f.heightNotes ? { heightNotes: f.heightNotes } : {}), ...(f.posts ? { posts: f.posts } : {}), ...(f.midLevels ? { midLevels: f.midLevels } : {}) };
 }

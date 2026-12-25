@@ -1063,7 +1063,8 @@ function sceneOf(ctx: ShotCtx, ri: BuildingMeta['rooms'][number], ownOnly = fals
     beds: lv.beds,
     ray: ctx.ray,
     floorY: ri.floorY,
-    ceilY: ri.floorY + (ri.room.ceilingHeight ?? ri.floor.ceilingHeight) * MM,
+    // スキップフロアの天井は階の床から測る（床だけが動いている）
+    ceilY: ri.floor.elevation * MM + (ri.room.ceilingHeight ?? ri.floor.ceilingHeight) * MM,
     boxes: lv.boxes,
     wins: ctx.wins,
     stairs: lv.stairs,

@@ -5,6 +5,7 @@
  */
 import { DOOR_FINISH_LABEL, doorFinishCounts } from '../core/doorFinish';
 import { midTakeoff } from '../core/midGeometry';
+import { skipTakeoff } from '../core/skipFloor';
 import type { BuildingModel } from '../core/types';
 import { excludedFromFloorArea, isSeparateGarage } from '../core/types';
 import { RC_GROUP, type Areas } from './areas';
@@ -66,6 +67,12 @@ export function suggestOptions(model: BuildingModel, a: Areas, choice: EstimateC
     const has = `縁の St 手摺 ${mid.guard.toFixed(1)} m と床仕上げは計上済み。床組は、${a.midVoid ? `吹抜の中の ${a.midVoid.toFixed(1)}㎡ に大工手間（施工面積の坪単価）を入れ、構造材はプレカット（施工面積）に入っています` : '延床・施工面積に数えている階段まわりの中なので、プレカットと大工手間に入っています'}`;
     out.push({ label: `途中の高さの床 ${mid.area.toFixed(1)}㎡`, reason: `階と階の間にある床（中間のホール・スキップフロア）。${has}`, applied: true });
     if (mid.side > 0) out.push({ label: `途中の床の側面の壁 ${mid.side.toFixed(1)}㎡`, reason: '床の側面をふさぐ室内の壁。価格表に、壁 1㎡ あたりの造作（下地・ボード）の単価がありません。「追加・増減」で別途計上してください', applied: false, separate: true, customer: '途中の高さの床の側面の壁' });
+  }
+  const skip = skipTakeoff(model);
+  if (skip) {
+    out.push({ label: `スキップフロア ${skip.count} か所 ${skip.area.toFixed(1)}㎡`, reason: `床の高さが途中にある部屋。部屋の面積・床仕上げはふだんの部屋と同じに数えています（二重には数えません）。${skip.guard > 0 ? `縁の St 手摺 ${skip.guard.toFixed(1)} m も計上済み` : '縁の St 手摺はありません'}`, applied: true });
+    const parts = [skip.risers ? `上り下りの段 ${skip.steps} 組・${skip.risers} 段（段数は高低差からの推定）` : '', skip.half ? `縁の腰壁 ${skip.half.toFixed(1)} m` : '', '床組・側面の壁・まわりの壁の高さの変更'].filter(Boolean);
+    out.push({ label: `スキップフロアの造作`, reason: `${parts.join('、')}。価格表に単価が無いので、金額に入っていません。「追加・増減」で別途計上してください`, applied: false, separate: true, customer: 'スキップフロアの段・床組などの造作' });
   }
   // 地下（RC 造）
   if (a.rcArea != null) {

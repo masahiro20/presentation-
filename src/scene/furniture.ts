@@ -3,6 +3,7 @@
  * 部屋の種類と開口部（窓・ドア）の位置から、壁際の空いている場所に配置する。
  */
 import * as THREE from 'three';
+import { withStepBlocks } from '../core/skipFloor';
 import { openCourtyards } from '../core/courtyard';
 import { excludedFromFloorArea, roomFloorOffsetMm, type BuildingModel, type BuiltinVariant, type Floor, type Room, type FurnitureItem, type FurnitureKind, type Opening, type Wall, type Vec2 } from '../core/types';
 import { mergeIntervals, pointInPolygon, subtractIntervals } from '../core/geometry';
@@ -453,6 +454,7 @@ export function buildFurniture(
   /** 自動で大きい鉢を置いた部屋（1 邸に 1 つ。置かなければ null） */
   potRoom: string | null;
 } {
+  model = withStepBlocks(model);
   // 中庭の真上の「部屋ではない区画」には家具を置かない（建物と同じ形に直してから置く。core/courtyard.ts）
   model = openCourtyards(model);
   // 輪切り（上の階を作らない）でも、鉢を置く部屋は家全体で決めたものに合わせる

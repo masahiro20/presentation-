@@ -3,6 +3,7 @@
  * 部屋を色分けし、壁・建具・室名・帖数・寸法・方位を描く。
  */
 import { isMidStair, stairRiseMm } from '../core/midLevels';
+import { floorOffsetText, skipDecks, skipLabel, skipMarks, stepLines } from '../core/skipFloor';
 import { midDrawnRooms, midHoles, midMarksAbove, midMarksBelow, voidWithoutMid } from '../core/midGeometry';
 import { planDimTicks } from '../core/dims';
 import { floorName } from '../core/basement';
@@ -385,6 +386,8 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
     return { x: polygonCentroid(poly).x, y: Math.min(...ys) + (Math.max(...ys) - Math.min(...ys)) * k + dy };
   };
   const drawnRooms = midDrawnRooms(counted, f);
+  const decks = skipDecks(counted);
+  const skip = decks.length ? skipMarks(counted, f) : null;
   const land = f.level === 1 && opts.showLandscape !== false ? landscapeOf(model) : null;
   // 外構の舗装（駐車場・アプローチ）と車
   if (land) {
@@ -474,6 +477,11 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
       s += `<polygon points="${m.polygon.map((p) => `${p.x.toFixed(0)},${p.y.toFixed(0)}`).join(' ')}" fill="none" stroke="#333" stroke-width="${hl ? 7 : 9}" stroke-dasharray="150 90"/>`;
       voidLabels.push({ poly: m.polygon, text: `上部${m.name}`, size: 150, at: midAt(m.polygon, 0.2, 0) }, { poly: m.polygon, text: m.text, size: 150, at: midAt(m.polygon, 0.2, 190) });
     }
+    // 頭の上を渡るスキップフロア（上の階の図の部屋）
+    for (const d of skip?.over ?? []) {
+      s += `<polygon points="${d.room.polygon.map((p) => `${p.x.toFixed(0)},${p.y.toFixed(0)}`).join(' ')}" fill="none" stroke="#333" stroke-width="${hl ? 7 : 9}" stroke-dasharray="150 90"/>`;
+      voidLabels.push({ poly: d.room.polygon, text: `上部 ${d.room.name}`, size: 150, at: midAt(d.room.polygon, 0.12, 60) }, { poly: d.room.polygon, text: skipLabel(d), size: 150, at: midAt(d.room.polygon, 0.12, 250) });
+    }
     // 手で足した庇: 壁の外面から出る範囲を破線で（平面図の庇の表記）
     for (const c of model.canopies ?? []) {
       if (c.level !== f.level) continue;
@@ -523,6 +531,19 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
         s += `<line x1="${(a.x + nx * lowSide * 70).toFixed(0)}" y1="${(a.y + ny * lowSide * 70).toFixed(0)}" x2="${(b.x + nx * lowSide * 70).toFixed(0)}" y2="${(b.y + ny * lowSide * 70).toFixed(0)}" stroke="#222" stroke-width="4"/>`;
       }
     }
+  }
+  // スキップフロアの縁の手すりと、上り下りの段（段数は高低差からの推定）
+  for (const [a, b] of skip?.guards ?? []) s += `<line x1="${a.x.toFixed(0)}" y1="${a.y.toFixed(0)}" x2="${b.x.toFixed(0)}" y2="${b.y.toFixed(0)}" stroke="#333" stroke-width="22"/>`;
+  for (const st of skip?.steps ?? []) {
+    const l = stepLines(st);
+    const ink = hl ? '#111' : '#777';
+    if (st.treads.length) s += `<rect x="${st.rect.minX.toFixed(0)}" y="${st.rect.minY.toFixed(0)}" width="${(st.rect.maxX - st.rect.minX).toFixed(0)}" height="${(st.rect.maxY - st.rect.minY).toFixed(0)}" fill="${hl ? '#fff' : '#f7f5f0'}" stroke="none"/>`;
+    for (const [a, b] of l.lines) s += `<line x1="${a.x.toFixed(0)}" y1="${a.y.toFixed(0)}" x2="${b.x.toFixed(0)}" y2="${b.y.toFixed(0)}" stroke="${ink}" stroke-width="${hl ? 6 : 8}"/>`;
+    const n = { x: -st.dir.y, y: st.dir.x };
+    const tip = [l.to, { x: l.to.x - st.dir.x * 110 + n.x * 45, y: l.to.y - st.dir.y * 110 + n.y * 45 }, { x: l.to.x - st.dir.x * 110 - n.x * 45, y: l.to.y - st.dir.y * 110 - n.y * 45 }];
+    s += `<line x1="${l.from.x.toFixed(0)}" y1="${l.from.y.toFixed(0)}" x2="${l.to.x.toFixed(0)}" y2="${l.to.y.toFixed(0)}" stroke="${ink}" stroke-width="${hl ? 8 : 10}"/>`;
+    s += `<polygon points="${tip.map((q) => `${q.x.toFixed(0)},${q.y.toFixed(0)}`).join(' ')}" fill="${ink}"/>`;
+    s += `<text transform="translate(${(l.at.x + n.x * 130).toFixed(0)} ${(l.at.y + n.y * 130).toFixed(0)}) rotate(${st.dir.y ? 90 : 0})" font-size="${hl ? 140 : 150}" text-anchor="middle" dominant-baseline="middle" fill="${ink}" stroke="#fff" stroke-width="40" paint-order="stroke">${l.text}</text>`;
   }
   // 家具
   if (opts.showFurniture !== false) s += furnitureSvg(furnitureOf(model, f.level), hl);
@@ -911,12 +932,12 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
       s += nameSvg('#111', '');
       if (showTatami) s += `<text x="${c.x}" y="${c.y + fs * 0.85}" font-size="${(fs * 0.82).toFixed(0)}" text-anchor="middle" fill="#111" ${halo}>(${tj}帖)</text>`;
       // 床の段差: 「FL+400」（小上がり・ダウンリビング・中二階。玄関の土間は書かない）
-      if (r.floorOffset) s += `<text x="${c.x}" y="${(c.y + fs * (showTatami ? 1.6 : 1.1)).toFixed(0)}" font-size="${(fs * 0.68).toFixed(0)}" text-anchor="middle" fill="#111" ${halo}>FL${r.floorOffset > 0 ? '+' : '−'}${Math.abs(r.floorOffset)}</text>`;
+      if (r.floorOffset) s += `<text x="${c.x}" y="${(c.y + fs * (showTatami ? 1.6 : 1.1)).toFixed(0)}" font-size="${(fs * 0.68).toFixed(0)}" text-anchor="middle" fill="#111" ${halo}>${floorOffsetText(decks, f, r)}</text>`;
       continue;
     }
     s += nameSvg('#2a2a2a', ' font-weight="500"');
     if (big) s += `<text x="${c.x}" y="${c.y + fs * 0.95}" font-size="${(fs * 0.68).toFixed(0)}" text-anchor="middle" fill="#7a7a7a" ${halo}>${tatami.toFixed(1)}帖</text>`;
-    if (r.floorOffset) s += `<text x="${c.x}" y="${(c.y + fs * (big ? 1.7 : 1.1)).toFixed(0)}" font-size="${(fs * 0.62).toFixed(0)}" text-anchor="middle" fill="#7a7a7a" ${halo}>FL${r.floorOffset > 0 ? '+' : '−'}${Math.abs(r.floorOffset)}</text>`;
+    if (r.floorOffset) s += `<text x="${c.x}" y="${(c.y + fs * (big ? 1.7 : 1.1)).toFixed(0)}" font-size="${(fs * 0.62).toFixed(0)}" text-anchor="middle" fill="#7a7a7a" ${halo}>${floorOffsetText(decks, f, r)}</text>`;
   }
   // 「上部吹抜」: 吹抜の範囲の中で、室名・家具と重ならない所に（範囲の重心が基本）
   for (const { poly, text: vText, size: vSize = 170, at: fixed } of voidLabels) {

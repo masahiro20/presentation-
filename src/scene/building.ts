@@ -18,7 +18,9 @@ import { leafOf, subLeafOf } from '../core/doorLeaf';
 import { stairLayout, effectiveStepCount, stairFootprint, stairQuad, tiltPoint } from '../core/stairs';
 import { buildMidFloors } from './midFloors3d';
 import { midHoles } from '../core/midGeometry';
-import { midLevelsOf } from '../core/midLevels';
+import { deckOfRoom, skipDecks, skipHoles, skipSteps, type SkipDeck } from '../core/skipFloor';
+import { buildSkipExtras, splitAtSkip, type SkipWallMod } from './skipFloor3d';
+import { MID_FLOOR_THICK, midBox, midLevelsOf } from '../core/midLevels';
 import { planStairs, stairOverRooms, wallsUnderStair, type PlannedStair, type StairPlan } from '../core/stairPlan';
 import { isArcChord, sameArc, withSmoothArcWalls } from '../core/arcWalls';
 import { arcGuardMates, cleanGuards, isGuardNub, uncoveredSpans } from '../core/guardRuns';
@@ -746,6 +748,8 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
   meta.stepPlan = drawnSteps.length ? slopedStepPlan(input) : null;
   buildStepSolids(mb, meta.steps, model);
 
+  const decks = skipDecks(model);
+  skipWalls = new Map();
   for (const f of model.floors) {
     // 輪切りでは切った階より上は作らない
     if (cutF && f.level > cutF.level) continue;
@@ -758,11 +762,17 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
     for (const r of f.rooms) {
       const poly = r.polygon.map((p) => new THREE.Vector2(p.x * MM, p.y * MM));
       meta.rooms.push({ room: r, floor: f, poly, center: V(r.labelPos.x * MM, fl, r.labelPos.y * MM), floorY: fl });
+      // スキップフロアは、その床の高さに立つ（カメラ・歩く・日当たり）
+      if (deckOfRoom(decks, r, f)) {
+        const ri = meta.rooms[meta.rooms.length - 1];
+        ri.floorY = fl + r.floorOffset! * MM;
+        ri.center.y = ri.floorY;
+      }
     }
 
     // ---- 壁 ----
     const stub = (w: Wall) => outlineStub(f, w) || guardNubs.has(w.id);
-    const pieces: { w: Wall; ops: Opening[] }[] = [];
+    const pieces: { w: Wall; ops: Opening[]; shift?: Map<Opening, number> }[] = [];
     // 吹抜の縁の手すりは、壁ごと・辺ごとの区間を集めて、つながるものを 1 本にまとめてから作る
     beginGuards(f, spec);
     for (const w0 of f.walls) {
@@ -777,11 +787,19 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
           .flatMap((p) => splitAtBalcony(f, p.w, p.ops))
           .flatMap((p) => splitAtAccentRoom(f, p.w, p.ops))
           // 中庭（空に開いた範囲）に面する区間は外壁として立てる
-          .flatMap((p) => splitWallAtCourt(f, p.w, p.ops)),
+          .flatMap((p) => splitWallAtCourt(f, p.w, p.ops))
+          // スキップフロアの角で切り、壁の足元・頭と開口の高さを床に合わせる
+          .flatMap((p) => {
+            if (!decks.length) return [p];
+            return splitAtSkip(model, decks, f, p.w, p.ops, (w) => wallCeilingMm(f, w)).map((q) => {
+              if (q.mod) skipWalls.set(q.w, q.mod);
+              return q;
+            });
+          }),
       );
     }
     const accentSides = accentFacesOf(f, pieces, (opts.accentHints ?? []).filter((h) => h.level === f.level), spec);
-    for (const { w, ops } of pieces) {
+    for (const { w, ops, shift } of pieces) {
       // 壁ごとの指定（3D でクリックして決めた仕上げ）が最優先。無ければテイストの決まり（上階だけ・下階だけ・玄関の柱型）
       const accentHere =
         w.accent ??
@@ -792,13 +810,13 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       const ground = groundRunsOverBasement(model, f, w);
       if (ground) groundRuns.set(w, ground);
       if (!(globalThis as { __NO_CARRY_WALLS?: boolean }).__NO_CARRY_WALLS && carriesUpperFloor(w, upperOutlinesOf(model, f))) carryingWalls.add(w);
-      buildWall(mb, f, w, ops, fl, top - (underUpperRoom(model, f, w) ? UNDER_FLOOR : 0), isBasementLevel(f.level) ? BASEMENT_WALL_KEY : accentHere ? 'ext.accent' : 'ext.wall', isTop, spec, accentSides.get(w));
-      for (const o of ops) buildOpening(mb, f, w, o, fl, meta, spec, upperOutlinesOf(model, f), drawnRoofsOf(model, f));
+      buildWall(mb, f, w, shift?.size ? ops.map((o) => (shift.has(o) ? { ...o, sill: o.sill + shift.get(o)! } : o)) : ops, fl, top - (underUpperRoom(model, f, w) ? UNDER_FLOOR : 0), isBasementLevel(f.level) ? BASEMENT_WALL_KEY : accentHere ? 'ext.accent' : 'ext.wall', isTop, spec, accentSides.get(w));
+      for (const o of ops) buildOpening(mb, shift?.has(o) ? { ...f, ceilingHeight: f.ceilingHeight - shift.get(o)! } : f, w, o, fl + (shift?.get(o) ?? 0) * MM, meta, spec, upperOutlinesOf(model, f), drawnRoofsOf(model, f));
       if (w.topMm == null && !isRail(voidGuardOfWall(f, w, spec))) buildVoidWallDrop(mb, model, f, w, fl);
       if (!isBasementLevel(f.level)) buildOverhangSkirt(mb, model, f, w, fl, accentHere ? 'ext.accent' : 'ext.wall');
     }
     // 吹抜の縁（壁の無い所）の落下防止
-    buildVoidGuardsOnOpenEdges(mb, f, fl, spec, f.level < 2 ? [] : stairVoidsFor(model, f), midHoles(model, f));
+    buildVoidGuardsOnOpenEdges(mb, f, fl, spec, f.level < 2 ? [] : stairVoidsFor(model, f), decks.length ? [...midHoles(model, f), ...skipMouths(model, decks, f)] : midHoles(model, f));
     flushGuards(mb);
     // 手で足した庇
     buildCanopies(mb, model, f, fl);
@@ -846,6 +864,21 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       if (r.type === 'porch' && f.level === 1 && meta.steps!.length && stepsCover(meta.steps!, r.polygon) > 0.6) continue;
       const key = floorKeyFor(r);
       const offMm = roomFloorOffsetMm(r);
+      const deck = deckOfRoom(decks, r, f);
+      if (deck) {
+        // スキップフロア: 下の階の図の部屋は床までふさいだ台（下をあける指定なら板）、上の階の図の部屋は下の階の部屋の上に渡した板
+        const y = fl + offMm * MM;
+        const slab = deck.m.in === 'up' || deck.m.under === 'open';
+        const low = slab ? y - MID_FLOOR_THICK * MM : fl - 0.24;
+        emitFlat(mb, key, r.polygon, voids, y, true, exactV);
+        emitSlab(mb, 'int.slab', r.polygon, voids, low, y - 0.005, 'int.wall', undefined, exactV);
+        if (slab) emitFlat(mb, 'int.ceiling', r.polygon, voids, low - 0.002, false, exactV);
+        if (slab && deck.m.in === 'lo') {
+          emitFlat(mb, 'int.floor', r.polygon, voids, fl, true, exactV);
+          emitSlab(mb, 'int.slab', r.polygon, voids, fl - 0.24, fl - 0.005, 'int.wall', undefined, exactV);
+        }
+        continue;
+      }
       if (offMm !== 0) {
         // 床の段差（玄関の土間 −180・小上がり +400・ダウンリビング −400 など）: その高さに床を張り、縁に蹴込みと框
         const y = fl + offMm * MM;
@@ -867,14 +900,19 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       if (holes.includes(poly)) continue;
       // 外周の小口は外から見える（2階の跳ね出しの下など）ので外壁の仕上げ。吹抜・階段の穴の縁には、下の階の天井からこの階の床まで幕板を張る
       const fasciaY0 = lower ? Math.min(fl - 0.24, lower.elevation * MM + lower.ceilingHeight * MM) : fl - 0.24;
-      emitSlab(mb, 'int.slab', poly, [...voids, ...holeRects], fl - 0.24, fl - 0.005, 'ext.wall', lower ? { rects: voids, y0: fasciaY0, y1: fl } : undefined, exactV && { rects: [...exactV.rects, ...holeRects], polys: exactV.polys, faceRects: exactV.rects });
+      emitSlab(mb, 'int.slab', poly, [...voids, ...holeRects], fl - 0.24, fl - 0.005, 'ext.wall', lower ? { rects: decks.length ? [...voids, ...skipRects(decks, f)] : voids, y0: fasciaY0, y1: fl } : undefined, exactV && { rects: [...exactV.rects, ...holeRects], polys: exactV.polys, faceRects: exactV.rects });
       // 下階からはみ出した部分（オーバーハング・ピロティの天井）は軒天の仕上げで見せる
       if (lower) emitFlat(mb, 'ext.soffit', poly, [...voids, ...holeRects, ...lowerRects], fl - 0.25, false, exactV && { rects: [...exactV.rects, ...holeRects, ...lowerRects], polys: exactV.polys });
     }
     // ---- 天井 ----
     const upper = model.floors[model.floors.indexOf(f) + 1];
     const ceilVoids = upper ? stairVoidsFor(model, upper) : [];
-    const ceilExact = upper ? exactVoidsFor(model, upper) : undefined;
+    let ceilExact = upper ? exactVoidsFor(model, upper) : undefined;
+    if (upper && decks.length) {
+      const holes = skipRects(decks, upper);
+      ceilVoids.push(...holes);
+      if (ceilExact && holes.length) ceilExact = { ...ceilExact, rects: [...ceilExact.rects, ...holes] };
+    }
     for (const r of f.rooms) {
       if (f.level === 1 && (isSeparateGarage(r) || isExteriorWorks(r.type))) {
         // 家と別に建つガレージ・物置の屋根、カーポートの屋根（デッキ・テラス・駐車場は空に開く）
@@ -932,6 +970,12 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
         mb.aabb(host ? floorKeyFor(host) : 'int.floor', V(s.minX * MM + 0.03, fl - 0.02, s.minY * MM + 0.03), V(s.maxX * MM - 0.03, fl - 0.003, s.maxY * MM - 0.03));
       }
     }
+    if (decks.length)
+      buildSkipExtras(mb, model, decks, f, (kind, pts, y) => {
+        if (kind === 'steel') return buildGuardPath(mb, 'steel', pts, y);
+        const d = pts[1].clone().sub(pts[0]);
+        mb.box('int.wall', pts[0].clone().lerp(pts[1], 0.5), d.clone().normalize(), d.length(), 1.1, 0.12);
+      });
     if (midLevelsOf(f).length) {
       const hall = upper?.rooms.find((q) => q.type === 'hall');
       buildMidFloors(mb, model, f, { floorKey: hall ? floorKeyFor(hall) : 'int.floor', guard: (pts, y) => buildGuardPath(mb, 'steel', pts, y) });
@@ -1246,6 +1290,17 @@ export function floorKeyFor(r: Room): string {
 }
 
 /** 水平な面（床・天井）。直交多角形なら穴（階段・吹抜）を矩形で抜く */
+/** 上の階の床にあく、スキップフロア（下の階の部屋の上に渡した床）の範囲 */
+const skipRects = (decks: SkipDeck[], f: Floor): Rect[] => skipHoles(decks, f).flatMap((d) => polygonToRects([d.room.polygon]));
+
+/** 吹抜の縁の手すりを付けない範囲（上の階 f）: スキップフロアの部屋（縁の手すりは、その床の高さに別に立てる）と、段の上がり口 */
+function skipMouths(model: BuildingModel, decks: SkipDeck[], f: Floor): Rect[] {
+  return decks.filter((d) => d.up?.level === f.level).flatMap((d) => [
+    ...(d.m.in === 'up' ? polygonToRects([d.room.polygon]) : []),
+    ...skipSteps(model, decks, d).filter((s) => s.step.up).map((s) => ({ minX: Math.min(s.step.x, s.step.x + s.dir.x * 400) - (s.dir.y ? s.width / 2 : 0), maxX: Math.max(s.step.x, s.step.x + s.dir.x * 400) + (s.dir.y ? s.width / 2 : 0), minY: Math.min(s.step.y, s.step.y + s.dir.y * 400) - (s.dir.x ? s.width / 2 : 0), maxY: Math.max(s.step.y, s.step.y + s.dir.y * 400) + (s.dir.x ? s.width / 2 : 0) })),
+  ]);
+}
+
 function emitFlat(mb: MeshBuilder, key: string, polyMm: { x: number; y: number }[], voidsMm: Rect[], y: number, faceUp: boolean, exact?: ExactVoids) {
   const n = faceUp ? up : up.clone().negate();
   const uA = V(1, 0, 0);
@@ -2405,6 +2460,9 @@ const INNER_END_TRIM = 0.02;
 /** 壁の面の継ぎ目を重ねる長さ（m） */
 const SEAM_LAP = 0.0015;
 
+/** スキップフロアに接する壁の足元・頭（buildBuilding のたびに入れ直す） */
+let skipWalls = new Map<Wall, SkipWallMod>();
+
 function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: number, top: number, extKey: string, isTop: boolean, spec: BuilderSpec, accentSides?: Set<1 | -1>) {
   const A = V(w.a.x * MM, 0, w.a.y * MM);
   const B = V(w.b.x * MM, 0, w.b.y * MM);
@@ -2433,9 +2491,10 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
   const facesOutdoor = isOutdoor(rPlus) || isOutdoor(rMinus);
   const guard = voidGuardOf(f, w, spec, rPlus, rMinus);
   if (guard === 'steel' || guard === 'iron' || guard === 'glass') {
-    buildVoidGuard(mb, guard, A, B, fl);
+    buildVoidGuard(mb, guard, A, B, fl + (skipWalls.get(w)?.floor ?? 0) * MM);
     return;
   }
+  const skip = skipWalls.get(w);
   // 各面の素材
   const sideKey = (sign: 1 | -1): string => {
     if (w.exterior && w.outsideSign === sign) return extKey;
@@ -2463,7 +2522,7 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
   const groundOut = groundOutdoorWall(f, w);
   const toGround = groundOut || (w.exterior && f.level === 1 && bothOutdoor);
   const offBasement = toGround ? groundRuns.get(w) : undefined;
-  const bottom = toGround && !offBasement ? -0.05 : w.exterior && f.level === 1 || offBasement ? fl - 0.1 : garageSide ? GARAGE_FLOOR_Y - 0.01 : lowest < 0 ? fl + lowest * MM - 0.01 : fl;
+  const bottom = skip?.bottom != null ? fl + skip.bottom * MM : toGround && !offBasement ? -0.05 : w.exterior && f.level === 1 || offBasement ? fl - 0.1 : garageSide ? GARAGE_FLOOR_Y - 0.01 : lowest < 0 ? fl + lowest * MM - 0.01 : fl;
   // 後付け・離れのガレージ、物置の囲い（両側とも家の外）はその建物の高さまで
   const annexTop = bothOutdoor ? Math.max(annexHeight(rPlus) ?? 0, annexHeight(rMinus) ?? 0) : 0;
   // 敷地の塀（家から離れて立つ両側とも屋外の壁）は目隠し塀の高さ 1.8m（建物の高さまで立ち上げると敷地が箱で囲まれて見える）。
@@ -2471,15 +2530,15 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
   // ただし、上の階の外形の真下にある壁は、上の階を受ける壁（ピロティの袖壁・控え壁・ポーチの壁）: 塀にせず上の階の床まで（core/supportWalls.ts）
   // 上の階にも同じ位置に壁が描かれた庭の囲い（balconyEdge = 'wall'）は、2 層分の目隠しの壁として階の高さまで
   const fence = f.elevation < 1500 && bothOutdoor && annexTop === 0 && w.balconyEdge !== 'wall' && distToOutlineMm(f, w) > ATTACHED_WALL_REACH && !carryingWalls.has(w);
-  const wallTopAuto0 = parapet ? Math.min(top, fl + 1.1) : guard === 'half' ? fl + 1.1 : guard === 'halfGlass' ? fl + 0.9 : annexTop > 0 ? annexTop : fence ? fenceTopM(fl, ops, top) : w.exterior || facesOutdoor || (bothOutdoor && carryingWalls.has(w)) ? top : fl + wallCeilingMm(f, w) * MM;
+  const wallTopAuto0 = parapet ? Math.min(top, fl + 1.1) : guard === 'half' ? fl + (skip?.floor ?? 0) * MM + 1.1 : guard === 'halfGlass' ? fl + (skip?.floor ?? 0) * MM + 0.9 : annexTop > 0 ? annexTop : fence ? fenceTopM(fl, ops, top) : w.exterior || facesOutdoor || (bothOutdoor && carryingWalls.has(w)) ? top : fl + wallCeilingMm(f, w) * MM;
   // 中庭・庭の壁の窓: 手すり壁（床 +1.1 m）・塀の扱いでも、窓の上までは壁にする（窓だけ低い壁の上に浮かせない）
   const wallTopAuto = groundOut && (parapet || fence) ? raiseTopForWindows(wallTopAuto0, fl, ops, top) : wallTopAuto0;
   // 天端の指定（3D の「窓・戸」の道具で壁をクリック）: 袖壁・腰壁・パラペットの立ち上げ。床から 300mm 以上
   // 立てた階段の列を横切る、階段の下の部屋の間仕切りは、段の下で止める（天井まで立てると、踏板を突き抜けて列をふさぐ）
-  const wallTop = w.topMm != null ? fl + Math.max(300, w.topMm) * MM : underStairWallTop.has(w) ? Math.min(wallTopAuto, fl + underStairWallTop.get(w)! * MM) : wallTopAuto;
+  const wallTop = skip?.top != null ? fl + skip.top * MM : w.topMm != null ? fl + Math.max(300, w.topMm) * MM : underStairWallTop.has(w) ? Math.min(wallTopAuto, fl + underStairWallTop.get(w)! * MM) : wallTopAuto;
   // 室内の腰壁・袖壁の天端は壁と同じ仕上げ（塗り回し）。以前は白い板の色で、グレーの壁の家では天端だけ白く浮いていた
   const topKey = w.exterior || facesOutdoor ? 'ext.wallTop' : 'int.wall';
-  if (guard === 'halfGlass') voidGlassOnTop(mb, A, B, fl + 0.9);
+  if (guard === 'halfGlass') voidGlassOnTop(mb, A, B, fl + (skip?.floor ?? 0) * MM + 0.9);
   // 開口の小口: 塗り回し（ステルス枠）なら壁と同じ仕上げで線を出さない
   const jambKey = w.exterior
     ? spec.windows.interiorReveal === 'plaster'
@@ -4178,6 +4237,7 @@ export function sectionPocheBands(model: BuildingModel, sec: { nx: number; nz: n
   const d = sec.d;
   const ground = groundFloorOf(model);
   const out: PocheBand[] = [];
+  const decks = skipDecks(model);
   const at = (t: number) => ({ x: (n.x * d + u.x * t) / MM, y: (n.y * d + u.y * t) / MM });
   /** 多角形（mm）の辺が切断線と交わる所の t */
   const cross = (poly: Vec2[], ts: number[]) => {
@@ -4232,6 +4292,15 @@ export function sectionPocheBands(model: BuildingModel, sec: { nx: number; nz: n
         if (last && last.key === key && Math.abs(last.t1 - t0) < 1e-6 && Math.abs(last.y0 - y0) < 1e-6 && Math.abs(last.y1 - y1) < 1e-6) last.t1 = t1;
         else segs.push({ t0, t1, y0, y1, key });
       };
+      const deck = deckOfRoom(decks, room, f);
+      // スキップフロアの板（下があいているもの）: 板の厚みだけ
+      if (deck && (deck.m.in === 'up' || deck.m.under === 'open')) push(top - MID_FLOOR_THICK * MM, top, 'cut.face');
+      if (deck?.m.in === 'up') continue;
+      if (deck?.m.under === 'open') {
+        push(-0.1, fl - 0.24, 'ext.foundation');
+        push(fl - 0.24, fl - 0.005, 'cut.face');
+        continue;
+      }
       if (garage) push(-0.1, top, 'ext.foundation');
       else if (covered) {
         // 下の階の天井から、この階の床まで（床懐）
@@ -4342,6 +4411,7 @@ export function sectionFigures(model: BuildingModel, sec: { nx: number; nz: numb
     return [Math.min(...ts) - pad, Math.max(...ts) + pad];
   };
   const out: { level: number; t: number; y: number }[] = [];
+  const figDecks = skipDecks(model);
   const guardShow = !(globalThis as { __NO_SECTION_FIGURE_SHOW?: boolean }).__NO_SECTION_FIGURE_SHOW && obstacles.some((o) => o.show);
   const place = (guard: boolean) => { for (const f of model.floors) {
     // 階段の範囲（この階から上がる階段と、下の階から上がってくる階段の穴）
@@ -4349,6 +4419,14 @@ export function sectionFigures(model: BuildingModel, sec: { nx: number; nz: numb
     for (const r of [...f.stairs, ...stairVoidsFor(model, f)]) {
       const b = shadow(r.minX * MM, r.minY * MM, r.maxX * MM, r.maxY * MM, 0.3, -0.3, 0.3);
       if (b) stairs.push(b);
+    }
+    // スキップフロアの段と、頭の当たる低い床の下
+    for (const d of figDecks) {
+      const low = d.m.in === 'up' && d.lo.level === f.level && d.h - MID_FLOOR_THICK < 1900 ? [midBox(d.room.polygon)] : [];
+      for (const r of [...low, ...skipSteps(model, figDecks, d).map((q) => q.rect)]) {
+        const b = shadow(r.minX * MM, r.minY * MM, r.maxX * MM, r.maxY * MM, 0.3, -0.3, 0.3);
+        if (b) stairs.push(b);
+      }
     }
     // 家具は、まず切断面から FIGURE_CLEAR_FAR までの物を避け（奥の家具も、画面では影絵に重なって見える）、
     // 空いた所が無ければ、すぐ奥（FIGURE_CLEAR_NEAR 以内）の物だけを避ける

@@ -5,6 +5,7 @@
  * 方眼の修正画面（planEditor）にも同じ道具がある。ここは「見ながら」用。
  */
 import { floorName } from '../core/basement';
+import { syncSkipFloors } from '../core/skipFloor';
 import * as THREE from 'three';
 import { h, clear, toast } from './dom';
 import { state } from './state';
@@ -1257,6 +1258,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
             if (v) r.floorOffset = v;
             else delete r.floorOffset;
           }
+          syncSkipFloors(model()!);
           toast(v ? `${rs.length} 室の床を FL${v > 0 ? '+' : ''}${v} にしました（框と蹴込みが付きます）` : `${rs.length} 室の段差を無くしました`, 'ok');
           commit();
         };

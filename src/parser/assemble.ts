@@ -2671,24 +2671,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       if (l) (typesOf.get(l) ?? typesOf.set(l, new Set()).get(l)!).add(ty ?? 'other');
     }
     const onlyHall = (l: number) => { const q = typesOf.get(l); return !!q && q.size === 1 && q.has('hall'); };
-    // 壁の無い切れ目（同じ直線上の壁の端と端を 2m まで結んだだけの区切り）も同じに見る（吹抜の区画はつながない）。切り替え: globalThis.__NO_HALL_GAP_JOIN
-    const gapWalls: WWall[] = (globalThis as { __NO_HALL_GAP_JOIN?: boolean }).__NO_HALL_GAP_JOIN
-      ? []
-      : collinearGaps(walls, 2000).map(({ a, b, d }) => {
-          const L = Math.hypot(b.x - a.x, b.y - a.y);
-          const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
-          const n = { x: -u.y, y: u.x };
-          const t0 = a.x * u.x + a.y * u.y;
-          const o = a.x * n.x + a.y * n.y;
-          return { a, b, u, n, d, t0, t1: t0 + L, o, g: -9900, openings: [{ g: -9900, o, d, t0, t1: t0 + L, kind: 'open', confidence: 0.5 }], joinedA: true, joinedB: true } as WWall;
-        });
-    const voidLabels = new Set<number>();
-    for (let i = 0; i < labels.length; i++) {
-      if (!labels[i] || voidLabels.has(labels[i])) continue;
-      const p = grid.centerOf(i % grid.w, (i / grid.w) | 0);
-      if (voidRects.some((v) => p.x > v.minX + 100 && p.x < v.maxX - 100 && p.y > v.minY + 100 && p.y < v.maxY - 100)) voidLabels.add(labels[i]);
-    }
-    const spans = hallJoinSpans([...walls, ...gapWalls], labAt, onlyHall, (l) => !typesOf.has(l) && !hallBeyondStep.has(l) && !voidLabels.has(l), plan.segs, res);
+    const spans = hallJoinSpans(walls, labAt, onlyHall, (l) => !typesOf.has(l) && !hallBeyondStep.has(l), plan.segs, res);
     // 袖壁で少しくびれているだけの 1 部屋（ウォークインの真ん中の袖壁など）: 建具の線の無い切れ目の先の、室名の無い床を足すと、
     // 図面に書いた広さ（帖・㎡）に合うなら、ひと続き。切り替え: globalThis.__NO_AREA_SPAN_JOIN
     if (!(globalThis as { __NO_AREA_SPAN_JOIN?: boolean }).__NO_AREA_SPAN_JOIN) {
@@ -2715,7 +2698,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       const short = (l: number) => want.get(l)?.length === 1 && m2Of(l) < want.get(l)![0] * 0.85 && !onlyHall(l);
       const named = new Set(plan.texts.filter((t) => { const nm = cleanRoomName(t.str); return parseAreaLabel(t.str) != null || (nm != null && (classifyRoomName(nm) != null || looksLikeRoomName(nm))); }).map((t) => labelNear(grid, labels, t)));
       for (const l of moved) named.delete(l);
-      for (const sp of hallJoinSpans([...walls.filter((w) => w.openings.some((op) => op.kind === 'open' || (op.kind === 'window' && op.confidence <= 0.7))), ...gapWalls], labAt, short, (l) => !named.has(l) && !voidLabels.has(l), plan.segs, res))
+      for (const sp of hallJoinSpans(walls, labAt, short, (l) => !named.has(l), plan.segs, res))
         if (Math.abs(m2Of(sp.from) + m2Of(sp.to) + ((sp.t1 - sp.t0) * sp.wall.d) / 1e6 - want.get(sp.to)![0]) < want.get(sp.to)![0] * 0.1) {
           spans.push(sp);
           (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F 図面の広さに合うよう続きの床をつないだ ${want.get(sp.to)![0].toFixed(1)}㎡`);
@@ -2743,7 +2726,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         sizes[v] += sizes[u];
         sizes[u] = 0;
       }
-      for (const w of new Set(spans.map((sp) => sp.wall))) if (!gapWalls.includes(w)) cutWallSpans(walls, w, spans.filter((sp) => sp.wall === w && to.get(sp.from) === sp.to).map((sp) => [sp.t0, sp.t1] as [number, number]));
+      for (const w of new Set(spans.map((sp) => sp.wall))) cutWallSpans(walls, w, spans.filter((sp) => sp.wall === w && to.get(sp.from) === sp.to).map((sp) => [sp.t0, sp.t1] as [number, number]));
       (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F ホールの続きの床を ${to.size} か所つないだ`);
     }
   }

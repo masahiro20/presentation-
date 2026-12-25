@@ -3114,7 +3114,7 @@ function thinWallNotes(level, r) {
 //#endregion
 //#region src/parser/passMarks.ts
 /** 印の線の長さ（mm） */
-var MIN_LEN$1 = 200;
+var MIN_LEN$2 = 200;
 var MAX_LEN = 950;
 /**
 * 図面の線から通り口の印を探す。
@@ -3200,7 +3200,7 @@ function detectPassMarks(segs, arcs = []) {
 	for (const s of segs) {
 		if (s.source !== "stroke" || s.dashed) continue;
 		const len = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
-		if (len < MIN_LEN$1 || len > MAX_LEN) continue;
+		if (len < MIN_LEN$2 || len > MAX_LEN) continue;
 		const u = {
 			x: (s.b.x - s.a.x) / len,
 			y: (s.b.y - s.a.y) / len
@@ -3318,7 +3318,7 @@ function scribbledMarks(segs) {
 	for (const s of segs) {
 		if (s.source !== "stroke" || s.dashed) continue;
 		const len = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
-		if (len >= MIN_LEN$1 && len <= MAX_LEN) shafts.push({
+		if (len >= MIN_LEN$2 && len <= MAX_LEN) shafts.push({
 			s,
 			len
 		});
@@ -7191,6 +7191,66 @@ function alignByTiltedStairs(floors) {
 		}
 	}
 	return null;
+}
+//#endregion
+//#region src/parser/coveredWalls.ts
+/** 重なりとみなす、壁の芯どうしのずれ (mm) */
+var OFF = 30;
+/** これより短い壁（壁の端の切れ残り・取り合い）は触らない (mm) */
+var MIN_LEN$1 = 300;
+/** 壁 w が、別の壁 q の線の上にすっぽり収まっているときの、q の始点から測った範囲 */
+function spanOn(w, q) {
+	const L = Math.hypot(q.b.x - q.a.x, q.b.y - q.a.y);
+	if (L < 1) return null;
+	const ux = (q.b.x - q.a.x) / L;
+	const uy = (q.b.y - q.a.y) / L;
+	const t = [w.a, w.b].map((p) => (p.x - q.a.x) * ux + (p.y - q.a.y) * uy);
+	const off = [w.a, w.b].map((p) => Math.abs((p.y - q.a.y) * ux - (p.x - q.a.x) * uy));
+	if (Math.max(...off) > OFF) return null;
+	const lo = Math.min(...t);
+	const hi = Math.max(...t);
+	return lo >= -30 && hi <= L + OFF ? [lo, hi] : null;
+}
+/**
+* 相手の壁の開口（戸・窓）を塞いでいる重なりだけを外す。自分の開口がある壁は、それが相手の開口と同じ所の「開口（戸なし）」のときだけ。
+* 返り値は外した壁の数。globalThis.__NO_COVERED_WALLS = true で元の動き
+*/
+function dropCoveredWalls(f) {
+	if (globalThis.__NO_COVERED_WALLS) return 0;
+	const len = (w) => Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+	const gone = /* @__PURE__ */ new Set();
+	for (const w of [...f.walls].sort((p, q) => len(p) - len(q))) {
+		if (w.arc || len(w) < MIN_LEN$1) continue;
+		for (const q of f.walls) {
+			if (q === w || q.arc || gone.has(q) || len(q) <= len(w) || !!q.exterior !== !!w.exterior || w.thickness > q.thickness + 10) continue;
+			const s = spanOn(w, q);
+			if (!s) continue;
+			const theirs = f.openings.filter((o) => o.wallId === q.id && Math.min(o.t1, s[1]) - Math.max(o.t0, s[0]) > 50);
+			if (!theirs.length) continue;
+			const L = len(q);
+			const at = (o) => {
+				const k = len(w) || 1;
+				const on = (t) => {
+					const x = w.a.x + (w.b.x - w.a.x) * t / k;
+					const y = w.a.y + (w.b.y - w.a.y) * t / k;
+					return ((x - q.a.x) * (q.b.x - q.a.x) + (y - q.a.y) * (q.b.y - q.a.y)) / L;
+				};
+				const [u, v] = [on(o.t0), on(o.t1)];
+				return [Math.min(u, v), Math.max(u, v)];
+			};
+			if (!f.openings.filter((o) => o.wallId === w.id).every((o) => {
+				const [u, v] = at(o);
+				return o.kind === "open" && theirs.some((p) => Math.min(p.t1, v) - Math.max(p.t0, u) >= (v - u) * .5);
+			})) continue;
+			gone.add(w);
+			break;
+		}
+	}
+	if (!gone.size) return 0;
+	const ids = new Set([...gone].map((w) => w.id));
+	f.walls = f.walls.filter((w) => !gone.has(w));
+	f.openings = f.openings.filter((o) => !ids.has(o.wallId));
+	return gone.size;
 }
 //#endregion
 //#region src/core/repair.ts
@@ -59058,6 +59118,7 @@ function modelFromVectorsOnce(pages, opts, detail) {
 			...drawnNames.length ? { drawnNames } : {}
 		}
 	};
+	for (const f of built.floors) dropCoveredWalls(f);
 	if (!globalThis.__NO_AUTOFIX) {
 		const tFix = performance.now();
 		try {

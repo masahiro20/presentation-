@@ -125,6 +125,7 @@ describe('片流れの屋根を 1 つの軒先の外形で作る', () => {
     expect(roofCovers(r.mb, -85, 4500)).toBe(true); // 西の外壁の面（芯から 80）のすぐ外
     expect(roofCovers(r.mb, 7000, -950)).toBe(true); // 袖壁の先端
     expect(roofCovers(r.mb, 3000, -500)).toBe(false); // 袖壁の脇は覆わない
+    expect(roofCovers(r.mb, 7000, -1000)).toBe(false); // 袖壁の先に、屋根だけの箱が載らない
     g.__NO_SLEEVE_STRAY = true;
     g.__NO_ROOF_MIN_OUT = true;
     try {

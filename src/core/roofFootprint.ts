@@ -415,7 +415,20 @@ export function shedFootprint(o: FootprintInput): Footprint {
   });
   for (const p of sleeves) {
     if (Math.abs(p.a.x - p.b.x) > 5 && Math.abs(p.a.y - p.b.y) > 5) continue;
-    rects.push({ minX: Math.min(p.a.x, p.b.x) - half, maxX: Math.max(p.a.x, p.b.x) + half, minY: Math.min(p.a.y, p.b.y) - half, maxY: Math.max(p.a.y, p.b.y) + half });
+    // 先端（付け根と反対の端）は、壁の端の面の 15mm 外で止める。壁の厚みの半分まで足すと、壁の先に 10cm ほどの箱が載って見える。
+    // 直交する壁がその端の芯に取り付くときだけ、角が欠けないように厚みの半分まで延ばす。globalThis.__NO_SLEEVE_TIP = true で元の動き
+    const tipAtA = Math.hypot(p.root.x - p.a.x, p.root.y - p.a.y) > Math.hypot(p.root.x - p.b.x, p.root.y - p.b.y);
+    const tip = tipAtA ? p.a : p.b;
+    const horiz = Math.abs(p.a.y - p.b.y) <= 5;
+    const corner = (o.sleeves ?? []).some((w) => (horiz ? Math.abs(w.a.x - w.b.x) <= 5 && Math.abs(w.a.x - tip.x) <= 5 : Math.abs(w.a.y - w.b.y) <= 5 && Math.abs(w.a.y - tip.y) <= 5) &&
+      (Math.hypot(w.a.x - tip.x, w.a.y - tip.y) <= 100 || Math.hypot(w.b.x - tip.x, w.b.y - tip.y) <= 100));
+    const end = corner || (globalThis as { __NO_SLEEVE_TIP?: boolean }).__NO_SLEEVE_TIP ? half : 15;
+    const ea = tipAtA ? end : half;
+    const eb = tipAtA ? half : end;
+    const ext = (a: number, b: number) => (a <= b ? [a - ea, b + eb] : [b - eb, a + ea]);
+    const [x0, x1] = horiz ? ext(p.a.x, p.b.x) : [Math.min(p.a.x, p.b.x) - half, Math.max(p.a.x, p.b.x) + half];
+    const [y0, y1] = horiz ? [Math.min(p.a.y, p.b.y) - half, Math.max(p.a.y, p.b.y) + half] : ext(p.a.y, p.b.y);
+    rects.push({ minX: x0, maxX: x1, minY: y0, maxY: y1 });
   }
   // 出の帯が上の階の中へ入り込まないように（深い軒を入隅に向けて出したとき）
   const inUpper = (x: number, y: number) => {

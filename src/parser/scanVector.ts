@@ -903,6 +903,23 @@ export function vectorizeScan(gray: Uint8Array, w: number, h: number, scale: num
       return !whole.some((A) => Math.hypot(a.x - b.x, a.y - b.y) < A.c.r * 0.7 && onArc(a, A, tol) && onArc(b, A, tol) && onArc(m, A, tol));
     });
   }
+  // 戸の弧の、閉じた側に引かれた線（枠・下枠）を除く。板のある側と区別が付かず、戸が窓・引戸に読める
+  if (!(globalThis as { __NO_SCAN_DOOR_SIDE?: boolean }).__NO_SCAN_DOOR_SIDE)
+    for (const A of whole) {
+      const side = closedSide(A.c, A.a0, A.sweep, thick.filter((b) => !loose.has(b)), mm);
+      if (!side) continue;
+      const { hor, t0, t1, band, tip } = side;
+      const px = (q: Vec2) => ({ x: q.x * scale, y: q.y * scale });
+      out.segments = out.segments.filter((g) => {
+        if (g.source === 'fill') return true;
+        const [a, b] = [px(g.a), px(g.b)];
+        if (Math.abs(hor ? a.y - b.y : a.x - b.x) > 2) return true;
+        const o = hor ? (a.y + b.y) / 2 : (a.x + b.x) / 2;
+        const [s, e] = hor ? [Math.min(a.x, b.x), Math.max(a.x, b.x)] : [Math.min(a.y, b.y), Math.max(a.y, b.y)];
+        return Math.abs(o - band.o) > band.d / 2 + 0.6 * mm || s < t0 - 1.2 * mm || e > t1 + 1.2 * mm;
+      });
+      out.segments.push({ a: pt(A.c.c), b: pt(tip), width, dashed: false, source: 'stroke', color: INK });
+    }
   const rest2 = found.filter((f) => !whole.some((A) => [0.1, 0.5, 0.9].every((k) => onArc({ x: f.c.c.x + Math.cos(f.a0 + f.sweep * k) * f.c.r, y: f.c.c.y + Math.sin(f.a0 + f.sweep * k) * f.c.r }, A, tol))));
   for (const { c, a0, sweep } of [...whole, ...rest2]) {
     const n = Math.ceil(Math.abs(sweep) / (Math.PI / 2) - 0.05) || 1;
@@ -916,6 +933,34 @@ export function vectorizeScan(gray: Uint8Array, w: number, h: number, scale: num
     }
   }
   return out;
+}
+
+/**
+ * 戸の弧（縦横から縦横までの 90°）の、閉じた位置の側を決める: 吊元と弧の端の両方の先に同じ並びの壁（または突き当たる壁）があり、間に壁の無い側。
+ * 決まらなければ null
+ */
+export function closedSide(c: Circle, a0: number, sweep: number, bands: Bar[], mm: number): { hor: boolean; t0: number; t1: number; band: Bar; tip: Vec2 } | null {
+  const ends = [a0, a0 + sweep].map((t) => ({ x: c.c.x + Math.cos(t) * c.r, y: c.c.y + Math.sin(t) * c.r }));
+  if (Math.abs(sweep - Math.PI / 2) > 0.02) return null;
+  const score = (e: Vec2): { s: number; hor: boolean; t0: number; t1: number; band: Bar | null } => {
+    const hor = Math.abs(e.x - c.c.x) > Math.abs(e.y - c.c.y);
+    const o = hor ? c.c.y : c.c.x;
+    const [p, q] = hor ? [c.c.x, e.x] : [c.c.y, e.y];
+    const [t0, t1] = [Math.min(p, q), Math.max(p, q)];
+    const near = 1.6 * mm;
+    const same = bands.filter((b) => b.hor === hor && Math.abs(b.o - o) <= b.d / 2 + 0.8 * mm);
+    const none = { s: 0, hor, t0, t1, band: null };
+    if (same.some((b) => Math.min(b.t1, t1) - Math.max(b.t0, t0) > 0.2 * (t1 - t0))) return none;
+    const lo = same.find((b) => Math.abs(b.t1 - t0) <= near);
+    const hi = same.find((b) => Math.abs(b.t0 - t1) <= near);
+    const cross = (t: number) => bands.some((b) => b.hor !== hor && Math.abs(b.o - t) <= b.d / 2 + near && b.t0 - near <= o && b.t1 + near >= o);
+    const band = lo ?? hi ?? null;
+    if (!band) return none;
+    return { s: (lo ? 1 : cross(t0) ? 0.8 : 0) + (hi ? 1 : cross(t1) ? 0.8 : 0), hor, t0, t1, band };
+  };
+  const [p, q] = ends.map(score);
+  const [best, other, tip] = p.s >= q.s ? [p, q, ends[1]] : [q, p, ends[0]];
+  return best.band && best.s >= 1.7 && best.s > other.s ? { hor: best.hor, t0: best.t0, t1: best.t1, band: best.band, tip } : null;
 }
 
 /** 弧の切れ端の円の上を、墨の続く限り両側へたどって 1 本の弧にする。たどるたびに円を合わせ直す */

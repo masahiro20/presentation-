@@ -1100,19 +1100,6 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
     openings.push(op);
   }
 
-  // 戸の枠: 弧の半径は戸の板の幅で、壁の切れ目はその両脇の枠・戸当たりのぶん（片側 20cm まで）広い。残った細いすき間は
-  // 通り抜けられる所ではなく枠なので、戸の開口を壁の端まで広げる（すき間から部屋がつながり、隣の部屋と 1 つになっていた）。
-  // 元に戻す切り替え: globalThis.__NO_DOOR_FRAME_FILL
-  if (passMarks.length && !(globalThis as { __NO_DOOR_FRAME_FILL?: boolean }).__NO_DOOR_FRAME_FILL)
-    for (const ax of axes)
-      for (const op of ax.openings) {
-        const others = ax.openings.filter((q) => q !== op);
-        const lo = Math.max(-Infinity, ...ax.pieces.filter((p) => p.t1 <= op.t0 + 5).map((p) => p.t1), ...others.filter((q) => q.t1 <= op.t0).map((q) => q.t1));
-        const hi = Math.min(Infinity, ...ax.pieces.filter((p) => p.t0 >= op.t1 - 5).map((p) => p.t0), ...others.filter((q) => q.t0 >= op.t1).map((q) => q.t0));
-        if (op.t0 - lo >= 2 && op.t0 - lo <= 200) op.t0 = lo;
-        if (hi - op.t1 >= 2 && hi - op.t1 <= 200) op.t1 = hi;
-      }
-
   // ---- 白い塗りで抜かれた部分（窓）----
   // 壁の塗りの上に白い長方形を重ねてガラス部分を表す描き方。壁から除き、窓とする。
   // 白抜きが壁厚の全幅に及ぶ区間だけを開口にし、半幅の区間（引込み戸の戸袋の溝）は壁のまま（戸袋として覚える）
@@ -1340,6 +1327,22 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       openings.push(op);
     }
   }
+
+  // 戸の枠: 弧の半径は戸の板の幅で、壁の切れ目はその両脇の枠・戸当たりのぶん（片側 12cm まで）広い。残った細いすき間は
+  // 通り抜けられる所ではなく枠なので、戸の開口を壁の端まで広げる（すき間から部屋がつながり、隣の部屋と 1 つになっていた）。
+  // 隣が 10cm に満たない方立（となりは窓・別の戸）のときは、そのままにする。元に戻す切り替え: globalThis.__NO_DOOR_FRAME_FILL
+  if (passMarks.length && !(globalThis as { __NO_DOOR_FRAME_FILL?: boolean }).__NO_DOOR_FRAME_FILL)
+    for (const ax of axes)
+      for (const op of ax.openings) {
+        if (op.kind !== 'door') continue;
+        const before = ax.pieces.filter((p) => p.t1 <= op.t0 + 5).sort((p, q) => q.t1 - p.t1)[0];
+        const after = ax.pieces.filter((p) => p.t0 >= op.t1 - 5).sort((p, q) => p.t0 - q.t0)[0];
+        const free = (a: number, b: number) => !ax.openings.some((q) => q !== op && q.t0 < b && q.t1 > a);
+        const g0 = before ? op.t0 - before.t1 : 0;
+        const g1 = after ? after.t0 - op.t1 : 0;
+        if (before && g0 >= 2 && g0 <= 125 && before.t1 - before.t0 >= 100 && free(before.t1, op.t0)) op.t0 = before.t1;
+        if (after && g1 >= 2 && g1 <= 125 && after.t1 - after.t0 >= 100 && free(op.t1, after.t0)) op.t1 = after.t0;
+      }
 
   const finalPieces: WallPiece[] = [];
   for (const ax of axes) for (const p of ax.pieces) finalPieces.push({ ...p, o: ax.o, d: ax.d });

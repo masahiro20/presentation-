@@ -21,6 +21,9 @@ export interface ScanVectors {
   tiles: { x0: number; y0: number; x1: number; y1: number }[];
 }
 
+/** 決まりごとの切り替え（globalThis.__NO_SCAN_◯◯ = true で前の動き） */
+const off = (name: 'HALF_WALL' | 'LOOSE' | 'BUTT' | 'FACE'): boolean => !!(globalThis as Record<string, unknown>)[`__NO_SCAN_${name}`];
+
 const INK = '#000000';
 /** 壁・黒い塗りの色（黒の塗りは白抜きの相手・文字とまぎれるので、わずかに外した色にする） */
 export const SCAN_FILL = '#404040';
@@ -571,7 +574,7 @@ export function tidyBands(list: Bar[], mm: number, inked?: (hor: boolean, o: num
       }
     // 続きの壁の無い半分の壁（引戸の戸袋だけでできた壁）: 直交する壁に突き当たっていれば、ふつうの壁の厚みにする。
     // 広げるのは、戸の線・点線のある側。線のはっきりしている物から決め、同じ並びの物はそれにそろえる
-    if (usual && inked) {
+    if (usual && inked && !off('HALF_WALL')) {
       const half = ls
         .filter((b) => b.d >= 0.42 * usual && b.d <= 0.87 * usual && len(b) >= 3 * usual)
         .map((b) => {
@@ -640,7 +643,7 @@ export function looseBands(bands: Bar[], mm: number): Set<Bar> {
   const extent = (is: number[]) => Math.max(Math.max(...is.map((i) => bs[i][2])) - Math.min(...is.map((i) => bs[i][0])), Math.max(...is.map((i) => bs[i][3])) - Math.min(...is.map((i) => bs[i][1])));
   const out = new Set<Bar>();
   const big = [...sets.values()].filter((is) => extent(is) >= 14 * mm).flat().map((i) => bands[i]);
-  if (!big.length) return out;
+  if (!big.length || off('LOOSE')) return out;
   for (const is of sets.values()) {
     if (extent(is) >= 14 * mm) continue;
     // 窓の間の方立・独立した袖壁: どの帯も、続きの壁の幅の中にある
@@ -799,7 +802,7 @@ export function vectorizeScan(gray: Uint8Array, w: number, h: number, scale: num
   if (free.some((v) => v)) outline(grow(shrink(free, w, h, k), w, h, k), 1, SCAN_BLOCK);
   // 壁の突き当たり: 窓と窓の間に間仕切りだけが来る所は、外壁の帯が無い。外壁の並びの上に、間仕切りの幅だけの帯を足す（CAD の壁の塗りと同じ形）
   for (const v of thick)
-    if (!loose.has(v)) for (const end of [v.t0, v.t1]) {
+    if (!loose.has(v) && !off('BUTT')) for (const end of [v.t0, v.t1]) {
       const on = thick.filter((q) => !loose.has(q) && q.hor !== v.hor && end >= q.o - q.d / 2 - 2 && end <= q.o + q.d / 2 + 2);
       if (!on.length || on.some((q) => q.t0 < v.o + v.d / 2 + 1 && q.t1 > v.o - v.d / 2 - 1)) continue;
       const q = on.map((e) => ({ e, gap: Math.max(e.t0 - v.o, v.o - e.t1) })).sort((a, b) => a.gap - b.gap)[0];
@@ -1008,6 +1011,7 @@ export function tileAreas(tiles: Set<Bar>, mm: number): number[][] {
  * 画像では線の太さの半分ほど壁の外へずれていて、「壁の帯の中を通る線」に数えられない
  */
 export function ontoFace(line: Bar, walls: Bar[], mm: number): number {
+  if (off('FACE')) return line.o;
   let best: { gap: number; o: number } | null = null;
   for (const w of walls) {
     if (w.hor !== line.hor || w.d < 0.9 * mm) continue;

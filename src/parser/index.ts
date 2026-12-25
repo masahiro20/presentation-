@@ -38,9 +38,6 @@ const frameMemos = new WeakMap<PageVectors, Map<number, FrameMemo>>();
 export { moduleScaleFromWalls };
 export type { ModuleMode };
 import { thickStrokeMask } from './rasterWalls';
-import { inkGray, vectorizeScan } from './scanVector';
-import { loadOcr } from './scanOcr';
-import { readScanText } from './scanText';
 import { dxfToPages } from './dxf';
 
 export interface PdfjsLike {
@@ -120,15 +117,26 @@ export async function loadPdfVectors(data: Uint8Array, pdfjs: PdfjsLike, opts: P
       try {
         opts.onProgress?.(`${k + 1}/${n} ページ: スキャン画像を解析中`, ((k + 0.5) / n) * 0.5);
         pv.raster = await renderThickMask(page, doc.canvasFactory, pv.width, pv.height, imagePlan ? bigImages : undefined, bigImages);
-        // 平面図らしい太い線のあるページだけ、300dpi でもう一度描いて線を起こす（parser/scanVector.ts）
-        if (pv.raster && !imagePlan && !(globalThis as { __NO_SCAN_TRACE?: boolean }).__NO_SCAN_TRACE) pv.traced = await traceScanPage(page, doc.canvasFactory, pv.width, pv.height, opts, (t) => opts.onProgress?.(`${k + 1}/${n} ページ: ${t}`, ((k + 0.5) / n) * 0.5));
       } catch {
         // 描画できない環境では線のみで解析
       }
     }
     pages.push(pv);
   }
+  // 平面図らしい太い線のある画像のページは、300dpi でもう一度描いて線を起こす（parser/scanVector.ts）
+  if (onlyScans(pages) && !opts.rasterImages && !(globalThis as { __NO_SCAN_TRACE?: boolean }).__NO_SCAN_TRACE)
+    // 1 ページに 10〜30 秒かかるので、始めの 6 ページまで
+    for (const { pv, i } of pages.map((pv, k) => ({ pv, i: nos[k] })).filter((q) => q.pv.raster).slice(0, 6)) {
+      const page = (await doc.getPage(i)) as PdfPageLike;
+      // 描画できない環境では、太い線の帯だけで解析
+      pv.traced = await traceScanPage(page, doc.canvasFactory, pv.width, pv.height, opts, (t) => opts.onProgress?.(`${i} ページ目: ${t}`, 0.5)).catch(() => undefined);
+    }
   return pages;
+}
+
+/** 図面が画像のページだけか。CAD の線で描いたページがあれば、図面はそちらで読めるので、混じった画像（表紙・付録など）は起こさない */
+export function onlyScans(pages: PageVectors[]): boolean {
+  return pages.some((p) => p.raster) && pages.every((p) => p.raster || p.segments.length < 200);
 }
 
 /** ページを画素にする（白地に描く） */
@@ -159,6 +167,8 @@ async function renderPage(page: PdfPageLike, factory: any, scale: number): Promi
 
 /** 画像の図面を 300dpi（最大 1,800 万画素）で描き、線・曲線・塗り・文字を起こす */
 async function traceScanPage(page: PdfPageLike, factory: any, wPt: number, hPt: number, opts: ParseOptions, say: (text: string) => void): Promise<PageVectors['traced']> {
+  // 画像の図面のときだけ読み込む（ふだんの読み込みを重くしない）
+  const [{ inkGray, vectorizeScan }, { loadOcr }, { readScanText }] = await Promise.all([import('./scanVector'), import('./scanOcr'), import('./scanText')]);
   const scale = Math.min(300 / 72, Math.sqrt(18e6 / (wPt * hPt)));
   const { rgba, w, h } = await renderPage(page, factory, scale);
   const ink = inkGray(rgba, w, h);
@@ -268,7 +278,10 @@ export function modelFromVectors(pages: PageVectors[], opts: ParseOptions = {}):
   // 実施図（平面詳細図）は、今までの読み方と新しい読み方（薄い線の対を壁にしない）の両方で読み、
   // 読み取りの数字（階・名前の付いた部屋・帖数の一致・重大な警告・戸の数）のどれも悪くならないときだけ新しい方を採る
   // 画像の図面: 線を起こした読みと、太い線の帯だけの読みの、良い方を採る
-  if (pages.some((p) => p.traced)) return pickScanReading(pages, opts);
+  if (pages.some((p) => p.traced)) {
+    if (onlyScans(pages)) return pickScanReading(pages, opts);
+    pages = pages.map(({ traced: _, ...p }) => p);
+  }
   pages = pages.map(uprightPage);
   const seen: DetailRead['seen'] = { detail: false, pages: [] };
   const readA: DetailRead = { detailMin: false, seen };

@@ -16,7 +16,7 @@ export default defineConfig({
     minify: false,
     sourcemap: false,
     target: 'node22',
-    rollupOptions: { output: { entryFileNames: 'mcp-core.mjs', format: 'es' } },
+    rollupOptions: { output: { entryFileNames: 'mcp-core.mjs', format: 'es', codeSplitting: false } },
   },
   ssr: { target: 'node' },
   logLevel: 'warn',

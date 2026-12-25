@@ -18660,7 +18660,7 @@ function shutterSpans(L, layout) {
 //#endregion
 //#region src/parser/roomAccess.ts
 /** 通り口とみなす、壁の無い区間の最小の長さ（mm）。人が通れる幅 */
-var MIN_RUN$1 = 600;
+var MIN_RUN$2 = 600;
 var STEP$3 = 100;
 /**
 * room の辺のうち、反対側が other で、壁の無い区間が MIN_RUN 以上続く所があるか（= 壁の切れ目・通り口でつながっている）。
@@ -18682,7 +18682,7 @@ function openRun(room, other, walls, rooms) {
 		const a = poly[i];
 		const b = poly[(i + 1) % poly.length];
 		const L = Math.hypot(b.x - a.x, b.y - a.y);
-		if (L < MIN_RUN$1) continue;
+		if (L < MIN_RUN$2) continue;
 		const ux = (b.x - a.x) / L;
 		const uy = (b.y - a.y) / L;
 		const along = frames.filter((f) => {
@@ -18715,7 +18715,7 @@ function openRun(room, other, walls, rooms) {
 			});
 			if (between && !wallHere) {
 				run += STEP$3;
-				if (run >= MIN_RUN$1) return true;
+				if (run >= MIN_RUN$2) return true;
 			} else run = 0;
 		}
 	}
@@ -22842,6 +22842,558 @@ function repairPlan(model) {
 function repairWarnings(done) {
 	return done.map((f) => `自動で直しました: ${f.label}（${f.before} → ${f.after}）。読み込み結果の「自動で直した所」で取り消せます`);
 }
+var Grid = class Grid {
+	w;
+	h;
+	res;
+	ox;
+	oy;
+	data;
+	constructor(w, h, res, ox, oy) {
+		this.w = w;
+		this.h = h;
+		this.res = res;
+		this.ox = ox;
+		this.oy = oy;
+		this.data = new Uint8Array(w * h);
+	}
+	static around(minX, minY, maxX, maxY, res, margin) {
+		const ox = minX - margin;
+		const oy = minY - margin;
+		const w = Math.ceil((maxX - minX + margin * 2) / res);
+		const h = Math.ceil((maxY - minY + margin * 2) / res);
+		return new Grid(w, h, res, ox, oy);
+	}
+	cellOf(p) {
+		return [Math.floor((p.x - this.ox) / this.res), Math.floor((p.y - this.oy) / this.res)];
+	}
+	centerOf(x, y) {
+		return {
+			x: this.ox + (x + .5) * this.res,
+			y: this.oy + (y + .5) * this.res
+		};
+	}
+	get(x, y) {
+		if (x < 0 || y < 0 || x >= this.w || y >= this.h) return 2;
+		return this.data[y * this.w + x];
+	}
+	/** 凸多角形/任意多角形をスキャンラインで塗る（セル中心判定） */
+	fillPolygon(poly, val) {
+		let minY = Infinity;
+		let maxY = -Infinity;
+		for (const p of poly) {
+			minY = Math.min(minY, p.y);
+			maxY = Math.max(maxY, p.y);
+		}
+		const y0 = Math.max(0, Math.floor((minY - this.oy) / this.res - .5));
+		const y1 = Math.min(this.h - 1, Math.ceil((maxY - this.oy) / this.res));
+		const xs = [];
+		for (let y = y0; y <= y1; y++) {
+			const cy = this.oy + (y + .5) * this.res;
+			xs.length = 0;
+			for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+				const a = poly[i];
+				const b = poly[j];
+				if (a.y > cy !== b.y > cy) xs.push(a.x + (cy - a.y) / (b.y - a.y) * (b.x - a.x));
+			}
+			xs.sort((p, q) => p - q);
+			for (let k = 0; k + 1 < xs.length; k += 2) {
+				const xa = Math.max(0, Math.ceil((xs[k] - this.ox) / this.res - .5));
+				const xb = Math.min(this.w - 1, Math.floor((xs[k + 1] - this.ox) / this.res - .5));
+				for (let x = xa; x <= xb; x++) this.data[y * this.w + x] = val;
+			}
+		}
+	}
+	/** 太さ d の線分を塗る（少し太らせて隙間を防ぐ） */
+	fillThickSegment(a, b, d, val) {
+		const L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+		const ux = (b.x - a.x) / L;
+		const uy = (b.y - a.y) / L;
+		const hw = Math.max(d / 2, this.res * .75);
+		const nx = -uy * hw;
+		const ny = ux * hw;
+		const ex = ux * this.res * .5;
+		const ey = uy * this.res * .5;
+		this.fillPolygon([
+			{
+				x: a.x - ex + nx,
+				y: a.y - ey + ny
+			},
+			{
+				x: b.x + ex + nx,
+				y: b.y + ey + ny
+			},
+			{
+				x: b.x + ex - nx,
+				y: b.y + ey - ny
+			},
+			{
+				x: a.x - ex - nx,
+				y: a.y - ey - ny
+			}
+		], val);
+	}
+	/** 外周から FREE セルを塗りつぶして OUTSIDE にする */
+	floodOutside() {
+		const { w, h, data } = this;
+		const q = new Int32Array(w * h);
+		let head = 0;
+		let tail = 0;
+		const push = (x, y) => {
+			const i = y * w + x;
+			if (data[i] === 0) {
+				data[i] = 2;
+				q[tail++] = i;
+			}
+		};
+		for (let x = 0; x < w; x++) {
+			push(x, 0);
+			push(x, h - 1);
+		}
+		for (let y = 0; y < h; y++) {
+			push(0, y);
+			push(w - 1, y);
+		}
+		while (head < tail) {
+			const i = q[head++];
+			const x = i % w;
+			const y = i / w | 0;
+			if (x > 0) push(x - 1, y);
+			if (x < w - 1) push(x + 1, y);
+			if (y > 0) push(x, y - 1);
+			if (y < h - 1) push(x, y + 1);
+		}
+	}
+	/** FREE セルの連結成分ラベル (0 = なし) */
+	labelComponents() {
+		const { w, h, data } = this;
+		const labels = new Int32Array(w * h);
+		const sizes = [0];
+		const q = new Int32Array(w * h);
+		let next = 1;
+		for (let s = 0; s < w * h; s++) {
+			if (data[s] !== 0 || labels[s]) continue;
+			let head = 0;
+			let tail = 0;
+			labels[s] = next;
+			q[tail++] = s;
+			let size = 0;
+			while (head < tail) {
+				const i = q[head++];
+				size++;
+				const x = i % w;
+				const y = i / w | 0;
+				const nb = [
+					x > 0 ? i - 1 : -1,
+					x < w - 1 ? i + 1 : -1,
+					y > 0 ? i - w : -1,
+					y < h - 1 ? i + w : -1
+				];
+				for (const j of nb) if (j >= 0 && data[j] === 0 && !labels[j]) {
+					labels[j] = next;
+					q[tail++] = j;
+				}
+			}
+			sizes.push(size);
+			next++;
+		}
+		return {
+			labels,
+			sizes
+		};
+	}
+};
+/** マスクを k セル膨張（allowed に含まれるセルのみ） */
+function dilateMask(mask, w, h, k, allowed) {
+	let cur = mask;
+	for (let it = 0; it < k; it++) {
+		const nxt = cur.slice();
+		for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+			const i = y * w + x;
+			if (cur[i]) continue;
+			if (allowed && !allowed(i)) continue;
+			if (x > 0 && cur[i - 1] || x < w - 1 && cur[i + 1] || y > 0 && cur[i - w] || y < h - 1 && cur[i + w] || x > 0 && y > 0 && cur[i - w - 1] || x < w - 1 && y > 0 && cur[i - w + 1] || x > 0 && y < h - 1 && cur[i + w - 1] || x < w - 1 && y < h - 1 && cur[i + w + 1]) nxt[i] = 1;
+		}
+		cur = nxt;
+	}
+	return cur;
+}
+function erodeMask(mask, w, h, k) {
+	const inv = new Uint8Array(mask.length);
+	for (let i = 0; i < mask.length; i++) inv[i] = mask[i] ? 0 : 1;
+	const d = dilateMask(inv, w, h, k);
+	const out = new Uint8Array(mask.length);
+	for (let i = 0; i < mask.length; i++) out[i] = d[i] ? 0 : 1;
+	return out;
+}
+/**
+* マスクの境界をたどって多角形（mm座標）を返す。外周ループのみ、面積の大きい順。
+*/
+function traceMask(mask, grid, simplifyTol) {
+	const { w, h } = grid;
+	const next = /* @__PURE__ */ new Map();
+	const key = (x, y) => y * (w + 1) + x;
+	const addEdge = (x0, y0, x1, y1) => {
+		const k0 = key(x0, y0);
+		if (!next.has(k0)) next.set(k0, []);
+		next.get(k0).push(key(x1, y1));
+	};
+	const at = (x, y) => x >= 0 && y >= 0 && x < w && y < h && mask[y * w + x] === 1;
+	for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+		if (!at(x, y)) continue;
+		if (!at(x, y - 1)) addEdge(x + 1, y, x, y);
+		if (!at(x, y + 1)) addEdge(x, y + 1, x + 1, y + 1);
+		if (!at(x - 1, y)) addEdge(x, y, x, y + 1);
+		if (!at(x + 1, y)) addEdge(x + 1, y + 1, x + 1, y);
+	}
+	const loops = [];
+	const unkey = (k) => [k % (w + 1), Math.floor(k / (w + 1))];
+	while (next.size) {
+		const startK = next.keys().next().value;
+		const loop = [startK];
+		let cur = startK;
+		let prevDir = null;
+		for (let guard = 0; guard < 4 * w * h + 10; guard++) {
+			const outs = next.get(cur);
+			if (!outs || !outs.length) break;
+			let idx = 0;
+			if (outs.length > 1 && prevDir) {
+				const [cx, cy] = unkey(cur);
+				let best = -Infinity;
+				outs.forEach((o, oi) => {
+					const [nx, ny] = unkey(o);
+					const dx = nx - cx;
+					const dy = ny - cy;
+					const crossv = prevDir[0] * dy - prevDir[1] * dx;
+					if (crossv > best) {
+						best = crossv;
+						idx = oi;
+					}
+				});
+			}
+			const nk = outs.splice(idx, 1)[0];
+			if (!outs.length) next.delete(cur);
+			const [cx, cy] = unkey(cur);
+			const [nx, ny] = unkey(nk);
+			prevDir = [nx - cx, ny - cy];
+			cur = nk;
+			if (cur === startK) break;
+			loop.push(cur);
+		}
+		if (loop.length >= 4) {
+			const pts = loop.map((k) => {
+				const [x, y] = unkey(k);
+				return {
+					x: grid.ox + x * grid.res,
+					y: grid.oy + y * grid.res
+				};
+			});
+			loops.push(pts);
+		}
+	}
+	const tol = simplifyTol ?? grid.res * 1.2;
+	return loops.map((l) => simplifyClosed(removeCollinear(l, .01), tol)).filter((l) => l.length >= 3 && Math.abs(polygonArea$2(l)) > grid.res * grid.res * 4).sort((a, b) => Math.abs(polygonArea$2(b)) - Math.abs(polygonArea$2(a)));
+}
+//#endregion
+//#region src/parser/scanOutline.ts
+/** 線の途切れとして許す長さ（かすれ・引戸の召し合わせ） */
+var BREAK = 250;
+/** つなぐ長さの下限（これより短いすき間は joinWalls が閉じる） */
+var MIN_RUN$1 = 450;
+/** 窓とみなす、実線の無い区間の下限 */
+var MIN_WINDOW = 350;
+var has$1 = (img, data, p) => {
+	const x = Math.floor((p.x - img.ox) / img.res);
+	const y = Math.floor((p.y - img.oy) / img.res);
+	return x >= 0 && y >= 0 && x < img.w && y < img.h && !!data[y * img.w + x];
+};
+/** 図面の線をたどって足す外壁（walls は変えない） */
+function traceScanOutline(walls, img, closers) {
+	if (globalThis.__NO_SCAN_OUTLINE || !img.solid || walls.length < 4) return [];
+	const step = img.res;
+	const at = (w, t, o) => ({
+		x: w.u.x * t + w.n.x * o,
+		y: w.u.y * t + w.n.y * o
+	});
+	const cands = [];
+	/** 軸（u・n・o）に沿って t から dir の向きへ線をたどる */
+	const trace = (ax, start, dir, self) => {
+		const half = ax.d / 2 + 100;
+		const m = Math.ceil(half / step);
+		const flags = [];
+		let blank = 0;
+		for (let k = 1; k * step <= 12e3; k++) {
+			const t = start + dir * k * step;
+			if (walls.some((v) => v !== self && Math.abs(v.u.x * ax.u.x + v.u.y * ax.u.y) > .98 && spanHit(v, at(ax, t, ax.o)))) break;
+			let line = 0;
+			let solid = 0;
+			for (let j = -m; j <= m; j++) {
+				const p = at(ax, t, ax.o + j * step);
+				if (has$1(img, img.data, p)) line++;
+				if (Math.abs(j * step) <= ax.d / 2 + 60 && has$1(img, img.solid, p)) solid++;
+			}
+			const f = solid * step >= ax.d * .6 ? "solid" : line ? "thin" : "none";
+			flags.push(f);
+			blank = f === "none" ? blank + step : 0;
+			if (blank > BREAK) break;
+		}
+		while (flags.length && flags[flags.length - 1] === "none") flags.pop();
+		const len = flags.length * step;
+		if (len < MIN_RUN$1) return;
+		const runs = [];
+		flags.forEach((f, i) => {
+			const last = runs[runs.length - 1];
+			if (last && last.solid === (f === "solid")) last.e = i + 1;
+			else runs.push({
+				s: i,
+				e: i + 1,
+				solid: f === "solid"
+			});
+		});
+		const openings = [];
+		for (const r of runs) {
+			if (r.solid) continue;
+			let s = Math.max(r.s * step, 60);
+			let e = Math.min(r.e * step, len - ax.d / 2 - 60);
+			if (e - s < MIN_WINDOW) continue;
+			const [t0, t1] = dir > 0 ? [start + s, start + e] : [start - e, start - s];
+			const prev = openings.find((x) => Math.min(Math.abs(x.t0 - t1), Math.abs(x.t1 - t0)) < 120);
+			if (prev) {
+				prev.t0 = Math.min(prev.t0, t0);
+				prev.t1 = Math.max(prev.t1, t1);
+			} else openings.push({
+				g: ax.g,
+				o: ax.o,
+				d: ax.d,
+				t0,
+				t1,
+				kind: "window",
+				confidence: .5
+			});
+		}
+		for (const v of walls) {
+			if (Math.abs(v.u.x * ax.u.x + v.u.y * ax.u.y) > .05) continue;
+			const e = [v.a, v.b].find((p) => Math.abs(p.x * ax.n.x + p.y * ax.n.y - ax.o) <= ax.d / 2 + 150);
+			if (!e) continue;
+			const t = e.x * ax.u.x + e.y * ax.u.y;
+			const op = openings.find((x) => x.t0 < t - 200 && x.t1 > t + 200);
+			if (!op) continue;
+			const gap = v.d / 2 + 60;
+			if (t + gap < op.t1 - MIN_WINDOW) openings.push({
+				...op,
+				t0: t + gap
+			});
+			op.t1 = t - gap;
+		}
+		for (let i = openings.length - 1; i >= 0; i--) if (openings[i].t1 - openings[i].t0 < MIN_WINDOW) openings.splice(i, 1);
+		const [t0, t1] = dir > 0 ? [start, start + len] : [start - len, start];
+		cands.push({
+			a: at(ax, t0, ax.o),
+			b: at(ax, t1, ax.o),
+			u: ax.u,
+			n: ax.n,
+			d: ax.d,
+			t0,
+			t1,
+			o: ax.o,
+			g: ax.g,
+			openings,
+			joinedA: false,
+			joinedB: false
+		});
+	};
+	for (const w of walls) for (const dir of [1, -1]) {
+		const end = dir > 0 ? w.t1 : w.t0;
+		trace(w, end, dir, w);
+		const v = walls.find((x) => Math.abs(x.u.x * w.u.x + x.u.y * w.u.y) < .05);
+		if (!v) continue;
+		const p = at(w, end - dir * w.d / 2, w.o);
+		const ax = {
+			u: v.u,
+			n: v.n,
+			g: v.g,
+			d: w.d,
+			o: p.x * v.n.x + p.y * v.n.y
+		};
+		const t = p.x * v.u.x + p.y * v.u.y;
+		for (const side of [1, -1]) if (!walls.some((x) => x !== w && spanHit(x, at(ax, t + side * (w.d + 100), ax.o)))) trace(ax, t + side * w.d / 2, side, w);
+	}
+	for (const c of closers) {
+		const L = Math.hypot(c.b.x - c.a.x, c.b.y - c.a.y);
+		if (L < 650 || L > 1700) continue;
+		const w = walls.find((x) => Math.abs(((c.b.x - c.a.x) * x.u.x + (c.b.y - c.a.y) * x.u.y) / L) > .98 && (near(x.a, c) || near(x.b, c)));
+		if (!w) continue;
+		const mid = {
+			x: (c.a.x + c.b.x) / 2,
+			y: (c.a.y + c.b.y) / 2
+		};
+		const m = Math.ceil(w.d / 2 / step);
+		let line = 0;
+		for (let j = -m; j <= m; j++) for (const k of [
+			-.25,
+			0,
+			.25
+		]) if (has$1(img, img.data, {
+			x: mid.x + w.n.x * j * step + w.u.x * k * L,
+			y: mid.y + w.n.y * j * step + w.u.y * k * L
+		})) line++;
+		if (line) continue;
+		const o = mid.x * w.n.x + mid.y * w.n.y;
+		const tm = mid.x * w.u.x + mid.y * w.u.y;
+		const [t0, t1] = [tm - L / 2, tm + L / 2];
+		if (walls.some((x) => x.openings.some((q) => Math.abs(x.u.x * w.u.x + x.u.y * w.u.y) > .98 && Math.abs(x.o - o) < 100 && q.t0 < t1 - 100 && q.t1 > t0 + 100))) continue;
+		cands.push({
+			a: at(w, t0, o),
+			b: at(w, t1, o),
+			u: w.u,
+			n: w.n,
+			d: w.d,
+			t0,
+			t1,
+			o,
+			g: w.g,
+			openings: [{
+				g: w.g,
+				o,
+				d: w.d,
+				t0: t0 + 30,
+				t1: t1 - 30,
+				kind: "door",
+				confidence: .6
+			}],
+			joinedA: true,
+			joinedB: true
+		});
+	}
+	if (!cands.length) return [];
+	cands.sort((p, q) => q.t1 - q.t0 - (p.t1 - p.t0));
+	const uniq = [];
+	for (const c of cands) if (!uniq.some((k) => Math.abs(k.u.x * c.u.x + k.u.y * c.u.y) > .98 && Math.abs(k.o - c.o) < 200 && Math.min(k.t1, c.t1) - Math.max(k.t0, c.t0) > .3 * (c.t1 - c.t0))) uniq.push(c);
+	let keep = uniq;
+	for (let pass = 0; pass < 3; pass++) {
+		const all = [...walls, ...keep];
+		const xs = all.flatMap((w) => [w.a.x, w.b.x]);
+		const ys = all.flatMap((w) => [w.a.y, w.b.y]);
+		const grid = Grid.around(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), 50, 1e3);
+		for (const w of all) grid.fillThickSegment({
+			x: w.a.x - w.u.x * 150,
+			y: w.a.y - w.u.y * 150
+		}, {
+			x: w.b.x + w.u.x * 150,
+			y: w.b.y + w.u.y * 150
+		}, w.d, 1);
+		for (const c of closers) grid.fillThickSegment(c.a, c.b, 60, 1);
+		grid.floodOutside();
+		const next = keep.filter((c) => {
+			let edge = 0;
+			let n = 0;
+			for (let t = c.t0 + 150; t < c.t1 - 150; t += 100) {
+				n++;
+				const side = [1, -1].map((s) => {
+					const [x, y] = grid.cellOf(at(c, t, c.o + s * (c.d / 2 + 200)));
+					return grid.get(x, y) === 2;
+				});
+				if (side[0] !== side[1]) edge++;
+			}
+			return n > 0 && edge >= n * .6;
+		});
+		if (next.length === keep.length) break;
+		keep = next;
+	}
+	return keep;
+	function near(p, c) {
+		return Math.min(Math.hypot(p.x - c.a.x, p.y - c.a.y), Math.hypot(p.x - c.b.x, p.y - c.b.y)) < 60;
+	}
+	function spanHit(v, p) {
+		const t = p.x * v.u.x + p.y * v.u.y;
+		const o = p.x * v.n.x + p.y * v.n.y;
+		return t >= v.t0 - 30 && t <= v.t1 + 30 && Math.abs(o - v.o) <= v.d / 2 + 60;
+	}
+}
+/**
+* 画像の図面の 1 階に玄関ドアが 1 つも無いとき、袖壁の陰（ポーチ）に面した窓・開口を玄関ドアにする。
+* 室名が読めないので「玄関」は分からないが、両側とも外の壁（袖壁）が立つのはポーチの脇なので、そこへ向いた 700〜1,700 の開口が玄関。
+* 候補が無ければ何もしない（ドアの無い家のまま、方眼で足してもらう）。戻り値は知らせの文
+*/
+function scanEntrance(f) {
+	if (globalThis.__NO_SCAN_OUTLINE || f.openings.some((o) => o.kind === "entrance")) return null;
+	const inside = (p) => f.outline.some((l) => pointInPolygon(p, l));
+	const dirOf = (w) => {
+		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+		return {
+			L,
+			x: (w.b.x - w.a.x) / L,
+			y: (w.b.y - w.a.y) / L
+		};
+	};
+	/** 袖壁の、両側とも外の点 */
+	const wing = [];
+	for (const w of f.walls) {
+		if (!w.exterior) continue;
+		const d = dirOf(w);
+		for (let t = 100; t < d.L; t += 150) {
+			const p = {
+				x: w.a.x + d.x * t,
+				y: w.a.y + d.y * t
+			};
+			const q = w.thickness / 2 + 120;
+			if (!inside({
+				x: p.x - d.y * q,
+				y: p.y + d.x * q
+			}) && !inside({
+				x: p.x + d.y * q,
+				y: p.y - d.x * q
+			})) wing.push({
+				p,
+				w
+			});
+		}
+	}
+	let best = null;
+	for (const o of f.openings) {
+		const w = f.walls.find((x) => x.id === o.wallId);
+		if (!w?.exterior || o.t1 - o.t0 < 700 || o.t1 - o.t0 > 1700) continue;
+		const d = dirOf(w);
+		const m = {
+			x: w.a.x + d.x * (o.t0 + o.t1) / 2,
+			y: w.a.y + d.y * (o.t0 + o.t1) / 2
+		};
+		const q = w.thickness / 2 + 120;
+		const out = [1, -1].find((s) => !inside({
+			x: m.x - d.y * q * s,
+			y: m.y + d.x * q * s
+		}));
+		if (!out) continue;
+		for (const k of wing) {
+			if (k.w === w) continue;
+			const depth = (k.p.x - m.x) * -d.y * out + (k.p.y - m.y) * d.x * out;
+			const dist = Math.hypot(k.p.x - m.x, k.p.y - m.y);
+			if (depth > 150 && dist <= 2e3 && (!best || dist < best.dist)) best = {
+				o,
+				w,
+				dist
+			};
+		}
+	}
+	if (!best) return null;
+	const { o } = best;
+	o.kind = "entrance";
+	o.sill = 0;
+	o.height = 2200;
+	o.confidence = .45;
+	delete o.windowStyle;
+	return `${f.level}階: 室名が読めないので、袖壁の陰（ポーチ）に面した幅 ${Math.round(o.t1 - o.t0).toLocaleString()} の開口を玄関ドアとして扱いました（要確認。違えば方眼で直せます）`;
+}
+/** 室名の読めない図面で「LDK」を仮に置くのは家に 1 つ: 2 つ以上の階に置いたときは、いちばん広い 1 つだけ残す */
+function oneScanLdk(floors) {
+	const l = floors.flatMap((f) => f.rooms.filter((r) => r.type === "ldk" && r.inferred));
+	if (l.length < 2 || globalThis.__NO_SCAN_OUTLINE) return;
+	l.sort((a, b) => b.area - a.area);
+	for (const r of l.slice(1)) {
+		r.name = "室";
+		r.type = "other";
+	}
+}
 //#endregion
 //#region src/parser/envelope.ts
 /**
@@ -24443,6 +24995,85 @@ function readHouseHeightNotes(strs) {
 		if (/蹴上/.test(s) && /そろえ|揃え|合わせ|同じ/.test(s)) out.riser ??= { text: normNote(raw) };
 	}
 	return out;
+}
+/**
+* 階段の表（「1F〜2F・踏面・蹴上」の見出しと、その下の数字）から階高を読む。
+* 階段の昇る高さ = 階高。昇る高さ ÷ 蹴上 が段数（8〜20 の整数）になるときだけ採る（列の読み違い・別の表を除く）。
+* globalThis.__NO_STAIR_TABLE = true で読まない
+*/
+function storyFromStairTable(texts, out) {
+	if (off$5() || globalThis.__NO_STAIR_TABLE) return;
+	const ts = texts.map((t) => ({
+		...t,
+		s: normNote(t.str).replace(/\s+/g, "")
+	}));
+	const below = (h) => ts.filter((t) => /^\d+(?:\.\d+)?$/.test(t.s) && t.cy > h.cy + h.size * .5 && t.cy < h.cy + h.size * 4 && Math.abs(t.cx - h.cx) < h.size * 2.5).sort((a, b) => a.cy - b.cy)[0];
+	for (const h of ts) {
+		const m = /^([1-3])(?:F|階)[~〜～-]([2-4])(?:F|階)$/i.exec(h.s);
+		if (!m || Number(m[2]) !== Number(m[1]) + 1 || out.story.has(Number(m[1]))) continue;
+		const rise = below(h);
+		const head = ts.filter((t) => /^蹴上げ?$/.test(t.s) && Math.abs(t.cy - h.cy) < h.size).sort((a, b) => Math.abs(a.cx - h.cx) - Math.abs(b.cx - h.cx))[0];
+		const riser = head && below(head);
+		if (!rise || !riser) continue;
+		const [v, r] = [Number(rise.s), Number(riser.s)];
+		const steps = Math.round(v / r);
+		if (v < 2e3 || v > 4500 || r < 130 || r > 230 || steps < 8 || steps > 20 || Math.abs(v - steps * r) > steps * .06 + 1) continue;
+		out.story.set(Number(m[1]), {
+			value: Math.round(v),
+			text: `階段の表 ${h.s} ${v.toLocaleString("ja-JP")}（蹴上 ${r}）`
+		});
+	}
+}
+/** 天井の上に要る、床組み・屋根の厚みの目安（mm） */
+var OVER_CEILING = 300;
+/**
+* 階高が図面に無い階（標準の 2,900 のまま）で、その高さに納まらない天井高が書いてあるとき、階高を「天井高 + 300」まで上げる。
+* 天井高は図面の文字・階高は仮の値なので、食い違ったら図面の文字を生かす（仮の階高のままだと、間仕切りが屋根の上に出る）。
+* 上が吹抜・上の階の載らない部屋（高天井）は、この階の階高では決まらないので数えない（平屋・最上階は屋根を受けるので数える）。
+* 上げた階高は推定なので、要確認に出す。globalThis.__NO_STORY_FIT = true で元の動き
+*/
+function fitGuessedStories(floors, drawn) {
+	if (off$5() || globalThis.__NO_STORY_FIT) return [];
+	const ups = floors.filter((f) => f.level >= 1).sort((a, b) => a.level - b.level);
+	const words = [];
+	ups.forEach((f, i) => {
+		if (drawn(f.level)) return;
+		const up = ups[i + 1];
+		let high = null;
+		for (const r of f.rooms) {
+			if (!r.ceilingHeight || up && r.type === "void" || OUTDOOR_TYPES.includes(r.type)) continue;
+			if (up) {
+				const over = up.rooms.find((q) => pointInPolygon(r.labelPos, q.polygon));
+				if (!over || over.type === "void" || r.ceilingHeight > 3600) continue;
+			}
+			if (!high || r.ceilingHeight > high.ceilingHeight) high = r;
+		}
+		if (!high) return;
+		const need = Math.ceil((high.ceilingHeight + OVER_CEILING) / 10) * 10;
+		if (need <= f.height || !up && need > 6e3) return;
+		const was = f.height;
+		f.height = need;
+		const p = {
+			x: high.labelPos.x,
+			y: high.labelPos.y
+		};
+		f.heightNotes = [...f.heightNotes ?? [], {
+			kind: "storyFit",
+			state: "ask",
+			house: true,
+			text: `${high.name} CH ${high.ceilingHeight}`,
+			...p,
+			value: need,
+			was,
+			rooms: [{
+				...p,
+				name: high.name
+			}]
+		}];
+		words.push(`${f.level}階の階高は図面に無いので推定です。標準の ${was.toLocaleString()} では「${high.name}」の天井高 ${high.ceilingHeight.toLocaleString()} が納まらないため、${need.toLocaleString()} にしました（要確認）`);
+	});
+	if (words.length) for (let i = 1; i < ups.length; i++) ups[i].elevation = ups[i - 1].elevation + ups[i - 1].height;
+	return words;
 }
 /**
 * 家ぜんたいの書き込みを当てる。階と高さがどちらも書いてある階高・「1FL=GL+600」は入れる。基礎を上げる・蹴上をそろえるは要確認。
@@ -30129,258 +30760,6 @@ function longestSpan(t0, t1, ok) {
 		if (end) return best;
 	}
 }
-var Grid = class Grid {
-	w;
-	h;
-	res;
-	ox;
-	oy;
-	data;
-	constructor(w, h, res, ox, oy) {
-		this.w = w;
-		this.h = h;
-		this.res = res;
-		this.ox = ox;
-		this.oy = oy;
-		this.data = new Uint8Array(w * h);
-	}
-	static around(minX, minY, maxX, maxY, res, margin) {
-		const ox = minX - margin;
-		const oy = minY - margin;
-		const w = Math.ceil((maxX - minX + margin * 2) / res);
-		const h = Math.ceil((maxY - minY + margin * 2) / res);
-		return new Grid(w, h, res, ox, oy);
-	}
-	cellOf(p) {
-		return [Math.floor((p.x - this.ox) / this.res), Math.floor((p.y - this.oy) / this.res)];
-	}
-	centerOf(x, y) {
-		return {
-			x: this.ox + (x + .5) * this.res,
-			y: this.oy + (y + .5) * this.res
-		};
-	}
-	get(x, y) {
-		if (x < 0 || y < 0 || x >= this.w || y >= this.h) return 2;
-		return this.data[y * this.w + x];
-	}
-	/** 凸多角形/任意多角形をスキャンラインで塗る（セル中心判定） */
-	fillPolygon(poly, val) {
-		let minY = Infinity;
-		let maxY = -Infinity;
-		for (const p of poly) {
-			minY = Math.min(minY, p.y);
-			maxY = Math.max(maxY, p.y);
-		}
-		const y0 = Math.max(0, Math.floor((minY - this.oy) / this.res - .5));
-		const y1 = Math.min(this.h - 1, Math.ceil((maxY - this.oy) / this.res));
-		const xs = [];
-		for (let y = y0; y <= y1; y++) {
-			const cy = this.oy + (y + .5) * this.res;
-			xs.length = 0;
-			for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-				const a = poly[i];
-				const b = poly[j];
-				if (a.y > cy !== b.y > cy) xs.push(a.x + (cy - a.y) / (b.y - a.y) * (b.x - a.x));
-			}
-			xs.sort((p, q) => p - q);
-			for (let k = 0; k + 1 < xs.length; k += 2) {
-				const xa = Math.max(0, Math.ceil((xs[k] - this.ox) / this.res - .5));
-				const xb = Math.min(this.w - 1, Math.floor((xs[k + 1] - this.ox) / this.res - .5));
-				for (let x = xa; x <= xb; x++) this.data[y * this.w + x] = val;
-			}
-		}
-	}
-	/** 太さ d の線分を塗る（少し太らせて隙間を防ぐ） */
-	fillThickSegment(a, b, d, val) {
-		const L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-		const ux = (b.x - a.x) / L;
-		const uy = (b.y - a.y) / L;
-		const hw = Math.max(d / 2, this.res * .75);
-		const nx = -uy * hw;
-		const ny = ux * hw;
-		const ex = ux * this.res * .5;
-		const ey = uy * this.res * .5;
-		this.fillPolygon([
-			{
-				x: a.x - ex + nx,
-				y: a.y - ey + ny
-			},
-			{
-				x: b.x + ex + nx,
-				y: b.y + ey + ny
-			},
-			{
-				x: b.x + ex - nx,
-				y: b.y + ey - ny
-			},
-			{
-				x: a.x - ex - nx,
-				y: a.y - ey - ny
-			}
-		], val);
-	}
-	/** 外周から FREE セルを塗りつぶして OUTSIDE にする */
-	floodOutside() {
-		const { w, h, data } = this;
-		const q = new Int32Array(w * h);
-		let head = 0;
-		let tail = 0;
-		const push = (x, y) => {
-			const i = y * w + x;
-			if (data[i] === 0) {
-				data[i] = 2;
-				q[tail++] = i;
-			}
-		};
-		for (let x = 0; x < w; x++) {
-			push(x, 0);
-			push(x, h - 1);
-		}
-		for (let y = 0; y < h; y++) {
-			push(0, y);
-			push(w - 1, y);
-		}
-		while (head < tail) {
-			const i = q[head++];
-			const x = i % w;
-			const y = i / w | 0;
-			if (x > 0) push(x - 1, y);
-			if (x < w - 1) push(x + 1, y);
-			if (y > 0) push(x, y - 1);
-			if (y < h - 1) push(x, y + 1);
-		}
-	}
-	/** FREE セルの連結成分ラベル (0 = なし) */
-	labelComponents() {
-		const { w, h, data } = this;
-		const labels = new Int32Array(w * h);
-		const sizes = [0];
-		const q = new Int32Array(w * h);
-		let next = 1;
-		for (let s = 0; s < w * h; s++) {
-			if (data[s] !== 0 || labels[s]) continue;
-			let head = 0;
-			let tail = 0;
-			labels[s] = next;
-			q[tail++] = s;
-			let size = 0;
-			while (head < tail) {
-				const i = q[head++];
-				size++;
-				const x = i % w;
-				const y = i / w | 0;
-				const nb = [
-					x > 0 ? i - 1 : -1,
-					x < w - 1 ? i + 1 : -1,
-					y > 0 ? i - w : -1,
-					y < h - 1 ? i + w : -1
-				];
-				for (const j of nb) if (j >= 0 && data[j] === 0 && !labels[j]) {
-					labels[j] = next;
-					q[tail++] = j;
-				}
-			}
-			sizes.push(size);
-			next++;
-		}
-		return {
-			labels,
-			sizes
-		};
-	}
-};
-/** マスクを k セル膨張（allowed に含まれるセルのみ） */
-function dilateMask(mask, w, h, k, allowed) {
-	let cur = mask;
-	for (let it = 0; it < k; it++) {
-		const nxt = cur.slice();
-		for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-			const i = y * w + x;
-			if (cur[i]) continue;
-			if (allowed && !allowed(i)) continue;
-			if (x > 0 && cur[i - 1] || x < w - 1 && cur[i + 1] || y > 0 && cur[i - w] || y < h - 1 && cur[i + w] || x > 0 && y > 0 && cur[i - w - 1] || x < w - 1 && y > 0 && cur[i - w + 1] || x > 0 && y < h - 1 && cur[i + w - 1] || x < w - 1 && y < h - 1 && cur[i + w + 1]) nxt[i] = 1;
-		}
-		cur = nxt;
-	}
-	return cur;
-}
-function erodeMask(mask, w, h, k) {
-	const inv = new Uint8Array(mask.length);
-	for (let i = 0; i < mask.length; i++) inv[i] = mask[i] ? 0 : 1;
-	const d = dilateMask(inv, w, h, k);
-	const out = new Uint8Array(mask.length);
-	for (let i = 0; i < mask.length; i++) out[i] = d[i] ? 0 : 1;
-	return out;
-}
-/**
-* マスクの境界をたどって多角形（mm座標）を返す。外周ループのみ、面積の大きい順。
-*/
-function traceMask(mask, grid, simplifyTol) {
-	const { w, h } = grid;
-	const next = /* @__PURE__ */ new Map();
-	const key = (x, y) => y * (w + 1) + x;
-	const addEdge = (x0, y0, x1, y1) => {
-		const k0 = key(x0, y0);
-		if (!next.has(k0)) next.set(k0, []);
-		next.get(k0).push(key(x1, y1));
-	};
-	const at = (x, y) => x >= 0 && y >= 0 && x < w && y < h && mask[y * w + x] === 1;
-	for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-		if (!at(x, y)) continue;
-		if (!at(x, y - 1)) addEdge(x + 1, y, x, y);
-		if (!at(x, y + 1)) addEdge(x, y + 1, x + 1, y + 1);
-		if (!at(x - 1, y)) addEdge(x, y, x, y + 1);
-		if (!at(x + 1, y)) addEdge(x + 1, y + 1, x + 1, y);
-	}
-	const loops = [];
-	const unkey = (k) => [k % (w + 1), Math.floor(k / (w + 1))];
-	while (next.size) {
-		const startK = next.keys().next().value;
-		const loop = [startK];
-		let cur = startK;
-		let prevDir = null;
-		for (let guard = 0; guard < 4 * w * h + 10; guard++) {
-			const outs = next.get(cur);
-			if (!outs || !outs.length) break;
-			let idx = 0;
-			if (outs.length > 1 && prevDir) {
-				const [cx, cy] = unkey(cur);
-				let best = -Infinity;
-				outs.forEach((o, oi) => {
-					const [nx, ny] = unkey(o);
-					const dx = nx - cx;
-					const dy = ny - cy;
-					const crossv = prevDir[0] * dy - prevDir[1] * dx;
-					if (crossv > best) {
-						best = crossv;
-						idx = oi;
-					}
-				});
-			}
-			const nk = outs.splice(idx, 1)[0];
-			if (!outs.length) next.delete(cur);
-			const [cx, cy] = unkey(cur);
-			const [nx, ny] = unkey(nk);
-			prevDir = [nx - cx, ny - cy];
-			cur = nk;
-			if (cur === startK) break;
-			loop.push(cur);
-		}
-		if (loop.length >= 4) {
-			const pts = loop.map((k) => {
-				const [x, y] = unkey(k);
-				return {
-					x: grid.ox + x * grid.res,
-					y: grid.oy + y * grid.res
-				};
-			});
-			loops.push(pts);
-		}
-	}
-	const tol = simplifyTol ?? grid.res * 1.2;
-	return loops.map((l) => simplifyClosed(removeCollinear(l, .01), tol)).filter((l) => l.length >= 3 && Math.abs(polygonArea$2(l)) > grid.res * grid.res * 4).sort((a, b) => Math.abs(polygonArea$2(b)) - Math.abs(polygonArea$2(a)));
-}
 //#endregion
 //#region src/parser/voidRails.ts
 var MAX_GAP = 1300;
@@ -35507,7 +35886,9 @@ function guessScanRooms(rooms) {
 		name: "土間",
 		type: "porch"
 	});
-	const ldkCand = rooms.map((_, i) => i).filter((i) => !out[i] && tatami(i) >= 13 && (!colored || isWood(i)));
+	const wide = rooms.map((_, i) => i).filter((i) => !out[i] && tatami(i) >= 13);
+	let ldkCand = wide.filter((i) => !colored || isWood(i));
+	if (!ldkCand.length && !globalThis.__NO_SCAN_OUTLINE) ldkCand = wide.filter((i) => rooms[i].paint.gray < .5);
 	ldkCand.sort((a, b) => rooms[b].area - rooms[a].area);
 	if (ldkCand.length) out[ldkCand[0]] = {
 		name: "LDK",
@@ -52892,6 +53273,12 @@ function detectPlans(pages, warnings, dopts = {}) {
 				const w2all = makeWalls(det2);
 				joinWalls(w2all);
 				const w2 = globalThis.__NO_SCAN_DEBRIS ? w2all : dropScanDebris(w2all);
+				const outer = traceScanOutline(w2, page.rasterMask, collinearGaps(w2, 6500, 90));
+				if (outer.length) {
+					w2.push(...outer);
+					joinWalls(w2);
+					globalThis.__scanTrace?.push(...outer.map((w) => `外周 ${Math.round(w.a.x)},${Math.round(w.a.y)}-${Math.round(w.b.x)},${Math.round(w.b.y)} 窓 ${w.openings.map((q) => Math.round(q.t1 - q.t0)).join("/") || "-"}`));
+				}
 				const g2 = clusterPlans(w2, pageExt, 1200, 600);
 				if (g2.length) {
 					ww = w2;
@@ -57291,11 +57678,17 @@ function modelFromVectorsOnce(pages, opts, detail) {
 		warnings.push(`立面図の寸法から高さを読みました（${summary}）`);
 	}
 	{
-		const words = applyHouseHeightNotes(res.floors, readHouseHeightNotes(pages.filter((p) => Object.values(res.floorPages).includes(p.pageIndex)).flatMap((p) => p.texts.map((t) => t.str))), !!elev);
+		const planPages = pages.filter((p) => Object.values(res.floorPages).includes(p.pageIndex));
+		const house = readHouseHeightNotes(planPages.flatMap((p) => p.texts.map((t) => t.str)));
+		for (const p of planPages) storyFromStairTable(p.texts, house);
+		const words = applyHouseHeightNotes(res.floors, house, !!elev);
 		if (words.length) {
 			settleBasement(res);
 			warnings.push(`図面の書き込みから高さを読みました（${words.join("・")}）`);
 		}
+		const fit = fitGuessedStories(res.floors, (lv) => !!elev?.storyHeights[lv - 1] || house.story.has(lv) || !!house.storyAny && !elev);
+		if (fit.length) settleBasement(res);
+		warnings.push(...fit);
 	}
 	{
 		const a = alignByTiltedStairs(res.floors);
@@ -57353,6 +57746,7 @@ function modelFromVectorsOnce(pages, opts, detail) {
 		warnings.push(`立面図の窓を読めませんでした（${e.message}）`);
 		views = [];
 	}
+	if (scanned) oneScanLdk(res.floors);
 	for (const f of res.floors) {
 		const stacked = mergeStackedWalls(f);
 		if (stacked) warnings.push(`${f.level}階: 平面詳細図の仕上げの線を壁として重ねて読んだ所を ${stacked} 本まとめました（詳細図より提案用の平面図 1/100 の方が正確に立ち上がります）`);
@@ -57361,6 +57755,11 @@ function modelFromVectorsOnce(pages, opts, detail) {
 		if (!globalThis.__NO_THIN_LINES) warnings.push(...thinWallNotes(f.level, settleThinWalls(f)));
 		const r = repairEnvelope(f);
 		if (r.added) warnings.push(`${f.level}階: 外形に沿って壁が読めなかった ${r.added} か所（計 ${(r.addedLen / 1e3).toFixed(1)} m）に外壁を補いました${r.glazed ? `（うち LDK の ${r.glazed} か所は掃き出し窓）` : ""}。修正画面で確認してください`);
+	}
+	if (scanned) {
+		const f1 = res.floors.find((f) => f.level === 1);
+		const note = f1 && scanEntrance(f1);
+		if (note) warnings.push(note);
 	}
 	if (!globalThis.__NO_CORNER_CLOSE) for (const f of res.floors) {
 		const c = closeWallCorners(f);
@@ -61034,7 +61433,15 @@ function wallTopOf(model, f, opts) {
 	const idx = model.floors.indexOf(f);
 	const next = model.floors[idx + 1];
 	if (next) return next.elevation;
-	return f.elevation + (opts?.topWallHeight ?? Math.max(2750, readHeadMm(f) + 150));
+	return f.elevation + (opts?.topWallHeight ?? Math.max(2750, readHeadMm(f) + 150, highCeilingMm(f) + 150));
+}
+/**
+* 最上階の部屋の天井高のうち、いちばん高いもの（階高まで。屋外は数えない）。外壁の上端がこれに届かないと、
+* 間仕切りと天井が屋根の上に突き出る（天井高 3,200 の吹抜の間仕切りが、2,750 の軒の上に出ていた）。globalThis.__NO_CEILING_WALL_TOP = true で元の動き
+*/
+function highCeilingMm(f) {
+	if (globalThis.__NO_CEILING_WALL_TOP) return 0;
+	return Math.max(0, ...f.rooms.filter((r) => r.ceilingHeight && !outdoorRoom(r)).map((r) => Math.min(r.ceilingHeight, f.height)));
 }
 /**
 * 図面から読めた窓の上端が、その階の壁の上端より上にあるとき、3D の窓を壁の中（上端から 60mm 下）で止める。
@@ -61494,6 +61901,21 @@ function alignUpperWalls(model) {
 }
 /** 部屋ごとの天井高 (mm)。無ければ階の天井高 */
 var roomCeilingMm = (f, r) => r.ceilingHeight ?? f.ceilingHeight;
+/** 3D に立てている家の、階のすぐ上の階（builtCeilingMm が見る） */
+var upperFloorOf = /* @__PURE__ */ new WeakMap();
+/**
+* 3D に張れる天井の高さ (mm): 図面の天井高が階高より高い部屋（吹抜・高天井）は、上に部屋が載る所では階の天井高、
+* 屋根の下では軒の高さまで。そのまま立てると、間仕切りが上の階の部屋の中や屋根の上に出る。
+* globalThis.__NO_CEILING_CAP = true で元の動き
+*/
+function builtCeilingMm(f, r, p) {
+	const c = roomCeilingMm(f, r);
+	if (c <= f.height - 100 || !upperFloorOf.has(f) || globalThis.__NO_CEILING_CAP) return c;
+	const up = upperFloorOf.get(f);
+	const over = up?.rooms.find((q) => pointInPolygon(p, q.polygon));
+	if (over?.type === "void") return Math.min(c, f.height + up.ceilingHeight);
+	return over ? Math.min(f.ceilingHeight, c) : Math.min(c, f.height);
+}
 /** 内壁の高さ (mm): 壁の両側の部屋の天井高の高い方（部屋が無ければ階の天井高） */
 function wallCeilingMm(f, w) {
 	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
@@ -61513,7 +61935,7 @@ function wallCeilingMm(f, w) {
 				y: my + ny * sg * (w.thickness / 2 + 100)
 			};
 			const r = f.rooms.find((q) => pointInPolygon(p, q.polygon));
-			if (r && (r.ceilingHeight || !old)) best = Math.max(best, roomCeilingMm(f, r));
+			if (r && (r.ceilingHeight || !old)) best = Math.max(best, builtCeilingMm(f, r, p));
 		}
 	}
 	return best || f.ceilingHeight;
@@ -61580,6 +62002,7 @@ function buildBuilding(model, opts) {
 	const input = model;
 	model = modelForBuild(model);
 	underStairWallTop = underStairWallTops(model);
+	model.floors.forEach((f, i) => upperFloorOf.set(f, model.floors[i + 1] ?? null));
 	const mb = new MeshBuilder();
 	const meta = {
 		bbox: new THREE.Box3(),
@@ -61762,7 +62185,16 @@ function buildBuilding(model, opts) {
 				emitFlat(mb, r.type === "porch" ? PORCH_SOFFIT_KEY : "ext.soffit", r.polygon, [], top - (upper ? .25 : .02), false);
 				continue;
 			}
-			emitFlat(mb, MAIN_CEILING_ROOMS.has(r.type) ? "int.ceilingMain" : PRIVATE_ROOMS.has(r.type) ? PRIVATE_CEILING_KEY : "int.ceiling", r.polygon, ceilVoids, fl + roomCeilingMm(f, r) * MM$1, false, ceilExact);
+			const ceilKey = MAIN_CEILING_ROOMS.has(r.type) ? "int.ceilingMain" : PRIVATE_ROOMS.has(r.type) ? PRIVATE_CEILING_KEY : "int.ceiling";
+			const ceilMm = roomCeilingMm(f, r);
+			if (upper && ceilMm > f.height - 100 && !globalThis.__NO_CEILING_CAP) {
+				const over = polygonToRects(upper.rooms.filter((q) => q.type !== "void").map((q) => q.polygon));
+				const bb = bboxOf$3(r.polygon);
+				emitFlat(mb, ceilKey, r.polygon, [...ceilVoids, ...rectsMinus([bb], over)], fl + f.ceilingHeight * MM$1, false);
+				emitFlat(mb, ceilKey, r.polygon, over, fl + Math.min(ceilMm, f.height + upper.ceilingHeight) * MM$1, false);
+				continue;
+			}
+			emitFlat(mb, ceilKey, r.polygon, ceilVoids, fl + (upper ? ceilMm : Math.min(ceilMm, Math.max(f.height - 20, f.ceilingHeight))) * MM$1, false, ceilExact);
 		}
 		buildCeilingDetails(mb, f, fl, spec, ceilVoids, meta.downlights);
 		for (const planned of upper ? stairPlanOf(model).stairs.filter((p) => p.level === f.level) : []) {

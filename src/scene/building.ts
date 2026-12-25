@@ -198,7 +198,16 @@ export function wallTopOf(model: BuildingModel, f: Floor, opts?: { topWallHeight
   const idx = model.floors.indexOf(f);
   const next = model.floors[idx + 1];
   if (next) return next.elevation;
-  return f.elevation + (opts?.topWallHeight ?? Math.max(2750, readHeadMm(f) + 150));
+  return f.elevation + (opts?.topWallHeight ?? Math.max(2750, readHeadMm(f) + 150, highCeilingMm(f) + 150));
+}
+
+/**
+ * 最上階の部屋の天井高のうち、いちばん高いもの（階高まで。屋外は数えない）。外壁の上端がこれに届かないと、
+ * 間仕切りと天井が屋根の上に突き出る（天井高 3,200 の吹抜の間仕切りが、2,750 の軒の上に出ていた）。globalThis.__NO_CEILING_WALL_TOP = true で元の動き
+ */
+function highCeilingMm(f: Floor): number {
+  if ((globalThis as { __NO_CEILING_WALL_TOP?: boolean }).__NO_CEILING_WALL_TOP) return 0;
+  return Math.max(0, ...f.rooms.filter((r) => r.ceilingHeight && !outdoorRoom(r)).map((r) => Math.min(r.ceilingHeight!, f.height)));
 }
 
 /**

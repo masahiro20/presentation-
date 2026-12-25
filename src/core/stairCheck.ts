@@ -21,7 +21,7 @@
 import { isMidStair, stairRiseMm } from './midLevels';
 import type { BuildingModel, Floor, Room, Stair, Vec2 } from './types';
 import { pointInPolygon } from './geometry';
-import { effectiveStair, effectiveStepCount, lFlightWidth, stairFootprint, stairFrame, stairLayout, stairTreadDepth, wrapFlights, type StairPiece } from './stairs';
+import { effectiveStair, isCornerL, effectiveStepCount, lFlightWidth, mouthSpan, stairFootprint, stairFrame, stairLayout, stairTreadDepth, wrapFlights, type StairPiece } from './stairs';
 import { floorName } from './basement';
 
 export type StairFindingKind =
@@ -138,9 +138,11 @@ function passState(f: Floor, edge: Vec2, dir: Vec2, tolT: number, opts?: { voidB
 export function stairMouthBlock(f: Floor, st: Stair): string | null {
   const dir = st.entry === 'n' ? { x: 0, y: -1 } : st.entry === 's' ? { x: 0, y: 1 } : st.entry === 'e' ? { x: 1, y: 0 } : { x: -1, y: 0 };
   const horizEdge = st.entry === 'n' || st.entry === 's';
-  const W = horizEdge ? st.maxX - st.minX : st.maxY - st.minY;
+  // 角の形が読めているかね折れ・端だけ曲がる階段は、辺のうち最初の列（角の升）の幅だけが口
+  const [m0, m1] = mouthSpan(st);
+  const W = m1 - m0;
   /** 口の辺の上の点（s = 辺の始点からの距離） */
-  const edgeAt = (s: number): Vec2 => (horizEdge ? { x: st.minX + s, y: st.entry === 'n' ? st.minY : st.maxY } : { x: st.entry === 'e' ? st.maxX : st.minX, y: st.minY + s });
+  const edgeAt = (s: number): Vec2 => (horizEdge ? { x: m0 + s, y: st.entry === 'n' ? st.minY : st.maxY } : { x: st.entry === 'e' ? st.maxX : st.minX, y: m0 + s });
   // 辺の真ん中が通れるなら問題なし（戸のそばは少し広めに見る）
   const what = passState(f, edgeAt(W / 2), dir, 300);
   if (!what) return null;
@@ -159,8 +161,8 @@ export function stairMouthBlock(f: Floor, st: Stair): string | null {
  * 縁を 100mm ごとに見て、通れる所が 5 点（40cm）以上続けば立てる（段の幅が狭いときは幅の 6 割）。open = 続けて通れる幅（mm）
  */
 function treadEdgeOpen(f: Floor, pc: StairPiece, side: 'in' | 'out', opts?: { voidBlocks?: boolean }): { what: string | null; open: number } {
-  const d = side === 'in' ? { x: -pc.dir.x || 0, y: -pc.dir.y || 0 } : pc.dir;
-  const alongX = Math.abs(pc.dir.x) > 0.5; // 段を昇る向きが横 → 縁は縦の線
+  const d = side === 'in' ? { x: -pc.dir.x || 0, y: -pc.dir.y || 0 } : (pc.out ?? pc.dir);
+  const alongX = Math.abs(d.x) > 0.5; // 段を昇る向きが横 → 縁は縦の線
   const W = alongX ? pc.maxY - pc.minY : pc.maxX - pc.minX;
   const at = (s: number): Vec2 => (alongX ? { x: d.x > 0 ? pc.maxX : pc.minX, y: pc.minY + s } : { x: pc.minX + s, y: d.y > 0 ? pc.maxY : pc.minY });
   let run = 0;
@@ -185,7 +187,7 @@ function treadEdgeOpen(f: Floor, pc: StairPiece, side: 'in' | 'out', opts?: { vo
 export function stairFirstStepBlock(f: Floor, st: Stair): { what: string; open: number } | null {
   const pieces = stairLayout(st, effectiveStepCount(f.height, st)).pieces;
   const first = pieces.find((q) => q.i === 1);
-  if (!first || first.kind !== 'tread') return null;
+  if (!first || (first.kind !== 'tread' && !isCornerL(st))) return null;
   const r = treadEdgeOpen(f, first, 'in');
   return r.what ? { what: r.what, open: r.open } : null;
 }
@@ -194,7 +196,7 @@ export function stairFirstStepBlock(f: Floor, st: Stair): { what: string; open: 
 export function stairArrivalBlock(f: Floor, upper: Floor, st: Stair): string | null {
   const pieces = stairLayout(st, effectiveStepCount(f.height, st)).pieces;
   const last = pieces.reduce<StairPiece | null>((m, q) => (!m || q.i > m.i ? q : m), null);
-  if (!last || last.kind !== 'tread') return null;
+  if (!last || (last.kind !== 'tread' && !isCornerL(st))) return null;
   // 上の階の「階段」の部屋の中へ出る（踊り場を階段の区画に含めて読んだ階）のは、床につながっているとみなす。外・壁・吹抜だけを見る
   return treadEdgeOpen(upper, last, 'out', { voidBlocks: true }).what;
 }

@@ -19,7 +19,7 @@
 import type { BuildingModel, Floor, Room, Stair, Wall } from './types';
 import { pointInPolygon, polygonArea } from './geometry';
 import { isMidStair, stairSpan } from './midLevels';
-import { STAIR_KIND_LABEL, effectiveStair, effectiveStepCount, lFlightWidth, stairFootprint, stairFrame, stairLayout, stairTreadDepth, wrapFlights } from './stairs';
+import { STAIR_KIND_LABEL, effectiveStair, effectiveStepCount, isCornerL, lFlightWidth, stairFootprint, stairFrame, stairLayout, stairTreadDepth, wrapFlights } from './stairs';
 
 /** 住宅の階段の法規の下限・上限（建築基準法施行令 23 条 1 項ただし書。core/buildCheck.ts の LAW と同じ値） */
 const TREAD_MIN = 150;
@@ -144,7 +144,7 @@ function stairPlausible(s: Stair, riseMm: number): boolean {
   if (d.tread < 180 || d.tread > 330) return false;
   const long = Math.max(s.maxX - s.minX, s.maxY - s.minY);
   const e = effectiveStair(s);
-  return e.kind === 'straight' ? long <= 4600 : e.kind === 'uOpen' ? long <= 4600 : long <= 2780;
+  return e.kind === 'straight' || isCornerL(e) ? long <= 4600 : e.kind === 'uOpen' ? long <= 4600 : long <= 2780;
 }
 
 /** 階段の区画（type = stairs の部屋）のうち、階段 s に掛かるものの外接の四角。四角に近い区画だけ（L 字の廊下を含む区画は、範囲の根拠にしない） */

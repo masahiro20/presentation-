@@ -1357,9 +1357,9 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
       ),
       ...(st.kind === 'uOpen' && w < 2100 && d < 2100 ? [h('p', { class: 'warn' }, 'コの字階段は幅 2,100 以上（段 910 × 2 ＋ 吹抜 300）が要ります。狭いので折り返しとして描いています')] : []),
       // コの字階段の角: 四角い踊り場か、回り段（図面の角の斜めの線の数）
-      ...(st.kind === 'uOpen'
+      ...(st.kind === 'uOpen' || (st.kind === 'l' && st.cornerSteps != null)
         ? [
-            h('div', { class: 'field-label', style: 'margin-top:8px', title: '図面の角に斜めの線が 1 本なら「回り段 2 段」、2 本なら「3 段回り」です' }, '角（コの字の 2 つの角）'),
+            h('div', { class: 'field-label', style: 'margin-top:8px', title: '図面の角に斜めの線が 1 本なら「回り段 2 段」、2 本なら「3 段回り」です' }, st.kind === 'l' ? '角' : '角（コの字の 2 つの角）'),
             segButtons(
               [
                 { v: '1', label: '踊り場', title: '四角い踊り場（1 段ぶん）' },
@@ -1367,7 +1367,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
                 { v: '3', label: '3 段回り', title: '30°ずつ 3 段に割る' },
               ],
               String(st.cornerSteps ?? 1),
-              (val) => editStair((x) => { if (val === '1') delete x.cornerSteps; else x.cornerSteps = Number(val) as 2 | 3; }, `角を「${val === '1' ? '踊り場' : val === '2' ? '回り段 2 段' : '3 段回り'}」にしました`),
+              (val) => editStair((x) => { if (val === '1' && x.kind !== 'l') delete x.cornerSteps; else x.cornerSteps = Number(val) as 1 | 2 | 3; }, `角を「${val === '1' ? '踊り場' : val === '2' ? '回り段 2 段' : '3 段回り'}」にしました`),
             ),
           ]
         : []),

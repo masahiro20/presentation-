@@ -1565,13 +1565,13 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
               ]),
             ),
             ...(st.kind === 'uOpen' && st.maxX - st.minX < 2100 && st.maxY - st.minY < 2100 ? [h('p', { class: 'warn' }, 'コの字階段は幅 2,100 以上（段 910 × 2 ＋ 吹抜 300）が要ります。狭いので折り返しとして描いています')] : []),
-            ...(st.kind === 'uOpen'
+            ...(st.kind === 'uOpen' || (st.kind === 'l' && st.cornerSteps != null)
               ? [
                   h(
                     'label',
                     { class: 'field' },
                     h('span', { class: 'field-label' }, '角（踊り場・回り段）'),
-                    h('select', { onchange: (e: Event) => edit((x) => { const v = Number((e.target as HTMLSelectElement).value); if (v === 2 || v === 3) x.cornerSteps = v; else delete x.cornerSteps; }) }, [
+                    h('select', { onchange: (e: Event) => edit((x) => { const v = Number((e.target as HTMLSelectElement).value); if (v === 2 || v === 3) x.cornerSteps = v; else if (x.kind === 'l') x.cornerSteps = 1; else delete x.cornerSteps; }) }, [
                       h('option', { value: '1', selected: (st.cornerSteps ?? 1) === 1 }, '四角い踊り場'),
                       h('option', { value: '2', selected: st.cornerSteps === 2 }, '回り段 2 段（斜めの線 1 本）'),
                       h('option', { value: '3', selected: st.cornerSteps === 3 }, '3 段回り'),

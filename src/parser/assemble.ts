@@ -40,7 +40,7 @@ import { applySymbolLabels } from './symbolLabels';
 import { applyThinSpans, classifyThinWalls, restoreTrimmedIntoVoid, trimmedSpansInOneRoom } from './thinLines';
 import { OUTDOOR_TYPES, excludedFromFloorArea, isExteriorWorks, type BuildingModel, type Floor, type FurnitureKind, type Opening, type PlanSide, type Room, type RoomType, type Stair, type Vec2, type Wall, type WindowStyle, type GarageKind, floorOffsetByName, type VoidGuard, type FloorFinish, type FloorAlignCheck } from '../core/types';
 import { bboxGap, bboxOf, distPointSegment, pointInPolygon, polygonArea, polygonCentroid, type BBox } from '../core/geometry';
-import { effectiveStepCount, stairFootprint, stairLayout } from '../core/stairs';
+import { effectiveStepCount, isCornerL, mouthSpan, stairFootprint, stairLayout } from '../core/stairs';
 import { moveCut, moveMidLevel } from '../core/midLevels';
 import { cutRoom } from '../core/skipFloor';
 import { stairMouthBlock } from '../core/stairCheck';
@@ -72,6 +72,7 @@ import { stairSideRails } from './stairBands';
 import { readUKitchens } from './uKitchens';
 import { readLineSofas } from './lineSofas';
 import { readKitchenIslands } from './kitchenIslands';
+import { cornerMouth, endCorner, joinUpperCorner, straightenNarrow, wasNarrowed, type EndCorner } from './stairCorners';
 import { finishByNumbers, mergeNumberedStairs, readNumberedStairs, stepNumberShift } from './stepNumbers';
 import { bendByUpperMouth, joinStraightRuns } from './straightRun';
 import { readFixtures } from './fixtureRead';
@@ -4114,47 +4115,72 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     for (const sd of ['e', 'w', 's', 'n'] as const) {
       if (trimmedSides.has(sd)) continue;
       const d = wallAhead(sd, 400);
+      // 段の幅（800 以上）が段の線で読めている列の脇の、200 を超えるすき間は、階段と壁の間の床（途中の床へ上がる鉄骨階段など）。
+      // 壁まで広げると幅が 2 列ぶんに近づき、折り返しと読んでいた。元に戻す切り替え: globalThis.__NO_SIDE_GAP_KEEP
+      if (d != null && d > 200 && c.flights === 1 && !c.mixed && (c.treadLen ?? 0) >= 800 && (c.treadOrient === 'h') === (sd === 'e' || sd === 'w') && !(globalThis as { __NO_SIDE_GAP_KEEP?: boolean }).__NO_SIDE_GAP_KEEP) continue;
       if (d != null && d > 0) growBy(sd, d);
     }
     // 回り段の升（コの字の 3 方回りで、脇の列が 2 段ほどしか無い形）: 1 列だけの候補（奥の列）の両端の先に、壁まで 550〜1,250 の升があり、
     // どちらかの升に斜めの線（回り段の線）があれば、両端の升まで階段。升の先へ続く脇の列（段の線 1〜3 本）のぶん、昇り口の側へも広げる。
     // 脇の列は線が少なくて列にならず、奥の列だけが直階段と読まれていた（林様邸: 2 間 × 0.75 間に、左 2 段 → 回り段 → 奥 8 段 → 回り段 → 右 2 段）
-    if (c.flights === 1 && !c.mixed && c.treadCount >= 5 && !(globalThis as { __NO_WRAP_STAIR?: boolean }).__NO_WRAP_STAIR) {
-      const alongX = c.treadOrient === 'v';
-      const sLo: Sd = alongX ? 'w' : 'n';
-      const sHi: Sd = alongX ? 'e' : 's';
-      // 列の端のすぐ外の細い線（3 升目まで）は通り抜けて、その先の壁までの距離を測る。
-      // 列の最初と最後の段の線が、階段の外形の線として壁の升目に入っていることがある（列はその 1 本内側から始まる）
-      const gapBeyond = (side: Sd, max: number): { d: number; thin: boolean } | null => {
-        const out: { d: number; thin: boolean }[] = [];
-        for (const fr of [0.25, 0.75]) {
-          const at = (k: number): Vec2 =>
-            side === 'n'
-              ? { x: r.minX + (r.maxX - r.minX) * fr, y: r.minY - k * res }
-              : side === 's'
-                ? { x: r.minX + (r.maxX - r.minX) * fr, y: r.maxY + k * res }
-                : side === 'w'
-                  ? { x: r.minX - k * res, y: r.minY + (r.maxY - r.minY) * fr }
-                  : { x: r.maxX + k * res, y: r.minY + (r.maxY - r.minY) * fr };
-          let k = 1;
-          while (k <= 3 && sideState(at(k)) !== FREE) k++;
-          const thin = k > 1;
-          if (sideState(at(k)) !== FREE) {
-            out.push({ d: 0, thin: false });
-            continue;
-          }
-          let d: number | null = null;
-          for (; k * res <= max; k++) {
-            if (sideState(at(k)) !== FREE) {
-              d = (k - 1) * res;
-              break;
-            }
-          }
-          if (d == null) return null;
-          out.push({ d, thin });
+    const alongX = c.treadOrient === 'v';
+    const sLo: Sd = alongX ? 'w' : 'n';
+    const sHi: Sd = alongX ? 'e' : 's';
+    // 列の端のすぐ外の細い線（3 升目まで）は通り抜けて、その先の壁までの距離を測る。
+    // 列の最初と最後の段の線が、階段の外形の線として壁の升目に入っていることがある（列はその 1 本内側から始まる）
+    const gapBeyond = (side: Sd, max: number): { d: number; thin: boolean } | null => {
+      const out: { d: number; thin: boolean }[] = [];
+      for (const fr of [0.25, 0.75]) {
+        const at = (k: number): Vec2 =>
+          side === 'n'
+            ? { x: r.minX + (r.maxX - r.minX) * fr, y: r.minY - k * res }
+            : side === 's'
+              ? { x: r.minX + (r.maxX - r.minX) * fr, y: r.maxY + k * res }
+              : side === 'w'
+                ? { x: r.minX - k * res, y: r.minY + (r.maxY - r.minY) * fr }
+                : { x: r.maxX + k * res, y: r.minY + (r.maxY - r.minY) * fr };
+        let k = 1;
+        while (k <= 3 && sideState(at(k)) !== FREE) k++;
+        const thin = k > 1;
+        if (sideState(at(k)) !== FREE) {
+          out.push({ d: 0, thin: false });
+          continue;
         }
-        return Math.abs(out[0].d - out[1].d) <= 160 ? { d: Math.min(out[0].d, out[1].d), thin: out[0].thin && out[1].thin } : null;
-      };
+        let d: number | null = null;
+        for (; k * res <= max; k++) {
+          if (sideState(at(k)) !== FREE) {
+            d = (k - 1) * res;
+            break;
+          }
+        }
+        if (d == null) return null;
+        out.push({ d, thin });
+      }
+      return Math.abs(out[0].d - out[1].d) <= 160 ? { d: Math.min(out[0].d, out[1].d), thin: out[0].thin && out[1].thin } : null;
+    };
+    // 端だけ曲がる階段: 列の片方の端の升（踊り場か回り段）から、横へ出入りする（parser/stairCorners.ts）
+    let endC: EndCorner | null = null;
+    const laneOfR = () => (alongX ? r.maxY - r.minY : r.maxX - r.minX);
+    let endLane = 0;
+    const beforeEnd = { minX: r.minX, minY: r.minY, maxX: r.maxX, maxY: r.maxY };
+    if (c.flights === 1 && !c.mixed && c.treadCount >= 4) {
+      endC = endCorner({
+        r,
+        alongX,
+        gapLo: gapBeyond(sLo, 1250)?.d ?? null,
+        gapHi: gapBeyond(sHi, 1250)?.d ?? null,
+        segs: nonWallSegs,
+        marks: plan.texts.filter((t) => parseStairMark(t.str) != null),
+        wallAt: (p) => sideState(p) !== FREE && sideState(p) !== OUTSIDE,
+        numbers: plan.texts.flatMap((t) => { const v = t.str.normalize('NFKC').trim(); return /^\d{1,2}$/.test(v) && +v >= 1 && +v <= 20 ? [{ x: t.x, y: t.y, n: +v }] : []; }),
+      });
+      if (endC) {
+        growBy(endC.end, endC.depth);
+        endLane = laneOfR();
+        (globalThis as { __stairTrace?: string[] }).__stairTrace?.push(`${level}F 端の角の升: ${endC.end} +${Math.round(endC.depth)} 横の口=${endC.out} 角=${endC.steps} 段（${endC.by}）`);
+      }
+    }
+    if (!endC && c.flights === 1 && !c.mixed && c.treadCount >= 5 && !(globalThis as { __NO_WRAP_STAIR?: boolean }).__NO_WRAP_STAIR) {
       const gLo = gapBeyond(sLo, 1250);
       const gHi = gapBeyond(sHi, 1250);
       if (gLo && gHi && gLo.d >= 550 && gHi.d >= 550) {
@@ -4513,7 +4539,17 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     const rawSide = goesUp ? upSide : dnSide;
     (globalThis as { __stairTrace?: string[] }).__stairTrace?.push(`${level}F cand ${Math.round(c.minX)},${Math.round(c.minY)}-${Math.round(c.maxX)},${Math.round(c.maxY)} r ${Math.round(r.minX)},${Math.round(r.minY)}-${Math.round(r.maxX)},${Math.round(r.maxY)} orient=${c.treadOrient} flights=${c.flights} mixed=${!!c.mixed} up=${upMark ? `${Math.round(upMark.x)},${Math.round(upMark.y)}` : '-'} dn=${dnMark ? `${Math.round(dnMark.x)},${Math.round(dnMark.y)}` : '-'} goesUp=${goesUp} rawSide=${rawSide} markSide=${markSide} wall(raw)=${rawSide ? sideWallRatio(rawSide).toFixed(2) : '-'} entry=${entry}`);
     // （文字が範囲の内側にあるとき＝範囲を階段室いっぱいに広げたときは、一番近い辺が側面になるだけなので見ない: 舟橋様 2 階・市岡様 4 階）
-    if (mark && rawSide && !c.mixed && !onAxis(rawSide) && stairMarkDist(r, mark) > 50) {
+    // このあと隣の列まで範囲が広がった（隣にも段の線がある）なら、端の升は折り返しの回り段の、手前の半分。列だけの読みに戻して、上の階の図の折り返しに合わせる
+    if (endC && laneOfR() - endLane > 300) {
+      endC = null;
+      Object.assign(r, beforeEnd);
+    }
+    if (endC) {
+      const cm = cornerMouth(endC, markSide ?? entry);
+      kindOut = 'l';
+      entry = cm.entry;
+      turn = cm.turn;
+    } else if (mark && rawSide && !c.mixed && !onAxis(rawSide) && stairMarkDist(r, mark) > 50) {
       const horiz = c.treadOrient === 'v';
       const lo = horiz ? r.minX : r.minY;
       const hi = horiz ? r.maxX : r.maxY;
@@ -4560,11 +4596,11 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     // 図面は、幅 910 の列が 左 → 角 → 奥 → 角 → 右 と 3 方の壁沿いに回る（吉田様邸）。
     // 奥行が列の幅しか無い形（壁沿いの長い列の両端の角で、直角に出入りする: 堀様邸）は、UP／DN の文字が奥の辺の反対側にあるときだけ
     let midRun: number | undefined;
-    let cornerSteps: Stair['cornerSteps'];
+    let cornerSteps: Stair['cornerSteps'] = endC?.steps;
     let wideSteps: number | undefined;
     let wideShape: Stair['wideShape'];
     let guardRail: Stair['rail'];
-    if (!(globalThis as { __NO_WRAP_STAIR?: boolean }).__NO_WRAP_STAIR) {
+    if (!endC && !(globalThis as { __NO_WRAP_STAIR?: boolean }).__NO_WRAP_STAIR) {
       const ws = wrapShape(c.runs ?? [], r, nonWallSegs);
       const opp: Record<Sd, Sd> = { n: 's', s: 'n', e: 'w', w: 'e' };
       const markNow = goesUp ? upMark : dnMark;
@@ -4637,7 +4673,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       }
     }
     // かね折れ（直角に向き合う 2 列だけ）: 文字のある列の端から入り、角の升でもう 1 列のほうへ曲がる
-    let flightWidth: number | undefined;
+    let flightWidth: number | undefined = endC ? Math.round(endC.end === 'n' || endC.end === 's' ? r.maxX - r.minX : r.maxY - r.minY) : undefined;
     if (kindOut !== 'l' && kindOut !== 'uOpen') {
       const cf = cornerFlight(c.runs ?? [], goesUp ? upMark : dnMark);
       if (cf) {
@@ -6349,6 +6385,7 @@ export function splitStackedStairs(
   marksOf: (st: Stair) => { up?: Stair['entry'] | null; downPos?: Vec2 | null } | undefined = (st) => stairMarkSides.get(st),
 ): void {
   if ((globalThis as { __NO_STACKED_STAIRS?: boolean }).__NO_STACKED_STAIRS) return;
+  straightenNarrow(floors);
   const opposite: Record<Stair['entry'], Stair['entry']> = { n: 's', s: 'n', e: 'w', w: 'e' };
   for (let i = 1; i + 1 < floors.length; i++) {
     const f = floors[i];
@@ -6377,7 +6414,7 @@ export function splitStackedStairs(
         return (Math.min(s1, r1) - Math.max(s0, r0)) / Math.max(1, s1 - s0);
       };
       // 上の階: この階から昇った先の、降りる直階段（片方の列・この階の階段の長さの 6 割以上）
-      const A = above.stairs.find((st) => st.kind === 'straight' && !st.goesUp && sameAxis(st) && laneOf(st) != null && runShare(st) >= 0.8 && run(st)[1] - run(st)[0] >= (r1 - r0) * 0.6);
+      const A = above.stairs.find((st) => st.kind === 'straight' && !st.goesUp && sameAxis(st) && laneOf(st) != null && runShare(st) >= ((globalThis as { __NO_STACKED_REACH?: boolean }).__NO_STACKED_REACH ? 0.8 : 0.6) && run(st)[1] - run(st)[0] >= (r1 - r0) * 0.6);
       if (!A) continue;
       const laneA = laneOf(A)!;
       // 下の階: この階へ上がってくる直階段（もう片方の列）
@@ -6387,6 +6424,8 @@ export function splitStackedStairs(
       const ms = marksOf(U);
       const entry = opposite[A.entry];
       if (ms?.up && (ms.up === 'w' || ms.up === 'e') === horiz && ms.up !== entry) continue;
+      // 幅だけから直階段に直したもの（折り返しの片方の列だけが読めた切れ端のことがある）は、UP の文字が反対の端にあると分かるときだけ
+      if ((wasNarrowed(A) || wasNarrowed(B)) && ms?.up !== entry) continue;
       const before = { ...U };
       // この階: 上の階の階段と同じ列の直階段
       const [la0, la1] = across(A);
@@ -6396,6 +6435,13 @@ export function splitStackedStairs(
       } else {
         U.minX = Math.max(a0, la0);
         U.maxX = Math.min(a1, la1);
+      }
+      // 昇り口・昇り切る端: 上の階の図のほうが長ければ、そこまで（この階の図の範囲は、下からの階段の列に合わせて短く読めていることがある）
+      if (!(globalThis as { __NO_STACKED_REACH?: boolean }).__NO_STACKED_REACH) {
+        const [s0, s1] = run(A);
+        const [n0, n1] = [r0 - s0 > 0 && r0 - s0 <= 1900 ? s0 : r0, s1 - r1 > 0 && s1 - r1 <= 1900 ? s1 : r1];
+        if (horiz) [U.minX, U.maxX] = [n0, n1];
+        else [U.minY, U.maxY] = [n0, n1];
       }
       U.kind = 'straight';
       U.entry = entry;
@@ -6729,7 +6775,8 @@ export function widenLowerToUTurn(
       if (l1 - l0 < 600 || l1 - l0 > 1300) continue;
       // 1 列だけ読めた階段: 直階段か、「折り返し」と読めていても幅が 1 列ぶんしか無いもの（短い列は縦横比だけで折り返しになる。
       // 2 列を並べられないので、段割りは直階段と同じ: core/stairs.ts の effectiveStair）
-      if (lo.kind !== 'straight' && !(lo.kind === 'u' && !(globalThis as { __NO_NARROW_U_WIDEN?: boolean }).__NO_NARROW_U_WIDEN)) continue;
+      // 端の角の升から横へ出ると読めた 1 列（折り返しの回り段の、手前の半分だけが見えている）も同じ
+      if (lo.kind !== 'straight' && !isCornerL(lo) && !(lo.kind === 'u' && !(globalThis as { __NO_NARROW_U_WIDEN?: boolean }).__NO_NARROW_U_WIDEN)) continue;
       for (const up of floors[i + 1].stairs) {
         if (up.kind !== 'u') continue;
         if (stackedStairs.has(lo) && stackedStairs.has(up)) continue;
@@ -6752,6 +6799,8 @@ export function widenLowerToUTurn(
         lo.maxX = up.maxX;
         lo.maxY = up.maxY;
         lo.kind = 'u';
+        delete lo.cornerSteps;
+        delete lo.flightWidth;
         lo.turn = turn;
         up.turn = turn;
         (globalThis as { __stairTrace?: string[] }).__stairTrace?.push(`${floors[i].level}F 直階段 → 折り返し（${floors[i + 1].level}F の 2 列の読みに合わせた）: ${Math.round(lo.minX)},${Math.round(lo.minY)}-${Math.round(lo.maxX)},${Math.round(lo.maxY)} entry=${lo.entry} turn=${turn}`);
@@ -6857,10 +6906,12 @@ export function reconcileStairs(
   /** 図面から読んだ手がかり（列の数・UP の文字）の差し替え。省略時は buildFloor が残したもの（テストから合成の手がかりを渡す） */
   evidence: { flightsOf?: (st: Stair) => { flights: number; mixed: boolean } | undefined; marksOf?: (f: Floor) => { up: Vec2[] } | undefined } = {},
 ): void {
+  straightenNarrow(floors);
   joinShortLegStairs(floors, evidence.marksOf ?? ((f) => floorStairMarks.get(f)), warnings);
   joinStraightRuns(floors, warnings);
   bendByUpperMouth(floors, warnings);
   finishByNumbers(floors, warnings);
+  joinUpperCorner(floors, warnings);
   if (!(globalThis as { __NO_CORNER_STAIR_JOIN?: boolean }).__NO_CORNER_STAIR_JOIN) joinCornerStairs(floors, warnings);
   if (!(globalThis as { __NO_UTURN_RECONCILE?: boolean }).__NO_UTURN_RECONCILE) {
     widenLowerToUTurn(floors, warnings, evidence.flightsOf);
@@ -6974,7 +7025,9 @@ export function reconcileStairs(
       }
       for (const sd of sides) {
         const d = sd === 'n' ? lo.minY - up.minY : sd === 's' ? up.maxY - lo.maxY : sd === 'w' ? lo.minX - up.minX : up.maxX - lo.maxX;
-        if (d < 300 || d > 1900) continue;
+        // 段 1 枚ぶん（間隔の 7 割〜300）の差も、同じ階段の全長の差（下の階の最後の段の線が、切断線や壁の線に重なって落ちる）
+        const least = lo.treadPitch && !(globalThis as { __NO_ONE_TREAD_JOIN?: boolean }).__NO_ONE_TREAD_JOIN ? Math.min(300, lo.treadPitch * 0.7) : 300;
+        if (d < least || d > 1900) continue;
         if (sd === 'n') lo.minY -= d;
         else if (sd === 's') lo.maxY += d;
         else if (sd === 'w') lo.minX -= d;
@@ -7033,7 +7086,7 @@ export function openMarkedStairMouths(floors: Floor[], warnings: string[], marks
       // 文字のある列（折り返し・コの字は 2 列の片方、直階段・かね折れは口の辺いっぱい）
       const two = (st.kind === 'u' || st.kind === 'uOpen') && hi - lo >= 1400;
       const mid = (lo + hi) / 2;
-      const [l0, l1] = two ? (near.s < mid ? [lo, mid] : [mid, hi]) : [lo, hi];
+      const [l0, l1] = two ? (near.s < mid ? [lo, mid] : [mid, hi]) : mouthSpan(st);
       const s0 = l0 + 65;
       const s1 = l1 - 65;
       if (s1 - s0 < 500) continue;
@@ -8536,7 +8589,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
       const level = floors[i].level;
       if (dbgE) console.log(`[align-evidence] ${level}階 judge ${Math.round(performance.now() - tJ)}ms`);
       // 上下の図に同じ段の番号が振ってあれば、番号が重なる位置（今の位置から半間の格子で動かす）を採る
-      const byNo = stepNumberShift(planOf.get(floors[i - 1])?.texts ?? [], planOf.get(floors[i])?.texts ?? []);
+      const byNo = stepNumberShift(planOf.get(floors[i - 1])?.texts ?? [], planOf.get(floors[i])?.texts ?? [], floors[i + 1] != null);
       if (byNo) {
         const g = mfit?.grid ?? 455;
         const snap = (q: number) => (Math.abs(q - Math.round(q / g) * g) <= 120 ? Math.round(q / g) * g : Math.round(q));

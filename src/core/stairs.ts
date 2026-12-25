@@ -46,6 +46,8 @@ export interface StairPiece {
   dir: { x: number; y: number };
   /** 回り段の形（平面の多角形 mm）。最初の 2 点が、昇る人がこの段に上がる縁（蹴込みの位置） */
   poly?: { x: number; y: number }[];
+  /** 端の角の段（端だけ曲がる階段の、最初・最後の升）を出ていく向き。無ければ dir と同じ */
+  out?: { x: number; y: number };
   /**
    * 昇り口の広い段（ひな壇）: この段が床からの台であるときの、台の範囲（平面の矩形。StairLayout.plinths の同じ段の top）。
    * 段そのものの範囲（minX…）は最初の列の幅のまま（歩行線・踏面の計算用）
@@ -116,7 +118,30 @@ export const STAIR_ENTRY_LABEL: Record<Stair['entry'], string> = { n: '北（上
  */
 export function lFlightWidth(s: Stair, Ls: number, Lt: number): number {
   const base = Math.min(1000, Math.max(Ls, Lt) / 2, Math.min(Ls, Lt));
+  // 端だけ曲がる直階段: 範囲の短いほうの辺が、そのまま列の幅（図面から読んだ幅は壁の面までなので、芯までの範囲より少し狭い）
+  if (isCornerL(s) && Math.min(Ls, Lt) - (s.flightWidth ?? base) < SHORT_LEG && Math.min(Ls, Lt) <= 1300) return Math.min(Ls, Lt);
   return s.flightWidth != null ? Math.max(600, Math.min(s.flightWidth, Math.min(Ls, Lt))) : base;
+}
+
+/**
+ * 端だけ曲がる直階段: まっすぐな列の片方の端に、角の升（踊り場か回り段）が 1 つ付いて、そこから横へ出入りする形。
+ * かね折れ（l）のうち、図面から角の段数（cornerSteps）が読めているもの。片方の脚の長さが 0 でも、角の升から先は曲がって出入りする
+ * （脚の長さだけを見て直階段に戻すと、段が壁に向かって始まり・終わる）。
+ * 元の動きに戻す切り替え: globalThis.__NO_END_CORNER_LAYOUT
+ */
+export const isCornerL = (s: Pick<Stair, 'kind' | 'cornerSteps'>): boolean => s.kind === 'l' && s.cornerSteps != null && !(globalThis as { __NO_END_CORNER_LAYOUT?: boolean }).__NO_END_CORNER_LAYOUT;
+/** 角の升だけ（段の無い脚）とみなす、脚の長さの上限（mm） */
+const SHORT_LEG = 150;
+
+/** 口（昇り口・降り口）の、辺に沿った範囲。かね折れで角の形が読めている階段は、辺のうち最初の列の幅だけ。ほかは辺いっぱい */
+export function mouthSpan(s: Stair): [number, number] {
+  const h = s.entry === 'n' || s.entry === 's';
+  const [lo, hi] = h ? [s.minX, s.maxX] : [s.minY, s.maxY];
+  if (!isCornerL(s)) return [lo, hi];
+  const F = stairFrame(s);
+  const fw = lFlightWidth(s, F.Ls, F.Lt);
+  const low = ((s.turn ?? 'right') === 'right') === (h ? F.r.x : F.r.y) > 0;
+  return low ? [lo, lo + fw] : [hi - fw, hi];
 }
 
 /** 昇り口の辺から奥へ進む向き・右向き・原点（昇る人の左手側の角） */
@@ -140,7 +165,7 @@ export function stairFrame(s: Stair) {
  * 2 列に段を並べられない（1 列 45cm の段になり、人が通れない）。そういう階段は直階段として段を割る
  */
 export function effectiveStair(s: Stair): Stair {
-  if (s.kind === 'straight' || s.flights) return s;
+  if (s.kind === 'straight' || s.flights || isCornerL(s)) return s;
   const { Lt } = stairFrame(s);
   if (Lt < 1400) return { ...s, kind: 'straight' };
   // コの字（中央が吹抜）は、2 列の段（各 910）と吹抜（300 以上）を取れる幅が要る。狭ければ折り返し（中央は腰壁）
@@ -178,7 +203,7 @@ export function maxStepsInRect(s0: Stair): number {
   const fw = lFlightWidth(s, Ls, Lt);
   const len1 = Math.max(0, Ls - fw);
   const len2 = Math.max(0, Lt - fw);
-  return Math.max(3, Math.floor(len1 / MIN_TREAD) + Math.floor(len2 / MIN_TREAD) + 1);
+  return Math.max(3, Math.floor(len1 / MIN_TREAD) + Math.floor(len2 / MIN_TREAD) + (isCornerL(s) ? cornerStepsOf(s) : 1));
 }
 
 /**
@@ -212,6 +237,14 @@ export function effectiveStepCount(riseMm: number, s: Stair): number {
     const k2 = wrap.len2 / s.treadPitch;
     const n = 2 * Math.round(k1) + Math.round(k2) + 2 * cornerStepsOf(s);
     if (Math.abs(k1 - Math.round(k1)) <= 0.15 && Math.abs(k2 - Math.round(k2)) <= 0.15 && n >= nMin && n <= 24) return n;
+  }
+  // 角の形が読めているかね折れ・端だけ曲がる階段も同じ: 2 つの脚の段数（長さ ÷ 間隔）＋角の段数
+  if (isCornerL(s) && s.treadPitch != null && s.treadPitch >= 180 && s.treadPitch <= 300) {
+    const { Ls, Lt } = stairFrame(s);
+    const fw = lFlightWidth(s, Ls, Lt);
+    const ks = [Ls - fw, Lt - fw].map((len) => (len < SHORT_LEG ? 0 : len / s.treadPitch!));
+    const n = Math.round(ks[0]) + Math.round(ks[1]) + cornerStepsOf(s);
+    if (ks.every((k) => Math.abs(k - Math.round(k)) <= 0.2) && n >= nMin && n <= 22) return n;
   }
   return Math.max(nMin, Math.min(n0, maxStepsInRect(s)));
 }
@@ -387,6 +420,47 @@ export function stairLayout(s0: Stair, n = 14): StairLayout {
   const strip: [number, number] = turn === 'right' ? [0, fw] : [Lt - fw, Lt];
   const len1 = Math.max(0, Ls - fw);
   const len2 = Math.max(0, Lt - fw);
+  if (isCornerL(s)) {
+    // 角の形が読めているかね折れ: 列 → 角（踊り場 1 枚か回り段 2〜3 枚）→ 列。片方の脚が角の升だけ（端だけ曲がる直階段）でもよい
+    const c = cornerStepsOf(s);
+    const m = Math.max(1, n - c);
+    const k1 = len1 < SHORT_LEG ? 0 : len2 < SHORT_LEG ? m : Math.max(1, Math.min(m - 1, Math.round((m * len1) / (len1 + len2))));
+    const k2 = len2 < SHORT_LEG ? 0 : Math.max(1, m - k1);
+    const inner = turn === 'right' ? fw : Lt - fw;
+    const outer = turn === 'right' ? 0 : Lt;
+    const far = turn === 'right' ? Lt : 0;
+    const s1 = k1 ? len1 : 0;
+    const dOut = turn === 'right' ? F.r : neg(F.r);
+    let i = 0;
+    for (let j = 1; j <= k1; j++) pieces.push({ kind: 'tread', ...rect((s1 * (j - 1)) / k1, (s1 * j) / k1, strip[0], strip[1]), i: ++i, dir: F.u });
+    // 角の升。軸 = 曲がる内側の角。多角形の最初の 2 点は、その段に上がる縁。先の列が無いときは、升の縁がそのまま降り口
+    const tOut = k2 ? inner : far;
+    const add = (pts: [number, number][], dir: { x: number; y: number }, last: boolean) => {
+      const ps = pts.map(([sv, tv]) => P(sv, tv));
+      pieces.push({ kind: 'winder', minX: Math.min(...ps.map((q) => q.x)), minY: Math.min(...ps.map((q) => q.y)), maxX: Math.max(...ps.map((q) => q.x)), maxY: Math.max(...ps.map((q) => q.y)), i: ++i, dir, poly: ps, ...(last && dir !== dOut ? { out: dOut } : {}) });
+    };
+    const V: [number, number] = [s1, tOut];
+    const I: [number, number] = [s1, outer];
+    const C: [number, number] = [Ls, outer];
+    const O: [number, number] = [Ls, tOut];
+    const lerp = (p: [number, number], q: [number, number], t: number): [number, number] => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+    if (c === 1) add([V, I, C, O], F.u, true);
+    else if (c === 2) {
+      add([V, I, C], F.u, false);
+      add([V, C, O], dOut, true);
+    } else {
+      const q1 = lerp(I, C, Math.tan(Math.PI / 6));
+      const q2 = lerp(O, C, Math.tan(Math.PI / 6));
+      add([V, I, q1], F.u, false);
+      add([V, q1, C, q2], F.u, false);
+      add([V, q2, O], dOut, true);
+    }
+    for (let j = 1; j <= k2; j++) {
+      const at = (q: number) => inner + ((far - inner) * q) / k2;
+      pieces.push({ kind: 'tread', ...rect(s1, Ls, at(j - 1), at(j)), i: ++i, dir: dOut });
+    }
+    return { n: i, pieces };
+  }
   const n1 = len2 <= 1 ? n - 1 : Math.max(1, Math.min(n - 2, Math.round(((n - 1) * len1) / Math.max(1, len1 + len2))));
   const n2 = n - 1 - n1;
   const st1 = len1 / Math.max(1, n1);
@@ -550,7 +624,7 @@ export function stairDrawing(st: Stair, riseMm: number, opts: { cut?: boolean } 
       const inPt: { x: number; y: number } = prev ?? mid2(t.p.poly[0], t.p.poly[1]);
       const outPt = nxt ? nxt.c : mid2(lp[0], lp[lp.length - 1]);
       const d1 = k > 0 ? treads[k - 1].p.dir : t.p.dir;
-      const d2 = nxt ? nxt.p.dir : treads[e].p.dir;
+      const d2 = nxt ? nxt.p.dir : (treads[e].p.out ?? treads[e].p.dir);
       const det = d1.x * d2.y - d1.y * d2.x;
       if (Math.abs(det) > 0.5) {
         const rx = outPt.x - inPt.x;
@@ -582,7 +656,7 @@ export function stairDrawing(st: Stair, riseMm: number, opts: { cut?: boolean } 
   const last = pieces[pieces.length - 1];
   const c0 = startPt ?? ctr(first);
   const c1 = ctr(last);
-  const dl = last.dir;
+  const dl = last.out ?? last.dir;
   // 矢じりは最後の段の先端（段鼻）まで伸ばす
   const lastFront = Math.abs(dl.x) > 0.5 ? Math.abs((dl.x > 0 ? last.maxX : last.minX) - c1.x) : Math.abs((dl.y > 0 ? last.maxY : last.minY) - c1.y);
   const tipLen = Math.max(120, lastFront - 20);

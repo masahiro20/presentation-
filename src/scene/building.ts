@@ -202,6 +202,15 @@ export function wallTopOf(model: BuildingModel, f: Floor, opts?: { topWallHeight
 }
 
 /**
+ * 図面から読めた窓の上端が、その階の壁の上端より上にあるとき、3D の窓を壁の中（上端から 60mm 下）で止める。
+ * 壁の穴は壁の上端で切れるのに、枠とガラスが下屋の屋根を突き抜けていた。モデルの高さは変えない（parser/sashTags の headsAboveStorey が知らせる）
+ */
+function clipHead(o: Opening, wallTopMm: number): Opening {
+  if (o.kind !== 'window' || (o.heightFrom !== 'note' && o.heightFrom !== 'elevation') || o.sill + o.height <= wallTopMm) return o;
+  return { ...o, height: Math.max(100, wallTopMm - 60 - o.sill) };
+}
+
+/**
  * 最上階で、図面から読めた外壁の窓の上端の、いちばん高い所（床から）。壁の上端（既定 2,750）がこれに届かないと、
  * 「FL+3,030」のような高窓が屋根に隠れて細い線になる。推定の高さの窓では上げない。切り替え: globalThis.__NO_HEAD_WALL_TOP
  */
@@ -761,7 +770,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       // 仕様に合わせて開口の高さを調整（フルハイトドア・サッシ上端＝天井）
       const ops0 = f.openings
         .filter((o) => o.wallId === w0.id)
-        .map((o) => ({ ...o, ...effectiveOpening(o, f.ceilingHeight, spec) }))
+        .map((o) => clipHead({ ...o, ...effectiveOpening(o, f.ceilingHeight, spec) }, top * 1000 - f.elevation))
         .sort((a, b) => a.t0 - b.t0);
       pieces.push(
         ...splitAtVoid(f, w0, ops0)

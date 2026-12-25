@@ -136,4 +136,14 @@ describe('札の高さを守る', () => {
     delete f.openings[0].heightFrom;
     expect(headsAboveStorey([f, up])).toEqual([]);
   });
+  it('階高を越える窓の枠・ガラスは、壁の上端より上に出ない（屋根を突き抜けない）', () => {
+    const f = house([{ at: 600, w: 1690, id: 'a' }]);
+    Object.assign(f.openings[0], { sill: 2660, height: 570, heightFrom: 'note' });
+    const up = { ...house([]), level: 2, elevation: 3500 };
+    const m = { name: 't', floors: [f, up], northAngleDeg: 0, scale: { mmPerPt: 1, source: 'default' }, report: { warnings: [], timingsMs: {} } } as unknown as BuildingModel;
+    const built = buildBuilding(m, { exterior: EXTERIOR_STYLES[0] });
+    expect(built.meta.sashes).not.toHaveLength(0);
+    for (const s of built.meta.sashes) expect(Math.max(...s.corners.map((c) => c.y))).toBeLessThan(3.5);
+    expect(f.openings[0].height).toBe(570);
+  });
 });

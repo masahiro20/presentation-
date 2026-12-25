@@ -59812,6 +59812,17 @@ function wallTopOf(model, f, opts) {
 	return f.elevation + (opts?.topWallHeight ?? Math.max(2750, readHeadMm(f) + 150));
 }
 /**
+* 図面から読めた窓の上端が、その階の壁の上端より上にあるとき、3D の窓を壁の中（上端から 60mm 下）で止める。
+* 壁の穴は壁の上端で切れるのに、枠とガラスが下屋の屋根を突き抜けていた。モデルの高さは変えない（parser/sashTags の headsAboveStorey が知らせる）
+*/
+function clipHead(o, wallTopMm) {
+	if (o.kind !== "window" || o.heightFrom !== "note" && o.heightFrom !== "elevation" || o.sill + o.height <= wallTopMm) return o;
+	return {
+		...o,
+		height: Math.max(100, wallTopMm - 60 - o.sill)
+	};
+}
+/**
 * 最上階で、図面から読めた外壁の窓の上端の、いちばん高い所（床から）。壁の上端（既定 2,750）がこれに届かないと、
 * 「FL+3,030」のような高窓が屋根に隠れて細い線になる。推定の高さの窓では上げない。切り替え: globalThis.__NO_HEAD_WALL_TOP
 */
@@ -60403,10 +60414,10 @@ function buildBuilding(model, opts) {
 		beginGuards(f, spec);
 		for (const w0 of f.walls) {
 			if (stub(w0)) continue;
-			const ops0 = f.openings.filter((o) => o.wallId === w0.id).map((o) => ({
+			const ops0 = f.openings.filter((o) => o.wallId === w0.id).map((o) => clipHead({
 				...o,
 				...effectiveOpening(o, f.ceilingHeight, spec)
-			})).sort((a, b) => a.t0 - b.t0);
+			}, top * 1e3 - f.elevation)).sort((a, b) => a.t0 - b.t0);
 			pieces.push(...splitAtVoid(f, w0, ops0).flatMap((p) => splitAtBalcony(f, p.w, p.ops)).flatMap((p) => splitAtAccentRoom(f, p.w, p.ops)).flatMap((p) => splitWallAtCourt(f, p.w, p.ops)));
 		}
 		const accentSides = accentFacesOf(f, pieces, (opts.accentHints ?? []).filter((h) => h.level === f.level), spec);

@@ -45,14 +45,23 @@ export function hallJoinSpans<W extends JoinWall>(
     if (!gaps.length) continue;
     // 区切りに沿った線（帯の中。両端の柱の面をかすめる短い線は数えない）
     const drawn: [number, number][] = [];
+    const bits: { t0: number; t1: number; o: number }[] = [];
     for (const s of segs) {
       const oa = s.a.x * w.n.x + s.a.y * w.n.y - w.o;
       const ob = s.b.x * w.n.x + s.b.y * w.n.y - w.o;
       if (Math.abs(oa) > w.d / 2 + 15 || Math.abs(ob) > w.d / 2 + 15 || Math.abs(oa - ob) > 20) continue;
       const ta = s.a.x * w.u.x + s.a.y * w.u.y;
       const tb = s.b.x * w.u.x + s.b.y * w.u.y;
-      if (Math.abs(tb - ta) >= 60) drawn.push([Math.min(ta, tb), Math.max(ta, tb)]);
+      const L = Math.abs(tb - ta);
+      if (L < 130) bits.push({ t0: Math.min(ta, tb), t1: Math.max(ta, tb), o: oa });
+      if (L >= 60) drawn.push([Math.min(ta, tb), Math.max(ta, tb)]);
     }
+    // 通り芯の一点鎖線（長い線と点が交互に並ぶ）は、床に描かれた区切りではない。切り替え: globalThis.__NO_HALL_CHAIN_LINE
+    if (!(globalThis as { __NO_HALL_CHAIN_LINE?: boolean }).__NO_HALL_CHAIN_LINE)
+      for (const c of chainBits(bits)) {
+        const k = drawn.findIndex(([a, b]) => a === c.t0 && b === c.t1);
+        if (k >= 0) drawn.splice(k, 1);
+      }
     const at = (t: number, off: number): number => labelAt({ x: w.u.x * t + w.n.x * (w.o + off), y: w.u.y * t + w.n.y * (w.o + off) });
     const off = w.d / 2 + 2.5 * res;
     for (const op of gaps) {
@@ -80,6 +89,28 @@ export function hallJoinSpans<W extends JoinWall>(
       }
       flush();
     }
+  }
+  return out;
+}
+
+/** 一点鎖線の部品（長い線 40mm 以上と、その 1/3 以下の点が、すき間 40mm 以下で交互に 6 つ以上続くもの） */
+export function chainBits<T extends { t0: number; t1: number; o: number }>(bits: T[]): T[] {
+  const out: T[] = [];
+  const left = bits.slice().sort((a, b) => a.t0 - b.t0);
+  while (left.length) {
+    const run = [left.shift()!];
+    for (let i = 0; i < left.length; i++) {
+      const p = run[run.length - 1];
+      const q = left[i];
+      if (Math.abs(q.o - p.o) > 3) continue;
+      const gap = q.t0 - p.t1;
+      if (gap > 40) break;
+      const [s, l] = [p.t1 - p.t0, q.t1 - q.t0].sort((a, b) => a - b);
+      if (gap < 1 || l < 40 || s > l / 3) continue;
+      run.push(q);
+      left.splice(i--, 1);
+    }
+    if (run.length >= 6) out.push(...run);
   }
   return out;
 }

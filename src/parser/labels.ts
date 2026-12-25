@@ -70,6 +70,10 @@ export function classifyRoomName(raw: string): RoomType | null {
   const s = normalizeText(raw);
   if (!s) return null;
   for (const [re, t] of RULES) if (re.test(s)) return t;
+  // 番号の付いた略号（「UB②」「UB1」「FC2」）は、番号を外して見る（二世帯の図面の浴室が、隣から推定した「パントリー」になっていた）。
+  // 1 文字の略号（S1・K2）は柱や窓の符号と紛れるので見ない。切り替え: globalThis.__NO_NAME_SUFFIX
+  const base = (globalThis as { __NO_NAME_SUFFIX?: boolean }).__NO_NAME_SUFFIX ? s : s.replace(/[（(]?(\d{1,2}|[①-⑳])[)）]?$/, '');
+  if (base !== s && base.length >= 2) for (const [re, t] of RULES) if (re.test(base)) return t;
   return null;
 }
 

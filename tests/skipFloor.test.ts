@@ -12,6 +12,7 @@ import { floorPlanSvg } from '../src/drawings/plan';
 import { modelToDxf } from '../src/drawings/dxf';
 import { takeoff } from '../src/estimate/areas';
 import { rebuildFloor, type RoomLabel } from '../src/parser/assemble';
+import { midLevelsOf } from '../src/core/midLevels';
 import { findRoom, plainHouse, twoStepHouse } from './fixtures/skipHouses';
 
 const G = globalThis as { __NO_SKIP_FLOOR?: boolean };
@@ -206,5 +207,30 @@ describe('スキップフロア: 要確認', () => {
     door.fix!.apply(m);
     expect(skipSteps(m, skipDecks(m), deck(m, '寝室')).map((s) => [s.from, s.to])).toEqual([[2000, 2900]]);
     expect(list().some((t) => t.key.includes('skip-door'))).toBe(false);
+  });
+
+  it('図面から読んだ途中の床に向いた戸: 「上の階のまま」「途中の高さにする」のどちらかで決まる', () => {
+    const make = () => {
+      const m = plainHouse();
+      // 2 階のホールの右上（3640〜5460 × 0〜3640）を、読み取った途中のホールとし、書斎の戸がそこへ向く
+      const [lo, up] = m.floors;
+      const w = { ...up.walls.find((q) => q.a.x === 3640 && q.b.x === 3640)!, id: 'wx', a: { x: 5460, y: 0 }, b: { x: 5460, y: 3640 } };
+      up.walls.push(w);
+      up.openings.push({ id: 'ox', wallId: 'wx', kind: 'door', t0: 1000, t1: 1800, sill: 0, height: 2000 });
+      lo.midLevels = [{ id: 'F1-M1', name: 'ホール', offsetMm: 1500, polygon: [{ x: 3640, y: 0 }, { x: 5460, y: 0 }, { x: 5460, y: 3640 }, { x: 3640, y: 3640 }], askDoors: ['ox'] }];
+      return m;
+    };
+    const ask = (m: BuildingModel) => heightTodos(m).find((t) => t.key.includes('mid-door'));
+    const a = make();
+    expect(ask(a)!.choices!.map((c) => c.label)).toEqual(['書斎は2階の高さのまま', '書斎も途中の高さ（1FL+1,500）にする']);
+    ask(a)!.choices![0].apply(a);
+    expect(ask(a)).toBeUndefined();
+    expect(skipDecks(a)).toEqual([]);
+    const b = make();
+    ask(b)!.choices![1].apply(b);
+    expect(ask(b)).toBeUndefined();
+    expect(findRoom(b, 2, '書斎').floorOffset).toBe(-1400);
+    expect(midLevelsOf(b.floors[0])).toHaveLength(1);
+    expect(topsAt(b, 8.6, 0.5)).toContain(1.5);
   });
 });

@@ -219,6 +219,7 @@ function skipTodos(model: BuildingModel): HeightTodo[] {
   for (const i of headIssues(model)) {
     const name = i.room?.name ?? '階段';
     const live = !!i.room && isHabitable(i.room.type);
+    if (i.read && !live) continue; // 使い方と一緒に midTodos が高さを出している
     const why = i.where === 'steps' || i.where === 'stairs' || !live
       ? `頭が当たらないかの目安 ${n(HEAD_ROOM)} mm（社内で確認する値）に足りません`
       : `居室の天井の高さは ${n(HABITABLE_CEILING)} mm 以上（建築基準法施行令 21 条。高さの違う部分がある部屋は平均の高さ）に足りません`;

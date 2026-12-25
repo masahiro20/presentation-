@@ -7,7 +7,7 @@ import type { Floor, Opening, Vec2, Wall } from '../core/types';
 import type { BuildingModel } from '../core/types';
 import { pointInPolygon } from '../core/geometry';
 import { MID_FLOOR_THICK, midLevelsOf, midOffset } from '../core/midLevels';
-import { deckOfRoom, openSide, skipGuards, skipSteps, type SkipDeck } from '../core/skipFloor';
+import { deckOfRoom, exteriorLift, openSide, skipGuards, skipSteps, type SkipDeck } from '../core/skipFloor';
 import type { MeshBuilder } from './meshBuilder';
 
 const MM = 0.001;
@@ -27,9 +27,7 @@ export function splitAtSkip(model: BuildingModel, decks: SkipDeck[], f: Floor, w
   const none = new Map<Opening, number>();
   /** 開口を、床に合わせて上げ下げする（q = 写し）。頭の上に収まらない分は高さを詰める */
   const moved = (o: Opening, q: Opening, v: { mod?: SkipWallMod; lift: number }, head: number, shift: Map<Opening, number>): Opening => {
-    let lift = o.kind === 'entrance' || o.kind === 'shutter' ? 0 : v.lift;
-    // 外の壁の窓を下げるのは、上の階の床まで（下の階の壁には掛けない）。外へ出る戸は上の階の床のまま
-    if (w.exterior && lift < 0) lift = o.kind === 'window' ? Math.max(lift, -o.sill) : 0;
+    const lift = w.exterior ? exteriorLift(o, v.lift) : o.kind === 'entrance' || o.kind === 'shutter' ? 0 : v.lift;
     if (lift) q.height = Math.max(300, Math.min(o.height, head - lift - o.sill - 30));
     else if (v.mod?.top != null) q.height = Math.max(300, Math.min(o.height, head - o.sill - 30));
     if (lift) shift.set(q, lift);

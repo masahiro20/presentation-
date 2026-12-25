@@ -7,6 +7,7 @@
  * - 天井のダウンライト・ペンダントを点灯する（日中でも照明を点けた、温かみのある室内に）
  * 明るさは屋外の水平面照度に対する比で決める（露出の自動調整と組み合わせる）。
  */
+import { skipDecks, skipOpenings } from '../core/skipFloor';
 import { openCourtyards, openingFacesSky } from '../core/courtyard';
 import * as THREE from 'three';
 import { PhysicalSpotLight } from 'three-gpu-pathtracer';
@@ -74,10 +75,11 @@ export interface WindowPortal {
 export function windowPortals(model: BuildingModel, spec: BuilderSpec): WindowPortal[] {
   const out: WindowPortal[] = [];
   // 中庭（空に開いた範囲）に面した窓も外の窓（3D では壁を外壁として立てている。core/courtyard.ts）
+  const decks = skipDecks(model);
   for (const f of openCourtyards(model).floors) {
     const fl = f.elevation * MM;
     const walls = new Map(f.walls.map((w) => [w.id, w]));
-    for (const op of f.openings) {
+    for (const op of skipOpenings(decks, f)) {
       if (op.kind !== 'window') continue;
       const w = walls.get(op.wallId);
       if (!w || (!w.exterior && !openingFacesSky(f, w, op))) continue;
@@ -110,10 +112,11 @@ export function buildInteriorPhotoLights(o: InteriorLightOptions): THREE.Group {
     // 空の平均的な輝度（太陽を除いた分の目安）。窓からの光の「補い」なので控えめに
     const L = o.skyE * (o.mode === 'evening' ? 0.07 : o.mode === 'morning' ? 0.1 : 0.14);
     const skyCol = new THREE.Color(o.mode === 'evening' ? '#ffe2c4' : o.mode === 'morning' ? '#f4eef2' : '#eef3ff');
+    const decks = skipDecks(o.model);
     for (const f of floors) {
       const fl = f.elevation * MM;
       const walls = new Map(f.walls.map((w) => [w.id, w]));
-      for (const op of f.openings) {
+      for (const op of skipOpenings(decks, f)) {
         if (op.kind !== 'window') continue;
         const w = walls.get(op.wallId);
         if (!w || !w.exterior) continue;

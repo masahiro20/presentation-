@@ -10,6 +10,7 @@
  */
 import { ROOM_TYPE_LABEL, type BuildingModel, type Room, type RoomType, type Vec2 } from './types';
 import { pointInPolygon } from './geometry';
+import { skipDecks, skipOpenings } from './skipFloor';
 
 export interface NeighborWorld {
   /** 外形（ワールド xz・m） */
@@ -74,8 +75,9 @@ function adviceFor(t: RoomType, kind: 'window' | 'sliding', risk: SightlineIssue
 export function sightlineCheck(model: BuildingModel, neighbors: NeighborWorld[]): SightlineIssue[] {
   const out: SightlineIssue[] = [];
   if (!neighbors.length) return out;
+  const decks = skipDecks(model);
   for (const f of model.floors) {
-    for (const op of f.openings) {
+    for (const op of skipOpenings(decks, f)) {
       if (op.kind !== 'window' && op.kind !== 'sliding') continue;
       const w = f.walls.find((x) => x.id === op.wallId);
       if (!w || !w.exterior) continue;

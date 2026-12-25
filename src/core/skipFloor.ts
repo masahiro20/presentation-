@@ -508,6 +508,29 @@ export function doorsWithoutStep(model: M, decks: SkipDeck[], d: SkipDeck): { x:
   );
 }
 
+/** 外の壁の窓・戸が 3D で付く高さの、階の図からの差 (mm)。窓は室内の床に合わせる（下げるのは上の階の床まで）。外へ出る戸は、床を下げても動かさない */
+export function exteriorLift(o: Pick<Opening, 'kind' | 'sill'>, roomOffset: number): number {
+  if (o.kind === 'entrance' || o.kind === 'shutter') return 0;
+  return roomOffset >= 0 ? roomOffset : o.kind === 'window' ? Math.max(roomOffset, -o.sill) : 0;
+}
+
+/** 3D で付く高さに直した、その階の開口（明るさ・見え方・点検が使う）。スキップフロアの無い階はそのまま */
+export function skipOpenings(decks: SkipDeck[], f: Floor): Opening[] {
+  const mine = decks.filter((d) => d.g.level === f.level);
+  if (!mine.length) return f.openings;
+  return f.openings.map((o) => {
+    const w = f.walls.find((x) => x.id === o.wallId);
+    if (!w?.exterior) return o;
+    const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+    const u = { x: (w.b.x - w.a.x) / L, y: (w.b.y - w.a.y) / L };
+    const t = (o.t0 + o.t1) / 2;
+    const e = w.thickness / 2 + 80;
+    const d = mine.find((q) => [e, -e].some((k) => pointInPolygon({ x: w.a.x + u.x * t - u.y * k, y: w.a.y + u.y * t + u.x * k }, q.room.polygon)));
+    const lift = d ? exteriorLift(o, d.room.floorOffset ?? 0) : 0;
+    return lift ? { ...o, sill: o.sill + lift, height: Math.max(300, Math.min(o.height, f.ceilingHeight - lift - o.sill - 30)) } : o;
+  });
+}
+
 /** 家具を置くときの家: スキップフロアの段を、その足元の階の階段と同じに避ける。スキップフロアが無ければそのまま */
 export function withStepBlocks<T extends M>(model: T): T {
   const decks = skipDecks(model);
@@ -522,6 +545,15 @@ export function withStepBlocks<T extends M>(model: T): T {
       add.set(level, [...(add.get(level) ?? []), st]);
     }),
   );
+  // 手すりの際（壁の無い縁）には、棚などを背付けしない
+  for (const d of decks)
+    skipGuards(model, decks, d)
+      .filter((g) => near(g.y, d.h))
+      .forEach((g, i) => {
+        const b = spanRect(g.a, g.b);
+        const st: Stair = { id: `skip-${d.m.id}-g${i}`, minX: b.minX - 150, maxX: b.maxX + 150, minY: b.minY - 150, maxY: b.maxY + 150, kind: 'straight', entry: 'n', goesUp: false };
+        add.set(d.g.level, [...(add.get(d.g.level) ?? []), st]);
+      });
   return { ...model, floors: model.floors.map((f) => (add.has(f.level) ? { ...f, stairs: [...f.stairs, ...add.get(f.level)!] } : f)) };
 }
 
@@ -596,6 +628,8 @@ export interface HeadIssue {
   /** 高さ (mm) */
   head: number;
   rects: Rect[];
+  /** 図面から読んだ途中の床の下 */
+  read?: boolean;
 }
 
 /** 床の上に立ったときの頭の上（lo の床から mm の y0 より上で、いちばん低い天井・床の裏）。吹き抜けていれば、上の階の天井 */
@@ -632,7 +666,8 @@ export function headIssues(model: M): HeadIssue[] {
         return overAt(decks, d.lo, d.up, c, q.top) - q.top;
       });
       const head = Math.min(...heads);
-      if (head < HEAD_ROOM) out.push({ where: 'steps', room: d.room, level: d.g.level, head, rects: [s.rect] });
+      // 床の上の低さと同じ話は、2 回書かない
+      if (head < HEAD_ROOM && !(above < need(d.room) && head > above - 30)) out.push({ where: 'steps', room: d.room, level: d.g.level, head, rects: [s.rect] });
     }
   }
   // 図面から読んだ途中の床の下にある部屋
@@ -642,7 +677,7 @@ export function headIssues(model: M): HeadIssue[] {
     for (const m of midLevelsOf(lo))
       for (const r of underRooms(lo, m.polygon)) {
         const head = midOffset(m, rise) - MID_FLOOR_THICK;
-        if (r.type !== 'stairs' && head < need(r)) out.push({ where: 'under', room: r, level: lo.level, head, rects: [midBox(m.polygon)] });
+        if (r.type !== 'stairs' && head < need(r)) out.push({ where: 'under', room: r, level: lo.level, head, rects: [midBox(m.polygon)], read: true });
       }
     // 途中の床の下をくぐる階段
     const mids = [...midLevelsOf(lo).map((m) => ({ id: m.id, polygon: m.polygon, y: midOffset(m, rise) })), ...decks.filter((d) => d.lo === lo && d.m.in === 'up').map((d) => ({ id: d.m.id, polygon: d.room.polygon, y: d.h }))];

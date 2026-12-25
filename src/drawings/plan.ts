@@ -848,6 +848,7 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
             return { x0: it.cx * 1000 - ex, y0: it.cz * 1000 - ey, x1: it.cx * 1000 + ex, y1: it.cz * 1000 + ey };
           })
       : [];
+  for (const st of skip?.steps ?? []) furnBoxes.push({ x0: st.rect.minX, y0: st.rect.minY, x1: st.rect.maxX, y1: st.rect.maxY });
   const takenBoxes: LabelBox[] = [];
   for (const r of drawnRooms) {
     if (r.type === 'stairs') continue;

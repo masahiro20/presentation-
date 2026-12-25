@@ -98,6 +98,75 @@ export function detectChevrons(segs: Seg[]): Chevron[] {
   return out;
 }
 
+/** 折れ戸だけで仕切られた収納の前（壁の切れ目として読めていない所） */
+export interface FoldFront {
+  a: Vec2;
+  b: Vec2;
+}
+
+/**
+ * 収納の前いっぱいの折れ戸: 両側が奥へ向かう壁で、正面に垂れ壁・袖壁が無いと、「壁の切れ目」が無いので開口として読めない。
+ * くの字の足の並ぶ線を両側へたどり、2.8m 以内で両側とも壁に当たり、板の幅の合計がその間口に合う（7 割〜1.3 倍）なら、そこが折れ戸の間口。
+ * くの字が 1 枚の板を 2 本の線で描いてあるもの（内と外）は 1 つに数える。
+ * 元に戻す切り替え: globalThis.__NO_FOLD_FRONT
+ */
+export function foldFronts(segs: Seg[], walls: { a: Vec2; b: Vec2; d: number }[]): FoldFront[] {
+  if ((globalThis as { __NO_FOLD_FRONT?: boolean }).__NO_FOLD_FRONT) return [];
+  const uniq: { h: boolean; o: number; m: number; side: 1 | -1; leg: number }[] = [];
+  for (const c of detectChevrons(segs)) {
+    const dx = Math.abs(c.f1.x - c.f0.x);
+    const dy = Math.abs(c.f1.y - c.f0.y);
+    const h = dx > dy;
+    // 足の並ぶ線は壁と同じ向き（水平・垂直）
+    if (Math.min(dx, dy) > Math.max(dx, dy) * 0.08) continue;
+    const o = h ? (c.f0.y + c.f1.y) / 2 : (c.f0.x + c.f1.x) / 2;
+    const m = h ? (c.f0.x + c.f1.x) / 2 : (c.f0.y + c.f1.y) / 2;
+    const side = (h ? c.apex.y : c.apex.x) > o ? 1 : -1;
+    const same = uniq.find((q) => q.h === h && q.side === side && Math.abs(q.o - o) < 70 && Math.abs(q.m - m) < 90);
+    if (same) {
+      // 外側の線（長いほう）が板の幅
+      same.leg = Math.max(same.leg, c.leg);
+      continue;
+    }
+    uniq.push({ h, o, m, side, leg: c.leg });
+  }
+  const inWall = (p: Vec2, w: { a: Vec2; b: Vec2; d: number }) => {
+    const L = dist(w.a, w.b) || 1;
+    const t = ((p.x - w.a.x) * (w.b.x - w.a.x) + (p.y - w.a.y) * (w.b.y - w.a.y)) / L;
+    const n = Math.abs(((p.x - w.a.x) * (w.b.y - w.a.y) - (p.y - w.a.y) * (w.b.x - w.a.x)) / L);
+    return t >= -w.d / 2 - 5 && t <= L + w.d / 2 + 5 && n <= w.d / 2 + 5;
+  };
+  const out: FoldFront[] = [];
+  const used = new Set<(typeof uniq)[number]>();
+  for (const q of uniq) {
+    if (used.has(q)) continue;
+    // 間口の線は、足の線から収納の側へ少し入った所（戸は壁の面に付く）
+    const o = q.o - q.side * 40;
+    const at = (t: number): Vec2 => (q.h ? { x: t, y: o } : { x: o, y: t });
+    const cross = walls.filter((w) => (Math.abs(w.b.x - w.a.x) > Math.abs(w.b.y - w.a.y)) !== q.h);
+    const along = walls.filter((w) => !cross.includes(w));
+    const reach = (dir: 1 | -1): number | null => {
+      for (let k = 0; k <= 2800; k += 20) {
+        const p = at(q.m + dir * k);
+        if (along.some((w) => inWall(p, w))) return null; // 正面に壁がある（ふつうの開口として読める所）
+        if (cross.some((w) => inWall(p, w))) return q.m + dir * k;
+      }
+      return null;
+    };
+    const t0 = reach(-1);
+    const t1 = reach(1);
+    if (t0 == null || t1 == null || t1 - t0 < 600 || t1 - t0 > 3000) continue;
+    const mates = uniq.filter((c) => c.h === q.h && c.side === q.side && Math.abs(c.o - q.o) < 60 && c.m > t0 && c.m < t1);
+    const total = mates.reduce((n, c) => n + c.leg * 2, 0);
+    if (mates.length > 4 || total < (t1 - t0) * 0.7 || total > (t1 - t0) * 1.3) continue;
+    // くの字が間口の端に寄せて畳まれている（家具・屋根の線がたまたま真ん中にあるのではない）
+    if (!mates.every((c) => Math.min(c.m - t0, t1 - c.m) < c.leg * 1.6 + 100)) continue;
+    mates.forEach((c) => used.add(c));
+    out.push({ a: at(t0), b: at(t1) });
+  }
+  return out;
+}
+
 /** 戸の円弧（1/4 円）: 中心 = 吊元、半径 = 板の幅、s = 閉じた位置の戸先、tip = 開いた位置の戸先 */
 interface Quarter {
   c: Vec2;

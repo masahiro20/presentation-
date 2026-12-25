@@ -4,7 +4,7 @@
 import { moreFloorTitles, oneSheetPerFloor } from './floorSheets';
 import { titleBlockKind, PAGE_KIND_LABEL } from './pageMap';
 import { ensureGarageShutters, fitShuttersToPosts, fitGarageShutterWalls, keepOneBasementGarageEntrance } from './garageShutter';
-import { applyDoorLeaves, hasCrossTick } from './doorLeaves';
+import { applyDoorLeaves, foldFronts, hasCrossTick } from './doorLeaves';
 import { moveDoorsOffStairs, ensureOpenings, relocateAutoShutters } from './ensureOpenings';
 import { chooseEntrance } from './entranceChoice';
 import { readFloorHeightNotes } from './heightNotes';
@@ -1786,6 +1786,18 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     const added = addFramedPanes(walls, findFramedPanes(plan.segs));
     if (added.length) (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F 枠つきのガラス: ${added.map((q) => `${Math.round(q.a.x)},${Math.round(q.a.y)}-${Math.round(q.b.x)},${Math.round(q.b.y)}${q.newWall ? '（壁ごと）' : ''}`).join(' / ')}`);
   }
+  // 収納の前いっぱいの折れ戸（壁の切れ目が無く、戸も間仕切りも読めていなかった。doorLeaves.ts）
+  if (!plan.scan && !plan.loose)
+    foldFronts(plan.segs, walls).forEach(({ a, b }, i) => {
+      const L = Math.hypot(b.x - a.x, b.y - a.y);
+      const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+      const n = { x: -u.y, y: u.x };
+      const t0 = a.x * u.x + a.y * u.y;
+      const o = a.x * n.x + a.y * n.y;
+      const g = -(9000 + i);
+      walls.push({ a, b, u, n, d: 100, t0, t1: t0 + L, o, g, openings: [{ g, o, d: 100, t0: t0 + 30, t1: t0 + L - 30, kind: 'window', confidence: 0.8 }], joinedA: true, joinedB: true });
+      (globalThis as { __foldTrace?: string[] }).__foldTrace?.push(`L${level} 折れ戸の間口 ${Math.round(L)}`);
+    });
   const wallPoint = (w: WWall, t: number): Vec2 => ({ x: w.u.x * t + w.n.x * w.o, y: w.u.y * t + w.n.y * w.o });
   const opMarked = (w: WWall, op: { t0: number; t1: number }) => marksCrossing(passMarks, wallPoint(w, op.t0), wallPoint(w, op.t1), 0, op.t1 - op.t0) > 0;
   /**

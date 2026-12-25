@@ -4,7 +4,7 @@
 import { moreFloorTitles, oneSheetPerFloor } from './floorSheets';
 import { titleBlockKind, PAGE_KIND_LABEL } from './pageMap';
 import { ensureGarageShutters, fitShuttersToPosts, fitGarageShutterWalls, keepOneBasementGarageEntrance } from './garageShutter';
-import { applyDoorLeaves, hasCrossTick } from './doorLeaves';
+import { applyDoorLeaves, foldFronts, hasCrossTick, hasOutsetSlider } from './doorLeaves';
 import { moveDoorsOffStairs, ensureOpenings, relocateAutoShutters } from './ensureOpenings';
 import { chooseEntrance } from './entranceChoice';
 import { readFloorHeightNotes } from './heightNotes';
@@ -18,7 +18,8 @@ import { findRoomPiece } from './roomPieces';
 import { addFramedPanes, findFramedPanes } from './framedPanes';
 import { splitWallsByExposure } from './exposureSplit';
 import { bandsAtMarks } from './markBands';
-import { detectPassMarks, marksCrossing } from './passMarks';
+import { futurePartitions } from './futurePartition';
+import { detectPassMarks, markedSpan, marksCrossing, soleMarkAt } from './passMarks';
 import { restBeyondClosetFront } from './closetFront';
 import { longestSpan, sillBandSpan } from './sillBand';
 import { cellsOutsideRails, type Rail } from './voidRails';
@@ -50,8 +51,8 @@ import { rasterizeSegments, dominantAngles, detectWallsRaster, detectWallsRaster
 import { Grid, WALL, OUTSIDE, FREE, dilateMask, erodeMask, traceMask } from './raster';
 import { classifyRoomName, fixLongVowel, parseAreaLabel, parseFloorTitle, parseStairMark, normalizeText, parseSashCode, parseFlOffset, parseStepCount, isOpenMark, parseSashKind, withBasementPrefix, isGarageFloorTitle, isSpecialRoomName } from './labels';
 import { floorName, groundFloorOf, settleBasement } from '../core/basement';
-import { cornerSquares, detectStairs, isStairFlightFill, stairEntryFromArrow,
-  stairSideOf, stairMarkDist, stairMarkReach, STAIR_MARK_RANGE, cornerFlight, splitWalledStairs, wrapShape } from './stairs';
+import { cornerSquares, detectStairs, isTwinFlight, isStairFlightFill, stairEntryFromArrow,
+  stairSideOf, stairMarkDist, stairMarkReach, STAIR_MARK_RANGE, cornerFlight, splitWalledStairs, wrapShape, dropMouthSliders } from './stairs';
 import { inferNamelessRoom, doorSwingFor, isCirculation, mustSeparate, ROOM_KNOWLEDGE } from './roomKnowledge';
 import { traceScanOutline } from './scanOutline';
 import { guessScanRooms, roomPaint, type ScanColor } from './scanColors';
@@ -935,6 +936,7 @@ function splitMergedRegions(grid: Grid, plan: PlanData): boolean {
     .filter((o) => o.nm && classifyRoomName(o.nm) != null)
     .map((o) => ({ x: o.t.x, y: o.t.y, nm: o.nm!, type: classifyRoomName(o.nm!)!, tatami: undefined as number | undefined }));
   if (names.length < 2) return false;
+  const partitions = futurePartitions(plan.segs);
   // 候補の線ごとの塗り広げ（regionCut.ts）。同じ配列を使い回す
   const cut = new RegionCut(grid.w, grid.h);
   // 室名のそばの帖数（「6帖」「40.1帖」）: 区切りの候補が複数あるとき、帖数に合う面積になる線を選ぶ
@@ -1001,6 +1003,30 @@ function splitMergedRegions(grid: Grid, plan: PlanData): boolean {
       // 区切りの候補: 図面の線（戸・間仕切り）と、壁の端からその壁の向きに延ばして 2m 以内で別の壁に当たる線
       // （戸の開口・壁の端にある出入口。収納の折れ戸や、壁の端と直角の壁の間の出入口がこれで閉じる）
       const candCells: { cells: number[]; L: number; maxPiece: number }[] = cands.map((sg) => ({ cells: lineCells(grid, sg.a, sg.b), L: Math.hypot(sg.b.x - sg.a.x, sg.b.y - sg.a.y), maxPiece: Math.hypot(sg.b.x - sg.a.x, sg.b.y - sg.a.y) }));
+      // 将来の間仕切り（壁の厚みの 2 本の破線。futurePartition.ts）: 個室どうしの間なら、2m より長くても区切りに使う
+      const future = new Set<number[]>();
+      for (const f of partitions) {
+        const m = { x: (f.a.x + f.b.x) / 2, y: (f.a.y + f.b.y) / 2 };
+        const [mx, my] = grid.cellOf(m);
+        if (grid.get(mx, my) == null || labels[my * grid.w + mx] !== l) continue;
+        const L = Math.hypot(f.b.x - f.a.x, f.b.y - f.a.y);
+        const u = { x: (f.b.x - f.a.x) / L, y: (f.b.y - f.a.y) / L };
+        // 破線の端は壁の面の手前で切れるので、15cm まで壁のほうへ延ばす
+        const reach = (q: Vec2, sgn: number): Vec2 | null => {
+          for (let k = 0; k <= 150; k += grid.res) {
+            const e = { x: q.x + u.x * sgn * k, y: q.y + u.y * sgn * k };
+            const [x, y] = grid.cellOf(e);
+            if (grid.get(x, y) === WALL) return e;
+          }
+          return null;
+        };
+        const a = reach(f.a, -1);
+        const b = reach(f.b, 1);
+        if (!a || !b) continue;
+        const cells = lineCells(grid, a, b);
+        future.add(cells);
+        candCells.push({ cells, L, maxPiece: L });
+      }
       /** 壁の端から延ばした線（同じ行・列ごとに集め、壁をはさんで一直線に並ぶものはまとめて 1 本の仮想の間仕切りにする） */
       const extended: { cells: number[]; L: number; axis: 'h' | 'v'; line: number; from: number; to: number }[] = [];
       {
@@ -1112,7 +1138,7 @@ function splitMergedRegions(grid: Grid, plan: PlanData): boolean {
           if (combo !== (pass === 1)) continue;
           if (combo) {
             if (cd.maxPiece > (strict ? 2730 : 2000) || cd.L > 6000) continue;
-          } else if (cd.L > 2000 && !strict) continue;
+          } else if (cd.L > 2000 && !strict && !(future.has(cd.cells) && isPrivate(A.type) && isPrivate(B.type))) continue;
           const cells = cd.cells;
           // 帖数の照合は点を足すだけなので、線の長さだけでもう今の候補に負けている線は、塗り広げるまでもない
           const base = combo ? Math.round(cd.L / 300) * 300 * 10 : cd.L;
@@ -1155,6 +1181,9 @@ function splitMergedRegions(grid: Grid, plan: PlanData): boolean {
   }
   return changed;
 }
+
+/** 個室（寝室・子供室） */
+const isPrivate = (t: RoomType) => t === 'bedroom' || t === 'kids';
 
 /** 太線を画像にして壁を検出する（手描き風の図面用） */
 function rasterWallDetection(page: PageMm): WallDetection | null {
@@ -1767,7 +1796,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   // 通り口の印（ARCHITREND の提案図: 人が通る建具に付く、両端に丸の付いた短い線。passMarks.ts）
   const passMarks = plan.scan || plan.loose || (globalThis as { __NO_PASS_MARKS?: boolean }).__NO_PASS_MARKS ? [] : detectPassMarks(plan.segs, plan.arcs);
   /** 印を使う図面か（4 個以上あれば、印の有無を建具の判断に使う） */
-  const usesMarks = passMarks.length >= 4;
+  // 戸の少ない階は印が 2〜3 個のことがある。同じ図面のほかの階で印が使われていれば、2 個から使う。切り替え: globalThis.__NO_MARKS_BY_SET
+  const usesMarks = passMarks.length >= 4 || (!!hints?.marksDoors && passMarks.length >= 2 && !(globalThis as { __NO_MARKS_BY_SET?: boolean }).__NO_MARKS_BY_SET);
   // 枠の線だけで描いた幅の広い引戸・引込戸（塗りの壁の図面で、壁ごと消えていた）。切り替え: globalThis.__NO_MARK_BAND
   if (usesMarks)
     bandsAtMarks(passMarks, plan.segs, (p) => walls.some((w) => distPointSegment(p, w.a, w.b) <= w.d / 2 + 15)).forEach((q, i) => {
@@ -1788,6 +1818,20 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     const added = addFramedPanes(walls, findFramedPanes(plan.segs));
     if (added.length) (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F 枠つきのガラス: ${added.map((q) => `${Math.round(q.a.x)},${Math.round(q.a.y)}-${Math.round(q.b.x)},${Math.round(q.b.y)}${q.newWall ? '（壁ごと）' : ''}`).join(' / ')}`);
   }
+  // 収納の前いっぱいの折れ戸（壁の切れ目が無く、戸も間仕切りも読めていなかった。doorLeaves.ts）
+  if (!plan.scan && !plan.loose)
+    foldFronts(plan.segs, walls).forEach(({ a, b }, i) => {
+      const L = Math.hypot(b.x - a.x, b.y - a.y);
+      const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+      const n = { x: -u.y, y: u.x };
+      const t0 = a.x * u.x + a.y * u.y;
+      const o = a.x * n.x + a.y * n.y;
+      const g = -(9000 + i);
+      walls.push({ a, b, u, n, d: 100, t0, t1: t0 + L, o, g, openings: [{ g, o, d: 100, t0: t0 + 30, t1: t0 + L - 30, kind: 'window', confidence: 0.8 }], joinedA: true, joinedB: true });
+      (globalThis as { __foldTrace?: string[] }).__foldTrace?.push(`L${level} 折れ戸の間口 ${Math.round(L)}`);
+    });
+  /** 通り口の印がその区間を横切っているか */
+  const opMarksAt = (a: Vec2, b: Vec2, t0: number, t1: number) => marksCrossing(passMarks, a, b, t0, t1) > 0;
   const wallPoint = (w: WWall, t: number): Vec2 => ({ x: w.u.x * t + w.n.x * w.o, y: w.u.y * t + w.n.y * w.o });
   const opMarked = (w: WWall, op: { t0: number; t1: number }) => marksCrossing(passMarks, wallPoint(w, op.t0), wallPoint(w, op.t1), 0, op.t1 - op.t0) > 0;
   /**
@@ -3694,6 +3738,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       let windowStyle: WindowStyle | undefined;
       let sash: SashMark | undefined;
       let interiorWindow = false;
+      let cutOpen: [number, number] | null = null;
       // 外壁扱いの壁でも、両側が室内（中庭に面する壁の、ホール側の区間など）なら室内の建具として扱う
       const outdoorType = (t: RoomType | undefined) => !t || OUTDOOR_TYPES.includes(t);
       const bothInside = !!inRoom && !!otherRoom && !outdoorType(inRoom.type) && !outdoorType(otherRoom.type);
@@ -3783,6 +3828,20 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         // 「開口」の注記 = 建具なしの開口部。「引違」「FIX」の注記があれば引戸／固定として扱う
         if (noteOpen) kind = 'open';
         else if (noteKind === 'sliding' && kind !== 'door') kind = 'sliding';
+        if (usesMarks && !noteOpen && (kind === 'sliding' || kind === 'open') && !interiorWindow && (inRoom || otherRoom)) {
+          const m = soleMarkAt(passMarks, w.a, w.b, t0, t1);
+          // 印の横切る切れ目は、線が読めなくても建具（通り抜けには印を描かない）。切り替え: globalThis.__NO_MARKED_IS_DOOR
+          if (m != null && kind === 'open' && width <= 2800 && !(globalThis as { __NO_MARKED_IS_DOOR?: boolean }).__NO_MARKED_IS_DOOR) kind = 'sliding';
+          if (m != null && kind === 'sliding') {
+            const cut = markedSpan(t0, t1, m);
+            if (cut) {
+              // 残りが戸 1 枚ぶんより広ければ、戸袋ではなく建具の無い切れ目
+              if (cut.rest[1] - cut.rest[0] > (cut.span[1] - cut.span[0]) * 1.35) cutOpen = cut.rest;
+              [t0, t1] = cut.span;
+            }
+          }
+        }
+        if (kind === 'open' && !noteOpen && hasOutsetSlider(plan.segs, w.a, w.u, t0, t1, w.d / 2)) kind = 'sliding';
         height = 2000;
         if (noteSash && Math.abs(noteSash.width - width) <= Math.max(300, width * 0.35)) height = noteSash.height >= 1800 ? noteSash.height : 2000;
         void otherRoom;
@@ -3820,6 +3879,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
             : undefined),
         confidence: op.confidence,
       });
+      if (cutOpen) openings.push({ id: `${id}-O${openings.length + 1}`, wallId: id, kind: 'open', t0: cutOpen[0], t1: cutOpen[1], sill: 0, height: 2000, confidence: 0.5 });
     }
   });
 
@@ -3976,7 +4036,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   for (const c of stairCands) {
     const why = (globalThis as { __stairTrace?: string[] }).__stairTrace;
     // 「UP・DN・階段」の文字が近くに無いもの（タイル目地・デッキ材など）は階段にしない
-    if (stairMarks.length && !supported.has(c)) {
+    // ただし、中壁をはさんで同じ長さ・同じ間隔の段が 4 本以上ずつ 2 列並ぶもの（折り返しの往復）は、文字が無くても階段（床の目地は途中で切れない）
+    if (stairMarks.length && !supported.has(c) && !isTwinFlight(c)) {
       why?.push(`${level}F skip(no mark) ${Math.round(c.minX)},${Math.round(c.minY)}`);
       continue;
     }
@@ -4629,6 +4690,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     const inStairRect = (p: Vec2) => stairs.some((st) => p.x > st.minX && p.x < st.maxX && p.y > st.minY && p.y < st.maxY);
     if (inStairRect({ x: c.x - uy * off, y: c.y + ux * off }) && inStairRect({ x: c.x + uy * off, y: c.y - ux * off })) openings.splice(i, 1);
   }
+  dropMouthSliders(outWalls, openings, stairs, opMarksAt);
   // 階段の部屋ラベルを補正（階段が大部分を占める部屋）
   for (const st of stairs) {
     const c = { x: (st.minX + st.maxX) / 2, y: (st.minY + st.maxY) / 2 };

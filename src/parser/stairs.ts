@@ -1,7 +1,7 @@
 /**
  * 階段（踏面の平行線の繰り返し）の検出
  */
-import type { Vec2 } from '../core/types';
+import type { Opening, Stair, Vec2, Wall } from '../core/types';
 import type { Seg } from './walls';
 
 export interface StairCandidate {
@@ -51,6 +51,8 @@ interface Tread {
   orient: 'h' | 'v';
   /** 2 本をまとめた線（3 本目はつながない） */
   joined?: boolean;
+  /** 線の太さ（塗りの輪郭は 0） */
+  w?: number;
 }
 
 export function detectStairs(segs: Seg[], within: { minX: number; minY: number; maxX: number; maxY: number }): StairCandidate[] {
@@ -70,8 +72,8 @@ export function detectStairs(segs: Seg[], within: { minX: number; minY: number; 
       continue;
     }
     if (L < 450 || L > 1600) continue;
-    if (Math.abs(dy) < L * 0.01) treads.push({ o: my, t0: Math.min(s.a.x, s.b.x), t1: Math.max(s.a.x, s.b.x), orient: 'h' });
-    else if (Math.abs(dx) < L * 0.01) treads.push({ o: mx, t0: Math.min(s.a.y, s.b.y), t1: Math.max(s.a.y, s.b.y), orient: 'v' });
+    if (Math.abs(dy) < L * 0.01) treads.push({ o: my, t0: Math.min(s.a.x, s.b.x), t1: Math.max(s.a.x, s.b.x), orient: 'h', w: s.width });
+    else if (Math.abs(dx) < L * 0.01) treads.push({ o: mx, t0: Math.min(s.a.y, s.b.y), t1: Math.max(s.a.y, s.b.y), orient: 'v', w: s.width });
   }
   // 歩行線の所を空けて描いた段の線: 同じ長さの短い線 2 本が、同じ直線の上に 40〜130mm 空けて並ぶ（合わせて段の幅）。
   // 同じ両端・同じ空きの組が 3 段以上そろっているときだけ、1 本の段の線として数える
@@ -197,9 +199,10 @@ export function detectStairs(segs: Seg[], within: { minX: number; minY: number; 
     const c0 = modeOf(r.items.map((i) => i.t0), 'max');
     const c1 = modeOf(r.items.map((i) => i.t1), 'min');
     const core: [number, number] = c1 - c0 >= 400 ? [c0, c1] : [t0, t1];
+    const w = r.items.map((i) => i.w ?? 0).sort((a, b) => a - b)[r.items.length >> 1];
     return r.orient === 'h'
-      ? { minX: t0, maxX: t1, minY: Math.min(...os), maxY: Math.max(...os), n: r.items.length, orient: r.orient, pitch, treadLen, core }
-      : { minX: Math.min(...os), maxX: Math.max(...os), minY: t0, maxY: t1, n: r.items.length, orient: r.orient, pitch, treadLen, core };
+      ? { minX: t0, maxX: t1, minY: Math.min(...os), maxY: Math.max(...os), n: r.items.length, orient: r.orient, pitch, treadLen, core, w }
+      : { minX: Math.min(...os), maxX: Math.max(...os), minY: t0, maxY: t1, n: r.items.length, orient: r.orient, pitch, treadLen, core, w };
   };
   // 玄関・土間のタイル目地は階段ではない（舟橋様邸: 玄関の 300 角タイルが段として読まれ、階段の範囲が玄関に広がった）
   const boxes = runs.map(boxOf).filter((b) => !isTileGrid(b, segs));
@@ -268,6 +271,14 @@ export function detectStairs(segs: Seg[], within: { minX: number; minY: number; 
       boxes.push(a, twin);
     }
   }
+  // 階段の隣の床板: 板の目地も段と同じくらいの間隔で並ぶが、床の目地は段の線より細い線で描かれる（仕上げの線）。
+  // 線の太さが 1.25 倍以上違い、長さか間隔も違う並びは、同じ階段の列にしない（階段の範囲が隣の部屋の床まで広がっていた）。
+  // 元に戻す切り替え: globalThis.__NO_FLOORBOARD_WIDTH
+  const otherPen = (a: Box, c: Box) =>
+    !(globalThis as { __NO_FLOORBOARD_WIDTH?: boolean }).__NO_FLOORBOARD_WIDTH &&
+    Math.min(a.w, c.w) > 0 &&
+    Math.max(a.w, c.w) >= Math.min(a.w, c.w) * 1.25 &&
+    (Math.abs(a.treadLen - c.treadLen) > Math.max(a.treadLen, c.treadLen) * 0.12 || Math.abs(a.pitch - c.pitch) > 8);
   const dbgBoxes = (globalThis as { __stairBoxes?: unknown[] }).__stairBoxes;
   if (dbgBoxes) for (const b of boxes) dbgBoxes.push({ ...b, kind: weak.some((w) => boxOf(w).minX === b.minX && boxOf(w).minY === b.minY && boxOf(w).n === b.n) ? 'weak' : 'run' });
   const out: StairCandidate[] = [];
@@ -334,6 +345,7 @@ export function detectStairs(segs: Seg[], within: { minX: number; minY: number; 
         if (gapX >= 350 || gapY >= 350) return;
         // 1 つの階段は踏面がそろう: 段の間隔が 40mm 以上違う並びは別のもの（有元様邸 2 階: 286 間隔の線が 2 つの階段をつないでいた）
         if (Math.abs(c.pitch - b.pitch) > 40) return;
+        if (otherPen(b, c)) return;
         // 対の列（往復の 2 列）がそろった階段に、同じ向きのもう 1 つの対は入れない（隣の別の折り返し階段）
         if (paired && pairOf[j] >= 0 && c.orient === b.orient) return;
         absorb(c, j);
@@ -364,6 +376,29 @@ export function detectStairs(segs: Seg[], within: { minX: number; minY: number; 
     });
   });
   return out;
+}
+
+/**
+ * 折り返し階段の往復の 2 列に見えるか: 同じ向き・同じ間隔（5mm 以内）・同じ長さ（3% 以内、600〜1,100）の段が 4 本以上ずつ、
+ * 中壁の厚みのすき間（60〜250mm）をはさんで並び、片方の端がそろっている。
+ * 2 世帯の家のように階段が 2 つある階で、片方にだけ「DN」の文字があると、文字の無いほうが捨てられていた。
+ * 元に戻す切り替え: globalThis.__NO_TWIN_FLIGHT
+ */
+export function isTwinFlight(c: StairCandidate): boolean {
+  if ((globalThis as { __NO_TWIN_FLIGHT?: boolean }).__NO_TWIN_FLIGHT) return false;
+  const [a, b] = c.runs ?? [];
+  if (!a || !b || c.runs!.length !== 2 || a.orient !== b.orient || Math.min(a.n, b.n) < 4) return false;
+  const h = a.orient === 'h';
+  const across = (r: StairRunBox): [number, number] => (h ? [r.minX, r.maxX] : [r.minY, r.maxY]);
+  const along = (r: StairRunBox): [number, number] => (h ? [r.minY, r.maxY] : [r.minX, r.maxX]);
+  const pitch = (r: StairRunBox) => (along(r)[1] - along(r)[0]) / (r.n - 1);
+  if (Math.abs(pitch(a) - pitch(b)) > 5 || pitch(a) < 180 || pitch(a) > 300) return false;
+  const la = across(a)[1] - across(a)[0];
+  const lb = across(b)[1] - across(b)[0];
+  if (Math.abs(la - lb) > Math.max(la, lb) * 0.03 || la < 600 || la > 1100) return false;
+  const gap = Math.max(across(a)[0] - across(b)[1], across(b)[0] - across(a)[1]);
+  if (gap < 60 || gap > 250) return false;
+  return Math.abs(along(a)[0] - along(b)[0]) <= 10 || Math.abs(along(a)[1] - along(b)[1]) <= 10;
 }
 
 /**
@@ -1058,4 +1093,43 @@ export function rectPoly(r: { minX: number; minY: number; maxX: number; maxY: nu
     { x: r.maxX, y: r.maxY },
     { x: r.minX, y: r.maxY },
   ];
+}
+
+/**
+ * 折り返し・コの字階段の口の辺いっぱいに渡る「引戸」は、建具ではなく、ホールの床の縁（上がり框・手すり壁）の線。
+ * 往復の 2 列のうち、通れるのは片方の列だけで、もう片方は切断線の先か吹抜。2 列ぶんの幅の戸は付かない。
+ * 細い線だけが根拠（確信度 0.7 以下）で、通り口の印の無いものを、建具なしの開口にする。直した数を返す。
+ * 元に戻す切り替え: globalThis.__NO_STAIR_MOUTH_OPEN
+ */
+export function dropMouthSliders(
+  walls: Pick<Wall, 'id' | 'a' | 'b'>[],
+  openings: Opening[],
+  stairs: Pick<Stair, 'minX' | 'minY' | 'maxX' | 'maxY' | 'kind' | 'entry'>[],
+  marked: (a: Vec2, b: Vec2, t0: number, t1: number) => boolean = () => false,
+): number {
+  if ((globalThis as { __NO_STAIR_MOUTH_OPEN?: boolean }).__NO_STAIR_MOUTH_OPEN) return 0;
+  let n = 0;
+  for (const o of openings) {
+    if (o.kind !== 'sliding' || (o.confidence ?? 1) > 0.7) continue;
+    const w = walls.find((q) => q.id === o.wallId);
+    if (!w) continue;
+    const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+    const at = (t: number) => ({ x: w.a.x + ((w.b.x - w.a.x) * t) / L, y: w.a.y + ((w.b.y - w.a.y) * t) / L });
+    const p = at(o.t0);
+    const q = at(o.t1);
+    const hit = stairs.some((s) => {
+      if (s.kind !== 'u') return false;
+      const h = s.entry === 'n' || s.entry === 's';
+      const edge = s.entry === 'n' ? s.minY : s.entry === 's' ? s.maxY : s.entry === 'w' ? s.minX : s.maxX;
+      const [lo, hi] = h ? [s.minX, s.maxX] : [s.minY, s.maxY];
+      const off = h ? [p.y, q.y] : [p.x, q.x];
+      const al = h ? [p.x, q.x] : [p.y, q.y];
+      if (off.some((v) => Math.abs(v - edge) > 150) || hi - lo < 1300) return false;
+      return Math.min(hi, Math.max(...al)) - Math.max(lo, Math.min(...al)) >= (hi - lo) * 0.85;
+    });
+    if (!hit || marked(w.a, w.b, o.t0, o.t1)) continue;
+    o.kind = 'open';
+    n++;
+  }
+  return n;
 }

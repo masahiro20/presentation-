@@ -58,7 +58,8 @@ export function detectPassMarks(segs: Seg[], arcs: Arc[] = []): PassMark[] {
       tinyCount++;
     }
   }
-  if (tinyCount < 16) return [];
+  const barbed = [...barbedMarks(segs), ...scribbledMarks(segs)];
+  if (tinyCount < 16) return barbed;
   /** 線の端 p から外向き u の先に丸があるか */
   const circleAt = (p: Vec2, u: Vec2): boolean => {
     const cx = Math.floor(p.x / cell);
@@ -104,6 +105,7 @@ export function detectPassMarks(segs: Seg[], arcs: Arc[] = []): PassMark[] {
     const u = { x: (s.b.x - s.a.x) / len, y: (s.b.y - s.a.y) / len };
     if (circleAt(s.a, { x: -u.x, y: -u.y }) && circleAt(s.b, u)) out.push({ a: s.a, b: s.b, len });
   }
+  out.push(...barbed);
   // 同じ線が二重に描かれている図面: 重なるものは 1 つにする
   const uniq: PassMark[] = [];
   for (const k of out) {
@@ -111,6 +113,123 @@ export function detectPassMarks(segs: Seg[], arcs: Arc[] = []): PassMark[] {
     uniq.push(k);
   }
   return uniq;
+}
+
+/**
+ * 両端に片羽の付いた印: 短い線の両端から、短い斜めの線が 1 本ずつ、線の真ん中のほうへ戻る（片側だけの矢じり）。
+ * 丸の付いた印と同じく、人が通る建具を壁に直角に横切って描かれる（CAD によって、丸か片羽のどちらかになる）。
+ * 2 本の羽は点対称（線の反対側）に付く。ふつうの矢印は片方の端だけに羽が 2 本付くので、混ざらない。
+ * 床の張り方向の印も同じ形だが、部屋の真ん中にあって壁を横切らないので、開口の判断には効かない。
+ * 元に戻す切り替え: globalThis.__NO_BARB_MARKS
+ */
+function barbedMarks(segs: Seg[]): PassMark[] {
+  if ((globalThis as { __NO_BARB_MARKS?: boolean }).__NO_BARB_MARKS) return [];
+  const JOIN = 8;
+  const cell = 40;
+  const ends = new Map<string, { e: Vec2; o: Vec2; len: number }[]>();
+  const add = (e: Vec2, o: Vec2, len: number) => {
+    const k = `${Math.floor(e.x / cell)},${Math.floor(e.y / cell)}`;
+    const l = ends.get(k);
+    if (l) l.push({ e, o, len });
+    else ends.set(k, [{ e, o, len }]);
+  };
+  const shafts: { s: Seg; len: number }[] = [];
+  for (const s of segs) {
+    if (s.source !== 'stroke' || s.dashed) continue;
+    const len = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
+    if (len < 40) continue;
+    if (len <= 260) {
+      add(s.a, s.b, len);
+      add(s.b, s.a, len);
+    }
+    if (len >= 300 && len <= MAX_LEN) shafts.push({ s, len });
+  }
+  /** 線の端 p（u = 端から真ん中への向き）から戻る羽。長さと、どちら側に出るか。1 本でなければ null */
+  const barbAt = (p: Vec2, u: Vec2, shaft: number): { len: number; side: 1 | -1 } | null => {
+    const seen: { len: number; side: 1 | -1; o: Vec2 }[] = [];
+    const cx = Math.floor(p.x / cell);
+    const cy = Math.floor(p.y / cell);
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++)
+        for (const q of ends.get(`${cx + dx},${cy + dy}`) ?? []) {
+          if (Math.hypot(q.e.x - p.x, q.e.y - p.y) > JOIN || q.len > shaft * 0.4) continue;
+          const vx = (q.o.x - q.e.x) / q.len;
+          const vy = (q.o.y - q.e.y) / q.len;
+          const cos = vx * u.x + vy * u.y;
+          const sin = -vx * u.y + vy * u.x;
+          const o = q.o;
+          // 二重に描かれた同じ線は 1 本に
+          if (seen.some((r) => Math.hypot(r.o.x - o.x, r.o.y - o.y) < JOIN)) continue;
+          // 真ん中へ 8〜45° で戻る線だけが羽。ほかの線が付いていれば印ではない
+          if (cos < 0.7 || Math.abs(sin) < 0.14) return null;
+          seen.push({ len: q.len, side: sin > 0 ? 1 : -1, o });
+        }
+    return seen.length === 1 ? seen[0] : null;
+  };
+  const out: PassMark[] = [];
+  for (const { s, len } of shafts) {
+    const u = { x: (s.b.x - s.a.x) / len, y: (s.b.y - s.a.y) / len };
+    const p = barbAt(s.a, u, len);
+    if (!p) continue;
+    const q = barbAt(s.b, { x: -u.x, y: -u.y }, len);
+    // 羽の側は「端から真ん中を見て」同じ側 = 点対称
+    if (!q || p.side !== q.side || Math.abs(p.len - q.len) > Math.max(p.len, q.len) * 0.25) continue;
+    out.push({ a: s.a, b: s.b, len });
+  }
+  return out;
+}
+
+/**
+ * 手描き風に書き出した図面の印: 線の両端の丸が、鉛筆でぐるぐる塗りつぶした短い線のかたまり（1 辺 4〜45mm が 10 本以上、大きさ 25〜95mm）になる。
+ * 線そのものは 1 本のまま。両端ともかたまりのある短い線だけを印にする（片方だけなら引き出し線の黒丸）。
+ * 元に戻す切り替え: globalThis.__NO_SCRIBBLE_MARKS
+ */
+function scribbledMarks(segs: Seg[]): PassMark[] {
+  if ((globalThis as { __NO_SCRIBBLE_MARKS?: boolean }).__NO_SCRIBBLE_MARKS) return [];
+  const cell = 100;
+  const bits = new Map<string, { m: Vec2; len: number }[]>();
+  const shafts: { s: Seg; len: number }[] = [];
+  for (const s of segs) {
+    if (s.source !== 'stroke' || s.dashed) continue;
+    const len = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
+    if (len >= MIN_LEN && len <= MAX_LEN) shafts.push({ s, len });
+    if (len < 2 || len > 45) continue;
+    const m = { x: (s.a.x + s.b.x) / 2, y: (s.a.y + s.b.y) / 2 };
+    const k = `${Math.floor(m.x / cell)},${Math.floor(m.y / cell)}`;
+    const l = bits.get(k);
+    if (l) l.push({ m, len });
+    else bits.set(k, [{ m, len }]);
+  }
+  const blobAt = (p: Vec2, u: Vec2): boolean => {
+    const cx = Math.floor(p.x / cell);
+    const cy = Math.floor(p.y / cell);
+    const al: number[] = [];
+    const pe: number[] = [];
+    let total = 0;
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++)
+        for (const q of bits.get(`${cx + dx},${cy + dy}`) ?? []) {
+          const a = (q.m.x - p.x) * u.x + (q.m.y - p.y) * u.y;
+          const e = -(q.m.x - p.x) * u.y + (q.m.y - p.y) * u.x;
+          if (a < -10 || a > 95 || Math.abs(e) > 60) continue;
+          al.push(a);
+          pe.push(e);
+          total += q.len;
+        }
+    if (al.length < 10) return false;
+    const w = Math.max(...al) - Math.min(...al);
+    const h = Math.max(...pe) - Math.min(...pe);
+    // 大きさのわりに線が多い（塗りつぶし）。草木・タイルの短い線は、広い範囲に薄く散らばる
+    return w >= 25 && w <= 95 && h >= 14 && h <= 70 && Math.abs((Math.max(...pe) + Math.min(...pe)) / 2) < 20 && total > (w + h) * 1.8;
+  };
+  const out = shafts
+    .filter(({ s, len }) => {
+      const u = { x: (s.b.x - s.a.x) / len, y: (s.b.y - s.a.y) / len };
+      return blobAt(s.b, u) && blobAt(s.a, { x: -u.x, y: -u.y });
+    })
+    .map(({ s, len }) => ({ a: s.a, b: s.b, len }));
+  // 建具の印なら同じ描き方がその階にいくつもある。1〜3 本だけなら、たまたま両端に細かい絵が重なった線
+  return out.length >= 4 ? out : [];
 }
 
 /**
@@ -135,4 +254,25 @@ export function marksCrossing(marks: PassMark[], a: Vec2, b: Vec2, t0: number, t
     count++;
   }
   return count;
+}
+
+/** 壁 a–b の区間 [t0, t1] を横切る印が 1 本だけのとき、その位置（壁の始点からの距離）。0 本・2 本以上（引違い・連窓）は null */
+export function soleMarkAt(marks: PassMark[], a: Vec2, b: Vec2, t0: number, t1: number): number | null {
+  const L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+  const on = marks.filter((k) => marksCrossing([k], a, b, t0, t1, 0) > 0);
+  if (on.length !== 1) return null;
+  const k = on[0];
+  return (((k.a.x + k.b.x) / 2 - a.x) * (b.x - a.x) + ((k.a.y + k.b.y) / 2 - a.y) * (b.y - a.y)) / L;
+}
+
+/**
+ * 印は建具の真ん中を横切る。壁の切れ目の片側に寄った所に印が 1 本だけあれば、戸は印をはさんで左右同じ幅（近いほうの端まで）で、
+ * 残りは戸袋か、となりの切れ目（引込み戸の戸袋・となりの棚の前まで、1 つの幅の広い引戸に読んでいた）。
+ * 印が真ん中にある（引違い・両引き）、戸の幅が 55cm に満たないときは null。元に戻す切り替え: globalThis.__NO_MARKED_SPAN
+ */
+export function markedSpan(t0: number, t1: number, at: number): { span: [number, number]; rest: [number, number] } | null {
+  if ((globalThis as { __NO_MARKED_SPAN?: boolean }).__NO_MARKED_SPAN) return null;
+  const half = Math.min(at - t0, t1 - at);
+  if (t1 - t0 < 1200 || half * 2 < 550 || t1 - t0 - half * 2 < 350) return null;
+  return at - t0 < t1 - at ? { span: [t0, at + half], rest: [at + half, t1] } : { span: [at - half, t1], rest: [t0, at - half] };
 }

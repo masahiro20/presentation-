@@ -57578,7 +57578,7 @@ var MeshBuilder = class {
 			geo.dispose();
 			return;
 		}
-		const g = geo.toNonIndexed().applyMatrix4(m);
+		const g = (geo.index ? geo.toNonIndexed() : geo).applyMatrix4(m);
 		geo.dispose();
 		const pos = g.getAttribute("position");
 		const nor = g.getAttribute("normal");
@@ -57841,6 +57841,25 @@ function autoAxes(n) {
 	if (Math.abs(n.y) > .7) return [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1)];
 	return [new THREE.Vector3(-n.z, 0, n.x).normalize(), new THREE.Vector3(0, 1, 0)];
 }
+/** 形を作らない MeshBuilder。家具の置き場所だけが要るとき（方眼・カット選び）に使う */
+var NoMesh = class extends MeshBuilder {
+	tri() {}
+	quad() {}
+	quadN() {}
+	polygon() {}
+	box() {}
+	aabb() {}
+	cylinder() {}
+	sphere() {}
+	addGeometry() {}
+	roundedBox() {}
+	cushion() {}
+	drape() {}
+	tube() {}
+	tubePath() {}
+	glowPlane() {}
+	card() {}
+};
 var V = (x, y, z) => new THREE.Vector3(x, y, z);
 /**
 * ダウンライトの光の形（スカラップ）の絵の範囲: 器具から壁までの距離 a を 1 として、横は ±u、下は z まで。
@@ -64908,7 +64927,7 @@ var modelsAvailable = typeof document !== "undefined";
 function buildFurniture(model, opts = {}) {
 	model = openCourtyards(model);
 	const potPlan = opts.cut ? opts.potRoom !== void 0 ? opts.potRoom : buildFurniture(model).potRoom : void 0;
-	const mb = new MeshBuilder();
+	const mb = opts.itemsOnly && !globalThis.__NO_ITEMS_ONLY ? new NoMesh() : new MeshBuilder();
 	mb.clip = opts.clip ?? (opts.cut ? topClip(opts.cut.y) : null);
 	mb.capSelf = !!mb.clip && Math.abs(mb.clip.n.y) < .5 && !globalThis.__NO_SECTION_FURN_CAP;
 	itemSeq = 0;

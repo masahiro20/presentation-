@@ -9,7 +9,7 @@ import { mergeIntervals, pointInPolygon, subtractIntervals } from '../core/geome
 import { isSpecialRoomName } from '../parser/labels';
 import { largestInnerRect, rectsMinus, type Rect } from '../core/rects';
 import { faultsOk, furnitureFaults, isElevatorRoom, itemFaults, FIT_SKIP, type FurnitureFault } from '../core/furnitureFit';
-import { MeshBuilder, topClip, type ClipPlane, type CushionShape, V } from './meshBuilder';
+import { MeshBuilder, NoMesh, topClip, type ClipPlane, type CushionShape, V } from './meshBuilder';
 import { MM, stairVoidsFor } from './building';
 import { BUILDER_SPECS, effectiveOpening, type BuilderSpec } from '../styles/spec';
 
@@ -438,6 +438,8 @@ export function buildFurniture(
     clip?: ClipPlane;
     /** 輪切りのとき: 家全体で決めた「大きい鉢を置く部屋」（前に全体を作ったときの potRoom）。省略時は、ここで家全体を 1 度作って決める */
     potRoom?: string | null;
+    /** 置き場所だけを決める（形は作らない。返る mb は空） */
+    itemsOnly?: boolean;
   } = {},
 ): {
   mb: MeshBuilder;
@@ -456,7 +458,7 @@ export function buildFurniture(
   // 輪切り（上の階を作らない）でも、鉢を置く部屋は家全体で決めたものに合わせる
   // （2 階 LDK の家の 1 階を切ると、LDK に置くはずの鉢が玄関に出てしまう）
   const potPlan = opts.cut ? (opts.potRoom !== undefined ? opts.potRoom : buildFurniture(model).potRoom) : undefined;
-  const mb = new MeshBuilder();
+  const mb = opts.itemsOnly && !(globalThis as { __NO_ITEMS_ONLY?: boolean }).__NO_ITEMS_ONLY ? new NoMesh() : new MeshBuilder();
   // 輪切り（模型）: 切断面より上は作らず、切った階より上の階の家具は置かない
   mb.clip = opts.clip ?? (opts.cut ? topClip(opts.cut.y) : null);
   // 断面（鉛直に切る）: 切った家具の切り口は、その家具の素材で閉じる。白い切り口（cut.face）は壁・床の切り口の色なので、
@@ -660,7 +662,8 @@ export function furnitureCheck(model: BuildingModel): FurnitureFault[] {
 
 /** 置く家具の一覧（手で置き直した階はその内容、ほかは自動配置の結果） */
 export function furnitureItems(model: BuildingModel): Map<number, FurnitureItem[]> {
-  return buildFurniture(model).items;
+  // 形づくりが時間のほとんど（大きい家で 8 割）なので、置き場所だけのときは作らない。__NO_ITEMS_ONLY で切る
+  return buildFurniture(model, { itemsOnly: true }).items;
 }
 
 function sideOfRot(rot: number): Side {

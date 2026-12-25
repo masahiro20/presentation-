@@ -105,6 +105,7 @@ async function renderCompare(ctx: StepCtx, catId: string, ids: string[], w = 960
 
 export const coordStep: Step = {
   id: 'coord',
+  usesShots: true,
   label: 'コーディネート',
   short: 'コーデ',
   needsModel: true,

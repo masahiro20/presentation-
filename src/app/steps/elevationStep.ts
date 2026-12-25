@@ -6,7 +6,8 @@ import { state } from '../state';
 import { openDesignReview } from '../docs';
 import type { Step, StepCtx } from '../app';
 import type { BuildingModel } from '../../core/types';
-import { renderElevation, type ElevationDir } from '../../drawings/elevation';
+import { elevationSteps, type ElevationDir, type ElevationResult } from '../../drawings/elevation';
+import { REST, runNow, runSliced, type Steps } from '../../core/steps';
 import { floorPlanSvg, floorPlanParts, areaTableSvg, type PlanParts } from '../../drawings/plan';
 import { composeSheet, sheetScale, SHEET_TOP_W } from '../../drawings/sheet';
 import { exteriorFinishTableSvg } from '../../drawings/finishTable';
@@ -22,10 +23,6 @@ const PLAN_GAP_M = 0.6;
 
 /** 平面図シートの材料。配置（間隔・縮尺・ずらし）を直すときに立面図を描き直さなくて済むように覚えておく */
 let planCache: { model: BuildingModel; parts: PlanParts[]; at: { svg: string; w: number; h: number } } | null = null;
-
-function generate(ctx: StepCtx, color: boolean) {
-  buildSheets(ctx.app, color);
-}
 
 /**
  * 平面図シート（配置の手直し込み）: 2 階建てまでは 1 階・2 階を 1 枚に（1/100 で収まらなければ 1/150・1/200 に落として 1 枚にする）。
@@ -63,22 +60,39 @@ export function relayoutPlanSheets(): boolean {
 
 /** 図面一式（平面図シート・立面図シート）を 3D から作って state に入れる。資料の自動作成からも呼ぶ */
 export function buildSheets(app: StepCtx['app'], color = false) {
+  runNow(sheetSteps(app, color));
+}
+
+/** buildSheets を区切りに分けたもの（図面の画面では、作っている間も画面を動かす）。できあがるまで state は変えない */
+function* sheetSteps(app: StepCtx['app'], color: boolean): Steps<void> {
   // 提案用の図面は線画が標準（面ごとの張り分け・色塗りはしない）
   app.ensureScene(true);
   const v = app.viewer;
   const model = state.model!;
   v.setCutaway(null);
   // 立面図（4 面）: プレゼン用の単体図と、A3 シート
-  const elevs = DIRS.map((d) => renderElevation(v, d, { color }));
-  state.elevations = elevs.map((r) => ({ dir: r.dir, title: r.title, svg: r.svg }));
+  yield REST;
+  const elevs: ElevationResult[] = [];
+  for (const d of DIRS) {
+    elevs.push(yield* elevationSteps(v, d, { color }));
+    yield REST;
+  }
   // 断面図は提案の水準に届くまで出さない（切断線も描かない）
   const sectionLines: { nx: number; nz: number; d: number; label: string }[] = [];
-  state.plans = model.floors.map((f) => ({ level: f.level, svg: floorPlanSvg(model, f) }));
+  const plans: typeof state.plans = [];
+  for (const f of model.floors) {
+    plans.push({ level: f.level, svg: floorPlanSvg(model, f) });
+    yield REST;
+  }
   // A3 シート（御社の構成）: 平面図は 1/100（全階が 1 枚に収まれば 1 枚、収まらなければ階ごとに 1 枚）。面積表はどのシートも右上。
   // 立面図は 4 面を 1 枚。建具表のシートは提案には付けない（平面図・立面図の 2 種類）
-  const parts = model.floors.map((f) => floorPlanParts(model, f, { sheet: sheetInfo('平面図'), sectionLines }));
+  const parts: PlanParts[] = [];
+  for (const f of model.floors) {
+    parts.push(floorPlanParts(model, f, { sheet: sheetInfo('平面図'), sectionLines }));
+    yield REST;
+  }
   const at = areaTableSvg(model, 0, 0);
-  planCache = { model, parts, at };
+  yield REST;
   const sheets: { title: string; svg: string; floors?: number[] }[] = composePlanSheets(model, parts, at, 1);
   // 立面図は御社の立面図シートと同じ構成: 上に外部仕上表の帯、その下に 4 面を 2 × 2（南・東／北・西）
   const finish = exteriorFinishTableSvg(state.design, 0, 0, SHEET_TOP_W);
@@ -88,8 +102,14 @@ export function buildSheets(app: StepCtx['app'], color = false) {
   const qt = exteriorQuantityStripSvg(model, { grade: 'P', eavesMm: state.design.eaves ?? ext.roof.eaves, pitch: state.design.roofPitch ?? ext.roof.pitch, roofType: state.design.roofOverride ?? ext.roof.type, solido: ext.accent ? ext.accentRule : 'none' }, 0, finish.h + 120, SHEET_TOP_W);
   const top = { svg: finish.svg + qt.svg, w: SHEET_TOP_W, h: finish.h + 120 + qt.h };
   sheets.push({ title: '立面図', svg: composeSheet(elevs.map((r) => ({ inner: r.inner, vb: r.vb })), sheetInfo('立面図', `A-${sheets.length + 1}`), { top, gap: 1200, balance: true }) });
+  state.elevations = elevs.map((r) => ({ dir: r.dir, title: r.title, svg: r.svg }));
+  state.plans = plans;
+  planCache = { model, parts, at };
   state.sheets = sheets;
 }
+
+/** 作っている途中の図面（この画面を離れるときに、残りをすぐ作り終える） */
+let making: { finish: () => void; stop: () => void } | null = null;
 
 export const elevationStep: Step = {
   id: 'elevation',
@@ -152,14 +172,54 @@ export const elevationStep: Step = {
       }
       renderDownloads();
     };
+    const note = h('div', { class: 'making', hidden: true }, '図面を作っています…');
+    ctx.stage.appendChild(note);
+    /** 図面一式を作り直す。押した印と「作っています」を先に出し、作っている間も画面は動く。続けて押したら、新しい方だけを作る */
     const regen = () => {
-      try {
-        generate(ctx, color);
-      } catch (e) {
+      const old = making;
+      making = null;
+      const steps = sheetSteps(ctx.app, color);
+      let cancelled = false;
+      const end = () => {
+        cancelled = true;
+        if (making === job) making = null;
+        steps.return();
+      };
+      const failed = (e: unknown) => {
         console.error(e);
         toast('立面図の作成に失敗しました', 'error');
-      }
-      draw();
+      };
+      const job = {
+        stop: end,
+        finish: () => {
+          if (making === job) making = null;
+          cancelled = true;
+          if (!state.model) return end();
+          try {
+            runNow(steps);
+          } catch (e) {
+            failed(e);
+          }
+        },
+      };
+      old?.stop();
+      making = job;
+      note.hidden = false;
+      const alive = () => !cancelled;
+      void (async () => {
+        await new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
+        if (!alive()) return;
+        try {
+          if (!(await ctx.app.openScene(alive))) return;
+          await runSliced(steps, alive);
+        } catch (e) {
+          if (alive()) failed(e);
+        }
+        if (!alive()) return;
+        making = null;
+        note.hidden = true;
+        draw();
+      })();
     };
     /** 配置の変更を平面図シートに反映（材料が無ければ全部作り直す） */
     const applyLayout = () => {
@@ -250,5 +310,10 @@ export const elevationStep: Step = {
     renderLayoutPanel();
     if (!state.sheets.length) regen();
     else draw();
+  },
+  unmount() {
+    // 押して作り直している途中なら残りを作り終える（資料に古い図面が入らないように）。最初に自動で作っている途中なら、やめる（要るときに作り直される）
+    if (state.sheets.length) making?.finish();
+    else making?.stop();
   },
 };

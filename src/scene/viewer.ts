@@ -28,7 +28,7 @@ import type { TownTree } from './town';
 import { clearMorning, hdriScreenTexture, loadHdri, smallMoon, type Hdri, type SkyMode } from './hdri';
 import { retitleSection } from './sectionCut';
 import { eaveCorners, exteriorFacts, extPickOn, gardenSpots, roofFaces, type ExteriorFacts, type ExteriorPick } from './exteriorPick';
-import { exteriorShots, sectionShots, interiorShots, facadeWindows, portraitFov, type Shot, type ShotPickProbe } from './shots';
+import { exteriorShots, sectionShots, interiorShots, PausableRun, SHOT_PAUSE, facadeWindows, portraitFov, type Shot, type ShotPickProbe } from './shots';
 import { applyShotPatches, declinedShotKey, planShotRepairs, recordShotRepairs, shotProbeOf, type ShotRepairPlan } from './shotRepair';
 import { isRepairDeclined } from '../core/repairLog';
 import type { RepairRecord } from '../core/repair';
@@ -39,6 +39,10 @@ import { stepSolidsOf } from './exteriorSteps3d';
 import { buildLandscape, planExteriorOf, type SiteInfo, type LandscapePlan } from './landscape';
 import { hiddenForCut, rootedOverBasement } from './plantSpace';
 import { buildExteriorLights, windowPortals, type WindowPortal } from './interiorLights';
+import { ShaderGate, shaderGateOff } from './shaderGate';
+import { StillFrame, stillStepsOff } from './stillFrame';
+import { keepShadowDue } from './keepShadowDue';
+export { keepShadowDue } from './keepShadowDue';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { MaterialRegistry, deepEavesWood, lampTint } from './materials';
 import { roomProbeUniforms } from './roomProbe';
@@ -50,7 +54,7 @@ import { layoutPlanLabels, pickNorthCorner, sightBlockedByBox, measurePlanLabel,
 import { makeNeutralEnvTexture, makeSkyTexture } from './sky';
 import { exteriorById, interiorById, type DesignOptions, type ExteriorStyle } from '../styles/presets';
 import { exteriorFor, interiorFor, stairBuildOf, stairStringerOf, woodTrimOf } from '../coordinate/catalog';
-import { preloadPhotoTextures } from '../styles/photoTextures';
+import { photoTexturesSettled, preloadPhotoTextures } from '../styles/photoTextures';
 import { clearMaterialCache } from '../styles/textures';
 import { resolveSpec } from '../styles/spec';
 
@@ -62,6 +66,11 @@ import { resolveSpec } from '../styles/spec';
  */
 function soffitWoodOf(design: DesignOptions): boolean {
   return deepEavesWood(design.eaves ?? exteriorFor(design).roof.eaves, !!design.finishes?.soffit);
+}
+
+/** 最初の 3D を作るときの材料一式 */
+export function firstRegistry(design: DesignOptions): MaterialRegistry {
+  return new MaterialRegistry(exteriorFor(design), interiorFor(design), { night: design.timeOfDay === 'night', evening: design.timeOfDay === 'evening', clay: design.clay, townLook: design.townLook, soffitWood: soffitWoodOf(design) });
 }
 
 function isDarkColor(hex: string): boolean {
@@ -246,17 +255,6 @@ export const sunShadowBias = (outside: boolean): number => (outside || (globalTh
 export const skinShadowSide = (outside: boolean): THREE.Side | null => (outside || (globalThis as { __NO_SKIN_CAST?: boolean }).__NO_SKIN_CAST ? null : THREE.DoubleSide);
 const SKIN_KEYS = ['ext.wall', 'ext.accent', 'ext.wallTop', 'ext.roof'];
 
-/**
- * 影の地図の描き直しは「次の描画で 1 回」。映り込みを測るために家具を隠して描く 1 回に使われると、家具の影が無い地図が、そのあとの絵に残る。
- * 描く前に呼んで、頼まれていた描き直しを覚えておき、描いたあとに返り値を呼んで頼み直す。globalThis.__NO_PROBE_SHADOW = true で切る
- */
-export function keepShadowDue(map: { needsUpdate: boolean }): () => void {
-  const due = map.needsUpdate;
-  return () => {
-    if (due && !(globalThis as { __NO_PROBE_SHADOW?: boolean }).__NO_PROBE_SHADOW) map.needsUpdate = true;
-  };
-}
-
 export class ArchCamera extends THREE.PerspectiveCamera {
   shiftY = 0;
   updateProjectionMatrix() {
@@ -326,6 +324,13 @@ function leafBoxes(root: THREE.Object3D, keep?: (x: number, z: number) => boolea
   return [...cells.values()].filter((c) => c.y1 - c.y0 > 0.05);
 }
 
+/**
+ * 太陽を場面に置くか。夜は強さ 0 のまま置いておく。外すと灯りの数が夕景と変わり、20 本あまりの描画プログラムを組み立て直す
+ * （夜景を押してから絵が出るまで、それだけで 10 秒以上。チケット 53）。強さ 0 なので絵は変わらない。
+ * globalThis.__NO_NIGHT_SUN = true で外す（元の動き）
+ */
+export const sunInScene = (tod: DesignOptions['timeOfDay'], share: number) => share > 0.001 || (tod === 'night' && !(globalThis as { __NO_NIGHT_SUN?: boolean }).__NO_NIGHT_SUN);
+
 export class Viewer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -376,8 +381,44 @@ export class Viewer {
   }
   private set dirty(v: boolean) {
     this._dirty = v;
-    if (v) this.shadowDirty = true;
+    if (v) {
+      this.shadowDirty = true;
+      this.gateStale.add('screen').add('composer');
+    }
   }
+  /**
+   * 描く準備（プログラムの組み立て・素材の転送）を、画面を止めずに待つ（shaderGate.ts）。
+   * 操作中の軽い描き方（画面へ直接）と、止まった絵（後処理の下描き）では別のプログラムになるので、それぞれに確かめる
+   */
+  private gate!: ShaderGate;
+  private gateInside: boolean | null = null;
+  private gateStale = new Set<'screen' | 'composer'>(['screen', 'composer']);
+  private canDraw(kind: 'screen' | 'composer'): boolean {
+    if (shaderGateOff() || this.contextLost) return true;
+    if (this.gateStale.delete(kind)) {
+      // 照明・窓からの光の出し入れを、描くときと同じにしてから数える
+      this.gate.prepare(this.scene, this.camera, kind === 'screen' ? null : this.composer.readBuffer);
+    }
+    return this.gate.ready();
+  }
+  /**
+   * まだ見ていない時間帯の描く準備を、手が止まっている間に済ませておく（warmTimes）。
+   * 夕景・夜景は灯りの数が違うので、最初に押したときにプログラムを 20 本あまり組み立て直していた
+   */
+  private warmGate!: ShaderGate;
+  private warmed = new Set<string>();
+  /** どの家・どのテイストで済ませたか（時間帯は除く）。変わったら取り直す */
+  private warmedFor: { state: SceneState | null; look: string } = { state: null, look: '' };
+  private warming: { key: string } | null = null;
+  private warmRT: THREE.WebGLRenderTarget | null = null;
+  /** 止まった絵を段に分けて描く（GPU の無い機械だけ。stillFrame.ts） */
+  private still!: StillFrame;
+  /** 最後に 3D の画面をドラッグ・ホイールで触った時刻 */
+  private lastInput = -Infinity;
+  /** 途中でやめてやり直した回数。続けてやり直すときは、いちどに描いて必ず絵を出す */
+  private stillRetry = 0;
+  /** 最後に止まった絵を描いた時刻（手が空いたかの判断に使う） */
+  private stillAt = 0;
   /**
    * 影の描き直しが要る。three.js の needsUpdate は「次の render() で 1 回」なので、ここで直接立てると
    * 環境マップ（PMREM）やサムネイルなど別の描画に食われて、画面の影が古いまま（全部影の中）になる。
@@ -737,8 +778,9 @@ export class Viewer {
       this.softwareGL = false;
     }
     this.renderer.shadowMap.enabled = true;
-    // 影の縁をやわらかく（PCFSoft）。写真仕上げ（studio）と同じ
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // 影の縁をやわらかく。写真仕上げ（studio）と同じ
+    // PCFSoft は無くなり、three.js が最初の影を描くときに PCF へ読み替える。はじめから PCF にする（後から変わると、先に組み立てたプログラムが全部やり直しになる）
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     // 影はカメラを動かしただけでは変わらないので、場面が変わったときだけ描き直す
     this.renderer.shadowMap.autoUpdate = false;
     // 写真的なトーン（ハイライトの転び方が自然で、白い壁が飛ばない）
@@ -807,6 +849,10 @@ export class Viewer {
     el.addEventListener('dblclick', (e) => this.centerAt(e.clientX, e.clientY));
     // クリック（ほとんど動かさずに離した）で扉を開閉
     let downAt: { x: number; y: number; t: number } | null = null;
+    const touched = (e: Event) => {
+      if (e.type !== 'pointermove' || (e as PointerEvent).buttons) this.lastInput = performance.now();
+    };
+    for (const k of ['pointerdown', 'pointermove', 'wheel']) el.addEventListener(k, touched, { passive: true, capture: true });
     el.addEventListener('pointerdown', (e) => {
       if (e.button === 0) downAt = { x: e.clientX, y: e.clientY, t: performance.now() };
     });
@@ -1024,16 +1070,17 @@ export class Viewer {
     this.bounce.position.set(0, -1, 0);
     this.scene.add(this.sun, this.sun.target, this.hemi, this.bounce);
 
-    this.registry = new MaterialRegistry(exteriorFor(design), interiorFor(design), { night: design.timeOfDay === 'night', evening: design.timeOfDay === 'evening', clay: design.clay, townLook: design.townLook, soffitWood: soffitWoodOf(design) });
+    this.registry = firstRegistry(design);
     // 実写の空は、図面を読んでいる間に先に読み込んでおく（外観が立ち上がった最初のコマから雲のある空にする）
     void loadHdri(design.timeOfDay);
-    // 実写テクスチャを読み込んだら、マテリアルを作り直して差し替える
-    this.loads.track(
-      preloadPhotoTextures().then(() => {
-        clearMaterialCache();
-        this.setDesign({ ...this.design });
-      }),
-    );
+    // 実写テクスチャを読み込んだら、マテリアルを作り直して差し替える（もう読めていれば、上の材料が実写で作られている: prepareViewer.ts）
+    if (!photoTexturesSettled())
+      this.loads.track(
+        preloadPhotoTextures().then(() => {
+          clearMaterialCache();
+          this.setDesign({ ...this.design });
+        }),
+      );
 
     this.composer = new EffectComposer(this.renderer);
     this.applyViewMode();
@@ -1066,6 +1113,18 @@ export class Viewer {
     this.composer.addPass(this.grade);
     this.smaa = new SMAAPass();
     this.composer.addPass(this.smaa);
+    // 小さい絵: 止まった絵を描く先と同じ形式（形式が違うと、描画の側の準備を使い回せない）
+    const drawn = new Set<string>();
+    const small = () => {
+      if (!this.warmRT) {
+        this.warmRT = this.composer.readBuffer.clone();
+        this.warmRT.setSize(16, 9);
+      }
+      return this.warmRT;
+    };
+    this.gate = new ShaderGate(this.renderer, drawn, small);
+    this.warmGate = new ShaderGate(this.renderer, drawn, small);
+    this.still = new StillFrame(this.renderer, this.composer);
 
     const ro = new ResizeObserver(() => this.resize());
     ro.observe(container);
@@ -2448,8 +2507,26 @@ export class Viewer {
     // 操作中（直近 0.35 秒以内にカメラが動いた）は後処理なしで素早く描き、止まったら後処理込みで 1 枚描く。
     // 解像度は切り替えない（切り替えるたびに後処理のバッファを作り直してカクつくため）
     const moving = now - this.lastMove < 350;
+    this.showDrawing(now, moving);
+    if (this.still.active) {
+      if (!moving && !this._dirty) {
+        // 画素比は写す直前に戻す（先に戻すと、写すまでの間、画面が空になる）
+        if (this.still.step(() => this.setMotionPR(false))) {
+          this.stillRetry = 0;
+          this.stillAt = performance.now();
+          this.onAfterRender?.();
+        }
+        return;
+      }
+      this.still.cancel();
+      this.stillRetry++;
+      this._dirty = true;
+    }
     if (moving) {
-      if (!this._dirty) return;
+      // GPU の無い機械: 構図が跳んだだけ（操作でも移動の途中でもない）なら、操作中の軽い絵は挟まずに止まった絵を待つ。
+      // 軽い絵は別のプログラムを使うので、組み立てが 2 組分になる
+      if (this.softwareGL && !shaderGateOff() && !this.userMoving()) return;
+      if (!this._dirty || !this.canDraw('screen')) return;
       this._dirty = false;
       // 操作中は描く画素を減らす（後処理のバッファには触らないので切り替えは軽い）
       this.motionFrameMs = this.motionFrameMs * 0.8 + dt * 1000 * 0.2;
@@ -2460,12 +2537,108 @@ export class Viewer {
       this.hqPending = true;
       return;
     }
-    if (!this._dirty && !this.hqPending) return;
+    if (!this._dirty && !this.hqPending) {
+      this.warmTimes(now);
+      return;
+    }
+    if (!this.canDraw(this.quality === 'high' ? 'composer' : 'screen')) return;
     this._dirty = false;
     this.hqPending = false;
+    // 日照の図の点・線は、太さを画面の画素比で決める。操作中の低い画素比のままでは分けて描かない
+    if (this.quality === 'high' && this.softwareGL && !this.drift && !(this.groups.overlay.visible && this.motionPR) && this.stillRetry < 3 && !stillStepsOff()) {
+      this.prepareFrame();
+      this.still.begin();
+      return;
+    }
     this.setMotionPR(false);
     this.renderFrame();
+    this.stillRetry = 0;
+    this.stillAt = performance.now();
   };
+
+  /** 描き直しを待っている間の知らせ（「描いています…」）。前の絵のまま待つので、押したことが伝わっているのを示す */
+  private drawingEl: HTMLDivElement | null = null;
+  private drawingSince: number | null = null;
+  private showDrawing(now: number, moving: boolean) {
+    const waiting = !moving && !this.drift && (this._dirty || this.hqPending || this.still.active);
+    this.drawingSince = waiting ? (this.drawingSince ?? now) : null;
+    const show = this.drawingSince != null && now - this.drawingSince > 700;
+    if (show && !this.drawingEl) {
+      this.drawingEl = document.createElement('div');
+      this.drawingEl.textContent = '描いています…';
+      this.drawingEl.style.cssText = 'position:absolute;left:50%;bottom:28px;transform:translateX(-50%);padding:6px 14px;border-radius:999px;background:rgba(28,29,32,.72);color:#fff;font-size:13px;pointer-events:none;z-index:3';
+      this.container.appendChild(this.drawingEl);
+    }
+    if (this.drawingEl) this.drawingEl.hidden = !show;
+  }
+
+  /** 人の操作・移動の演出で動いているか（構図を当てただけ・灯りを替えただけの 1 コマではなく） */
+  private userMoving(): boolean {
+    return !!this.anim || this.navMode === 'walk' || this.drag != null || this.walkPtrs.size > 0 || this.guide.rotating || this.keys.size > 0 || this.zoomRemain.lengthSq() > 0 || this.fovTo != null || this.doorAnim.size > 0 || performance.now() - this.lastInput < 600;
+  }
+
+  /**
+   * 時間帯 tod の灯りにして fn を行い、元に戻す（同じ処理の中で戻すので、画面には出ない）。
+   * プログラムの違いは灯りの種類と数だけで決まるので、空・環境・材料の色は替えない
+   */
+  private withLightsOf(tod: DesignOptions['timeOfDay'], fn: () => void) {
+    const g = this.groups.lights;
+    const keep = g.children.slice();
+    const [gv, sv, pv] = [g.visible, this.sun.visible, this.portalGroup.visible];
+    const inside = this.cameraInside();
+    const tmp = new THREE.Group();
+    const design = this.design;
+    try {
+      this.design = { ...design, timeOfDay: tod };
+      const { inner, outer, extra } = this.makeLamps();
+      inner.visible = inside;
+      outer.visible = !inside;
+      tmp.add(inner, outer, ...extra);
+      for (const c of keep) g.remove(c);
+      g.add(tmp);
+      const lit = tod === 'evening' || tod === 'night';
+      g.visible = lit || (this.viewMode === 'finish' && inside);
+      this.sun.visible = sunInScene(tod, this.sunShare(tod));
+      this.portalGroup.visible = this.portalLights.length > 0 && tod !== 'night' && !this.cut && inside;
+      fn();
+    } finally {
+      this.design = design;
+      g.remove(tmp);
+      clearGroup(tmp);
+      for (const c of keep) g.add(c);
+      g.visible = gv;
+      this.sun.visible = sv;
+      this.portalGroup.visible = pv;
+    }
+  }
+
+  private warmTimes(now: number) {
+    const off = shaderGateOff() || (globalThis as { __NO_WARM_TIMES?: boolean }).__NO_WARM_TIMES;
+    if (off || !this.state || this.lowPower || this.contextLost || this.quality !== 'high' || this.pdfGroupsHidden || this.cut || this.anim || this.interacting()) return;
+    if (this.warming) {
+      if (!this.warmGate.ready()) return;
+      this.warmed.add(this.warming.key);
+      this.warming = null;
+      return;
+    }
+    if (now - this.stillAt < 1500) return;
+    const look = JSON.stringify({ ...this.design, timeOfDay: undefined });
+    if (this.warmedFor.state !== this.state || this.warmedFor.look !== look) {
+      this.warmedFor = { state: this.state, look };
+      this.warmed.clear();
+    }
+    const cur = this.design.timeOfDay;
+    const inside = this.cameraInside();
+    const group = (t: string) => (t === 'evening' || t === 'night' ? t : 'day');
+    for (const tod of ['evening', 'night', 'day'] as const) {
+      const key = `${tod}|${inside}`;
+      if (group(cur) === tod) this.warmed.add(key);
+      if (this.warmed.has(key)) continue;
+      this.warming = { key };
+      this.warmGate.prepare(this.scene, this.camera, this.composer.readBuffer, (fn) => this.withLightsOf(tod, fn));
+      return;
+    }
+  }
 
   /**
    * 操作中だけ描画の解像度を落とす（高精細ディスプレイで 1.5 倍 → 1 倍。画素数が半分以下になる）。
@@ -2528,6 +2701,11 @@ export class Viewer {
       this.lampSets.inner.visible = inside;
       this.lampSets.outer.visible = !inside;
       this._dirty = true;
+    }
+    if (this.gateInside !== inside) {
+      // 部屋の中と外で、点ける灯りの組が変わる
+      this.gateInside = inside;
+      this.gateStale.add('screen').add('composer');
     }
     this.portalGroup.visible = this.portalLights.length > 0 && tod !== 'night' && !this.cut && this.cameraInside();
     // 歩いて別の部屋へ入ったら、その部屋の窓に付け替える（止まった絵を待たない）
@@ -2877,6 +3055,19 @@ export class Viewer {
    * 閲覧と仕上げの違いは画素比（1 / 1.5）と影の解像度（2048 / 4096）だけ
    */
   renderFrame(force = false) {
+    if (this.still.active) {
+      // 段に分けて描いている途中: 同じ控えを使うので、そちらはやめて後でやり直す
+      this.still.cancel();
+      this._dirty = true;
+    }
+    this.prepareFrame(force);
+    if (this.quality === 'high' || force) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
+    this.onAfterRender?.();
+  }
+
+  /** 止まった絵を描く直前の用意（空をカメラに合わせる・影・映り込み） */
+  private prepareFrame(force = false) {
     if (this.skyDome) this.skyDome.position.copy(this.camera.position);
     if (this.photoSky) {
       this.photoSky.dome.position.copy(this.camera.position);
@@ -2884,9 +3075,6 @@ export class Viewer {
     }
     this.flushShadow();
     if (this.quality === 'high' || force) this.updateRoomProbe();
-    if (this.quality === 'high' || force) this.composer.render();
-    else this.renderer.render(this.scene, this.camera);
-    this.onAfterRender?.();
   }
 
   dispose() {
@@ -3131,6 +3319,7 @@ export class Viewer {
     this.walkOcc = null;
     this.roomOcc = null;
     this.shotCache = null;
+    this.dropShotWork();
   }
 
   /** 外部の建物（groups.external）のワールド bbox（無ければ null）。externalBounds があればそれ（全頂点を歩かない） */
@@ -3254,6 +3443,11 @@ export class Viewer {
     this.updateTownCasters();
   }
 
+  /** 太陽の強さの割合（夜は 0。地平線の近くで弱まる） */
+  private sunShare(tod: DesignOptions['timeOfDay']): number {
+    return tod === 'night' ? 0 : Math.max(0, Math.min(1, Math.asin(this.sunDir.y) / 0.12));
+  }
+
   setSunDirection(dir: THREE.Vector3, envUpdate = true) {
     this.probeDirty = true;
     this.sunDir.copy(dir).normalize();
@@ -3263,11 +3457,11 @@ export class Viewer {
     this.sun.position.copy(c).addScaledVector(this.sunDir, this.shadowReach);
     const elev = Math.asin(this.sunDir.y);
     const night = this.design.timeOfDay === 'night';
-    const k = night ? 0 : Math.max(0, Math.min(1, elev / 0.12));
+    const k = this.sunShare(this.design.timeOfDay);
     const warm = 1 - Math.min(1, Math.max(0, elev / 0.6));
     this.sun.color.setRGB(1, 0.93 - 0.25 * warm, 0.84 - 0.45 * warm);
     this.lightBase.sun = 5.5 * k;
-    this.sun.visible = k > 0.001;
+    this.sun.visible = sunInScene(this.design.timeOfDay, k);
     this.lightBase.hemi = night ? 0.03 : 0.08 + 0.12 * Math.min(1, Math.max(0, elev * 3));
     // 照り返し: 日中は床（明るいオーク・タイル）が太陽と空に照らされて天井を照らす。夕景は暖かく弱く、夜は室内灯だけ
     const evening = this.design.timeOfDay === 'evening';
@@ -3803,6 +3997,8 @@ export class Viewer {
   /** 図面から建物が立ち上がる演出: 地面から屋根まで水平の切断面を持ち上げながら、カメラをゆっくり回し込む */
   playReveal(dur = 2600) {
     if (!this.state || this.cut) return;
+    // GPU の無い機械では、立ち上がる途中の絵のためだけにプログラムをもう 1 組組み立てることになり、演出が見えないまま固まる
+    if (this.softwareGL && !shaderGateOff()) return;
     const token = ++this.revealToken;
     const topY = Math.max(this.state.roof.maxY, this.state.meta.topY) + 0.6;
     const view = this.currentView();
@@ -3920,6 +4116,17 @@ export class Viewer {
     clearGroup(this.groups.lights);
     this.lampSets = null;
     if (!this.state) return;
+    const { inner, outer, extra } = this.makeLamps();
+    this.groups.lights.add(...extra, inner, outer);
+    this.lampSets = { inner, outer };
+    this.syncDayLights();
+    this.dirty = true;
+  }
+
+  /** いまの時間帯の灯りを作る（場面にはまだ足さない） */
+  private makeLamps(): { inner: THREE.Group; outer: THREE.Group; extra: THREE.Object3D[] } {
+    const state = this.state!;
+    const extra: THREE.Object3D[] = [];
     const tod = this.design.timeOfDay;
     const night = tod === 'night' || tod === 'evening';
     const kelvin = interiorFor(this.design).lightKelvin;
@@ -3941,13 +4148,13 @@ export class Viewer {
         inner.add(sp, sp.target);
       };
       // ダウンライトの家は、見えている器具のまとまり（3 灯一列・1 灯）の位置から。光のだまりが器具の真下にできる
-      const downlights = this.state.meta.downlights;
+      const downlights = state.meta.downlights;
       const litRooms = new Set(downlights.map((d) => d.roomId));
       for (const d of downlights) down(d.pos, d.lamps >= 3 ? 1 : d.lamps === 2 ? 0.8 : 0.6);
       // ---- 外から: 天井のすぐ下の全方向の光（今までどおり）。窓越しに天井と壁が電球色に灯って見える
       // （下向きの光だけにすると、外から見上げる窓は暗い天井しか写らず、夜景の「窓の灯り」が消える）
       const warm = kelvinToColor(kelvin);
-      for (const l of this.state.lights) {
+      for (const l of state.lights) {
         if (l.kind === 'ceiling') {
           if (!litRooms.has(l.roomId)) down(l.pos, 1);
         } else {
@@ -3961,12 +4168,12 @@ export class Viewer {
         outer.add(q);
       }
       // 外部の照明（ポーチ・植栽のアップライト・フットライト）
-      this.groups.lights.add(buildExteriorLights({ meta: this.state.meta, plan: this.state.plan, lights: [], mode: tod, skyE: 1, lampColor: warm, physical: false }));
+      extra.push(buildExteriorLights({ meta: state.meta, plan: state.plan, lights: [], mode: tod, skyE: 1, lampColor: warm, physical: false }));
     } else {
       // 昼の補助光（部屋ごとに 1 つ）は弱く: 部屋の真ん中の点の光は、壁も天井も同じ明るさにしてしまう。
       // 昼の明るさは窓からの光（面の光）で作る。部屋の中ほどに置いて天井・壁・床をまんべんなく照らす（間接光の近似）
       const used = new Set<string>();
-      for (const l of this.state.lights) {
+      for (const l of state.lights) {
         if (l.kind !== 'ceiling' || used.has(l.roomId)) continue;
         used.add(l.roomId);
         const p = new THREE.PointLight('#fff6ea', (this.portalLights.length ? this.look.dayFill : 2.2) * (this.lowKey() ? 0.25 : 1), 7, 1.0);
@@ -3975,10 +4182,7 @@ export class Viewer {
         inner.add(p);
       }
     }
-    this.groups.lights.add(inner, outer);
-    this.lampSets = { inner, outer };
-    this.syncDayLights();
-    this.dirty = true;
+    return { inner, outer, extra };
   }
 
   // ------------------------------------------------------------------
@@ -3987,33 +4191,73 @@ export class Viewer {
 
   /** 自動生成の見どころカメラ */
   shots(aspect = 16 / 9): Shot[] {
+    return this.shotsRun(aspect, false);
+  }
+
+  /** カットの一覧を、画面へ返しながら用意しておく（このあとの shots() はすぐ返る）。途中で alive が false になったらやめる */
+  async prepareShots(aspect: number, breathe: () => Promise<void>, alive: () => boolean): Promise<void> {
+    while (alive()) {
+      try {
+        this.shotsRun(aspect, true);
+        return;
+      } catch (e) {
+        if (e !== SHOT_PAUSE) throw e;
+      }
+      await breathe();
+    }
+  }
+
+  /** 途中まで進めたカット選び（光線の用意と、部屋ごとの採点の控え） */
+  private shotWork: { state: SceneState; aspect: number; run: PausableRun; keyed: ReturnType<typeof keyedRay>; rayFn: ReturnType<typeof withBoxes>; interiors: Shot[] | null; ms: number } | null = null;
+  private dropShotWork() {
+    this.shotWork?.keyed.dispose();
+    this.shotWork = null;
+  }
+
+  private startShots(s: SceneState, aspect: number): NonNullable<Viewer['shotWork']> {
+    resetShotCost();
+    // 家具込みの BVH でレイキャストし、室内の見通しを評価（輪切り表示中でも通常の建物で評価する）。
+    // 当たった物の材質（床・壁・天井・階段・家具の種類）も返せるように、メッシュ 1 つを 1 区分として焼き込む
+    // （内観のカットを「画面に何が写るか」で選ぶ: shotFrame.ts）
+    const parts = [...shotRayParts(this.groups.building, 'b'), ...shotRayParts(this.groups.roof, 'b'), ...(this.design.furniture ? shotRayParts(this.groups.furniture, 'f') : [])];
+    const keyed = keyedRay(parts);
+    const fn = keyed.ray;
+    // 観葉植物・室内の木の葉は光線に当たらない（影を落とさない薄い板）。葉の茂る範囲を箱にして、葉の中・葉のすぐ後ろから撮らないようにする
+    const leafs = this.design.furniture ? leafBoxes(this.groups.furniture) : [];
+    const outLeafs: FrameBox[] = [];
+    // 外構の木も、枝葉が建物の範囲に掛かる分は同じ扱い（張り出した上の階の下に植わった木の枝葉が部屋の中に出ていると、葉で画面が埋まる）
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+    for (const r of s.meta.rooms)
+      for (const q of r.poly) {
+        x0 = Math.min(x0, q.x);
+        x1 = Math.max(x1, q.x);
+        z0 = Math.min(z0, q.y);
+        z1 = Math.max(z1, q.y);
+      }
+    if (x1 > x0) outLeafs.push(...leafBoxes(this.groups.landscape, (x, z) => x > x0 - 0.3 && x < x1 + 0.3 && z > z0 - 0.3 && z < z1 + 0.3));
+    const rayFn = withBoxes(withBoxes(fn, leafs, 'f:l.leafSpray'), outLeafs, 'o:l.leaf');
+    return { state: s, aspect, run: new PausableRun(), keyed, rayFn, interiors: null, ms: 0 };
+  }
+
+  private shotsRun(aspect: number, pausable: boolean): Shot[] {
     if (!this.state) return [];
     const s = this.state;
     if (!this.shotCache || this.shotCache.state !== s) {
       const t0 = performance.now();
-      resetShotCost();
-      // 家具込みの BVH でレイキャストし、室内の見通しを評価（輪切り表示中でも通常の建物で評価する）。
-      // 当たった物の材質（床・壁・天井・階段・家具の種類）も返せるように、メッシュ 1 つを 1 区分として焼き込む
-      // （内観のカットを「画面に何が写るか」で選ぶ: shotFrame.ts）
-      const parts = [...shotRayParts(this.groups.building, 'b'), ...shotRayParts(this.groups.roof, 'b'), ...(this.design.furniture ? shotRayParts(this.groups.furniture, 'f') : [])];
-      const keyed = keyedRay(parts);
-      const fn = keyed.ray;
-      // 観葉植物・室内の木の葉は光線に当たらない（影を落とさない薄い板）。葉の茂る範囲を箱にして、葉の中・葉のすぐ後ろから撮らないようにする
-      const leafs = this.design.furniture ? leafBoxes(this.groups.furniture) : [];
-      const outLeafs: FrameBox[] = [];
-      // 外構の木も、枝葉が建物の範囲に掛かる分は同じ扱い（張り出した上の階の下に植わった木の枝葉が部屋の中に出ていると、葉で画面が埋まる）
-      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-      for (const r of s.meta.rooms)
-        for (const q of r.poly) {
-          x0 = Math.min(x0, q.x);
-          x1 = Math.max(x1, q.x);
-          z0 = Math.min(z0, q.y);
-          z1 = Math.max(z1, q.y);
-        }
-      if (x1 > x0) outLeafs.push(...leafBoxes(this.groups.landscape, (x, z) => x > x0 - 0.3 && x < x1 + 0.3 && z > z0 - 0.3 && z < z1 + 0.3));
-      const rayFn = withBoxes(withBoxes(fn, leafs, 'f:l.leafSpray'), outLeafs, 'o:l.leaf');
-      this.shotCache = { state: s, interiors: new Map(), ext: {} };
-      this.shotCache.interiors.set(aspect.toFixed(2), interiorShots(s.model, s.meta, s.occupancy, aspect, rayFn, this.shotPickProbe ?? undefined));
+      if (this.shotWork && (this.shotWork.state !== s || this.shotWork.aspect !== aspect)) this.dropShotWork();
+      this.shotWork ??= this.startShots(s, aspect);
+      const w = this.shotWork;
+      try {
+        w.run.resume(pausable);
+        w.interiors ??= interiorShots(s.model, s.meta, s.occupancy, aspect, w.rayFn, this.shotPickProbe ?? undefined, w.run);
+        w.run.check();
+      } catch (e) {
+        w.ms += performance.now() - t0;
+        if (e !== SHOT_PAUSE) this.dropShotWork();
+        throw e;
+      }
+      const fn = w.keyed.ray;
+      this.shotCache = { state: s, interiors: new Map([[aspect.toFixed(2), w.interiors]]), ext: {} };
       // 外観のカットの向きも、同じ光線で「何が写るか」を確かめて、ここで 1 回だけ決める（exteriorPick.ts）
       if (extPickOn()) {
         const wins = facadeWindows(s.model);
@@ -4026,8 +4270,8 @@ export class Viewer {
         this.shotCache.facts = facts;
         facts.ray = undefined;
       }
-      this.shotCost = { ...shotCost, ms: Math.round(performance.now() - t0), rebuilds: (this.shotCost?.rebuilds ?? 0) + 1 };
-      keyed.dispose();
+      this.shotCost = { ...shotCost, ms: Math.round(w.ms + performance.now() - t0), rebuilds: (this.shotCost?.rebuilds ?? 0) + 1 };
+      this.dropShotWork();
     }
     const key = aspect.toFixed(2);
     if (!this.shotCache.interiors.has(key)) {

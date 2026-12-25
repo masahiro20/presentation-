@@ -222,10 +222,14 @@ function scribbledMarks(segs: Seg[]): PassMark[] {
     // 大きさのわりに線が多い（塗りつぶし）。草木・タイルの短い線は、広い範囲に薄く散らばる
     return w >= 25 && w <= 95 && h >= 14 && h <= 70 && Math.abs((Math.max(...pe) + Math.min(...pe)) / 2) < 20 && total > (w + h) * 1.8;
   };
-  return shafts.filter(({ s, len }) => {
-    const u = { x: (s.b.x - s.a.x) / len, y: (s.b.y - s.a.y) / len };
-    return blobAt(s.b, u) && blobAt(s.a, { x: -u.x, y: -u.y });
-  }).map(({ s, len }) => ({ a: s.a, b: s.b, len }));
+  const out = shafts
+    .filter(({ s, len }) => {
+      const u = { x: (s.b.x - s.a.x) / len, y: (s.b.y - s.a.y) / len };
+      return blobAt(s.b, u) && blobAt(s.a, { x: -u.x, y: -u.y });
+    })
+    .map(({ s, len }) => ({ a: s.a, b: s.b, len }));
+  // 建具の印なら同じ描き方がその階にいくつもある。1〜3 本だけなら、たまたま両端に細かい絵が重なった線
+  return out.length >= 4 ? out : [];
 }
 
 /**

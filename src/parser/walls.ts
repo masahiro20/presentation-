@@ -596,11 +596,8 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
         20,
       ),
     );
-  // 骨組みから作った帯は、同じ位置を通る細い線（戸の下枠・見切り）とつなげない（つなげると戸の所まで壁になる）
   let fillDrawn = false;
-  const lines = groupLines.map((ls) =>
-    O.fillWalls ? [...mergeCollinear(ls.filter((l) => l.fill)), ...mergeCollinear(ls.filter((l) => !l.fill))].sort((a, b) => a.o - b.o || a.t0 - b.t0) : mergeCollinear(ls),
-  );
+  const lines = groupLines.map(mergeCollinear);
   // 点線を短い線分で描いたもの（引込み戸の隠れ線など）の並び
   const trains = lines.map(dashTrains);
   // 線種が破線の線（1 本の線に破線の指定が付いたもの）も同じ隠れ線。30cm 以上のものだけ

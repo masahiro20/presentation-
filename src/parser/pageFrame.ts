@@ -54,7 +54,11 @@ export function uprightPage(p: PageVectors): PageVectors {
     if (Math.abs(q - Math.round(q)) < 0.02) n[((Math.round(q) % 4) + 4) % 4] += s.length;
   }
   if (all < 20) return p;
-  const k = ([1, 2, 3] as const).find((i) => n[i] >= all * 0.95);
+  // 立面図のページは、階高・最高高さの寸法が縦書きで混じるので、文字の向きが 95% までそろわない（横倒しのまま読めず、窓も屋根も立面図から取れていなかった）。
+  // 「南側」「立面図」の見出しの向きで決める。切り替え: globalThis.__NO_UPRIGHT_ELEV
+  const heads = off('UPRIGHT_ELEV') ? [] : p.texts.filter((t) => /^((東|西|南|北)(側|面)(立面図?)?|立面図)$/.test(normalizeText(t.str).replace(/\s/g, '')));
+  const turned = heads.length >= 4 ? ([1, 2, 3] as const).find((i) => heads.filter((t) => Math.abs((((t.angle / (Math.PI / 2)) % 4) + 4) % 4 - i) < 0.02).length >= heads.length * 0.8) : undefined;
+  const k = turned ?? ([1, 2, 3] as const).find((i) => n[i] >= all * 0.95);
   if (!k) return p;
   trace(`向き p${p.pageIndex + 1} ${k * 90}°`);
   return rotatePage(p, (4 - k) as 1 | 2 | 3);

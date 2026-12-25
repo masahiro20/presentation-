@@ -27,6 +27,8 @@ import { findBalconyRails } from './balconyRails';
 import { doorlessInferredPorches, findBalconyGaps, looksLikeTreeCourt, markCourtWallsContinuingUp, refineBalconyEdges } from './outdoorZones';
 import { matchStairs, overhangArea, stairIoU, wallFitRatio } from '../core/floorAlign';
 import { readSashMark, type SashMark } from './windowMarks';
+import { glazeBalconySlides } from './elevationWindows';
+import { applySashTags } from './sashTags';
 import { markWindowEvidence, settleWindowHeights } from './windowHeights';
 import { isWoodFillColor, joineryRectOf, readJoineryFills, type JoineryFill } from './joineryFills';
 import { readWallTvs } from './wallTv';
@@ -3898,6 +3900,11 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     freeSwingDoors(outWalls, openings, plan.arcs);
     panelRunSliding(outWalls, openings, plan.segs);
   }
+  glazeBalconySlides({ level, rooms } as Floor, outWalls, openings);
+  // 窓の札（天井付・床付・FL+ と 5 桁の呼称）で、設計士が決めた窓の高さを入れる（parser/sashTags.ts）
+  const sashTags = applySashTags({ level, walls: outWalls, openings, rooms }, [...plan.texts, ...plan.siteTexts]);
+  warnings.push(...sashTags.notes);
+  for (const [i, inf] of winInfo) if (openings[i]?.heightFrom === 'note') inf.drawn = true;
   applyWindowVocabulary(openings, winInfo);
   // 図面に高さの根拠（サッシ記号・FL の注記・通り口の印）がある窓は、あとの決め直し（windowHeights.ts）で変えない
   for (const [i, inf] of winInfo) if (inf.drawn && openings[i]) markWindowEvidence(openings[i]);
@@ -3905,7 +3912,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   if (gapWalls.size)
     walls.forEach((w, wi) => {
       if (!gapWalls.has(w)) return;
-      for (const o of openings) if (o.wallId === outWalls[wi].id && o.kind === 'window') Object.assign(o, { sill: 0, height: 2000, windowStyle: 'hakidashi' as WindowStyle });
+      for (const o of openings) if (o.wallId === outWalls[wi].id && o.kind === 'window' && !o.heightFrom) Object.assign(o, { sill: 0, height: 2000, windowStyle: 'hakidashi' as WindowStyle });
     });
   // 玄関ドアは 1 つ: 残りの外壁の開き戸は勝手口（ガレージの通用口を含む）、塀・袖壁の戸は開口にする
   if (level === 1) chooseEntrance({ walls: outWalls, openings, rooms, outline });
@@ -8411,7 +8418,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
         .map((c) => ({ poly: c.poly, bb: bboxOf(c.poly) }))
         .filter((c) => c.bb.maxX - c.bb.minX > 2000 && c.bb.maxY - c.bb.minY > 2000 && c.bb.minX < box.maxX && c.bb.maxX > box.minX && c.bb.minY < box.maxY && c.bb.maxY > box.minY)
         .map((c) => c.poly.map((q) => ({ x: q.x + shift.x, y: q.y + shift.y })));
-      return { floor: f, texts: p.texts, sheet: { page: p.pageIndex, bbox: box, shift }, fills };
+      return { floor: f, texts: p.texts, around: p.siteTexts, sheet: { page: p.pageIndex, bbox: box, shift }, fills };
     };
     // 壁の重なりで最初に置いた位置からの、すぐ下の階に対する動き（ここまでの検算の分も含む）
     const movedSinceFirst = (i: number): Vec2 => {

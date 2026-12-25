@@ -518,8 +518,8 @@ function offsetPolygon(poly, d) {
 		const p0 = poly[(i - 1 + n) % n];
 		const p1 = poly[i];
 		const p2 = poly[(i + 1) % n];
-		const e1 = norm$3(p1.x - p0.x, p1.y - p0.y);
-		const e2 = norm$3(p2.x - p1.x, p2.y - p1.y);
+		const e1 = norm$4(p1.x - p0.x, p1.y - p0.y);
+		const e2 = norm$4(p2.x - p1.x, p2.y - p1.y);
 		const n1 = {
 			x: e1.y * sign,
 			y: -e1.x * sign
@@ -528,7 +528,7 @@ function offsetPolygon(poly, d) {
 			x: e2.y * sign,
 			y: -e2.x * sign
 		};
-		const bis = norm$3(n1.x + n2.x, n1.y + n2.y);
+		const bis = norm$4(n1.x + n2.x, n1.y + n2.y);
 		const cos = bis.x * n1.x + bis.y * n1.y;
 		const k = d / Math.max(.3, cos);
 		out.push({
@@ -538,7 +538,7 @@ function offsetPolygon(poly, d) {
 	}
 	return out;
 }
-function norm$3(x, y) {
+function norm$4(x, y) {
 	const l = Math.hypot(x, y) || 1;
 	return {
 		x: x / l,
@@ -21925,7 +21925,7 @@ function ensureOpenings(walls, openings, rooms, level, opts = {}) {
 			s,
 			o: other(s, e)
 		})).filter(({ o }) => !o || o.type === "porch" || o.type === "carport");
-		const misread = outer.flatMap(({ s }) => openings.filter((op) => op.wallId === s.wall.id && op.kind === "window" && op.t1 - op.t0 >= 700 && op.t1 > s.t0 + 50 && op.t0 < s.t1 - 50)).sort((a, b) => b.t1 - b.t0 - (a.t1 - a.t0))[0];
+		const misread = outer.flatMap(({ s }) => openings.filter((op) => op.wallId === s.wall.id && op.kind === "window" && !(op.heightFrom === "note" && op.sill > 300) && op.t1 - op.t0 >= 700 && op.t1 > s.t0 + 50 && op.t0 < s.t1 - 50)).sort((a, b) => b.t1 - b.t0 - (a.t1 - a.t0))[0];
 		if (misread) {
 			misread.kind = "entrance";
 			misread.sill = 0;
@@ -24198,6 +24198,11 @@ var at$1 = (r) => ({
 	y: r.labelPos.y,
 	name: r.name
 });
+/** 壁や天井に付ける物の名前。床の高さの印がこのすぐそばにあれば、その物の取付の高さ */
+var FIXTURE = /ニッチ|スイッチ|コンセント|笠木|手摺|手すり|棚|物干|カウンター|吊戸|腰壁|垂壁|垂れ壁|照明|ブラケット|鏡|ミラー|水栓|リモコン|インターホン|エアコン|開口|下端|上端|天端|取付/;
+function ofFixture(t, texts) {
+	return texts.some((q) => q !== t && FIXTURE.test(normNote(q.str)) && Math.abs(q.y - t.y) <= Math.max(t.size, q.size) * 1.8 && Math.abs(q.x - t.x) <= Math.max(t.size, q.size) * 6);
+}
 /** 窓・戸のそばの文字か（壁に沿って開口の幅＋350、壁から 900 以内。assemble の窓の注記と同じ見方） */
 function nearOpening(p, walls, openings) {
 	return openings.some((o) => {
@@ -24331,7 +24336,7 @@ function readFloorHeightNotes(f, inner, segs = [], around = []) {
 		t,
 		m: parseLevelMark(t.str),
 		r: roomAt$1(rooms, t)
-	})).filter((x) => !!x.m && !!x.r && !used.has(x.t)).filter((x) => !nearOpening(x.t, f.walls, f.openings) || x.m.value === 0);
+	})).filter((x) => !!x.m && !!x.r && !used.has(x.t)).filter((x) => globalThis.__NO_FIXTURE_LEVEL || x.m.strength !== "fl" || RAISED_NAME.test(normNote(x.r.name)) || !ofFixture(x.t, texts)).filter((x) => !nearOpening(x.t, f.walls, f.openings) || x.m.value === 0);
 	const levelled = marks.some((x) => x.m.strength === "fl" || x.m.strength === "bare" && x.m.value === 0);
 	const byRoom = /* @__PURE__ */ new Map();
 	for (const x of marks) if (x.m.value !== 0) byRoom.set(x.r, [...byRoom.get(x.r) ?? [], x]);
@@ -24610,12 +24615,12 @@ function readElevationHeights(pages) {
 			};
 			if (!best || hs.length > best.storyHeights.length) best = r;
 		}
-		if (!best) best = { storyHeights: [] };
+		if (!best) best = singleStoryHeights(texts) ?? { storyHeights: [] };
 		const tagged = (re) => {
 			const t = texts.find((x) => re.test(x.s));
 			return t ? num$2(t.s.replace(re, "$1")) : void 0;
 		};
-		best.maxHeight = tagged(/^([\d,]{3,6})\(最高高さ\)$/);
+		best.maxHeight = tagged(/^([\d,]{3,6})\(最高高さ\)$/) ?? best.maxHeight;
 		best.maxEave = tagged(/^([\d,]{3,6})\(最高軒高\)$/);
 		const tens = texts.filter((t) => t.s === "10");
 		const votes = /* @__PURE__ */ new Map();
@@ -24632,6 +24637,35 @@ function readElevationHeights(pages) {
 			const b = readBasementHeight(pages, best);
 			if (b) best.basementHeight = b.height;
 			return best;
+		}
+	}
+	return null;
+}
+/**
+* 平屋の立面図（2 階 FL が無い）: 「1階軒高」と「1階FL」の間の寸法 = 階高（床から軒まで）、「1階FL」のすぐ下の寸法 = GL から 1 階床。
+* 数字に「（階高）」の添え書きが無いので、足した値（1 階床 + 階高 = 軒高）が同じ紙に書いてあるときだけ採る。
+* 最高高さも「最高高さ」の文字と数字が離れているので、軒高との差が同じ紙に書いてある値だけ。切り替え: globalThis.__NO_ELEV_ONE_STORY
+*/
+function singleStoryHeights(texts) {
+	if (globalThis.__NO_ELEV_ONE_STORY || texts.some((t) => /^2階(FL|軒高)$/.test(t.s))) return null;
+	const nums = texts.filter((t) => /^\d{1,2},?\d{3}$|^\d{3}$/.test(t.s)).map((t) => ({
+		v: num$2(t.s),
+		t
+	}));
+	const written = (v) => nums.some((q) => Math.abs(q.v - v) <= 2);
+	for (const fl of texts.filter((t) => /^1階FL$/.test(t.s))) {
+		const eave = texts.filter((t) => /^1階軒高$/.test(t.s) && Math.abs(t.cx - fl.cx) < 15 && fl.cy - t.cy > 40).sort((a, b) => b.cy - a.cy)[0];
+		if (!eave) continue;
+		const col = nums.filter((q) => Math.abs(q.t.cx - fl.cx) < 45);
+		for (const h of col.filter((q) => q.v >= 2200 && q.v <= 4500 && q.t.cy > eave.cy && q.t.cy < fl.cy)) for (const b of col.filter((q) => q.v >= 300 && q.v <= 1200 && q.t.cy > fl.cy - 3 && q.t.cy < fl.cy + (fl.cy - eave.cy) * .5)) {
+			const top = h.v + b.v;
+			if (!written(top)) continue;
+			const max = /最高高さ/.test(texts.map((t) => t.s).join("/")) ? nums.filter((q) => q.v > top + 100 && q.v < top + 4e3 && written(q.v - top)).map((q) => q.v).sort((p, q) => q - p)[0] : void 0;
+			return {
+				storyHeights: [h.v],
+				floor1: b.v,
+				...max ? { maxHeight: max } : {}
+			};
 		}
 	}
 	return null;
@@ -24865,29 +24899,51 @@ function regionsOf(titles, page) {
 			const segs = page.segments;
 			if (!byGap || !segs?.length || b.cx - a.cx < 20) return mid;
 			const y1 = Math.min(a.cy - a.size * .7, b.cy - b.size * .7);
-			const spans = [];
-			for (const s of segs) {
-				const sy0 = Math.min(s.a.y, s.b.y);
-				const sy1 = Math.max(s.a.y, s.b.y);
-				if (sy1 < above || sy0 > y1) continue;
-				const sx0 = Math.max(a.cx, Math.min(s.a.x, s.b.x));
-				const sx1 = Math.min(b.cx, Math.max(s.a.x, s.b.x));
-				if (sx1 < sx0) continue;
-				if (sy1 - sy0 < .25 && sx1 - sx0 >= (b.cx - a.cx) * .8) continue;
-				spans.push([sx0, sx1]);
-			}
-			spans.sort((p, q) => p[0] - q[0]);
-			let best = null;
-			let reach = a.cx;
-			const consider = (g0, g1) => {
-				if (g1 - g0 < 4) return;
-				if (!best || g1 - g0 > best[1] - best[0] + .5 || Math.abs(g1 - g0 - (best[1] - best[0])) <= .5 && Math.abs((g0 + g1) / 2 - mid) < Math.abs((best[0] + best[1]) / 2 - mid)) best = [g0, g1];
+			const flat = segs.filter((s) => Math.abs(s.a.y - s.b.y) < .25 && s.a.y >= above && s.a.y <= y1).map((s) => ({
+				s,
+				y: s.a.y,
+				x0: Math.min(s.a.x, s.b.x),
+				x1: Math.max(s.a.x, s.b.x)
+			}));
+			/** 同じ高さの横線をつなぐと、2 つの見出しの間を端から端まで覆う線（2 つの図の GL） */
+			const overlapped = () => {
+				const out = /* @__PURE__ */ new Set();
+				for (const y of new Set(flat.filter((h) => h.x1 - h.x0 >= 40).map((h) => Math.round(h.y * 2) / 2))) {
+					const at = flat.filter((h) => Math.abs(h.y - y) < .6).sort((p, q) => p.x0 - q.x0);
+					let reach = a.cx;
+					for (const h of at) if (h.x0 <= reach + .5) reach = Math.max(reach, h.x1);
+					if (reach >= b.cx) for (const h of at) out.add(h.s);
+				}
+				return out;
 			};
-			for (const [s0, s1] of spans) {
-				if (s0 > reach) consider(reach, s0);
-				reach = Math.max(reach, s1);
-			}
-			if (b.cx > reach) consider(reach, b.cx);
+			const widest = (skip) => {
+				const spans = [];
+				for (const s of segs) {
+					const sy0 = Math.min(s.a.y, s.b.y);
+					const sy1 = Math.max(s.a.y, s.b.y);
+					if (sy1 < above || sy0 > y1) continue;
+					const sx0 = Math.max(a.cx, Math.min(s.a.x, s.b.x));
+					const sx1 = Math.min(b.cx, Math.max(s.a.x, s.b.x));
+					if (sx1 < sx0) continue;
+					if (sy1 - sy0 < .25 && sx1 - sx0 >= (b.cx - a.cx) * .8) continue;
+					if (skip?.has(s)) continue;
+					spans.push([sx0, sx1]);
+				}
+				spans.sort((p, q) => p[0] - q[0]);
+				let best = null;
+				let reach = a.cx;
+				const consider = (g0, g1) => {
+					if (g1 - g0 < 4) return;
+					if (!best || g1 - g0 > best[1] - best[0] + .5 || Math.abs(g1 - g0 - (best[1] - best[0])) <= .5 && Math.abs((g0 + g1) / 2 - mid) < Math.abs((best[0] + best[1]) / 2 - mid)) best = [g0, g1];
+				};
+				for (const [s0, s1] of spans) {
+					if (s0 > reach) consider(reach, s0);
+					reach = Math.max(reach, s1);
+				}
+				if (b.cx > reach) consider(reach, b.cx);
+				return best;
+			};
+			const best = widest() ?? (globalThis.__NO_ELEV_GAP_RETRY ? null : widest(overlapped()));
 			return best ? (best[0] + best[1]) / 2 : mid;
 		};
 		const cuts = row.map((t, i) => i + 1 < row.length ? splitX(t, row[i + 1]) : page.width);
@@ -25451,6 +25507,73 @@ function wallNormal(w) {
 		y: dx / L * w.outsideSign
 	};
 }
+/**
+* 開口の外向きの法線。外壁はその向き。間仕切り扱いの壁でも、片側が屋外の区画（バルコニー・テラス・ポーチ・中庭）で、もう片側が室内なら、
+* 立面図に描かれる面（バルコニー越しに見える掃き出し窓・戸）。屋内どうし・屋外どうしは null。
+*/
+function openingNormal(f, w, op) {
+	const wn = wallNormal(w);
+	if (wn) return {
+		n: wn,
+		behind: false
+	};
+	if (w.exterior || op.interior) return null;
+	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+	if (L < 1) return null;
+	const u = {
+		x: (w.b.x - w.a.x) / L,
+		y: (w.b.y - w.a.y) / L
+	};
+	const n = {
+		x: -u.y,
+		y: u.x
+	};
+	const t = (op.t0 + op.t1) / 2;
+	const at = (sg) => {
+		const p = {
+			x: w.a.x + u.x * t + n.x * sg * (w.thickness / 2 + 150),
+			y: w.a.y + u.y * t + n.y * sg * (w.thickness / 2 + 150)
+		};
+		return f.rooms.find((r) => r.polygon.length >= 3 && pointInPolygon(p, r.polygon));
+	};
+	const a = at(1);
+	const b = at(-1);
+	if (!a || !b) return null;
+	const oa = OUTDOOR_TYPES.includes(a.type);
+	if (oa === OUTDOOR_TYPES.includes(b.type)) return null;
+	return {
+		n: oa ? n : {
+			x: -n.x,
+			y: -n.y
+		},
+		behind: true,
+		to: (oa ? a : b).type
+	};
+}
+/**
+* バルコニー・テラス・デッキとの境の「引戸」は、外に出るガラスの掃き出し窓（室内の木の引戸にしない。立面の面にも窓として出る）。
+* 並んだ窓のうち 1 つだけが引戸になっていた。元に戻す切り替え: globalThis.__NO_BALCONY_SLIDE
+*/
+function glazeBalconySlides(f, walls, openings) {
+	if (globalThis.__NO_BALCONY_SLIDE) return;
+	for (const o of openings) {
+		if (o.kind !== "sliding" || o.interior) continue;
+		const w = walls.find((x) => x.id === o.wallId);
+		const on = w && openingNormal(f, w, o);
+		if (!on?.behind || !on.to || ![
+			"balcony",
+			"terrace",
+			"deck"
+		].includes(on.to)) continue;
+		Object.assign(o, {
+			kind: "window",
+			sill: 0,
+			height: Math.max(o.height, 2e3),
+			windowStyle: "hakidashi",
+			sash: "slide"
+		});
+	}
+}
 /** 面の左右の端（外壁の外面の、右手方向の最小・最大） */
 function facadeExtent(floors, r) {
 	let lo = Infinity;
@@ -25470,8 +25593,6 @@ function facadeWindows(floors, axis, kinds) {
 	const out = [];
 	floors.forEach((f, fi) => {
 		for (const w of f.walls) {
-			const wn = wallNormal(w);
-			if (!wn || dot(wn, n) < .95) continue;
 			const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
 			const at = (t) => dot({
 				x: w.a.x + (w.b.x - w.a.x) * t / L,
@@ -25479,6 +25600,8 @@ function facadeWindows(floors, axis, kinds) {
 			}, r);
 			for (const op of f.openings) {
 				if (op.wallId !== w.id || !kinds.includes(op.kind)) continue;
+				const on = openingNormal(f, w, op);
+				if (!on || dot(on.n, n) < .95 || on.behind && globalThis.__NO_BALCONY_FACE) continue;
 				const a = at(op.t0);
 				const b = at(op.t1);
 				out.push({
@@ -25486,7 +25609,8 @@ function facadeWindows(floors, axis, kinds) {
 					floor: f,
 					op,
 					s0: Math.min(a, b),
-					s1: Math.max(a, b)
+					s1: Math.max(a, b),
+					...on.behind ? { behind: true } : {}
 				});
 			}
 		}
@@ -25806,11 +25930,16 @@ function applyElevationWindows(floorsIn, views, northDeg) {
 		let matchedHere = 0;
 		for (const pr of pairs) {
 			const f = pr.pw.floor;
-			const sill = Math.max(0, Math.round((pr.z0 - f.elevation) / 10) * 10);
-			const height = Math.round((pr.z1 - pr.z0) / 10) * 10;
+			let sill = Math.max(0, Math.round((pr.z0 - f.elevation) / 10) * 10);
+			let height = Math.round((pr.z1 - pr.z0) / 10) * 10;
+			if (pr.pw.behind && sill >= 700 && sill <= 1500 && sill + height - pr.pw.op.sill >= 600 && pr.pw.op.sill < sill) {
+				height += sill - pr.pw.op.sill;
+				sill = pr.pw.op.sill;
+			}
 			if (height < 150 || sill > 2600 || sill + height > f.height + 300) continue;
 			matchedHere++;
 			const op = pr.pw.op;
+			if (op.heightFrom === "note") continue;
 			const width = op.t1 - op.t0;
 			if (Math.abs(op.sill - sill) >= 30 || Math.abs(op.height - height) >= 30) {
 				op.sill = sill;
@@ -25836,7 +25965,7 @@ function applyElevationWindows(floorsIn, views, northDeg) {
 			const pf = pairs.filter((p) => p.pw.fi === fi);
 			if (pf.length < 2 || pf.reduce((s0, p) => s0 + p.iou, 0) / pf.length < .6) return;
 			for (const pw of facadeWindows(floors, fit.axis, ["window"])) {
-				if (pw.fi !== fi || pairedOps.has(pw.op) || pw.op.heightFrom === "elevation") continue;
+				if (pw.fi !== fi || pairedOps.has(pw.op) || pw.op.heightFrom === "elevation" || pw.op.heightFrom === "note") continue;
 				res.unmatched.push({
 					level: f.level,
 					facing: v.facing,
@@ -26683,7 +26812,7 @@ var PAGE_KIND_LABEL = {
 	perspective: "パース・写真",
 	other: "その他"
 };
-var norm$2 = (s) => s.replace(/[\s　]+/g, "").replace(/[Ａ-Ｚａ-ｚ０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 65248)).replace(/\(\d+\)|（\d+）|[①-⑳]|\d+$/g, "");
+var norm$3 = (s) => s.replace(/[\s　]+/g, "").replace(/[Ａ-Ｚａ-ｚ０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 65248)).replace(/\(\d+\)|（\d+）|[①-⑳]|\d+$/g, "");
 /** 図面名の言葉 → 種類（先に当たったもの） */
 var RULES = [
 	[/付近見取|案内図/, "location"],
@@ -26700,20 +26829,20 @@ var RULES = [
 	[/平面図|平面|PLAN|間取/i, "plan"],
 	[/図面リスト|図面目録|表紙|図面一覧/, "index"]
 ];
-function kindOf(s) {
+function kindOf$1(s) {
 	for (const [re, k] of RULES) if (re.test(s)) return k;
 	return null;
 }
 /** 図面枠の「図面名」の欄に書かれた名前（右か下の近い文字） */
 function titleBlockName(texts) {
-	const label = texts.find((t) => /^図面名(称)?$/.test(norm$2(t.str)));
+	const label = texts.find((t) => /^図面名(称)?$/.test(norm$3(t.str)));
 	if (!label) return null;
 	const u = Math.max(1e-6, label.size);
 	let best = null;
 	for (const t of texts) {
 		if (t === label) continue;
-		const s = norm$2(t.str);
-		if (!s || s.length > 24 || !kindOf(s)) continue;
+		const s = norm$3(t.str);
+		if (!s || s.length > 24 || !kindOf$1(s)) continue;
 		const dx = (t.x - label.x) / u;
 		const dy = (t.y - label.y) / u;
 		if (dx < -1 || dx > 35 || dy < -1.5 || dy > 6) continue;
@@ -26728,7 +26857,7 @@ function titleBlockName(texts) {
 /** 図面名の欄の名前の種類（平面図以外の図面か） */
 function titleBlockKind(texts) {
 	const name = titleBlockName(texts);
-	return name ? kindOf(norm$2(name)) : null;
+	return name ? kindOf$1(norm$3(name)) : null;
 }
 /**
 * ページの種類を決める。
@@ -26748,10 +26877,10 @@ function classifyPage(texts, segCount, planFloors) {
 	const counts = /* @__PURE__ */ new Map();
 	let elevDirs = 0;
 	for (const t of texts) {
-		const s = norm$2(t.str);
+		const s = norm$3(t.str);
 		if (s.length > 20) continue;
 		if (/^(東|西|南|北)(側|面)?(立面図?)?$/.test(s)) elevDirs++;
-		const k = kindOf(s);
+		const k = kindOf$1(s);
 		if (k) counts.set(k, (counts.get(k) ?? 0) + 1);
 	}
 	if (counts.size >= 4 && segCount < 8e3 && !name) return {
@@ -26759,7 +26888,7 @@ function classifyPage(texts, segCount, planFloors) {
 		title: "図面リスト"
 	};
 	if (name) {
-		const k = kindOf(norm$2(name));
+		const k = kindOf$1(norm$3(name));
 		if (counts.size >= 5 && segCount < 8e3) return {
 			kind: "index",
 			title: "図面リスト"
@@ -26785,29 +26914,29 @@ function classifyPage(texts, segCount, planFloors) {
 }
 //#endregion
 //#region src/parser/finishTable.ts
-var norm$1 = (s) => s.replace(/[\s　]+/g, "").replace(/[Ａ-Ｚａ-ｚ０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 65248));
+var norm$2 = (s) => s.replace(/[\s　]+/g, "").replace(/[Ａ-Ｚａ-ｚ０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 65248));
 /** 欄の名前 */
 var PART = /^(屋根|破風(・?鼻隠し?)?|鼻隠し?|外壁(下地)?[①-⑨]?|軒天|軒裏|軒樋|縦樋|竪樋|雨樋|玄関ドア|外建具|外部建具|サッシ|バルコニー|ポーチ|基礎|基礎巾木|土台水切|笠木|庇|シャッター|断熱材|通気金物|その他)$/;
 var CIRCLED = /^[①-⑨]$/;
 function readExteriorFinishTable(pages) {
 	for (const page of pages) {
 		const texts = page.texts.filter((t) => Math.abs(t.angle) < .1);
-		if (!(texts.some((t) => /外部仕上(げ)?表/.test(norm$1(t.str))) || [
+		if (!(texts.some((t) => /外部仕上(げ)?表/.test(norm$2(t.str))) || [
 			"外",
 			"部",
 			"仕",
 			"上",
 			"表"
-		].every((c) => texts.some((t) => norm$1(t.str) === c)))) continue;
+		].every((c) => texts.some((t) => norm$2(t.str) === c)))) continue;
 		const labels = [];
 		for (const t of texts) {
 			if (t.cy > page.height * .4) continue;
-			const s = norm$1(t.str);
+			const s = norm$2(t.str);
 			if (!PART.test(s)) continue;
-			const num = texts.find((u) => CIRCLED.test(norm$1(u.str)) && Math.abs(u.cx - t.cx) < t.size * 1.5 && u.cy > t.cy && u.cy - t.cy < t.size * 2);
+			const num = texts.find((u) => CIRCLED.test(norm$2(u.str)) && Math.abs(u.cx - t.cx) < t.size * 1.5 && u.cy > t.cy && u.cy - t.cy < t.size * 2);
 			labels.push({
 				t,
-				part: num && /^外壁/.test(s) && !/[①-⑨]$/.test(s) ? s + norm$1(num.str) : s
+				part: num && /^外壁/.test(s) && !/[①-⑨]$/.test(s) ? s + norm$2(num.str) : s
 			});
 		}
 		if (labels.length < 3) continue;
@@ -26822,7 +26951,7 @@ function readExteriorFinishTable(pages) {
 		}
 		cols.sort((a, b) => a.x - b.x);
 		const used = /* @__PURE__ */ new Set([...labels.map((l) => l.t)]);
-		for (const t of texts) if (CIRCLED.test(norm$1(t.str)) || /^[外部仕上表]$/.test(norm$1(t.str))) used.add(t);
+		for (const t of texts) if (CIRCLED.test(norm$2(t.str)) || /^[外部仕上表]$/.test(norm$2(t.str))) used.add(t);
 		const rows = [];
 		cols.forEach((col, ci) => {
 			const items = [...col.items].sort((a, b) => a.t.cy - b.t.cy);
@@ -27481,6 +27610,266 @@ function detectScale(pages) {
 		source: "default",
 		matches: 0
 	};
+}
+//#endregion
+//#region src/parser/sashTags.ts
+var norm$1 = (s) => s.normalize("NFKC").replace(/[\s()]/g, "");
+/** 「天付」「天井付」。「物干し金物軒天付」のような長い文は札ではない */
+var isCeilingMount = (s) => /^天井?付け?$/.test(s);
+var isFloorMount = (s) => /^床付け?$/.test(s);
+var flOf = (s) => {
+	const m = /^FL\+(\d{1,2},?\d{3}|\d{3})$/.exec(s);
+	const v = m ? Number(m[1].replace(",", "")) : 0;
+	return v >= 100 && v <= 6e3 ? v : null;
+};
+var kindOf = (raw) => {
+	const s = norm$1(raw);
+	if (/(横|縦|辷|すべり|滑)+(出し|り)?(窓|出窓)?$/.test(s) && /滑|すべり|辷/.test(s) && s.length <= 12) return "awning";
+	const k = parseSashKind(raw);
+	return k === "fix" ? "fix" : k === "sliding" ? "slide" : null;
+};
+/** 札を集める: 5 桁の呼称と、その上下の行（同じ向き・中心がそろう・行間が文字の 3 倍以内） */
+function readSashTags(texts) {
+	const out = [];
+	for (const t of texts) {
+		const v = parseSashCode(t.str);
+		if (!v) continue;
+		const c = Math.cos(t.angle);
+		const s = Math.sin(t.angle);
+		let place = null;
+		let kind = null;
+		let best = Infinity;
+		let bestKind = Infinity;
+		for (const q of texts) {
+			if (q === t || Math.abs(Math.sin(q.angle - t.angle)) > .1) continue;
+			const dx = q.x - t.x;
+			const dy = q.y - t.y;
+			const along = Math.abs(dx * c + dy * s);
+			const across = Math.abs(-dx * s + dy * c);
+			if (along > t.size * 1.2 || across > t.size * 3.2 || across < t.size * .5) continue;
+			if (texts.some((o) => o !== t && o !== q && parseSashCode(o.str) && Math.hypot(o.x - q.x, o.y - q.y) < across - 1 && Math.abs((o.x - t.x) * c + (o.y - t.y) * s) < t.size * 1.2)) continue;
+			const n = norm$1(q.str);
+			const fl = flOf(n);
+			const p = isCeilingMount(n) ? "ceiling" : isFloorMount(n) ? "floor" : fl != null ? { fl } : null;
+			if (p && across < best) {
+				best = across;
+				place = p;
+			}
+			const k = kindOf(q.str);
+			if (k && across < bestKind) {
+				bestKind = across;
+				kind = k;
+			}
+		}
+		out.push({
+			code: norm$1(t.str),
+			width: v.width,
+			height: v.height,
+			place,
+			kind,
+			x: t.x,
+			y: t.y
+		});
+	}
+	return out;
+}
+/** 札の付け方 → 下端・上端（床から mm）。ceiling = その部屋の、窓の床からの天井高。null = 高さが決まらない */
+function tagSpan(tag, ceiling, flIsHead) {
+	if (tag.place === "floor") return {
+		sill: 0,
+		head: tag.height
+	};
+	if (tag.place === "ceiling") return {
+		sill: Math.max(0, ceiling - tag.height),
+		head: ceiling
+	};
+	if (tag.place) {
+		const fl = tag.place.fl;
+		return fl >= tag.height - 60 && (fl >= 1800 || flIsHead) ? {
+			sill: Math.max(0, fl - tag.height),
+			head: fl
+		} : {
+			sill: fl,
+			head: fl + tag.height
+		};
+	}
+	return null;
+}
+var REACH$2 = 2600;
+/**
+* 隣り合う 2 つの窓を 1 つに読んだ所を分ける: 1 つの札の幅では合わず、壁に沿って並ぶ 2 枚の札の幅を足すと合う窓。
+* 端の窓は、読めた区間の両端にそろえる。間の壁は 60〜500mm
+*/
+function splitByTags(f, tags) {
+	const fits = (o, t) => o.t1 - o.t0 - t.width >= -90 && o.t1 - o.t0 - t.width <= Math.max(170, t.width * .1);
+	let n = 0;
+	for (const o of [...f.openings]) {
+		if (o.kind !== "window" || o.interior || o.heightFrom || tags.some((t) => fits(o, t))) continue;
+		const w = f.walls.find((x) => x.id === o.wallId);
+		if (!w?.exterior) continue;
+		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+		const u = {
+			x: (w.b.x - w.a.x) / L,
+			y: (w.b.y - w.a.y) / L
+		};
+		const near = tags.map((t) => ({
+			t,
+			s: (t.x - w.a.x) * u.x + (t.y - w.a.y) * u.y,
+			d: Math.abs(-(t.x - w.a.x) * u.y + (t.y - w.a.y) * u.x)
+		})).filter((q) => q.d <= REACH$2 && q.s > o.t0 - 200 && q.s < o.t1 + 200).filter((q) => !f.openings.some((p) => p !== o && p.wallId === o.wallId && fits(p, q.t) && q.s > p.t0 && q.s < p.t1)).sort((a, b) => a.s - b.s);
+		if (near.length !== 2 || near[1].s - near[0].s < 400) continue;
+		const [a, b] = near;
+		const wa = a.t.width + 60;
+		const wb = b.t.width + 60;
+		const gap = o.t1 - o.t0 - wa - wb;
+		if (gap < 60 || gap > 500) continue;
+		if (a.s > o.t0 + wa + gap || b.s < o.t1 - wb - gap) continue;
+		f.openings.push({
+			...o,
+			id: `${o.id}s`,
+			t0: o.t1 - wb
+		});
+		o.t1 = o.t0 + wa;
+		n++;
+	}
+	return n;
+}
+/** 札を外まわりの窓に当てて、高さ・開き方を書き入れる（openings を書き換える） */
+function applySashTags(f, texts, defaultCeiling = 2400) {
+	const res = {
+		tags: 0,
+		set: 0,
+		stacked: 0,
+		notes: []
+	};
+	if (globalThis.__NO_SASH_TAGS) return res;
+	const uniq = texts.filter((t, i) => texts.findIndex((q) => q.str === t.str && Math.abs(q.x - t.x) < 5 && Math.abs(q.y - t.y) < 5) === i);
+	const tags = readSashTags(uniq).filter((t) => t.place);
+	res.tags = tags.length;
+	if (!tags.length) return res;
+	const flIsHead = tags.some((t) => t.place && typeof t.place === "object" && t.place.fl >= 1800);
+	const outdoor = (r) => !r || OUTDOOR_TYPES.includes(r.type);
+	const roomAt = (p) => f.rooms.find((r) => r.polygon.length >= 3 && pointInPolygon(p, r.polygon));
+	if (splitByTags(f, tags)) res.notes.push(`${f.level}階: 隣り合う窓を 1 つに読んでいた所を、窓の札の幅で分けました（方眼で確かめてください）`);
+	const cands = [];
+	for (const o of f.openings) {
+		if (o.kind !== "window" && o.kind !== "entrance" && o.kind !== "door" || o.interior || o.heightFrom) continue;
+		const w = f.walls.find((x) => x.id === o.wallId);
+		if (!w) continue;
+		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+		const u = {
+			x: (w.b.x - w.a.x) / L,
+			y: (w.b.y - w.a.y) / L
+		};
+		const n = {
+			x: -u.y,
+			y: u.x
+		};
+		const width = o.t1 - o.t0;
+		const mid = {
+			x: w.a.x + u.x * ((o.t0 + o.t1) / 2),
+			y: w.a.y + u.y * ((o.t0 + o.t1) / 2)
+		};
+		const side = (sg) => roomAt({
+			x: mid.x + n.x * sg * (w.thickness / 2 + 150),
+			y: mid.y + n.y * sg * (w.thickness / 2 + 150)
+		});
+		const rooms = [side(1), side(-1)];
+		if (!w.exterior && !outdoor(rooms[0]) && !outdoor(rooms[1])) continue;
+		const inside = w.exterior && w.outsideSign ? side(-w.outsideSign) : rooms.find((r) => !outdoor(r));
+		let ceiling = inside?.ceilingHeight ?? defaultCeiling;
+		if (inside && inside.ceilingHeight == null) {
+			const inRoom = uniq.filter((t) => pointInPolygon(t, inside.polygon));
+			const ch = inRoom.map((t) => parseCeilingMark(t.str.replace(/[()（）]/g, ""))?.value).find((v) => v != null);
+			if (ch != null) ceiling = ch + (inRoom.map((t) => parseLevelMark(t.str.replace(/[()（）]/g, ""))).find((m) => m?.strength === "fl" && Math.abs(m.value) <= 600)?.value ?? 0);
+		}
+		for (const tag of tags) {
+			const dw = width - tag.width;
+			if (dw < -90 || dw > Math.max(170, tag.width * .1)) continue;
+			if (o.kind === "door" && tag.kind) continue;
+			const dx = tag.x - mid.x;
+			const dy = tag.y - mid.y;
+			const along = Math.abs(dx * u.x + dy * u.y);
+			const across = Math.abs(dx * n.x + dy * n.y);
+			const over = Math.max(0, along - width / 2);
+			if (across > REACH$2 || over > 700) continue;
+			cands.push({
+				tag,
+				o,
+				ceiling,
+				cost: across + over * 1.5 + along * .4 + Math.abs(dw - 50) * 2
+			});
+		}
+	}
+	cands.sort((p, q) => p.cost - q.cost);
+	const used = /* @__PURE__ */ new Set();
+	const taken = /* @__PURE__ */ new Map();
+	for (const round of [1, 2]) for (const c of cands) {
+		if (used.has(c.tag)) continue;
+		const mine = taken.get(c.o) ?? [];
+		if (mine.length !== round - 1) continue;
+		const sp = tagSpan(c.tag, c.ceiling, flIsHead);
+		if (!sp || sp.head - sp.sill < 250) continue;
+		if (round === 2) {
+			const m = mine[0];
+			const upper = c.tag.place === "ceiling" ? sp : m.tag.place === "ceiling" ? m : null;
+			const lower = upper === sp ? m : sp;
+			if (!upper || c.tag.place === m.tag.place) continue;
+			if (upper.sill < lower.head + 30) {
+				const h = upper.head - upper.sill;
+				upper.sill = lower.head + 60;
+				upper.head = upper.sill + h;
+				res.notes.push(`${f.level}階: 上下 2 段の窓（${c.tag.code}・${m.tag.code}）は、「天井付」の窓が下の窓と重なるので、下の窓のすぐ上に置きました（高さは推定。立面図・3D で確かめてください）`);
+			}
+		}
+		used.add(c.tag);
+		taken.set(c.o, [...mine, {
+			tag: c.tag,
+			...sp
+		}]);
+	}
+	for (const [o, list] of taken) {
+		if (o.kind === "door") {
+			o.height = Math.round(list[0].head - list[0].sill);
+			continue;
+		}
+		list.sort((p, q) => p.sill - q.sill);
+		list.forEach((s, i) => {
+			const sill = Math.round(s.sill);
+			const height = Math.round(s.head - s.sill);
+			const patch = {
+				kind: "window",
+				sill,
+				height,
+				windowStyle: styleFor(void 0, sill, height, o.t1 - o.t0),
+				heightFrom: "note",
+				...s.tag.kind ? { sash: s.tag.kind } : {}
+			};
+			if (i === 0) Object.assign(o, patch);
+			else {
+				f.openings.push({
+					...o,
+					...patch,
+					id: `${o.id}u`
+				});
+				res.stacked++;
+			}
+			res.set++;
+		});
+	}
+	if (res.set) res.notes.unshift(`${f.level}階: 平面図の窓の札（呼称・天井付・床付・FL+）から、窓 ${res.set} か所の高さを読みました${res.stacked ? `（うち ${res.stacked} か所は上下 2 段の窓の上の窓）` : ""}`);
+	res.notes = [...new Set(res.notes)];
+	return res;
+}
+/**
+* 上に階のある階で、札で読めた窓の上端が階高より上にあるもの（吹抜・天井の高い下屋の高窓）の知らせ。
+* 3D は階の壁を階高で切るので、窓の上が切れて見える。階高や屋根は勝手に変えない
+*/
+function headsAboveStorey(floors) {
+	return floors.slice(0, -1).flatMap((f) => {
+		const n = f.openings.filter((o) => o.kind === "window" && !o.interior && o.heightFrom === "note" && o.sill + o.height > f.height && f.walls.some((w) => w.id === o.wallId && w.exterior)).length;
+		return n ? [`${f.level}階: 高い所の窓 ${n} か所は、上端が階高（${f.height.toLocaleString()}）より上にあり、3D では上が切れて見えます。この部分の屋根が高い設計か、確かめてください`] : [];
+	});
 }
 //#endregion
 //#region src/parser/garageShutter.ts
@@ -44327,13 +44716,36 @@ function judgeFloorAlign(lower, upper, opts = {}) {
 		x: q.x,
 		y: q.y
 	})).filter((q) => !!q.g);
-	const lGrid = gl(lower.texts);
-	const uGrid = gl(upper.texts);
+	const gridOf = (side) => {
+		const own = gl(side.texts);
+		if (globalThis.__NO_GRID_AROUND || !side.around?.length) return own;
+		const all = [...own, ...gl(side.around)];
+		return all.filter((q) => all.every((o) => o.g.name !== q.g.name || Math.abs(o[o.g.axis] - q[q.g.axis]) <= 60));
+	};
+	const lGrid = gridOf(lower);
+	const uGrid = gridOf(upper);
 	const gridNames = {
 		x: /* @__PURE__ */ new Set(),
 		y: /* @__PURE__ */ new Set()
 	};
 	for (const a of lGrid) if (uGrid.some((b) => b.g.name === a.g.name)) gridNames[a.g.axis].add(a.g.name);
+	const gridShift = (() => {
+		if (gridNames.x.size < 3 || gridNames.y.size < 3) return null;
+		const one = (axis) => {
+			const ds = [...gridNames[axis]].map((name) => lGrid.find((q) => q.g.name === name)[axis] - uGrid.find((q) => q.g.name === name)[axis]);
+			const m = ds.reduce((s, v) => s + v, 0) / ds.length;
+			return ds.every((v) => Math.abs(v - m) <= 60) ? m : null;
+		};
+		const x = one("x");
+		const y = one("y");
+		return x == null || y == null ? null : {
+			x,
+			y
+		};
+	})();
+	if (gridShift) {
+		if (Math.hypot(gridShift.x, gridShift.y) > 60) add(gridShift);
+	}
 	const gridlineOk = (d) => {
 		if (gridNames.x.size < 2 || gridNames.y.size < 2) return null;
 		for (const axis of ["x", "y"]) {
@@ -44435,7 +44847,7 @@ function judgeFloorAlign(lower, upper, opts = {}) {
 	for (const c of list) {
 		if (fitTop > .05 && c.fit >= fitTop - .03) c.yes.push("walls");
 		if (overMin != null && c.over != null && c.over <= overMin + 1) c.yes.push("overhang");
-		c.net = c.yes.length - c.no.length;
+		c.net = c.yes.length - c.no.length + (gridShift && c.yes.includes("gridline") ? 2 : 0);
 	}
 	const available = [...new Set(list.flatMap((c) => [...c.yes, ...c.no]))];
 	const current = list.find((c) => !c.d.x && !c.d.y);
@@ -50200,11 +50612,23 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 		freeSwingDoors(outWalls, openings, plan.arcs);
 		panelRunSliding(outWalls, openings, plan.segs);
 	}
+	glazeBalconySlides({
+		level,
+		rooms
+	}, outWalls, openings);
+	const sashTags = applySashTags({
+		level,
+		walls: outWalls,
+		openings,
+		rooms
+	}, [...plan.texts, ...plan.siteTexts]);
+	warnings.push(...sashTags.notes);
+	for (const [i, inf] of winInfo) if (openings[i]?.heightFrom === "note") inf.drawn = true;
 	applyWindowVocabulary(openings, winInfo);
 	for (const [i, inf] of winInfo) if (inf.drawn && openings[i]) markWindowEvidence(openings[i]);
 	if (gapWalls.size) walls.forEach((w, wi) => {
 		if (!gapWalls.has(w)) return;
-		for (const o of openings) if (o.wallId === outWalls[wi].id && o.kind === "window") Object.assign(o, {
+		for (const o of openings) if (o.wallId === outWalls[wi].id && o.kind === "window" && !o.heightFrom) Object.assign(o, {
 			sill: 0,
 			height: 2e3,
 			windowStyle: "hakidashi"
@@ -55144,6 +55568,7 @@ function assembleModel(pages, name, warnings, opts = {}) {
 			return {
 				floor: f,
 				texts: p.texts,
+				around: p.siteTexts,
 				sheet: {
 					page: p.pageIndex,
 					bbox: box,
@@ -55968,7 +56393,12 @@ function uprightPage(p) {
 		if (Math.abs(q - Math.round(q)) < .02) n[(Math.round(q) % 4 + 4) % 4] += s.length;
 	}
 	if (all < 20) return p;
-	const k = [
+	const heads = off$1("UPRIGHT_ELEV") ? [] : p.texts.filter((t) => /^((東|西|南|北)(側|面)(立面図?)?|立面図)$/.test(normalizeText(t.str).replace(/\s/g, "")));
+	const k = (heads.length >= 4 ? [
+		1,
+		2,
+		3
+	].find((i) => heads.filter((t) => Math.abs((t.angle / (Math.PI / 2) % 4 + 4) % 4 - i) < .02).length >= heads.length * .8) : void 0) ?? [
 		1,
 		2,
 		3
@@ -56975,6 +57405,7 @@ function modelFromVectorsOnce(pages, opts, detail) {
 	} catch (e) {
 		warnings.push(`立面図の窓を読めませんでした（${e.message}）`);
 	}
+	warnings.push(...headsAboveStorey(res.floors));
 	const roofHolder = { floors: res.floors };
 	let elevationRoof;
 	try {
@@ -60603,7 +61034,26 @@ function wallTopOf(model, f, opts) {
 	const idx = model.floors.indexOf(f);
 	const next = model.floors[idx + 1];
 	if (next) return next.elevation;
-	return f.elevation + (opts?.topWallHeight ?? 2750);
+	return f.elevation + (opts?.topWallHeight ?? Math.max(2750, readHeadMm(f) + 150));
+}
+/**
+* 図面から読めた窓の上端が、その階の壁の上端より上にあるとき、3D の窓を壁の中（上端から 60mm 下）で止める。
+* 壁の穴は壁の上端で切れるのに、枠とガラスが下屋の屋根を突き抜けていた。モデルの高さは変えない（parser/sashTags の headsAboveStorey が知らせる）
+*/
+function clipHead(o, wallTopMm) {
+	if (o.kind !== "window" || o.heightFrom !== "note" && o.heightFrom !== "elevation" || o.sill + o.height <= wallTopMm) return o;
+	return {
+		...o,
+		height: Math.max(100, wallTopMm - 60 - o.sill)
+	};
+}
+/**
+* 最上階で、図面から読めた外壁の窓の上端の、いちばん高い所（床から）。壁の上端（既定 2,750）がこれに届かないと、
+* 「FL+3,030」のような高窓が屋根に隠れて細い線になる。推定の高さの窓では上げない。切り替え: globalThis.__NO_HEAD_WALL_TOP
+*/
+function readHeadMm(f) {
+	if (globalThis.__NO_HEAD_WALL_TOP) return 0;
+	return Math.max(0, ...f.openings.filter((o) => o.kind === "window" && !o.interior && (o.heightFrom === "note" || o.heightFrom === "elevation") && f.walls.some((w) => w.id === o.wallId && w.exterior)).map((o) => o.sill + o.height));
 }
 function roomAt(f, x, y) {
 	for (const r of f.rooms) if (pointInPolygon({
@@ -61189,10 +61639,10 @@ function buildBuilding(model, opts) {
 		beginGuards(f, spec);
 		for (const w0 of f.walls) {
 			if (stub(w0)) continue;
-			const ops0 = f.openings.filter((o) => o.wallId === w0.id).map((o) => ({
+			const ops0 = f.openings.filter((o) => o.wallId === w0.id).map((o) => clipHead({
 				...o,
 				...effectiveOpening(o, f.ceilingHeight, spec)
-			})).sort((a, b) => a.t0 - b.t0);
+			}, top * 1e3 - f.elevation)).sort((a, b) => a.t0 - b.t0);
 			pieces.push(...splitAtVoid(f, w0, ops0).flatMap((p) => splitAtBalcony(f, p.w, p.ops)).flatMap((p) => splitAtAccentRoom(f, p.w, p.ops)).flatMap((p) => splitWallAtCourt(f, p.w, p.ops)));
 		}
 		const accentSides = accentFacesOf(f, pieces, (opts.accentHints ?? []).filter((h) => h.level === f.level), spec);
@@ -63071,6 +63521,13 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 		buildArcChord(mb, w, A, B, t, bottom, wallTop, kPlus, kMinus, topKey, firstCap, w.joinedB ? null : endKey);
 		return;
 	}
+	const upperOf = /* @__PURE__ */ new Map();
+	ops = ops.filter((o) => {
+		if (!ops.find((q) => q !== o && Math.abs(q.t0 - o.t0) < 1 && Math.abs(q.t1 - o.t1) < 1 && q.sill + q.height <= o.sill + 5)) return true;
+		const base = ops.filter((q) => Math.abs(q.t0 - o.t0) < 1 && Math.abs(q.t1 - o.t1) < 1).sort((p, q) => p.sill - q.sill)[0];
+		upperOf.set(base, [...upperOf.get(base) ?? [], o].sort((p, q) => p.sill - q.sill));
+		return false;
+	});
 	for (let i = 0; i < ops.length; i++) {
 		const o = ops[i];
 		const s0 = Math.max(0, o.t0 * MM$1);
@@ -63080,8 +63537,13 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 		else seg(cursor, s0, bottom, wallTop, i === 0 ? firstCap : null, null);
 		const base = o.kind === "shutter" && f.level === 1 || isGarageServiceDoor(f, w, o) ? GARAGE_FLOOR_Y : fl;
 		const sill = base + o.sill * MM$1;
-		const head = Math.min(wallTop, base + (o.sill + o.height) * MM$1);
+		let head = Math.min(wallTop, base + (o.sill + o.height) * MM$1);
 		if (o.sill > 0) seg(s0, s1, bottom, sill, null, null, true);
+		for (const up of upperOf.get(o) ?? []) {
+			const y = Math.min(wallTop, base + up.sill * MM$1);
+			if (y > head + .005) seg(s0, s1, head, y, null, null, true);
+			head = Math.min(wallTop, base + (up.sill + up.height) * MM$1);
+		}
 		if (head < wallTop - .005) seg(s0, s1, head, wallTop, null, null, true);
 		if (!oldSeams) {
 			const y0 = o.sill > 0 ? Math.max(bottom, sill) : bottom;

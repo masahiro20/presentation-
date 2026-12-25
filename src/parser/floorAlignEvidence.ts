@@ -37,6 +37,8 @@ export interface AlignSide {
   floor: FloorLike;
   /** その階の図面の文字（モデルの座標） */
   texts?: { str: string; x: number; y: number }[];
+  /** 図のまわりの文字（通り芯の記号は寸法線の外に並ぶ。モデルの座標） */
+  around?: { str: string; x: number; y: number }[];
   /** 用紙の上の位置: ページ・用紙の座標での図の範囲・用紙からモデルへの移動量（モデル = 用紙 + shift） */
   sheet?: { page: number; bbox: BBox; shift: Vec2 };
   /** その階の図に描かれた、壁の色でない塗り（上の階の図では、下の階の屋根を塗って示すことがある。モデルの座標） */
@@ -376,10 +378,34 @@ export function judgeFloorAlign(lower: AlignSide, upper: AlignSide, opts: AlignJ
 
   // gridline: 通り芯の記号（X は左右の位置、Y は上下の位置が同じ通り）
   const gl = (t: AlignSide['texts']) => (t ?? []).map((q) => ({ g: gridlineLabel(q.str), x: q.x, y: q.y })).filter((q): q is { g: { axis: 'x' | 'y'; name: string }; x: number; y: number } => !!q.g);
-  const lGrid = gl(lower.texts);
-  const uGrid = gl(upper.texts);
+  // 記号は寸法線の外（建物から数 m）に並ぶので、図のまわりの文字も見る。同じ紙に別の階の図があって同じ名前が離れた 2 か所にあるものは使わない
+  const gridOf = (side: AlignSide) => {
+    const own = gl(side.texts);
+    if ((globalThis as { __NO_GRID_AROUND?: boolean }).__NO_GRID_AROUND || !side.around?.length) return own;
+    const all = [...own, ...gl(side.around)];
+    return all.filter((q) => all.every((o) => o.g.name !== q.g.name || Math.abs(o[o.g.axis] - q[q.g.axis]) <= 60));
+  };
+  const lGrid = gridOf(lower);
+  const uGrid = gridOf(upper);
   const gridNames = { x: new Set<string>(), y: new Set<string>() };
   for (const a of lGrid) if (uGrid.some((b) => b.g.name === a.g.name)) gridNames[a.g.axis].add(a.g.name);
+  // 両方の向きで 3 本以上の通りが、同じ 1 つのずれでそろうとき: 設計者が付けた通りの名前なので、その位置が答え。
+  // 階段・壁の重なりは 910 の格子の別の位置でも合ってしまうので、根拠 3 つ分に数える
+  const gridShift = ((): Vec2 | null => {
+    if (gridNames.x.size < 3 || gridNames.y.size < 3) return null;
+    const one = (axis: 'x' | 'y'): number | null => {
+      const ds = [...gridNames[axis]].map((name) => lGrid.find((q) => q.g.name === name)![axis] - uGrid.find((q) => q.g.name === name)![axis]);
+      const m = ds.reduce((s, v) => s + v, 0) / ds.length;
+      return ds.every((v) => Math.abs(v - m) <= 60) ? m : null;
+    };
+    const x = one('x');
+    const y = one('y');
+    return x == null || y == null ? null : { x, y };
+  })();
+  if (gridShift) {
+    // 今の位置が通りに合っている（読み取りの数 cm の揺れ）なら動かす候補にしない
+    if (Math.hypot(gridShift.x, gridShift.y) > 60) add(gridShift);
+  }
   const gridlineOk = (d: Vec2): boolean | null => {
     // 両方の向きの記号が 2 つずつ以上あるときだけ（寸法の記号などの読み違いを根拠にしない）
     if (gridNames.x.size < 2 || gridNames.y.size < 2) return null;
@@ -474,7 +500,7 @@ export function judgeFloorAlign(lower: AlignSide, upper: AlignSide, opts: AlignJ
   for (const c of list) {
     if (fitTop > 0.05 && c.fit >= fitTop - 0.03) c.yes.push('walls');
     if (overMin != null && c.over != null && c.over <= overMin + 1) c.yes.push('overhang');
-    c.net = c.yes.length - c.no.length;
+    c.net = c.yes.length - c.no.length + (gridShift && c.yes.includes('gridline') ? 2 : 0);
   }
   const available = [...new Set(list.flatMap((c) => [...c.yes, ...c.no]))];
   const current = list.find((c) => !c.d.x && !c.d.y)!;

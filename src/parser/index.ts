@@ -26,6 +26,7 @@ import type { BuildingModel, RoofPatch } from '../core/types';
 import { basementWords, floorName, hasBasement, isBasementLevel, settleBasement } from '../core/basement';
 import { extractPageVectors, type PageVectors, type PdfPageLike } from './pdfExtract';
 import { detectScale, PT_TO_MM, STANDARD } from './scale';
+import { headsAboveStorey } from './sashTags';
 import { byFileName, joinPages, pageScaleRatios, pageWorth, thinPages, uprightPage } from './pageFrame';
 import { floorSheetNotes, roomTextCount } from './floorSheets';
 import { assembleModel, pageToMm, moduleScaleFromWalls, dominantTilt, rotatePageMm, type PageMm } from './assemble';
@@ -546,6 +547,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   } catch (e) {
     warnings.push(`立面図の窓を読めませんでした（${(e as Error).message}）`);
   }
+  warnings.push(...headsAboveStorey(res.floors));
   // 立面図の屋根の線から、屋根の塊ごとの掛け方（片流れの高い側・切妻の棟の向き・寄棟・勾配）。
   // 平面図には屋根の形が無く、これまでは外観テイストの掛け方（最上階）と「上の階に接する側が高い片流れ」（下屋）の推定だった
   const roofHolder: { floors: typeof res.floors; roofPatches?: RoofPatch[] } = { floors: res.floors };

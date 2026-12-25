@@ -18,8 +18,10 @@ import { findRoomPiece } from './roomPieces';
 import { addFramedPanes, findFramedPanes } from './framedPanes';
 import { splitWallsByExposure } from './exposureSplit';
 import { bandsAtMarks } from './markBands';
+import { areDiagonalsOf, crossInWalls, innerCross, dashDiagonals } from './dashDiagonals';
+import { loosePenalty, markCut, wallRunBeyond } from './splitChoice';
 import { futurePartitions } from './futurePartition';
-import { detectPassMarks, markedSpan, marksCrossing, soleMarkAt } from './passMarks';
+import { detectPassMarks, markedSpan, marksCrossing, soleMarkAt, type PassMark } from './passMarks';
 import { restBeyondClosetFront } from './closetFront';
 import { longestSpan, sillBandSpan } from './sillBand';
 import { cellsOutsideRails, type Rail } from './voidRails';
@@ -61,6 +63,8 @@ import { detectSite, translateSite, nearestSide, SIDES, keepOwnSiteMarks } from 
 import { joinShortLegStairs } from './shortLegStair';
 import { dropItemClashes } from './itemClash';
 import { hallJoinSpans } from './hallJoin';
+import { findPostGlass } from './postGlass';
+import { openGarageFronts } from './openGarage';
 import { detectSymbols, dashedOutlines, dashedCarSymbols, symbolsToItems, detectNotes } from './symbols';
 import { findLoops, memoHintKind, readContextItems } from './context';
 import { readBasins, readDetailToilets, readWasherWords } from './basinSymbols';
@@ -749,6 +753,7 @@ export function cleanRoomName(raw: string): string | null {
   if (!(globalThis as { __NO_NAME_BRACKET?: boolean }).__NO_NAME_BRACKET) s0 = s0.replace(/(.{2,})[【〔［].*$/, '$1').trim();
   if (!s0) return null;
   const n = normalizeText(s0);
+  if (isProductNote(raw, n)) return null;
   // 説明文: 長い、または助詞・動詞の語尾を含む
   // （「階段下１ｍくらいの収納」のような引き出し線の注記が室名になり、洋室が 2 つに割れていた: 田中様）
   const sentence = /(から|まで|ため|する|して|できる|ように|ません|ます|です|だけ|の空|を|が見|に使|予定|検討|想定|可能|くらい|ぐらい|ほどの|程度|あたり|^ここ|^この|近くに|つなが|飾る|欲しい|ほしい|希望|として|活用|^上は|^下は|ちゃん)/.test(n);
@@ -766,6 +771,20 @@ export function cleanRoomName(raw: string): string | null {
     if (/^[A-Z]{2,3}$/.test(n) && classifyRoomName(n) == null && !isSpecialRoomName(n)) return null;
   }
   return s0;
+}
+
+/**
+ * 引き出し線で書いた、仕上げ・建具・設備の品名（「トイレ用フロア（…/大建）」「システムキッチン（タカラ）」「壁面収納（Dinos）」「収納（W2,700/…）」）。
+ * 室名の辞書の言葉を含むので部屋の名前として読まれ、トイレ・LDK が品名の所で 2 つに割れていた（実施図。チケット 62）。
+ * 切り替え: globalThis.__NO_PRODUCT_NAME
+ */
+export function isProductNote(raw: string, name: string): boolean {
+  if ((globalThis as { __NO_PRODUCT_NAME?: boolean }).__NO_PRODUCT_NAME) return false;
+  if (/用(フロア|床材?|手摺)|^システム(キッチン|バス|収納)|^壁面収納|^スリッパ収納|水栓(柱|金具)?$|^壁開口|^ニッチ|合板|カーペット|下地|モルタル|膳板|タオル(掛|リング|バー)|(ステンレス|外)流し$|シェード$|ブラケット$|コントロール$|センサー|ヒートポンプ|エコキュート|コンディショナー?$|シンボルツリー|屋根線|位置確認|図参照$|^(テラス|雨|網|格子|親子|すべり|辷り)戸$/.test(name)) return true;
+  // 括弧の中が、品番・大きさ・メーカー（英字の名前、「/」で区切った物）
+  const m = raw.normalize('NFKC').match(/[(]([^)]*)[)]?\s*$/);
+  if (!m || /帖|畳|㎡|m2|CH|FL|坪/i.test(m[1])) return false;
+  return /[WDHLt]\s?=?\s?\d{2}|^[A-Za-z]{4,}$|.\/[^\d]/.test(m[1]);
 }
 
 /** 室名らしい短い語（説明文・寸法・記号は除く） */
@@ -792,9 +811,11 @@ export function looksLikeRoomName(raw: string): boolean {
  */
 /** 吹抜の範囲。byText = ×印が無く、「吹抜」の文字のまわりの線・壁から決めた範囲 */
 export type VoidRect = BBox & { byText?: boolean };
-export function voidRectangles(plan: { segs: Seg[]; texts: MmText[]; walls?: { a: Vec2; b: Vec2 }[] }, level?: number): VoidRect[] {
+export function voidRectangles(plan: { traced?: boolean; segs: Seg[]; texts: MmText[]; walls?: { a: Vec2; b: Vec2 }[] }, level?: number): VoidRect[] {
   const voidTexts = plan.texts.filter((t) => /吹抜|吹き抜け|VOID/i.test(t.str));
-  if (!voidTexts.length) return [];
+  // 画像の図面は、×印に重なった「吹抜」の字が読めないことが多い: 2 階以上の 3㎡ 以上の×印は、字が無くても吹抜とみる。切り替え: globalThis.__NO_SCAN_VOID
+  const byShape = !!plan.traced && level != null && level >= 2 && !(globalThis as { __NO_SCAN_VOID?: boolean }).__NO_SCAN_VOID;
+  if (!voidTexts.length && !byShape) return [];
   // 斜めの線（文字の部分などで途切れたものは、同じ直線上でつなぐ）
   const raw = plan.segs.filter((sg) => {
     const L = Math.hypot(sg.b.x - sg.a.x, sg.b.y - sg.a.y);
@@ -832,13 +853,26 @@ export function voidRectangles(plan: { segs: Seg[]; texts: MmText[]; walls?: { a
     for (const [a, b, j] of ivs) if (a >= lo - 1 && b <= hi + 1) used[j] = 1;
     if (hi - lo >= 1500) diag.push({ a: { x: S.a.x + u.x * lo, y: S.a.y + u.y * lo }, b: { x: S.a.x + u.x * hi, y: S.a.y + u.y * hi } });
   }
+  // 短い破線だけの×印（dashDiagonals.ts）
+  const solid = diag.length;
+  diag.push(...dashDiagonals(raw.filter((_, j) => !used[j])));
   const out: VoidRect[] = [];
+  // 階段の回り込みの内側だけの小さな×印（1 本は角から角、もう 1 本は階段の上まで延びた大きな×印の一部）。切り替え: globalThis.__NO_VOID_INNER
+  if (!(globalThis as { __NO_VOID_INNER?: boolean }).__NO_VOID_INNER)
+    for (const A of diag)
+      for (const B of diag) {
+        if (A === B) continue;
+        const bb = innerCross(A, B);
+        if (bb && voidTexts.some((t) => !/上部/.test(t.str) && t.x > bb.minX && t.x < bb.maxX && t.y > bb.minY && t.y < bb.maxY)) out.push(bb);
+      }
   for (let i = 0; i < diag.length; i++) {
     for (let j = i + 1; j < diag.length; j++) {
       const A = diag[i];
       const B = diag[j];
       const pts = [A.a, A.b, B.a, B.b];
-      const bb = bboxOf(pts);
+      // 線の端が欠けたり延びたりしていても、交点のまわりの 4 枚の壁の対角線に当たるなら、壁で囲まれた範囲
+      const walled = byShape ? crossInWalls(A, B, plan.walls ?? []) : null;
+      const bb = walled ?? bboxOf(pts);
       if (bb.maxX - bb.minX < 1200 || bb.maxY - bb.minY < 1200) continue;
       // 4点がそれぞれ長方形の角にある（＝2本の対角線）
       const tol = 200;
@@ -849,7 +883,7 @@ export function voidRectangles(plan: { segs: Seg[]; texts: MmText[]; walls?: { a
         { x: bb.minX, y: bb.maxY },
       ];
       // 4つの角のうち3つ以上に対角線の端がある（片方の線が家具・階段で途切れていても可）
-      if (corners.filter((c) => pts.some((q) => Math.abs(q.x - c.x) < tol && Math.abs(q.y - c.y) < tol)).length < 3) continue;
+      if (!walled && !areDiagonalsOf(A, B, bb) && corners.filter((c) => pts.some((q) => Math.abs(q.x - c.x) < tol && Math.abs(q.y - c.y) < tol)).length < 3) continue;
       // 2本は交差している
       const cr = (p0: Vec2, p1: Vec2, q0: Vec2, q1: Vec2) => {
         const d = (p1.x - p0.x) * (q1.y - q0.y) - (p1.y - p0.y) * (q1.x - q0.x);
@@ -859,7 +893,8 @@ export function voidRectangles(plan: { segs: Seg[]; texts: MmText[]; walls?: { a
         return t > 0.05 && t < 0.95 && v > 0.05 && v < 0.95;
       };
       if (!cr(A.a, A.b, B.a, B.b)) continue;
-      if (!voidTexts.some((t) => t.x > bb.minX && t.x < bb.maxX && t.y > bb.minY && t.y < bb.maxY)) continue;
+      const inside = (t: Vec2) => t.x > bb.minX && t.x < bb.maxX && t.y > bb.minY && t.y < bb.maxY;
+      if (!voidTexts.some((t) => inside(t) && !(j >= solid && /上部/.test(t.str))) && !(byShape && (bb.maxX - bb.minX) * (bb.maxY - bb.minY) >= 3e6 && !plan.texts.some((t) => inside(t) && /天井|点検|収納/.test(t.str)))) continue;
       if (out.some((o) => Math.abs(o.minX - bb.minX) < 200 && Math.abs(o.minY - bb.minY) < 200)) continue;
       out.push(bb);
     }
@@ -937,11 +972,14 @@ function lineCells(grid: Grid, a: Vec2, b: Vec2): number[] {
  * 室名が2つ以上入った区画を、壁から壁へ渡る線（収納の戸・間仕切り・出入口の線）で分ける。
  * 線で区切ると室名が別々になる場合だけ採用するので、カウンターなどで部屋を誤って割ることはない。
  */
-function splitMergedRegions(grid: Grid, plan: PlanData): boolean {
+function splitMergedRegions(grid: Grid, plan: PlanData, marks: readonly PassMark[] = [], doors: { a: Vec2; b: Vec2 }[] = []): boolean {
   const names = plan.texts
     .map((t) => ({ t, nm: cleanRoomName(t.str) }))
     .filter((o) => o.nm && classifyRoomName(o.nm) != null)
     .map((o) => ({ x: o.t.x, y: o.t.y, nm: o.nm!, type: classifyRoomName(o.nm!)!, tatami: undefined as number | undefined }));
+  // 洗濯機の置き場の札「洗」は、ほかに水まわりの室名があれば室名ではない（ランドリーが札の所で 2 つに割れていた）。切り替え: __NO_PRODUCT_NAME
+  if (!(globalThis as { __NO_PRODUCT_NAME?: boolean }).__NO_PRODUCT_NAME && names.some((n) => n.type === 'washroom' && n.nm !== '洗'))
+    for (let i = names.length - 1; i >= 0; i--) if (names[i].nm === '洗') names.splice(i, 1);
   if (names.length < 2) return false;
   const partitions = futurePartitions(plan.segs);
   // 候補の線ごとの塗り広げ（regionCut.ts）。同じ配列を使い回す
@@ -1009,7 +1047,13 @@ function splitMergedRegions(grid: Grid, plan: PlanData): boolean {
       });
       // 区切りの候補: 図面の線（戸・間仕切り）と、壁の端からその壁の向きに延ばして 2m 以内で別の壁に当たる線
       // （戸の開口・壁の端にある出入口。収納の折れ戸や、壁の端と直角の壁の間の出入口がこれで閉じる）
-      const candCells: { cells: number[]; L: number; maxPiece: number }[] = cands.map((sg) => ({ cells: lineCells(grid, sg.a, sg.b), L: Math.hypot(sg.b.x - sg.a.x, sg.b.y - sg.a.y), maxPiece: Math.hypot(sg.b.x - sg.a.x, sg.b.y - sg.a.y) }));
+      // pen = 部屋の境らしくない線（壁の続きでも框でもない）を後回しにする長さ（splitChoice.ts）
+      const candCells: { cells: number[]; L: number; maxPiece: number; pen: number }[] = cands.map((sg) => ({
+        cells: lineCells(grid, sg.a, sg.b),
+        L: Math.hypot(sg.b.x - sg.a.x, sg.b.y - sg.a.y),
+        maxPiece: Math.hypot(sg.b.x - sg.a.x, sg.b.y - sg.a.y),
+        pen: 0,
+      }));
       // 将来の間仕切り（壁の厚みの 2 本の破線。futurePartition.ts）: 個室どうしの間なら、2m より長くても区切りに使う
       const future = new Set<number[]>();
       for (const f of partitions) {
@@ -1032,7 +1076,19 @@ function splitMergedRegions(grid: Grid, plan: PlanData): boolean {
         if (!a || !b) continue;
         const cells = lineCells(grid, a, b);
         future.add(cells);
-        candCells.push({ cells, L, maxPiece: L });
+        candCells.push({ cells, L, maxPiece: L, pen: 0 });
+      }
+      // 通り口の印が横切る所（戸の線が読めていなくても、人が通る建具がある = 部屋の境）
+      const byMark = new Map<number[], { a: Vec2; b: Vec2 }>();
+      for (const m of marks) {
+        const c = markCut(m, (q) => { const [x, y] = grid.cellOf(q); return grid.get(x, y) === WALL; }, grid.res);
+        if (!c) continue;
+        const [mx, my] = grid.cellOf({ x: (m.a.x + m.b.x) / 2, y: (m.a.y + m.b.y) / 2 });
+        if (grid.get(mx, my) == null || labels[my * grid.w + mx] !== l) continue;
+        const cells = lineCells(grid, c.a, c.b);
+        const L = Math.hypot(c.b.x - c.a.x, c.b.y - c.a.y);
+        byMark.set(cells, c);
+        candCells.push({ cells, L, maxPiece: L, pen: -L / 2 });
       }
       /** 壁の端から延ばした線（同じ行・列ごとに集め、壁をはさんで一直線に並ぶものはまとめて 1 本の仮想の間仕切りにする） */
       const extended: { cells: number[]; L: number; axis: 'h' | 'v'; line: number; from: number; to: number }[] = [];
@@ -1083,7 +1139,8 @@ function splitMergedRegions(grid: Grid, plan: PlanData): boolean {
                 if (cx < 0 || cy < 0 || cx >= grid.w || cy >= grid.h) break;
               }
               if (hit && cells.length >= 2) {
-                candCells.push({ cells, L: cells.length * grid.res, maxPiece: cells.length * grid.res });
+                const pen = loosePenalty(wallRunBeyond((p, q) => grid.get(p, q) === WALL, [x, y], [cx, cy], [dx, dy], grid.res));
+                candCells.push({ cells, L: cells.length * grid.res, maxPiece: cells.length * grid.res, pen });
                 const axis = dx ? 'h' : 'v';
                 const ts = cells.map((c) => (axis === 'h' ? c % grid.w : Math.floor(c / grid.w)));
                 extended.push({ cells, L: cells.length * grid.res, axis, line: axis === 'h' ? ny : nx, from: Math.min(...ts), to: Math.max(...ts) });
@@ -1106,7 +1163,7 @@ function splitMergedRegions(grid: Grid, plan: PlanData): boolean {
           const flush = () => {
             if (run.length >= 2) {
               const cells = [...new Set(run.flatMap((r) => r.cells))];
-              candCells.push({ cells, L: cells.length * grid.res, maxPiece: Math.max(...run.map((r) => r.L)) });
+              candCells.push({ cells, L: cells.length * grid.res, maxPiece: Math.max(...run.map((r) => r.L)), pen: 0 });
             }
           };
           for (let i = 1; i < list.length; i++) {
@@ -1148,7 +1205,7 @@ function splitMergedRegions(grid: Grid, plan: PlanData): boolean {
           } else if (cd.L > 2000 && !strict && !(future.has(cd.cells) && isPrivate(A.type) && isPrivate(B.type))) continue;
           const cells = cd.cells;
           // 帖数の照合は点を足すだけなので、線の長さだけでもう今の候補に負けている線は、塗り広げるまでもない
-          const base = combo ? Math.round(cd.L / 300) * 300 * 10 : cd.L;
+          const base = combo ? Math.round(cd.L / 300) * 300 * 10 : cd.L + cd.pen;
           if (best && base >= best.score && !regionCutOff()) continue;
           // A から塗り広げて B に届くなら、この線では分かれていない（線が室名の上に乗るときも使わない）
           const count = cut.sideOf(cells);
@@ -1179,6 +1236,10 @@ function splitMergedRegions(grid: Grid, plan: PlanData): boolean {
         if (best) break;
       }
       if (best) {
+        const cs = best.cells;
+        (globalThis as { __splitTrace?: string[] }).__splitTrace?.push(`${distinct.map((n) => n.nm).join('/')} : ${Math.round(best.score)} ${JSON.stringify([cs[0], cs[cs.length - 1]].map((c) => grid.centerOf(c % grid.w, (c / grid.w) | 0)).map((q) => [Math.round(q.x), Math.round(q.y)]))}`);
+        const door = byMark.get(best.cells);
+        if (door) doors.push(door);
         for (const i of best.cells) grid.data[i] = WALL;
         any = true;
         changed = true;
@@ -1825,6 +1886,31 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     const added = addFramedPanes(walls, findFramedPanes(plan.segs));
     if (added.length) (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F 枠つきのガラス: ${added.map((q) => `${Math.round(q.a.x)},${Math.round(q.a.y)}-${Math.round(q.b.x)},${Math.round(q.b.y)}${q.newWall ? '（壁ごと）' : ''}`).join(' / ')}`);
   }
+  // 独立した柱の間のガラス壁（中庭まわり。postGlass.ts）
+  if (!plan.scan && !plan.loose)
+    findPostGlass(plan.segs, plan.wallPolys, walls).forEach((r, i) => {
+      const L = Math.hypot(r.b.x - r.a.x, r.b.y - r.a.y);
+      const u = { x: (r.b.x - r.a.x) / L, y: (r.b.y - r.a.y) / L };
+      const n = { x: -u.y, y: u.x };
+      const t = r.a.x * u.x + r.a.y * u.y;
+      const o = r.a.x * n.x + r.a.y * n.y;
+      const g = -(9200 + i);
+      const [t0, t1] = [t - r.e0, t + L + r.e1];
+      walls.push({ a: { x: u.x * t0 + n.x * o, y: u.y * t0 + n.y * o }, b: { x: u.x * t1 + n.x * o, y: u.y * t1 + n.y * o }, u, n, d: r.d, t0, t1, o, g, openings: [{ g, o, d: r.d, t0: t + 20, t1: t + L - 20, kind: 'window', confidence: 0.75 }], joinedA: true, joinedB: true });
+      (globalThis as { __glassTrace?: string[] }).__glassTrace?.push(`L${level} 柱の間のガラス ${Math.round(r.a.x)},${Math.round(r.a.y)}-${Math.round(r.b.x)},${Math.round(r.b.y)}`);
+    });
+  // 前面が開いた車庫の間口（openGarage.ts）
+  if (!plan.scan && !plan.loose)
+    openGarageFronts(plan.texts.filter((t) => { const nm = cleanRoomName(t.str); return nm != null && classifyRoomName(nm) === 'garage'; }), plan.segs, walls).forEach(({ a, b, d }, i) => {
+      const L = Math.hypot(b.x - a.x, b.y - a.y);
+      const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+      const n = { x: -u.y, y: u.x };
+      const t0 = a.x * u.x + a.y * u.y;
+      const o = a.x * n.x + a.y * n.y;
+      const g = -(9300 + i);
+      walls.push({ a, b, u, n, d, t0, t1: t0 + L, o, g, openings: [{ g, o, d, t0: t0 + d / 2, t1: t0 + L - d / 2, kind: 'open', confidence: 0.6 }], joinedA: true, joinedB: true });
+      (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F 前面が開いた車庫の間口 ${Math.round(L)}`);
+    });
   // 収納の前いっぱいの折れ戸（壁の切れ目が無く、戸も間仕切りも読めていなかった。doorLeaves.ts）
   if (!plan.scan && !plan.loose)
     foldFronts(plan.segs, walls).forEach(({ a, b }, i) => {
@@ -2074,6 +2160,10 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   // 地下の車庫が塗りだけで描かれている（出入口の辺に壁の線が無い）: 室名「車庫」の入った塗りの輪郭で、内外の判定だけ塞ぐ
   for (const poly of garageFillsOf(plan, level)) for (let i = 0; i < poly.length; i++) grid.fillThickSegment(poly[i], poly[(i + 1) % poly.length], 60, GAP);
   drawBarriers();
+  // 同じ直線上の壁の間のわずかな切れ目（戸の枠・柱 1 本ぶん）は、壁の続き。上の「内外の判定用」の塗りで通れるままになり、
+  // 戸の脇の 5cm のすき間から寝室・子供室・ホールが 1 つの部屋につながっていた。切り替え: globalThis.__NO_JAMB_GAP
+  const JAMB_GAP = 250;
+  if (!(globalThis as { __NO_JAMB_GAP?: boolean }).__NO_JAMB_GAP) for (const c of collinearGaps(walls, JAMB_GAP)) grid.fillThickSegment(c.a, c.b, Math.min(c.d, 60), WALL);
   grid.floodOutside();
   /** 内外判定のために塞いだ切れ目（ポーチなど、屋外に開いた区画の判定に使う） */
   const gapMask = new Uint8Array(grid.data.length);
@@ -2127,7 +2217,21 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   }
   if ((globalThis as any).__DBG_STAGE === 1) (globalThis as any).__DBG_GRID?.(grid, plan, level, grid.labelComponents().labels);
   // 1つの区画に別々の部屋の室名が入っている場合は、戸・間仕切りの線で分け直す
-  splitMergedRegions(grid, plan);
+  {
+    const doors: { a: Vec2; b: Vec2 }[] = [];
+    splitMergedRegions(grid, plan, usesMarks ? passMarks : [], doors);
+    // 印で分けた所には戸を付ける（印は人が通る建具に付く）
+    doors.forEach(({ a, b }, i) => {
+      const L = Math.hypot(b.x - a.x, b.y - a.y);
+      const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+      const n = { x: -u.y, y: u.x };
+      const t0 = a.x * u.x + a.y * u.y;
+      const o = a.x * n.x + a.y * n.y;
+      const g = -(9500 + i);
+      walls.push({ a, b, u, n, d: 100, t0, t1: t0 + L, o, g, openings: [{ g, o, d: 100, t0: t0 + 30, t1: t0 + L - 30, kind: 'window', confidence: 0.8 }], joinedA: true, joinedB: true });
+      (globalThis as { __markTrace?: string[] }).__markTrace?.push(`L${level} 印で分けた戸 ${Math.round(L)}`);
+    });
+  }
   if ((globalThis as any).__DBG_STAGE === 2) (globalThis as any).__DBG_GRID?.(grid, plan, level, grid.labelComponents().labels);
   // 色塗りの線で割れて名前の無い断片になった所は、その線を外して隣の部屋に戻す
   // 室名の書かれていない図面（電灯図・設備図）では、名前の無いことは断片の証拠にならないので、区画をそのまま残す（__NO_KEEP_UNNAMED で元の動き）
@@ -2569,6 +2673,38 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     }
     const onlyHall = (l: number) => { const q = typesOf.get(l); return !!q && q.size === 1 && q.has('hall'); };
     const spans = hallJoinSpans(walls, labAt, onlyHall, (l) => !typesOf.has(l) && !hallBeyondStep.has(l), plan.segs, res);
+    // 袖壁で少しくびれているだけの 1 部屋（ウォークインの真ん中の袖壁など）: 建具の線の無い切れ目の先の、室名の無い床を足すと、
+    // 図面に書いた広さ（帖・㎡）に合うなら、ひと続き。切り替え: globalThis.__NO_AREA_SPAN_JOIN
+    if (!(globalThis as { __NO_AREA_SPAN_JOIN?: boolean }).__NO_AREA_SPAN_JOIN) {
+      const want = new Map<number, number[]>();
+      for (const t of plan.texts) {
+        const ar = parseAreaLabel(t.str);
+        const m2 = ar?.m2 ?? (ar?.tatami ? ar.tatami * 1.62 : 0);
+        const l = m2 ? labelNear(grid, labels, t) : 0;
+        if (l) (want.get(l) ?? want.set(l, []).get(l)!).push(m2);
+      }
+      // 室名の字と広さの字が、袖壁の線をはさんだ別々の区画に入っている（同じ書き込みの上下の行）: 広さは室名の区画のもの
+      const nameAt = plan.texts.filter((t) => { const nm = cleanRoomName(t.str); return parseAreaLabel(t.str) == null && nm != null && classifyRoomName(nm) != null; }).map((t) => ({ t, l: labelNear(grid, labels, t) }));
+      const moved = new Set<number>();
+      for (const t of plan.texts) {
+        const l = parseAreaLabel(t.str) ? labelNear(grid, labels, t) : 0;
+        if (!l || nameAt.some((q) => q.l === l) || want.get(l)?.length !== 1) continue;
+        const own = nameAt.filter((q) => q.l && Math.abs(q.t.x - t.x) < 60 && t.y - q.t.y > 0 && t.y - q.t.y < 400);
+        if (own.length !== 1 || want.has(own[0].l)) continue;
+        want.set(own[0].l, want.get(l)!);
+        want.delete(l);
+        moved.add(l);
+      }
+      const m2Of = (l: number) => ((sizes[l] ?? 0) * res * res) / 1e6 / 0.93; // 升の面積は壁の厚みぶん小さい
+      const short = (l: number) => want.get(l)?.length === 1 && m2Of(l) < want.get(l)![0] * 0.85 && !onlyHall(l);
+      const named = new Set(plan.texts.filter((t) => { const nm = cleanRoomName(t.str); return parseAreaLabel(t.str) != null || (nm != null && (classifyRoomName(nm) != null || looksLikeRoomName(nm))); }).map((t) => labelNear(grid, labels, t)));
+      for (const l of moved) named.delete(l);
+      for (const sp of hallJoinSpans(walls, labAt, short, (l) => !named.has(l), plan.segs, res))
+        if (Math.abs(m2Of(sp.from) + m2Of(sp.to) + ((sp.t1 - sp.t0) * sp.wall.d) / 1e6 - want.get(sp.to)![0]) < want.get(sp.to)![0] * 0.1) {
+          spans.push(sp);
+          (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F 図面の広さに合うよう続きの床をつないだ ${want.get(sp.to)![0].toFixed(1)}㎡`);
+        }
+    }
     const to = new Map<number, number>();
     for (const sp of spans) {
       if (to.has(sp.from) && to.get(sp.from) !== sp.to) continue;
@@ -2647,8 +2783,18 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       if (type) a.names.push({ str: nm!, type, size: t.size, x: t.x, y: t.y });
       else if (nm && !area && !st && looksLikeRoomName(nm)) a.others.push({ str: nm, size: t.size, x: t.x, y: t.y });
     }
+    // 室名は無いが、「※中庭の照明…」のような中庭のことを書いた注記が中にある区画は、中庭（屋根の無い庭が「室」になっていた）。切り替え: globalThis.__NO_COURT_NOTE
+    if (!(globalThis as { __NO_COURT_NOTE?: boolean }).__NO_COURT_NOTE)
+      for (const t of plan.texts) {
+        const n = normalizeText(t.str);
+        if (!/^[※＊*].*(中庭|坪庭)/.test(n) || /へ$/.test(n)) continue;
+        const l = labelAt({ x: t.x, y: t.y });
+        const a = l && (!only || only.has(l)) ? acc.get(l) : undefined;
+        if (a && !a.names.length && !a.others.length) a.names.push({ str: '中庭', type: 'balcony', size: t.size, x: t.x, y: t.y });
+      }
     // 帖数は、室名に最も近い表記を採用（1つの領域に複数の部屋が入った場合）
     for (const a of acc.values()) {
+      if (a.names.length > 1 && a.names.some((n) => n.str !== '洗') && !(globalThis as { __NO_PRODUCT_NAME?: boolean }).__NO_PRODUCT_NAME) a.names = a.names.filter((n) => n.str !== '洗');
       if (!a.areas.length || (only && !only.has(a.id))) continue;
       const ref = mainName(a.names) ?? a.others[0];
       const near = ref ? a.areas.slice().sort((p, q) => Math.hypot(p.x - ref.x, p.y - ref.y) - Math.hypot(q.x - ref.x, q.y - ref.y))[0] : a.areas[0];
@@ -2935,7 +3081,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       if (r) marked.set(r, { vr, own: /吹抜|吹き抜け/.test(r.name) });
     }
     for (const [r, { vr, own }] of marked) {
-      r.name = '吹抜';
+      // 図面に書いてあるとおりの名前（「吹抜け」「吹き抜け」）を残す
+      r.name = (own && r.name.split('・').find((n) => /^(吹抜け?|吹き抜け)$/.test(n))) || '吹抜';
       r.type = 'void';
       // 文字が自分の中にあるなら、ほかの「吹抜」は別の吹抜（階段の上の小さな吹抜など。大崎様邸 2 階: 床面積に数えていた）。
       // 文字が無いときだけ、×印に接する隣の区画に入った「吹抜」の文字を外す
@@ -5757,7 +5904,10 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   }
   // 設備の点数の読み（部屋の名前・置かれ方・大きさ・形・文字の合計。描き方に頼らない）。parser/fixtureRead.ts
   if (!plan.scan && !plan.loose) {
-    const fx = readFixtures(plan.segs, plan.arcs, rooms, plan.texts, mergedItems, level, inStair, !!plan.traced);
+    const fx = readFixtures(plan.segs, plan.arcs, rooms, plan.texts, mergedItems, level, inStair, !!plan.traced, (str) => {
+      const nm = cleanRoomName(str);
+      return nm != null && (classifyRoomName(nm) != null || looksLikeRoomName(nm));
+    });
     mergedItems = fx.items;
     notes.push(...fx.notes);
     for (const n of fx.notes) warnings.push(`${level}階 ${n.text}`);

@@ -115,7 +115,73 @@ function mergeVertical(texts: RawText[]): RawText[] {
   return out;
 }
 
+/** 2 行に分けて書いた室名の 1 行目（それだけでは部屋の一部の言葉）と 2 行目 */
+const NAME_HEAD = /^(ファミリー|ウォークイン|ウォーク・?スルー|ウォークスルー|シューズ(イン)?|階段下|床下|土間|玄関|脱衣|洗面|洗濯|ランドリー|リネン|パウダー|サニタリー|ユーティリティー?|プレイ|フリー|ワーク|スタディー?|ホビー|インナー|ルーフ|サービス|サン|ゲスト|マルチ|小屋裏|屋根裏|家事|書庫|パントリー)・?$/;
+const NAME_TAIL = /^(クローゼット|クロゼット|クローク|クロ[ーｰ]?ク|収納庫?|ルーム|スペース|コーナー|バルコニー|テラス|室|所|ポーチ|ホール|ランドリー(ルーム)?|倉庫|脱衣(室|所)|洗面(室|所)?)[0-9①-⑳]?$/;
+
+/**
+ * 2 行に分けて書いた室名（「ファミリー／クローゼット」「階段下／収納」）を 1 つの語にする。
+ * 前は行ごとに別の室名として読み、「クローゼット」だけの部屋・「階段下」と「収納」の 2 部屋になっていた（チケット 62）。
+ * 1 行目が単独では室名にならない言葉か、2 行目と合わせて 1 つの室名になる組だけ。切り替え: globalThis.__NO_TWO_LINE_NAME
+ */
+export function mergeTwoLineNames(texts: RawText[]): RawText[] {
+  if ((globalThis as { __NO_TWO_LINE_NAME?: boolean }).__NO_TWO_LINE_NAME) return texts;
+  const word = (t: RawText) => t.str.normalize('NFKC').replace(/\s+/g, '').replace(/([ァ-ヺ])[-－‐―−]/g, '$1ー');
+  const heads: number[] = [];
+  const tails: number[] = [];
+  texts.forEach((t, i) => {
+    const w = word(t);
+    if (NAME_HEAD.test(w)) heads.push(i);
+    if (NAME_TAIL.test(w)) tails.push(i);
+  });
+  if (!heads.length || !tails.length) return texts;
+  const drop = new Set<number>();
+  const out = texts.slice();
+  for (const i of heads) {
+    if (drop.has(i)) continue;
+    const h = texts[i];
+    const ux = Math.cos(h.angle);
+    const uy = Math.sin(h.angle);
+    let best = -1;
+    let bd = Infinity;
+    for (const j of tails) {
+      if (j === i || drop.has(j)) continue;
+      const t = texts[j];
+      const r = t.size / h.size;
+      if (r < 0.85 || r > 1.18 || !sameDir(h, t)) continue;
+      const along = (t.cx - h.cx) * ux + (t.cy - h.cy) * uy;
+      const down = -(t.cx - h.cx) * uy + (t.cy - h.cy) * ux;
+      if (down < h.size * 0.8 || down > h.size * 1.8 || down >= bd) continue;
+      // 中央・左・右のどれかがそろっている
+      const dl = Math.abs(along - t.width / 2 + h.width / 2);
+      const dr = Math.abs(along + t.width / 2 - h.width / 2);
+      if (Math.min(Math.abs(along), dl, dr) > h.size * 0.7) continue;
+      bd = down;
+      best = j;
+    }
+    if (best < 0) continue;
+    const t = texts[best];
+    drop.add(best);
+    out[i] = { ...h, str: h.str.trim().replace(/・$/, '') + t.str.trim(), cx: (h.cx + t.cx) / 2, cy: (h.cy + t.cy) / 2, width: Math.max(h.width, t.width) };
+  }
+  return drop.size ? out.filter((_, i) => !drop.has(i)) : texts;
+}
+
+/**
+ * 太字に見せるため、同じ文字を少しずつずらして何度も重ねて描いた物（1 つの室名が 7 つ）を 1 つにする。切り替え: globalThis.__NO_TEXT_DEDUPE
+ */
+export function dropOverprint(texts: RawText[]): RawText[] {
+  if ((globalThis as { __NO_TEXT_DEDUPE?: boolean }).__NO_TEXT_DEDUPE) return texts;
+  const by = new Map<string, RawText[]>();
+  return texts.filter((t) => {
+    const list = by.get(t.str) ?? by.set(t.str, []).get(t.str)!;
+    if (list.some((q) => sameDir(q, t) && Math.abs(q.size - t.size) < t.size * 0.1 && Math.hypot(q.cx - t.cx, q.cy - t.cy) < t.size * 0.2)) return false;
+    list.push(t);
+    return true;
+  });
+}
+
 export function mergeTextFragments(texts: RawText[]): RawText[] {
   if (texts.length < 2 || texts.length > 20000) return texts;
-  return mergeVertical(mergeRuns(texts));
+  return mergeTwoLineNames(dropOverprint(mergeVertical(mergeRuns(texts))));
 }

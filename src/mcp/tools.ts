@@ -20,8 +20,9 @@ import { repairLeftOf, repairsOf } from '../core/repairLog';
 import { areaMismatchLines, areaSourceLabel, floorAreaSummary } from '../core/floorArea';
 import { floorPlanSvg } from '../drawings/plan';
 import { modelToDxf } from '../drawings/dxf';
-import { takeoff, AREA_FIELDS } from '../estimate/areas';
+import { takeoff, areaFieldsFor } from '../estimate/areas';
 import { computeEstimate, newChoice } from '../estimate/calc';
+import { estimateNotes, suggestOptions } from '../estimate/suggest';
 import type { Grade } from '../estimate/catalog';
 import { FINISH_CATEGORIES } from '../coordinate/catalog';
 import { DEFAULT_DESIGN, exteriorById } from '../styles/presets';
@@ -353,9 +354,12 @@ export const TOOLS: ToolDef[] = [
       const ext = exteriorById(DEFAULT_DESIGN.exteriorId);
       const roofType = typeof args.roof_type === 'string' && ['gable', 'hip', 'shed', 'flat'].includes(args.roof_type) ? (args.roof_type as 'gable' | 'hip' | 'shed' | 'flat') : ext.roof.type;
       const areas = takeoff(model, { grade, eavesMm: num(args.eaves_mm) ?? ext.roof.eaves, pitch: num(args.pitch) ?? ext.roof.pitch, roofType, solido: ext.accent ? ext.accentRule : 'none' });
-      const est = computeEstimate(areas, newChoice(grade, areas));
-      const quantities: Record<string, { label: string; value: number; unit: string }> = {};
-      for (const fdef of AREA_FIELDS.filter((d) => d.key !== 'floorB' || (areas.floorB ?? 0) > 0)) quantities[fdef.key] = { label: fdef.label, value: r2(Number(areas[fdef.key]) || 0), unit: fdef.unit };
+      const choice = newChoice(grade, areas);
+      const est = computeEstimate(areas, choice);
+      const quantities: Record<string, { label: string; value: number; unit: string; estimated?: boolean; basis?: string }> = {};
+      for (const fdef of areaFieldsFor(areas)) quantities[fdef.key] = { label: fdef.label, value: r2(Number(areas[fdef.key]) || 0), unit: fdef.unit, ...(fdef.est ? { estimated: true } : {}), ...(fdef.how ? { basis: fdef.how } : {}) };
+      const separate = suggestOptions(model, areas, choice).filter((s) => s.separate).map((s) => ({ label: s.label, reason: s.reason }));
+      const notes = estimateNotes(model, areas);
       const out = {
         grade,
         totals: {
@@ -373,6 +377,10 @@ export const TOOLS: ToolDef[] = [
         per_tsubo: Math.round(est.perTsubo),
         per_tsubo_construction: Math.round(est.perTsuboConst),
         note: '既定仕様の概算です。仕上げ・設備を選ぶと金額が変わります（アプリのコーディネート・見積画面）',
+        // 金額に入っていないもの（単価が無い・要見積）と、予算組の但し書き。無い家では出さない
+        ...(separate.length ? { separate } : {}),
+        ...(notes.length ? { notes } : {}),
+        ...(areas.rcArea != null ? { basement_lines: est.categories.find((c) => c.def.id === 'found')!.lines.filter((l) => l.amount > 0).map((l) => ({ spec: l.spec, desc: l.desc, qty: r2(l.qty), unit: l.unit, unit_price: l.unitPrice, amount: l.amount })) } : {}),
       };
       return text(out, out);
     },

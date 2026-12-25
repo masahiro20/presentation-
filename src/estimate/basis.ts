@@ -20,6 +20,7 @@ import {
   gableTriangleArea,
   floorCategory,
   interiorDoors,
+  midFloorSplit,
   outlineArea,
   bboxOf,
   FOUND_H,
@@ -28,10 +29,13 @@ import {
   type TakeoffOptions,
   type FloorCategory,
 } from './areas';
+import { rcEdges, rcHouse, type RcEdge } from './basementRc';
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
 /** takeoff と同じ: 1 階の中庭・テラスはバルコニー（施工面積・防水）に入れない */
 const isCourt = (name: string) => /中庭|坪庭|パティオ|ライトコート|テラス|ドッグラン/.test(name);
+/** 外まわり（外壁・屋根・軒天・断熱）を拾う階。地下のある家は地上の階だけ（takeoff と同じ） */
+export const outerFloors = (model: BuildingModel): Floor[] => model.floors.filter((f) => f.level >= 1 || !rcHouse(model)).sort((a, b) => a.level - b.level);
 const dot = (p: Vec2, q: Vec2) => p.x * q.x + p.y * q.y;
 
 // ---------------------------------------------------------------------------------------------
@@ -73,10 +77,11 @@ export function areaBasis(model: BuildingModel, opts: TakeoffOptions): AreaBasis
   model = countedModel(model);
   const areas = takeoff(model, opts);
   const floors = model.floors.slice().sort((a, b) => a.level - b.level);
-  const ov = overlay(floors);
+  const ups = outerFloors(model);
+  const ov = overlay(ups);
   // takeoff と同じ: 面積表の値を使う階
   const tableRows = (globalThis as { __NO_TABLE_FLOOR_AREA?: boolean }).__NO_TABLE_FLOOR_AREA ? [] : floorAreaSummary(model).floors;
-  const out = floors.map((f, i): FloorAreaBasis => {
+  const out = floors.map((f): FloorAreaBasis => {
     const inside = (r: Room) => r.polygon.length >= 3 && inFloor(f, centroid(r.polygon).x, centroid(r.polygon).y);
     const excluded: FloorAreaBasis['excluded'] = [];
     for (const r of f.rooms) {
@@ -97,10 +102,18 @@ export function areaBasis(model: BuildingModel, opts: TakeoffOptions): AreaBasis
       porch: f.rooms.filter((r) => r.type === 'porch'),
       countedBalcony: f.level >= 2 ? f.rooms.filter((r) => r.type === 'balcony' && !isCourt(r.name)) : [],
       countedVoid: f.level >= 2 ? f.rooms.filter((r) => r.type === 'void') : [],
-      overhang: r2(ov.exposedBelow[i] ?? 0),
+      overhang: r2(ov.exposedBelow[ups.indexOf(f)] ?? 0),
     };
   });
   return { areas, floors: out, pilotis: r2(ov.exposedBelow[1] ?? 0) };
+}
+
+/** 地下（RC 造）の根拠: 地下 1 階の外形の辺（車の出入口の面・深基礎の区間）。地下の無い家は null */
+export function basementBasis(model: BuildingModel, opts: TakeoffOptions): { areas: Areas; floor: Floor; edges: RcEdge[] } | null {
+  model = countedModel(model);
+  if (!rcHouse(model)) return null;
+  const floor = model.floors.filter((f) => f.level < 1).sort((a, b) => b.level - a.level)[0];
+  return { areas: takeoff(model, opts), floor, edges: rcEdges(model) };
 }
 
 /** 上の階の外形のうち下の階の外形の外にある所（張り出し・ピロティ）の面積と位置（100mm 格子）。注記を置く場所に使う */
@@ -229,7 +242,7 @@ export function outwardOf(f: Floor, a: Vec2, b: Vec2): Vec2 {
 export function wallBasis(model: BuildingModel, opts: TakeoffOptions): WallBasis {
   model = countedModel(model);
   const areas = takeoff(model, opts);
-  const floors = model.floors.slice().sort((a, b) => a.level - b.level);
+  const floors = outerFloors(model);
   const axes = compassAxes(model.northAngleDeg);
   const pieces: WallPiece[] = [];
   // 階の帯（GL からの高さ mm）: 1 階は基礎の立ち上がり 500 の上に階高、2 階はその上に階高 …（takeoff の 階高 + 0.5 と同じ量）
@@ -372,7 +385,7 @@ export interface RoofBasis {
 export function roofBasis(model: BuildingModel, opts: TakeoffOptions): RoofBasis {
   model = countedModel(model);
   const areas = takeoff(model, opts);
-  const floors = model.floors.slice().sort((a, b) => a.level - b.level);
+  const floors = outerFloors(model);
   const ov = overlay(floors);
   const top = floors[floors.length - 1];
   const eavesM = opts.roofType === 'flat' ? 0 : opts.eavesMm / 1000;
@@ -476,6 +489,8 @@ export function interiorBasis(model: BuildingModel, opts: TakeoffOptions): Inter
     const toilets = f.rooms.filter((r) => r.type === 'toilet' || /トイレ|便所|ＷＣ|WC/.test(r.name));
     return { level: f.level, floor: f, rooms, doors, toilets };
   });
+  // 途中の高さの床のうち、上の階の区画でフローリングに数えていない分（takeoff と同じ）
+  byCat[opts.grade === 'S' ? 'tile' : 'flooring'] += midFloorSplit(model).floor;
   for (const k of Object.keys(byCat) as InteriorCat[]) byCat[k] = r2(byCat[k]);
   return { areas, floors: out, byCat, tatamiCount: areas.tatami1, doors: areas.doors, toilets: areas.toilets, stairs: areas.stairs, kitchenType: areas.kitchenType };
 }

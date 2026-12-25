@@ -116,7 +116,7 @@ export function annexRows(model: BuildingModel | null | undefined): FundRow[] {
   return rows;
 }
 
-export function newFunding(opts: { series: Grade; address: string; constArea: number; floors: number; body: number; fireZone: boolean; septic: boolean; waterHeater: string; pv: boolean; longLife: boolean; insul: string; annex?: FundRow[] }): FundingInput {
+export function newFunding(opts: { series: Grade; address: string; constArea: number; floors: number; floorsLabel?: string; body: number; fireZone: boolean; septic: boolean; waterHeater: string; pv: boolean; longLife: boolean; insul: string; annex?: FundRow[] }): FundingInput {
   const d = new Date();
   return {
     series: opts.series,
@@ -171,7 +171,7 @@ export function newFunding(opts: { series: Grade; address: string; constArea: nu
       { label: '固定金利：フラット35の場合（1年目～5年目）', amountMan: 0, years: 35, rate: 0.8 },
       { label: '固定金利：フラット35の場合（6年目以降）', amountMan: 0, years: 35, rate: 1.2 },
     ],
-    site: { fireZone: opts.fireZone, sewer: opts.septic ? '浄化槽' : '下水', waterHeater: opts.waterHeater, pv: opts.pv ? '希望する' : '希望しない', floors: `${opts.floors}階`, longLife: opts.longLife ? '希望する' : '希望しない', insul: opts.insul },
+    site: { fireZone: opts.fireZone, sewer: opts.septic ? '浄化槽' : '下水', waterHeater: opts.waterHeater, pv: opts.pv ? '希望する' : '希望しない', floors: opts.floorsLabel ?? `${opts.floors}階`, longLife: opts.longLife ? '希望する' : '希望しない', insul: opts.insul },
     spec: {},
     dateLabel: `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`,
     version: 'Ver.0',

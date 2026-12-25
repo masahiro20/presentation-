@@ -2,7 +2,7 @@
  * 平面図 PDF → 建物モデル
  */
 import { desketchedPage } from './desketch';
-import { framedPage } from './framingWalls';
+import { framedPage, type FrameMemo } from './framingWalls';
 import { alignByTiltedStairs } from './tiltedStairs';
 import { repairPlan, repairWarnings } from './planRepair';
 import { areaCountOf } from '../core/floorArea';
@@ -27,10 +27,14 @@ import type { BuildingModel, RoofPatch } from '../core/types';
 import { basementWords, floorName, hasBasement, isBasementLevel, settleBasement } from '../core/basement';
 import { extractPageVectors, type PageVectors, type PdfPageLike } from './pdfExtract';
 import { detectScale, PT_TO_MM, STANDARD } from './scale';
+import { headsAboveStorey } from './sashTags';
 import { byFileName, joinPages, pageScaleRatios, pageWorth, thinPages, uprightPage } from './pageFrame';
 import { floorSheetNotes, roomTextCount } from './floorSheets';
 import { assembleModel, pageToMm, moduleScaleFromWalls, dominantTilt, rotatePageMm, type PageMm } from './assemble';
 import type { ModuleMode } from './module';
+/** 骨組みの読みの覚え（ページ × 縮尺） */
+const frameMemos = new WeakMap<PageVectors, Map<number, FrameMemo>>();
+
 export { moduleScaleFromWalls };
 export type { ModuleMode };
 import { thickStrokeMask } from './rasterWalls';
@@ -310,8 +314,14 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
     for (const [pg, r] of [...ownScale]) ownScale.set(pg, Math.abs(r / ref - 1) < 0.03 ? 1 : r / ref);
   }
   const toMm = (p: PageVectors) => {
-    const q = desketchedPage(pageToMm(p, sc.mmPerPt * (ownScale.get(p.pageIndex) ?? 1)));
-    return framedPage(q) ?? q;
+    // このページの縮尺（1/50 と 1/100 が混ざる図面では、ページごとに違う）
+    const mm = sc.mmPerPt * (ownScale.get(p.pageIndex) ?? 1);
+    const q = desketchedPage(pageToMm(p, mm));
+    const memos = frameMemos.get(p) ?? new Map<number, FrameMemo>();
+    frameMemos.set(p, memos);
+    const memo = memos.get(mm) ?? {};
+    memos.set(mm, memo);
+    return framedPage(q, memo) ?? q;
   };
   let mmPages = straighten(pages.map(toMm));
   // 読み直すときは、前の読み取りのメモ（帖数の食い違いなど）を捨てる
@@ -553,6 +563,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   } catch (e) {
     warnings.push(`立面図の窓を読めませんでした（${(e as Error).message}）`);
   }
+  warnings.push(...headsAboveStorey(res.floors));
   // 立面図の屋根の線から、屋根の塊ごとの掛け方（片流れの高い側・切妻の棟の向き・寄棟・勾配）。
   // 平面図には屋根の形が無く、これまでは外観テイストの掛け方（最上階）と「上の階に接する側が高い片流れ」（下屋）の推定だった
   const roofHolder: { floors: typeof res.floors; roofPatches?: RoofPatch[] } = { floors: res.floors };

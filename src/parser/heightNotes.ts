@@ -65,6 +65,12 @@ const roomAt = (rooms: Room[], p: Vec2) => rooms.find((r) => r.type !== 'void' &
 const indoor = (r: Room) => r.type !== 'void' && !OUTDOOR_TYPES.includes(r.type);
 const at = (r: Room) => ({ x: r.labelPos.x, y: r.labelPos.y, name: r.name });
 
+/** 壁や天井に付ける物の名前。床の高さの印がこのすぐそばにあれば、その物の取付の高さ */
+const FIXTURE = /ニッチ|スイッチ|コンセント|笠木|手摺|手すり|棚|物干|カウンター|吊戸|腰壁|垂壁|垂れ壁|照明|ブラケット|鏡|ミラー|水栓|リモコン|インターホン|エアコン|開口|下端|上端|天端|取付/;
+function ofFixture(t: NoteText, texts: NoteText[]): boolean {
+  return texts.some((q) => q !== t && FIXTURE.test(normNote(q.str)) && Math.abs(q.y - t.y) <= Math.max(t.size, q.size) * 1.8 && Math.abs(q.x - t.x) <= Math.max(t.size, q.size) * 6);
+}
+
 /** 窓・戸のそばの文字か（壁に沿って開口の幅＋350、壁から 900 以内。assemble の窓の注記と同じ見方） */
 function nearOpening(p: Vec2, walls: Wall[], openings: Opening[]): boolean {
   return openings.some((o) => {
@@ -160,6 +166,9 @@ export function readFloorHeightNotes(f: { rooms: Room[]; walls: Wall[]; openings
   const marks = texts
     .map((t) => ({ t, m: parseLevelMark(t.str), r: roomAt(rooms, t) }))
     .filter((x): x is { t: NoteText; m: LevelMark; r: Room } => !!x.m && !!x.r && !used.has(x.t))
+    // 物の取付の高さ（「スイッチニッチ／FL+1300」「笠木／FL+1100」のように、物の名前のすぐ下・横に書いた値）は床の高さではない。
+    // LDK の床が 1.3m 持ち上がり、窓も床の下になっていた。切り替え: globalThis.__NO_FIXTURE_LEVEL
+    .filter((x) => (globalThis as { __NO_FIXTURE_LEVEL?: boolean }).__NO_FIXTURE_LEVEL || x.m.strength !== 'fl' || RAISED_NAME.test(normNote(x.r.name)) || !ofFixture(x.t, texts))
     .filter((x) => !nearOpening(x.t, f.walls, f.openings) || x.m.value === 0);
   // 「+150」だけの印は、同じ図に ±0 か FL の印があるとき（床の高さを書き分けた図）か、段差のある名前の部屋のときだけ床の高さ
   const levelled = marks.some((x) => x.m.strength === 'fl' || (x.m.strength === 'bare' && x.m.value === 0));

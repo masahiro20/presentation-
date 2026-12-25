@@ -61,6 +61,23 @@ describe('上下階の重ね位置を根拠の数で確かめる（judgeFloorAli
     expect(v.uncertain).toBe(false);
   });
 
+  it('図のまわりの通り芯の記号が 3 本ずつ同じずれでそろえば、その位置へ動かす。2 本や、ばらばらのずれでは動かさない', () => {
+    const lower = LOWER();
+    const upper = UPPER({ x: 0, y: 0 });
+    const marks = (xs: number[], ys: number[], d: Vec2) => [...xs.map((x, i) => ({ str: `X${i + 1}`, x: x + d.x, y: -3000 })), ...ys.map((y, i) => ({ str: `Y${i + 1}`, x: -3000, y: y + d.y }))];
+    const go = (xs: number[], ys: number[], d: Vec2) =>
+      judgeFloorAlign(side(lower, { around: marks(xs, ys, { x: 0, y: 0 }) }), side(upper, { around: marks(xs, ys, d) }), {});
+    // 上の階の図は、正しい位置から TRUE_AT の逆だけずれている
+    const back = { x: -TRUE_AT.x, y: -TRUE_AT.y };
+    const v = go([0, 3640, 9100], [0, 3640, 7280], back);
+    expect(v.move).toEqual(TRUE_AT);
+    expect(v.best.yes).toContain('gridline');
+    expect(go([0, 3640, 9100], [0, 3640, 7280], { x: 0, y: 0 }).move).toBeNull();
+    const same = judgeFloorAlign(side(lower), side(upper), {});
+    const twice = [...marks([0, 3640, 9100], [0, 3640, 7280], back), ...marks([0, 3640, 9100], [0, 3640, 7280], { x: 20000, y: 20000 })];
+    expect(judgeFloorAlign(side(lower, { around: marks([0, 3640, 9100], [0, 3640, 7280], { x: 0, y: 0 }) }), side(upper, { around: twice }), {}).move).toEqual(same.move);
+  });
+
   it('合っている位置は動かさない（ほかの候補を要確認にも出さない）', () => {
     const lower = LOWER();
     const upper = UPPER(TRUE_AT);

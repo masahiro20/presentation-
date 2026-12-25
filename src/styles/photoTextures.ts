@@ -102,6 +102,7 @@ function swappedOf(L: Loaded): NonNullable<Loaded['swapped']> {
 
 const loaded = new Map<string, Loaded>();
 let preload: Promise<void> | null = null;
+let settled = false;
 
 function texBase(): string {
   return typeof document !== 'undefined' ? new URL('tex/', document.baseURI).toString() : '';
@@ -176,8 +177,13 @@ export function preloadPhotoTextures(): Promise<void> {
         console.warn('実写テクスチャを読み込めませんでした', id, e);
       }
     }),
-  ).then(() => undefined);
+  ).then(() => void (settled = true));
   return preload;
+}
+
+/** 読み込みが終わったか（読めなかった素材があっても、これ以上は変わらない） */
+export function photoTexturesSettled(): boolean {
+  return settled;
 }
 
 export function photoTexturesLoaded(): boolean {

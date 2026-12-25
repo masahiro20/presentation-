@@ -8,11 +8,12 @@ import { zoomPane } from '../zoomPane';
 import { state, emit } from '../state';
 import type { Step, StepCtx } from '../app';
 import { exteriorById } from '../../styles/presets';
-import { takeoff, applyOverrides, AREA_FIELDS, AREA_OPTIONS, type Areas, type TakeoffOptions } from '../../estimate/areas';
+import { takeoff, applyOverrides, AREA_OPTIONS, areaFieldsFor, type Areas, type TakeoffOptions } from '../../estimate/areas';
 import { basisSheets, basisSheetFor, type BasisSheetId } from '../../drawings/basis';
 import { sheetInfo } from '../sheetInfo';
 import { CATEGORIES, lineById, type Grade } from '../../estimate/catalog';
-import { suggestOptions } from '../../estimate/suggest';
+import { floorCountLabel, hasBasement } from '../../core/basement';
+import { estimateNotes, suggestOptions } from '../../estimate/suggest';
 import { computeEstimate, newChoice, defaultGroups, groupOptions, priceFromCost, yen, TAX_RATE, type EstimateChoice, type EstimateResult, type LineResult } from '../../estimate/calc';
 import { annexRows, computeFunding, newFunding, STANDARD_SPEC, type FundingInput, type FundRow } from '../../estimate/funding';
 import { estimateGroupsFor, FINISH_CATEGORIES, selectedProduct } from '../../coordinate/catalog';
@@ -74,13 +75,13 @@ function ensure(): EstimateState {
 }
 
 /** 提案資料の「資金計画（概算）」ページ用のまとめ。見積の画面を開いていなくても、今の間取り・仕様から出す */
-export function estimateSummary(): { grade: Grade; constArea: number; tsubo: number; body: number; sub2: number; tax: number; contract: number; sub4: number; sub5: number; sub6: number; grand: number; tsuboPrice: number } | null {
+export function estimateSummary(): { grade: Grade; constArea: number; tsubo: number; body: number; sub2: number; tax: number; contract: number; sub4: number; sub5: number; sub6: number; grand: number; tsuboPrice: number; notes: string[] } | null {
   if (!state.model) return null;
   const es = ensure();
   const c = compute(es);
   const t = computeFunding(c.funding);
   const tsubo = c.areas.constArea / 3.30579;
-  return { grade: es.choice.grade, constArea: c.areas.constArea, tsubo, body: t.body, sub2: t.sub2, tax: t.tax, contract: t.contract, sub4: t.sub4, sub5: t.sub5, sub6: t.sub6, grand: t.grand, tsuboPrice: tsubo > 0 ? t.contract / tsubo : 0 };
+  return { grade: es.choice.grade, constArea: c.areas.constArea, tsubo, body: t.body, sub2: t.sub2, tax: t.tax, contract: t.contract, sub4: t.sub4, sub5: t.sub5, sub6: t.sub6, grand: t.grand, tsuboPrice: tsubo > 0 ? t.contract / tsubo : 0, notes: estimateNotes(state.model, c.areas) };
 }
 
 /**
@@ -193,6 +194,7 @@ function compute(es: EstimateState): Computed {
       address: documentAddress(state.site.address) ?? '',
       constArea: areas.constArea,
       floors: state.model!.floors.length,
+      ...(hasBasement(state.model!) ? { floorsLabel: floorCountLabel(state.model!) } : {}),
       body: est.subtotal,
       fireZone: areas.fireZone,
       septic: areas.septic,
@@ -255,7 +257,7 @@ function quoteSheet(c: Computed): HTMLElement {
       h('tbody', null, ...rows),
       h('tfoot', null, est.adjust ? h('tr', { class: 'adj' }, h('td', null, ''), h('td', null, '端数調整'), h('td', { class: 'amt' }, `△${yen(-est.adjust)}`)) : null, h('tr', { class: 'sum' }, h('td', null, ''), h('td', null, '小計（税抜）'), h('td', { class: 'amt' }, yen(est.subtotal))), h('tr', null, h('td', null, ''), h('td', null, '消費税（10%）'), h('td', { class: 'amt' }, yen(est.tax))), h('tr', { class: 'total' }, h('td', null, ''), h('td', null, '合計（税込）'), h('td', { class: 'amt' }, yen(est.total)))),
     ),
-    h('div', { class: 'est-note' }, '※ 本見積は概算です。仕様の決定・地盤調査・敷地条件により金額が変わります。有効期限は提出日より 1 ヵ月です。'),
+    h('div', { class: 'est-note' }, '※ 本見積は概算です。仕様の決定・地盤調査・敷地条件により金額が変わります。有効期限は提出日より 1 ヵ月です。', ...estimateNotes(state.model!, areas).flatMap((t) => [h('br', null), `※ ${t}`])),
   );
 }
 
@@ -524,7 +526,7 @@ function quickAddForm(es: EstimateState, rerender: () => void): HTMLElement {
     clear(lineSel);
     const cat = CATEGORIES.find((c) => c.id === catSel.value);
     lineSel.appendChild(h('option', { value: '' }, '自由入力（コメントの内容で 1 行）'));
-    for (const l of cat?.lines ?? []) lineSel.appendChild(h('option', { value: l.id }, `${l.spec}｜${l.desc}`.slice(0, 64)));
+    for (const l of (cat?.lines ?? []).filter((x) => !x.when || (state.model && x.when(baseAreas(es.choice.grade))))) lineSel.appendChild(h('option', { value: l.id }, `${l.spec}｜${l.desc}`.slice(0, 64)));
   };
   fillLines();
   catSel.onchange = fillLines;
@@ -812,9 +814,8 @@ export const estimateStep: Step = {
       // 面積・数量
       const areaBody = h('div', { class: 'area-grid' });
       let lastGroup = '';
-      for (const fdef of AREA_FIELDS) {
-        // 地下の無い家には「地下階床面積」の欄を出さない
-        if (fdef.key === 'floorB' && !(base.floorB! > 0) && es.areasOverride.floorB == null) continue;
+      // 地下・途中の床の欄は、それがある家だけ
+      for (const fdef of areaFieldsFor(base, es.areasOverride)) {
         if (fdef.group !== lastGroup) {
           lastGroup = fdef.group;
           areaBody.appendChild(h('div', { class: 'area-group' }, fdef.group));
@@ -836,7 +837,7 @@ export const estimateStep: Step = {
         });
         const sheetId = basisSheetFor(fdef.key);
         const why = sheetId ? h('button', { class: 'linkbtn why', title: 'この数量の根拠を図面で見る', onclick: () => goBasis(sheetId) }, '根拠') : h('span', null);
-        areaBody.appendChild(h('label', { class: 'area-row', title: changed ? `図面からの値: ${num(auto)}` : '' }, h('span', { class: 'lbl' }, fdef.label), input, h('span', { class: 'unit' }, fdef.unit), changed ? h('button', { class: 'linkbtn', title: '図面からの値に戻す', onclick: () => { delete (es.areasOverride as Record<string, unknown>)[fdef.key]; render(); } }, '↺') : why));
+        areaBody.appendChild(h('label', { class: 'area-row', title: [changed ? `図面からの値: ${num(auto)}` : '', fdef.how ?? ''].filter(Boolean).join('\n') }, h('span', { class: 'lbl' }, fdef.label, fdef.est && !changed ? h('span', { class: 'est-mark' }, '推定') : null), input, h('span', { class: 'unit' }, fdef.unit), changed ? h('button', { class: 'linkbtn', title: '図面からの値に戻す', onclick: () => { delete (es.areasOverride as Record<string, unknown>)[fdef.key]; render(); } }, '↺') : why));
       }
       // 数量の根拠（図面で確かめる）: 4 枚のシートへのボタン
       const basisNav = h(
@@ -847,6 +848,7 @@ export const estimateStep: Step = {
           ['wall', '外壁面積', '方位ごとの立面に、基礎・各階・パラペットの帯と ㎡'],
           ['roof', '屋根・軒天・断熱', '屋根の平面と軒の出の帯、張り出しの床下、ガレージの上'],
           ['interior', '床仕上げ・建具', 'フローリング・フロアタイル・畳・土間の色分けと建具の位置'],
+          ...(base.rcArea != null ? [['basement', '地下（RC造）', '躯体・深基礎・山留め・掘削の寸法と式']] : []),
         ] as [BasisSheetId, string, string][]).map(([id, lbl, desc]) => h('button', { class: `btn sm ${which === 'basis' ? 'ghost' : ''}`, title: desc, onclick: () => goBasis(id) }, lbl)),
       );
       const optBody = h('div', { class: 'opt-grid' }, ...AREA_OPTIONS.map((o) => h('label', { class: 'opt' }, h('input', { type: 'checkbox', checked: !!areas[o.key], onchange: (e: Event) => { (es.areasOverride as Record<string, unknown>)[o.key] = (e.target as HTMLInputElement).checked; render(); } }), o.label)));
@@ -1007,7 +1009,7 @@ export const estimateStep: Step = {
         fold('追加・増減（概算で入れる）', { open: true, meta: es.choice.extras.length ? `${es.choice.extras.length} 行` : '' }, quickAddForm(es, render)),
         ...planChangeFold(c),
         fold('会社情報・担当', { open: false, meta: companyInfo().designer || companyInfo().name }, companyForm(render)),
-        fold('数量の根拠（図面で確かめる）', { open: which === 'basis' || Object.keys(es.areasOverride).length === 0, meta: '4 枚' }, h('p', { class: 'hint', style: 'margin-top:0' }, '平面図・立面図に色を塗って、どこを拾ってその数量になったかを示します。数字の見比べではなく、図面で確かめるための社内用のシートです（印刷は A3 横）。'), basisNav),
+        fold('数量の根拠（図面で確かめる）', { open: which === 'basis' || Object.keys(es.areasOverride).length === 0, meta: base.rcArea != null ? '5 枚' : '4 枚' }, h('p', { class: 'hint', style: 'margin-top:0' }, '平面図・立面図に色を塗って、どこを拾ってその数量になったかを示します。数字の見比べではなく、図面で確かめるための社内用のシートです（印刷は A3 横）。'), basisNav),
         fold('面積・数量（図面から自動）', { open: false, meta: `延床 ${num(areas.totalTsubo)} 坪 ／ 施工 ${num(areas.constTsubo)} 坪` }, h('div', { class: 'btn-row', style: 'margin-bottom:6px' }, h('button', { class: 'btn sm', onclick: () => goBasis('area') }, '図面で根拠を見る'), h('span', { class: 'hint' }, '各行の「根拠」でその項目のシートへ')), areaBody, h('div', { class: 'btn-row' }, h('button', { class: 'btn', onclick: () => { es.areasOverride = {}; render(); } }, 'すべて図面の値に戻す'))),
         fold('この間取りで検討するオプション', { open: true, meta: `${sugBody.querySelectorAll('.sug-row').length} 件` }, sugBody),
         fold('仕様の選択', { open: true, meta: `${Object.keys(GROUP_LABEL).length} 項目` }, groupBody),

@@ -17,7 +17,7 @@ import { overhangPoints, suggestOverhangPosts, hasPostNear, OVERHANG_POST_MIN, p
 import { STAIR_KIND_LABEL, STAIR_ENTRY_LABEL, wrapFlights } from '../core/stairs';
 import { furnitureSymbol } from './furnitureSymbols';
 import type { Stair } from '../core/types';
-import { buildFurniture, furnitureDims, FURNITURE_LABEL, BUILTIN_VARIANTS, KITCHEN_TYPES, clearDrawnKitchen } from '../scene/furniture';
+import { furnitureItems, furnitureDims, FURNITURE_LABEL, BUILTIN_VARIANTS, KITCHEN_TYPES, clearDrawnKitchen } from '../scene/furniture';
 import { type RoomLabel } from '../parser/assemble';
 import { rebuildFloorTracked, workSignature } from './rebuildTracked';
 import { pointInPolygon } from '../core/geometry';
@@ -643,7 +643,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     if (!autoCache) {
       const tmp: BuildingModel = { ...model, floors: works.map((w) => w.floor), furniture: [...furn].filter(([, v]) => v).map(([lv, v]) => ({ level: lv, items: v! })) };
       try {
-        autoCache = buildFurniture(tmp).items;
+        autoCache = furnitureItems(tmp);
       } catch (e) {
         console.error(e);
         autoCache = new Map();

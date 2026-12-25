@@ -4,6 +4,7 @@
  *  2. 外壁面積 … 方位ごとの立面に、基礎の立ち上がり・各階の外壁・パラペット・妻壁の帯を色分けし、帯ごとの長さ × 高さ = ㎡
  *  3. 屋根・軒天・断熱 … 屋根の平面（各階の外形の重ね合わせ）と軒の出の帯、張り出しの床下、ガレージの上
  *  4. 床仕上げ・建具 … 部屋をフローリング・フロアタイル・畳・土間で色分け、室内の建具の位置
+ *  5. 地下（RC 造） … 地下のある家だけ。躯体・深基礎・山留め・掘削の寸法と式
  * 数字は見積の拾い（estimate/areas.ts の takeoff）と同じ関数で出す。数字を見比べなくても、色と図で「なぜこの数量か」が分かることが目的
  */
 import { midTakeoff } from '../core/midGeometry';
@@ -11,11 +12,12 @@ import { floorName } from '../core/basement';
 import type { BuildingModel, Vec2 } from '../core/types';
 import { polygonArea, polygonCentroid } from '../core/geometry';
 import type { Areas, TakeoffOptions } from '../estimate/areas';
-import { areaBasis, wallBasis, roofBasis, interiorBasis, exposedRegion, EXCLUDE_LABEL, WALL_DIRS, WALL_DIR_JA, WALL_KIND_LABEL, INTERIOR_CAT_LABEL, rightVec, type WallKind, type InteriorCat, type WallPiece, type WallRow } from '../estimate/basis';
+import { RC_FIELDS, rcHouse, rcParts, rcVolume, deepVolume, shoreArea, digVolume, backfillVolume, DEEP_HAUNCH, DIG_MARGIN } from '../estimate/basementRc';
+import { basementBasis, outerFloors, areaBasis, wallBasis, roofBasis, interiorBasis, exposedRegion, EXCLUDE_LABEL, WALL_DIRS, WALL_DIR_JA, WALL_KIND_LABEL, INTERIOR_CAT_LABEL, rightVec, type WallKind, type InteriorCat, type WallPiece, type WallRow } from '../estimate/basis';
 import { floorPlanParts } from './plan';
 import { composeSheet, svgTable, boxedTitle, esc, type SheetInfo, type Panel } from './sheet';
 
-export type BasisSheetId = 'area' | 'wall' | 'roof' | 'interior';
+export type BasisSheetId = 'area' | 'wall' | 'roof' | 'interior' | 'basement';
 export interface BasisSheet {
   id: BasisSheetId;
   title: string;
@@ -135,7 +137,7 @@ function areaSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetInfo, 
       const col = e.kind === 'void' ? C.void : e.kind === 'balcony' ? C.balcony : e.kind === 'court' ? C.court : C.garage;
       s += `<polygon points="${pts(e.room.polygon)}" fill="${col}" fill-opacity="0.5" stroke="${col}" stroke-width="30"/>`;
       const c = polygonCentroid(e.room.polygon);
-      const note = e.kind === 'void' ? (f.level >= 2 ? '床面積に入れず 施工面積に' : '床面積に入れない') : e.kind === 'balcony' ? (f.level >= 2 ? '床面積に入れず 施工面積に' : '床面積に入れない') : e.kind === 'court' ? '床面積にも施工面積にも入れない' : '床面積に入れず 施工面積に';
+      const note = e.kind === 'void' ? (f.level >= 2 ? '床面積に入れず 施工面積に' : '床面積に入れない') : e.kind === 'balcony' ? (f.level >= 2 ? '床面積に入れず 施工面積に' : '床面積に入れない') : e.kind === 'court' ? '床面積にも施工面積にも入れない' : f.level < 1 && rcHouse(model) ? '床面積に入れず 地下の RC 躯体で' : '床面積に入れず 施工面積に';
       s += label(c.x, c.y + 260, [`${EXCLUDE_LABEL[e.kind]} ${f2(e.area)} ㎡`, note], 210);
     }
     // ポーチ（施工面積に）
@@ -184,6 +186,7 @@ function areaSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetInfo, 
   rows.push(['＋ ポーチ', `${f2(porchRooms)} ㎡`, porchRooms > 0 ? 'ポーチの区画' : 'ポーチの区画なし', '']);
   rows.push(['＋ 2階の下の屋外', `${f2(ab.pilotis)} ㎡`, 'ピロティ・張り出しの下', '']);
   rows.push(['＋ ビルトインガレージ', `${f2(a.garageArea)} ㎡`, a.garageArea > 0 ? '床面積に入れず施工面積に' : 'なし', '']);
+  if (a.rcGarage) rows.push(['（地下の車庫）', `${f2(a.rcGarage)} ㎡`, '施工面積に入れず、地下の RC 躯体で数える', '']);
   rows.push(['　＝ 施工面積（追加分）', `${f2(a.extraArea)} ㎡`, '', ovNote(bo.overrides, 'extraArea', a.extraArea)]);
   rows.push(['＋ バルコニー', `${f2(a.balconyArea)} ㎡`, '2 階以上。中庭・テラスは真下が部屋のときだけ', ovNote(bo.overrides, 'balconyArea', a.balconyArea)]);
   rows.push(['＋ 吹抜', `${f2(a.voidArea)} ㎡`, '2 階以上', ovNote(bo.overrides, 'voidArea', a.voidArea)]);
@@ -195,7 +198,7 @@ function areaSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetInfo, 
     { color: C.void, text: '吹抜（床面積に入れず、2 階以上は施工面積に）' },
     { color: C.balcony, text: 'バルコニー（施工面積・防水に）' },
     { color: C.court, text: '中庭・テラス（どちらにも入れない）' },
-    { color: C.garage, text: 'ビルトインガレージ（施工面積に・土間はポーチ扱い）' },
+    { color: C.garage, text: a.rcGarage ? 'ビルトインガレージ（地下は RC 躯体で・地上は施工面積に）' : 'ビルトインガレージ（施工面積に・土間はポーチ扱い）' },
     { color: C.porch, text: 'ポーチ（施工面積に）' },
     { color: C.pilotis, hatch: true, text: '上の階の下の屋外（施工面積に）' },
   ]);
@@ -233,7 +236,7 @@ function wallSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetInfo, 
   const wb = wallBasis(model, opts);
   const panels: Panel[] = [];
   const floors = model.floors.slice().sort((a, b) => a.level - b.level);
-  const siteFlat = floors.flatMap((f) => f.outline.flat());
+  const siteFlat = outerFloors(model).flatMap((f) => f.outline.flat());
   for (const dir of WALL_DIRS) {
     const ps = wb.pieces.filter((p) => p.dir === dir).sort((a, b) => a.near - b.near || (a.kind === 'garage' ? 1 : 0) - (b.kind === 'garage' ? 1 : 0));
     const right = rightVec(dir, wb.axes);
@@ -343,7 +346,7 @@ function roofSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetInfo, 
   // 各階の外形（下の階は点線）
   for (const l of rb.loops) s += `<polygon points="${pts(l.loop)}" fill="none" stroke="${l.level === rb.topLevel ? '#1d1d1d' : '#555'}" stroke-width="${l.level === rb.topLevel ? 26 : 16}"${l.level === rb.topLevel ? '' : ' stroke-dasharray="260 140"'}/>`;
   // 張り出しの床下（上の階が下の階の外にある所）: ハッチ
-  const floors = model.floors.slice().sort((a, b) => a.level - b.level);
+  const floors = outerFloors(model);
   for (let i = 1; i < floors.length; i++) {
     const hid = uid('bs-oh');
     const mk = uid('bs-om');
@@ -435,10 +438,10 @@ function interiorSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetIn
     ['フロアタイル', `${f2(ib.byCat.tile)} ㎡`, '洗面脱衣・トイレ・収納（土間の収納を除く）', ovNote(bo.overrides, 'floorTileArea', a.floorTileArea)],
     ['畳', `${ib.tatamiCount} 枚`, `畳の部屋 ${f2(ib.byCat.tatami)} ㎡ ÷ 1.62`, ovNote(bo.overrides, 'tatami1', a.tatami1, '枚')],
     ['内部ポーチ（玄関土間）', `${f2(ib.byCat.doma)} ㎡`, '玄関＋土間の収納', ovNote(bo.overrides, 'porchIn', a.porchIn)],
-    ['外部ポーチ（土間コン）', `${f2(a.porchOut)} ㎡`, ib.byCat.porch + ib.byCat.garage > 0 ? `ポーチ ${f2(ib.byCat.porch)} ＋ ガレージ土間 ${f2(ib.byCat.garage)}` : 'ポーチの区画が無いので標準 1,365×1,820', ovNote(bo.overrides, 'porchOut', a.porchOut)],
+    ['外部ポーチ（土間コン）', `${f2(a.porchOut)} ㎡`, ib.byCat.porch + ib.byCat.garage > 0 ? `ポーチ ${f2(ib.byCat.porch)}${a.rcGarage ? '（地下の車庫の床は RC の底盤）' : ` ＋ ガレージ土間 ${f2(ib.byCat.garage)}`}` : 'ポーチの区画が無いので標準 1,365×1,820', ovNote(bo.overrides, 'porchOut', a.porchOut)],
     ['建具（室内）', `${ib.doors} 箇所`, '片開き戸・引戸（玄関ドア・勝手口は除く）', ovNote(bo.overrides, 'doors', a.doors, '箇所')],
     ['トイレ', `${ib.toilets} ヵ所`, '便所の区画＋「洗面・トイレ」の区画', ovNote(bo.overrides, 'toilets', a.toilets, 'ヵ所')],
-    ['階段', `${ib.stairs} ヵ所`, '階数 − 1', ovNote(bo.overrides, 'stairs', a.stairs, 'ヵ所')],
+    ['階段', `${ib.stairs} ヵ所`, a.rcArea != null ? '地上の階数 − 1（地下の階段は RC の躯体で）' : '階数 − 1', ovNote(bo.overrides, 'stairs', a.stairs, 'ヵ所')],
     ...(mid ? [['途中の高さの床', `${f2(mid.area)} ㎡`, `縁の手すり ${mid.guard.toFixed(1)} m・側面の壁 ${mid.side.toFixed(1)} ㎡（延床には入れない）`, '']] : []),
     ['キッチンの形', ib.kitchenType === 'island' ? 'アイランド' : ib.kitchenType === 'peninsula' ? 'ペニンシュラ' : ib.kitchenType === 'wall' ? '壁付け' : ib.kitchenType === 'two' ? 'Ⅱ型' : ib.kitchenType === 'l' ? 'L 型' : '—', '図面の記号・3D の家具から（見積のキッチンの既定）', ''],
   ];
@@ -447,21 +450,74 @@ function interiorSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetIn
   let notes = '';
   if (bo.notes?.length) {
     notes += `<text x="0" y="${(tbl.h + 600 + lg.h + 600).toFixed(0)}" font-size="240" font-weight="600" fill="#222">標準外・検討する項目（間取りから）</text>`;
-    bo.notes.slice(0, 10).forEach((n, i) => (notes += `<text x="0" y="${(tbl.h + 600 + lg.h + 600 + 380 * (i + 1)).toFixed(0)}" font-size="210" fill="#333">・${esc(n)}</text>`));
+    // 右の余白に収まる長さで切る（全文は画面の「検討するオプション」）
+    const cut = (t: string) => (t.length > 62 ? `${t.slice(0, 61)}…` : t);
+    bo.notes.slice(0, 10).forEach((n, i) => (notes += `<text x="0" y="${(tbl.h + 600 + lg.h + 600 + 380 * (i + 1)).toFixed(0)}" font-size="210" fill="#333">・${esc(cut(n))}</text>`));
   }
   const right = { svg: tbl.svg + lg.svg + notes, w: tbl.w, h: tbl.h + 600 + lg.h + (bo.notes?.length ? 600 + 380 * Math.min(10, bo.notes.length) + 200 : 0) };
   const title = '数量の根拠（床仕上げ・建具）';
   return { id: 'interior', title, svg: composeSheet(panels, { ...info, drawing: title }, { right, defs, gap: 2400 }) };
 }
 
-/** 数量の根拠シート一式（床面積・外壁・屋根・内部） */
+// ---------------------------------------------------------------------------------------------
+// 5. 地下（RC 造）
+// ---------------------------------------------------------------------------------------------
+
+function basementSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetInfo, bo: BasisOptions): BasisSheet | null {
+  const bb = basementBasis(model, opts);
+  if (!bb) return null;
+  const a = bb.areas;
+  const name = floorName(bb.floor.level);
+  const parts = floorPlanParts(model, bb.floor, { sheet: info, showFurniture: false, showLandscape: false, showRoad: false, title: `${name} RC 造の拾い` });
+  let s = parts.inner;
+  s += `<path d="${unionPath(bb.floor.outline)}" fill="${C.floor}" fill-opacity="0.2" fill-rule="evenodd"/>`;
+  const line = (p: Vec2, q: Vec2, color: string, w: number, dash = '') => `<line x1="${p.x.toFixed(0)}" y1="${p.y.toFixed(0)}" x2="${q.x.toFixed(0)}" y2="${q.y.toFixed(0)}" stroke="${color}" stroke-width="${w}" stroke-opacity="0.8"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
+  const cen = polygonCentroid(bb.floor.outline[0]);
+  for (const e of bb.edges) {
+    s += line(e.a, e.b, e.front ? C.porch : C.wall1, 200);
+    const L = e.len * 1000 || 1;
+    const m = { x: (e.a.x + e.b.x) / 2, y: (e.a.y + e.b.y) / 2 };
+    let n = { x: -(e.b.y - e.a.y) / L, y: (e.b.x - e.a.x) / L };
+    if (n.x * (m.x - cen.x) + n.y * (m.y - cen.y) < 0) n = { x: -n.x, y: -n.y };
+    for (const r of e.deepRuns) s += line({ x: r.a.x + r.out.x * 260, y: r.a.y + r.out.y * 260 }, { x: r.b.x + r.out.x * 260, y: r.b.y + r.out.y * 260 }, C.gable, 120, '320 160');
+    if (e.len >= 1.5) s += label(m.x - n.x * 520, m.y - n.y * 520, [f2(e.len)], 200, e.front ? '#a04a1c' : '#1b3f6b');
+  }
+  s += label(parts.vb.x + parts.vb.w / 2, parts.vb.y + 560, [`${name} RC 躯体 ${f2(rcVolume(a))} ㎥`, `外形 ${f2(a.rcArea ?? 0)} ㎡・天井高 ${f2(a.rcInnerH ?? 0)} m（予算組）`], 340);
+  const rows: string[][] = rcParts(a).map((p) => [p.label, `${f2(p.m3)} ㎥`, p.formula, '']);
+  rows.push(['RC 躯体 計', `${f2(rcVolume(a))} ㎥`, '', '']);
+  rows.push(['深基礎', `${f2(deepVolume(a))} ㎥`, `${f2(a.rcDeepLen ?? 0)} m × （高さ ${f2(a.rcDeepH ?? 0)} × 0.25 ＋ ハンチ ${DEEP_HAUNCH.toFixed(3)}）`, '推定']);
+  rows.push(['山留め', `${f2(shoreArea(a))} ㎡`, `${f2(a.rcShoreLen ?? 0)} m × 深さ ${f2(a.rcDigDepth ?? 0)} m`, '推定']);
+  rows.push(['掘削', `${f1(digVolume(a))} ㎥`, `（外形 ${f2(a.rcArea ?? 0)} ＋ 余掘り ${f2(a.rcShoreLen ?? 0)} × ${DIG_MARGIN.toFixed(2)}）× 深さ`, '推定']);
+  rows.push(['埋戻し', `${f1(backfillVolume(a))} ㎥`, '山留めの面積 × 1.25', '推定']);
+  rows.push(['残土処分', `${f2(a.buildArea)} ㎡`, '建築面積', '']);
+  rows.push(['木造の基礎', `${f2(Math.max(0, a.buildArea - (a.rcFoundCut ?? 0)))} ㎡`, `建築面積 ${f2(a.buildArea)} − 地下の分 ${f2(a.rcFoundCut ?? 0)}`, '']);
+  rows.push(['地上に出る RC の壁', `${f2(a.rcExposed ?? 0)} ㎡`, '車の出入口の面 × 地下の床から設計 GL まで', '推定']);
+  for (const fd of RC_FIELDS) {
+    const t = ovNote(bo.overrides, fd.key, a[fd.key] ?? 0, fd.unit);
+    if (t) rows.push([fd.label, `${f2(a[fd.key] ?? 0)} ${fd.unit}`, '図面からの値', t]);
+  }
+  const tbl = svgTable(0, 0, '地下（RC 造）の拾い ※予算組', [{ label: '項目', w: 3000 }, { label: '数量', w: 2100, align: 'right' }, { label: '根拠', w: 6200 }, { label: '印', w: 2200 }], rows, { fontSize: 220, rowH: 400 });
+  const lg = legend(0, tbl.h + 600, [
+    { color: C.wall1, text: 'RC の壁 300（土に接する面）' },
+    { color: C.porch, text: '車の出入口の面（壁でなく梁・柱で数える）' },
+    { color: C.gable, text: '紫の点線: 深基礎を見る所（外側に 1 階の木造だけが載る）' },
+  ]);
+  const notes = ['「推定」は図面だけでは決まらない数量です。画面の「数量」の欄で直せます。', '地盤調査・構造計算・山留めの施工計画・専門業者の見積で確定します。', '敷地の高低差による掘削の増減・地下水の特別な対策は入っていません。'];
+  const ny = tbl.h + 600 + lg.h + 500;
+  const note = notes.map((t, i) => `<text x="0" y="${(ny + i * 360).toFixed(0)}" font-size="210" fill="#444">※ ${esc(t)}</text>`).join('');
+  const title = '数量の根拠（地下・RC造）';
+  return { id: 'basement', title, svg: composeSheet([{ inner: s, vb: parts.vb }], { ...info, drawing: title }, { right: { svg: tbl.svg + lg.svg + note, w: tbl.w, h: ny + notes.length * 360 }, defs: parts.defs, gap: 2400 }) };
+}
+
+/** 数量の根拠シート一式（床面積・外壁・屋根・内部。地下のある家は地下も） */
 export function basisSheets(model: BuildingModel, opts: TakeoffOptions, info: SheetInfo, bo: BasisOptions = {}): BasisSheet[] {
   const out: BasisSheet[] = [];
-  const builders: ((m: BuildingModel, o: TakeoffOptions, i: SheetInfo, b: BasisOptions) => BasisSheet)[] = [areaSheet, wallSheet, roofSheet, interiorSheet];
+  const builders: ((m: BuildingModel, o: TakeoffOptions, i: SheetInfo, b: BasisOptions) => BasisSheet | null)[] = [areaSheet, wallSheet, roofSheet, interiorSheet, ...(rcHouse(model) ? [basementSheet] : [])];
   let no = 1;
   for (const b of builders) {
     try {
-      out.push(b(model, opts, { ...info, no: `Q-${no++}` }, bo));
+      const sheet = b(model, opts, { ...info, no: `Q-${no++}` }, bo);
+      if (sheet) out.push(sheet);
     } catch (e) {
       console.error(e);
     }
@@ -471,9 +527,10 @@ export function basisSheets(model: BuildingModel, opts: TakeoffOptions, info: Sh
 
 /** 面積・数量の項目 → どの根拠シートを見ればよいか（画面の「根拠を見る」のリンク先） */
 export function basisSheetFor(key: keyof Areas): BasisSheetId | null {
+  if (RC_FIELDS.some((f) => f.key === key)) return 'basement';
   if (['floor1', 'floor2', 'floor3', 'floorB', 'porchOut', 'extraArea', 'garageArea', 'balconyArea', 'voidArea', 'loftArea', 'buildArea', 'porchIn'].includes(key)) return 'area';
   if (['extWall', 'foundPerim', 'corners', 'insulWall', 'solidoArea', 'solidoCorners'].includes(key)) return 'wall';
   if (['roofArea', 'soffitArea', 'eaveLen', 'ridgeLen', 'insulArea', 'downspouts1', 'downspouts2'].includes(key)) return 'roof';
-  if (['doors', 'flooringArea', 'floorTileArea', 'toilets', 'stairs', 'tatami1', 'tatamiHalf'].includes(key)) return 'interior';
+  if (['doors', 'flooringArea', 'floorTileArea', 'toilets', 'stairs', 'midVoid', 'doorCloth', 'tatami1', 'tatamiHalf'].includes(key)) return 'interior';
   return null;
 }

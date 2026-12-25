@@ -75,12 +75,12 @@ export function readElevationHeights(pages: { texts: RawText[]; segments?: RawSe
       const r: ElevationHeights = { storyHeights: hs, floor1: near?.v };
       if (!best || hs.length > best.storyHeights.length) best = r;
     }
-    if (!best) best = { storyHeights: [] };
+    if (!best) best = singleStoryHeights(texts) ?? { storyHeights: [] };
     const tagged = (re: RegExp) => {
       const t = texts.find((x) => re.test(x.s));
       return t ? num(t.s.replace(re, '$1')) : undefined;
     };
-    best.maxHeight = tagged(/^([\d,]{3,6})\(最高高さ\)$/);
+    best.maxHeight = tagged(/^([\d,]{3,6})\(最高高さ\)$/) ?? best.maxHeight;
     best.maxEave = tagged(/^([\d,]{3,6})\(最高軒高\)$/);
     // 勾配: 「10」の近くの小さい数（0.1 は陸屋根・バルコニーの水勾配なので除く）
     const tens = texts.filter((t) => t.s === '10');
@@ -99,6 +99,30 @@ export function readElevationHeights(pages: { texts: RawText[]; segments?: RawSe
       if (b) best.basementHeight = b.height;
       return best;
     }
+  }
+  return null;
+}
+
+/**
+ * 平屋の立面図（2 階 FL が無い）: 「1階軒高」と「1階FL」の間の寸法 = 階高（床から軒まで）、「1階FL」のすぐ下の寸法 = GL から 1 階床。
+ * 数字に「（階高）」の添え書きが無いので、足した値（1 階床 + 階高 = 軒高）が同じ紙に書いてあるときだけ採る。
+ * 最高高さも「最高高さ」の文字と数字が離れているので、軒高との差が同じ紙に書いてある値だけ。切り替え: globalThis.__NO_ELEV_ONE_STORY
+ */
+function singleStoryHeights(texts: (RawText & { s: string })[]): ElevationHeights | null {
+  if ((globalThis as { __NO_ELEV_ONE_STORY?: boolean }).__NO_ELEV_ONE_STORY || texts.some((t) => /^2階(FL|軒高)$/.test(t.s))) return null;
+  const nums = texts.filter((t) => /^\d{1,2},?\d{3}$|^\d{3}$/.test(t.s)).map((t) => ({ v: num(t.s), t }));
+  const written = (v: number) => nums.some((q) => Math.abs(q.v - v) <= 2);
+  for (const fl of texts.filter((t) => /^1階FL$/.test(t.s))) {
+    const eave = texts.filter((t) => /^1階軒高$/.test(t.s) && Math.abs(t.cx - fl.cx) < 15 && fl.cy - t.cy > 40).sort((a, b) => b.cy - a.cy)[0];
+    if (!eave) continue;
+    const col = nums.filter((q) => Math.abs(q.t.cx - fl.cx) < 45);
+    for (const h of col.filter((q) => q.v >= 2200 && q.v <= 4500 && q.t.cy > eave.cy && q.t.cy < fl.cy))
+      for (const b of col.filter((q) => q.v >= 300 && q.v <= 1200 && q.t.cy > fl.cy - 3 && q.t.cy < fl.cy + (fl.cy - eave.cy) * 0.5)) {
+        const top = h.v + b.v;
+        if (!written(top)) continue;
+        const max = /最高高さ/.test(texts.map((t) => t.s).join('/')) ? nums.filter((q) => q.v > top + 100 && q.v < top + 4000 && written(q.v - top)).map((q) => q.v).sort((p, q) => q - p)[0] : undefined;
+        return { storyHeights: [h.v], floor1: b.v, ...(max ? { maxHeight: max } : {}) };
+      }
   }
   return null;
 }

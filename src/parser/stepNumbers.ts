@@ -1,0 +1,363 @@
+/**
+ * 段の番号（1・2・3…）から階段を読む。
+ *
+ * 平面詳細図・設備図では、踏面 1 枚ごとに番号を振ることが多い。番号は 1 ずつ増え、踏面の間隔（18〜33cm）でまっすぐ並ぶので、
+ * 線の描き方（切断線・回り段・手すり・色）が図面ごとに違っても、昇る向き・曲がる向き・列の数がそのまま分かる。
+ *  - 列 = 4 つ以上（曲がった先の列は 2 つ以上）続けて同じ間隔でまっすぐ並ぶ番号
+ *  - 1 列 = 直階段、直角に 2 列 = かね折れ、向かい合う 2 列 = 折り返し
+ *  - 幅は、番号の両脇の壁。壁が近くに無ければ、番号をまたぐ段の線の長さ
+ */
+import type { Floor, Stair, Vec2 } from '../core/types';
+import { parseStairMark } from './labels';
+import type { Seg } from './walls';
+
+type Side = Stair['entry'];
+export interface NumberedStair {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  kind: 'straight' | 'u' | 'uOpen' | 'l';
+  /** 番号の小さいほうの口（昇り口）と、そこから昇るときに曲がる向き */
+  entry: Side;
+  turn?: 'left' | 'right';
+  /** 番号の大きいほうの口（上の階で降り始める所） */
+  topEntry: Side;
+  flightWidth: number;
+  midRun?: number;
+  pitch: number;
+  count: number;
+  first: Vec2 & { n: number };
+  last: Vec2 & { n: number };
+}
+
+interface Num extends Vec2 {
+  n: number;
+}
+interface Run {
+  from: number;
+  to: number;
+  dir: Vec2;
+}
+const MIN_PITCH = 180;
+const MAX_PITCH = 330;
+
+const axisOf = (a: Vec2, b: Vec2): { dir: Vec2; d: number } | null => {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const d = Math.max(Math.abs(dx), Math.abs(dy));
+  if (Math.min(Math.abs(dx), Math.abs(dy)) > 60) return null;
+  return { dir: Math.abs(dx) > Math.abs(dy) ? { x: Math.sign(dx), y: 0 } : { x: 0, y: Math.sign(dy) }, d };
+};
+/** 向きの先の辺 */
+const sideOf = (d: Vec2): Side => (d.x > 0 ? 'e' : d.x < 0 ? 'w' : d.y > 0 ? 's' : 'n');
+
+/** 番号のつながりを、まっすぐ等間隔に並ぶ列に分ける */
+function runsOf(chain: Num[]): Run[] {
+  const out: Run[] = [];
+  let i = 0;
+  while (i + 1 < chain.length) {
+    const st = axisOf(chain[i], chain[i + 1]);
+    if (!st || st.d < MIN_PITCH || st.d > MAX_PITCH) {
+      i++;
+      continue;
+    }
+    let j = i + 1;
+    while (j + 1 < chain.length) {
+      const nx = axisOf(chain[j], chain[j + 1]);
+      if (!nx || nx.dir.x !== st.dir.x || nx.dir.y !== st.dir.y || Math.abs(nx.d - st.d) > 45) break;
+      j++;
+    }
+    // 角を曲がった先の列は、切断線で 2 つしか番号が無いことがある（最初の列と同じ間隔なら列とみなす）
+    const pitch0 = out.length ? axisOf(chain[out[0].from], chain[out[0].from + 1])!.d : 0;
+    if (j - i + 1 >= 3 || (out.length && Math.abs(st.d - pitch0) <= 30)) out.push({ from: i, to: j, dir: st.dir });
+    i = j;
+  }
+  return out;
+}
+
+function numbersOf(texts: { str: string; x: number; y: number }[]): Num[] {
+  const all: Num[] = texts
+    .map((t) => ({ s: t.str.normalize('NFKC').trim(), x: t.x, y: t.y }))
+    .filter((t) => /^\d{1,2}$/.test(t.s) && +t.s >= 1 && +t.s <= 20)
+    .map((t) => ({ n: +t.s, x: t.x, y: t.y }));
+  // 縁取りのために同じ文字を少しずつずらして何度も重ねた図がある。1 つにまとめる
+  const nums: Num[] = [];
+  for (const a of all) if (!nums.some((b) => b.n === a.n && Math.hypot(a.x - b.x, a.y - b.y) <= 60)) nums.push(a);
+  return nums;
+}
+
+/**
+ * 上下の階の図に、同じ段の番号が同じ並びで描かれているとき（上の階の図にも昇り始めから番号を振る描き方）、
+ * 番号が重なる動かし方。1 段目は 1 か所しか無いので、壁の重なりより確かな位置合わせの手がかりになる。
+ * 3 つ以上の番号がそろって同じだけずれている組が 1 つに決まるときだけ返す（切り替え: globalThis.__NO_ALIGN_NUMBERS）
+ */
+export function stepNumberShift(lower: { str: string; x: number; y: number }[], upper: { str: string; x: number; y: number }[]): Vec2 | null {
+  if ((globalThis as { __NO_ALIGN_NUMBERS?: boolean }).__NO_ALIGN_NUMBERS) return null;
+  const chainOf = (t: typeof lower) => {
+    const nums = numbersOf(t);
+    // 段の番号（すぐ前か後の番号が、踏面の間隔でまっすぐ隣にある）だけ
+    return nums.filter((a) => nums.some((b) => { const q = Math.abs(a.n - b.n) === 1 ? axisOf(a, b) : null; return q && q.d >= MIN_PITCH && q.d <= MAX_PITCH; }));
+  };
+  const A = chainOf(lower);
+  const B = chainOf(upper);
+  let best: { d: Vec2; hits: number } | null = null;
+  let second = 0;
+  for (const a of A)
+    for (const b of B) {
+      if (a.n !== b.n) continue;
+      const d = { x: a.x - b.x, y: a.y - b.y };
+      const hits = new Set(A.filter((p) => B.some((q) => q.n === p.n && Math.hypot(q.x + d.x - p.x, q.y + d.y - p.y) <= 40)).map((p) => p.n)).size;
+      if (best && Math.hypot(best.d.x - d.x, best.d.y - d.y) <= 80) continue;
+      if (!best || hits > best.hits) {
+        second = best?.hits ?? 0;
+        best = { d, hits };
+      } else second = Math.max(second, hits);
+    }
+  // 上の階の図の番号は、降り口から数えてあることもある（別の並び）。両方の図にある番号の 4 分の 3 以上がそろうときだけ
+  const common = new Set(A.filter((p) => B.some((q) => q.n === p.n)).map((p) => p.n)).size;
+  return best && best.hits >= 3 && best.hits > second && best.hits >= common * 0.75 ? best.d : null;
+}
+
+export function readNumberedStairs(texts: { str: string; x: number; y: number }[], segs: Seg[], isWall: (p: Vec2) => boolean): NumberedStair[] {
+  if ((globalThis as { __NO_STEP_NUMBERS?: boolean }).__NO_STEP_NUMBERS) return [];
+  const nums = numbersOf(texts);
+  if (nums.length < 3) return [];
+  const chains: Num[][] = nums.map((a) => {
+    const ch = [a];
+    for (;;) {
+      const last = ch[ch.length - 1];
+      const find = (n: number, reach: number) =>
+        nums
+          .filter((b) => b.n === n)
+          .map((b) => ({ b, d: Math.hypot(b.x - last.x, b.y - last.y) }))
+          .filter((q) => q.d >= 120 && q.d <= reach)
+          .sort((p, q) => p.d - q.d)[0];
+      // 角の番号は、ほかの注記とくっついて読めないことがある: 3 つ以上並んだ後なら 1 つ飛ばしてもよい
+      const next = find(last.n + 1, 1200) ?? (ch.length >= 3 ? find(last.n + 2, 1700) : undefined);
+      if (!next) return ch;
+      ch.push(next.b);
+    }
+  });
+  chains.sort((a, b) => b.length - a.length);
+  const used = new Set<Num>();
+  const out: NumberedStair[] = [];
+  for (const chain0 of chains) {
+    if (chain0.length < 3 || chain0.some((q) => used.has(q))) continue;
+    let runs = runsOf(chain0);
+    // 4 つ以上並ぶ列があること。切断線のすぐ手前までの階段は 1・2・3 の 3 つでも、そばに UP の文字があれば階段とする
+    const foot = chain0[0].n === 1 && texts.some((t) => parseStairMark(t.str) === 'up' && Math.hypot(t.x - chain0[0].x, t.y - chain0[0].y) <= 900);
+    if (!runs.some((r) => r.to - r.from >= 3 || (foot && r.from === 0))) continue;
+    runs = runs.slice(0, 3);
+    // 列の外の番号は、列と列の間の角（回り段・踊り場）と、列の端から 3 つまでだけを階段に入れる
+    const chain = chain0.slice(Math.max(0, runs[0].from - 3), runs[runs.length - 1].to + 4);
+    const shift = Math.max(0, runs[0].from - 3);
+    runs = runs.map((r) => ({ ...r, from: r.from - shift, to: r.to - shift }));
+    chain.forEach((q) => used.add(q));
+    const pitches: number[] = [];
+    const boxes = runs.map((r) => {
+      const v = r.dir.x === 0;
+      const along = (p: Vec2) => (v ? p.y : p.x);
+      const cross = (p: Vec2) => (v ? p.x : p.y);
+      const pts = chain.slice(r.from, r.to + 1);
+      const pitch = Math.abs(along(pts[pts.length - 1]) - along(pts[0])) / (pts.length - 1);
+      pitches.push(pitch);
+      const c = pts.map(cross).sort((a, b) => a - b)[pts.length >> 1];
+      const lo = Math.min(...pts.map(along));
+      const hi = Math.max(...pts.map(along));
+      // 番号をまたぐ段の線
+      const treads = segs
+        .filter((s) => Math.abs(along(s.a) - along(s.b)) < 12 && Math.abs(cross(s.a) - cross(s.b)) >= 450 && Math.abs(cross(s.a) - cross(s.b)) <= 1900)
+        .map((s) => ({ at: (along(s.a) + along(s.b)) / 2, c0: Math.min(cross(s.a), cross(s.b)), c1: Math.max(cross(s.a), cross(s.b)) }))
+        .filter((s) => s.at > lo - pitch * 1.1 && s.at < hi + pitch * 1.1 && s.c0 < c + 60 && s.c1 > c - 60);
+      const med = (a: number[]) => a.sort((p, q) => p - q)[a.length >> 1];
+      const enough = treads.length >= 3;
+      const edge = (sign: 1 | -1): number => {
+        const hits: number[] = [];
+        for (const p of pts) {
+          for (let d = 100; d <= 1000; d += 20) {
+            const q = v ? { x: c + sign * d, y: along(p) } : { x: along(p), y: c + sign * d };
+            if (isWall(q)) {
+              hits.push(d);
+              break;
+            }
+          }
+        }
+        if (hits.length >= pts.length * 0.6) return c + sign * med(hits);
+        return enough ? (sign > 0 ? med(treads.map((t) => t.c1)) : med(treads.map((t) => t.c0))) : c + sign * 455;
+      };
+      let c0 = edge(-1);
+      let c1 = edge(1);
+      // 直階段 1 本の幅は 60〜120cm。壁が遠い（ホールの脇の階段）ときは、段の線の長さで決める
+      if (c1 - c0 > 1200 && enough) {
+        c0 = Math.max(c0, med(treads.map((t) => t.c0)));
+        c1 = Math.min(c1, med(treads.map((t) => t.c1)));
+      }
+      if (c1 - c0 > 1300) {
+        c0 = Math.max(c0, c - 455);
+        c1 = Math.min(c1, c + 455);
+      }
+      // 列の端は、最初・最後の番号の外側の段の線（無ければ間隔の半分）
+      // 昇り切った番号は、上の階の床（最後の段の線の外）に書かれることがある: その番号の外に線が無ければ、内側の線までを階段とする
+      const top = r.to === chain.length - 1 ? along(chain[r.to]) : null;
+      const outer = (at: number, sign: 1 | -1) => {
+        const l = treads.map((t) => (t.at - at) * sign).filter((d) => d > 20 && d < pitch * 0.95);
+        if (l.length) return at + sign * Math.min(...l);
+        const back = at === top ? treads.map((t) => (at - t.at) * sign).filter((d) => d > 20 && d < pitch * 0.95) : [];
+        return back.length ? at - sign * Math.min(...back) : at + sign * (pitch / 2);
+      };
+      const a0 = outer(lo, -1);
+      const a1 = outer(hi, 1);
+      return { v, w: c1 - c0, minX: v ? c0 : a0, maxX: v ? c1 : a1, minY: v ? a0 : c0, maxY: v ? a1 : c1 };
+    });
+    const box = {
+      minX: Math.min(...boxes.map((b) => b.minX)),
+      minY: Math.min(...boxes.map((b) => b.minY)),
+      maxX: Math.max(...boxes.map((b) => b.maxX)),
+      maxY: Math.max(...boxes.map((b) => b.maxY)),
+    };
+    const a = runs[0];
+    const z = runs[runs.length - 1];
+    const dot = a.dir.x * z.dir.x + a.dir.y * z.dir.y;
+    let kind: NumberedStair['kind'] = 'straight';
+    if (runs.length > 1 && dot === 0) kind = 'l';
+    else if (runs.length > 1 && dot < 0) kind = 'u';
+    else if (runs.length > 1) continue; // 同じ向きに 2 列 = 途中が読めていない
+    // 角（列と列の間の番号）まで含め、その先の壁までを階段にする
+    if (kind !== 'straight') {
+      for (const q of chain.slice(a.to + 1, z.from)) {
+        box.minX = Math.min(box.minX, q.x - 100);
+        box.maxX = Math.max(box.maxX, q.x + 100);
+        box.minY = Math.min(box.minY, q.y - 100);
+        box.maxY = Math.max(box.maxY, q.y + 100);
+      }
+      // 角の番号が読めていれば壁まで 70cm、読めていなければ列の幅 1 つぶん先まで
+      const reach = z.from - a.to > 1 ? 700 : boxes[0].w + 200;
+      const grow = (sd: Side) => {
+        const h = sd === 'e' || sd === 'w';
+        const sign = sd === 'e' || sd === 's' ? 1 : -1;
+        const e = sd === 'e' ? box.maxX : sd === 'w' ? box.minX : sd === 's' ? box.maxY : box.minY;
+        const ds: number[] = [];
+        for (const f of [0.2, 0.5, 0.8]) {
+          for (let d = 0; d <= reach; d += 20) {
+            const o = h ? box.minY + (box.maxY - box.minY) * f : box.minX + (box.maxX - box.minX) * f;
+            if (isWall(h ? { x: e + sign * d, y: o } : { x: o, y: e + sign * d })) {
+              ds.push(d);
+              break;
+            }
+          }
+        }
+        if (ds.length < 2) return;
+        const d = ds.sort((p, q) => p - q)[ds.length >> 1];
+        if (sd === 'e') box.maxX += d;
+        else if (sd === 'w') box.minX -= d;
+        else if (sd === 's') box.maxY += d;
+        else box.minY -= d;
+      };
+      grow(sideOf(a.dir));
+      if (kind === 'l') grow(sideOf({ x: -z.dir.x, y: -z.dir.y }));
+    }
+    if (box.maxX - box.minX > 4600 || box.maxY - box.minY > 4600) continue;
+    const mid = (r: Run): Vec2 => ({ x: (chain[r.from].x + chain[r.to].x) / 2, y: (chain[r.from].y + chain[r.to].y) / 2 });
+    const v2 = { x: mid(z).x - mid(a).x, y: mid(z).y - mid(a).y };
+    const turn = kind === 'straight' ? undefined : a.dir.x * v2.y - a.dir.y * v2.x > 0 ? ('right' as const) : ('left' as const);
+    const w = boxes[0].w;
+    let midRun: number | undefined;
+    if (kind === 'u') {
+      const acr = boxes[0].v ? box.maxX - box.minX : box.maxY - box.minY;
+      if (acr - boxes[0].w - boxes[boxes.length - 1].w >= 500) {
+        kind = 'uOpen';
+        midRun = Math.round(acr - boxes[0].w - boxes[boxes.length - 1].w);
+      }
+    }
+    out.push({
+      ...box,
+      kind,
+      entry: sideOf({ x: -a.dir.x, y: -a.dir.y }),
+      topEntry: sideOf(z.dir),
+      ...(turn ? { turn } : {}),
+      flightWidth: Math.round(w),
+      ...(midRun ? { midRun } : {}),
+      pitch: Math.round(pitches[0] * 10) / 10,
+      count: chain.length,
+      first: chain[0],
+      last: chain[chain.length - 1],
+    });
+  }
+  return out;
+}
+
+const numbered = new WeakMap<Stair, NumberedStair>();
+
+/**
+ * 番号から読んだ階段を、線から読んだ階段と突き合わせる: ほぼ同じ範囲（重なり 6 割以上）なら線の読みのまま。
+ * 範囲が違う・読めていない所は番号の読みにする。goesUp は、線の読み → UP／DN の文字 → 階の順で決める。
+ */
+export function mergeNumberedStairs(stairs: Stair[], found: NumberedStair[], level: number, marks: { up: Vec2[]; down: Vec2[] }, inside: (p: Vec2) => boolean): Stair[] {
+  const added: Stair[] = [];
+  for (const q of found) {
+    const c = { x: (q.minX + q.maxX) / 2, y: (q.minY + q.maxY) / 2 };
+    if (!inside(c)) continue;
+    const areaQ = (q.maxX - q.minX) * (q.maxY - q.minY);
+    const inter = (s: Stair) => Math.max(0, Math.min(s.maxX, q.maxX) - Math.max(s.minX, q.minX)) * Math.max(0, Math.min(s.maxY, q.maxY) - Math.max(s.minY, q.minY));
+    const area = (s: Stair) => (s.maxX - s.minX) * (s.maxY - s.minY);
+    const over = stairs.filter((s) => inter(s) > Math.min(area(s), areaQ) * 0.3);
+    if (over.some((s) => inter(s) / (area(s) + areaQ - inter(s)) >= 0.6)) continue;
+    // 線の読みのほうが大きく、番号の範囲をほぼ含むとき（番号は切断線まで）は、線の読みを残す
+    if (over.some((s) => area(s) > areaQ && inter(s) >= areaQ * 0.85)) continue;
+    const near = (l: Vec2[], p: Vec2) => l.some((t) => Math.hypot(t.x - p.x, t.y - p.y) <= 900);
+    // 降り口から数えた番号（1 のそばに DN）は、上から下への並び
+    const fromTop = near(marks.down, q.first) && !near(marks.down, q.last) && !near(marks.up, q.first);
+    const goesUp = fromTop ? false : near(marks.up, q.first) ? true : near(marks.down, q.last) ? false : over[0] ? over[0].goesUp : level === 1;
+    for (const s of over) stairs.splice(stairs.indexOf(s), 1);
+    const flip = (t: 'left' | 'right') => (t === 'left' ? 'right' : 'left');
+    const st: Stair = {
+      id: `F${level}-S${stairs.length + 1}`,
+      minX: q.minX,
+      minY: q.minY,
+      maxX: q.maxX,
+      maxY: q.maxY,
+      kind: q.kind,
+      // 降りる階段は、降り口から見た向き（assemble の線の読みと同じ）。折り返しは昇り口・降り口が同じ辺で、回る向きは昇る人から見る
+      entry: fromTop || goesUp || q.kind === 'u' || q.kind === 'uOpen' ? q.entry : q.topEntry,
+      ...(q.turn ? { turn: (fromTop ? q.kind === 'l' : goesUp || q.kind !== 'l') ? q.turn : flip(q.turn) } : {}),
+      goesUp,
+      treadPitch: q.pitch,
+      ...(q.kind === 'l' ? { flightWidth: q.flightWidth } : {}),
+      ...(q.midRun ? { midRun: q.midRun } : {}),
+    };
+    if (!fromTop) numbered.set(st, q);
+    stairs.push(st);
+    added.push(st);
+  }
+  return added;
+}
+
+/**
+ * 上の階の図には、昇り始め（1〜3 段目）から番号が振ってあり、かね折れ・折り返しの全部が描かれているのに、
+ * 下の階の図は切断線までの短い直階段のとき: 下の階も、上の階の図の形で昇る（短いままだと上の階に着かない）
+ */
+export function finishByNumbers(floors: Floor[], warnings?: string[]): number {
+  if ((globalThis as { __NO_STEP_NUMBERS?: boolean }).__NO_STEP_NUMBERS) return 0;
+  let n = 0;
+  for (let i = 0; i + 1 < floors.length; i++) {
+    for (const lo of floors[i].stairs) {
+      if (!lo.goesUp || lo.kind !== 'straight' || lo.tilt) continue;
+      for (const up of floors[i + 1].stairs) {
+        const q = numbered.get(up);
+        if (!q || up.goesUp || q.kind === 'straight' || q.first.n > 3 || q.entry !== lo.entry) continue;
+        const ov = Math.max(0, Math.min(lo.maxX, up.maxX) - Math.max(lo.minX, up.minX)) * Math.max(0, Math.min(lo.maxY, up.maxY) - Math.max(lo.minY, up.minY));
+        const area = (s: Stair) => (s.maxX - s.minX) * (s.maxY - s.minY);
+        if (ov < area(lo) * 0.6 || area(up) < area(lo) * 1.2) continue;
+        Object.assign(lo, { minX: up.minX, minY: up.minY, maxX: up.maxX, maxY: up.maxY, kind: q.kind });
+        if (q.turn) lo.turn = q.turn;
+        if (q.kind === 'l') lo.flightWidth = q.flightWidth;
+        if (q.midRun) lo.midRun = q.midRun;
+        n++;
+        warnings?.push(`${floors[i].level}階: 階段は、${floors[i + 1].level}階の図の段の番号から、${q.kind === 'l' ? 'かね折れ' : '折り返し'}の階段として読みました（方眼の「階段」で形を確かめられます）`);
+        break;
+      }
+    }
+  }
+  return n;
+}

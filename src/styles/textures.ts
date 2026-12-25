@@ -600,15 +600,36 @@ const matCache = new LookCache<THREE.MeshStandardMaterial>((m) => {
 const KEEP_LOOKS = 3;
 /** テイスト 1 つ分の材料を作り終えた（materials.ts から）。しばらく使っていない絵・材料を手放す */
 export function nextLook(): void {
+  if (listing) return;
   matCache.nextLook(KEEP_LOOKS);
   cache.nextLook(KEEP_LOOKS);
   nextPhotoLook(KEEP_LOOKS);
 }
 
+type MatOpts = { side?: THREE.Side; size?: number };
+/** 書き出し中の一覧（materialList の間だけ。このとき makeMaterial は絵を作らず、頼まれた内容を控える） */
+let listing: [MatSpec, MatOpts][] | null = null;
+
+/** fn の中で作られる材料の一覧だけを取り出す（絵は作らない）。画面を止めないように、1 つずつ先に作っておくため */
+export function materialList(fn: () => void): [MatSpec, MatOpts][] {
+  const out: [MatSpec, MatOpts][] = [];
+  listing = out;
+  try {
+    fn();
+  } finally {
+    listing = null;
+  }
+  return out;
+}
+
 /**
  * マテリアル生成。ジオメトリの UV はメートル単位で作るので、repeat = 1/tile。
  */
-export function makeMaterial(spec: MatSpec, opts: { side?: THREE.Side; size?: number } = {}): THREE.MeshStandardMaterial {
+export function makeMaterial(spec: MatSpec, opts: MatOpts = {}): THREE.MeshStandardMaterial {
+  if (listing) {
+    listing.push([spec, opts]);
+    return new THREE.MeshStandardMaterial({ color: spec.color });
+  }
   const key = JSON.stringify([spec, opts.side ?? 0]);
   const hit = matCache.get(key);
   if (hit) return hit;

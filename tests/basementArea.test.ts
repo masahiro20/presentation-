@@ -79,9 +79,11 @@ describe('延床に地下の階を入れる（表示・見積・資料でそろ�
     expect(s.garageIncluded).toBeCloseTo(50, 1);
     const a = takeoff(m, OPTS);
     expect(a.floorB).toBeCloseTo(10, 1);
-    expect(a.garageArea).toBeCloseTo(50, 1);
+    // 地下の車庫は RC の躯体で数える（施工面積＝木造の単価の掛かる面積に入れない。記録 57 番）
+    expect(a.garageArea).toBe(0);
+    expect(a.rcGarage).toBeCloseTo(50, 1);
     // 見積の延床 = 表示の延床 − 車庫（車庫は床面積に入れず施工面積に、の決まり）
-    expect(a.totalArea).toBeCloseTo(s.total - a.garageArea, 1);
+    expect(a.totalArea).toBeCloseTo(s.total - a.rcGarage!, 1);
   });
 
   it('車庫を入れない面積表（地下 4.17 ＋ 1 階 80 ＋ 2 階 50 = 134.17）: 5㎡ 以下の地下の行も、表の足し算が合えば使う。表示と見積の延床が同じ', () => {

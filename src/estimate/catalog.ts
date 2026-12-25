@@ -5,6 +5,7 @@
  * 同じ group の中から 1 行を選ぶ。価格を改定するときはこの表を直す。
  */
 import type { Areas } from './areas';
+import { backfillVolume, deepVolume, digVolume, rcVolume, shoreArea } from './basementRc';
 
 export type Grade = 'P' | 'S';
 export type Unit = '式' | '㎡' | 'm' | '坪' | '箇所' | '人工' | '日' | '枚' | '組' | '㎥' | 'km';
@@ -13,6 +14,14 @@ export type Unit = '式' | '㎡' | 'm' | '坪' | '箇所' | '人工' | '日' | '
 // サッシの概算: 御社の積算では 35〜47 坪の 4 邸のうち 3 邸が「1 式」（吉田様邸 34.8 坪・舟橋様邸 36.2 坪・林様邸 47.2 坪）、
 // 78 坪の玉山様邸が 2 式相当（堀様邸 42 坪の 1.5 式だけ合わない）。以前の「28 坪で 1 式」は 36 坪で 1.5 式になり、サッシだけで 57 万円高く出ていた
 const sashQty = (a: Areas) => Math.max(1, Math.round((a.totalTsubo / 40) * 2) / 2);
+
+/** 地下（RC 造）のある家の拾いか */
+const isRc = (a: Areas) => a.rcArea != null;
+const notRc = (a: Areas) => a.rcArea == null;
+/** 地下の階の床（RC の躯体の中。木造の構造材は要らない） */
+const rcFloor = (a: Areas) => (isRc(a) ? (a.floorB ?? 0) : 0);
+/** 木造の基礎の面積: 建築面積 − 地下の躯体が基礎を兼ねる分（社内の積算の地下のある家と同じ引き方） */
+const foundArea = (a: Areas) => Math.max(0, a.buildArea - (a.rcFoundCut ?? 0));
 
 export interface LineDef {
   id: string;
@@ -33,10 +42,14 @@ export interface LineDef {
   qty?: (a: Areas) => number;
   /** 数量の説明（画面に出す） */
   qtyNote?: string;
+  /** 地下のある家での数量の説明（式が変わる行だけ） */
+  qtyNoteRc?: string;
   /** 二者択一・多者択一のまとまり（同じ group から 1 つだけ選ぶ） */
   group?: string;
   /** 既定で選ぶグレード（group の中で）。group の無い行は既定でこの grade のときに数量が入る */
   on?: Grade[] | 'both' | 'none';
+  /** この条件の家だけに出す行（地下のある家だけ・無い家だけ） */
+  when?: (a: Areas) => boolean;
   /** 数量が 0 でも行を残す（任意追加） */
   optional?: boolean;
 }
@@ -72,11 +85,23 @@ export const CATEGORIES: CategoryDef[] = [
     no: 2,
     name: '基礎工事',
     lines: [
-      { id: 'found.hw1', spec: '基礎工事一式', desc: '基礎立ち上がり W150㎜ 金物工法 シングル配筋', unit: '㎡', cost: 28000, round: -2, qty: (a) => a.buildArea, qtyNote: '建築面積', group: 'found', on: ['S'] },
-      { id: 'found.se1', spec: '基礎工事一式', desc: '基礎立ち上がり W170㎜ SE工法 シングル配筋', unit: '㎡', cost: 30000, round: -2, qty: (a) => a.buildArea, qtyNote: '建築面積', group: 'found', on: 'none' },
-      { id: 'found.hw2', spec: '基礎工事一式', desc: '基礎立ち上がり W150㎜ 金物工法 ダブル配筋', unit: '㎡', cost: 33000, round: -2, qty: (a) => a.buildArea, qtyNote: '建築面積', group: 'found', on: 'none' },
-      { id: 'found.se', spec: '基礎工事一式', desc: '基礎立ち上がり W170㎜ SE構法', unit: '㎡', cost: 34000, round: -2, qty: (a) => a.buildArea, qtyNote: '建築面積', group: 'found', on: ['P'] },
-      { id: 'found.soil', spec: '残土処分', desc: '残土処分 ※計画・敷地条件により変更となる場合があります', unit: '㎡', cost: 4000, qty: (a) => a.buildArea, qtyNote: '建築面積', on: 'both' },
+      { id: 'found.hw1', spec: '基礎工事一式', desc: '基礎立ち上がり W150㎜ 金物工法 シングル配筋', unit: '㎡', cost: 28000, round: -2, qty: foundArea, qtyNote: '建築面積', qtyNoteRc: '建築面積 − 地下の躯体が基礎を兼ねる分', group: 'found', on: ['S'] },
+      { id: 'found.se1', spec: '基礎工事一式', desc: '基礎立ち上がり W170㎜ SE工法 シングル配筋', unit: '㎡', cost: 30000, round: -2, qty: foundArea, qtyNote: '建築面積', qtyNoteRc: '建築面積 − 地下の躯体が基礎を兼ねる分', group: 'found', on: 'none' },
+      { id: 'found.hw2', spec: '基礎工事一式', desc: '基礎立ち上がり W150㎜ 金物工法 ダブル配筋', unit: '㎡', cost: 33000, round: -2, qty: foundArea, qtyNote: '建築面積', qtyNoteRc: '建築面積 − 地下の躯体が基礎を兼ねる分', group: 'found', on: 'none' },
+      { id: 'found.se', spec: '基礎工事一式', desc: '基礎立ち上がり W170㎜ SE構法', unit: '㎡', cost: 34000, round: -2, qty: foundArea, qtyNote: '建築面積', qtyNoteRc: '建築面積 − 地下の躯体が基礎を兼ねる分', group: 'found', on: ['P'] },
+      { id: 'found.soil', spec: '残土処分', desc: '残土処分 ※計画・敷地条件により変更となる場合があります', unit: '㎡', cost: 4000, qty: (a) => a.buildArea, qtyNote: '建築面積', when: notRc, on: 'both' },
+      // 地下（RC 造）のある家だけの行。単価は社内の積算（地下のある家）の原価。数量の式は basementRc.ts。
+      // 掘削・埋戻し・回送などと諸経費 8% は、積算の計算メモの原価（掘削 2,000・埋戻し 3,000・一式 600,000 に 8%）。積算の行は山留めの 28,600 だけだった
+      { id: 'found.rc', spec: '地下（RC造）', desc: 'RC躯体 底盤350・壁300・天井スラブ300・前面梁柱・RC階段・地中梁 ※予算組', unit: '㎥', cost: 126000, qty: rcVolume, qtyNote: '地下の寸法から部位ごとに', when: isRc, on: 'both' },
+      { id: 'found.rcDeep', spec: '地下（RC造）', desc: '深基礎 壁250・ハンチ共 ※予算組・長さは推定', unit: '㎥', cost: 173000, round: -2, qty: deepVolume, qtyNote: '深基礎の長さ × 断面', when: isRc, on: 'both' },
+      { id: 'found.rcWater', spec: '地下（RC造）', desc: '防水・配管工事費 ※予算組', unit: '式', cost: 950000, round: -2, when: isRc, on: 'both' },
+      { id: 'found.rcSoil', spec: '残土処分', desc: '残土処分（地下のある家） ※計画・敷地条件により変更となる場合があります', unit: '㎡', cost: 8000, qty: (a) => a.buildArea, qtyNote: '建築面積', when: isRc, on: 'both' },
+      { id: 'found.rcShore', spec: '山留工事', desc: '山留め（親杭横矢板） ※予算組・長さと深さは推定', unit: '㎡', cost: 28600, qty: shoreArea, qtyNote: '山留めの長さ × 掘削の深さ', when: isRc, on: 'both' },
+      { id: 'found.rcShoreFee', spec: '山留工事', desc: '山留めの現場諸経費 8% ※予算組', unit: '㎡', cost: 2288, qty: shoreArea, qtyNote: '山留めの面積', when: isRc, on: 'both' },
+      { id: 'found.rcDig', spec: '掘削工事', desc: '掘削・積込（現場諸経費 8% 込み） ※予算組・数量は推定', unit: '㎥', cost: 2160, qty: digVolume, qtyNote: '（地下の外形 ＋ 余掘り）× 深さ', when: isRc, on: 'both' },
+      { id: 'found.rcBackfill', spec: '掘削工事', desc: '埋戻し・転圧（現場諸経費 8% 込み） ※予算組・数量は推定', unit: '㎥', cost: 3240, qty: backfillVolume, qtyNote: '山留めの面積 × 1.25', when: isRc, on: 'both' },
+      { id: 'found.rcDigSet', spec: '掘削工事', desc: '重機回送・敷鉄板・湧水対策・安全設備（現場諸経費 8% 込み） ※予算組', unit: '式', cost: 648000, when: isRc, on: 'both' },
+      { id: 'found.rcPaint', spec: '基礎塗り', desc: '地上に出る RC の壁 ジョリパット塗り ※面積は推定', unit: '㎡', cost: 4200, qty: (a) => a.rcExposed ?? 0, qtyNote: '車の出入口の面', when: isRc, on: 'both' },
       { id: 'found.deep1', spec: '深基礎', desc: '基礎立ち上がり H-100', unit: 'm', cost: 3500, round: -2, qty: (a) => a.deepFound100, qtyNote: '入力', optional: true, on: 'both' },
       { id: 'found.deep2', spec: '深基礎', desc: '基礎立ち上がり H-200', unit: 'm', cost: 7000, round: -2, qty: (a) => a.deepFound200, qtyNote: '入力', optional: true, on: 'both' },
       { id: 'found.deep3', spec: '深基礎', desc: '基礎立ち上がり H-300', unit: 'm', cost: 10500, round: -2, qty: (a) => a.deepFound300, qtyNote: '入力', optional: true, on: 'both' },
@@ -88,11 +113,11 @@ export const CATEGORIES: CategoryDef[] = [
     no: 3,
     name: '木工事',
     lines: [
-      { id: 'wood.precutHw', spec: 'プレカット・構造材・金物', desc: 'プレカット構造材 金物工法 ※下地材等込', unit: '㎡', cost: 29000, round: -2, qty: (a) => a.constArea, qtyNote: '施工面積', group: 'precut', on: ['S'] },
-      { id: 'wood.precutSe', spec: 'プレカット・構造材・金物', desc: 'プレカット構造材 SE工法 ※下地材等込', unit: '㎡', cost: 46000, round: -2, qty: (a) => a.constArea, qtyNote: '施工面積', group: 'precut', on: ['P'] },
+      { id: 'wood.precutHw', spec: 'プレカット・構造材・金物', desc: 'プレカット構造材 金物工法 ※下地材等込', unit: '㎡', cost: 29000, round: -2, qty: (a) => a.constArea - rcFloor(a), qtyNote: '施工面積', qtyNoteRc: '施工面積 − 地下の階', group: 'precut', on: ['S'] },
+      { id: 'wood.precutSe', spec: 'プレカット・構造材・金物', desc: 'プレカット構造材 SE工法 ※下地材等込', unit: '㎡', cost: 46000, round: -2, qty: (a) => a.constArea - rcFloor(a), qtyNote: '施工面積', qtyNoteRc: '施工面積 − 地下の階', group: 'precut', on: ['P'] },
       { id: 'wood.carpHw', spec: '大工工事', desc: '大工工事 手間代 ※交通諸経費込み', unit: '坪', cost: 45000, round: -2, qty: (a) => a.totalTsubo, qtyNote: '延床坪', group: 'carp', on: ['S'] },
       { id: 'wood.carpSe', spec: '大工工事', desc: '大工工事 手間代 SE構法', unit: '坪', cost: 50000, round: -2, qty: (a) => a.totalTsubo, qtyNote: '延床坪', group: 'carp', on: ['P'] },
-      { id: 'wood.carpExtra', spec: '大工工事', desc: '大工工事 手間代 施工面積', unit: '坪', cost: 20000, round: -2, qty: (a) => a.extraArea * T, qtyNote: '施工面積（追加分）坪', on: 'both' },
+      { id: 'wood.carpExtra', spec: '大工工事', desc: '大工工事 手間代 施工面積', unit: '坪', cost: 20000, round: -2, qty: (a) => (a.extraArea + (a.midVoid ?? 0)) * T, qtyNote: '施工面積（追加分）坪', on: 'both' },
       { id: 'wood.airtight', spec: '大工工事', desc: '気密施工 手間代', unit: '人工', cost: 20000, round: -2, qty: () => 10, on: 'both' },
       { id: 'wood.gwLabor', spec: '大工工事', desc: '断熱材（グラスウール） 手間代 ※10坪一人工', unit: '人工', cost: 20000, round: -2, qty: (a) => Math.ceil(a.totalTsubo / 10), qtyNote: '延床坪 ÷ 10', group: 'insulLabor', on: ['S'] },
       { id: 'wood.soffitPb', spec: '大工工事', desc: '外部天井PB貼り上げ', unit: '人工', cost: 20000, round: -2, qty: (a) => a.soffitArea / 8, qtyNote: '軒天面積 ÷ 8', on: 'both' },

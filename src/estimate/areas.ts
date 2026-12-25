@@ -3,6 +3,9 @@
  * 設計士が直せるように、すべての値は上書きできる（areasOverride）。
  */
 import { midTakeoff } from '../core/midGeometry';
+import { midLevelsOf } from '../core/midLevels';
+import { takesDoorFinish } from '../core/doorFinish';
+import { RC_FIELDS, rcHouse, rcTakeoff, type RcAreas } from './basementRc';
 import { excludedFromFloorArea, isSeparateGarage, type BuildingModel, type Floor, type Room, type RoomType, type Vec2 } from '../core/types';
 import { isHoleLoop, pointInPolygon, polygonArea } from '../core/geometry';
 import { isOpenSkyBalcony } from '../core/balcony';
@@ -12,14 +15,14 @@ import { countedModel, courtsAbove } from '../core/courtyard';
 import type { Grade } from './catalog';
 import { openingSides } from '../parser/livingCheck';
 
-export interface Areas {
+export interface Areas extends Partial<RcAreas> {
   grade: Grade;
   /** 各階の床面積 (㎡) */
   floor1: number;
   floor2: number;
   floor3: number;
   /**
-   * 地下の階の床面積の合計 (㎡)。地下の無い家は 0。車庫は地上の階と同じく床面積に入れない（施工面積に）。
+   * 地下の階の床面積の合計 (㎡)。地下の無い家は 0。車庫は床面積に入れない（地下の車庫は RC の躯体で数えるので施工面積にも入れない。rcGarage）。
    * 設計者の面積表は地下の階も延床面積に足している（地下 1 階 ＋ 1 階 ＋ 2 階 = 延床面積）ので、延床に入れる
    */
   floorB?: number;
@@ -33,7 +36,7 @@ export interface Areas {
   porchIn: number;
   /** 施工面積に加える分（ポーチ・庇・ビルトインガレージなど） (㎡) */
   extraArea: number;
-  /** ビルトインガレージの面積 (㎡)。床面積には入れず施工面積に入れる。土間は外部ポーチと同じ扱い。断熱は入れない */
+  /** ビルトインガレージの面積 (㎡)。床面積には入れず施工面積に入れる。土間は外部ポーチと同じ扱い。断熱は入れない。地下の車庫は入れない（rcGarage） */
   garageArea: number;
   balconyArea: number;
   /** 吹抜 (㎡) */
@@ -128,16 +131,42 @@ export interface Areas {
   doorCloth: number;
   soStyle: number;
   travelKm: number;
+  /** 途中の高さの床のうち、施工面積に数えている吹抜の中にある分 (㎡)。床を張る大工手間が要る（階段室の中の分は延床・プレカットに入っている） */
+  midVoid?: number;
   /** 図面から読んだキッチンの形（見積のキッチンの既定に使う） */
   kitchenType?: 'peninsula' | 'island' | 'wall' | 'two' | 'l';
 }
 
+export interface AreaField {
+  key: keyof Areas;
+  label: string;
+  unit: string;
+  group: string;
+  /** 図面だけでは決まらない数量（推定。画面で直す） */
+  est?: boolean;
+  /** どう拾ったか */
+  how?: string;
+}
+
+/** 地下のある家だけの欄の見出し */
+export const RC_GROUP = '地下（RC造）';
+
+/** その家に出す欄: 地下・途中の床の欄は、それがある家（または上書きした家）だけ */
+export function areaFieldsFor(a: Areas, overridden: Partial<Areas> = {}): AreaField[] {
+  return AREA_FIELDS.filter((f) => {
+    if (overridden[f.key] != null) return true;
+    if (f.key === 'floorB') return (a.floorB ?? 0) > 0;
+    if (f.key === 'midVoid') return (a.midVoid ?? 0) > 0;
+    return f.group !== RC_GROUP || a.rcArea != null;
+  });
+}
+
 /** 画面で編集できる項目の説明（順番どおりに並べる） */
-export const AREA_FIELDS: { key: keyof Areas; label: string; unit: string; group: string }[] = [
+export const AREA_FIELDS: AreaField[] = [
   { key: 'floor1', label: '1階床面積', unit: '㎡', group: '面積' },
   { key: 'floor2', label: '2階床面積', unit: '㎡', group: '面積' },
   { key: 'floor3', label: '3階床面積', unit: '㎡', group: '面積' },
-  { key: 'floorB', label: '地下階床面積 ※車庫は施工面積に', unit: '㎡', group: '面積' },
+  { key: 'floorB', label: '地下階床面積 ※車庫を除く', unit: '㎡', group: '面積' },
   { key: 'porchOut', label: '外部ポーチ・テラス面積', unit: '㎡', group: '面積' },
   { key: 'porchIn', label: '内部ポーチ・テラス面積', unit: '㎡', group: '面積' },
   { key: 'extraArea', label: '施工面積（追加分）', unit: '㎡', group: '面積' },
@@ -146,6 +175,7 @@ export const AREA_FIELDS: { key: keyof Areas; label: string; unit: string; group
   { key: 'voidArea', label: '吹き抜け', unit: '㎡', group: '面積' },
   { key: 'loftArea', label: 'ロフト ※半分換算', unit: '㎡', group: '面積' },
   { key: 'buildArea', label: '建築面積', unit: '㎡', group: '面積' },
+  ...RC_FIELDS.map((f) => ({ ...f, group: RC_GROUP })),
   { key: 'extWall', label: '外壁面積', unit: '㎡', group: '外部' },
   { key: 'foundPerim', label: '基礎外周', unit: 'm', group: '外部' },
   { key: 'soffitArea', label: '軒天面積', unit: '㎡', group: '外部' },
@@ -167,6 +197,7 @@ export const AREA_FIELDS: { key: keyof Areas; label: string; unit: string; group
   { key: 'floorTileArea', label: 'フロアタイル面積', unit: '㎡', group: '内部' },
   { key: 'toilets', label: 'トイレ数', unit: 'ヵ所', group: '内部' },
   { key: 'stairs', label: '階段数', unit: 'ヵ所', group: '内部' },
+  { key: 'midVoid', label: '途中の高さの床（吹抜の中）', unit: '㎡', group: '内部' },
   { key: 'tatami1', label: '畳（1帖）', unit: '枚', group: '内部' },
   { key: 'tatamiHalf', label: '畳（半帖）', unit: '枚', group: '内部' },
   { key: 'fanDucts', label: '換気扇ダクト', unit: 'ヵ所', group: '設備' },
@@ -484,7 +515,11 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
   // 以前は外形の外の中庭まで引いていて、堀様邸の 1 階が 81.59 → 65.00㎡ と 2 割少なく出ていた）
   // ビルトインガレージ（外形の内側）: 床面積には入れない。施工面積に入れ、土間は外部ポーチと同じ扱い、断熱は入れない（御社の拾い方）
   const garageRooms = (f: Floor) => f.rooms.filter((r) => isBuiltinGarage(r) && inFloor(f, centroid(r.polygon).x, centroid(r.polygon).y));
-  const garageArea = r2(floors.reduce((s, f) => s + garageRooms(f).reduce((t, r) => t + r.area, 0), 0));
+  // 地下のある家: 外まわり（外壁・屋根・軒天・断熱・角・竪樋・張り出し）と施工面積の追加分は、地上の階だけで拾う。地下は RC の躯体として別に拾う（basementRc.ts）。
+  // 以前は地下も木造の階と同じに積んでいて、「1 階のうち地下の外の部分」が張り出しの床として施工面積・軒天に入り、土の中の壁に外壁の単価が掛かっていた
+  const rc = rcHouse(model);
+  const ups = rc ? floors.filter((f) => f.level >= 1) : floors;
+  const garageArea = r2(ups.reduce((s, f) => s + garageRooms(f).reduce((t, r) => t + r.area, 0), 0));
   // 階段室の吹抜（下の階の階段の真上の小さな吹抜）は図面の面積表と同じく床に数える（有元様邸 3 階: 65.33 ㎡ に階段の上 8.28 ㎡ を含む）
   const isStairwell = (f: Floor, r: Room) => isStairwellVoid(r, fl(f.level - 1));
   const floorArea = (f?: Floor) => {
@@ -505,7 +540,7 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
   // 車庫は地上の階と同じ決まり（床面積に入れず施工面積に）。掘削・躯体・防水など地下に固有の項目はここでは足さない（単価の決まりが要る）
   const floorB = (globalThis as { __NO_BASEMENT_FLOOR_AREA?: boolean }).__NO_BASEMENT_FLOOR_AREA ? 0 : r2(floors.filter((f) => f.level < 1).reduce((s, f) => s + floorOf(f.level), 0));
   const totalArea = r2(floor1 + floor2 + floor3 + floorB);
-  const porchRooms = floors.reduce((s, f) => s + roomsArea(f, ['porch']), 0);
+  const porchRooms = ups.reduce((s, f) => s + roomsArea(f, ['porch']), 0);
   // バルコニーは 2 階以上の屋外の床だけ（1 階の中庭・テラスはバルコニーではない。堀様邸で中庭 16.56㎡ が防水・施工面積に入っていた）
   const isCourt = (name: string) => /中庭|坪庭|パティオ|ライトコート|テラス|ドッグラン/.test(name);
   // 2 階以上の「中庭」「テラス」: 名前では決めず、真下で決める。真下が部屋・車庫・ポーチ（屋根として働く床）なら、下へ水を通せないので防水が要る
@@ -537,7 +572,7 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
   // 吹抜（内部足場・施工面積）: 階段室の吹抜は入れない（御社の積算でも 0）
   const voidArea = r2(floors.filter((f) => f.level >= 2).reduce((s, f) => s + f.rooms.filter((r) => r.type === 'void' && !isStairwell(f, r)).reduce((t, r) => t + r.area, 0), 0));
   // 各階の外形の重ね合わせ: 建築面積・屋根・ピロティ（上の階の下の屋外）
-  const ov = overlay(floors);
+  const ov = overlay(ups);
   const pilotis = ov.exposedBelow[1] ?? 0; // 2 階の下の屋外（ポーチ・ビルトインガレージ・張り出し）
   const exposedFloors = ov.exposedBelow.reduce((s, v) => s + v, 0); // 外気に接する床（2 階以上の張り出しの床下）
   // 施工面積の追加分: ポーチの区画＋上の階の下に入る屋外（有元様邸: 1 階の外の 2 階の下 34.6㎡ ≒ 社内の 34.09㎡）＋ビルトインガレージ
@@ -549,27 +584,31 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
   const table = model.report?.areaTable;
   const base = totalArea + balconyArea + loftArea + voidArea;
   const tableConst = table?.const != null && table.const >= base - 0.5 && table.const <= base * 1.8 ? table.const : null;
-  const extraArea = tableConst != null ? r2(Math.max(0, tableConst - base)) : r2(porchRooms + pilotis + garageArea);
+  const autoExtra = porchRooms + pilotis + garageArea;
+  let extraArea = r2(tableConst != null ? Math.max(0, tableConst - base) : autoExtra);
+  // 面積表の施工床面積が地下の車庫を入れた値なら引く（RC の躯体で数えるので、木造の単価を掛けない）
+  const rcGarage = rc ? floors.filter((f) => f.level < 1).reduce((s, f) => s + garageRooms(f).reduce((t, r) => t + r.area, 0), 0) : 0;
+  if (tableConst != null && rcGarage > 0 && Math.abs(extraArea - rcGarage - autoExtra) < Math.abs(extraArea - autoExtra)) extraArea = r2(Math.max(0, extraArea - rcGarage));
   const constArea = r2(totalArea + extraArea + balconyArea + loftArea + voidArea);
   // 建築面積: 各階の外形を真上から重ねた面積（2 階の張り出しも入る）
-  const autoBuild = Math.max(ov.union, floor1);
+  const autoBuild = Math.max(rc ? overlay(floors).union : ov.union, floor1);
   const buildArea = r2(table?.build != null && table.build >= autoBuild * 0.9 && table.build <= autoBuild * 1.5 ? table.build : autoBuild);
   // 外壁面積（社内の拾い方: 開口は引かない）: 各階の外周 × 階高。1 階は基礎の立ち上がり（GL+500）から。
   // 陸屋根・片流れの箱はパラペット（約 900）を、最上階の外周と下屋の縁（上の階が載っていない外周）に回す
   let extWall = 0;
   let corners = 0;
-  for (const f of floors) {
+  for (const f of ups) {
     const per = f.outline.reduce((s, l) => s + perimeter(l), 0) / 1000;
     extWall += per * (f.height / 1000 + (f.level === 1 ? FOUND_H : 0));
     corners += convexCorners(f);
   }
   const f1 = fl(1);
   const foundPerim = r2(f1 ? f1.outline.reduce((s, l) => s + perimeter(l), 0) / 1000 : 0);
-  const top = floors[floors.length - 1];
+  const top = ups[ups.length - 1];
   const topPerim = top ? top.outline.reduce((s, l) => s + perimeter(l), 0) / 1000 : 0;
   // 下屋の縁（i 階の外周のうち i+1 階が載っていない長さ）
   let lowerEdges = 0;
-  for (let i = 0; i < floors.length - 1; i++) lowerEdges += uncoveredEdge(floors[i], floors[i + 1]);
+  for (let i = 0; i < ups.length - 1; i++) lowerEdges += uncoveredEdge(ups[i], ups[i + 1]);
   const box = opts.roofType === 'flat' || opts.roofType === 'shed';
   // パラペットは最上階の外周だけ（下屋の縁は鼻隠しで、立ち上がりは無い。吉田様邸: 外壁 393 → 342 ㎡ で御社の 344 に一致）
   if (box) extWall += topPerim * PARAPET_H;
@@ -595,11 +634,11 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
   // 片流れ: 御社の低勾配の箱は長手方向に流し、軒先（軒樋）は短辺側の 1 辺（堀様邸・有元様邸とも 6.5m）。
   // 上の階がほとんど載らない下屋の塊（ガレージ・平屋部分）は別の屋根なので、その短辺にも軒樋が付く（吉田様邸: 2 階 5.0 ＋ 母屋 9.55 ＋ ガレージ 6.37 ≒ 御社 26.4 のうち 21）
   let lowerShort = 0;
-  for (let i = 0; i < floors.length - 1; i++)
-    for (const loop of floors[i].outline) {
+  for (let i = 0; i < ups.length - 1; i++)
+    for (const loop of ups[i].outline) {
       if (loop.length < 3) continue;
       const area = Math.abs(polygonArea(loop)) / 1e6;
-      if (area < 6 || uncoveredArea(loop, floors.slice(i + 1)) < area * 0.5) continue;
+      if (area < 6 || uncoveredArea(loop, ups.slice(i + 1)) < area * 0.5) continue;
       const lb = bboxOf(loop);
       lowerShort += Math.min(lb.maxX - lb.minX, lb.maxY - lb.minY) / 1000;
     }
@@ -612,13 +651,13 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
   let garageWall = 0;
   // 外形の中にある屋根付きの屋外（ポーチ・テラス）の天井は軒天であって断熱しない（吉田様邸の積算: 室内天井 83.12 ＋ 外気床 4.55 で、19 ㎡ のテラスは入れない）
   let porchCeil = 0;
-  for (let i = 0; i < floors.length; i++) {
-    const f = floors[i];
+  for (let i = 0; i < ups.length; i++) {
+    const f = ups[i];
     for (const g of garageRooms(f)) {
-      garageCeil += uncoveredArea(g.polygon, floors.slice(i + 1));
+      garageCeil += uncoveredArea(g.polygon, ups.slice(i + 1));
       garageWall += exteriorEdgeLen(f, g.polygon) * (f.height / 1000 + (f.level === 1 ? FOUND_H : 0));
     }
-    for (const p of f.rooms.filter((r) => r.type === 'porch' && r.polygon.length >= 3 && inFloor(f, centroid(r.polygon).x, centroid(r.polygon).y))) porchCeil += uncoveredArea(p.polygon, floors.slice(i + 1));
+    for (const p of f.rooms.filter((r) => r.type === 'porch' && r.polygon.length >= 3 && inFloor(f, centroid(r.polygon).x, centroid(r.polygon).y))) porchCeil += uncoveredArea(p.polygon, ups.slice(i + 1));
   }
   const insulArea = r2(Math.max(0, roofPlan - garageCeil - porchCeil + overhang));
   // 軒天: 軒の出の裏 ＋ 上階が下階より張り出す部分の裏（オーバーハング・ピロティ）＋ 屋根の下の屋外の天井（ビルトインガレージ・ポーチ。御社の積算は外部天井 PB として軒天に数える）
@@ -633,15 +672,17 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
   const budgetTile = opts.grade === 'S';
   const defaultWood = (r: Room) => floorCategory(r) === 'flooring' && !r.floorFinish;
   const defaultWoodArea = r2(floors.reduce((s, f) => s + f.rooms.filter(defaultWood).reduce((t, r) => t + r.area, 0), 0));
-  const flooringArea = r2(catArea('flooring') - (budgetTile ? defaultWoodArea : 0));
-  const floorTileArea = r2(catArea('tile') + (budgetTile ? defaultWoodArea : 0));
+  const mid = midFloorSplit(model);
+  const flooringArea = r2(catArea('flooring') - (budgetTile ? defaultWoodArea : 0) + (budgetTile ? 0 : mid.floor));
+  const floorTileArea = r2(catArea('tile') + (budgetTile ? defaultWoodArea + mid.floor : 0));
   // 内部ポーチ（玄関土間）: 玄関＋土間の収納（＋土間に変えた部屋）。外部ポーチ: ポーチの区画、無ければ御社の標準 1,365×1,820（2.48㎡）
   const porchIn = catArea('doma');
   // ガレージの土間は基礎（建築面積）の中なので外部ポーチには入れない（吉田様邸の積算: 外部ポーチ・テラス 19.04 にガレージ 43.47 は含まない）
   const porchOut = r2(porchRooms > 0 ? porchRooms : 2.48);
   // トイレ: 便所の区画のほか、「洗面・トイレ」のように洗面室と一緒の区画も 1 か所と数える（堀様邸の 1 階）
   const toilets = Math.max(1, floors.reduce((s, f) => s + f.rooms.filter((r) => r.type === 'toilet' || /トイレ|便所|ＷＣ|WC/.test(r.name)).length, 0));
-  const stairs = Math.max(0, floors.length - 1);
+  // 地下の階段は RC の躯体で数える（鉄骨階段の行と二重にしない）
+  const stairs = Math.max(0, ups.length - 1);
   const tatami = floors.reduce((s, f) => s + f.rooms.filter((r) => floorCategory(r) === 'tatami').reduce((t, r) => t + r.area, 0), 0) / 1.62;
   const totalTsubo = Math.floor(totalArea * T * 100) / 100;
   const constTsubo = Math.floor(constArea * T * 100) / 100;
@@ -655,7 +696,7 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
   // 高天井（H2500 からの差）: 階の天井高・部屋ごとの天井高（図面の注記「CH=2700」・修正画面の範囲指定）が 2,500 を超える分 × 床面積（㎥）。
   // 御社の積算の「高天井（H2500からの差）」（吉田様邸 1st plan: 102 ㎥）に当たる
   const highCeil = r2(
-    floors.reduce(
+    ups.reduce(
       (s, f) =>
         s +
         f.rooms
@@ -702,8 +743,8 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
     floorTileArea,
     toilets,
     stairs,
-    downspouts1: floors.length >= 2 ? 3 : 4,
-    downspouts2: floors.length >= 2 ? 3 : 0,
+    downspouts1: ups.length >= 2 ? 3 : 4,
+    downspouts2: ups.length >= 2 ? 3 : 0,
     tatami1: Math.round(tatami),
     tatamiHalf: 0,
     scale: totalTsubo / 30,
@@ -741,12 +782,56 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
     woodCeilArea: 0,
     // 途中の高さの床（中間のホール・スキップフロア）の縁の手すり。階段の手すりは階段の金額に入っている
     handrailLen: midTakeoff(model)?.guard ?? 0,
-    doorCloth: 0,
+    // 「クロスになじむ戸」を選んだ戸: 戸にもクロスを張る（価格表の「建具クロス張り」）
+    doorCloth: floors.reduce((s, f) => s + interiorDoors(f).filter((o) => o.finish === 'blend' && takesDoorFinish(f, o)).length, 0),
     soStyle: 0,
     travelKm: 0,
     // 3D や修正画面で置き直した家具（キッチンの型を変えた）を図面の記号より優先
     kitchenType: [...(model.furniture ?? []).flatMap((x) => x.items), ...floors.flatMap((f) => f.planItems ?? [])].find((it) => it.kind === 'kitchen' && it.kitchenType)?.kitchenType,
+    ...(mid.inVoid > 0 ? { midVoid: mid.inVoid } : {}),
+    ...(rc
+      ? rcTakeoff(model, {
+          garage: rcGarage,
+          unionAll: overlay(floors).union,
+          unionUp: ov.union,
+          build: buildArea,
+          rcArea: outlineArea(floors.filter((f) => f.level < 1).slice(-1)[0]),
+        })
+      : {}),
   };
+}
+
+/**
+ * 途中の高さの床（中間のホール・スキップフロア）のうち、まだ数えていない分。上の階の同じ所の区画で決める（100mm 格子）:
+ *  - floor: 床仕上げ。上の階の区画がフローリングの部屋なら、そこで数えてある。階段・吹抜の中なら足す
+ *  - inVoid: 床を張る手間。施工面積に数えている吹抜（延床に入らない）の中なら足す。階段室の中・部屋の中は延床に入っているので足さない
+ */
+export function midFloorSplit(model: Pick<BuildingModel, 'floors'>, step = 100): { floor: number; inVoid: number } {
+  let floor = 0;
+  let inVoid = 0;
+  if ((globalThis as { __NO_MID_FLOOR_COST?: boolean }).__NO_MID_FLOOR_COST) return { floor, inVoid };
+  for (const f of model.floors) {
+    const up = model.floors.find((x) => x.level === f.level + 1);
+    if (!up) continue;
+    for (const m of midLevelsOf(f)) {
+      const bb = bboxOf(m.polygon);
+      let [n, nf, nv] = [0, 0, 0];
+      for (let x = bb.minX + step / 2; x < bb.maxX; x += step)
+        for (let y = bb.minY + step / 2; y < bb.maxY; y += step) {
+          if (!pointInPolygon({ x, y }, m.polygon)) continue;
+          n++;
+          const r = up.rooms.find((q) => q.polygon.length >= 3 && pointInPolygon({ x, y }, q.polygon));
+          if (!r || floorCategory(r) !== 'flooring') nf++;
+          if (r?.type === 'void' && up.level >= 2 && !isStairwellVoid(r, f)) nv++;
+        }
+      const area = Math.abs(polygonArea(m.polygon)) / 1e6;
+      if (n) {
+        floor += (area * nf) / n;
+        inVoid += (area * nv) / n;
+      }
+    }
+  }
+  return { floor: r2(floor), inVoid: r2(inVoid) };
 }
 
 /** 切妻の妻壁の三角 1 面の面積 (㎡): 底辺 = 最上階の短辺、高さ = 短辺の半分 × 勾配 */

@@ -254,6 +254,8 @@ describe('途中の高さの床: 3D・図面・見積', () => {
     const b = takeoff(read().model, { grade: 'P' } as never);
     expect(a.handrailLen).toBe(1);
     expect(b.handrailLen).toBe(0);
-    expect({ ...a, handrailLen: 0 }).toEqual(b);
+    // 床仕上げは、上の階の区画でまだ数えていない分だけ増える（記録 57 番）
+    expect(a.flooringArea - b.flooringArea).toBeCloseTo(3, 1);
+    expect({ ...a, handrailLen: 0, flooringArea: b.flooringArea, midVoid: undefined }).toEqual(b);
   });
 });

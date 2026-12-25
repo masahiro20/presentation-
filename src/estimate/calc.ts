@@ -143,14 +143,14 @@ function deriveAreas(a: Areas, choice: EstimateChoice): Areas {
 export function computeEstimate(areasIn: Areas, choice: EstimateChoice): EstimateResult {
   const a = deriveAreas(areasIn, choice);
   const categories: CategoryResult[] = CATEGORIES.map((def) => {
-    const lines: LineResult[] = def.lines.map((l) => {
+    const lines: LineResult[] = def.lines.filter((l) => !l.when || l.when(a)).map((l) => {
       const selected = isOn(l, choice);
       const qtyAuto = l.qty ? Math.max(0, l.qty(a)) : 1;
       const qty = selected ? (choice.qty[l.id] ?? qtyAuto) : 0;
       const unitCost = choice.costOverride?.[l.id] ?? l.cost;
       const unitPrice = unitPriceOf(l, choice.costOverride?.[l.id]);
       const amount = roundDown(unitPrice * qty, AMOUNT_ROUND[def.id] ?? -1);
-      return { def: l, id: l.id, cat: def.id, spec: l.spec, desc: l.desc, unit: l.unit, unitPrice, unitCost, qty, qtyAuto, qtyNote: l.qtyNote, amount, cost: unitCost * qty, selected, group: l.group, optional: !!l.optional };
+      return { def: l, id: l.id, cat: def.id, spec: l.spec, desc: l.desc, unit: l.unit, unitPrice, unitCost, qty, qtyAuto, qtyNote: (a.rcArea != null && l.qtyNoteRc) || l.qtyNote, amount, cost: unitCost * qty, selected, group: l.group, optional: !!l.optional };
     });
     // 差し替えに足した選択肢（選んでいるときだけ数量が入る）
     for (const x of (choice.customLines ?? []).filter((e) => e.cat === def.id)) {

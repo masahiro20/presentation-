@@ -3,6 +3,7 @@
  * 座標はページ座標 (pt, 左上原点, y 下向き)。
  */
 import type { Vec2 } from '../core/types';
+import { dropPaintedOver } from './paintOrder';
 import { mergeTextFragments } from './textMerge';
 
 export interface RawSegment {
@@ -28,6 +29,8 @@ export interface RawCurve {
 export interface RawFill {
   polygon: Vec2[];
   color: string;
+  /** 塗ったときまでに出ていた線の数（重ね順。paintOrder.ts） */
+  at?: number;
 }
 
 export interface RawText {
@@ -136,7 +139,7 @@ export async function extractPageVectors(
     const c = gs.clip;
     if (!c || clipEmitted.has(c)) return;
     clipEmitted.add(c);
-    fills.push({ polygon: c, color });
+    fills.push({ polygon: c, color, at: segments.length });
   };
   const stack: GState[] = [];
 
@@ -245,8 +248,12 @@ export async function extractPageVectors(
         let start: Vec2 | null = null;
         let poly: Vec2[] = [];
         const flushPoly = () => {
+          // 塗りは、線を閉じる指示が無くても始点まで閉じて塗られる（PDF の決まり）。最後の辺が無いと、黒く塗った壁の片面が消えて外壁が丸ごと読めなかった。
+          // 切り替え: globalThis.__NO_FILL_CLOSE
+          if (isFill && poly.length >= 3 && cur && start && Math.hypot(cur.x - start.x, cur.y - start.y) > 1e-6 && !(globalThis as { __NO_FILL_CLOSE?: boolean }).__NO_FILL_CLOSE)
+            segments.push({ a: cur, b: start, width: 0, dashed: false, source: 'fill', color: gs.fill });
           if (isFill && poly.length >= 3) {
-            if (!(gs.clip && coversClip(bboxPts(poly)))) fills.push({ polygon: poly, color: gs.fill });
+            if (!(gs.clip && coversClip(bboxPts(poly)))) fills.push({ polygon: poly, color: gs.fill, at: segments.length });
             else emitClipFill(gs.fill);
           }
           poly = [];
@@ -332,7 +339,7 @@ export async function extractPageVectors(
     texts.push({ str, cx, cy, size, width: w, angle });
   }
 
-  return { pageIndex, width: viewport.width, height: viewport.height, segments, curves, fills, texts: mergeTextFragments(texts), imageCount, images };
+  return { pageIndex, width: viewport.width, height: viewport.height, ...dropPaintedOver(segments, fills), curves, texts: mergeTextFragments(texts), imageCount, images };
 }
 
 function bboxPts(pts: Vec2[]) {

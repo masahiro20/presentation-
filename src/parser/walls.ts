@@ -1217,6 +1217,25 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
     }
     return null;
   };
+  // 間仕切り壁が取り付く所をはさんで窓が 2 つ並ぶ外壁: 内側の面の線は、取り付く壁の厚みぶんだけ切れるので壁片が無く、両側の窓が 1 つの広い窓につながる。
+  // サッシの線が切れていて、直交する壁がちょうどそこに来ていれば、その間は壁。元に戻す切り替え: globalThis.__NO_TEE_POST
+  if (!(globalThis as { __NO_TEE_POST?: boolean }).__NO_TEE_POST)
+    for (const ax of axes) {
+      const grp = groups[ax.g];
+      const iv = mergeIntervals(infills.filter((f) => f.g === ax.g && Math.abs(f.o - ax.o) < 20).map((f) => [f.t0, f.t1] as [number, number]));
+      for (let k = 0; k + 1 < iv.length; k++) {
+        const [a, b] = [iv[k][1], iv[k + 1][0]];
+        if (b - a < 60 || b - a > joinGap || [...ax.pieces, ...ax.openings].some((q) => q.t0 < b - 10 && q.t1 > a + 10)) continue;
+        const m = { x: grp.u.x * ((a + b) / 2) + grp.n.x * ax.o, y: grp.u.y * ((a + b) / 2) + grp.n.y * ax.o };
+        const tee = axes.some((q) => {
+          const gq = groups[q.g];
+          if (Math.abs(gq.u.x * grp.u.x + gq.u.y * grp.u.y) > 0.2 || Math.abs(m.x * gq.n.x + m.y * gq.n.y - q.o) > 40 || Math.abs(q.d - (b - a)) > 40) return false;
+          const t = m.x * gq.u.x + m.y * gq.u.y;
+          return q.pieces.some((p) => p.t1 - p.t0 >= 300 && (Math.abs(p.t0 - t) <= ax.d + 40 || Math.abs(p.t1 - t) <= ax.d + 40 || (p.t0 < t && p.t1 > t)));
+        });
+        if (tee) ax.pieces.push({ g: ax.g, o: ax.o, d: ax.d, t0: a, t1: b });
+      }
+    }
   // ---- 壁片間の隙間の分類 ----
   for (const ax of axes) {
     const occ = [...ax.pieces.map((p) => ({ t0: p.t0, t1: p.t1, op: false })), ...ax.openings.map((p) => ({ t0: p.t0, t1: p.t1, op: true }))].sort(
@@ -1580,7 +1599,10 @@ export function heavyFacedGaps(groups: AngleGroup[], openings: DetectedOpening[]
   const out: DetectedOpening[] = [];
   for (const op of openings) {
     const grp = groups[op.g];
-    if (!grp || op.kind !== 'open' || op.t1 - op.t0 < 300) continue;
+    // 壁と壁の間の線から「窓」と読んだ短い区間（柱と間柱の間）も、両面に壁の太さの線が通れば壁。中の線は間柱・通り芯・断熱材の線なので数えない。
+    // 半間（455mm）まで。それより広いと、壁と同じ太さの線で枠を描いた引戸（830mm 前後）まで壁にしてしまう（切り替え: globalThis.__NO_HEAVY_WINDOW）
+    const stud = op.kind === 'window' && op.confidence >= 0.8 && op.t1 - op.t0 <= 500 && !(globalThis as { __NO_HEAVY_WINDOW?: boolean }).__NO_HEAVY_WINDOW;
+    if (!grp || (op.kind !== 'open' && !stud) || op.t1 - op.t0 < (stud ? 200 : 300)) continue;
     const half = op.d / 2;
     const faces: [[number, number][], [number, number][]] = [[], []];
     let inside = 0;
@@ -1597,7 +1619,7 @@ export function heavyFacedGaps(groups: AngleGroup[], openings: DetectedOpening[]
       if (Math.abs(m) <= half * 0.4) inside += lap;
       else if (sg.width >= heavy && Math.abs(Math.abs(m) - half) <= op.d * 0.35) faces[m < 0 ? 0 : 1].push([Math.min(ta, tb), Math.max(ta, tb)]);
     }
-    if (inside > (op.t1 - op.t0) * 0.1) continue;
+    if (!stud && inside > (op.t1 - op.t0) * 0.1) continue;
     const through = faces.every((iv) => {
       iv.sort((a, b) => a[0] - b[0]);
       let at = op.t0;

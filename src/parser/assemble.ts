@@ -736,6 +736,20 @@ function applyWindowVocabulary(openings: Opening[], info: Map<number, { room: Ro
 
 const MAIN_PRIORITY: RoomType[] = ['ldk', 'living', 'dining', 'kitchen', 'japanese', 'bedroom', 'kids', 'study', 'entrance', 'washroom', 'bath', 'toilet', 'balcony', 'garage', 'hall', 'stairs', 'closet', 'storage', 'porch', 'void', 'other'];
 
+/** 帖数が合う LDK の中に書いてあっても、部屋の名前として残すもの（別の部屋・別の床） */
+const KEEP_IN_LDK: RoomType[] = ['void', 'stairs', 'entrance', 'hall', 'balcony', 'porch', 'japanese', 'bedroom', 'kids'];
+
+/**
+ * 1 つの区画に入った室名のうち、部屋の名前にするもの（代表が先頭）。
+ *
+ * 図面の帖数が区画の広さと合う（1 割まで）LDK なら、その帖数は代表の部屋の広さ。壁の無いコーナーの名前（キッチン・ヌック・パントリーなど）は、
+ * 部屋の中の場所の名前なので、部屋の名前に足さない。元に戻す切り替え: globalThis.__NO_CORNER_NAME
+ */
+export function namesInRegion(main: { str: string; type: RoomType }, names: { str: string; type: RoomType }[], areaM2: number, tatami?: number): string[] {
+  const whole = !!tatami && ['ldk', 'living', 'dining'].includes(main.type) && Math.abs(areaM2 / 1.62 - tatami) <= tatami * 0.1 && !(globalThis as { __NO_CORNER_NAME?: boolean }).__NO_CORNER_NAME;
+  return [...new Set([main.str, ...names.filter((n) => !whole || KEEP_IN_LDK.includes(n.type)).map((n) => n.str)])];
+}
+
 /**
  * 1つの領域の室名のうち代表となるもの（居室を優先、同格なら大きい文字）。
  * 領域の広さ（㎡）が分かるときは、その用途としてあり得ない広さの名前（22㎡のトイレなど）を後回しにする
@@ -2976,7 +2990,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         const outdoor = a.names.find((n) => n.type === 'porch' || n.type === 'balcony');
         if (outdoor) main = outdoor;
       }
-      const uniq = [...new Set([main.str, ...a.names.map((n) => n.str)])];
+      const uniq = namesInRegion(main, a.names, area, a.tatami);
       name = uniq.join('・');
       type = main.type;
       labelPos = { x: main.x, y: main.y };
@@ -5466,7 +5480,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         const real = a1.names.filter((n) => !isStairName(n));
         if (real.length) {
           const main = mainName(real, rm.area)!;
-          rm.name = uniqStr([main.str, ...real.map((n) => n.str), ...strayNames]).join('・');
+          rm.name = uniqStr([...namesInRegion(main, real, rm.area, a1.tatami), ...strayNames]).join('・');
           rm.type = level >= 2 && (main.type === 'deck' || main.type === 'terrace' || main.type === 'carport' || main.type === 'parking') ? 'balcony' : main.type;
           rm.labelPos = { x: main.x, y: main.y };
         } else if (!a1.names.length && a1.others.length) {

@@ -285,6 +285,45 @@ export function repairEnvelope(f: Floor): EnvelopeReport {
   return rep;
 }
 
+/** 窓の両側を見て、どちらも屋外なら「開いた面」。屋内扱いの車庫は含めない */
+const OUTDOOR_ROOM = new Set(['carport', 'parking', 'porch', 'deck', 'terrace', 'balcony']);
+
+/**
+ * 1 階のポーチ・タイルデッキの開いた側（袖壁と袖壁の間）にできた「窓」は、壁も窓も無い開いた所。
+ *
+ * 袖壁の間を渡る線（軒先・床の見切り・通り芯・タイルの目地）を、サッシの線と読んでいた。
+ * 見分け: 線だけを根拠にした窓（確信度 0.7 まで。窓の札・立面図で確かめた窓は除く）で、両側のどこを見ても屋内の部屋が無い（外形の外か、屋外の区画）。
+ * 元に戻す切り替え: globalThis.__NO_PORCH_OPEN
+ */
+export function openPorchSides(f: Floor): number {
+  if (f.level !== 1 || (globalThis as { __NO_PORCH_OPEN?: boolean }).__NO_PORCH_OPEN) return 0;
+  const loops = f.outline.filter((l) => l.length >= 3);
+  if (!loops.length) return 0;
+  const outdoor = (p: Vec2) => {
+    const r = roomAt(f.rooms, p);
+    return r ? OUTDOOR_ROOM.has(r.type) : !insideOutline(p, loops);
+  };
+  let n = 0;
+  for (const o of f.openings) {
+    if (o.kind !== 'window' || o.interior || o.heightFrom || (o.confidence ?? 1) > 0.7 || (o.confidence ?? 1) < 0.5) continue;
+    const w = f.walls.find((x) => x.id === o.wallId);
+    if (!w) continue;
+    const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+    const u = { x: (w.b.x - w.a.x) / L, y: (w.b.y - w.a.y) / L };
+    const at = (t: number, off: number) => ({ x: w.a.x + u.x * t - u.y * off, y: w.a.y + u.y * t + u.x * off });
+    const ts = [0.15, 0.5, 0.85].map((k) => o.t0 + (o.t1 - o.t0) * k);
+    if (![1, -1].every((sd) => ts.every((t) => [250, 600].every((d) => outdoor(at(t, sd * (w.thickness / 2 + d))))))) continue;
+    o.kind = 'open';
+    o.sill = 0;
+    o.height = 2200;
+    o.confidence = 0.5;
+    delete o.windowStyle;
+    delete o.sash;
+    n++;
+  }
+  return n;
+}
+
 /**
  * 平面詳細図（1/50 など）の仕上げ線: 壁の芯・構造用合板・石膏ボードの線を別々の壁と読み、同じ場所に平行な壁が
  * 何本も重なる（3D で壁が分厚く・ちぐはぐになる）。重なりが多い階（20 組以上）だけ、平行で 40〜300mm 離れて

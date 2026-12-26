@@ -11,7 +11,7 @@ import { compareReadings, readingStats } from './readingGate';
 import { guessedOf } from './readingScore';
 import { legacyOverhangPosts, overhangNotes, planOverhangPosts } from '../core/posts';
 import { oneScanLdk, scanEntrance } from './scanOutline';
-import { repairEnvelope, mergeStackedWalls } from './envelope';
+import { mergeStackedWalls, openPorchSides, repairEnvelope } from './envelope';
 import { closeWallCorners } from '../core/wallCorners';
 import { clearStairWalls } from './stairWalls';
 import { settleThinWalls, thinWallNotes } from './thinLines';
@@ -589,6 +589,8 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
     if (!(globalThis as { __NO_THIN_LINES?: boolean }).__NO_THIN_LINES) warnings.push(...thinWallNotes(f.level, settleThinWalls(f)));
     const r = repairEnvelope(f);
     if (r.added) warnings.push(`${f.level}階: 外形に沿って壁が読めなかった ${r.added} か所（計 ${(r.addedLen / 1000).toFixed(1)} m）に外壁を補いました${r.glazed ? `（うち LDK の ${r.glazed} か所は掃き出し窓）` : ''}。修正画面で確認してください`);
+    const op = openPorchSides(f);
+    if (op) warnings.push(`${f.level}階: 両側とも屋外（ポーチ・デッキ）の窓 ${op} か所を、壁の無い開いた所として読みました`);
   }
 
   // 画像の図面: 玄関ドアが 1 つも読めない 1 階に、ポーチに面した開口を玄関ドアとして置く（scanOutline.ts）

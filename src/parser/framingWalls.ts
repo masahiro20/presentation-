@@ -353,6 +353,34 @@ export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [
         return at;
       };
       /**
+       * サッシの窓: 窓の枠の細線 2 本（間 50〜110mm）が柱から柱まで通っていて、その間に障子・ガラスの線が 2 本以上、左右の両方に届いている。
+       * 引違いの障子は左右で位置がずれるので、片側だけが壁の帯に入り、もう片側が「戸を引き込む壁」に見えて、窓が半分になっていた。
+       * 引込み戸で端から端まで通るのは、壁の片面の線 1 本だけ。切り替え: globalThis.__NO_SASH_BAY
+       */
+      const sashBay = (t0: number, t1: number): boolean => {
+        const w = t1 - t0;
+        if (w < 550 || w > 4200 || (globalThis as { __NO_SASH_BAY?: boolean }).__NO_SASH_BAY) return false;
+        const wide = lines.filter((l) => Math.abs(l.o - o) <= d / 2 + 130 && l.t0 > t0 - 40 && l.t1 < t1 + 40);
+        const full = wide.filter((l) => l.t1 - l.t0 >= w * 0.88);
+        /** 家の中（両側に骨組みがある所）か */
+        const beside = (sg: number) => mem.some((m) => (m.o - o) * sg > 800 && m.t > t0 - 1500 && m.t < t1 + 1500);
+        const indoor = beside(1) && beside(-1);
+        // 家の中では、端から端まで通る線ばかりのもの（吹抜けの腰壁の笠木と下地の線）があるので、障子は途中で終わる線だけを数える
+        const panes = (p: number, q: number) => {
+          const ins = wide.filter((l) => l.o > p + 4 && l.o < q - 4 && l.t1 - l.t0 >= w * 0.36 && (!indoor || l.t1 - l.t0 < w * 0.88));
+          return new Set(ins.map((l) => Math.round(l.o / 6))).size >= 2 && ins.some((l) => l.t0 - t0 <= 150) && ins.some((l) => t1 - l.t1 <= 150) && coverage(ins.map((l) => [l.t0, l.t1] as [number, number]), t0, t1) >= 0.85;
+        };
+        if (full.some((l) => full.some((m) => m.o - l.o >= 50 && m.o - l.o <= 110 && panes(l.o, m.o)))) return true;
+        // 枠の線がそろっていない同じ形は、家の中では閉まった引違い戸。下の決まりが戸として読む
+        if (indoor) return false;
+        // 障子の四角（15〜50mm あけた同じ長さの線 2 本）が左右に 1 枚ずつ、位置をずらして、同じ厚みで描いてある引違い（窓の枠の線は片側だけでよい）。
+        // 引込み戸は、戸の板と「柱の面まで薄くした壁」の厚みが違うので当たらない
+        const leaves: { o: number; h: number; t0: number; t1: number }[] = [];
+        const halves = wide.filter((l) => l.t1 - l.t0 >= w * 0.4 && l.t1 - l.t0 <= w * 0.62);
+        for (const l of halves) for (const m of halves) if (m.o - l.o >= 15 && m.o - l.o <= 50 && Math.abs(l.t0 - m.t0) <= 15 && Math.abs(l.t1 - m.t1) <= 15) leaves.push({ o: (l.o + m.o) / 2, h: m.o - l.o, t0: l.t0, t1: l.t1 });
+        return full.length > 0 && leaves.some((l) => l.t0 - t0 <= 150 && leaves.some((m) => t1 - m.t1 <= 150 && Math.abs(m.h - l.h) <= 4 && Math.abs(m.o - l.o) >= 12 && Math.abs(m.o - l.o) <= 60 && m.t0 - l.t1 <= 60 && m.t0 - l.t0 >= w * 0.3));
+      };
+      /**
        * 片引き戸: 柱と柱の間の半分に戸の板（2 本 1 組の線）、もう半分は戸を引き込む壁（戸袋・控え壁）。
        * 壁の側には、壁の面・仕上げの線が、戸の板の側より多く通る。通れるのは板の描かれた半分だけ。返すのは壁の側の区間
        */
@@ -500,6 +528,12 @@ export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [
           continue;
         }
         const gap: number = t0 - cur.t1;
+        if (sashBay(cur.t1, t0)) {
+          cur.lone = true;
+          flush();
+          cur = { t0, t1, k: 1, lone: true };
+          continue;
+        }
         let solid: boolean = gap <= 30;
         if (!solid) {
           const ca = coverage(fa, cur.t1, t0);

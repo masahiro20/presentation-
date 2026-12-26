@@ -13,7 +13,7 @@
  */
 import { intervalsLength, mergeIntervals } from '../core/geometry';
 import type { Vec2 } from '../core/types';
-import { circleOf, type Arc, type Seg } from './walls';
+import { circleOf, dashTrains, type Arc, type Seg } from './walls';
 import type { PageMm } from './assemble';
 
 /** 骨組みの 1 つ（柱・間柱）。angle = 壁の走る向き（柱は angle とその直角の両方） */
@@ -84,6 +84,43 @@ export function findPosts(segs: Seg[]): FrameMember[] {
         out.push(m);
         push(seen, cellKey(p.x, p.y, 30), m);
       }
+  return out;
+}
+
+/**
+ * × の無い柱: × 印の柱と同じ大きさの、線だけの四角（管柱・見えがかりの柱を、四角だけで描き分ける図面）。
+ * 四角だけでは設備や注記の枠と区別できないので、× 印の柱と同じ通り（芯のずれ 15mm まで）に、縦横どちらかで並ぶものだけ。
+ * 切り替え: globalThis.__NO_BOX_POST
+ */
+export function findBoxPosts(segs: Seg[], posts: readonly FrameMember[]): FrameMember[] {
+  if (posts.length < 12 || (globalThis as { __NO_BOX_POST?: boolean }).__NO_BOX_POST) return [];
+  const size = posts.map((p) => (p.depth + p.len) / 2).sort((a, b) => a - b)[posts.length >> 1];
+  const ends = new Map<string, { p: Vec2; q: Vec2 }[]>();
+  const sides = segs.filter((s) => s.source !== 'fill' && !s.dashed && Math.abs(lenOf(s) - size) <= size * 0.08);
+  for (const s of sides) {
+    push(ends, cellKey(s.a.x, s.a.y, 10), { p: s.a, q: s.b });
+    push(ends, cellKey(s.b.x, s.b.y, 10), { p: s.b, q: s.a });
+  }
+  const has = (p: Vec2, q: Vec2) => around(ends, p.x, p.y, 10).some((e) => Math.hypot(e.p.x - p.x, e.p.y - p.y) <= 6 && Math.hypot(e.q.x - q.x, e.q.y - q.y) <= 6);
+  const out: FrameMember[] = [];
+  for (const s of sides) {
+    const L = lenOf(s);
+    const n = { x: (-(s.b.y - s.a.y) / L) * L, y: ((s.b.x - s.a.x) / L) * L };
+    for (const k of [1, -1]) {
+      const a = { x: s.a.x + n.x * k, y: s.a.y + n.y * k };
+      const b = { x: s.b.x + n.x * k, y: s.b.y + n.y * k };
+      if (!has(s.a, a) || !has(s.b, b) || !has(a, b)) continue;
+      const x = (s.a.x + b.x) / 2;
+      const y = (s.a.y + b.y) / 2;
+      // 通り芯の一点鎖線が四角の中で交わると、小さな × に見える（大きさが合わない）。それは柱がもう読めている印ではない
+      if ([...posts, ...out].some((q) => Math.hypot(q.x - x, q.y - y) < size && Math.abs((q.depth + q.len) / 2 - size) <= size * 0.1)) continue;
+      const angle = mod(Math.atan2(s.b.y - s.a.y, s.b.x - s.a.x), Math.PI / 2);
+      const m: FrameMember = { x, y, depth: L, len: L, angle: Math.PI / 2 - angle < 0.01 ? 0 : angle, post: true };
+      const u = { x: Math.cos(m.angle), y: Math.sin(m.angle) };
+      const row = (v: Vec2) => posts.some((q) => Math.abs(-(q.x - x) * v.y + (q.y - y) * v.x) <= 15 && Math.hypot(q.x - x, q.y - y) < 4000);
+      if (row(u) || row({ x: -u.y, y: u.x })) out.push(m);
+    }
+  }
   return out;
 }
 
@@ -214,8 +251,11 @@ function closeCorners(runs: FrameRun[], segs: Seg[]): FrameRun[] {
   return [...out, ...added];
 }
 
-/** 骨組みの並びから壁の区間を読む */
-export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = []): FrameRun[] {
+/**
+ * 骨組みの並びから壁の区間を読む。
+ * doors を渡すと、柱と柱の間に描かれた、閉まった引戸の板（1 枚・連動・壁の外を滑る板）の間口も返す
+ */
+export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [], doors: FrameRun[] = []): FrameRun[] {
   if (!members.some((m) => m.post)) return [];
   // 壁の向き: 柱・間柱の向きを 2° でまとめる（斜めの壁も同じ扱い）
   const angles: { t: number; n: number }[] = [];
@@ -246,6 +286,17 @@ export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [
     const lines = segs
       .filter((s) => s.source !== 'fill' && !s.dashed && lenOf(s) > 20 && angDiff(Math.atan2(s.b.y - s.a.y, s.b.x - s.a.x), t) < 1.2 * DEG)
       .map((s) => ({ o: (N(s.a) + N(s.b)) / 2, t0: Math.min(T(s.a), T(s.b)), t1: Math.max(T(s.a), T(s.b)) }));
+    // 壁を横切る向きの短い線（戸の板の端・枠）
+    const caps = segs
+      .filter((s) => s.source !== 'fill' && !s.dashed && lenOf(s) >= 18 && lenOf(s) <= 260 && Math.abs(T(s.a) - T(s.b)) <= 3)
+      .map((s) => ({ t: (T(s.a) + T(s.b)) / 2, o0: Math.min(N(s.a), N(s.b)), o1: Math.max(N(s.a), N(s.b)) }));
+    // 引き込んだ戸の隠れ線（破線の線・短い線の並び）
+    const dashes = [
+      ...segs
+        .filter((s) => s.source !== 'fill' && s.dashed && lenOf(s) > 200 && angDiff(Math.atan2(s.b.y - s.a.y, s.b.x - s.a.x), t) < 1.2 * DEG)
+        .map((s) => ({ o: (N(s.a) + N(s.b)) / 2, t0: Math.min(T(s.a), T(s.b)), t1: Math.max(T(s.a), T(s.b)) })),
+      ...dashTrains(lines.slice().sort((p, q) => p.o - q.o || p.t0 - q.t0)),
+    ];
     // 断熱材の波線など、壁の厚みより短い線・曲線
     const bits = [
       ...segs.filter((s) => s.source !== 'fill' && lenOf(s) < 160 && angDiff(Math.atan2(s.b.y - s.a.y, s.b.x - s.a.x), t) > 5 * DEG).map((s) => ({ a: s.a, b: s.b })),
@@ -350,6 +401,74 @@ export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [
           }
         return best;
       };
+      /**
+       * 閉まった引戸の板: 実線 2 本 1 組（厚み 16〜46mm・両端がそろう）が、柱の間の端から端まで、または半分に並ぶ。
+       * 残り半分は、戸を引き込む壁（面の線が通る）か、引き込んだ戸の破線。通れるのは板の側だけで、残りは壁。
+       * 家の中（両側に骨組みがある所）だけ。外壁の同じ形は引違いの窓。切り替え: globalThis.__NO_BAY_PANEL
+       */
+      const panelBay = (t0: number, t1: number, solid: boolean): [number, number] | null => {
+        if (t1 - t0 < 560 || t1 - t0 > 2800 || (globalThis as { __NO_BAY_PANEL?: boolean }).__NO_BAY_PANEL) return null;
+        const beside = (sg: number) => mem.some((m) => (m.o - o) * sg > 800 && m.t > t0 - 1500 && m.t < t1 + 1500);
+        if (!beside(1) || !beside(-1)) return null;
+        // 面の線が両隣の柱を越えて通っていれば、壁のくぼみ（ニッチ・タオル掛け）
+        if (near.some((l) => Math.abs(l.o - o) >= d / 2 - 12 && Math.abs(l.o - o) <= d / 2 + 45 && l.t0 <= t0 - 20 && l.t1 >= t1 + 20)) return null;
+        const wide = lines.filter((l) => Math.abs(l.o - o) <= d / 2 + 90 && l.t0 > t0 - 70 && l.t1 < t1 + 70 && l.t1 - l.t0 >= 380);
+        // 板のすぐ脇（25mm）にも同じ長さの線が並ぶものは、窓の枠・引き込む側の薄い壁
+        type Ln = (typeof wide)[number];
+        const plain = (p: Ln, r: Ln) => !wide.some((l) => l !== p && l !== r && l.o > p.o - 25 && l.o < r.o + 25 && Math.abs(l.t0 - r.t0) <= 60 && Math.abs(l.t1 - r.t1) <= 60);
+        const capped = (o0: number, o1: number, at: number) => caps.some((c) => Math.abs(c.t - at) <= 45 && c.o0 <= o0 + 8 && c.o1 >= o1 - 8 && c.o0 >= o0 - 12 && c.o1 <= o1 + 12);
+        /** 開いた開き戸の板（端から弧が出ている）が、この通りに重なっている */
+        const swingLeaf = (a: number, b: number, at: number) => swings.some((s) => Math.abs(s.o - at) <= 90 && Math.min(Math.abs(s.t - a), Math.abs(s.t - b)) <= 90 && s.e.some((e) => Math.abs(e.o - at) <= 90 && Math.min(Math.abs(e.t - a), Math.abs(e.t - b)) <= 90));
+        /** 戸の端から柱までの、縦枠の分 */
+        const END = 130;
+        const leaves: { t0: number; t1: number; o: number }[] = [];
+        for (const l of wide)
+          for (const m of wide) if (m.o - l.o >= 22 && m.o - l.o <= 46 && Math.abs(l.t0 - m.t0) <= 40 && Math.abs(l.t1 - m.t1) <= 40) {
+              if (!plain(l, m)) continue;
+              // 板は四角（端を結ぶ短い線がある）。ハンガーパイプ・棚の縁は 2 本線だけ
+              if (!capped(l.o, m.o, Math.min(l.t0, m.t0)) && !capped(l.o, m.o, Math.max(l.t1, m.t1))) continue;
+              if (swingLeaf(Math.min(l.t0, m.t0), Math.max(l.t1, m.t1), (l.o + m.o) / 2)) continue;
+              leaves.push({ t0: Math.min(l.t0, m.t0), t1: Math.max(l.t1, m.t1), o: (l.o + m.o) / 2 });
+            }
+        // 柱から途中の枠まで壁になっている分を除いた、戸の入る幅
+        const js = jambs(t0, t1);
+        const wallUpTo = (p: number, q: number) => Math.min(coverage(fa, p, q), coverage(fb, p, q)) >= 0.9;
+        let lo = Math.max(t0, ...js.filter((q) => t1 - q.t1 >= 480 && wallUpTo(t0, q.t0)).map((q) => q.t0));
+        let hi = Math.min(t1, ...js.filter((q) => q.t0 - t0 >= 480 && wallUpTo(q.t1, t1)).map((q) => q.t1));
+        // 柱のすぐ脇（60mm まで）の枠は柱に含める
+        if (lo - t0 < 60) lo = t0;
+        if (t1 - hi < 60) hi = t1;
+        // 連動の戸は、板が少しずつずれて並ぶ
+        const used: typeof leaves = [];
+        const grow = (q: (typeof leaves)[number]) => {
+          if (used.includes(q)) return;
+          used.push(q);
+          for (const r of leaves) if (Math.abs(r.o - q.o) <= 60 && Math.min(r.t1, q.t1) - Math.max(r.t0, q.t0) > -40 && Math.min(r.t1, q.t1) - Math.max(r.t0, q.t0) < Math.min(r.t1 - r.t0, q.t1 - q.t0) * 0.6) grow(r);
+        };
+        const start = leaves.find((q) => q.t0 - lo <= END || hi - q.t1 <= END);
+        if (!start) return null;
+        grow(start);
+        const p0 = Math.min(...used.map((q) => q.t0));
+        const p1 = Math.max(...used.map((q) => q.t1));
+        // 戸 1 枚は 1.3m まで（それより長い板は、手すり・下がり壁）。同じ面に並ぶ板が戸になるのは、閉めると壁の面とそろう戸だけ
+        // （壁の芯の上に一直線に並ぶ板は、ライン照明など）
+        if (used.some((q) => q.t1 - q.t0 > 1300 || used.some((r) => r !== q && Math.abs(r.o - q.o) < 12 && Math.abs(q.o - o) < d / 2 - 12))) return null;
+        if (hi - lo < 480 || p0 < lo - 70 || p1 > hi + 70) return null;
+        const tight = (sg: number) => coverage(near.filter((l) => Math.abs((l.o - o) * sg - d / 2) <= 8).map((l) => [l.t0 - 3, l.t1 + 3] as [number, number]), lo, hi) >= 0.9;
+        if (p1 - p0 >= (hi - lo) * 0.85) return tight(1) && tight(-1) ? null : [lo, hi];
+        if (solid || p1 - p0 < (hi - lo) * 0.35) return null;
+        const first = p0 - lo <= END;
+        if (!first && hi - p1 > END) return null;
+        // 引き込む壁: 板と反対の端から始まる面の線。連動の戸では、板の裏まで伸びている
+        const rest: [number, number] = first ? [p1, hi] : [lo, p0];
+        const pocket = near.filter((l) => Math.min(l.t1, rest[1]) - Math.max(l.t0, rest[0]) >= (rest[1] - rest[0]) * 0.85 && (first ? l.t1 >= hi - END && l.t0 > lo + 200 : l.t0 <= lo + END && l.t1 < hi - 200) && !leaves.some((q) => Math.abs(q.o - l.o) < 25 && Math.min(q.t1, l.t1) - Math.max(q.t0, l.t0) > 300));
+        // 面の線が片側だけのときは、引き込んだ戸の破線がある所だけ
+        const hidden = dashes.some((l) => Math.abs(l.o - o) <= d / 2 + 90 && Math.min(l.t1, rest[1]) - Math.max(l.t0, rest[0]) >= (rest[1] - rest[0]) * 0.6);
+        if (pocket.length < (hidden ? 1 : 2)) return null;
+        const at = first ? Math.min(...pocket.map((l) => l.t0)) : Math.max(...pocket.map((l) => l.t1));
+        const out: [number, number] = first ? [lo, at] : [at, hi];
+        return out[1] - out[0] >= 480 ? out : null;
+      };
       const rowBits = bits.filter((q) => Math.abs(q.o - o) < d / 2 + 8);
       /** 断熱材の入った区間: 細かい線が、区間のほぼ全体に詰まっている（窓・戸の中には無い） */
       const stuffed = (t0: number, t1: number) => {
@@ -389,6 +508,16 @@ export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [
           const hi = Math.max(ca, cb);
           const k = inner(cur.t1, t0);
           solid = (gap <= 3700 && hi >= 0.6 && lo >= 0.3 && stuffed(cur.t1, t0)) || (gap > 400 && swung(cur.t1, t0) ? false : gap <= 520 ? hi >= 0.8 && lo >= 0.35 && k < 2 : gap <= (studStyle ? 1000 : 4000) && lo >= 0.85 && k < (studStyle ? 1 : 2));
+        }
+        const pan = panelBay(cur.t1, t0, solid);
+        if (pan) {
+          cur.t1 = pan[0];
+          cur.lone = true;
+          flush();
+          cur = { t0: pan[1], t1, k: 1, lone: true };
+          const P = (t: number) => ({ x: u.x * t + n.x * o, y: u.y * t + n.y * o });
+          doors.push({ a: P(pan[0]), b: P(pan[1]), depth: d });
+          continue;
         }
         const win: [number, number] | null = solid && gap > 400 && !(globalThis as { __NO_BAY_FRAME?: boolean }).__NO_BAY_FRAME ? framed(cur.t1, t0) : null;
         if (win) {
@@ -439,26 +568,26 @@ export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [
 }
 
 /** 骨組みから読んだ壁（骨組みが少ない図面・壁を塗りで描いた図面は null） */
-function frameOf(page: PageMm): FrameRun[] | null {
+function frameOf(page: PageMm, doors: FrameRun[]): FrameRun[] | null {
   const posts = findPosts(page.segs);
   if (posts.length < 12) return null;
-  const members = [...posts, ...findStuds(page.segs)];
-  const runs = framingRuns(page.segs, members, page.arcs);
+  const members = [...posts, ...findBoxPosts(page.segs, posts), ...findStuds(page.segs)];
+  const runs = framingRuns(page.segs, members, page.arcs, doors);
   const total = runs.reduce((s, r) => s + Math.hypot(r.b.x - r.a.x, r.b.y - r.a.y), 0);
   if (total < 12000) return null;
   // 壁を塗りで描いた図面は、塗りの輪郭がいちばん確かな壁。柱の印が付いていても、塗りのまま読む
   const fillLen = page.segs.reduce((n, q) => n + (q.source === 'fill' && lenOf(q) >= 300 ? lenOf(q) : 0), 0);
-  (globalThis as { __frameTrace?: string[] }).__frameTrace?.push(`p${page.pageIndex + 1} 柱 ${posts.length}・間柱 ${members.length - posts.length}・壁 ${runs.length} 本 ${(total / 1000).toFixed(1)}m・塗り ${(fillLen / 1000).toFixed(0)}m`);
+  (globalThis as { __frameTrace?: string[] }).__frameTrace?.push(`p${page.pageIndex + 1} 柱 ${posts.length}・間柱 ${members.length - posts.length}・四角だけの柱 ${findBoxPosts(page.segs, posts).length}・壁 ${runs.length} 本 ${(total / 1000).toFixed(1)}m・塗り ${(fillLen / 1000).toFixed(0)}m`);
   return fillLen >= total ? null : runs;
 }
 
 /** 同じページを読み直すときに、骨組みを探し直さないための覚え */
-export type FrameMemo = { runs?: FrameRun[] | null };
+export type FrameMemo = { runs?: FrameRun[] | null; doors?: FrameRun[] };
 
 /** 骨組みで描いた図面なら、壁を塗りの帯に置き換えたページを返す（そうでなければ null） */
 export function framedPage(page: PageMm, memo: FrameMemo = {}): PageMm | null {
   if ((globalThis as { __NO_FRAMING_WALLS?: boolean }).__NO_FRAMING_WALLS || page.rasterMask) return null;
-  if (memo.runs === undefined) memo.runs = frameOf(page);
+  if (memo.runs === undefined) memo.runs = frameOf(page, (memo.doors = []));
   const runs = memo.runs;
   if (!runs) return null;
   const bands = runs.map((r) => {
@@ -513,6 +642,7 @@ export function framedPage(page: PageMm, memo: FrameMemo = {}): PageMm | null {
       return t > -5 && t < b.L + 5 && Math.abs((p.x - b.r.a.x) * b.n.x + (p.y - b.r.a.y) * b.n.y) < b.r.depth / 2 + 45;
     }))),
     framed: [...new Set(runs.map((r) => Math.round(r.depth)))],
+    ...(memo.doors?.length ? { framedDoors: memo.doors } : {}),
     fills: [...page.fills, ...polys.map((polygon) => ({ polygon, color: FRAME_WALL_COLOR }))],
     colorFills: [...page.colorFills, ...polys.map((poly) => ({ poly, color: FRAME_WALL_COLOR }))],
   };

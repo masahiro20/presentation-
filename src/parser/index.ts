@@ -27,7 +27,7 @@ import { readExteriorFinishTable } from './finishTable';
 import type { BuildingModel, RoofPatch } from '../core/types';
 import { basementWords, floorName, hasBasement, isBasementLevel, settleBasement } from '../core/basement';
 import { extractPageVectors, type RawText, type PageVectors, type PdfPageLike } from './pdfExtract';
-import { detectScale, PT_TO_MM, STANDARD } from './scale';
+import { detectScale, estimateFromChains, parseScaleText, PT_TO_MM, STANDARD } from './scale';
 import { headsAboveStorey } from './sashTags';
 import { byFileName, joinPages, pageScaleRatios, pageWorth, thinPages, uprightPage } from './pageFrame';
 import { floorSheetNotes, roomTextCount } from './floorSheets';
@@ -39,6 +39,7 @@ const frameMemos = new WeakMap<PageVectors, Map<number, FrameMemo>>();
 export { moduleScaleFromWalls };
 export type { ModuleMode };
 import { thickStrokeMask } from './rasterWalls';
+import { applyPhoto, measurePhoto, type PhotoFix } from './scanPhoto';
 import { dxfToPages } from './dxf';
 
 export interface PdfjsLike {
@@ -130,7 +131,7 @@ export async function loadPdfVectors(data: Uint8Array, pdfjs: PdfjsLike, opts: P
     for (const { pv, i } of pages.map((pv, k) => ({ pv, i: nos[k] })).filter((q) => q.pv.raster).slice(0, 6)) {
       const page = (await doc.getPage(i)) as PdfPageLike;
       // 描画できない環境では、太い線の帯だけで解析
-      pv.traced = await traceScanPage(page, doc.canvasFactory, pv.width, pv.height, opts, (t) => opts.onProgress?.(`${i} ページ目: ${t}`, 0.5)).catch(() => undefined);
+      pv.traced = await traceScanPage(page, doc.canvasFactory, pv.width, pv.height, opts, pv.raster?.photo, (t) => opts.onProgress?.(`${i} ページ目: ${t}`, 0.5)).catch(() => undefined);
     }
   return pages;
 }
@@ -167,16 +168,21 @@ async function renderPage(page: PdfPageLike, factory: any, scale: number): Promi
 }
 
 /** 画像の図面を 300dpi（最大 1,800 万画素）で描き、線・曲線・塗り・文字を起こす */
-async function traceScanPage(page: PdfPageLike, factory: any, wPt: number, hPt: number, opts: ParseOptions, say: (text: string) => void): Promise<PageVectors['traced']> {
+async function traceScanPage(page: PdfPageLike, factory: any, wPt: number, hPt: number, opts: ParseOptions, photo: PhotoFix | undefined, say: (text: string) => void): Promise<PageVectors['traced']> {
   // 画像の図面のときだけ読み込む（ふだんの読み込みを重くしない）
-  const [{ inkGray, vectorizeScan }, { loadOcr }, { readScanText }] = await Promise.all([import('./scanVector'), import('./scanOcr'), import('./scanText')]);
+  const [{ inkGray, vectorizeScan }, { loadOcr }, { readScanText }, { fillHollowWalls }] = await Promise.all([import('./scanVector'), import('./scanOcr'), import('./scanText'), import('./scanHollow')]);
   const scale = Math.min(300 / 72, Math.sqrt(18e6 / (wPt * hPt)));
   const { rgba, w, h } = await renderPage(page, factory, scale);
-  const ink = inkGray(rgba, w, h);
+  const ink = inkGray(photo ? applyPhoto(rgba, w, h, scale, photo) : rgba, w, h);
   const ocr = opts.ocrUrl && !(globalThis as { __NO_SCAN_TEXT?: boolean }).__NO_SCAN_TEXT ? await loadOcr(opts.ocrUrl) : null;
   const read = ocr ? await readScanText(ink, w, h, scale, ocr, (d, all) => say(`画像の文字を読んでいます（${d}/${all}）`)) : { texts: [], erase: [], fixed: [] };
   say('画像から線を起こしています');
   await new Promise((r) => setTimeout(r, 0));
+  // 壁の厚みの見当に使う、文字だけから分かる縮尺（寸法の数字の並び・「1/100」の表記）
+  const chain = estimateFromChains({ texts: read.texts } as PageVectors);
+  const perMm = chain && chain.matches >= 3 ? chain.mmPerPt / PT_TO_MM : parseScaleText(read.texts);
+  const filled = fillHollowWalls(ink, w, h, scale, perMm, read.erase);
+  (globalThis as { __scanTrace?: string[] }).__scanTrace?.push(`文字の縮尺 1/${perMm?.toFixed(0) ?? '？'} 塗った中空の壁 ${filled.toFixed(0)}mm`);
   const { tiles, ...lines } = vectorizeScan(ink, w, h, scale, read.erase);
   return { ...lines, texts: [...read.texts, ...tilePorches(tiles, read.texts)], fixedTexts: read.fixed };
 }
@@ -194,7 +200,13 @@ export function tilePorches(tiles: { x0: number; y0: number; x1: number; y1: num
 /** ページを約150dpi（最大 600万画素）で描画し、太い線だけの2値画像にする */
 async function renderThickMask(page: PdfPageLike, factory: any, wPt: number, hPt: number, only?: { x0: number; y0: number; x1: number; y1: number }[], images?: { x0: number; y0: number; x1: number; y1: number }[]): Promise<PageVectors['raster']> {
   const scale = Math.min(150 / 72, Math.sqrt(6e6 / (wPt * hPt)));
-  const { rgba, w, h } = await renderPage(page, factory, scale);
+  const drawn = await renderPage(page, factory, scale);
+  const { w, h } = drawn;
+  // 撮った・手で置いてスキャンした紙は、影と傾きを直してから見る（ページ全体が画像のときだけ。parser/scanPhoto.ts）
+  const photo = only?.length ? null : measurePhoto(drawn.rgba, w, h, scale);
+  const rgba = photo ? applyPhoto(drawn.rgba, w, h, scale, photo) : drawn.rgba;
+  // 点検用: 直した紙からもとの紙への対応（ページの順に残す。無ければ null）
+  (globalThis as { __scanWarps?: unknown[] }).__scanWarps?.push(photo?.warp ?? null);
   // 貼られている画像が「図面」か「写真」かを見分ける（提案資料の航空写真・パース写真から壁を読んで、板が林立した家になっていた）。
   // 図面は白地に黒い線（白が多く、色のついた画素がほとんど無い）。写真は白が少なく色が多い
   if (!isDrawingLike(rgba, w, h, (images ?? []).map((r) => ({ x0: r.x0 * scale, y0: r.y0 * scale, x1: r.x1 * scale, y1: r.y1 * scale })))) return undefined;
@@ -238,7 +250,7 @@ async function renderThickMask(page: PdfPageLike, factory: any, wPt: number, hPt
     }
   // mask: 2 本の細い線の間を先に埋めてから細い線を消したもの（細い線 2 本で描いた壁も帯になる。窓の 2 本線も帯になる）
   // solid: 埋めずに細い線を消したもの（太い実線・黒い塗りで描いた壁だけが残る。窓の細い線は消える）
-  return { mask: thickStrokeMask(gray, w, h, k, undefined, k), solid: thickStrokeMask(gray, w, h, k), color: { data: color, w: cw, h: ch, f: cf }, w, h, scale };
+  return { mask: thickStrokeMask(gray, w, h, k, undefined, k), solid: thickStrokeMask(gray, w, h, k), color: { data: color, w: cw, h: ch, f: cf }, w, h, scale, ...(photo ? { photo } : {}) };
 }
 
 /**
@@ -331,7 +343,9 @@ export function tracedReadable(m: BuildingModel): boolean {
   const area = Math.max(...m.floors.map((f) => f.rooms.reduce((n, r) => n + (r.type === 'balcony' || r.type === 'porch' ? 0 : r.area), 0)));
   const read = m.floors.flatMap((f) => f.rooms).filter((r) => !r.inferred && !/^(室|収納|通路)$/.test(r.name)).length;
   const st = readingStats(m);
-  return area >= 28 && read >= 4 && st.score >= 60 && st.critical <= 3 * st.floors;
+  if (area >= 28 && read >= 4 && st.score >= 60 && st.critical <= 3 * st.floors) return true;
+  // 室名が 7 つ以上読めて家の広さに収まっていれば、直す所が残っていても、何も出ないよりよい（直す所は画面に並ぶ）
+  return !(globalThis as { __NO_SCAN_GATE?: boolean }).__NO_SCAN_GATE && area >= 28 && area <= 200 && read >= 7 && st.score >= 45 && st.critical <= 4 * st.floors;
 }
 
 /** 画像の図面: 起こした線で CAD の図面と同じに読んだ結果が、家として成り立っていて、太い線の帯だけの読みより階が減らなければ、そちらを返す */

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Floor, FurnitureItem, Room, Vec2 } from '../src/core/types';
 import { buildFloor, cleanRoomName, detectPlans, voidRectangles, type MmText, type PageMm } from '../src/parser/assemble';
 import { readFixtures } from '../src/parser/fixtureRead';
+import { crossesWall, stepPieces } from '../src/parser/floorEdges';
 import { crossBoxes } from '../src/parser/fixtureScore';
 import { hallJoinSpans, passLabels } from '../src/parser/hallJoin';
 import { dropStairNamePart } from '../src/parser/roomReadingFixes';
@@ -165,5 +166,55 @@ describe('×印の四角の洗濯機', () => {
     expect(washers('室', 'other')).toBe(1);
     expect(washers('洋室', 'bedroom', [{ str: '洋室', x: 900, y: 1200 }])).toBe(0);
     expect(washers('脱衣室', 'washroom', [{ str: '天井点検口', x: 400, y: 400 }])).toBe(0);
+  });
+});
+
+describe('玄関とホールの境 = 描かれた上がり框', () => {
+  // 3.6m × 2.7m の一続きの床。左が玄関、右がホール。右の壁の向こうは LDK
+  const ws: W[] = [...FRAME(8000, 6000), [3600, 0, 3600, 2700], [0, 2700, 8000, 2700]];
+  const words: [string, number, number][] = [['玄関', 700, 1900], ['ホール', 2900, 1300], ['LDK', 5800, 1300], ['和室', 3000, 4400]];
+  /** 折れ線を 90mm 間隔の 2 本で描く */
+  const twin = (...p: Vec2[]): Seg[] => p.slice(1).flatMap((b, i) => [ln(p[i].x, p[i].y, b.x, b.y), ln(p[i].x + 90, p[i].y, b.x + 90, b.y)]);
+  const area = (f: Floor, n: string) => f.rooms.find((r) => r.name === n)?.area ?? 0;
+
+  it('壁から壁へ渡る 2 本線で分かれる。まっすぐでも、斜めに折れていても同じ', () => {
+    const straight = floorOf(ws, twin(P(1500, 60), P(1500, 2640)), words);
+    expect(area(straight, '玄関')).toBeCloseTo(1.545 * 2.7, 0);
+    expect(area(straight, 'ホール')).toBeCloseTo(2.055 * 2.7, 0);
+    const bent = floorOf(ws, twin(P(1000, 60), P(2000, 1200), P(2000, 2640)), words);
+    expect(area(bent, '玄関')).toBeGreaterThan(4.0);
+    expect(area(bent, '玄関')).toBeLessThan(5.2);
+    expect(area(bent, '玄関') + area(bent, 'ホール')).toBeCloseTo(3.6 * 2.7, 0);
+  });
+  it('ホールの名前が無い玄関も框で分ける。目地が線をまたいで続いていれば、先も土間', () => {
+    const ws1: W[] = [...FRAME(8000, 6000), [3600, 0, 3600, 2700], [0, 2700, 8000, 2700]];
+    const w1 = words.filter(([n]) => n !== 'ホール');
+    const step = twin(P(1500, 60), P(1500, 2640));
+    const f = floorOf(ws1, step, w1);
+    expect(area(f, '玄関')).toBeCloseTo(1.545 * 2.7, 0);
+    const tiles = [300, 600, 900, 1200, 1500, 1800, 2100, 2400].map((y) => ln(60, y, 3540, y));
+    expect(area(floorOf(ws1, [...step, ...tiles], w1), '玄関')).toBeGreaterThan(8);
+  });
+  it('途中で切れた 2 本線（家具・手すり）は境ではない。切り替えで前の動き', () => {
+    const part = twin(P(1500, 60), P(1500, 1700));
+    const on = names(floorOf(ws, part, words));
+    no('STEP_EDGE');
+    expect(on).toEqual(names(floorOf(ws, part, words)));
+    const bent = floorOf(ws, twin(P(1000, 60), P(2000, 1200), P(2000, 2640)), words);
+    expect(area(bent, '玄関') > 4.0 && area(bent, '玄関') < 5.2).toBe(false);
+  });
+  it('床板・目地・ハッチのような繰り返しの線は框の候補にしない', () => {
+    const boards = Array.from({ length: 12 }, (_, i) => ln(0, i * 75, 2000, i * 75));
+    expect(stepPieces(boards)).toEqual([]);
+    const hatch = Array.from({ length: 6 }, (_, i) => [ln(i * 700, 0, i * 700 + 1500, 1500), ln(i * 700 + 70, 0, i * 700 + 1570, 1500)]).flat();
+    expect(stepPieces(hatch)).toEqual([]);
+    expect(stepPieces([ln(0, 0, 1500, 900), ln(0, 60, 1500, 960)])).toHaveLength(1);
+  });
+  it('框が突き抜けている弱い開口は壁ではない。端・壁の面で止まる線は違う', () => {
+    const w = { u: P(1, 0), n: P(0, 1), o: 0, d: 120 };
+    const op = { t0: 0, t1: 2000 };
+    expect(crossesWall(w, op, { a: P(1000, -900), b: P(1000, 900) })).toBe(true);
+    expect(crossesWall(w, op, { a: P(1000, 60), b: P(1000, 900) })).toBe(false);
+    expect(crossesWall(w, op, { a: P(2500, -900), b: P(2500, 900) })).toBe(false);
   });
 });

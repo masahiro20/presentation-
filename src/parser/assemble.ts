@@ -2,6 +2,7 @@
  * 解析結果（壁片・開口・文字）から建物モデルを組み立てる
  */
 import { moreFloorTitles, oneSheetPerFloor } from './floorSheets';
+import { crossesWall, jointsContinue, largestBeyond, paintBarrier, splitByBarrier, stepPieces } from './floorEdges';
 import { titleBlockKind, PAGE_KIND_LABEL } from './pageMap';
 import { ensureGarageShutters, fitShuttersToPosts, fitGarageShutterWalls, keepOneBasementGarageEntrance } from './garageShutter';
 import { applyDoorLeaves, foldFronts, hasCrossTick, hasOutsetSlider } from './doorLeaves';
@@ -1302,6 +1303,104 @@ function splitMergedRegions(grid: Grid, plan: PlanData, marks: readonly PassMark
   return changed;
 }
 
+/**
+ * 玄関とホールの境を、上がり框（平行な 2 本線の連なり）で決める。
+ * 玄関とホールの間に読めている壁のうち、線が 1 本も描かれていない区間と、框の線が突き抜けている弱い開口（芯の延長・床の目地）は、框で分かれるなら取り除く
+ */
+function cutAtEntranceStep(grid: Grid, plan: PlanData, walls: WWall[], segs: Seg[], level: number): number[][] {
+  const nameless: number[][] = [];
+  const names = plan.texts
+    .map((t) => ({ x: t.x, y: t.y, nm: cleanRoomName(t.str) }))
+    .filter((o) => o.nm && classifyRoomName(o.nm) != null)
+    .map((o) => ({ ...o, type: classifyRoomName(o.nm!)! }));
+  const entrances = names.filter((n) => n.type === 'entrance' && !/ホール/.test(n.nm!));
+  if (!entrances.length) return nameless;
+  const { w, h, res } = grid;
+  const idx = (p: Vec2): number => {
+    const [x, y] = grid.cellOf(p);
+    return x >= 0 && y >= 0 && x < w && y < h ? y * w + x : -1;
+  };
+  const trace = (globalThis as { __roomTrace?: string[] }).__roomTrace;
+  const wallPoint = (wl: WWall, t: number): Vec2 => ({ x: wl.u.x * t + wl.n.x * wl.o, y: wl.u.y * t + wl.n.y * wl.o });
+  const barrier = new Uint8Array(w * h);
+  const pieces = stepPieces(segs);
+  paintBarrier(grid, barrier, pieces);
+  const m2 = (n: number) => (n * res * res) / 1e6;
+  for (const e of entrances) {
+    const { labels } = grid.labelComponents();
+    const ei = idx(e);
+    const l = ei >= 0 ? labels[ei] : 0;
+    if (!l) continue;
+    const at = (p: Vec2) => (idx(p) >= 0 ? labels[idx(p)] : 0);
+    // 相手: ホール・廊下の名前のある区画か、名前の無い区画（「ホール」と書かない図面）
+    const named = new Set(names.filter((n) => n.type !== 'hall').map((n) => at(n)));
+    const isHall = (q: number) => q > 0 && !named.has(q);
+    // 壁の根拠の無い区間（線が描かれていない・框が突き抜けている）で玄関と隣り合うホールを、いったん 1 つの床にして見る
+    const opened: { wl: WWall; span: [number, number] }[] = [];
+    const extra = new Set<number>();
+    const joined = new Set([l]);
+    // （玄関と同じ区画にもうホールの名前があれば、壁には触らない）
+    const together = names.some((n) => n.type === 'hall' && at(n) === l);
+    for (const wl of together ? [] : walls) {
+      const off = wl.d / 2 + 2.5 * res;
+      // 框の線が突き抜けている弱い「窓・開口」（床の目地・芯の線が根拠）も、壁ではない
+      const crossed = wl.openings.filter((op) => op.confidence <= 0.7 && op.kind !== 'door' && pieces.some((p) => crossesWall(wl, op, p))).map((op) => [op.t0, op.t1] as [number, number]);
+      for (const [g0, g1] of [...linelessSpans(wl, segs), ...crossed]) {
+        const to = new Map<number, number[]>();
+        for (let t = g0 + 50; t < g1; t += 100) {
+          const p = wallPoint(wl, t);
+          const la = at({ x: p.x + wl.n.x * off, y: p.y + wl.n.y * off });
+          const lb = at({ x: p.x - wl.n.x * off, y: p.y - wl.n.y * off });
+          const o = la === l ? lb : lb === l ? la : 0;
+          if (o !== l && isHall(o)) to.set(o, [...(to.get(o) ?? []), t]);
+        }
+        const best = [...to.entries()].sort((p, q) => q[1].length - p[1].length)[0];
+        if (!best || best[1].length * 100 < 500) continue;
+        joined.add(best[0]);
+        // 玄関とホールの間の部分だけ（同じ区間の先が、ほかの部屋の壁のことがある）
+        const [t0, t1] = [Math.max(g0, best[1][0] - 150), Math.min(g1, best[1][best[1].length - 1] + 150)];
+        opened.push({ wl, span: [t0, t1] });
+        const tmp = new Grid(w, h, res, grid.ox, grid.oy);
+        tmp.fillThickSegment(wallPoint(wl, t0), wallPoint(wl, t1), wl.d + 2 * res, WALL);
+        for (let i = 0; i < tmp.data.length; i++) if (tmp.data[i] === WALL && grid.data[i] === WALL) extra.add(i);
+      }
+    }
+    const inside = (i: number) => joined.has(labels[i]) || extra.has(i);
+    const others = names.filter((n) => n.type !== 'entrance' && !OUTDOOR_TYPES.includes(n.type) && joined.has(at(n)));
+    let seeds = others.filter((n) => n.type === 'hall').map(idx);
+    let free: number[] | null = null;
+    if (!seeds.length) {
+      // ホールの名前が無い: 框で閉じた先の、いちばん広い床（1.2㎡ 以上）。ほかの室名が一続きの区画は触らない
+      if (others.length) continue;
+      free = largestBeyond(grid, inside, barrier, ei);
+      if (!free || m2(free.length) < 1.2) continue;
+      seeds = free;
+    }
+    const r = splitByBarrier(grid, inside, barrier, [ei], seeds);
+    trace?.push(`${level}F 框: ${e.nm} 開いた区間 ${opened.length}・ホール ${seeds.length} → ${r ? `${m2(r.sideA.length).toFixed(2)}／${m2(r.sideB.length).toFixed(2)}㎡` : '分かれない'}`);
+    if (!r || m2(r.sideA.length) < 0.8 || m2(r.sideB.length) < 0.8) continue;
+    // 框の所がもう壁の位置で分かれている（框の 2 本線が壁に読めた）なら、そのまま
+    if (opened.length) {
+      let size = 0;
+      let kept = 0;
+      for (let i = 0; i < labels.length; i++) if (labels[i] === l) size++;
+      for (const i of r.sideA) if (labels[i] === l) kept++;
+      if (kept > size * 0.85 && r.sideA.length < size * 1.15) continue;
+    }
+    // 玄関の区画の中だけの話（ホールの室名が無い）なら、区画の番号を分ける所（splitEntranceFloor と同じ後始末）に渡す
+    if (free && !opened.length) {
+      // タイルの目地が線をまたいで続いていれば、先も土間（防火シャッター・建具の線）
+      if (jointsContinue(grid, r.sideA, r.sideB, segs)) continue;
+      nameless.push(r.sideB);
+      continue;
+    }
+    for (const i of extra) grid.data[i] = FREE;
+    for (const i of r.cut) grid.data[i] = WALL;
+    for (const wl of new Set(opened.map((o) => o.wl))) cutWallSpans(walls, wl, opened.filter((o) => o.wl === wl).map((o) => o.span));
+  }
+  return nameless;
+}
+
 /** 区切った区画の面積が、書いてある帖数に「合う」とみなすずれ */
 const TATAMI_FIT = 0.08;
 
@@ -2281,6 +2380,10 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       }
   }
   if ((globalThis as any).__DBG_STAGE === 1) (globalThis as any).__DBG_GRID?.(grid, plan, level, grid.labelComponents().labels);
+  /** 玄関の区画の中の、框の先の床（ホールの室名が無い）の升 */
+  let stepFloors: number[][] = [];
+  // 玄関の土間と床の境は、描かれた上がり框の線で決める（floorEdges.ts）。切り替え: globalThis.__NO_STEP_EDGE
+  if (!plan.scan && !plan.loose && !(globalThis as { __NO_STEP_EDGE?: boolean }).__NO_STEP_EDGE) stepFloors = cutAtEntranceStep(grid, plan, walls, segsU, level);
   // 1つの区画に別々の部屋の室名が入っている場合は、戸・間仕切りの線で分け直す
   {
     const doors: { a: Vec2; b: Vec2 }[] = [];
@@ -2556,7 +2659,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     }
     const strokes = segsU.filter((sg) => sg.source === 'stroke' && !sg.dashed && Math.hypot(sg.b.x - sg.a.x, sg.b.y - sg.a.y) >= 40);
     for (const l of entranceLabels) {
-      const found = splitEntranceFloor(grid, labels, l, strokes, names);
+      const byStep = stepFloors.map((cells) => cells.filter((i) => labels[i] === l)).find((cells) => (cells.length * res * res) / 1e6 >= 0.8);
+      const found = byStep ?? splitEntranceFloor(grid, labels, l, strokes, names);
       if (!found) continue;
       const nl = sizes.length;
       sizes.push(found.length);
@@ -5191,7 +5295,12 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       for (const part of stairPartsInOtherRegions(grid, labels, own, st, st.entry)) {
         const fr = roomByLabel.get(part.label);
         if (!fr || courtLabels.has(part.label)) continue;
-        if (part.cells.length < boxCells * 0.15 || part.mouthLen < 500) continue;
+        // 框の線が段の途中を横切ると、昇り始めはホール、その先の段は玄関の区画になる。「階段」の字のある側も階段（框で分けた後始末。切り替えは同じ）
+        const stairNamed =
+          isOpenFlight(fr) &&
+          !(globalThis as { __NO_STEP_EDGE?: boolean }).__NO_STEP_EDGE &&
+          !!acc.get(part.label)?.names.some((n) => n.str === '階段' && n.x > st.minX && n.x < st.maxX && n.y > st.minY && n.y < st.maxY);
+        if (part.cells.length < boxCells * 0.15 || (part.mouthLen < 500 && !stairNamed)) continue;
         // (C) 名前の無い区画（隣の部屋から「CL」「収納」「物入」「通路」と推定したもの）に昇り口がある: 収納の中から階段は昇れないので、
         //     その区画は昇り始めの段と、その前の踏み込み。区画ごと「階段」にする
         if (fr.inferred && !hadStairs && (fr.type === 'closet' || fr.type === 'storage' || (fr.type === 'hall' && fr.name === '通路'))) {
@@ -5217,7 +5326,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
           // (A) 文字がこの部分の正面にあること
           const p0 = horiz ? part.bbox.minX : part.bbox.minY;
           const p1 = horiz ? part.bbox.maxX : part.bbox.maxY;
-          if (mark < p0 - 150 || mark > p1 + 150) continue;
+          if (!stairNamed && (mark < p0 - 150 || mark > p1 + 150)) continue;
           take = part.cells;
         } else if ((fr.type === 'storage' || fr.type === 'closet') && st.kind === 'u' && !hadStairs) {
           // (B) 文字が片方の半分の正面にあり、物入の名前は反対の半分にあること
@@ -5235,7 +5344,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         // 相手の区画の名前の位置は取らない。相手の残りが狭すぎるなら分けない（玄関・ホールは 1.5 ㎡、物入は 0.6 ㎡）
         const [lx, ly] = grid.cellOf(fr.labelPos);
         const labelCell = ly * grid.w + lx;
-        if (take.includes(labelCell)) continue;
+        if (take.includes(labelCell) && !stairNamed) continue;
         const restM2 = (((sizes[part.label] ?? 0) - take.length) * res * res) / 1e6;
         if (restM2 < (isOpenFlight(fr) ? 1.5 : 0.6)) continue;
         let target = [...own][0];

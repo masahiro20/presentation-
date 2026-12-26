@@ -2214,7 +2214,7 @@ function placeStep(decks, d, step) {
 		rect: spanRect(e.at(t - width / 2, 0), e.at(t + width / 2, sgn * (wall + run)))
 	};
 }
-var overlap$5 = (a, b) => Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX) > 30 && Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY) > 30;
+var overlap$6 = (a, b) => Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX) > 30 && Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY) > 30;
 /** 段を置ける場所の候補（良い順）。up = 高い側へ昇る段、false = この床へ昇ってくる段 */
 function stepSpots(model, decks, d, up) {
 	const res = [];
@@ -2282,13 +2282,13 @@ function stepSpots(model, decks, d, up) {
 					y: inset.maxY
 				}
 			].every((p) => surfacesAt(decks, d.lo, d.up, p).some((q) => near$3(q.y, pl.from)));
-			const hitsWall = foot.walls.some((q) => overlap$5(inset, {
+			const hitsWall = foot.walls.some((q) => overlap$6(inset, {
 				minX: Math.min(q.a.x, q.b.x) - q.thickness / 2,
 				maxX: Math.max(q.a.x, q.b.x) + q.thickness / 2,
 				minY: Math.min(q.a.y, q.b.y) - q.thickness / 2,
 				maxY: Math.max(q.a.y, q.b.y) + q.thickness / 2
 			}));
-			const hitsStair = stairs.some((r) => overlap$5(pl.rect, r));
+			const hitsStair = stairs.some((r) => overlap$6(pl.rect, r));
 			if (!onFloor || hitsWall || hitsStair) continue;
 			res.push({
 				s,
@@ -8658,7 +8658,7 @@ function leafSymbol(o, width = o.t1 - o.t0, arcSteps = 12) {
 init_geometry();
 var RISER_MAX$1 = 230;
 var area = (r) => Math.max(0, r.maxX - r.minX) * Math.max(0, r.maxY - r.minY);
-var overlap$4 = (a, b) => {
+var overlap$5 = (a, b) => {
 	const ix = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
 	const iy = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY);
 	return ix > 0 && iy > 0 ? ix * iy / Math.max(1, Math.min(area(a), area(b))) : 0;
@@ -9197,10 +9197,10 @@ function planStairs(model) {
 		}));
 		const noEvidence = globalThis.__NO_STAIR_FLIP_EVIDENCE === true;
 		const linked = lows.length + downs.length + mids.length > 0;
-		const flipLow = bottom ? lo.stairs.filter((s) => !s.goesUp && !ups.some((q) => overlap$4(q, s) >= .2)) : [];
-		const flipTop = top ? up.stairs.filter((s) => s.goesUp && !downs.some((q) => overlap$4(q.s, s) >= .2)) : [];
-		const lowOk = (s) => noEvidence || up.stairs.some((q) => overlap$4(q, s) >= .2) || stairSpaceShare(up, s, true) >= .5;
-		const topOk = (s) => noEvidence || lo.stairs.some((q) => overlap$4(q, s) >= .2) || stairSpaceShare(lo, s, false) >= .5;
+		const flipLow = bottom ? lo.stairs.filter((s) => !s.goesUp && !ups.some((q) => overlap$5(q, s) >= .2)) : [];
+		const flipTop = top ? up.stairs.filter((s) => s.goesUp && !downs.some((q) => overlap$5(q.s, s) >= .2)) : [];
+		const lowOk = (s) => noEvidence || up.stairs.some((q) => overlap$5(q, s) >= .2) || stairSpaceShare(up, s, true) >= .5;
+		const topOk = (s) => noEvidence || lo.stairs.some((q) => overlap$5(q, s) >= .2) || stairSpaceShare(lo, s, false) >= .5;
 		const sure = /* @__PURE__ */ new Set([...flipLow.filter(lowOk), ...flipTop.filter(topOk)]);
 		if (!linked && !sure.size) {
 			const only = [...flipLow, ...flipTop].sort((a, b) => area(b) - area(a))[0];
@@ -9240,7 +9240,7 @@ function planStairs(model) {
 			let mate = null;
 			let best = .2;
 			for (const u of up.stairs) {
-				const ov = overlap$4(L.s, u);
+				const ov = overlap$5(L.s, u);
 				if (ov >= best) {
 					best = ov;
 					mate = u;
@@ -9261,8 +9261,8 @@ function planStairs(model) {
 			});
 		}
 		for (const U of downs) {
-			if (lows.some((L) => overlap$4(L.s, U.s) >= .2)) continue;
-			const under = lo.stairs.find((q) => overlap$4(q, U.s) >= .2) ?? null;
+			if (lows.some((L) => overlap$5(L.s, U.s) >= .2)) continue;
+			const under = lo.stairs.find((q) => overlap$5(q, U.s) >= .2) ?? null;
 			const b = U.flipped ? {
 				...U.s,
 				goesUp: true
@@ -29120,7 +29120,7 @@ var mergeSpans = (spans, gap) => {
 	}
 	return out;
 };
-var overlap$3 = (a, b) => Math.min(a[1], b[1]) - Math.max(a[0], b[0]);
+var overlap$4 = (a, b) => Math.min(a[1], b[1]) - Math.max(a[0], b[0]);
 /** a から b の区間を引いた残り */
 var minus = (a, bs) => {
 	let rest = [a];
@@ -29149,7 +29149,7 @@ function findSeams(lines) {
 	const sorted = lines.slice().sort((a, b) => a.c - b.c);
 	const groups = [];
 	for (const l of sorted) {
-		const g = groups.find((q) => l.c - q.c / q.n <= 30 && overlap$3([q.lo, q.hi], [l.lo, l.hi]) >= Math.min(q.hi - q.lo, l.hi - l.lo) * .5);
+		const g = groups.find((q) => l.c - q.c / q.n <= 30 && overlap$4([q.lo, q.hi], [l.lo, l.hi]) >= Math.min(q.hi - q.lo, l.hi - l.lo) * .5);
 		if (g) {
 			g.c += l.c;
 			g.n++;
@@ -29171,7 +29171,7 @@ function findSeams(lines) {
 	const gaps = [];
 	for (let i = 0; i < gs.length; i++) for (let j = i + 1; j < gs.length && gs[j].c - gs[i].c <= PITCH_MAX; j++) {
 		const d = gs[j].c - gs[i].c;
-		if (d >= PITCH_MIN && overlap$3([gs[i].lo, gs[i].hi], [gs[j].lo, gs[j].hi]) > 300) gaps.push(d);
+		if (d >= PITCH_MIN && overlap$4([gs[i].lo, gs[i].hi], [gs[j].lo, gs[j].hi]) > 300) gaps.push(d);
 	}
 	if (gaps.length < 5) return null;
 	let pitch = 0;
@@ -29205,7 +29205,7 @@ function findSeams(lines) {
 	for (let k = 0; k + 1 < chain.length; k++) {
 		const a = gs[chain[k]];
 		const b = gs[chain[k + 1]];
-		if (gs.some((g) => g.c > a.c + 30 && g.c < b.c - 30 && overlap$3([g.lo, g.hi], [a.lo, a.hi]) > 300 && overlap$3([g.lo, g.hi], [b.lo, b.hi]) > 300)) between++;
+		if (gs.some((g) => g.c > a.c + 30 && g.c < b.c - 30 && overlap$4([g.lo, g.hi], [a.lo, a.hi]) > 300 && overlap$4([g.lo, g.hi], [b.lo, b.hi]) > 300)) between++;
 	}
 	if (between > (chain.length - 1) * .2) return null;
 	const used = new Set(chain);
@@ -29240,12 +29240,12 @@ function findSeams(lines) {
 */
 function seamRegion(seams, pitch, edges, inUpper) {
 	const out = [];
-	const edgeBetween = (cLo, cHi, span) => edges.find((e) => e.c > cLo + 5 && e.c < cHi - 5 && overlap$3([e.lo, e.hi], span) >= (span[1] - span[0]) * .7);
+	const edgeBetween = (cLo, cHi, span) => edges.find((e) => e.c > cLo + 5 && e.c < cHi - 5 && overlap$4([e.lo, e.hi], span) >= (span[1] - span[0]) * .7);
 	for (let i = 0; i + 1 < seams.length; i++) {
 		const a = seams[i];
 		const b = seams[i + 1];
 		const both = [];
-		for (const p of a.spans) for (const q of b.spans) if (overlap$3(p, q) > 1) both.push([Math.max(p[0], q[0]), Math.min(p[1], q[1])]);
+		for (const p of a.spans) for (const q of b.spans) if (overlap$4(p, q) > 1) both.push([Math.max(p[0], q[0]), Math.min(p[1], q[1])]);
 		for (const [s0, s1] of both) out.push({
 			c0: a.c,
 			c1: b.c,
@@ -29285,7 +29285,7 @@ function seamRegion(seams, pitch, edges, inUpper) {
 	const first = seams[0];
 	const last = seams[seams.length - 1];
 	for (const sp of first.spans) {
-		const e = edges.filter((q) => q.c < first.c - 5 && q.c >= first.c - pitch - 8 && overlap$3([q.lo, q.hi], sp) >= (sp[1] - sp[0]) * .7).sort((p, q) => p.c - q.c)[0];
+		const e = edges.filter((q) => q.c < first.c - 5 && q.c >= first.c - pitch - 8 && overlap$4([q.lo, q.hi], sp) >= (sp[1] - sp[0]) * .7).sort((p, q) => p.c - q.c)[0];
 		if (e) out.push({
 			c0: e.c,
 			c1: first.c,
@@ -29294,7 +29294,7 @@ function seamRegion(seams, pitch, edges, inUpper) {
 		});
 	}
 	for (const sp of last.spans) {
-		const e = edges.filter((q) => q.c > last.c + 5 && q.c <= last.c + pitch + 8 && overlap$3([q.lo, q.hi], sp) >= (sp[1] - sp[0]) * .7).sort((p, q) => q.c - p.c)[0];
+		const e = edges.filter((q) => q.c > last.c + 5 && q.c <= last.c + pitch + 8 && overlap$4([q.lo, q.hi], sp) >= (sp[1] - sp[0]) * .7).sort((p, q) => q.c - p.c)[0];
 		if (e) out.push({
 			c0: last.c,
 			c1: e.c,
@@ -30879,6 +30879,272 @@ function headsAboveStorey(floors) {
 	return floors.slice(0, -1).flatMap((f) => {
 		const n = f.openings.filter((o) => o.kind === "window" && !o.interior && o.heightFrom === "note" && o.sill + o.height > f.height && f.walls.some((w) => w.id === o.wallId && w.exterior)).length;
 		return n ? [`${f.level}階: 高い所の窓 ${n} か所は、上端が階高（${f.height.toLocaleString()}）より上にあり、3D では上が切れて見えます。この部分の屋根が高い設計か、確かめてください`] : [];
+	});
+}
+//#endregion
+//#region src/parser/floorEdges.ts
+var GAP_MIN = 10;
+var GAP_MAX = 160;
+var PIECE_MIN = 300;
+/** 向き（1° 刻み）ごとに、つながる線を 1 本にまとめる */
+function mergedLines(segs, joinGap = 60) {
+	const raw = /* @__PURE__ */ new Map();
+	for (const s of segs) {
+		if (s.source === "fill") continue;
+		if (Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) < 40) continue;
+		let deg = Math.round(Math.atan2(s.b.y - s.a.y, s.b.x - s.a.x) * 180 / Math.PI);
+		deg = (deg % 180 + 180) % 180;
+		const r = deg * Math.PI / 180;
+		const u = {
+			x: Math.cos(r),
+			y: Math.sin(r)
+		};
+		const n = {
+			x: -u.y,
+			y: u.x
+		};
+		const ta = s.a.x * u.x + s.a.y * u.y;
+		const tb = s.b.x * u.x + s.b.y * u.y;
+		(raw.get(deg) ?? raw.set(deg, []).get(deg)).push({
+			o: ((s.a.x + s.b.x) * n.x + (s.a.y + s.b.y) * n.y) / 2,
+			t0: Math.min(ta, tb),
+			t1: Math.max(ta, tb)
+		});
+	}
+	const out = /* @__PURE__ */ new Map();
+	for (const [deg, list] of raw) {
+		const r = deg * Math.PI / 180;
+		const u = {
+			x: Math.cos(r),
+			y: Math.sin(r)
+		};
+		const n = {
+			x: -u.y,
+			y: u.x
+		};
+		list.sort((p, q) => p.o - q.o || p.t0 - q.t0);
+		const lines = [];
+		for (const s of list) {
+			let hit = null;
+			for (let k = lines.length - 1; k >= 0 && s.o - lines[k].o <= 6; k--) if (s.t0 <= lines[k].t1 + joinGap && s.t1 >= lines[k].t0 - joinGap) hit = lines[k], k = -1;
+			if (hit) {
+				hit.t0 = Math.min(hit.t0, s.t0);
+				hit.t1 = Math.max(hit.t1, s.t1);
+			} else lines.push({
+				u,
+				n,
+				...s
+			});
+		}
+		out.set(deg, lines.filter((l) => l.t1 - l.t0 >= 150).sort((p, q) => p.o - q.o));
+	}
+	return out;
+}
+var overlap$3 = (p, q) => Math.min(p.t1, q.t1) - Math.max(p.t0, q.t0);
+/** 同じ間隔で 4 本以上並ぶ線（床板・段・格子・ハッチ）か */
+function inPattern(lines, i) {
+	const me = lines[i];
+	const near = [];
+	for (let k = i - 1; k >= 0 && me.o - lines[k].o <= 700; k--) if (overlap$3(me, lines[k]) >= (me.t1 - me.t0) * .5) near.push(lines[k].o - me.o);
+	for (let k = i + 1; k < lines.length && lines[k].o - me.o <= 700; k++) if (overlap$3(me, lines[k]) >= (me.t1 - me.t0) * .5) near.push(lines[k].o - me.o);
+	const has = (d) => near.some((v) => Math.abs(v - d) <= Math.max(4, Math.abs(d) * .06));
+	for (const g of near) {
+		if (Math.abs(g) > GAP_MAX || Math.abs(g) < 8) continue;
+		let n = 1;
+		for (let k = 1; k <= 3 && has(g * k); k++) n++;
+		for (let k = 1; k <= 3 && has(-g * k); k++) n++;
+		if (n >= 4) return true;
+	}
+	return false;
+}
+/** 上がり框の候補: 間隔 1〜16cm の平行な 2 本線の、並んでいる区間 */
+function stepPieces(segs) {
+	const out = [];
+	for (const [deg, lines] of mergedLines(segs)) {
+		const found = [];
+		const pat = lines.map((_, i) => inPattern(lines, i));
+		for (let i = 0; i < lines.length; i++) for (let j = i + 1; j < lines.length && lines[j].o - lines[i].o <= GAP_MAX; j++) {
+			const [p, q] = [lines[i], lines[j]];
+			const gap = q.o - p.o;
+			if (gap < GAP_MIN || pat[i] || pat[j]) continue;
+			const ov = overlap$3(p, q);
+			if (ov < PIECE_MIN || ov < Math.min(p.t1 - p.t0, q.t1 - q.t0) * .7) continue;
+			const [t0, t1] = [Math.max(p.t0, q.t0), Math.min(p.t1, q.t1)];
+			const o = (p.o + q.o) / 2;
+			const at = (t) => ({
+				x: p.u.x * t + p.n.x * o,
+				y: p.u.y * t + p.n.y * o
+			});
+			found.push({
+				a: at(t0),
+				b: at(t1),
+				gap
+			});
+		}
+		if (!(Math.min(deg % 90, 90 - deg % 90) > 3) || found.length < 4) out.push(...found);
+	}
+	return out;
+}
+var NB = (w) => [
+	1,
+	-1,
+	w,
+	-w
+];
+/**
+* 区画（inside の升）を、境目の升 barrier で a の側と b の側に分ける。分かれないときは null。
+* 返すのは境目の升（ここを壁の升にすると 2 つの区画になる）と、a の側の升。
+* 境目の帯は両側から同時に塗り広げ、出会った所（帯の真ん中）を境にする。どちらにも属さない切れ端は、長く接している側へ
+*/
+function splitByBarrier(grid, inside, barrier, a, b) {
+	const { w, h } = grid;
+	const N = w * h;
+	const side = new Uint8Array(N);
+	const ok = (n, c) => n >= 0 && n < N && !(c % w === 0 && n === c - 1) && !(c % w === w - 1 && n === c + 1) && inside(n);
+	const flood = (seeds, v) => {
+		const q = [];
+		for (const s of seeds) if (inside(s) && !barrier[s] && !side[s]) side[s] = v, q.push(s);
+		for (let k = 0; k < q.length; k++) for (const d of NB(w)) {
+			const n = q[k] + d;
+			if (!ok(n, q[k]) || barrier[n] || side[n]) continue;
+			side[n] = v;
+			q.push(n);
+		}
+		return q;
+	};
+	const qa = flood(a, 1);
+	if (!qa.length || b.some((s) => side[s] === 1)) return null;
+	const qb = flood(b, 2);
+	if (!qb.length) return null;
+	const piece = new Int32Array(N);
+	const pieces = [[]];
+	for (let i = 0; i < N; i++) {
+		if (!inside(i) || barrier[i] || side[i] || piece[i]) continue;
+		const id = pieces.length;
+		const cells = [i];
+		piece[i] = id;
+		for (let k = 0; k < cells.length; k++) for (const d of NB(w)) {
+			const n = cells[k] + d;
+			if (!ok(n, cells[k]) || barrier[n] || side[n] || piece[n]) continue;
+			piece[n] = id;
+			cells.push(n);
+		}
+		pieces.push(cells);
+	}
+	let front = [...qa, ...qb];
+	while (front.length) {
+		const votes = /* @__PURE__ */ new Map();
+		const next = [];
+		for (const c of front) for (const d of NB(w)) {
+			const n = c + d;
+			if (!ok(n, c) || side[n]) continue;
+			if (piece[n]) {
+				const v = votes.get(piece[n]) ?? votes.set(piece[n], [0, 0]).get(piece[n]);
+				v[side[c] - 1]++;
+				continue;
+			}
+			side[n] = side[c];
+			next.push(n);
+		}
+		for (const [id, [va, vb]] of votes) for (const c of pieces[id]) if (!side[c]) side[c] = va >= vb ? 1 : 2, next.push(c);
+		front = next;
+	}
+	const cut = [];
+	const sideA = [];
+	const sideB = [];
+	for (let i = 0; i < N; i++) {
+		if (side[i] === 2) sideB.push(i);
+		if (side[i] !== 1) continue;
+		sideA.push(i);
+		if (NB(w).some((d) => ok(i + d, i) && side[i + d] === 2)) cut.push(i);
+	}
+	return cut.length ? {
+		cut,
+		sideA,
+		sideB
+	} : null;
+}
+/** 線（中心）を半幅 r の帯にして升に描く。端は end だけ延ばす（框の線は柱の面・仕上げの面の手前で止まる） */
+function paintBarrier(grid, out, pieces, end = 100) {
+	const { w, h, res } = grid;
+	for (const p of pieces) {
+		const L = Math.hypot(p.b.x - p.a.x, p.b.y - p.a.y) || 1;
+		const u = {
+			x: (p.b.x - p.a.x) / L,
+			y: (p.b.y - p.a.y) / L
+		};
+		const r = Math.max(p.gap / 2, 30);
+		for (let t = -end; t <= L + end; t += res / 2) for (let s = -r; s <= r; s += res / 2) {
+			const [x, y] = grid.cellOf({
+				x: p.a.x + u.x * t - u.y * s,
+				y: p.a.y + u.y * t + u.x * s
+			});
+			if (x >= 0 && y >= 0 && x < w && y < h) out[y * w + x] = 1;
+		}
+	}
+}
+/** 区画のうち、start から塗り広げて線で止まった先の、いちばん広い範囲の升 */
+function largestBeyond(grid, inside, barrier, start) {
+	const { w, h } = grid;
+	const N = w * h;
+	const seen = new Uint8Array(N);
+	const flood = (s) => {
+		const q = [s];
+		seen[s] = 1;
+		for (let k = 0; k < q.length; k++) for (const d of NB(w)) {
+			const c = q[k];
+			const n = c + d;
+			if (n < 0 || n >= N || c % w === 0 && n === c - 1 || c % w === w - 1 && n === c + 1 || seen[n] || barrier[n] || !inside(n)) continue;
+			seen[n] = 1;
+			q.push(n);
+		}
+		return q;
+	};
+	if (barrier[start]) return null;
+	flood(start);
+	let best = null;
+	for (let i = 0; i < N; i++) {
+		if (seen[i] || barrier[i] || !inside(i)) continue;
+		const q = flood(i);
+		if (!best || q.length > best.length) best = q;
+	}
+	return best;
+}
+/** 框の線 p が、壁 w の開口 op の区間を突き抜けているか（壁の面から両側へ 15cm 以上出ている） */
+function crossesWall(w, op, p) {
+	const na = p.a.x * w.n.x + p.a.y * w.n.y - w.o;
+	const nb = p.b.x * w.n.x + p.b.y * w.n.y - w.o;
+	const out = w.d / 2 + 150;
+	if (na * nb >= 0 || Math.min(Math.abs(na), Math.abs(nb)) < out) return false;
+	const k = na / (na - nb);
+	const t = (p.a.x + (p.b.x - p.a.x) * k) * w.u.x + (p.a.y + (p.b.y - p.a.y) * k) * w.u.y;
+	return t > op.t0 + 50 && t < op.t1 - 50;
+}
+/** 床の目地が、境目をまたいで両側へ続いているか（縦か横の同じ向きの線 3 本以上が、どちらの側にも 30cm 以上通る）。続いていれば同じ土間 */
+function jointsContinue(grid, a, b, segs) {
+	const { w, h, res } = grid;
+	const side = new Uint8Array(w * h);
+	for (const i of a) side[i] = 1;
+	for (const i of b) side[i] = 2;
+	const lines = mergedLines(segs, 900);
+	return [0, 90].some((deg) => {
+		const os = [];
+		for (const l of lines.get(deg) ?? []) {
+			const n = [
+				0,
+				0,
+				0
+			];
+			for (let t = l.t0; t <= l.t1; t += res) {
+				const [x, y] = grid.cellOf({
+					x: l.u.x * t + l.n.x * l.o,
+					y: l.u.y * t + l.n.y * l.o
+				});
+				if (x >= 0 && y >= 0 && x < w && y < h) n[side[y * w + x]]++;
+			}
+			if (n[1] * res >= 300 && n[2] * res >= 300 && !os.some((o) => Math.abs(o - l.o) < 100)) os.push(l.o);
+		}
+		return os.length >= 3;
 	});
 }
 //#endregion
@@ -52435,6 +52701,110 @@ function splitMergedRegions(grid, plan, marks = [], doors = []) {
 	}
 	return changed;
 }
+/**
+* 玄関とホールの境を、上がり框（平行な 2 本線の連なり）で決める。
+* 玄関とホールの間に読めている壁のうち、線が 1 本も描かれていない区間と、框の線が突き抜けている弱い開口（芯の延長・床の目地）は、框で分かれるなら取り除く
+*/
+function cutAtEntranceStep(grid, plan, walls, segs, level) {
+	const nameless = [];
+	const names = plan.texts.map((t) => ({
+		x: t.x,
+		y: t.y,
+		nm: cleanRoomName(t.str)
+	})).filter((o) => o.nm && classifyRoomName(o.nm) != null).map((o) => ({
+		...o,
+		type: classifyRoomName(o.nm)
+	}));
+	const entrances = names.filter((n) => n.type === "entrance" && !/ホール/.test(n.nm));
+	if (!entrances.length) return nameless;
+	const { w, h, res } = grid;
+	const idx = (p) => {
+		const [x, y] = grid.cellOf(p);
+		return x >= 0 && y >= 0 && x < w && y < h ? y * w + x : -1;
+	};
+	const trace = globalThis.__roomTrace;
+	const wallPoint = (wl, t) => ({
+		x: wl.u.x * t + wl.n.x * wl.o,
+		y: wl.u.y * t + wl.n.y * wl.o
+	});
+	const barrier = new Uint8Array(w * h);
+	const pieces = stepPieces(segs);
+	paintBarrier(grid, barrier, pieces);
+	const m2 = (n) => n * res * res / 1e6;
+	for (const e of entrances) {
+		const { labels } = grid.labelComponents();
+		const ei = idx(e);
+		const l = ei >= 0 ? labels[ei] : 0;
+		if (!l) continue;
+		const at = (p) => idx(p) >= 0 ? labels[idx(p)] : 0;
+		const named = new Set(names.filter((n) => n.type !== "hall").map((n) => at(n)));
+		const isHall = (q) => q > 0 && !named.has(q);
+		const opened = [];
+		const extra = /* @__PURE__ */ new Set();
+		const joined = /* @__PURE__ */ new Set([l]);
+		const together = names.some((n) => n.type === "hall" && at(n) === l);
+		for (const wl of together ? [] : walls) {
+			const off = wl.d / 2 + 2.5 * res;
+			const crossed = wl.openings.filter((op) => op.confidence <= .7 && op.kind !== "door" && pieces.some((p) => crossesWall(wl, op, p))).map((op) => [op.t0, op.t1]);
+			for (const [g0, g1] of [...linelessSpans(wl, segs), ...crossed]) {
+				const to = /* @__PURE__ */ new Map();
+				for (let t = g0 + 50; t < g1; t += 100) {
+					const p = wallPoint(wl, t);
+					const la = at({
+						x: p.x + wl.n.x * off,
+						y: p.y + wl.n.y * off
+					});
+					const lb = at({
+						x: p.x - wl.n.x * off,
+						y: p.y - wl.n.y * off
+					});
+					const o = la === l ? lb : lb === l ? la : 0;
+					if (o !== l && isHall(o)) to.set(o, [...to.get(o) ?? [], t]);
+				}
+				const best = [...to.entries()].sort((p, q) => q[1].length - p[1].length)[0];
+				if (!best || best[1].length * 100 < 500) continue;
+				joined.add(best[0]);
+				const [t0, t1] = [Math.max(g0, best[1][0] - 150), Math.min(g1, best[1][best[1].length - 1] + 150)];
+				opened.push({
+					wl,
+					span: [t0, t1]
+				});
+				const tmp = new Grid(w, h, res, grid.ox, grid.oy);
+				tmp.fillThickSegment(wallPoint(wl, t0), wallPoint(wl, t1), wl.d + 2 * res, 1);
+				for (let i = 0; i < tmp.data.length; i++) if (tmp.data[i] === 1 && grid.data[i] === 1) extra.add(i);
+			}
+		}
+		const inside = (i) => joined.has(labels[i]) || extra.has(i);
+		const others = names.filter((n) => n.type !== "entrance" && !OUTDOOR_TYPES.includes(n.type) && joined.has(at(n)));
+		let seeds = others.filter((n) => n.type === "hall").map(idx);
+		let free = null;
+		if (!seeds.length) {
+			if (others.length) continue;
+			free = largestBeyond(grid, inside, barrier, ei);
+			if (!free || m2(free.length) < 1.2) continue;
+			seeds = free;
+		}
+		const r = splitByBarrier(grid, inside, barrier, [ei], seeds);
+		trace?.push(`${level}F 框: ${e.nm} 開いた区間 ${opened.length}・ホール ${seeds.length} → ${r ? `${m2(r.sideA.length).toFixed(2)}／${m2(r.sideB.length).toFixed(2)}㎡` : "分かれない"}`);
+		if (!r || m2(r.sideA.length) < .8 || m2(r.sideB.length) < .8) continue;
+		if (opened.length) {
+			let size = 0;
+			let kept = 0;
+			for (let i = 0; i < labels.length; i++) if (labels[i] === l) size++;
+			for (const i of r.sideA) if (labels[i] === l) kept++;
+			if (kept > size * .85 && r.sideA.length < size * 1.15) continue;
+		}
+		if (free && !opened.length) {
+			if (jointsContinue(grid, r.sideA, r.sideB, segs)) continue;
+			nameless.push(r.sideB);
+			continue;
+		}
+		for (const i of extra) grid.data[i] = 0;
+		for (const i of r.cut) grid.data[i] = 1;
+		for (const wl of new Set(opened.map((o) => o.wl))) cutWallSpans(walls, wl, opened.filter((o) => o.wl === wl).map((o) => o.span));
+	}
+	return nameless;
+}
 /** 区切った区画の面積が、書いてある帖数に「合う」とみなすずれ */
 var TATAMI_FIT = .08;
 /** 個室（寝室・子供室） */
@@ -53663,6 +54033,9 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 		}
 	}
 	if (globalThis.__DBG_STAGE === 1) globalThis.__DBG_GRID?.(grid, plan, level, grid.labelComponents().labels);
+	/** 玄関の区画の中の、框の先の床（ホールの室名が無い）の升 */
+	let stepFloors = [];
+	if (!plan.scan && !plan.loose && !globalThis.__NO_STEP_EDGE) stepFloors = cutAtEntranceStep(grid, plan, walls, segsU, level);
 	{
 		const doors = [];
 		splitMergedRegions(grid, plan, usesMarks ? passMarks : [], doors);
@@ -53965,7 +54338,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 		}
 		const strokes = segsU.filter((sg) => sg.source === "stroke" && !sg.dashed && Math.hypot(sg.b.x - sg.a.x, sg.b.y - sg.a.y) >= 40);
 		for (const l of entranceLabels) {
-			const found = splitEntranceFloor(grid, labels, l, strokes, names);
+			const found = stepFloors.map((cells) => cells.filter((i) => labels[i] === l)).find((cells) => cells.length * res * res / 1e6 >= .8) ?? splitEntranceFloor(grid, labels, l, strokes, names);
 			if (!found) continue;
 			const nl = sizes.length;
 			sizes.push(found.length);
@@ -56827,7 +57200,8 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 			for (const part of stairPartsInOtherRegions(grid, labels, own, st, st.entry)) {
 				const fr = roomByLabel.get(part.label);
 				if (!fr || courtLabels.has(part.label)) continue;
-				if (part.cells.length < boxCells * .15 || part.mouthLen < 500) continue;
+				const stairNamed = isOpenFlight(fr) && !globalThis.__NO_STEP_EDGE && !!acc.get(part.label)?.names.some((n) => n.str === "階段" && n.x > st.minX && n.x < st.maxX && n.y > st.minY && n.y < st.maxY);
+				if (part.cells.length < boxCells * .15 || part.mouthLen < 500 && !stairNamed) continue;
 				if (fr.inferred && !hadStairs && (fr.type === "closet" || fr.type === "storage" || fr.type === "hall" && fr.name === "通路")) {
 					const p0 = horiz ? part.bbox.minX : part.bbox.minY;
 					const p1 = horiz ? part.bbox.maxX : part.bbox.maxY;
@@ -56846,7 +57220,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 					if (part.cells.length > boxCells * .7) continue;
 					const p0 = horiz ? part.bbox.minX : part.bbox.minY;
 					const p1 = horiz ? part.bbox.maxX : part.bbox.maxY;
-					if (mark < p0 - 150 || mark > p1 + 150) continue;
+					if (!stairNamed && (mark < p0 - 150 || mark > p1 + 150)) continue;
 					take = part.cells;
 				} else if ((fr.type === "storage" || fr.type === "closet") && st.kind === "u" && !hadStairs) {
 					if (Math.abs(mark - mid) < 150) continue;
@@ -56861,7 +57235,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 				if (!take || !take.length) continue;
 				const [lx, ly] = grid.cellOf(fr.labelPos);
 				const labelCell = ly * grid.w + lx;
-				if (take.includes(labelCell)) continue;
+				if (take.includes(labelCell) && !stairNamed) continue;
 				if (((sizes[part.label] ?? 0) - take.length) * res * res / 1e6 < (isOpenFlight(fr) ? 1.5 : .6)) continue;
 				let target = [...own][0];
 				if (target == null) {

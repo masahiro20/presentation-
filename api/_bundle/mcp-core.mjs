@@ -4805,7 +4805,8 @@ function detectWalls(allSegs, arcs, opts = {}, masks = []) {
 	}
 	const maxPeak = peaks.length ? Math.max(...peaks) : 150;
 	const minPeak = peaks.length ? Math.min(...peaks) : 120;
-	const axes = mergeAxes(pieces, Math.min(maxPeak + 80, 330));
+	const joinGap = Math.min(maxPeak + 80, 330);
+	const axes = mergeAxes(pieces, joinGap);
 	const openings = [];
 	const solidOf = /* @__PURE__ */ new Map();
 	const solids = (ax) => {
@@ -4993,6 +4994,30 @@ function detectWalls(allSegs, arcs, opts = {}, masks = []) {
 		}
 		return null;
 	};
+	if (!globalThis.__NO_TEE_POST) for (const ax of axes) {
+		const grp = groups[ax.g];
+		const iv = mergeIntervals(infills.filter((f) => f.g === ax.g && Math.abs(f.o - ax.o) < 20).map((f) => [f.t0, f.t1]));
+		for (let k = 0; k + 1 < iv.length; k++) {
+			const [a, b] = [iv[k][1], iv[k + 1][0]];
+			if (b - a < 60 || b - a > joinGap || [...ax.pieces, ...ax.openings].some((q) => q.t0 < b - 10 && q.t1 > a + 10)) continue;
+			const m = {
+				x: grp.u.x * ((a + b) / 2) + grp.n.x * ax.o,
+				y: grp.u.y * ((a + b) / 2) + grp.n.y * ax.o
+			};
+			if (axes.some((q) => {
+				const gq = groups[q.g];
+				if (Math.abs(gq.u.x * grp.u.x + gq.u.y * grp.u.y) > .2 || Math.abs(m.x * gq.n.x + m.y * gq.n.y - q.o) > 40 || Math.abs(q.d - (b - a)) > 40) return false;
+				const t = m.x * gq.u.x + m.y * gq.u.y;
+				return q.pieces.some((p) => p.t1 - p.t0 >= 300 && (Math.abs(p.t0 - t) <= ax.d + 40 || Math.abs(p.t1 - t) <= ax.d + 40 || p.t0 < t && p.t1 > t));
+			})) ax.pieces.push({
+				g: ax.g,
+				o: ax.o,
+				d: ax.d,
+				t0: a,
+				t1: b
+			});
+		}
+	}
 	for (const ax of axes) {
 		const occ = [...ax.pieces.map((p) => ({
 			t0: p.t0,
@@ -5376,7 +5401,8 @@ function heavyFacedGaps(groups, openings, segs, heavy) {
 	const out = [];
 	for (const op of openings) {
 		const grp = groups[op.g];
-		if (!grp || op.kind !== "open" || op.t1 - op.t0 < 300) continue;
+		const stud = op.kind === "window" && op.confidence >= .8 && op.t1 - op.t0 <= 500 && !globalThis.__NO_HEAVY_WINDOW;
+		if (!grp || op.kind !== "open" && !stud || op.t1 - op.t0 < (stud ? 200 : 300)) continue;
 		const half = op.d / 2;
 		const faces = [[], []];
 		let inside = 0;
@@ -5393,7 +5419,7 @@ function heavyFacedGaps(groups, openings, segs, heavy) {
 			if (Math.abs(m) <= half * .4) inside += lap;
 			else if (sg.width >= heavy && Math.abs(Math.abs(m) - half) <= op.d * .35) faces[m < 0 ? 0 : 1].push([Math.min(ta, tb), Math.max(ta, tb)]);
 		}
-		if (inside > (op.t1 - op.t0) * .1) continue;
+		if (!stud && inside > (op.t1 - op.t0) * .1) continue;
 		if (faces.every((iv) => {
 			iv.sort((a, b) => a[0] - b[0]);
 			let at = op.t0;
@@ -6772,6 +6798,35 @@ function framingRuns(segs, members, arcs = [], doors = []) {
 				return at;
 			};
 			/**
+			* サッシの窓: 窓の枠の細線 2 本（間 50〜110mm）が柱から柱まで通っていて、その間に障子・ガラスの線が 2 本以上、左右の両方に届いている。
+			* 引違いの障子は左右で位置がずれるので、片側だけが壁の帯に入り、もう片側が「戸を引き込む壁」に見えて、窓が半分になっていた。
+			* 引込み戸で端から端まで通るのは、壁の片面の線 1 本だけ。切り替え: globalThis.__NO_SASH_BAY
+			*/
+			const sashBay = (t0, t1) => {
+				const w = t1 - t0;
+				if (w < 550 || w > 4200 || globalThis.__NO_SASH_BAY) return false;
+				const wide = lines.filter((l) => Math.abs(l.o - o) <= d / 2 + 130 && l.t0 > t0 - 40 && l.t1 < t1 + 40);
+				const full = wide.filter((l) => l.t1 - l.t0 >= w * .88);
+				/** 家の中（両側に骨組みがある所）か */
+				const beside = (sg) => mem.some((m) => (m.o - o) * sg > 800 && m.t > t0 - 1500 && m.t < t1 + 1500);
+				const indoor = beside(1) && beside(-1);
+				const panes = (p, q) => {
+					const ins = wide.filter((l) => l.o > p + 4 && l.o < q - 4 && l.t1 - l.t0 >= w * .36 && (!indoor || l.t1 - l.t0 < w * .88));
+					return new Set(ins.map((l) => Math.round(l.o / 6))).size >= 2 && ins.some((l) => l.t0 - t0 <= 150) && ins.some((l) => t1 - l.t1 <= 150) && coverage$2(ins.map((l) => [l.t0, l.t1]), t0, t1) >= .85;
+				};
+				if (full.some((l) => full.some((m) => m.o - l.o >= 50 && m.o - l.o <= 110 && panes(l.o, m.o)))) return true;
+				if (indoor) return false;
+				const leaves = [];
+				const halves = wide.filter((l) => l.t1 - l.t0 >= w * .4 && l.t1 - l.t0 <= w * .62);
+				for (const l of halves) for (const m of halves) if (m.o - l.o >= 15 && m.o - l.o <= 50 && Math.abs(l.t0 - m.t0) <= 15 && Math.abs(l.t1 - m.t1) <= 15) leaves.push({
+					o: (l.o + m.o) / 2,
+					h: m.o - l.o,
+					t0: l.t0,
+					t1: l.t1
+				});
+				return full.length > 0 && leaves.some((l) => l.t0 - t0 <= 150 && leaves.some((m) => t1 - m.t1 <= 150 && Math.abs(m.h - l.h) <= 4 && Math.abs(m.o - l.o) >= 12 && Math.abs(m.o - l.o) <= 60 && m.t0 - l.t1 <= 60 && m.t0 - l.t0 >= w * .3));
+			};
+			/**
 			* 片引き戸: 柱と柱の間の半分に戸の板（2 本 1 組の線）、もう半分は戸を引き込む壁（戸袋・控え壁）。
 			* 壁の側には、壁の面・仕上げの線が、戸の板の側より多く通る。通れるのは板の描かれた半分だけ。返すのは壁の側の区間
 			*/
@@ -6918,6 +6973,17 @@ function framingRuns(segs, members, arcs = [], doors = []) {
 					continue;
 				}
 				const gap = t0 - cur.t1;
+				if (sashBay(cur.t1, t0)) {
+					cur.lone = true;
+					flush();
+					cur = {
+						t0,
+						t1,
+						k: 1,
+						lone: true
+					};
+					continue;
+				}
 				let solid = gap <= 30;
 				if (!solid) {
 					const ca = coverage$2(fa, cur.t1, t0);
@@ -11738,7 +11804,7 @@ function midHoles(model, f) {
 }
 var minus$1 = (runs, cut) => cut.reduce((acc, [c0, c1]) => acc.flatMap(([a, b]) => c1 <= a || c0 >= b ? [[a, b]] : [...c0 > a ? [[a, c0]] : [], ...c1 < b ? [[c1, b]] : []]), runs);
 var both = (p, q) => minus$1(p, minus$1([[-1e9, 1e9]], q));
-var inside$1 = (r, p) => p.x > r.minX && p.x < r.maxX && p.y > r.minY && p.y < r.maxY;
+var inside$2 = (r, p) => p.x > r.minX && p.x < r.maxX && p.y > r.minY && p.y < r.maxY;
 var rectOf$1 = (s) => ({
 	minX: s.minX,
 	minY: s.minY,
@@ -11797,7 +11863,7 @@ function midGuards(model, f, m) {
 		const beyond = [];
 		for (let t = 0; t < L; t += 50) {
 			const p = at(t + 25, 150);
-			if (up.rooms.some((r) => r.type !== "void" && r.type !== "stairs" && pointInPolygon(p, r.polygon)) && !holes.some((h) => inside$1(h, p))) beyond.push([t, Math.min(L, t + 50)]);
+			if (up.rooms.some((r) => r.type !== "void" && r.type !== "stairs" && pointInPolygon(p, r.polygon)) && !holes.some((h) => inside$2(h, p))) beyond.push([t, Math.min(L, t + 50)]);
 		}
 		for (const [t0, t1] of minus$1([[0, L]], [
 			...doors,
@@ -25742,6 +25808,60 @@ function repairEnvelope(f) {
 	}
 	return rep;
 }
+/** 窓の両側を見て、どちらも屋外なら「開いた面」。屋内扱いの車庫は含めない */
+var OUTDOOR_ROOM = /* @__PURE__ */ new Set([
+	"carport",
+	"parking",
+	"porch",
+	"deck",
+	"terrace",
+	"balcony"
+]);
+/**
+* 1 階のポーチ・タイルデッキの開いた側（袖壁と袖壁の間）にできた「窓」は、壁も窓も無い開いた所。
+*
+* 袖壁の間を渡る線（軒先・床の見切り・通り芯・タイルの目地）を、サッシの線と読んでいた。
+* 見分け: 線だけを根拠にした窓（確信度 0.7 まで。窓の札・立面図で確かめた窓は除く）で、両側のどこを見ても屋内の部屋が無い（外形の外か、屋外の区画）。
+* 元に戻す切り替え: globalThis.__NO_PORCH_OPEN
+*/
+function openPorchSides(f) {
+	if (f.level !== 1 || globalThis.__NO_PORCH_OPEN) return 0;
+	const loops = f.outline.filter((l) => l.length >= 3);
+	if (!loops.length) return 0;
+	const outdoor = (p) => {
+		const r = roomAt$3(f.rooms, p);
+		return r ? OUTDOOR_ROOM.has(r.type) : !insideOutline(p, loops);
+	};
+	let n = 0;
+	for (const o of f.openings) {
+		if (o.kind !== "window" || o.interior || o.heightFrom || (o.confidence ?? 1) > .7 || (o.confidence ?? 1) < .5) continue;
+		const w = f.walls.find((x) => x.id === o.wallId);
+		if (!w) continue;
+		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+		const u = {
+			x: (w.b.x - w.a.x) / L,
+			y: (w.b.y - w.a.y) / L
+		};
+		const at = (t, off) => ({
+			x: w.a.x + u.x * t - u.y * off,
+			y: w.a.y + u.y * t + u.x * off
+		});
+		const ts = [
+			.15,
+			.5,
+			.85
+		].map((k) => o.t0 + (o.t1 - o.t0) * k);
+		if (![1, -1].every((sd) => ts.every((t) => [250, 600].every((d) => outdoor(at(t, sd * (w.thickness / 2 + d))))))) continue;
+		o.kind = "open";
+		o.sill = 0;
+		o.height = 2200;
+		o.confidence = .5;
+		delete o.windowStyle;
+		delete o.sash;
+		n++;
+	}
+	return n;
+}
 /**
 * 平面詳細図（1/50 など）の仕上げ線: 壁の芯・構造用合板・石膏ボードの線を別々の壁と読み、同じ場所に平行な壁が
 * 何本も重なる（3D で壁が分厚く・ちぐはぐになる）。重なりが多い階（20 組以上）だけ、平行で 40〜300mm 離れて
@@ -29644,6 +29764,132 @@ function readExteriorFinishTable(pages) {
 	return [];
 }
 //#endregion
+//#region src/parser/paintOrder.ts
+/** 濃い色か（床・造作の淡い色は、下の線を隠していても数えない） */
+function isDarkFill(color) {
+	const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(color);
+	return !!m && Math.max(...m.slice(1).map((h) => parseInt(h, 16))) <= 112;
+}
+var inside$1 = (p, poly) => {
+	let r = false;
+	for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+		const [a, b] = [poly[i], poly[j]];
+		if (a.y > p.y !== b.y > p.y && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) r = !r;
+	}
+	return r;
+};
+var edgeDist$1 = (p, poly) => {
+	let best = Infinity;
+	for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+		const [a, b] = [poly[i], poly[j]];
+		const [dx, dy] = [b.x - a.x, b.y - a.y];
+		const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+		best = Math.min(best, Math.hypot(a.x + dx * t - p.x, a.y + dy * t - p.y));
+	}
+	return best;
+};
+var box$1 = (pts) => ({
+	x0: Math.min(...pts.map((p) => p.x)),
+	x1: Math.max(...pts.map((p) => p.x)),
+	y0: Math.min(...pts.map((p) => p.y)),
+	y1: Math.max(...pts.map((p) => p.y))
+});
+/** 線分のうち、多角形の内側（縁から EDGE より中）に入っている区間（0〜1） */
+function hiddenPart(s, poly) {
+	const EDGE = .2;
+	const [dx, dy] = [s.b.x - s.a.x, s.b.y - s.a.y];
+	const cuts = [0, 1];
+	for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+		const [p, q] = [poly[j], poly[i]];
+		const [ex, ey] = [q.x - p.x, q.y - p.y];
+		const D = dx * ey - dy * ex;
+		if (Math.abs(D) < 1e-9) continue;
+		const t = ((p.x - s.a.x) * ey - (p.y - s.a.y) * ex) / D;
+		const u = ((p.x - s.a.x) * dy - (p.y - s.a.y) * dx) / D;
+		if (t > 0 && t < 1 && u >= -1e-6 && u <= 1 + 1e-6) cuts.push(t);
+	}
+	cuts.sort((a, b) => a - b);
+	const out = [];
+	for (let k = 0; k + 1 < cuts.length; k++) {
+		if (cuts[k + 1] - cuts[k] < 1e-6) continue;
+		const m = (cuts[k] + cuts[k + 1]) / 2;
+		const p = {
+			x: s.a.x + dx * m,
+			y: s.a.y + dy * m
+		};
+		if (inside$1(p, poly) && edgeDist$1(p, poly) > EDGE) out.push([cuts[k], cuts[k + 1]]);
+	}
+	return out;
+}
+function dropPaintedOver(segments, fills) {
+	if (globalThis.__NO_PAINT_ORDER) return {
+		segments,
+		fills
+	};
+	const covers = fills.map((f, k) => ({
+		f,
+		k
+	})).filter(({ f }) => f.at != null && f.polygon.length >= 3 && f.polygon.length <= 12 && isDarkFill(f.color)).map(({ f, k }) => ({
+		poly: f.polygon,
+		at: f.at,
+		k,
+		b: box$1(f.polygon)
+	})).filter(({ b }) => Math.max(b.x1 - b.x0, b.y1 - b.y0) >= 5 && Math.min(b.x1 - b.x0, b.y1 - b.y0) >= 1);
+	if (!covers.length) return {
+		segments,
+		fills
+	};
+	const outSegs = [];
+	segments.forEach((s, i) => {
+		if (s.source === "fill" && s.color && isDarkFill(s.color)) return void outSegs.push(s);
+		const b = box$1([s.a, s.b]);
+		let hid = [];
+		for (const c of covers) if (c.at > i && c.b.x0 < b.x1 + 1e-6 && c.b.x1 > b.x0 - 1e-6 && c.b.y0 < b.y1 + 1e-6 && c.b.y1 > b.y0 - 1e-6) hid.push(...hiddenPart(s, c.poly));
+		if (!hid.length) return void outSegs.push(s);
+		hid = hid.sort((p, q) => p[0] - q[0]);
+		const L = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
+		let at = 0;
+		const part = (t0, t1) => {
+			if ((t1 - t0) * L < .3) return;
+			const P = (t) => ({
+				x: s.a.x + (s.b.x - s.a.x) * t,
+				y: s.a.y + (s.b.y - s.a.y) * t
+			});
+			outSegs.push({
+				...s,
+				a: P(t0),
+				b: P(t1)
+			});
+		};
+		for (const [t0, t1] of hid) {
+			if (t0 > at) part(at, t0);
+			at = Math.max(at, t1);
+		}
+		if (at < 1) part(at, 1);
+	});
+	return {
+		segments: outSegs,
+		fills: fills.filter((f, k) => {
+			if (!/^#f[a-f0-9]f[a-f0-9]f[a-f0-9]$/i.test(f.color) || f.polygon.length < 3 || f.polygon.length > 12) return true;
+			const b = box$1(f.polygon);
+			const near = covers.filter((c) => c.k > k && c.b.x0 < b.x1 && c.b.x1 > b.x0 && c.b.y0 < b.y1 && c.b.y1 > b.y0);
+			if (!near.length) return true;
+			let n = 0;
+			let hit = 0;
+			for (let i = 0; i < 12; i++) for (let j = 0; j < 12; j++) {
+				const p = {
+					x: b.x0 + (i + .5) / 12 * (b.x1 - b.x0),
+					y: b.y0 + (j + .5) / 12 * (b.y1 - b.y0)
+				};
+				if (!inside$1(p, f.polygon)) continue;
+				n++;
+				if (near.some((c) => inside$1(p, c.poly))) hit++;
+			}
+			return !n || hit < n * .5;
+		})
+	};
+}
+//#endregion
 //#region src/parser/textMerge.ts
 var CJK = /^[぀-ヿ㐀-鿿ｦ-ﾟ々ー・（）()]$/;
 function sameDir(a, b) {
@@ -29884,7 +30130,8 @@ async function extractPageVectors(page, OPS, pageIndex = 0) {
 		clipEmitted.add(c);
 		fills.push({
 			polygon: c,
-			color
+			color,
+			at: segments.length
 		});
 	};
 	const stack = [];
@@ -29992,10 +30239,19 @@ async function extractPageVectors(page, OPS, pageIndex = 0) {
 				let start = null;
 				let poly = [];
 				const flushPoly = () => {
+					if (isFill && poly.length >= 3 && cur && start && Math.hypot(cur.x - start.x, cur.y - start.y) > 1e-6 && !globalThis.__NO_FILL_CLOSE) segments.push({
+						a: cur,
+						b: start,
+						width: 0,
+						dashed: false,
+						source: "fill",
+						color: gs.fill
+					});
 					if (isFill && poly.length >= 3) {
 						if (!(gs.clip && coversClip(bboxPts(poly)))) fills.push({
 							polygon: poly,
-							color: gs.fill
+							color: gs.fill,
+							at: segments.length
 						});
 						else emitClipFill(gs.fill);
 					}
@@ -30115,9 +30371,8 @@ async function extractPageVectors(page, OPS, pageIndex = 0) {
 		pageIndex,
 		width: viewport.width,
 		height: viewport.height,
-		segments,
+		...dropPaintedOver(segments, fills),
 		curves,
-		fills,
 		texts: mergeTextFragments(texts),
 		imageCount,
 		images
@@ -51283,6 +51538,32 @@ var MAIN_PRIORITY = [
 	"void",
 	"other"
 ];
+/** 帖数が合う LDK の中に書いてあっても、部屋の名前として残すもの（別の部屋・別の床） */
+var KEEP_IN_LDK = [
+	"void",
+	"stairs",
+	"entrance",
+	"hall",
+	"balcony",
+	"porch",
+	"japanese",
+	"bedroom",
+	"kids"
+];
+/**
+* 1 つの区画に入った室名のうち、部屋の名前にするもの（代表が先頭）。
+*
+* 図面の帖数が区画の広さと合う（1 割まで）LDK なら、その帖数は代表の部屋の広さ。壁の無いコーナーの名前（キッチン・ヌック・パントリーなど）は、
+* 部屋の中の場所の名前なので、部屋の名前に足さない。元に戻す切り替え: globalThis.__NO_CORNER_NAME
+*/
+function namesInRegion(main, names, areaM2, tatami) {
+	const whole = !!tatami && [
+		"ldk",
+		"living",
+		"dining"
+	].includes(main.type) && Math.abs(areaM2 / 1.62 - tatami) <= tatami * .1 && !globalThis.__NO_CORNER_NAME;
+	return [.../* @__PURE__ */ new Set([main.str, ...names.filter((n) => !whole || KEEP_IN_LDK.includes(n.type)).map((n) => n.str)])];
+}
 /**
 * 1つの領域の室名のうち代表となるもの（居室を優先、同格なら大きい文字）。
 * 領域の広さ（㎡）が分かるときは、その用途としてあり得ない広さの名前（22㎡のトイレなど）を後回しにする
@@ -53892,7 +54173,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 				const outdoor = a.names.find((n) => n.type === "porch" || n.type === "balcony");
 				if (outdoor) main = outdoor;
 			}
-			name = [.../* @__PURE__ */ new Set([main.str, ...a.names.map((n) => n.str)])].join("・");
+			name = namesInRegion(main, a.names, area, a.tatami).join("・");
 			type = main.type;
 			labelPos = {
 				x: main.x,
@@ -56621,11 +56902,7 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 				const real = a1.names.filter((n) => !isStairName(n));
 				if (real.length) {
 					const main = mainName(real, rm.area);
-					rm.name = uniqStr([
-						main.str,
-						...real.map((n) => n.str),
-						...strayNames
-					]).join("・");
+					rm.name = uniqStr([...namesInRegion(main, real, rm.area, a1.tatami), ...strayNames]).join("・");
 					rm.type = level >= 2 && (main.type === "deck" || main.type === "terrace" || main.type === "carport" || main.type === "parking") ? "balcony" : main.type;
 					rm.labelPos = {
 						x: main.x,
@@ -63892,6 +64169,8 @@ function modelFromVectorsOnce(pages, opts, detail) {
 		if (!globalThis.__NO_THIN_LINES) warnings.push(...thinWallNotes(f.level, settleThinWalls(f)));
 		const r = repairEnvelope(f);
 		if (r.added) warnings.push(`${f.level}階: 外形に沿って壁が読めなかった ${r.added} か所（計 ${(r.addedLen / 1e3).toFixed(1)} m）に外壁を補いました${r.glazed ? `（うち LDK の ${r.glazed} か所は掃き出し窓）` : ""}。修正画面で確認してください`);
+		const op = openPorchSides(f);
+		if (op) warnings.push(`${f.level}階: 両側とも屋外（ポーチ・デッキ）の窓 ${op} か所を、壁の無い開いた所として読みました`);
 	}
 	if (scanned) {
 		const f1 = res.floors.find((f) => f.level === 1);

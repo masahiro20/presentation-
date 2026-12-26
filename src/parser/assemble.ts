@@ -61,6 +61,7 @@ import { guessScanRooms, roomPaint, type ScanColor } from './scanColors';
 import { splitEntranceFloor } from './entranceFloor';
 import { detectSite, translateSite, nearestSide, SIDES, keepOwnSiteMarks } from './site';
 import { joinShortLegStairs } from './shortLegStair';
+import { cornerDiagonals, exitByUpperFloor, legEnds } from './cornerFlights';
 import { dropItemClashes } from './itemClash';
 import { hallJoinSpans } from './hallJoin';
 import { findPostGlass } from './postGlass';
@@ -94,6 +95,7 @@ import { describeAlignShift, judgeFloorAlign, type AlignSide } from './floorAlig
 import { alignEvidenceText, floorAlignRel } from '../core/floorAlign';
 import { readPlanRoofs, type PlanRoof } from './planRoof';
 import { foldAtLanding } from './landingStairs';
+import { findStairCores } from './stairCore';
 import { readMidFloors } from './midFloors';
 import { readEaveRoofs, type EaveReading } from './eaveLines';
 import { attachDrawnExterior } from './exteriorSteps';
@@ -1893,6 +1895,16 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     const added = addFramedPanes(walls, findFramedPanes(plan.segs));
     if (added.length) (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F 枠つきのガラス: ${added.map((q) => `${Math.round(q.a.x)},${Math.round(q.a.y)}-${Math.round(q.b.x)},${Math.round(q.b.y)}${q.newWall ? '（壁ごと）' : ''}`).join(' / ')}`);
   }
+  // 折り返し階段の中壁（stairCore.ts）。ガラスの決まりより先に、普通の壁として読む
+  if (!plan.scan && !plan.loose)
+    findStairCores(plan.segs, plan.cutPolys ?? [], walls).forEach(({ a, b, d }, i) => {
+      const L = Math.hypot(b.x - a.x, b.y - a.y);
+      const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+      const n = { x: -u.y, y: u.x };
+      const t0 = a.x * u.x + a.y * u.y;
+      walls.push({ a, b, u, n, d, t0, t1: t0 + L, o: a.x * n.x + a.y * n.y, g: -(9400 + i), openings: [], joinedA: true, joinedB: true });
+      (globalThis as { __stairTrace?: string[] }).__stairTrace?.push(`${level}F 折り返しの中壁 ${Math.round(a.x)},${Math.round(a.y)}-${Math.round(b.x)},${Math.round(b.y)}`);
+    });
   // 独立した柱の間のガラス壁（中庭まわり。postGlass.ts）
   if (!plan.scan && !plan.loose)
     findPostGlass(plan.segs, plan.wallPolys, walls).forEach((r, i) => {
@@ -4187,10 +4199,16 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     return grid.get(x, y) === FREE || inFlightFill(s);
   });
   const stairMarks = plan.texts.filter((t) => parseStairMark(t.str) != null || /階段/.test(t.str));
-  const stairCands = splitWalledStairs(detectStairs(nonWallSegs, plan.bbox), nonWallSegs, (p) => {
+  // 長い線（1.6m 超）は、部屋の区切りの升になっていても、段の線の抜けを埋めるときだけは見る（段の線が隣の列の線とつながったもの）
+  const crossing = plan.segs.filter((s) => {
+    if (s.dashed || s.source !== 'stroke' || Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) <= 1600) return false;
+    const [x, y] = grid.cellOf({ x: (s.a.x + s.b.x) / 2, y: (s.a.y + s.b.y) / 2 });
+    return grid.get(x, y) !== FREE;
+  });
+  const stairCands = splitWalledStairs(detectStairs(nonWallSegs, plan.bbox, !!plan.traced, crossing), nonWallSegs, (p) => {
     const [x, y] = grid.cellOf(p);
     return grid.get(x, y) === WALL;
-  }).filter((c) => {
+  }, !!plan.traced).filter((c) => {
     // 床のタイルの升目は階段ではない（weakWallLines.ts）
     if (plan.scan || plan.loose || !isTiledBox(c, plan.segs)) return true;
     (globalThis as { __stairTrace?: string[] }).__stairTrace?.push(`${level}F skip(tiles) ${Math.round(c.minX)},${Math.round(c.minY)}-${Math.round(c.maxX)},${Math.round(c.maxY)}`);
@@ -4835,10 +4853,23 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       }
     }
     // かね折れ（直角に向き合う 2 列だけ）: 文字のある列の端から入り、角の升でもう 1 列のほうへ曲がる
+    let unsureMouth = !upMark && !dnMark && !arrowTail && !endC;
     let flightWidth: number | undefined = endC ? Math.round(endWidth) : undefined;
     if (kindOut !== 'l' && kindOut !== 'uOpen') {
-      const cf = cornerFlight(c.runs ?? [], goesUp ? upMark : dnMark);
+      const cfMark = goesUp ? upMark : dnMark;
+      const cf = cornerFlight(c.runs ?? [], cfMark, (a, b) => (arrowTail === a || arrowTail === b ? arrowTail : (bySense.find((q) => q.s === a || q.s === b)?.s ?? a)));
       if (cf) {
+        if (!cfMark) {
+          // 文字の無い図: 列の先の 1 段と、角の升の回り段を線から読む（parser/cornerFlights.ts）
+          const grow = legEnds([cf.V, cf.H], cf.ends, nonWallSegs);
+          cf.ends.forEach((sd, k) => {
+            const edge = k === 0 ? (sd === 's' ? cf.V.maxY - r.maxY : r.minY - cf.V.minY) : sd === 'e' ? cf.H.maxX - r.maxX : r.minX - cf.H.minX;
+            if (grow[k] + edge > 0) growBy(sd, grow[k] + edge);
+          });
+          const steps = cornerDiagonals(cf.V, cf.H, nonWallSegs);
+          if (steps > 1) cornerSteps = steps;
+          unsureMouth = arrowTail !== cf.entry;
+        }
         kindOut = 'l';
         entry = cf.entry;
         turn = cf.turn;
@@ -4883,6 +4914,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     stairMarkSides.set(stair, { up: upSide, down: dnSide, arrowTail, downPos: dnMark ? { x: dnMark.x, y: dnMark.y } : null });
     stairEvidence.set(stair, { treads: c.treadCount, flights: c.flights, mixed: !!c.mixed });
     noteLeg(stair, endC);
+    if (unsureMouth) unsureMouths.add(stair);
     stairs.push(stair);
   }
   dedupeStairs(stairs, level);
@@ -6526,6 +6558,8 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
 /** 階段ごとの「UP の文字の側・DN の文字の側・矢印の始点の側」（最上階の階段を降り口に直すときに使う） */
 const stairMarkSides = new WeakMap<Stair, { up: Stair['entry'] | null; down: Stair['entry'] | null; arrowTail: Stair['entry'] | null; downPos?: Vec2 | null }>();
 /** 階段ごとの読み取りの根拠（段の線の数・列の数・向きの違う列を含むか）。上下階の読みが食い違ったとき、強い側に合わせる */
+/** 文字も矢印も無く、まわりの部屋だけから昇り口を決めた階段 */
+const unsureMouths = new WeakSet<Stair>();
 const stairEvidence = new WeakMap<Stair, { treads: number; flights: number; mixed: boolean }>();
 /** 階ごとの UP・DN の文字の位置（階段として読めなかった所の昇り口を、上の階の読みと突き合わせるのに使う） */
 const floorStairMarks = new WeakMap<Floor, { up: Vec2[]; down: Vec2[] }>();
@@ -6580,8 +6614,9 @@ export function splitStackedStairs(
         const [s0, s1] = run(st);
         return (Math.min(s1, r1) - Math.max(s0, r0)) / Math.max(1, s1 - s0);
       };
-      // 上の階: この階から昇った先の、降りる直階段（片方の列・この階の階段の長さの 6 割以上）
-      const A = above.stairs.find((st) => st.kind === 'straight' && !st.goesUp && sameAxis(st) && laneOf(st) != null && runShare(st) >= ((globalThis as { __NO_STACKED_REACH?: boolean }).__NO_STACKED_REACH ? 0.8 : 0.6) && run(st)[1] - run(st)[0] >= (r1 - r0) * 0.6);
+      // 上の階: この階から昇った先の、降りる直階段（片方の列・この階の階段の長さの半分以上。上の階の図は切断線の先の段が描かれない）
+      // 切り替え（6 割以上）: globalThis.__NO_STACKED_HALF
+      const A = above.stairs.find((st) => st.kind === 'straight' && !st.goesUp && sameAxis(st) && laneOf(st) != null && runShare(st) >= ((globalThis as { __NO_STACKED_REACH?: boolean }).__NO_STACKED_REACH ? 0.8 : 0.6) && run(st)[1] - run(st)[0] >= (r1 - r0) * ((globalThis as { __NO_STACKED_HALF?: boolean }).__NO_STACKED_HALF ? 0.6 : 0.5));
       if (!A) continue;
       const laneA = laneOf(A)!;
       // 下の階: この階へ上がってくる直階段（もう片方の列）
@@ -7083,6 +7118,7 @@ export function reconcileStairs(
   bendByUpperMouth(floors, warnings);
   finishByNumbers(floors, warnings);
   joinUpperCorner(floors, warnings);
+  exitByUpperFloor(floors, (st) => unsureMouths.has(st));
   if (!(globalThis as { __NO_CORNER_STAIR_JOIN?: boolean }).__NO_CORNER_STAIR_JOIN) joinCornerStairs(floors, warnings);
   if (!(globalThis as { __NO_UTURN_RECONCILE?: boolean }).__NO_UTURN_RECONCILE) {
     widenLowerToUTurn(floors, warnings, evidence.flightsOf);
@@ -7809,8 +7845,8 @@ export function alignOffsetRanked(base: PlanData, other: PlanData, mode: 'walls'
   dxs.add(Math.round(base.bbox.minX - other.bbox.minX));
   dys.add(Math.round(base.bbox.minY - other.bbox.minY));
   // 階段の一致
-  const sa = detectStairs(base.segs, base.bbox);
-  const sb = detectStairs(other.segs, other.bbox);
+  const sa = detectStairs(base.segs, base.bbox, !!base.traced);
+  const sb = detectStairs(other.segs, other.bbox, !!other.traced);
   const dbg = (globalThis as { __alignDebug?: boolean }).__alignDebug;
   if (dbg) console.log(`[align] base stairs ${JSON.stringify(sa.map((s) => [s.minX, s.minY, s.maxX, s.maxY]))} other stairs ${JSON.stringify(sb.map((s) => [s.minX, s.minY, s.maxX, s.maxY]))} other bbox ${JSON.stringify(other.bbox)}`);
   for (const a of sa)

@@ -12,7 +12,7 @@ import { floorAreaOf, floorAreaSummary, tsuboOf } from '../core/floorArea';
 import { countedFloor, countedModel, skyMarks } from '../core/courtyard';
 import { displayBuildArea, takeoff } from '../estimate/areas';
 import { excludedFromFloorArea, type BuildingModel, type Floor, type RoomType, type Vec2, roomFloorOffsetMm } from '../core/types';
-import { stairDrawing, tiltTransform } from '../core/stairs';
+import { stairArrival, stairDrawing, stairFootprint, tiltTransform } from '../core/stairs';
 import { leafOf, leafSymbol } from '../core/doorLeaf';
 import { pointInPolygon, polygonCentroid } from '../core/geometry';
 import { isArcChord } from '../core/arcWalls';
@@ -548,17 +548,55 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
   // 家具
   if (opts.showFurniture !== false) s += furnitureSvg(furnitureOf(model, f.level), hl);
   // 階段（CAD の表記: 段鼻の線・側桁・歩行線（○→矢じり）・UP/DN と段数・切断線。切断線より上は破線）
+  // 下の階から昇ってくる階段で、この階の「降りる階段」として持っていないもの（3 階建ての途中の階）。切り替え: globalThis.__NO_PLAN_ARRIVAL
+  const lower = (globalThis as { __NO_PLAN_ARRIVAL?: boolean }).__NO_PLAN_ARRIVAL ? undefined : model.floors.find((q) => q.level === f.level - 1);
+  const ups = f.stairs.filter((q) => q.goesUp && !isMidStair(q));
+  const arrivals = (lower?.stairs ?? []).flatMap((lo) => {
+    if (!lo.goesUp || isMidStair(lo)) return [];
+    const area = (q: typeof lo) => (q.maxX - q.minX) * (q.maxY - q.minY);
+    const drawn = f.stairs.some((q) => {
+      const ix = Math.min(q.maxX, lo.maxX) - Math.max(q.minX, lo.minX);
+      const iy = Math.min(q.maxY, lo.maxY) - Math.max(q.minY, lo.minY);
+      return !q.goesUp && ix > 0 && iy > 0 && ix * iy > Math.min(area(q), area(lo)) * 0.3;
+    });
+    const a = drawn ? null : stairArrival(lo, stairRiseMm(lo, lower, lower!.height || 2900), ups, f.height || 2900);
+    return a ? [{ lo, a }] : [];
+  });
+  for (const { lo, a } of arrivals) {
+    const ink = hl ? '#111' : '#777';
+    if (!hl) for (const r of [...stairFootprint(lo), ...(a.up ? [a.up.stair] : [])]) s += `<rect x="${r.minX}" y="${r.minY}" width="${r.maxX - r.minX}" height="${r.maxY - r.minY}" fill="#f7f5f0" stroke="none"/>`;
+    for (const q of a.lines) s += `<line x1="${q.a.x.toFixed(0)}" y1="${q.a.y.toFixed(0)}" x2="${q.b.x.toFixed(0)}" y2="${q.b.y.toFixed(0)}" stroke="${ink}" stroke-width="${hl ? 6 : 8}"/>`;
+  }
+  /** 降りる階段の歩行線・○・矢じり・文字は、重なる昇る階段の下地より上に描く */
+  const arrivalMarks = arrivals
+    .map(({ a }) => {
+      const ink = hl ? '#111' : '#777';
+      return (
+        `<path d="${a.walkPath}" fill="none" stroke="${ink}" stroke-width="${hl ? 8 : 10}" stroke-linejoin="round"/>` +
+        `<circle cx="${a.start.x.toFixed(0)}" cy="${a.start.y.toFixed(0)}" r="${hl ? 45 : 50}" fill="#fff" stroke="${ink}" stroke-width="${hl ? 8 : 10}"/>` +
+        `<polygon points="${a.arrow.map((q) => `${q.x.toFixed(0)},${q.y.toFixed(0)}`).join(' ')}" fill="${ink}"/>` +
+        `<text transform="translate(${a.label.x.toFixed(0)} ${a.label.y.toFixed(0)}) rotate(${a.label.angle})" font-size="${hl ? 150 : 160}" text-anchor="middle" dominant-baseline="middle" fill="${ink}"${hl ? '' : ' stroke="#fff" stroke-width="40" paint-order="stroke"'}>${a.label.text}</text>`
+      );
+    })
+    .join('');
   for (const st of f.stairs) {
     // 途中の高さの床から昇る階段は、この階では頭の上（上の階の図に描く）
     if (st.goesUp && isMidStair(st) && st.fromMid != null) continue;
-    const dr = stairDrawing(st, stairRiseMm(st, st.goesUp ? f : model.floors.find((q) => q.level === f.level - 1), f.height || 2900), { cut: hl });
+    const dr = stairDrawing(st, stairRiseMm(st, st.goesUp ? f : model.floors.find((q) => q.level === f.level - 1), f.height || 2900), { cut: hl || arrivals.some(({ a }) => a.up?.stair === st) });
+    // 下からの階段が見えている所では、切断線より上の破線と、その先の歩行線を描かない
+    for (const { a } of arrivals) {
+      const hidden = (q: { a: { x: number; y: number }; b: { x: number; y: number }; above: boolean }) => q.above && a.covers({ x: (q.a.x + q.b.x) / 2, y: (q.a.y + q.b.y) / 2 });
+      dr.risers = dr.risers.filter((q) => !hidden(q));
+      dr.edges = dr.edges.filter((q) => !hidden(q));
+      if (a.up?.stair === st) Object.assign(dr, { walkPath: a.up.walkPath, arrow: a.up.arrow });
+    }
     const ink = hl ? "#111" : "#777";
     const thin = hl ? 6 : 8;
     const seg = (q: { a: { x: number; y: number }; b: { x: number; y: number }; above: boolean }, wd: number) =>
       `<line x1="${q.a.x.toFixed(0)}" y1="${q.a.y.toFixed(0)}" x2="${q.b.x.toFixed(0)}" y2="${q.b.y.toFixed(0)}" stroke="${q.above ? "#999" : ink}" stroke-width="${wd}"${q.above ? " stroke-dasharray=\"70 50\"" : ""}/>`;
     if (st.tilt) s += `<g transform="${tiltTransform(st)}">`;
     // 下地（塗り）: 御社の図面は塗りなし。提案図面では薄く
-    if (!hl) s += `<rect x="${st.minX}" y="${st.minY}" width="${st.maxX - st.minX}" height="${st.maxY - st.minY}" fill="#f7f5f0" stroke="none"/>`;
+    if (!hl && !arrivals.some(({ a }) => a.up?.stair === st)) s += `<rect x="${st.minX}" y="${st.minY}" width="${st.maxX - st.minX}" height="${st.maxY - st.minY}" fill="#f7f5f0" stroke="none"/>`;
     if (dr.well) s += `<rect x="${dr.well.minX.toFixed(0)}" y="${dr.well.minY.toFixed(0)}" width="${(dr.well.maxX - dr.well.minX).toFixed(0)}" height="${(dr.well.maxY - dr.well.minY).toFixed(0)}" fill="${hl ? "#fff" : "#ece9e2"}" stroke="${ink}" stroke-width="${thin}"/>`;
     if (dr.wall) s += `<rect x="${dr.wall.minX.toFixed(0)}" y="${dr.wall.minY.toFixed(0)}" width="${(dr.wall.maxX - dr.wall.minX).toFixed(0)}" height="${(dr.wall.maxY - dr.wall.minY).toFixed(0)}" fill="${hl ? "#151515" : "#2b2b2b"}" stroke="none"/>`;
     for (const e of dr.edges) s += seg(e, hl ? 8 : 10);
@@ -570,6 +608,7 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
     s += `<text transform="translate(${dr.label.x.toFixed(0)} ${dr.label.y.toFixed(0)}) rotate(${dr.label.angle.toFixed(0)})" font-size="${hl ? 150 : 160}" text-anchor="middle" dominant-baseline="middle" fill="${ink}"${hl ? "" : ` stroke="#fff" stroke-width="40" paint-order="stroke"`}>${dr.label.text}</text>`;
     if (st.tilt) s += '</g>';
   }
+  s += arrivalMarks;
   // 木造モジュールの格子（1 間ごと。部屋の上・壁の下に薄く）
   const mod = model.module;
   if (mod && (opts.showModuleGrid ?? false)) {

@@ -4,6 +4,7 @@
  * 階段は軸平行の矩形で、昇り口の辺（entry）から奥へ進む向きを s、昇る人から見て右向きを t とした
  * 局所座標で段を並べ、矩形の mm 座標に戻す。
  */
+import { pointInPolygon } from './geometry';
 import type { Stair } from './types';
 
 /** 斜めに振れた階段（Stair.tilt）: 傾きを戻した図の点 → 実際の位置（inverse = 逆） */
@@ -528,6 +529,109 @@ export interface StairDrawing {
   well?: { minX: number; minY: number; maxX: number; maxY: number };
 }
 
+/** 切断線の入る段（床から 1,400 ほど）の番号（pieces の添字） */
+const cutPieceAt = (count: number, riser: number): number => Math.min(count - 1, Math.max(2, Math.ceil(1400 / riser)));
+
+export interface StairArrival {
+  /** 見えている段の線（実線） */
+  lines: { a: { x: number; y: number }; b: { x: number; y: number } }[];
+  walkPath: string;
+  start: { x: number; y: number };
+  arrow: { x: number; y: number }[];
+  label: { x: number; y: number; angle: number; text: string };
+  /** 同じ所に重なる「昇る階段」の、切断線までの歩行線と矢じり（重ならなければ無い） */
+  up?: { stair: Stair; walkPath: string; arrow: { x: number; y: number }[] };
+  /** この点は、見えている段の上か（昇る階段の、切断線より上の破線を省く所） */
+  covers: (p: { x: number; y: number }) => boolean;
+}
+
+/** 段の中央を順にたどる歩行線と矢じり（着く側の端で止める） */
+function walkAlong(ps: StairPiece[], sign: 1 | -1): { walkPath: string; start: { x: number; y: number }; arrow: { x: number; y: number }[] } {
+  const c = ps.map((p) => (p.poly?.length ? { x: p.poly.reduce((a, q) => a + q.x, 0) / p.poly.length, y: p.poly.reduce((a, q) => a + q.y, 0) / p.poly.length } : { x: (p.minX + p.maxX) / 2, y: (p.minY + p.maxY) / 2 }));
+  const z = ps[ps.length - 1];
+  const d = { x: z.dir.x * sign, y: z.dir.y * sign };
+  const half = Math.abs(d.x) > 0.5 ? (z.maxX - z.minX) / 2 : (z.maxY - z.minY) / 2;
+  const e = c[c.length - 1];
+  const tip = z.kind === 'tread' ? { x: e.x + d.x * (half - 20), y: e.y + d.y * (half - 20) } : e;
+  // 踊り場では、前後の列の中心線が交わる直角の折れにする（段の重心を結ぶと斜めになる）
+  const pts: { x: number; y: number }[] = [];
+  ps.forEach((p, k) => {
+    const a = c[k - 1];
+    const b = c[k + 1];
+    if (p.kind === 'winder') {
+      // 回り段の升: 前後の列の中心線が交わる角で 1 回だけ曲がる
+      const i = ps.slice(0, k).map((q) => q.kind).lastIndexOf('tread');
+      const j = ps.findIndex((q, m) => m > k && q.kind === 'tread');
+      if (i >= 0 && j > 0 && Math.abs(ps[i].dir.x) !== Math.abs(ps[j].dir.x)) {
+        if (i === k - 1) pts.push(Math.abs(ps[i].dir.x) > 0.5 ? { x: c[j].x, y: c[i].y } : { x: c[i].x, y: c[j].y });
+        return;
+      }
+    }
+    if (p.kind !== 'landing' || !a || !b) return void pts.push(c[k]);
+    const h = Math.abs(p.dir.x) > 0.5;
+    const back = Math.abs((h ? a.y : a.x) - (h ? b.y : b.x)) > 300 && Math.abs(ps[k - 1].dir.x) === Math.abs(ps[k + 1].dir.x);
+    if (back) pts.push(h ? { x: c[k].x, y: a.y } : { x: a.x, y: c[k].y }, h ? { x: c[k].x, y: b.y } : { x: b.x, y: c[k].y });
+    else pts.push(Math.abs(ps[k - 1].dir.x) > 0.5 ? { x: b.x, y: a.y } : { x: a.x, y: b.y });
+  });
+  const last = pts[pts.length - 2] ?? e;
+  const l = Math.hypot(tip.x - last.x, tip.y - last.y);
+  const u = z.kind === 'tread' || l < 1 ? d : { x: (tip.x - last.x) / l, y: (tip.y - last.y) / l };
+  pts[pts.length - 1] = { x: tip.x - u.x * 110, y: tip.y - u.y * 110 };
+  return {
+    walkPath: `M${pts.map((q) => `${q.x.toFixed(0)} ${q.y.toFixed(0)}`).join(' L')}`,
+    start: c[0],
+    arrow: [tip, { x: tip.x - u.x * 180 - u.y * 70, y: tip.y - u.y * 180 + u.x * 70 }, { x: tip.x - u.x * 180 + u.y * 70, y: tip.y - u.y * 180 - u.x * 70 }],
+  };
+}
+
+/**
+ * 途中の階に、下の階から昇ってくる階段の見えがかり。
+ * 3 階建ての途中の階では、同じ階段室に「上への階段」と「下からの階段」が重なる。読み取りは階段室ごとに上への階段だけを持つことが多く、
+ * 清書の平面図には、下から着く階段が出ていなかった。CAD の表記と同じく、着く段から降りる向きに、上への階段の（切断線より下の）段に
+ * 隠れる手前までを実線で描く。上への階段の、切断線より先（破線）は、下から見えている段に譲る。
+ * @param from 下の階の、昇る階段  @param ups この階の、昇る階段  @param rise 蹴上の合計（下の階・この階）
+ */
+export function stairArrival(from: Stair, rise: number, ups: Stair[], riseUp: number): StairArrival | null {
+  if (from.tilt) return null;
+  const n = effectiveStepCount(rise, from);
+  const ps = stairLayout(from, n).pieces;
+  // 長さが足りない直階段（床の段差の数段）は、上の階までは届かない: 踏面 150 に満たない割り付けになる
+  if (effectiveStair(from).kind === 'straight' && !from.flights && stairFrame(from).Ls / n < 150) return null;
+  const inside = (p: { x: number; y: number }, b: StairPiece) => (b.poly ? pointInPolygon(p, b.poly) : p.x > b.minX - 5 && p.x < b.maxX + 5 && p.y > b.minY - 5 && p.y < b.maxY + 5);
+  const over = ups
+    .filter((u) => !u.tilt)
+    .map((u) => {
+      const m = effectiveStepCount(riseUp, u);
+      const q = stairLayout(u, m).pieces;
+      return { u, low: q.slice(0, cutPieceAt(q.length, riseUp / Math.max(1, m)) + 1) };
+    });
+  const mid = (p: StairPiece) => (p.poly ? { x: p.poly.reduce((a, q) => a + q.x, 0) / p.poly.length, y: p.poly.reduce((a, q) => a + q.y, 0) / p.poly.length } : { x: (p.minX + p.maxX) / 2, y: (p.minY + p.maxY) / 2 });
+  const seen: StairPiece[] = [];
+  for (let k = ps.length - 1; k >= 0; k--) {
+    const c = mid(ps[k]);
+    if (over.some((o) => o.low.some((b) => inside(c, b)))) break;
+    seen.push(ps[k]);
+  }
+  if (seen.length < 2) return null;
+  const lines: StairArrival['lines'] = [];
+  for (const p of seen) {
+    const ring = p.poly ?? [{ x: p.minX, y: p.minY }, { x: p.maxX, y: p.minY }, { x: p.maxX, y: p.maxY }, { x: p.minX, y: p.maxY }];
+    ring.forEach((a, i) => {
+      const b = ring[(i + 1) % ring.length];
+      const same = (q: { x: number; y: number }, r: { x: number; y: number }) => Math.hypot(q.x - r.x, q.y - r.y) < 2;
+      if (!lines.some((l) => (same(l.a, a) && same(l.b, b)) || (same(l.a, b) && same(l.b, a)))) lines.push({ a, b });
+    });
+  }
+  const covers = (p: { x: number; y: number }) => seen.some((b) => inside(p, b));
+  const w = walkAlong(seen, -1);
+  const d0 = { x: -seen[0].dir.x, y: -seen[0].dir.y };
+  const angle = Math.abs(d0.x) > 0.5 ? 0 : -90;
+  const label = { x: w.start.x - d0.y * 230 + d0.x * 60, y: w.start.y + d0.x * 230 + d0.y * 60, angle, text: `DN ${n}` };
+  // 破線を譲った昇る階段は、歩行線も切断線で止める
+  const hit = over.find((o) => stairLayout(o.u, effectiveStepCount(riseUp, o.u)).pieces.slice(o.low.length).some((p) => covers(mid(p))));
+  return { lines, ...w, label, covers, ...(hit ? { up: { stair: hit.u, ...walkAlong(hit.low, 1) } } : {}) };
+}
+
 /**
  * 階段の表記を作る。
  *  - 段鼻は段の幅の線、側桁は外形の線。歩行線は段の中央（踏板の幅の中心）を通り、踊り場では丸く回る
@@ -536,10 +640,12 @@ export interface StairDrawing {
  */
 export function stairDrawing(st: Stair, riseMm: number, opts: { cut?: boolean } = {}): StairDrawing {
   const n = effectiveStepCount(riseMm, st);
-  const lay = stairLayout(st, n);
+  // 折り返しの「降りる階段」の turn は、昇る人から見た向き（上下階で同じ値）。降り始めは先の列なので、列を入れ替えて描く
+  // （入れ替えないと、DN の○が昇ってきた最初の列に付く）。切り替え: globalThis.__NO_DN_LANE
+  const down = !st.goesUp && (st.kind === 'u' || st.kind === 'uOpen') && !st.wideSteps && !(globalThis as { __NO_DN_LANE?: boolean }).__NO_DN_LANE;
+  const lay = stairLayout(down ? { ...st, turn: (st.turn ?? 'left') === 'left' ? 'right' : 'left' } : st, n);
   const pieces = lay.pieces;
-  const riser = riseMm / Math.max(1, n);
-  const cutAt = opts.cut !== false && st.goesUp ? Math.min(pieces.length - 1, Math.max(2, Math.ceil(1400 / riser))) : -1;
+  const cutAt = opts.cut !== false && st.goesUp ? cutPieceAt(pieces.length, riseMm / Math.max(1, n)) : -1;
   const ctr = (p: { minX: number; minY: number; maxX: number; maxY: number; poly?: { x: number; y: number }[] }) =>
     p.poly?.length ? { x: p.poly.reduce((a, q) => a + q.x, 0) / p.poly.length, y: p.poly.reduce((a, q) => a + q.y, 0) / p.poly.length } : { x: (p.minX + p.maxX) / 2, y: (p.minY + p.maxY) / 2 };
   const risers: StairDrawing['risers'] = [];

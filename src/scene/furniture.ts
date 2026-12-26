@@ -7,7 +7,7 @@ import { withStepBlocks } from '../core/skipFloor';
 import { openCourtyards } from '../core/courtyard';
 import { excludedFromFloorArea, roomFloorOffsetMm, type BuildingModel, type BuiltinVariant, type Floor, type Room, type FurnitureItem, type FurnitureKind, type Opening, type Wall, type Vec2 } from '../core/types';
 import { mergeIntervals, pointInPolygon, subtractIntervals } from '../core/geometry';
-import { isSpecialRoomName } from '../parser/labels';
+import { isShaftName, isSpecialRoomName } from '../parser/labels';
 import { largestInnerRect, rectsMinus, type Rect } from '../core/rects';
 import { faultsOk, furnitureFaults, isElevatorRoom, itemFaults, FIT_SKIP, type FurnitureFault } from '../core/furnitureFit';
 import { MeshBuilder, NoMesh, topClip, type ClipPlane, type CushionShape, V } from './meshBuilder';
@@ -525,7 +525,7 @@ export function buildFurniture(
         continue;
       }
       if (override) {
-        if (!excludedFromFloorArea(room.type) && (!['other', 'closet', 'storage'].includes(room.type) || (room.type === 'other' && isSpecialRoomName(room.name)))) lights.push({ pos: center, kind: 'ceiling', roomId: room.id });
+        if (!excludedFromFloorArea(room.type) && (!['other', 'closet', 'storage'].includes(room.type) || (room.type === 'other' && isSpecialRoomName(room.name) && !isShaftName(room.name)))) lights.push({ pos: center, kind: 'ceiling', roomId: room.id });
         continue;
       }
       // 図面の記号から読んだ家具は、図面どおりの位置・向きに先に置く
@@ -613,7 +613,7 @@ export function buildFurniture(
           break;
         case 'other':
           // ペット室・ジム・音楽室など（用途は分かるが決まった家具は無い部屋）: 照明だけ
-          if (isSpecialRoomName(room.name)) lights.push({ pos: center, kind: 'ceiling', roomId: room.id });
+          if (isSpecialRoomName(room.name) && !isShaftName(room.name)) lights.push({ pos: center, kind: 'ceiling', roomId: room.id });
           break;
         default:
           break;

@@ -12,6 +12,23 @@ function sameDir(a: RawText, b: RawText) {
   return d < 0.09;
 }
 
+/** これだけで 1 つの室名になっている語（末尾まで書き切ってある） */
+const WHOLE_NAME = /^(洗面(所|室|脱衣(室|所)?)|脱衣(室|所|ランドリー)|ランドリー(ルーム)?|トイレ|便所|WC|浴室|UB|物入|収納|クローゼット|CLO?|FC|WIC|SC|SIC|パントリー|PANTRY|玄関|ホール|廊下|洋室|和室|寝室|主寝室|子供室|書斎|納戸)$/;
+/** ほかの室名のうしろに続けて書くことの無い室名（「洗面」＋「脱衣室」のような複合の後ろ半分にならない） */
+const LONE_NAME = /^(トイレ|便所|WC|UB|洗面脱衣(室|所)|脱衣ランドリー)$/;
+
+/**
+ * 小さな部屋が並ぶ所で、隣どうしの室名の字が、すき間なく 1 行に並んでいる（「洗面脱衣室」「トイレ」、「物入」「物入」）。
+ * 1 語につなぐと、片方の部屋が「洗面脱衣室トイレ」、もう片方が名無し（通路と推定）になっていた（チケット 67）。
+ * 元の断片がどちらも書き切った室名で、後ろが同じ語か、複合の後ろ半分にならない語のときだけ、つながない。切り替え: globalThis.__NO_NEIGHBOR_NAMES
+ */
+export function neighborNames(a: string, b: string): boolean {
+  if ((globalThis as { __NO_NEIGHBOR_NAMES?: boolean }).__NO_NEIGHBOR_NAMES) return false;
+  const w = (s: string) => s.normalize('NFKC').replace(/\s+/g, '').toUpperCase();
+  const [p, q] = [w(a), w(b)];
+  return WHOLE_NAME.test(p) && WHOLE_NAME.test(q) && (p === q || LONE_NAME.test(q) || LONE_NAME.test(p));
+}
+
 /** 横方向（文字の進行方向）の連結 */
 function mergeRuns(texts: RawText[]): RawText[] {
   const items = texts.map((t) => ({ ...t }));
@@ -44,6 +61,7 @@ function mergeRuns(texts: RawText[]): RawText[] {
         const off = Math.abs(-(t.cy - cur.cy) * ux + (t.cx - cur.cx) * uy);
         if (off > cur.size * 0.3) continue;
         if (gap < -cur.size * 0.3 || gap > cur.size * 0.45) continue;
+        if (neighborNames(cur.str, t.str)) continue;
         if (gap < bestGap) {
           bestGap = gap;
           best = j;

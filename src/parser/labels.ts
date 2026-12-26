@@ -84,8 +84,14 @@ export function classifyRoomName(raw: string): RoomType | null {
  */
 const SPECIAL_ROOM = /ペット|猫|ネコ|犬|ドッグ|キャット|ジム|GYM|トレーニング|フィットネス|筋トレ|ヨガ|音楽|楽器|ピアノ|防音|歌|カラオケ|スタジオ|オーディオ|ダンス|サウナ|店舗|ショップ|診察|待合|教室|サロン|工房|機械室|設備室|電気室|^EV$|^ELV$|エレベーター?/;
 
+/** 配管・ダクトの縦穴（PS・DS・EPS・MB）の字。区画は parser/shaftBox.ts。切り替え: globalThis.__NO_SHAFT */
+export function isShaftName(str: string): boolean {
+  if ((globalThis as { __NO_SHAFT?: boolean }).__NO_SHAFT) return false;
+  return /^(P\.?S|D\.?S|E\.?P\.?S|M\.?B)\.?$/.test(str.normalize('NFKC').replace(/\s+/g, '').toUpperCase());
+}
+
 export function isSpecialRoomName(raw: string): boolean {
-  return SPECIAL_ROOM.test(normalizeText(raw));
+  return SPECIAL_ROOM.test(normalizeText(raw)) || isShaftName(raw);
 }
 
 /** 「20.0帖」「6畳」「12.5J」「16.56㎡」 */

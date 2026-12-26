@@ -13,8 +13,9 @@ import { extendWallsAlongFills } from './wallFillExtend';
 import { cutWeakWallsThroughNames } from './nameCrossWalls';
 import { cutWeakSpans, linelessSpans, PATTERN_CROSS_MIN, isTiledBox, patternCrossings, tileGridAcross } from './weakWallLines';
 import { splitRegionByTatami, type WallEnd } from './tatamiSplit';
-import { dropStrayNameParts, fixRoomReadings, voidInsideStairs } from './roomReadingFixes';
+import { dropStairNamePart, dropStrayNameParts, fixRoomReadings, voidInsideStairs } from './roomReadingFixes';
 import { findRoomPiece } from './roomPieces';
+import { shaftBox } from './shaftBox';
 import { addFramedPanes, findFramedPanes } from './framedPanes';
 import { splitWallsByExposure } from './exposureSplit';
 import { bandsAtMarks } from './markBands';
@@ -51,7 +52,7 @@ import type { PageVectors } from './pdfExtract';
 import { detectWalls, heavyWidthThreshold, polylineArcs, sketchDoorArcs, type Arc, type DetectedOpening, type Seg, type WallDetection } from './walls';
 import { rasterizeSegments, dominantAngles, detectWallsRaster, detectWallsRasterAuto, type BinaryImage } from './rasterWalls';
 import { Grid, WALL, OUTSIDE, FREE, dilateMask, erodeMask, traceMask } from './raster';
-import { classifyRoomName, fixLongVowel, parseAreaLabel, parseFloorTitle, parseStairMark, normalizeText, parseSashCode, parseFlOffset, parseStepCount, isOpenMark, parseSashKind, withBasementPrefix, isGarageFloorTitle, isSpecialRoomName } from './labels';
+import { classifyRoomName, fixLongVowel, parseAreaLabel, parseFloorTitle, parseStairMark, normalizeText, parseSashCode, parseFlOffset, parseStepCount, isOpenMark, parseSashKind, withBasementPrefix, isGarageFloorTitle, isShaftName, isSpecialRoomName } from './labels';
 import { floorName, groundFloorOf, settleBasement } from '../core/basement';
 import { cornerSquares, detectStairs, isTwinFlight, isStairFlightFill, stairEntryFromArrow,
   stairSideOf, stairMarkDist, stairMarkReach, STAIR_MARK_RANGE, cornerFlight, splitWalledStairs, wrapShape, dropMouthSliders } from './stairs';
@@ -63,7 +64,7 @@ import { detectSite, translateSite, nearestSide, SIDES, keepOwnSiteMarks } from 
 import { joinShortLegStairs } from './shortLegStair';
 import { cornerDiagonals, exitByUpperFloor, legEnds } from './cornerFlights';
 import { dropItemClashes } from './itemClash';
-import { hallJoinSpans } from './hallJoin';
+import { hallJoinSpans, passLabels } from './hallJoin';
 import { findPostGlass } from './postGlass';
 import { openGarageFronts } from './openGarage';
 import { detectSymbols, dashedOutlines, dashedCarSymbols, symbolsToItems, detectNotes } from './symbols';
@@ -769,9 +770,11 @@ export function cleanRoomName(raw: string): string | null {
   let s0 = raw.trim().replace(/[\uff61-\uff9f]+/g, (m) => m.normalize('NFKC')).replace(/[※＊*].*$/, '').replace((globalThis as { __NO_ROOM_NUMBER?: boolean }).__NO_ROOM_NUMBER ? /[（(][^）)]*[）)]?$/ : /[（(](?![0-9０-９A-Za-zＡ-Ｚ][）)]$)[^）)]*[）)]?$/, '').trim();
   // 室名の後ろの【…】は但し書き（申請上の用途・仕様）。前の語だけを室名として見る
   if (!(globalThis as { __NO_NAME_BRACKET?: boolean }).__NO_NAME_BRACKET) s0 = s0.replace(/(.{2,})[【〔［].*$/, '$1').trim();
+  // 「タイルデッキ：外構工事」の、工事の区分の但し書き
+  if (!(globalThis as { __NO_FITTING_NOTE?: boolean }).__NO_FITTING_NOTE) s0 = s0.replace(/(.{2,})[：:][^：:]*工事$/, '$1').trim();
   if (!s0) return null;
   const n = normalizeText(s0);
-  if (isProductNote(raw, n)) return null;
+  if (isProductNote(raw, n) || isFittingNote(n)) return null;
   // 説明文: 長い、または助詞・動詞の語尾を含む
   // （「階段下１ｍくらいの収納」のような引き出し線の注記が室名になり、洋室が 2 つに割れていた: 田中様）
   const sentence = /(から|まで|ため|する|して|できる|ように|ません|ます|です|だけ|の空|を|が見|に使|予定|検討|想定|可能|くらい|ぐらい|ほどの|程度|あたり|^ここ|^この|近くに|つなが|飾る|欲しい|ほしい|希望|として|活用|^上は|^下は|ちゃん)/.test(n);
@@ -790,9 +793,20 @@ export function cleanRoomName(raw: string): string | null {
   // 引き出し線の行き先（「中庭照明へ」）・設備の名前・住まいの略語に無い英字 2〜3 字（LAN・ET・HB…）は室名ではない
   if (!(globalThis as { __NO_NOTE_CODES?: boolean }).__NO_NOTE_CODES) {
     if (/へ$|照明|電盤$|シリーズ|床暖房|^タレ壁/.test(n)) return null;
-    if (/^[A-Z]{2,3}$/.test(n) && classifyRoomName(n) == null && !isSpecialRoomName(n)) return null;
+    if (/^[A-Z]{2,3}$/.test(n) && classifyRoomName(n) == null && (isShaftName(n) || !isSpecialRoomName(n))) return null;
   }
   return s0;
+}
+
+/**
+ * 部屋ではない物・寸法の注記（「収納ラック」「洗濯パン」「小窓」「階段状の扉」「床下収納」「通路850確保」「有効1100mmの廊下」）。
+ * 収納・洗濯・通路などの語を含むので室名として読まれ、ホールやウォークインが注記の所で 2 つに割れていた（チケット 67）。
+ * 「有効1100」「通路850」は寸法の入った注記（「UB1616」「洋室101」は室名）。切り替え: globalThis.__NO_FITTING_NOTE
+ */
+export function isFittingNote(name: string): boolean {
+  if ((globalThis as { __NO_FITTING_NOTE?: boolean }).__NO_FITTING_NOTE) return false;
+  if (/(有効|通路|幅)\d{3,}/.test(name)) return true;
+  return /(ラック|洗濯パン|防水パン|窓|扉|確保)$|^床下収納庫?$|[横縦]?(すべり|滑り|辷り)(出し)?$/.test(name);
 }
 
 /**
@@ -834,7 +848,10 @@ export function looksLikeRoomName(raw: string): boolean {
 /** 吹抜の範囲。byText = ×印が無く、「吹抜」の文字のまわりの線・壁から決めた範囲 */
 export type VoidRect = BBox & { byText?: boolean };
 export function voidRectangles(plan: { traced?: boolean; segs: Seg[]; texts: MmText[]; walls?: { a: Vec2; b: Vec2 }[] }, level?: number): VoidRect[] {
-  const voidTexts = plan.texts.filter((t) => /吹抜|吹き抜け|VOID/i.test(t.str));
+  // 1 階の「上部吹抜」は、天井が無い（上が吹抜）というだけで、床はある部屋。×印の範囲を吹抜の区画にすると、
+  // リビングが「吹抜」になったり、LDK が 2 つに割れたりしていた（チケット 67）。切り替え: globalThis.__NO_UPPER_VOID
+  const above = level != null && level <= 1 && !(globalThis as { __NO_UPPER_VOID?: boolean }).__NO_UPPER_VOID;
+  const voidTexts = plan.texts.filter((t) => /吹抜|吹き抜け|VOID/i.test(t.str) && !(above && /上部|上は|上階/.test(t.str)));
   // 画像の図面は、×印に重なった「吹抜」の字が読めないことが多い: 2 階以上の 3㎡ 以上の×印は、字が無くても吹抜とみる。切り替え: globalThis.__NO_SCAN_VOID
   const byShape = !!plan.traced && level != null && level >= 2 && !(globalThis as { __NO_SCAN_VOID?: boolean }).__NO_SCAN_VOID;
   if (!voidTexts.length && !byShape) return [];
@@ -1017,6 +1034,15 @@ function splitMergedRegions(grid: Grid, plan: PlanData, marks: readonly PassMark
       .sort((a, b) => a.d - b.d)[0];
     if (near && near.n.tatami == null) near.n.tatami = tatami;
   }
+  /**
+   * 0.6㎡ 未満でも分ける側: 収納の名前だけが入った内法 0.15㎡ 以上の区画（半間の物入。部屋にする下限と同じ）。
+   * 前は下限にかかって、物入のすぐ前の短い線を使えず、離れた所の線でホールを割っていた。切り替え: globalThis.__NO_SMALL_STORE_CUT
+   */
+  const smallStore = (area: number, side: () => typeof names): boolean => {
+    if (area < 0.15 || (globalThis as { __NO_SMALL_STORE_CUT?: boolean }).__NO_SMALL_STORE_CUT) return false;
+    const ns = side();
+    return ns.length > 0 && ns.every((n) => n.type === 'storage' || n.type === 'closet');
+  };
   let changed = false;
   for (let iter = 0; iter < 6; iter++) {
     const { labels, sizes } = grid.labelComponents();
@@ -1234,7 +1260,7 @@ function splitMergedRegions(grid: Grid, plan: PlanData, marks: readonly PassMark
           const count = cut.sideOf(cells);
           if (count == null) continue;
           const area = (count * grid.res * grid.res) / 1e6;
-          if (area < 0.6) continue;
+          if (area < 0.6 && !smallStore(area, () => ns.filter((n) => { const [x, y] = grid.cellOf(n); return cut.inSide(y * grid.w + x); }))) continue;
           // 帖数との照合（延長線の組だけ）: A 側・B 側それぞれ、室名が 1 種類だけで帖数が分かるときは面積のずれを見る
           // （線の長さが同じ候補どうしの決め手。長さが違えば短い線が優先）
           let score = base;
@@ -2711,7 +2737,12 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       if (l) (typesOf.get(l) ?? typesOf.set(l, new Set()).get(l)!).add(ty ?? 'other');
     }
     const onlyHall = (l: number) => { const q = typesOf.get(l); return !!q && q.size === 1 && q.has('hall'); };
-    const spans = hallJoinSpans(walls, labAt, onlyHall, (l) => !typesOf.has(l) && !hallBeyondStep.has(l), plan.segs, res);
+    const nameless = (l: number) => !typesOf.has(l) && !hallBeyondStep.has(l);
+    const spans = hallJoinSpans(walls, labAt, onlyHall, nameless, plan.segs, res);
+    // 戸が 2 つ以上開く、室名の無い通り道（hallJoin.ts の passLabels）。ホールに用途の分からない書き込みがあってもよい
+    const pass = passLabels(walls, labAt, nameless, res);
+    const hallish = (l: number) => { const q = typesOf.get(l); return !!q && q.has('hall') && [...q].every((t) => t === 'hall' || t === 'other'); };
+    if (pass.size) spans.push(...hallJoinSpans(walls, labAt, hallish, (l) => pass.has(l) && !spans.some((sp) => sp.from === l), plan.segs, res, true));
     // 袖壁で少しくびれているだけの 1 部屋（ウォークインの真ん中の袖壁など）: 建具の線の無い切れ目の先の、室名の無い床を足すと、
     // 図面に書いた広さ（帖・㎡）に合うなら、ひと続き。切り替え: globalThis.__NO_AREA_SPAN_JOIN
     if (!(globalThis as { __NO_AREA_SPAN_JOIN?: boolean }).__NO_AREA_SPAN_JOIN) {
@@ -2770,6 +2801,29 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F ホールの続きの床を ${to.size} か所つないだ`);
     }
   }
+  // 線で囲んだ PS・DS は、まわりの部屋から分ける（shaftBox.ts）。切り替え: globalThis.__NO_SHAFT
+  if (!plan.scan && !plan.loose)
+    for (const t of plan.texts) {
+      if (!isShaftName(t.str)) continue;
+      const l = labelNear(grid, labels, t);
+      if (!l) continue;
+      const wallAt = (q: Vec2): boolean => { const [x, y] = grid.cellOf(q); return grid.get(x, y) === WALL; };
+      const b = shaftBox(t, segsU, wallAt);
+      if (!b) continue;
+      const cells: number[] = [];
+      for (let i = 0; i < labels.length; i++) {
+        if (labels[i] !== l) continue;
+        const c = grid.centerOf(i % grid.w, (i / grid.w) | 0);
+        if (c.x > b.minX && c.x < b.maxX && c.y > b.minY && c.y < b.maxY) cells.push(i);
+      }
+      // 区画の大半が囲みの中なら、区画そのものが縦穴（名前は下の文字の割り当てで付く）
+      if (cells.length * res * res < 0.08e6 || cells.length > sizes[l] * 0.6) continue;
+      const nl = sizes.length;
+      sizes.push(cells.length);
+      sizes[l] -= cells.length;
+      for (const i of cells) labels[i] = nl;
+      (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F ${t.str} を分けた ${((cells.length * res * res) / 1e6).toFixed(2)}㎡`);
+    }
   (globalThis as any).__DBG_GRID?.(grid, plan, level, labels);
 
   // ---- 文字の割り当て ----
@@ -2781,6 +2835,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     areas: { tatami: number; x: number; y: number }[];
     tatami?: number;
     stair?: 'up' | 'down';
+    /** 縦穴（PS・DS）の字。ほかに室名が無い区画だけの名前になる */
+    shaft?: { str: string; size: number; x: number; y: number };
     textPos?: Vec2;
   }
   const acc = new Map<number, RoomAcc>();
@@ -2817,11 +2873,13 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       // UP・DN の文字だけを区画の名前の根拠にする（本物の階段は、段の線から読んだ範囲で後から「階段」になる）
       const st = /^[↑↓]$/.test(t.str.trim()) ? null : parseStairMark(t.str);
       if (st) a.stair = st;
+      if (isShaftName(t.str)) a.shaft = { str: t.str.normalize('NFKC').trim(), size: t.size, x: t.x, y: t.y };
       const nm = cleanRoomName(t.str);
       const type = nm ? classifyRoomName(nm) : null;
       if (type) a.names.push({ str: nm!, type, size: t.size, x: t.x, y: t.y });
       else if (nm && !area && !st && looksLikeRoomName(nm)) a.others.push({ str: nm, size: t.size, x: t.x, y: t.y });
     }
+    for (const a of acc.values()) if (a.shaft && !a.names.length && !a.others.length && !a.stair && !a.areas.length) a.others.push(a.shaft);
     // 室名は無いが、「※中庭の照明…」のような中庭のことを書いた注記が中にある区画は、中庭（屋根の無い庭が「室」になっていた）。切り替え: globalThis.__NO_COURT_NOTE
     if (!(globalThis as { __NO_COURT_NOTE?: boolean }).__NO_COURT_NOTE)
       for (const t of plan.texts) {
@@ -2863,8 +2921,9 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   const minStorageCells = (0.15 * 1e6) / (res * res);
   const tooSmall = (l: number): boolean => {
     if (sizes[l] >= minCells) return false;
-    if (sizes[l] < minStorageCells) return true;
     const a = acc.get(l);
+    if (a?.shaft && a.others[0] === a.shaft && sizes[l] * res * res >= 0.08e6) return false;
+    if (sizes[l] < minStorageCells) return true;
     return !a?.names.some((n) => n.type === 'storage' || n.type === 'closet');
   };
   /**
@@ -6002,6 +6061,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       splitStairs(floorOut.stairs.filter((s) => !s.tilt));
       // 階段を分けたあと、階段の上にしか文字の無い名前（ホール・吹抜 の「吹抜」）をホールから外す（roomReadingFixes.ts）
       dropStrayNameParts(rooms, plan.texts);
+      dropStairNamePart(rooms, floorOut.stairs.filter((s) => !s.tilt));
       // 階段の範囲の中に残った名前の無い区画は、階段の吹抜（roomReadingFixes.ts）
       voidInsideStairs(rooms, floorOut.stairs.filter((s) => !s.tilt));
     }

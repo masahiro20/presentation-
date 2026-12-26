@@ -1058,7 +1058,7 @@ export function applyElevationWindows(floorsIn: Floor[], views: ElevationView[],
     floors.forEach((_, fi) => {
       const pf = pairs.filter((p) => p.pw.fi === fi);
       if (pf.length < 2 || pf.reduce((s, p) => s + p.iou, 0) / pf.length < 0.6) return;
-      added += addMissing(floors, v, fit.axis, offs[fi], fi, new Set(pf.flatMap((p) => p.wins)));
+      added += addMissing(floors, v, fit.axis, offs[fi], fi, new Set(pf.flatMap((p) => p.wins)), new Set(pairs.map((p) => p.pw.op)));
     });
     res.added += added;
     res.facades.push(`${FACING_JA[v.facing]}面 ${matchedHere} か所${added ? `＋${added}` : ''}`);
@@ -1081,10 +1081,13 @@ export function applyElevationWindows(floorsIn: Floor[], views: ElevationView[],
 }
 
 /** 立面図にあって平面図に無い窓を、その面のその階の外壁に足す */
-function addMissing(floors: Floor[], v: ElevationView, axis: number, off: number, onlyFi: number, matched: Set<ElevWindow>): number {
+function addMissing(floors: Floor[], v: ElevationView, axis: number, off: number, onlyFi: number, matched: Set<ElevWindow>, paired: Set<Opening> = new Set()): number {
   const { n, r } = AXES[axis];
   const [lo] = facadeExtent(floors, r);
   const all = facadeWindows(floors, axis, ['window', 'door', 'sliding', 'entrance', 'open', 'shutter']);
+  // 平面図にあって立面図に相手の無い、この階・この面の窓。同じ幅の窓が立面図の別の位置にあれば、足りない窓ではなく
+  // 「位置を動かしたあと立面図が直っていない同じ窓」。平面図の位置のままにして足さない。切り替え: globalThis.__NO_MOVED_WINDOW
+  const moved = (globalThis as { __NO_MOVED_WINDOW?: boolean }).__NO_MOVED_WINDOW ? [] : all.filter((pw) => pw.fi === onlyFi && pw.op.kind === 'window' && !paired.has(pw.op));
   let added = 0;
   for (const win of v.windows) {
     if (matched.has(win)) continue;
@@ -1096,6 +1099,11 @@ function addMissing(floors: Floor[], v: ElevationView, axis: number, off: number
     if (s1 - s0 < 300 || s1 - s0 > 3600) continue;
     // その階の同じ面のどの開口とも重ならない（3 割未満）
     if (all.some((pw) => pw.fi === fi && Math.min(pw.s1, s1) - Math.max(pw.s0, s0) > (s1 - s0) * 0.3)) continue;
+    const same = moved.findIndex((pw) => Math.abs(pw.s1 - pw.s0 - (s1 - s0)) <= 80);
+    if (same >= 0) {
+      moved.splice(same, 1);
+      continue;
+    }
     const sill = Math.max(0, Math.round((win.z0 - f.elevation) / 10) * 10);
     const height = Math.round((win.z1 - win.z0) / 10) * 10;
     if (height < 200 || sill > 2400 || sill + height > f.height + 200) continue;

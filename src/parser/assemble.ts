@@ -48,7 +48,7 @@ import { cutRoom } from '../core/skipFloor';
 import { stairMouthBlock } from '../core/stairCheck';
 import { smoothArcWalls } from '../core/arcWalls';
 import type { PageVectors } from './pdfExtract';
-import { detectWalls, heavyWidthThreshold, polylineArcs, type Arc, type DetectedOpening, type Seg, type WallDetection } from './walls';
+import { detectWalls, heavyWidthThreshold, polylineArcs, sketchDoorArcs, type Arc, type DetectedOpening, type Seg, type WallDetection } from './walls';
 import { rasterizeSegments, dominantAngles, detectWallsRaster, detectWallsRasterAuto, type BinaryImage } from './rasterWalls';
 import { Grid, WALL, OUTSIDE, FREE, dilateMask, erodeMask, traceMask } from './raster';
 import { classifyRoomName, fixLongVowel, parseAreaLabel, parseFloorTitle, parseStairMark, normalizeText, parseSashCode, parseFlOffset, parseStepCount, isOpenMark, parseSashKind, withBasementPrefix, isGarageFloorTitle, isSpecialRoomName } from './labels';
@@ -123,6 +123,8 @@ export interface PageMm {
   scanColor?: ScanColor;
   /** 壁を骨組み（柱・間柱）から読んで塗りの帯に置き換えたページ（parser/framingWalls.ts） */
   framed?: number[];
+  /** 骨組みの間に、閉まった引戸の板が描かれていた間口（芯の両端） */
+  framedDoors?: { a: Vec2; b: Vec2 }[];
   /** 何枚かの PDF を一度に入れたときの、元のファイルの名前 */
   source?: string;
   /** 画像の図面から起こした線（parser/scanVector.ts） */
@@ -143,7 +145,7 @@ export function pageToMm(p: PageVectors, k: number): PageMm {
     // 折れ線から円弧（開き戸の軌跡）を復元して足す。
     // 以前は「ベジェ曲線が 8 本未満の図面だけ」だったが、ARCHITREND の提案図は戸の円弧を折れ線で、植栽・車・家具の記号をベジェで描く。
     // 植栽や車のある図面（14 件中 7 件）では戸の記号が 1 つも読めず、開き戸が窓・開口になっていた（吉田様邸 1st-2 の玄関ドア・田中様邸・酒井様邸・市岡様邸・伊藤様邸・有元様邸）
-    arcs: [...curves, ...polylineArcs(segs.filter((s) => s.source !== 'fill'))],
+    arcs: [...curves, ...polylineArcs(segs.filter((s) => s.source !== 'fill')), ...sketchDoorArcs(segs.filter((s) => s.source !== 'fill'))],
     texts: p.texts.map((t) => ({ str: fixLongVowel(t.str), x: t.cx * k, y: t.cy * k, size: t.size * k, angle: t.angle })),
     fills: p.fills.map((f) => ({ polygon: f.polygon.map(sc), color: f.color.toLowerCase() })),
     // 引込み戸の白抜きは L 字（6 点）・T 字（8 点）＋閉じる点なので 12 点まで
@@ -757,12 +759,16 @@ export function cleanRoomName(raw: string): string | null {
   // 説明文: 長い、または助詞・動詞の語尾を含む
   // （「階段下１ｍくらいの収納」のような引き出し線の注記が室名になり、洋室が 2 つに割れていた: 田中様）
   const sentence = /(から|まで|ため|する|して|できる|ように|ません|ます|です|だけ|の空|を|が見|に使|予定|検討|想定|可能|くらい|ぐらい|ほどの|程度|あたり|^ここ|^この|近くに|つなが|飾る|欲しい|ほしい|希望|として|活用|^上は|^下は|ちゃん)/.test(n);
-  if (n.length > 12 || (sentence && n.length > 5)) return /中庭|坪庭/.test(n) ? '中庭' : null;
+  // カタカナだけの収納の名は、13 字でも室名（ウォークスルークローゼット）。切り替え: globalThis.__NO_LONG_KANA_NAME
+  const kana = n.length <= 16 && /^[ァ-ヶー・]+(クローゼット|クローク|ルーム|スペース|コーナー)$/.test(n) && !(globalThis as { __NO_LONG_KANA_NAME?: boolean }).__NO_LONG_KANA_NAME;
+  if ((n.length > 12 && !kana) || (sentence && n.length > 5)) return /中庭|坪庭/.test(n) ? '中庭' : null;
   // 設備・家具・寸法・申請などの注記
   if (/【|】|申請|開口\d|\d(M|MM|ｍ)$|^PS$|^MB$|洗濯機|冷蔵庫|ベンチ|テーブル|カウンター|ドラム|上部|下部|鉄骨|造作|^OPEN$|吊戸|棚$|ガラス/.test(n)) return null;
   // 建具の仕様（引き違い・透明・型板…）と家具・器具の名前（背面収納・手洗い器・カップボード…）は室名ではない
   if (/引き?違い?|片開き|両開き|片引き?|引込み?|折れ?戸|親子|^透明|型板|型ガラス|網入|LOW-?E|複層|アルミ|樹脂|障子|ふすま|襖|^FIX|床付け?|天付け?|^TW$|^APW|サーモス|^YKK|^LIXIL|クロス|見切|サッシ|ｻｯｼ|換気|框/i.test(n)) return null;
   if (/背面収納|カップボード|食器棚|^手洗い?器?$|洗面台|洗面化粧台|エアコン|^TV|テレビ|ソファ|ベッド|デスク|^机$|椅子|タンス|本棚|物干|ハンガー|下駄箱|靴箱|可動棚|枕棚|パイプ|洗濯機|乾燥機|便器|浴槽|給湯器|分電盤|換気扇|レンジ|コンロ|シンク|IH$/i.test(n)) return null;
+  // 配管・置く物の注記（「排水（立上げ）」「水槽」）は室名ではない。切り替え: globalThis.__NO_PIPE_NOTE
+  if (!(globalThis as { __NO_PIPE_NOTE?: boolean }).__NO_PIPE_NOTE && /^(雨|汚|雑|給|排|上|下)?(排水|給水|給湯|汚水|雨水)(管|口|桝|マス|ﾏｽ|立ち?上[げり]?)?$|^水槽$/.test(n)) return null;
   // 平面詳細図・設備図の注記（張り方向・カーテンBOX・床下エアコン・玄関ドア・点検口・煙感知器…）。元の動きに戻す切り替え: globalThis.__NO_NOTE_WORDS
   if (!(globalThis as { __NO_NOTE_WORDS?: boolean }).__NO_NOTE_WORDS && /方向$|BOX|全体に?$|ドア$|FD付?$|^床下(?!収納)|点検口|[給排]気口?$|感知器|警報器|^煙$|^AC$|^HP|薄壁|[垂タ]れ?壁|ﾀﾚ壁|腰壁|アウトセット|引き?戸$|手摺り?$|手すり$|金物$|立水栓|室外機|化粧台/i.test(n)) return null;
   // 引き出し線の行き先（「中庭照明へ」）・設備の名前・住まいの略語に無い英字 2〜3 字（LAN・ET・HB…）は室名ではない
@@ -6219,7 +6225,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       dopts.seen.pages?.push(page.pageIndex);
     }
     const detailPlan = detailPage && (typeof dopts.detailMin === 'object' ? dopts.detailMin.has(page.pageIndex) : dopts.detailMin !== false) && !(globalThis as { __NO_DETAIL_MIN?: boolean }).__NO_DETAIL_MIN;
-    const det0 = detectWalls(page.segs, page.arcs, { ...((globalThis as { __wallBands?: boolean }).__wallBands ? { bands: true } : {}), ...(page.framed ? { fillWalls: page.framed } : detailPlan ? { minThickness: 90 } : {}) }, page.masks);
+    const det0 = detectWalls(page.segs, page.arcs, { ...((globalThis as { __wallBands?: boolean }).__wallBands ? { bands: true } : {}), ...(page.framed ? { fillWalls: page.framed, panels: page.framedDoors } : detailPlan ? { minThickness: 90 } : {}) }, page.masks);
     let ww = makeWalls(det0);
     // 開口を白抜きで描く図面か（読めなかった白抜きの位置つき）。壁を読み直したら、その結果のものに替える
     let maskInfo: { style: boolean; missed: Vec2[] } = { style: !!det0.maskStyle, missed: det0.maskMissed ?? [] };
@@ -6289,7 +6295,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       const soft = softFillColors(page.colorFills, wallColors);
       const cov1 = wallStripCoverage(page.colorFills, wallColors, ww);
       if (soft.size && cov1.n >= 20 && cov1.on < cov1.n) {
-        const det2 = detectWalls(page.segs, page.arcs, { ...((globalThis as { __wallBands?: boolean }).__wallBands ? { bands: true } : {}), ...(page.framed ? { fillWalls: page.framed } : {}), softFillColors: soft }, page.masks);
+        const det2 = detectWalls(page.segs, page.arcs, { ...((globalThis as { __wallBands?: boolean }).__wallBands ? { bands: true } : {}), ...(page.framed ? { fillWalls: page.framed, panels: page.framedDoors } : {}), softFillColors: soft }, page.masks);
         const ww2 = makeWalls(det2);
         joinWalls(ww2);
         const cov2 = wallStripCoverage(page.colorFills, wallColors, ww2);

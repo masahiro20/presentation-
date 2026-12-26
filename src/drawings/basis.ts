@@ -440,7 +440,7 @@ function interiorSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetIn
     ['フロアタイル', `${f2(ib.byCat.tile)} ㎡`, '洗面脱衣・トイレ・収納（土間の収納を除く）', ovNote(bo.overrides, 'floorTileArea', a.floorTileArea)],
     ['畳', `${ib.tatamiCount} 枚`, `畳の部屋 ${f2(ib.byCat.tatami)} ㎡ ÷ 1.62`, ovNote(bo.overrides, 'tatami1', a.tatami1, '枚')],
     ['内部ポーチ（玄関土間）', `${f2(ib.byCat.doma)} ㎡`, '玄関＋土間の収納', ovNote(bo.overrides, 'porchIn', a.porchIn)],
-    ['外部ポーチ（土間コン）', `${f2(a.porchOut)} ㎡`, ib.byCat.porch + ib.byCat.garage > 0 ? `ポーチ ${f2(ib.byCat.porch)}${a.rcGarage ? '（地下の車庫の床は RC の底盤）' : ` ＋ ガレージ土間 ${f2(ib.byCat.garage)}`}` : 'ポーチの区画が無いので標準 1,365×1,820', ovNote(bo.overrides, 'porchOut', a.porchOut)],
+    ['外部ポーチ（土間コン）', `${f2(a.porchOut)} ㎡`, porchNote(ib.byCat.porch, ib.byCat.garage, !!a.rcGarage), ovNote(bo.overrides, 'porchOut', a.porchOut)],
     ['建具（室内）', `${ib.doors} 箇所`, '片開き戸・引戸（玄関ドア・勝手口は除く）', ovNote(bo.overrides, 'doors', a.doors, '箇所')],
     ['トイレ', `${ib.toilets} ヵ所`, '便所の区画＋「洗面・トイレ」の区画', ovNote(bo.overrides, 'toilets', a.toilets, 'ヵ所')],
     ['階段', `${ib.stairs} ヵ所`, a.rcArea != null ? '地上の階数 − 1（地下の階段は RC の躯体で）' : '階数 − 1', ovNote(bo.overrides, 'stairs', a.stairs, 'ヵ所')],
@@ -448,7 +448,7 @@ function interiorSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetIn
     ...(skip ? [['スキップフロア', `${f2(skip.area)} ㎡`, `部屋として数えてある分。縁の手すり ${skip.guard.toFixed(1)} m・段 ${skip.risers} 段（推定。金額は別途）`, '']] : []),
     ['キッチンの形', ib.kitchenType === 'island' ? 'アイランド' : ib.kitchenType === 'peninsula' ? 'ペニンシュラ' : ib.kitchenType === 'wall' ? '壁付け' : ib.kitchenType === 'two' ? 'Ⅱ型' : ib.kitchenType === 'l' ? 'L 型' : '—', '図面の記号・3D の家具から（見積のキッチンの既定）', ''],
   ];
-  const tbl = svgTable(0, 0, '床仕上げ・建具など（見積の拾い）', [{ label: '項目', w: 3300 }, { label: '数量', w: 2000, align: 'right' }, { label: '根拠', w: 5400 }, { label: '上書き', w: 2200 }], rows, { fontSize: 220, rowH: 400 });
+  const tbl = svgTable(0, 0, '床仕上げ・建具など（見積の拾い）', [{ label: '項目', w: 2900 }, { label: '数量', w: 1600, align: 'right' }, { label: '根拠', w: 7100 }, { label: '上書き', w: 2000 }], rows, { fontSize: 220, rowH: 400 });
   const lg = legend(0, tbl.h + 600, (['flooring', 'tile', 'tatami', 'doma', 'porch', 'garage'] as InteriorCat[]).filter((k) => ib.byCat[k] > 0 || k === 'flooring').map((k) => ({ color: CAT_COLOR[k], text: INTERIOR_CAT_LABEL[k] })).concat([{ color: C.door, text: '室内の建具（数える物）' }]));
   let notes = '';
   if (bo.notes?.length) {
@@ -536,4 +536,11 @@ export function basisSheetFor(key: keyof Areas): BasisSheetId | null {
   if (['roofArea', 'soffitArea', 'eaveLen', 'ridgeLen', 'insulArea', 'downspouts1', 'downspouts2'].includes(key)) return 'roof';
   if (['doors', 'flooringArea', 'floorTileArea', 'toilets', 'stairs', 'midVoid', 'doorCloth', 'tatami1', 'tatamiHalf'].includes(key)) return 'interior';
   return null;
+}
+
+/** 外部ポーチの数量の内訳の言葉。ビルトインガレージの土間は基礎の中なので数量に入らない（takeoff の porchOut と同じ決まり） */
+export function porchNote(porch: number, garage: number, rcGarage: boolean): string {
+  const base = porch > 0 ? `ポーチ ${porch.toFixed(2)}` : garage > 0 ? '区画が無く標準 1,365×1,820' : 'ポーチの区画が無いので標準 1,365×1,820';
+  if (!(garage > 0)) return base;
+  return `${base}（${rcGarage ? '地下の車庫の床は RC の底盤' : 'ガレージの土間は基礎に含む'}）`;
 }

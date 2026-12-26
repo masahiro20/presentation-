@@ -450,7 +450,7 @@ export const INTERIOR_CAT_LABEL: Record<InteriorCat, string> = {
   tile: 'フロアタイル',
   tatami: '畳',
   doma: '土間（内部ポーチ）',
-  garage: 'ガレージ土間（外部ポーチ扱い）',
+  garage: 'ガレージ土間（基礎に含む）',
   porch: '外部ポーチ',
   none: '拾わない（浴室・階段・吹抜など）',
 };

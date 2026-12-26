@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { takeoff, floorCategory, gableTriangleArea } from '../src/estimate/areas';
 import { areaBasis, wallBasis, roofBasis, interiorBasis, compassAxes, wallDirOf, basisTotalsMatch } from '../src/estimate/basis';
-import { basisSheets, basisSheetFor } from '../src/drawings/basis';
+import { basisSheets, basisSheetFor, porchNote } from '../src/drawings/basis';
 import type { BuildingModel, Floor, Room } from '../src/core/types';
 
 const rect = (x0: number, y0: number, x1: number, y1: number) => [
@@ -88,6 +88,11 @@ describe('数量の根拠: 拾いと同じ数字に分解できる', () => {
     expect(ib.byCat.flooring).toBeCloseTo(a.flooringArea, 2);
     expect(ib.byCat.tile).toBeCloseTo(a.floorTileArea, 2);
     expect(ib.byCat.garage).toBeCloseTo(24, 2);
+    // ガレージの土間は外部ポーチの数量に入らず、根拠シートの言葉も同じことを言う
+    expect(a.porchOut).toBeCloseTo(ib.byCat.porch > 0 ? ib.byCat.porch : 2.48, 2);
+    expect(porchNote(ib.byCat.porch, ib.byCat.garage, false)).toContain('ガレージの土間は基礎に含む');
+    expect(porchNote(0, 0, false)).toBe('ポーチの区画が無いので標準 1,365×1,820');
+    expect(porchNote(3, 0, false)).toBe('ポーチ 3.00');
     // LDK を畳コーナー扱い（floorFinish: 'tatami'）にすると畳の枚数に入り、フローリングから抜ける
     const l = f1.rooms.find((r) => r.id === 'l')!;
     expect(floorCategory(l)).toBe('flooring');

@@ -37,7 +37,7 @@ export interface Areas extends Partial<RcAreas> {
   porchIn: number;
   /** 施工面積に加える分（ポーチ・庇・ビルトインガレージなど） (㎡) */
   extraArea: number;
-  /** ビルトインガレージの面積 (㎡)。床面積には入れず施工面積に入れる。土間は外部ポーチと同じ扱い。断熱は入れない。地下の車庫は入れない（rcGarage） */
+  /** ビルトインガレージの面積 (㎡)。床面積には入れず施工面積に入れる。土間は基礎に含む（外部ポーチには足さない）。断熱は入れない。地下の車庫は入れない（rcGarage） */
   garageArea: number;
   balconyArea: number;
   /** 吹抜 (㎡) */
@@ -514,7 +514,7 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
   const fl = (lv: number) => floors.find((f) => f.level === lv);
   // 床面積 = 外形 − 外形の内側にある吹抜・バルコニー（中庭のように外形の外にある区画は引かない。
   // 以前は外形の外の中庭まで引いていて、堀様邸の 1 階が 81.59 → 65.00㎡ と 2 割少なく出ていた）
-  // ビルトインガレージ（外形の内側）: 床面積には入れない。施工面積に入れ、土間は外部ポーチと同じ扱い、断熱は入れない（御社の拾い方）
+  // ビルトインガレージ（外形の内側）: 床面積には入れない。施工面積に入れ、土間は基礎に含む（外部ポーチには足さない）、断熱は入れない（御社の拾い方）
   const garageRooms = (f: Floor) => f.rooms.filter((r) => isBuiltinGarage(r) && inFloor(f, centroid(r.polygon).x, centroid(r.polygon).y));
   // 地下のある家: 外まわり（外壁・屋根・軒天・断熱・角・竪樋・張り出し）と施工面積の追加分は、地上の階だけで拾う。地下は RC の躯体として別に拾う（basementRc.ts）。
   // 以前は地下も木造の階と同じに積んでいて、「1 階のうち地下の外の部分」が張り出しの床として施工面積・軒天に入り、土の中の壁に外壁の単価が掛かっていた

@@ -29,6 +29,27 @@ export function isStairwellVoid(r: Room, below: Floor | undefined): boolean {
   return inVoid > 0 && inStair / inVoid >= 0.5;
 }
 
+const LOFT_NAME = /ロフト|ﾛﾌﾄ|LOFT|小屋裏|グルニエ/i;
+/** 配管・ダクトの縦穴、または使えない空間（デッドスペース）。どちらも床として数えない */
+const DEAD_NAME = /^(D\.?S\.?|ＤＳ|P\.?S\.?|ＰＳ|デッドスペース)$/i;
+
+/**
+ * 階の全部がロフト（小屋裏）か: 下に階があり、「ロフト」「小屋裏」と書いた区画があって、残りが吹抜・階段・収納・縦穴や使えない空間・屋外だけの階。
+ * ロフトは延床面積に入れず、半分にして施工面積に入れる（御社の積算の実例: 延床は 1 階だけ、施工面積 ＝ 延床 ＋ 追加分 ＋ 吹抜 ＋ ロフトの半分）。
+ * 寝室などのある階に書かれた「ロフト」は、その部屋の上にロフトがあるという印のことがあるので、名前だけでは外さない。
+ * 切り替え: globalThis.__NO_LOFT_FLOOR
+ */
+export function isLoftFloor(f: Floor, floors: Floor[]): boolean {
+  if ((globalThis as { __NO_LOFT_FLOOR?: boolean }).__NO_LOFT_FLOOR) return false;
+  if (f.level < 2 || floors.some((x) => x.level > f.level) || !floors.some((x) => x.level === f.level - 1)) return false;
+  if (!f.rooms.some((r) => LOFT_NAME.test(r.name))) return false;
+  return f.rooms.every((r) => LOFT_NAME.test(r.name) || DEAD_NAME.test(r.name.trim()) || excludedFromFloorArea(r.type) || ['stairs', 'storage', 'closet'].includes(r.type));
+}
+
+/** ロフトの階で、ロフトとして数える区画（吹抜・階段・使えない空間は入れない）の面積 (㎡)。半分にする前の値 */
+export const loftRoomsArea = (f: Floor): number =>
+  f.rooms.filter((r) => !excludedFromFloorArea(r.type) && r.type !== 'stairs' && !DEAD_NAME.test(r.name.trim())).reduce((s, r) => s + r.area, 0);
+
 /**
  * 階の床面積（㎡）: 部屋の面積の合計から吹抜・バルコニー・ポーチ・車庫を除く（階段室の吹抜は床に数える）。
  * 中庭の真上の「部屋ではない区画」（床も屋根も無い。3D と同じ判定 = courtyard.ts）は数えない
@@ -42,6 +63,7 @@ export function floorAreaOf(f: Floor, floors: Floor[]): number {
       f = opened[k];
     }
   }
+  if (isLoftFloor(f, floors)) return 0;
   const below = floors.find((x) => x.level === f.level - 1);
   return f.rooms.filter((r) => !excludedFromFloorArea(r.type) || isStairwellVoid(r, below)).reduce((s, r) => s + r.area, 0);
 }

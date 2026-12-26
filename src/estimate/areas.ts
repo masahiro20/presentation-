@@ -11,7 +11,7 @@ import { excludedFromFloorArea, isSeparateGarage, type BuildingModel, type Floor
 import { isHoleLoop, pointInPolygon, polygonArea } from '../core/geometry';
 import { isOpenSkyBalcony } from '../core/balcony';
 import { patchLoop } from '../core/roofGrid';
-import { estimateFloorArea, floorAreaSummary, isStairwellVoid, tableBuildArea } from '../core/floorArea';
+import { estimateFloorArea, floorAreaSummary, isLoftFloor, isStairwellVoid, loftRoomsArea, tableBuildArea } from '../core/floorArea';
 import { countedModel, courtsAbove } from '../core/courtyard';
 import type { Grade } from './catalog';
 import { openingSides } from '../parser/livingCheck';
@@ -524,7 +524,7 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
   // 階段室の吹抜（下の階の階段の真上の小さな吹抜）は図面の面積表と同じく床に数える（有元様邸 3 階: 65.33 ㎡ に階段の上 8.28 ㎡ を含む）
   const isStairwell = (f: Floor, r: Room) => isStairwellVoid(r, fl(f.level - 1));
   const floorArea = (f?: Floor) => {
-    if (!f) return 0;
+    if (!f || isLoftFloor(f, floors)) return 0;
     const inner = f.rooms.filter((r) => (r.type === 'void' || r.type === 'balcony') && r.polygon.length >= 3 && inFloor(f, centroid(r.polygon).x, centroid(r.polygon).y) && !isStairwell(f, r));
     return Math.max(0, outlineArea(f) - inner.reduce((s, r) => s + r.area, 0) - garageRooms(f).reduce((s, r) => s + r.area, 0));
   };
@@ -577,7 +577,8 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
   const pilotis = ov.exposedBelow[1] ?? 0; // 2 階の下の屋外（ポーチ・ビルトインガレージ・張り出し）
   const exposedFloors = ov.exposedBelow.reduce((s, v) => s + v, 0); // 外気に接する床（2 階以上の張り出しの床下）
   // 施工面積の追加分: ポーチの区画＋上の階の下に入る屋外（有元様邸: 1 階の外の 2 階の下 34.6㎡ ≒ 社内の 34.09㎡）＋ビルトインガレージ
-  const loftArea = 0;
+  // ロフトだけの階: 延床に入れず、半分にして施工面積に（core/floorArea.ts の isLoftFloor）
+  const loftArea = r2(floors.filter((f) => isLoftFloor(f, floors)).reduce((s, f) => s + loftRoomsArea(f) / 2, 0));
   // 図面の面積表に設計者の値（施工床面積・建築面積）が書かれていれば、それを使う。
   // 自動の拾いは外形の重ね合わせなので、ポーチの柱・深い軒・袖壁で囲まれた部分の扱いが設計者と合わないことがある
   // （大崎様邸のセカンドプラン: 建築面積 91.91 に対して外形の重ね合わせは 81.6。御社の積算は図面の値で基礎・防蟻を数えている）。

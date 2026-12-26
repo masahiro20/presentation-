@@ -6,7 +6,7 @@
 import type { BuildingModel, Floor, Room, Vec2 } from '../core/types';
 import { countedModel } from '../core/courtyard';
 import { patchLoop } from '../core/roofGrid';
-import { estimateFloorArea, floorAreaSummary } from '../core/floorArea';
+import { estimateFloorArea, floorAreaSummary, isLoftFloor } from '../core/floorArea';
 import {
   addedRoofArea,
   takeoff,
@@ -55,6 +55,8 @@ export interface FloorAreaBasis {
   floorArea: number;
   /** 図面の面積表の値 (㎡)。見積の拾いがこの階に面積表の値を使ったときだけ（形から数えた floorArea と 3% 以内で合っている） */
   tableArea?: number;
+  /** 階の全部がロフト（延床に入れず、半分にして施工面積に） */
+  loft?: boolean;
   excluded: { room: Room; kind: ExcludeKind; area: number }[];
   /** ポーチの区画（施工面積に） */
   porch: Room[];
@@ -91,12 +93,14 @@ export function areaBasis(model: BuildingModel, opts: TakeoffOptions): AreaBasis
       else if (isBuiltinGarage(r)) excluded.push({ room: r, kind: 'garage', area: r.area });
     }
     const outline = outlineArea(f);
+    const loft = isLoftFloor(f, floors);
     const tableArea = f.level <= 3 ? estimateFloorArea(tableRows.find((r) => r.level === f.level)) : null;
     return {
       floor: f,
       level: f.level,
       outline: r2(outline),
-      floorArea: r2(Math.max(0, outline - excluded.reduce((s, e) => s + e.area, 0))),
+      ...(loft ? { loft } : {}),
+      floorArea: loft ? 0 : r2(Math.max(0, outline - excluded.reduce((s, e) => s + e.area, 0))),
       ...(tableArea != null ? { tableArea: r2(tableArea) } : {}),
       excluded,
       porch: f.rooms.filter((r) => r.type === 'porch'),

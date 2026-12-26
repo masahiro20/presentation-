@@ -35,6 +35,7 @@ export interface BasisOptions {
 /** 色（紙に刷っても見分けられる、彩度を抑えた 6 色＋ハッチ） */
 const C = {
   floor: '#4f86c6', // 床面積に入る
+  loft: '#8a8f98', // ロフトの階（床面積に入らない）
   void: '#e8a93a', // 吹抜
   balcony: '#4fa872', // バルコニー
   court: '#9a9a9a', // 中庭（入れない）
@@ -61,6 +62,7 @@ const wallColor = (p: WallPiece) => (p.kind === 'wall' ? (p.level === 1 ? C.wall
 const FONT = `'Noto Sans JP','Hiragino Sans','Yu Gothic',sans-serif`;
 const f1 = (v: number) => v.toFixed(1);
 const f2 = (v: number) => v.toFixed(2);
+const LOFT_NOTE = 'ロフトの階なので延床に入れない';
 const pts = (poly: Vec2[]) => poly.map((p) => `${p.x.toFixed(0)},${p.y.toFixed(0)}`).join(' ');
 let seq = 0;
 const uid = (p: string) => `${p}${(seq = (seq + 1) % 1000000)}`;
@@ -132,7 +134,7 @@ function areaSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetInfo, 
     // 床面積に入る所: 外形を塗り、引く区画（吹抜・バルコニー・ガレージ）はマスクで抜く
     const mid = uid('bs-fa');
     s += `<defs><mask id="${mid}"><rect x="${parts.vb.x}" y="${parts.vb.y}" width="${parts.vb.w}" height="${parts.vb.h}" fill="#000"/><path d="${unionPath(f.outline)}" fill="#fff" fill-rule="evenodd"/>${fb.excluded.map((e) => `<polygon points="${pts(e.room.polygon)}" fill="#000"/>`).join('')}</mask></defs>`;
-    s += `<rect x="${parts.vb.x}" y="${parts.vb.y}" width="${parts.vb.w}" height="${parts.vb.h}" fill="${C.floor}" fill-opacity="0.26" mask="url(#${mid})"/>`;
+    s += `<rect x="${parts.vb.x}" y="${parts.vb.y}" width="${parts.vb.w}" height="${parts.vb.h}" fill="${fb.loft ? C.loft : C.floor}" fill-opacity="0.26" mask="url(#${mid})"/>`;
     // 引く区画
     for (const e of fb.excluded) {
       const col = e.kind === 'void' ? C.void : e.kind === 'balcony' ? C.balcony : e.kind === 'court' ? C.court : C.garage;
@@ -170,15 +172,15 @@ function areaSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetInfo, 
       s += label(lx, ly, [`${floorName(upper.level)}の下の屋外（張り出し・ピロティ） ${f2(upper.overhang)} ㎡`, f.level === 1 ? '施工面積に（紫の点線は上の階の外形）' : '外気に接する床（断熱・軒天に）'], 200, C.pilotis, 'middle');
     }
     // 見出し（階の床面積の式）
-    const terms = [`外形 ${f2(fb.outline)}`, ...fb.excluded.map((e) => `− ${EXCLUDE_LABEL[e.kind]} ${f2(e.area)}`)];
+    const terms = fb.loft ? [LOFT_NOTE] : [`外形 ${f2(fb.outline)}`, ...fb.excluded.map((e) => `− ${EXCLUDE_LABEL[e.kind]} ${f2(e.area)}`)];
     // 面積表の値を使う階は、その値を見出しに。形から数えた式は検算として添える
-    s += label(parts.vb.x + parts.vb.w / 2, parts.vb.y + 560, fb.tableArea != null ? [`${floorName(f.level)} 床面積 ${f2(fb.tableArea)} ㎡（図面の面積表の値）`, `形から数えると ${f2(fb.floorArea)} ㎡ ＝ ${terms.join(' ')}`] : [`${floorName(f.level)} 床面積 ${f2(fb.floorArea)} ㎡`, `＝ ${terms.join(' ')}`], 340, '#1d1d1d');
+    s += label(parts.vb.x + parts.vb.w / 2, parts.vb.y + 560, fb.tableArea != null ? [`${floorName(f.level)} 床面積 ${f2(fb.tableArea)} ㎡（図面の面積表の値）`, `形から数えると ${f2(fb.floorArea)} ㎡ ＝ ${terms.join(' ')}`] : [`${floorName(f.level)} 床面積 ${f2(fb.floorArea)} ㎡`, `${fb.loft ? '' : '＝ '}${terms.join(' ')}`], 340, '#1d1d1d');
     panels.push({ inner: s, vb: parts.vb });
   }
   // 右の表: 床面積 → 延床 → 施工面積の足し算、建築面積
   const rows: string[][] = [];
   for (const fb of ab.floors) {
-    const terms = [`外形 ${f2(fb.outline)}`, ...fb.excluded.map((e) => `− ${EXCLUDE_LABEL[e.kind]} ${f2(e.area)}`)].join(' ');
+    const terms = fb.loft ? LOFT_NOTE : [`外形 ${f2(fb.outline)}`, ...fb.excluded.map((e) => `− ${EXCLUDE_LABEL[e.kind]} ${f2(e.area)}`)].join(' ');
     const used = fb.tableArea ?? fb.floorArea;
     rows.push([`${floorName(fb.level)} 床面積`, `${f2(used)} ㎡`, fb.tableArea != null ? `図面の面積表の値（形から数えると ${f2(fb.floorArea)}）` : terms, ovNote(bo.overrides, fb.level < 1 ? 'floorB' : fb.level === 1 ? 'floor1' : fb.level === 2 ? 'floor2' : 'floor3', used)]);
   }
@@ -191,15 +193,17 @@ function areaSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetInfo, 
   rows.push(['　＝ 施工面積（追加分）', `${f2(a.extraArea)} ㎡`, '', ovNote(bo.overrides, 'extraArea', a.extraArea)]);
   rows.push(['＋ バルコニー', `${f2(a.balconyArea)} ㎡`, '2 階以上。中庭・テラスは真下が部屋のときだけ', ovNote(bo.overrides, 'balconyArea', a.balconyArea)]);
   rows.push(['＋ 吹抜', `${f2(a.voidArea)} ㎡`, '2 階以上', ovNote(bo.overrides, 'voidArea', a.voidArea)]);
+  if (a.loftArea > 0 || bo.overrides?.loftArea) rows.push(['＋ ロフト（半分換算）', `${f2(a.loftArea)} ㎡`, 'ロフトの床の半分。延床には入れない', ovNote(bo.overrides, 'loftArea', a.loftArea)]);
   rows.push(['施工面積', `${f2(a.constArea)} ㎡`, `${f2(a.constTsubo)} 坪`, '']);
   rows.push(['建築面積', `${f2(a.buildArea)} ㎡`, '各階の外形を真上から重ねた面積', ovNote(bo.overrides, 'buildArea', a.buildArea)]);
   const tbl = svgTable(0, 0, '床面積・施工面積（見積の拾い）', [{ label: '項目', w: 3900 }, { label: '数量', w: 2300, align: 'right' }, { label: '根拠', w: 5200 }, { label: '上書き', w: 2300 }], rows, { fontSize: 230, rowH: 420 });
   const lg = legend(0, tbl.h + 600, [
     { color: C.floor, text: '床面積に入る所（外形の内側）' },
+    ...(ab.floors.some((x) => x.loft) ? [{ color: C.loft, text: 'ロフトの階（延床に入れず、ロフトの床の半分を施工面積に）' }] : []),
     { color: C.void, text: '吹抜（床面積に入れず、2 階以上は施工面積に）' },
     { color: C.balcony, text: 'バルコニー（施工面積・防水に）' },
     { color: C.court, text: '中庭・テラス（どちらにも入れない）' },
-    { color: C.garage, text: a.rcGarage ? 'ビルトインガレージ（地下は RC 躯体で・地上は施工面積に）' : 'ビルトインガレージ（施工面積に・土間はポーチ扱い）' },
+    { color: C.garage, text: a.rcGarage ? 'ビルトインガレージ（地下は RC 躯体で・地上は施工面積に）' : 'ビルトインガレージ（施工面積に・土間は基礎に含む）' },
     { color: C.porch, text: 'ポーチ（施工面積に）' },
     { color: C.pilotis, hatch: true, text: '上の階の下の屋外（施工面積に）' },
   ]);

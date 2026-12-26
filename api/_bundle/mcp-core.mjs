@@ -11569,6 +11569,27 @@ function isStairwellVoid(r, below) {
 	}
 	return inVoid > 0 && inStair / inVoid >= .5;
 }
+var LOFT_NAME = /ロフト|ﾛﾌﾄ|LOFT|小屋裏|グルニエ/i;
+/** 配管・ダクトの縦穴、または使えない空間（デッドスペース）。どちらも床として数えない */
+var DEAD_NAME = /^(D\.?S\.?|ＤＳ|P\.?S\.?|ＰＳ|デッドスペース)$/i;
+/**
+* 階の全部がロフト（小屋裏）か: 下に階があり、「ロフト」「小屋裏」と書いた区画があって、残りが吹抜・階段・収納・縦穴や使えない空間・屋外だけの階。
+* ロフトは延床面積に入れず、半分にして施工面積に入れる（御社の積算の実例: 延床は 1 階だけ、施工面積 ＝ 延床 ＋ 追加分 ＋ 吹抜 ＋ ロフトの半分）。
+* 寝室などのある階に書かれた「ロフト」は、その部屋の上にロフトがあるという印のことがあるので、名前だけでは外さない。
+* 切り替え: globalThis.__NO_LOFT_FLOOR
+*/
+function isLoftFloor(f, floors) {
+	if (globalThis.__NO_LOFT_FLOOR) return false;
+	if (f.level < 2 || floors.some((x) => x.level > f.level) || !floors.some((x) => x.level === f.level - 1)) return false;
+	if (!f.rooms.some((r) => LOFT_NAME.test(r.name))) return false;
+	return f.rooms.every((r) => LOFT_NAME.test(r.name) || DEAD_NAME.test(r.name.trim()) || excludedFromFloorArea(r.type) || [
+		"stairs",
+		"storage",
+		"closet"
+	].includes(r.type));
+}
+/** ロフトの階で、ロフトとして数える区画（吹抜・階段・使えない空間は入れない）の面積 (㎡)。半分にする前の値 */
+var loftRoomsArea = (f) => f.rooms.filter((r) => !excludedFromFloorArea(r.type) && r.type !== "stairs" && !DEAD_NAME.test(r.name.trim())).reduce((s, r) => s + r.area, 0);
 /**
 * 階の床面積（㎡）: 部屋の面積の合計から吹抜・バルコニー・ポーチ・車庫を除く（階段室の吹抜は床に数える）。
 * 中庭の真上の「部屋ではない区画」（床も屋根も無い。3D と同じ判定 = courtyard.ts）は数えない
@@ -11582,6 +11603,7 @@ function floorAreaOf(f, floors) {
 			f = opened[k];
 		}
 	}
+	if (isLoftFloor(f, floors)) return 0;
 	const below = floors.find((x) => x.level === f.level - 1);
 	return f.rooms.filter((r) => !excludedFromFloorArea(r.type) || isStairwellVoid(r, below)).reduce((s, r) => s + r.area, 0);
 }
@@ -14010,7 +14032,7 @@ function takeoff(model, opts) {
 	const garageArea = r2$1(ups.reduce((s, f) => s + garageRooms(f).reduce((t, r) => t + r.area, 0), 0));
 	const isStairwell = (f, r) => isStairwellVoid(r, fl(f.level - 1));
 	const floorArea = (f) => {
-		if (!f) return 0;
+		if (!f || isLoftFloor(f, floors)) return 0;
 		const inner = f.rooms.filter((r) => (r.type === "void" || r.type === "balcony") && r.polygon.length >= 3 && inFloor(f, centroid(r.polygon).x, centroid(r.polygon).y) && !isStairwell(f, r));
 		return Math.max(0, outlineArea(f) - inner.reduce((s, r) => s + r.area, 0) - garageRooms(f).reduce((s, r) => s + r.area, 0));
 	};
@@ -14051,7 +14073,7 @@ function takeoff(model, opts) {
 	const ov = overlay(ups);
 	const pilotis = ov.exposedBelow[1] ?? 0;
 	const exposedFloors = ov.exposedBelow.reduce((s, v) => s + v, 0);
-	const loftArea = 0;
+	const loftArea = r2$1(floors.filter((f) => isLoftFloor(f, floors)).reduce((s, f) => s + loftRoomsArea(f) / 2, 0));
 	const table = model.report?.areaTable;
 	const base = totalArea + balconyArea + loftArea + voidArea;
 	const tableConst = table?.const != null && table.const >= base - .5 && table.const <= base * 1.8 ? table.const : null;
@@ -65781,7 +65803,7 @@ function modelFromVectors(pages, opts = {}) {
 	return chosen;
 }
 /** 画像の図面の断り書き（読み込みの注意の先頭に出す） */
-var SCAN_NOTE = "画像の図面のため、画像から線と文字を起こして読み取りました。室名・戸・設備は、図面と見比べて確かめてください";
+var SCAN_NOTE = "画像の図面のため、画像から線と文字を起こして読み取りました。室名・窓・戸・設備・階段は、図面と見比べて確かめてください";
 /**
 * 起こした線の読みを家として出してよいか。壁を中空の 2 本線で描いた実施図のスキャンなどは、線は起こせても部屋にならず、
 * 切れ端だけの家ができる。そのときは「読めない」と知らせる方が正しい

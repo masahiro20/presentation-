@@ -13,7 +13,7 @@ import type { Grid } from './raster';
 type GridLike = Pick<Grid, 'w' | 'h' | 'res' | 'cellOf'>;
 type Stroke = { a: Vec2; b: Vec2; source?: string };
 
-interface Line {
+export interface Line {
   u: Vec2;
   n: Vec2;
   /** 法線の向きの位置・線に沿った範囲 */
@@ -27,7 +27,7 @@ const GAP_MAX = 160;
 const PIECE_MIN = 300;
 
 /** 向き（1° 刻み）ごとに、つながる線を 1 本にまとめる */
-function mergedLines(segs: readonly Stroke[], joinGap = 60): Map<number, Line[]> {
+export function mergedLines(segs: readonly Stroke[], joinGap = 60): Map<number, Line[]> {
   const raw = new Map<number, { o: number; t0: number; t1: number }[]>();
   for (const s of segs) {
     if (s.source === 'fill') continue;
@@ -65,7 +65,7 @@ function mergedLines(segs: readonly Stroke[], joinGap = 60): Map<number, Line[]>
 const overlap = (p: Line, q: Line) => Math.min(p.t1, q.t1) - Math.max(p.t0, q.t0);
 
 /** 同じ間隔で 4 本以上並ぶ線（床板・段・格子・ハッチ）か */
-function inPattern(lines: Line[], i: number): boolean {
+export function inPattern(lines: Line[], i: number): boolean {
   const me = lines[i];
   const near: number[] = [];
   for (let k = i - 1; k >= 0 && me.o - lines[k].o <= 700; k--) if (overlap(me, lines[k]) >= (me.t1 - me.t0) * 0.5) near.push(lines[k].o - me.o);

@@ -1,6 +1,7 @@
 /**
  * 解析結果（壁片・開口・文字）から建物モデルを組み立てる
  */
+import { closeExteriorGaps } from './wallGaps';
 import { moreFloorTitles, oneSheetPerFloor } from './floorSheets';
 import { openShortRooms, type LabeledRoom, type ShortGap } from './areaFit';
 import { splitRegionByAreas, type AreaAnchor } from './areaSplit';
@@ -9318,6 +9319,12 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   treesInStairWells(floors);
   windowsBySashMarks(floors);
   windowsOverCounters(floors);
+  // 外壁の線の途中に残った、窓でも戸でもない隙間をふさぐ（立面・パースに細い穴を残さない）
+  for (const f of floors) {
+    const g = closeExteriorGaps(f);
+    if (g.solid) warnings.push(`${floorName(f.level)} 外壁: 線の途切れていた所 ${g.solid} か所を、続いた壁としてつなぎました。戸や窓の所なら足してください`);
+    if (g.doors) warnings.push(`${floorName(f.level)} 外壁: 戸 1 枚分の隙間 ${g.doors} か所を、外への戸と見て入れました。図面と見比べて確かめてください`);
+  }
   // 高さの根拠が無い窓を、家全体を見て決め直す（上の階の掃き出し・並んだ窓・縁側・採光）
   warnings.push(...settleWindowHeights(floors).notes);
   // R 壁: 重なり合う短い壁の集まりを、円の上の端と端がつながる弦に並べ直す（3D でなめらかな曲面になる）

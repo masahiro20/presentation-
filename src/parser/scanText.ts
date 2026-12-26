@@ -9,7 +9,10 @@
 import type { RawText } from './pdfExtract';
 import type { OcrEngine } from './scanOcr';
 import { classifyRoomName, normalizeText, parseFloorTitle, parseStairMark } from './labels';
-import { bars, eachBlob } from './scanVector';
+import { bars, eachBlob, isBlurred } from './scanVector';
+
+/** 決まりごとの切り替え（globalThis.__NO_SCAN_◯◯ = true で前の動き） */
+const off = (name: 'MEND' | 'FAINT' | 'STACK' | 'RATIO'): boolean => !!(globalThis as Record<string, unknown>)[`__NO_SCAN_${name}`];
 
 export interface TextLine {
   x0: number;
@@ -26,7 +29,9 @@ export interface TextLine {
 export function findTextLines(gray: Uint8Array, w: number, h: number, scale: number): { lines: TextLine[]; ink: Uint8Array } {
   const mm = (scale * 72) / 25.4;
   const bin = new Uint8Array(w * h);
-  for (let i = 0; i < bin.length; i++) bin[i] = gray[i] < 150 ? 1 : 0;
+  // 100dpi ほどで撮った図面の字は、細い画が薄い灰色に写る
+  const dark = !off('FAINT') && isBlurred(gray, w, h) ? 185 : 150;
+  for (let i = 0; i < bin.length; i++) bin[i] = gray[i] < dark ? 1 : 0;
   for (const hor of [true, false])
     for (const b of bars(bin, w, h, hor, Math.round(4.6 * mm), Math.round(4 * mm), 1)) {
       const hw = b.d / 2 + 1;
@@ -82,7 +87,9 @@ export function findTextLines(gray: Uint8Array, w: number, h: number, scale: num
   };
   const wide = (g: TextLine) => g.x1 - g.x0 >= 1.5 * (g.y1 - g.y0);
   const hs = group(cs, true);
-  const out = hs.filter(wide);
+  // 塊 1 つだけの「行」は、縦の寸法線の数字（寝かせた「0」「5」）のことが多い。先に縦の並びへ回し、余れば最後に横の行として見る
+  const alone = (g: TextLine) => !off('STACK') && cs.some((c) => c.x0 === g.x0 && c.x1 === g.x1 && c.y0 === g.y0 && c.y1 === g.y1);
+  const out = hs.filter((g) => wide(g) && !alone(g));
   // 桁の点のあとの空きが広い数字（「1, 365」）: 行の頭の少し左に離れた 1 文字を、行に含める
   const lead = (g: TextLine, hor: boolean) => {
     const T = hor ? g.y1 - g.y0 : g.x1 - g.x0;
@@ -178,11 +185,46 @@ function soften(src: Uint8Array, w: number, h: number, times: number): Uint8Arra
 const NAMES = [
   'LDK', 'リビング', 'ダイニング', 'キッチン', 'パントリー', '食品庫', '玄関', '玄関ホール', '玄関収納', 'ホール', '廊下', '土間収納', 'シューズクローク', 'シューズクローゼット', 'クローゼット',
   'ウォークインクローゼット', 'ウォークイン', 'ファミリークローゼット', '収納', '納戸', '物入', '押入', '階段下収納', '洗面', '洗面所', '洗面室', '居間', '台所', 'テラス', 'クロゼット', '洗面脱衣室', '洗面脱衣', '脱衣室', '脱衣所', '脱衣', '脱衣ランドリー', 'ランドリー',
-  'ランドリールーム', '浴室', 'トイレ', '便所', '主寝室', '寝室', '洋室', '和室', '子供室', '子ども部屋', '書斎', 'ワークスペース', '吹抜', '吹き抜け', 'バルコニー', 'ポーチ', '玄関ポーチ', 'ガレージ', '車庫', '中庭', 'ウッドデッキ',
+  'ランドリールーム', '浴室', 'トイレ', '便所', '主寝室', '寝室', '洋室', '和室', '子供室', '子ども部屋', '書斎', 'ワークスペース', '吹抜', '吹き抜け', '上部吹抜', '上部吹抜け', 'バルコニー', 'ポーチ', '玄関ポーチ', 'ガレージ', '車庫', '中庭', 'ウッドデッキ',
   '階段', '高天井', 'カーポート', 'ロフト', '小屋裏収納', 'ファミリースペース', 'フリースペース', 'サンルーム', '家事室', 'リビングダイニング',
 ];
 /** 英字の略した名前（1 文字違えば別の部屋なので、そのまま読めたときだけ） */
 const SHORT = /^(LDK|LD|DK|UB|FC|FCL|CL|WIC|W\.I\.C|SIC|S\.I\.C|SCL|SC|WC|WTC|PS|DEN)$/;
+
+/** 図面の漢字 2 文字の名前で、片方の字だけで決まるもの（1 文字目, 2 文字目）。後ろは、同じ字で別の言葉になる相手 */
+const PAIRS: [RegExp, string][] = [
+  [/^(玄[一-龥]|[一-龥]関)$/, '玄関'],
+  [/^(収[一-龥]|[一-龥]納)$/, '収納'],
+  [/^(書[一-龥]|[一-龥]斎)$/, '書斎'],
+  [/^(吹[一-龥]|[一-龥]抜)$/, '吹抜'],
+  [/^廊[一-龥]$/, '廊下'],
+  [/^物(?![干千置品])[一-龥]$/, '物入'],
+  [/^階(?![下高数])[一-龥]$/, '階段'],
+  [/^脱衣(?!所)[一-龥]$/, '脱衣室'],
+  // 「L」は「し」、「B」は「巳」「8」に読めやすい
+  [/^([しレ|Il1古][DＤ]K|LD[ド下])$/, 'LDK'],
+  [/^(U巳|UB巳|UBB|U8|UB1[0-9]1[0-9])$/, 'UB'],
+];
+
+/** 小さい・にじんだ字の読み違いを、図面の言葉に戻す（前後に付いた線の切れ端を外し、名前の片方の字だけで決まるものを直す） */
+function mendWord(raw: string, conf: number): string | null {
+  const parts = raw
+    .replace(/[^0-9A-Za-zぁ-んァ-ヺー一-龥①-⑳・\s]/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter((t) => t && !/^[ー一・]+$/.test(t));
+  const known = (t: string) => {
+    if (t.length >= 2 && NAMES.includes(t.replace(/[①-⑳]$/, ''))) return t;
+    return PAIRS.find(([re]) => re.test(t))?.[1] ?? null;
+  };
+  const all = known(parts.join(''));
+  if (all) return conf >= (all.length === 2 ? 5 : 15) ? all : null;
+  if (parts.length < 2 || conf < 30) return null;
+  // はっきり読めた漢字が付いているときは、線の切れ端ではなく別の言葉（「断熱玄関」「浴室換気」）
+  const scrap = (t: string) => t.length === 1 && (conf < 70 || !/[一-龥]/.test(t));
+  const cut = (t: string[]) => (NAMES.includes(t.join('')) ? t.join('') : null);
+  return (scrap(parts[0]) ? cut(parts.slice(1)) : null) ?? (scrap(parts[parts.length - 1]) ? cut(parts.slice(0, -1)) : null);
+}
 
 /** 文字の置き換え・抜け・余りの数 */
 function editDistance(a: string[], b: string[]): number {
@@ -204,6 +246,15 @@ export function planWord(raw: string, conf: number): { str: string; fixed?: bool
   const spaced = raw.replace(/[０-９Ａ-Ｚａ-ｚ．，：／＝（）]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).trim();
   const s = normalizeText(raw).replace(/[|_'"`~]/g, '');
   if (!s) return null;
+  // 縮尺（「1/100」の斜線は 7 に読めやすい。桁の点の無い 17100 は寸法ではない）
+  if (!off('RATIO')) {
+    const r = /^(?:S[=:]?)?17(50|60|75|80|100|200)$/.exec(spaced.replace(/\s/g, ''));
+    if (r && conf >= 45 && !/[.,]/.test(spaced)) return { str: `1/${r[1]}` };
+    const t = /(?:平面図|設備図|縮尺)\(?(?:S[=:])?1\/(50|60|75|80|100|200)\)?$/.exec(s);
+    if (t && conf >= 70) return { str: s };
+    const u = /^(?:S[=:])?1\/(50|60|75|80|100|200)$/.exec(s);
+    if (u && conf >= 30) return { str: `${u[1] === '75' || u[1] === '80' ? 'S=' : ''}1/${u[1]}` };
+  }
   // 寸法（「7. 735」「2, 048」「10 759」の区切りは桁の点）
   let m = /^(\d{1,2})\s?[.,\s]+\s?(\d{3})$/.exec(spaced);
   if (m && conf >= 50) return { str: `${m[1]},${m[2]}` };
@@ -241,6 +292,12 @@ export function planWord(raw: string, conf: number): { str: string; fixed?: bool
       .map((n) => ({ n, d: editDistance(ch, [...n]) / Math.max(ch.length, n.length), same: [...n].filter((c) => ch.includes(c)).length }))
       .sort((a, b) => a.d - b.d);
     if (near[0].d <= 0.34 && near[0].same >= 2 && near[1].d - near[0].d > 0.02) return { str: near[0].n + no, fixed: true };
+  }
+  if (!off('MEND')) {
+    const mended = mendWord(raw.normalize('NFKC'), conf);
+    if (mended) return { str: mended, fixed: true };
+    // 最後の長音だけ欠けた「バルコニ」「パントリ」
+    if (ch.length >= 4 && conf >= 40 && NAMES.includes(`${core}ー`)) return { str: `${core}ー${no}`, fixed: true };
   }
   // 言葉の一覧に無い名前（ポケモンコーナー・猫部屋）は、はっきり読めたときだけ
   if (conf >= 85 && ch.length >= 2 && ch.length <= 14 && classifyRoomName(s) && /^[ぁ-んァ-ヺー一-龥・A-Z]+$/.test(core)) return { str: s };

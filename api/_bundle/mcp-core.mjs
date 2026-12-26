@@ -654,11 +654,11 @@ function isDomaRoom(r) {
 }
 //#endregion
 //#region src/core/midLevels.ts
-var off$12 = () => !!globalThis.__NO_MID_FLOOR;
+var off$15 = () => !!globalThis.__NO_MID_FLOOR;
 /** この階段は、途中の床に着く・途中の床から出る階段か */
-var isMidStair = (s) => !off$12() && (s.fromMid != null || s.toMid != null);
+var isMidStair = (s) => !off$15() && (s.fromMid != null || s.toMid != null);
 /** 図面から読んだ途中の床。人が入れたスキップフロア（hand。部屋として持つ）は core/skipFloor.ts */
-var midLevelsOf = (f) => off$12() || !f?.midLevels ? [] : f.midLevels.some((m) => m.hand) ? f.midLevels.filter((m) => !m.hand) : f.midLevels;
+var midLevelsOf = (f) => off$15() || !f?.midLevels ? [] : f.midLevels.some((m) => m.hand) ? f.midLevels.filter((m) => !m.hand) : f.midLevels;
 /** 途中の床の、その階の床からの高さ (mm)。rise = その階の床から上の階の床まで */
 function midOffset(m, rise) {
 	return m.risers ? Math.round(rise * m.risers.below / m.risers.total) : m.offsetMm;
@@ -1953,7 +1953,7 @@ function stairDrawing(st, riseMm, opts = {}) {
 //#endregion
 //#region src/core/skipFloor.ts
 init_geometry();
-var off$11 = () => !!globalThis.__NO_SKIP_FLOOR;
+var off$14 = () => !!globalThis.__NO_SKIP_FLOOR;
 /** 段の蹴上の目安と、住宅の階段の蹴上の上限（mm。建築基準法施行令 23 条: 住宅の階段は 23cm 以下） */
 var RISER_AIM = 200;
 var RISER_MAX$2 = 230;
@@ -1967,7 +1967,7 @@ var hasFloor = (r) => r.type !== "void" && !OUTDOOR_TYPES.includes(r.type);
 var handMids = (f) => (f?.midLevels ?? []).filter((m) => m.hand);
 /** 家じゅうのスキップフロア（部屋と結び付いたものだけ） */
 function skipDecks(model) {
-	if (off$11() || !model.floors.some((f) => f.midLevels?.some((m) => m.hand))) return [];
+	if (off$14() || !model.floors.some((f) => f.midLevels?.some((m) => m.hand))) return [];
 	return model.floors.flatMap((lo) => {
 		const up = upOf(model, lo);
 		return handMids(lo).flatMap((m) => {
@@ -2817,7 +2817,7 @@ function basementTerrain(shape) {
 //#region src/parser/desketch.ts
 var TOL = 32;
 /** 点 p の、線 ab からの離れ */
-var off$10 = (p, a, b) => {
+var off$13 = (p, a, b) => {
 	const L = Math.hypot(b.x - a.x, b.y - a.y) || 1;
 	return Math.abs((p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x)) / L;
 };
@@ -2847,7 +2847,7 @@ function desketch(segs) {
 			const l2 = len$10(q.a, q.b);
 			if (l2 < 1) continue;
 			const cos = ((e.x - p.x) * (q.b.x - q.a.x) + (e.y - p.y) * (q.b.y - q.a.y)) / ((l1 || 1) * l2);
-			if (cos < .906 || pts.some((v) => off$10(v, pts[0], q.b) > TOL)) break;
+			if (cos < .906 || pts.some((v) => off$13(v, pts[0], q.b) > TOL)) break;
 			if (cos < .99995) bent = true;
 			pts.push(q.b);
 			sum += l2;
@@ -26822,7 +26822,7 @@ function clearStairWalls(f) {
 * globalThis.__NO_HEIGHT_NOTES = true で読まない（元の動き）。
 */
 init_geometry();
-var off$9 = () => globalThis.__NO_HEIGHT_NOTES === true;
+var off$12 = () => globalThis.__NO_HEIGHT_NOTES === true;
 var normNote = (s) => s.normalize("NFKC").replace(/[−–—‐]/g, "-").replace(/(\d),(\d{3})/g, "$1$2").trim();
 var toMm = (v, unit) => Math.round(parseFloat(v) * (/^m$/i.test(unit ?? "") || /\./.test(v) && parseFloat(v) < 10 ? 1e3 : /^cm$/i.test(unit ?? "") ? 10 : 1));
 /** 床の段差として読める範囲（mm）。50 未満は見切り、1,500 超は階（中二階は名前で分かる）の高さ */
@@ -26950,7 +26950,7 @@ function roomsBeyondLine(t, rooms, segs) {
 * すでに天井高の注記を読んだ部屋（applyCeilingNotes）の値は変えない
 */
 function readFloorHeightNotes(f, inner, segs = [], around = []) {
-	if (off$9()) return [];
+	if (off$12()) return [];
 	const out = [];
 	const { rooms } = f;
 	const ps = rooms.flatMap((r) => r.polygon);
@@ -27099,7 +27099,7 @@ function readFloorHeightNotes(f, inner, segs = [], around = []) {
 }
 function readHouseHeightNotes(strs) {
 	const out = { story: /* @__PURE__ */ new Map() };
-	if (off$9()) return out;
+	if (off$12()) return out;
 	for (const raw of strs) {
 		const s = normNote(raw).replace(/\s+/g, "");
 		let m = /^(?:([1-4])(?:階|F))?(?:の)?階高[=:は]?(\d(?:\.\d+)?m|\d{4})(?:mm)?$/i.exec(s);
@@ -27150,7 +27150,7 @@ function readHouseHeightNotes(strs) {
 * globalThis.__NO_STAIR_TABLE = true で読まない
 */
 function storyFromStairTable(texts, out) {
-	if (off$9() || globalThis.__NO_STAIR_TABLE) return;
+	if (off$12() || globalThis.__NO_STAIR_TABLE) return;
 	const ts = texts.map((t) => ({
 		...t,
 		s: normNote(t.str).replace(/\s+/g, "")
@@ -27181,7 +27181,7 @@ var OVER_CEILING = 300;
 * 上げた階高は推定なので、要確認に出す。globalThis.__NO_STORY_FIT = true で元の動き
 */
 function fitGuessedStories(floors, drawn) {
-	if (off$9() || globalThis.__NO_STORY_FIT) return [];
+	if (off$12() || globalThis.__NO_STORY_FIT) return [];
 	const ups = floors.filter((f) => f.level >= 1).sort((a, b) => a.level - b.level);
 	const words = [];
 	ups.forEach((f, i) => {
@@ -27228,7 +27228,7 @@ function fitGuessedStories(floors, drawn) {
 * hasElevation: 立面図から高さを読めている（立面図の値を優先し、食い違うときだけ要確認）
 */
 function applyHouseHeightNotes(floors, notes, hasElevation) {
-	if (off$9()) return [];
+	if (off$12()) return [];
 	const words = [];
 	const ups = floors.filter((f) => f.level >= 1).sort((a, b) => a.level - b.level);
 	const g = ups[0];
@@ -33923,7 +33923,7 @@ function crossInWalls(A, B, walls) {
 }
 //#endregion
 //#region src/parser/splitChoice.ts
-var off$8 = () => globalThis.__NO_SPLIT_ALIGN === true;
+var off$11 = () => globalThis.__NO_SPLIT_ALIGN === true;
 /**
 * どの壁の続きでもない線に足す長さ（mm）。長さがほぼ同じ候補どうしの決め手にとどめる。
 * 1,500 にすると、壁の続きでない所にある本当の境（階段のわき・収納の口）まで後回しになり、初めて読む図面で部屋が合わなくなった
@@ -33941,7 +33941,7 @@ function wallRunBeyond(isWall, start, end, dir, res) {
 	return Math.max(run(start[0], start[1], -dir[0], -dir[1]), run(end[0], end[1], dir[0], dir[1]));
 }
 function loosePenalty(runMm) {
-	return off$8() || runMm >= RUN_MIN ? 0 : LOOSE_PENALTY;
+	return off$11() || runMm >= RUN_MIN ? 0 : LOOSE_PENALTY;
 }
 /**
 * 通り口の印の真ん中を直角に横切る線を、両側の壁まで延ばした物（戸の閉じた位置）。幅 500〜1,900mm。
@@ -40288,11 +40288,11 @@ function joinShortLegStairs(floors, marksOf, warnings) {
 //#endregion
 //#region src/parser/cornerFlights.ts
 init_geometry();
-var off$7 = (name) => !!globalThis[`__NO_${name}`];
+var off$10 = (name) => !!globalThis[`__NO_${name}`];
 var trace$3 = (s) => globalThis.__stairTrace?.push(s);
 /** 各列の外側の端を、側桁の線の端まで伸ばす長さ（列ごと。伸ばさない列は 0） */
 function legEnds(runs, ends, segs) {
-	if (off$7("LEG_STRINGER")) return runs.map(() => 0);
+	if (off$10("LEG_STRINGER")) return runs.map(() => 0);
 	return runs.map((q, i) => {
 		const vert = q.orient === "h";
 		const out = ends[i] === "s" || ends[i] === "e" ? 1 : -1;
@@ -40368,7 +40368,7 @@ function reversedStair(s) {
 	};
 }
 function exitByUpperFloor(floors, unsure) {
-	if (off$7("EXIT_BY_UPPER")) return 0;
+	if (off$10("EXIT_BY_UPPER")) return 0;
 	let n = 0;
 	for (let i = 0; i + 1 < floors.length; i++) {
 		const up = floors[i + 1];
@@ -42583,7 +42583,7 @@ function detectNotes(texts, roomLabelSize, rooms) {
 //#endregion
 //#region src/parser/basinSymbols.ts
 init_geometry();
-var off$6 = (k) => !!globalThis[`__NO_${k}`];
+var off$9 = (k) => !!globalThis[`__NO_${k}`];
 var DIRS$1 = [
 	{
 		x: 1,
@@ -42649,7 +42649,7 @@ function axes$1(segs, lo, hi) {
 var sameSpan = (p, q, tol) => Math.abs(p.a - q.a) <= tol && Math.abs(p.b - q.b) <= tol;
 /** 1. 四角いボウル ＋ 縁をまたぐ水栓の四角 */
 function faucetBowls(segs) {
-	if (off$6("FAUCET_BOWL")) return [];
+	if (off$9("FAUCET_BOWL")) return [];
 	const small = axes$1(segs, 20, 210);
 	const large = axes$1(segs, 190, 900);
 	const out = [];
@@ -42865,14 +42865,14 @@ function readBasins(segs, rooms, cands, bowlSyms, chairSyms, items, level) {
 	const trace = [];
 	let out = items;
 	const bowls = faucetBowls(segs);
-	if (!off$6("CHAIR_NOT_WASHER")) out = out.filter((it) => {
+	if (!off$9("CHAIR_NOT_WASHER")) out = out.filter((it) => {
 		if (it.kind !== "washer" || !it.id.startsWith("pc")) return true;
 		const c = cands.find((o) => o.kind === "washer" && inBox(boxOf$1(o), it, 60));
 		if (!c || !chairSyms.some((s) => Math.hypot(s.x - c.cx, s.y - c.cy) < 80)) return true;
 		trace.push(`${level}F 椅子の背の形と同じ所の洗濯機を外した`);
 		return false;
 	});
-	if (!off$6("BASIN_CHECK")) out = out.filter((it) => {
+	if (!off$9("BASIN_CHECK")) out = out.filter((it) => {
 		const room = rooms.find((r) => r.id === it.roomId);
 		if (it.kind !== "washstand" || !it.id.startsWith("pc") || !room || room.type !== "hall" && room.type !== "toilet") return true;
 		const c = cands.find((o) => o.kind === "washstand" && inBox(boxOf$1(o), it, 60));
@@ -42886,11 +42886,11 @@ function readBasins(segs, rooms, cands, bowlSyms, chairSyms, items, level) {
 		b,
 		what: "四角いボウルと水栓"
 	}));
-	if (!off$6("SLOP_SINK")) found.push(...doubleSquareSinks(cands, segs).map((b) => ({
+	if (!off$9("SLOP_SINK")) found.push(...doubleSquareSinks(cands, segs).map((b) => ({
 		b,
 		what: "二重の四角の流し"
 	})));
-	if (!off$6("ROUND_BASIN")) found.push(...roundedBasins(segs).map((b) => ({
+	if (!off$9("ROUND_BASIN")) found.push(...roundedBasins(segs).map((b) => ({
 		b,
 		what: "角の丸い槽と水栓"
 	})));
@@ -42938,7 +42938,7 @@ function readBasins(segs, rooms, cands, bowlSyms, chairSyms, items, level) {
 		}];
 		trace.push(`${level}F ${room.name}: ${what} → 流し・手洗い`);
 	}
-	if (!off$6("TILT_BASIN")) for (const t of tiltedCounters(segs)) {
+	if (!off$9("TILT_BASIN")) for (const t of tiltedCounters(segs)) {
 		const n = bowlSyms.filter((p) => pointInPolygon(p, t.corners)).length;
 		if (!n) continue;
 		const c = {
@@ -43045,7 +43045,7 @@ function notBasin(b, segs, cands, self) {
 /** 便所の部屋の、壁を背にした長い「椅子」の記号（細かい線で描いた便器）。読めた便器が無い部屋だけ */
 function readDetailToilets(syms, segs, rooms, items, level) {
 	const trace = [];
-	if (off$6("DETAIL_TOILET")) return {
+	if (off$9("DETAIL_TOILET")) return {
 		items,
 		trace
 	};
@@ -43097,7 +43097,7 @@ var WASH_WORD = /洗濯機|乾燥機|乾太|ドラム/;
 /** 「洗濯機」「乾太くん」と書いた枠は、部屋に 1 台の決まりで外れていても置く（並んだ洗濯機と乾燥機） */
 function readWasherWords(cands, texts, items, level) {
 	const trace = [];
-	if (off$6("WASHER_WORDS")) return {
+	if (off$9("WASHER_WORDS")) return {
 		items,
 		trace
 	};
@@ -45181,7 +45181,7 @@ var RIGHT_OF$1 = {
 	w: "s",
 	e: "n"
 };
-var off$5 = (k) => !!globalThis[k];
+var off$8 = (k) => !!globalThis[k];
 var trace$2 = (t) => globalThis.__stairTrace?.push(t);
 /**
 * 列 r（alongX = 横に並ぶ段）の片方の端に、角の升が付いているか。gap = 列の端から壁までの距離（壁に当たらなければ null）。
@@ -45193,7 +45193,7 @@ var trace$2 = (t) => globalThis.__stairTrace?.push(t);
 * 両端とも当てはまる形（コの字の 3 方回り）と、出る側が決まらない形は null
 */
 function endCorner(q) {
-	if (off$5("__NO_END_CORNER")) return null;
+	if (off$8("__NO_END_CORNER")) return null;
 	const { r, alongX } = q;
 	const A = (p) => alongX ? p.x : p.y;
 	const C = (p) => alongX ? p.y : p.x;
@@ -45276,14 +45276,14 @@ function endCorner(q) {
 			const hi = angles[1].length > 0;
 			const out = lateral(hi);
 			if (m && m !== out || twin(hi)) return null;
-			const legLen = off$5("__NO_CORNER_LEG") ? 0 : leg(hi, along, s0, s1);
+			const legLen = off$8("__NO_CORNER_LEG") ? 0 : leg(hi, along, s0, s1);
 			return {
 				...made(out, 1 + angles[hi ? 1 : 0].length, "winder"),
 				...legLen ? { leg: legLen } : {}
 			};
 		}
 		if (angles[0].length) return null;
-		const chain = !off$5("__NO_CORNER_LEG");
+		const chain = !off$8("__NO_CORNER_LEG");
 		/** 位置 v の辺りで折れて、列の側へ続く「列に沿う線」（升の中だけの線は、升の縁から続きがあること） */
 		const toLane = (c, v) => along.some((l) => {
 			if (Math.abs(l.c - c) > 40 || Math.abs((lo ? l.lo : l.hi) - v) > 60) return false;
@@ -45315,7 +45315,7 @@ function endCorner(q) {
 				const legLen = chain ? leg(hi, along, s0, s1) : 0;
 				if (past > 330 && !legLen) continue;
 				const out = lateral(hi);
-				const through = !off$5("__NO_CORNER_THROUGH") && m === out && past >= 0 && q.marks.some((t) => Math.abs(A(t) - x.a) <= 200 && (hi ? C(t) - tip : tip - C(t)) > 0 && (hi ? C(t) - tip : tip - C(t)) < 400);
+				const through = !off$8("__NO_CORNER_THROUGH") && m === out && past >= 0 && q.marks.some((t) => Math.abs(A(t) - x.a) <= 200 && (hi ? C(t) - tip : tip - C(t)) > 0 && (hi ? C(t) - tip : tip - C(t)) < 400);
 				if (!m || m === out) return {
 					...made(out, 1, "walk"),
 					...legLen ? { leg: legLen } : {},
@@ -45436,7 +45436,7 @@ var narrowed = /* @__PURE__ */ new WeakSet();
 var wasNarrowed = (s) => narrowed.has(s);
 /** 1 列ぶんの幅（1,300 以下）しか無く、昇る向きに 1,800 以上ある「折り返し」は、直階段にする（2 列を並べられない） */
 function straightenNarrow(floors) {
-	if (off$5("__NO_NARROW_STRAIGHT")) return;
+	if (off$8("__NO_NARROW_STRAIGHT")) return;
 	for (const f of floors) for (const s of f.stairs) {
 		if (s.kind !== "u" || s.flights || s.tilt || s.overrun) continue;
 		const [run, lane] = s.entry === "w" || s.entry === "e" ? [s.maxX - s.minX, s.maxY - s.minY] : [s.maxY - s.minY, s.maxX - s.minX];
@@ -45452,7 +45452,7 @@ function straightenNarrow(floors) {
 * 下の階の脚が、上の階の「降りていった先の脚」と同じ通りにあり、昇り口の辺が、その脚の先の辺と同じときだけ
 */
 function joinUpperCorner(floors, warnings) {
-	if (off$5("__NO_UPPER_CORNER")) return 0;
+	if (off$8("__NO_UPPER_CORNER")) return 0;
 	let n = 0;
 	for (let i = 0; i + 1 < floors.length; i++) for (const lo of floors[i].stairs) {
 		if (!lo.goesUp || lo.kind !== "straight" || lo.tilt) continue;
@@ -46010,7 +46010,7 @@ var RIGHT_OF = {
 	w: "s",
 	e: "n"
 };
-var off$4 = (k) => !!globalThis[k];
+var off$7 = (k) => !!globalThis[k];
 /** 踏面の枚数の範囲（12〜18 段 = 踏面 11〜17 枚。端の読みの揺れを 1 枚ぶん見る） */
 var MIN_TREADS = 10.5;
 var MAX_TREADS = 18;
@@ -46041,10 +46041,10 @@ function climbLength(lo, up, d = {
 var climbable = (treads) => treads >= MIN_TREADS && treads <= MAX_TREADS;
 /** 切断線で分かれた直階段の切れ端を、昇り口から降り口までの 1 つの範囲にそろえる。戻り値 = まとめた本数 */
 function joinStraightRuns(floors, warnings) {
-	if (off$4("__NO_STRAIGHT_RUN_JOIN")) return 0;
+	if (off$7("__NO_STRAIGHT_RUN_JOIN")) return 0;
 	let n = 0;
 	for (let i = 0; i + 1 < floors.length; i++) for (const lo of floors[i].stairs) for (const up of floors[i + 1].stairs) {
-		const stub = !off$4("__NO_RUN_JOIN_STUB") && lo.kind === "u" && !lo.flights && !lo.overrun && across$1(lo)[1] - across$1(lo)[0] <= 1100;
+		const stub = !off$7("__NO_RUN_JOIN_STUB") && lo.kind === "u" && !lo.flights && !lo.overrun && across$1(lo)[1] - across$1(lo)[0] <= 1100;
 		const t = climbLength(stub ? {
 			...lo,
 			kind: "straight"
@@ -46104,7 +46104,7 @@ function joinStraightRuns(floors, warnings) {
 * 根拠: 下の列が、上の階の範囲の「降り口と反対の縁」に沿っている（曲がった先の列が、降り口へ向かう）
 */
 function bendByUpperMouth(floors, warnings) {
-	if (off$4("__NO_BEND_BY_MOUTH")) return 0;
+	if (off$7("__NO_BEND_BY_MOUTH")) return 0;
 	let n = 0;
 	for (let i = 0; i + 1 < floors.length; i++) for (const lo of floors[i].stairs) {
 		if (!lo.goesUp || lo.kind !== "straight" || lo.tilt) continue;
@@ -62203,7 +62203,7 @@ function translateFloor(f, dx, dy) {
 //#endregion
 //#region src/parser/floorSheets.ts
 init_labels();
-var off$3 = (name) => !!globalThis[`__NO_${name}`];
+var off$6 = (name) => !!globalThis[`__NO_${name}`];
 /** 確かめ用: どの決まりが働いたか。globalThis.__sheetTrace に配列を置くと入る */
 var trace$1 = (s) => void globalThis.__sheetTrace?.push(s);
 /** 平面図を下敷きにした図の名前（室名は無いことがあっても、間取りの図） */
@@ -62278,7 +62278,7 @@ function reach(p, t) {
 }
 /** 平面図の見出しで決まらなかった図に、階を付ける */
 function moreFloorTitles(plans, pages) {
-	if (!off$3("SHEET_TITLES")) for (const page of pages) {
+	if (!off$6("SHEET_TITLES")) for (const page of pages) {
 		const onPage = plans.filter((p) => p.pageIndex === page.pageIndex);
 		const big = Math.max(0, ...onPage.map(wallLen));
 		const free = onPage.filter((p) => p.floorHint == null && wallLen(p) >= big * .4);
@@ -62307,7 +62307,7 @@ function moreFloorTitles(plans, pages) {
 			trace$1(`見出し p${p.pageIndex + 1} → ${floorName(p.floorHint)}`);
 		});
 	}
-	if (!off$3("FILE_FLOOR")) for (const page of pages) {
+	if (!off$6("FILE_FLOOR")) for (const page of pages) {
 		const f = page.source ? fileFloor(page.source) : null;
 		const onPage = plans.filter((p) => p.pageIndex === page.pageIndex);
 		if (f == null || onPage.length !== 1 || onPage[0].floorHint != null || plans.some((p) => p.floorHint === f)) continue;
@@ -62315,7 +62315,7 @@ function moreFloorTitles(plans, pages) {
 		onPage[0].floorBy = "file";
 		trace$1(`ファイル名 p${page.pageIndex + 1} → ${floorName(f)}`);
 	}
-	if (!off$3("ENTRANCE_FLOOR") && plans.length > 1 && !plans.some((p) => p.floorHint === 1)) {
+	if (!off$6("ENTRANCE_FLOOR") && plans.length > 1 && !plans.some((p) => p.floorHint === 1)) {
 		const ent = plans.filter((p) => p.texts.some((t) => {
 			const n = cleanRoomName(t.str);
 			return n != null && classifyRoomName(n) === "entrance" && !/吹抜|上部/.test(t.str);
@@ -62333,7 +62333,7 @@ function moreFloorTitles(plans, pages) {
 * 使うのは、室名のいちばん多い図の 7 割以上の室名がある図のうち、詳細図・設備図でないもの（同じならページの早いもの）
 */
 function oneSheetPerFloor(plans, pages) {
-	if (off$3("ONE_SHEET")) return {
+	if (off$6("ONE_SHEET")) return {
 		plans,
 		dropped: []
 	};
@@ -62407,7 +62407,7 @@ function namedFloors(pages) {
 }
 /** 読めた階と図面の中身を比べて、「見つからない階」「決めきれなかったこと」を並べる（読み込みの「直す所・見る所」に出す） */
 function floorSheetNotes(o) {
-	if (off$3("SHEET_NOTES")) return [];
+	if (off$6("SHEET_NOTES")) return [];
 	const out = [];
 	const have = new Set(o.floors.map((f) => f.level));
 	if (!have.size) {
@@ -62501,7 +62501,7 @@ var roomTextCount = (texts) => texts.filter((t) => parseAreaLabel(t.str) != null
 //#endregion
 //#region src/parser/pageFrame.ts
 init_labels();
-var off$2 = (name) => !!globalThis[`__NO_${name}`];
+var off$5 = (name) => !!globalThis[`__NO_${name}`];
 var trace = (s) => void globalThis.__sheetTrace?.push(s);
 /** ページを 90° 単位で回す（k = 時計回りに何回） */
 function rotatePage(p, k) {
@@ -62575,7 +62575,7 @@ function rotatePage(p, k) {
 * 縦の寸法の文字は普通の図面でも回っているので、寸法の数字は数えない。画像のページは回さない（画素を持つので）
 */
 function uprightPage(p) {
-	if (off$2("UPRIGHT") || p.raster) return p;
+	if (off$5("UPRIGHT") || p.raster) return p;
 	const n = [
 		0,
 		0,
@@ -62591,7 +62591,7 @@ function uprightPage(p) {
 		if (Math.abs(q - Math.round(q)) < .02) n[(Math.round(q) % 4 + 4) % 4] += s.length;
 	}
 	if (all < 20) return p;
-	const heads = off$2("UPRIGHT_ELEV") ? [] : p.texts.filter((t) => /^((東|西|南|北)(側|面)(立面図?)?|立面図)$/.test(normalizeText(t.str).replace(/\s/g, "")));
+	const heads = off$5("UPRIGHT_ELEV") ? [] : p.texts.filter((t) => /^((東|西|南|北)(側|面)(立面図?)?|立面図)$/.test(normalizeText(t.str).replace(/\s/g, "")));
 	const k = (heads.length >= 4 ? [
 		1,
 		2,
@@ -62611,7 +62611,7 @@ function uprightPage(p) {
 */
 function pageScaleRatios(pages, mmPerPt) {
 	const out = /* @__PURE__ */ new Map();
-	if (off$2("PAGE_SCALE") || pages.length < 2) return out;
+	if (off$5("PAGE_SCALE") || pages.length < 2) return out;
 	for (const p of pages) {
 		if (p.raster || roomTextCount(p.texts) < 3 && !namedFloors([p]).size) continue;
 		const den = parseScaleText(p.texts);
@@ -62664,6 +62664,404 @@ function thinPages(pages, whole, verdictOf) {
 		const v = verdictOf(pg);
 		return v.adopt || whole && !(v.worse && v.reasons.every((r) => r.endsWith("（悪化）")));
 	}));
+}
+//#endregion
+//#region src/parser/scanPhoto.ts
+var off$4 = (name) => !!globalThis[`__NO_SCAN_${name}`];
+/** 升目の明るさを、画素の位置で滑らかに読む */
+function levelAt(f, x, y) {
+	const u = Math.min(f.tw - 1, Math.max(0, x / f.size - .5));
+	const v = Math.min(f.th - 1, Math.max(0, y / f.size - .5));
+	const i = Math.min(f.tw - 2, u | 0);
+	const j = Math.min(f.th - 2, v | 0);
+	const a = u - i;
+	const b = v - j;
+	const k = j * f.tw + i;
+	const L = f.level;
+	return (L[k] * (1 - a) + L[k + 1] * a) * (1 - b) + (L[k + f.tw] * (1 - a) + L[k + f.tw + 1] * a) * b;
+}
+/** 紙の明るさのむらと、紙の外 */
+function measurePaper(rgba, w, h, scale) {
+	const none = {
+		flat: null,
+		outside: null
+	};
+	const mm = scale * 72 / 25.4;
+	const size = Math.max(8, Math.round(5 * mm));
+	const tw = Math.ceil(w / size);
+	const th = Math.ceil(h / size);
+	if (tw < 4 || th < 4) return none;
+	const lum = new Uint8Array(w * h);
+	for (let i = 0; i < lum.length; i++) lum[i] = rgba[i * 4] * 77 + rgba[i * 4 + 1] * 150 + rgba[i * 4 + 2] * 29 >> 8;
+	const raw = new Float32Array(tw * th);
+	for (let ty = 0; ty < th; ty++) for (let tx = 0; tx < tw; tx++) {
+		const hist = /* @__PURE__ */ new Uint32Array(256);
+		let n = 0;
+		for (let y = ty * size; y < Math.min(h, (ty + 1) * size); y += 2) for (let x = tx * size; x < Math.min(w, (tx + 1) * size); x += 2) {
+			hist[lum[y * w + x]]++;
+			n++;
+		}
+		let c = 0;
+		let v = 255;
+		while (v > 0 && (c += hist[v]) < n * .2) v--;
+		raw[ty * tw + tx] = v;
+	}
+	const sorted = [...raw].sort((a, b) => a - b);
+	const paper = sorted[Math.floor(sorted.length * .75)];
+	if (sorted.filter((v) => v >= 243).length >= sorted.length * .9 || paper < 70) return none;
+	const step = [];
+	for (let y = 0; y < th; y++) for (let x = 1; x < tw; x++) step.push(Math.abs(Math.log((raw[y * tw + x] + 1) / (raw[y * tw + x - 1] + 1))));
+	if (step.sort((a, b) => a - b)[Math.floor(step.length * .8)] > .025) return null;
+	const q = Math.max(1, Math.round(mm * .35));
+	const sw = Math.ceil(w / q);
+	const sh = Math.ceil(h / q);
+	const dark = new Uint8Array(sw * sh);
+	for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) dark[y * sw + x] = lum[Math.min(h - 1, y * q) * w + Math.min(w - 1, x * q)] < paper * .52 ? 1 : 0;
+	const R = 2;
+	const thick = new Uint8Array(sw * sh);
+	for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+		let ok = 1;
+		for (let dy = -2; dy <= R && ok; dy++) for (let dx = -2; dx <= R; dx++) {
+			const X = x + dx;
+			const Y = y + dy;
+			if (X >= 0 && Y >= 0 && X < sw && Y < sh && !dark[Y * sw + X]) {
+				ok = 0;
+				break;
+			}
+		}
+		thick[y * sw + x] = ok;
+	}
+	const out = new Uint8Array(sw * sh);
+	const stack = [];
+	const push = (i) => {
+		if (thick[i] && !out[i]) {
+			out[i] = 1;
+			stack.push(i);
+		}
+	};
+	for (let x = 0; x < sw; x++) push(x), push((sh - 1) * sw + x);
+	for (let y = 0; y < sh; y++) push(y * sw), push(y * sw + sw - 1);
+	while (stack.length) {
+		const i = stack.pop();
+		const x = i % sw;
+		if (x) push(i - 1);
+		if (x < sw - 1) push(i + 1);
+		if (i >= sw) push(i - sw);
+		if (i < sw * (sh - 1)) push(i + sw);
+	}
+	const mask = new Uint8Array(sw * sh);
+	const G = 5;
+	for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+		if (x < 3 || y < 3 || x >= sw - 3 || y >= sh - 3) mask[y * sw + x] = 1;
+		if (!out[y * sw + x]) continue;
+		for (let dy = -5; dy <= G; dy++) for (let dx = -5; dx <= G; dx++) if (x + dx >= 0 && y + dy >= 0 && x + dx < sw && y + dy < sh) mask[(y + dy) * sw + x + dx] = 1;
+	}
+	let level = Float32Array.from(raw, (v, i) => {
+		const x = Math.min(sw - 1, Math.round((i % tw + .5) * size / q));
+		const y = Math.min(sh - 1, Math.round(((i / tw | 0) + .5) * size / q));
+		return mask[y * sw + x] || v < paper * .45 ? 0 : v;
+	});
+	for (let n = 0; n < tw + th && level.some((v) => !v); n++) {
+		const next = level.slice();
+		for (let y = 0; y < th; y++) for (let x = 0; x < tw; x++) {
+			if (level[y * tw + x]) continue;
+			let s = 0;
+			let c = 0;
+			for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+				const v = x + dx >= 0 && y + dy >= 0 && x + dx < tw && y + dy < th ? level[(y + dy) * tw + x + dx] : 0;
+				if (v) s += v, c++;
+			}
+			if (c) next[y * tw + x] = s / c;
+		}
+		level = next;
+	}
+	const med = level.map((_, i) => {
+		const v = [];
+		for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+			const [x, y] = [i % tw + dx, (i / tw | 0) + dy];
+			if (x >= 0 && y >= 0 && x < tw && y < th) v.push(level[y * tw + x]);
+		}
+		return v.sort((a, b) => a - b)[Math.floor(v.length * .6)];
+	});
+	level = level.map((v, i) => Math.max(v, med[i] * .88));
+	const sum = [
+		0,
+		0,
+		0
+	];
+	for (let y = 0; y < h; y += 5) for (let x = 0; x < w; x += 5) {
+		const i = y * w + x;
+		if (mask[Math.min(sh - 1, y / q | 0) * sw + Math.min(sw - 1, x / q | 0)] || lum[i] < level[Math.min(th - 1, y / size | 0) * tw + Math.min(tw - 1, x / size | 0)] * .97) continue;
+		for (let c = 0; c < 3; c++) sum[c] += rgba[i * 4 + c];
+	}
+	const m = (sum[0] * 77 + sum[1] * 150 + sum[2] * 29) / 256 || 1;
+	const tint = sum.map((s) => Math.min(1.25, Math.max(.8, s / m || 1)));
+	return {
+		flat: {
+			level,
+			tw,
+			th,
+			size: size / scale,
+			tint
+		},
+		outside: {
+			mask,
+			w: sw,
+			h: sh,
+			scale: scale / q
+		}
+	};
+}
+/**
+* 横（縦）の線の傾きを、紙を帯に分けて測る。戻り値は、帯の真ん中の位置 at での傾き（横の線なら dy/dx）と確かさ
+*/
+function bandSlopes(ink, w, h, hor, minRun, bands = 6) {
+	const n = hor ? w : h;
+	const m = hor ? h : w;
+	const at = hor ? (t, o) => ink[o * w + t] : (t, o) => ink[t * w + o];
+	const T = Array.from({ length: bands }, () => []);
+	const O = Array.from({ length: bands }, () => []);
+	for (let o = 1; o < m - 1; o++) {
+		const b = Math.min(bands - 1, Math.floor(o * bands / m));
+		let s = -1;
+		for (let t = 0; t <= n; t++) {
+			if (t < n && at(t, o)) {
+				if (s < 0) s = t;
+				continue;
+			}
+			if (s >= 0 && t - s >= minRun) {
+				for (let k = s; k < t; k += 3) if (!at(k, o - 1) || !at(k, o + 1)) T[b].push(k - n / 2), O[b].push(o);
+			}
+			s = -1;
+		}
+	}
+	const pad = Math.ceil(n * .03) + 2;
+	return T.flatMap((ts, b) => {
+		const os = O[b];
+		if (ts.length < 200) return [];
+		const hist = new Float32Array(m + 2 * pad);
+		const score = (s) => {
+			hist.fill(0);
+			for (let i = 0; i < ts.length; i++) hist[Math.round(os[i] - s * ts[i]) + pad]++;
+			let v = 0;
+			for (let i = 1; i < hist.length; i++) v += (hist[i] + hist[i - 1]) ** 2;
+			return v;
+		};
+		let best = {
+			s: 0,
+			v: 0
+		};
+		const all = [];
+		for (let s = -.05; s <= .0501; s += .001) {
+			const v = score(s);
+			all.push(v);
+			if (v > best.v) best = {
+				s,
+				v
+			};
+		}
+		for (const st of [4e-4, 15e-5]) for (const c = best.s, k = [
+			-3,
+			-2,
+			-1,
+			1,
+			2,
+			3
+		], i = { n: 0 }; i.n < k.length; i.n++) {
+			const s = c + k[i.n] * st;
+			const v = score(s);
+			if (v > best.v) best = {
+				s,
+				v
+			};
+		}
+		const mid = all.sort((p, q) => p - q)[all.length >> 1];
+		return best.v > mid * 1.6 ? [{
+			at: (b + .5) * m / bands,
+			slope: best.s,
+			weight: Math.sqrt(best.v)
+		}] : [];
+	});
+}
+/** 帯ごとの傾き → 位置の 1 次式 a + b·(at − 真ん中)。離れた値は外す */
+function fitSlopes(v, len) {
+	if (!v.length) return null;
+	const sorted = [...v].sort((p, q) => p.slope - q.slope);
+	const all = sorted.reduce((s, q) => s + q.weight, 0);
+	let c = 0;
+	const med = sorted.find((q) => (c += q.weight) * 2 >= all).slope;
+	let use = v.filter((q) => Math.abs(q.slope - med) < .013);
+	for (let round = 0;; round++) {
+		const W = use.reduce((s, q) => s + q.weight, 0);
+		const mx = use.reduce((s, q) => s + q.weight * (q.at - len / 2), 0) / W;
+		const my = use.reduce((s, q) => s + q.weight * q.slope, 0) / W;
+		const xx = use.reduce((s, q) => s + q.weight * (q.at - len / 2 - mx) ** 2, 0);
+		const xy = use.reduce((s, q) => s + q.weight * (q.at - len / 2 - mx) * (q.slope - my), 0);
+		const spread = Math.max(...use.map((q) => q.at)) - Math.min(...use.map((q) => q.at));
+		const b = use.length >= 3 && spread > len * .3 && xx > 0 ? xy / xx : 0;
+		const a = my - b * mx;
+		const keep = use.filter((q) => Math.abs(a + b * (q.at - len / 2) - q.slope) < .0016);
+		if (keep.length === use.length || keep.length < 2 || round > 4) return {
+			a,
+			b
+		};
+		use = keep;
+	}
+}
+/** 4 点 → 4 点の射影（3×3） */
+function homography(src, dst) {
+	const A = [];
+	src.forEach(([x, y], i) => {
+		const [u, v] = dst[i];
+		A.push([
+			x,
+			y,
+			1,
+			0,
+			0,
+			0,
+			-u * x,
+			-u * y,
+			u
+		], [
+			0,
+			0,
+			0,
+			x,
+			y,
+			1,
+			-v * x,
+			-v * y,
+			v
+		]);
+	});
+	for (let c = 0; c < 8; c++) {
+		let p = c;
+		for (let r = c + 1; r < 8; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+		[A[c], A[p]] = [A[p], A[c]];
+		for (let r = 0; r < 8; r++) {
+			if (r === c) continue;
+			const k = A[r][c] / A[c][c];
+			for (let j = c; j < 9; j++) A[r][j] -= k * A[c][j];
+		}
+	}
+	const s = A.map((r, i) => r[8] / r[i]);
+	return [
+		[
+			s[0],
+			s[1],
+			s[2]
+		],
+		[
+			s[3],
+			s[4],
+			s[5]
+		],
+		[
+			s[6],
+			s[7],
+			1
+		]
+	];
+}
+/** 傾き・台形を測って、まっすぐに戻す射影（ずれがどこでも 0.4mm に届かなければ null） */
+function measureTilt(ink, w, h, scale) {
+	const mm = scale * 72 / 25.4;
+	const run = Math.round(2.5 * mm);
+	const hs = bandSlopes(ink, w, h, true, run);
+	const vs = bandSlopes(ink, w, h, false, run);
+	if ([...hs, ...vs].filter((q) => Math.abs(q.slope) < 2e-4).length >= 2) return null;
+	const H = fitSlopes(hs, h);
+	const V = fitSlopes(vs, w);
+	if (!H && !V) return null;
+	const sh = H ?? {
+		a: -V.a,
+		b: 0
+	};
+	const sv = V ?? {
+		a: -H.a,
+		b: 0
+	};
+	const [x0, x1, y0, y1] = [
+		w * .1,
+		w * .9,
+		h * .1,
+		h * .9
+	];
+	/** 横線 y = Y + s(x − w/2) と縦線 x = X + t(y − h/2) の交点 */
+	const cross = (X, Y) => {
+		const s = sh.a + sh.b * (Y - h / 2);
+		const t = sv.a + sv.b * (X - w / 2);
+		const y = (Y + s * (X - w / 2) - s * t * (h / 2)) / (1 - s * t);
+		return [X + t * (y - h / 2), y];
+	};
+	const rect = [
+		[x0, y0],
+		[x1, y0],
+		[x1, y1],
+		[x0, y1]
+	];
+	const quad = rect.map(([x, y]) => cross(x, y));
+	if (Math.max(...quad.map((p, i) => Math.hypot(p[0] - rect[i][0], p[1] - rect[i][1]))) < .4 * mm) return null;
+	return homography(rect.map(([x, y]) => [x / scale, y / scale]), quad.map(([x, y]) => [x / scale, y / scale]));
+}
+/** ページの画素（rgba、1pt = scale 画素）を見て、直し方を決める。直す所が無ければ null */
+function measurePhoto(rgba, w, h, scale) {
+	const paper = off$4("FLATTEN") ? {
+		flat: null,
+		outside: null
+	} : measurePaper(rgba, w, h, scale);
+	if (!paper) return null;
+	let warp = null;
+	if (!off$4("STRAIGHT")) {
+		const px = paper.flat ? applyPhoto(rgba, w, h, scale, {
+			...paper,
+			warp: null
+		}) : rgba;
+		const ink = new Uint8Array(w * h);
+		for (let i = 0; i < ink.length; i++) ink[i] = px[i * 4] * .3 + px[i * 4 + 1] * .59 + px[i * 4 + 2] * .11 < 190 ? 1 : 0;
+		warp = measureTilt(ink, w, h, scale);
+	}
+	return paper.flat || warp ? {
+		...paper,
+		warp
+	} : null;
+}
+/** 直した画素（同じ大きさ） */
+function applyPhoto(rgba, w, h, scale, fix) {
+	const out = new Uint8ClampedArray(w * h * 4);
+	const { flat, outside, warp } = fix;
+	const M = warp;
+	for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+		const o = (y * w + x) * 4;
+		out[o + 3] = 255;
+		let X = x;
+		let Y = y;
+		if (M) {
+			const u = (x + .5) / scale;
+			const v = (y + .5) / scale;
+			const d = M[2][0] * u + M[2][1] * v + M[2][2];
+			X = (M[0][0] * u + M[0][1] * v + M[0][2]) / d * scale - .5;
+			Y = (M[1][0] * u + M[1][1] * v + M[1][2]) / d * scale - .5;
+		}
+		if (X < 0 || Y < 0 || X > w - 1 || Y > h - 1 || outside && outside.mask[Math.min(outside.h - 1, Y / scale * outside.scale | 0) * outside.w + Math.min(outside.w - 1, X / scale * outside.scale | 0)]) {
+			out[o] = out[o + 1] = out[o + 2] = 255;
+			continue;
+		}
+		const x0 = X | 0;
+		const y0 = Y | 0;
+		const a = X - x0;
+		const b = Y - y0;
+		const i = (y0 * w + x0) * 4;
+		const r = x0 < w - 1 ? 4 : 0;
+		const q = y0 < h - 1 ? w * 4 : 0;
+		const k = flat ? 262 / levelAt(flat, X / scale, Y / scale) : 1;
+		for (let c = 0; c < 3; c++) {
+			const v = (rgba[i + c] * (1 - a) + rgba[i + r + c] * a) * (1 - b) + (rgba[i + q + c] * (1 - a) + rgba[i + q + r + c] * a) * b;
+			out[o + c] = flat ? v * k / flat.tint[c] : v;
+		}
+	}
+	return out;
 }
 //#endregion
 //#region src/parser/dxf.ts
@@ -63079,15 +63477,35 @@ var scanVector_exports = /* @__PURE__ */ __exportAll({
 	dashedBars: () => dashedBars,
 	eachBlob: () => eachBlob,
 	inkGray: () => inkGray,
+	isBlurred: () => isBlurred,
 	looseBands: () => looseBands,
 	ontoFace: () => ontoFace,
 	rejoin: () => rejoin,
+	slide: () => slide,
 	thinMask: () => thinMask,
 	tidyBands: () => tidyBands,
 	tileAreas: () => tileAreas,
 	tileLines: () => tileLines,
 	vectorizeScan: () => vectorizeScan
 });
+/** にじんだ画像（線のふちがゆるやか）か: 墨のふちの明るさの変わり方の、急な方から 2 割の所を見る。CAD から出した画像は 140 以上、100dpi で撮った物は 110 以下 */
+function isBlurred(gray, w, h) {
+	const hist = /* @__PURE__ */ new Uint32Array(256);
+	let n = 0;
+	for (let y = 1; y < h - 1; y += 2) for (let x = 1; x < w - 1; x++) {
+		const i = y * w + x;
+		if (gray[i] >= 200) continue;
+		const d = Math.max(Math.abs(gray[i + 1] - gray[i - 1]), Math.abs(gray[i + w] - gray[i - w]));
+		if (d > 40) {
+			hist[d]++;
+			n++;
+		}
+	}
+	let c = 0;
+	let k = 255;
+	while (k > 0 && (c += hist[k]) < n * .2) k--;
+	return n > 0 && k < 118;
+}
 /**
 * 色の画像から墨の明るさを作る。明るさは R・G・B の最大（マーカーの色・色の線は明るくなって消える）。
 * 色の線が墨の上を横切った所は、両側が墨なら墨とみなす（方眼の線で壁が切れない）
@@ -63620,7 +64038,7 @@ function tidyBands(list, mm, inked) {
 			if (b.o - b.d / 2 < a.o - a.d / 2 - 1.5 || b.o + b.d / 2 > a.o + a.d / 2 + 1.5) continue;
 			[b.d, b.o] = [a.d, a.o];
 		}
-		if (usual && inked && !off$1("HALF_WALL")) {
+		if (usual && inked && !off$3("HALF_WALL")) {
 			const half = ls.filter((b) => b.d >= .42 * usual && b.d <= .87 * usual && len(b) >= 3 * usual).map((b) => {
 				const at = (from, dir) => {
 					let best = 0;
@@ -63693,7 +64111,7 @@ function looseBands(bands, mm) {
 	const extent = (is) => Math.max(Math.max(...is.map((i) => bs[i][2])) - Math.min(...is.map((i) => bs[i][0])), Math.max(...is.map((i) => bs[i][3])) - Math.min(...is.map((i) => bs[i][1])));
 	const out = /* @__PURE__ */ new Set();
 	const big = [...sets.values()].filter((is) => extent(is) >= 14 * mm).flat().map((i) => bands[i]);
-	if (!big.length || off$1("LOOSE")) return out;
+	if (!big.length || off$3("LOOSE")) return out;
 	for (const is of sets.values()) {
 		if (extent(is) >= 14 * mm) continue;
 		const inLine = (b) => big.some((a) => {
@@ -63914,7 +64332,7 @@ function vectorizeScan(gray, w, h, scale, erase = []) {
 		for (let o = lo; o < hi; o++) for (let t = b.t0; t < b.t1; t++) free[b.hor ? o * w + t : t * w + o] = 0;
 	}
 	if (free.some((v) => v)) outline(grow$1(shrink(free, w, h, k), w, h, k), 1, SCAN_BLOCK);
-	for (const v of thick) if (!loose.has(v) && !off$1("BUTT")) for (const end of [v.t0, v.t1]) {
+	for (const v of thick) if (!loose.has(v) && !off$3("BUTT")) for (const end of [v.t0, v.t1]) {
 		const on = thick.filter((q) => !loose.has(q) && q.hor !== v.hor && end >= q.o - q.d / 2 - 2 && end <= q.o + q.d / 2 + 2);
 		if (!on.length || on.some((q) => q.t0 < v.o + v.d / 2 + 1 && q.t1 > v.o - v.d / 2 - 1)) continue;
 		const q = on.map((e) => ({
@@ -64230,7 +64648,7 @@ function tileAreas(tiles, mm) {
 * 画像では線の太さの半分ほど壁の外へずれていて、「壁の帯の中を通る線」に数えられない
 */
 function ontoFace(line, walls, mm) {
-	if (off$1("FACE")) return line.o;
+	if (off$3("FACE")) return line.o;
 	let best = null;
 	for (const w of walls) {
 		if (w.hor !== line.hor || w.d < .9 * mm) continue;
@@ -64372,10 +64790,10 @@ function growArc(ink, w, h, f, maxGap) {
 		sweep: hi - lo
 	};
 }
-var off$1, INK, SCAN_FILL, SCAN_BLOCK, grow$1, shrink;
+var off$3, INK, SCAN_FILL, SCAN_BLOCK, grow$1, shrink;
 var init_scanVector = __esmMin((() => {
 	init_raster();
-	off$1 = (name) => !!globalThis[`__NO_SCAN_${name}`];
+	off$3 = (name) => !!globalThis[`__NO_SCAN_${name}`];
 	INK = "#000000";
 	SCAN_FILL = "#404040";
 	SCAN_BLOCK = "#1c1c1c";
@@ -64464,7 +64882,8 @@ var scanText_exports = /* @__PURE__ */ __exportAll({
 function findTextLines(gray, w, h, scale) {
 	const mm = scale * 72 / 25.4;
 	const bin = new Uint8Array(w * h);
-	for (let i = 0; i < bin.length; i++) bin[i] = gray[i] < 150 ? 1 : 0;
+	const dark = !off$2("FAINT") && isBlurred(gray, w, h) ? 185 : 150;
+	for (let i = 0; i < bin.length; i++) bin[i] = gray[i] < dark ? 1 : 0;
 	for (const hor of [true, false]) for (const b of bars(bin, w, h, hor, Math.round(4.6 * mm), Math.round(4 * mm), 1)) {
 		const hw = b.d / 2 + 1;
 		for (let o = Math.max(0, Math.floor(b.o - hw)); o < Math.min(hor ? h : w, b.o + hw); o++) for (let t = b.t0; t < b.t1; t++) bin[hor ? o * w + t : t * w + o] = 0;
@@ -64523,7 +64942,9 @@ function findTextLines(gray, w, h, scale) {
 		return [...by.values()];
 	};
 	const wide = (g) => g.x1 - g.x0 >= 1.5 * (g.y1 - g.y0);
-	const out = group(cs, true).filter(wide);
+	const hs = group(cs, true);
+	const alone = (g) => !off$2("STACK") && cs.some((c) => c.x0 === g.x0 && c.x1 === g.x1 && c.y0 === g.y0 && c.y1 === g.y1);
+	const out = hs.filter((g) => wide(g) && !alone(g));
 	const lead = (g, hor) => {
 		const T = hor ? g.y1 - g.y0 : g.x1 - g.x0;
 		for (const c of cs) {
@@ -64621,6 +65042,20 @@ function soften(src, w, h, times) {
 	}
 	return a;
 }
+/** 小さい・にじんだ字の読み違いを、図面の言葉に戻す（前後に付いた線の切れ端を外し、名前の片方の字だけで決まるものを直す） */
+function mendWord(raw, conf) {
+	const parts = raw.replace(/[^0-9A-Za-zぁ-んァ-ヺー一-龥①-⑳・\s]/g, " ").trim().split(/\s+/).filter((t) => t && !/^[ー一・]+$/.test(t));
+	const known = (t) => {
+		if (t.length >= 2 && NAMES.includes(t.replace(/[①-⑳]$/, ""))) return t;
+		return PAIRS.find(([re]) => re.test(t))?.[1] ?? null;
+	};
+	const all = known(parts.join(""));
+	if (all) return conf >= (all.length === 2 ? 5 : 15) ? all : null;
+	if (parts.length < 2 || conf < 30) return null;
+	const scrap = (t) => t.length === 1 && (conf < 70 || !/[一-龥]/.test(t));
+	const cut = (t) => NAMES.includes(t.join("")) ? t.join("") : null;
+	return (scrap(parts[0]) ? cut(parts.slice(1)) : null) ?? (scrap(parts[parts.length - 1]) ? cut(parts.slice(0, -1)) : null);
+}
 /** 文字の置き換え・抜け・余りの数 */
 function editDistance(a, b) {
 	let row = b.map((_, j) => j + 1);
@@ -64640,6 +65075,13 @@ function planWord(raw, conf) {
 	const spaced = raw.replace(/[０-９Ａ-Ｚａ-ｚ．，：／＝（）]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 65248)).trim();
 	const s = normalizeText(raw).replace(/[|_'"`~]/g, "");
 	if (!s) return null;
+	if (!off$2("RATIO")) {
+		const r = /^(?:S[=:]?)?17(50|60|75|80|100|200)$/.exec(spaced.replace(/\s/g, ""));
+		if (r && conf >= 45 && !/[.,]/.test(spaced)) return { str: `1/${r[1]}` };
+		if (/(?:平面図|設備図|縮尺)\(?(?:S[=:])?1\/(50|60|75|80|100|200)\)?$/.exec(s) && conf >= 70) return { str: s };
+		const u = /^(?:S[=:])?1\/(50|60|75|80|100|200)$/.exec(s);
+		if (u && conf >= 30) return { str: `${u[1] === "75" || u[1] === "80" ? "S=" : ""}1/${u[1]}` };
+	}
 	let m = /^(\d{1,2})\s?[.,\s]+\s?(\d{3})$/.exec(spaced);
 	if (m && conf >= 50) return { str: `${m[1]},${m[2]}` };
 	if (/^\d{3}$/.test(spaced) && conf >= 80 && +spaced >= 300) return { str: spaced };
@@ -64682,6 +65124,17 @@ function planWord(raw, conf) {
 		})).sort((a, b) => a.d - b.d);
 		if (near[0].d <= .34 && near[0].same >= 2 && near[1].d - near[0].d > .02) return {
 			str: near[0].n + no,
+			fixed: true
+		};
+	}
+	if (!off$2("MEND")) {
+		const mended = mendWord(raw.normalize("NFKC"), conf);
+		if (mended) return {
+			str: mended,
+			fixed: true
+		};
+		if (ch.length >= 4 && conf >= 40 && NAMES.includes(`${core}ー`)) return {
+			str: `${core}ー${no}`,
 			fixed: true
 		};
 	}
@@ -64765,10 +65218,11 @@ async function readScanText(gray, w, h, scale, ocr, onStep) {
 		fixed
 	};
 }
-var NAMES, SHORT;
+var off$2, NAMES, SHORT, PAIRS;
 var init_scanText = __esmMin((() => {
 	init_labels();
 	init_scanVector();
+	off$2 = (name) => !!globalThis[`__NO_SCAN_${name}`];
 	NAMES = [
 		"LDK",
 		"リビング",
@@ -64821,6 +65275,8 @@ var init_scanText = __esmMin((() => {
 		"ワークスペース",
 		"吹抜",
 		"吹き抜け",
+		"上部吹抜",
+		"上部吹抜け",
 		"バルコニー",
 		"ポーチ",
 		"玄関ポーチ",
@@ -64840,6 +65296,189 @@ var init_scanText = __esmMin((() => {
 		"リビングダイニング"
 	];
 	SHORT = /^(LDK|LD|DK|UB|FC|FCL|CL|WIC|W\.I\.C|SIC|S\.I\.C|SCL|SC|WC|WTC|PS|DEN)$/;
+	PAIRS = [
+		[/^(玄[一-龥]|[一-龥]関)$/, "玄関"],
+		[/^(収[一-龥]|[一-龥]納)$/, "収納"],
+		[/^(書[一-龥]|[一-龥]斎)$/, "書斎"],
+		[/^(吹[一-龥]|[一-龥]抜)$/, "吹抜"],
+		[/^廊[一-龥]$/, "廊下"],
+		[/^物(?![干千置品])[一-龥]$/, "物入"],
+		[/^階(?![下高数])[一-龥]$/, "階段"],
+		[/^脱衣(?!所)[一-龥]$/, "脱衣室"],
+		[/^([しレ|Il1古][DＤ]K|LD[ド下])$/, "LDK"],
+		[/^(U巳|UB巳|UBB|U8|UB1[0-9]1[0-9])$/, "UB"]
+	];
+}));
+//#endregion
+//#region src/parser/scanHollow.ts
+var scanHollow_exports = /* @__PURE__ */ __exportAll({
+	fillHollowWalls: () => fillHollowWalls,
+	hollowWalls: () => hollowWalls
+});
+/** 区間の引き算 */
+function cut(from, by) {
+	return from.flatMap(([a, b]) => by[1] <= a || by[0] >= b ? [[a, b]] : [[a, Math.min(b, by[0])], [Math.max(a, by[1]), b]].filter(([p, q]) => q > p));
+}
+/**
+* 線の並びから、中空の壁を探す
+* @param lines 縦横の線（破線・タイルの目地を除いた実線）、lanes: 通り芯など破線の通る線
+* @param mm 紙の 1mm の画素数、perMm: 紙の 1mm の実寸（mm。分からなければ null）
+*/
+function hollowWalls(lines, lanes, mm, perMm, inkOf = () => 1) {
+	const min = perMm ? Math.max(.75, 78 / perMm) * mm : .9 * mm;
+	const max = perMm ? 215 / perMm * mm : 4.2 * mm;
+	if (max <= min) return [];
+	const near = Math.max(2, .2 * mm);
+	const pairs = [];
+	for (const hor of [true, false]) {
+		const ls = lines.filter((b) => b.hor === hor).sort((p, q) => p.o - q.o);
+		const cross = lines.filter((b) => b.hor !== hor);
+		const long = ls.filter((b) => b.t1 - b.t0 >= 1.6 * mm);
+		/** 同じ間隔で 4 本以上続く線の 1 本（段・板張り・ガラリ） */
+		const next = (o, t0, t1) => long.some((c) => Math.abs(c.o - o) <= near && Math.min(c.t1, t1) - Math.max(c.t0, t0) > .6 * (t1 - t0));
+		for (let i = 0; i < long.length; i++) for (let j = i + 1; j < long.length && long[j].o - long[i].o <= max; j++) {
+			const [a, b] = [long[i], long[j]];
+			const g = b.o - a.o;
+			if (g < min) continue;
+			const t0 = Math.max(a.t0, b.t0);
+			const t1 = Math.min(a.t1, b.t1);
+			if (t1 - t0 < 1.6 * mm) continue;
+			if (next(a.o - g, t0, t1) && (next(b.o + g, t0, t1) || next(a.o - 2 * g, t0, t1)) || next(b.o + g, t0, t1) && next(b.o + 2 * g, t0, t1)) continue;
+			const ties = cross.filter((c) => c.t0 <= a.o + near && c.t1 >= b.o - near && c.o >= t0 - .6 * mm && c.o <= t1 + .6 * mm).map((c) => c.o).sort((p, q) => p - q);
+			const fit = cross.filter((c) => Math.abs(c.t0 - a.o) <= a.d / 2 + near && Math.abs(c.t1 - b.o) <= b.d / 2 + near && c.o >= t0 - .6 * mm && c.o <= t1 + .6 * mm).map((c) => c.o).sort((p, q) => p - q);
+			const apart = (v) => v.filter((x, k) => !k || x - v[k - 1] > .4 * mm);
+			pairs.push({
+				a,
+				b,
+				g,
+				t0,
+				t1,
+				ties: apart(ties),
+				studs: apart(fit).length
+			});
+		}
+	}
+	const step = .1 * mm;
+	const votes = new Float64Array(Math.ceil(max / step) + 4);
+	for (const p of pairs) if (p.studs >= 2) votes[Math.round(p.g / step)] += Math.min(p.t1 - p.t0, p.studs * 9 * mm);
+	let usual = 0;
+	let best = 0;
+	const sum = (k) => votes[k - 1] + votes[k] + votes[k + 1];
+	for (let k = 1; k < votes.length - 1; k++) if (sum(k) > best) [best, usual] = [sum(k), k * step];
+	if (!usual || best < 60 * mm) return [];
+	const out = [];
+	const at = (g) => Math.abs(g - usual) / usual;
+	const inks = pairs.filter((p) => p.studs >= 2 && at(p.g) <= .12).flatMap((p) => [p.a, p.b].map((b) => ({
+		v: inkOf(b),
+		n: p.t1 - p.t0
+	}))).sort((p, q) => p.v - q.v);
+	const half = inks.reduce((n, q) => n + q.n, 0) / 2;
+	let c = 0;
+	const face = inks.find((q) => (c += q.n) >= half)?.v ?? 0;
+	/** ほかの厚み（外壁・水まわりのふかし）は、短い線の渡った長さが十分にあるときだけ */
+	const known = (p) => at(p.g) <= .12 || p.studs >= 2 && sum(Math.round(p.g / step)) >= .25 * best;
+	for (const p of pairs.filter((q) => q.ties.length >= 2 && q.g > .78 * usual && q.g < 1.7 * usual && known(q) && Math.min(inkOf(q.a), inkOf(q.b)) >= .55 * face).sort((p, q) => Number(at(p.g) > .12) - Number(at(q.g) > .12) || q.t1 - q.t0 - (p.t1 - p.t0))) {
+		const { a, b, g } = p;
+		let free = [[p.t0, p.t1]];
+		for (const c of lines) {
+			if (c.hor !== a.hor || c.o < a.o + .18 * g || c.o > b.o - .18 * g || c.t1 - c.t0 < 1.3 * g) continue;
+			if (lanes.some((d) => d.hor === c.hor && Math.abs(d.o - c.o) <= near)) continue;
+			if (lines.some((d) => d.hor === c.hor && Math.abs(d.o - c.o) <= near && (d.t0 < p.t0 - 4 * mm || d.t1 > p.t1 + 4 * mm) && d.t1 - d.t0 > 2 * g)) continue;
+			free = cut(free, [c.t0, c.t1]);
+		}
+		for (const w of out) if (w.hor === a.hor && Math.min(w.hi, b.o) - Math.max(w.lo, a.o) > .3 * g) free = cut(free, [w.t0, w.t1]);
+		for (const [t0, t1] of free) {
+			if (t1 - t0 < .7 * g) continue;
+			const ends = p.ties.filter((t) => t >= t0 - .6 * mm && t <= t1 + .6 * mm);
+			if (ends.length < 2 && !(ends.length === 1 && t1 - t0 < 2 * g)) continue;
+			out.push({
+				hor: a.hor,
+				lo: a.o - a.d / 2,
+				hi: b.o + b.d / 2,
+				t0,
+				t1
+			});
+		}
+	}
+	return joined(out, mm);
+}
+/** つながった壁の集まりのうち、差し渡しが紙の 16mm に届かない物（家具・ガラリ・字の切れ端）を捨てる */
+function joined(list, mm) {
+	const box = list.map((b) => b.hor ? [
+		b.t0,
+		b.lo,
+		b.t1,
+		b.hi
+	] : [
+		b.lo,
+		b.t0,
+		b.hi,
+		b.t1
+	]);
+	const parent = list.map((_, i) => i);
+	const find = (i) => parent[i] === i ? i : parent[i] = find(parent[i]);
+	const near = .6 * mm;
+	for (let i = 0; i < box.length; i++) for (let j = i + 1; j < box.length; j++) if (box[i][0] - near <= box[j][2] && box[j][0] - near <= box[i][2] && box[i][1] - near <= box[j][3] && box[j][1] - near <= box[i][3]) parent[find(i)] = find(j);
+	const size = /* @__PURE__ */ new Map();
+	box.forEach((b, i) => {
+		const g = size.get(find(i));
+		size.set(find(i), g ? [
+			Math.min(g[0], b[0]),
+			Math.min(g[1], b[1]),
+			Math.max(g[2], b[2]),
+			Math.max(g[3], b[3])
+		] : [...b]);
+	});
+	const big = (i) => {
+		const g = size.get(find(i));
+		return Math.max(g[2] - g[0], g[3] - g[1]) >= 16 * mm;
+	};
+	return list.filter((b, i) => big(i) || list.some((a, j) => big(j) && a.hor === b.hor && Math.abs(a.lo + a.hi - b.lo - b.hi) < .4 * mm));
+}
+/** 墨の画像の中空の壁を塗る。塗った長さ（紙の mm）を返す。塗った壁の図面・壁の見つからない図面では何もしない（0） */
+function fillHollowWalls(gray, w, h, scale, perMm, erase) {
+	if (off$1()) return 0;
+	const mm = scale * 72 / 25.4;
+	const R = Math.max(2, Math.round(.7 * mm));
+	const closed = slide(slide(gray, w, h, R, true), w, h, R, false);
+	const thin = new Uint8Array(w * h);
+	for (let i = 0; i < thin.length; i++) if (closed[i] - gray[i] > 40) thin[i] = 1;
+	for (const r of erase) for (let y = Math.max(0, r.y0 | 0); y < Math.min(h, r.y1); y++) thin.fill(0, y * w + Math.max(0, r.x0 | 0), y * w + Math.min(w, Math.ceil(r.x1)));
+	const all = [true, false].flatMap((hor) => bars(thin, w, h, hor, Math.round(.75 * mm), Math.round(1.3 * mm), 1.2));
+	rejoin(all, .6 * mm);
+	const dashed = dashedBars(all, mm);
+	const tiles = tileLines(all, mm);
+	const memo = /* @__PURE__ */ new Map();
+	/** 線を横切る濃さの合計（黒い線の幅に直した画素数）の真ん中の値 */
+	const inkOf = (b) => {
+		let v = memo.get(b);
+		if (v != null) return v;
+		const hw = Math.ceil(b.d / 2) + 2;
+		const at = [];
+		for (let i = 0; i < 25; i++) {
+			const t = Math.round(b.t0 + (i + .5) * (b.t1 - b.t0) / 25);
+			let n = 0;
+			for (let o = Math.max(0, Math.round(b.o) - hw); o <= Math.min((b.hor ? h : w) - 1, Math.round(b.o) + hw); o++) {
+				const j = b.hor ? o * w + t : t * w + o;
+				n += Math.max(0, closed[j] - gray[j]);
+			}
+			at.push(n / 235);
+		}
+		memo.set(b, v = at.sort((p, q) => p - q)[12]);
+		return v;
+	};
+	const found = hollowWalls(all.filter((b) => !dashed.has(b) && !tiles.has(b)), all.filter((b) => dashed.has(b)), mm, perMm, inkOf);
+	const length = found.reduce((s, b) => s + b.t1 - b.t0, 0) / mm;
+	const dark = new Uint8Array(w * h);
+	for (let i = 0; i < dark.length; i++) dark[i] = gray[i] < 165 ? 1 : 0;
+	if ([true, false].flatMap((hor) => bars(dark, w, h, hor, Math.round(3 * mm), Math.round(3.6 * mm), 1.5)).filter((b) => b.d >= .85 * mm).reduce((s, b) => s + b.t1 - b.t0, 0) / mm * 1.5 > length) return 0;
+	for (const b of found) for (let o = Math.max(0, Math.round(b.lo)); o < Math.min(b.hor ? h : w, Math.round(b.hi)); o++) for (let t = Math.max(0, Math.floor(b.t0)); t < Math.min(b.hor ? w : h, b.t1); t++) gray[b.hor ? o * w + t : t * w + o] = 40;
+	return length;
+}
+var off$1;
+var init_scanHollow = __esmMin((() => {
+	init_scanVector();
+	off$1 = () => !!globalThis.__NO_SCAN_HOLLOW;
 }));
 //#endregion
 //#region src/parser/index.ts
@@ -64905,7 +65544,7 @@ async function loadPdfVectors(data, pdfjs, opts = {}) {
 	if (onlyScans(pages) && !opts.rasterImages && !globalThis.__NO_SCAN_TRACE) for (const { pv, i } of pages.map((pv, k) => ({
 		pv,
 		i: nos[k]
-	})).filter((q) => q.pv.raster).slice(0, 6)) pv.traced = await traceScanPage(await doc.getPage(i), doc.canvasFactory, pv.width, pv.height, opts, (t) => opts.onProgress?.(`${i} ページ目: ${t}`, .5)).catch(() => void 0);
+	})).filter((q) => q.pv.raster).slice(0, 6)) pv.traced = await traceScanPage(await doc.getPage(i), doc.canvasFactory, pv.width, pv.height, opts, pv.raster?.photo, (t) => opts.onProgress?.(`${i} ページ目: ${t}`, .5)).catch(() => void 0);
 	return pages;
 }
 /** 図面が画像のページだけか。CAD の線で描いたページがあれば、図面はそちらで読めるので、混じった画像（表紙・付録など）は起こさない */
@@ -64946,15 +65585,16 @@ async function renderPage(page, factory, scale) {
 	};
 }
 /** 画像の図面を 300dpi（最大 1,800 万画素）で描き、線・曲線・塗り・文字を起こす */
-async function traceScanPage(page, factory, wPt, hPt, opts, say) {
-	const [{ inkGray, vectorizeScan }, { loadOcr }, { readScanText }] = await Promise.all([
+async function traceScanPage(page, factory, wPt, hPt, opts, photo, say) {
+	const [{ inkGray, vectorizeScan }, { loadOcr }, { readScanText }, { fillHollowWalls }] = await Promise.all([
 		Promise.resolve().then(() => (init_scanVector(), scanVector_exports)),
 		Promise.resolve().then(() => (init_scanOcr(), scanOcr_exports)),
-		Promise.resolve().then(() => (init_scanText(), scanText_exports))
+		Promise.resolve().then(() => (init_scanText(), scanText_exports)),
+		Promise.resolve().then(() => (init_scanHollow(), scanHollow_exports))
 	]);
 	const scale = Math.min(300 / 72, Math.sqrt(18e6 / (wPt * hPt)));
 	const { rgba, w, h } = await renderPage(page, factory, scale);
-	const ink = inkGray(rgba, w, h);
+	const ink = inkGray(photo ? applyPhoto(rgba, w, h, scale, photo) : rgba, w, h);
 	const ocr = opts.ocrUrl && !globalThis.__NO_SCAN_TEXT ? await loadOcr(opts.ocrUrl) : null;
 	const read = ocr ? await readScanText(ink, w, h, scale, ocr, (d, all) => say(`画像の文字を読んでいます（${d}/${all}）`)) : {
 		texts: [],
@@ -64963,6 +65603,10 @@ async function traceScanPage(page, factory, wPt, hPt, opts, say) {
 	};
 	say("画像から線を起こしています");
 	await new Promise((r) => setTimeout(r, 0));
+	const chain = estimateFromChains({ texts: read.texts });
+	const perMm = chain && chain.matches >= 3 ? chain.mmPerPt / PT_TO_MM : parseScaleText(read.texts);
+	const filled = fillHollowWalls(ink, w, h, scale, perMm, read.erase);
+	globalThis.__scanTrace?.push(`文字の縮尺 1/${perMm?.toFixed(0) ?? "？"} 塗った中空の壁 ${filled.toFixed(0)}mm`);
 	const { tiles, ...lines } = vectorizeScan(ink, w, h, scale, read.erase);
 	return {
 		...lines,
@@ -64988,7 +65632,11 @@ function tilePorches(tiles, texts) {
 /** ページを約150dpi（最大 600万画素）で描画し、太い線だけの2値画像にする */
 async function renderThickMask(page, factory, wPt, hPt, only, images) {
 	const scale = Math.min(150 / 72, Math.sqrt(6e6 / (wPt * hPt)));
-	const { rgba, w, h } = await renderPage(page, factory, scale);
+	const drawn = await renderPage(page, factory, scale);
+	const { w, h } = drawn;
+	const photo = only?.length ? null : measurePhoto(drawn.rgba, w, h, scale);
+	const rgba = photo ? applyPhoto(drawn.rgba, w, h, scale, photo) : drawn.rgba;
+	globalThis.__scanWarps?.push(photo?.warp ?? null);
 	if (!isDrawingLike(rgba, w, h, (images ?? []).map((r) => ({
 		x0: r.x0 * scale,
 		y0: r.y0 * scale,
@@ -65039,7 +65687,8 @@ async function renderThickMask(page, factory, wPt, hPt, only, images) {
 		},
 		w,
 		h,
-		scale
+		scale,
+		...photo ? { photo } : {}
 	};
 }
 /**
@@ -65142,7 +65791,8 @@ function tracedReadable(m) {
 	const area = Math.max(...m.floors.map((f) => f.rooms.reduce((n, r) => n + (r.type === "balcony" || r.type === "porch" ? 0 : r.area), 0)));
 	const read = m.floors.flatMap((f) => f.rooms).filter((r) => !r.inferred && !/^(室|収納|通路)$/.test(r.name)).length;
 	const st = readingStats(m);
-	return area >= 28 && read >= 4 && st.score >= 60 && st.critical <= 3 * st.floors;
+	if (area >= 28 && read >= 4 && st.score >= 60 && st.critical <= 3 * st.floors) return true;
+	return !globalThis.__NO_SCAN_GATE && area >= 28 && area <= 200 && read >= 7 && st.score >= 45 && st.critical <= 4 * st.floors;
 }
 /** 画像の図面: 起こした線で CAD の図面と同じに読んだ結果が、家として成り立っていて、太い線の帯だけの読みより階が減らなければ、そちらを返す */
 function pickScanReading(pages, opts) {

@@ -4,6 +4,7 @@
  */
 import type { Vec2 } from '../core/types';
 import { dropPaintedOver } from './paintOrder';
+import type { PhotoFix } from './scanPhoto';
 import { mergeTextFragments } from './textMerge';
 
 export interface RawSegment {
@@ -70,6 +71,8 @@ export interface PageVectors {
     w: number;
     h: number;
     scale: number;
+    /** 影・傾きを直した紙の、直し方（parser/scanPhoto.ts） */
+    photo?: PhotoFix;
   };
   /** スキャン図面: 画像から起こした線・曲線・塗りと、読めた文字（parser/scanVector.ts・scanText.ts） */
   traced?: { segments: RawSegment[]; curves: RawCurve[]; fills: RawFill[]; texts: RawText[]; fixedTexts?: string[] };

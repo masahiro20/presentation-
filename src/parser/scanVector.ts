@@ -30,6 +30,26 @@ export const SCAN_FILL = '#404040';
 /** 壁より厚い黒い塊（台所・食卓・車）の色 */
 export const SCAN_BLOCK = '#1c1c1c';
 
+/** にじんだ画像（線のふちがゆるやか）か: 墨のふちの明るさの変わり方の、急な方から 2 割の所を見る。CAD から出した画像は 140 以上、100dpi で撮った物は 110 以下 */
+export function isBlurred(gray: Uint8Array, w: number, h: number): boolean {
+  const hist = new Uint32Array(256);
+  let n = 0;
+  for (let y = 1; y < h - 1; y += 2)
+    for (let x = 1; x < w - 1; x++) {
+      const i = y * w + x;
+      if (gray[i] >= 200) continue;
+      const d = Math.max(Math.abs(gray[i + 1] - gray[i - 1]), Math.abs(gray[i + w] - gray[i - w]));
+      if (d > 40) {
+        hist[d]++;
+        n++;
+      }
+    }
+  let c = 0;
+  let k = 255;
+  while (k > 0 && (c += hist[k]) < n * 0.2) k--;
+  return n > 0 && k < 118;
+}
+
 /**
  * 色の画像から墨の明るさを作る。明るさは R・G・B の最大（マーカーの色・色の線は明るくなって消える）。
  * 色の線が墨の上を横切った所は、両側が墨なら墨とみなす（方眼の線で壁が切れない）
@@ -63,7 +83,7 @@ export function inkGray(rgba: Uint8ClampedArray | Uint8Array, w: number, h: numb
 }
 
 /** 縦横それぞれの幅 2r+1 の最大（max = true）・最小 */
-function slide(src: Uint8Array, w: number, h: number, r: number, max: boolean): Uint8Array {
+export function slide(src: Uint8Array, w: number, h: number, r: number, max: boolean): Uint8Array {
   if (r < 1) return src.slice();
   const L = 2 * r + 1;
   const pad = max ? 0 : 255;

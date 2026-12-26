@@ -1,13 +1,17 @@
 // 読み取りの 13 巡目（チケット 64: 画像から起こした階段の段の線・文字の無いかね折れ・折り返しの中壁・途中の階の平面図）。
 // どれも作り物の形で、決まりを切ると直す前に戻ることまで確かめる
 import { afterEach, describe, expect, it } from 'vitest';
-import type { BuildingModel, Floor, Room, Stair, Vec2 } from '../src/core/types';
-import { stairArrival, stairDrawing } from '../src/core/stairs';
-import { splitStackedStairs } from '../src/parser/assemble';
+import type { BuildingModel, Floor, ModuleInfo, Room, Stair, Vec2 } from '../src/core/types';
+import { stairArrival, stairDrawing, stairLayout } from '../src/core/stairs';
+import { joinCornerStairs, splitStackedStairs } from '../src/parser/assemble';
 import { cornerDiagonals, exitByUpperFloor, legEnds, reversedStair } from '../src/parser/cornerFlights';
 import { findPostGlass } from '../src/parser/postGlass';
 import { findStairCores } from '../src/parser/stairCore';
 import { cornerFlight, detectStairs } from '../src/parser/stairs';
+import { snapStairs } from '../src/parser/module';
+import { endCorner } from '../src/parser/stairCorners';
+import { mergeNumberedStairs, readNumberedStairs } from '../src/parser/stepNumbers';
+import { joinStraightRuns } from '../src/parser/straightRun';
 import type { Seg } from '../src/parser/walls';
 import { floorPlanSvg } from '../src/drawings/plan';
 
@@ -178,5 +182,95 @@ describe('途中の階の平面図に、下から昇ってくる階段を描く'
     expect(dn(model([U({ goesUp: false })]), 1)).toBe(1);
     no('PLAN_ARRIVAL');
     expect(dn(m, 1)).toBe(0);
+  });
+});
+
+describe('階段の範囲を格子へ寄せる', () => {
+  const m = { grid: 455, phaseX: 0, phaseY: 0 } as unknown as ModuleInfo;
+  const snap = (s: Stair, walls: number[] = []) => {
+    const f = floor(1, [s]);
+    f.walls = walls.map((y, i) => ({ id: `W${i}`, a: P(-500, y), b: P(4000, y), thickness: 130, exterior: false })) as Floor['walls'];
+    snapStairs(f, m);
+    return [s.minX, s.minY, s.maxX, s.maxY];
+  };
+  const U = () => st(0, 60, 1820, 1770, { kind: 'u' }); // 壁の内法で描かれた 1 間の折り返し
+  it('両側が同時に内へ寄って縮むときは、図のままか、すぐ外の壁の芯まで', () => {
+    const s = st(0, 285, 1820, 1995, { kind: 'u' }); // 格子 455・1820 のほうが近い
+    expect(snap({ ...s })).toEqual([0, 285, 1820, 1995]);
+    expect(snap(s, [230, 2050])).toEqual([0, 230, 1820, 2050]);
+    no('STAIR_SNAP_KEEP');
+    expect(snap(st(0, 285, 1820, 1995, { kind: 'u' }))).toEqual([0, 455, 1820, 1820]);
+    expect(snap(U())).toEqual([0, 0, 1820, 1820]);
+  });
+  it('壁の内法で描かれた階段は、これまでどおり壁の芯（格子）まで広がる。片側だけ大きく縮む広い列は、その側だけ図のまま', () => {
+    expect(snap(U())).toEqual([0, 0, 1820, 1820]);
+    expect(snap(st(60, 0, 1090, 2730, { entry: 's' }))).toEqual([0, 0, 1090, 2730]);
+    no('STAIR_SNAP_KEEP');
+    expect(snap(st(60, 0, 1090, 2730, { entry: 's' }))).toEqual([0, 0, 910, 2730]);
+  });
+});
+
+describe('段の番号の、くっついた番号と幅', () => {
+  const t = (str: string, x: number, y = 700) => ({ str, x, y });
+  const read = (texts: ReturnType<typeof t>[], segs: Seg[]) => readNumberedStairs(texts, segs, () => false)[0];
+  it('「14 13」のように 1 つの文字列になった 2 つの番号を分ける', () => {
+    const texts = [t('14 13', 0), t('12', 340), t('11', 567), t('10', 794), t('9', 1021)];
+    const q = read(texts, treads(6));
+    expect(q.last.n).toBe(14);
+    expect(q.minX).toBeCloseTo(0, 0);
+    no('NUMBER_PAIR');
+    expect(read(texts, treads(6)).last.n).toBe(12);
+  });
+  it('線の読みの幅に隣のホールの線が入っていれば、番号をまたぐ段の線の幅にする', () => {
+    const texts = [t('1', 113), t('2', 340), t('3', 567), t('4', 794)];
+    const run = () => {
+      const s = st(0, -700, 908, 800, { entry: 'w' });
+      mergeNumberedStairs([s], [read(texts, treads(5))], 1, { up: [], down: [] }, () => true);
+      return [s.minY, s.maxY];
+    };
+    expect(run()).toEqual([0, 800]);
+    no('NUMBER_LANE');
+    expect(run()).toEqual([-700, 800]);
+  });
+});
+
+describe('途中の階から上への、段が数本だけの昇り始め', () => {
+  it('1 列の幅しか無い短い「折り返し」は、上の階の図と合わせて昇り切れる長さなら、1 本の直階段', () => {
+    const run = (w = 910) => {
+      const lo = st(0, 0, 910, w, { kind: 'u', entry: 'w', treadPitch: 227 });
+      const up = st(1365, 0, 3185, w, { entry: 'e', goesUp: false, treadPitch: 227 });
+      joinStraightRuns([floor(2, [lo]), floor(3, [up])]);
+      return [lo.kind, lo.maxX, up.minX];
+    };
+    expect(run()).toEqual(['straight', 3185, 0]);
+    expect(run(1820)[0]).toBe('u'); // 2 列の幅がある折り返しは、そのまま
+    no('RUN_JOIN_STUB');
+    expect(run()).toEqual(['u', 910, 1365]);
+  });
+});
+
+describe('端の踊り場から横へ出入りする直階段', () => {
+  it('歩行線が縁を越えて UP の文字まで出ていれば、縁に壁（下がり壁）の線があっても、そこが昇り口', () => {
+    const lane = Array.from({ length: 5 }, (_, i) => ln(0, i * 227, 800, i * 227));
+    const q = { r: { minX: 0, minY: 0, maxX: 800, maxY: 908 }, alongX: false, gapLo: null, gapHi: 850, segs: [...lane, ln(400, 0, 400, 1360), ln(400, 1360, 860, 1360)], numbers: [], wallAt: (p: Vec2) => p.x > 800 && p.x < 900 };
+    const mark = [P(1000, 1360)];
+    expect(endCorner({ ...q, marks: mark })).toMatchObject({ end: 's', out: 'e', steps: 1 });
+    expect(endCorner({ ...q, marks: [] })).toBeNull();
+    no('CORNER_THROUGH');
+    expect(endCorner({ ...q, marks: mark })).toBeNull();
+  });
+});
+
+describe('角で曲がる階段の、上の階の図', () => {
+  it('下の階で読めた角の段数を写すので、上の階でも角の升で曲がる（まっすぐな階段に戻らない）', () => {
+    const run = () => {
+      const lo = st(0, 0, 910, 3640, { kind: 'l', entry: 'e', turn: 'right', flightWidth: 805, cornerSteps: 1, treadPitch: 227 });
+      const up = st(0, 0, 910, 3640, { entry: 'n', goesUp: false, treadPitch: 227 });
+      joinCornerStairs([floor(1, [lo]), floor(2, [up])]);
+      return [up.kind, stairLayout(up).pieces.some((q) => q.maxY - q.minY > 700)]; // 角の升（段より大きい 1 枚）
+    };
+    expect(run()).toEqual(['l', true]);
+    no('CORNER_STEPS_UP');
+    expect(run()).toEqual(['l', false]);
   });
 });

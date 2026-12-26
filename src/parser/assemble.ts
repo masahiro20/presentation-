@@ -6886,7 +6886,8 @@ const OPPOSITE_SIDE: Record<Stair['entry'], Stair['entry']> = { n: 's', s: 'n', 
 /**
  * 下の階の図だけでかね折れ（昇り始めの列 → 角 → 切断線までの先の列）と読めた階段の、先の列の残り。
  * 上の階の図では、先の列だけが直階段として読める。先の列と同じ通り（列の幅の位置が 200 以内）で、曲がった先へ出る直階段なら、
- * 同じ階段の続きなので、降り口までを範囲にして両方の階を同じかね折れにする。元の動きに戻す切り替え: globalThis.__NO_CORNER_LEG_JOIN
+ * 同じ階段の続きなので、降り口までを範囲にして両方の階を同じかね折れにする。
+ * 角の段数も写す（無いと、上の階だけ角の無いまっすぐな階段に描いていた。切り替え: globalThis.__NO_CORNER_STEPS_UP）。元の動きに戻す切り替え: globalThis.__NO_CORNER_LEG_JOIN
  */
 function extendCornerLeg(A: Stair, uppers: Stair[], level: number): void {
   const topSide = A.turn === 'right' ? RIGHT_SIDE[A.entry] : OPPOSITE_SIDE[RIGHT_SIDE[A.entry]];
@@ -6907,7 +6908,7 @@ function extendCornerLeg(A: Stair, uppers: Stair[], level: number): void {
       else if (topSide === 's') A.maxY = B.maxY;
       else A.minY = B.minY;
     }
-    Object.assign(B, { minX: A.minX, minY: A.minY, maxX: A.maxX, maxY: A.maxY, kind: 'l', turn: A.turn === 'right' ? 'left' : 'right', flightWidth: A.flightWidth });
+    Object.assign(B, { minX: A.minX, minY: A.minY, maxX: A.maxX, maxY: A.maxY, kind: 'l', turn: A.turn === 'right' ? 'left' : 'right', flightWidth: A.flightWidth, ...(A.cornerSteps && !(globalThis as { __NO_CORNER_STEPS_UP?: boolean }).__NO_CORNER_STEPS_UP ? { cornerSteps: A.cornerSteps } : {}) });
     (globalThis as { __stairTrace?: string[] }).__stairTrace?.push(`${level}F かね折れの先の列を上の階の図まで伸ばした: ${Math.round(A.minX)},${Math.round(A.minY)}-${Math.round(A.maxX)},${Math.round(A.maxY)}`);
     return;
   }

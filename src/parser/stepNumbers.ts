@@ -28,6 +28,8 @@ export interface NumberedStair {
   pitch: number;
   /** 最初の列の両端（座標の小さい側・大きい側）で、端の番号の外側に段の線があったか */
   drawn: { lo: boolean; hi: boolean };
+  /** 最初の列に、番号をまたぐ段の線が 3 本以上あったか（幅の根拠） */
+  lined: boolean;
   count: number;
   first: Vec2 & { n: number };
   last: Vec2 & { n: number };
@@ -98,7 +100,23 @@ function numbersOf(texts: { str: string; x: number; y: number }[]): Num[] {
     .map((t) => ({ n: +t.s, x: t.x, y: t.y }));
   // 縁取りのために同じ文字を少しずつずらして何度も重ねた図がある。1 つにまとめる
   const nums: Num[] = [];
-  for (const a of all) if (!nums.some((b) => b.n === a.n && Math.hypot(a.x - b.x, a.y - b.y) <= 60)) nums.push(a);
+  const add = (a: Num) => { if (!nums.some((b) => b.n === a.n && Math.hypot(a.x - b.x, a.y - b.y) <= 60)) nums.push(a); };
+  all.forEach(add);
+  // 隣り合う 2 つの番号が 1 つの文字列（「14 13」）になっている図: 続きの番号までの間を踏面 1.5 枚ぶんとして、2 つに分ける。
+  // 切り替え: globalThis.__NO_NUMBER_PAIR
+  if (!(globalThis as { __NO_NUMBER_PAIR?: boolean }).__NO_NUMBER_PAIR)
+    for (const t of texts) {
+      const m = /^(\d{1,2})\s+(\d{1,2})$/.exec(t.str.normalize('NFKC').trim());
+      if (!m || Math.abs(+m[1] - +m[2]) !== 1 || Math.max(+m[1], +m[2]) > 20 || Math.min(+m[1], +m[2]) < 1) continue;
+      const step = +m[2] - +m[1]; // 右へ 1 つ進むと増える番号
+      const p = [1, -1].map((side) => {
+        const q = all.find((a) => a.n === (side > 0 ? +m[2] + step : +m[1] - step) && Math.abs(a.y - t.y) <= 60 && (a.x - t.x) * side >= MIN_PITCH * 1.5 && (a.x - t.x) * side <= MAX_PITCH * 1.5);
+        return q ? Math.abs(q.x - t.x) / 1.5 : 0;
+      }).find((d) => d > 0);
+      if (!p) continue;
+      add({ n: +m[1], x: t.x - p / 2, y: t.y });
+      add({ n: +m[2], x: t.x + p / 2, y: t.y });
+    }
   return nums;
 }
 
@@ -256,7 +274,7 @@ export function readNumberedStairs(texts: { str: string; x: number; y: number }[
       const a1 = outer(hi, 1);
       // 端の番号の外側に、段の線があるか（無い端は、間隔の半分で決めただけ）
       const line = (at: number, sign: 1 | -1) => treads.some((t) => (t.at - at) * sign > 20 && (t.at - at) * sign < pitch * 0.95);
-      return { drawn: { lo: line(lo, -1), hi: line(hi, 1) }, v, w: c1 - c0, minX: v ? c0 : a0, maxX: v ? c1 : a1, minY: v ? a0 : c0, maxY: v ? a1 : c1 };
+      return { lined: enough, drawn: { lo: line(lo, -1), hi: line(hi, 1) }, v, w: c1 - c0, minX: v ? c0 : a0, maxX: v ? c1 : a1, minY: v ? a0 : c0, maxY: v ? a1 : c1 };
     });
     const box = {
       minX: Math.min(...boxes.map((b) => b.minX)),
@@ -328,6 +346,7 @@ export function readNumberedStairs(texts: { str: string; x: number; y: number }[
       ...(midRun ? { midRun } : {}),
       pitch: Math.round(pitches[0] * 10) / 10,
       drawn: boxes[0].drawn,
+      lined: boxes[0].lined,
       count: chain.length,
       first: chain[0],
       last: chain[chain.length - 1],
@@ -357,6 +376,26 @@ function reachNumbered(s: Stair, q: NumberedStair, level: number): void {
   }
 }
 
+/**
+ * 線から読んだ直階段の幅が、番号をまたぐ段の線よりはっきり広いとき（隣のホールの通り芯・目地まで段の線に入れた）: 幅だけ番号の読みにする。
+ * 切り替え: globalThis.__NO_NUMBER_LANE
+ */
+function narrowNumbered(stairs: Stair[], q: NumberedStair, level: number): void {
+  if ((globalThis as { __NO_NUMBER_LANE?: boolean }).__NO_NUMBER_LANE || q.kind !== 'straight' || !q.lined) return;
+  const h = q.entry === 'w' || q.entry === 'e';
+  const [c0, c1, a0, a1] = h ? (['minY', 'maxY', 'minX', 'maxX'] as const) : (['minX', 'maxX', 'minY', 'maxY'] as const);
+  const w = q[c1] - q[c0];
+  if (w < 600) return;
+  for (const s of stairs) {
+    if (s.kind !== 'straight' || s.tilt || (s.entry === 'w' || s.entry === 'e') !== h) continue;
+    if (s[c1] - s[c0] < w * 1.4 || s[c0] > q[c0] + 60 || s[c1] < q[c1] - 60) continue;
+    if (Math.min(s[a1], q[a1]) - Math.max(s[a0], q[a0]) < Math.min(s[a1] - s[a0], q[a1] - q[a0]) * 0.8) continue;
+    (globalThis as { __stairTrace?: string[] }).__stairTrace?.push(`${level}F 段の番号のある列の幅に合わせた: ${Math.round(s[c1] - s[c0])} → ${Math.round(w)}`);
+    s[c0] = q[c0];
+    s[c1] = q[c1];
+  }
+}
+
 const numbered = new WeakMap<Stair, NumberedStair>();
 
 /**
@@ -368,6 +407,7 @@ export function mergeNumberedStairs(stairs: Stair[], found: NumberedStair[], lev
   for (const q of found) {
     const c = { x: (q.minX + q.maxX) / 2, y: (q.minY + q.maxY) / 2 };
     if (!inside(c)) continue;
+    narrowNumbered(stairs, q, level);
     const areaQ = (q.maxX - q.minX) * (q.maxY - q.minY);
     const inter = (s: Stair) => Math.max(0, Math.min(s.maxX, q.maxX) - Math.max(s.minX, q.minX)) * Math.max(0, Math.min(s.maxY, q.maxY) - Math.max(s.minY, q.minY));
     const area = (s: Stair) => (s.maxX - s.minX) * (s.maxY - s.minY);

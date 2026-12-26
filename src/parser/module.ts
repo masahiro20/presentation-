@@ -149,7 +149,31 @@ export function snapRect<T extends { minX: number; minY: number; maxX: number; m
 /** 階段の矩形を格子へ寄せる（階段は柱間に納まる） */
 export function snapStairs(f: Floor, m: ModuleInfo) {
   const tol = endTolerance(m.grid);
-  for (const s of f.stairs) snapRect(s, m, tol, 700);
+  const keep = !(globalThis as { __NO_STAIR_SNAP_KEEP?: boolean }).__NO_STAIR_SNAP_KEEP;
+  for (const s of f.stairs) {
+    const [x0, y0, x1, y1] = [s.minX, s.minY, s.maxX, s.maxY];
+    snapRect(s, m, tol, 700);
+    if (!keep) continue;
+    // 幅・長さが合わせて 100 より縮む寄せ方（両側が同時に内へ・広い列の片側が大きく内へ）は、格子からずれて描かれた階段。
+    // 内へ寄った辺は図のままにし、すぐ外（tol まで）に沿う壁があれば、その芯まで（1 間の折り返しが 4 分の 3 間の幅になっていた）。
+    // 切り替え: globalThis.__NO_STAIR_SNAP_KEEP
+    const toWall = (v: number, out: 1 | -1, vert: boolean, r0: number, r1: number): number => {
+      const at = f.walls.flatMap((w) => {
+        const [p, q, a, b] = vert ? [w.a.x, w.b.x, w.a.y, w.b.y] : [w.a.y, w.b.y, w.a.x, w.b.x];
+        const d = (p - v) * out;
+        return Math.abs(p - q) < 1 && d >= 0 && d <= tol && Math.min(Math.max(a, b), r1) - Math.max(Math.min(a, b), r0) >= (r1 - r0) / 2 ? [p] : [];
+      });
+      return at.sort((a, b) => (a - b) * out)[0] ?? v;
+    };
+    if (x1 - x0 - (s.maxX - s.minX) > 100) {
+      if (s.minX > x0) s.minX = toWall(x0, -1, true, y0, y1);
+      if (s.maxX < x1) s.maxX = toWall(x1, 1, true, y0, y1);
+    }
+    if (y1 - y0 - (s.maxY - s.minY) > 100) {
+      if (s.minY > y0) s.minY = toWall(y0, -1, false, x0, x1);
+      if (s.maxY < y1) s.maxY = toWall(y1, 1, false, x0, x1);
+    }
+  }
 }
 
 /** 在来木造の標準の壁厚（柱 105 角）: 外壁 = 柱 + 外装下地・通気層 + 石膏ボード、内壁 = 柱 + 石膏ボード両面 */

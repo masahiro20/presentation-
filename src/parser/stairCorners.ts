@@ -28,6 +28,8 @@ export interface EndCorner {
   by: 'winder' | 'walk' | 'number';
   /** 升の先に続く短い脚（段 1〜4 枚）の長さ。無ければ升からそのまま出入りする（切り替え: globalThis.__NO_CORNER_LEG） */
   leg?: number;
+  /** 歩行線が横の縁を越えて外へ出て、その先に UP・DN の文字がある（縁に壁・下がり壁の線があっても、そこが口） */
+  through?: boolean;
 }
 
 /**
@@ -132,7 +134,9 @@ export function endCorner(q: { r: Rect; alongX: boolean; gapLo: number | null; g
         // 縁よりはっきり先（330 超）まで線が続くのに、そこに段の線が無ければ、階段の歩行線とは決めない
         if (past > 330 && !legLen) continue;
         const out = lateral(hi);
-        if (!m || m === out) return { ...made(out, 1, 'walk'), ...(legLen ? { leg: legLen } : {}) };
+        // 切り替え: globalThis.__NO_CORNER_THROUGH
+        const through = !off('__NO_CORNER_THROUGH') && m === out && past >= 0 && q.marks.some((t) => Math.abs(A(t) - x.a) <= 200 && (hi ? C(t) - tip : tip - C(t)) > 0 && (hi ? C(t) - tip : tip - C(t)) < 400);
+        if (!m || m === out) return { ...made(out, 1, 'walk'), ...(legLen ? { leg: legLen } : {}), ...(through ? { through } : {}) };
       }
     }
     // 段の番号: 升の中の番号と、列のいちばん近い段の番号が続いている
@@ -148,7 +152,7 @@ export function endCorner(q: { r: Rect; alongX: boolean; gapLo: number | null; g
   };
   /** 横の口が開いているか: 升の横の縁の 1/4・1/2・3/4 から外へ 250 までに、3 本のうち 2 本以上で壁に当たれば、ふさがっている */
   const open = (e: EndCorner | null): EndCorner | null => {
-    if (!e || !q.wallAt || e.leg) return e;
+    if (!e || !q.wallAt || e.leg || e.through) return e;
     const lowEnd = e.end === 'w' || e.end === 'n';
     const lowSide = e.out === 'n' || e.out === 'w';
     const hits = [0.25, 0.5, 0.75].filter((k) => {

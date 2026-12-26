@@ -53,7 +53,10 @@ export function joinStraightRuns(floors: Floor[], warnings?: string[]): number {
   for (let i = 0; i + 1 < floors.length; i++) {
     for (const lo of floors[i].stairs) {
       for (const up of floors[i + 1].stairs) {
-        const t = climbLength(lo, up);
+        // 1 列の幅しか無い短い「折り返し」（縦横の比からそう読んだ切れ端）は、上の階の図と合わせて昇り切れる長さになるなら、直階段の昇り始め。
+        // 切り替え: globalThis.__NO_RUN_JOIN_STUB
+        const stub = !off('__NO_RUN_JOIN_STUB') && lo.kind === 'u' && !lo.flights && !lo.overrun && across(lo)[1] - across(lo)[0] <= 1100;
+        const t = climbLength(stub ? { ...lo, kind: 'straight' } : lo, up);
         if (t == null || !climbable(t)) continue;
         const h = horiz(lo);
         const pick = (s: Stair): [number, number] => (h ? [s.minX, s.maxX] : [s.minY, s.maxY]);
@@ -84,6 +87,10 @@ export function joinStraightRuns(floors: Floor[], warnings?: string[]): number {
           return true;
         };
         const a = set(lo, floors[i]);
+        if (stub && a) {
+          lo.kind = 'straight';
+          delete lo.turn;
+        }
         const b = set(up, floors[i + 1]);
         if (!a && !b) continue;
         n++;

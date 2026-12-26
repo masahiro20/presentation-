@@ -178,12 +178,25 @@ export function readFixtures(segs: ShapeSeg[], arcs0: ShapeArc[], rooms: Room[],
   }
 
   // --- 洗濯機・洗面 ---
+  /** 室名の無い、浴室と壁 1 枚で接する 2〜7㎡ の部屋（脱衣室・ランドリー。設備図・電気図には室名が無い） */
+  const besideBath = (r: Room): boolean => {
+    const area = Math.abs(polygonArea(r.polygon)) / 1e6;
+    if (written.has(r) || r.type === 'toilet' || area < 2 || area > 7) return false;
+    const box = (q: Room) => { const [xs, ys] = [q.polygon.map((p) => p.x), q.polygon.map((p) => p.y)]; return [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)]; };
+    const a = box(r);
+    return rooms.some((o) => {
+      if (o.type !== 'bath') return false;
+      const b = box(o);
+      const [ox, oy] = [Math.min(a[1], b[1]) - Math.max(a[0], b[0]), Math.min(a[3], b[3]) - Math.max(a[2], b[2])];
+      return Math.min(ox, oy) > -250 && Math.max(ox, oy) > 700;
+    });
+  };
   const sinksNear = (p: Vec2) => zones.some((z) => d2(z.c, p) < 1900);
   for (const room of rooms) {
     if (outdoor(room) || room.type === 'bath' || KITCHEN_ROOM.includes(room.type)) continue;
     let washers: Hit[] = [];
     if (!g.__NO_SCORE_WASHER) {
-      washers = pick(scoreWashers(room, segs, arcs, texts).filter((h) => !inStair(h.c)), 6.5, 3, claimed);
+      washers = pick(scoreWashers(room, segs, arcs, texts, besideBath(room)).filter((h) => !inStair(h.c)), 6.5, 3, claimed);
       // 洗濯機と乾燥機: 同じ大きさの四角が壁ぎわに 2 つ並ぶ（破線・手描きで×印が切れていて、1 つずつでは点が足りない）
       if (!g.__NO_WASHER_TWIN && LAUNDRY_ROOM.test(room.name.normalize('NFKC'))) {
         const all = scoreWashers(room, segs, arcs, texts).filter((h) => !inStair(h.c) && h.score >= 5.2 && Math.max(h.along, h.depth) >= 580);

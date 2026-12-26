@@ -27,8 +27,34 @@ export interface HallJoinSpan<W> {
   to: number;
 }
 
+/**
+ * 通り道の床（室名が無く、戸が 2 つ以上そこへ開いている区画）。戸の無い開口でホールにつながっていれば、
+ * 開口に下がり壁の破線や見切りの線があっても、そこはホールの続き（人が通って各室へ入る所で、収納ではない）。
+ * 前は「シューズクローク」「CL」と推定していた（チケット 67）。切り替え: globalThis.__NO_PASS_HALL
+ */
+export function passLabels(walls: JoinWall[], labelAt: (p: Vec2) => number, isNameless: (label: number) => boolean, res: number): Set<number> {
+  const n = new Map<number, number>();
+  if ((globalThis as { __NO_PASS_HALL?: boolean }).__NO_PASS_HALL) return new Set();
+  for (const w of walls)
+    for (const op of w.openings) {
+      // 室内の引戸は、この段階ではまだ「窓」（両側とも室内の、印の確かなもの）
+      if (op.kind === 'open' || op.confidence < (op.kind === 'window' ? 0.75 : 0.6) || op.t1 - op.t0 < 500) continue;
+      const m = (op.t0 + op.t1) / 2;
+      const [a, b] = [1, -1].map((sd) => {
+        const o = w.o + sd * (w.d / 2 + 2.5 * res);
+        return labelAt({ x: w.u.x * m + w.n.x * o, y: w.u.y * m + w.n.y * o });
+      });
+      // 戸の向こうが外（0）なら、勝手口・掃き出し窓なので数えない
+      if (!a || !b || a === b) continue;
+      for (const l of [a, b]) if (isNameless(l)) n.set(l, (n.get(l) ?? 0) + 1);
+    }
+  return new Set([...n].filter(([, k]) => k >= 2).map(([l]) => l));
+}
+
 /** 床がひと続きと言えるのに要る、線の無い区間の長さ（人が通れる幅） */
 const MIN_SPAN = 700;
+/** 通り道の床（passLabels）は、戸の幅ほどの切れ目でもつながる */
+const PASS_SPAN = 600;
 
 export function hallJoinSpans<W extends JoinWall>(
   walls: W[],
@@ -37,6 +63,8 @@ export function hallJoinSpans<W extends JoinWall>(
   isNameless: (label: number) => boolean,
   segs: { a: Vec2; b: Vec2 }[],
   res: number,
+  /** 通り道の床（passLabels）を調べる: 開口の中の線は問わない */
+  pass = false,
 ): HallJoinSpan<W>[] {
   const out: HallJoinSpan<W>[] = [];
   const STEP = 50;
@@ -67,7 +95,7 @@ export function hallJoinSpans<W extends JoinWall>(
     for (const op of gaps) {
       let run: { t0: number; t1: number; from: number; to: number } | null = null;
       const flush = () => {
-        if (run && run.t1 - run.t0 >= MIN_SPAN) out.push({ wall: w, ...run });
+        if (run && run.t1 - run.t0 >= (pass ? PASS_SPAN : MIN_SPAN)) out.push({ wall: w, ...run });
         run = null;
       };
       for (let t = op.t0; t + STEP <= op.t1 + 1e-6; t += STEP) {
@@ -76,7 +104,7 @@ export function hallJoinSpans<W extends JoinWall>(
         const lb = at(m, -off);
         const from = isNameless(la) && la ? la : isNameless(lb) && lb ? lb : 0;
         const to = from === la ? lb : la;
-        const ok = from && to && from !== to && isHall(to) && !drawn.some(([a, b]) => a < t + STEP - 5 && b > t + 5);
+        const ok = from && to && from !== to && isHall(to) && ((pass && op.kind === 'open') || !drawn.some(([a, b]) => a < t + STEP - 5 && b > t + 5));
         if (!ok) {
           flush();
           continue;

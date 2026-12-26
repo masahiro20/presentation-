@@ -259,7 +259,59 @@ export function crossOf(s: Shape): number {
 const LAUNDRY = /ランドリ|洗濯|脱衣|家事|ユーティリティ|洗面/;
 const NOT_WASHER_TEXT = /換気|熱交|給湯|室外|エコキュート|蓄電|分電|PS|点検|収納|棚|冷|TV|AC|エアコン/i;
 const WASHER_TEXT = /洗濯|乾燥|乾太|ドラム|^洗$|^W$|^洗$/;
-export function scoreWashers(room: Room, segs: ShapeSeg[], arcs: ShapeArc[], texts: { str: string; x: number; y: number }[]): Hit[] {
+/**
+ * ×印の四角（洗濯機置場）を、対角線 2 本だけから見つける。
+ * 破線・配線の記号・並べて描いた隣の四角・柱の線に輪郭がつながっていると、線のまとまりとしては拾えなかった（チケット 67）。
+ * 同じ中心で直交する、長さの同じ対角線（切れていても全長の 6 割以上が描かれている）で、囲む四角が 58〜86cm。切り替え: globalThis.__NO_CROSS_WASHER
+ */
+export function crossBoxes(ls: { a: Vec2; b: Vec2 }[]): { c: Vec2; w: number; h: number; on: number }[] {
+  if ((globalThis as { __NO_CROSS_WASHER?: boolean }).__NO_CROSS_WASHER) return [];
+  /** 同じ直線の上の線（k = 傾きの符号） */
+  const groups: { k: 1 | -1; ux: number; uy: number; o: number; spans: [number, number][] }[] = [];
+  const longFirst = ls.map((s) => ({ s, l: Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) })).filter((q) => q.l >= 40).sort((p, q) => q.l - p.l);
+  for (const { s, l } of longFirst) {
+    let [ux, uy] = [(s.b.x - s.a.x) / l, (s.b.y - s.a.y) / l];
+    if (Math.abs(ux) < 0.62 || Math.abs(uy) < 0.62) continue; // 45°±7°
+    if (ux < 0) [ux, uy] = [-ux, -uy];
+    const k = uy > 0 ? 1 : -1;
+    const g = groups.find((q) => q.k === k && [s.a, s.b].every((p) => Math.abs(-p.x * q.uy + p.y * q.ux - q.o) < 14));
+    const at = g ?? { k: k as 1 | -1, ux, uy, o: -s.a.x * uy + s.a.y * ux, spans: [] as [number, number][] };
+    if (!g) groups.push(at);
+    const t = [s.a, s.b].map((p) => p.x * at.ux + p.y * at.uy).sort((p, q) => p - q);
+    at.spans.push([t[0], t[1]]);
+  }
+  const lines = groups.flatMap((g) => {
+    // 190mm までの切れ目（破線・記号の下）はひと続き
+    const sp = g.spans.sort((p, q) => p[0] - q[0]);
+    const runs: { t0: number; t1: number; on: number }[] = [];
+    for (const [a, b] of sp) {
+      const r = runs[runs.length - 1];
+      if (r && a - r.t1 <= 190) {
+        r.on += Math.max(0, b - Math.max(a, r.t1));
+        r.t1 = Math.max(r.t1, b);
+      } else runs.push({ t0: a, t1: b, on: b - a });
+    }
+    return runs.filter((r) => r.t1 - r.t0 >= 800 && r.t1 - r.t0 <= 1240 && r.on >= (r.t1 - r.t0) * 0.6).map((r) => {
+      const p = (t: number) => ({ x: t * g.ux - g.o * g.uy, y: t * g.uy + g.o * g.ux });
+      return { k: g.k, a: p(r.t0), b: p(r.t1), on: r.on / (r.t1 - r.t0) };
+    });
+  });
+  const out: { c: Vec2; w: number; h: number; on: number }[] = [];
+  for (const p of lines)
+    for (const q of lines) {
+      if (p.k !== 1 || q.k !== -1) continue;
+      const box = (l: typeof p) => ({ x0: Math.min(l.a.x, l.b.x), x1: Math.max(l.a.x, l.b.x), y0: Math.min(l.a.y, l.b.y), y1: Math.max(l.a.y, l.b.y) });
+      const [m, n] = [box(p), box(q)];
+      if (Math.max(Math.abs(m.x0 - n.x0), Math.abs(m.x1 - n.x1), Math.abs(m.y0 - n.y0), Math.abs(m.y1 - n.y1)) > 45) continue;
+      const w = m.x1 - m.x0;
+      const h = m.y1 - m.y0;
+      if (Math.min(w, h) < 580 || Math.max(w, h) > 860) continue;
+      out.push({ c: { x: (m.x0 + m.x1) / 2, y: (m.y0 + m.y1) / 2 }, w, h, on: Math.min(p.on, q.on) });
+    }
+  return out;
+}
+
+export function scoreWashers(room: Room, segs: ShapeSeg[], arcs: ShapeArc[], texts: { str: string; x: number; y: number }[], besideBath = false): Hit[] {
   const nm = nameOf(room);
   const prior = LAUNDRY.test(nm) || room.type === 'washroom' ? 2 : -1;
   const out: Hit[] = [];
@@ -294,6 +346,21 @@ export function scoreWashers(room: Room, segs: ShapeSeg[], arcs: ShapeArc[], tex
         out.push({ kind: 'washer', score, shape: score - prior, at: f.back({ x: e.x + back.x * Math.max(0, gap - 65), y: e.y + back.y * Math.max(0, gap - 65) }), inward: vec(f, { x: -back.x, y: -back.y }), c: q, along: back.x ? h : w, depth: back.x ? w : h, why: `L${Math.round(L)} S${Math.round(S)} gap${Math.round(gap)} ×${cr.toFixed(2)} ring${s.ring.toFixed(2)} curve${s.curve.toFixed(2)} 字${good ? '+' : bad ? '-' : '0'}` });
       }
     }
+    // 対角線 2 本だけから見つけた×印の四角（洗濯の部屋の壁ぎわだけ。居室の天井の点検口・吹抜の印と紛れるので）
+    if (prior > 0 || besideBath)
+      for (const b of crossBoxes(ls)) {
+        const q = f.back(b.c);
+        const words = texts.filter((t) => Math.abs(t.x - q.x) < b.w / 2 && Math.abs(t.y - q.y) < b.h / 2).map((t) => t.str.normalize('NFKC'));
+        const good = words.some((t) => WASHER_TEXT.test(t));
+        if (!good && words.some((t) => NOT_WASHER_TEXT.test(t))) continue;
+        for (const back of DIRS) {
+          const e = { x: b.c.x + (back.x * b.w) / 2, y: b.c.y + (back.y * b.h) / 2 };
+          const gap = rayToEdge(poly, e, back);
+          if (gap > 220) continue;
+          const score = 7 + (good ? 2 : 0) - gap / 1000;
+          out.push({ kind: 'washer', score, shape: score - prior, at: f.back({ x: e.x + back.x * Math.max(0, gap - 65), y: e.y + back.y * Math.max(0, gap - 65) }), inward: vec(f, { x: -back.x, y: -back.y }), c: q, along: back.x ? b.h : b.w, depth: back.x ? b.w : b.h, why: `対角線 ${Math.round(b.w)}×${Math.round(b.h)} 描かれた割合${b.on.toFixed(2)} gap${Math.round(gap)}` });
+        }
+      }
   }
   return out.sort((p, q) => q.score - p.score);
 }

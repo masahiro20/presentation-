@@ -60,6 +60,20 @@ export function dropStrayNameParts(rooms: Room[], texts: RoomText[]): void {
 }
 
 /**
+ * 部屋の中にある階段（LDK の中の階段など）の「階段」の字が、部屋の名前の後ろに付いたもの（「LDK・階段」）を外す。
+ * 階段そのものは別に読めているときだけ。切り替え: globalThis.__NO_STAIR_NAME_PART
+ */
+export function dropStairNamePart(rooms: Room[], stairs: { minX: number; minY: number; maxX: number; maxY: number }[]): void {
+  if ((globalThis as { __NO_STAIR_NAME_PART?: boolean }).__NO_STAIR_NAME_PART) return;
+  for (const r of rooms) {
+    const parts = r.name.split('・');
+    const keep = parts.filter((nm, i) => i === 0 || !/^階段$/.test(normalizeText(nm)));
+    if (r.type === 'stairs' || keep.length === parts.length) continue;
+    if (stairs.some((st) => pointInPolygon({ x: (st.minX + st.maxX) / 2, y: (st.minY + st.maxY) / 2 }, r.polygon))) r.name = keep.join('・');
+  }
+}
+
+/**
  * 名前を推定で付けた区画（図面の文字が割り当たらなかった区画）が、読み取った階段の範囲の中にすっぽり入っていれば、階段の吹抜にする（決まり 5）。
  * 折り返し階段の、下の階から昇ってくる列の上（図面は「吹抜」。入れ子の四角の線で囲まれている）が名前の無い区画になり、
  * キッチンの隣なので「パントリー」と推定していた（階段の吹抜に床が張られていた）。切り替え: globalThis.__NO_STAIR_WELL_VOID

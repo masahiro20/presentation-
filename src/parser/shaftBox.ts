@@ -22,6 +22,8 @@ const MAX_M2 = 1.6;
 const COVER = 0.85;
 /** 下地と仕上げの線のように重なる 2 本目の線までの間（mm） */
 const LAYER = 100;
+/** 重なった線ぜんぶの厚み（mm）。これより先は、隣の棚板などの別の線 */
+const LAYERS = 130;
 
 interface Ln {
   o: number;
@@ -58,8 +60,12 @@ export function shaftBox(p: Vec2, segs: { a: Vec2; b: Vec2; dashed?: boolean }[]
   /** p から 4 方向に、近い順の辺の候補（線・壁の面） */
   const sides = (lines: Ln[], vertical: boolean, sgn: 1 | -1): number[] => {
     const c = vertical ? p.x : p.y;
+    // 囲みの辺は、字の真横（真上・真下）を通る。図面のほかの所の線まで候補に入れると、近い順の 10 本がそれで埋まり、本当の辺が落ちていた。
+    // 切り替え: globalThis.__NO_SHAFT_BESIDE
+    const at = vertical ? p.y : p.x;
+    const beside = (l: Ln) => (globalThis as { __NO_SHAFT_BESIDE?: boolean }).__NO_SHAFT_BESIDE || (l.t0 <= at + 60 && l.t1 >= at - 60);
     const out = new Set<number>();
-    for (const l of lines) if ((l.o - c) * sgn > 40 && (l.o - c) * sgn < MAX_W) out.add(Math.round(l.o));
+    for (const l of lines) if (beside(l) && (l.o - c) * sgn > 40 && (l.o - c) * sgn < MAX_W) out.add(Math.round(l.o));
     for (let k = 40; k < MAX_W; k += 10)
       if (isWall(vertical ? { x: c + sgn * k, y: p.y } : { x: p.x, y: c + sgn * k })) {
         out.add(Math.round(c + sgn * k));
@@ -83,7 +89,7 @@ export function shaftBox(p: Vec2, segs: { a: Vec2; b: Vec2; dashed?: boolean }[]
   // 囲みの線が 2 重・3 重（下地・仕上げ）なら、外側の線まで
   const grow = (list: number[], from: number, ok: (o: number) => boolean): number => {
     let o = from;
-    for (const q of list) if (Math.abs(q - o) <= LAYER && ok(q)) o = q;
+    for (const q of list) if (Math.abs(q - o) <= LAYER && Math.abs(q - from) <= LAYERS && ok(q)) o = q;
     return o;
   };
   const b = best;

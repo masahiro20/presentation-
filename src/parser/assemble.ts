@@ -66,7 +66,7 @@ import { fitSashSpans } from './sashSpans';
 import { chanSentence, coversRect, cornerInLdk, dropDescriptors, fallbackName, hasOwnArea, nameHead, splitNameArea } from './roomNames';
 import { guessNamelessEntry } from './namelessEntry';
 import { hallMouths, inMouth } from './hallMouths';
-import { storageNook } from './storageNooks';
+import { storageNook, walkThroughStores } from './storageNooks';
 import { splitAtFrame, withoutChainLines } from './entranceFrame';
 import { courtIsIndoor } from './courtCheck';
 import { shareInside, voidRoomIndex } from './voidRoom';
@@ -84,6 +84,8 @@ import { findPostGlass } from './postGlass';
 import { openGarageFronts } from './openGarage';
 import { detectSymbols, dashedOutlines, dashedCarSymbols, symbolsToItems, detectNotes } from './symbols';
 import { findLoops, memoHintKind, readContextItems } from './context';
+import { foldsOnWalls } from './foldOnWall';
+import { readRingBasins } from './ringBasins';
 import { readBasins, readDetailToilets, readWasherWords } from './basinSymbols';
 import { readTiltedStairs } from './tiltedStairs';
 import { freeSwingDoors, panelRunSliding } from './doorWidths';
@@ -93,7 +95,7 @@ import { stairSideRails } from './stairBands';
 import { readUKitchens } from './uKitchens';
 import { readLineSofas } from './lineSofas';
 import { readKitchenIslands } from './kitchenIslands';
-import { cornerMouth, dropLeg, endCorner, joinUpperCorner, noteLeg, straightenNarrow, wasNarrowed, withoutLeg, yieldLeg, type EndCorner } from './stairCorners';
+import { cornerMouth, dropLeg, endCorner, joinLowerCorner, joinUpperCorner, noteLeg, straightenNarrow, wasNarrowed, withoutLeg, yieldLeg, type EndCorner } from './stairCorners';
 import { finishByNumbers, mergeNumberedStairs, readNumberedStairs, stepNumberShift } from './stepNumbers';
 import { bendByUpperMouth, joinStraightRuns } from './straightRun';
 import { readFixtures } from './fixtureRead';
@@ -1321,6 +1323,12 @@ function splitMergedRegions(grid: Grid, plan: PlanData, marks: readonly PassMark
   return changed;
 }
 
+/** 壁の両端（腰壁・手すり壁は除く） */
+function wallEndsOf(walls: WWall[]): WallEnd[] {
+  const at = (w: WWall, t: number): Vec2 => ({ x: w.u.x * t + w.n.x * w.o, y: w.u.y * t + w.n.y * w.o });
+  return walls.filter((w) => w.topMm == null).flatMap((w) => [{ p: at(w, w.t1), dir: w.u, d: w.d }, { p: at(w, w.t0), dir: { x: -w.u.x, y: -w.u.y }, d: w.d }]);
+}
+
 /** 広さ（帖数・㎡）の書かれた、屋内の部屋。広さの字は、いちばん近い室名のもの */
 function labeledRooms(plan: PlanData): LabeledRoom[] {
   const names = plan.texts
@@ -2475,6 +2483,14 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   // 1つの区画に別々の部屋の室名が入っている場合は、戸・間仕切りの線で分け直す
   {
     const doors: { a: Vec2; b: Vec2 }[] = [];
+    // 通り抜けの収納は、先に両側の口でふさぐ（storageNooks.ts）
+    if (!plan.scan && !plan.loose) {
+      const stores = walkThroughStores(grid, grid.labelComponents().labels, plan.texts.flatMap((t) => { const nm = cleanRoomName(t.str); const ty = nm ? classifyRoomName(nm) : null; return ty ? [{ x: t.x, y: t.y, type: ty }] : []; }), wallEndsOf(walls));
+      for (const nook of stores) {
+        for (const c of nook.block) grid.data[c] = WALL;
+        (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F 通り抜けの収納を両側の口で分けた（口 ${nook.mouths.join('・')}mm・${((nook.cells.length * res * res) / 1e6).toFixed(1)}㎡）`);
+      }
+    }
     splitMergedRegions(grid, plan, usesMarks ? passMarks : [], doors);
     // 印で分けた所には戸を付ける（印は人が通る建具に付く）
     doors.forEach(({ a, b }, i) => {
@@ -3152,11 +3168,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   };
   // 図面の帖数よりずっと広く読んだ区画は、帖数に合う「壁の続きの線」で分ける（袖壁の間が口のパントリー・廊下の突き当たりの FC。tatamiSplit.ts）
   if (!plan.scan && !plan.loose) {
-    const ends: WallEnd[] = [];
-    for (const wl of walls) {
-      if (wl.topMm != null) continue;
-      ends.push({ p: wallPoint(wl, wl.t1), dir: wl.u, d: wl.d }, { p: wallPoint(wl, wl.t0), dir: { x: -wl.u.x, y: -wl.u.y }, d: wl.d });
-    }
+    const ends = wallEndsOf(walls);
     // 戸の無い収納が、隣のホール・LDK とひと続きになっている所を、袖壁の間の口で分ける（storageNooks.ts）
     for (let l = 1, n = 0; l < sizes.length && n < 12; l++) {
       const a = acc.get(l);
@@ -4540,6 +4552,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   }
 
   // 戸の記号の形（くの字 = 折れ戸、向かい合う円弧 = 両開き・親子）から板の形を読む（parser/doorLeaves.ts）
+  // 壁の切れ目として読めていない折れ戸は、先に間口を足しておく（parser/foldOnWall.ts）
+  if (!plan.scan && !plan.loose && foldsOnWalls(outWalls, openings, plan.segs)) (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F 壁の前の折れ戸に間口を足した`);
   applyDoorLeaves({ walls: outWalls, openings, segs: plan.segs, arcs: plan.arcs, outdoorAt: (p) => OUTDOOR_TYPES.includes(roomAt(p)?.type ?? 'other') });
   // 開き戸の円弧がある窓・引戸・開口は開き戸（parser/swingArcs.ts）、窓の幅はサッシの線の束まで（parser/sashSpans.ts）
   swingByArc(outWalls, openings, plan.arcs);
@@ -5681,6 +5695,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       if (!noFlight && st.goesUp && (st.kind === 'u' || st.kind === 'straight')) absorbFirstFlight(st);
       // 階段の範囲にいちばん多く入っている区画（中心は折り返しの中壁の上のことがある）
       const count = new Map<number, number>();
+      const inRect = new Map<number, number>();
       {
         const [x0, y0] = grid.cellOf({ x: st.minX, y: st.minY });
         const [x1, y1] = grid.cellOf({ x: st.maxX, y: st.maxY });
@@ -5689,6 +5704,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         for (let y = Math.max(0, y0); y <= Math.min(grid.h - 1, y1); y += 2)
           for (let x = Math.max(0, x0); x <= Math.min(grid.w - 1, x1); x += 2) {
             const l = labels[y * grid.w + x];
+            if (l) inRect.set(l, (inRect.get(l) ?? 0) + 1);
             if (l && legs) {
               const c = grid.centerOf(x, y);
               if (!legs.some((q) => c.x >= q.minX && c.x <= q.maxX && c.y >= q.minY && c.y <= q.maxY)) continue;
@@ -5706,7 +5722,10 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       // 吹抜のままだと、階段を上がった先が床の無い区画になる（事例08 2 階: 「2 階へ階段でつながっていません」。面積表は階段を床面積に入れている）。
       // ×印のある吹抜（本物の吹抜）と、階段より広い吹抜（階段が吹抜の縁に沿って上がる）はそのまま
       if (rm.type === 'void' && level > 1 && !noFlight && !courtLabels.has(l)) {
-        const inBoxCells = (count.get(l) ?? 0) * 4;
+        // 脚の短いかね折れは外接四角で比べる（曲がった残りの 1/4 が 75cm より細ければ、吹抜の床の穴ではなく階段の脇のすき間）
+        const rest = st.kind === 'l' && !(globalThis as { __NO_LOWER_CORNER?: boolean }).__NO_LOWER_CORNER ? openQuarterOf(st, stairFootprint(st), 0) : null;
+        const slim = !!rest && Math.min(rest.maxX - rest.minX, rest.maxY - rest.minY) < 750;
+        const inBoxCells = ((slim ? inRect : count).get(l) ?? 0) * 4;
         const rb = bboxOf(rm.polygon);
         const crossed = voidRects.some((vr) => !vr.byText && Math.min(vr.maxX, rb.maxX) - Math.max(vr.minX, rb.minX) > (rb.maxX - rb.minX) * 0.5 && Math.min(vr.maxY, rb.maxY) - Math.max(vr.minY, rb.minY) > (rb.maxY - rb.minY) * 0.5);
         if (!crossed && inBoxCells >= (sizes[l] ?? 0) * 0.7 && inBoxCells >= ((st.maxX - st.minX) * (st.maxY - st.minY) * 0.5) / (res * res)) {
@@ -6236,7 +6255,10 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     const ww = readWasherWords(ctx.candidates, plan.texts, dt.items, level);
     const bs = readBasins(segsU, rooms, ctx.candidates, symbolsOut.filter((s) => s.kind === 'toilet').map((s) => ({ x: s.x, y: s.y })), chairSyms, ww.items, level);
     mergedItems = bs.items;
-    if (g.__ctxTrace) g.__ctxTrace.push(...dt.trace, ...ww.trace, ...bs.trace);
+    // 二重の輪の丸い手洗い（parser/ringBasins.ts）
+    const rb = readRingBasins(segsU, plan.arcs, plan.texts, rooms, mergedItems, level);
+    mergedItems = [...mergedItems, ...rb.items];
+    if (g.__ctxTrace) g.__ctxTrace.push(...dt.trace, ...ww.trace, ...bs.trace, ...rb.trace);
   }
   // 椅子の前の、まだ読めていない台（浅いカウンター・小さな机・3 辺＋壁で描いた台）。parser/chairDesks.ts
   if (ctx) {
@@ -7523,6 +7545,7 @@ export function reconcileStairs(
   bendByUpperMouth(floors, warnings);
   finishByNumbers(floors, warnings);
   joinUpperCorner(floors, warnings);
+  joinLowerCorner(floors, warnings);
   exitByUpperFloor(floors, (st) => unsureMouths.has(st));
   if (!(globalThis as { __NO_CORNER_STAIR_JOIN?: boolean }).__NO_CORNER_STAIR_JOIN) joinCornerStairs(floors, warnings);
   if (!(globalThis as { __NO_UTURN_RECONCILE?: boolean }).__NO_UTURN_RECONCILE) {

@@ -11,7 +11,7 @@
  *
  * 切り替え: globalThis.__NO_STORAGE_NOOK
  */
-import type { Vec2 } from '../core/types';
+import type { RoomType, Vec2 } from '../core/types';
 import type { TatamiSplitGrid, WallEnd } from './tatamiSplit';
 
 const MIN_MOUTH = 400;
@@ -26,13 +26,16 @@ export interface StorageNook {
   cells: number[];
   /** ふさいだ口の長さ（mm） */
   mouths: number[];
+  /** ふさいだ口の升 */
+  block: number[];
 }
 
 /**
  * @param at 収納の室名の位置
  * @param others 同じ区画の、収納でない室名・帖数の文字の位置（1 つ以上）
+ * @param facing 口が 2 か所のとき、向かい合う口（同じ向き）だけを見る（通り抜けの収納。角の廊下まで囲まないように）
  */
-export function storageNook(grid: TatamiSplitGrid, labels: ArrayLike<number>, label: number, at: Vec2, others: Vec2[], ends: WallEnd[]): StorageNook | null {
+export function storageNook(grid: TatamiSplitGrid, labels: ArrayLike<number>, label: number, at: Vec2, others: Vec2[], ends: WallEnd[], facing = false): StorageNook | null {
   if ((globalThis as { __NO_STORAGE_NOOK?: boolean }).__NO_STORAGE_NOOK || !others.length) return null;
   const { w, h, res } = grid;
   const idx = (p: Vec2): number => {
@@ -45,7 +48,7 @@ export function storageNook(grid: TatamiSplitGrid, labels: ArrayLike<number>, la
   if (banned.has(start)) return null;
   const maxCells = (MAX_M2 * 1e6) / (res * res);
   // 口の候補: 壁の端から、次の壁まで
-  const rays: { cells: number[]; len: number }[] = [];
+  const rays: { cells: number[]; len: number; h: boolean }[] = [];
   const seen = new Set<string>();
   for (const e of ends) {
     if (Math.abs(e.dir.x) > 0.02 && Math.abs(e.dir.y) > 0.02) continue;
@@ -64,7 +67,7 @@ export function storageNook(grid: TatamiSplitGrid, labels: ArrayLike<number>, la
     const key = `${Math.min(...cells)}-${Math.max(...cells)}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    rays.push({ cells: thick, len: s - s0 });
+    rays.push({ cells: thick, len: s - s0, h: side === w });
   }
   if (!rays.length || rays.length > 80) return null;
   const close = (use: { cells: number[]; len: number }[]): StorageNook | null => {
@@ -94,7 +97,7 @@ export function storageNook(grid: TatamiSplitGrid, labels: ArrayLike<number>, la
     }
     const open = use.reduce((s, r) => s + r.len, 0);
     if (hit.some((x) => !x) || (got.size * res * res) / 1e6 < MIN_M2 || open > (open + edge * res) * MAX_OPEN) return null;
-    return { cells: [...got], mouths: use.map((r) => Math.round(r.len)) };
+    return { cells: [...got], mouths: use.map((r) => Math.round(r.len)), block: [...block].filter((c) => labels[c] === label) };
   };
   let best: StorageNook | null = null;
   const total = (n: StorageNook) => n.mouths.reduce((s, m) => s + m, 0);
@@ -104,6 +107,30 @@ export function storageNook(grid: TatamiSplitGrid, labels: ArrayLike<number>, la
   };
   for (const r of rays) take(close([r]));
   if (best) return best;
-  for (let i = 0; i < rays.length; i++) for (let j = i + 1; j < rays.length; j++) if (rays[i].len + rays[j].len <= 2 * 1400) take(close([rays[i], rays[j]]));
+  for (let i = 0; i < rays.length; i++) for (let j = i + 1; j < rays.length; j++) if (rays[i].len + rays[j].len <= 2 * 1400 && !(facing && rays[i].h !== rays[j].h)) take(close([rays[i], rays[j]]));
   return best;
+}
+
+/**
+ * 通り抜けの収納（両側に口のあるファミリークローゼット・ウォークスルー）を、室名どうしの 1 本の線（splitMergedRegions）で分ける前に、
+ * 両側の口でふさぐ。1 本の線では収納だけを囲めないので、収納の外の廊下まで「収納」になっていた。
+ * 返すのは、壁とみなす升（口の 2 か所）。切り替え: globalThis.__NO_WALK_THROUGH_STORE
+ */
+export function walkThroughStores(grid: TatamiSplitGrid, labels: ArrayLike<number>, names: { x: number; y: number; type: RoomType }[], ends: WallEnd[]): StorageNook[] {
+  if ((globalThis as { __NO_WALK_THROUGH_STORE?: boolean }).__NO_WALK_THROUGH_STORE) return [];
+  const at = (p: Vec2): number => {
+    const [x, y] = grid.cellOf(p);
+    return x < 0 || y < 0 || x >= grid.w || y >= grid.h ? 0 : labels[y * grid.w + x];
+  };
+  const store = (t: RoomType) => t === 'closet' || t === 'storage';
+  const out: StorageNook[] = [];
+  for (const n of names) {
+    const l = at(n);
+    if (!l || !store(n.type)) continue;
+    const rest = names.filter((q) => q !== n && at(q) === l);
+    if (!rest.some((q) => !store(q.type)) || rest.some((q) => q.type === 'stairs')) continue;
+    const nook = storageNook(grid, labels, l, n, rest, ends, true);
+    if (nook && nook.mouths.length === 2) out.push(nook);
+  }
+  return out;
 }

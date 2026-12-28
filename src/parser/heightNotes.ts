@@ -9,7 +9,7 @@
  *
  * globalThis.__NO_HEIGHT_NOTES = true で読まない（元の動き）。
  */
-import { OUTDOOR_TYPES, type Floor, type HeightNote, type Opening, type Room, type RoomType, type Stair, type Vec2, type Wall } from '../core/types';
+import { floorOffsetByName, OUTDOOR_TYPES, type Floor, type HeightNote, type Opening, type Room, type RoomType, type Stair, type Vec2, type Wall } from '../core/types';
 import { pointInPolygon } from '../core/geometry';
 
 export interface NoteText {
@@ -34,7 +34,9 @@ const LIVING: readonly RoomType[] = ['ldk', 'living', 'dining', 'kitchen', 'bedr
 export type LevelMark = { value: number; strength: 'fl' | 'word' | 'bare'; signed: boolean };
 /** 床の高さの文字か。GL からの高さ・寸法・窓の記号は null */
 export function parseLevelMark(str: string): LevelMark | null {
-  const s = normNote(str).replace(/\s+/g, '');
+  let s = normNote(str).replace(/\s+/g, '');
+  // 「<FL-150>」「(FL+406.6)」: かっこで囲んだ書き方（室名・CH の下に添える）
+  if (!(globalThis as { __NO_FL_BRACKET?: boolean }).__NO_FL_BRACKET) s = s.replace(/^[(<〈【[](FL[±+-]\d{1,4})(\.\d+)?[)>〉】\]]$/i, (_, v: string, d?: string) => (d && Number(d) >= 0.5 ? v.replace(/\d+$/, (n) => String(Number(n) + 1)) : v));
   if (/GL|KBM|BM/i.test(s)) return null;
   let m = /^(?:[1-4]階?)?(?:床)?FL?(?:=)?([±+-])(\d{1,4})(?:mm)?$/i.exec(s);
   if (m && /FL/i.test(s)) return { value: m[1] === '±' ? 0 : (m[1] === '-' ? -1 : 1) * Number(m[2]), strength: 'fl', signed: true };
@@ -183,7 +185,9 @@ export function readFloorHeightNotes(f: { rooms: Room[]; walls: Wall[]; openings
     const base = { text: xs.map((x) => normNote(x.t.str)).join('・'), x: xs[0].t.x, y: xs[0].t.y, rooms: [at(r)] };
     if (!inRange) continue;
     stepped.add(r);
-    if (same && strong && indoor(r) && r.type !== 'stairs') {
+    // 同じ部屋に ±0 もある（段の上と下で書き分けた 1 室。LDK の中の小上がり）: どこからが段かは文字だけでは決まらない
+    const mixed = !(globalThis as { __NO_FL_BRACKET?: boolean }).__NO_FL_BRACKET && marks.some((x) => x.r === r && x.m.value === 0 && x.m.strength === 'fl') && Math.sign(floorOffsetByName(r.name) ?? 0) !== Math.sign(v);
+    if (same && strong && !mixed && indoor(r) && r.type !== 'stairs') {
       r.floorOffset = v;
       out.push({ ...base, kind: 'level', state: 'applied', value: v });
     } else if (indoor(r) && r.type !== 'stairs') out.push({ ...base, kind: 'level', state: 'ask', ...(same ? { value: v } : {}) });

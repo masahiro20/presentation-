@@ -333,6 +333,20 @@ export interface StairLook {
   frame?: StairFrame;
 }
 
+/** 天井の凹み（mm。図面座標の四角）。天井の面から depth だけ上がる */
+export interface CeilingRecess {
+  id: string;
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  depth: number;
+  /** 図面に間接照明と書いてある */
+  light?: boolean;
+  /** 図面の文字 */
+  text?: string;
+}
+
 export interface Floor {
   level: number; // 1 = 1階
   /** 地盤面(GL)からの床高さ (mm) */
@@ -357,6 +371,8 @@ export interface Floor {
   notes?: { text: string; x: number; y: number; roomId?: string }[];
   /** 図面の高さの書き込み（CH・FL±・階高・段差など。parser/heightNotes.ts）。3D に入れたものと、図面だけでは決まらず確かめてもらうもの */
   heightNotes?: HeightNote[];
+  /** 図面に破線と文字で描かれた天井の凹み（カーテンBOX・折上げ天井。parser/ceilingMarks.ts） */
+  ceilingRecesses?: CeilingRecess[];
   /**
    * 柱（修正画面で置いた柱）。その階の床から上の階の床（最上階は軒）まで立つ。
    * 2 階の張り出し（オーバーハング）の足元の柱は 1 階に置く。通し柱は 1 階に置き、2 階の上まで通る
@@ -798,9 +814,13 @@ export interface FurnitureItem {
   stoveOff?: number;
   /** 造作家具の形（kind が builtin のとき） */
   variant?: BuiltinVariant;
+  /** 棚板の段数（可動棚・飾り棚。図面の「可動棚5段」）。省略時は形ごとの既定 */
+  tiers?: number;
+  /** ハンガーパイプの有無。枕棚（hanger）で false = 棚板だけ、可動棚（shelves）で true = 棚の下にパイプ（図面の「可動棚+HP」） */
+  pipe?: boolean;
   /** カウンター（造作）に並べる椅子の数。図面で、椅子が壁に向かって 1 列に並んでいたときに入る（スタディカウンター・カウンター席） */
   seats?: number;
-  /** 高さ (m)（造作家具。省略時は形ごとの既定・天井まで）。植物（plant）では、2 以上で地植えの室内の木（株立ち）になる */
+  /** 高さ (m)（造作家具。省略時は形ごとの既定・天井まで。枕棚では棚板の高さ = 図面の「枕棚H1800」）。植物（plant）では、2 以上で地植えの室内の木（株立ち）になる */
   h?: number;
   /** コンロの位置（部屋側からキッチンを見て左／右。既定: 右） */
   stoveSide?: 'left' | 'right';

@@ -37,6 +37,14 @@ export interface Hit {
   shape?: number;
   /** 洗面: 台の線が無くても、壁に付いた 1 台の洗面化粧台と言える形か */
   unit?: boolean;
+  /** 洗面: 中の小さな形（水栓・排水口）の数、ひと回り小さい槽があるか */
+  small?: number;
+  nest?: boolean;
+  /** 線の丸み・輪のとじ具合（fixtureShapes の Shape） */
+  curve?: number;
+  ring?: number;
+  /** 洗濯機: ×印の線があるか */
+  cross?: boolean;
 }
 /** 範囲の中なら 1、外れるほど下がる（lo−slack・hi＋slack で 0） */
 const band = (v: number, lo: number, hi: number, slack: number) => (v < lo ? Math.max(0, 1 - (lo - v) / slack) : v > hi ? Math.max(0, 1 - (v - hi) / slack) : 1);
@@ -141,7 +149,7 @@ export function scoreBaths(room: Room, segs: ShapeSeg[], arcs: ShapeArc[], trace
         const f5 = s.ring >= 0.9 ? 1 : s.ring >= 0.75 ? 0.5 : -1;
         const f6 = s.curve > 0.04 ? 1 : -1;
         const score = prior + f1 + f2 + f3 + f4 + f5 + f6 + (S / 1000) * 0.5 - gap / 4000;
-        out.push({ kind: 'bath', score, at: f.back({ x: e.x + back.x * Math.max(0, gap - 60), y: e.y + back.y * Math.max(0, gap - 60) }), inward: vec(f, { x: -back.x, y: -back.y }), c: f.back(c), along: L, depth: S, why: `L${Math.round(L)} S${Math.round(S)} gap${Math.round(gap)} ring${s.ring.toFixed(2)} curve${s.curve.toFixed(2)}` });
+        out.push({ kind: 'bath', score, curve: s.curve, ring: s.ring, at: f.back({ x: e.x + back.x * Math.max(0, gap - 60), y: e.y + back.y * Math.max(0, gap - 60) }), inward: vec(f, { x: -back.x, y: -back.y }), c: f.back(c), along: L, depth: S, why: `L${Math.round(L)} S${Math.round(S)} gap${Math.round(gap)} ring${s.ring.toFixed(2)} curve${s.curve.toFixed(2)}` });
       }
     }
   }
@@ -210,7 +218,7 @@ export function scoreBasins(room: Room, segs: ShapeSeg[], arcs: ShapeArc[]): Hit
         const mid = (lo + hi) / 2;
         const dirA = horiz ? back.x : -back.y; // along = (inward.y, −inward.x)
         const top: [number, number] | undefined = line ? (dirA > 0 ? [line.a - mid, line.b - mid] : [mid - line.b, mid - line.a]) : undefined;
-        out.push({ kind: 'washstand', score, shape: score - prior, unit: W >= 600 && small >= 3 && gap <= 120 && s.ring >= 0.95 && s.curve > 0.08, top, firm: g3 >= 1 || g4 > 0 || g5 > 0, at: f.back({ x: e.x + back.x * Math.max(0, gap - 65), y: e.y + back.y * Math.max(0, gap - 65) }), inward: vec(f, { x: -back.x, y: -back.y }), c: f.back(c), along: W, depth: D, why: `W${Math.round(W)} D${Math.round(D)} gap${Math.round(gap)} 台${cnt ? Math.round(depth) + 'x' + Math.round(run) : '-'} 小${small} 入${nest ? 1 : 0} x${cross} ring${s.ring.toFixed(2)} curve${s.curve.toFixed(2)}` });
+        out.push({ kind: 'washstand', score, shape: score - prior, small, nest, curve: s.curve, ring: s.ring, unit: W >= 600 && small >= 3 && gap <= 120 && s.ring >= 0.95 && s.curve > 0.08, top, firm: g3 >= 1 || g4 > 0 || g5 > 0, at: f.back({ x: e.x + back.x * Math.max(0, gap - 65), y: e.y + back.y * Math.max(0, gap - 65) }), inward: vec(f, { x: -back.x, y: -back.y }), c: f.back(c), along: W, depth: D, why: `W${Math.round(W)} D${Math.round(D)} gap${Math.round(gap)} 台${cnt ? Math.round(depth) + 'x' + Math.round(run) : '-'} 小${small} 入${nest ? 1 : 0} x${cross} ring${s.ring.toFixed(2)} curve${s.curve.toFixed(2)}` });
       }
     }
   }
@@ -264,11 +272,12 @@ const WASHER_TEXT = /洗濯|乾燥|乾太|ドラム|^洗$|^W$|^洗$/;
  * 破線・配線の記号・並べて描いた隣の四角・柱の線に輪郭がつながっていると、線のまとまりとしては拾えなかった（チケット 67）。
  * 同じ中心で直交する、長さの同じ対角線（切れていても全長の 6 割以上が描かれている）で、囲む四角が 58〜86cm。切り替え: globalThis.__NO_CROSS_WASHER
  */
-export function crossBoxes(ls: { a: Vec2; b: Vec2 }[]): { c: Vec2; w: number; h: number; on: number }[] {
+export function crossBoxes(ls: { a: Vec2; b: Vec2 }[], words: Vec2[] = []): { c: Vec2; w: number; h: number; on: number }[] {
   if ((globalThis as { __NO_CROSS_WASHER?: boolean }).__NO_CROSS_WASHER) return [];
+  const dashOk = !(globalThis as { __NO_CROSS_DASH?: boolean }).__NO_CROSS_DASH;
   /** 同じ直線の上の線（k = 傾きの符号） */
   const groups: { k: 1 | -1; ux: number; uy: number; o: number; spans: [number, number][] }[] = [];
-  const longFirst = ls.map((s) => ({ s, l: Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) })).filter((q) => q.l >= 40).sort((p, q) => q.l - p.l);
+  const longFirst = ls.map((s) => ({ s, l: Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) })).filter((q) => q.l >= (dashOk ? 24 : 40)).sort((p, q) => q.l - p.l);
   for (const { s, l } of longFirst) {
     let [ux, uy] = [(s.b.x - s.a.x) / l, (s.b.y - s.a.y) / l];
     if (Math.abs(ux) < 0.62 || Math.abs(uy) < 0.62) continue; // 45°±7°
@@ -283,15 +292,23 @@ export function crossBoxes(ls: { a: Vec2; b: Vec2 }[]): { c: Vec2; w: number; h:
   const lines = groups.flatMap((g) => {
     // 190mm までの切れ目（破線・記号の下）はひと続き
     const sp = g.spans.sort((p, q) => p[0] - q[0]);
-    const runs: { t0: number; t1: number; on: number }[] = [];
+    const runs: { t0: number; t1: number; on: number; n: number; max: number; hidden: number }[] = [];
+    /** 「洗」などの字で消えた切れ目（字の中心が、切れ目の真ん中のそば） */
+    const under = (a: number, b: number) => dashOk && b - a <= 480 && words.some((w) => Math.hypot(w.x - (((a + b) / 2) * g.ux - g.o * g.uy), w.y - (((a + b) / 2) * g.uy + g.o * g.ux)) < 160);
     for (const [a, b] of sp) {
       const r = runs[runs.length - 1];
-      if (r && a - r.t1 <= 190) {
+      const hid = r && a - r.t1 > 190 && under(r.t1, a);
+      if (r && (a - r.t1 <= 190 || hid)) {
         r.on += Math.max(0, b - Math.max(a, r.t1));
+        if (hid) r.hidden += a - r.t1;
         r.t1 = Math.max(r.t1, b);
-      } else runs.push({ t0: a, t1: b, on: b - a });
+        r.n++;
+        r.max = Math.max(r.max, b - a);
+      } else runs.push({ t0: a, t1: b, on: b - a, n: 1, max: b - a, hidden: 0 });
     }
-    return runs.filter((r) => r.t1 - r.t0 >= 800 && r.t1 - r.t0 <= 1240 && r.on >= (r.t1 - r.t0) * 0.6).map((r) => {
+    // 破線（短い線が 5 本以上）は、線と切れ目が半々のことがある
+    const need = (r: (typeof runs)[number]) => (r.t1 - r.t0 - r.hidden) * (dashOk && r.n >= 5 && r.max <= 130 ? 0.42 : 0.6);
+    return runs.filter((r) => r.t1 - r.t0 >= 800 && r.t1 - r.t0 <= 1240 && r.on >= need(r)).map((r) => {
       const p = (t: number) => ({ x: t * g.ux - g.o * g.uy, y: t * g.uy + g.o * g.ux });
       return { k: g.k, a: p(r.t0), b: p(r.t1), on: r.on / (r.t1 - r.t0) };
     });
@@ -343,12 +360,12 @@ export function scoreWashers(room: Room, segs: ShapeSeg[], arcs: ShapeArc[], tex
         const g5 = good ? 2 : bad ? -4 : 0;
         const g6 = cr <= 0.45 && s.curve > 0.03 && s.curve < 0.3 ? 0.8 : 0;
         const score = prior + g1 + g2 + g3 + g4 + g5 + g6;
-        out.push({ kind: 'washer', score, shape: score - prior, at: f.back({ x: e.x + back.x * Math.max(0, gap - 65), y: e.y + back.y * Math.max(0, gap - 65) }), inward: vec(f, { x: -back.x, y: -back.y }), c: q, along: back.x ? h : w, depth: back.x ? w : h, why: `L${Math.round(L)} S${Math.round(S)} gap${Math.round(gap)} ×${cr.toFixed(2)} ring${s.ring.toFixed(2)} curve${s.curve.toFixed(2)} 字${good ? '+' : bad ? '-' : '0'}` });
+        out.push({ kind: 'washer', score, shape: score - prior, cross: cr > 0.45, curve: s.curve, at: f.back({ x: e.x + back.x * Math.max(0, gap - 65), y: e.y + back.y * Math.max(0, gap - 65) }), inward: vec(f, { x: -back.x, y: -back.y }), c: q, along: back.x ? h : w, depth: back.x ? w : h, why: `L${Math.round(L)} S${Math.round(S)} gap${Math.round(gap)} ×${cr.toFixed(2)} ring${s.ring.toFixed(2)} curve${s.curve.toFixed(2)} 字${good ? '+' : bad ? '-' : '0'}` });
       }
     }
     // 対角線 2 本だけから見つけた×印の四角（洗濯の部屋の壁ぎわだけ。居室の天井の点検口・吹抜の印と紛れるので）
     if (prior > 0 || besideBath)
-      for (const b of crossBoxes(ls)) {
+      for (const b of crossBoxes(ls, texts.filter((t) => WASHER_TEXT.test(t.str.normalize('NFKC'))).map(f.to))) {
         const q = f.back(b.c);
         const words = texts.filter((t) => Math.abs(t.x - q.x) < b.w / 2 && Math.abs(t.y - q.y) < b.h / 2).map((t) => t.str.normalize('NFKC'));
         const good = words.some((t) => WASHER_TEXT.test(t));
@@ -358,7 +375,7 @@ export function scoreWashers(room: Room, segs: ShapeSeg[], arcs: ShapeArc[], tex
           const gap = rayToEdge(poly, e, back);
           if (gap > 220) continue;
           const score = 7 + (good ? 2 : 0) - gap / 1000;
-          out.push({ kind: 'washer', score, shape: score - prior, at: f.back({ x: e.x + back.x * Math.max(0, gap - 65), y: e.y + back.y * Math.max(0, gap - 65) }), inward: vec(f, { x: -back.x, y: -back.y }), c: q, along: back.x ? b.h : b.w, depth: back.x ? b.w : b.h, why: `対角線 ${Math.round(b.w)}×${Math.round(b.h)} 描かれた割合${b.on.toFixed(2)} gap${Math.round(gap)}` });
+          out.push({ kind: 'washer', cross: true, score, shape: score - prior, at: f.back({ x: e.x + back.x * Math.max(0, gap - 65), y: e.y + back.y * Math.max(0, gap - 65) }), inward: vec(f, { x: -back.x, y: -back.y }), c: q, along: back.x ? b.h : b.w, depth: back.x ? b.w : b.h, why: `対角線 ${Math.round(b.w)}×${Math.round(b.h)} 描かれた割合${b.on.toFixed(2)} gap${Math.round(gap)}` });
         }
       }
   }

@@ -8,6 +8,7 @@
 import type { FurnitureItem, Room, Vec2 } from '../core/types';
 import { pointInPolygon, polygonArea } from '../core/geometry';
 import { findStoves, readKitchenParts, scoreBasins, scoreBaths, scoreToilets, scoreWashers, inOvalRow, type Hit, type KitchenRead, type Strip } from './fixtureScore';
+import { basinAnyRoom, basinInAnyRoom, bowlOverWasher, isStool, plainTub, smallSink } from './fixtureMore';
 import { classifyRoomName } from './labels';
 import { withoutGlowRings, type ShapeArc, type ShapeSeg } from './fixtureShapes';
 
@@ -16,7 +17,7 @@ export interface FixtureResult {
   notes: { text: string; x: number; y: number; roomId?: string }[];
   trace: string[];
 }
-type G = { __NO_OVAL_ROW?: boolean; __NO_UNNAMED_WET?: boolean; __NO_KITCHEN_REPLACE?: boolean; __NO_UNNAMED_KITCHEN?: boolean; __NO_WASHER_TWIN?: boolean; __NO_HATCH_BOX?: boolean; __NO_BASIN_COUNTER?: boolean; __NO_SCORE_TOILET?: boolean; __NO_SCORE_BATH?: boolean; __NO_SCORE_WASHER?: boolean; __NO_SCORE_BASIN?: boolean; __NO_SCORE_KITCHEN?: boolean };
+type G = { __NO_CROSS_DASH?: boolean; __NO_OVAL_ROW?: boolean; __NO_UNNAMED_WET?: boolean; __NO_KITCHEN_REPLACE?: boolean; __NO_UNNAMED_KITCHEN?: boolean; __NO_WASHER_TWIN?: boolean; __NO_HATCH_BOX?: boolean; __NO_BASIN_COUNTER?: boolean; __NO_SCORE_TOILET?: boolean; __NO_SCORE_BATH?: boolean; __NO_SCORE_WASHER?: boolean; __NO_SCORE_BASIN?: boolean; __NO_SCORE_KITCHEN?: boolean };
 
 const rotOf = (inward: Vec2) => Math.round((((Math.atan2(-inward.x, inward.y) * 180) / Math.PI) % 360) + 360) % 360;
 const axes = (rot: number) => {
@@ -110,7 +111,8 @@ export function readFixtures(segs: ShapeSeg[], arcs0: ShapeArc[], rooms: Room[],
     // --- 浴槽 ---
     if (!g.__NO_SCORE_BATH && (room.type === 'bath' || /UB|浴室|バスルーム/i.test(nm)) && area <= 12) {
       const [h] = scoreBaths(room, segs, arcs, traced);
-      if (h && h.score >= 6.9 - slack) {
+      const noTub = !out.some((it) => it.kind === 'bath' && (it.roomId === room.id || pointInPolygon(it, room.polygon)));
+      if (h && (h.score >= 6.9 - slack || (noTub && plainTub(h)))) {
         claimed.push(h);
         const mine = out.filter((it) => it.kind === 'bath' && it.roomId === room.id);
         if (!mine.some((it) => near(h, centre(it, 700)) && Math.abs(Math.cos(((it.rot - rotOf(h.inward)) * Math.PI) / 180)) > 0.7 && d2(h.c, centre(it, 700)) < 450)) {
@@ -191,15 +193,34 @@ export function readFixtures(segs: ShapeSeg[], arcs0: ShapeArc[], rooms: Room[],
       return Math.min(ox, oy) > -250 && Math.max(ox, oy) > 700;
     });
   };
+  /** 洗面を置く。70cm 以上の台があれば、その長さの造作の台 */
+  const putBasin = (room: Room, h: Hit) => {
+    const wide = h.top && h.top[1] - h.top[0] >= 700 && h.top[1] - h.top[0] <= 2600 ? h.top : null;
+    const { a } = axes(rotOf(h.inward));
+    const off = wide ? (wide[0] + wide[1]) / 2 : 0;
+    put(room, { ...h, at: { x: h.at.x + a.x * off, y: h.at.y + a.y * off } }, wide ? { w: +((wide[1] - wide[0]) / 1000).toFixed(2), washStyle: 'custom', bowls: [+(-off / 1000).toFixed(2)] } : { w: +Math.max(0.5, (h.along + 60) / 1000).toFixed(2) });
+  };
   const sinksNear = (p: Vec2) => zones.some((z) => d2(z.c, p) < 1900);
   for (const room of rooms) {
+    // 階段の脇・吹抜・LDK と呼ばれている区画の手洗い（台とボウルの形がそろっているものだけ）
+    if (!g.__NO_SCORE_BASIN && basinAnyRoom(room)) {
+      const hs = scoreBasins(room, segs, arcs).filter((h) => !inStair(h.c) && basinInAnyRoom(h, room, out, zones.map((z) => z.c)));
+      for (const h of pick(hs, 5, 2, claimed)) {
+        if (inOvalRow(h, segs, arcs) || out.some((it) => near(h, centre(it, 550), 250) || (it.kind === 'washstand' && covers(it, h.c)))) continue;
+        putBasin(room, h);
+        claimed.push(h);
+        say(room, `洗面 点${h.score.toFixed(1)} ${h.why}（部屋の名前によらず、台とボウルの形から）`);
+      }
+    }
     if (outdoor(room) || room.type === 'bath' || KITCHEN_ROOM.includes(room.type)) continue;
     let washers: Hit[] = [];
     if (!g.__NO_SCORE_WASHER) {
       washers = pick(scoreWashers(room, segs, arcs, texts, besideBath(room)).filter((h) => !inStair(h.c)), 6.5, 3, claimed);
       // 洗濯機と乾燥機: 同じ大きさの四角が壁ぎわに 2 つ並ぶ（破線・手描きで×印が切れていて、1 つずつでは点が足りない）
       if (!g.__NO_WASHER_TWIN && LAUNDRY_ROOM.test(room.name.normalize('NFKC'))) {
-        const all = scoreWashers(room, segs, arcs, texts).filter((h) => !inStair(h.c) && h.score >= 5.2 && Math.max(h.along, h.depth) >= 580);
+        // 台の中に 2 つ並んだ洗面ボウルではない
+        const bowls = scoreBasins(room, segs, arcs).filter(bowlOverWasher);
+        const all = scoreWashers(room, segs, arcs, texts).filter((h) => (h.cross || !bowls.some((b) => d2(b.c, h.c) < 200)) && !inStair(h.c) && h.score >= 5.2 && Math.max(h.along, h.depth) >= 580 && (g.__NO_CROSS_DASH || h.cross || (h.curve ?? 0) <= 0.2));
         const twin = (p: Hit, q: Hit) => {
           const L = Math.max(p.along, p.depth);
           const dx = Math.abs(p.c.x - q.c.x);
@@ -215,6 +236,13 @@ export function readFixtures(segs: ShapeSeg[], arcs0: ShapeArc[], rooms: Room[],
         }
       }
       claimed.push(...washers);
+      // ×印の四角が読めた部屋の、大きさだけで当てた洗濯機（戸の開き・点検口の四角）
+      const cross = washers.filter((h) => h.cross);
+      if (cross.length && !g.__NO_CROSS_DASH) {
+        const stray = out.filter((it) => it.kind === 'washer' && it.id.startsWith('pc') && it.roomId === room.id && !washers.some((h) => near(h, centre(it, 700), 100)));
+        for (const _ of stray) say(room, `×印の四角がほかにあるので、大きさだけで当てた洗濯機を外す`);
+        out = out.filter((it) => !stray.includes(it));
+      }
       for (const h of washers) {
         // 同じ四角を洗面台・便器と読んだもの
         const wrong = out.filter((it) => (it.kind === 'washstand' || it.kind === 'toilet') && it.roomId === room.id && near(h, centre(it, 550), -120));
@@ -239,12 +267,15 @@ export function readFixtures(segs: ShapeSeg[], arcs0: ShapeArc[], rooms: Room[],
       });
     }
     if (g.__NO_SCORE_BASIN) continue;
-    const hs = scoreBasins(room, segs, arcs).filter((h) => !inStair(h.c) && !sinksNear(h.c));
+    const hs = scoreBasins(room, segs, arcs).filter((h) => !inStair(h.c) && (!sinksNear(h.c) || smallSink(h, room)));
     const nm = room.name.normalize('NFKC');
+    const crossed = scoreWashers(room, segs, arcs, texts).filter((w) => w.cross);
     const laundryOnly = /ランドリ|脱衣|洗濯/.test(nm) && !/洗面/.test(nm);
     // 決め手のある洗面ボウルと同じ所の、×印の無い「洗濯機」（輪郭の大きさだけで当てたもの）
-    for (const h of pick(hs, 7.9, 2, claimed)) {
-      const wrong = out.filter((it) => it.kind === 'washer' && it.id.startsWith('pc') && it.roomId === room.id && near(h, centre(it, 600)));
+    for (const h of pick(hs, 7.4, 2, claimed)) {
+      const sure = bowlOverWasher(h) && !crossed.some((w) => d2(w.c, h.c) < 350);
+      if (h.score < 7.9 && !sure) continue;
+      const wrong = out.filter((it) => it.kind === 'washer' && (sure || it.id.startsWith('pc')) && it.roomId === room.id && near(h, centre(it, 600)));
       for (const w of wrong) say(room, `洗面ボウルと同じ所の ${w.kind} を外す`);
       out = out.filter((it) => !wrong.includes(it));
     }
@@ -253,7 +284,9 @@ export function readFixtures(segs: ShapeSeg[], arcs0: ShapeArc[], rooms: Room[],
       const counter = !g.__NO_BASIN_COUNTER && !!h.firm && (h.shape ?? 0) >= 5.2 && ((!!h.top && h.top[1] - h.top[0] >= 700) || !!h.unit) && ['hall', 'entrance', 'storage', 'other', 'washroom'].includes(room.type);
       // 床の高さの札（楕円の中の「+716」「FL±0」）は化粧台ではない
       if (counter && h.score < 6.9 && texts.some((t) => d2(t, h.c) < 200 && /^(FL)?[+±\-−]\s?\d{1,4}$|^CH[=:]?\d/i.test(t.str.normalize('NFKC').trim()))) continue;
-      if ((h.score < (h.firm ? 6.9 : 5.9) && !counter) || h.along < (counter ? 330 : 380)) continue;
+      const sk = smallSink(h, room);
+      if (!sk && ((h.score < (h.firm ? 6.9 : 5.9) && !counter) || h.along < (counter ? 330 : 380))) continue;
+      if (isStool(h, room)) continue;
       // 同じ楕円が 3 つ以上並ぶ置物はボウルではない
       if (!g.__NO_OVAL_ROW && inOvalRow(h, segs, arcs)) continue;
       // 四角だけの物は、70cm 以上の台の中にあるときだけ
@@ -264,10 +297,7 @@ export function readFixtures(segs: ShapeSeg[], arcs0: ShapeArc[], rooms: Room[],
         notes.push({ text: `${room.name}の台の中の四角（${Math.round(h.along)}×${Math.round(h.depth)}）は、流しか物を置く所か図面だけでは決まらないので、何も置いていません（要確認）`, x: Math.round(h.c.x), y: Math.round(h.c.y), roomId: room.id });
         continue;
       }
-      const wide = h.top && h.top[1] - h.top[0] >= 700 && h.top[1] - h.top[0] <= 2600 ? h.top : null;
-      const { a } = axes(rotOf(h.inward));
-      const off = wide ? (wide[0] + wide[1]) / 2 : 0;
-      put(room, { ...h, at: { x: h.at.x + a.x * off, y: h.at.y + a.y * off } }, wide ? { w: +((wide[1] - wide[0]) / 1000).toFixed(2), washStyle: 'custom', bowls: [+(-off / 1000).toFixed(2)] } : { w: +Math.max(0.5, (h.along + 60) / 1000).toFixed(2) });
+      putBasin(room, h);
       claimed.push(h);
       say(room, `洗面 点${h.score.toFixed(1)} ${h.why}`);
     }

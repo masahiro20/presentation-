@@ -505,3 +505,37 @@ describe('切り口を部材の素材で閉じる（MeshBuilder.capSelf）', () 
     expect(own).not.toContain('cut.face');
   });
 });
+
+describe('図の段では上の階に届かない短い直階段', () => {
+  const main = stair('F1-S1', 0, 0, 910, 3185);
+  const down = stair('F2-S1', 0, 0, 910, 3185, { goesUp: false, entry: 'n' });
+  /** 台へ上がる 3 段（踏面 300） */
+  const low = (o: Partial<Stair> = {}) => stair('F1-S2', 6000, 0, 6910, 910, { entry: 'e', treadPitch: 303, ...o });
+  const upRooms = [room('V', 'void', 3000, 0, 8000, 3000)];
+  const built = (m: BuildingModel) => planStairs(m).stairs.map((p) => p.source.id);
+  it('ほかに上下のそろった階段があれば、吹抜の中に引き伸ばして立てない。知らせに出す', () => {
+    const m = model(floor(1, { stairs: [main, low()] }), floor(2, { stairs: [down], rooms: upRooms }));
+    expect(built(m)).toEqual(['F1-S1']);
+    expect(planStairs(m).notes.map((n) => [n.code, n.stairId])).toEqual([['not-built', 'F1-S2']]);
+  });
+  it('真上が部屋の床なら立てない（段の間隔が 180 未満の線は、踏面ではない）', () => {
+    const board = stair('F1-S2', 3000, 0, 3910, 2275, { treadPitch: 150 });
+    expect(built(model(floor(1, { stairs: [board] }), floor(2, { rooms: [room('L', 'ldk', 2000, 0, 8000, 5000)] })))).toEqual([]);
+  });
+  it('この階段しか無く真上が吹抜・ホールのとき、上に相手があるとき、段数を人が決めたときは、今までどおり', () => {
+    const cut = stair('F1-S1', 0, 0, 910, 2275, { treadPitch: 228 });
+    expect(built(model(floor(1, { stairs: [cut] }), floor(2, { rooms: [room('H', 'hall', 0, 0, 3000, 5000)] })))).toEqual(['F1-S1']);
+    expect(built(model(floor(1, { stairs: [cut] }), floor(2, { stairs: [down] })))).toEqual(['F1-S1']);
+    const hand = stair('F1-S2', 3000, 0, 3910, 2275, { treadPitch: 228, steps: 13 });
+    expect(built(model(floor(1, { stairs: [hand] }), floor(2, { rooms: [room('L', 'ldk', 2000, 0, 8000, 5000)] })))).toEqual(['F1-S2']);
+  });
+  it('切り替えで元の動き', () => {
+    const G = globalThis as Record<string, unknown>;
+    G.__NO_SHORT_STAIR = true;
+    try {
+      expect(built(model(floor(1, { stairs: [main, low()] }), floor(2, { stairs: [down], rooms: upRooms })))).toEqual(['F1-S1', 'F1-S2']);
+    } finally {
+      delete G.__NO_SHORT_STAIR;
+    }
+  });
+});

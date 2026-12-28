@@ -199,6 +199,7 @@ describe('玄関とホールの境 = 描かれた上がり框', () => {
     const part = twin(P(1500, 60), P(1500, 1700));
     const on = names(floorOf(ws, part, words));
     no('STEP_EDGE');
+    no('ENTRANCE_FRAME');
     expect(on).toEqual(names(floorOf(ws, part, words)));
     const bent = floorOf(ws, twin(P(1000, 60), P(2000, 1200), P(2000, 2640)), words);
     expect(area(bent, '玄関') > 4.0 && area(bent, '玄関') < 5.2).toBe(false);

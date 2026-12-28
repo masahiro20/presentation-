@@ -412,7 +412,7 @@ describe('外壁のそろいで上下階の重ね位置を検算する', () => {
     stairs: [{ id: 'F2-S1', minX: 1873 + sx, minY: 100, maxX: 5034 + sx, maxY: 2328, kind: 'u', entry: 'w', goesUp: true, ...stair }],
   });
 
-  it('上の階の東の外壁が 455 だけ外にずれている → 455 戻して外壁をそろえる（田中様邸）', () => {
+  it('上の階の東の外壁が 455 だけ外にずれている → 455 戻して外壁をそろえる（事例03）', () => {
     expect(flushAlignShift(lower(), upper(455))).toEqual({ x: -455, y: 0 });
     expect(flushAlignShift(lower(), upper(-455))).toEqual({ x: 455, y: 0 });
   });

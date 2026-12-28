@@ -224,7 +224,7 @@ function assembleCars(clusters: Cluster[]): Cluster[] {
 
 /**
  * 点線で描いた丸（植栽）: 15mm 以下の点が 60mm 以内で連なり、中心からの距離がそろう輪（半径 0.25〜1.3m）。
- * 点どうしは端点がつながらないので clusterSegments では拾えない（吉田様邸: 植栽 7 本のうち 1 本しか読めていなかった）
+ * 点どうしは端点がつながらないので clusterSegments では拾えない（事例01: 植栽 7 本のうち 1 本しか読めていなかった）
  */
 export function dottedRings(segs: Seg[]): PlanSymbol[] {
   const len = (s: Seg) => Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
@@ -451,7 +451,7 @@ export function detectSymbols(segs: Seg[]): PlanSymbol[] {
     else if (within(L, 540, 740) && within(S, 440, 560) && n >= 12 && n <= 60 && shortFrac > 0.3) kind = 'sink';
     else if (within(L, 1800, 4600) && within(S, 720, 2300) && n >= 40 && n <= 200 && shortFrac > 0.6 && within(bump, 0.1, 0.3)) kind = 'sofa';
     // 細かく描いたまっすぐのソファ（1.7〜3.2m × 0.7〜1.1m。背のクッションを丸く、座面を四角く描くので、短い線が数百本）。
-    // 大崎様邸・堀様邸（福井）の 3 人掛け: 線が多すぎて上の決まり（200 本まで）から外れ、背のクッションの列だけが
+    // 事例02・事例37（福井）の 3 人掛け: 線が多すぎて上の決まり（200 本まで）から外れ、背のクッションの列だけが
     // 「壁沿いの薄い台 = テレビ台」に読まれていた。端から端まで通る直線があるもの（カウンター・台）は違う
     else if (!noDetailSofa && within(L, 1700, 3200) && within(S, 700, 1100) && S / L < 0.6 && n >= 150 && shortFrac > 0.85 && longLen < L * 0.6) {
       // 背の側: 丸い線（短い線）の重心が、幅の方向で寄っている側
@@ -1038,7 +1038,7 @@ export function symbolsToItems(symbols: PlanSymbol[], rooms: Room[], walls: Wall
     {
       const room = roomAt({ x: cx, y: cy });
       // 椅子の間隔: LDK は 980 まで（それより広い 2 脚は、壁際の小さなテーブルに向かい合う席）。書斎・ホールなどは 1,300 まで
-      // （書斎の幅いっぱいの造作デスクに、椅子 2 脚が 1.1m あけて並ぶ: 林様邸）
+      // （書斎の幅いっぱいの造作デスクに、椅子 2 脚が 1.1m あけて並ぶ: 事例36）
       const wide = room && !['ldk', 'dining', 'kitchen', 'living'].includes(room.type);
       const row = counterRowOf(group, cx, cy, wide ? 1300 : 980);
       if (row) {
@@ -1294,7 +1294,7 @@ const NOTE_NG = /境界線|帖|㎡|m2|面積|平面図|立面図|断面図|四�
  * 室名より小さい文字で書かれた「文（ひらがなを含む）」をメモとして拾い、行が続くものはつなぐ。
  * roomLabelSize は室名の文字の大きさ（mm）。
  *
- * 室名と同じ大きさで書かれた文も拾う（吉田様邸の次の版: 「デザイン性の高い階段で素敵に！」「奥行きのある広々玄関」が
+ * 室名と同じ大きさで書かれた文も拾う（事例01の次の版: 「デザイン性の高い階段で素敵に！」「奥行きのある広々玄関」が
  * 室名と同じ大きさで、メモから落ちていた）。室名と取り違えないように、ひらがなを 2 文字以上含む 8 文字以上の文で、
  * 部屋の名札として使われていないものだけ。
  * 仕様書・申請図の決まり文句（くぎ・配管・性能値）はメモではないので拾わない（core/planNotes.ts）。

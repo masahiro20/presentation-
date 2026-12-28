@@ -1,4 +1,4 @@
-// 3 階建ての途中の階で、下から上がってくる階段と上へ昇る階段が横に並ぶ形（第 42 巡 ⑮。田中様邸 2 階）
+// 3 階建ての途中の階で、下から上がってくる階段と上へ昇る階段が横に並ぶ形（第 42 巡 ⑮。事例03 2 階）
 // その階の図には両方の段が並んで描かれ、1 つの折り返し階段に読めていた
 import { describe, expect, it } from 'vitest';
 import { bendStackedStairs, reconcileStairs, splitStackedStairs } from '../src/parser/assemble';
@@ -16,9 +16,9 @@ const floor = (level: number, stairs: Stair[], outline = rect(0, 0, 9100, 7280))
   ({ level, elevation: 500 + (level - 1) * 2900, height: 2900, ceilingHeight: 2400, walls: [], openings: [], rooms: [], stairs, outline: [outline] }) as unknown as Floor;
 
 /**
- * 田中様邸の形: 1 階は北の列を西から東へ（図面では 4,095 まで）、2 階は北・南の 2 列に段が並び、3 階は南の列だけ（東が降り口）
+ * 事例03の形: 1 階は北の列を西から東へ（図面では 4,095 まで）、2 階は北・南の 2 列に段が並び、3 階は南の列だけ（東が降り口）
  */
-const tanaka = () => [
+const planCase = () => [
   floor(1, [stair('F1-S1', 2730, 0, 4095, 910, 'straight', 'w', true)]),
   floor(2, [stair('F2-S1', 1820, 0, 5005, 2275, 'u', 'w', true)]),
   floor(3, [stair('F3-S1', 1820, 1365, 5005, 2275, 'straight', 'e', false)], rect(1820, 1365, 9100, 7280)),
@@ -26,7 +26,7 @@ const tanaka = () => [
 
 describe('横に並ぶ「下からの階段」と「上へ昇る階段」', () => {
   it('2 階の折り返しを、3 階の階段と同じ列の直階段に直す（昇り口は 3 階の降り口の反対の端）', () => {
-    const floors = tanaka();
+    const floors = planCase();
     const warnings: string[] = [];
     splitStackedStairs(floors, warnings, () => undefined);
     const s2 = floors[1].stairs[0];
@@ -42,7 +42,7 @@ describe('横に並ぶ「下からの階段」と「上へ昇る階段」', () =
   });
 
   it('2 階の図の DN の文字が、上がり切る端の横（南の列の外）にあれば、1 階の階段は角で曲がるかね折れ', () => {
-    const floors = tanaka();
+    const floors = planCase();
     splitStackedStairs(floors, [], () => ({ up: 'w', downPos: { x: 4547, y: 2356 } }));
     // 部屋を分けるまでは直階段のまま（範囲を広げると、ホールの床まで階段の区画に取り込んでしまう）
     expect(floors[0].stairs[0].kind).toBe('straight');
@@ -58,7 +58,7 @@ describe('横に並ぶ「下からの階段」と「上へ昇る階段」', () =
   });
 
   it('かね折れにした 1 階の階段が 2 階の床にあける穴は、北の列（幅 910）と東の端の列（幅 910）の L 字', () => {
-    const floors = tanaka();
+    const floors = planCase();
     splitStackedStairs(floors, [], () => ({ up: 'w', downPos: { x: 4547, y: 2356 } }));
     bendStackedStairs(floors);
     const fp = stairFootprint(floors[0].stairs[0]);
@@ -68,7 +68,7 @@ describe('横に並ぶ「下からの階段」と「上へ昇る階段」', () =
   });
 
   it('分けた後は、上下階の「同じ階段」の範囲合わせで、また 1 つにまとめない', () => {
-    const floors = tanaka();
+    const floors = planCase();
     splitStackedStairs(floors, [], () => ({ up: 'w', downPos: { x: 4547, y: 2356 } }));
     reconcileStairs(floors);
     bendStackedStairs(floors);
@@ -101,30 +101,30 @@ describe('横に並ぶ「下からの階段」と「上へ昇る階段」', () =
   });
 
   it('重ねた折り返し階段（1 階も同じ範囲の折り返し）は、そのまま', () => {
-    const floors = tanaka();
+    const floors = planCase();
     floors[0].stairs[0] = stair('F1-S1', 1820, 0, 5005, 2275, 'u', 'w', true);
     splitStackedStairs(floors, [], () => undefined);
     expect(floors[1].stairs[0].kind).toBe('u');
   });
 
   it('3 階の階段が短い（列の 6 割に満たない）・同じ列の上にある・最上階では、決めない', () => {
-    const short = tanaka();
+    const short = planCase();
     short[2].stairs[0] = stair('F3-S1', 1820, 1365, 2730, 2275, 'straight', 'e', false);
     splitStackedStairs(short, [], () => undefined);
     expect(short[1].stairs[0].kind).toBe('u');
     // 1 階の階段と 3 階の階段が同じ列（積み重ねた直階段）
-    const same = tanaka();
+    const same = planCase();
     same[2].stairs[0] = stair('F3-S1', 1820, 0, 5005, 910, 'straight', 'e', false);
     splitStackedStairs(same, [], () => undefined);
     expect(same[1].stairs[0].kind).toBe('u');
     // 2 階建て（途中の階が無い）
-    const two = tanaka().slice(0, 2);
+    const two = planCase().slice(0, 2);
     splitStackedStairs(two, [], () => undefined);
     expect(two[1].stairs[0].kind).toBe('u');
   });
 
   it('UP の文字の側が、3 階の降り口から決まる昇り口と食い違うなら決めない', () => {
-    const floors = tanaka();
+    const floors = planCase();
     splitStackedStairs(floors, [], () => ({ up: 'e' }));
     expect(floors[1].stairs[0].kind).toBe('u');
   });
@@ -133,7 +133,7 @@ describe('横に並ぶ「下からの階段」と「上へ昇る階段」', () =
     const g = globalThis as { __NO_STACKED_STAIRS?: boolean };
     g.__NO_STACKED_STAIRS = true;
     try {
-      const floors = tanaka();
+      const floors = planCase();
       splitStackedStairs(floors, [], () => undefined);
       expect(floors[1].stairs[0].kind).toBe('u');
     } finally {

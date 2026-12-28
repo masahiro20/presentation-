@@ -17,7 +17,7 @@ const floor = (walls: Wall[], rooms: Room[], openings: Opening[] = [], stairs: S
   ({ level: 2, elevation: 3400, height: 2900, ceilingHeight: 2400, walls, openings, rooms, stairs, outline: [rect(-3000, -3000, 6000, 6000)] }) as Floor;
 
 describe('階段の中を通る壁', () => {
-  it('折り返し階段の中壁が踊り場まで通っていたら、踊り場の分（奥の 910）だけ切る（舟橋様邸 2 階）', () => {
+  it('折り返し階段の中壁が踊り場まで通っていたら、踊り場の分（奥の 910）だけ切る（事例08 2 階）', () => {
     const mid = wall('W1', 910, 0, 910, 2730);
     const f = floor([mid, wall('N', 0, 0, 1820, 0, true)], [room('吹抜', 'void', rect(0, 0, 910, 2730)), room('階段', 'stairs', rect(910, 0, 1820, 2730))]);
     const rep = clearStairWalls(f);
@@ -28,12 +28,12 @@ describe('階段の中を通る壁', () => {
     expect(Math.max(w.a.y, w.b.y)).toBe(2730);
   });
 
-  it('廊下と一続きに読めた階段（「ホール・階段」）と種類の無い「吹抜」の間の中壁も切る（大崎様邸 2 階）', () => {
+  it('廊下と一続きに読めた階段（「ホール・階段」）と種類の無い「吹抜」の間の中壁も切る（事例02 2 階）', () => {
     const f = floor([wall('W1', 910, 0, 910, 2795)], [room('ホール・階段', 'hall', rect(0, 0, 910, 4000)), room('吹抜', 'other', rect(910, 0, 1820, 2730))]);
     expect(clearStairWalls(f).landings).toBe(1);
   });
 
-  it('階段下の収納・トイレを囲む壁（片側が別の部屋）は残す（伊藤様邸 1 階）', () => {
+  it('階段下の収納・トイレを囲む壁（片側が別の部屋）は残す（事例07 1 階）', () => {
     const f = floor([wall('W1', 910, 845, 910, 2795)], [room('物入', 'storage', rect(0, 845, 910, 2730)), room('ホール', 'hall', rect(910, 0, 1820, 2730))]);
     expect(clearStairWalls(f)).toEqual({ landings: 0, crossings: 0 });
     expect(f.walls).toHaveLength(1);

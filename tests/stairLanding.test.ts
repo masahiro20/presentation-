@@ -1,4 +1,4 @@
-// 折り返し階段の降り口の前の踊り場を、階段の範囲に入れない（大崎様邸 2 階）
+// 折り返し階段の降り口の前の踊り場を、階段の範囲に入れない（事例02 2 階）
 // 踊り場が階段と同じ区画（壁と開口で囲まれた階段室）に読めると、階段が踊り場いっぱいまで伸び、降り口が外壁側になっていた
 import { describe, expect, it } from 'vitest';
 import { buildFloor, detectPlans, type MmText, type PageMm } from '../src/parser/assemble';

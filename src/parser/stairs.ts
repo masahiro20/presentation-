@@ -36,7 +36,7 @@ export interface StairRunBox {
   n: number;
   /**
    * 列の線にいちばん多い両端の位置（線の長さの向き。h の列なら x、v の列なら y の [小, 大]）= 段の線の本来の幅。
-   * ひな壇の台の縁など、段の線より長い線が同じ間隔で混ざると、範囲（minX…）は長い線まで膨らむ（吉田様邸 1st PLAN）。
+   * ひな壇の台の縁など、段の線より長い線が同じ間隔で混ざると、範囲（minX…）は長い線まで膨らむ（事例01 1st PLAN）。
    * 範囲が列の幅として長すぎるときにだけ、こちらで見る
    */
   core?: [number, number];
@@ -169,12 +169,12 @@ export function detectStairs(
     }
   }
   // 同じ直線上で端が接する段の線は 1 本にする。幅の広い直階段は、段の線が中央の矢印の線で 2 つに分かれて描かれ、
-  // そのままだと「2 列の段」＝折り返し階段に見える（池本様邸: 幅 1.8m・5 段の直階段）。
+  // そのままだと「2 列の段」＝折り返し階段に見える（事例05: 幅 1.8m・5 段の直階段）。
   // 折り返し階段の 2 列は中壁の厚み（60mm 以上）だけ離れているので、つながらない
   {
     treads.sort((a, b) => (a.orient === b.orient ? a.o - b.o || a.t0 - b.t0 : a.orient < b.orient ? -1 : 1));
-    // 重なって 2 重に描かれた段の線（線と塗りの輪郭）は 1 本に（同じ並びが 2 つできて、折り返しの「対の列」に見えていた: 有元様邸）
-    // 同じ位置で一方が他方に含まれる線（段の線と、内側の手すり間の線: 舟橋様邸 804 と 565）も、長いほうだけ残す
+    // 重なって 2 重に描かれた段の線（線と塗りの輪郭）は 1 本に（同じ並びが 2 つできて、折り返しの「対の列」に見えていた: 事例06）
+    // 同じ位置で一方が他方に含まれる線（段の線と、内側の手すり間の線: 事例08 804 と 565）も、長いほうだけ残す
     const drop = new Set<Tread>();
     for (let i = 0; i < treads.length; i++) {
       const a = treads[i];
@@ -199,8 +199,8 @@ export function detectStairs(
     for (const t of treads) {
       const last = merged[merged.length - 1];
       // まとめるのは、ほぼ同じ長さ（短いほうが長いほうの 6 割以上）の 2 本がぴったり接するときだけ（中央の歩行線・中壁で分かれた段）。
-      // 詳細図は段の線が細かく分かれて描かれ、何でもまとめると段の並びが崩れた（田添様邸 1 階の階段が消えた）。
-      // まとめた長さが 2m を超えるものもまとめない（手すりの線 1 本で接する 2 本の階段: 有元様邸 2 階の 13 段と 14 段）
+      // 詳細図は段の線が細かく分かれて描かれ、何でもまとめると段の並びが崩れた（事例11 1 階の階段が消えた）。
+      // まとめた長さが 2m を超えるものもまとめない（手すりの線 1 本で接する 2 本の階段: 事例06 2 階の 13 段と 14 段）
       const la = last ? last.t1 - last.t0 : 0;
       const lb = t.t1 - t.t0;
       // 壁の塗りの輪郭と段の線は、1 本の段ではない（階段の先に同じ位置の壁があると、段の幅が隣の部屋まで伸びていた）。
@@ -217,7 +217,7 @@ export function detectStairs(
   // 同じ区間を持つ線の等間隔の並びを探す
   const runs: { orient: 'h' | 'v'; items: Tread[] }[] = [];
   // 3 本だけの並び: それだけでは階段にしないが、隣に同じ間隔の列があれば折り返しのもう 1 列
-  // （上の段は切断線で途切れ、下の列は 3 本しか描かれないことがある: 舟橋様邸 1 階）
+  // （上の段は切断線で途切れ、下の列は 3 本しか描かれないことがある: 事例08 1 階）
   const weak: { orient: 'h' | 'v'; items: Tread[] }[] = [];
   for (const orient of ['h', 'v'] as const) {
     const ts = treads.filter((t) => t.orient === orient).sort((a, b) => a.o - b.o);
@@ -276,7 +276,7 @@ export function detectStairs(
       ? { minX: t0, maxX: t1, minY: Math.min(...os), maxY: Math.max(...os), n: r.items.length, orient: r.orient, pitch, treadLen, core, w }
       : { minX: Math.min(...os), maxX: Math.max(...os), minY: t0, maxY: t1, n: r.items.length, orient: r.orient, pitch, treadLen, core, w };
   };
-  // 玄関・土間のタイル目地は階段ではない（舟橋様邸: 玄関の 300 角タイルが段として読まれ、階段の範囲が玄関に広がった）
+  // 玄関・土間のタイル目地は階段ではない（事例08: 玄関の 300 角タイルが段として読まれ、階段の範囲が玄関に広がった）
   const boxes = runs.map(boxOf).filter((b) => !isTileGrid(b, segs));
   // 3 本の並びのうち、4 本以上の列の横に並ぶもの（同じ向き・同じ間隔・列の範囲が半分以上重なる・すき間 350 未満）
   // ＋ コの字の向かいの脇の列（下の oppositeSideRun）
@@ -356,7 +356,7 @@ export function detectStairs(
   const out: StairCandidate[] = [];
   const used = new Set<number>();
   // 対の列: 同じ向き・段の並ぶ範囲がほぼ同じ（両端の差は段 1 つ分 250 まで）・段の間隔が同じ・すき間 350 未満で、お互いに一番の相手。
-  // 折り返し階段の往復の 2 列。手すり 1 本を挟んで並ぶ 2 つの折り返し階段（有元様邸 2 階）は列のすき間がどれも同じなので、
+  // 折り返し階段の往復の 2 列。手すり 1 本を挟んで並ぶ 2 つの折り返し階段（事例06 2 階）は列のすき間がどれも同じなので、
   // 並びの範囲（段の数）が同じものどうしを先に組む
   const runStart = (a: (typeof boxes)[number]) => (a.orient === 'h' ? a.minY : a.minX);
   const runEnd = (a: (typeof boxes)[number]) => (a.orient === 'h' ? a.maxY : a.maxX);
@@ -415,7 +415,7 @@ export function detectStairs(
         const gapX = Math.max(0, c.minX - merged.maxX, merged.minX - c.maxX);
         const gapY = Math.max(0, c.minY - merged.maxY, merged.minY - c.maxY);
         if (gapX >= 350 || gapY >= 350) return;
-        // 1 つの階段は踏面がそろう: 段の間隔が 40mm 以上違う並びは別のもの（有元様邸 2 階: 286 間隔の線が 2 つの階段をつないでいた）
+        // 1 つの階段は踏面がそろう: 段の間隔が 40mm 以上違う並びは別のもの（事例06 2 階: 286 間隔の線が 2 つの階段をつないでいた）
         if (Math.abs(c.pitch - b.pitch) > 40) return;
         if (otherPen(b, c)) return;
         // 対の列（往復の 2 列）がそろった階段に、同じ向きのもう 1 つの対は入れない（隣の別の折り返し階段）
@@ -832,7 +832,7 @@ export function wrapShape(runs: StairRunBox[], r: { minX: number; minY: number; 
  *  - diag: どちらかの升（列の端〜壁 × 列の幅）に、斜めの線（長さ 500 以上・25〜65°）がある = 回り段
  *  - side / sideLen: 升の先へ続く脇の列（升の列の中の、列と同じ向きに並ぶ段の線。段の間隔 150〜330）のある側と、
  *    列の縁から昇り口の縁までの長さ。脇の列に沿う線（側桁・歩行線）が最後の段の線より先へ伸びていれば、そこまで
- * 御社の図面（林様邸）: 2 間 × 0.75 間に、左 2 段 → 回り段 → 奥 8 段 → 回り段 → 右 2 段。脇の列は線が 2〜3 本で列にならず、
+ * 御社の図面（事例36）: 2 間 × 0.75 間に、左 2 段 → 回り段 → 奥 8 段 → 回り段 → 右 2 段。脇の列は線が 2〜3 本で列にならず、
  * 奥の列だけが直階段と読まれていた
  */
 export function cornerSquares(
@@ -1091,7 +1091,7 @@ export function stairMarkReach(r: { minX: number; minY: number; maxX: number; ma
   return Math.max(0, r.minX - t.x, t.x - r.maxX, r.minY - t.y, t.y - r.maxY);
 }
 
-/** UP・DN の文字を階段のものとみなす距離 (mm)。文字は矢印の始点の横に置かれ、昇り口の 1 段手前（ホール側）に来る（林様邸: 549mm） */
+/** UP・DN の文字を階段のものとみなす距離 (mm)。文字は矢印の始点の横に置かれ、昇り口の 1 段手前（ホール側）に来る（事例36: 549mm） */
 export const STAIR_MARK_RANGE = 900;
 
 /**

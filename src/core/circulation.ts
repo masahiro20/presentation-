@@ -107,7 +107,7 @@ export function roomGraph(model: BuildingModel): { nodes: Map<string, Node>; edg
       const mid = pairAt((o.t0 + o.t1) / 2);
       if (mid) link(mid);
       // 幅の広い建具なしの開口（1.2m 以上）は、2 つ以上の部屋にまたがることがある（階段の昇り口とホールが並んで玄関に面する、など）。
-      // 真ん中の両側だけを結ぶと、端の部屋へは真ん中の部屋を通る経路になる（舟橋様邸: 玄関 → 階段 → ホール）。
+      // 真ん中の両側だけを結ぶと、端の部屋へは真ん中の部屋を通る経路になる（事例08: 玄関 → 階段 → ホール）。
       // 開口に沿って 10cm ごとに両側の部屋を見て、50cm 以上続く組はすべて結ぶ
       if (o.kind === 'open' && o.t1 - o.t0 >= 1200 && !(globalThis as { __NO_WIDE_OPEN_LINKS?: boolean }).__NO_WIDE_OPEN_LINKS) {
         const done = new Set<string>(mid ? [mid.key] : []);
@@ -141,7 +141,7 @@ export function roomGraph(model: BuildingModel): { nodes: Map<string, Node>; edg
         const kb = `${f.level}:${b.id}`;
         if (edges.get(ka)?.some((e) => e.to === kb)) continue;
         // 共有する辺を全部見て、壁の無い区間が半間（455）以上続く所があれば行き来できる
-        // （酒井様邸: 玄関とホールの長いほうの境界は 1,000 の壁、短いほうの境界は壁なし。長いほうの中点だけ見て「壁あり」になっていた）
+        // （事例16: 玄関とホールの長いほうの境界は 1,000 の壁、短いほうの境界は壁なし。長いほうの中点だけ見て「壁あり」になっていた）
         const pass = openStretch(sharedEdges(a.polygon, b.polygon), f.walls);
         if (!pass) continue;
         add(ka, kb, pass, dist(nodes.get(ka)!.c, pass) + dist(pass, nodes.get(kb)!.c));
@@ -167,7 +167,7 @@ export function roomGraph(model: BuildingModel): { nodes: Map<string, Node>; edg
       const c = { x: (st.minX + st.maxX) / 2, y: (st.minY + st.maxY) / 2 };
       if (stairsLo.some((r) => pointInPolygon(c, r.polygon))) continue;
       if (stairsLo.length && st.goesUp === false) continue;
-      // 同じ位置が吹抜（階段の上の吹抜の名前が付いた区画。舟橋様邸 2 階）・区画なしなら、階段の先はいちばん近い階段・ホール
+      // 同じ位置が吹抜（階段の上の吹抜の名前が付いた区画。事例08 2 階）・区画なしなら、階段の先はいちばん近い階段・ホール
       const landing = (f: Floor): Room | undefined => {
         const r = roomAt(f, c);
         if (r && r.type !== 'void') return r;
@@ -188,7 +188,7 @@ export function roomGraph(model: BuildingModel): { nodes: Map<string, Node>; edg
 /**
  * 2 つの部屋が共有する辺（同一直線上で重なる区間）を全部。300 mm 未満は除く。
  * 細い線（階段の手すり・框の線）で区切られた区画どうしは、輪郭がその線の幅だけ重なり、向かい合う辺が平行に最大 12cm ほどずれる
- * （市岡様邸 1 階: 階段の昇り口と玄関ホール）。140mm までのずれは同じ辺として扱い、区間は 2 本の辺の真ん中の線で返す（gap = ずれ）
+ * （事例04 1 階: 階段の昇り口と玄関ホール）。140mm までのずれは同じ辺として扱い、区間は 2 本の辺の真ん中の線で返す（gap = ずれ）
  */
 function sharedEdges(a: Vec2[], b: Vec2[]): { a: Vec2; b: Vec2; len: number; gap: number }[] {
   const out: { a: Vec2; b: Vec2; len: number; gap: number }[] = [];

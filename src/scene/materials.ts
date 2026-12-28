@@ -251,7 +251,7 @@ export class MaterialRegistry {
     // シャッター: スラットの陰影は模様で出す（細い黒い線を形で並べると、離れたときに破線にちらつく）
     // ガレージの扉: サッシと同じ色の、平らな大きい板を横に重ねた扉（オーバースライダー）。
     // 以前は銀色の巻き上げシャッター（細いスラット＋箱）で、外観の正面でそこだけ安く見えていた
-    // （御社のご提案: 吉田様邸の正面は、黒い平らな扉が外壁の暗い枠に納まる）
+    // （御社のご提案: 事例01の正面は、黒い平らな扉が外壁の暗い枠に納まる）
     set('ext.shutter', M({ pattern: 'slat', color: e.frame.color, size: 0.5, tile: 1.0, roughness: 0.5, metalness: 0.3, normalStrength: 0.12 }));
     // 透明ガラス（Low-E クリア）: ほぼ無色で、映り込みは控えめに。色付き・濃い不透明度だとスモークガラスのように外が曇って見える
     const glass = new THREE.MeshPhysicalMaterial({
@@ -312,7 +312,7 @@ export class MaterialRegistry {
     // 木の見切り（窓の額縁・室内窓の枠・腰壁の笠木）: 家具・造作と同じ木
     set('int.woodTrim', M(i.furniture.wood));
     // 踏板の木: 木の床ならその木。タイル・石の床の内装は、家具の木（食卓・造作と同じ木）に合わせる
-    // （以前は決め打ちのオーク色で、暗い色の内装に明るい橙色の階段が立っていた。吉田様邸のご提案は、暗い木の踏板）
+    // （以前は決め打ちのオーク色で、暗い色の内装に明るい橙色の階段が立っていた。事例01のご提案は、暗い木の踏板）
     set('int.stairs', M(stairWoodSpec(i)));
     // 踏板の色（こだわりの参考資料で階段ごとに選べる。指定が無ければ int.stairs = 床に合わせた木）
     set('int.stairs@oak', M({ pattern: 'wood', color: '#c2a071', color2: '#ad8c5f', roughness: 0.5 }));
@@ -411,7 +411,7 @@ export class MaterialRegistry {
     set('f.counter', M(F.counter));
     set('f.cabinet', M(F.cabinet));
     // 扉と扉の間の目地・手掛けの溝・台輪: 面材の色の影（面材より一段暗い）。黒で描くと、白い面材の上で線だけが浮いて見える
-    // （御社のご提案: 大崎様邸のキッチンは、白い面材に細い影の目地だけ。黒い面材なら今までどおり黒い線）
+    // （御社のご提案: 事例02のキッチンは、白い面材に細い影の目地だけ。黒い面材なら今までどおり黒い線）
     set('f.joint', color(shadeOf(F.cabinet.color, JOINT_SHADE), 0.8));
     set('f.kick', color(shadeOf(F.cabinet.color, KICK_SHADE), 0.9));
     set('f.rug', M(F.rug));

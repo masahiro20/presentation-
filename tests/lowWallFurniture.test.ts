@@ -1,5 +1,5 @@
 // 腰壁・手すり壁（天端 1.5m 未満の壁）には、壁掛けのテレビ・背の高い家具を付けない（第 42 巡 ⑭）
-// 大崎様邸 1 階: 書斎コーナーの腰壁を 1,100 に読むと、テレビが壁の上にはみ出して宙に浮いて見えた
+// 事例02 1 階: 書斎コーナーの腰壁を 1,100 に読むと、テレビが壁の上にはみ出して宙に浮いて見えた
 import { describe, it, expect } from 'vitest';
 import { furnitureItems } from '../src/scene/furniture';
 import type { BuildingModel, Opening, Room, Wall } from '../src/core/types';

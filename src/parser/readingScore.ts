@@ -113,7 +113,7 @@ function compute(model: BuildingModel, issues: WoodIssue[], legacy: boolean): Re
   {
     const labeled = floors.flatMap((f) => f.rooms.filter((r) => r.labeledTatami && r.labeledTatami > 0).map((r) => ({ f, r })));
     // 開口付きの間仕切りで 2 つの区画に読めた部屋（帖数との照合で「同じ部屋」とした、同じ名前で帖数の無い隣の区画）は、足した広さで比べる
-    // （池本様邸 2 階: 仕事部屋 14 帖 = 9.2 帖 ＋ 机の並ぶ 5.1 帖）
+    // （事例05 2 階: 仕事部屋 14 帖 = 9.2 帖 ＋ 机の並ぶ 5.1 帖）
     const baseName = (n: string) => n.replace(/（[^（）]*側）$/, '');
     const partsOf = (f: Floor, r: Room) => f.rooms.filter((o) => o !== r && !o.labeledTatami && o.type !== 'void' && baseName(o.name) === baseName(r.name) && sharedEdges(r.polygon, o.polygon).length > 0);
     const wholeTatami = new Map<Room, number>();
@@ -207,7 +207,7 @@ function compute(model: BuildingModel, issues: WoodIssue[], legacy: boolean): Re
       let widerIssue = false;
       for (let i = 1; i < floors.length; i++) {
         // 下の階のビルトインガレージ（床面積には入れない）は、上の階が載る広さには入れる。
-        // 間口の狭い 3 階建て（1 階が車庫＋玄関、2 階が LDK）で「2 階が 1 階より広い」と誤って減点していた（市岡様邸）
+        // 間口の狭い 3 階建て（1 階が車庫＋玄関、2 階が LDK）で「2 階が 1 階より広い」と誤って減点していた（事例04）
         const garage = floors[i - 1].rooms.filter((r) => r.type === 'garage').reduce((a, r) => a + r.area, 0);
         const lo = floorArea(floors[i - 1], floors) + garage;
         const hi = floorArea(floors[i], floors);
@@ -222,7 +222,7 @@ function compute(model: BuildingModel, issues: WoodIssue[], legacy: boolean): Re
         }
       }
       // 建築面積（各階の外形を真上から重ねた面積）が図面の面積表と合わない → 上下階の重ね位置がずれている疑い
-      // （有元様邸: 3 階を 2 階ではなく 1 階に合わせていて 1.82m ずれ、建築面積 68.31 → 82.2 ㎡・屋根と軒天が 2 割増しになっていた）
+      // （事例06: 3 階を 2 階ではなく 1 階に合わせていて 1.82m ずれ、建築面積 68.31 → 82.2 ㎡・屋根と軒天が 2 割増しになっていた）
       if (!widerIssue && table.build != null && table.build > 5) {
         // 建物の外に破線で描かれた屋根（屋根付きテラス・ポーチ）も建築面積に入る
         const union = overlay(floors).union + eaveRoofM2(model);

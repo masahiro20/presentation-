@@ -76,7 +76,7 @@ export function firstRegistry(design: DesignOptions): MaterialRegistry {
 function isDarkColor(hex: string): boolean {
   const c = new THREE.Color(hex);
   // 御社の事例: グレーの扉はフードも黒。明るいグレージュ（モルタライト）・白系の扉は、ステンレス・白のフード
-  // （堀様の提案パース: グレージュのアイランドに白いフード。以前はモルタライトも「暗い色」に入り、黒いフードになっていた）
+  // （事例37の提案パース: グレージュのアイランドに白いフード。以前はモルタライトも「暗い色」に入り、黒いフードになっていた）
   return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b < 0.3;
 }
 

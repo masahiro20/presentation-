@@ -478,7 +478,7 @@ export function woodCheckRaw(model: BuildingModel): WoodIssue[] {
       const short = Math.min(w, h);
       const marks: WoodMark[] = [{ level: f.level, rects: [{ minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) }], label: `短辺 ${m(short)} m` }];
       // ユニットバスは 1216（0.75 坪。柱芯 1,365×1,820）が最小。1 坪（1616）より小さくても 1216・1317 が入る区画は疑わない
-      // （3 階建て・賃貸併用・2 つ目の浴室では 1216 が普通。田中様邸 1 階・池本様邸 3 階で「1616 が入りません」と疑っていた）。
+      // （3 階建て・賃貸併用・2 つ目の浴室では 1216 が普通。事例03 1 階・事例05 3 階で「1616 が入りません」と疑っていた）。
       // シャワー室は別（910×910 から）
       const long = Math.max(w, h);
       if (r.type === 'bath' && short > 0 && !/シャワー/.test(r.name) && (short < 1300 || long < 1750))
@@ -522,7 +522,7 @@ export function woodCheckRaw(model: BuildingModel): WoodIssue[] {
     };
     const narrow = f.openings.filter((o) => {
       // 円弧と戸の板がはっきり描かれた開き戸（確信度 0.9 以上）は、戸の板の幅＝円弧の半径なので 500 まで認める
-      // （狭小 3 階建てのトイレの戸は板 540〜550・枠 600: 市岡様邸）
+      // （狭小 3 階建てのトイレの戸は板 540〜550・枠 600: 事例04）
       const min = o.kind === 'door' && (o.confidence ?? 0) >= 0.9 ? 500 : 550;
       if (o.kind === 'window' || o.kind === 'open' || o.t1 - o.t0 >= min) return false;
       const seg = segOf(o);
@@ -609,7 +609,7 @@ export function woodCheckRaw(model: BuildingModel): WoodIssue[] {
       else if (st.kind === 'straight') {
         tread = F.Ls / Math.max(1, n - 1);
         // 図面の段の線の間隔が読めていて、範囲がそれに近い（3/4 以上）なら、踏面は図面の間隔: 範囲が少し短いのは、
-        // 角の回り段を含まずに読めているため（市岡様邸: 直線 8 段＋角の回り段。段を割ると 198、図面の踏面は 237.5）。
+        // 角の回り段を含まずに読めているため（事例04: 直線 8 段＋角の回り段。段を割ると 198、図面の踏面は 237.5）。
         // 範囲がずっと短い階段（切断線までの数段しか読めていない）は、読み取りが足りない知らせとして今までどおり
         const p = st0.treadPitch;
         if (p != null && p >= 180 && p <= 300 && tread < p && tread >= p * 0.75) tread = p;

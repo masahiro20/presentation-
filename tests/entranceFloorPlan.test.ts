@@ -1,4 +1,4 @@
-// 玄関の区画を土間とホールに分ける（図面 → 部屋。第 42 巡 ⑫。市岡様邸: 玄関 5.8 帖が全部土間になっていた）
+// 玄関の区画を土間とホールに分ける（図面 → 部屋。第 42 巡 ⑫。事例04: 玄関 5.8 帖が全部土間になっていた）
 import { describe, expect, it } from 'vitest';
 import { buildFloor, detectPlans, splitStairRooms, type MmText, type PageMm } from '../src/parser/assemble';
 import type { Seg } from '../src/parser/walls';

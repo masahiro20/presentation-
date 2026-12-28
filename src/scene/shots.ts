@@ -393,7 +393,7 @@ export function facadeWindows(model: BuildingModel): FacadeWindow[] {
 
 /**
  * その方向（建物から見たカメラの方向）から見える窓の量。
- * 建物のほかの部分（張り出した棟・中庭の向かいの壁）に隠れる窓は数えない: 吉田様邸は、中庭に面した居間の大きな窓を数えて
+ * 建物のほかの部分（張り出した棟・中庭の向かいの壁）に隠れる窓は数えない: 事例01は、中庭に面した居間の大きな窓を数えて
  * 南東の斜めから撮り、車庫の窓の無い側壁が画面の半分を占めていた（その向きからは、車庫の棟に隠れて窓は見えない）
  */
 function facadeScore(wins: FacadeWindow[], fromDir: THREE.Vector3): number {
@@ -447,7 +447,7 @@ export function exteriorShots(meta: BuildingMeta, site: SiteInfo, roof: RoofInfo
   const southSide = Math.sign(along.dot(south));
   const entSide = Math.abs(along.dot(south)) > 0.3 ? southSide : ent ? Math.sign(ent.pos.clone().sub(center).dot(along)) || 1 : 1;
   // 塀の向こうから撮らない: 敷地の際・庭を囲む塀（高さ 1.7m）の外にカメラが出ると、目の高さでは塀しか写らない
-  // （林様邸: 庭側のカットが塀の角の外からで、1 階と庭が塀に隠れていた。大崎様邸: 北の塀の 1m 外で、画面いっぱいが塀）。
+  // （事例36: 庭側のカットが塀の角の外からで、1 階と庭が塀に隠れていた。事例02: 北の塀の 1m 外で、画面いっぱいが塀）。
   // 向きを少し振り（15° 刻みで ±45° まで）、建物へ寄って（0.5m 刻み）、足もとまで見える所を探す。寄ったぶんは画角を広げる（62° まで）。
   // すぐ手前に庭木が来る位置も避ける（木が画面の 1/3 を覆って、建物が隠れていた）
   const fences = site.fences ?? [];
@@ -559,7 +559,7 @@ export function exteriorShots(meta: BuildingMeta, site: SiteInfo, roof: RoofInfo
       const diag = Math.abs(Math.sin(2 * a)) * 0.15 + 0.85;
       cands.push({ dir: d, score: facadeScore(wins, d) * diag });
     }
-    // 道路側の正面: 御社の外観パースは道路から玄関のある面を正面寄りに撮る（堀様邸: 道路に面した細い面と R 壁の玄関）。
+    // 道路側の正面: 御社の外観パースは道路から玄関のある面を正面寄りに撮る（事例37: 道路に面した細い面と R 壁の玄関）。
     // 窓の多さだけで選ぶと、道路から 70° 以上振れて窓の多い長手の面を撮ってしまうので、道路から ±50° に絞り、
     // 道路の正面ほど・玄関が見えるほど高く評価する
     const maxScore = Math.max(1e-6, ...cands.map((c) => c.score));
@@ -1891,7 +1891,7 @@ export function interiorShots(model: BuildingModel, meta: BuildingMeta, occupanc
     return { cands, vfov, eyeH, lookY, lookL };
   };
   const mkShot = (id: string, title: string, caption: string, ri: RI, c: Cand, v: { vfov: number; lookY: number; lookL: number }): Shot => {
-    // 吹抜が見える向きなら視線を上げて、上の空間（2 階のホール・高窓）を画面に入れる（堀様邸の LDK のパース）
+    // 吹抜が見える向きなら視線を上げて、上の空間（2 階のホール・高窓）を画面に入れる（事例37の LDK のパース）
     const seesVoid = c.st.open >= 0.05 && voidsAbove(ri).length > 0;
     const target = c.pos.clone().addScaledVector(c.dir, v.lookL).setY(ri.floorY + (seesVoid ? 1.75 : v.lookY));
     const subjects = frameSubjects(c.st, placeOf(ri.room.type));
@@ -2493,7 +2493,7 @@ function entranceShot(ctx: ShotCtx, viewsOf: ViewsOf, mkShot: MkShot, labelOf: (
 }
 
 /**
- * 御社の提案セット（服部様・林様・池本様の最終パース）から学んだ追加のカット:
+ * 御社の提案セット（事例09・事例36・事例05の最終パース）から学んだ追加のカット:
  *  - 中庭を望む: 中庭に面した一番大きな部屋から、中庭の窓を正面に
  */
 function courtShots(ctx: ShotCtx): Shot[] {
@@ -2667,7 +2667,7 @@ export function kitchenViewBonus(st: FrameStats): number {
 }
 
 /**
- * キッチンから（LDK）。御社の提案パース（堀様・吉田様・林様）: キッチンの中に立ち、手前に天板（シンク・IH）を入れて、
+ * キッチンから（LDK）。御社の提案パース（事例37・事例01・事例36）: キッチンの中に立ち、手前に天板（シンク・IH）を入れて、
  * ダイニング・リビングと窓の外を見渡す。対面のキッチン（アイランド・ペニンシュラ）があれば、まずこの構図にする。
  * どの候補も、天板の向こうに食卓・ソファ・窓のどれかが写ること（壁だけ・窓の外だけ・棚板の間からの絵は出さない）
  */

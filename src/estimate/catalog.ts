@@ -11,8 +11,8 @@ export type Grade = 'P' | 'S';
 export type Unit = '式' | '㎡' | 'm' | '坪' | '箇所' | '人工' | '日' | '枚' | '組' | '㎥' | 'km';
 
 /** サッシの概算の式数: 40 坪で 1 式、0.5 式刻み（最小 1 式） */
-// サッシの概算: 御社の積算では 35〜47 坪の 4 邸のうち 3 邸が「1 式」（吉田様邸 34.8 坪・舟橋様邸 36.2 坪・林様邸 47.2 坪）、
-// 78 坪の玉山様邸が 2 式相当（堀様邸 42 坪の 1.5 式だけ合わない）。以前の「28 坪で 1 式」は 36 坪で 1.5 式になり、サッシだけで 57 万円高く出ていた
+// サッシの概算: 御社の積算では 35〜47 坪の 4 邸のうち 3 邸が「1 式」（事例01 34.8 坪・事例08 36.2 坪・事例36 47.2 坪）、
+// 78 坪の事例22が 2 式相当（事例37 42 坪の 1.5 式だけ合わない）。以前の「28 坪で 1 式」は 36 坪で 1.5 式になり、サッシだけで 57 万円高く出ていた
 const sashQty = (a: Areas) => Math.max(1, Math.round((a.totalTsubo / 40) * 2) / 2);
 
 /** 地下（RC 造）のある家の拾いか */
@@ -299,7 +299,7 @@ export const CATEGORIES: CategoryDef[] = [
       { id: 'eq.vent3lufro', spec: '換気設備', desc: '第三種換気 ダクト式 ルフロ', unit: '式', cost: 300000, group: 'vent', on: ['P'] },
       { id: 'eq.vent1lossnay', spec: '換気設備', desc: '第一種換気 ダクト式 ロスナイ', unit: '式', cost: 600000, group: 'vent', on: 'none' },
       { id: 'eq.vent1sumika', spec: '換気設備', desc: '第一種換気 ダクト式 澄家', unit: '式', cost: 1400000, group: 'vent', on: 'none' },
-      // S 仕様の既定（吉田様邸 積算S）: 空調なし・エコジョーズ・太陽光なし
+      // S 仕様の既定（事例01 積算S）: 空調なし・エコジョーズ・太陽光なし
       { id: 'eq.acFloor', spec: '空調', desc: '床下エアコン ※ガラリ・エアコン設置工事 基礎断熱は別途', unit: '式', cost: 420000, group: 'ac', on: ['P'] },
       { id: 'eq.acDaikin', spec: '空調', desc: 'ダイキン アメニティ エアコン', unit: '式', cost: 1300000, group: 'ac', on: 'none' },
       { id: 'eq.acNone', spec: '空調', desc: '空調なし（エアコンは別途）', unit: '式', cost: 0, group: 'ac', on: ['S'] },
@@ -312,7 +312,7 @@ export const CATEGORIES: CategoryDef[] = [
       { id: 'eq.ecoone', spec: '給湯器', desc: 'エコワン 70L ※ウルトラファインバブル付き', unit: '式', cost: 650000, group: 'water', on: 'none' },
       { id: 'eq.pv43', spec: '太陽光', desc: '【キューセルズ】4.3kw パワコン込', unit: '式', cost: 1100000, group: 'pv', on: ['P'] },
       { id: 'eq.pvNone', spec: '太陽光', desc: '太陽光なし', unit: '式', cost: 0, group: 'pv', on: ['S'] },
-      // 図面に EV の区画があれば入る（有元様邸の積算 26.10.12: 家庭用エレベーター 3,851,420 円）
+      // 図面に EV の区画があれば入る（事例06の積算 26.10.12: 家庭用エレベーター 3,851,420 円）
       { id: 'eq.elevator', spec: '昇降設備', desc: '家庭用エレベーター ※概算（メーカー見積で確定）', unit: '式', cost: 3081000, margin: 0.8, qty: (a) => (a.elevator ? 1 : 0), qtyNote: '図面に EV の区画があれば 1', optional: true, on: 'both' },
     ],
   },

@@ -30,7 +30,7 @@ const diagRail = () => {
 };
 
 describe('手すりが細い線だけのバルコニー（findBalconyRails）', () => {
-  it('斜めの手すり（三重線）の三角のバルコニー: 手すり壁 1 本を、線の芯に、壁から壁まで（田中様邸 2 階）', () => {
+  it('斜めの手すり（三重線）の三角のバルコニー: 手すり壁 1 本を、線の芯に、壁から壁まで（事例03 2 階）', () => {
     const found = findBalconyRails({ bbox, labels: [P(-800, 1900)], walls: houseWalls, wallPolys: [], closers: [], lines: diagRail() });
     expect(found.length).toBe(1);
     const f = found[0];
@@ -90,7 +90,7 @@ describe('手すりが細い線だけのバルコニー（findBalconyRails）', 
   const roofBox = { minX: 0, minY: 0, maxX: 3640, maxY: 7280 };
   const roofRails = [Ln(0, 0, 3640, 0), Ln(0, -190, 3830, -190), Ln(3640, 0, 3640, 3640), Ln(3830, -190, 3830, 3640)];
 
-  it('ルーフバルコニー: 二重線の手すり 2 辺を壁にして、角で交わらせる（市岡様邸 4 階）', () => {
+  it('ルーフバルコニー: 二重線の手すり 2 辺を壁にして、角で交わらせる（事例04 4 階）', () => {
     const found = findBalconyRails({ bbox: roofBox, labels: [P(1800, 1800)], walls: roofWalls, wallPolys: [], closers: [], lines: roofRails });
     expect(found.length).toBe(1);
     const rails = found[0].rails;

@@ -1,4 +1,4 @@
-// 玄関の区画を、土間（タイル）と上がり框の先の床（ホール）に分ける（第 42 巡 ⑫。市岡様邸・堀様邸・伊藤様邸・舟橋様邸）
+// 玄関の区画を、土間（タイル）と上がり框の先の床（ホール）に分ける（第 42 巡 ⑫。事例04・事例37・事例07・事例08）
 import { describe, expect, it } from 'vitest';
 import { splitEntranceFloor } from '../src/parser/entranceFloor';
 import type { RoomType, Vec2 } from '../src/core/types';
@@ -55,7 +55,7 @@ describe('玄関の土間と、框の先の床', () => {
     expect(splitEntranceFloor(grid, region(), 1, [seg(200, 2020, 2930, 2020)], [name('entrance', 1500, 1100)])).toBeNull();
   });
 
-  it('床の側に「ホール」の文字があれば、目地が少なくても分ける（堀様邸: 玄関・ホールが 1 つの区画）', () => {
+  it('床の側に「ホール」の文字があれば、目地が少なくても分ける（事例37: 玄関・ホールが 1 つの区画）', () => {
     // 目地は縦 2 本・横 1 本だけ（小さい範囲 6 個のうち文字のある所を含む）
     const few = [seg(1100, 200, 1100, 2020), seg(2000, 200, 2000, 2020), seg(200, 1100, 2930, 1100), seg(200, 2020, 2930, 2020)];
     const cells = splitEntranceFloor(grid, region(), 1, few, [name('entrance', 650, 650), name('hall', 1500, 3000)]);

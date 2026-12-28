@@ -1,4 +1,4 @@
-// 吹抜の範囲: ×印が無くても、「吹抜」の文字の上下左右の細い線（手すり）と壁で囲まれた長方形を吹抜にする（堀様邸の 2 階）
+// 吹抜の範囲: ×印が無くても、「吹抜」の文字の上下左右の細い線（手すり）と壁で囲まれた長方形を吹抜にする（事例37の 2 階）
 import { describe, expect, it } from 'vitest';
 import { voidRectangles, type MmText } from '../src/parser/assemble';
 import type { Seg } from '../src/parser/walls';

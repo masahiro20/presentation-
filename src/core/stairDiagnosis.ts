@@ -190,7 +190,7 @@ export function diagnoseStair(model: BuildingModel, level: number, stairId: stri
         if (stairIssues(m2, level, stairId).length) continue;
         const f2 = m2.floors.find((x) => x.level === level)!;
         const after = dims(f2, next);
-        // 住宅の階段の寸法の常識から外れる案は出さない（有本様邸: 階段室に合わせて 4,550×1,820・踏面 520 mm の「折り返し階段」になっていた）
+        // 住宅の階段の寸法の常識から外れる案は出さない（事例14: 階段室に合わせて 4,550×1,820・踏面 520 mm の「折り返し階段」になっていた）
         if (!plausibleStair(after)) continue;
         const evidence = [...R.ev];
         let score = R.ev.length;

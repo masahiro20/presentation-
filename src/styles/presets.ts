@@ -92,7 +92,7 @@ export interface InteriorStyle {
    */
   vocab?: { pendant?: 'ph5' | 'dome' | 'globes' | 'paper' | 'none'; chair?: 'y' | 'light'; table?: 'round' | 'plank'; cupboard?: 'counter' | 'mix'; stair?: 'side' | 'zigzag'; woodTrim?: boolean };
   /**
-   * 陰影のテイスト: 昼の室内を暗く沈ませ、窓からの光の明暗を主役にする（御社スタッフの Twinmotion: 吉田様邸の内観は、
+   * 陰影のテイスト: 昼の室内を暗く沈ませ、窓からの光の明暗を主役にする（御社スタッフの Twinmotion: 事例01の内観は、
    * 濃いグレージュの壁と天井が暗く沈み、窓の外と日差しの当たる床だけが明るい）。
    * 付けないテイストは、壁の明るさに合わせて露出を上げ、部屋全体を均一に明るく見せる
    */
@@ -790,7 +790,7 @@ export const INTERIOR_STYLES: InteriorStyle[] = [
   // ホームランディックの標準仕様: オークのフローリング、白の塗り壁、平らな白い天井（木は張らない）、黒の細いサッシ、黒皮鉄の階段。玄関と水まわりはグレーの大判タイル
   int({
     id: 'hl-standard',
-    // 食卓の上に和紙の球を 1 灯（御社のご提案: 大崎様邸・堀様邸。白い内装の明るい LDK）
+    // 食卓の上に和紙の球を 1 灯（御社のご提案: 事例02・事例37。白い内装の明るい LDK）
     // 窓は木の額縁・腰壁は木の笠木（サッシの黒い枠を室内に見せない）
     vocab: { pendant: 'paper', chair: 'y', table: 'round', stair: 'zigzag', woodTrim: true },
     name: 'オークの床 × 白壁 × 白天井（標準）',
@@ -800,7 +800,7 @@ export const INTERIOR_STYLES: InteriorStyle[] = [
     floor: { pattern: 'woodFloor', color: '#c9a97c', color2: '#b8976c', roughness: 0.55, size: 0.15 },
     wetFloor: { pattern: 'tileFloor', color: '#8e8c88', roughness: 0.45, size: 0.6, size2: 0.6, tile: 1.2 },
     entranceFloor: { pattern: 'tileFloor', color: '#6f6d69', roughness: 0.55, size: 0.6, size2: 1.2, tile: 2.4 },
-    // 壁と天井は同じクリームがかった白の塗り（御社の提案パース: 堀様の内観。真っ白にすると室内の光で白飛びして、面の明暗が消える）
+    // 壁と天井は同じクリームがかった白の塗り（御社の提案パース: 事例37の内観。真っ白にすると室内の光で白飛びして、面の明暗が消える）
     wall: { pattern: 'plaster', color: '#e8e2d6', color2: '#dfd8cb', roughness: 0.95, normalStrength: 0.2 },
     accentWall: { pattern: 'plaster', color: '#b9b5ad', color2: '#aeaaa2', roughness: 0.95, normalStrength: 0.25 },
     ceiling: { pattern: 'plaster', color: '#e8e2d6', color2: '#dfd8cb', roughness: 0.96, normalStrength: 0.12 },
@@ -808,10 +808,10 @@ export const INTERIOR_STYLES: InteriorStyle[] = [
     trim: '#1f1f1f',
     furniture: {
       wood: { pattern: 'wood', color: '#c3a06f', color2: '#ae8b5d', roughness: 0.5 },
-      // ソファは暖かいベージュ（御社の提案パース: 堀様の内観は、白い壁・オークの床に、木の枠とキャメル〜ベージュの布のソファ）
+      // ソファは暖かいベージュ（御社の提案パース: 事例37の内観は、白い壁・オークの床に、木の枠とキャメル〜ベージュの布のソファ）
       fabric: { pattern: 'fabric', color: '#b9a58d', roughness: 0.95 },
       fabric2: { pattern: 'fabric', color: '#8c7f70', roughness: 0.95 },
-      // 鉄（階段の桁・手すり・家具の脚）は黒ではなく暖かいグレー（御社のご提案: 大崎様邸・堀様邸。白い内装では、黒い鉄は重く見える）
+      // 鉄（階段の桁・手すり・家具の脚）は黒ではなく暖かいグレー（御社のご提案: 事例02・事例37。白い内装では、黒い鉄は重く見える）
       metal: '#a3a09a',
       counter: { pattern: 'marble', color: '#d9d7d2', color2: '#cdcbc5', roughness: 0.3, size: 3.2, size2: 3.2 },
       cabinet: { pattern: 'paint', color: '#e6e4df', roughness: 0.5 },
@@ -859,7 +859,7 @@ export const INTERIOR_STYLES: InteriorStyle[] = [
     entranceFloor: { pattern: 'stone', color: '#444446', color2: '#3a3a3c', roughness: 0.6, size: 0.6, size2: 0.6 },
     wall: { pattern: 'plaster', color: '#5d5c5a', color2: '#555452', roughness: 0.95, normalStrength: 0.25 },
     accentWall: { pattern: 'stone', color: '#4d4d4f', color2: '#424244', roughness: 0.7, size: 0.6, size2: 0.3 },
-    // 天井は壁と同じ色・同じ塗り（御社の提案パース: 林様・吉田様の内観は、壁と天井がひと続きの濃いグレー。以前は天井だけ一段暗い塗装だった）
+    // 天井は壁と同じ色・同じ塗り（御社の提案パース: 事例36・事例01の内観は、壁と天井がひと続きの濃いグレー。以前は天井だけ一段暗い塗装だった）
     ceiling: { pattern: 'plaster', color: '#5d5c5a', color2: '#575654', roughness: 0.96, normalStrength: 0.12 },
     door: { pattern: 'paint', color: '#323234', roughness: 0.5 },
     trim: '#1f1f20',
@@ -1054,7 +1054,7 @@ export const INTERIOR_STYLES: InteriorStyle[] = [
   }),
   int({
     id: 'hl-dark-mortar',
-    // 食卓は四角い天板・ペンダントなし（吉田様邸: キッチンにつながる暗い色の四角いテーブル。照明器具を見せない）
+    // 食卓は四角い天板・ペンダントなし（事例01: キッチンにつながる暗い色の四角いテーブル。照明器具を見せない）
     vocab: { pendant: 'none', table: 'plank' },
     lowKey: true,
     name: 'モルタル・陰影',

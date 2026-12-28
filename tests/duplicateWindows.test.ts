@@ -1,4 +1,4 @@
-// 同じ壁の同じ所に二重に読めた窓の候補を 1 つにする（第 42 巡 ⑪。田中様邸 3 階: 東の窓、大崎様邸 1 階: トイレの引戸）
+// 同じ壁の同じ所に二重に読めた窓の候補を 1 つにする（第 42 巡 ⑪。事例03 3 階: 東の窓、事例02 1 階: トイレの引戸）
 import { describe, expect, it } from 'vitest';
 import { duplicateWindowCandidates, type DetectedOpening } from '../src/parser/walls';
 
@@ -19,7 +19,7 @@ describe('重なった窓の候補', () => {
   });
 
   it('片引戸の戸袋: 確かな開口と端がそろい、戸 1 枚分だけ長い候補（開口＋戸袋を半分ずれた軸で読んだもの）は長い方を落とす', () => {
-    // 大崎様邸 1 階のトイレ: 825 の引戸と、戸袋まで含めた 1,770 の「引戸」が二重になっていた
+    // 事例02 1 階のトイレ: 825 の引戸と、戸袋まで含めた 1,770 の「引戸」が二重になっていた
     const door = op('window', -9035, 16552, 17378, 0.85, 1);
     const withPocket = op('window', -8982, 16527, 18295, 0.7, 1);
     expect([...duplicateWindowCandidates([door, withPocket])]).toEqual([withPocket]);

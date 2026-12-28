@@ -12,6 +12,7 @@ import { Viewer } from '../scene/viewer';
 import { breathe, prepareViewer, viewerPrepOff } from '../scene/prepareViewer';
 import { preloadPhotoTextures } from '../styles/photoTextures';
 import { elevationRepairMessage, probeFromViewer, repairElevation } from '../scene/elevationRepair';
+import { absorbAuto, snapshotRead } from '../core/asRead';
 import { shotRepairMessage } from '../scene/shotRepair';
 import { auditEnvelope, auditPartitions } from '../scene/selfCheck';
 import { createFurnitureTool } from './furnitureTool';
@@ -556,7 +557,10 @@ export class App {
     this.repairedVersion = this.modelVersion;
     try {
       const v = this._viewer;
+      const before = snapshotRead(model);
       const res = repairElevation(model, { design: state.design, probe: probeFromViewer(v) });
+      // 自動の直しは、人が直した所に数えない（core/readingRecord.ts）
+      if (res.changed) absorbAuto(model, before);
       if (res.changed) {
         // 間取りが変わった: ほかの画面にも知らせ、3D を作り直す（3D の「元に戻す」は、直したあとの状態を基準にし直す）
         this.own3dEmit = true;

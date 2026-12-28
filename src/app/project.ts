@@ -10,6 +10,7 @@
 import { state, emit, type ProjectState, type GalleryItem } from './state';
 import { normalizeFocus } from '../core/focus';
 import { designerNotes } from '../core/planNotes';
+import { DOUBT_PREFIX } from '../core/asRead';
 import { toast } from './dom';
 
 export const PROJECT_FORMAT = 'madori-project-v1';
@@ -131,6 +132,15 @@ export function publicProject(p: ProjectFile): ProjectFile {
   const { focus: _focus, focusSkip: _skip, ...rest } = p;
   void _focus;
   void _skip;
+  // 読み取りの控え（どこを直したか）と、「確かめたい所」の確認の記録は社内のもの
+  if (rest.model?.report?.asRead) {
+    const { asRead: _read, ...report } = rest.model.report;
+    void _read;
+    rest.model = { ...rest.model, report };
+  }
+  if (rest.model?.confirmed) {
+    rest.model = { ...rest.model, confirmed: Object.fromEntries(Object.entries(rest.model.confirmed).filter(([k]) => !k.startsWith(DOUBT_PREFIX))) };
+  }
   // 図面のメモは、設計士が書いたものだけ渡す（読み取りが足した「戸が読めなかったので…」などは社内の作業用）
   if (rest.model?.floors.some((f) => f.notes?.length)) {
     rest.model = { ...rest.model, floors: rest.model.floors.map((f) => (f.notes ? { ...f, notes: designerNotes(f) } : f)) };

@@ -20,6 +20,8 @@ import type { Stair } from '../core/types';
 import { furnitureItems, furnitureDims, FURNITURE_LABEL, BUILTIN_VARIANTS, KITCHEN_TYPES, clearDrawnKitchen } from '../scene/furniture';
 import { type RoomLabel } from '../parser/assemble';
 import { rebuildFloorTracked, workSignature } from './rebuildTracked';
+import { readingDoubts, type Doubt } from '../core/readingDoubt';
+import { createDoubtMarks, type DoubtMarks } from './doubtMarks';
 import { pointInPolygon } from '../core/geometry';
 import { furnitureGaps, openingGaps, mmText } from '../core/dims';
 import { loadSymbolDict, saveSymbolDict, learnSymbol, signatureOf } from '../parser/symbolDict';
@@ -69,6 +71,8 @@ export interface PlanEditorOptions {
    */
   embedded?: boolean;
   onCommit?: () => void;
+  /** 「合っている」を押した・取り消したとき（model.confirmed は書き換え済み）。確認の一覧を直す */
+  onConfirm?: (d: Doubt, on: boolean) => void;
 }
 
 export interface PlanEditorHandle {
@@ -112,6 +116,9 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
   let commitTimer: ReturnType<typeof setTimeout> | null = null;
   function markChanged() {
     changed = true;
+    doubtCache = null;
+    // 印の「直す」で囲んだ枠は、直したら外す
+    if (doubtFramed) frameDoubt(null);
     if (!embedded) return;
     if (commitTimer) clearTimeout(commitTimer);
     commitTimer = setTimeout(commit, 250);
@@ -373,11 +380,15 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
   root.append(bar, h('div', { class: 'pe-body' }, h('div', { class: 'pe-canvas' }, svg, status, embedded ? tipLine : null), panel));
   host.appendChild(root);
 
+  // 読み取りに自信の無い所の印（埋め込みの読み込みの画面だけ）
+  let doubtMarks: DoubtMarks | null = null;
+
   // ---- 表示範囲 ----
   let vb = { x: 0, y: 0, w: 10000, h: 8000 };
   const applyVb = () => {
     svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
     drawGrid();
+    doubtMarks?.place();
   };
   const fit = () => {
     const pts = model.floors.flatMap((f) => f.walls.flatMap((w) => [w.a, w.b]));
@@ -730,7 +741,10 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
   const clearFocus = () => {
     while (gFocus.firstChild) gFocus.removeChild(gFocus.firstChild);
   };
-  svg.addEventListener('pointerdown', clearFocus);
+  svg.addEventListener('pointerdown', () => {
+    doubtMarks?.close();
+    clearFocus();
+  });
 
   // ---- 屋根（屋根伏せ図風） ----
   /** いま直している階の壁で作った建物の、屋根の塊の一覧（手で描いた屋根・屋根なしの範囲も含む）。draw のたびに作り直す */
@@ -927,6 +941,77 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     return `${w.a.x + nx},${w.a.y + ny} ${w.b.x + nx},${w.b.y + ny} ${w.b.x - nx},${w.b.y - ny} ${w.a.x - nx},${w.a.y - ny}`;
   };
 
+  // ---- 確かめたい所の印（core/readingDoubt.ts・app/doubtMarks.ts） ----
+  let doubtCache: Doubt[] | null = null;
+  /** 直している途中の間取りで見た、怪しい所（間取りが変わるまで覚えておく） */
+  const doubtList = (): Doubt[] => {
+    if (doubtCache) return doubtCache;
+    try {
+      doubtCache = readingDoubts({ ...model, floors: works.map((w) => w.floor) });
+    } catch (e) {
+      console.warn('確かめたい所を調べられませんでした', e);
+      doubtCache = [];
+    }
+    return doubtCache;
+  };
+  let doubtFramed = false;
+  const frameDoubt = (d: Doubt | null) => {
+    clearFocus();
+    doubtFramed = !!d;
+    if (!d) return;
+    const px = mmPerPx();
+    const pad = 90 + 4 * px;
+    el('rect', { x: d.rect.minX - pad, y: d.rect.minY - pad, width: d.rect.maxX - d.rect.minX + pad * 2, height: d.rect.maxY - d.rect.minY + pad * 2, fill: 'none', stroke: '#8a5a14', 'stroke-width': 2.5 * px, 'stroke-dasharray': `${8 * px} ${5 * px}` }, gFocus);
+  };
+  /** 直す道具へ: 窓・戸と部屋の名前はそれを選んだ状態に、壁・階段はその道具にする */
+  const fixDoubt = (d: Doubt) => {
+    const f = W().floor;
+    setTool(d.rule === 'door-in-room' ? 'wall' : d.target.type === 'stair' ? 'stairs' : 'select');
+    if (d.target.type === 'opening' && d.rule !== 'door-in-room') sel = { kind: 'opening', id: d.target.id };
+    else if (d.target.type === 'stair') stairSel = f.stairs.some((x) => x.id === d.target.id) ? d.target.id : null;
+    else if (d.rule === 'guess-name' || d.rule === 'no-name') {
+      const poly = f.rooms.find((x) => x.id === d.target.id)?.polygon;
+      const i = poly ? W().labels.findIndex((l) => pointInPolygon({ x: l.x, y: l.y }, poly)) : -1;
+      if (i >= 0) sel = { kind: 'label', index: i };
+    } else if (d.rule === 'wet-doors') {
+      // 戸が多すぎる部屋: いちばん自信の無い戸を選んでおく
+      const poly = f.rooms.find((x) => x.id === d.target.id)?.polygon;
+      const near = f.openings
+        .filter((o) => o.kind !== 'window')
+        .map((o) => ({ o, c: centerOf(f, { kind: 'opening', id: o.id }) }))
+        .filter((x) => x.c && poly && [[300, 0], [-300, 0], [0, 300], [0, -300]].some(([dx, dy]) => pointInPolygon({ x: x.c!.x + dx, y: x.c!.y + dy }, poly)))
+        .sort((a, b) => (a.o.confidence ?? 1) - (b.o.confidence ?? 1))[0];
+      if (near) sel = { kind: 'opening', id: near.o.id };
+    }
+    draw();
+    frameDoubt(d);
+  };
+  const setDoubtOk = (d: Doubt, on: boolean) => {
+    const c = { ...(model.confirmed ?? {}) };
+    if (on) c[d.key] = new Date().toISOString();
+    else delete c[d.key];
+    model.confirmed = c;
+    doubtCache = null;
+    opts.onConfirm?.(d, on);
+    renderTabs();
+  };
+  if (embedded) {
+    doubtMarks = createDoubtMarks({
+      svg,
+      doubts: doubtList,
+      level: () => W().floor.level,
+      // 窓や壁を選んでいる間は、つまみに重なるので出さない
+      active: () => tool === 'select' && !sel,
+      frame: frameDoubt,
+      fix: fixDoubt,
+      confirm: (d) => {
+        setDoubtOk(d, true);
+        return () => setDoubtOk(d, false);
+      },
+    });
+    svg.parentElement!.appendChild(doubtMarks.el);
+  }
+
   const draw = () => {
     for (const g of [gGhost, gRooms, gStairs, gFurn, gWalls, gOps, gPosts, gLabels, gRoof, gDims, gPreviewStatic, gPreview]) while (g.firstChild) g.removeChild(g.firstChild);
     roofCache = null;
@@ -1095,6 +1180,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     drawDims(f, fs);
     if (tool === 'skip') skipTool.drawSel(gPreviewStatic);
     renderPanel();
+    doubtMarks?.refresh();
     renderTabs();
   };
 
@@ -1328,11 +1414,16 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     }
   };
 
+  /** 階のタブに、確かめたい所の数を添える（見ている階のほかにもあると分かるように） */
+  const tabCount = (level: number) => {
+    const n = doubtMarks?.count(level) ?? 0;
+    return n ? h('span', { class: 'pe-tab-n', title: `確かめたい所 ${n} 件` }, `?${n}`) : null;
+  };
   const renderTabs = () => {
     clear(floorTabs);
     works.forEach((w, i) =>
       floorTabs.appendChild(
-        h('button', { class: `btn sm ${i === fi ? 'dark' : 'ghost'}`, onclick: () => { fi = i; sel = null; wallStart = null; draw(); } }, `${floorName(w.floor.level)}`),
+        h('button', { class: `btn sm ${i === fi ? 'dark' : 'ghost'}`, onclick: () => { fi = i; sel = null; wallStart = null; draw(); } }, `${floorName(w.floor.level)}`, tabCount(w.floor.level)),
       ),
     );
     for (const [t, b] of toolBtns) b.className = `btn sm ${t === tool ? 'dark' : ''}`;

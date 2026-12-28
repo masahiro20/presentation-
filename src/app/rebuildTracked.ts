@@ -11,6 +11,7 @@
  * globalThis.__NO_AREA_DRIFT = true で記録しない（元の動き）。
  */
 import { addAreaDrift, areaCountOf, areaDesignSignature, builtinGarageArea, floorAreaOf } from '../core/floorArea';
+import { keepRebuilt } from '../core/asRead';
 import type { BuildingModel, Floor, Room, Vec2 } from '../core/types';
 import { rebuildFloor, type RoomLabel } from '../parser/assemble';
 import { classifyRoomName } from '../parser/labels';
@@ -60,6 +61,9 @@ export function workSignature(floor: Floor, labels: RoomLabel[]): string {
 export function rebuildFloorTracked(o: { work: RebuildWork; floors: Floor[]; northAngleDeg: number; warnings?: string[]; prevSig?: string; opened?: OpenedFloor | null; report?: BuildingModel['report'] }): { floor: Floor; sig: string } {
   const { work, floors } = o;
   const keep = { rooms: work.original, removed: work.removed };
+  // 読み違いの記録（core/readingRecord.ts）: 作り直しで動いただけの部屋を、人の直しと数えないための控え
+  const opened = o.opened;
+  if (opened) keepRebuilt(o.report?.asRead, work.floor.level, opened.floor, () => rebuiltAsOpened(opened, o.northAngleDeg));
   if ((globalThis as { __NO_AREA_DRIFT?: boolean }).__NO_AREA_DRIFT) {
     const nf = rebuildFloor(work.floor, work.labels, o.northAngleDeg, o.warnings ?? [], keep);
     return { floor: nf, sig: workSignature(nf, work.labels) };

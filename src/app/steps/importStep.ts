@@ -30,6 +30,9 @@ import { woodCheck, type WoodIssue } from '../../parser/woodCheck';
 import { readingScore } from '../../parser/readingScore';
 import { groupNotes, readingTodo } from '../../core/readingTodo';
 import { todoPanel } from '../readingTodoPanel';
+import { absorbAuto, DOUBT_PREFIX, keepAsRead, snapshotRead } from '../../core/asRead';
+import { doubtKeysOf, readingDoubts, todoKeysOf } from '../../core/readingDoubt';
+import { readingRecordFold } from '../readingRecordFold';
 import { assessReadiness, applyHlHeightReference, HL_HEIGHT_REFERENCE } from '../../core/readiness';
 import { applyStairCandidate, diagnoseStair } from '../../core/stairDiagnosis';
 import { REPAIR_STAGE_LABEL } from '../../core/repair';
@@ -115,6 +118,8 @@ async function loadPdf(ctx: StepCtx, files: PlanFile[], name: string, scaleDenom
     // 同じ図面の読み直し（縮尺・モジュールの指定を変えた再解析）: 選んであった戸の仕上げを、同じ位置の戸へ引き継ぐ
     if (!freshPdf && state.model) carryDoorFinishes(state.model, model);
     state.model = model;
+    // 読み込んだ直後の控え（どこを人が直したかを、あとから数えるため。core/asRead.ts）
+    keepAsRead(model);
     // 立面図の屋根勾配が読めたら、外観の屋根に使う（形は外観テイストのまま）
     if (model.heights?.roofPitch != null) state.design = { ...state.design, roofPitch: model.heights.roofPitch };
     // 立面図の外部仕上表: 屋根・外壁・サッシ・玄関ドアをコーディネートの初期値に（同じ図面の再解析では、手で選び直したものを消さない）
@@ -187,7 +192,9 @@ async function heightsFrom3dFile(ctx: StepCtx, f: File): Promise<boolean> {
     }
     ctrl.ext.manual = false;
     pm.set(0.85, '床・窓・屋根の高さを測っています…');
+    const before = snapshotRead(state.model);
     const ch = applyHeightsFromExternal(v, ctrl);
+    if (ch) absorbAuto(state.model, before);
     ctx.app.ensureScene();
     ctrl.sync(v);
     setExternalMounted(v, false);
@@ -237,6 +244,7 @@ async function heightsFromElevationPdf(f: File): Promise<boolean> {
     const data = new Uint8Array(await f.arrayBuffer());
     const sheet = await readElevationSheetInBrowser(data, model.report.mmPerPt);
     const done: string[] = [];
+    const before = snapshotRead(model);
     if (sheet.heights) done.push(`高さ（${applyElevationToModel(sheet.heights)}）`);
     if (sheet.views.length) {
       // 上下階の重ね位置のずれは、手で直した間取りを勝手に動かさず、確かめてから直す
@@ -256,6 +264,8 @@ async function heightsFromElevationPdf(f: File): Promise<boolean> {
       }
       if (shifts.length) setTimeout(() => askFloorShift(shifts), 300);
     }
+    // 立面図から足した窓・高さは、人の直しに数えない
+    absorbAuto(model, before);
     if (sheet.finishTable.length) {
       model.report.finishTable = sheet.finishTable;
       const applied = applyFinishTable(sheet.finishTable);
@@ -1116,12 +1126,27 @@ function renderResult(ctx: StepCtx) {
 
   // 表示: 方眼の上でそのまま直す（既定）／仕上がりの図面で見る
   let mode: 'edit' | 'sheet' = 'edit';
+  /** 印の「合っている」で一緒に確認済みにした一覧のキー（「消した印を戻す」で戻す） */
+  const markedTodos = new Map<string, string[]>();
   resultCleanup?.();
   const editor = openPlanEditor(ctx.stage, model, () => {}, state.pdfName ?? '', {
     embedded: true,
     onCommit: () => {
       plansStale = true;
       emit('model');
+      refreshSummary();
+    },
+    // 平面図の印の「合っている」: 同じ所のことを言っている一覧の 1 件も、確認した所に移す
+    onConfirm: (d, on) => {
+      const c = { ...(model.confirmed ?? {}) };
+      for (const k of on ? todoKeysOf(d, readingTodo(model).todos) : markedTodos.get(d.key) ?? []) {
+        if (on) {
+          c[k] = c[d.key];
+          markedTodos.set(d.key, [...(markedTodos.get(d.key) ?? []), k]);
+        } else delete c[k];
+      }
+      if (!on) markedTodos.delete(d.key);
+      model.confirmed = c;
       refreshSummary();
     },
   });
@@ -1167,7 +1192,9 @@ function renderResult(ctx: StepCtx) {
   const checkHost = h('div');
   // 使った図面と、精度を上げる次の一手（立面図・3D データ・DXF の入れ口は下の「補助データ」で作るので、あとで中身を入れる）
   const guideHost = h('div');
+  const recordFold = readingRecordFold(model);
   function refreshSummary() {
+    recordFold.refresh();
     const rooms = model.floors.reduce((s, f) => s + f.rooms.length, 0);
     const openings = model.floors.reduce((s, f) => s + f.openings.length, 0);
     // 延床: 図面の面積表が読めていればその値、無ければ形から数えた値（吹抜・屋外は入れない。core/floorArea.ts）
@@ -1513,6 +1540,7 @@ function renderResult(ctx: StepCtx) {
         h('button', { class: 'btn sm ghost', title: '次に読む図面との「前回からの変更」が出ます', onclick: () => { pendingRevision = summarizeCurrent(); state.model = null; emit('model'); ctx.app.go('import'); } }, '別の PDF を読み込む'),
       ),
     ),
+    recordFold,
   );
   refreshSummary();
 }
@@ -1987,10 +2015,17 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
     onFix,
     confirm: (keys, on) => {
       model.confirmed = { ...(model.confirmed ?? {}) };
+      const at = new Date().toISOString();
+      // 平面図の印で同じ所のことを言っているものも、一緒に消す（取り消したら一緒に戻す: 記録した時刻が同じもの）
+      const same = on ? todo.todos.filter((t) => t.okKeys?.some((k) => keys.includes(k))).flatMap((t) => doubtKeysOf(t, readingDoubts(model))) : [];
       for (const k of keys) {
-        if (on) model.confirmed[k] = new Date().toISOString();
-        else delete model.confirmed[k];
+        if (on) model.confirmed[k] = at;
+        else {
+          for (const d of Object.keys(model.confirmed)) if (d.startsWith(DOUBT_PREFIX) && model.confirmed[d] === model.confirmed[k]) delete model.confirmed[d];
+          delete model.confirmed[k];
+        }
       }
+      for (const k of same) model.confirmed[k] = at;
       onFix(on ? '確認した所に移しました' : '一覧に戻しました');
     },
     left: (t) => leftNote(t.build?.id ?? t.score?.issue?.id ?? ''),

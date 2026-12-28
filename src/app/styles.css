@@ -716,6 +716,34 @@ body.presenting .main { grid-template-columns: 1fr; }
 .pe-legend { display: flex; flex-wrap: wrap; gap: 8px 12px; margin: 16px 0 8px; font-size: 13.5px; color: var(--ink2); }
 .pe-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
 .pe-howto { padding-left: 18px; line-height: 1.8; }
+/* 確かめたい所の印（読み込みの画面だけ。app/doubtMarks.ts） */
+.pe-doubts { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.pe-doubts[hidden], .pe-doubts [hidden] { display: none; }
+.pe-doubt-pin { position: absolute; left: -16px; top: -16px; width: 32px; height: 32px; padding: 0; border: 0; background: none; display: grid; place-items: center; cursor: pointer; pointer-events: auto; }
+.pe-doubt-pin span, .pe-doubt-q { display: grid; place-items: center; width: 20px; height: 20px; background: #fff; border: 1.5px solid #8a5a14; color: #8a5a14; font-size: 14px; font-weight: 700; line-height: 1; }
+.pe-doubt-pin:hover span, .pe-doubt-pin.on span { background: #8a5a14; color: #fff; }
+.pe-doubt-pin:focus-visible, .pe-doubt-chip:focus-visible { outline: 2px solid var(--ink); outline-offset: 0; }
+.pe-doubt-bar { position: absolute; right: 12px; bottom: 12px; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.pe-doubt-chip { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; padding: 4px 12px; background: #fff; border: 1px solid var(--line); color: var(--ink); font-size: 13.5px; cursor: pointer; pointer-events: auto; }
+.pe-doubt-card { position: absolute; width: 280px; padding: 16px; background: #fff; border: 1px solid #8a5a14; box-shadow: 0 8px 24px rgba(31, 34, 38, 0.14); font-size: 14px; line-height: 1.6; color: var(--ink); pointer-events: auto; }
+.pe-doubt-card p { margin: 4px 0 12px; }
+.pe-doubt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pe-doubt-x { width: 32px; height: 32px; margin: -8px -8px -8px 0; border: 0; background: none; color: var(--ink2); font-size: 18px; cursor: pointer; }
+.pe-doubt-act { display: flex; justify-content: flex-end; gap: 12px; }
+.pe-tab-n { margin-left: 4px; font-size: 12px; font-weight: 700; }
+@media (max-width: 900px) {
+  .pe-doubt-pin { left: -22px; top: -22px; width: 44px; height: 44px; }
+  .pe-doubt-chip { min-height: 44px; }
+  .pe-doubt-card { left: 12px !important; right: 12px; top: auto !important; bottom: 12px; width: auto; }
+  .pe-doubt-act .btn { min-height: 44px; min-width: 112px; }
+  /* 選んだ物の欄が下に開いている間は、図面に重なるものを外して図面を見せる */
+  .pe-body:has(.pe-panel:not([hidden])) .pe-doubt-bar, .pe-body:has(.pe-panel:not([hidden])) .pe-tip { display: none; }
+  .pe-doubt-x { width: 44px; height: 44px; margin: -12px -12px -8px 0; }
+}
+.rr-table { border-collapse: collapse; font-size: 13.5px; width: 100%; margin-bottom: 8px; }
+.rr-table th, .rr-table td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: right; font-variant-numeric: tabular-nums; }
+.rr-table th { font-weight: 600; color: var(--ink2); }
+.rr-table tbody th { text-align: left; }
 @media (max-width: 900px) { .pe-body { grid-template-columns: 1fr; grid-template-rows: 1fr auto; } .pe-panel { border-left: 0; border-top: 1px solid var(--line); max-height: 40vh; } }
 
 .north-cand { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 8px 10px; margin: 6px 0; border: 1px solid var(--line); border-radius: 8px; background: #fbfaf7; font-size: 14px; }
@@ -1289,7 +1317,7 @@ body.cinema .main { grid-template-columns: 1fr; }
 details.check-card > summary { list-style: none; cursor: pointer; }
 details.check-card > summary::-webkit-details-marker { display: none; }
 details.check-card:not([open]) > summary { border-bottom: 0; }
-@media (max-width: 900px) { .pe-embedded .pe-panel { position: static; width: auto; max-height: 40vh; box-shadow: none; border-radius: 0; } }
+@media (max-width: 900px) { .pe-tip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .pe-embedded .pe-panel { position: static; width: auto; max-height: 26vh; box-shadow: none; border-radius: 0; } }
 .pe-embedded .pe-bar { flex-wrap: nowrap; overflow-x: auto; gap: 6px; padding: 7px 10px; }
 .pe-embedded .pe-bar > * { flex-shrink: 0; }
 .pe-embedded .pe-tools { padding-left: 6px; }

@@ -14,6 +14,7 @@ import { ACCEPT_EXT } from '../../sunstudy/importModel';
 import { UNIT_LABEL, type ImportedModel, type LengthUnit } from '../../sunstudy/types';
 import { createGlassPick } from '../../sunstudy/glassPick';
 import { applyTwoPointToSite, sizeText, snapToOutlineVertex, suggestsMirror, suggestsUnitError, type ExternalFitRecord } from '../externalFit';
+import { absorbAuto, snapshotRead } from '../../core/asRead';
 import { applyHeightsFromExternal } from '../externalHeights';
 import { createExternal, externalController, installExternal, loadExternal, loadSampleExternal, setExternalMounted, type ExternalController } from '../externalBuilding';
 
@@ -345,8 +346,10 @@ export function createExternalPanel(deps: ExternalPanelDeps): ExternalPanel {
         title: 'PDF の平面図には高さが無いので、床の高さ・窓の腰高と高さ・屋根は推定です。位置を合わせた 3DS（ARCHITREND の書き出しなど）から測って、パース・図面・見積の元になる間取りに反映します',
         onclick: () => {
           if (!ctrl) return;
+          const before = state.model ? snapshotRead(state.model) : null;
           const ch = applyHeightsFromExternal(v, ctrl);
           if (!ch) return;
+          if (state.model && before) absorbAuto(state.model, before);
           // 間取りの 3D を作り直して、3DS をそれに合わせ直す
           deps.ctx.app.ensureScene();
           ctrl.sync(v);

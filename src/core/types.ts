@@ -600,6 +600,8 @@ export interface ParseReport {
    * その階では、窓の無い部屋は読み落としではなく「図面に窓が描かれていない」
    */
   openingsByMask?: number[];
+  /** 読み込んだ直後の控え（部屋・戸窓・階段・水まわりの場所と種類だけ）。人が直した所を数えるのに使う。お客様に渡すデータには入れない（core/asRead.ts） */
+  asRead?: import('./asRead').AsRead;
 }
 
 /** 図面上の辺（図面の上 = top） */

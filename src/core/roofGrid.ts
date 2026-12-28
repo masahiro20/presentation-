@@ -9,7 +9,7 @@ import { OUTDOOR_TYPES, type Floor, type RoofPatch, type Vec2 } from './types';
 import { insideLoops } from './geometry';
 import { isOpenSkyBalcony } from './balcony';
 import { courtsAbove } from './courtyard';
-import type { Rect } from './rects';
+import { splitSlants, type Rect } from './rects';
 
 /**
  * 屋根を架ける範囲の輪郭。外形が読めていない階（壁に隙間があって外形が追えなかった・画像の図面）は、
@@ -64,7 +64,8 @@ export interface RoofGrid {
  * 入らない扱いになって屋根に穴が開いていた: 事例01の隅切りの LDK）。3 点以上入れば屋根を掛け、斜めの辺で切り落とす
  */
 export function gridOfLoops(polys: Vec2[][], higher: Vec2[][][], exclude: Vec2[][] = [], open: Vec2[][] = []): RoofGrid {
-  const all = [...polys, ...higher.flat(), ...exclude, ...open].flat();
+  // 上の階の斜めの辺でも升目を細かくする（この階の辺は下で足す）
+  const all = [...polys, ...splitSlants(higher.flat()), ...exclude, ...open].flat();
   // 45° ではない斜めの長い辺（振れた棟）: 辺の上に 455mm ごとの点を足して、辺に沿う升目を細かくする。
   // 頂点だけで升目を切ると、振れた棟は大きな升目 2〜3 個になり、「9 点のうち 3 点以上が中」の決まりで
   // 棟の角の三角が丸ごと屋根なしになったり、外へ大きくはみ出した升目を切り落とせなかったりする（事例10の 28.5° 振れた LDK の棟）。

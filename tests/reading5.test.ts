@@ -402,6 +402,7 @@ describe('斜めの上の階の際の屋根', () => {
     };
     expect(holes()).toBe(0);
     no('ROOF_WEDGES');
+    no('SLANT_SPLIT'); // 上の階の斜めの辺でも升目を細かくするので、三角の穴そのものも小さくなった（core/rects.ts）
     expect(holes()).toBeGreaterThan(50);
   });
 });

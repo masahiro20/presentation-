@@ -99,6 +99,7 @@ describe('吹抜の手すり', () => {
     };
     expect(post()).toBe(0);
     cut('GUARD_RUNS');
+    cut('SLANT_CORNERS'); // 斜めの突き当たりの丸柱そのものも、今は立てない（core/slantCorners.ts）
     expect(post()).toBeGreaterThan(0);
   });
   it('手すりの線に乗った切れ端・長い手すりに重なる短い弦を落とし、端のつながる弦は残す', () => {

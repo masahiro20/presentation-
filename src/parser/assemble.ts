@@ -24,6 +24,8 @@ import { cutPlanBridge } from './planBridge';
 import { dashedSwings } from './dashedSwings';
 import { addFramedPanes, findFramedPanes } from './framedPanes';
 import { splitWallsByExposure } from './exposureSplit';
+import { alignSkewOutline } from './skewOutline';
+import { chainEnds, onChain, skewChains, skewSnapOff, snapSkewLine } from './skewSnap';
 import { bandsAtMarks } from './markBands';
 import { areDiagonalsOf, crossInWalls, innerCross, dashDiagonals } from './dashDiagonals';
 import { loosePenalty, markCut, wallRunBeyond } from './splitChoice';
@@ -8625,22 +8627,27 @@ export function snapFloorWalls(f: Floor, m: ModuleFit, marks: Wall[] = []) {
     return best ? best.newAxis : null;
   };
   const diagMoves: { oldA: Vec2; oldB: Vec2; a: Vec2; b: Vec2 }[] = [];
-  for (const w of f.walls) {
-    if (axisWalls.has(w)) continue;
-    const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+  // 1 本の線の上に続く壁はまとめて動かし、図面の向きを保つ（skewSnap.ts）
+  for (const chain of skewChains(f.walls.filter((w) => !axisWalls.has(w)))) {
+    const e = chainEnds(chain);
+    const L = Math.hypot(e.b.x - e.a.x, e.b.y - e.a.y);
     if (L < 300) continue;
-    const mv = (p: Vec2): Vec2 => ({ x: followAt(p, false) ?? p.x, y: followAt(p, true) ?? p.y });
-    const na = mv(w.a);
-    const nb = mv(w.b);
-    if (Math.hypot(na.x - w.a.x, na.y - w.a.y) < 1 && Math.hypot(nb.x - w.b.x, nb.y - w.b.y) < 1) continue;
+    const guide = (p: Vec2) => ({ x: followAt(p, false), y: followAt(p, true) });
+    const m = skewSnapOff() ? { a: { x: guide(e.a).x ?? e.a.x, y: guide(e.a).y ?? e.a.y }, b: { x: guide(e.b).x ?? e.b.x, y: guide(e.b).y ?? e.b.y } } : snapSkewLine(e.a, e.b, guide(e.a), guide(e.b));
+    if (!m || (Math.hypot(m.a.x - e.a.x, m.a.y - e.a.y) < 1 && Math.hypot(m.b.x - e.b.x, m.b.y - e.b.y) < 1)) continue;
     // 長さ・向きが大きく変わるなら触らない
-    const L2 = Math.hypot(nb.x - na.x, nb.y - na.y);
-    if (L2 < L * 0.85 || L2 > L * 1.15 || Math.abs((nb.x - na.x) * (w.b.y - w.a.y) - (nb.y - na.y) * (w.b.x - w.a.x)) / (L * L2) > 0.12) continue;
-    const u = { x: (w.b.x - w.a.x) / L, y: (w.b.y - w.a.y) / L };
-    shiftA.set(w.id, (na.x - w.a.x) * u.x + (na.y - w.a.y) * u.y);
-    diagMoves.push({ oldA: { ...w.a }, oldB: { ...w.b }, a: na, b: nb });
-    w.a = na;
-    w.b = nb;
+    const L2 = Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y);
+    if (L2 < L * 0.85 || L2 > L * 1.15 || Math.abs((m.b.x - m.a.x) * (e.b.y - e.a.y) - (m.b.y - m.a.y) * (e.b.x - e.a.x)) / (L * L2) > 0.12) continue;
+    for (const w of chain) {
+      const na = onChain(w.a, e, m);
+      const nb = onChain(w.b, e, m);
+      const Lw = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+      const u = { x: (w.b.x - w.a.x) / Lw, y: (w.b.y - w.a.y) / Lw };
+      shiftA.set(w.id, (na.x - w.a.x) * u.x + (na.y - w.a.y) * u.y);
+      diagMoves.push({ oldA: { ...w.a }, oldB: { ...w.b }, a: na, b: nb });
+      w.a = na;
+      w.b = nb;
+    }
   }
   for (const op of f.openings) {
     const da = shiftA.get(op.wallId);
@@ -9436,6 +9443,8 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
     }
   }
   for (const f of floors) trimEndsThroughDiagonals(f);
+  // 外形の斜めの辺を、斜めの外壁の線にそろえる（skewOutline.ts）
+  for (const f of floors) alignSkewOutline(f);
   // 推定で足したシャッターの壁の端を、格子へ寄せたあとの袖壁の端に合わせ直す
   for (const f of floors) fitGarageShutterWalls(f);
   // 接道・敷地（1階の図面の周囲から）

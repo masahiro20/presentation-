@@ -65,6 +65,8 @@ describe('1 つの区画の中の名前', () => {
     expect(cornerInLdk('和室')).toBe(false);
     expect(fallbackName('下部物入')?.type).toBe('storage');
     expect(fallbackName('物入')).toBeNull();
+    expect(fallbackName('キッチンパネル貼り')?.str).toBe('キッチン');
+    expect(fallbackName('キッチン設備：開口有り')).toBeNull();
     const rooms = [{ id: 'r', name: '玄関・スケルトン階段', type: 'entrance' as RoomType, polygon: [{ x: -100, y: -100 }, { x: 100, y: -100 }, { x: 100, y: 100 }, { x: -100, y: 100 }] }];
     dropStairNamePart(rooms as never, [{ minX: 0, minY: 0, maxX: 10, maxY: 10 }]);
     expect(rooms[0].name).toBe('玄関');

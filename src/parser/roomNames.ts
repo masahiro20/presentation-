@@ -97,11 +97,14 @@ export function cornerInLdk(name: string): boolean {
 /**
  * 室名の文字が 1 つも無い区画で、名前に使える注記: 「下部物入」（床の高さの収納。壁で囲まれて、ほかに名前が無いとき）。
  * 切り替え: globalThis.__NO_LOWER_STORAGE_NAME
+ * 「キッチンパネル貼り」は壁の仕上げの注記だが、ほかに名前の無い区画なら、そこがキッチン。切り替え: globalThis.__NO_PANEL_KITCHEN
+ * maxM2 = この注記だけで名前を付けてよい広さの上限
  */
-export function fallbackName(str: string): { str: string; type: RoomType } | null {
-  if (off('__NO_LOWER_STORAGE_NAME')) return null;
+export function fallbackName(str: string): { str: string; type: RoomType; maxM2: number } | null {
   const n = normalizeText(str);
-  return /^下部(物入|収納|クローゼット)$/.test(n) ? { str: n, type: 'storage' } : null;
+  if (!off('__NO_LOWER_STORAGE_NAME') && /^下部(物入|収納|クローゼット)$/.test(n)) return { str: n, type: 'storage', maxM2: 4 };
+  if (!off('__NO_PANEL_KITCHEN') && /^(壁面?)?キッチンパネル(貼り?|張り?|設置)$/.test(n)) return { str: 'キッチン', type: 'kitchen', maxM2: 12 };
+  return null;
 }
 
 /**

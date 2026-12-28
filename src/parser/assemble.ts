@@ -3041,7 +3041,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     shaft?: { str: string; size: number; x: number; y: number };
     textPos?: Vec2;
     /** 「下部物入」。ほかに名前が無い小さな区画だけの名前になる */
-    low?: { str: string; type: RoomType; size: number; x: number; y: number };
+    low?: { str: string; type: RoomType; size: number; x: number; y: number; maxM2: number };
   }
   const acc = new Map<number, RoomAcc>();
   const labelAt = (p: Vec2): number => {
@@ -3085,7 +3085,9 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       const low = fallbackName(t.str);
       if (low) a.low = { ...low, size: t.size, x: t.x, y: t.y };
     }
-    for (const a of acc.values()) if (a.low && !a.names.length && !a.others.length && !a.stair && !a.areas.length && (sizes[a.id] * res * res) / 1e6 <= 4) a.names.push(a.low);
+    for (const a of acc.values()) if (a.low && !a.names.length && !a.others.length && !a.stair && !a.areas.length && (sizes[a.id] * res * res) / 1e6 <= a.low.maxM2) a.names.push(a.low);
+    // 収納の名前しか無い区画に「キッチンパネル貼り」があれば、収納とつながったキッチン（名前が書いてないだけ）
+    for (const a of acc.values()) if (a.low?.type === 'kitchen' && a.names.length && a.names.every((n) => n.type === 'storage' || n.type === 'closet') && (sizes[a.id] * res * res) / 1e6 <= 16) a.names.push(a.low);
     for (const a of acc.values()) if (a.shaft && !a.names.length && !a.others.length && !a.stair && !a.areas.length) a.others.push(a.shaft);
     // 室名は無いが、「※中庭の照明…」のような中庭のことを書いた注記が中にある区画は、中庭（屋根の無い庭が「室」になっていた）。切り替え: globalThis.__NO_COURT_NOTE
     if (!(globalThis as { __NO_COURT_NOTE?: boolean }).__NO_COURT_NOTE)

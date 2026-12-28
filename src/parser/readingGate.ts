@@ -34,6 +34,14 @@ export interface ReadingStats {
   woodSuspect: number;
 }
 
+const buildCheckSafe = (m: BuildingModel): string[] => {
+  try {
+    return buildCheck(m).filter((i) => i.severity === 'critical').map((i) => i.id);
+  } catch {
+    return [];
+  }
+};
+
 const OUTDOOR = new Set(['void', 'balcony', 'porch', 'terrace']);
 
 export function readingStats(m: BuildingModel): ReadingStats {
@@ -62,6 +70,12 @@ export function readingStats(m: BuildingModel): ReadingStats {
   const hi = Math.ceil(indoorNamed * 1.6);
   const doorExcess = doors < lo ? lo - doors : doors > hi ? doors - hi : 0;
   return { floors, named, tatamiMatch, critical, doorExcess, score, living, woodSuspect };
+}
+
+/** 重大な指摘のある所の数。読み違えた階段 1 つからは踏面・頭上・昇った先の 3 件が出るので、階段は 1 つを 1 か所と数える */
+export function criticalSpots(m: BuildingModel): number {
+  const ids = buildCheckSafe(m);
+  return (globalThis as { __NO_SCAN_GATE_SPOTS?: boolean }).__NO_SCAN_GATE_SPOTS ? ids.length : new Set(ids.map((id) => id.replace(/(-S\d+)-.*$/, '$1'))).size;
 }
 
 /** 2 つの読み取りの数字を比べる（どれか 1 つでも悪くなれば worse） */

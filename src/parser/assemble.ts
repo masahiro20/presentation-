@@ -9013,7 +9013,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
     for (const f of floors.slice(1)) {
       if (f.stairs.length || areaOf(f) >= areaOf(base) * 0.6) continue;
       // 画像の図面は部屋の壁が途切れて広さを数えられない。図の大きさが母屋の 4 割以上なら、上の階の図のまま（階は「見る所」で確かめてもらう）
-      if (!(globalThis as { __NO_SCAN_UPPER?: boolean }).__NO_SCAN_UPPER && planOf.get(f)?.scan && boxArea(planOf.get(f)!.bbox) >= boxArea(planOf.get(base)!.bbox) * 0.4) continue;
+      if (!(globalThis as { __NO_SCAN_UPPER?: boolean }).__NO_SCAN_UPPER && (planOf.get(f)?.scan || (planOf.get(f)?.traced && !(globalThis as { __NO_SCAN_UPPER_LINES?: boolean }).__NO_SCAN_UPPER_LINES)) && boxArea(planOf.get(f)!.bbox) >= boxArea(planOf.get(base)!.bbox) * 0.4) continue;
       base.walls.push(...f.walls);
       base.openings.push(...f.openings);
       base.rooms.push(...f.rooms);

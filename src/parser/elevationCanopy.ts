@@ -4,8 +4,12 @@
  * 3D は、玄関の戸の外が 2 階や下屋の下でなければ、決まった大きさの庇（奥行 1.2m・戸の幅 + 1.1m）を戸のすぐ上に必ず付けていた。
  * 立面図には、庇があれば戸の正面の面に戸をまたぐ水平な線（上端・下端）が、横の面には壁から外へ突き出す同じ高さの線が描かれる。
  *   - 正面と横の両方に同じ高さの線がある → その高さ・幅・出の庇を置く。家の角を回り込んでいれば、隣の壁の上にも続ける
- *   - 戸の枠の線は描かれているのに、正面にも横にも庇の線が無い → 庇を付けない
- *   - 片方だけ・外壁の横張りの目地が並ぶ面 → 決めない（今までの庇のまま）
+ *   - 庇が無いと言い切れる → 庇を付けない（canopyAbsent。線の見落としで本物の庇を消さないよう、下の全部がそろったときだけ）
+ *       1. 高さ（階の高さ・面の縮尺）を立面図の寸法と FL の線から読めていて、位置を窓の並びで確かめた面
+ *       2. 平面図の戸と同じ位置・幅の戸の枠（縦枠 2 本と上枠）が、玄関の側の面に描かれている
+ *       3. 戸の枠より上、上の階の床までに、戸の上に掛かる線が 1 本も無い（水平な線も斜めの線も）
+ *       4. 戸の前が見える横の面にも、壁から外へ出る線が 1 本も無い（水平な線も斜めの線も）
+ *   - どれか欠ける・片方だけに線がある・外壁の横張りの目地が並ぶ面 → 決めない（今までの庇のまま）
  * globalThis.__NO_ELEV_CANOPY = true で元の動き
  */
 import type { Canopy, Floor, Opening, Vec2, Wall } from '../core/types';
@@ -19,6 +23,8 @@ const OUT_MIN = 300;
 const OUT_MAX = 2000;
 /** 正面で、戸の枠の線（戸の幅とほぼ同じ）と庇の線を分ける、戸の幅より長い分 */
 const FRAME_EXTRA = 200;
+/** 平面図の戸の端と、立面図の戸の枠の端のずれの許容 */
+const FRAME_NEAR = 100;
 
 export interface CanopyReading {
   opening: Opening;
@@ -46,11 +52,47 @@ function wallFrame(w: Wall): { u: Vec2; n: Vec2; L: number } | null {
   return { u, n: { x: -u.y * w.outsideSign, y: u.x * w.outsideSign }, L };
 }
 
-export function readEntranceCanopies(floors: Floor[], placed: PlacedView[]): CanopyReading[] {
+/** 階の高さを立面図の寸法から読めていて（heightsKnown）、面の縮尺も FL の線から決めた */
+const sure = (p: PlacedView) => p.byWindows && p.v.scaleFromLabels;
+
+/**
+ * 戸の上に庇が無いと言い切れるか。戸 = 正面の面での両端 ends、横の面での壁の芯の位置と外向き（どれも mm）
+ */
+function canopyAbsent(floors: Floor[], f: Floor, zMax: number, front: PlacedView, sides: PlacedView[], ends: number[], door: Vec2, n: Vec2): boolean {
+  if (!sure(front)) return false;
+  const baseOf = (p: PlacedView) => facadeExtent(floors, AXES[p.axis].r)[0] + p.off;
+  const linesOf = (p: PlacedView) => [...(p.v.levelLines ?? []), ...(p.v.slantLines ?? [])].map((l) => ({ z0: Math.min(l.z0, l.z1) - f.elevation, z1: Math.max(l.z0, l.z1) - f.elevation, s0: baseOf(p) + l.u0, s1: baseOf(p) + l.u1 }));
+  // 戸の枠: 平面図の戸の両端の近くに縦枠があり、その上の端を上枠がつなぐ
+  const ups = (front.v.uprights ?? []).map((q) => ({ s: baseOf(front) + q.u, z0: q.z0 - f.elevation, z1: q.z1 - f.elevation })).filter((q) => q.z0 <= 300 && q.z1 >= 1900 && q.z1 <= 2700);
+  const above = linesOf(front).filter((l) => l.z0 >= 1900 && l.z0 <= zMax);
+  const frames = above.filter((l) => [l.s0, l.s1].every((s, k) => Math.abs(s - ends[k]) <= FRAME_NEAR && ups.some((q) => Math.abs(q.s - s) <= 40 && Math.abs(q.z1 - l.z0) <= 40)));
+  if (!frames.length) return false;
+  const top = Math.max(...frames.map((l) => l.z1));
+  const over = (l: { s0: number; s1: number }) => Math.min(l.s1, ends[1]) - Math.max(l.s0, ends[0]) > 100;
+  if (above.some((l) => l.z1 > top + 5 && over(l))) return false;
+  // 横の面: 戸の前（壁から 300〜1,200）が家のほかの部分に隠れずに見える面が要る
+  let seen = false;
+  for (const p of sides) {
+    const v = AXES[p.axis].n;
+    const open = [300, 700, 1200].every((d) => {
+      for (let k = 0; k <= 30000; k += 200) if (insideLoops({ x: door.x + n.x * d + v.x * k, y: door.y + n.y * d + v.y * k }, f.outline)) return false;
+      return true;
+    });
+    if (!open || !sure(p) || !p.v.levelLines) continue;
+    seen = true;
+    const r = AXES[p.axis].r;
+    const sg = dot(r, n) > 0 ? 1 : -1;
+    const c = dot(door, r) * sg;
+    if (linesOf(p).some((l) => l.z1 >= 1900 && l.z0 <= zMax && Math.max(l.s0 * sg, l.s1 * sg) - c >= OUT_MIN && Math.min(l.s0 * sg, l.s1 * sg) - c <= OUT_MIN)) return false;
+  }
+  return seen;
+}
+
+export function readEntranceCanopies(floors: Floor[], placed: PlacedView[], heightsKnown = true): CanopyReading[] {
   if ((globalThis as { __NO_ELEV_CANOPY?: boolean }).__NO_ELEV_CANOPY) return [];
   const out: CanopyReading[] = [];
   const f = floors.find((x) => x.level === 1);
-  if (!f) return out;
+  if (!f || !heightsKnown) return out;
   const upper = floors.find((x) => x.level === 2);
   const zMax = upper ? upper.elevation - f.elevation + 100 : 3600;
   const rowsOf = (p: PlacedView): Row[] => {
@@ -85,8 +127,8 @@ export function readEntranceCanopies(floors: Floor[], placed: PlacedView[]): Can
     });
     const hits = bands.flatMap((b) => outs.filter((q) => Math.abs(q.z - b.z) <= 30).map((q) => ({ b, q })));
     if (!hits.length) {
-      // 戸の枠は描かれているのに、正面にも横にも庇の線が無い
-      if (over.length > wide.length && !wide.length && !outs.length) out.push({ opening: o, level: f.level, canopies: [] });
+      const at = { x: w.a.x + fr.u.x * tm, y: w.a.y + fr.u.y * tm };
+      if (canopyAbsent(floors, f, zMax, front, sides, ends, at, fr.n)) out.push({ opening: o, level: f.level, canopies: [] });
       continue;
     }
     // いちばん低い線から 400mm の中を 1 枚の庇とする

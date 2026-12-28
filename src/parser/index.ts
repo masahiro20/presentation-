@@ -19,6 +19,9 @@ import { applyHouseHeightNotes, fitGuessedStories, readHouseHeightNotes, storyFr
 import { readElevationHeights, applyElevationHeights, type ElevationHeights } from './elevationText';
 import { readElevationViews, applyElevationWindows, floorShiftsFromElevation, planScaleFromElevation, type ElevationView } from './elevationWindows';
 import { applyRoofHints, describeRoofHints, placeViews, roofHintsFromElevation } from './elevationRoof';
+import { fitHeadsUnderEaves } from '../core/wallTop';
+import { resolveSpec } from '../styles/spec';
+import { applyParapets, readParapets } from './elevationParapet';
 import { applyEntranceCanopies, readEntranceCanopies } from './elevationCanopy';
 import { applyPlanRoofs } from './planRoof';
 import { applyEaveRoofs } from './eaveLines';
@@ -693,8 +696,9 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   try {
     if (views.length) {
       const holder: { floors: typeof res.floors; canopies?: BuildingModel['canopies'] } = { floors: res.floors };
-      warnings.push(...applyEntranceCanopies(holder, readEntranceCanopies(res.floors, placeViews(res.floors, views, res.northAngleDeg))));
+      warnings.push(...applyEntranceCanopies(holder, readEntranceCanopies(res.floors, placeViews(res.floors, views, res.northAngleDeg), !!elev?.storyHeights.length)));
       canopies = holder.canopies;
+      warnings.push(...applyParapets(res.floors, readParapets(res.floors, placeViews(res.floors, views, res.northAngleDeg), roofHolder.roofPatches, !!elev?.storyHeights.length)));
     }
   } catch (e) {
     warnings.push(`立面図の庇を読めませんでした（${(e as Error).message}）`);
@@ -707,6 +711,9 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   }
   // 1 階の平面図の破線の軒先（屋根付きテラス・ポーチ）
   if (res.eaveRoofs) warnings.push(applyEaveRoofs(roofHolder, res.eaveRoofs));
+  // 下がった軒より上に出る推定の高さの窓を、軒の下に納める（core/wallTop）
+  const fitted = fitHeadsUnderEaves({ floors: res.floors, roofPatches: roofHolder.roofPatches }, resolveSpec(undefined, undefined));
+  if (fitted) warnings.push(`立面図に見当たらない窓 ${fitted} か所は、標準の高さだと軒より上に出るため、上端を同じ面の窓か軒の下にそろえました（推定。方眼・3D で直せます）`);
   const pageMap = buildPageMap(pages, res.floorPages, views, elevationWindows, !!elev);
   // 立面図のページの外部仕上表（屋根・外壁・サッシ・玄関ドアの材料と色）
   let finishTable: BuildingModel['report']['finishTable'];

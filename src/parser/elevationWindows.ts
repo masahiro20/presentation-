@@ -54,6 +54,9 @@ export interface ElevationView {
   roofLines?: RoofLine[];
   /** 高い所の水平な線（軒先・棟を、流れの正面から見た線。けらばの出を読む: parser/elevationRoof） */
   levelLines?: RoofLine[];
+  /** 高い所の、少し傾いた短い線（庇・ポーチ屋根の端）と、縦の線（戸の縦枠・壁の角。1.5m 以上か、高い所の 200mm 以上）: parser/elevationCanopy・elevationParapet */
+  slantLines?: RoofLine[];
+  uprights?: { u: number; z0: number; z1: number }[];
   /** 縮尺を立面図の「1階FL」「2階FL」の間隔と階高の数字から求めた（平面図の縮尺を借りていない） */
   scaleFromLabels: boolean;
   /** 確かめ用（ページの pt）: GL の線の y、外形の左右 */
@@ -485,6 +488,23 @@ export function levelLinesOf(segs: RawSegment[], glY: number, bx0: number, bx1: 
   return out;
 }
 
+/** 高い所（GL+1.8m より上）の、傾き 6 寸までの斜めの実線（長さ 200mm 以上）と、縦の実線（長さ 1.5m 以上か、上端が GL+2.5m より上で 200mm 以上） */
+export function slantsAndUprights(segs: RawSegment[], glY: number, bx0: number, bx1: number, mm: number): Pick<ElevationView, 'slantLines' | 'uprights'> {
+  const width = (bx1 - bx0) * mm;
+  const slantLines: RoofLine[] = [];
+  const uprights: { u: number; z0: number; z1: number }[] = [];
+  for (const s of segs) {
+    if (s.dashed) continue;
+    const [a, b] = s.a.x <= s.b.x ? [s.a, s.b] : [s.b, s.a];
+    const [u0, u1, z0, z1] = [(a.x - bx0) * mm, (b.x - bx0) * mm, (glY - a.y) * mm, (glY - b.y) * mm].map(Math.round);
+    if (u0 < -2500 || u1 > width + 2500) continue;
+    const dz = Math.abs(z1 - z0);
+    if (u1 - u0 <= 8 && (dz >= 1500 || (dz >= 200 && Math.max(z0, z1) >= 2500))) uprights.push({ u: (u0 + u1) / 2, z0: Math.min(z0, z1), z1: Math.max(z0, z1) });
+    else if (u1 - u0 >= 200 && dz > 6 && dz <= (u1 - u0) * 0.6 && Math.min(z0, z1) >= 1800) slantLines.push({ u0, z0, u1, z1 });
+  }
+  return slantLines.length + uprights.length > 8000 ? {} : { slantLines, uprights };
+}
+
 /**
  * 立面図のページから 4 面の図を読む。
  * @param mmHint 平面図から求めた 1pt あたりの mm（立面図に「N階FL」が無いときの縮尺）
@@ -649,6 +669,7 @@ function readView(page: PageVectors, title: ElevationTitle, box: Box, mm: number
       .sort((a, b) => a.u0 - b.u0 || a.z0 - b.z0),
     roofLines: roofLinesOf(grayShare < 0.5 ? segs.filter((sg) => !isGray(sg.color)) : segs, glY, bx0, bx1, mm),
     levelLines: levelLinesOf(grayShare < 0.5 ? segs.filter((sg) => !isGray(sg.color)) : segs, glY, bx0, bx1, mm),
+    ...slantsAndUprights(grayShare < 0.5 ? segs.filter((sg) => !isGray(sg.color)) : segs, glY, bx0, bx1, mm),
     glInfo: { byText: !hinted && byText.length > 0, cands: cands.map((h) => h.y) },
   };
 }

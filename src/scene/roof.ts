@@ -14,6 +14,7 @@ import { isOpenSkyBalcony } from '../core/balcony';
 import { groupLoops, shedFootprint, strayVertices } from '../core/roofFootprint';
 import { MeshBuilder, type ClipPlane, V } from './meshBuilder';
 import { MM, alignUpperWalls, wallTopOf } from './building';
+import { buildParapets, parapetEdges, slopeUnderParapet } from './parapet3d';
 import { massEaveMm } from '../core/roofHeight';
 import type { ExteriorStyle, RoofType } from '../styles/presets';
 
@@ -117,6 +118,8 @@ interface RoofCtx {
   riseFrom?: number;
   /** eavesBy を、塊のいちばん外の辺（この座標の範囲。mm）だけに当てる（立面図で見えるのはいちばん外の軒先。奥まった辺は全体の出のまま） */
   eavesEdge?: Rect;
+  /** パラペットの立つ外壁: 屋根の縁を壁の中で止める（scene/parapet3d） */
+  parapets?: ReturnType<typeof parapetEdges>;
   /** 四角ごとの壁の立ち上がりを作らない（外形の壁の線に沿って別に立てるとき） */
   noRise?: boolean;
 }
@@ -341,6 +344,7 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
         ...ctx,
         riseFrom: Math.abs(H - wallH) > 1e-6 ? wallH : undefined,
         eavesEdge: patch?.source === 'elevation' ? comp.bbox : undefined,
+        parapets: isTop || drawn ? undefined : parapetEdges(f, floors.filter((x) => x.level > f.level).flatMap((h) => roofLoops(h))),
         eaves: eavesMm * MM,
         verge: (patch?.eaves != null ? Math.min(style.roof.verge, patch.eaves) : style.roof.verge) * MM,
         eavesBy: eavesBy && Object.keys(eavesBy).length ? eavesBy : undefined,
@@ -367,7 +371,7 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
         const alongZ = high === 'n' || high === 's';
         const span = alongZ ? G.maxZ - G.minZ : G.maxX - G.minX;
         // 下屋は 0.5〜1 寸の緩い片流れ。最上階は高い側の壁の立ち上がりが 2.4m を超えない勾配まで（手直しで勾配を決めたときはそのまま）
-        const slope = patch?.pitch != null ? patch.pitch / 10 : isTop ? Math.min(cctx.slope, 2.4 / Math.max(0.5, span)) : Math.min(cctx.slope, 0.1);
+        const slope = patch?.pitch != null ? patch.pitch / 10 : isTop ? Math.min(cctx.slope, 2.4 / Math.max(0.5, span)) : Math.min(cctx.slope, 0.1, slopeUnderParapet(f, high, H + 0.04 + cctx.T, span));
         const sub: RoofCtx = { ...cctx, slope };
         const own = { S: span, hiC: high === 'n' ? G.minZ : high === 's' ? G.maxZ : high === 'w' ? G.minX : G.maxX };
         // 塊ごとに軒先の外形を 1 つ作り、上面・下面・鼻隠しをその外形から作る（入隅・斜めの角・小さな段でも鼻隠しが切れない）
@@ -377,7 +381,7 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
           const y = shedRoofComp(sub, g, cmask, H, high, G, {
             plane: drawn ? continued(f.level, H, high, slope, own, comp.rects) : undefined,
             risePolys: drawn?.risePolys ?? polys,
-            sleeves: f.walls.filter((w) => w.exterior && !w.arc).map((w) => ({ a: w.a, b: w.b })),
+            sleeves: f.walls.filter((w) => w.exterior && !w.arc && !w.parapets?.length).map((w) => ({ a: w.a, b: w.b })),
             exact: !!drawn,
             building: floors.flatMap((x) => x.outline),
             wedges: drawn
@@ -439,7 +443,7 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
           // 棟の側には出を付けない（反対の面の上に縁が出る）
           return shedRoofComp({ ...cctx, wallTopY: H }, sg.g, half, H, h.high, h.G, {
             risePolys: polys,
-            sleeves: f.walls.filter((w) => w.exterior && !w.arc).map((w) => ({ a: w.a, b: w.b })),
+            sleeves: f.walls.filter((w) => w.exterior && !w.arc && !w.parapets?.length).map((w) => ({ a: w.a, b: w.b })),
             exact: false,
             building: floors.flatMap((x) => x.outline),
             wedges: [],
@@ -471,6 +475,7 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
     const isTop = k === floors.length - 1;
     const defaultKind: RoofKind = type === 'flat' ? 'flat' : isTop ? type : 'shed';
     drawComps(g, f, wallTopOf(model, f) * MM, isTop, (comp) => patchFor(model.roofPatches, f.level, comp, g.xs, g.zs, g.nx), defaultKind);
+    if (!isTop) info.maxY = Math.max(info.maxY, buildParapets(mb, f, wallTopOf(model, f) * MM, extT));
   }
   // 手で描いた屋根（RoofPatch.loop／rect）: 外形とは別に、その範囲に掛ける（屋根の抜け・ポーチ・カーポート・物置など）。
   // 範囲の縁はすべて外周（妻壁・パラペットが立つ）。既定は下屋と同じ緩い片流れ（全体が陸屋根なら陸屋根）。「屋根なし」は掛けない
@@ -1350,6 +1355,9 @@ function shedRoofComp(
   const minOut = o.exact ? 0 : ctx.wallT / 2 + 0.015;
   const baseOut = (side: RoofHigh) => Math.max(o.exact ? 0 : side === high || side === low ? e : gv, minOut) / MM;
   const outOf = (side: RoofHigh) => (ctx.eavesBy?.[side] != null ? Math.max(ctx.eavesBy[side]!, minOut) / MM : baseOut(side));
+  const edge = ctx.eavesEdge;
+  const edgeC = edge && { n: edge.minY, s: edge.maxY, w: edge.minX, e: edge.maxX };
+  const outAt = (side: RoofHigh, c: number) => ctx.parapets?.find((q) => q.side === side && Math.abs(q.c - c) <= 100)?.out ?? (!edgeC || Math.abs(c - edgeC[side]) <= EAVE_JOG_MM ? outOf(side) : baseOut(side));
   const fp = shedFootprint({
     xs,
     zs,
@@ -1357,7 +1365,7 @@ function shedRoofComp(
     maskUpper: g.maskUpper,
     polys: g.polys,
     out: { n: outOf('n'), e: outOf('e'), s: outOf('s'), w: outOf('w') },
-    ...(ctx.eavesEdge ? { outAt: (side: RoofHigh, c: number) => (Math.abs(c - (side === 'n' ? ctx.eavesEdge!.minY : side === 's' ? ctx.eavesEdge!.maxY : side === 'w' ? ctx.eavesEdge!.minX : ctx.eavesEdge!.maxX)) <= EAVE_JOG_MM ? outOf(side) : baseOut(side)) } : {}),
+    ...(ctx.eavesEdge || ctx.parapets?.length ? { outAt } : {}),
     attach: 0,
     inner: minOut / MM,
     jog: o.exact ? 0 : EAVE_JOG_MM,

@@ -10,7 +10,7 @@ import { basementShape, groundFloorOf, isBasementLevel, type BasementShape } fro
 import { pointInPolygon, insideLoops, isHoleLoop, bboxOf, mergeIntervals, subtractIntervals } from '../core/geometry';
 import { isOpenSkyBalcony } from '../core/balcony';
 import { canopySpan } from '../core/canopy';
-import { loweredWallTop } from '../core/roofHeight';
+import { clipHead, wallTopOf } from '../core/wallTop';
 import { courtMarked, openCourtyards, splitWallAtCourt } from '../core/courtyard';
 import { fenceTopM, groundOutdoorWall, raiseTopForWindows } from '../core/gardenWall';
 import { isRectilinear, polygonToRects, rectsMinus, offsetPolygon, type Rect } from '../core/rects';
@@ -200,41 +200,7 @@ function annexHeight(r: Room | null): number | null {
   return null;
 }
 
-export function wallTopOf(model: BuildingModel, f: Floor, opts?: { topWallHeight?: number }): number {
-  const idx = model.floors.indexOf(f);
-  const next = model.floors[idx + 1];
-  if (next) return next.elevation;
-  const auto = opts?.topWallHeight ?? Math.max(2750, readHeadMm(f) + 150, highCeilingMm(f) + 150);
-  // 立面図の屋根がこの天端より低い（急な勾配で軒を下げた家）: 壁の天端を屋根の軒に合わせて下げる（core/roofHeight）
-  return f.elevation + loweredWallTop(model.floors, f, model.roofPatches, auto, readHeadMm(f) + 60);
-}
-
-/**
- * 最上階の部屋の天井高のうち、いちばん高いもの（階高まで。屋外は数えない）。外壁の上端がこれに届かないと、
- * 間仕切りと天井が屋根の上に突き出る（天井高 3,200 の吹抜の間仕切りが、2,750 の軒の上に出ていた）。globalThis.__NO_CEILING_WALL_TOP = true で元の動き
- */
-function highCeilingMm(f: Floor): number {
-  if ((globalThis as { __NO_CEILING_WALL_TOP?: boolean }).__NO_CEILING_WALL_TOP) return 0;
-  return Math.max(0, ...f.rooms.filter((r) => r.ceilingHeight && !outdoorRoom(r)).map((r) => Math.min(r.ceilingHeight!, f.height)));
-}
-
-/**
- * 図面から読めた窓の上端が、その階の壁の上端より上にあるとき、3D の窓を壁の中（上端から 60mm 下）で止める。
- * 壁の穴は壁の上端で切れるのに、枠とガラスが下屋の屋根を突き抜けていた。モデルの高さは変えない（parser/sashTags の headsAboveStorey が知らせる）
- */
-function clipHead(o: Opening, wallTopMm: number): Opening {
-  if (o.kind !== 'window' || (o.heightFrom !== 'note' && o.heightFrom !== 'elevation') || o.sill + o.height <= wallTopMm) return o;
-  return { ...o, height: Math.max(100, wallTopMm - 60 - o.sill) };
-}
-
-/**
- * 最上階で、図面から読めた外壁の窓の上端の、いちばん高い所（床から）。壁の上端（既定 2,750）がこれに届かないと、
- * 「FL+3,030」のような高窓が屋根に隠れて細い線になる。推定の高さの窓では上げない。切り替え: globalThis.__NO_HEAD_WALL_TOP
- */
-function readHeadMm(f: Floor): number {
-  if ((globalThis as { __NO_HEAD_WALL_TOP?: boolean }).__NO_HEAD_WALL_TOP) return 0;
-  return Math.max(0, ...f.openings.filter((o) => o.kind === 'window' && !o.interior && (o.heightFrom === 'note' || o.heightFrom === 'elevation') && f.walls.some((w) => w.id === o.wallId && w.exterior)).map((o) => o.sill + o.height));
-}
+export { wallTopOf };
 
 function roomAt(f: Floor, x: number, y: number): Room | null {
   for (const r of f.rooms) if (pointInPolygon({ x, y }, r.polygon)) return r;
@@ -824,7 +790,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       // 仕様に合わせて開口の高さを調整（フルハイトドア・サッシ上端＝天井）
       const ops0 = f.openings
         .filter((o) => o.wallId === w0.id)
-        .map((o) => clipHead({ ...o, ...effectiveOpening(o, f.ceilingHeight, spec) }, top * 1000 - f.elevation))
+        .map((o) => clipHead({ ...o, ...effectiveOpening(o, f.ceilingHeight, spec) }, top * 1000 - f.elevation, w0))
         .sort((a, b) => a.t0 - b.t0);
       pieces.push(
         ...splitAtVoid(f, w0, ops0)

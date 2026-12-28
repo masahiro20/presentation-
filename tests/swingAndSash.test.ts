@@ -10,6 +10,7 @@ import type { Opening, Vec2, Wall } from '../src/core/types';
 const g = globalThis as Record<string, unknown>;
 afterEach(() => {
   delete g.__NO_SWING_ARC;
+  delete g.__NO_ROUND_WALL_ARC;
   delete g.__NO_SASH_SPANS;
   delete g.__NO_ROUND_WALL_TWIN;
 });
@@ -43,6 +44,15 @@ describe('開き戸の円弧', () => {
       applySashTags({ level: 1, walls: [W], openings: [o], rooms: [] }, texts, 2400, hasSwingArc([W], arcs));
       expect(o.kind).toBe(arcs.length ? 'entrance' : 'window');
     }
+  });
+  it('曲がった壁の内と外の 2 本の弧は、戸の開く弧にしない', () => {
+    const ops = [op('sliding', 1000, 1800)];
+    const round = [quarter(1040, 0, 735, 0), quarter(1040, 0, 890, 0)];
+    expect(swingByArc([W], ops, round)).toBe(0);
+    expect(ops[0].kind).toBe('sliding');
+    expect(hasSwingArc([W], round)(ops[0])).toBe(false);
+    g.__NO_ROUND_WALL_ARC = true;
+    expect(swingByArc([W], ops, round)).toBe(1);
   });
   it('幅の狭い窓の円弧（縦すべり出し窓）は、窓のまま', () => {
     expect(swingByArc([W], [op('window', 1000, 1600)], [quarter(1000, 0, 590, 0)])).toBe(0);

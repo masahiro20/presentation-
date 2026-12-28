@@ -100,6 +100,7 @@ import { describeAlignShift, judgeFloorAlign, type AlignSide } from './floorAlig
 import { alignEvidenceText, floorAlignRel } from '../core/floorAlign';
 import { readPlanRoofs, type PlanRoof } from './planRoof';
 import { foldAtLanding } from './landingStairs';
+import { readDrawnStairs } from './drawnStairs';
 import { findStairCores } from './stairCore';
 import { readMidFloors } from './midFloors';
 import { readEaveRoofs, type EaveReading } from './eaveLines';
@@ -9329,6 +9330,8 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   warnings.push(...settleWindowHeights(floors).notes);
   // R 壁: 重なり合う短い壁の集まりを、円の上の端と端がつながる弦に並べ直す（3D でなめらかな曲面になる）
   for (const f of floors) smoothArcWalls(f);
+  // 階段の、図に段が描いてある範囲（切断線まで）。全長（3D・段数）とは別に持つ
+  readDrawnStairs(floors, (f) => planOf.get(f)?.segs);
   // 原点を1階外壁芯の左上に揃える（地下のある家も 1 階。地下の図は 1 階より小さいことがある）
   const o1 = groundFloorOf({ floors })?.outline.flat() ?? [];
   const originShift = { x: 0, y: 0 };

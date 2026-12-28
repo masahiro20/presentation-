@@ -3209,6 +3209,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       if (st) {
         st.entry = order[(order.indexOf(st.entry) + (e.shiftKey ? 3 : 1)) % 4];
         delete st.flights;
+        delete st.drawn;
       }
       markChanged();
       draw();

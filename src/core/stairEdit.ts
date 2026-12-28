@@ -157,11 +157,13 @@ export function moveMidOf(model: Pick<BuildingModel, 'floors'>, level: number, s
   if (g) g.mid.polygon = g.mid.polygon.map((p) => ({ x: p.x + dx, y: p.y + dy }));
 }
 
-/** 種類・昇り口・大きさを人が変えた階段は、図から読んだ列の並び（flights）をやめて、その種類の形で立てる */
+/** 種類・昇り口・大きさを人が変えた階段は、図から読んだ列の並び（flights）・描いてある範囲（drawn）をやめて、その種類の形で立てる */
 export function dropFlightsIfReshaped(before: Stair, st: Stair): void {
-  if (!st.flights) return;
+  if (!st.flights && !st.drawn) return;
   const size = (s: Stair) => [s.kind, s.entry, s.turn, s.steps, Math.round(s.maxX - s.minX), Math.round(s.maxY - s.minY)].join();
-  if (size(before) !== size(st)) delete st.flights;
+  if (size(before) === size(st)) return;
+  delete st.flights;
+  delete st.drawn;
 }
 
 /**

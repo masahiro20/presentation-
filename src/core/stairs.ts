@@ -161,6 +161,25 @@ export function stairFrame(s: Stair) {
   }
 }
 
+/** その階の図に段が描いてある範囲（mm。Stair.drawn）。無ければ全長 */
+export function drawnRectOf(s: Stair): { minX: number; minY: number; maxX: number; maxY: number } {
+  if (!s.drawn) return { minX: s.minX, minY: s.minY, maxX: s.maxX, maxY: s.maxY };
+  const F = stairFrame(s);
+  const at = (sv: number, tv: number) => ({ x: F.o.x + F.u.x * sv * F.Ls + F.r.x * tv * F.Lt, y: F.o.y + F.u.y * sv * F.Ls + F.r.y * tv * F.Lt });
+  const a = at(s.drawn.s0, s.drawn.t0);
+  const b = at(s.drawn.s1, s.drawn.t1);
+  return { minX: Math.min(a.x, b.x), minY: Math.min(a.y, b.y), maxX: Math.max(a.x, b.x), maxY: Math.max(a.y, b.y) };
+}
+
+/**
+ * 図面に描く向きでの階段: 折り返しの「降りる階段」の turn は、昇る人から見た向き（上下階で同じ値）。降り始めは先の列なので、列を入れ替える
+ * （入れ替えないと、DN の○が昇ってきた最初の列に付く）。切り替え: globalThis.__NO_DN_LANE
+ */
+export function stairLanesAsDrawn(st: Stair): Stair {
+  const down = !st.goesUp && (st.kind === 'u' || st.kind === 'uOpen') && !st.wideSteps && !(globalThis as { __NO_DN_LANE?: boolean }).__NO_DN_LANE;
+  return down ? { ...st, turn: (st.turn ?? 'left') === 'left' ? 'right' : 'left' } : st;
+}
+
 /**
  * 図面の読み取りで「折り返し・かね折れ」となっていても、幅（昇る向きと直交する寸法）が 1.4m に満たない矩形では
  * 2 列に段を並べられない（1 列 45cm の段になり、人が通れない）。そういう階段は直階段として段を割る
@@ -531,6 +550,20 @@ export interface StairDrawing {
 
 /** 切断線の入る段（床から 1,400 ほど）の番号（pieces の添字） */
 const cutPieceAt = (count: number, riser: number): number => Math.min(count - 1, Math.max(2, Math.ceil(1400 / riser)));
+/** 切断線の入る段: 元の図面の切断線の位置が読めていれば（Stair.drawn）その段、無ければ床から 1,400 ほどの段 */
+function cutPieceOf(st: Stair, pieces: StairPiece[], riser: number): number {
+  const byHeight = cutPieceAt(pieces.length, riser);
+  if (!st.drawn) return byHeight;
+  const r = drawnRectOf(st);
+  let k = -1;
+  while (k + 1 < pieces.length) {
+    const p = pieces[k + 1];
+    const c = { x: (p.minX + p.maxX) / 2, y: (p.minY + p.maxY) / 2 };
+    if (c.x < r.minX - 1 || c.x > r.maxX + 1 || c.y < r.minY - 1 || c.y > r.maxY + 1) break;
+    k++;
+  }
+  return k >= 1 && k < pieces.length - 1 ? k : byHeight;
+}
 
 export interface StairArrival {
   /** 見えている段の線（実線） */
@@ -603,7 +636,7 @@ export function stairArrival(from: Stair, rise: number, ups: Stair[], riseUp: nu
     .map((u) => {
       const m = effectiveStepCount(riseUp, u);
       const q = stairLayout(u, m).pieces;
-      return { u, low: q.slice(0, cutPieceAt(q.length, riseUp / Math.max(1, m)) + 1) };
+      return { u, low: q.slice(0, cutPieceOf(u, q, riseUp / Math.max(1, m)) + 1) };
     });
   const mid = (p: StairPiece) => (p.poly ? { x: p.poly.reduce((a, q) => a + q.x, 0) / p.poly.length, y: p.poly.reduce((a, q) => a + q.y, 0) / p.poly.length } : { x: (p.minX + p.maxX) / 2, y: (p.minY + p.maxY) / 2 });
   const seen: StairPiece[] = [];
@@ -635,17 +668,14 @@ export function stairArrival(from: Stair, rise: number, ups: Stair[], riseUp: nu
 /**
  * 階段の表記を作る。
  *  - 段鼻は段の幅の線、側桁は外形の線。歩行線は段の中央（踏板の幅の中心）を通り、踊り場では丸く回る
- *  - 上階へ昇る階段は、床から 1,400 ほどの段で切断線（ジグザグ）を入れ、その上の段は破線
+ *  - 上階へ昇る階段は、元の図面の切断線の段（読めていなければ床から 1,400 ほどの段）で切断線（ジグザグ）を入れ、その上の段は破線
  *  - 昇り口に○、終わりに矢じり。UP／DN と段数
  */
 export function stairDrawing(st: Stair, riseMm: number, opts: { cut?: boolean } = {}): StairDrawing {
   const n = effectiveStepCount(riseMm, st);
-  // 折り返しの「降りる階段」の turn は、昇る人から見た向き（上下階で同じ値）。降り始めは先の列なので、列を入れ替えて描く
-  // （入れ替えないと、DN の○が昇ってきた最初の列に付く）。切り替え: globalThis.__NO_DN_LANE
-  const down = !st.goesUp && (st.kind === 'u' || st.kind === 'uOpen') && !st.wideSteps && !(globalThis as { __NO_DN_LANE?: boolean }).__NO_DN_LANE;
-  const lay = stairLayout(down ? { ...st, turn: (st.turn ?? 'left') === 'left' ? 'right' : 'left' } : st, n);
+  const lay = stairLayout(stairLanesAsDrawn(st), n);
   const pieces = lay.pieces;
-  const cutAt = opts.cut !== false && st.goesUp ? cutPieceAt(pieces.length, riseMm / Math.max(1, n)) : -1;
+  const cutAt = opts.cut !== false && st.goesUp ? cutPieceOf(st, pieces, riseMm / Math.max(1, n)) : -1;
   const ctr = (p: { minX: number; minY: number; maxX: number; maxY: number; poly?: { x: number; y: number }[] }) =>
     p.poly?.length ? { x: p.poly.reduce((a, q) => a + q.x, 0) / p.poly.length, y: p.poly.reduce((a, q) => a + q.y, 0) / p.poly.length } : { x: (p.minX + p.maxX) / 2, y: (p.minY + p.maxY) / 2 };
   const risers: StairDrawing['risers'] = [];

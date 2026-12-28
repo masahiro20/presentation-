@@ -281,6 +281,11 @@ export interface Stair {
    * 列ごとに長さ・幅が違う階段（昇り始めは階段室の幅いっぱい、踊り場から先は半分の幅など）だけが持つ
    */
   flights?: StairFlight[];
+  /**
+   * その階の図に段が描いてある範囲（切断線まで。parser/drawnStairs.ts）。範囲（minX…maxY = 階段の全長。3D・段数はこちら）の中の割合で、
+   * s = 昇り口の辺からの奥行、t = 昇る人の左手の辺からの幅。全長が描いてある・分からないときは無い。mm の四角は core/stairs.ts の drawnRectOf
+   */
+  drawn?: { s0: number; s1: number; t0: number; t1: number };
 }
 
 /** 階段の列 1 つ。位置は範囲（minX…maxY）の中の割合: s = 昇り口の辺からの奥行、t = 昇る人の左手の辺からの幅。s0 → s1 が昇る向き */

@@ -170,7 +170,7 @@ async function renderPage(page: PdfPageLike, factory: any, scale: number): Promi
 /** 画像の図面を 300dpi（最大 1,800 万画素）で描き、線・曲線・塗り・文字を起こす */
 async function traceScanPage(page: PdfPageLike, factory: any, wPt: number, hPt: number, opts: ParseOptions, photo: PhotoFix | undefined, say: (text: string) => void): Promise<PageVectors['traced']> {
   // 画像の図面のときだけ読み込む（ふだんの読み込みを重くしない）
-  const [{ inkGray, vectorizeScan }, { loadOcr }, { readScanText }, { fillHollowWalls }] = await Promise.all([import('./scanVector'), import('./scanOcr'), import('./scanText'), import('./scanHollow')]);
+  const [{ inkGray, vectorizeScan }, { loadOcr }, { readScanText }, { fillHollowWalls }, { stoveRings }] = await Promise.all([import('./scanVector'), import('./scanOcr'), import('./scanText'), import('./scanHollow'), import('./scanRings')]);
   const scale = Math.min(300 / 72, Math.sqrt(18e6 / (wPt * hPt)));
   const { rgba, w, h } = await renderPage(page, factory, scale);
   const ink = inkGray(photo ? applyPhoto(rgba, w, h, scale, photo) : rgba, w, h);
@@ -184,6 +184,8 @@ async function traceScanPage(page: PdfPageLike, factory: any, wPt: number, hPt: 
   const filled = fillHollowWalls(ink, w, h, scale, perMm, read.erase);
   (globalThis as { __scanTrace?: string[] }).__scanTrace?.push(`文字の縮尺 1/${perMm?.toFixed(0) ?? '？'} 塗った中空の壁 ${filled.toFixed(0)}mm`);
   const { tiles, ...lines } = vectorizeScan(ink, w, h, scale, read.erase);
+  // 小さな塊として捨てられた、コンロの丸
+  for (const c of stoveRings(ink, w, h, scale, read.erase)) lines.curves.push(c);
   return { ...lines, texts: [...read.texts, ...tilePorches(tiles, read.texts)], fixedTexts: read.fixed };
 }
 
@@ -352,7 +354,10 @@ export function tracedReadable(m: BuildingModel): boolean {
 function pickScanReading(pages: PageVectors[], opts: ParseOptions): BuildingModel {
   const cand = modelFromVectors(pages.map(({ traced, raster, ...p }) => (traced ? { ...p, ...traced, fromScan: true } : { ...p, ...(raster ? { raster } : {}) })), opts);
   const ok = tracedReadable(cand);
-  const plain = modelFromVectors(pages.map(({ traced: _, ...p }) => p), opts);
+  // 太い線の帯だけで読むときも、読めた文字（室名・階の見出し・寸法）は使う（切り替え: globalThis.__NO_SCAN_NAMED）
+  const named = !(globalThis as { __NO_SCAN_NAMED?: boolean }).__NO_SCAN_NAMED;
+  const plain = modelFromVectors(pages.map(({ traced, ...p }) => (named && traced && !p.texts.length ? { ...p, texts: traced.texts, fixedTexts: traced.fixedTexts ?? [] } : p)), opts);
+  (globalThis as { __scanTrace?: string[] }).__scanTrace?.push(`起こした線の読み ${cand.floors.length} 階 ${ok ? '○' : '×'} 帯だけの読み ${plain.floors.length} 階`);
   return ok && cand.floors.length >= plain.floors.length ? cand : plain;
 }
 
@@ -418,7 +423,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   let wAsm = warnings.length;
   let res = assembleModel(mmPages, opts.name ?? '新築計画', warnings, { module: opts.module, ...detail });
   if ((scanned || traced) && res.floors.length) {
-    warnings.push(traced ? SCAN_NOTE : 'スキャン画像の図面のため、画像から壁を読み取りました。室名は読み取れないため、下の一覧で部屋名と用途を指定してください');
+    warnings.push(traced || pages.some((p) => p.raster && p.fixedTexts) ? SCAN_NOTE : 'スキャン画像の図面のため、画像から壁を読み取りました。室名は読み取れないため、下の一覧で部屋名と用途を指定してください');
     // 文字の読めないスキャン図面は、壁の芯が 910mm モジュールにそろう性質から縮尺を補正する
     if (sc.source === 'default' && !opts.scaleDenominator) {
       const walls = res.floors.flatMap((f) => f.walls);

@@ -4625,11 +4625,13 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       .sort((a, b) => a.d - b.d || b.c.treadCount - a.c.treadCount)[0];
     if (near) supported.add(near.c);
   }
+  // 画像の図面は UP・DN の一部しか読めない。読めた印のそばに階段が 1 つも無ければ、その印は段差などの物とみて、印の無い図面と同じに扱う
+  const markless = !stairMarks.length || (!!plan.traced && !supported.size && !(globalThis as { __NO_SCAN_FARMARK?: boolean }).__NO_SCAN_FARMARK);
   for (const c of stairCands) {
     const why = (globalThis as { __stairTrace?: string[] }).__stairTrace;
     // 「UP・DN・階段」の文字が近くに無いもの（タイル目地・デッキ材など）は階段にしない
     // ただし、中壁をはさんで同じ長さ・同じ間隔の段が 4 本以上ずつ 2 列並ぶもの（折り返しの往復）は、文字が無くても階段（床の目地は途中で切れない）
-    if (stairMarks.length && !supported.has(c) && !isTwinFlight(c)) {
+    if (!markless && !supported.has(c) && !isTwinFlight(c)) {
       why?.push(`${level}F skip(no mark) ${Math.round(c.minX)},${Math.round(c.minY)}`);
       continue;
     }
@@ -4922,7 +4924,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         return (Math.abs(fw - tw) <= 90 && fh >= 600) || (Math.abs(fh - tw) <= 90 && fw >= 600);
       };
       // 隣の別の階段（3 階建ての 2 階: 壁 1 枚をはさんで昇る階段と降りる階段が並ぶ）の塗りは仲間にしない
-      const others = stairCands.filter((o) => o !== c && (!stairMarks.length || supported.has(o)));
+      const others = stairCands.filter((o) => o !== c && (markless || supported.has(o)));
       const ovRect = (a: { minX: number; minY: number; maxX: number; maxY: number }, b: { minX: number; minY: number; maxX: number; maxY: number }) =>
         Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX)) * Math.max(0, Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY));
       const foreign: JoineryFill[] = [];

@@ -110,7 +110,9 @@ export function splitEntranceFloor(grid: GridLike, labels: Int32Array, label: nu
     return x >= 0 && y >= 0 && x < w && y < h && labels[y * w + x] === label;
   });
   // 玄関・ホール以外の室名が入った区画（壁の読めなかった大きな区画）は触らない
-  if (inRegion.some((n) => n.type && n.type !== 'entrance' && n.type !== 'hall')) return null;
+  // （階段はこのあと別の区画に分けるので、「階段」の字は入っていてよい。切り替え: globalThis.__NO_ENTRANCE_FRAME）
+  const withStairs = !(globalThis as { __NO_ENTRANCE_FRAME?: boolean }).__NO_ENTRANCE_FRAME;
+  if (inRegion.some((n) => n.type && n.type !== 'entrance' && n.type !== 'hall' && !(withStairs && n.type === 'stairs'))) return null;
   // 「玄関」の文字が線の無い広い範囲にある = 目地の描かれていない土間
   if (inRegion.some((n) => n.type === 'entrance' && compAt(n) === H)) return null;
   const hallNamed = inRegion.some((n) => n.type === 'hall' && compAt(n) === H);

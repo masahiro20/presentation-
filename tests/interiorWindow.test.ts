@@ -147,12 +147,15 @@ describe('印の無い白抜きの開口（室内）', () => {
   });
 
   it('切り替えを切ると、今までどおり引戸', () => {
-    const g = globalThis as { __NO_INTERIOR_WINDOWS?: boolean };
+    // 板の線の無い切れ目は bareGap.ts でも開口になるので、両方を切って確かめる
+    const g = globalThis as { __NO_INTERIOR_WINDOWS?: boolean; __NO_BARE_GAP?: boolean };
     g.__NO_INTERIOR_WINDOWS = true;
+    g.__NO_BARE_GAP = true;
     try {
       expect(onWall(read(), 5460).map((o) => o.kind)).toEqual(['sliding', 'sliding', 'sliding']);
     } finally {
       delete g.__NO_INTERIOR_WINDOWS;
+      delete g.__NO_BARE_GAP;
     }
   });
 });

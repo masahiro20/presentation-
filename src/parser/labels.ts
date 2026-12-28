@@ -77,6 +77,13 @@ export function classifyRoomName(raw: string): RoomType | null {
   return null;
 }
 
+/** 室名の辞書の言葉が、文字（normalizeText 済み）の何字目で終わるか（いちばん後ろ）。辞書の言葉が無ければ -1 */
+export function roomWordEnd(n: string): number {
+  let end = -1;
+  for (const [re] of RULES) for (const m of n.matchAll(new RegExp(re.source, 'g'))) end = Math.max(end, m.index + m[0].length);
+  return end;
+}
+
 /**
  * 用途ははっきりしているが、家具・仕上げの決まりを持つ部屋の種類には当てはめない部屋（種類は other のまま）:
  * ペット室・猫部屋・ジム・音楽室（歌部屋）・サウナ・店舗・EV など。

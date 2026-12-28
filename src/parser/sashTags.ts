@@ -149,8 +149,11 @@ function splitByTags(f: { walls: Wall[]; openings: Opening[] }, tags: SashTag[])
   return n;
 }
 
-/** 札を外まわりの窓に当てて、高さ・開き方を書き入れる（openings を書き換える） */
-export function applySashTags(f: { level: number; walls: Wall[]; openings: Opening[]; rooms: Room[] }, texts: TagText[], defaultCeiling = 2400): SashTagResult {
+/**
+ * 札を外まわりの窓に当てて、高さ・開き方を書き入れる（openings を書き換える）。
+ * swung = 開き戸の円弧が描いてある開口。玄関の候補でも、円弧があれば札はテラスドア・勝手口のもので、窓にはしない
+ */
+export function applySashTags(f: { level: number; walls: Wall[]; openings: Opening[]; rooms: Room[] }, texts: TagText[], defaultCeiling = 2400, swung: (o: Opening) => boolean = () => false): SashTagResult {
   const res: SashTagResult = { tags: 0, set: 0, stacked: 0, notes: [] };
   if ((globalThis as { __NO_SASH_TAGS?: boolean }).__NO_SASH_TAGS) return res;
   const uniq = texts.filter((t, i) => texts.findIndex((q) => q.str === t.str && Math.abs(q.x - t.x) < 5 && Math.abs(q.y - t.y) < 5) === i);
@@ -192,7 +195,7 @@ export function applySashTags(f: { level: number; walls: Wall[]; openings: Openi
       const dw = width - tag.width;
       if (dw < -90 || dw > Math.max(170, tag.width * 0.1)) continue;
       // 開き戸に当たるのは、開き方が窓の名前でない札（勝手口・テラスドア）だけ
-      if (o.kind === 'door' && tag.kind) continue;
+      if ((o.kind === 'door' || (o.kind === 'entrance' && swung(o))) && tag.kind) continue;
       const dx = tag.x - mid.x;
       const dy = tag.y - mid.y;
       const along = Math.abs(dx * u.x + dy * u.y);
@@ -230,7 +233,7 @@ export function applySashTags(f: { level: number; walls: Wall[]; openings: Openi
       taken.set(c.o, [...mine, { tag: c.tag, ...sp }]);
     }
   for (const [o, list] of taken) {
-    if (o.kind === 'door') {
+    if (o.kind === 'door' || (o.kind === 'entrance' && swung(o))) {
       // 勝手口・テラスドア: 呼称の高さだけを使う（戸のまま）
       o.height = Math.round(list[0].head - list[0].sill);
       continue;

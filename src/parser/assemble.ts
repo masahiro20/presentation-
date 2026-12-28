@@ -60,6 +60,10 @@ import { classifyRoomName, fixLongVowel, parseAreaLabel, parseFloorTitle, parseS
 import { floorName, groundFloorOf, settleBasement } from '../core/basement';
 import { cornerSquares, detectStairs, isTwinFlight, isStairFlightFill, stairEntryFromArrow,
   stairSideOf, stairMarkDist, stairMarkReach, STAIR_MARK_RANGE, cornerFlight, splitWalledStairs, wrapShape, dropMouthSliders } from './stairs';
+import { isBareGap, isShutterFront } from './bareGap';
+import { hasSwingArc, swingByArc } from './swingArcs';
+import { fitSashSpans } from './sashSpans';
+import { chanSentence, coversRect, cornerInLdk, dropDescriptors, fallbackName, hasOwnArea, nameHead, splitNameArea } from './roomNames';
 import { inferNamelessRoom, doorSwingFor, isCirculation, mustSeparate, ROOM_KNOWLEDGE } from './roomKnowledge';
 import { traceScanOutline } from './scanOutline';
 import { guessScanRooms, roomPaint, type ScanColor } from './scanColors';
@@ -755,16 +759,16 @@ const KEEP_IN_LDK: RoomType[] = ['void', 'stairs', 'entrance', 'hall', 'balcony'
  */
 export function namesInRegion(main: { str: string; type: RoomType }, names: { str: string; type: RoomType }[], areaM2: number, tatami?: number): string[] {
   const whole = !!tatami && ['ldk', 'living', 'dining'].includes(main.type) && Math.abs(areaM2 / 1.62 - tatami) <= tatami * 0.1 && !(globalThis as { __NO_CORNER_NAME?: boolean }).__NO_CORNER_NAME;
-  return [...new Set([main.str, ...names.filter((n) => !whole || KEEP_IN_LDK.includes(n.type)).map((n) => n.str)])];
+  return [...new Set([main.str, ...names.filter((n) => !whole || (KEEP_IN_LDK.includes(n.type) && !cornerInLdk(n.str))).map((n) => n.str)])];
 }
 
 /**
- * 1つの領域の室名のうち代表となるもの（居室を優先、同格なら大きい文字）。
+ * 1つの領域の室名のうち代表となるもの（居室を優先、同格なら帖数が付いた名前・大きい文字）。
  * 領域の広さ（㎡）が分かるときは、その用途としてあり得ない広さの名前（22㎡のトイレなど）を後回しにする
  */
-function mainName<T extends { type: RoomType; size: number }>(names: T[], areaM2?: number): T | undefined {
+function mainName<T extends { type: RoomType; size: number; own?: boolean }>(names: T[], areaM2?: number): T | undefined {
   const fits = (t: RoomType) => areaM2 == null || areaM2 <= ROOM_KNOWLEDGE[t].tatami[1] * 1.62 * 3;
-  return names.slice().sort((p, q) => Number(fits(q.type)) - Number(fits(p.type)) || MAIN_PRIORITY.indexOf(p.type) - MAIN_PRIORITY.indexOf(q.type) || q.size - p.size)[0];
+  return names.slice().sort((p, q) => Number(fits(q.type)) - Number(fits(p.type)) || MAIN_PRIORITY.indexOf(p.type) - MAIN_PRIORITY.indexOf(q.type) || Number(!!q.own) - Number(!!p.own) || q.size - p.size)[0];
 }
 
 /**
@@ -778,11 +782,12 @@ export function cleanRoomName(raw: string): string | null {
   // 「タイルデッキ：外構工事」の、工事の区分の但し書き
   if (!(globalThis as { __NO_FITTING_NOTE?: boolean }).__NO_FITTING_NOTE) s0 = s0.replace(/(.{2,})[：:][^：:]*工事$/, '$1').trim();
   if (!s0) return null;
+  s0 = splitNameArea(s0);
   const n = normalizeText(s0);
-  if (isProductNote(raw, n) || isFittingNote(n)) return null;
+  if (isProductNote(raw, n) || isFittingNote(n) || nameHead(s0) === 'note') return null;
   // 説明文: 長い、または助詞・動詞の語尾を含む
   // （「階段下１ｍくらいの収納」のような引き出し線の注記が室名になり、洋室が 2 つに割れていた: 田中様）
-  const sentence = /(から|まで|ため|する|して|できる|ように|ません|ます|です|だけ|の空|を|が見|に使|予定|検討|想定|可能|くらい|ぐらい|ほどの|程度|あたり|^ここ|^この|近くに|つなが|飾る|欲しい|ほしい|希望|として|活用|^上は|^下は|ちゃん)/.test(n);
+  const sentence = /(から|まで|ため|する|して|できる|ように|ません|ます|です|だけ|の空|を|が見|に使|予定|検討|想定|可能|くらい|ぐらい|ほどの|程度|あたり|^ここ|^この|近くに|つなが|飾る|欲しい|ほしい|希望|として|活用|^上は|^下は)/.test(n) || chanSentence(n);
   // カタカナだけの収納の名は、13 字でも室名（ウォークスルークローゼット）。切り替え: globalThis.__NO_LONG_KANA_NAME
   const kana = n.length <= 16 && /^[ァ-ヶー・]+(クローゼット|クローク|ルーム|スペース|コーナー)$/.test(n) && !(globalThis as { __NO_LONG_KANA_NAME?: boolean }).__NO_LONG_KANA_NAME;
   if ((n.length > 12 && !kana) || (sentence && n.length > 5)) return /中庭|坪庭/.test(n) ? '中庭' : null;
@@ -3000,7 +3005,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   // ---- 文字の割り当て ----
   interface RoomAcc {
     id: number;
-    names: { str: string; type: RoomType; size: number; x: number; y: number }[];
+    names: { str: string; type: RoomType; size: number; x: number; y: number; own?: boolean }[];
     /** 辞書に無いが室名らしい文字（「美容院区画」「バックヤード」など） */
     others: { str: string; size: number; x: number; y: number }[];
     areas: { tatami: number; x: number; y: number }[];
@@ -3009,6 +3014,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     /** 縦穴（PS・DS）の字。ほかに室名が無い区画だけの名前になる */
     shaft?: { str: string; size: number; x: number; y: number };
     textPos?: Vec2;
+    /** 「下部物入」。ほかに名前が無い小さな区画だけの名前になる */
+    low?: { str: string; type: RoomType; size: number; x: number; y: number };
   }
   const acc = new Map<number, RoomAcc>();
   const labelAt = (p: Vec2): number => {
@@ -3049,7 +3056,10 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       const type = nm ? classifyRoomName(nm) : null;
       if (type) a.names.push({ str: nm!, type, size: t.size, x: t.x, y: t.y });
       else if (nm && !area && !st && looksLikeRoomName(nm)) a.others.push({ str: nm, size: t.size, x: t.x, y: t.y });
+      const low = fallbackName(t.str);
+      if (low) a.low = { ...low, size: t.size, x: t.x, y: t.y };
     }
+    for (const a of acc.values()) if (a.low && !a.names.length && !a.others.length && !a.stair && !a.areas.length && (sizes[a.id] * res * res) / 1e6 <= 4) a.names.push(a.low);
     for (const a of acc.values()) if (a.shaft && !a.names.length && !a.others.length && !a.stair && !a.areas.length) a.others.push(a.shaft);
     // 室名は無いが、「※中庭の照明…」のような中庭のことを書いた注記が中にある区画は、中庭（屋根の無い庭が「室」になっていた）。切り替え: globalThis.__NO_COURT_NOTE
     if (!(globalThis as { __NO_COURT_NOTE?: boolean }).__NO_COURT_NOTE)
@@ -3062,6 +3072,9 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       }
     // 帖数は、室名に最も近い表記を採用（1つの領域に複数の部屋が入った場合）
     for (const a of acc.values()) {
+      // 部屋の中の物・仕上げの説明でしかない名前を外す（roomNames.ts）
+      for (const n of a.names) n.own = hasOwnArea(n, a.areas);
+      a.names = dropDescriptors(a.names);
       if (a.names.length > 1 && a.names.some((n) => n.str !== '洗') && !(globalThis as { __NO_PRODUCT_NAME?: boolean }).__NO_PRODUCT_NAME) a.names = a.names.filter((n) => n.str !== '洗');
       if (!a.areas.length || (only && !only.has(a.id))) continue;
       const ref = mainName(a.names) ?? a.others[0];
@@ -3383,7 +3396,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       const r = rooms.find((rm) => {
         if (marked.has(rm)) return false;
         const c = rm.polygon.reduce((a0, q) => ({ x: a0.x + q.x / rm.polygon.length, y: a0.y + q.y / rm.polygon.length }), { x: 0, y: 0 });
-        return c.x > vr.minX && c.x < vr.maxX && c.y > vr.minY && c.y < vr.maxY && rm.area > ra * 0.6 && rm.area < ra * 1.4;
+        return c.x > vr.minX && c.x < vr.maxX && c.y > vr.minY && c.y < vr.maxY && rm.area > ra * 0.6 && rm.area < ra * 1.4 && coversRect(rm.polygon, vr);
       });
       // own = 「吹抜」の文字がこの区画の中にある（文字が隣へはみ出していない）
       if (r) marked.set(r, { vr, own: /吹抜|吹き抜け/.test(r.name) });
@@ -4225,7 +4238,10 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       const garageSide = inRoom?.type === 'garage' || otherRoom?.type === 'garage';
       const garageInner = garageSide && !!inRoom && !!otherRoom && (inRoom.type === 'garage' ? !outdoorType(otherRoom.type) : !outdoorType(inRoom.type));
       if (opExterior && !bothInside && !garageInner) {
-        if (level === 1 && (op.kind === 'door' || (inRoom?.type === 'entrance' && op.kind !== 'window'))) {
+        if (garageSide && isShutterFront(width, notes.map((q) => q.t.str))) {
+          kind = 'shutter';
+          height = 2300;
+        } else if (level === 1 && (op.kind === 'door' || (inRoom?.type === 'entrance' && op.kind !== 'window'))) {
           kind = 'entrance';
           height = 2200;
         } else if (op.kind === 'door') {
@@ -4284,7 +4300,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         // 印を使う図面で、印が無く細い線だけが根拠の「引戸」は建具ではない（上がり框・手すり・通り抜けの境・棚の前の線・
         // タイルの目地）。区切りは残して建具なしの開口にする。室名の無い区画（造作の棚・土間の奥）との間でも同じ:
         // 池本様邸 1 階の土間収納の中に 1.7m、パントリーの冷蔵庫置場の前に 1.3m、服部様邸のペット室の棚の前に 2.2m の「引戸」ができていた
-        if (kind === 'sliding' && (unmarkedSet.has(op) || band) && inRoom && otherRoom) kind = 'open';
+        if (kind === 'sliding' && (unmarkedSet.has(op) || band || (usesMarks && isBareGap(op) && !opMarked(w, op))) && inRoom && otherRoom) kind = 'open';
         // 実施図（平面詳細図）: 壁の途切れの中には床の見切り・敷居・額縁・下地の線が何本も通るので、
         // 帯の中の平行線だけが根拠（確信度 0.7 以下）で幅 1.1m 以上の途切れは引戸にしない（建具なしの開口にする。室内の引戸は 1 枚 650〜910 が大半）。
         // 中田様邸の実施図 1 階で幅 1m を超える「引戸」が 24 か所できていた
@@ -4437,6 +4453,9 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
 
   // 戸の記号の形（くの字 = 折れ戸、向かい合う円弧 = 両開き・親子）から板の形を読む（parser/doorLeaves.ts）
   applyDoorLeaves({ walls: outWalls, openings, segs: plan.segs, arcs: plan.arcs, outdoorAt: (p) => OUTDOOR_TYPES.includes(roomAt(p)?.type ?? 'other') });
+  // 開き戸の円弧がある窓・引戸・開口は開き戸（parser/swingArcs.ts）、窓の幅はサッシの線の束まで（parser/sashSpans.ts）
+  swingByArc(outWalls, openings, plan.arcs);
+  if (!plan.scan && !plan.loose) fitSashSpans(outWalls, openings, plan.segs);
   // 自由戸・幅の広い引戸（parser/doorWidths.ts）
   if (!plan.scan && !plan.loose) {
     freeSwingDoors(outWalls, openings, plan.arcs);
@@ -4444,7 +4463,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   }
   glazeBalconySlides({ level, rooms } as Floor, outWalls, openings);
   // 窓の札（天井付・床付・FL+ と 5 桁の呼称）で、設計士が決めた窓の高さを入れる（parser/sashTags.ts）
-  const sashTags = applySashTags({ level, walls: outWalls, openings, rooms }, [...plan.texts, ...plan.siteTexts]);
+  const sashTags = applySashTags({ level, walls: outWalls, openings, rooms }, [...plan.texts, ...plan.siteTexts], undefined, hasSwingArc(outWalls, plan.arcs));
   warnings.push(...sashTags.notes);
   for (const [i, inf] of winInfo) if (openings[i]?.heightFrom === 'note') inf.drawn = true;
   applyWindowVocabulary(openings, winInfo);

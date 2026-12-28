@@ -45,6 +45,9 @@ import { markWindowEvidence, settleWindowHeights } from './windowHeights';
 import { isWoodFillColor, joineryRectOf, readJoineryFills, type JoineryFill } from './joineryFills';
 import { readWallTvs } from './wallTv';
 import { readCounterSymbols, readKitchenettes } from './counterSymbols';
+import { readShelfMarks } from './shelfMarks';
+import { readCeilingMarks } from './ceilingMarks';
+import { ceilingsFromFloor, floorCeilingOf } from './ceilingLevels';
 import { readPillowBeds } from './pillowBeds';
 import { readXBoxes } from './xBoxes';
 import { applySymbolLabels } from './symbolLabels';
@@ -6354,6 +6357,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     const r = rooms.find((x) => x.id === c.roomId)!;
     notes.push({ text: `${r.name}: 天井高 ${c.ch} mm（図面の注記）`, x: r.labelPos.x, y: r.labelPos.y, roomId: r.id });
   }
+  // 図面の CH は、その部屋の床からの高さ。3D の高さ（FL から）にそろえる（parser/ceilingLevels.ts）
+  for (const t of ceilingsFromFloor(rooms, heightNotes)) (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F ${t}`);
   // 戸・シャッター・玄関ドアが読めなかった部屋を常識で補う（事例01: 2 階の洋室・トイレに戸が無い、玄関ドア・シャッターが無い）
   for (const t of hints?.noAutoOpenings ? [] : ensureOpenings(outWalls, openings, rooms, level, { marksDoors: !!hints?.marksDoors })) {
     warnings.push(t);
@@ -6394,7 +6399,14 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     notes.push(...fx.notes);
     for (const n of fx.notes) warnings.push(`${level}階 ${n.text}`);
     if (g.__ctxTrace) g.__ctxTrace.push(...fx.trace.map((t) => `点数の読み ${t}`));
+    // 棚の注記（可動棚5段・枕棚H1800・固定棚）と、その棚の線。注記は図の外に書いて引出線で指すこともある（parser/shelfMarks.ts）
+    const sh = readShelfMarks([...plan.texts, ...plan.siteTexts.filter((t) => !plan.texts.some((q) => q.str === t.str && Math.hypot(q.x - t.x, q.y - t.y) < 5))], segsU, rooms, mergedItems, level);
+    mergedItems = sh.items;
+    if (g.__ctxTrace) g.__ctxTrace.push(...sh.trace);
   }
+  // 天井の凹み（カーテンBOX・折上げ天井の文字と破線）。parser/ceilingMarks.ts
+  const recess = plan.scan || plan.loose ? null : readCeilingMarks(plan.texts, segsU, rooms, outWalls, level);
+  if (g.__ctxTrace && recess) g.__ctxTrace.push(...recess.trace);
   if (!plan.scan && !plan.loose) {
     domaBeforeStairs(rooms, stairs, plan.texts, plan.segs);
   }
@@ -6402,7 +6414,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     level,
     elevation: 0,
     height: 2900,
-    ceilingHeight: 2400,
+    ceilingHeight: plan.scan || plan.loose ? 2400 : floorCeilingOf(rooms, 2400),
     walls: outWalls,
     openings,
     rooms,
@@ -6411,6 +6423,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     planItems: mergedItems.length ? mergedItems : undefined,
     symbolCandidates: ctx?.candidates.length ? ctx.candidates : undefined,
     ...(heightNotes.length ? { heightNotes } : {}),
+    ...(recess?.recesses.length ? { ceilingRecesses: recess.recesses } : {}),
     exterior: sym.exterior.cars.length || sym.exterior.trees.length ? sym.exterior : undefined,
     notes: notes.length ? notes : undefined,
   };
@@ -9582,6 +9595,12 @@ export function translateFloor(f: Floor, dx: number, dy: number) {
     s.maxY += dy;
   }
   for (const m of f.midLevels ?? []) moveMidLevel(m, tr);
+  for (const c of f.ceilingRecesses ?? []) {
+    c.minX += dx;
+    c.maxX += dx;
+    c.minY += dy;
+    c.maxY += dy;
+  }
   f.outline = f.outline.map((l) => l.map(tr));
   if (f.planItems) for (const it of f.planItems) { it.x = Math.round(it.x + dx); it.y = Math.round(it.y + dy); }
   if (f.notes) for (const n of f.notes) { n.x = Math.round(n.x + dx); n.y = Math.round(n.y + dy); }
@@ -9810,5 +9829,5 @@ export function rebuildFloor(f: Floor, labels: RoomLabel[], northAngleDeg: numbe
   // 図面から読んだ家具は、部屋が描き直されても同じ位置にあるものとして部屋を引き直す
   const planItems = f.planItems?.map((it) => ({ ...it, roomId: nf.rooms.find((r) => pointInPolygon({ x: it.x, y: it.y }, r.polygon))?.id ?? it.roomId }));
   const notes = f.notes?.map((n) => ({ ...n, roomId: nf.rooms.find((r) => pointInPolygon({ x: n.x, y: n.y }, r.polygon))?.id ?? n.roomId }));
-  return { ...nf, elevation: f.elevation, height: f.height, ceilingHeight: f.ceilingHeight, stairs: f.stairs, planItems, exterior: f.exterior, notes, ...(f.heightNotes ? { heightNotes: f.heightNotes } : {}), ...(f.posts ? { posts: f.posts } : {}), ...(f.midLevels ? { midLevels: f.midLevels } : {}) };
+  return { ...nf, elevation: f.elevation, height: f.height, ceilingHeight: f.ceilingHeight, stairs: f.stairs, planItems, exterior: f.exterior, notes, ...(f.heightNotes ? { heightNotes: f.heightNotes } : {}), ...(f.posts ? { posts: f.posts } : {}), ...(f.midLevels ? { midLevels: f.midLevels } : {}), ...(f.ceilingRecesses ? { ceilingRecesses: f.ceilingRecesses } : {}) };
 }

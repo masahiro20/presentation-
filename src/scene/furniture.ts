@@ -318,7 +318,7 @@ export function furnitureDims(it: FurnitureItem): { w: number; d: number; v0: nu
     case 'cupboard':
       return { w: it.w ?? 1.8, d: it.shape === 'l' ? Math.max(0.9, it.leg ?? 1.8) : 0.45, v0: 0 };
     case 'hanger':
-      return { w: it.w ?? 1.8, d: 0.6, v0: 0 };
+      return { w: it.w ?? 1.8, d: it.d && /^sh\d/.test(it.id) ? it.d : 0.6, v0: 0 };
     case 'dining':
       return { w: it.w ?? 1.8, d: 1.65, v0: -0.83 };
     case 'sofa':
@@ -1091,7 +1091,7 @@ function emitItemBody(it: FurnitureItem, env: ItemEnv) {
       break;
     }
     case 'hanger':
-      hangerPipe(fr, it.w ?? 1.8);
+      hangerPipe(fr, it.w ?? 1.8, it);
       break;
     case 'dining':
       diningSet(fr, 0, 0, env.lights, roomId, env.ceilingY, it.w, it.round, env.hangY);
@@ -1511,9 +1511,18 @@ function washstand(fr: Frame, w: number, style: 'unit' | 'custom', real?: { span
  * ハンガーパイプ（WIC・ファミリークローゼット）: 壁から 300 の位置に φ32 のパイプを H1,800 で通し、
  * 上に枕棚（D350 H1,850）。掛かった服を数枚（グレー〜生成りの布）
  */
-function hangerPipe(fr: Frame, w: number) {
-  const vPipe = 0.3;
-  const y = 1.8;
+function hangerPipe(fr: Frame, w: number, it: Pick<FurnitureItem, 'd' | 'h' | 'pipe'> = {}) {
+  const shelfD = it.d ?? 0.35;
+  // パイプは棚板の前寄り（図面の枕棚は奥行 390 に、壁から 280〜300 の二重の破線）
+  const vPipe = Math.min(0.3, shelfD - 0.06);
+  const shelfY = it.h ?? 1.85;
+  const y = shelfY - 0.05;
+  if (it.pipe === false) {
+    // 枕棚だけ（パイプの注記・二重の破線の無いもの）: 棚板と、壁際の受け桟
+    fr.box('f.wood', 0, 0, w, shelfD, shelfY - 0.025, 0.025);
+    fr.box('f.wood', 0, 0, w, 0.02, shelfY - 0.07, 0.045);
+    return;
+  }
   // 端のブラケット（壁から出す L 金物）と、長い場合は中間の吊り金物
   const brackets = [-w / 2 + 0.04, w / 2 - 0.04];
   if (w > 1.6) brackets.push(0);
@@ -1526,7 +1535,7 @@ function hangerPipe(fr: Frame, w: number) {
   const b = fr.point(w / 2, vPipe, y);
   fr.mb.tube('f.chrome', a, b, 0.016, 0.016, 10);
   // 枕棚
-  fr.box('f.wood', 0, 0, w, 0.35, 1.85, 0.025);
+  fr.box('f.wood', 0, 0, w, shelfD, it.h ? shelfY - 0.025 : 1.85, 0.025);
   // 掛かった服: 60〜90 ピッチ、厚さ 30、幅 400、丈 900〜1,100
   const n = Math.max(2, Math.floor((w - 0.2) / 0.11));
   const pitch = (w - 0.2) / n;
@@ -2203,7 +2212,8 @@ function builtinFurniture(fr: Frame, it: FurnitureItem, ceilingY: number, ends?:
       break;
     }
     case 'openShelf':
-      for (const [i, y] of [1.1, 1.45, 1.8].entries()) {
+      // 段数が図面にあるとき（「固定棚2段」）は、その数だけ。いちばん上は 1.8 m のまま、350 間隔で下へ
+      for (const [i, y] of (it.tiers ? Array.from({ length: Math.min(5, it.tiers) }, (_, k, n = Math.min(5, it.tiers!)) => +(1.8 - 0.35 * (n - 1 - k)).toFixed(2)) : [1.1, 1.45, 1.8]).entries()) {
         fr.box('f.wood', 0, 0, w, d, y, 0.035);
         books(fr, 0, 0, w, d, y + 0.035, 0.3, i + 5);
       }
@@ -2255,7 +2265,12 @@ function builtinFurniture(fr: Frame, it: FurnitureItem, ceilingY: number, ends?:
       const cw = w / n;
       const topS = Math.min(top, 2.1);
       for (let i = 0; i <= n; i++) fr.box('f.wood', -w / 2 + i * cw + (i === 0 ? 0.01 : i === n ? -0.01 : 0), 0, 0.02, d, 0, topS);
-      for (const y of [0.35, 0.75, 1.15, 1.55, 1.95]) if (y < topS - 0.05) fr.box('f.wood', 0, 0, w - 0.02, d - 0.01, y, 0.02);
+      // 段数が図面にあるとき（「可動棚7段」）は、その数の棚板を等間隔に。注記が無ければ 5 段
+      const n5 = it.tiers ? Array.from({ length: it.tiers }, (_, k) => 0.35 + (1.6 * k) / Math.max(1, it.tiers! - 1)) : [0.35, 0.75, 1.15, 1.55, 1.95];
+      // 「可動棚+HP」: いちばん上の棚板だけにして、その下にパイプ
+      const ys = it.pipe ? [1.95] : it.tiers === 1 ? [1.15] : n5;
+      for (const y of ys) if (y < topS - 0.05) fr.box('f.wood', 0, 0, w - 0.02, d - 0.01, y, 0.02);
+      if (it.pipe) fr.mb.tube('f.chrome', fr.point(-w / 2 + 0.02, Math.min(0.3, d * 0.6), 1.85), fr.point(w / 2 - 0.02, Math.min(0.3, d * 0.6), 1.85), 0.016, 0.016, 10);
       break;
     }
   }
@@ -3532,6 +3547,8 @@ function layoutCloset(ctx: RoomCtx) {
   const W = R.maxX - R.minX;
   const D = R.maxZ - R.minZ;
   if (W * D < 2.2 || ctx.has.has('hanger')) return;
+  // 図面の注記から棚を読めた収納（可動棚・固定棚。id が sh）には、推定のハンガーを足さない
+  if (currentItems?.some((it) => it.roomId === ctx.room.id && /^sh\d/.test(it.id))) return;
   const longX = W >= D;
   const sides: Side[] = longX ? ['n', 's'] : ['w', 'e'];
   const across = longX ? D : W;

@@ -7,6 +7,7 @@ import { stairOverHole } from './stairOverHole';
 import { postInWall, postSpan } from '../core/posts';
 import { ATTACHED_WALL_REACH, carriesUpperFloor } from '../core/supportWalls';
 import { DOMA_DROP_MM, isDomaRoom, isHabitable, isExteriorWorks, isSeparateGarage, roomFloorOffsetMm, type BuildingModel, type Floor, type Opening, type Room, type Stair, type StairBuild, type StairLook, type StairRail, type StairStringer, type Vec2, type VoidGuard, type Wall } from '../core/types';
+import { buildCeilingRecess, recessAt, recessesIn } from './ceilingRecess3d';
 import { basementShape, groundFloorOf, isBasementLevel, type BasementShape } from '../core/basement';
 import { pointInPolygon, insideLoops, isHoleLoop, bboxOf, mergeIntervals, subtractIntervals } from '../core/geometry';
 import { isOpenSkyBalcony } from '../core/balcony';
@@ -986,7 +987,11 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
         emitFlat(mb, ceilKey, r.polygon, over, fl + Math.min(ceilMm, f.height + upper.ceilingHeight) * MM, false);
         continue;
       }
-      emitFlat(mb, ceilKey, r.polygon, ceilVoids, fl + (upper ? ceilMm : Math.min(ceilMm, Math.max(f.height - 20, f.ceilingHeight))) * MM, false, ceilExact);
+      const flatY = fl + (upper ? ceilMm : Math.min(ceilMm, Math.max(f.height - 20, f.ceilingHeight))) * MM;
+      // 図面に描かれた天井の凹み（カーテンBOX・折上げ天井）。scene/ceilingRecess3d.ts
+      const dents = recessesIn(f, r, ceilVoids);
+      emitFlat(mb, ceilKey, r.polygon, [...ceilVoids, ...dents], flatY, false, ceilExact && dents.length ? { ...ceilExact, rects: [...ceilExact.rects, ...dents] } : ceilExact);
+      for (const c of dents) buildCeilingRecess(mb, ceilKey, c, flatY, fl + (f.height - 60) * MM - flatY, f.ceilingRecesses!);
     }
     // ---- 天井の設備（ダウンライト・間接照明） ----
     buildCeilingDetails(mb, f, fl, spec, ceilVoids, meta.downlights);
@@ -2954,7 +2959,8 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
         const pocket = inner.clone().setY(ceil - 0.004);
         const pL = fitsAt(-(width / 2 + 0.36)) ? 0.35 : 0;
         const pR = fitsAt(width / 2 + 0.36) ? 0.35 : 0;
-        mb.box('int.shadowGap', pocket.clone().addScaledVector(dir, (pR - pL) / 2), dir, width + pL + pR, 0.004, 0.16);
+        // 図面にカーテンBOXが描いてある所は、描いてある凹みが溝になる（重ねて溝を描かない）
+        if (!recessAt(f, inner.x / MM, inner.z / MM)) mb.box('int.shadowGap', pocket.clone().addScaledVector(dir, (pR - pL) / 2), dir, width + pL + pR, 0.004, 0.16);
         // 布は既定では描かない（御社の提案パースは、ガラス越しの中庭と空を見せる。溝だけが天井に残る）
         if (!spec.drapes) return;
         // 両脇にまとめたドレープ: 波打つ薄い布（正弦波の面）。硬い縦の束に見せない
@@ -3538,7 +3544,8 @@ function buildCeilingDetails(mb: MeshBuilder, f: Floor, fl: number, spec: Builde
       mb.cylinder('f.lampShade', V((x0 + x1) / 2, ceil - 0.08, (z0 + z1) / 2), 0.28, 0.08, 28);
     }
     // 間接照明: LDK・リビング・寝室の長い壁の天井際（窓のない壁）
-    if (spec.indirectLighting && ['ldk', 'living', 'bedroom'].includes(r.type)) {
+    // 天井の凹みを描き分けてある図面では、図面に無い間接照明は足さない（描いてある所だけ）
+    if (spec.indirectLighting && !f.ceilingRecesses?.length && ['ldk', 'living', 'bedroom'].includes(r.type)) {
       let best: { a: THREE.Vector3; b: THREE.Vector3; len: number; p: Vec2; q: Vec2 } | null = null;
       for (let i = 0; i < r.polygon.length; i++) {
         const p = r.polygon[i];

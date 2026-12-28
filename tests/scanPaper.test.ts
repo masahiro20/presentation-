@@ -161,11 +161,11 @@ describe('家として出すかどうか', () => {
   });
 });
 
-describe('紙をそのままスキャンしたページの見分け', () => {
-  const page = (area: number, lines = 0) => ({ width: 100, height: 100, segments: new Array(lines).fill({}), images: [{ x0: 0, y0: 0, x1: 100, y1: area }] }) as never;
-  it('画像がページのほとんどなら紙のスキャン、資料に貼った平面図や線で描いた図面は違う', () => {
-    expect(isPaperScan(page(98))).toBe(true);
-    expect(isPaperScan(page(40))).toBe(false);
-    expect(isPaperScan(page(98, 400))).toBe(false);
+describe('画像でできたページの見分け', () => {
+  const page = (images: number, lines: number) => ({ segments: new Array(lines).fill({}), imageCount: images }) as never;
+  it('線がほとんど無く画像があれば紙のスキャン。線で描いた図面・画像の無いページは違う', () => {
+    expect(isPaperScan(page(1, 0))).toBe(true);
+    expect(isPaperScan(page(1, 400))).toBe(false);
+    expect(isPaperScan(page(0, 0))).toBe(false);
   });
 });

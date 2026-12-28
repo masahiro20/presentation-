@@ -118,7 +118,7 @@ export async function loadPdfVectors(data: Uint8Array, pdfjs: PdfjsLike, opts: P
     const bigImages = (pv.images ?? []).filter((r) => (r.x1 - r.x0) * (r.y1 - r.y0) > pv.width * pv.height * 0.04);
     // 紙をそのままスキャンしたページは、種類を手で選んでも「自動」と同じ読み方にする（文字と線も起こす）
     const imagePlan = opts.rasterImages && bigImages.length > 0 && (opts.bandsOnly || !isPaperScan(pv));
-    if ((pv.segments.length < 50 && (pv.imageCount ?? 0) > 0) || imagePlan) {
+    if (isPaperScan(pv) || imagePlan) {
       try {
         opts.onProgress?.(`${k + 1}/${n} ページ: スキャン画像を解析中`, ((k + 0.5) / n) * 0.5);
         pv.raster = await renderThickMask(page, doc.canvasFactory, pv.width, pv.height, imagePlan ? bigImages : undefined, bigImages);
@@ -139,9 +139,9 @@ export async function loadPdfVectors(data: Uint8Array, pdfjs: PdfjsLike, opts: P
   return pages;
 }
 
-/** 紙をそのままスキャンしたページか（線がほとんど無く、1 枚の画像がページのほとんどを占める） */
-export function isPaperScan(p: Pick<PageVectors, 'segments' | 'images' | 'width' | 'height'>): boolean {
-  return p.segments.length < 50 && (p.images ?? []).some((r) => (r.x1 - r.x0) * (r.y1 - r.y0) > p.width * p.height * 0.8);
+/** 線がほとんど無く、画像でできたページか（紙のスキャンなど。余白を残して置いた画像も含む） */
+export function isPaperScan(p: Pick<PageVectors, 'segments' | 'imageCount'>): boolean {
+  return p.segments.length < 50 && (p.imageCount ?? 0) > 0;
 }
 
 /** 図面が画像のページだけか。CAD の線で描いたページがあれば、図面はそちらで読めるので、混じった画像（表紙・付録など）は起こさない */
@@ -884,7 +884,7 @@ export async function parseFloorPlanPdfs(input: { name: string; data: Uint8Array
   let model = modelFromVectors(pages, opts);
   // 線から壁が見つからず、大きな画像が貼られている資料（プラン集・プレゼンボードなど）は、画像から壁を読み直す
   const noWalls = !model.floors.length || model.floors.every((f) => f.walls.length < 4);
-  if (noWalls && !opts.rasterImages && pages.some((p) => (p.images ?? []).some((r) => (r.x1 - r.x0) * (r.y1 - r.y0) > p.width * p.height * 0.04))) {
+  if (noWalls && !opts.bandsOnly && pages.some((p) => (p.images ?? []).some((r) => (r.x1 - r.x0) * (r.y1 - r.y0) > p.width * p.height * 0.04))) {
     opts.onProgress?.('平面図の画像から壁を読み取っています', 0.65);
     pages = await loadAll({ ...opts, rasterImages: true, bandsOnly: true });
     const m2 = modelFromVectors(pages, opts);

@@ -9,6 +9,8 @@ import { DOMA_DROP_MM, isDomaRoom, isHabitable, isExteriorWorks, isSeparateGarag
 import { basementShape, groundFloorOf, isBasementLevel, type BasementShape } from '../core/basement';
 import { pointInPolygon, insideLoops, isHoleLoop, bboxOf, mergeIntervals, subtractIntervals } from '../core/geometry';
 import { isOpenSkyBalcony } from '../core/balcony';
+import { canopySpan } from '../core/canopy';
+import { loweredWallTop } from '../core/roofHeight';
 import { courtMarked, openCourtyards, splitWallAtCourt } from '../core/courtyard';
 import { fenceTopM, groundOutdoorWall, raiseTopForWindows } from '../core/gardenWall';
 import { isRectilinear, polygonToRects, rectsMinus, offsetPolygon, type Rect } from '../core/rects';
@@ -202,7 +204,9 @@ export function wallTopOf(model: BuildingModel, f: Floor, opts?: { topWallHeight
   const idx = model.floors.indexOf(f);
   const next = model.floors[idx + 1];
   if (next) return next.elevation;
-  return f.elevation + (opts?.topWallHeight ?? Math.max(2750, readHeadMm(f) + 150, highCeilingMm(f) + 150));
+  const auto = opts?.topWallHeight ?? Math.max(2750, readHeadMm(f) + 150, highCeilingMm(f) + 150);
+  // 立面図の屋根がこの天端より低い（急な勾配で軒を下げた家）: 壁の天端を屋根の軒に合わせて下げる（core/roofHeight）
+  return f.elevation + loweredWallTop(model.floors, f, model.roofPatches, auto, readHeadMm(f) + 60);
 }
 
 /**
@@ -2176,8 +2180,7 @@ function buildCanopies(mb: MeshBuilder, model: BuildingModel, f: Floor, fl: numb
     const dir = B.clone().sub(A).normalize();
     const nW = V(-dir.z, 0, dir.x);
     const t = w.thickness * MM;
-    const t0 = Math.max(0, Math.min(c.t0, c.t1) * MM);
-    const t1 = Math.min(L, Math.max(c.t0, c.t1) * MM);
+    const [t0, t1] = canopySpan(c, L / MM).map((v) => v * MM);
     if (t1 - t0 < 0.2) continue;
     const mid = A.clone().addScaledVector(dir, (t0 + t1) / 2);
     // 外向き: 壁の外向きの印、無ければ外形の内外（外形が無ければ部屋の無い側）
@@ -3077,7 +3080,7 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
       mb.box('l.porch', step.clone().setY(0), dir, porchW, porchTop / 2, 0.4);
     }
     const covered = (upperOutlines ?? []).some((l) => pointInPolygon({ x: outPt.x / MM, y: outPt.z / MM }, l)) || outRoom?.type === 'porch' || drawnRoofs.some((l) => [0, 0.4].every((d) => pointInPolygon({ x: (outPt.x + outN.x * d) / MM, y: (outPt.z + outN.z * d) / MM }, l)));
-    if (!covered) {
+    if (!covered && !o.noCanopy) {
       // 庇: 奥行 1.2m・厚さ 120 の薄い箱（下面は木の板の軒天。以前は黒）。玄関を出た瞬間に雨に濡れないように必ず付ける
       const canopyD = 1.2;
       const canopy = mid.clone().addScaledVector(outN, t / 2 + canopyD / 2 - 0.05);

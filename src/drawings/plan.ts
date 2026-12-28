@@ -3,6 +3,7 @@
  * 部屋を色分けし、壁・建具・室名・帖数・寸法・方位を描く。
  */
 import { isMidStair, stairRiseMm } from '../core/midLevels';
+import { canopySpan } from '../core/canopy';
 import { floorOffsetText, skipDecks, skipLabel, skipMarks, stepLines } from '../core/skipFloor';
 import { midDrawnRooms, midHoles, midMarksAbove, midMarksBelow, voidWithoutMid } from '../core/midGeometry';
 import { planDimTicks } from '../core/dims';
@@ -498,8 +499,7 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
       }
       const nx = -uy * sg;
       const ny = ux * sg;
-      const t0 = Math.max(0, Math.min(c.t0, c.t1));
-      const t1 = Math.min(L, Math.max(c.t0, c.t1));
+      const [t0, t1] = canopySpan(c, L);
       const d0 = w.thickness / 2;
       const d1 = d0 + c.depth;
       const P = (t: number, d: number) => `${(w.a.x + ux * t + nx * d).toFixed(0)},${(w.a.y + uy * t + ny * d).toFixed(0)}`;

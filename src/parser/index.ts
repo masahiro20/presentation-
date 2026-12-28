@@ -18,7 +18,8 @@ import { settleThinWalls, thinWallNotes } from './thinLines';
 import { applyHouseHeightNotes, fitGuessedStories, readHouseHeightNotes, storyFromStairTable } from './heightNotes';
 import { readElevationHeights, applyElevationHeights, type ElevationHeights } from './elevationText';
 import { readElevationViews, applyElevationWindows, floorShiftsFromElevation, planScaleFromElevation, type ElevationView } from './elevationWindows';
-import { applyRoofHints, describeRoofHints, roofHintsFromElevation } from './elevationRoof';
+import { applyRoofHints, describeRoofHints, placeViews, roofHintsFromElevation } from './elevationRoof';
+import { applyEntranceCanopies, readEntranceCanopies } from './elevationCanopy';
 import { applyPlanRoofs } from './planRoof';
 import { applyEaveRoofs } from './eaveLines';
 import { translateFloor, stairIoU } from '../core/floorAlign';
@@ -687,6 +688,17 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   } catch (e) {
     warnings.push(`立面図の屋根を読めませんでした（${(e as Error).message}）`);
   }
+  // 立面図の玄関の上の庇（高さ・幅・出）。描かれていなければ標準の庇も付けない
+  let canopies: BuildingModel['canopies'];
+  try {
+    if (views.length) {
+      const holder: { floors: typeof res.floors; canopies?: BuildingModel['canopies'] } = { floors: res.floors };
+      warnings.push(...applyEntranceCanopies(holder, readEntranceCanopies(res.floors, placeViews(res.floors, views, res.northAngleDeg))));
+      canopies = holder.canopies;
+    }
+  } catch (e) {
+    warnings.push(`立面図の庇を読めませんでした（${(e as Error).message}）`);
+  }
   // 上の階の平面図に描かれた下の階の屋根の線（はぜの並び）から、下屋の範囲と流れの向き
   try {
     if (res.planRoofs.length) warnings.push(...applyPlanRoofs(roofHolder, res.planRoofs, res.northAngleDeg).notes);
@@ -737,6 +749,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
     ...model,
     ...(heights ? { heights } : {}),
     ...(roofHolder.roofPatches?.length ? { roofPatches: roofHolder.roofPatches } : {}),
+    ...(canopies?.length ? { canopies } : {}),
     report: {
       pages: pages.length,
       scaleDenominator: sc.denominator,

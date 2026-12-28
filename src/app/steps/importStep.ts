@@ -11,7 +11,8 @@ import type { Step, StepCtx } from '../app';
 import { byFileName } from '../../parser/pageFrame';
 import { parsePdfInBrowser, extractPdfText, readElevationPdfInBrowser, readElevationSheetInBrowser, renderPdfPageJpeg } from '../../parser/browser';
 import { applyElevationWindows, floorShiftsFromElevation } from '../../parser/elevationWindows';
-import { applyRoofHints, describeRoofHints, roofHintsFromElevation } from '../../parser/elevationRoof';
+import { applyRoofHints, describeRoofHints, roofHintsFromElevation, placeViews } from '../../parser/elevationRoof';
+import { applyEntranceCanopies, readEntranceCanopies } from '../../parser/elevationCanopy';
 import { finishesFromTable } from '../../coordinate/fromFinishTable';
 import { translateFloor, translateRoofPatches } from '../../core/floorAlign';
 import { buildDigest, getDesignRules, getReviewModel, REVIEW_MODELS, ruleFromFinding, runDesignReview, setDesignRules, setReviewModel, type ReviewResult } from '../aiDesigner';
@@ -262,6 +263,7 @@ async function heightsFromElevationPdf(f: File): Promise<boolean> {
         model.report.elevationRoof = { masses: nRoof, summary: describeRoofHints(hints, model.northAngleDeg) };
         done.push(`屋根の形 ${nRoof} か所`);
       }
+      if (applyEntranceCanopies(model, readEntranceCanopies(model.floors, placeViews(model.floors, sheet.views, model.northAngleDeg))).length) done.push('玄関の庇');
       if (shifts.length) setTimeout(() => askFloorShift(shifts), 300);
     }
     // 立面図から足した窓・高さは、人の直しに数えない

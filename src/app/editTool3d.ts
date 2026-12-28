@@ -5,6 +5,7 @@
  * 方眼の修正画面（planEditor）にも同じ道具がある。ここは「見ながら」用。
  */
 import { floorName } from '../core/basement';
+import { canopySpan } from '../core/canopy';
 import { syncSkipFloors } from '../core/skipFloor';
 import * as THREE from 'three';
 import { h, clear, toast } from './dom';
@@ -645,7 +646,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
       v.setSelection(null);
       return;
     }
-    const y = (ms.manual && ms.patch?.topMm != null ? (f.elevation + ms.patch.topMm) / 1000 : wallTopOf(m, f) / 1000) + 0.1;
+    const y = (ms.patch?.topMm != null ? (f.elevation + ms.patch.topMm) / 1000 : wallTopOf(m, f) / 1000) + 0.1;
     const b = ms.bbox;
     v.setSelection([new THREE.Vector3(b.minX / 1000, y, b.minY / 1000), new THREE.Vector3(b.maxX / 1000, y, b.minY / 1000), new THREE.Vector3(b.maxX / 1000, y, b.maxY / 1000), new THREE.Vector3(b.minX / 1000, y, b.maxY / 1000)]);
     v.setHandles(ms.omit ? null : roofHandles(m, ms, f));
@@ -675,7 +676,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     const eaveOf = (s: RoofHigh) => pv.eavesBy?.[s] ?? now.eaveOf(s);
     const pitch = pv.pitch ?? now.pitch;
     const high = pv.high ?? ms.high;
-    const y0 = ms.manual && ms.patch?.topMm != null ? (f.elevation + ms.patch.topMm) / 1000 : wallTopOf(m, f) / 1000;
+    const y0 = ms.patch?.topMm != null ? (f.elevation + ms.patch.topMm) / 1000 : wallTopOf(m, f) / 1000;
     const b = ms.bbox;
     const cx = (b.minX + b.maxX) / 2000;
     const cz = (b.minY + b.maxY) / 2000;
@@ -713,7 +714,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     const m = model();
     const f = m && ms ? m.floors.find((x) => x.level === ms.level) : null;
     if (!ms || !m || !f) return false;
-    const y0 = ms.manual && ms.patch?.topMm != null ? (f.elevation + ms.patch.topMm) / 1000 : wallTopOf(m, f) / 1000;
+    const y0 = ms.patch?.topMm != null ? (f.elevation + ms.patch.topMm) / 1000 : wallTopOf(m, f) / 1000;
     roofHd = { ms, f, m, id: hd.id, anchor: hd.pos.clone(), y0, pv: {}, label: '' };
     return true;
   };
@@ -907,8 +908,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     const nx = -uy * sg;
     const ny = ux * sg;
     const t = w.thickness / 2;
-    const t0 = Math.max(0, Math.min(c.t0, c.t1));
-    const t1 = Math.min(L, Math.max(c.t0, c.t1));
+    const [t0, t1] = canopySpan(c, L);
     const yb = f.elevation / 1000 + c.bottomMm / 1000;
     const th = (c.thickness ?? 120) / 1000;
     const slope = (c.pitch ?? 0.5) / 10;

@@ -121,6 +121,8 @@ export interface Opening {
    * 3D では庇・ポーチを付けず、外開きの勝手口ドア（上半分ガラス）と踏み段だけにする
    */
   service?: boolean;
+  /** 玄関の標準の庇を 3D に付けない（立面図に庇が描かれていない、または読んだ庇を canopies に置いた） */
+  noCanopy?: boolean;
   /**
    * 腰高・高さの出どころ: 立面図の窓の線から読んだ／設計の 3D データで測った／造作から決めた（カウンター席の前の窓は、カウンターの天端から立ち上がる横長の窓）／
    * note = 平面図の窓の札（天井付・床付・FL+ と 5 桁の呼称）から読んだ。
@@ -888,7 +890,7 @@ export interface RoofPatch {
   loop?: Vec2[];
   /** true = この範囲には屋根を掛けない（自動の屋根から除く。余分な下屋を消すときに） */
   omit?: boolean;
-  /** 足した屋根の軒の高さ（その階の床からの mm）。省略 = その階の壁の天端 */
+  /** 屋根の軒の高さ（その階の床からの mm）。省略 = その階の壁の天端。立面図から読んだ塊では、屋根の線の高さから決める（core/roofHeight） */
   topMm?: number;
   /**
    * 図面から読んで入れた掛け方（手で直すと外れる。読み直すと入れ直す）。
@@ -915,6 +917,8 @@ export interface Canopy {
   thickness?: number;
   /** 勾配（寸）。省略 0.5（先端がわずかに下がる） */
   pitch?: number;
+  /** elevation = 立面図から読んだ庇（壁の端より外へも延びる。家の角を回り込むポーチの屋根） */
+  source?: 'elevation';
 }
 
 export interface BuildingModel {

@@ -186,6 +186,8 @@ export interface Room {
   cut?: { minX: number; minY: number; maxX: number; maxY: number };
   /** 吹抜（type 'void'）の落下防止の種類。無ければテイスト（仕様）の既定 */
   voidGuard?: VoidGuard;
+  /** 壁の無い吹抜の縁のうち、続きの腰壁にそろえて腰壁で立てる所（parser/voidEdges.ts）。人の指定が無いときだけ使う */
+  lowEdges?: { a: Vec2; b: Vec2 }[];
   /**
    * 中庭（上は空・屋根なし）として扱う屋外の区画（type 'balcony'）。方眼の用途「中庭（屋根なし・上は空）」で付く。
    * 室名に「庭」の無い区画でも中庭にできる（室名に「中庭・坪庭・光庭」とあれば、印が無くても中庭）

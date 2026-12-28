@@ -3,6 +3,7 @@
  * 単位: m。平面 (x, y[下向き]) → ワールド (X = x, Z = y)、Y が上。
  */
 import * as THREE from 'three';
+import { besideSteps, stairHoles, stairMouths, withoutHoles } from './stairMouths';
 import { stairOverHole } from './stairOverHole';
 import { postInWall, postSpan } from '../core/posts';
 import { ATTACHED_WALL_REACH, carriesUpperFloor } from '../core/supportWalls';
@@ -857,7 +858,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       if (!isBasementLevel(f.level)) buildOverhangSkirt(mb, model, f, w, fl, accentHere ? 'ext.accent' : 'ext.wall');
     }
     // 吹抜の縁（壁の無い所）の落下防止
-    buildVoidGuardsOnOpenEdges(mb, f, fl, spec, f.level < 2 ? [] : stairVoidsFor(model, f), decks.length ? [...midHoles(model, f), ...skipMouths(model, decks, f)] : midHoles(model, f));
+    buildVoidGuardsOnOpenEdges(mb, f, fl, spec, f.level < 2 ? [] : stairVoidsFor(model, f), [...midHoles(model, f), ...(decks.length ? skipMouths(model, decks, f) : []), ...stairMouths(stairPlanOf(model), f.level)], stairHoles(stairPlanOf(model), f.level));
     flushGuards(mb);
     // 手で足した庇
     buildCanopies(mb, model, f, fl);
@@ -1919,11 +1920,14 @@ function wallGuardKind(w: Wall, r: Room | null | undefined, spec: BuilderSpec): 
   return guardKindOf(r, spec);
 }
 
+/** ひと続きの縁を腰壁でそろえる（parser/voidEdges.ts の切り替えと同じ） */
+const edgeEven = () => !(globalThis as { __NO_VOID_EDGE_EVEN?: boolean }).__NO_VOID_EDGE_EVEN;
+
 /**
  * 壁の無い吹抜の縁（図面で手すりの細い線だけ、または何も描かれていない縁）にも仕様の落下防止を付ける。
  * 吹抜の多角形の辺ごとに、壁が沿っていなければ、外側（部屋側）に向けて手すり／腰壁／ガラス／壁を作る
  */
-function buildVoidGuardsOnOpenEdges(mb: MeshBuilder, f: Floor, fl: number, spec: BuilderSpec, openings: Rect[], mids: Rect[] = []) {
+function buildVoidGuardsOnOpenEdges(mb: MeshBuilder, f: Floor, fl: number, spec: BuilderSpec, openings: Rect[], mids: Rect[] = [], holes: Rect[] = []) {
   if (f.level < 2) return;
   const distToSeg = (p: { x: number; y: number }, a: { x: number; y: number }, b: { x: number; y: number }) => {
     const dx = b.x - a.x;
@@ -1944,7 +1948,7 @@ function buildVoidGuardsOnOpenEdges(mb: MeshBuilder, f: Floor, fl: number, spec:
       const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
       const ang = Math.atan2(q.y - p.y, q.x - p.x);
       // 曲がった手すりの脇に残る短い辺（角の切り欠き）は、壁から作る手すりが通っている
-      if (!noGuardRuns() && len < 300 && f.walls.some((w) => (guardMates.has(w.id) || isRail(voidGuardOfWall(f, w, spec))) && distToSeg(mid, w.a, w.b) < 150)) continue;
+      if (!noGuardRuns() && len < 300 && f.walls.some((w) => (guardMates.has(w.id) || (edgeEven() ? voidGuardOfWall(f, w, spec) != null : isRail(voidGuardOfWall(f, w, spec)))) && distToSeg(mid, w.a, w.b) < 150)) continue;
       // 壁が沿っていれば buildWall 側で処理済み
       const hasWall = f.walls.some((w) => {
         let d = Math.abs(Math.atan2(w.b.y - w.a.y, w.b.x - w.a.x) - ang) % Math.PI;
@@ -1961,7 +1965,7 @@ function buildVoidGuardsOnOpenEdges(mb: MeshBuilder, f: Floor, fl: number, spec:
       // 辺の途中までしか壁（手すり）が無い所は、残りの区間に付ける（以前は辺の真ん中だけを見ていて、壁が途中から始まる縁が
       // 0.8m 開いたままだった）。途中で開いた区間が階段の降り口なら付けない
       const spans: [number, number][] = noGuardRuns() || len < 600 ? (hasWall ? [] : [[0, 1]]) : hasWall ? uncoveredSpans({ a: p, b: q }, f.walls, 150, 300) : [[0, 1]];
-      for (const [s0, s1] of spans) {
+      for (const [s0, s1] of withoutHoles(p, q, { x: nx * 200, y: ny * 200 }, spans, holes)) {
       const at = (t: number) => ({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
       const c = at((s0 + s1) / 2);
       const other = roomAt(f, c.x + nx * 200, c.y + ny * 200);
@@ -1977,7 +1981,9 @@ function buildVoidGuardsOnOpenEdges(mb: MeshBuilder, f: Floor, fl: number, spec:
       // 縁から部屋側へ少し（6cm）寄せて、床の小口に重ねない
       // （途中から始まる手すりの壁の続きなら、その壁と同じ線に）
       const inset = new THREE.Vector3(nx, 0, ny).multiplyScalar(hasWall ? 0 : 0.06);
-      const kind = guardKindOf(r, spec);
+      // 図の腰壁の続きの縁（parser/voidEdges.ts）は、人の指定が無ければ腰壁でそろえる
+      const low = !r.voidGuard && !spec.voidGuardPicked && edgeEven() && !!r.lowEdges?.some((e) => distToSeg({ x: c.x, y: c.y }, e.a, e.b) < 60);
+      const kind = low ? 'half' : guardKindOf(r, spec);
       // 腰壁の天端も壁と同じ仕上げ（塗り回し）。以前は白い板の色で、グレーの壁の家では天端だけ白く浮いていた
       const wallKeys = ['int.wall', 'int.wall', 'int.wall', 'int.wall', 'int.wall', 'int.wall'];
       if (kind === 'half') {
@@ -4068,7 +4074,7 @@ function stairRunDetails(mb: MeshBuilder, lay: ReturnType<typeof stairLayout>, r
       else if (f && !wall) {
         // 壁が沿っている側は、向こうが部屋でも開いていない（以前は、壁の向こうの部屋を見て、壁際に手すりの支柱を立てていた）
         const r = roomAt(f, q.x / MM, q.z / MM);
-        open = !!r && r.type !== 'stairs' && r.type !== 'closet' && r.type !== 'storage';
+        open = !!r && (r.type !== 'stairs' || (!lay.wall && besideSteps({ x: q.x / MM, y: q.z / MM }, all, lay.pieces))) && r.type !== 'closet' && r.type !== 'storage';
       }
       return { sg, open, wall: wall && !open };
     });

@@ -4,6 +4,7 @@
  *    まっすぐな階段が壁に向かって昇り始める（切り替え: globalThis.__NO_END_CORNER）
  *  - straightenNarrow: 1 列ぶんの幅しか無い「折り返し」は直階段（縦横の比・歩行線の描き方だけでそう読めたもの。切り替え: __NO_NARROW_STRAIGHT）
  *  - joinUpperCorner: 下の階の図は最初の脚だけ（先の脚は切断線の先）、上の階の図でかね折れと読めた階段を、同じ形にそろえる（__NO_UPPER_CORNER）
+ *  - joinLowerCorner: その逆。下の階がかね折れ、上の階が長い列だけの直階段（__NO_LOWER_CORNER）
  */
 import type { Floor, Stair, Vec2 } from '../core/types';
 import type { Seg } from './walls';
@@ -75,12 +76,29 @@ export function endCorner(q: { r: Rect; alongX: boolean; gapLo: number | null; g
         if (near(sg.a) !== near(sg.b) && !angles[k].some((v) => Math.abs(v - deg) <= 10)) angles[k].push(deg);
       }
     }
+    /**
+     * 手すり・側板の内側だけに段の線を引いた脚: 段の線は升の幅より短く（列の段の線とほぼ同じ長さ）、升の縁も手すりのぶん（60〜180）先にある。
+     * 縁の線の先に、同じ間隔（180〜300、差 25 以内）の線が 2〜3 本続くときだけ。切り替え: globalThis.__NO_RAILED_LEG
+     */
+    const railedLeg = (hi: boolean, lines: typeof along, x0: number, x1: number): number => {
+      const cs = lines
+        .filter((l) => l.lo >= x0 - 30 && l.hi <= x1 + 30 && l.hi - l.lo >= Math.max(500, lane * 0.8))
+        .map((l) => (hi ? l.c - c1 : c0 - l.c))
+        .sort((p, v) => p - v);
+      const edge = cs.find((d) => d >= 60 && d <= 180);
+      if (edge == null) return 0;
+      const steps: number[] = [];
+      let end = edge;
+      for (const d of cs) if (d - end >= 180 && d - end <= 300 && (!steps.length || Math.abs(d - end - steps[0]) <= 25)) { steps.push(d - end); end = d; }
+      return steps.length >= 2 && steps.length <= 3 ? end : 0;
+    };
     /** 升の横の縁の先に続く短い脚の長さ: 升の幅いっぱいの線（段の線）が、縁から 180〜300 の間隔で 1〜4 本並ぶ所まで */
     const leg = (hi: boolean, lines: typeof along, x0: number, x1: number): number => {
       const cs = lines.filter((l) => Math.min(l.hi, x1) - Math.max(l.lo, x0) >= (x1 - x0) * 0.7 && l.hi - l.lo <= (x1 - x0) * 1.4).map((l) => (hi ? l.c - c1 : c0 - l.c)).sort((p, v) => p - v);
       let end = 0;
       let n = 0;
       for (const d of cs) if (d - end >= 180 && d - end <= 300) { end = d; n++; }
+      if (!n && !off('__NO_RAILED_LEG')) return railedLeg(hi, lines, x0, x1);
       return n <= 4 ? end : 0;
     };
     const markSide = (): Side | null => {
@@ -285,6 +303,73 @@ export function joinUpperCorner(floors: Floor[], warnings?: string[]): number {
         n++;
         trace(`${floors[i].level}F 上の階の図のかね折れに合わせた: ${Math.round(rect.minX)},${Math.round(rect.minY)}-${Math.round(rect.maxX)},${Math.round(rect.maxY)} 昇り口=${lo.entry} 回り=${lo.turn}`);
         warnings?.push(`${floors[i].level}階: 階段は、${floors[i + 1].level}階の図の形に合わせて、角で曲がるかね折れ階段として読みました（${floors[i].level}階の図は最初の列だけ。方眼の「階段」で形を確かめられます）`);
+        break;
+      }
+    }
+  return n;
+}
+
+/**
+ * 列の最後の段の線を、階段室いっぱいの「開口だけの壁」と読んだもの（長さの 9 割以上が戸の無い口）を消す。
+ * 角まで階段にすると、段の途中に下がり壁が横切ってしまう
+ */
+function dropStepWall(f: Floor, s: Stair, tall: boolean): void {
+  const gone = new Set<string>();
+  for (const w of f.walls) {
+    const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+    const [c0, c1, a0, a1] = tall ? [w.a.y, w.b.y, w.a.x, w.b.x] : [w.a.x, w.b.x, w.a.y, w.b.y];
+    const [r0, r1, q0, q1] = tall ? [s.minY, s.maxY, s.minX, s.maxX] : [s.minX, s.maxX, s.minY, s.maxY];
+    if (w.exterior || Math.abs(c0 - c1) > 30 || Math.min(c0, c1) < r0 + 300 || Math.max(c0, c1) > r1 - 300) continue;
+    if (Math.min(a0, a1) < q0 - 100 || Math.max(a0, a1) > q1 + 100) continue;
+    const mine = f.openings.filter((o) => o.wallId === w.id);
+    if (mine.every((o) => o.kind === 'open') && mine.reduce((n, o) => n + o.t1 - o.t0, 0) >= L * 0.9) gone.add(w.id);
+  }
+  if (!gone.size) return;
+  f.walls = f.walls.filter((w) => !gone.has(w.id));
+  f.openings = f.openings.filter((o) => !gone.has(o.wallId));
+}
+
+/**
+ * joinUpperCorner の逆: 下の階の図はかね折れ（短い脚 → 角 → 長い列の手前）、上の階の図は長い列だけの直階段と読めたとき、両方を同じかね折れにする。
+ * 下の階の図は切断線まで、上の階の図は角の手前までしか列にならないので、どちらも階段の一部しか囲めていなかった。
+ * 上の階の列が、下の階の「曲がった先の列」と同じ通りにあり、降り口が昇りきる側の辺で、角の手前まで続いているときだけ。
+ * 切り替え: globalThis.__NO_LOWER_CORNER
+ */
+export function joinLowerCorner(floors: Floor[], warnings?: string[]): number {
+  if (off('__NO_LOWER_CORNER')) return 0;
+  const edge = (s: Rect, sd: Side) => (sd === 'n' ? s.minY : sd === 's' ? s.maxY : sd === 'w' ? s.minX : s.maxX);
+  let n = 0;
+  for (let i = 0; i + 1 < floors.length; i++)
+    for (const lo of floors[i].stairs) {
+      if (!lo.goesUp || lo.kind !== 'l' || !lo.turn || lo.tilt) continue;
+      const top = lo.turn === 'right' ? RIGHT_OF[lo.entry] : OPPOSITE[RIGHT_OF[lo.entry]];
+      const far = OPPOSITE[top];
+      const fw = lo.flightWidth ?? 910;
+      // 曲がった先の列の幅の範囲（昇り口の反対側に寄っている）
+      const back = edge(lo, OPPOSITE[lo.entry]);
+      const dir = lo.entry === 'w' || lo.entry === 'n' ? -1 : 1;
+      const lane = [back, back + dir * fw].sort((p, q) => p - q);
+      const tall = top === 'n' || top === 's';
+      for (const up of floors[i + 1].stairs) {
+        if (up.goesUp || up.kind !== 'straight' || up.tilt || up.entry !== top) continue;
+        const [q0, q1] = tall ? [up.minX, up.maxX] : [up.minY, up.maxY];
+        const [w0, w1] = tall ? [lo.minX, lo.maxX] : [lo.minY, lo.maxY];
+        if (q0 < w0 - 200 || q1 > w1 + 200 || Math.min(q1, lane[1]) - Math.max(q0, lane[0]) < fw * 0.8) continue;
+        // 上の階の列は、角の手前（下の階の遠い端から 1 列ぶん）で終わり、昇りきる側は下の階の読みより先
+        const s = top === 'n' || top === 'w' ? 1 : -1;
+        const short = (edge(lo, far) - edge(up, far)) * s;
+        const beyond = (edge(lo, top) - edge(up, top)) * s;
+        if (short < fw * 0.5 || short > fw + 500 || beyond < 300) continue;
+        const rect: Rect = { minX: lo.minX, minY: lo.minY, maxX: lo.maxX, maxY: lo.maxY };
+        rect[top === 'n' ? 'minY' : top === 's' ? 'maxY' : top === 'w' ? 'minX' : 'maxX'] = edge(up, top);
+        if ((tall ? rect.maxY - rect.minY : rect.maxX - rect.minX) > 4600) continue;
+        const same = { ...rect, flightWidth: Math.round(fw), ...(lo.cornerSteps ? { cornerSteps: lo.cornerSteps } : {}) };
+        Object.assign(lo, same);
+        Object.assign(up, same, { kind: 'l', turn: lo.turn === 'right' ? 'left' : 'right' });
+        dropStepWall(floors[i + 1], up, tall);
+        n++;
+        trace(`${floors[i + 1].level}F 下の階の図のかね折れに合わせた: ${Math.round(rect.minX)},${Math.round(rect.minY)}-${Math.round(rect.maxX)},${Math.round(rect.maxY)} 降り口=${up.entry}`);
+        warnings?.push(`${floors[i + 1].level}階: 階段は、${floors[i].level}階の図の形に合わせて、角で曲がるかね折れ階段として読みました（方眼の「階段」で形を確かめられます）`);
         break;
       }
     }

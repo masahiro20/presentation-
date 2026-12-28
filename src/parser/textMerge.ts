@@ -14,6 +14,8 @@ function sameDir(a: RawText, b: RawText) {
 
 /** これだけで 1 つの室名になっている語（末尾まで書き切ってある） */
 const WHOLE_NAME = /^(洗面(所|室|脱衣(室|所)?)|脱衣(室|所|ランドリー)|ランドリー(ルーム)?|トイレ|便所|WC|浴室|UB|物入|収納|クローゼット|CLO?|FC|WIC|SC|SIC|パントリー|PANTRY|玄関|ホール|廊下|洋室|和室|寝室|主寝室|子供室|書斎|納戸)$/;
+/** 1 つの文字で書き切ってある、長い収納の名前 */
+const LONG_CLOSET = /^(ウォークイン|ウォークスルー|ファミリー|シューズ)(クローゼット|クローク)$/;
 /** ほかの室名のうしろに続けて書くことの無い室名（「洗面」＋「脱衣室」のような複合の後ろ半分にならない） */
 const LONE_NAME = /^(トイレ|便所|WC|UB|洗面脱衣(室|所)|脱衣ランドリー)$/;
 
@@ -26,6 +28,9 @@ export function neighborNames(a: string, b: string): boolean {
   if ((globalThis as { __NO_NEIGHBOR_NAMES?: boolean }).__NO_NEIGHBOR_NAMES) return false;
   const w = (s: string) => s.normalize('NFKC').replace(/\s+/g, '').toUpperCase();
   const [p, q] = [w(a), w(b)];
+  // 置く物の 1 字の札（「本」「机」）のすぐ隣に、書き切った収納の名前。「本ウォークインクローゼット」1 語になると、長すぎて説明文とみなされ、
+  // 収納の名前が消えて廊下とひと続きになっていた。切り替え: globalThis.__NO_ITEM_LABEL
+  if (!(globalThis as { __NO_ITEM_LABEL?: boolean }).__NO_ITEM_LABEL && /^[本机棚服靴傘犬猫]$/.test(p) && LONG_CLOSET.test(q)) return true;
   return WHOLE_NAME.test(p) && WHOLE_NAME.test(q) && (p === q || LONE_NAME.test(q) || LONE_NAME.test(p));
 }
 

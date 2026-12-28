@@ -28,7 +28,7 @@ export interface Chevron {
 const dist = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y);
 
 /**
- * くの字（折れ戸の記号）を拾う: 実線の線 2 本が端点を共有し、長さがほぼ同じ（差 12% 以内）で、なす角が 14〜60°。
+ * くの字（折れ戸の記号）を拾う: 実線の線 2 本が端点を共有し、長さがほぼ同じ（差 12% 以内）で、なす角が 14〜66°。
  * 矢印の先（頂点から軸の線が出る）・ハッチの折り返しは、頂点に 3 本目の線が付くので外す。
  * 板 1 枚は 180〜700mm（それより短いのは矢印・記号、長いのは家具や敷地の線）
  */
@@ -85,7 +85,7 @@ export function detectChevrons(segs: Seg[]): Chevron[] {
             if (Math.abs(c.len - d.len) > Math.max(c.len, d.len) * 0.12) continue;
             const cos = ((foot.x - apex.x) * (foot2.x - apex.x) + (foot.y - apex.y) * (foot2.y - apex.y)) / (c.len * d.len);
             const ang = (Math.acos(Math.max(-1, Math.min(1, cos))) * 180) / Math.PI;
-            if (ang < 14 || ang > 60) continue;
+            if (ang < 14 || ang > ((globalThis as { __NO_FOLD_ON_WALL?: boolean }).__NO_FOLD_ON_WALL ? 60 : 66)) continue;
             // 頂点には、この 2 本の端点だけ（3 本目があれば矢印・折れ線の途中）
             if (endsNear(apex) > 2) continue;
             const k = `${i}:${q.i}`;

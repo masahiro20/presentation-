@@ -52,6 +52,11 @@ export interface ElevationView {
   windows: ElevWindow[];
   /** 屋根の端の斜めの線（屋根の形を読む: parser/elevationRoof） */
   roofLines?: RoofLine[];
+  /** 高い所の水平な線（軒先・棟を、流れの正面から見た線。けらばの出を読む: parser/elevationRoof） */
+  levelLines?: RoofLine[];
+  /** 高い所の、少し傾いた短い線（庇・ポーチ屋根の端）と、縦の線（戸の縦枠・壁の角。1.5m 以上か、高い所の 200mm 以上）: parser/elevationCanopy・elevationParapet */
+  slantLines?: RoofLine[];
+  uprights?: { u: number; z0: number; z1: number }[];
   /** 縮尺を立面図の「1階FL」「2階FL」の間隔と階高の数字から求めた（平面図の縮尺を借りていない） */
   scaleFromLabels: boolean;
   /** 確かめ用（ページの pt）: GL の線の y、外形の左右 */
@@ -446,6 +451,60 @@ export function roofLinesOf(segs: RawSegment[], glY: number, bx0: number, bx1: n
   return out.sort((a, b) => a.u0 - b.u0 || a.z0 - b.z0).map((l) => ({ u0: Math.round(l.u0), z0: Math.round(l.z0), u1: Math.round(l.u1), z1: Math.round(l.z1) }));
 }
 
+/** 高い所（GL+1.8m より上）の水平な実線。同じ高さで切れた線はつなぐ（すき間 60mm まで）。長さ 300mm 以上 */
+export function levelLinesOf(segs: RawSegment[], glY: number, bx0: number, bx1: number, mm: number): RoofLine[] {
+  const width = (bx1 - bx0) * mm;
+  const bits: { u0: number; u1: number; z: number }[] = [];
+  for (const s of segs) {
+    if (s.dashed || Math.abs(s.a.y - s.b.y) * mm > 6) continue;
+    const u0 = (Math.min(s.a.x, s.b.x) - bx0) * mm;
+    const u1 = (Math.max(s.a.x, s.b.x) - bx0) * mm;
+    const z = (glY - (s.a.y + s.b.y) / 2) * mm;
+    if (u1 - u0 < 60 || z < 1800 || u0 < -1500 || u1 > width + 1500) continue;
+    bits.push({ u0, u1, z });
+  }
+  if (bits.length > 4000) return [];
+  bits.sort((a, b) => a.z - b.z || a.u0 - b.u0);
+  const out: RoofLine[] = [];
+  for (let i = 0; i < bits.length; ) {
+    let j = i;
+    while (j < bits.length && bits[j].z - bits[i].z <= 6) j++;
+    const row = bits.slice(i, j).sort((a, b) => a.u0 - b.u0);
+    const z = Math.round(row.reduce((t, b) => t + b.z, 0) / row.length);
+    i = j;
+    let run = { ...row[0] };
+    const flush = () => {
+      if (run.u1 - run.u0 >= 300) out.push({ u0: Math.round(run.u0), z0: z, u1: Math.round(run.u1), z1: z });
+    };
+    for (const b of row.slice(1)) {
+      if (b.u0 - run.u1 <= 60) run.u1 = Math.max(run.u1, b.u1);
+      else {
+        flush();
+        run = { ...b };
+      }
+    }
+    flush();
+  }
+  return out;
+}
+
+/** 高い所（GL+1.8m より上）の、傾き 6 寸までの斜めの実線（長さ 200mm 以上）と、縦の実線（長さ 1.5m 以上か、上端が GL+2.5m より上で 200mm 以上） */
+export function slantsAndUprights(segs: RawSegment[], glY: number, bx0: number, bx1: number, mm: number): Pick<ElevationView, 'slantLines' | 'uprights'> {
+  const width = (bx1 - bx0) * mm;
+  const slantLines: RoofLine[] = [];
+  const uprights: { u: number; z0: number; z1: number }[] = [];
+  for (const s of segs) {
+    if (s.dashed) continue;
+    const [a, b] = s.a.x <= s.b.x ? [s.a, s.b] : [s.b, s.a];
+    const [u0, u1, z0, z1] = [(a.x - bx0) * mm, (b.x - bx0) * mm, (glY - a.y) * mm, (glY - b.y) * mm].map(Math.round);
+    if (u0 < -2500 || u1 > width + 2500) continue;
+    const dz = Math.abs(z1 - z0);
+    if (u1 - u0 <= 8 && (dz >= 1500 || (dz >= 200 && Math.max(z0, z1) >= 2500))) uprights.push({ u: (u0 + u1) / 2, z0: Math.min(z0, z1), z1: Math.max(z0, z1) });
+    else if (u1 - u0 >= 200 && dz > 6 && dz <= (u1 - u0) * 0.6 && Math.min(z0, z1) >= 1800) slantLines.push({ u0, z0, u1, z1 });
+  }
+  return slantLines.length + uprights.length > 8000 ? {} : { slantLines, uprights };
+}
+
 /**
  * 立面図のページから 4 面の図を読む。
  * @param mmHint 平面図から求めた 1pt あたりの mm（立面図に「N階FL」が無いときの縮尺）
@@ -609,6 +668,8 @@ function readView(page: PageVectors, title: ElevationTitle, box: Box, mm: number
       .map((u) => ({ u0: Math.round((u.x0 - bx0) * mm), u1: Math.round((u.x1 - bx0) * mm), z0: Math.round((glY - u.y1) * mm), z1: Math.round((glY - u.y0) * mm), panes: u.panes }))
       .sort((a, b) => a.u0 - b.u0 || a.z0 - b.z0),
     roofLines: roofLinesOf(grayShare < 0.5 ? segs.filter((sg) => !isGray(sg.color)) : segs, glY, bx0, bx1, mm),
+    levelLines: levelLinesOf(grayShare < 0.5 ? segs.filter((sg) => !isGray(sg.color)) : segs, glY, bx0, bx1, mm),
+    ...slantsAndUprights(grayShare < 0.5 ? segs.filter((sg) => !isGray(sg.color)) : segs, glY, bx0, bx1, mm),
     glInfo: { byText: !hinted && byText.length > 0, cands: cands.map((h) => h.y) },
   };
 }

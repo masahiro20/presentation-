@@ -18,7 +18,11 @@ import { settleThinWalls, thinWallNotes } from './thinLines';
 import { applyHouseHeightNotes, fitGuessedStories, readHouseHeightNotes, storyFromStairTable } from './heightNotes';
 import { readElevationHeights, applyElevationHeights, type ElevationHeights } from './elevationText';
 import { readElevationViews, applyElevationWindows, floorShiftsFromElevation, planScaleFromElevation, type ElevationView } from './elevationWindows';
-import { applyRoofHints, describeRoofHints, roofHintsFromElevation } from './elevationRoof';
+import { applyRoofHints, describeRoofHints, placeViews, roofHintsFromElevation } from './elevationRoof';
+import { fitHeadsUnderEaves } from '../core/wallTop';
+import { resolveSpec } from '../styles/spec';
+import { applyParapets, readParapets } from './elevationParapet';
+import { applyEntranceCanopies, readEntranceCanopies } from './elevationCanopy';
 import { applyPlanRoofs } from './planRoof';
 import { applyEaveRoofs } from './eaveLines';
 import { translateFloor, stairIoU } from '../core/floorAlign';
@@ -696,6 +700,18 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   } catch (e) {
     warnings.push(`立面図の屋根を読めませんでした（${(e as Error).message}）`);
   }
+  // 立面図の玄関の上の庇（高さ・幅・出）。描かれていなければ標準の庇も付けない
+  let canopies: BuildingModel['canopies'];
+  try {
+    if (views.length) {
+      const holder: { floors: typeof res.floors; canopies?: BuildingModel['canopies'] } = { floors: res.floors };
+      warnings.push(...applyEntranceCanopies(holder, readEntranceCanopies(res.floors, placeViews(res.floors, views, res.northAngleDeg), !!elev?.storyHeights.length)));
+      canopies = holder.canopies;
+      warnings.push(...applyParapets(res.floors, readParapets(res.floors, placeViews(res.floors, views, res.northAngleDeg), roofHolder.roofPatches, !!elev?.storyHeights.length)));
+    }
+  } catch (e) {
+    warnings.push(`立面図の庇を読めませんでした（${(e as Error).message}）`);
+  }
   // 上の階の平面図に描かれた下の階の屋根の線（はぜの並び）から、下屋の範囲と流れの向き
   try {
     if (res.planRoofs.length) warnings.push(...applyPlanRoofs(roofHolder, res.planRoofs, res.northAngleDeg).notes);
@@ -704,6 +720,9 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   }
   // 1 階の平面図の破線の軒先（屋根付きテラス・ポーチ）
   if (res.eaveRoofs) warnings.push(applyEaveRoofs(roofHolder, res.eaveRoofs));
+  // 下がった軒より上に出る推定の高さの窓を、軒の下に納める（core/wallTop）
+  const fitted = fitHeadsUnderEaves({ floors: res.floors, roofPatches: roofHolder.roofPatches }, resolveSpec(undefined, undefined));
+  if (fitted) warnings.push(`立面図に見当たらない窓 ${fitted} か所は、標準の高さだと軒より上に出るため、上端を同じ面の窓か軒の下にそろえました（推定。方眼・3D で直せます）`);
   const pageMap = buildPageMap(pages, res.floorPages, views, elevationWindows, !!elev);
   // 立面図のページの外部仕上表（屋根・外壁・サッシ・玄関ドアの材料と色）
   let finishTable: BuildingModel['report']['finishTable'];
@@ -748,6 +767,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
     ...model,
     ...(heights ? { heights } : {}),
     ...(roofHolder.roofPatches?.length ? { roofPatches: roofHolder.roofPatches } : {}),
+    ...(canopies?.length ? { canopies } : {}),
     report: {
       pages: pages.length,
       scaleDenominator: sc.denominator,

@@ -11,7 +11,11 @@ import type { Step, StepCtx } from '../app';
 import { byFileName } from '../../parser/pageFrame';
 import { parsePdfInBrowser, extractPdfText, readElevationPdfInBrowser, readElevationSheetInBrowser, renderPdfPageJpeg } from '../../parser/browser';
 import { applyElevationWindows, floorShiftsFromElevation } from '../../parser/elevationWindows';
-import { applyRoofHints, describeRoofHints, roofHintsFromElevation } from '../../parser/elevationRoof';
+import { applyRoofHints, describeRoofHints, roofHintsFromElevation, placeViews } from '../../parser/elevationRoof';
+import { resolveSpec } from '../../styles/spec';
+import { fitHeadsUnderEaves } from '../../core/wallTop';
+import { applyParapets, readParapets } from '../../parser/elevationParapet';
+import { applyEntranceCanopies, readEntranceCanopies } from '../../parser/elevationCanopy';
 import { finishesFromTable } from '../../coordinate/fromFinishTable';
 import { translateFloor, translateRoofPatches } from '../../core/floorAlign';
 import { buildDigest, getDesignRules, getReviewModel, REVIEW_MODELS, ruleFromFinding, runDesignReview, setDesignRules, setReviewModel, type ReviewResult } from '../aiDesigner';
@@ -262,6 +266,10 @@ async function heightsFromElevationPdf(f: File): Promise<boolean> {
         model.report.elevationRoof = { masses: nRoof, summary: describeRoofHints(hints, model.northAngleDeg) };
         done.push(`屋根の形 ${nRoof} か所`);
       }
+      // 屋根を読んで軒が下がったら、推定の高さの窓を軒の下に納める
+      if (nRoof) fitHeadsUnderEaves(model, resolveSpec(state.design.specId, state.design.specPatch));
+      if (applyEntranceCanopies(model, readEntranceCanopies(model.floors, placeViews(model.floors, sheet.views, model.northAngleDeg), !!(sheet.heights ?? model.heights)?.storyHeights?.length)).length) done.push('玄関の庇');
+      if (applyParapets(model.floors, readParapets(model.floors, placeViews(model.floors, sheet.views, model.northAngleDeg), model.roofPatches, !!(sheet.heights ?? model.heights)?.storyHeights?.length)).length) done.push('下屋のパラペット');
       if (shifts.length) setTimeout(() => askFloorShift(shifts), 300);
     }
     // 立面図から足した窓・高さは、人の直しに数えない

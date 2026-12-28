@@ -74,6 +74,8 @@ export interface Wall {
    * 無ければ自動（天井まで／外壁は軒まで／バルコニーの縁は手すり壁 1.1m）
    */
   topMm?: number;
+  /** 下屋の屋根より高く立ち上がるパラペット（立面図から読んだ範囲と高さだけ。t0・t1 = a 点からの mm、topMm = その階の床からの天端）: parser/elevationParapet・scene/parapet3d */
+  parapets?: { t0: number; t1: number; topMm: number }[];
   /**
    * バルコニーの外まわりの壁の描かれ方（図面から読んだとき）: rail = 細い線の手すり（手すり壁 1.1m）、
    * wall = 壁の太さの塗りで描かれた壁（同じバルコニーに細い線の手すりがある図面では、袖壁・目隠しの壁として天井まで立てる）。
@@ -121,12 +123,15 @@ export interface Opening {
    * 3D では庇・ポーチを付けず、外開きの勝手口ドア（上半分ガラス）と踏み段だけにする
    */
   service?: boolean;
+  /** 玄関の標準の庇を 3D に付けない（立面図に庇が描かれていない、または読んだ庇を canopies に置いた） */
+  noCanopy?: boolean;
   /**
    * 腰高・高さの出どころ: 立面図の窓の線から読んだ／設計の 3D データで測った／造作から決めた（カウンター席の前の窓は、カウンターの天端から立ち上がる横長の窓）／
    * note = 平面図の窓の札（天井付・床付・FL+ と 5 桁の呼称）から読んだ。
-   * 図面どおり・造作どおりの高さなので、仕様の「サッシ上端＝天井」でそろえ直さない
+   * eave = 図面からは読めず、下がった軒の下に納まるよう決めた推定（core/wallTop）。
+   * 図面どおり・造作どおり・軒なりの高さなので、仕様の「サッシ上端＝天井」でそろえ直さない
    */
-  heightFrom?: 'elevation' | '3d' | 'joinery' | 'note';
+  heightFrom?: 'elevation' | '3d' | 'joinery' | 'note' | 'eave';
   /**
    * 図面の窓の記号から読んだ開き方: awning = すべり出し（外に三角の記号。人は出入りしない）／fix = FIX（ガラスの線が端から端まで）／slide = 引違い。
    * 高さは平面図に無いが、設計の意図は記号に出る: すべり出しは高い位置の横長、居間・畳コーナーの FIX は床に近い高さからの大きな窓
@@ -890,7 +895,7 @@ export interface RoofPatch {
   loop?: Vec2[];
   /** true = この範囲には屋根を掛けない（自動の屋根から除く。余分な下屋を消すときに） */
   omit?: boolean;
-  /** 足した屋根の軒の高さ（その階の床からの mm）。省略 = その階の壁の天端 */
+  /** 屋根の軒の高さ（その階の床からの mm）。省略 = その階の壁の天端。立面図から読んだ塊では、屋根の線の高さから決める（core/roofHeight） */
   topMm?: number;
   /**
    * 図面から読んで入れた掛け方（手で直すと外れる。読み直すと入れ直す）。
@@ -917,6 +922,8 @@ export interface Canopy {
   thickness?: number;
   /** 勾配（寸）。省略 0.5（先端がわずかに下がる） */
   pitch?: number;
+  /** elevation = 立面図から読んだ庇（壁の端より外へも延びる。家の角を回り込むポーチの屋根） */
+  source?: 'elevation';
 }
 
 export interface BuildingModel {

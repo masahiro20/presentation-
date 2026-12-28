@@ -26,6 +26,8 @@ export interface FootprintInput {
   polys: Vec2[][];
   /** 外に面する辺の出（mm。図面の上 n・右 e・下 s・左 w） */
   out: Record<RoofHigh, number>;
+  /** 辺の位置（n・s は y、e・w は x。mm）で出を変えるとき。無ければ out */
+  outAt?: (side: RoofHigh, c: number) => number;
   /** 上の階に取り付く辺の出（mm。ふつう 0 = 上の階の壁芯で止める） */
   attach: number;
   /** 建物の中の境（屋根なしのバルコニーとの境）の出（mm） */
@@ -364,11 +366,11 @@ export function shedFootprint(o: FootprintInput): Footprint {
   const smoothed = smoothJogs(xs, zs, mask, (i, j) => !upperAt(i, j) && !nearDiag(i, j) && !insideLoops(center(i, j), polys), o.jog);
   // 2. 升目ごとに、屋根でない隣の向きへ出の帯を足す（出隅は角の四角も）
   const at = (i: number, j: number) => i >= 0 && j >= 0 && i < nx && j < nz && mask[j * nx + i] === 1;
-  const offOf = (i: number, j: number, side: RoofHigh): number => {
+  const offOf = (i: number, j: number, side: RoofHigh, c: number): number => {
     if (at(i, j)) return 0;
     if (upperAt(i, j)) return o.attach;
     if (i >= 0 && j >= 0 && i < nx && j < nz && insideLoops(center(i, j), polys)) return o.inner;
-    return o.out[side];
+    return o.outAt ? o.outAt(side, c) : o.out[side];
   };
   const rects: Rect[] = [];
   for (let j = 0; j < nz; j++)
@@ -379,10 +381,10 @@ export function shedFootprint(o: FootprintInput): Footprint {
       const y0 = zs[j];
       const y1 = zs[j + 1];
       rects.push({ minX: x0, maxX: x1, minY: y0, maxY: y1 });
-      const n = offOf(i, j - 1, 'n');
-      const s = offOf(i, j + 1, 's');
-      const w = offOf(i - 1, j, 'w');
-      const e = offOf(i + 1, j, 'e');
+      const n = offOf(i, j - 1, 'n', y0);
+      const s = offOf(i, j + 1, 's', y1);
+      const w = offOf(i - 1, j, 'w', x0);
+      const e = offOf(i + 1, j, 'e', x1);
       if (n > 0) rects.push({ minX: x0, maxX: x1, minY: y0 - n, maxY: y0 });
       if (s > 0) rects.push({ minX: x0, maxX: x1, minY: y1, maxY: y1 + s });
       if (w > 0) rects.push({ minX: x0 - w, maxX: x0, minY: y0, maxY: y1 });

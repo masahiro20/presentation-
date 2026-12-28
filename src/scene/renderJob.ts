@@ -147,7 +147,7 @@ export async function buildRenderJob(viewer: Viewer, view: CameraView = viewer.c
       for (const o of f.openings) {
         if (o.kind !== 'window') continue;
         ops++;
-        if (o.heightFrom) fromDrawing++;
+        if (o.heightFrom && o.heightFrom !== 'eave') fromDrawing++;
       }
     if (ops > fromDrawing) inferred.push(`窓の高さ: ${ops} か所のうち ${ops - fromDrawing} か所は、窓の種類ごとの標準の高さ（推定）`);
   }

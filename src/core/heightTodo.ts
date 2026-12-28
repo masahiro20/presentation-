@@ -3,6 +3,7 @@
  * もう直した所（部屋に高さが入った・階高や 1 階の床を変えた・立面図を足した）は出さない
  */
 import type { BuildingModel, Floor, HeightNote, MidLevel, Room, Vec2, Wall } from './types';
+import { flFromCh } from './ceilingHeight';
 import { pointInPolygon } from './geometry';
 import { effectiveStepCount } from './stairs';
 import { floorName, settleBasement } from './basement';
@@ -81,7 +82,7 @@ export function heightTodos(model: BuildingModel): HeightTodo[] {
                   label: `この ${left.length} 室を ${n(h.value)} mm にする`,
                   apply: (m) => {
                     const g = m.floors.find((x) => x.level === f.level);
-                    if (g) for (const r of roomsOf(g, h)) r.ceilingHeight ??= h.value;
+                    if (g) for (const r of roomsOf(g, h)) if (r.ceilingHeight == null) r.ceilingHeight = flFromCh(r, h.value!);
                   },
                 },
               }

@@ -8,6 +8,7 @@ import { midLevelsOf } from '../core/midLevels';
 import { takesDoorFinish } from '../core/doorFinish';
 import { RC_FIELDS, rcHouse, rcTakeoff, type RcAreas } from './basementRc';
 import { excludedFromFloorArea, isSeparateGarage, type BuildingModel, type Floor, type Room, type RoomType, type Vec2 } from '../core/types';
+import { highCeilingBasis } from '../core/ceilingHeight';
 import { isHoleLoop, pointInPolygon, polygonArea } from '../core/geometry';
 import { isOpenSkyBalcony } from '../core/balcony';
 import { patchLoop } from '../core/roofGrid';
@@ -704,7 +705,7 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
         f.rooms
           .filter((r) => !excludedFromFloorArea(r.type))
           .reduce((t, r) => {
-            const ch = r.ceilingHeight ?? f.ceilingHeight;
+            const ch = highCeilingBasis(f, r);
             return t + (ch > 2500 ? ((ch - 2500) / 1000) * r.area : 0);
           }, 0),
       0,

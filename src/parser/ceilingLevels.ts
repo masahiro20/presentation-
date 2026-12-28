@@ -40,10 +40,11 @@ export function ceilingsFromFloor(rooms: Room[], notes: HeightNote[]): string[] 
     if (!off) continue;
     const was = r.ceilingHeight;
     let v = was + off;
-    // 床の高さの書いていない玄関・土間（段差は仮の値）: まわりの天井より 100〜250 高い CH は、段差のぶん。まわりの天井にそろえる
+    // 床の高さの書いていない玄関・土間（段差は仮の値）: まわりの天井より 100〜250 高い CH は、段差のぶん。まわりの天井にそろえ、段差もその差にする
     if (!drawn(r) && isDomaRoom(r) && r.floorOffset == null) {
       if (!main || was - main.ch < 100 || was - main.ch > 250) continue;
       v = main.ch;
+      r.floorOffset = main.ch - was;
     }
     // 小上がり・ヌックの「CH」が 1FL からの高さで書いてあるとき（足すとまわりの天井を大きく超える）は、そのまま
     if (off > 0 && main && v > main.ch + 150 && was <= main.ch + 20) continue;

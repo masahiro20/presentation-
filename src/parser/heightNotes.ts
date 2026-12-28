@@ -11,6 +11,7 @@
  */
 import { floorOffsetByName, OUTDOOR_TYPES, type Floor, type HeightNote, type Opening, type Room, type RoomType, type Stair, type Vec2, type Wall } from '../core/types';
 import { pointInPolygon } from '../core/geometry';
+import { chFromFl } from '../core/ceilingHeight';
 
 export interface NoteText {
   str: string;
@@ -323,8 +324,8 @@ export function fitGuessedStories(floors: Floor[], drawn: (level: number) => boo
     const was = f.height;
     f.height = need;
     const p = { x: high.labelPos.x, y: high.labelPos.y };
-    f.heightNotes = [...(f.heightNotes ?? []), { kind: 'storyFit', state: 'ask', house: true, text: `${high.name} CH ${high.ceilingHeight}`, ...p, value: need, was, rooms: [{ ...p, name: high.name }] }];
-    words.push(`${f.level}階の階高は図面に無いので推定です。標準の ${was.toLocaleString()} では「${high.name}」の天井高 ${high.ceilingHeight!.toLocaleString()} が納まらないため、${need.toLocaleString()} にしました（要確認）`);
+    f.heightNotes = [...(f.heightNotes ?? []), { kind: 'storyFit', state: 'ask', house: true, text: `${high.name} CH ${chFromFl(high, high.ceilingHeight!)}`, ...p, value: need, was, rooms: [{ ...p, name: high.name }] }];
+    words.push(`${f.level}階の階高は図面に無いので推定です。標準の ${was.toLocaleString()} では「${high.name}」の天井高 ${chFromFl(high, high.ceilingHeight!).toLocaleString()} が納まらないため、${need.toLocaleString()} にしました（要確認）`);
   });
   if (words.length) for (let i = 1; i < ups.length; i++) ups[i].elevation = ups[i - 1].elevation + ups[i - 1].height;
   return words;

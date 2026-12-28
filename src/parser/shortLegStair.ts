@@ -5,9 +5,7 @@
  * 1.5 列ぶんの幅の四角になり、「折り返し」と読まれる。どちらの図でも昇り口が違う所になっていた。
  *
  * 根拠: 下の階の UP の文字が、上の階の階段の「降り口から遠い端の角の升」の先（長い列と反対の縁）にある。
- * 角の升を手すりだけで描いた図（壁が無い）では、上の階の範囲が升の手前で切れて、幅だけ広い「直階段」になる。
- * UP の文字が、その範囲の先の 1 升ぶんの横にあれば、升まで伸ばす。
- * 元に戻す切り替え: globalThis.__NO_SHORT_LEG_STAIR（升まで伸ばす分だけなら __NO_SHORT_LEG_BEYOND）
+ * 元に戻す切り替え: globalThis.__NO_SHORT_LEG_STAIR
  */
 import type { Floor, Stair, Vec2 } from '../core/types';
 
@@ -21,8 +19,7 @@ export function joinShortLegStairs(floors: Floor[], marksOf: (f: Floor) => { up:
     const ups = marksOf(floors[i])?.up ?? [];
     if (!ups.length) continue;
     for (const U of floors[i + 1].stairs) {
-      const beyond = U.kind === 'straight' && !(globalThis as { __NO_SHORT_LEG_BEYOND?: boolean }).__NO_SHORT_LEG_BEYOND;
-      if (U.goesUp || U.tilt || !(U.kind === 'u' || beyond) || U.turn) continue;
+      if (U.goesUp || U.kind !== 'u' || U.turn) continue;
       const hz = U.entry === 'w' || U.entry === 'e';
       const [a0, a1, c0, c1] = hz ? [U.minX, U.maxX, U.minY, U.maxY] : [U.minY, U.maxY, U.minX, U.maxX];
       // 1.3〜2 列ぶんの幅（2 列そろっていれば本当の折り返し）で、奥行は幅の 1.6 倍以上
@@ -40,7 +37,7 @@ export function joinShortLegStairs(floors: Floor[], marksOf: (f: Floor) => { up:
         if (low === high) continue;
         const legEdge = low ? c1 : c0;
         const out = low ? 1 : -1;
-        const cornerLo = beyond ? (entryLow ? a1 : a0 - lane) : entryLow ? a1 - lane : a0;
+        const cornerLo = entryLow ? a1 - lane : a0;
         const hit = ups.some((t) => {
           const along = hz ? t.x : t.y;
           const cross = ((hz ? t.y : t.x) - legEdge) * out;
@@ -49,11 +46,6 @@ export function joinShortLegStairs(floors: Floor[], marksOf: (f: Floor) => { up:
         if (!hit) continue;
         const entry: Side = hz ? (low ? 's' : 'n') : low ? 'e' : 'w';
         const rect = { minX: U.minX, minY: U.minY, maxX: U.maxX, maxY: U.maxY };
-        if (beyond) {
-          const [k, v] = entryLow ? [hz ? 'maxX' : 'maxY', a1 + lane] as const : [hz ? 'minX' : 'minY', a0 - lane] as const;
-          rect[k] = v;
-          U[k] = v;
-        }
         const turn = RIGHT_OF[entry] === U.entry ? 'right' : 'left';
         Object.assign(A, rect, { kind: 'l', entry, turn, flightWidth: Math.round(lane) });
         Object.assign(U, { kind: 'l', turn: turn === 'right' ? 'left' : 'right', flightWidth: Math.round(lane) });

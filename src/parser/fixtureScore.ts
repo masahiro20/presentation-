@@ -43,8 +43,9 @@ export interface Hit {
   /** 線の丸み・輪のとじ具合（fixtureShapes の Shape） */
   curve?: number;
   ring?: number;
-  /** 洗濯機: ×印の線があるか */
+  /** 洗濯機: ×印の線があるか・「洗濯機」などの字があるか */
   cross?: boolean;
+  word?: boolean;
 }
 /** 範囲の中なら 1、外れるほど下がる（lo−slack・hi＋slack で 0） */
 const band = (v: number, lo: number, hi: number, slack: number) => (v < lo ? Math.max(0, 1 - (lo - v) / slack) : v > hi ? Math.max(0, 1 - (v - hi) / slack) : 1);
@@ -360,7 +361,7 @@ export function scoreWashers(room: Room, segs: ShapeSeg[], arcs: ShapeArc[], tex
         const g5 = good ? 2 : bad ? -4 : 0;
         const g6 = cr <= 0.45 && s.curve > 0.03 && s.curve < 0.3 ? 0.8 : 0;
         const score = prior + g1 + g2 + g3 + g4 + g5 + g6;
-        out.push({ kind: 'washer', score, shape: score - prior, cross: cr > 0.45, curve: s.curve, at: f.back({ x: e.x + back.x * Math.max(0, gap - 65), y: e.y + back.y * Math.max(0, gap - 65) }), inward: vec(f, { x: -back.x, y: -back.y }), c: q, along: back.x ? h : w, depth: back.x ? w : h, why: `L${Math.round(L)} S${Math.round(S)} gap${Math.round(gap)} ×${cr.toFixed(2)} ring${s.ring.toFixed(2)} curve${s.curve.toFixed(2)} 字${good ? '+' : bad ? '-' : '0'}` });
+        out.push({ kind: 'washer', score, shape: score - prior, cross: cr > 0.45, word: good, curve: s.curve, at: f.back({ x: e.x + back.x * Math.max(0, gap - 65), y: e.y + back.y * Math.max(0, gap - 65) }), inward: vec(f, { x: -back.x, y: -back.y }), c: q, along: back.x ? h : w, depth: back.x ? w : h, why: `L${Math.round(L)} S${Math.round(S)} gap${Math.round(gap)} ×${cr.toFixed(2)} ring${s.ring.toFixed(2)} curve${s.curve.toFixed(2)} 字${good ? '+' : bad ? '-' : '0'}` });
       }
     }
     // 対角線 2 本だけから見つけた×印の四角（洗濯の部屋の壁ぎわだけ。居室の天井の点検口・吹抜の印と紛れるので）

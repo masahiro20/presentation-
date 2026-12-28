@@ -4,7 +4,8 @@
  *  - 小さな流し（SK）: 幅 45〜70cm の箱の中に槽が 1 つ
  *  - 丸い腰掛け: 中に何も描いていない真円は、洗面ボウルではない（店舗・その他の部屋）
  *  - 洗面ボウルと同じ所の、×印の無い「洗濯機」
- * 切り替え: __NO_BASIN_ANYROOM / __NO_SMALL_SINK / __NO_STOOL_BASIN / __NO_BOWL_OVER_WASHER / __NO_PLAIN_TUB
+ *  - 読めている洗面カウンターの上の、×印も字も無い「洗濯機」
+ * 切り替え: __NO_WASHER_ON_COUNTER / __NO_BASIN_ANYROOM / __NO_SMALL_SINK / __NO_STOOL_BASIN / __NO_BOWL_OVER_WASHER / __NO_PLAIN_TUB
  */
 import type { FurnitureItem, Room, Vec2 } from '../core/types';
 import type { Hit } from './fixtureScore';
@@ -48,3 +49,15 @@ export const bowlOverWasher = (h: Hit): boolean => !off('BOWL_OVER_WASHER') && h
 
 /** 名前のあるユニットバスの、角の丸みの無い浴槽の四角（ほかに浴槽が読めていないときだけ） */
 export const plainTub = (h: Hit): boolean => !off('PLAIN_TUB') && h.score >= 6 && (h.ring ?? 0) >= 0.95 && h.along >= 1250 && h.along <= 1650 && h.depth >= 600 && h.depth <= 900;
+
+/** 読めている洗面カウンター（長さ 1m 以上）の上の、×印も「洗濯機」などの字も無い四角か（流し・ボウルを洗濯機と当てたもの） */
+export function onBasinCounter(h: Hit, room: Room, items: FurnitureItem[]): boolean {
+  if (off('WASHER_ON_COUNTER') || h.cross || h.word) return false;
+  return items.some((it) => {
+    if (it.kind !== 'washstand' || it.roomId !== room.id || (it.w ?? 0) < 1) return false;
+    const r = (it.rot * Math.PI) / 180;
+    const u = (h.c.x - it.x) * Math.cos(r) + (h.c.y - it.y) * Math.sin(r);
+    const v = -(h.c.x - it.x) * Math.sin(r) + (h.c.y - it.y) * Math.cos(r);
+    return Math.abs(u) <= (it.w! * 1000) / 2 && v >= 0 && v <= 600;
+  });
+}

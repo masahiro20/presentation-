@@ -4,7 +4,6 @@ import type { Floor, Stair, Vec2 } from '../src/core/types';
 import { drawnRectOf, stairDrawing, stairLayout } from '../src/core/stairs';
 import { dropFlightsIfReshaped } from '../src/core/stairEdit';
 import { breakLinesIn, readDrawnStairs } from '../src/parser/drawnStairs';
-import { joinShortLegStairs } from '../src/parser/shortLegStair';
 
 const G = globalThis as Record<string, unknown>;
 const used: string[] = [];
@@ -76,23 +75,5 @@ describe('階段の、図に描いてある範囲', () => {
     const wide = { ...st, maxY: 1200 };
     dropFlightsIfReshaped(st, wide);
     expect(wide.drawn).toBeUndefined();
-  });
-});
-
-describe('最初の列が短いかね折れ（角の升が手すりだけの図）', () => {
-  // 上の階は、長い列の手前まで（升は範囲に入っていない）で、幅だけ広い直階段と読まれている
-  const run = (up: Vec2) => {
-    const a = straight({ minX: 910, maxX: 3185, goesUp: true });
-    const b = straight({ minX: 910, maxX: 3185, maxY: 1365, entry: 'e', goesUp: false });
-    joinShortLegStairs([{ level: 1, stairs: [a] }, { level: 2, stairs: [b] }] as unknown as Floor[], (f) => (f.level === 1 ? { up: [up] } : undefined));
-    return [a, b];
-  };
-  it('UP の文字が、範囲の先の 1 升ぶんの横にあれば、升まで伸ばす', () => {
-    expect(run(P(455, 1500))).toMatchObject([{ kind: 'l', entry: 's', minX: 0, maxX: 3185, maxY: 1365, flightWidth: 910 }, { kind: 'l', entry: 'e', minX: 0 }]);
-    no('SHORT_LEG_BEYOND');
-    expect(run(P(455, 1500))[0].kind).toBe('straight');
-  });
-  it('UP の文字がまっすぐの昇り口にあれば、そのまま', () => {
-    expect(run(P(700, 455))[0]).toMatchObject({ kind: 'straight', minX: 910 });
   });
 });

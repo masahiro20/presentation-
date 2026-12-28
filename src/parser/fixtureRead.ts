@@ -8,7 +8,7 @@
 import type { FurnitureItem, Room, Vec2 } from '../core/types';
 import { pointInPolygon, polygonArea } from '../core/geometry';
 import { findStoves, readKitchenParts, scoreBasins, scoreBaths, scoreToilets, scoreWashers, inOvalRow, type Hit, type KitchenRead, type Strip } from './fixtureScore';
-import { basinAnyRoom, basinInAnyRoom, bowlOverWasher, isStool, plainTub, smallSink } from './fixtureMore';
+import { onBasinCounter, basinAnyRoom, basinInAnyRoom, bowlOverWasher, isStool, plainTub, smallSink } from './fixtureMore';
 import { classifyRoomName } from './labels';
 import { withoutGlowRings, type ShapeArc, type ShapeSeg } from './fixtureShapes';
 
@@ -220,7 +220,9 @@ export function readFixtures(segs: ShapeSeg[], arcs0: ShapeArc[], rooms: Room[],
       if (!g.__NO_WASHER_TWIN && LAUNDRY_ROOM.test(room.name.normalize('NFKC'))) {
         // 台の中に 2 つ並んだ洗面ボウルではない
         const bowls = scoreBasins(room, segs, arcs).filter(bowlOverWasher);
-        const all = scoreWashers(room, segs, arcs, texts).filter((h) => (h.cross || !bowls.some((b) => d2(b.c, h.c) < 200)) && !inStair(h.c) && h.score >= 5.2 && Math.max(h.along, h.depth) >= 580 && (g.__NO_CROSS_DASH || h.cross || (h.curve ?? 0) <= 0.2));
+        // ×印の四角がもう読めている部屋では、丸みの多い形（戸の開き）は組にしない。手描きの図では四角の線も揺れて丸みに数えられるので、×印が無ければ見る
+        const marked = !g.__NO_CROSS_DASH && washers.some((h) => h.cross);
+        const all = scoreWashers(room, segs, arcs, texts).filter((h) => (h.cross || !bowls.some((b) => d2(b.c, h.c) < 200)) && !inStair(h.c) && h.score >= 5.2 && Math.max(h.along, h.depth) >= 580 && (!marked || h.cross || (h.curve ?? 0) <= 0.2));
         const twin = (p: Hit, q: Hit) => {
           const L = Math.max(p.along, p.depth);
           const dx = Math.abs(p.c.x - q.c.x);
@@ -235,6 +237,8 @@ export function readFixtures(segs: ShapeSeg[], arcs0: ShapeArc[], rooms: Room[],
           for (const h of [p, q]) if (free(h)) washers.push(h);
         }
       }
+      // 1m 以上の洗面カウンターの上の、×印も字も無い四角は、流し・ボウル
+      washers = washers.filter((h) => !onBasinCounter(h, room, out));
       claimed.push(...washers);
       // ×印の四角が読めた部屋の、大きさだけで当てた洗濯機（戸の開き・点検口の四角）
       const cross = washers.filter((h) => h.cross);

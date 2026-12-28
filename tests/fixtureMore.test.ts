@@ -103,4 +103,13 @@ describe('洗面ボウルと同じ所の洗濯機', () => {
     no('BOWL_OVER_WASHER');
     expect(kinds(read(r(), segs, [wrong], [{ str: '洗面室', x: 900, y: 1300 }]))).toEqual(['washer']);
   });
+  it('読めている洗面カウンターの上の、×印も字も無い四角は洗濯機ではない', () => {
+    const counter: FurnitureItem = { id: 'pc1_1', kind: 'washstand', x: 1300, y: 60, rot: 0, w: 2.4, roomId: 'r' };
+    const sink = [ln(1040, 100, 1560, 100), ln(1600, 140, 1600, 600), ln(1560, 640, 1040, 640), ln(1000, 600, 1000, 140), ln(1560, 100, 1600, 140), ln(1600, 600, 1560, 640), ln(1040, 640, 1000, 600), ln(1000, 140, 1040, 100)];
+    const washers = (extra: Seg[] = []) => kinds(read(room('洗面室', 'washroom', 2730, 1820), [...sink, ...extra], [counter], [{ str: '洗面室', x: 900, y: 1300 }])).filter((k) => k === 'washer').length;
+    expect(washers()).toBe(0);
+    expect(washers([ln(1000, 100, 1600, 640), ln(1000, 640, 1600, 100)])).toBe(1);
+    no('WASHER_ON_COUNTER');
+    expect(washers()).toBe(1);
+  });
 });

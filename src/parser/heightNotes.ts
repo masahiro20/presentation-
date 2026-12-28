@@ -173,7 +173,8 @@ export function readFloorHeightNotes(f: { rooms: Room[]; walls: Wall[]; openings
     .filter((x) => (globalThis as { __NO_FIXTURE_LEVEL?: boolean }).__NO_FIXTURE_LEVEL || x.m.strength !== 'fl' || RAISED_NAME.test(normNote(x.r.name)) || !ofFixture(x.t, texts))
     .filter((x) => !nearOpening(x.t, f.walls, f.openings) || x.m.value === 0);
   // 「+150」だけの印は、同じ図に ±0 か FL の印があるとき（床の高さを書き分けた図）か、段差のある名前の部屋のときだけ床の高さ
-  const levelled = marks.some((x) => x.m.strength === 'fl' || (x.m.strength === 'bare' && x.m.value === 0));
+  // （かっこの「(FL-150)」は室名ごとの添え書きなので、段の脇の「+150」（手前の床からの上がり）を床の高さと読む根拠にはしない）
+  const levelled = marks.some((x) => (x.m.strength === 'fl' && !/^[(<〈【[]/.test(normNote(x.t.str))) || (x.m.strength === 'bare' && x.m.value === 0));
   const byRoom = new Map<Room, typeof marks>();
   for (const x of marks) if (x.m.value !== 0) byRoom.set(x.r, [...(byRoom.get(x.r) ?? []), x]);
   const stepped = new Set<Room>();

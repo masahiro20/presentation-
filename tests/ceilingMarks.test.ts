@@ -104,6 +104,12 @@ describe('CH は、その部屋の床からの高さ', () => {
     expect(down[0].floorOffset).toBe(-260);
   });
 
+  it('かっこの床の高さがあっても、段の脇の「+150」だけの印は、部屋の床の高さにしない', () => {
+    const rs = read(rooms(), [['<FL-150>', 7000, 1200], ['+150', 5800, 1000]]);
+    expect(rs[1].floorOffset).toBe(-150);
+    expect(rs[0].floorOffset).toBeUndefined();
+  });
+
   it('CH の書いてある部屋が少ない階は、標準の 2400 のまま', () => {
     const rs = read(rooms(), [['CH=2200', 6500, 2500]]);
     expect(floorCeilingOf(rs, 2400)).toBe(2400);

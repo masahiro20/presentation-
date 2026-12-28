@@ -990,7 +990,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       // 図面に描かれた天井の凹み（カーテンBOX・折上げ天井）。scene/ceilingRecess3d.ts
       const dents = recessesIn(f, r, ceilVoids);
       emitFlat(mb, ceilKey, r.polygon, [...ceilVoids, ...dents], flatY, false, ceilExact && dents.length ? { ...ceilExact, rects: [...ceilExact.rects, ...dents] } : ceilExact);
-      for (const c of dents) buildCeilingRecess(mb, ceilKey, c, flatY, fl + (f.height - 60) * MM - flatY, dents);
+      for (const c of dents) buildCeilingRecess(mb, ceilKey, c, flatY, fl + (f.height - 60) * MM - flatY, f.ceilingRecesses!);
     }
     // ---- 天井の設備（ダウンライト・間接照明） ----
     buildCeilingDetails(mb, f, fl, spec, ceilVoids, meta.downlights);

@@ -1,4 +1,4 @@
-// 吹抜の縁で壁を分けるとき、境をまたぐ開口を落とさない（第 42 巡 ⑭。大崎様邸 2 階: ホールから階段の降り口）
+// 吹抜の縁で壁を分けるとき、境をまたぐ開口を落とさない（第 42 巡 ⑭。事例02 2 階: ホールから階段の降り口）
 import { describe, it, expect } from 'vitest';
 import { splitAtVoid } from '../src/scene/building';
 import type { Floor, Opening, Room, Wall } from '../src/core/types';

@@ -494,7 +494,7 @@ export function readContextItems(segs: Seg[], arcs: Arc[], rooms: Room[], walls:
       if (hit) applyDict(c, hit, '辞書');
     }
     // 形で読めたソファ（背のクッションを丸く描く詳しい記号）の中にある長方形は、ソファの部品（背の列・座面）。
-    // 背のクッションの列（奥行 36cm・長さ 1.9m）が「壁沿いの薄い台 = テレビ台」に読まれていた（大崎様邸 1 階）
+    // 背のクッションの列（奥行 36cm・長さ 1.9m）が「壁沿いの薄い台 = テレビ台」に読まれていた（事例02 1 階）
     for (const c of cands) {
       const inSofa = prior.some((p) => {
         if (p.kind !== 'sofa' || p.roomId !== room.id || p.shape === 'l') return false;
@@ -523,7 +523,7 @@ export function readContextItems(segs: Seg[], arcs: Arc[], rooms: Room[], walls:
         const chairsAround = (c: Cand) =>
           dinnerChairs(c, cands).length + ringsIn(c.rect, 700).filter((g) => Math.max(g.maxX - g.minX, g.maxY - g.minY) >= 300 && !(((g.minX + g.maxX) / 2 > c.rect.minX && (g.minX + g.maxX) / 2 < c.rect.maxX && (g.minY + g.maxY) / 2 > c.rect.minY && (g.minY + g.maxY) / 2 < c.rect.maxY))).length;
         for (const back of counters.filter((c) => longAgainstWall(c) && c.S <= 760)) {
-          // 壁沿いのカウンターの前に平行な台が 2 つあるとき（食卓と、シンクのある島。伊藤様邸）: 椅子に囲まれていない方がキッチン
+          // 壁沿いのカウンターの前に平行な台が 2 つあるとき（食卓と、シンクのある島。事例07）: 椅子に囲まれていない方がキッチン
           // （最初に見つけた食卓を「手前の食卓」にして、島を読み落としていた → 壁付け I 型になっていた）
           const fronts = counters.filter((c) => c !== back && !longAgainstWall(c) && c.S >= 600 && (parallelGap(back, c) ?? -1) >= 600 && (parallelGap(back, c) ?? 9e9) <= 1600);
           const front = fronts.length > 1 ? (fronts.find((c) => chairsAround(c) < 2 && (ringsIn(c.rect).length >= 1 || c.rect.inner >= 8)) ?? fronts.find((c) => chairsAround(c) < 2) ?? fronts[0]) : fronts[0];
@@ -596,7 +596,7 @@ export function readContextItems(segs: Seg[], arcs: Arc[], rooms: Room[], walls:
         sofasL.push(c);
       }
       // --- 図面のメモ（「TV 周り作りこむ」）のそばの、壁沿いの台 → テレビ台 ---
-      // 奥行 750 の造作のテレビ台は「壁沿いのソファ」と読まれ、本物のソファ（壁から離れて置いた長方形）が読み落とされていた（伊藤様邸）
+      // 奥行 750 の造作のテレビ台は「壁沿いのソファ」と読まれ、本物のソファ（壁から離れて置いた長方形）が読み落とされていた（事例07）
       const hintTvs: Cand[] = [];
       for (const hn of hints) {
         if (hn.kind !== 'tv' || !pointInPolygon(hn, room.polygon)) continue;

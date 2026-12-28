@@ -11,3 +11,4 @@ deliverables/
 # 使い捨ての点検スクリプト（セッション限り）
 scripts/tmp/
 tests/tmp/
+__pycache__/

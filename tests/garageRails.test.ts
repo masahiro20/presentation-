@@ -17,7 +17,7 @@ function garage(extra: W[]) {
 const near = () => true;
 
 describe('ガレージのレール', () => {
-  it('出入口の端から車庫の中へ伸びる「全長が窓の壁」はレール。外へ出た袖壁の実体だけ残す（吉田様邸 1st-2）', () => {
+  it('出入口の端から車庫の中へ伸びる「全長が窓の壁」はレール。外へ出た袖壁の実体だけ残す（事例01 1st-2）', () => {
     const rail = hWall(13771, 17021, 12740, [{ t0: 13790, t1: 16570, kind: 'window' }]);
     const walls = garage([rail]);
     expect(cutGarageRails(walls, near)).toBe(1);
@@ -44,7 +44,7 @@ describe('ガレージのレール', () => {
     expect(side.openings).toHaveLength(1);
   });
 
-  it('出入口の線をまたいで両側に伸びる窓・引戸の壁は、レールではない（池本様邸の間仕切り）', () => {
+  it('出入口の線をまたいで両側に伸びる窓・引戸の壁は、レールではない（事例05の間仕切り）', () => {
     // 出入口の線 x=16566 をまたぐ壁（15300..17100）。窓は 15400..17000 で線の外まで 434mm 出ている
     const cross = hWall(15300, 17100, 9900, [{ t0: 15400, t1: 17000, kind: 'window' }]);
     const walls = garage([cross]);

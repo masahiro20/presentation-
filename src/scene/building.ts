@@ -46,7 +46,7 @@ export interface BuildOptions {
   stairStringer?: StairStringer;
   /**
    * 木の見切り（テイストの決まり。coordinate/catalog の woodTrimOf）: 窓の室内側に木の額縁、室内窓は木の枠、腰壁の天端に木の笠木。
-   * 白い塗り壁 × オークのご提案（大崎様邸）は、サッシを見せずに木の額縁で外を切り取り、腰壁には木の笠木が載る
+   * 白い塗り壁 × オークのご提案（事例02）は、サッシを見せずに木の額縁で外を切り取り、腰壁には木の笠木が載る
    */
   woodTrim?: boolean;
   /** 最上階の外壁の高さ（床から、mm） */
@@ -376,7 +376,7 @@ const isCurvedVoid = (r: Room) => r.type === 'void' && r.polygon.length >= 3 && 
 
 /**
  * 形どおりに抜く穴: 斜め・曲線の辺のある吹抜の形そのもの（polys）と、それ以外の穴（階段・四角い吹抜。rects）。
- * 丸い角の吹抜を 40mm の帯で近似して抜くと、下から見上げた天井の切り口と床の小口が、のこぎりの歯のようにギザギザに見える（林様邸）
+ * 丸い角の吹抜を 40mm の帯で近似して抜くと、下から見上げた天井の切り口と床の小口が、のこぎりの歯のようにギザギザに見える（事例36）
  */
 interface ExactVoids {
   rects: Rect[];
@@ -446,7 +446,7 @@ export function stairVoidsFor(model: BuildingModel, f: Floor, skipCurved = false
   if (!skipCurved) for (const s of tiltedStairsUnder(model, f)) out.push(...voidRects(stairQuad(s)));
   // 下の階の途中の高さの床の上（core/midLevels.ts）
   out.push(...midHoles(model, f));
-  // 吹抜: 形どおりに抜く（L 字・角の丸い吹抜を外接の四角で抜くと、吹抜の脇の廊下の床と、その下の天井まで欠ける。林様邸 2 階）
+  // 吹抜: 形どおりに抜く（L 字・角の丸い吹抜を外接の四角で抜くと、吹抜の脇の廊下の床と、その下の天井まで欠ける。事例36 2 階）
   for (const r of f.rooms) if (r.type === 'void' && !(skipCurved && isCurvedVoid(r))) out.push(...voidRects(r.polygon));
   return out;
 }
@@ -874,7 +874,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
   const groundOut = groundOutdoorWall(f, w);
   const bottom = groundOut ? -0.05 : w.exterior && f.level === 1 ? (bothOutdoor ? -0.05 : fl - 0.1) : fl;
       // 丸柱の高さは、つながる 2 本の壁に合わせる。以前はいつも天井までだったので、吹抜の曲がった手すり（壁は手すりに
-      // 置き換わって無い）や曲がった腰壁の継ぎ目に、天井までの柱の列が残っていた（林様邸 2 階の吹抜まわり）
+      // 置き換わって無い）や曲がった腰壁の継ぎ目に、天井までの柱の列が残っていた（事例36 2 階の吹抜まわり）
       const tw = jointTop(f, w, fl, spec);
       const tv = jointTop(f, j.v, fl, spec);
       if (tw === null && tv === null) continue; // 両方とも手すり（壁が無い）: 柱を立てない
@@ -1011,7 +1011,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       build(f);
       buildStairSoffits(mb, planned, f, fl, upper!.elevation * MM);
       // 階段の下の床の下敷き（コの字の 3 方回り）: 階段の範囲に、まわりの部屋の床材を 1 枚（床の面より 3mm 下）。
-      // 吹抜を囲む腰壁の二重線を壁の升目として読んだ図面は、階段の下の区画とまわりの部屋の間に床の無い帯が残り、黒い筋に見えていた（林様邸）。
+      // 吹抜を囲む腰壁の二重線を壁の升目として読んだ図面は、階段の下の区画とまわりの部屋の間に床の無い帯が残り、黒い筋に見えていた（事例36）。
       // 下の階から同じ位置に階段が上がってくる（床に穴がある）階には敷かない
       const holeBelow = stairPlanOf(model).stairs.some((p) => p.level === f.level - 1 && Math.min(p.stair.maxX, s.maxX) - Math.max(p.stair.minX, s.minX) > 100 && Math.min(p.stair.maxY, s.maxY) - Math.max(p.stair.minY, s.minY) > 100);
       if (s.kind === 'uOpen' && s.midRun != null && !holeBelow) {
@@ -1578,7 +1578,7 @@ function emitSlab(mb: MeshBuilder, key: string, polyMm: { x: number; y: number }
     }
     // 吹抜がこの階の外周に接している辺: 下の階の天井からこの階の床まで（天井の懐）を、吹抜の側から塗り壁でふさぐ。
     // 以前は床の小口（外壁の仕上げ・厚み 24cm）しか無く、その下の 26cm から屋根裏が見え、小口は外壁の色の帯に見えていた
-    // （大崎様邸: 吹抜の東の縁は 2 階の外壁で、その下の 1 階は壁の無い小上がり）
+    // （事例02: 吹抜の東の縁は 2 階の外壁で、その下の 1 階は壁の無い小上がり）
     if (fascia) {
       const sgn = inside ? 1 : -1;
       const L = Math.hypot(b.x - a.x, b.y - a.y);
@@ -1931,7 +1931,7 @@ function buildVoidGuardsOnOpenEdges(mb: MeshBuilder, f: Floor, fl: number, spec:
       const p = poly[i];
       const q = poly[(i + 1) % poly.length];
       const len = Math.hypot(q.x - p.x, q.y - p.y);
-      // 曲がった縁を短い線分で読んだ図面もある（林様邸 2 階: 200mm 前後の線分が続く）。短い辺も、つながる手すりの一部として拾う
+      // 曲がった縁を短い線分で読んだ図面もある（事例36 2 階: 200mm 前後の線分が続く）。短い辺も、つながる手すりの一部として拾う
       if (len < 80) continue;
       const mid = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 };
       const ang = Math.atan2(q.y - p.y, q.x - p.x);
@@ -1989,7 +1989,7 @@ function buildVoidGuardsOnOpenEdges(mb: MeshBuilder, f: Floor, fl: number, spec:
 /** 壁を開口部で分割して生成 */
 /**
  * 1 本の壁のうち「吹抜とホール・LDK の境」になっている区間を切り出す（その区間は手すり・腰壁になる）。
- * 堀様邸の 2 階: 吹抜の下辺からホールと中庭の境まで 1 本の外壁として読めていたため、吹抜の縁まで外壁（天井までの壁）になっていた
+ * 事例37の 2 階: 吹抜の下辺からホールと中庭の境まで 1 本の外壁として読めていたため、吹抜の縁まで外壁（天井までの壁）になっていた
  */
 export function splitAtVoid(f: Floor, w: Wall, ops: Opening[]): { w: Wall; ops: Opening[] }[] {
   const whole = [{ w, ops }];
@@ -2036,7 +2036,7 @@ export function splitAtVoid(f: Floor, w: Wall, ops: Opening[]): { w: Wall; ops: 
     },
     // 開口は、中心のある区間に入れる（区間の端をまたぐ分は端で止める）。
     // 以前は区間にすっぽり入る開口だけ残していたので、吹抜の縁に少しはみ出した「建具なしの開口」が消えて、
-    // ホールから階段の降り口が天井までの壁でふさがっていた（大崎様邸 2 階: 開口 962mm、吹抜の縁は 910mm から）
+    // ホールから階段の降り口が天井までの壁でふさがっていた（事例02 2 階: 開口 962mm、吹抜の縁は 910mm から）
     ops: ops
       .filter((o) => (o.t0 + o.t1) / 2 >= a && (o.t0 + o.t1) / 2 < b)
       .map((o) => ({ ...o, t0: Math.max(0, o.t0 - a), t1: Math.min(b - a, o.t1 - a) }))
@@ -2051,7 +2051,7 @@ export function splitAtVoid(f: Floor, w: Wall, ops: Opening[]): { w: Wall; ops: 
 
 /**
  * 1 本の壁のうち「バルコニーの縁（両側とも屋外 → 手すり壁 1.1m）」の区間と、室内に面する区間（天井までの外壁）が混ざっているときに分ける。
- * 有元様邸の 3 階: 南の外壁がバルコニー（西）とパントリー（東）にまたがって 1 本で読めていて、壁の中点がバルコニー側だったため
+ * 事例06の 3 階: 南の外壁がバルコニー（西）とパントリー（東）にまたがって 1 本で読めていて、壁の中点がバルコニー側だったため
  * 全長が手すり壁になり、パントリーの外壁が無かった（外周の抜け 1.6m）。窓・戸の途中では切らない
  */
 export function splitAtBalcony(f: Floor, w: Wall, ops: Opening[]): { w: Wall; ops: Opening[] }[] {
@@ -2764,7 +2764,7 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
   const mid = A.clone().addScaledVector(dir, (s0 + s1) / 2);
   let outSign = w.exterior ? (w.outsideSign ?? 1) : 1;
   // 1 階の外壁に置いた「開き戸」で、外側に部屋が無い（または外構・ポーチ）ものは玄関ドア扱い（外開き・庇付き）。
-  // 室内の開き戸として作ると、玄関なのに内開きで庇の無い戸になっていた（吉田様邸）
+  // 室内の開き戸として作ると、玄関なのに内開きで庇の無い戸になっていた（事例01）
   // 勝手口・ガレージの通用口（service）は玄関にしない（庇・ポーチなしの外部の開き戸として作る）
   const serviceDoor = o.kind === 'door' && !!o.service && w.exterior;
   if (o.kind === 'door' && w.exterior && f.level === 1 && !serviceDoor) {
@@ -2998,7 +2998,7 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
     const zOut = outN.dot(nW); // 局所 +Z = nW
     if (serviceDoor) {
       // 勝手口ドア: サッシと同じ色の細い框に、足もとから上まで型ガラス（採光・採風のアルミの勝手口）。レバーハンドル。
-      // 以前は板の戸に小窓 1 つで、室内から見ると黒い板が壁に立っていた（御社のご提案: 大崎様邸のキッチンの勝手口は、明るいガラスの戸）
+      // 以前は板の戸に小窓 1 つで、室内から見ると黒い板が壁に立っていた（御社のご提案: 事例02のキッチンの勝手口は、明るいガラスの戸）
       const lh = H - fw;
       const st = Math.min(0.07, dw * 0.12);
       const rb = 0.12;
@@ -3122,7 +3122,7 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
   };
   // LDK とホール・廊下・玄関の間の扉は、黒の細框のガラス戸（ホームランディックの定番）
   // 木の見切りのテイスト（白い塗り壁 × オーク）では、壁と同じ色のフラット扉のまま（黒い框を室内に見せない。
-  // 御社のご提案: 大崎様邸の LDK の引戸は、白い壁になじむ白い板の戸）
+  // 御社のご提案: 事例02の LDK の引戸は、白い壁になじむ白い板の戸）
   const glassEntry = (() => {
     if (w.exterior || woodTrim) return false;
     const side = (sg: number) => roomAt(f, (mid.x + nW.x * sg * (t / 2 + 0.3)) / MM, (mid.z + nW.z * sg * (t / 2 + 0.3)) / MM);
@@ -3684,7 +3684,7 @@ function buildStairs(mb: MeshBuilder, s: Stair, y0: number, y1: number, f?: Floo
   const zigzag = build === 'steel' && stringer === 'zigzag';
   const thick = build === 'cantilever' ? Math.min(0.09, rh * 0.5) : build === 'box' ? 0.03 : 0.04;
   const lay = stairLayout(s, n);
-  // 昇り口の短い列は木の箱（御社のご提案: 大崎様邸。昇り口の 4 段と踊り場は、側面も蹴込みも木の塊。その先の列は、下の階の上を渡るので桁で軽く見せる）。
+  // 昇り口の短い列は木の箱（御社のご提案: 事例02。昇り口の 4 段と踊り場は、側面も蹴込みも木の塊。その先の列は、下の階の上を渡るので桁で軽く見せる）。
   // 鉄骨階段で、曲がる階段の最初の列が 2〜6 段のとき: その列と、続く踊り場・回り段を床まで木で詰める。
   // 昇り口の広い段（ひな壇）のある階段は、ひな壇がその役をするので変えない
   const boxed = new Set<object>();

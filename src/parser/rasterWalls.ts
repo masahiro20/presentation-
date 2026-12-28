@@ -261,7 +261,7 @@ export function thickStrokeMask(gray: Uint8Array | Uint8ClampedArray, w: number,
  * 2値画像の主な線の向き（度）。投影の鋭さで評価（縮小した点で粗く→細かく）
  * @param exclude すでに拾った向き。その ±5° は候補から外し、残りの向きの中で山を探す
  *   （縦横の壁を消した残りから斜めの棟を探すとき。消し残った図面の枠線などの長い縦横の線が
- *    いちばん強い山になり、斜めの棟の山が「いちばん強い山の 35% 未満」として捨てられていた = 寺川様邸の 30° 振れた LDK の棟）
+ *    いちばん強い山になり、斜めの棟の山が「いちばん強い山の 35% 未満」として捨てられていた = 事例10の 30° 振れた LDK の棟）
  */
 export function dominantAnglesFromMask(mask: Uint8Array, w: number, h: number, maxPeaks = 3, exclude: number[] = []): number[] {
   const pts: { x: number; y: number }[] = [];
@@ -313,7 +313,7 @@ export function dominantAnglesFromMask(mask: Uint8Array, w: number, h: number, m
  *
  * 評価は「その向きに、切れずに長く続く画素の総量」。残りの画像には文字・樹木・家具の点がたくさん残るが、
  * どの向きにも長くは続かないので数に入らない（点の並びの鋭さで見る dominantAnglesFromMask は、この点に埋もれて
- * 30° 振れた棟を見つけられなかった = 寺川様邸の LDK の棟。山の高さが平らな所の 1.4 倍しか無い）。
+ * 30° 振れた棟を見つけられなかった = 事例10の LDK の棟。山の高さが平らな所の 1.4 倍しか無い）。
  * 半分の解像度で 1° 刻みに粗く探し、山の ±1.5° を、その向きに長く続く画素だけの並びの鋭さで 0.1° まで詰める。
  *
  * @param exclude すでに拾った向き（±5° は探さない）
@@ -474,7 +474,7 @@ export function moduleScaleFactor(det: WallDetection, lo = 0.65, hi = 1.5): { fa
  * 太い実線で壁を描いたスキャン図面: 壁の帯のうち、実線の無い区間（細い 2 本線だけ = 窓・ガラス戸・引戸）を開口にする。
  *
  * 壁の帯は「細い線の間を埋めた画像」から拾うので、窓の 2 本線も壁と同じ帯になり、窓の無い家に読めていた
- * （寺川様邸: LDK のデッキ側の全面のガラス戸が、切れ目のない壁になっていた）。
+ * （事例10: LDK のデッキ側の全面のガラス戸が、切れ目のない壁になっていた）。
  * 太い実線だけを残した画像（img.solid）と突き合わせ、帯の中で実線が途切れる 35cm 以上の区間を開口として切り出す。
  * 壁を細い 2 本線で描く図面（実線の画像に壁がほとんど残らない）では何もしない。
  */
@@ -530,7 +530,7 @@ export function splitPiecesBySolid(det: WallDetection, img: BinaryImage): void {
   const solidLen = all.reduce((a, r) => a + r.runs.filter((x) => x.solid).reduce((b, x) => b + (x.t1 - x.t0), 0), 0);
   (globalThis as { __scanTrace?: string[] }).__scanTrace?.push(`壁の帯 ${Math.round(total)}mm のうち実線 ${Math.round(solidLen)}mm`);
   // 壁を細い 2 本線で描く図面: 実線の画像に壁が残らない（残るのは柱の黒塗りくらい）ので、帯のままにする。
-  // 帯の合計には図面の枠・表の罫線・文字も入るので、割合は低めに見る（寺川様邸: 帯 320m のうち実線 131m）
+  // 帯の合計には図面の枠・表の罫線・文字も入るので、割合は低めに見る（事例10: 帯 320m のうち実線 131m）
   if (solidLen < 20000 || solidLen < total * 0.25) return;
   const pieces: WallPiece[] = [];
   const drawn: DetectedOpening[] = [];

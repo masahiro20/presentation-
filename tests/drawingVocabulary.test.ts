@@ -1,5 +1,5 @@
 // 図面の描き方を読む（窓の記号・造作の塗り・壁掛けテレビ・先の列が伸びる折り返し階段・斜めの壁を突き抜けた壁の端）
-//  御社のご提案（大崎様邸の平面図 ↔ 内観の静止画）を突き合わせて分かった「こう描いてあれば、こう作る」の決まり
+//  御社のご提案（事例02の平面図 ↔ 内観の静止画）を突き合わせて分かった「こう描いてあれば、こう作る」の決まり
 import { describe, expect, it } from 'vitest';
 import { readSashMark, type MarkSeg } from '../src/parser/windowMarks';
 import { isWoodFillColor, joineryRectOf, readJoineryFills } from '../src/parser/joineryFills';

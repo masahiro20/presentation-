@@ -1,4 +1,4 @@
-// 畳の部屋を囲む「壁の色ではない細い帯」（小上がりの框）を、天井までの壁にしない（第 42 巡 ⑭。大崎様邸 1 階の畳コーナー）
+// 畳の部屋を囲む「壁の色ではない細い帯」（小上がりの框）を、天井までの壁にしない（第 42 巡 ⑭。事例02 1 階の畳コーナー）
 import { describe, expect, it } from 'vitest';
 import { buildFloor, detectPlans, splitStairRooms, type MmText, type PageMm } from '../src/parser/assemble';
 import type { Seg } from '../src/parser/walls';

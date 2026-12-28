@@ -116,7 +116,7 @@ export function findElevationTitles(texts: RawText[]): ElevationTitle[] {
  * 見出しごとの図の範囲: 上の段の見出しの下から自分の見出しの上まで。同じ段の隣の図との境は、図と図の間の空き（線の無い縦の帯）の真ん中。
  *
  * 以前は見出しどうしの中間で切っていたが、見出しは図の真下にあるとは限らず、幅の違う図が並ぶと広い方の図の端が隣の範囲に入る
- * （吉田様邸: 南面 16.9m の右端 45cm が東面 13.6m の範囲に入り、東面の外形が 15.5m・南面が 16.8m と読めていた。
+ * （事例01: 南面 16.9m の右端 45cm が東面 13.6m の範囲に入り、東面の外形が 15.5m・南面が 16.8m と読めていた。
  * 東面は窓の位置が 1.9m ずれて照合できず、南面も端が欠けていた）。空きが見つからないときだけ見出しの中間を使う
  */
 function regionsOf(titles: ElevationTitle[], page: { width: number; height: number; segments?: RawSegment[] }): Map<ElevationTitle, Box> {
@@ -486,7 +486,7 @@ export function readElevationViews(pages: PageVectors[], mmHint: number, heights
     }
     // 同じ段に並ぶ図は、同じ GL の線の上に描かれる。「GL」の文字は段の端の図にしか無いので、文字の無い図は
     // 壁の縦線がいちばん多く立つ横線（= 基礎の天端。GL より 40〜50cm 高い）を GL と取り違える。
-    // 同じ段の、文字で GL を決めた図と同じ高さに横線があれば、それを GL にする（吉田様邸: 東面・西面の窓の高さが 470mm 低かった）
+    // 同じ段の、文字で GL を決めた図と同じ高さに横線があれば、それを GL にする（事例01: 東面・西面の窓の高さが 470mm 低かった）
     if (!(globalThis as { __NO_ELEV_ROW_GL?: boolean }).__NO_ELEV_ROW_GL)
       for (const g of got) {
         if (g.v.glInfo.byText) continue;
@@ -885,7 +885,7 @@ export interface FloorShift {
 
 /**
  * 立面図の窓の並びで、上下階の重ね位置を確かめる。
- * 平面図は 2 階を壁と階段の重なりで 1 階に重ねるが、910 の格子に乗った家は半間・1 間ずれた位置も同じくらい良く見える（吉田様 1st: 2 階が 1 間ずれ）。
+ * 平面図は 2 階を壁と階段の重なりで 1 階に重ねるが、910 の格子に乗った家は半間・1 間ずれた位置も同じくらい良く見える（事例01 1st: 2 階が 1 間ずれ）。
  * 立面図は 1 枚の絵の中で 1 階と 2 階の窓の位置関係が正しいので、面ごとに 1 階の窓・2 階の窓を別々に当てて、当て位置の差 = 平面図の 2 階のずれ。
  * 向かい合う 2 面（南と北・東と西）で同じずれが出たときだけ（片面なら両方の階で 2 か所以上ぴったり合うときだけ）直す。
  * @param grid 半間（455）などの格子。近ければ格子の倍数にそろえる
@@ -946,7 +946,7 @@ export function floorShiftsFromElevation(floorsIn: Floor[], views: ElevationView
 /**
  * 立面図の建物の幅と平面図の外形の幅の比（平面図の縮尺の確かめ）。
  * 立面図の縮尺が「1階FL」「2階FL」の間隔から分かっていて、3 面以上で比がそろうときだけ返す（ばらつき 7% 以内）。
- * 田添様邸の意匠図: 平面図を 1/50 と読んでいたが、立面図の幅は 4 面とも平面図の 1.18 倍 → 本当は 1/60（帖数も 2/8 → 5/7 室で合う）
+ * 事例11の意匠図: 平面図を 1/50 と読んでいたが、立面図の幅は 4 面とも平面図の 1.18 倍 → 本当は 1/60（帖数も 2/8 → 5/7 室で合う）
  */
 export function planScaleFromElevation(floors: Floor[], views: ElevationView[], northDeg: number): { k: number; spread: number; n: number } | null {
   const vs = views.filter((v) => v.scaleFromLabels && v.width > 2500);

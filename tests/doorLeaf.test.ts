@@ -1,4 +1,4 @@
-// 開き戸の記号: 折れ線から復元した弧が 83° で途切れ、戸の板が厚みのある長方形でも「戸」と読む（田中様の玄関ドア・勝手口）
+// 開き戸の記号: 折れ線から復元した弧が 83° で途切れ、戸の板が厚みのある長方形でも「戸」と読む（事例03の玄関ドア・勝手口）
 import { describe, expect, it } from 'vitest';
 import { detectDoorSymbols, findAngleGroups, type Arc, type Seg } from '../src/parser/walls';
 

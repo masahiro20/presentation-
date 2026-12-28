@@ -119,7 +119,7 @@ interface Pocket {
  * 白抜き（マスク）の多角形を壁の軸に沿って区切り、区間ごとに「壁厚のうち白く抜けている割合」を返す。
  * ARCHITREND の引込み戸（片引き戸）は、壁の塗りの上に「開口部は全幅・戸袋は半幅（戸の通る溝）」の
  * L 字／T 字の白抜きを重ねて描くので、全幅の区間が開口、半幅の区間が戸袋（壁のまま）になる。
- * 吉田様邸: トイレの戸（開口 840 + 戸袋 800）が 1,626 の引違い戸として読まれ、洗面の戸も戸袋ごと 1,528 になっていた
+ * 事例01: トイレの戸（開口 840 + 戸袋 800）が 1,626 の引違い戸として読まれ、洗面の戸も戸袋ごと 1,528 になっていた
  */
 function maskSpans(poly: Vec2[], grp: AngleGroup, o: number, d: number): { t0: number; t1: number; cover: number; sSign: number }[] {
   const ts = poly.map((q) => q.x * grp.u.x + q.y * grp.u.y);
@@ -221,7 +221,7 @@ export interface WallDetectOptions {
   /**
    * 壁ではないと分かっている塗りの色（部屋の色・階段の段の色・造作の色）。その輪郭は壁面の候補にしない
    * （窓・引戸の記号の「間の線」としては使う）。壁を灰色の塗りで描く図面で、壁の両側に階段の色の帯が並ぶと、
-   * 本物の壁の線の組が「帯に挟まれた入れ子」として捨てられていた（有元様邸 2 階）
+   * 本物の壁の線の組が「帯に挟まれた入れ子」として捨てられていた（事例06 2 階）
    */
   softFillColors?: Set<string>;
   /** 壁は塗りの帯だけ（線の組を壁の候補にしない）。帯の厚みの一覧 */
@@ -559,7 +559,7 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
     );
   // 壁の色の塗り: 壁厚の間隔（60〜300mm）で向かい合う 40cm 以上の辺の長さが最も長い色（同じくらい長い色があればそれも）。
   // 階段の段・手すり壁の色の塗りは、輪郭が壁の面に重なっていても「壁の塗り」ではない
-  // （段の色の帯が向かい合う長さは、多い図面で壁の 65%: 有元様邸。割合の低い線引きでは分けられない）
+  // （段の色の帯が向かい合う長さは、多い図面で壁の 65%: 事例06。割合の低い線引きでは分けられない）
   const wallFillLines: Line[][] = groups.map(() => []);
   {
     const merged = fillByColor.map((m) => new Map([...m].map(([c, ls]) => [c, mergeCollinear(ls)] as const)));
@@ -644,7 +644,7 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
     });
     // 壁は線で描き、造作・家具だけを塗りで描く図面（ご契約後の平面詳細図: 靴箱・カウンターの灰色の塗りが十数本）は「塗りの壁」ではない。
     // 塗りの壁の図面は、40cm 以上の塗りの辺が 63〜268 本・塗りの輪郭が太線の 3 割以上ある（手元の 12 邸）。
-    // 平面詳細図は 8〜17 本・1 割前後（岡﨑様邸・中田様邸）で、ここを塗りの壁と判断すると線の壁がすべて候補から外れて階が読めなかった
+    // 平面詳細図は 8〜17 本・1 割前後（事例38・事例15）で、ここを塗りの壁と判断すると線の壁がすべて候補から外れて階が読めなかった
     fillDrawn = !!O.fillWalls || (fillPairLen > 8000 && (fillLong >= 25 || fillLen >= strokeHeavyLen * 0.5));
     if ((globalThis as { __DBG_PLANS?: boolean }).__DBG_PLANS) console.log('fillPairLen', Math.round(fillPairLen), 'fillLong', fillLong, 'fillLenM', Math.round(fillLen / 1000), 'strokeHeavyLenM', Math.round(strokeHeavyLen / 1000), 'fillDrawn', fillDrawn);
     if (fillDrawn) for (const ls of lines) for (const l of ls) l.eligible = l.fill;
@@ -749,7 +749,7 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
         if (q.j === p.j) return lenOf(q.i) >= 0.6 * lenOf(p.i);
         // ずれて重なる 2 枚の壁（収納の奥の壁と階段室の壁を 12cm ずらして並べた厚い壁など）: どちらも主要な壁厚で、
         // 面の線が互い違いに並ぶ（A の面・B の面・A の面・B の面）。互いに「相手の 2 本の間にある線との組」になって
-        // 両方とも捨てられ、厚い壁が丸ごと読めていなかった（市岡様邸 3 階: 階段の突き当たりの壁 31cm。洋室とホールがつながる）
+        // 両方とも捨てられ、厚い壁が丸ごと読めていなかった（事例04 3 階: 階段の突き当たりの壁 31cm。洋室とホールがつながる）
         if (!(globalThis as { __NO_OFFSET_DOUBLE_WALL?: boolean }).__NO_OFFSET_DOUBLE_WALL) {
           const qDom = Math.abs(q.d - domT) <= Math.max(10, domT * 0.1);
           const interleaved = (q.i < p.i && p.i < q.j && q.j < p.j) || (p.i < q.i && q.i < p.j && p.j < q.j);
@@ -824,7 +824,7 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       const inOpen = intervalsLength(fulls.map(([a, b]) => [Math.max(a, tr.t0), Math.min(b, tr.t1)] as [number, number]).filter(([a, b]) => b > a));
       if (inOpen > (tr.t1 - tr.t0) * 0.5) continue;
       // 戸袋の裏付け: 戸の通る溝の線（壁芯から壁厚の 0.15〜0.45 倍の所に、点線の区間の 6 割以上に沿う線）があること
-      // （点線だけで戸袋とみなすと、折れ戸・破線の多い図面で開口が壁に変わった: 伊藤様邸の収納の前）
+      // （点線だけで戸袋とみなすと、折れ戸・破線の多い図面で開口が壁に変わった: 事例07の収納の前）
       const slot = lines[g].some((l) => {
         if (l.fill) return false;
         const off = Math.abs(l.o - center);
@@ -893,8 +893,8 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
           const t = Math.min(e[1], bm[1]);
           if (t - s0 < 250) continue;
           // 区間の中の線が 1 本だけで、壁の塗り（グレーの塗り）が両面とも続いている所は、窓・引戸ではなく壁の芯線
-          // （田中様 1 階: 芯線だけの 2.9m の壁が引戸になっていた）。
-          // 塗りだけでは決めない: 塗りの上にサッシを描く図面（池本様邸）では、窓の所も塗りが続いている
+          // （事例03 1 階: 芯線だけの 2.9m の壁が引戸になっていた）。
+          // 塗りだけでは決めない: 塗りの上にサッシを描く図面（事例05）では、窓の所も塗りが続いている
           const here = new Set(rel.filter((C) => Math.min(C.t1, t) - Math.max(C.t0, s0) >= 150 && !onFloorEdge(p.g, C.o, s0, t)).map((C) => Math.round(C.o)));
           const fc = (oo: number) => fillCover(p.g, oo, s0, t);
           if (here.size < 2 && fc(A.o) >= (t - s0) * 0.8 && fc(B.o) >= (t - s0) * 0.8) continue;
@@ -916,8 +916,8 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
   // 壁の塗りの上に白抜きで開口を描く図面（ARCHITREND のカラー・グレーの平面図）では、窓も戸も必ず白抜きになっている。
   // 壁の塗りが両面とも続いていて白抜きの無い区間にある平行線は、窓・引戸の記号ではなく壁の中を通る線
   // （土間のタイルの見切り・壁芯の線・壁付けの造作の縁）なので、壁に戻す。開口は白抜きの幅どおりになる。
-  // 林様邸 1 階: 玄関と土間収納の間の柱と壁 52cm が「引戸」、土間収納の外壁 1.8m が「窓」に。
-  // 吉田様邸 1 階: LDK と玄関の間の壁 1.1m が「引戸」に。坂井様邸・伊藤様邸: 窓の無い外壁に 6m・2.8m の「窓」。
+  // 事例36 1 階: 玄関と土間収納の間の柱と壁 52cm が「引戸」、土間収納の外壁 1.8m が「窓」に。
+  // 事例01 1 階: LDK と玄関の間の壁 1.1m が「引戸」に。事例18・事例07: 窓の無い外壁に 6m・2.8m の「窓」。
   // 窓の幅も、隣の壁の中の線まで延びて 2,180・2,780・5,010 などになっていた（白抜きは 1,690・2,600＋1,235）
   let maskStyle = false;
   if (masks.length && infills.length && !(globalThis as { __NO_FILLWALL?: boolean }).__NO_FILLWALL) {
@@ -1128,7 +1128,7 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
         }
         if (t1 - t0 < 250 || t1 - t0 > 4600) continue;
         // 開き戸の横の FIX（袖のガラス）: 白抜きが戸の開口に少し（15cm まで）掛かっているだけなら、掛かった分を除いた残りを見る
-        // （池本様邸 1 階の猫部屋: 戸の横の FIX 781mm の白抜きが戸の開口に 5cm 重なり、まるごと捨てられて壁になっていた）
+        // （事例05 1 階の猫部屋: 戸の横の FIX 781mm の白抜きが戸の開口に 5cm 重なり、まるごと捨てられて壁になっていた）
         const over = ax.openings.filter((o) => o.t0 < t1 && o.t1 > t0);
         const rest = over.length && over.every((o) => Math.min(o.t1, t1) - Math.max(o.t0, t0) <= 150) ? subtractIntervals([t0, t1], over.map((o) => [o.t0, o.t1] as [number, number])).filter(([a, b]) => b - a >= 250) : over.length ? [] : [[t0, t1] as [number, number]];
         for (const [a, b] of rest) {
@@ -1247,7 +1247,7 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       const gap = ge - gs;
       if (gap < 250 || gap > 6000) continue;
       // 両側が柱の塗り（壁厚の正方形）だけで、2m を超えて離れている隙間は開口ではない。窓と窓の間の柱と直交する壁の柱が
-      // 並ぶと、その間が「隙間＝引戸」に分類されて部屋を横切る壁が生まれていた（吉田様邸 2 階の洋室 5.3 帖がベッドの所で 2 つに割れた）
+      // 並ぶと、その間が「隙間＝引戸」に分類されて部屋を横切る壁が生まれていた（事例01 2 階の洋室 5.3 帖がベッドの所で 2 つに割れた）
       const isPost = (q: { t0: number; t1: number; op: boolean }) => !q.op && q.t1 - q.t0 <= ax.d * 1.3;
       const op = classifyGap(ax.g, ax.o, ax.d, gs, ge, groups[ax.g], lines[ax.g], infills, isPost(occ[k]) && isPost(occ[k + 1]), O.fillWalls ? 60 : undefined);
       if (panelHere(ax, gs, ge)) {
@@ -1397,7 +1397,7 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       op.d = ax.d;
     }
   }
-  // 同じ壁の同じ所に重なった窓の候補は 1 つにする（田中様邸 3 階: 東の窓が二重になっていた）
+  // 同じ壁の同じ所に重なった窓の候補は 1 つにする（事例03 3 階: 東の窓が二重になっていた）
   if (!(globalThis as { __NO_OPENING_DEDUPE?: boolean }).__NO_OPENING_DEDUPE) {
     const drop = duplicateWindowCandidates(openings);
     if (drop.size) {
@@ -2301,7 +2301,7 @@ export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[]
     if (Math.abs(cosang) > 0.26 && !ajar) continue; // 約90度
     // 扉の線（吊元→戸先）がある端点を T とする
     // 折れ線から復元した円弧は端が数度手前で終わることがあり（83° など）、戸の板は厚み 30〜40 の長方形で描かれる。
-    // 端点どうしの距離だけで見ると 60mm を超えて「板なし」になる（田中様の玄関ドア・勝手口）ので、
+    // 端点どうしの距離だけで見ると 60mm を超えて「板なし」になる（事例03の玄関ドア・勝手口）ので、
     // 「吊元から出て、長さが半径とほぼ同じで、弧の端の方向（±12°）を向く線」も板とみなす
     const eAng = (e: Vec2) => Math.atan2(e.y - p.c.y, e.x - p.c.x);
     const leafLike = (near: Vec2, far: Vec2, e: Vec2) => {
@@ -2521,7 +2521,7 @@ function classifyGap(
   // 帯の中の線が「サッシ・引戸」に見えるか: どれか 1 つの位置の線が開口の大半を覆う（枠・敷居の線は端から端まで通る）か、
   // 位置の違う線どうしが重なっている（引違いの障子は召し合わせで重なる）こと。
   // 位置の違う線が、重ならずに入れ替わりで並ぶだけなら窓ではない: 階段の側桁の線 → 踊り場の縁の線、のように、
-  // 別々の物の縁がたまたま帯の中に並んだもの（林様邸 2 階: 階段室の東西の壁の柱と柱の間 3.5m が「窓の壁」になり、
+  // 別々の物の縁がたまたま帯の中に並んだもの（事例36 2 階: 階段室の東西の壁の柱と柱の間 3.5m が「窓の壁」になり、
   // 階段の曲がり角を天井までの壁が横切っていた）
   // 見るのは、両端が柱だけ（壁の塗りが無い）で 2m を超える隙間だけ: 壁と壁の間の窓は今までどおり
   const sashLike = (): boolean => {
@@ -2560,8 +2560,8 @@ function classifyGap(
   const f2 = faceCover(-1);
   // 片方の面の線＋帯の中の線で窓とする組: 壁の面すれすれを通る 1 本の線は「面の線」と「帯の中の線」の両方に数えられる。
   // その 1 本が、等間隔に並ぶ平行線の列（階段の段の線）の 1 本なら、窓の線ではない
-  // （市岡様邸 4 階: 両側の壁の中の柱と柱の間を階段の段の線が通っていて、階段の途中に「壁＋引戸」ができ、階段が 2 つに切れていた）。
-  // 列になっていない 1 本（造作の棚の前の線など）は今までどおり（服部様邸 1 階のペット室: 棚の所を分けると図面の 4.4 帖に合う）
+  // （事例04 4 階: 両側の壁の中の柱と柱の間を階段の段の線が通っていて、階段の途中に「壁＋引戸」ができ、階段が 2 つに切れていた）。
+  // 列になっていない 1 本（造作の棚の前の線など）は今までどおり（事例09 1 階のペット室: 棚の所を分けると図面の 4.4 帖に合う）
   const faceAndBand = (side: 1 | -1): boolean => {
     if ((globalThis as { __NO_GAP_TWO_LINES?: boolean }).__NO_GAP_TWO_LINES) return true;
     const near = lines.filter((l) => Math.abs((l.o - o) * side - d / 2) <= Math.max(25, d * 0.3) && Math.min(l.t1, ge) - Math.max(l.t0, gs) > 0);

@@ -125,7 +125,7 @@ describe('腰壁の天端は壁と同じ仕上げ', () => {
 
 describe('食卓のペンダントは、明るいテイストでは白い PH 型を 1 灯（2026-12-22 実物の家に寄せた。以前は描かないのが既定）', () => {
   it('御社のテイスト（hl-）の家具の語彙: 明るいテイストは白い PH 型、陰影のテイストはペンダントなし。白い塗り壁 × オークは和紙の球を 1 灯', () => {
-    // 白い内装の明るい LDK のご提案（大崎様邸・堀様邸）は、食卓の上に和紙の球のペンダントを 1 灯下げる
+    // 白い内装の明るい LDK のご提案（事例02・事例37）は、食卓の上に和紙の球のペンダントを 1 灯下げる
     const bright = ['hl-grey-oak', 'hl-slate-cedar', 'hl-greige-hotel'];
     for (const s of INTERIOR_STYLES.filter((x) => x.id.startsWith('hl-') && x.vocab)) expect(s.vocab!.pendant, s.id).toBe(s.id === 'hl-standard' ? 'paper' : bright.includes(s.id) ? 'ph5' : 'none');
     expect(interiorFor(DEFAULT_DESIGN).vocab?.pendant).toBe('ph5');

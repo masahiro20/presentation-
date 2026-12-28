@@ -9,7 +9,7 @@ const rect = (x0: number, y0: number, x1: number, y1: number) => [
   { x: x0, y: y1 },
 ];
 const room = (id: string, name: string, type: Room['type'], poly: { x: number; y: number }[]): Room => ({ id, name, type, polygon: poly, area: 0 }) as Room;
-// 有元様邸 3 階の南の外壁: 西 2,730 がバルコニー、東 1,820 がパントリー（室内）。外は +y 側
+// 事例06 3 階の南の外壁: 西 2,730 がバルコニー、東 1,820 がパントリー（室内）。外は +y 側
 const wall: Wall = { id: 'w', a: { x: 0, y: 8645 }, b: { x: 4550, y: 8645 }, thickness: 160, exterior: true, outsideSign: 1 } as Wall;
 const floor = (rooms: Room[], walls: Wall[] = [wall]): Floor => ({ level: 3, elevation: 6300, height: 2900, ceilingHeight: 2400, outline: [rect(0, 6370, 4550, 8645)], rooms, walls, openings: [], stairs: [] }) as unknown as Floor;
 

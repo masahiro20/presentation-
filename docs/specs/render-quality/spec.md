@@ -6,7 +6,7 @@ Status: in-progress（2026-11-17。検証用ブランチ `claude/3d-quality-lab`
 - 使う人: 設計士・営業（ボタン 1 つで提出用のパースが出る。待ち時間が読める）
 - 見る人: お客様（写真のように見える。かつ図面どおり）
 
-## できたこと（吉田様邸 1 邸で確認）
+## できたこと（事例01 1 邸で確認）
 1. **Blender への依頼の書き出し**（`src/scene/renderJob.ts`）: GLB＋job.json（カメラ・太陽・時間帯・素材の種類・形の検算値・推定値の一覧）。
 2. **Blender の描画スクリプト**（`tools/blender/render_job.py`。詳細は `tools/blender/README.md`）:
    読み込み → 形の検算（1mm 超で中止）→ カメラ・空と太陽・素材 → Cycles → 画像と報告。

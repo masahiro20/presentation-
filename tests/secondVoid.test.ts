@@ -1,4 +1,4 @@
-// ×印の吹抜があるとき、もう 1 つの「吹抜」（階段の上の小さな吹抜・2 つ目の×印）を床にしない（大崎様邸 2 階）
+// ×印の吹抜があるとき、もう 1 つの「吹抜」（階段の上の小さな吹抜・2 つ目の×印）を床にしない（事例02 2 階）
 import { describe, expect, it } from 'vitest';
 import { buildFloor, detectPlans, type MmText, type PageMm } from '../src/parser/assemble';
 import type { Seg } from '../src/parser/walls';

@@ -9,7 +9,7 @@ import type { PageVectors, RawText } from '../src/parser/pdfExtract';
 
 const t = (str: string, cx: number, cy: number, size = 7.1, width?: number): RawText => ({ str, cx, cy, size, width: width ?? str.length * size, angle: 0 });
 
-/** 御社の立面図の上の帯（田添様邸の意匠図と同じ並び） */
+/** 御社の立面図の上の帯（事例11の意匠図と同じ並び） */
 function page(): PageVectors {
   const texts = [
     t('外', 47, 45, 8.5), t('部', 47, 62, 8.5), t('仕', 47, 79, 8.5), t('上', 47, 96, 8.5), t('表', 47, 113, 8.5),

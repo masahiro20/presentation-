@@ -1,7 +1,7 @@
 /**
  * 戸が読めなかった図面を「木造住宅の常識」で補う（読み取りの自己点検）。
  *
- * 吉田様邸（1101 時点プラン）の正解データで分かったこと:
+ * 事例01（1101 時点プラン）の正解データで分かったこと:
  *  - 1 階の玄関に外へ出る戸が無い（玄関ドアは読めていなかった）
  *  - ビルトインガレージの道路側の辺が壁として読まれ、シャッターが無い
  *  - 玄関とガレージの間、ホールとトイレの間に戸が無い
@@ -242,7 +242,7 @@ export function ensureOpenings(walls: Wall[], openings: Opening[], rooms: Room[]
         }
         continue;
       }
-      // 外に面した区間に幅 700 以上の「窓」だけがある玄関: 玄関ドア（袖付き・親子）の記号を窓と読んだものなので玄関ドアにする（伊藤様邸）
+      // 外に面した区間に幅 700 以上の「窓」だけがある玄関: 玄関ドア（袖付き・親子）の記号を窓と読んだものなので玄関ドアにする（事例07）
       const outer = mine.map((s) => ({ s, o: other(s, e) })).filter(({ o }) => !o || o.type === 'porch' || o.type === 'carport');
       const misread = outer
         .flatMap(({ s }) => openings.filter((op) => op.wallId === s.wall.id && op.kind === 'window' && !(op.heightFrom === 'note' && op.sill > 300) && op.t1 - op.t0 >= 700 && op.t1 > s.t0 + 50 && op.t0 < s.t1 - 50))
@@ -292,7 +292,7 @@ export function ensureOpenings(walls: Wall[], openings: Opening[], rooms: Room[]
   }
 
   // 5. 玄関とホールの境（上がり框）: 玄関の土間と家の床の境は框の線で、戸は無い。線が 2 本に読めると壁になり、玄関が閉じた箱になる
-  //    （田中様邸・吉田様邸 1st: 玄関とホールの間に 130 の壁が 1 本読まれ、玄関からどこへも行けなかった）。
+  //    （事例03・事例01 1st: 玄関とホールの間に 130 の壁が 1 本読まれ、玄関からどこへも行けなかった）。
   //    玄関から通路（ホール・廊下・階段・LDK）へ戸も開口も無く、壁の無い辺でもつながっていなければ、いちばん良い共有区間に開口（戸無し）を置く
   for (const e of rooms) {
     if (e.type !== 'entrance') continue;
@@ -333,7 +333,7 @@ export function ensureOpenings(walls: Wall[], openings: Opening[], rooms: Room[]
     if (!builtinGarage && partners.some(({ o }) => edgeFree(r, o, walls, rooms) && (isCirculation(o.type) || ROOM_KNOWLEDGE[r.type].adjacent.includes(o.type)))) continue;
     // 壁を共有していない相手（間に壁が 1 本も無い）にも、壁の無い辺で開いていることがある: 寝室に開いた収納（前面が細い線の建具・
     // ロールスクリーン）は、寝室との間に壁が無い。そこから入れるので、反対側の壁に戸を補わない
-    // （林様邸 1 階: 主寝室の「物入」の裏の壁に、LDK 側から入る戸を補っていた）
+    // （事例36 1 階: 主寝室の「物入」の裏の壁に、LDK 側から入る戸を補っていた）
     if (!builtinGarage && !(globalThis as { __NO_OPEN_EDGE_ACCESS?: boolean }).__NO_OPEN_EDGE_ACCESS) {
       const isStore = r.type === 'closet' || r.type === 'storage';
       const openTo = rooms.filter((o) => o !== r && o.type !== 'void' && !partners.some((p) => p.o === o) && edgeFree(r, o, walls, rooms));

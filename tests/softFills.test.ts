@@ -1,5 +1,5 @@
 // 壁を色の塗りで描く図面: 壁ではない色（部屋・階段の段・造作）の塗りの輪郭を壁面の候補から外して読み直す。
-// 有元様邸 2 階: 壁の両側に階段の色の帯（70・51 mm）が並び、本物の壁の線の組が「帯に挟まれた入れ子」として捨てられて、
+// 事例06 2 階: 壁の両側に階段の色の帯（70・51 mm）が並び、本物の壁の線の組が「帯に挟まれた入れ子」として捨てられて、
 // 寝室と階段ホールの間の壁 4.6 m と、2 つの階段の間の壁・引込み戸が消えていた
 import { describe, expect, it } from 'vitest';
 import { cleanPolygon, detectPlans, softFillColors, wallStripCoverage, type MmText, type PageMm } from '../src/parser/assemble';
@@ -123,7 +123,7 @@ describe('格子へ寄せた後の輪郭の掃除', () => {
     expect(cleanPolygon(poly, poly)).toEqual([P(0, 0), P(2000, 0), P(2000, 1000), P(0, 1000)]);
   });
   it('細いひげ（根元の幅 3mm・長さ 47mm）を除く。切り替えを切ると残る', () => {
-    // 伊藤様邸の玄関: 框の上に読めていた壁を外した端に残ったひげ
+    // 事例07の玄関: 框の上に読めていた壁を外した端に残ったひげ
     const poly = [P(4550, 7735), P(4550, 9100), P(6825, 9100), P(6825, 7735), P(5005, 7735), P(5005, 7688), P(5008, 7735)];
     expect(cleanPolygon(poly, poly)).toEqual([P(4550, 7735), P(4550, 9100), P(6825, 9100), P(6825, 7735)]);
     const g = globalThis as { __NO_POLY_WHISKER?: boolean };

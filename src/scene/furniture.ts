@@ -404,7 +404,7 @@ function findSpot(ctx: RoomCtx, s: Side, w: number, len: number, prefer = 0): nu
   const cands: number[] = [];
   for (let u = -len / 2 + w / 2 + 0.05; u <= len / 2 - w / 2 - 0.05; u += 0.05) cands.push(u);
   cands.sort((a, b) => Math.abs(a - prefer) - Math.abs(b - prefer));
-  // 壁のある所を先に探す（L 字の部屋で、壁の無い所に本棚が浮いていた。有本様邸 1 階の趣味部屋）
+  // 壁のある所を先に探す（L 字の部屋で、壁の無い所に本棚が浮いていた。事例14 1 階の趣味部屋）
   const open = ctx.open?.[s];
   if (open?.length) {
     const backed = (u0: number, u1: number) => !open.some(([a, b]) => a < u1 - 0.05 && b > u0 + 0.05);
@@ -1697,7 +1697,7 @@ function tvSet(fr: Frame, u: number, v: number, w = 1.8) {
 
 /**
  * 壁掛けのテレビ（台なし）: 図面の四角の長さを画面の幅に（16:9）。画面の中心は床から 1.2m。
- * 御社のご提案（大崎様邸）は、LDK の斜めの壁に黒い画面だけを掛け、下に台を置かない
+ * 御社のご提案（事例02）は、LDK の斜めの壁に黒い画面だけを掛け、下に台を置かない
  */
 function wallTv(fr: Frame, u: number, v: number, w = 1.45) {
   if (tvBoard()) {
@@ -1923,7 +1923,7 @@ function diningSet(fr: Frame, u: number, v: number, lights: LightPoint[], roomId
       for (const lu of [-0.17, 0.17]) fr.cyl('f.wood', cu + lu, cv + side * 0.17, 0.012, 0.395, 0.32, 10);
       fr.box('f.wood', cu, cv + side * 0.17 - 0.012, 0.4, 0.024, 0.6, 0.12);
     }
-  // ペンダントを描かない（御社の最初の提案パース: 林様・吉田様の内観は、食卓の上に器具を下げていない。以前は黒いドームが
+  // ペンダントを描かない（御社の最初の提案パース: 事例36・事例01の内観は、食卓の上に器具を下げていない。以前は黒いドームが
   // 画面の真ん中に下がって、キッチンから見た景色を隠していた）。夜の明かりは天井のダウンライトで
   if (vocab.pendant === 'none') {
     lights.push({ pos: fr.point(u, v, ceilingY - 0.02), kind: 'ceiling', roomId });
@@ -1986,7 +1986,7 @@ function pendant(fr: Frame, u: number, v: number, y: number, ceilingY: number, k
   const P = (yy: number) => fr.point(u, v, yy);
   if (kind === 'paper') {
     // 和紙（布）の球: 少しつぶれた球 φ500・高さ 410 に、縦の細い骨。上は黒い口金、下は開いた口に黒い輪。細いコードで吊る
-    // （御社のご提案: 大崎様邸の食卓の上・堀様邸の吹抜。白い内装の明るい LDK に、1 灯だけ大きく下げる）
+    // （御社のご提案: 事例02の食卓の上・事例37の吹抜。白い内装の明るい LDK に、1 灯だけ大きく下げる）
     const R = 0.25;
     const Hh = 0.41;
     const t0 = Math.asin(0.075 / R);
@@ -2374,7 +2374,7 @@ function kitchen(fr: Frame, len: number, ceilingY: number, opt: Pick<FurnitureIt
   const backStorage = (wallW: number, withTall = true) => {
     if (vocab.cupboard === 'counter') {
       // 背面カウンター（D450 H850・扉は取っ手なし）と、壁から持ち出した棚板 2 枚（高さをずらして左右に寄せる）。吊戸・トールは付けない。
-      // 御社のご提案（大崎様邸・吉田様邸・堀様邸）の背面は、腰の高さのカウンターと、何も無い壁（棚板かタイル）。
+      // 御社のご提案（事例02・事例01・事例37）の背面は、腰の高さのカウンターと、何も無い壁（棚板かタイル）。
       // 以前は吊戸と背の高い収納を並べていて、キッチンの奥が箱で埋まって見えていた
       const fw0 = fridge === 'none' ? 0 : 0.72;
       const fs = fridge === 'right' ? 1 : -1;
@@ -3448,7 +3448,7 @@ function layoutStudy(ctx: RoomCtx) {
 function layoutJapanese(ctx: RoomCtx) {
   const { R } = ctx;
   // 小上がりの畳コーナー（床が上がった 4.5 帖以下の畳）には何も置かない: 腰掛けて庭を見る場所
-  // （御社のご提案: 大崎様邸の畳コーナーは、畳と窓だけ。以前は座卓と座布団 4 枚を置いていた）
+  // （御社のご提案: 事例02の畳コーナーは、畳と窓だけ。以前は座卓と座布団 4 枚を置いていた）
   if ((ctx.room.floorOffset ?? 0) > 0 && (R.maxX - R.minX) * (R.maxZ - R.minZ) <= 7.6) return;
   // 4.5 帖に満たない和室（3 帖・4 帖）にも置かない: 座卓と座布団で畳が隠れ、収納・仏間の戸の前がふさがる（第 4 部 種類 10）
   if (!off('SMALL_WASHITSU') && (ctx.room.area ?? 0) > 0 && ctx.room.area < 7.0) return;
@@ -3562,7 +3562,7 @@ function layoutToilet(ctx: RoomCtx) {
 }
 
 function layoutEntrance(ctx: RoomCtx, f0?: Floor) {
-  // シューズクローク・土間収納のある家は、玄関に下足入れを置かない（靴はそちらにしまう。御社のご提案: 大崎様邸の玄関は何も置かない）
+  // シューズクローク・土間収納のある家は、玄関に下足入れを置かない（靴はそちらにしまう。御社のご提案: 事例02の玄関は何も置かない）
   if (f0?.rooms.some((r) => r.id !== ctx.room.id && /シューズ|ｼｭｰｽﾞ|SIC|SCL|S\.?C\.?L|土間収納|下足/i.test(r.name.normalize('NFKC')))) return;
   const order = (['n', 's', 'e', 'w'] as Side[]).sort((a, b) => ctx.blocked[a].length - ctx.blocked[b].length);
   // 背に壁のある辺だけに置く（玄関とホールの境は壁が無く、下足入れが通り道のまん中に浮いて、上がり口と玄関戸をふさいでいた）

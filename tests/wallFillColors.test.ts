@@ -38,7 +38,7 @@ describe('壁の塗りの色の見分け（部屋の塗りを壁にしない）'
     expect(Math.round(fillWidth(rect(0, 0, 2275, 2275)))).toBe(1138);
   });
 
-  it('奥行 455mm の収納を塗った色は、頂点がすべて壁の上にあっても壁の色にしない（田中様邸）', () => {
+  it('奥行 455mm の収納を塗った色は、頂点がすべて壁の上にあっても壁の色にしない（事例03）', () => {
     const colors = wallFillColors([...wallFills, ...closetFills, { poly: rect(0, 455, 2275, 2730), color: PINK }], walls);
     expect(colors.has(GRAY)).toBe(true);
     expect(colors.has(PINK)).toBe(false);

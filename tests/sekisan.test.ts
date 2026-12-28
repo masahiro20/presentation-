@@ -115,8 +115,8 @@ describe('積算ブックの読み取り', () => {
     expect(wb.sheets['見積もり書 (2)'].AK43).toBe(2060580);
   });
   it('「面」の数量と「見積もり書」の工事種別を拾う', () => {
-    const sk = readSekisanWorkbook(readXlsxBuffer(xlsx), '/x/yoshida.xlsx');
-    expect(sk.file).toBe('yoshida.xlsx');
+    const sk = readSekisanWorkbook(readXlsxBuffer(xlsx), '/x/planCase.xlsx');
+    expect(sk.file).toBe('planCase.xlsx');
     expect(sk.customer).toBe('山田 太郎様');
     expect(sk.submitted).toBe('2026-11-06');
     expect(excelDate(serial(2026, 10, 3))).toBe('2026-10-03');

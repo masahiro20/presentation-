@@ -31,7 +31,7 @@ describe('部屋のつながり（壁の無い境界）', () => {
     ({ name: 't', northAngleDeg: 0, floors: [{ level: 1, elevation: 0, height: 2900, ceilingHeight: 2400, walls, openings: [], rooms, stairs: [], outline: [] } as unknown as Floor] }) as unknown as BuildingModel;
   const linked = (m: BuildingModel) => (roomGraph(m).edges.get('1:st') ?? []).some((e) => e.to === '1:en');
 
-  // 階段の昇り口（0〜1,060）と玄関ホール（940〜）: 手すり・框の細い線で区切られ、輪郭が線の幅 12cm だけ重なっている（市岡様邸 1 階）
+  // 階段の昇り口（0〜1,060）と玄関ホール（940〜）: 手すり・框の細い線で区切られ、輪郭が線の幅 12cm だけ重なっている（事例04 1 階）
   const stairs = room('st', '階段', 'stairs', rect(0, 6640, 1060, 8560));
   const entrance = room('en', '玄関', 'entrance', rect(940, 4740, 3800, 8560));
 
@@ -47,7 +47,7 @@ describe('部屋のつながり（壁の無い境界）', () => {
   });
 
   it('幅の広い建具なしの開口が 2 つの部屋にまたがるとき、両方と結ぶ（真ん中の部屋を通り抜ける経路にしない）', () => {
-    // 玄関（右）に、階段の昇り口（左上）とホール（左下）が並んで面している。間は壁 1 本で、全体が建具なしの開口（舟橋様邸 1 階）
+    // 玄関（右）に、階段の昇り口（左上）とホール（左下）が並んで面している。間は壁 1 本で、全体が建具なしの開口（事例08 1 階）
     const ent = room('en', '玄関', 'entrance', rect(5124, 0, 6944, 2730));
     const st = room('st', '階段', 'stairs', rect(3304, 0, 5124, 1820));
     const hall = room('h', 'ホール', 'hall', rect(3304, 1820, 5124, 2730));

@@ -48,7 +48,7 @@ describe('メモの言葉から部位と受け取り方を読む', () => {
   });
 
   it('場所の言葉が 2 つある文は、文の終わりの言葉が主役', () => {
-    // 御社の図面のメモ（吉田様邸の次の版）
+    // 御社の図面のメモ（事例01の次の版）
     expect(intentOfNote('お庭を囲むようにつながる緩やかなL字のLDKです', 1)!.part).toBe('living');
     expect(intentOfNote('お庭を眺め、LDKにいる家族の気配も感じながら自分時間を楽しめるトレーニングガレージ', 1)!.part).toBe('exterior');
     expect(intentOfNote('奥行きのある広々玄関', 1)!.part).toBe('entrance');

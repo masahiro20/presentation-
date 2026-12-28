@@ -38,7 +38,7 @@ describe('タイル目地と階段の見分け', () => {
     expect(c[0].walk).toBe('columns');
   });
 
-  it('幅の広い直階段: 中央の歩行線で分かれた段の線は 1 本にまとめ、歩行線は中央（池本様邸）', () => {
+  it('幅の広い直階段: 中央の歩行線で分かれた段の線は 1 本にまとめ、歩行線は中央（事例05）', () => {
     const halves = Array.from({ length: 6 }, (_, i) => [seg(9330 + 240 * i, 6370, 9330 + 240 * i, 7280), seg(9330 + 240 * i, 7280, 9330 + 240 * i, 8190)]).flat();
     const c = detectStairs([...halves, seg(9200, 7280, 10700, 7280)], within);
     expect(c).toHaveLength(1);
@@ -47,7 +47,7 @@ describe('タイル目地と階段の見分け', () => {
     expect(Math.round(c[0].treadLen ?? 0)).toBe(1820);
   });
 
-  it('玄関のタイルが階段の隣にあっても、階段の範囲は段の列だけ（舟橋様邸 1 階）', () => {
+  it('玄関のタイルが階段の隣にあっても、階段の範囲は段の列だけ（事例08 1 階）', () => {
     const c = detectStairs([...tileH, ...tileV, ...right, ...left, ...axis], within);
     expect(c).toHaveLength(1);
     expect(c[0].minX).toBe(3493);
@@ -67,7 +67,7 @@ describe('タイル目地と階段の見分け', () => {
     expect(c[0].mixed).toBe(true);
   });
 
-  it('手すり 1 本を挟んで並ぶ 2 つの折り返し階段は、別々の階段（有元様邸 2 階）', () => {
+  it('手すり 1 本を挟んで並ぶ 2 つの折り返し階段は、別々の階段（事例06 2 階）', () => {
     // 縦の段（228 間隔）。上の階段は 2 列（y -1767..-962 と -858..-52）、下の階段も 2 列（52..858 と 962..1768）
     const col = (x0: number, n: number, y0: number, y1: number) => Array.from({ length: n }, (_, i) => seg(x0 + 228 * i, y0, x0 + 228 * i, y1));
     const upper = [...col(5185, 7, 3233, 4038), ...col(5185, 7, 4142, 4948)];

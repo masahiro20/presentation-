@@ -14,7 +14,7 @@ const room = (id: string, name: string, type: Room['type'], poly: { x: number; y
   return { id, name, type, polygon: poly, area: ((Math.max(...xs) - Math.min(...xs)) * (Math.max(...ys) - Math.min(...ys))) / 1e6, labelPos: poly[0], labeledTatami: labeled, ...extra };
 };
 
-describe('帖数との照合（池本様邸のＬＤＫ）', () => {
+describe('帖数との照合（事例05のＬＤＫ）', () => {
   // リビング側 ＬＤＫ（24.7 帖と書いてある）5.0×4.96 ＝ 24.8㎡ ＝ 15.3 帖、キッチン側 3.19×6.37 ＝ 20.3㎡ ＝ 12.5 帖に pantry①（2.6 帖）の名前
   const ldk = room('a', 'ＬＤＫ', 'ldk', rect(8190, 8190, 13200, 13150), 24.7);
   const kitchen = room('b', 'pantry①', 'storage', rect(5000, 8190, 8190, 14560), 2.6);

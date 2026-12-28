@@ -29,7 +29,7 @@ function house() {
 }
 
 describe('玄関ドアを 1 つに絞る', () => {
-  it('玄関に入る戸だけが玄関ドア。ガレージ・LDK の戸は勝手口、塀の戸は開口になる（酒井様邸: 玄関ドアが 3 か所）', () => {
+  it('玄関に入る戸だけが玄関ドア。ガレージ・LDK の戸は勝手口、塀の戸は開口になる（事例16: 玄関ドアが 3 か所）', () => {
     const f = house();
     const res = chooseEntrance(f);
     const by = Object.fromEntries(f.openings.map((o) => [o.id, o]));

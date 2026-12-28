@@ -2,8 +2,8 @@
 // 印（通り口の印）を使い、開口を白抜きで描く図面では、印の無い白抜きの開口は人が通る建具ではない。
 //  - 中に建具の線が 1〜2 本（FIX の芯の線・引違い）→ 室内窓
 //  - 中に線が無い → 建具なしの開口
-// 池本様邸 1 階の LDK と猫部屋の間のガラス・戸の両脇の FIX、2 階のホールと仕事部屋の間の引違いの窓、
-// 大崎様邸のホールと畳コーナーの間が「引戸」に、林様邸の玄関と LDK の間（式台の所）も「引戸」になっていた
+// 事例05 1 階の LDK と猫部屋の間のガラス・戸の両脇の FIX、2 階のホールと仕事部屋の間の引違いの窓、
+// 事例02のホールと畳コーナーの間が「引戸」に、事例36の玄関と LDK の間（式台の所）も「引戸」になっていた
 import { describe, expect, it } from 'vitest';
 import { buildFloor, detectPlans, type MmText, type PageMm } from '../src/parser/assemble';
 import { detectWalls, type Seg } from '../src/parser/walls';

@@ -163,7 +163,7 @@ export function pageToMm(p: PageVectors, k: number): PageMm {
     segs,
     // 折れ線から円弧（開き戸の軌跡）を復元して足す。
     // 以前は「ベジェ曲線が 8 本未満の図面だけ」だったが、ARCHITREND の提案図は戸の円弧を折れ線で、植栽・車・家具の記号をベジェで描く。
-    // 植栽や車のある図面（14 件中 7 件）では戸の記号が 1 つも読めず、開き戸が窓・開口になっていた（吉田様邸 1st-2 の玄関ドア・田中様邸・酒井様邸・市岡様邸・伊藤様邸・有元様邸）
+    // 植栽や車のある図面（14 件中 7 件）では戸の記号が 1 つも読めず、開き戸が窓・開口になっていた（事例01 1st-2 の玄関ドア・事例03・事例16・事例04・事例07・事例06）
     arcs: [...curves, ...polylineArcs(segs.filter((s) => s.source !== 'fill')), ...sketchDoorArcs(segs.filter((s) => s.source !== 'fill'))],
     texts: p.texts.map((t) => ({ str: fixLongVowel(t.str), x: t.cx * k, y: t.cy * k, size: t.size * k, angle: t.angle })),
     fills: p.fills.map((f) => ({ polygon: f.polygon.map(sc), color: f.color.toLowerCase() })),
@@ -259,7 +259,7 @@ interface WWall {
   joinedB: boolean;
   /**
    * 弱い壁: 壁片は柱の塗り（壁厚の正方形）だけで、残りは帯の中の線だけを根拠にした「窓」（確信度 0.7）が 2m 超。
-   * 窓と窓の間の柱と直交する壁の柱が一直線に並び、その間にベッドの縁が入ると生まれる（吉田様邸 2 階の洋室 5.3 帖が 2 つに割れた）。
+   * 窓と窓の間の柱と直交する壁の柱が一直線に並び、その間にベッドの縁が入ると生まれる（事例01 2 階の洋室 5.3 帖が 2 つに割れた）。
    * 室名の無い断片を作っているだけなら部屋に戻す（収納の前の引戸のように部屋を分けているなら残す）
    */
   weak?: boolean;
@@ -449,7 +449,7 @@ function clusterPlans(walls: WWall[], ext?: BBox, mergeGap = 600, minPart = 2500
   });
   const lenOf = (ws: WWall[]) => ws.reduce((s, w) => s + Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y), 0);
   // 図面枠とつながってしまった図を切り離す: 実施図（平面詳細図）では、通り芯・寸法の線の対が「壁」として枠から建物まで伸び、
-  // 建物ごと 1 つの塊になって下の「図面枠」の判定で捨てられていた（岡﨑様邸 2 階: 枠 3 本＋橋渡し 2 本＋建物 26 本）。
+  // 建物ごと 1 つの塊になって下の「図面枠」の判定で捨てられていた（事例38 2 階: 枠 3 本＋橋渡し 2 本＋建物 26 本）。
   // ページ全体に広がる塊のうち、枠の線（紙の縁に沿う長い線）と、枠に触れている線（橋渡し。5 本まで）を外し、残りをつながりで分け直す。
   // 建物の外壁が紙の縁に来る図面（枠なし）では、外壁に触れる間仕切りが 6 本以上あるので、ここには入らない
   if (ext) {
@@ -607,7 +607,7 @@ export function splitStackedPlans(groups: WWall[][], texts: MmText[], ext: BBox)
  * スキャン図面: どの壁にもつながらない短い壁（つながった塊の合計が 3m 未満）は、壁ではない太い線として捨てる。
  * 画像から太い線を壁として拾うので、図面の枠・面積表の罫線・太い文字・寸法の印・樹木の塊も「短い壁」になる。
  * 窓で途切れた壁は、同じ軸上の壁片と開口をつないだ 1 本の壁になっているので消えない。
- * （寺川様邸: 図面の下の面積表・表題欄から 0.4〜1.1 帖の「部屋」が 4 つできていた）
+ * （事例10: 図面の下の面積表・表題欄から 0.4〜1.1 帖の「部屋」が 4 つできていた）
  */
 export function dropScanDebris<T extends Pick<WWall, 'a' | 'b' | 'd'>>(walls: T[], minTotal = 3000, nearTol = 60): T[] {
   const parent = walls.map((_, i) => i);
@@ -793,7 +793,7 @@ export function cleanRoomName(raw: string): string | null {
   const n = normalizeText(s0);
   if (isProductNote(raw, n) || isFittingNote(n) || nameHead(s0) === 'note') return null;
   // 説明文: 長い、または助詞・動詞の語尾を含む
-  // （「階段下１ｍくらいの収納」のような引き出し線の注記が室名になり、洋室が 2 つに割れていた: 田中様）
+  // （「階段下１ｍくらいの収納」のような引き出し線の注記が室名になり、洋室が 2 つに割れていた: 事例03）
   const sentence = /(から|まで|ため|する|して|できる|ように|ません|ます|です|だけ|の空|を|が見|に使|予定|検討|想定|可能|くらい|ぐらい|ほどの|程度|あたり|^ここ|^この|近くに|つなが|飾る|欲しい|ほしい|希望|として|活用|^上は|^下は)/.test(n) || chanSentence(n);
   // カタカナだけの収納の名は、13 字でも室名（ウォークスルークローゼット）。切り替え: globalThis.__NO_LONG_KANA_NAME
   const kana = n.length <= 16 && /^[ァ-ヶー・]+(クローゼット|クローク|ルーム|スペース|コーナー)$/.test(n) && !(globalThis as { __NO_LONG_KANA_NAME?: boolean }).__NO_LONG_KANA_NAME;
@@ -957,7 +957,7 @@ export function voidRectangles(plan: { traced?: boolean; segs: Seg[]; texts: MmT
       out.push(bb);
     }
   }
-  // × 印の無い吹抜（堀様邸の 2 階: 白い長方形に「吹抜」の文字だけで、ホールとの境は手すりの細い線）:
+  // × 印の無い吹抜（事例37の 2 階: 白い長方形に「吹抜」の文字だけで、ホールとの境は手すりの細い線）:
   // 文字の上下左右で最も近い細い線（手すり・腰壁）または壁を 4 辺とする長方形。4 辺とも 8 割以上が線で囲まれ、中にほかの室名が無いもの。
   // 1 階の「上部吹抜」（破線の範囲）は対象外（2 階以上の「吹抜」だけ）
   if (level == null || level >= 2) {
@@ -1596,7 +1596,7 @@ export function readAreaTable(pages: PageMm[]): Record<number, number> & { build
       // 表の足し算が合わず、ほかの階の値まで使えなくなる。「B1」だけ（面積計算の領域の記号）は階の名前ではないので読まない
       const mb = (globalThis as { __NO_BASEMENT_AREA_ROW?: boolean }).__NO_BASEMENT_AREA_ROW ? null : /^地下([1-3])階$|^B([1-3])(?:階|F|FL)$/i.exec(s) ?? (/^地階$/.test(s) ? ['', '1'] : null);
       // 建築面積・延床面積も拾う（上下階の重ね位置の検算に使う）
-      // 施工床面積（ポーチ・吹抜などを足した、見積の坪数のもと）も拾う（大崎様邸のセカンドプラン: 延床 117.58・施工床面積 128.58・建築面積 91.91）
+      // 施工床面積（ポーチ・吹抜などを足した、見積の坪数のもと）も拾う（事例02のセカンドプラン: 延床 117.58・施工床面積 128.58・建築面積 91.91）
       const key: number | 'build' | 'total' | 'const' | null = m ? +m[1] : mb ? 1 - Number(mb[1] ?? mb[2]) : /^建築面積$/.test(s) ? 'build' : /^延床面積$|^延べ床面積$/.test(s) ? 'total' : /^施工(床)?面積$/.test(s) ? 'const' : null;
       if (key == null) continue;
       const cands = followingOnLine(t, p.texts, 20)
@@ -1668,7 +1668,7 @@ function collinearGaps(walls: WWall[], maxGap: number, axisTol = 30): { a: Vec2;
 /**
  * オーバースライダー（ガレージのドア）のレールを壁から外す。
  * レールは車の出入口の両端・中央から車庫の中へ直角に伸びる細い二重線で、帯の中の平行線なので「全長が窓の壁」として読まれる。
- * そのままだと車庫の中を仕切り、出入口の前を塞ぐ壁にもなって、車庫が部屋として閉じない（吉田様邸 1st-2: 車庫 27 帖が消えていた）。
+ * そのままだと車庫の中を仕切り、出入口の前を塞ぐ壁にもなって、車庫が部屋として閉じない（事例01 1st-2: 車庫 27 帖が消えていた）。
  * 条件: 2.4m 以上の切れ目（出入口）に直交し、「窓」が出入口の線から 450mm 以内で始まって 1.5m 以上伸び、その先で壁が終わっている
  * （先に壁の実体が続くものは、窓のある本物の側壁）。戻り値は外したレールの数
  */
@@ -1690,7 +1690,7 @@ export function cutGarageRails(walls: WWall[], nearGarage: (a: Vec2, b: Vec2) =>
       const T1 = Math.max(ta, tb);
       const rail = w.openings.find((op) => {
         if (op.kind !== 'window' || op.t1 - op.t0 < 1500) return false;
-        // 壁のほとんど（7 割以上）がレール。窓のほかに壁の実体が長く続くものは、ふつうの壁（池本様邸の LDK の壁）
+        // 壁のほとんど（7 割以上）がレール。窓のほかに壁の実体が長く続くものは、ふつうの壁（事例05の LDK の壁）
         if (op.t1 - op.t0 < (T1 - T0) * 0.7) return false;
         const lowNear = Math.abs(op.t0 - tLine) <= Math.abs(op.t1 - tLine);
         // 出入口の線から車庫の中へ一方向に伸びる: 付け根は線の手前 150mm〜奥 450mm（線をまたいで両側に伸びる窓・引戸は違う）
@@ -1914,13 +1914,13 @@ function uniqueSegs(segs: Seg[]): Seg[] {
 /**
  * 曲線の壁（R 壁）: 壁色の塗りのうち、細長い帯（両端の短辺 ≈ 壁厚、長辺は多くの短い辺で曲がる）を、
  * 中心線に沿った短い壁の連なりにする。直線の帯は線の検出で拾えているので、曲がっているもの（向きの変化の合計 12° 以上）だけ。
- * 林様邸の階段ヌックの R 壁・2 階の吹抜の曲面壁のような、ARCHITREND の塗りの R 壁に対応する
+ * 事例36の階段ヌックの R 壁・2 階の吹抜の曲面壁のような、ARCHITREND の塗りの R 壁に対応する
  */
 /**
  * 帯状の塗り（R 壁）を、両端の「蓋」で区切った 2 本の縁（片方は逆順にして同じ向き）に分ける。
  *  1. 鋭く曲がる頂点（50° 以上）を近いもの同士でまとめ、ちょうど 2 か所（両端の蓋）に分かれれば、その間の 2 本が縁
- *     （蓋の脇に小さな段差や、まっすぐな壁への継ぎ足しがあっても分けられる。堀様邸の玄関の R 壁）
- *  2. だめなら、いちばん長い 2 辺を蓋とみなす（蓋以外の辺がすべて短い、平坦化した曲線の帯。林様邸）
+ *     （蓋の脇に小さな段差や、まっすぐな壁への継ぎ足しがあっても分けられる。事例37の玄関の R 壁）
+ *  2. だめなら、いちばん長い 2 辺を蓋とみなす（蓋以外の辺がすべて短い、平坦化した曲線の帯。事例36）
  */
 function bandChains(poly: Vec2[], E: number[]): [Vec2[], Vec2[]] | null {
   const n = poly.length;
@@ -2375,7 +2375,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
           // 結ぶ線は片方の壁の延長上（袖壁をそのまま伸ばした線）にあること
           if (L < 2400 || L > 7500) continue;
           // 伸ばすのは壁の端から外へ。壁の本体の上を戻っていく線は「延長」ではない
-          // （吉田様邸 1st-2: 袖壁の外の端から車庫の中へ 5m 戻る線が引かれ、車庫の南の帯が別の区画になっていた）
+          // （事例01 1st-2: 袖壁の外の端から車庫の中へ 5m 戻る線が引かれ、車庫の南の帯が別の区画になっていた）
           const outward = (w: WWall, end: Vec2, other: Vec2) => {
             const mid = { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 };
             return (other.x - end.x) * (end.x - mid.x) + (other.y - end.y) * (end.y - mid.y) > 0;
@@ -2532,7 +2532,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       // どれでもなければ戻さない（木の描かれた坪庭のような、印の無い窓に囲まれた区画を部屋に混ぜない）
       let unmarkedMergeOk: (u: number, v: number) => boolean = () => false;
       // 名前の無い断片 u を隣 v に戻すと、v が図面の帖数を 6% 以上超えて今より遠ざかるなら戻さない（v は u 抜きで帖数どおり）。
-      // 色塗りの境目で分かれた名前の無い通路が、帖数を見ずに隣の FC（2帖）に戻されて 4.6 帖になっていた（伊藤様邸 1 階）
+      // 色塗りの境目で分かれた名前の無い通路が、帖数を見ずに隣の FC（2帖）に戻されて 4.6 帖になっていた（事例07 1 階）
       let overTatami: (u: number, v: number) => boolean = () => false;
       {
         const cellM2 = (grid.res * grid.res) / 1e6;
@@ -2766,7 +2766,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       for (const i of found) labels[i] = nl;
       hallBeyondStep.add(nl);
       // 土間と、分けた床の間に読めている「壁」は框の線（細い 2 本線が、となりの壁の続きとして壁になったもの）。
-      // 残すと 3D で玄関の中に壁が立つ（伊藤様邸: 土間収納の壁の続きとして、框の上に 1.8m の壁）
+      // 残すと 3D で玄関の中に壁が立つ（事例07: 土間収納の壁の続きとして、框の上に 1.8m の壁）
       const at = (p: Vec2): number => {
         const i = cellAt(p);
         return i >= 0 ? labels[i] : 0;
@@ -3073,7 +3073,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       const area = parseAreaLabel(t.str);
       const tatami = area?.tatami ?? (area?.m2 ? area.m2 / 1.62 : undefined);
       if (tatami) a.areas.push({ tatami, x: t.x, y: t.y });
-      // 矢印だけ（↑↓）は階段の印とは限らない: バルコニーの水勾配の矢印で、室名の無いバルコニーが「階段」になっていた（市岡様邸 3 階）。
+      // 矢印だけ（↑↓）は階段の印とは限らない: バルコニーの水勾配の矢印で、室名の無いバルコニーが「階段」になっていた（事例04 3 階）。
       // UP・DN の文字だけを区画の名前の根拠にする（本物の階段は、段の線から読んだ範囲で後から「階段」になる）
       const st = /^[↑↓]$/.test(t.str.trim()) ? null : parseStairMark(t.str);
       if (st) a.stair = st;
@@ -3128,7 +3128,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   /**
    * 部屋にしない小さな区画。内法 0.4㎡ 未満は壁のすき間・線の重なりが多いので捨てるが、
    * 収納の名前（物入・収納・CL・SC）の入った区画は内法 0.15㎡ から部屋にする
-   * （半間の物入 910×455 は内法 0.26㎡ ほど。捨てると 3D で床に穴があき、戸の向こうが抜ける。田中様邸 1 階）
+   * （半間の物入 910×455 は内法 0.26㎡ ほど。捨てると 3D で床に穴があき、戸の向こうが抜ける。事例03 1 階）
    */
   const minStorageCells = (0.15 * 1e6) / (res * res);
   const tooSmall = (l: number): boolean => {
@@ -3324,7 +3324,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       // 複数の室名が1つの領域に入った場合（LDK＋パントリーなど）は主な部屋を代表にする
       let main = mainName(a.names, area)!;
       // 吹抜の区画に居室・ホールの名前は入らない。吹抜と居室の名前が一緒に入ったのは内壁が読めずにまとまった区画なので、
-      // 吹抜にしない（田添様邸の 2 階: 内壁が読めず 2 階全体が「吹抜・子供室①・ホール②・トイレ②・子供室②」になり、3D で 2 階の床が抜けていた）
+      // 吹抜にしない（事例11の 2 階: 内壁が読めず 2 階全体が「吹抜・子供室①・ホール②・トイレ②・子供室②」になり、3D で 2 階の床が抜けていた）
       if (main.type === 'void') {
         const rooms2 = a.names.filter((n) => !['void', 'stairs', 'balcony', 'porch'].includes(n.type));
         if (rooms2.length) main = mainName(rooms2)!;
@@ -3459,7 +3459,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       // 図面に書いてあるとおりの名前（「吹抜け」「吹き抜け」）を残す
       r.name = (own && r.name.split('・').find((n) => /^(吹抜け?|吹き抜け)$/.test(n))) || '吹抜';
       r.type = 'void';
-      // 文字が自分の中にあるなら、ほかの「吹抜」は別の吹抜（階段の上の小さな吹抜など。大崎様邸 2 階: 床面積に数えていた）。
+      // 文字が自分の中にあるなら、ほかの「吹抜」は別の吹抜（階段の上の小さな吹抜など。事例02 2 階: 床面積に数えていた）。
       // 文字が無いときだけ、×印に接する隣の区画に入った「吹抜」の文字を外す
       if (own) continue;
       for (const o of rooms) {
@@ -3557,7 +3557,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         warnings.push(`${level}階: 外側に壁の描かれていない区画（${c.r.area.toFixed(1)}㎡）を、外壁の凹み（家の外）として読みました。外すと面積表の ${expectedArea}㎡ に合います`);
       }
     }
-    // 2.5% 以上多ければ探す（吉田様邸: 斜めの外壁の外側の庭の隅 3.4 ㎡ を室内と読んで 1 階が 3.8% 多かった）
+    // 2.5% 以上多ければ探す（事例01: 斜めの外壁の外側の庭の隅 3.4 ㎡ を室内と読んで 1 階が 3.8% 多かった）
     if (err0 > 0.025) {
       const cand = rooms.map((r, idx) => ({ r, idx })).filter(({ r }) => r.name === '室' && r.area >= 1.5).slice(0, 12);
       let best: { set: number[]; err: number } | null = null;
@@ -3668,7 +3668,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   // 2 階以上で、室名が無く、一辺がまるごと屋外に開いている区画はバルコニー。
   // 手すりが細い線だけで描かれたバルコニーは壁で囲まれず、内外の判定用に塞いだ線（袖壁の端どうしを結ぶ線）で区切られる。
   // 部屋の外壁の読み落とし（窓 1 つ分の切れ目）と区別するため、開いた線が 1.5m 以上で、その辺の 6 割以上を占めるものだけ
-  // （市岡様邸 3 階: 室名が区画の外に書かれたバルコニーが、隣の洋室から推定して「WIC」になっていた）
+  // （事例04 3 階: 室名が区画の外に書かれたバルコニーが、隣の洋室から推定して「WIC」になっていた）
   // 1 階は、玄関まわりの読み落としと紛れるので、もう 1 つ条件を付ける: 幅 1.2m 以上のガラス戸・窓が、別々の 2 枚以上の壁からこの区画に向いている
   // （コの字の家の庭。面積表も上の階も無い図面では、開いた辺に外壁を足して「ホール 14.9㎡」にしていた）。切り替え: globalThis.__NO_OPEN_COURT
   const glassWalls = (l: number): number =>
@@ -3733,7 +3733,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   }
 
   // 室名の読めないスキャン図面: 部屋の塗りの色（木の色 = フローリング・緑 = 畳・灰 = 土間）と広さから、仮の用途を置く。
-  // 名前が 1 つも無いままだと、LDK の庭側の窓が腰窓になり、家具も置かれず、外観も内観も家に見えない（寺川様邸）
+  // 名前が 1 つも無いままだと、LDK の庭側の窓が腰窓になり、家具も置かれず、外観も内観も家に見えない（事例10）
   if (plan.scan && rooms.length && rooms.every((rm, i) => autoNamed.has(i) || rm.inferred || rm.type === 'hall') && !(globalThis as { __NO_SCAN_GUESS?: boolean }).__NO_SCAN_GUESS) {
     const cand = [...autoNamed].filter((i) => rooms[i].name === '室');
     const guess = guessScanRooms(cand.map((i) => ({ area: rooms[i].area, polygon: rooms[i].polygon, ...(plan.scanColor ? { paint: roomPaint(plan.scanColor, rooms[i].polygon) } : {}) })));
@@ -3895,7 +3895,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   }
 
   // ---- 小上がりの框（畳の部屋を囲む、壁の色ではない細い帯）----
-  // 大崎様邸 1 階の畳コーナー: LDK との間は木の色の幅 105mm の帯（框）で、ホールとの間は FIX のガラス。
+  // 事例02 1 階の畳コーナー: LDK との間は木の色の幅 105mm の帯（框）で、ホールとの間は FIX のガラス。
   // 帯の縁の 2 本線が「壁」に読めて、3D で LDK との間が天井までの壁になっていた。
   // 壁の色ではない帯は天井までの壁ではない。畳の部屋が、その帯で開いた部屋（LDK・ホール）と仕切られていて、ほかに戸が無ければ、
   // 帯をまたいで上がる小上がり（戸のある部屋なら、帯は腰壁かもしれないので触らない）
@@ -3977,7 +3977,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     // ---- 腰壁・手すり壁（壁の色ではない帯の上に読めた壁）----
     // 平面図は床から 1m ほどの高さで切った図で、切られた壁は壁の色（濃い灰）で塗る。それより低い腰壁・手すり壁は
     // 切られないので、木の色（笠木）や薄い灰の帯で描く。帯の縁の 2 本線が「壁」に読めると、3D で天井までの壁になる
-    // （大崎様邸 1 階: 造作デスクの背の腰壁が天井まで立ち、スタディコーナーが LDK から閉じた。2 階: 階段の手すり壁）。
+    // （事例02 1 階: 造作デスクの背の腰壁が天井まで立ち、スタディコーナーが LDK から閉じた。2 階: 階段の手すり壁）。
     // 吹抜に面する縁は、仕様の「吹抜の手すり」（鉄の手すり・腰壁・壁）で 3D が作るので触らない。
     if (!(globalThis as { __NO_LOW_BAND_WALL?: boolean }).__NO_LOW_BAND_WALL) {
       const OUT: RoomType[] = ['void', ...OUTDOOR_TYPES];
@@ -4006,7 +4006,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       }
       for (const c of lows) splitWallSpans(walls, c.wl, c.spans, 1100);
       // 帯の上にすっぽり乗った短い壁（60cm 未満）も低い壁: 曲がった手すり壁を刻んだ切れ端・帯の継ぎ目の線。
-      // 林様邸 2 階: 吹抜の曲がった手すり壁が、天井までの柱の列になっていた（切れ端は短くて、両側の部屋を確かめられない）
+      // 事例36 2 階: 吹抜の曲がった手すり壁が、天井までの柱の列になっていた（切れ端は短くて、両側の部屋を確かめられない）
       let shortLen = 0;
       let shortN = 0;
       for (const wl of walls) {
@@ -4019,7 +4019,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         const at = (t: number): Vec2 => (wl.g <= -1000 ? { x: wl.a.x + wl.u.x * t, y: wl.a.y + wl.u.y * t } : { x: wl.u.x * t + wl.n.x * wl.o, y: wl.u.y * t + wl.n.y * wl.o });
         if (!ts.every((t) => onBand(at(t)))) continue;
         // 壁の形がすっぽり帯の中にあること: 両端と、中央から厚みの方向へ少し寄せた点も帯の上。
-        // 本物の壁の角に帯の先端が重なっているだけの所は違う（有元様邸 3 階: パントリーの壁の角に、斜めのカウンターの帯の先が掛かる）
+        // 本物の壁の角に帯の先端が重なっているだけの所は違う（事例06 3 階: パントリーの壁の角に、斜めのカウンターの帯の先が掛かる）
         const mid = at((wl.t0 + wl.t1) / 2);
         const q = wl.d * 0.3;
         const inside = [at(wl.t0 + 8), at(wl.t1 - 8), { x: mid.x + wl.n.x * q, y: mid.y + wl.n.y * q }, { x: mid.x - wl.n.x * q, y: mid.y - wl.n.y * q }];
@@ -4277,7 +4277,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       // 開口ごとの内外: 壁全体は内壁扱いでも、この窓の片側だけが屋外（入隅・坪庭）なら外壁の窓として扱う
       let opOut: 1 | -1 | undefined = exterior ? outsideSign : undefined;
       // スキャン図面の開口は、窓か戸か分からないまま（'open'）来る。長い壁の一部だけが外に面している所（渡り廊下の中庭側など）の
-      // 開口が「建具なしの開口」になり、外壁に穴が開いていた（寺川様邸の渡り廊下の窓）→ 窓と同じく、開口ごとに内外を見る
+      // 開口が「建具なしの開口」になり、外壁に穴が開いていた（事例10の渡り廊下の窓）→ 窓と同じく、開口ごとに内外を見る
       if (!exterior && (op.kind === 'window' || (plan.scan && op.kind === 'open'))) {
         const offS = w.d / 2 + res * 3;
         const sp = sideState({ x: center.x + w.n.x * offS, y: center.y + w.n.y * offS });
@@ -4387,18 +4387,18 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         else kind = 'open';
         // 印を使う図面で、印が無く細い線だけが根拠の「引戸」は建具ではない（上がり框・手すり・通り抜けの境・棚の前の線・
         // タイルの目地）。区切りは残して建具なしの開口にする。室名の無い区画（造作の棚・土間の奥）との間でも同じ:
-        // 池本様邸 1 階の土間収納の中に 1.7m、パントリーの冷蔵庫置場の前に 1.3m、服部様邸のペット室の棚の前に 2.2m の「引戸」ができていた
+        // 事例05 1 階の土間収納の中に 1.7m、パントリーの冷蔵庫置場の前に 1.3m、事例09のペット室の棚の前に 2.2m の「引戸」ができていた
         if (kind === 'sliding' && (unmarkedSet.has(op) || band || (usesMarks && isBareGap(op) && !opMarked(w, op))) && inRoom && otherRoom) kind = 'open';
         // 実施図（平面詳細図）: 壁の途切れの中には床の見切り・敷居・額縁・下地の線が何本も通るので、
         // 帯の中の平行線だけが根拠（確信度 0.7 以下）で幅 1.1m 以上の途切れは引戸にしない（建具なしの開口にする。室内の引戸は 1 枚 650〜910 が大半）。
-        // 中田様邸の実施図 1 階で幅 1m を超える「引戸」が 24 か所できていた
+        // 事例15の実施図 1 階で幅 1m を超える「引戸」が 24 か所できていた
         if (kind === 'sliding' && plan.detail && op.kind === 'window' && op.confidence <= 0.7 && width >= 1100 && !(globalThis as { __NO_DETAIL_SLIDE?: boolean }).__NO_DETAIL_SLIDE) kind = 'open';
         // 室内窓・建具なしの開口（印を使い、開口を白抜きで描く図面）: 通り口の印が無い白抜きの開口は、人が通る建具ではない。
         //  - 中に建具の線が 1〜2 本（FIX の芯の線・引違いの 2 本）→ 室内窓（ガラス）
         //  - 中に線が無い（白抜きだけ）→ 建具なしの開口（玄関と LDK の間の式台の所など）
         //  - 線が 3 本以上（格子の入った造作の建具）や、収納・水まわりの前（折れ戸: 印が段の塗りに隠れることがある）は戸のまま
         //  - 塗りの壁に開けた開口だけ（塗りの無い白い壁の横の額縁の線などは対象外）
-        // 池本様邸 1 階の LDK と猫部屋の間のガラス 1.7m・戸の両脇の FIX、2 階のホールと仕事部屋の間の引違いの窓が「引戸」になっていた
+        // 事例05 1 階の LDK と猫部屋の間のガラス 1.7m・戸の両脇の FIX、2 階のホールと仕事部屋の間の引違いの窓が「引戸」になっていた
         if (kind === 'sliding' && !noteOpen && noteKind == null && usesMarks && plan.maskDrawn && op.confidence > 0.7 && op.inner != null && op.filledEnd && !opMarked(w, op) && !hasCrossTick(plan.segs, w.a, w.u, t0, t1) && inRoom && otherRoom && !(globalThis as { __NO_INTERIOR_WINDOWS?: boolean }).__NO_INTERIOR_WINDOWS) {
           const glazable = (t: RoomType) => INTERIOR_WINDOW_SIDES.includes(t);
           if (glazable(inRoom.type) && glazable(otherRoom.type)) {
@@ -4616,7 +4616,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     if (tr) for (const c of stairCands) tr.push(`${level}F detect ${Math.round(c.minX)},${Math.round(c.minY)}-${Math.round(c.maxX)},${Math.round(c.maxY)} n=${c.treadCount} ${c.treadOrient} flights=${c.flights} walk=${c.walk ?? '-'}`);
   }
   // 1 つの文字が「階段」と認めるのは、いちばん近い候補 1 つだけ。本物の階段のそばの床の目地（フローリング・デッキ・タイル）が、
-  // 隣の階段の UP の文字で階段になっていた（堀様邸 FUKUI 1 階: LDK のフローリングの線）
+  // 隣の階段の UP の文字で階段になっていた（事例37 1 階: LDK のフローリングの線）
   const supported = new Set<(typeof stairCands)[number]>();
   for (const t of stairMarks) {
     const near = stairCands
@@ -4690,7 +4690,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     }
     // 回り段の升（コの字の 3 方回りで、脇の列が 2 段ほどしか無い形）: 1 列だけの候補（奥の列）の両端の先に、壁まで 550〜1,250 の升があり、
     // どちらかの升に斜めの線（回り段の線）があれば、両端の升まで階段。升の先へ続く脇の列（段の線 1〜3 本）のぶん、昇り口の側へも広げる。
-    // 脇の列は線が少なくて列にならず、奥の列だけが直階段と読まれていた（林様邸: 2 間 × 0.75 間に、左 2 段 → 回り段 → 奥 8 段 → 回り段 → 右 2 段）
+    // 脇の列は線が少なくて列にならず、奥の列だけが直階段と読まれていた（事例36: 2 間 × 0.75 間に、左 2 段 → 回り段 → 奥 8 段 → 回り段 → 右 2 段）
     const alongX = c.treadOrient === 'v';
     const sLo: Sd = alongX ? 'w' : 'n';
     const sHi: Sd = alongX ? 'e' : 's';
@@ -4807,7 +4807,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     }
     // 切断線の先の列: コの字に回る階段の 3 列目は、切断線より上なので段の線が 1〜2 本しか描かれず候補に入らない。
     // 範囲の横に、段の線（その辺に直交する線）が 2 本以上、1.2m 以内の壁まで続いていれば、そこまでが階段
-    // （吉田様邸 1st 1 階: 2,730×1,820 の階段が 1,820 角と読まれ、右の 910 が LDK の床になっていた）
+    // （事例01 1st 1 階: 2,730×1,820 の階段が 1,820 角と読まれ、右の 910 が LDK の床になっていた）
     // 段の線の太さ（候補の範囲の中の、段の長さの実線の中央値）。帯の線がこれよりはっきり細ければ、段の線ではなく床の目地
     // （階段の隣のホール・洗面の床の目地が階段の幅を横切っていて、ホールまで階段に入れていた。提案図: 1 間角の回り階段の 2 階が 1.5 間に）
     const treadWeight = ((): number => {
@@ -4986,7 +4986,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       }
     }
     // 回り階段の回る部分（段の線が等間隔でない）は候補に入らない。階段・吹抜（下階の階段の上）と読めた小さな区画に
-    // 候補が 4 割以上重なっていれば、その区画いっぱいまでを階段にする（舟橋様邸 2 階: 上 910mm の回り段が欠けていた）
+    // 候補が 4 割以上重なっていれば、その区画いっぱいまでを階段にする（事例08 2 階: 上 910mm の回り段が欠けていた）
     for (const rm of rooms) {
       if (rm.type !== 'stairs' && !(rm.type === 'void' && level > 1)) continue;
       if (rm.area > 5.5) continue;
@@ -4996,10 +4996,10 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       if (ix <= 0 || iy <= 0 || (ix * iy) / Math.max(1, (bx.maxX - bx.minX) * (bx.maxY - bx.minY)) < 0.4) continue;
       const half = 60;
       // 折り返し階段の UP・DN の文字は、昇り口・降り口の手前（階段の外）に書かれる。文字のある帯は階段の前の踊り場・ホールなので、
-      // そちらへは広げない（大崎様邸 2 階: 降り口の前の踊り場 910 mm が階段の区画に入り、階段が 3,640 に伸びて降り口が外壁側になっていた）。
+      // そちらへは広げない（事例02 2 階: 降り口の前の踊り場 910 mm が階段の区画に入り、階段が 3,640 に伸びて降り口が外壁側になっていた）。
       // 文字が階段の真正面（階段の幅の中）にあり、その帯の中を通る線（回り段の線）が無いときだけ。
       // 直階段も同じ: 上がり切った先の踊り場（その階の床）は階段ではない。含めて読むと、上下階の範囲合わせで下の階の階段まで
-      // 踊り場の奥行ぶん伸び、突き当たりの壁の向こうへ出る（市岡様邸 4 階の塔屋: 屋上へ出る戸の前の踊り場 0.9m を含めていて、
+      // 踊り場の奥行ぶん伸び、突き当たりの壁の向こうへ出る（事例04 4 階の塔屋: 屋上へ出る戸の前の踊り場 0.9m を含めていて、
       // 2〜3 階の階段が突き当たりの壁を越えて棚・クローゼットの中まで、1 階は車庫の中まで伸びていた）
       const markIn = (x0: number, y0: number, x1: number, y1: number) => {
         if (c.flights < 2 && (globalThis as { __NO_STRAIGHT_LANDING?: boolean }).__NO_STRAIGHT_LANDING) return false;
@@ -5056,7 +5056,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       plan.texts
         .filter((t) => parseStairMark(t.str) === dir)
         .map((t) => ({ t, d: stairMarkDist(r, t) }))
-        // かね折れ階段の文字は角の斜め先に来る（林様邸: 横 508・縦 770）ので、縦・横の離れで見る
+        // かね折れ階段の文字は角の斜め先に来る（事例36: 横 508・縦 770）ので、縦・横の離れで見る
         .filter((q) => stairMarkReach(r, q.t) <= STAIR_MARK_RANGE)
         .sort((a, b) => a.d - b.d)[0]?.t ?? null;
     const upMark = nearMark('up');
@@ -5111,10 +5111,10 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     let turn: Stair['turn'] | undefined;
     void sides;
     // かね折れ階段: UP の文字が段の並びの「横」にあって端に寄り、その端の側（段の並ぶ向き）が壁。
-    // 最初の 2〜3 段が直角に付き、角で曲がって長い列を昇る（林様邸 1 階: 西の端から北へ上がり、東へ曲がる）
+    // 最初の 2〜3 段が直角に付き、角で曲がって長い列を昇る（事例36 1 階: 西の端から北へ上がり、東へ曲がる）
     const rawSide = goesUp ? upSide : dnSide;
     (globalThis as { __stairTrace?: string[] }).__stairTrace?.push(`${level}F cand ${Math.round(c.minX)},${Math.round(c.minY)}-${Math.round(c.maxX)},${Math.round(c.maxY)} r ${Math.round(r.minX)},${Math.round(r.minY)}-${Math.round(r.maxX)},${Math.round(r.maxY)} orient=${c.treadOrient} flights=${c.flights} mixed=${!!c.mixed} up=${upMark ? `${Math.round(upMark.x)},${Math.round(upMark.y)}` : '-'} dn=${dnMark ? `${Math.round(dnMark.x)},${Math.round(dnMark.y)}` : '-'} goesUp=${goesUp} rawSide=${rawSide} markSide=${markSide} wall(raw)=${rawSide ? sideWallRatio(rawSide).toFixed(2) : '-'} entry=${entry}`);
-    // （文字が範囲の内側にあるとき＝範囲を階段室いっぱいに広げたときは、一番近い辺が側面になるだけなので見ない: 舟橋様 2 階・市岡様 4 階）
+    // （文字が範囲の内側にあるとき＝範囲を階段室いっぱいに広げたときは、一番近い辺が側面になるだけなので見ない: 事例08 2 階・事例04 4 階）
     // このあと隣の列まで範囲が広がった（隣にも段の線がある）なら、端の升は折り返しの回り段の、手前の半分。列だけの読みに戻して、上の階の図の折り返しに合わせる
     if (endC && laneOfR() - endLane > 300) {
       endC = null;
@@ -5148,7 +5148,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       }
     }
     // 階段の「奥」（踊り場・回り段。段の線が等間隔でないので候補に入らない）: 昇り口の反対側で、
-    // 300〜1,200mm 先に壁があればそこまでを階段にする（舟橋様邸 1 階: 奥の 857mm が欠けていた）
+    // 300〜1,200mm 先に壁があればそこまでを階段にする（事例08 1 階: 奥の 857mm が欠けていた）
     // 木の色の塗りで範囲が決まった階段は、塗りの縁が階段の縁（その先の壁までは別の部屋・階段下の収納）
     if (kindOut === 'u' && !c.mixed && onAxis(entry) && !fillRanged) {
       const far: Sd = entry === 'n' ? 's' : entry === 's' ? 'n' : entry === 'e' ? 'w' : 'e';
@@ -5169,8 +5169,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     }
     // コの字階段（3 方回り）: 奥の辺に沿う列の両端に、角の升（踊り場か回り段）が 1 つずつ残る形。
     // 以前は「折り返し（幅を 2 等分した 2 列＋中央の腰壁）」と読み、1.5 間幅の階段が幅 1,365 の段 2 列（踏面 150 台）になっていた。
-    // 図面は、幅 910 の列が 左 → 角 → 奥 → 角 → 右 と 3 方の壁沿いに回る（吉田様邸）。
-    // 奥行が列の幅しか無い形（壁沿いの長い列の両端の角で、直角に出入りする: 堀様邸）は、UP／DN の文字が奥の辺の反対側にあるときだけ
+    // 図面は、幅 910 の列が 左 → 角 → 奥 → 角 → 右 と 3 方の壁沿いに回る（事例01）。
+    // 奥行が列の幅しか無い形（壁沿いの長い列の両端の角で、直角に出入りする: 事例37）は、UP／DN の文字が奥の辺の反対側にあるときだけ
     let midRun: number | undefined;
     let cornerSteps: Stair['cornerSteps'] = endC?.steps;
     let wideSteps: number | undefined;
@@ -5325,7 +5325,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     }
   }
   // 階段の中の壁（折り返しの中壁・手すり壁）にある「引戸・開口」は建具ではない。
-  // 手すり壁は細い二重線で描かれ、全長が引戸として読まれて階段と吹抜を戸でつないでいた（舟橋様邸 2 階の S2625）
+  // 手すり壁は細い二重線で描かれ、全長が引戸として読まれて階段と吹抜を戸でつないでいた（事例08 2 階の S2625）
   for (let i = openings.length - 1; i >= 0; i--) {
     const o = openings[i];
     // 開き戸（円弧の記号がある）は根拠が強いので残す
@@ -5352,7 +5352,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   }
 
   // 室名の無い区画（「室」のまま残ったもの）で、戸・引戸・開口で 3 つ以上の部屋とつながるものは通路（ホール）。
-  // 洗面の通路のように室名の書かれていない廊下は、隣の部屋の種類だけでは決められない（伊藤様邸 1 階: トイレ・FC・脱衣室・物入の戸が集まる所）
+  // 洗面の通路のように室名の書かれていない廊下は、隣の部屋の種類だけでは決められない（事例07 1 階: トイレ・FC・脱衣室・物入の戸が集まる所）
   {
     const linked = new Map<Room, Set<Room>>();
     for (const o of openings) {
@@ -5384,7 +5384,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   // ---- LDK・ホール・パントリーと一続きに読めた階段を、「階段」という別の区画に分ける ----
   // リビング階段・ホールから上がる階段は昇り口に壁も戸も無く、壁で囲まれた範囲としては隣の部屋と一続きになる。
   // そのままだと「ＬＤＫ・階段 26.6 帖（図面は 22.8 帖）」のように帖数が合わず、床の拾いにも階段の分が入る
-  // 階段の範囲は上の階の図と突き合わせて初めて決まることがある（1 階の図は切断線の先が描かれない: 林様邸）ので、
+  // 階段の範囲は上の階の図と突き合わせて初めて決まることがある（1 階の図は切断線の先が描かれない: 事例36）ので、
   // ここでは分けずに、上下階で階段の範囲をそろえた後（splitStairRooms）に実行する
   const splitStairs = (stairsNow: Stair[]) => {
     if (plan.scan || plan.loose || (globalThis as { __NO_STAIR_ROOMS?: boolean }).__NO_STAIR_ROOMS) return;
@@ -5472,10 +5472,10 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     /**
      * 昇り始めの段が、階段以外の区画に入っているのを直す（1 階など、上へ昇る階段の折り返し・直階段）。
      *  (A) 玄関・ホール・LDK の一部になっている: 昇り始めの段は開いていて壁が無いので、段の間の中壁で区画が切れると、
-     *      昇り口の側は玄関・ホールの区画になる（大崎様邸 1 階: 玄関 3.1 帖の半分が段。伊藤様邸・田中様邸 1 階: ホールの一部）
-     *  (B) 階段下の物入の名前が、階段の範囲いっぱいの区画に付いている（舟橋様邸 1 階: 「階段」の区画が無い）:
+     *      昇り口の側は玄関・ホールの区画になる（事例02 1 階: 玄関 3.1 帖の半分が段。事例07・事例03 1 階: ホールの一部）
+     *  (B) 階段下の物入の名前が、階段の範囲いっぱいの区画に付いている（事例08 1 階: 「階段」の区画が無い）:
      *      UP の文字のある側の半分が昇り始めの段、物入の名前のある側の半分が階段下の物入
-     *  (C) 室名の無い区画を、隣の部屋から「CL」「収納」と推定している（市岡様邸 1 階: 寝室の隣なので CL）:
+     *  (C) 室名の無い区画を、隣の部屋から「CL」「収納」と推定している（事例04 1 階: 寝室の隣なので CL）:
      *      昇り口のある区画は収納ではなく、昇り始めの段とその前の踏み込み
      * 根拠は口の前の UP の文字（その部分の正面にあること）。文字の無い階段は触らない
      */
@@ -5703,7 +5703,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       const a0 = acc.get(l) ?? (rm?.type === 'stairs' && !(globalThis as { __NO_STAIR_HALL_NAMED?: boolean }).__NO_STAIR_HALL_NAMED ? { names: [], others: [] } : undefined);
       if (!rm || !a0) continue;
       // 2 階以上の「吹抜」の名前の区画が、階段の範囲とほぼ同じ広さ（階段室の「吹抜」の文字が、階段の区画に入っている）なら「階段」。
-      // 吹抜のままだと、階段を上がった先が床の無い区画になる（舟橋様邸 2 階: 「2 階へ階段でつながっていません」。面積表は階段を床面積に入れている）。
+      // 吹抜のままだと、階段を上がった先が床の無い区画になる（事例08 2 階: 「2 階へ階段でつながっていません」。面積表は階段を床面積に入れている）。
       // ×印のある吹抜（本物の吹抜）と、階段より広い吹抜（階段が吹抜の縁に沿って上がる）はそのまま
       if (rm.type === 'void' && level > 1 && !noFlight && !courtLabels.has(l)) {
         const inBoxCells = (count.get(l) ?? 0) * 4;
@@ -5727,7 +5727,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       const outNames = a0.names.filter((n) => n.type !== 'stairs' && !inBox(n));
       const outOthers = a0.names.length ? [] : a0.others.filter((o) => !inBox(o));
       // UP・DN の文字だけで「階段」になった区画が、階段の範囲よりずっと広い（2 帖以上）: 階段の前のホールと一続きで、室名は書かれていない。
-      // 階段だけを分け、残りをホールにする（市岡様邸 3 階: 階段 1.1 帖＋ホール 3 帖が「階段 4.5 帖」になる）。
+      // 階段だけを分け、残りをホールにする（事例04 3 階: 階段 1.1 帖＋ホール 3 帖が「階段 4.5 帖」になる）。
       // 「階段」「階段ヌック」と書いてある区画は、設計者がまとめてそう呼んでいるので分けない
       // 「階段」の文字が階段の範囲の中に書かれていれば、それは段の名前。昇り口・降り口の前の床（段の範囲の外に 2.6 ㎡以上 = 幅 80cm で 3m 余り）は
       // 階段ではなくホール。段のすぐ脇に書かれた「階段」も、外に 4.5 ㎡以上（通路として十分な広さ）残るなら同じ（「階段 5.1 帖」にホールが入り、3D でホールの床と戸の前が階段の区画になっていた）。切り替え: globalThis.__NO_STAIR_HALL_NAMED
@@ -5776,7 +5776,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       }
       if (!outNames.length && !outOthers.length && !hallToo && !restPoint) {
         // すでに別の区画として読めている階段: 階段と壁の間の細いすき間がホールとつながっていると、ホールの輪郭が階段を
-        // 輪のように囲んで面積が二重になる。すき間を階段に含めて、両方の輪郭を引き直す（有元様邸 2 階）
+        // 輪のように囲んで面積が二重になる。すき間を階段に含めて、両方の輪郭を引き直す（事例06 2 階）
         if (rm.type === 'stairs') {
           // すき間を取る相手: 部屋になっていない細い断片か、階段の前の通路・居室（収納・水まわりの小さな部屋からは取らない）
           const openTypes: RoomType[] = ['hall', 'ldk', 'living', 'dining', 'kitchen', 'entrance', 'stairs', 'bedroom', 'kids', 'study', 'japanese', 'other'];
@@ -6169,7 +6169,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   if (ctx && tableRooms.size) ctx.items = ctx.items.filter((it) => !(it.kind === 'dining' && tableRooms.has(it.roomId)));
   const taken = new Set((ctx?.items ?? []).flatMap((it) => (it.kind === 'kitchen' ? [`${it.roomId}:kitchen`, `${it.roomId}:dining`] : [`${it.roomId}:${it.kind}`])));
   // 文脈読みが丸テーブル・食卓と読んだ円を、形の決め打ちが「植物」とも読んでいたら、植物の方は外す
-  // （伊藤様邸の LDK: ソファの前の丸いローテーブルの上に、幅 1.3 m の木が立っていた）
+  // （事例07の LDK: ソファの前の丸いローテーブルの上に、幅 1.3 m の木が立っていた）
   const tables = (ctx?.items ?? []).filter((it) => it.kind === 'coffeeTable' || it.kind === 'dining' || it.kind === 'lowTable');
   const onTable = (it: { kind: FurnitureKind; x: number; y: number; roomId?: string }) => it.kind === 'plant' && tables.some((tb) => tb.roomId === it.roomId && Math.hypot(tb.x - it.x, tb.y - it.y) <= 650);
   const merged0 = [...(ctx?.items ?? []), ...sym.items.filter((it) => (sym.tableDining.includes(it.id) || !(it.roomId && taken.has(`${it.roomId}:${it.kind}`))) && !onTable(it))];
@@ -6178,7 +6178,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   if (sensed.removed.length && g.__ctxTrace) g.__ctxTrace.push(...sensed.removed.map((t) => `${level}F 整理: ${t}`));
   let mergedItems = sensed.items;
   void (null as FurnitureKind | null);
-  // 木の色で塗られた四角 = 造作のカウンター・可動棚（図面の色が意味を持つ。大崎様邸のスタディコーナー・収納・シューズクローク）
+  // 木の色で塗られた四角 = 造作のカウンター・可動棚（図面の色が意味を持つ。事例02のスタディコーナー・収納・シューズクローク）
   if (plan.joineryFills?.length && !(globalThis as { __NO_JOINERY_FILLS?: boolean }).__NO_JOINERY_FILLS) {
     const seatPts = (ctx?.candidates ?? []).filter((cd) => !cd.kind && cd.w >= 350 && cd.w <= 720 && cd.h >= 350 && cd.h <= 720 && Math.abs(cd.w - cd.h) <= 200).map((cd) => ({ x: cd.cx, y: cd.cy }));
     const jn = readJoineryFills(plan.joineryFills, rooms, stairs, mergedItems, seatPts, level, uniqueSegs(plan.segs));
@@ -6264,7 +6264,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     if (ls.items.length || ls.drop.length) mergedItems = [...mergedItems.filter((it) => !ls.drop.includes(it.id)), ...ls.items];
     if (g.__ctxTrace) g.__ctxTrace.push(...ls.trace);
   }
-  // 壁に平行な細長い四角 = 壁掛けテレビ（斜めの壁でも。大崎様邸の LDK）
+  // 壁に平行な細長い四角 = 壁掛けテレビ（斜めの壁でも。事例02の LDK）
   if (!plan.scan && !plan.loose && !(globalThis as { __NO_WALL_TV?: boolean }).__NO_WALL_TV) {
     const tv = readWallTvs(plan.segs, outWalls, openings, rooms, mergedItems, level, stairs);
     if (tv.items.length) {
@@ -6294,7 +6294,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   if (ensureGarageShutters(outWalls, openings, rooms, level, plan.scan || plan.loose ? undefined : plan.segs.filter((sg) => sg.source === 'stroke' && !sg.dashed))) warnings.push(`${level}階: ガレージの壁の無い辺にシャッターを置きました（違えば方眼の「シャッター」で直せます）`);
   // 部屋の名前・帖数を図面の文字で直す（ペットのトイレ・「P」のパントリー・同じ室名の 2 組。roomReadingFixes.ts）
   for (const t of fixRoomReadings(rooms, plan.texts, level)) warnings.push(t);
-  // 帖数との照合: 開口付きの壁で分かれた LDK などを同じ部屋に（池本様邸の ＬＤＫ 24.7 帖 → 15.3 帖 ＋ pantry① 11.8 帖）
+  // 帖数との照合: 開口付きの壁で分かれた LDK などを同じ部屋に（事例05の ＬＤＫ 24.7 帖 → 15.3 帖 ＋ pantry① 11.8 帖）
   {
     const late = reconcileTatami(rooms, outWalls, openings, level);
     const rec = earlyTatami ? { warnings: [...earlyTatami.warnings, ...late.warnings], renamed: [...earlyTatami.renamed, ...late.renamed] } : late;
@@ -6314,7 +6314,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     const r = rooms.find((x) => x.id === c.roomId)!;
     notes.push({ text: `${r.name}: 天井高 ${c.ch} mm（図面の注記）`, x: r.labelPos.x, y: r.labelPos.y, roomId: r.id });
   }
-  // 戸・シャッター・玄関ドアが読めなかった部屋を常識で補う（吉田様邸: 2 階の洋室・トイレに戸が無い、玄関ドア・シャッターが無い）
+  // 戸・シャッター・玄関ドアが読めなかった部屋を常識で補う（事例01: 2 階の洋室・トイレに戸が無い、玄関ドア・シャッターが無い）
   for (const t of hints?.noAutoOpenings ? [] : ensureOpenings(outWalls, openings, rooms, level, { marksDoors: !!hints?.marksDoors })) {
     warnings.push(t);
     const rm = rooms.find((r) => t.startsWith(`${level}階 ${r.name}:`));
@@ -6468,7 +6468,7 @@ const WALL_FILL_FAT_W = 400;
  * 壁の塗りの色: その色の塗りの頂点の大半が検出した壁の上にあり、塗りの大半が壁の厚みしか無い色。
  *
  * 部屋の形の塗りも頂点は壁の上にあるので、太さで見分ける。奥行 455mm の収納の塗りは太さ 300〜340mm になる
- * （田中様邸: 収納 5 か所を桃色で塗った図面で、桃色が「壁の色」になり、物入・パントリーがまるごと壁として塗られて部屋が消えていた）。
+ * （事例03: 収納 5 か所を桃色で塗った図面で、桃色が「壁の色」になり、物入・パントリーがまるごと壁として塗られて部屋が消えていた）。
  * 室名・帖数の入った塗りは部屋なので、1 つでもあればその色は壁の色ではない
  */
 export function wallFillColors(fills: { poly: Vec2[]; color: string }[], walls: { a: Vec2; b: Vec2; d: number }[], labelPoints: Vec2[] = []): Set<string> {
@@ -6546,7 +6546,7 @@ export function wallStripCoverage(fills: { poly: Vec2[]; color: string }[], wall
 
 /**
  * ページが何の図面か（見出しと室名から）。
- * 吉田様邸 1st プラン: 2 ページ目の立面図 4 面の外壁の線が平面図の区画のように見え、3〜7 階として読まれていた（「4 階・6 階」が残った）。
+ * 事例01 1st プラン: 2 ページ目の立面図 4 面の外壁の線が平面図の区画のように見え、3〜7 階として読まれていた（「4 階・6 階」が残った）。
  * - elevation: 「立面図・断面図・矩計図・展開図」の見出しがあり「平面図」が無く、室名がほとんど無い → 平面図としては読まない（高さの寸法は別に読む）
  * - other: 他のページに室名があるのに、このページには室名も「平面図」の見出しも無い（表・図面枠・配置図など）
  * - plan: それ以外
@@ -6648,7 +6648,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
         ? bboxOf(page.segs.flatMap((sg) => [sg.a, sg.b]))
         : { minX: 0, minY: 0, maxX: page.rasterMask.w * page.rasterMask.res, maxY: page.rasterMask.h * page.rasterMask.res };
     // ご契約後の実施図（平面詳細図 1/50）: 壁は「仕上げ・下地（約 50mm）・柱」の多重の線で描かれ、50mm の板の対まで壁と読むと
-    // 壁が二重・三重になり、間に細い区画と偽の戸ができる（岡﨑様邸・中田様邸・大河内様邸・金田様邸）。この図面では 90mm 未満の対を壁にしない
+    // 壁が二重・三重になり、間に細い区画と偽の戸ができる（事例38・事例15・事例12・事例13）。この図面では 90mm 未満の対を壁にしない
     const detailPage = page.texts.some((t) => /平面詳細図|詳細平面図/.test(t.str.replace(/\s/g, '')));
     if (detailPage && dopts.seen) {
       dopts.seen.detail = true;
@@ -6719,7 +6719,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
     let wallColors = wallFillColors(page.colorFills, ww, roomLabelPts);
     // 壁を色の塗りで描く図面: 図面に描かれた壁（壁の色の細長い塗り）を取りこぼしていたら、
     // 壁ではない色（部屋・階段の段・造作）の塗りの輪郭を壁面の候補から外して読み直す。
-    // 壁の両側に階段の色の帯が並ぶ所で、本物の壁の線の組が「帯に挟まれた入れ子」として捨てられる（有元様邸 2 階:
+    // 壁の両側に階段の色の帯が並ぶ所で、本物の壁の線の組が「帯に挟まれた入れ子」として捨てられる（事例06 2 階:
     // 寝室と階段ホールの間の壁 4.6 m と、2 つの階段の間の壁・引込み戸が消えていた）。取りこぼしの無い図面は 1 回目のまま
     if (wallColors.size && !loose && !scan && !(globalThis as { __NO_SOFT_FILLS?: boolean }).__NO_SOFT_FILLS) {
       const soft = softFillColors(page.colorFills, wallColors);
@@ -6915,7 +6915,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       .sort((a, b) => a.gap - b.gap)[0];
     if (!near) continue;
     const q = near.q;
-    // 室名が 2 つ以上重なる離れた図は、同じ階の一部ではなく別案・部分図（池本様の 2 階の脇に描かれた変更案が 2 階に合体し、漫画部屋・吹抜が 2 つずつになっていた）
+    // 室名が 2 つ以上重なる離れた図は、同じ階の一部ではなく別案・部分図（事例05の 2 階の脇に描かれた変更案が 2 階に合体し、漫画部屋・吹抜が 2 つずつになっていた）
     const namesOf = (pl: PlanData) => new Set(pl.texts.map((t) => cleanRoomName(t.str)).filter((n): n is string => !!n && classifyRoomName(n) != null));
     const np = namesOf(p);
     const nq = namesOf(q);
@@ -6975,7 +6975,7 @@ const pendingBends = new WeakMap<Stair, { a0: number; a1: number; horiz: boolean
 /**
  * 3 階建ての途中の階では、下から上がってくる階段と、上へ昇る階段が横に並ぶことがある（段を重ねて納める）。
  * その階の図には両方の段が並んで描かれるので、1 つの折り返し階段に読めてしまう
- * （田中様邸 2 階: 1 階からの階段が北の列を東へ上がって角で南へ曲がり、3 階への直階段が南の列を西から東へ昇る。
+ * （事例03 2 階: 1 階からの階段が北の列を東へ上がって角で南へ曲がり、3 階への直階段が南の列を西から東へ昇る。
  *  折り返しと読むと、3 階への階段が北の列を戻って 3 階の外壁の外へ出て行き、1 階からの階段の上に重なっていた）。
  * 上の階の「降りる直階段」が片方の列だけ、下の階の「昇る直階段」がもう片方の列だけに重なっていれば、別々の階段:
  *  - この階の階段: 上の階の階段と同じ列の直階段（昇り口は、上の階の降り口の反対の端）
@@ -7185,7 +7185,7 @@ export function finishTopFloorStairs(
         continue;
       }
       // 途中の階: UP と DN の両方が書かれ、上の階のその位置に階段が無ければ、下からの階段の降り口
-      // （池本様邸 2 階。有元様邸 2 階の 13 段は 1 階の階段が読めていなくても降り口）
+      // （事例05 2 階。事例06 2 階の 13 段は 1 階の階段が読めていなくても降り口）
       const ms = marksOf(st);
       if (ms?.up && ms?.down && !overlaps(st, above.stairs)) toDown(st);
     }
@@ -7533,7 +7533,7 @@ export function reconcileStairs(
   const opposite: Record<Stair['entry'], Stair['entry']> = { n: 's', s: 'n', e: 'w', w: 'e' };
   // 上の階に降りる階段があるのに、下の階のその位置に階段が無い → 同じ範囲に昇る階段を補う。
   // 1 階の図は切断線（床から 1.4 m）までしか段を描かないので、階段下を物入にした折り返し階段は段の線が 3 本ほどしか無く、
-  // 階段として読めないことがある（有元様邸 1 階: 2 階の床に穴だけあいて、昇る階段が無かった）
+  // 階段として読めないことがある（事例06 1 階: 2 階の床に穴だけあいて、昇る階段が無かった）
   for (let i = 0; i + 1 < floors.length; i++) {
     const lo = floors[i];
     for (const u of floors[i + 1].stairs) {
@@ -7567,7 +7567,7 @@ export function reconcileStairs(
     }
   }
   // 範囲合わせは、変わらなくなるまで繰り返す（階の数まで）。1 回では 1 階分しか伝わらない:
-  // 4 階の図で分かった階段室の奥行が 3 階 → 2 階 → 1 階へ伝わるのに 3 回かかり、市岡様邸の 1 階の階段が
+  // 4 階の図で分かった階段室の奥行が 3 階 → 2 階 → 1 階へ伝わるのに 3 回かかり、事例04の 1 階の階段が
   // 切断線までの 1.9m（13 段を割ると踏面 158）のまま残っていた
   const maxPass = (globalThis as { __NO_RECONCILE_REPEAT?: boolean }).__NO_RECONCILE_REPEAT ? 1 : Math.max(1, floors.length - 1);
   for (let pass = 0, changed = true; changed && pass < maxPass; pass++) {
@@ -7628,7 +7628,7 @@ export function reconcileStairs(
         continue;
       }
       // 伸ばしてよい側: 昇り口の反対（切断線より上の段）。かね折れは曲がっていく側も。
-      // 左右には伸ばさない（上下階の図面が半間ずれて重なっていると、隣のトイレまで階段になった: 吉田様邸 1st-2）
+      // 左右には伸ばさない（上下階の図面が半間ずれて重なっていると、隣のトイレまで階段になった: 事例01 1st-2）
       const right: Record<Stair['entry'], Stair['entry']> = { n: 'w', s: 'e', w: 's', e: 'n' };
       const sides: Stair['entry'][] = [opposite[lo.entry]];
       if (lo.kind === 'l') {
@@ -7648,7 +7648,7 @@ export function reconcileStairs(
       }
       // 折り返し階段で、上の階の範囲が昇り口の側へ長い（幅は同じ）= 折り返した先の列が、下の階のホール・LDK の上を渡って上の階に着く。
       // 階段室の範囲は変えずに、先の列の伸び（overrun）として持つ。以前は 1 階の範囲（1 間角）に全部の段を詰めていて、
-      // 踏面が 150 台の急な階段になっていた（大崎様邸: 1 階 1,820 角・2 階は 910 長い → 昇り口 5 段 → 踊り場 → 折り返して 8 段）
+      // 踏面が 150 台の急な階段になっていた（事例02: 1 階 1,820 角・2 階は 910 長い → 昇り口 5 段 → 踊り場 → 折り返して 8 段）
       if (lo.kind === 'u' && lo.overrun == null && !(globalThis as { __NO_STAIR_OVERRUN?: boolean }).__NO_STAIR_OVERRUN) {
         const sd = lo.entry;
         const d = sd === 'n' ? lo.minY - up.minY : sd === 's' ? up.maxY - lo.maxY : sd === 'w' ? lo.minX - up.minX : up.maxX - lo.maxX;
@@ -7833,7 +7833,7 @@ export function windowsOverCounters(floors: Floor[]): void {
  *  - 三角の無い幅の広い窓（FIX・引違い）は庭を見る大きな窓。「掃き出しは 1 か所だけ」の決まりで高窓に変えたものを戻す
  *  - 小上がり（床の段差のある部屋）の FIX は、その床の高さから立ち上げる
  *  - 小上がりに面した幅の広い室内窓は、その床の高さから鴨居（2,100）まで。戸のすぐ脇の室内窓は床から戸の高さまで（袖のガラス）
- * 大崎様邸: LDK の南の 3 連はすべり出し = 高い位置のスリット、畳コーナーの東の 2 枚は FIX = 畳の高さからの大きな窓、
+ * 事例02: LDK の南の 3 連はすべり出し = 高い位置のスリット、畳コーナーの東の 2 枚は FIX = 畳の高さからの大きな窓、
  * ホールと畳コーナーの間は大きな額縁の室内窓。記号を見ないと、畳コーナーが高窓・LDK の南の 1 つが掃き出しと、逆に立ち上がっていた。
  * 立面図・設計の 3D データ・造作で高さが分かっている窓は変えない
  */
@@ -7899,7 +7899,7 @@ export function windowsBySashMarks(floors: Floor[]): void {
 
 /**
  * 階段の範囲にすっぽり入る小さな区画（4 帖以下。範囲の 7 割以上が階段の中）は、名前が何であっても階段の一部。
- * 「階段ヌック」の名前から書斎と読んだ区画（奥の列の下の 1.4 帖）に、机と椅子を置いていた（林様邸）。
+ * 「階段ヌック」の名前から書斎と読んだ区画（奥の列の下の 1.4 帖）に、机と椅子を置いていた（事例36）。
  * コの字（3 方回り）と読めた階段だけ（ほかの形の階段の区画分けは、これまでの読み取りのまま）
  */
 export function roomsUnderStairs(floors: Floor[]): void {
@@ -7985,7 +7985,7 @@ export function stairAlignShift(lower: Floor, upper: Floor): Vec2 | null {
  * 外壁が 1 面まるごと 455 だけはね出す・455 だけ下がる納まりはまず無い（柱・基礎・屋根がその分だけ増える）ので、
  * 階段が決め手にならないとき（片方が読み切れていない）は、外壁がそろう位置を取る。
  * 動かすと、いまそろっている外壁がずれる・壁の乗りが悪くなる・階段の重なりが大きく減る、のどれかなら直さない
- * （田中様邸: 1 階の階段がかね折れの 1 列目しか読めず、2 階は 2 本の階段が重なって 1 つに読めていて、1 階が 455 西にずれていた。
+ * （事例03: 1 階の階段がかね折れの 1 列目しか読めず、2 階は 2 本の階段が重なって 1 つに読めていて、1 階が 455 西にずれていた。
  *   東の外壁 5.5 m がそろう位置へ直すと、階段室の東の壁も上下でそろう）
  */
 export function flushAlignShift(lower: Floor, upper: Floor): Vec2 | null {
@@ -8071,7 +8071,7 @@ export function stairSideOpen(f: Pick<Floor, 'walls' | 'openings'>, st: Stair, s
 /**
  * 上の階の階段（降りる階段）の範囲を下の階に合わせたあと、降り口が壁を向いていたら決め直す。
  * 下の階の階段の「上の端」（最後の列の先）から降りる: まっすぐ出られればその辺、壁なら上の端の横（開いている側）から入って曲がる
- * （堀様邸 FUKUI 2 階: 東の端の踊り場へ北から入り、西へ降りる。範囲を 4,550 に広げると東の壁向きの降り口になっていた）
+ * （事例37 2 階: 東の端の踊り場へ北から入り、西へ降りる。範囲を 4,550 に広げると東の壁向きの降り口になっていた）
  */
 function fixTopEntry(fUp: Floor, up: Stair, lo: Stair): void {
   if (stairSideOpen(fUp, up, up.entry)) return;
@@ -8109,7 +8109,7 @@ function fixTopEntry(fUp: Floor, up: Stair, lo: Stair): void {
 
 /**
  * 同じ階段を 2 つに読まない: コの字階段の 2 つの折り返しが別々の候補になり、壁まで広げた矩形が重なる
- * （吉田様邸 1st-2: 2,275×1,820 の階段の中に 1,365 角の「階段」がもう 1 つでき、3D に二重の階段が出ていた）。
+ * （事例01 1st-2: 2,275×1,820 の階段の中に 1,365 角の「階段」がもう 1 つでき、3D に二重の階段が出ていた）。
  * 小さいほうの 5 割以上が大きいほうに入っていれば、大きいほうだけ残す。id は F{階}-S{番号} で振り直す
  */
 export function dedupeStairs(stairs: Stair[], level: number): void {
@@ -8158,10 +8158,10 @@ export function assignFloorTitles(plans: PlanData[], pages: PageMm[]) {
         const dy = Math.max(0, b.minY - t.y, t.y - b.maxY);
         const h = b.maxY - b.minY;
         const w = b.maxX - b.minX;
-        // 見出しと図の間に面積表・注記が入ると図の高さの 0.9 倍より離れる（吉田様邸 1st-2: 5.6 m 角の 2 階の 6.6 m 下に「2階 平面図」）
+        // 見出しと図の間に面積表・注記が入ると図の高さの 0.9 倍より離れる（事例01 1st-2: 5.6 m 角の 2 階の 6.6 m 下に「2階 平面図」）
         if (onPage.length > 1 && (dy > Math.max(h * 0.9, 7000) || dx > w * 0.6)) continue;
         // 図面名は図の「下」に書くのが決まり。上下に図が並ぶ図面では、上の図の見出しが下の図の真上に来るので、
-        // 「図の上にある見出し」は図の高さ分だけ遠いものとして扱う（田中様邸: 3 階の見出しが 2 階の図に付き、2 階と 3 階が入れ替わっていた）
+        // 「図の上にある見出し」は図の高さ分だけ遠いものとして扱う（事例03: 3 階の見出しが 2 階の図に付き、2 階と 3 階が入れ替わっていた）
         const above = t.y < b.minY;
         // 図と見出しの間に描かれた小さな図（変更案・部分図）が見出しを取らないように、小さな図は最後の候補にする
         const small = lenOf(p) < maxLen * 0.4;
@@ -8272,7 +8272,7 @@ export function alignOffsetRanked(base: PlanData, other: PlanData, mode: 'walls'
   // 階段の昇り始めの端（下の階の図の UP の文字に近い端）。上下階の図で長さの違う階段は、昇り始めの端がそろう:
   // 下の階の図は切断線から先が描かれず、上の階の図は上がり切りまで描くので、長さが違うのは上の端の側。
   // 重なりの割合（IoU）は上の端をそろえても下の端をそろえても同じ値になるので、壁の少ない階（塔屋だけの階）は決め手が無かった
-  // （市岡様邸 4 階: 塔屋の北の壁が 3 階の階段の突き当たりの壁に、南の壁が 3 階の南の壁に、どちらも同じ長さで重なり、
+  // （事例04 4 階: 塔屋の北の壁が 3 階の階段の突き当たりの壁に、南の壁が 3 階の南の壁に、どちらも同じ長さで重なり、
   //   3 階の突き当たりの厚い壁が読めるようになったら、塔屋が段 2 つぶん（474mm）南へずれた）
   const upMarks = (globalThis as { __NO_ALIGN_STAIR_FOOT?: boolean }).__NO_ALIGN_STAIR_FOOT ? [] : base.texts.filter((t) => parseStairMark(t.str) === 'up');
   const footOf = (a: (typeof sa)[number]): { y: boolean; max: boolean } | null => {
@@ -8299,10 +8299,10 @@ export function alignOffsetRanked(base: PlanData, other: PlanData, mode: 'walls'
     for (const dy of dys) {
       const wallScore = overlapScore(AV, BV, dx, dy) + overlapScore(AH, BH, dy, dx);
       // 階段は上下階で必ず同じ位置に通る → いちばん良く重なる階段の組で壁の点を重み付けし、さらに加点する
-      // （吉田様邸: 2 階 5 × 6.4 m の壁は 1 階の玄関・ガレージの壁にも 910 の格子で良く重なり、階段から 6 m 離れた所に載っていた。
+      // （事例01: 2 階 5 × 6.4 m の壁は 1 階の玄関・ガレージの壁にも 910 の格子で良く重なり、階段から 6 m 離れた所に載っていた。
       //   壁の重なりだけでは小さな 2 階の位置は決まらない。階段が読めていない図面は壁だけで決める）
       // 重なりは IoU（重なり ÷ 合わせた範囲）で見る: 同じ大きさの階段が同じ位置にあるときだけ 1 に近づき、
-      // 車の記号の縞（吉田様邸のガレージで階段に見えた 1.3 × 0.9 m）に 2 階の階段 1.8 × 1.8 m が載っても 0.4 止まり
+      // 車の記号の縞（事例01のガレージで階段に見えた 1.3 × 0.9 m）に 2 階の階段 1.8 × 1.8 m が載っても 0.4 止まり
       let stairBest = 0;
       let footAligned = false;
       for (let ai = 0; ai < sa.length; ai++) {
@@ -8323,7 +8323,7 @@ export function alignOffsetRanked(base: PlanData, other: PlanData, mode: 'walls'
         }
       }
       // 'walls': 壁の重なりが主で階段は加点（既定）。'stairs': 階段の重なりが主（面積表の建築面積が合わないときの再試行。
-      // 既定にすると、デッキの縞・車の記号を階段と見た図面（伊藤様・池本様・舟橋様）で逆にずれる）
+      // 既定にすると、デッキの縞・車の記号を階段と見た図面（事例07・事例05・事例08）で逆にずれる）
       let score = mode === 'stairs' && sa.length && sb.length ? wallScore * (0.15 + 0.85 * stairBest) + 80000 * stairBest : wallScore + 20000 * stairBest;
       // 同点に近いときの決め手（壁 0.8m ぶん）。壁の重なりがはっきり違うときは変わらない
       if (footAligned) score += 800;
@@ -8555,7 +8555,7 @@ export function snapFloorWalls(f: Floor, m: ModuleFit, marks: Wall[] = []) {
     w.b = nb;
   }
   // 斜めの壁: 向きは変えないが、端が接していた縦・横の壁が格子へ動いたら、端もその壁の芯を追う。
-  // そのままだと、動いた壁の角から斜めの壁の端が 5〜6cm 取り残され、外形の両端に小さな段ができる（田中様邸 2 階: 三角のバルコニーの斜めの手すり）
+  // そのままだと、動いた壁の角から斜めの壁の端が 5〜6cm 取り残され、外形の両端に小さな段ができる（事例03 2 階: 三角のバルコニーの斜めの手すり）
   const axisWalls = new Set(axes.map((ax) => ax.wall));
   /** p のそば（芯から 160mm 以内・壁の区間 ±300mm）を通っていた縦（horiz=false）・横（true）の壁の、寄せた後の芯 */
   const followAt = (p: Vec2, horiz: boolean): number | null => {
@@ -8615,7 +8615,7 @@ export function snapFloorWalls(f: Floor, m: ModuleFit, marks: Wall[] = []) {
       const next = poly[(i + 1) % n];
       // 縦・横の辺。ほぼ縦・ほぼ横の辺（傾きが升目 1〜2 つ分 = 45mm まで）も縦・横として扱う: 升目でなぞった輪郭を間引くと、
       // 1 升の段が 1 本の斜めの辺になる（59 か所／提案図 11 件）。寄せないと、壁の無い境界（LDK とホールの間など）で隣の部屋の辺と
-      // 5〜7cm ずれたまま残り、隣り合う部屋だと分からなくなる（大崎様邸 1 階: ホールの左の辺が 7,229 → 7,209。LDK の辺は 7,280）
+      // 5〜7cm ずれたまま残り、隣り合う部屋だと分からなくなる（事例02 1 階: ホールの左の辺が 7,229 → 7,209。LDK の辺は 7,280）
       const nearAxis = (minor: number, major: number) => (minor < 1 ? major >= 1 : !noNearAxis && minor <= 45 && major >= 300 && minor <= major * 0.08);
       const vertEdge = (q: Vec2) => nearAxis(Math.abs(q.x - p.x), Math.abs(q.y - p.y));
       const horizEdge = (q: Vec2) => nearAxis(Math.abs(q.y - p.y), Math.abs(q.x - p.x));
@@ -8711,7 +8711,7 @@ export function cleanPolygon(out: Vec2[], fallback: Vec2[]): Vec2[] {
   }
   while (dedup.length > 1 && Math.abs(dedup[0].x - dedup[dedup.length - 1].x) < 1 && Math.abs(dedup[0].y - dedup[dedup.length - 1].y) < 1) dedup.pop();
   // 行って戻るだけのとげ（a → p → a の側へ戻る。面積 0）を除く。格子へ寄せると、数 cm の欠けの両端が同じ線に乗ってとげになる
-  // （有元様邸 2 階の階段: 5005,1820 → 4827,1820 → 5005,1820）
+  // （事例06 2 階の階段: 5005,1820 → 4827,1820 → 5005,1820）
   const noWhisker = !!(globalThis as { __NO_POLY_WHISKER?: boolean }).__NO_POLY_WHISKER;
   for (let guard = 0; guard < 8 && dedup.length > 3; guard++) {
     let removed = false;
@@ -8722,7 +8722,7 @@ export function cleanPolygon(out: Vec2[], fallback: Vec2[]): Vec2[] {
       const cross = (p.x - a.x) * (b.y - a.y) - (p.y - a.y) * (b.x - a.x);
       const dot = (p.x - a.x) * (b.x - p.x) + (p.y - a.y) * (b.y - p.y);
       // 細いひげ: 行って、ほぼ同じ所（根元の幅 25mm 以下）へ戻る 20cm までの出っ張り。面積 0 のとげが、升目の端数で数 mm 開いたもの
-      // （伊藤様邸の玄関: 5005,7735 → 5005,7688 → 5008,7735。框の上に読めていた壁を外した端）
+      // （事例07の玄関: 5005,7735 → 5005,7688 → 5008,7735。框の上に読めていた壁を外した端）
       const la = Math.hypot(p.x - a.x, p.y - a.y);
       const lb = Math.hypot(b.x - p.x, b.y - p.y);
       const base = Math.hypot(b.x - a.x, b.y - a.y);
@@ -8786,7 +8786,7 @@ export function rejoinFloorWalls(f: Floor) {
     const newL = Math.hypot(nb.x - na.x, nb.y - na.y);
     // a 側（元の向きでの a）がどれだけ手前へ伸びたか。向きを入れ替えて計算した壁（右から左へ・下から上へ引かれた壁。斜めの壁に多い）も、
     // 元の a からの距離で測る（以前は入れ替えた壁で元の b から測っていて、開口が壁の反対の端まで押しやられていた:
-    // 吉田様邸 1st の斜めの壁のテラス窓が 1.8 m ずれ、印のある出入口の位置が壁になっていた）
+    // 事例01 1st の斜めの壁のテラス窓が 1.8 m ずれ、印のある出入口の位置が壁になっていた）
     const ext0 = Math.hypot(na.x - w.a.x, na.y - w.a.y);
     for (const op of f.openings) {
       if (op.wallId !== w.id) continue;
@@ -8804,7 +8804,7 @@ export function rejoinFloorWalls(f: Floor) {
 /**
  * 斜めの壁を突き抜けた、縦・横の壁の端を、斜めの壁の芯まで戻す。
  * 斜めの壁に突き当たる壁は、端を格子へ寄せると斜めの壁の向こう側（部屋の中）へ 100〜400mm はみ出すことがある
- * （大崎様邸 1 階: 斜めの外壁の外にある袖壁の端が、LDK の中へ 180mm はみ出して、外壁の色の縦の帯が室内に見えていた）。
+ * （事例02 1 階: 斜めの外壁の外にある袖壁の端が、LDK の中へ 180mm はみ出して、外壁の色の縦の帯が室内に見えていた）。
  * はみ出した先に別の壁がつながっているとき（斜めの壁を横切って続く壁）は触らない
  */
 export function trimEndsThroughDiagonals(f: Floor): number {
@@ -8935,7 +8935,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   const sheetBox = new Map(sorted.map((p) => [p, { ...p.bbox }]));
   const base = sorted[0];
   if (base) {
-    // 上の階は「すぐ下の階」に順に合わせる（3 階を 1 階に合わせると、1 階が小さい 3 階建て（有元様邸: 1 階 5m 四方の下屋・駐車場）で手がかりが足りずにずれる）
+    // 上の階は「すぐ下の階」に順に合わせる（3 階を 1 階に合わせると、1 階が小さい 3 階建て（事例06: 1 階 5m 四方の下屋・駐車場）で手がかりが足りずにずれる）
     if (!samePageUnhinted) {
       let below = base;
       for (const p of sorted.slice(1)) {
@@ -9041,14 +9041,14 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   }
   finishTopFloorStairs(floors);
   // 面積表の建築面積で上下階の重ね位置を検算: 各階の外形を重ねた面積が建築面積と 5% 以上違い、上の階を半間・1 間だけずらすと 3% 以内に収まるなら、その位置に直す。
-  // 910 の格子に乗った家は壁の重なりだけでは半間ずれた位置も同じくらい良く見える（舟橋様邸: 2 階が 910 北にずれて重なり、建築面積 77.29 → 84.28 ㎡、無いはずの張り出し 8.5 ㎡ が生まれていた）
+  // 910 の格子に乗った家は壁の重なりだけでは半間ずれた位置も同じくらい良く見える（事例08: 2 階が 910 北にずれて重なり、建築面積 77.29 → 84.28 ㎡、無いはずの張り出し 8.5 ㎡ が生まれていた）
   if (!samePageUnhinted && floors.length >= 2 && areaTable.build != null && areaTable.build > 5) {
     const build = areaTable.build;
     const err0 = Math.abs(outlineUnionArea(floors) - build) / build;
     if ((globalThis as { __alignDebug?: boolean }).__alignDebug) console.log(`[align-area] build=${build} union=${outlineUnionArea(floors).toFixed(2)} err0=${(err0 * 100).toFixed(1)}%`);
     if (err0 > 0.05) {
       for (let i = 1; i < floors.length; i++) {
-        // 候補: 半間・1 間のずらし と、階段の重なりを主にした位置合わせ（吉田様邸: 2 階の壁が 1 階の玄関・ガレージの壁に良く重なり、階段から 6 m 離れて載っていた）
+        // 候補: 半間・1 間のずらし と、階段の重なりを主にした位置合わせ（事例01: 2 階の壁が 1 階の玄関・ガレージの壁に良く重なり、階段から 6 m 離れて載っていた）
         const shifts = [-910, -455, 0, 455, 910];
         const cands: Vec2[] = [];
         for (const dx of shifts) for (const dy of shifts) if (dx || dy) cands.push({ x: dx, y: dy });
@@ -9060,7 +9060,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
         }
         // 上下階の階段がすでに重なっているなら、その重なりを崩すずらしは採らない。
         // 建築面積にはポーチ・庇の屋根も入るので、外形の重なりだけ合わせると階段が半間ずれた位置を選ぶことがある
-        // （吉田様邸 1st-2: 車庫が読めて外形が広がったら、2 階が 910 南へ動いて階段が外れた）
+        // （事例01 1st-2: 車庫が読めて外形が広がったら、2 階が 910 南へ動いて階段が外れた）
         const stairOverlap = (d: Vec2): number => {
           let ov = 0;
           for (const a of floors[i - 1].stairs)
@@ -9122,7 +9122,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   // 階段の重なりで上下階の重ね位置を検算: 読み終えた階段（切断線の先まで広げた範囲）が上下で同じ大きさなのに、
   // 半間・1 間ずれて重なっているなら、ぴったり重なる位置へ上の階を直す。910 の格子に乗った家は壁の重なりだけでは
   // 半間ずれた位置も同じくらい良く見え、図面の線だけで合わせた段階では階段の範囲が短くて決められないことがある
-  // （吉田様邸 1st-2: 1 階も 2 階も 2,730×1,820 の階段が 910 ずれて重なっていた。直すと壁の乗りも 40 → 48%）
+  // （事例01 1st-2: 1 階も 2 階も 2,730×1,820 の階段が 910 ずれて重なっていた。直すと壁の乗りも 40 → 48%）
   if (!samePageUnhinted && floors.length >= 2) {
     for (let i = 1; i < floors.length; i++) {
       const d = stairAlignShift(floors[i - 1], floors[i]);

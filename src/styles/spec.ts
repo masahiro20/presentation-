@@ -48,6 +48,8 @@ export interface BuilderSpec {
    * 'glass' = ガラス手すり（細い支柱＋ガラス）／'halfGlass' = 腰壁 H900 ＋ ガラス H300／'wall' = 天井までの壁（吹抜を見せない）
    */
   voidGuard: VoidGuardSpec;
+  /** 吹抜の縁を「納まり」で選んだ（図面の描き方より優先する） */
+  voidGuardPicked?: boolean;
 }
 export type VoidGuardSpec = 'rail' | 'half' | 'glass' | 'halfGlass' | 'wall';
 /** 家全体の吹抜の縁の選択肢（画面の並び順: 御社で多い順） */
@@ -152,5 +154,6 @@ export function resolveSpec(id: string | undefined, patch: SpecPatch | undefined
     curtains: patch.curtains ?? base.curtains,
     drapes: patch.drapes ?? base.drapes,
     voidGuard: patch.voidGuard ?? base.voidGuard,
+    ...(patch.voidGuard ? { voidGuardPicked: true } : {}),
   };
 }

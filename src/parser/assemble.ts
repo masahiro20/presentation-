@@ -118,6 +118,8 @@ import { alignEvidenceText, floorAlignRel } from '../core/floorAlign';
 import { readPlanRoofs, type PlanRoof } from './planRoof';
 import { foldAtLanding } from './landingStairs';
 import { readDrawnStairs } from './drawnStairs';
+import { readStairLines } from './stairLines';
+import { readVoidEdges } from './voidEdges';
 import { findStairCores } from './stairCore';
 import { readMidFloors } from './midFloors';
 import { readEaveRoofs, type EaveReading } from './eaveLines';
@@ -9501,6 +9503,10 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   for (const f of floors) smoothArcWalls(f);
   // 階段の、図に段が描いてある範囲（切断線まで）。全長（3D・段数）とは別に持つ
   readDrawnStairs(floors, (f) => planOf.get(f)?.segs);
+  // 段の線の並び（列ごとの段数・踊り場の大きさ・段の無い所）を読んで、3D の段を図のとおりにする
+  readStairLines(floors, (f) => planOf.get(f));
+  // 吹抜の縁の、壁の太さの 2 本線は腰壁（voidEdges.ts）
+  readVoidEdges(floors, (f) => planOf.get(f));
   // 原点を1階外壁芯の左上に揃える（地下のある家も 1 階。地下の図は 1 階より小さいことがある）
   const o1 = groundFloorOf({ floors })?.outline.flat() ?? [];
   const originShift = { x: 0, y: 0 };

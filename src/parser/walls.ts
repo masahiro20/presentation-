@@ -230,7 +230,7 @@ export interface WallDetectOptions {
   panels?: { a: Vec2; b: Vec2 }[];
 }
 
-const DEFAULTS: WallDetectOptions = { minThickness: 45, maxThickness: 420, minSegment: 40, ignoreWidth: false, bands: false };
+export const DEFAULTS: WallDetectOptions = { minThickness: 45, maxThickness: 420, minSegment: 40, ignoreWidth: false, bands: false };
 
 /**
  * 平面詳細図の壁: 同じ向きの細線が 35mm 以内の間隔で 3 本以上並び、全体の幅が 80〜220mm の帯。
@@ -2205,6 +2205,16 @@ export function curvedWallChords(arcs: Arc[], segs: Seg[], heavyT: number | null
       }
       P.used = Q.used = true;
       for (const a of [...P.arcs, ...Q.arcs]) used.add(a);
+      // 同じ円の弧が、壁の線と塗りの縁などで二重に描かれている図: 残った 1 本が戸の円弧に見えて、R の壁の端に戸ができていた。
+      // 切り替え: globalThis.__NO_ROUND_WALL_TWIN
+      if (!(globalThis as { __NO_ROUND_WALL_TWIN?: boolean }).__NO_ROUND_WALL_TWIN)
+        for (const R of parts) {
+          const twin = [P, Q].some((S) => Math.hypot(S.c.x - R.c.x, S.c.y - R.c.y) < 25 && Math.abs(S.r - R.r) < 25);
+          const near = (p: Vec2) => [P.e0, P.e1, Q.e0, Q.e1].some((e) => Math.hypot(e.x - p.x, e.y - p.y) < t * 1.5);
+          if (R === P || R === Q || R.used || !twin || !near(R.e0) || !near(R.e1)) continue;
+          R.used = true;
+          for (const a of R.arcs) used.add(a);
+        }
       if ((globalThis as any).__WALLDBG) console.log('CHORD', Math.round(m0.x), Math.round(m0.y), '->', Math.round(m1.x), Math.round(m1.y), 't', Math.round(t), 'r', Math.round(P.r), Math.round(Q.r), 'span', Math.round((sp * 180) / Math.PI), Math.round((sq * 180) / Math.PI), 'w', P.width, Q.width, 'heavyT', heavyT);
       break;
     }

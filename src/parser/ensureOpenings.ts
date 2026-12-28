@@ -364,11 +364,15 @@ export function ensureOpenings(walls: Wall[], openings: Opening[], rooms: Room[]
     if (!best) continue;
     // 収納は幅があれば引戸（折れ戸・引違い）
     const sliding = !marksDoors && (r.type === 'closet' || r.type === 'storage') && best.span!.t1 - best.span!.t0 >= 1640 + MARGIN * 2;
-    const kind: Opening['kind'] = sliding ? 'sliding' : 'door';
+    // 「〇〇コーナー」「〇〇スペース」「ヌック」は、部屋の一角を開いたまま使う場所の名前。LDK との間に戸の記号が読めないのは戸が無いから。
+    // 出入りはできるように、戸でなく建具の無い開口を置く。切り替え: globalThis.__NO_OPEN_CORNER
+    const corner =
+      !(globalThis as { __NO_OPEN_CORNER?: boolean }).__NO_OPEN_CORNER && /(コーナー|スペース|ヌック)$/.test(r.name.normalize('NFKC').replace(/\s/g, '')) && ['ldk', 'living', 'dining', 'kitchen', 'hall'].includes(best.o.type);
+    const kind: Opening['kind'] = corner ? 'open' : sliding ? 'sliding' : 'door';
     const sw = doorSwingFor(r.type, best.o.type);
     const into = sw === 'a' ? r : sw === 'b' ? best.o : r;
     placeDoor(f, best.s, best.span!, kind, sliding ? 1640 : width, into, level);
-    notes.push(`${level}階 ${r.name}: 戸が読めなかったので、${best.o.name}との壁に${sliding ? '引戸' : '戸'}を置きました（違えば方眼で位置・種類を直せます）`);
+    notes.push(`${level}階 ${r.name}: 戸が読めなかったので、${best.o.name}との壁に${corner ? '開口（戸無し）' : sliding ? '引戸' : '戸'}を置きました（違えば方眼で位置・種類を直せます）`);
   }
   return notes;
 }

@@ -62,12 +62,13 @@ export function dropStrayNameParts(rooms: Room[], texts: RoomText[]): void {
 /**
  * 部屋の中にある階段（LDK の中の階段など）の「階段」の字が、部屋の名前の後ろに付いたもの（「LDK・階段」）を外す。
  * 階段そのものは別に読めているときだけ。切り替え: globalThis.__NO_STAIR_NAME_PART
+ * 「木製スケルトン階段」のような階段の種類も同じ（切り替え: globalThis.__NO_STAIR_KIND_NAME）
  */
 export function dropStairNamePart(rooms: Room[], stairs: { minX: number; minY: number; maxX: number; maxY: number }[]): void {
   if ((globalThis as { __NO_STAIR_NAME_PART?: boolean }).__NO_STAIR_NAME_PART) return;
   for (const r of rooms) {
     const parts = r.name.split('・');
-    const keep = parts.filter((nm, i) => i === 0 || !/^階段$/.test(normalizeText(nm)));
+    const keep = parts.filter((nm, i) => i === 0 || !((globalThis as { __NO_STAIR_KIND_NAME?: boolean }).__NO_STAIR_KIND_NAME ? /^階段$/ : /階段$/).test(normalizeText(nm)));
     if (r.type === 'stairs' || keep.length === parts.length) continue;
     if (stairs.some((st) => pointInPolygon({ x: (st.minX + st.maxX) / 2, y: (st.minY + st.maxY) / 2 }, r.polygon))) r.name = keep.join('・');
   }

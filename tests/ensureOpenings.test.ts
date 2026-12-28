@@ -159,6 +159,15 @@ describe('ensureOpenings', () => {
       delete g.__NO_STAIR_DOOR_MOVE;
     }
   });
+
+  it('戸の無い「〇〇コーナー」「〇〇スペース」には、戸でなく建具の無い開口を置く', () => {
+    const walls = [wall(0, 0, 5460, 0, true), wall(0, 3640, 5460, 3640, true), wall(0, 0, 0, 3640, true), wall(5460, 0, 5460, 3640, true), wall(3640, 0, 3640, 3640)];
+    for (const [name, kind] of [['タタミコーナー', 'open'], ['和室', 'door']] as const) {
+      const openings: Opening[] = [];
+      ensureOpenings(walls, openings, [room('LDK', 'ldk', rect(0, 0, 3640, 3640)), room(name, 'japanese', rect(3640, 0, 5460, 3640))], 2);
+      expect(openings.map((o) => o.kind)).toEqual([kind]);
+    }
+  });
 });
 
 describe('ensureOpenings: 浴室の戸の相手', () => {

@@ -168,7 +168,7 @@ export function foldFronts(segs: Seg[], walls: { a: Vec2; b: Vec2; d: number }[]
 }
 
 /** 戸の円弧（1/4 円）: 中心 = 吊元、半径 = 板の幅、s = 閉じた位置の戸先、tip = 開いた位置の戸先 */
-interface Quarter {
+export interface Quarter {
   c: Vec2;
   r: number;
   e0: Vec2;

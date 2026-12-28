@@ -23,6 +23,20 @@ const frame = (w: W) => {
   };
 };
 
+/**
+ * 戸の開く弧だけ。曲がった壁（R 壁）は、壁の厚さだけ離れた同心の弧 2 本で描かれ、端が戸の枠に付くと戸の弧と同じ形に見えるので外す。
+ * 切り替え: globalThis.__NO_ROUND_WALL_ARC
+ */
+export function swingQuarters(arcs: Arc[]): Quarter[] {
+  const qs = quarterArcs(arcs);
+  if ((globalThis as { __NO_ROUND_WALL_ARC?: boolean }).__NO_ROUND_WALL_ARC) return qs;
+  const mid = (q: Quarter) => Math.atan2((q.e0.y + q.e1.y) / 2 - q.c.y, (q.e0.x + q.e1.x) / 2 - q.c.x);
+  return qs.filter((q) => !qs.some((o) => {
+    const dr = Math.abs(o.r - q.r);
+    return dr >= 60 && dr <= 260 && Math.hypot(o.c.x - q.c.x, o.c.y - q.c.y) <= 60 && Math.cos(mid(o) - mid(q)) > 0.95;
+  }));
+}
+
 /** 円弧 q が、壁 w の区間 t0〜t1 を閉じる戸のものか。吊元の側と、開く側 */
 export function swingOf(w: W, t0: number, t1: number, q: Quarter): { hingeAtStart: boolean; swingSide: 1 | -1 } | null {
   const { T, N } = frame(w);
@@ -45,7 +59,7 @@ export function swingOf(w: W, t0: number, t1: number, q: Quarter): { hingeAtStar
 /** 円弧のある窓・引戸・開口を開き戸にする（openings を書き換える）。直した数を返す */
 export function swingByArc(walls: W[], openings: Opening[], arcs: Arc[]): number {
   if ((globalThis as { __NO_SWING_ARC?: boolean }).__NO_SWING_ARC) return 0;
-  const quarters = quarterArcs(arcs);
+  const quarters = swingQuarters(arcs);
   const byId = new Map(walls.map((w) => [w.id, w]));
   const hits = (o: Opening) => {
     const w = byId.get(o.wallId);
@@ -70,7 +84,7 @@ export function swingByArc(walls: W[], openings: Opening[], arcs: Arc[]): number
 /** 開口 o に、開き戸の円弧が描いてあるか */
 export function hasSwingArc(walls: W[], arcs: Arc[]): (o: Opening) => boolean {
   if ((globalThis as { __NO_SWING_ARC?: boolean }).__NO_SWING_ARC) return () => false;
-  const quarters = quarterArcs(arcs);
+  const quarters = swingQuarters(arcs);
   return (o) => {
     const w = walls.find((x) => x.id === o.wallId);
     return !!w && quarters.some((q) => swingOf(w, o.t0, o.t1, q));

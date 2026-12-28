@@ -7,7 +7,7 @@ import { alignByTiltedStairs } from './tiltedStairs';
 import { dropCoveredWalls } from './coveredWalls';
 import { repairPlan, repairWarnings } from './planRepair';
 import { areaCountOf } from '../core/floorArea';
-import { compareReadings, readingStats } from './readingGate';
+import { compareReadings, criticalSpots, readingStats } from './readingGate';
 import { guessedOf } from './readingScore';
 import { legacyOverhangPosts, overhangNotes, planOverhangPosts } from '../core/posts';
 import { oneScanLdk, scanEntrance } from './scanOutline';
@@ -170,19 +170,20 @@ async function renderPage(page: PdfPageLike, factory: any, scale: number): Promi
 /** 画像の図面を 300dpi（最大 1,800 万画素）で描き、線・曲線・塗り・文字を起こす */
 async function traceScanPage(page: PdfPageLike, factory: any, wPt: number, hPt: number, opts: ParseOptions, photo: PhotoFix | undefined, say: (text: string) => void): Promise<PageVectors['traced']> {
   // 画像の図面のときだけ読み込む（ふだんの読み込みを重くしない）
-  const [{ inkGray, vectorizeScan }, { loadOcr }, { readScanText }, { fillHollowWalls }] = await Promise.all([import('./scanVector'), import('./scanOcr'), import('./scanText'), import('./scanHollow')]);
+  const [{ inkGray, vectorizeScan }, { loadOcr }, { readTurnedText }, { fillHollowWalls }, { fillGrayWalls }] = await Promise.all([import('./scanVector'), import('./scanOcr'), import('./scanTurn'), import('./scanHollow'), import('./scanGray')]);
   const scale = Math.min(300 / 72, Math.sqrt(18e6 / (wPt * hPt)));
   const { rgba, w, h } = await renderPage(page, factory, scale);
   const ink = inkGray(photo ? applyPhoto(rgba, w, h, scale, photo) : rgba, w, h);
   const ocr = opts.ocrUrl && !(globalThis as { __NO_SCAN_TEXT?: boolean }).__NO_SCAN_TEXT ? await loadOcr(opts.ocrUrl) : null;
-  const read = ocr ? await readScanText(ink, w, h, scale, ocr, (d, all) => say(`画像の文字を読んでいます（${d}/${all}）`)) : { texts: [], erase: [], fixed: [] };
+  const read = ocr ? await readTurnedText(ink, w, h, scale, ocr, (d, all) => say(`画像の文字を読んでいます（${d}/${all}）`)) : { texts: [], erase: [], fixed: [] };
   say('画像から線を起こしています');
   await new Promise((r) => setTimeout(r, 0));
   // 壁の厚みの見当に使う、文字だけから分かる縮尺（寸法の数字の並び・「1/100」の表記）
   const chain = estimateFromChains({ texts: read.texts } as PageVectors);
   const perMm = chain && chain.matches >= 3 ? chain.mmPerPt / PT_TO_MM : parseScaleText(read.texts);
+  const grayed = fillGrayWalls(ink, w, h, scale);
   const filled = fillHollowWalls(ink, w, h, scale, perMm, read.erase);
-  (globalThis as { __scanTrace?: string[] }).__scanTrace?.push(`文字の縮尺 1/${perMm?.toFixed(0) ?? '？'} 塗った中空の壁 ${filled.toFixed(0)}mm`);
+  (globalThis as { __scanTrace?: string[] }).__scanTrace?.push(`文字の縮尺 1/${perMm?.toFixed(0) ?? '？'} 塗った灰色の壁 ${grayed.toFixed(0)}mm・中空の壁 ${filled.toFixed(0)}mm`);
   const { tiles, ...lines } = vectorizeScan(ink, w, h, scale, read.erase);
   return { ...lines, texts: [...read.texts, ...tilePorches(tiles, read.texts)], fixedTexts: read.fixed };
 }
@@ -343,9 +344,10 @@ export function tracedReadable(m: BuildingModel): boolean {
   const area = Math.max(...m.floors.map((f) => f.rooms.reduce((n, r) => n + (r.type === 'balcony' || r.type === 'porch' ? 0 : r.area), 0)));
   const read = m.floors.flatMap((f) => f.rooms).filter((r) => !r.inferred && !/^(室|収納|通路)$/.test(r.name)).length;
   const st = readingStats(m);
-  if (area >= 28 && read >= 4 && st.score >= 60 && st.critical <= 3 * st.floors) return true;
+  const spots = criticalSpots(m);
+  if (area >= 28 && read >= 4 && st.score >= 60 && spots <= 3 * st.floors) return true;
   // 室名が 7 つ以上読めて家の広さに収まっていれば、直す所が残っていても、何も出ないよりよい（直す所は画面に並ぶ）
-  return !(globalThis as { __NO_SCAN_GATE?: boolean }).__NO_SCAN_GATE && area >= 28 && area <= 200 && read >= 7 && st.score >= 45 && st.critical <= 4 * st.floors;
+  return !(globalThis as { __NO_SCAN_GATE?: boolean }).__NO_SCAN_GATE && area >= 28 && area <= 200 && read >= 7 && st.score >= 45 && spots <= 4 * st.floors;
 }
 
 /** 画像の図面: 起こした線で CAD の図面と同じに読んだ結果が、家として成り立っていて、太い線の帯だけの読みより階が減らなければ、そちらを返す */

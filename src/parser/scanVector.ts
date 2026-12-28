@@ -22,7 +22,7 @@ export interface ScanVectors {
 }
 
 /** 決まりごとの切り替え（globalThis.__NO_SCAN_◯◯ = true で前の動き） */
-const off = (name: 'HALF_WALL' | 'LOOSE' | 'BUTT' | 'FACE'): boolean => !!(globalThis as Record<string, unknown>)[`__NO_SCAN_${name}`];
+const off = (name: 'HALF_WALL' | 'LOOSE' | 'BUTT' | 'FACE' | 'LOOSE_LINE' | 'MAIN_THICK'): boolean => !!(globalThis as Record<string, unknown>)[`__NO_SCAN_${name}`];
 
 const INK = '#000000';
 /** 壁・黒い塗りの色（黒の塗りは白抜きの相手・文字とまぎれるので、わずかに外した色にする） */
@@ -549,6 +549,19 @@ export function tidyBands(list: Bar[], mm: number, inked?: (hor: boolean, o: num
   }
   // 2
   const ds = alive().sort((a, b) => a.d - b.d);
+  /** いちばん多い厚み。紙の 0.7mm より細い帯（用紙の枠の太線）は、それしか無い図面でだけ数える */
+  let main = 0;
+  if (!off('MAIN_THICK') && ds.length) {
+    // そのまわりを先にまとめる（細い方から区切ると、同じ壁の厚みが画素のゆれで 2 組に分かれ、少ない方が壁に読まれない）
+    const sum = (l: Bar[]) => l.reduce((s, b) => s + len(b), 0);
+    const thick = ds.filter((b) => b.d >= 0.7 * mm);
+    const of = sum(thick) >= 40 * mm ? thick : ds;
+    const round = (d: number) => of.filter((b) => Math.abs(b.d - d) <= Math.max(0.12 * d, 1.5));
+    const top = round(of.reduce((a, b) => (sum(round(b.d)) > sum(round(a.d)) ? b : a)).d);
+    let c = 0;
+    main = top.find((b) => (c += len(b)) * 2 >= sum(top))!.d;
+    for (const b of top) b.d = main;
+  }
   for (let i = 0; i < ds.length; ) {
     let j = i;
     const d0 = ds[i].d;
@@ -567,6 +580,16 @@ export function tidyBands(list: Bar[], mm: number, inked?: (hor: boolean, o: num
   const total = new Map<number, number>();
   for (const b of alive()) total.set(b.d, (total.get(b.d) ?? 0) + len(b));
   const usual = [...total].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
+  // 面の線を 2 重に描いた所・窓枠の付いた所だけ厚くなった壁、線の細い所だけ薄くなった壁も、いちばん多い厚みにそろえる（少ない厚みは、壁の厚みとして拾われない）。広く使われた厚みは、別の厚みの壁として残す
+  if (main)
+    for (const [lo, hi] of [[1, 1.45], [0.8, 1]]) {
+      const odd = alive().filter((b) => b.d !== main && b.d >= lo * main && b.d <= hi * main);
+      const long = odd.filter((b) => len(b) >= 2 * main);
+      if (long.reduce((s, b) => s + len(b), 0) >= 0.35 * (total.get(main) ?? 0)) continue;
+      // 短い物は、その壁の並びの上の柱だけ（曲がった壁を四角で写した切れ端は、そろえるとつながりが切れる）
+      const line = alive().filter((b) => len(b) >= 2 * main && b.d >= 0.8 * main && b.d <= 1.45 * main);
+      for (const b of odd) if (long.includes(b) || line.some((a) => a.hor === b.hor && Math.abs(a.o - b.o) <= 0.3 * main)) b.d = main;
+    }
   for (const hor of [true, false]) {
     const ls = alive().filter((b) => b.hor === hor);
     // 3
@@ -662,10 +685,25 @@ export function looseBands(bands: Bar[], mm: number): Set<Bar> {
   bands.forEach((_, i) => sets.set(find(i), [...(sets.get(find(i)) ?? []), i]));
   const extent = (is: number[]) => Math.max(Math.max(...is.map((i) => bs[i][2])) - Math.min(...is.map((i) => bs[i][0])), Math.max(...is.map((i) => bs[i][3])) - Math.min(...is.map((i) => bs[i][1])));
   const out = new Set<Bar>();
-  const big = [...sets.values()].filter((is) => extent(is) >= 14 * mm).flat().map((i) => bands[i]);
+  const wall = new Set([...sets.values()].filter((is) => extent(is) >= 14 * mm));
+  const big = [...wall].flat().map((i) => bands[i]);
+  /** a と同じ厚みの b が、a の線の続き（同じ向き）か、a に突き当たる線（直交）の上の、紙の 20mm 以内にある */
+  const follows = (a: Bar, b: Bar): boolean => {
+    if (a.d < 0.7 * mm || Math.abs(a.d - b.d) > 0.1 * a.d) return false;
+    if (a.hor === b.hor) return Math.abs(a.o - b.o) <= 1.5 && Math.max(a.t0 - b.t1, b.t0 - a.t1) <= 20 * mm;
+    return b.o >= a.t0 - 2 && b.o <= a.t1 + 2 && Math.max(a.o - b.t1, b.t0 - a.o) <= 20 * mm && Math.min(Math.abs(b.o - b.d / 2 - a.t0), Math.abs(b.o + b.d / 2 - a.t1)) <= 2;
+  };
+  // 窓と窓の間に同じ間隔で立つ柱: ばらばらに見えても、大きな壁から同じ線の上に同じ厚みで続いていれば、壁の並び（図の外の▼の並びは、壁から続かない）
+  if (!off('LOOSE_LINE'))
+    for (let i = 0; i < big.length; i++)
+      for (const is of sets.values()) {
+        if (wall.has(is) || !is.some((k) => follows(big[i], bands[k]))) continue;
+        wall.add(is);
+        big.push(...is.map((k) => bands[k]));
+      }
   if (!big.length || off('LOOSE')) return out;
   for (const is of sets.values()) {
-    if (extent(is) >= 14 * mm) continue;
+    if (wall.has(is)) continue;
     // 窓の間の方立・独立した袖壁: どの帯も、続きの壁の幅の中にある
     const inLine = (b: Bar) => big.some((a) => {
       const [x0, y0, x1, y1] = box(b);
@@ -792,6 +830,10 @@ export function vectorizeScan(gray: Uint8Array, w: number, h: number, scale: num
   // 壁から離れた、小さな帯の集まり（濃い色の椅子・机の枠）は家具
   const loose = looseBands(thick, mm);
   const rest = solid.slice();
+  /** いちばん長く使われている厚み */
+  const lengths = new Map<number, number>();
+  for (const b of thick) lengths.set(b.d, (lengths.get(b.d) ?? 0) + b.t1 - b.t0);
+  const usual = [...lengths].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
   /** 帯の並びの先にある小さな塊（出隅の柱・方立）は、面を帯の面にそろえる */
   const post = (x0: number, y0: number, x1: number, y1: number): [number, number, number, number] => {
     const r: [number, number, number, number] = [x0, y0, x1, y1];
@@ -803,6 +845,8 @@ export function vectorizeScan(gray: Uint8Array, w: number, h: number, scale: num
         .filter((e) => e.gap < 40 * mm)
         .sort((e, f) => e.gap - f.gap)[0];
       if (near) [r[hor ? 1 : 0], r[hor ? 3 : 2]] = [near.q.o - near.q.d / 2, near.q.o + near.q.d / 2];
+      // 帯の太さの上限を少し超えた壁（面の線が 2 重の外壁）
+      else if (!off('MAIN_THICK') && b - a > usual && b - a <= 1.45 * usual && (hor ? x1 - x0 : y1 - y0) >= 3 * (b - a)) [r[hor ? 1 : 0], r[hor ? 3 : 2]] = [(a + b - usual) / 2, (a + b + usual) / 2];
     }
     return r;
   };

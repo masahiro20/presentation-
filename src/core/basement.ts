@@ -13,7 +13,7 @@
  */
 import type { BuildingModel, Floor, OpeningKind, PlanSide, SiteData, SiteTerrain, TerrainPoint, Vec2 } from './types';
 import { isHoleLoop, pointInPolygon } from './geometry';
-import { polygonToRects, rectsMinus, type Rect } from './rects';
+import { polygonToRects, rectsMinus, splitSlants, type Rect } from './rects';
 import { syncSkipFloors } from './skipFloor';
 
 /** 地下の階か（1 階より下） */
@@ -276,11 +276,11 @@ export function basementShape(model: { floors: Floor[]; site?: SiteData }): Base
   if (!outline.length) return null;
   const extT = Math.max(150, ...b1.walls.filter((w) => w.exterior).map((w) => w.thickness));
   const grow = (r: Rect, d: number): Rect => ({ minX: r.minX - d, minY: r.minY - d, maxX: r.maxX + d, maxY: r.maxY + d });
-  const core = polygonToRects(outline);
+  const core = polygonToRects(splitSlants(outline));
   const rects = core.map((r) => grow(r, extT / 2));
   const g = groundFloorOf(model);
   const upperOutline = g && g !== b1 ? g.outline.filter((l) => l.length >= 3 && !isHoleLoop(l, g.outline)) : [];
-  const upperOnly = upperOutline.length ? rectsMinus(polygonToRects(upperOutline), core).filter((r) => r.maxX - r.minX > 300 && r.maxY - r.minY > 300) : [];
+  const upperOnly = upperOutline.length ? rectsMinus(polygonToRects(splitSlants(upperOutline)), core).filter((r) => r.maxX - r.minX > 300 && r.maxY - r.minY > 300) : [];
   const open = basementOpenings(b1);
   // 低い側: 車の出入口の幅がいちばん広い向き。車の出入口が無ければ、外へ出る戸の向き
   const width: Partial<Record<PlanSide, number>> = {};

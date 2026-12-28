@@ -32,6 +32,26 @@ function uniqSorted(vals: number[], tol: number): number[] {
   return out;
 }
 
+/**
+ * 45° ではない斜めの長い辺（振れた棟・斜めの外壁）の上に、300mm ごとの点を足した輪郭（形は同じ）。
+ * 升目は輪郭の頂点の座標で切るので、斜めの辺が 1 本の長い線だと升目が大きくなり、斜めの辺に沿って大きな三角の余り・欠けが出る
+ * （下の階の屋根が、上の階の部屋の中へ三角に突き出ていた）。45° の辺は升目がちょうど半分に切れるので頂点だけ（roofGrid.ts と同じ決まり）。globalThis.__NO_SLANT_SPLIT = true で足さない
+ */
+export function splitSlants(loops: Vec2[][]): Vec2[][] {
+  if ((globalThis as { __NO_SLANT_SPLIT?: boolean }).__NO_SLANT_SPLIT) return loops;
+  return loops.map((l) =>
+    l.flatMap((a, i) => {
+      const b = l[(i + 1) % l.length];
+      const dx = Math.abs(b.x - a.x);
+      const dy = Math.abs(b.y - a.y);
+      const L = Math.hypot(dx, dy);
+      if (L < 1800 || Math.min(dx, dy) < 300 || (Math.atan2(Math.min(dx, dy), Math.max(dx, dy)) * 180) / Math.PI > 42) return [a];
+      const n = Math.round(L / 300);
+      return Array.from({ length: n }, (_, k) => ({ x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n }));
+    }),
+  );
+}
+
 /** 座標圧縮したセルの内外判定 */
 export function cellGrid(polys: Vec2[][], tol: number) {
   const xs = uniqSorted(polys.flat().map((p) => p.x), tol);

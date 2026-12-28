@@ -367,6 +367,48 @@ export function findAngleGroups(segs: Seg[], minFrac = 0.02): AngleGroup[] {
   return groups;
 }
 
+/**
+ * 斜めの壁の向きを、壁の線そのものの角度に合わせ直す（その場で書き換える）。
+ *
+ * 向きの集まりは 0.5° 刻みの升の重心で決めるので、本当の角度と 0.3〜0.6° ずれることがある（近い角度の敷地の線が混ざるともっと引っぱられる）。
+ * すると 8m の壁の端で 8cm ずれ、壁の面の線も傾いて見えて、塗りの続いた壁の途中が「窓」になる。
+ * 壁の色の塗りの輪郭・壁の太さの線（どちらも無ければ全部の線）だけで、いちばん長く集まる角度（0.05° 刻み）を探して合わせる。
+ * 敷地の境界の一点鎖線は短い線がたくさん並ぶので、長い線ほど重く（長さの 2 乗で）数える。
+ * 縦横の壁（1° まで）は触らない。globalThis.__NO_SKEW_REFINE = true で元の動き
+ */
+export function refineSkewedGroups(groups: AngleGroup[], segs: Seg[], isWallLine: (s: Seg) => boolean) {
+  if ((globalThis as { __NO_SKEW_REFINE?: boolean }).__NO_SKEW_REFINE) return;
+  const RAD = Math.PI / 180;
+  const signed = (a: number, b: number) => {
+    let d = (a - b) % Math.PI;
+    if (d > Math.PI / 2) d -= Math.PI;
+    if (d < -Math.PI / 2) d += Math.PI;
+    return d;
+  };
+  for (const g of groups) {
+    if (!isSkewed(g.theta)) continue;
+    // 短い線は端点の丸めで角度が揺れるので見ない
+    const near = segs.filter((s) => segLen(s) >= 400).map((s) => ({ s, d: signed(angleOf(s), g.theta), L: segLen(s) })).filter((x) => Math.abs(x.d) <= 1.2 * RAD);
+    const walls = near.filter((x) => isWallLine(x.s));
+    const use = walls.reduce((n, x) => n + x.L, 0) >= 1000 ? walls : near;
+    if (!use.length) continue;
+    let best = 0;
+    let at = 0;
+    for (const c of use) {
+      const w = use.reduce((n, x) => n + (Math.abs(x.d - c.d) <= 0.1 * RAD ? x.L * x.L : 0), 0);
+      if (w > best + 1) {
+        best = w;
+        at = c.d;
+      }
+    }
+    const core = use.filter((x) => Math.abs(x.d - at) <= 0.1 * RAD);
+    const d = core.reduce((n, x) => n + x.d * x.L, 0) / core.reduce((n, x) => n + x.L, 0);
+    if (Math.abs(d) < 0.01 * RAD) continue;
+    const th = (((g.theta + d) % Math.PI) + Math.PI) % Math.PI;
+    Object.assign(g, { theta: th, u: { x: Math.cos(th), y: Math.sin(th) }, n: { x: -Math.sin(th), y: Math.cos(th) } });
+  }
+}
+
 function angleDiff(a: number, b: number) {
   let d = Math.abs(a - b) % Math.PI;
   if (d > Math.PI / 2) d = Math.PI - d;
@@ -522,6 +564,8 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       if (groups.every((q) => angleDiff(q.theta, g.theta) > (0.8 * Math.PI) / 180)) groups.push(g);
     }
   }
+
+  refineSkewedGroups(groups, segs, (s) => (s.source === 'fill' ? !(s.color && O.softFillColors?.has(s.color)) : heavyT != null && s.width >= heavyT));
 
   // グループごとの線
   const groupLines: Line[][] = groups.map(() => []);
@@ -741,10 +785,13 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       const ls = lines[p.g];
       const nearDom = domT > 0 && Math.abs(p.d - domT) <= Math.max(10, domT * 0.1);
       const lenOf = (k: number) => ls[k].t1 - ls[k].t0;
+      const sameFace = isSkewed(groups[p.g].theta) && !(globalThis as { __NO_SKEW_REFINE?: boolean }).__NO_SKEW_REFINE;
       const ivs = [...(bracket.get(`${p.g}:${p.i}`) ?? []), ...(bracket.get(`${p.g}:${p.j}`) ?? [])].filter(([, , qi]) => {
         if (!nearDom) return true;
         // 主要な壁厚のペアは、壁面を共有して相手の線が壁面より短い組（壁面と、接する階段の塗り・家具の輪郭）では入れ子にしない
         const q = pairs[qi];
+        // 斜めの壁は、同じ面の塗りの縁と線が 1〜2mm 離れて 2 本に残る。その 1〜2mm の差の組は「外側の別の壁」ではない（数えると両方とも捨てられ、壁の途中が消える）
+        if (sameFace && Math.abs(ls[q.i].o - ls[p.i].o) <= 3 && Math.abs(ls[q.j].o - ls[p.j].o) <= 3) return false;
         if (q.i === p.i) return lenOf(q.j) >= 0.6 * lenOf(p.j);
         if (q.j === p.j) return lenOf(q.i) >= 0.6 * lenOf(p.i);
         // ずれて重なる 2 枚の壁（収納の奥の壁と階段室の壁を 12cm ずらして並べた厚い壁など）: どちらも主要な壁厚で、

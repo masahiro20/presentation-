@@ -33,6 +33,8 @@ export interface Arc {
   width?: number;
   /** 短い直線の連なり（折れ線）から復元した円弧 */
   poly?: boolean;
+  /** 開いた板の戸先の側の端（破線で描いた開き戸: dashedSwings.ts） */
+  tip?: Vec2;
 }
 
 /** 角度グループ内での線（オフセット・区間表現） */
@@ -228,6 +230,8 @@ export interface WallDetectOptions {
   fillWalls?: number[];
   /** 骨組みの間に、閉まった引戸の板が描かれていた間口（framingWalls.ts）。線の数・太さで決め直さず、引戸とする */
   panels?: { a: Vec2; b: Vec2 }[];
+  /** 柱の列から外れて付くサッシを、柱の芯の上へ寄せた間口（framingWalls.ts・outsetSash.ts）。両脇は柱・枠なので、壁片が読めなくても窓とする */
+  sashes?: { a: Vec2; b: Vec2; depth: number }[];
 }
 
 export const DEFAULTS: WallDetectOptions = { minThickness: 45, maxThickness: 420, minSegment: 40, ignoreWidth: false, bands: false };
@@ -741,7 +745,9 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       const ls = lines[p.g];
       const nearDom = domT > 0 && Math.abs(p.d - domT) <= Math.max(10, domT * 0.1);
       const lenOf = (k: number) => ls[k].t1 - ls[k].t0;
-      const ivs = [...(bracket.get(`${p.g}:${p.i}`) ?? []), ...(bracket.get(`${p.g}:${p.j}`) ?? [])].filter(([, , qi]) => {
+      const ivs: [number, number][] = [];
+      // この組と重なる区間だけを、組の範囲に切って見る（線の多い図面では 1 本の線に数万の区間が付く。全部を並べ替えると分単位かかる）
+      const nested = (qi: number): boolean => {
         if (!nearDom) return true;
         // 主要な壁厚のペアは、壁面を共有して相手の線が壁面より短い組（壁面と、接する階段の塗り・家具の輪郭）では入れ子にしない
         const q = pairs[qi];
@@ -756,11 +762,13 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
           if (qDom && interleaved && Math.abs(ls[q.i].o - ls[p.i].o) >= 50 && Math.min(p.t1, q.t1) - Math.max(p.t0, q.t0) >= 600) return false;
         }
         return true;
-      });
-      const iv = mergeIntervals(ivs.map(([a, b]) => [a, b] as [number, number]));
-      if (!iv.length) return true;
-      const covered = intervalsLength(iv.map(([a, b]) => [Math.max(a, p.t0), Math.min(b, p.t1)] as [number, number]).filter(([a, b]) => b > a));
-      return covered < (p.t1 - p.t0) * 0.5;
+      };
+      for (const k of [p.i, p.j])
+        for (const [a, b, qi] of bracket.get(`${p.g}:${k}`) ?? []) {
+          if (b <= p.t0 || a >= p.t1) continue;
+          if (nested(qi)) ivs.push([Math.max(a, p.t0), Math.min(b, p.t1)]);
+        }
+      return intervalsLength(mergeIntervals(ivs)) < (p.t1 - p.t0) * 0.5;
     });
     pairs.length = 0;
     pairs.push(...keep);
@@ -1007,6 +1015,23 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       pieceLines.push([-1, -1]);
     }
   }
+  // 芯の上へ寄せたサッシ: 向きと位置を出し、両脇に柱・枠の壁片を置く
+  const sashAt = (O.sashes ?? []).flatMap((w) => {
+    const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+    const g = groups.findIndex((q) => Math.abs((w.b.x - w.a.x) * q.n.x + (w.b.y - w.a.y) * q.n.y) < L * 0.03);
+    if (g < 0) return [];
+    const { u, n } = groups[g];
+    const [ta, tb] = [w.a.x * u.x + w.a.y * u.y, w.b.x * u.x + w.b.y * u.y];
+    return [{ g, o: ((w.a.x + w.b.x) * n.x + (w.a.y + w.b.y) * n.y) / 2, d: w.depth, t0: Math.min(ta, tb), t1: Math.max(ta, tb) }];
+  });
+  for (const w of sashAt) {
+    const row = sashAt.filter((q) => q.g === w.g && Math.abs(q.o - w.o) <= 25).map((q) => [q.t0, q.t1] as [number, number]);
+    for (const e of [[w.t0 - 100, w.t0], [w.t1, w.t1 + 100]] as [number, number][])
+      for (const [t0, t1] of subtractIntervals(e, row)) if (t1 - t0 >= 20) {
+          pieces.push({ g: w.g, o: w.o, d: w.d, t0, t1 });
+          pieceLines.push([-1, -1]);
+        }
+  }
   // 壁芯線の中に常に線がある図面（芯線表記）では infill を無効化
   const pieceLen = pieces.reduce((s, p) => s + (p.t1 - p.t0), 0);
   const infillLen = infills.reduce((s, p) => s + (p.t1 - p.t0), 0);
@@ -1067,7 +1092,23 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
         return marksCrossing(passMarks, c, e, L * 0.25, L * 1.08, 0) > 0;
       }
     : undefined;
-  const doors = detectDoorSymbols(arcs, allSegs, groups, heavyT, inWall, marked);
+  /** 骨組みから読んだ壁の、両脇に壁片がある切れ目に、吊元 c から弧の端 e までが収まるか。切り替え: globalThis.__NO_DOOR_IN_GAP */
+  const inGap = O.fillWalls && !(globalThis as { __NO_DOOR_IN_GAP?: boolean }).__NO_DOOR_IN_GAP
+    ? (c: Vec2, e: Vec2): boolean => {
+        const L = Math.hypot(e.x - c.x, e.y - c.y) || 1;
+        return axes.some((ax) => {
+          const { u, n } = groups[ax.g];
+          if (Math.abs((e.x - c.x) * n.x + (e.y - c.y) * n.y) > L * 0.12) return false;
+          if (Math.abs(((c.x + e.x) / 2) * n.x + ((c.y + e.y) / 2) * n.y - ax.o) > ax.d / 2 + 70) return false;
+          const [tc, te] = [c.x * u.x + c.y * u.y, e.x * u.x + e.y * u.y];
+          const [a, b] = [Math.min(tc, te), Math.max(tc, te)];
+          if (intervalsLength(ax.pieces.map((p) => [Math.max(a, p.t0), Math.min(b, p.t1)] as [number, number]).filter(([x, y]) => y > x)) > L * 0.2) return false;
+          const over = Math.max(150, L * 0.12);
+          return ax.pieces.some((p) => Math.abs(p.t1 - a) <= over) && ax.pieces.some((p) => Math.abs(p.t0 - b) <= over);
+        });
+      }
+    : undefined;
+  const doors = detectDoorSymbols(arcs, allSegs, groups, heavyT, inWall, marked, inGap);
   if ((globalThis as any).__WALLDBG) for (const dr of doors) console.log('DOOR', dr.g, Math.round(dr.o), Math.round(dr.t0), Math.round(dr.t1), 'curvedUsed', curved.used.size, 'arcsLeft', arcs.length);
   for (const dr of doors) {
     const span = (a: Axis) => {
@@ -1236,6 +1277,15 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
         if (tee) ax.pieces.push({ g: ax.g, o: ax.o, d: ax.d, t0: a, t1: b });
       }
     }
+  // 芯の上へ寄せたサッシは、そのまま窓（戸の弧が読めた所は戸のまま）
+  for (const w of sashAt) {
+    const ax = axes.find((a) => a.g === w.g && Math.abs(a.o - w.o) <= 25 && a.pieces.some((p) => p.t1 > w.t0 - 120 && p.t0 < w.t1 + 120));
+    if (!ax || ax.openings.some((q) => q.t0 < w.t1 - 20 && q.t1 > w.t0 + 20)) continue;
+    ax.pieces = ax.pieces.flatMap((p) => subtractIntervals([p.t0, p.t1], [[w.t0, w.t1]]).filter(([a, b]) => b - a >= 20).map(([a, b]) => ({ ...p, t0: a, t1: b })));
+    const op: DetectedOpening = { g: ax.g, o: ax.o, d: ax.d, t0: w.t0, t1: w.t1, kind: 'window', confidence: 0.85 };
+    ax.openings.push(op);
+    openings.push(op);
+  }
   // ---- 壁片間の隙間の分類 ----
   for (const ax of axes) {
     const occ = [...ax.pieces.map((p) => ({ t0: p.t0, t1: p.t1, op: false })), ...ax.openings.map((p) => ({ t0: p.t0, t1: p.t1, op: true }))].sort(
@@ -2222,7 +2272,7 @@ export function curvedWallChords(arcs: Arc[], segs: Seg[], heavyT: number | null
   return { segs: out, used };
 }
 
-export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[], heavyT: number | null = null, inWall?: (c: Vec2, e: Vec2) => number, marked?: (c: Vec2, e: Vec2) => boolean): DoorSym[] {
+export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[], heavyT: number | null = null, inWall?: (c: Vec2, e: Vec2) => number, marked?: (c: Vec2, e: Vec2) => boolean, inGap?: (c: Vec2, e: Vec2) => boolean): DoorSym[] {
   // 連続するベジェを同一円弧にまとめる
   interface A {
     c: Vec2;
@@ -2230,6 +2280,8 @@ export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[]
     e0: Vec2;
     e1: Vec2;
     poly: boolean;
+    /** 開いた板の戸先（破線の板から分かったもの: dashedSwings.ts） */
+    tip?: Vec2;
   }
   // 収納の両開き戸は 1 枚 25〜40cm のことがある。1 枚だけの小さい弧は設備・家具の丸みと区別できないので、
   // 同じ大きさの弧が向かい合って並ぶときだけ戸とみなす。切り替え: globalThis.__NO_SMALL_PAIR
@@ -2265,7 +2317,7 @@ export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[]
         }
       m.e0 = best[0];
       m.e1 = best[1];
-    } else parts.push({ c: circ.c, r: circ.r, e0: a.p0, e1: a.p3, poly: !!a.poly });
+    } else parts.push({ c: circ.c, r: circ.r, e0: a.p0, e1: a.p3, poly: !!a.poly, ...(a.tip ? { tip: a.tip } : {}) });
   }
   // 折れ線から復元した円弧のうち、同心でわずかに半径の違う相手があるもの（R の壁の内外の線）は扉ではない
   const wallArc = (p: (typeof parts)[number]) =>
@@ -2352,6 +2404,16 @@ export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[]
     // 戸の板が弧のどちらの端にあるか決まらないとき（壁の面の線が吊元から出ていると、両方に板があるように見える）は、
     // 太線の壁の中を通る側を「閉じた位置」にしない。切り替え: globalThis.__NO_DOOR_SIDE_WALL
     if (candidates.length === 2 && !(globalThis as { __NO_DOOR_SIDE_WALL?: boolean }).__NO_DOOR_SIDE_WALL && throughWall(p.c, candidates[0][0], p.r) && !throughWall(p.c, candidates[1][0], p.r)) candidates.reverse();
+    // 骨組みから読んだ壁: 両脇に壁がある切れ目にちょうど収まる側が、閉じた位置。破線の板が描いてあれば、その反対の端
+    // 通り口の印がどちらかの端だけにあるときは、印のほうが確か
+    const byMark = !!marked && marked(p.c, p.e0) !== marked(p.c, p.e1);
+    const g0 = !closedEnd && !p.tip && !byMark && !!inGap?.(p.c, p.e0);
+    const g1 = !closedEnd && !p.tip && !byMark && !!inGap?.(p.c, p.e1);
+    if (p.tip || g0 !== g1) {
+      const shut = p.tip ? (p.tip === p.e0 ? p.e1 : p.e0) : g0 ? p.e0 : p.e1;
+      closedEnd = shut;
+      candidates.splice(0, candidates.length, [shut, shut === p.e0 ? p.e1 : p.e0]);
+    }
     const m0 = !closedEnd && !!marked?.(p.c, p.e0);
     const m1 = !closedEnd && !!marked?.(p.c, p.e1);
     if (m0 !== m1) candidates.splice(0, candidates.length, m0 ? [p.e0, p.e1] : [p.e1, p.e0]);

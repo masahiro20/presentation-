@@ -554,6 +554,8 @@ export interface ParseReport {
   pages: number;
   scaleDenominator: number | null;
   mmPerPt: number;
+  /** 縦と横で縮尺の違う図面で、縦を横に合わせて伸び縮みさせた倍率（いちばん下の階のページ。等しければ無し） */
+  yStretch?: number;
   scaleSource: 'dimension' | 'text' | 'area' | 'module' | 'default' | 'manual' | 'elevation';
   wallThicknesses: number[];
   warnings: string[];

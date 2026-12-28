@@ -79,6 +79,8 @@ export interface PageVectors {
   /** 線・文字が、画像から起こした物である（読み方の細かい所と、お知らせの文に使う） */
   fromScan?: boolean;
   fixedTexts?: string[];
+  /** 縦横で縮尺が違ったため、縦を伸び縮みさせた倍率（parser/unevenScale.ts） */
+  yStretch?: number;
 }
 
 type Mat = [number, number, number, number, number, number];

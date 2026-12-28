@@ -11,7 +11,8 @@
  *
  * 元の動きに戻す切り替え: globalThis.__NO_FRAMING_WALLS
  */
-import { intervalsLength, mergeIntervals } from '../core/geometry';
+import { outsetSashRow, type Sash } from './outsetSash';
+import { intervalsLength, mergeIntervals, pointInPolygon } from '../core/geometry';
 import type { Vec2 } from '../core/types';
 import { circleOf, dashTrains, type Arc, type Seg } from './walls';
 import type { PageMm } from './assemble';
@@ -27,6 +28,10 @@ export interface FrameMember {
   /** 壁の走る向き (rad, 0〜π)。柱は 0〜π/2 */
   angle: number;
   post: boolean;
+  /** 長方形の柱（門形の柱など）: それだけでは通りを作らず、柱の通りがその中を抜けるときに、そこに柱があると見る */
+  wide?: true;
+  /** 斜線の無い、四角だけの間柱 */
+  plain?: true;
 }
 
 /** 骨組みから読んだ、窓・戸の無い壁の 1 区間（芯の両端） */
@@ -85,6 +90,36 @@ export function findPosts(segs: Seg[]): FrameMember[] {
         push(seen, cellKey(p.x, p.y, 30), m);
       }
   return out;
+}
+
+/**
+ * 長方形の柱: 同じ中心で交わる同じ長さの 2 本の線（× 印）で、短い辺 75〜205・長い辺 205〜450mm（門形フレームの柱・壁柱）。
+ * ふつうの柱が 12 本以上ある図面だけ。切り替え: globalThis.__NO_WIDE_POST
+ */
+export function findWidePosts(segs: Seg[], posts: readonly FrameMember[]): FrameMember[] {
+  if (posts.length < 12 || (globalThis as { __NO_WIDE_POST?: boolean }).__NO_WIDE_POST) return [];
+  const diag = segs.filter((s) => s.source !== 'fill' && lenOf(s) >= 215 && lenOf(s) <= 495).map((s) => ({ x: (s.a.x + s.b.x) / 2, y: (s.a.y + s.b.y) / 2, l: lenOf(s), t: mod(Math.atan2(s.b.y - s.a.y, s.b.x - s.a.x), Math.PI) }));
+  const out: FrameMember[] = [];
+  for (let i = 0; i < diag.length; i++)
+    for (let j = i + 1; j < diag.length; j++) {
+      const [p, q] = [diag[i], diag[j]];
+      if (Math.abs(p.x - q.x) > 15 || Math.abs(p.y - q.y) > 15 || Math.abs(p.l - q.l) > 0.06 * p.l) continue;
+      const d = mod(q.t - p.t, Math.PI);
+      const mid = mod(p.t + d / 2, Math.PI);
+      // mid の向きの辺と、それに直角の辺。長い方を len にする
+      const [w, h] = [p.l * Math.cos(d / 2), p.l * Math.sin(d / 2)];
+      const m = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, len: Math.max(w, h), depth: Math.min(w, h), angle: w >= h ? mid : mod(mid + Math.PI / 2, Math.PI), post: true, wide: true as const };
+      if (m.depth < 75 || m.depth > 205 || m.len < 205 || m.len > 450 || out.some((r) => Math.hypot(r.x - m.x, r.y - m.y) < 30)) continue;
+      // 図面の 4 辺のどれか（柱の縦横）と同じ向きで、柱の辺が実際に描いてあること
+      const u = { x: Math.cos(m.angle), y: Math.sin(m.angle) };
+      const side = (k: number) => segs.some((s) => {
+        if (s.source === 'fill' || Math.abs(lenOf(s) - m.len) > m.len * 0.12) return false;
+        return [s.a, s.b].every((v) => Math.abs(-(v.x - m.x) * u.y + (v.y - m.y) * u.x - (k * m.depth) / 2) <= 12 && Math.abs((v.x - m.x) * u.x + (v.y - m.y) * u.y) <= m.len / 2 + 15);
+      });
+      if (side(1) && side(-1)) out.push(m);
+    }
+  // 門形の柱は組で並ぶ。1〜3 か所だけの × は、点検口・収納の印
+  return out.length >= 4 ? out : [];
 }
 
 /**
@@ -161,6 +196,53 @@ export function findStuds(segs: Seg[]): FrameMember[] {
     push(seen, cellKey(x, y, 20), m);
   }
   return out;
+}
+
+/**
+ * 角から角への線が無い（途中で切れている・破線の）間柱: 線だけの細い四角（15〜65 × 80〜205）。
+ * 家具・枠の四角と区別できないので、× 印の柱と同じ通りに、壁を横切る向きで並ぶものだけ。斜線の入った間柱で描く図面では見ない。
+ * 切り替え: globalThis.__NO_BOX_STUD
+ */
+export function findBoxStuds(segs: Seg[], posts: readonly FrameMember[], studs: readonly FrameMember[]): FrameMember[] {
+  if (posts.length < 12 || studs.length >= 10 || (globalThis as { __NO_BOX_STUD?: boolean }).__NO_BOX_STUD) return [];
+  const long: { x: number; y: number; l: number; t: number; a: Vec2; b: Vec2 }[] = [];
+  const grid = new Map<string, (typeof long)[number][]>();
+  const caps = new Map<string, Seg[]>();
+  for (const s of segs) {
+    if (s.source === 'fill' || s.dashed) continue;
+    const l = lenOf(s);
+    if (l >= 12 && l <= 70) for (const e of [s.a, s.b]) push(caps, cellKey(e.x, e.y, 10), s);
+    if (l < 80 || l > 205) continue;
+    const q = { x: (s.a.x + s.b.x) / 2, y: (s.a.y + s.b.y) / 2, l, t: mod(Math.atan2(s.b.y - s.a.y, s.b.x - s.a.x), Math.PI), a: s.a, b: s.b };
+    long.push(q);
+    push(grid, cellKey(q.x, q.y, 70), q);
+  }
+  /** 点 p と q を結ぶ短い辺 */
+  const cap = (p: Vec2, q: Vec2) =>
+    around(caps, p.x, p.y, 10).some((s) => (Math.hypot(s.a.x - p.x, s.a.y - p.y) <= 6 && Math.hypot(s.b.x - q.x, s.b.y - q.y) <= 6) || (Math.hypot(s.b.x - p.x, s.b.y - p.y) <= 6 && Math.hypot(s.a.x - q.x, s.a.y - q.y) <= 6));
+  const out: FrameMember[] = [];
+  const seen = new Map<string, FrameMember[]>();
+  for (const p of long)
+    for (const q of around(grid, p.x, p.y, 70)) {
+      const w = Math.hypot(q.x - p.x, q.y - p.y);
+      if (q === p || w < 15 || w > 65 || Math.abs(p.l - q.l) > 6 || angDiff(p.t, q.t) > 1.5 * DEG) continue;
+      const [c, d] = Math.hypot(p.a.x - q.a.x, p.a.y - q.a.y) < Math.hypot(p.a.x - q.b.x, p.a.y - q.b.y) ? [q.a, q.b] : [q.b, q.a];
+      if (!cap(p.a, c) || !cap(p.b, d)) continue;
+      const m: FrameMember = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, depth: p.l, len: w, angle: mod(p.t + Math.PI / 2, Math.PI), post: false, plain: true };
+      if (around(seen, m.x, m.y, 30).some((r) => Math.hypot(r.x - m.x, r.y - m.y) < 12)) continue;
+      const u = { x: Math.cos(m.angle), y: Math.sin(m.angle) };
+      const off = (r: FrameMember) => -(r.x - m.x) * u.y + (r.y - m.y) * u.x;
+      const row = posts.filter((r) => Math.abs(off(r)) <= 25 && Math.hypot(r.x - m.x, r.y - m.y) < 4000);
+      if (!row.length) continue;
+      // 柱より少し薄い間柱は、面をそろえるので芯が少しずれる。柱の通りに寄せて、同じ壁として読む
+      const o = off(row.reduce((a, b) => (Math.hypot(b.x - m.x, b.y - m.y) < Math.hypot(a.x - m.x, a.y - m.y) ? b : a)));
+      m.x -= u.y * o;
+      m.y += u.x * o;
+      out.push(m);
+      push(seen, cellKey(m.x, m.y, 30), m);
+    }
+  // 間柱をこの描き方でそろえている図面だけ（ほかの描き方の図面にも、柱の通りに乗る枠・方立の小さな四角は少しある）
+  return out.length >= Math.max(6, posts.length * 0.3) ? out : [];
 }
 
 const DEG = Math.PI / 180;
@@ -251,23 +333,34 @@ function closeCorners(runs: FrameRun[], segs: Seg[]): FrameRun[] {
   return [...out, ...added];
 }
 
+/** 柱の列から外れたサッシ: a→b は芯の上の区間、o0〜o1 は芯から見た帯の位置（a→b の左手が +） */
+export type FrameSash = FrameRun & { o0: number; o1: number };
+
 /**
  * 骨組みの並びから壁の区間を読む。
- * doors を渡すと、柱と柱の間に描かれた、閉まった引戸の板（1 枚・連動・壁の外を滑る板）の間口も返す
+ * doors を渡すと、柱と柱の間に描かれた、閉まった引戸の板（1 枚・連動・壁の外を滑る板）の間口も返す。sashes を渡すと、柱の列から外れたサッシの間口も。
+ * painted: 塗りを多く使って描いた図面（作図ソフト・プレゼン図）。そうでない線の CAD は、サッシを芯の上に描く。外れた帯の多くは棚・框・壁の外を
+ * 滑る引戸なので、ほかに窓・戸・壁として読めない柱の間に、2.4m 以上の帯が壁の外に付くとき（庭に面した大きな引違い窓）だけサッシと見る
  */
-export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [], doors: FrameRun[] = []): FrameRun[] {
+export function framingRuns(segs: Seg[], all: FrameMember[], arcs: Arc[] = [], doors: FrameRun[] = [], sashes: FrameSash[] = [], painted = true): FrameRun[] {
+  const members = all.filter((m) => !m.wide);
+  const wides = all.filter((m) => m.wide);
   if (!members.some((m) => m.post)) return [];
   // 壁の向き: 柱・間柱の向きを 2° でまとめる（斜めの壁も同じ扱い）
-  const angles: { t: number; n: number }[] = [];
+  const angles: { t: number; n: number; all: number[] }[] = [];
   const addAngle = (t: number) => {
     const h = angles.find((a) => angDiff(a.t, t) < 2 * DEG);
-    if (h) h.n++;
-    else angles.push({ t, n: 1 });
+    if (h) {
+      h.n++;
+      h.all.push(mod(t - h.t + Math.PI / 2, Math.PI) - Math.PI / 2);
+    } else angles.push({ t, n: 1, all: [0] });
   };
   for (const m of members) {
     addAngle(m.angle);
     if (m.post) addAngle(mod(m.angle + Math.PI / 2, Math.PI));
   }
+  // 向きは、まとめた柱の真ん中の値にする（短い辺から出した向きは 1° ほどぶれる。長い壁では、面の線が芯から 10cm 以上ずれて見えていた）
+  for (const h of angles) h.t = mod(h.t + h.all.sort((p, q) => p - q)[h.all.length >> 1], Math.PI);
   // 間柱まで描いてある図面か（間柱の間隔は 500mm まで。それより広く空いて、中に線があれば窓・戸）
   const studStyle = members.filter((m) => !m.post).length >= Math.max(10, members.length * 0.25);
   const runs: FrameRun[] = [];
@@ -316,10 +409,19 @@ export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [
     for (let i = 0; i < mem.length; ) {
       let j = i + 1;
       while (j < mem.length && mem[j].o - mem[j - 1].o <= 15 && mem[j].o - mem[i].o <= 40) j++;
-      const row = mem.slice(i, j).sort((p, q) => p.t - q.t);
+      const row = mem.slice(i, j);
       i = j;
       const o = row.map((r) => r.o).sort((p, q) => p - q)[row.length >> 1];
       const d = row.map((r) => r.d).sort((p, q) => p - q)[row.length >> 1];
+      // 通りが中を抜ける長方形の柱
+      if (row.some((r) => r.post))
+        for (const w of wides) {
+          const along = angDiff(w.angle, t) < 2 * DEG;
+          if (!along && angDiff(w.angle + Math.PI / 2, t) >= 2 * DEG) continue;
+          const q = { t: T(w), o, half: (along ? w.len : w.depth) / 2, d, post: true };
+          if (Math.abs(N(w) - o) <= (along ? w.depth : w.len) / 2 - d * 0.3 && !row.some((r) => Math.abs(r.t - q.t) < r.half + q.half - 5)) row.push(q);
+        }
+      row.sort((p, q) => p.t - q.t);
       const near = lines.filter((l) => Math.abs(l.o - o) <= d / 2 + 60);
       const face = (sg: number): [number, number][] => near.filter((l) => (l.o - o) * sg >= d / 2 - 12 && (l.o - o) * sg <= d / 2 + 45).map((l) => [l.t0 - 3, l.t1 + 3]);
       const fa = face(1);
@@ -528,6 +630,24 @@ export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [
           continue;
         }
         const gap: number = t0 - cur.t1;
+        const os = outsetSashRow(lines, o, d, cur.t1, t0);
+        /** 柱から窓の枠までが壁か（すぐ脇か、壁の面の線が通っている） */
+        const beside = (p: number, q: number) => q - p <= 150 || Math.max(coverage(fa, p, q), coverage(fb, p, q)) >= 0.8;
+        // 芯の上にも線があるときは、壁より厚いか、帯の真ん中が壁の外にあるものだけ
+        const out = (w: Sash) => w.o1 - w.o0 > d + 50 || Math.abs((w.o0 + w.o1) / 2 - o) > d / 2;
+        if (os.length && (os.length > 1 || (beside(cur.t1, os[0].t0) && beside(os[0].t1, t0))) && ((inner(cur.t1, t0) < 2 && !sashBay(cur.t1, t0) && !(!painted && (swung(cur.t1, t0) || os.some((w) => w.t1 - w.t0 < 2400 || Math.abs((w.o0 + w.o1) / 2 - o) <= d / 2)))) || (painted && os.every(out)))) {
+          // 窓の脇は、柱から窓の枠まで壁（方立も）
+          const P = (t: number) => ({ x: u.x * t + n.x * o, y: u.y * t + n.y * o });
+          for (const w of os) {
+            cur.t1 = w.t0;
+            cur.lone = true;
+            flush();
+            sashes.push({ a: P(w.t0), b: P(w.t1), depth: d, o0: w.o0 - o, o1: w.o1 - o });
+            cur = { t0: w.t1, t1: w.t1, k: 1, lone: true };
+          }
+          cur.t1 = t1;
+          continue;
+        }
         if (sashBay(cur.t1, t0)) {
           cur.lone = true;
           flush();
@@ -601,27 +721,91 @@ export function framingRuns(segs: Seg[], members: FrameMember[], arcs: Arc[] = [
   return closeCorners(runs, segs);
 }
 
+/** 塗りの縁のうち、壁の面になれる長さ（300mm 以上）の合計 */
+const fillLength = (page: PageMm) => page.segs.reduce((n, q) => n + (q.source === 'fill' && lenOf(q) >= 300 ? lenOf(q) : 0), 0);
+
 /** 骨組みから読んだ壁（骨組みが少ない図面・壁を塗りで描いた図面は null） */
-function frameOf(page: PageMm, doors: FrameRun[]): FrameRun[] | null {
+function frameOf(page: PageMm, doors: FrameRun[], sashes: FrameSash[]): FrameRun[] | null {
   const posts = findPosts(page.segs);
   if (posts.length < 12) return null;
-  const members = [...posts, ...findBoxPosts(page.segs, posts), ...findStuds(page.segs)];
-  const runs = framingRuns(page.segs, members, page.arcs, doors);
+  const studs = findStuds(page.segs);
+  const members = [...posts, ...findBoxPosts(page.segs, posts), ...studs, ...findBoxStuds(page.segs, posts, studs), ...findWidePosts(page.segs, posts)];
+  const fillLen = fillLength(page);
+  // 塗りの縁が、柱 1 本あたり 1.5m より長い（柱・設備だけに塗りを使う CAD の図面は 0.3m ほど）
+  // 間柱に斜線を入れず、四角だけで描く図面も同じ
+  const painted = fillLen >= posts.length * 1500 || members.filter((m) => m.plain).length >= 60;
+  const runs = framingRuns(page.segs, members, page.arcs, doors, sashes, painted);
   const total = runs.reduce((s, r) => s + Math.hypot(r.b.x - r.a.x, r.b.y - r.a.y), 0);
   if (total < 12000) return null;
   // 壁を塗りで描いた図面は、塗りの輪郭がいちばん確かな壁。柱の印が付いていても、塗りのまま読む
-  const fillLen = page.segs.reduce((n, q) => n + (q.source === 'fill' && lenOf(q) >= 300 ? lenOf(q) : 0), 0);
   (globalThis as { __frameTrace?: string[] }).__frameTrace?.push(`p${page.pageIndex + 1} 柱 ${posts.length}・間柱 ${members.length - posts.length}・四角だけの柱 ${findBoxPosts(page.segs, posts).length}・壁 ${runs.length} 本 ${(total / 1000).toFixed(1)}m・塗り ${(fillLen / 1000).toFixed(0)}m`);
-  return fillLen >= total ? null : runs;
+  if (fillLen < total) return runs;
+  // 塗りの多い図面でも、塗りが壁のものとは限らない（タイル・植栽・家具・注記の塗り）。骨組みから読んだ壁の芯が塗りの中に無ければ、骨組みで読む。
+  // 切り替え: globalThis.__NO_FRAME_FILL_INSIDE
+  if ((globalThis as { __NO_FRAME_FILL_INSIDE?: boolean }).__NO_FRAME_FILL_INSIDE) return null;
+  const share = filledShare(page.colorFills, page.fills, runs);
+  (globalThis as { __frameTrace?: string[] }).__frameTrace?.push(`p${page.pageIndex + 1} 壁の芯が塗りの中にある割合 ${share.toFixed(2)}`);
+  return share >= 0.5 ? null : runs;
+}
+
+/** 骨組みから読んだ壁の芯のうち、細長い塗り（壁の塗り。部屋・家具の広い塗りは数えない）の中を通る割合 */
+export function filledShare(colorFills: { poly: Vec2[] }[], fills: { polygon: Vec2[]; color?: string }[], runs: FrameRun[]): number {
+  const polys = [...colorFills.map((f) => f.poly), ...fills.filter((f) => f.color === '#000000').map((f) => f.polygon)].flatMap((poly) => {
+    let area = 0;
+    let round = 0;
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    poly.forEach((p, i) => {
+      const q = poly[(i + 1) % poly.length];
+      area += (p.x * q.y - q.x * p.y) / 2;
+      round += Math.hypot(q.x - p.x, q.y - p.y);
+      [x0, y0, x1, y1] = [Math.min(x0, p.x), Math.min(y0, p.y), Math.max(x1, p.x), Math.max(y1, p.y)];
+    });
+    const wide = round ? (2 * Math.abs(area)) / round : 0;
+    return wide >= 12 && wide <= 400 && Math.max(x1 - x0, y1 - y0) >= 60 ? [{ poly, x0, y0, x1, y1 }] : [];
+  });
+  let all = 0;
+  let hit = 0;
+  for (const r of runs) {
+    const L = Math.hypot(r.b.x - r.a.x, r.b.y - r.a.y);
+    const n = Math.floor(L / 200);
+    const o = { x: (-(r.b.y - r.a.y) / L) * r.depth * 0.3, y: ((r.b.x - r.a.x) / L) * r.depth * 0.3 };
+    for (let i = 0; i < n; i++) {
+      const t = (i + 0.5) / n;
+      const c = { x: r.a.x + (r.b.x - r.a.x) * t, y: r.a.y + (r.b.y - r.a.y) * t };
+      all++;
+      // 芯の線・通り芯に重ならないよう、芯の両側で見る
+      if ([1, -1].every((k) => { const p = { x: c.x + o.x * k, y: c.y + o.y * k }; return polys.some((f) => p.x > f.x0 && p.x < f.x1 && p.y > f.y0 && p.y < f.y1 && pointInPolygon(p, f.poly)); })) hit++;
+    }
+  }
+  return all ? hit / all : 0;
 }
 
 /** 同じページを読み直すときに、骨組みを探し直さないための覚え */
-export type FrameMemo = { runs?: FrameRun[] | null; doors?: FrameRun[] };
+export type FrameMemo = { runs?: FrameRun[] | null; doors?: FrameRun[]; sashes?: FrameSash[] };
+
+/** 柱の列から外れたサッシの線を、芯の上（壁の厚みの中）へ寄せる */
+function sashOnRow(segs: Seg[], w: FrameSash): Seg[] {
+  const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+  const u = { x: (w.b.x - w.a.x) / L, y: (w.b.y - w.a.y) / L };
+  const n = { x: -u.y, y: u.x };
+  const at = (p: Vec2) => ({ t: (p.x - w.a.x) * u.x + (p.y - w.a.y) * u.y, o: (p.x - w.a.x) * n.x + (p.y - w.a.y) * n.y });
+  return segs.map((s) => {
+    const p = at(s.a);
+    const q = at(s.b);
+    if ([p, q].some((e) => e.t < -70 || e.t > L + 70 || e.o < w.o0 - 5 || e.o > w.o1 + 5)) return s;
+    const k = (w.depth - 20) / (w.o1 - w.o0);
+    const to = (e: { t: number; o: number }) => {
+      const o = (e.o - (w.o0 + w.o1) / 2) * k;
+      return { x: w.a.x + u.x * e.t + n.x * o, y: w.a.y + u.y * e.t + n.y * o };
+    };
+    return { ...s, a: to(p), b: to(q) };
+  });
+}
 
 /** 骨組みで描いた図面なら、壁を塗りの帯に置き換えたページを返す（そうでなければ null） */
 export function framedPage(page: PageMm, memo: FrameMemo = {}): PageMm | null {
   if ((globalThis as { __NO_FRAMING_WALLS?: boolean }).__NO_FRAMING_WALLS || page.rasterMask) return null;
-  if (memo.runs === undefined) memo.runs = frameOf(page, (memo.doors = []));
+  if (memo.runs === undefined) memo.runs = frameOf(page, (memo.doors = []), (memo.sashes = []));
   const runs = memo.runs;
   if (!runs) return null;
   const bands = runs.map((r) => {
@@ -662,6 +846,10 @@ export function framedPage(page: PageMm, memo: FrameMemo = {}): PageMm | null {
     }
     for (const [a, b] of parts) segs.push({ ...s, a, b });
   }
+  // 塗りが壁のものではない図面: 残った塗り（タイル・家具・建具の板）の縁は、壁の塗りと紛れないように、ただの線として渡す
+  const loose = page.segs.some((s) => s.source === 'fill') && !(globalThis as { __NO_FRAME_FILL_INSIDE?: boolean }).__NO_FRAME_FILL_INSIDE && fillLength(page) >= runs.reduce((n, r) => n + Math.hypot(r.b.x - r.a.x, r.b.y - r.a.y), 0);
+  if (loose) segs.forEach((s, i) => { if (s.source === 'fill') segs[i] = { a: s.a, b: s.b, width: 0.1, dashed: false, source: 'stroke' }; });
+  for (const w of memo.sashes ?? []) segs.splice(0, segs.length, ...sashOnRow(segs, w));
   const polys = bands.map((b) => {
     const h = b.r.depth / 2;
     const c = (p: Vec2, k: number) => ({ x: p.x + b.n.x * h * k, y: p.y + b.n.y * h * k });
@@ -677,6 +865,7 @@ export function framedPage(page: PageMm, memo: FrameMemo = {}): PageMm | null {
     }))),
     framed: [...new Set(runs.map((r) => Math.round(r.depth)))],
     ...(memo.doors?.length ? { framedDoors: memo.doors } : {}),
+    ...(memo.sashes?.length ? { framedSashes: memo.sashes } : {}),
     fills: [...page.fills, ...polys.map((polygon) => ({ polygon, color: FRAME_WALL_COLOR }))],
     colorFills: [...page.colorFills, ...polys.map((poly) => ({ poly, color: FRAME_WALL_COLOR }))],
   };

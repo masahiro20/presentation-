@@ -24,6 +24,15 @@ export function normalizeText(s: string): string {
 const RULES: [RegExp, RoomType][] = [
   [/吹抜|吹き抜け|VOID/, 'void'],
   [/中庭|坪庭|光庭|ライトコート|COURT|^庭[①-⑳0-9]*$/, 'balcony'],
+  // 英語だけで書く図面の室名（normalizeText は大文字にして空白を取る）。家具・注記の語と紛れないよう、名前の全体が合うものだけ
+  [/^(SHOES?|ENTRANCE)CLOSET$|^SHOESBOX$/, 'storage'],
+  [/^(MASTER|FAMILY|WALK-?IN)?CLOSET\d*$|^CLO\.$/, 'closet'],
+  [/^POWDERROOM\d*$|^DRY(ING)?ROOM$|^LAVATORY$|^LAVA?\.?$|^WASHROOM$/, 'washroom'],
+  [/^RESTROOM$/, 'toilet'],
+  [/^(ENT\.?)?DOMA$|^ENTRY$/, 'entrance'],
+  [/^CORRIDOR$/, 'hall'],
+  [/^(MAIN|MASTER)ROOM$|^ROOM-?[A-Z\d]$/, 'bedroom'],
+  [/^LIV\.?$|^LIVE\.$/, 'living'],
   // 収納系は「〇〇クローゼット」「土間収納」など他の語を含むので先に判定
   [/土間収納|シューズ(クローク|クローゼット|イン|ボックス)?|^S\.?I\.?C|^S\.?C\.?L|^S\.?C$|^S\.?B$|玄関収納/, 'storage'],
   [/パントリー|PANTRY|^PAN$|^P\.?T$|食品庫/, 'storage'],

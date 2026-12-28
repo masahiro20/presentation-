@@ -29,6 +29,7 @@ import { arcGuardMates, cleanGuards, isGuardNub, uncoveredSpans } from '../core/
 import { polygonMinusPolygons } from '../core/polyMinus';
 import { absorbStubWalls } from '../core/stubWalls';
 import { closeWallCorners, sealWallEnds, startShift } from '../core/wallCorners';
+import { closeSlantCorners, miterKite, slantCorners, slantCornersOff as slantOff, slantJointClosed, type SlantCorner } from '../core/slantCorners';
 import type { ExteriorStyle } from '../styles/presets';
 import { BUILDER_SPECS, effectiveOpening, type BuilderSpec } from '../styles/spec';
 import { slopedStepPlan, type StepPlan } from '../core/stepGround';
@@ -690,7 +691,7 @@ export function modelForBuild(model: BuildingModel): BuildingModel {
 /** 角・継ぎ目の閉じ直し（前に保存した図面・上で面をそろえて動かした壁のために 3D でも）と、小口を張るかどうかの決め直し */
 function closeCorners(model: BuildingModel): BuildingModel {
   if ((globalThis as { __NO_CORNER_CLOSE?: boolean }).__NO_CORNER_CLOSE) return model;
-  const closed = model.floors.map((f) => sealWallEnds(closeWallCorners(f)));
+  const closed = model.floors.map((f) => sealWallEnds(closeSlantCorners(closeWallCorners(f))));
   if (!closed.some((f, i) => f !== model.floors[i])) return model;
   // 手で足した庇の位置も壁の a 点からの距離なので、a 側を延ばした壁のぶん送る（開口は closeWallCorners が送る）
   const before = model.floors;
@@ -783,6 +784,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
     // ---- 壁 ----
     const stub = (w: Wall) => outlineStub(f, w) || guardNubs.has(w.id);
     const pieces: { w: Wall; ops: Opening[]; shift?: Map<Opening, number> }[] = [];
+    const cutFrom = new Map<Wall, Wall[]>();
     // 吹抜の縁の手すりは、壁ごと・辺ごとの区間を集めて、つながるものを 1 本にまとめてから作る
     beginGuards(f, spec);
     for (const w0 of f.walls) {
@@ -792,6 +794,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
         .filter((o) => o.wallId === w0.id)
         .map((o) => clipHead({ ...o, ...effectiveOpening(o, f.ceilingHeight, spec) }, top * 1000 - f.elevation, w0))
         .sort((a, b) => a.t0 - b.t0);
+      const first = pieces.length;
       pieces.push(
         ...splitAtVoid(f, w0, ops0)
           .flatMap((p) => splitAtBalcony(f, p.w, p.ops))
@@ -807,7 +810,14 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
             });
           }),
       );
+      cutFrom.set(w0, pieces.slice(first).map((p) => p.w));
     }
+    /** 壁 w の、点 p に近い側の端の区間（吹抜・バルコニー・中庭の所で切って立てた、最後の 1 切れ）の高さと仕上げ */
+    const shellNear = (w: Wall, p: { x: number; y: number }) => {
+      const gap = (q: Wall) => Math.min(Math.hypot(q.a.x - p.x, q.a.y - p.y), Math.hypot(q.b.x - p.x, q.b.y - p.y));
+      const cut = cutFrom.get(w);
+      return cut?.length ? wallShells.get(cut.reduce((m, q) => (gap(q) < gap(m) ? q : m))) : undefined;
+    };
     const accentSides = accentFacesOf(f, pieces, (opts.accentHints ?? []).filter((h) => h.level === f.level), spec);
     for (const { w, ops, shift } of pieces) {
       // 壁ごとの指定（3D でクリックして決めた仕上げ）が最優先。無ければテイストの決まり（上階だけ・下階だけ・玄関の柱型）
@@ -833,7 +843,16 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
     // 斜めの壁の継ぎ目（外側の角のくさび状の隙間）を丸柱で埋める
     // 手すりに替わった壁は壁が無いので、継ぎ目に数えない（以前は、手すりが天井までの壁に突き当たる所に、天井までの丸柱が 1 本立っていた）
     const jointWalls = f.walls.filter((w) => !stub(w) && (noGuardRuns() || (!guardMates.has(w.id) && jointTop(f, w, fl, spec) !== null)));
+    // 直角でない角は、つながる 2 本の壁の外の面をとがった留めまで延ばして閉じる（core/slantCorners.ts）。丸柱は、R 壁の端・鋭すぎる角だけに残る
+    const slants = slantCorners(jointWalls);
+    for (const c of slants) {
+      const s1 = shellNear(c.e1.w, c.p);
+      const s2 = shellNear(c.e2.w, c.p);
+      if (!s1 || !s2) continue;
+      buildMiterCorner(mb, c, 0, SEAM_LAP * 1000, Math.max(s1.bottom, s2.bottom), Math.min(s1.top, s2.top), (w, side) => (w === c.e1.w ? s1 : s2)[side === 1 ? 'kPlus' : 'kMinus'], (s1.top < s2.top ? s1 : s2).topKey);
+    }
     for (const j of diagonalJoints(jointWalls)) {
+      if (slantJointClosed(slants, jointWalls, j.p, j.t / 2 - 2)) continue;
       const w = j.w;
       const outdoorAt = (x: number, y: number) => {
         const r = roomAt(f, x, y);
@@ -849,7 +868,9 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       const tv = jointTop(f, j.v, fl, spec);
       if (tw === null && tv === null) continue; // 両方とも手すり（壁が無い）: 柱を立てない
       const lowTop = typeof tw === 'number' && typeof tv === 'number' ? Math.min(tw, tv) : typeof tw === 'number' && tv === null ? tw : typeof tv === 'number' && tw === null ? tv : null;
-      const wallTop = lowTop ?? (w.exterior ? top : fl + f.ceilingHeight * MM);
+      // 外壁でも、バルコニーの手すり壁の角は手すり壁の高さまで（以前は階いっぱいの柱が 1 本立っていた）
+      const shellTop = slantOff() ? top : Math.min(top, shellNear(w, j.p)?.top ?? top, shellNear(j.v, j.p)?.top ?? top);
+      const wallTop = lowTop ?? (w.exterior ? shellTop : fl + f.ceilingHeight * MM);
       const key = w.exterior ? (ext.accent && ((ext.accentRule === 'upper' && f.level >= 2) || (ext.accentRule === 'lower' && f.level === 1)) ? 'ext.accent' : 'ext.wall') : 'int.wall';
       mb.cylinder(key, V(j.p.x * MM, bottom, j.p.y * MM), (j.t * MM) / 2 - 0.002, wallTop - bottom, 24, false);
     }
@@ -905,6 +926,9 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
     const domaRects = polygonToRects(f.rooms.filter((r) => r.type !== 'void' && roomFloorOffsetMm(r) !== 0).map((r) => r.polygon));
     const holeRects = [...(holes.length ? polygonToRects(holes) : []), ...garageRects, ...domaRects];
     const lower = model.floors[model.floors.indexOf(f) - 1];
+    // 下の階の外形に斜めの辺があるときは、長方形に直さず形どおりに引く（直すと、斜めの壁の外に三角に出た所の軒天が欠けて床の裏の板が見える）
+    const lowerSquare = lower && !(globalThis as { __NO_SLANT_SOFFIT?: boolean }).__NO_SLANT_SOFFIT ? lower.outline.filter((l) => !isHoleLoop(l, lower.outline) && isRectilinear(l, 2)) : [];
+    const lowerSlant = lower && !(globalThis as { __NO_SLANT_SOFFIT?: boolean }).__NO_SLANT_SOFFIT ? lower.outline.filter((l) => l.length >= 3 && !isHoleLoop(l, lower.outline) && !isRectilinear(l, 2)) : [];
     const lowerRects = lower ? polygonToRects(lower.outline.filter((l) => !isHoleLoop(l, lower.outline))) : [];
     for (const poly of f.outline) {
       if (holes.includes(poly)) continue;
@@ -912,7 +936,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       const fasciaY0 = lower ? Math.min(fl - 0.24, lower.elevation * MM + lower.ceilingHeight * MM) : fl - 0.24;
       emitSlab(mb, 'int.slab', poly, [...voids, ...holeRects], fl - 0.24, fl - 0.005, 'ext.wall', lower ? { rects: decks.length ? [...voids, ...skipRects(decks, f)] : voids, y0: fasciaY0, y1: fl } : undefined, exactV && { rects: [...exactV.rects, ...holeRects], polys: exactV.polys, faceRects: exactV.rects }, f.level === 1 ? shutterGaps(f) : []);
       // 下階からはみ出した部分（オーバーハング・ピロティの天井）は軒天の仕上げで見せる
-      if (lower) emitFlat(mb, 'ext.soffit', poly, [...voids, ...holeRects, ...lowerRects], fl - 0.25, false, exactV && { rects: [...exactV.rects, ...holeRects, ...lowerRects], polys: exactV.polys });
+      if (lower) emitFlat(mb, 'ext.soffit', poly, [...voids, ...holeRects, ...lowerRects], fl - 0.25, false, exactV || lowerSlant.length ? { rects: [...(exactV ? exactV.rects : voids), ...holeRects, ...(lowerSlant.length ? polygonToRects(lowerSquare) : lowerRects)], polys: [...(exactV?.polys ?? []), ...lowerSlant] } : undefined);
     }
     // ---- 天井 ----
     const upper = model.floors[model.floors.indexOf(f) + 1];
@@ -1076,8 +1100,16 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
         mb.box('ext.foundation', c, dir, a1 - a0, f1.elevation * MM - 0.1 + 0.06, w.thickness * MM - 0.03);
       }
     }
+    const extWalls1 = f1.walls.filter((w) => w.exterior);
+    const slants1 = slantCorners(extWalls1);
+    for (const c of slants1) {
+      if (under && overBasement(c.p, under.outline, under.half)) continue;
+      // 基礎は壁より 15mm ずつ細く、箱の端も 15mm 手前で止まっているので、その分だけ壁の側へ重ねる
+      buildMiterCorner(mb, c, 15, 16.5, -0.06, f1.elevation * MM - 0.1, () => 'ext.foundation', 'ext.foundation');
+    }
     for (const j of diagonalJoints(f1.walls, true)) {
       if (under && overBasement(j.p, under.outline, under.half)) continue;
+      if (slantJointClosed(slants1, extWalls1, j.p, j.t / 2 - 2)) continue;
       mb.cylinder('ext.foundation', V(j.p.x * MM, -0.06, j.p.y * MM), (j.t * MM - 0.03) / 2 - 0.001, f1.elevation * MM - 0.1 + 0.06, 24, false);
     }
     const extT = Math.max(150, ...f1.walls.filter((w) => w.exterior).map((w) => w.thickness)) * MM;
@@ -2504,6 +2536,31 @@ const SEAM_LAP = 0.0015;
 /** スキップフロアに接する壁の足元・頭（buildBuilding のたびに入れ直す） */
 let skipWalls = new Map<Wall, SkipWallMod>();
 
+/** 立てた壁の下端・天端（m）と、両面・天端の仕上げ。斜めの角のくさびを、つながる壁と同じ高さ・同じ仕上げで埋めるのに使う */
+const wallShells = new WeakMap<Wall, { bottom: number; top: number; kPlus: string; kMinus: string; topKey: string }>();
+
+/** 斜めの角のくさび（留めの先）を、四角柱で埋める。壁の箱に隠れる内側の面は張らない。inset・lap は miterKite と同じ（mm） */
+function buildMiterCorner(mb: MeshBuilder, c: SlantCorner, inset: number, lap: number, y0: number, y1: number, keysOf: (w: Wall, side: 1 | -1) => string, topKey: string) {
+  const k = miterKite(c, inset, lap);
+  if (!k || y1 - y0 < 0.005) return;
+  const pts = [k.p, k.f1, k.tip, k.f2];
+  const low = pts.map((p) => V(p.x * MM, y0, p.y * MM));
+  const high = pts.map((p) => V(p.x * MM, y1, p.y * MM));
+  const up = V(0, 1, 0);
+  const face = (w: Wall, s: 1 | -1, i: number, j: number) => {
+    // 仕上げの模様が壁の面と続くよう、横の向きは壁の a→b に合わせる
+    const u = V(w.b.x - w.a.x, 0, w.b.y - w.a.y).normalize();
+    const n = low[j].clone().sub(low[i]).cross(up);
+    const [p, q] = n.dot(low[i].clone().sub(low[0])) > 0 ? [i, j] : [j, i]; // 表は交点と反対の側
+    mb.quad(keysOf(w, s), low[p], low[q], high[q], high[p], u, up);
+  };
+  face(c.e1.w, k.s1, 1, 2);
+  face(c.e2.w, k.s2, 2, 3);
+  mb.polygon(topKey, high, up);
+  mb.polygon(topKey, low, V(0, -1, 0));
+  mb.capConvex(topKey, [...low, ...high], [0, 1, 2, 3].flatMap((i): [number, number][] => [[i, (i + 1) % 4], [4 + i, 4 + ((i + 1) % 4)], [i, 4 + i]]));
+}
+
 function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: number, top: number, extKey: string, isTop: boolean, spec: BuilderSpec, accentSides?: Set<1 | -1>) {
   const A = V(w.a.x * MM, 0, w.a.y * MM);
   const B = V(w.b.x * MM, 0, w.b.y * MM);
@@ -2579,6 +2636,7 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
   const wallTop = skip?.top != null ? fl + skip.top * MM : w.topMm != null ? fl + Math.max(300, w.topMm) * MM : underStairWallTop.has(w) ? Math.min(wallTopAuto, fl + underStairWallTop.get(w)! * MM) : wallTopAuto;
   // 室内の腰壁・袖壁の天端は壁と同じ仕上げ（塗り回し）。以前は白い板の色で、グレーの壁の家では天端だけ白く浮いていた
   const topKey = w.exterior || facesOutdoor ? 'ext.wallTop' : 'int.wall';
+  wallShells.set(w, { bottom, top: wallTop, kPlus, kMinus, topKey });
   if (guard === 'halfGlass') voidGlassOnTop(mb, A, B, fl + (skip?.floor ?? 0) * MM + 0.9);
   // 開口の小口: 塗り回し（ステルス枠）なら壁と同じ仕上げで線を出さない
   const jambKey = w.exterior

@@ -58,6 +58,12 @@ describe('柱の印だけで描いた壁（平面詳細図・設備図）', () =
     expect(framedPage(pageOf(s))?.framed?.length).toBeGreaterThan(0);
     expect(wallOn(s, 5000, 9000)).toBeGreaterThan(3900);
     const filled = Array.from({ length: 12 }, (_, i): Seg => ({ ...ln(0, 20000 + i * 200, 6000, 20000 + i * 200), source: 'fill', color: '#808080' }) as Seg);
+    // 塗りが壁の上にある図面。塗りが多くても、壁から離れた所（タイル・植栽）の塗りなら骨組みから読む
+    const strip = (x0: number, y0: number, x1: number, y1: number) => ({ color: '#808080', poly: [P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1)] });
+    const walls = [strip(-65, -65, 9165, 65), strip(-65, 7215, 9165, 7345), strip(-65, -65, 65, 7345), strip(9035, -65, 9165, 7345)];
+    expect(framedPage({ ...pageOf([...s, ...filled]), colorFills: walls } as PageMm)).toBeNull();
+    expect(framedPage(pageOf([...s, ...filled]))?.framed?.length).toBeGreaterThan(0);
+    no('FRAME_FILL_INSIDE');
     expect(framedPage(pageOf([...s, ...filled]))).toBeNull();
     no('FRAMING_WALLS');
     expect(framedPage(pageOf(s))).toBeNull();

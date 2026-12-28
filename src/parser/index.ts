@@ -30,6 +30,9 @@ import { extractPageVectors, type RawText, type PageVectors, type PdfPageLike } 
 import { detectScale, estimateFromChains, parseScaleText, PT_TO_MM, STANDARD } from './scale';
 import { headsAboveStorey } from './sashTags';
 import { byFileName, joinPages, pageScaleRatios, pageWorth, thinPages, uprightPage } from './pageFrame';
+import { hasOutlinedText, readOutlinedText } from './outlinedText';
+import { cellBorderPage } from './cellBorders';
+import { evenPage } from './unevenScale';
 import { floorSheetNotes, roomTextCount } from './floorSheets';
 import { assembleModel, pageToMm, moduleScaleFromWalls, dominantTilt, rotatePageMm, type PageMm } from './assemble';
 import type { ModuleMode } from './module';
@@ -113,7 +116,13 @@ export async function loadPdfVectors(data: Uint8Array, pdfjs: PdfjsLike, opts: P
   for (const [k, i] of nos.entries()) {
     opts.onProgress?.(`${k + 1}/${n} ページを読み込み中`, (k / n) * 0.5);
     const page = await doc.getPage(i);
-    const pv = await extractPageVectors(page, pdfjs.OPS, i - 1);
+    let pv = await extractPageVectors(page, pdfjs.OPS, i - 1);
+    // 文字が図形になっている図面は、文字の形の塗りを読んで文字に戻す（室名・寸法・縮尺が分からないと、何も始まらない）
+    if (opts.ocrUrl && hasOutlinedText(pv)) {
+      const { loadOcr } = await import('./scanOcr');
+      const ocr = await loadOcr(opts.ocrUrl);
+      if (ocr) pv = await readOutlinedText(pv, ocr, (d, all) => opts.onProgress?.(`図形になった文字を読んでいます（${d}/${all}）`, ((k + 0.5) / n) * 0.5));
+    }
     // 線がほとんど無く画像だけのページ（スキャン図面）は、画像にして太い線（壁）を取り出す
     const bigImages = (pv.images ?? []).filter((r) => (r.x1 - r.x0) * (r.y1 - r.y0) > pv.width * pv.height * 0.04);
     // 紙をそのままスキャンしたページは、種類を手で選んでも「自動」と同じ読み方にする（文字と線も起こす）
@@ -306,7 +315,7 @@ export function modelFromVectors(pages: PageVectors[], opts: ParseOptions = {}):
     if (onlyScans(pages)) return pickScanReading(pages, opts);
     pages = pages.map(({ traced: _, ...p }) => p);
   }
-  pages = pages.map(uprightPage);
+  pages = pages.map(uprightPage).map(cellBorderPage).map(evenPage);
   const seen: DetailRead['seen'] = { detail: false, pages: [] };
   const readA: DetailRead = { detailMin: false, seen };
   const base = modelFromVectorsOnce(pages, opts, readA);
@@ -733,6 +742,8 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
         }
       : {}),
   });
+  const yStretch = pages.find((p) => p.pageIndex === basePage)?.yStretch;
+  if (yStretch) warnings.push(`図面の縦と横で縮尺が違う（縦が ${Math.abs((yStretch - 1) * 100).toFixed(1)}% ${yStretch > 1 ? '縮んで' : '伸びて'}描かれている）ため、寸法の数字に合わせて直してから読み取りました`);
   const built: BuildingModel = {
     ...model,
     ...(heights ? { heights } : {}),
@@ -741,6 +752,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
       pages: pages.length,
       scaleDenominator: sc.denominator,
       mmPerPt: sc.mmPerPt,
+      ...(yStretch ? { yStretch } : {}),
       scaleSource,
       wallThicknesses: scanned ? [...new Set(res.floors.flatMap((f) => f.walls.map((w) => Math.round(w.thickness))))].sort((a, b) => a - b) : thicknesses,
       warnings: [...new Set(warnings)],

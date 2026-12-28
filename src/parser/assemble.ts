@@ -20,6 +20,8 @@ import { splitRegionByTatami, type WallEnd } from './tatamiSplit';
 import { dropStairNamePart, dropStrayNameParts, fixRoomReadings, voidInsideStairs } from './roomReadingFixes';
 import { findRoomPiece } from './roomPieces';
 import { shaftBox } from './shaftBox';
+import { cutPlanBridge } from './planBridge';
+import { dashedSwings } from './dashedSwings';
 import { addFramedPanes, findFramedPanes } from './framedPanes';
 import { splitWallsByExposure } from './exposureSplit';
 import { bandsAtMarks } from './markBands';
@@ -146,6 +148,8 @@ export interface PageMm {
   framed?: number[];
   /** 骨組みの間に、閉まった引戸の板が描かれていた間口（芯の両端） */
   framedDoors?: { a: Vec2; b: Vec2 }[];
+  /** 柱の列から外れて付くサッシを、芯の上へ寄せた間口（outsetSash.ts） */
+  framedSashes?: { a: Vec2; b: Vec2; depth: number }[];
   /** 何枚かの PDF を一度に入れたときの、元のファイルの名前 */
   source?: string;
   /** 画像の図面から起こした線（parser/scanVector.ts） */
@@ -158,7 +162,10 @@ export function pageToMm(p: PageVectors, k: number): PageMm {
     // 白い塗り（隠蔽用マスク）の輪郭は除外
     .filter((s) => !(s.source === 'fill' && /^#f[a-f0-9]f[a-f0-9]f[a-f0-9]$/i.test(s.color)))
     .map((s) => ({ a: sc(s.a), b: sc(s.b), width: s.width, dashed: s.dashed, source: s.source, ...(s.source === 'fill' ? { color: s.color.toLowerCase() } : {}) }));
-  const curves: Arc[] = p.curves.filter((c) => !c.dashed).map((c) => ({ p0: sc(c.p0), p1: sc(c.p1), p2: sc(c.p2), p3: sc(c.p3), width: c.width }));
+  const arcOf = (c: (typeof p.curves)[number]): Arc => ({ p0: sc(c.p0), p1: sc(c.p1), p2: sc(c.p2), p3: sc(c.p3), width: c.width });
+  const curves: Arc[] = p.curves.filter((c) => !c.dashed).map(arcOf);
+  // 開き戸の弧を破線で描く図面（dashedSwings.ts）
+  curves.push(...dashedSwings(curves, p.curves.filter((c) => c.dashed).map(arcOf), segs));
   return {
     pageIndex: p.pageIndex,
     ...(p.source ? { source: p.source } : {}),
@@ -3695,6 +3702,26 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         });
       }),
     ).length;
+  /** 区画 l から、戸（開き戸・引戸）を通って直に行ける部屋の種類 */
+  const doorsFrom = (l: number): RoomType[] => {
+    const typeAt = new Map<number, RoomType>();
+    for (const [i, lab] of labelOfRoom) typeAt.set(lab, rooms[i].type);
+    const out: RoomType[] = [];
+    for (const w of walls)
+      for (const op of w.openings) {
+        if (op.kind === 'open' || op.confidence < 0.6 || op.t1 - op.t0 < 500) continue;
+        const m = wallPoint(w, (op.t0 + op.t1) / 2);
+        const off = w.d / 2 + 60;
+        const [a, b] = [1, -1].map((sd) => {
+          const [cx, cy] = grid.cellOf({ x: m.x + w.n.x * off * sd, y: m.y + w.n.y * off * sd });
+          return labels[cy * grid.w + cx];
+        });
+        const other = a === l ? b : b === l ? a : 0;
+        const ty = other ? typeAt.get(other) : undefined;
+        if (ty) out.push(ty);
+      }
+    return out;
+  };
   const openCourt = level === 1 && !plan.scan && !plan.loose && !(globalThis as { __NO_OPEN_COURT?: boolean }).__NO_OPEN_COURT;
   if (level >= 2 || openCourt) {
     for (const idx of autoNamed) {
@@ -3737,6 +3764,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       const atEdge = horiz ? gy0 - ry0 <= 6 || ry1 - gy1 <= 6 : gx0 - rx0 <= 6 || rx1 - gx1 <= 6;
       if (gapLen < 1500 || gapLen < sideLen * 0.6 || !atEdge) continue;
       if (level === 1 && glassWalls(l) < 2) continue;
+      // 部屋の戸が 3 枚以上開く所は、廊下・ホール（窓の読めない外壁が開いて見えている）。切り替え: globalThis.__NO_HALL_DOORS
+      if (level >= 2 && doorsFrom(l).length >= 3 && !(globalThis as { __NO_HALL_DOORS?: boolean }).__NO_HALL_DOORS) continue;
       rm.name = level === 1 ? '中庭' : 'バルコニー';
       rm.type = 'balcony';
       rm.inferred = true;
@@ -3771,26 +3800,6 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     }
   }
 
-  /** 区画 l から、戸（開き戸・引戸）を通って直に行ける部屋の種類 */
-  const doorsFrom = (l: number): RoomType[] => {
-    const typeAt = new Map<number, RoomType>();
-    for (const [i, lab] of labelOfRoom) typeAt.set(lab, rooms[i].type);
-    const out: RoomType[] = [];
-    for (const w of walls)
-      for (const op of w.openings) {
-        if (op.kind === 'open' || op.confidence < 0.6 || op.t1 - op.t0 < 500) continue;
-        const m = wallPoint(w, (op.t0 + op.t1) / 2);
-        const off = w.d / 2 + 60;
-        const [a, b] = [1, -1].map((sd) => {
-          const [cx, cy] = grid.cellOf({ x: m.x + w.n.x * off * sd, y: m.y + w.n.y * off * sd });
-          return labels[cy * grid.w + cx];
-        });
-        const other = a === l ? b : b === l ? a : 0;
-        const ty = other ? typeAt.get(other) : undefined;
-        if (ty) out.push(ty);
-      }
-    return out;
-  };
   // 画像の図面で文字の読めなかった小部屋は、先に中の設備の形で決める（便器・浴槽の線に名前が重なっていると読めない）
   if (plan.traced && !(globalThis as { __NO_SCAN_WET_GUESS?: boolean }).__NO_SCAN_WET_GUESS)
     for (const idx of [...autoNamed]) {
@@ -6684,7 +6693,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       dopts.seen.pages?.push(page.pageIndex);
     }
     const detailPlan = detailPage && (typeof dopts.detailMin === 'object' ? dopts.detailMin.has(page.pageIndex) : dopts.detailMin !== false) && !(globalThis as { __NO_DETAIL_MIN?: boolean }).__NO_DETAIL_MIN;
-    const det0 = detectWalls(page.segs, page.arcs, { ...((globalThis as { __wallBands?: boolean }).__wallBands ? { bands: true } : {}), ...(page.framed ? { fillWalls: page.framed, panels: page.framedDoors } : detailPlan ? { minThickness: 90 } : {}) }, page.masks);
+    const det0 = detectWalls(page.segs, page.arcs, { ...((globalThis as { __wallBands?: boolean }).__wallBands ? { bands: true } : {}), ...(page.framed ? { fillWalls: page.framed, panels: page.framedDoors, sashes: page.framedSashes } : detailPlan ? { minThickness: 90 } : {}) }, page.masks);
     let ww = makeWalls(det0);
     // 開口を白抜きで描く図面か（読めなかった白抜きの位置つき）。壁を読み直したら、その結果のものに替える
     let maskInfo: { style: boolean; missed: Vec2[] } = { style: !!det0.maskStyle, missed: det0.maskMissed ?? [] };
@@ -6692,6 +6701,18 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
     let skinBands = det0.skinBands ?? [];
     joinWalls(ww);
     let groups = clusterPlans(ww, pageExt);
+    if (!groups.length && page.framed) {
+      const read = (openings: typeof det0.openings) => {
+        const w = makeWalls({ ...det0, openings });
+        joinWalls(w);
+        return w;
+      };
+      const rest = cutPlanBridge(det0.openings, (o) => clusterPlans(read(o), pageExt));
+      if (rest) {
+        ww = read(rest);
+        groups = clusterPlans(ww, pageExt);
+      }
+    }
     let sketchHeavy: Seg[] | null = null;
     let loose = false;
     let scan = false;
@@ -6754,7 +6775,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       const soft = softFillColors(page.colorFills, wallColors);
       const cov1 = wallStripCoverage(page.colorFills, wallColors, ww);
       if (soft.size && cov1.n >= 20 && cov1.on < cov1.n) {
-        const det2 = detectWalls(page.segs, page.arcs, { ...((globalThis as { __wallBands?: boolean }).__wallBands ? { bands: true } : {}), ...(page.framed ? { fillWalls: page.framed, panels: page.framedDoors } : {}), softFillColors: soft }, page.masks);
+        const det2 = detectWalls(page.segs, page.arcs, { ...((globalThis as { __wallBands?: boolean }).__wallBands ? { bands: true } : {}), ...(page.framed ? { fillWalls: page.framed, panels: page.framedDoors, sashes: page.framedSashes } : {}), softFillColors: soft }, page.masks);
         const ww2 = makeWalls(det2);
         joinWalls(ww2);
         const cov2 = wallStripCoverage(page.colorFills, wallColors, ww2);

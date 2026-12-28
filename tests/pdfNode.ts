@@ -13,6 +13,8 @@ export async function parseSample(file: string) {
   const data = new Uint8Array(readFileSync(path.resolve(here, '../samples', file)));
   return parseFloorPlanPdf(data, pdfjs as any, {
     cMapUrl: path.join(pdfjsDir, 'cmaps') + '/',
+    // 複合機のスキャンに多い圧縮（JBIG2・CCITT）の画像を開くのに要る。画面と同じ
+    wasmUrl: path.join(pdfjsDir, 'wasm') + '/',
     standardFontDataUrl: path.join(pdfjsDir, 'standard_fonts') + '/',
     ocrUrl: new URL('../public/ocr/', import.meta.url).href,
   });

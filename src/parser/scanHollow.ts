@@ -102,6 +102,8 @@ export function hollowWalls(lines: Bar[], lanes: Bar[], mm: number, perMm: numbe
     }
     // もう塗った壁と重なる分
     for (const w of out) if (w.hor === a.hor && Math.min(w.hi, b.o) - Math.max(w.lo, a.o) > 0.3 * g) free = cut(free, [w.t0, w.t1]);
+    // 壁の面に沿って描いた棚・造作の線: 面の線は、片側の壁のもの（両側を塗ると、厚い塊になって壁に見えなくなる）
+    if (!(globalThis as Record<string, unknown>).__NO_SCAN_HOLLOW_SIDE) for (const w of out) if (w.hor === a.hor && (Math.abs(w.hi - a.o) <= a.d / 2 + near || Math.abs(w.lo - b.o) <= b.d / 2 + near)) free = cut(free, [w.t0, w.t1]);
     for (const [t0, t1] of free) {
       if (t1 - t0 < 0.7 * g) continue;
       const ends = p.ties.filter((t) => t >= t0 - 0.6 * mm && t <= t1 + 0.6 * mm);

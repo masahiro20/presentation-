@@ -9,10 +9,13 @@
 import type { RawText } from './pdfExtract';
 import type { OcrEngine } from './scanOcr';
 import { classifyRoomName, normalizeText, parseFloorTitle, parseStairMark } from './labels';
+import { readShort } from './scanShort';
+import { readSteps } from './scanSteps';
+import { chooseTurn, sampleLines, turnBack, turnGray } from './scanTurn';
 import { bars, eachBlob, isBlurred } from './scanVector';
 
 /** 決まりごとの切り替え（globalThis.__NO_SCAN_◯◯ = true で前の動き） */
-const off = (name: 'MEND' | 'FAINT' | 'STACK' | 'RATIO'): boolean => !!(globalThis as Record<string, unknown>)[`__NO_SCAN_${name}`];
+const off = (name: 'MEND' | 'FAINT' | 'STACK' | 'RATIO' | 'SHORT' | 'HEAD' | 'WORDS' | 'DASHES' | 'CROSS' | 'RAW' | 'TURN' | 'ROWS' | 'ORDER' | 'STEPS'): boolean => !!(globalThis as Record<string, unknown>)[`__NO_SCAN_${name}`];
 
 export interface TextLine {
   x0: number;
@@ -26,7 +29,7 @@ export interface TextLine {
 }
 
 /** 文字の並びを探す（画素の四角） */
-export function findTextLines(gray: Uint8Array, w: number, h: number, scale: number): { lines: TextLine[]; ink: Uint8Array } {
+export function findTextLines(gray: Uint8Array, w: number, h: number, scale: number): { lines: TextLine[]; ink: Uint8Array; blobs: TextLine[] } {
   const mm = (scale * 72) / 25.4;
   const bin = new Uint8Array(w * h);
   // 100dpi ほどで撮った図面の字は、細い画が薄い灰色に写る
@@ -35,7 +38,15 @@ export function findTextLines(gray: Uint8Array, w: number, h: number, scale: num
   for (const hor of [true, false])
     for (const b of bars(bin, w, h, hor, Math.round(4.6 * mm), Math.round(4 * mm), 1)) {
       const hw = b.d / 2 + 1;
-      for (let o = Math.max(0, Math.floor(b.o - hw)); o < Math.min(hor ? h : w, b.o + hw); o++) for (let t = b.t0; t < b.t1; t++) bin[hor ? o * w + t : t * w + o] = 0;
+      const o0 = Math.max(0, Math.floor(b.o - hw));
+      const o1 = Math.min(hor ? h : w, Math.ceil(b.o + hw));
+      const at = (o: number, t: number) => o >= 0 && o < (hor ? h : w) && bin[hor ? o * w + t : t * w + o];
+      const thin = !off('CROSS') && b.d < 0.5 * mm;
+      for (let t = b.t0; t < b.t1; t++) {
+        // 細い線の上に字が乗っているとき、線をまたぐ字の画は残す（「寝」「物」の上半分が、線といっしょに消えていた）
+        if (thin && at(o0 - 1, t) && at(o0 - 2, t) && at(o1, t) && at(o1 + 1, t)) continue;
+        for (let o = o0; o < o1; o++) bin[hor ? o * w + t : t * w + o] = 0;
+      }
     }
   const cs: TextLine[] = [];
   eachBlob(bin, w, h, (px, x0, y0, x1, y1) => {
@@ -120,18 +131,98 @@ export function findTextLines(gray: Uint8Array, w: number, h: number, scale: num
     const row: [number, number] = [mid(mem.map((c) => c.y0)) - 1, mid(mem.map((c) => c.y1)) + 1];
     if (row[1] - row[0] >= 1.1 * mm && g.y1 - g.y0 > 1.3 * (row[1] - row[0])) g.row = row;
   }
-  return {
-    ink: bin,
-    lines: out.filter((g) => {
-      const T = g.upright ? g.x1 - g.x0 : g.y1 - g.y0;
-      const L = g.upright ? g.y1 - g.y0 : g.x1 - g.x0;
-      return T >= 1.1 * mm && T <= 6 * mm && L >= 1.4 * mm;
-    }),
+  const fits = out.filter((g) => {
+    const T = g.upright ? g.x1 - g.x0 : g.y1 - g.y0;
+    const L = g.upright ? g.y1 - g.y0 : g.x1 - g.x0;
+    return T >= 1.1 * mm && T <= 6 * mm && L >= 1.4 * mm;
+  });
+  const rows = off('ROWS') ? fits : fits.flatMap((g) => splitRows(g, bin, w, 1.3 * mm));
+  return { ink: bin, blobs: cs, lines: off('ORDER') ? rows : likelyFirst(rows, cs, bin, w, mm) };
+}
+
+/** 室名と、そのすぐ下の「CH=2500」が 1 つの四角になったものを、間の白い所で分ける */
+export function splitRows(g: TextLine, ink: Uint8Array, w: number, least: number): TextLine[] {
+  const hor = !g.upright;
+  const [a0, a1, b0, b1] = hor ? [g.y0, g.y1, g.x0, g.x1] : [g.x0, g.x1, g.y0, g.y1];
+  if (a1 - a0 < 2 * least) return [g];
+  const n = Array.from({ length: a1 - a0 }, (_, i) => {
+    let k = 0;
+    for (let b = b0; b < b1; b++) k += ink[hor ? (a0 + i) * w + b : b * w + a0 + i];
+    return k;
+  });
+  const few = Math.max(1, 0.02 * (b1 - b0));
+  // いちばん真ん中に近い白い行
+  let cut = -1;
+  for (let i = Math.ceil(least); i <= a1 - a0 - least; i++) if (n[i] <= few && (cut < 0 || Math.abs(i - n.length / 2) < Math.abs(cut - n.length / 2))) cut = i;
+  if (cut < 0) return [g];
+  const part = (from: number, to: number): TextLine[] => {
+    let [lo, hi, s, e] = [to, from, b1, b0];
+    for (let a = from; a < to; a++)
+      for (let b = b0; b < b1; b++)
+        if (ink[hor ? a * w + b : b * w + a]) {
+          lo = Math.min(lo, a);
+          hi = Math.max(hi, a + 1);
+          s = Math.min(s, b);
+          e = Math.max(e, b + 1);
+        }
+    if (hi - lo < 0.7 * least || e - s < least) return [];
+    return [hor ? { x0: s, x1: e, y0: lo, y1: hi, upright: false } : { x0: lo, x1: hi, y0: s, y1: e, upright: true }];
   };
+  const parts = [...part(a0, a0 + cut), ...part(a0 + cut, a1)];
+  return parts.length === 2 ? parts.flatMap((q) => splitRows(q, ink, w, least)) : [g];
+}
+
+/** 読む数には限りがあるので、字らしい並び（同じ高さの塊がいくつも並ぶ・ほどよい濃さ）を先に読む */
+function likelyFirst(lines: TextLine[], blobs: TextLine[], ink: Uint8Array, w: number, mm: number): TextLine[] {
+  const score = (g: TextLine) => {
+    const T = g.upright ? g.x1 - g.x0 : g.y1 - g.y0;
+    const L = g.upright ? g.y1 - g.y0 : g.x1 - g.x0;
+    let k = 0;
+    for (let y = g.y0; y < g.y1; y++) for (let x = g.x0; x < g.x1; x++) k += ink[y * w + x];
+    const d = k / ((g.x1 - g.x0) * (g.y1 - g.y0));
+    let tall = 0;
+    for (const c of blobs) if (c.x0 >= g.x0 && c.x1 <= g.x1 && c.y0 >= g.y0 && c.y1 <= g.y1 && (g.upright ? c.x1 - c.x0 : c.y1 - c.y0) >= 0.6 * T) tall++;
+    return (tall >= 2 ? 2 : 0) + (d > 0.14 && d < 0.6 ? 1 : 0) + (T >= 1.3 * mm && T <= 3.8 * mm ? 1 : 0) + (L / T < 12 ? 1 : 0);
+  };
+  return lines
+    .map((g, i) => ({ g, i, s: score(g) }))
+    .sort((a, b) => b.s - a.s || a.i - b.i)
+    .map((q) => q.g);
+}
+
+/** 図面の言葉としては受け取らなくても、字の行（線を起こすときに消す所）か。壁や寸法の長い線は「一 一 一」「ーー」と読めるので、それだけの行は字ではない */
+export function isWriting(r: { text: string; conf: number }): boolean {
+  const s = r.text.replace(off('DASHES') ? /\s/g : /[\s一ー二三工]/g, '');
+  return r.conf >= 75 && /[ぁ-んァ-ヺ一-龥]{2}|\d{2}/.test(s);
+}
+
+/** 行の頭の前に離れて置かれた字（「( 3. 8帖 )」の「( 3.」。字の間が空いていて、行に入らなかった）まで、行を広げる。無ければ null */
+export function widenHead(g: TextLine, blobs: TextLine[]): TextLine | null {
+  const hor = !g.upright;
+  const T = hor ? g.y1 - g.y0 : g.x1 - g.x0;
+  const mid = hor ? (g.y0 + g.y1) / 2 : (g.x0 + g.x1) / 2;
+  const v = { ...g };
+  for (let k = 0; k < 5; k++) {
+    let best: TextLine | null = null;
+    let near = 1.2 * T;
+    for (const c of blobs) {
+      const gap = hor ? v.x0 - c.x1 : c.y0 - v.y1;
+      const [size, len, m] = hor ? [c.y1 - c.y0, c.x1 - c.x0, (c.y0 + c.y1) / 2] : [c.x1 - c.x0, c.y1 - c.y0, (c.x0 + c.x1) / 2];
+      if (gap < -0.1 * T || gap >= near || size > 1.6 * T || len > 1.2 * T || Math.abs(m - mid) > 0.62 * T) continue;
+      [best, near] = [c, gap];
+    }
+    if (!best) break;
+    [v.x0, v.x1] = hor ? [Math.min(v.x0, best.x0), Math.max(v.x1, best.x1)] : [v.x0, v.x1];
+    [v.y0, v.y1] = hor ? [v.y0, v.y1] : [Math.min(v.y0, best.y0), Math.max(v.y1, best.y1)];
+    // かっこ（背が高く幅の狭い塊）まで来たら終わり
+    const [size, len] = hor ? [best.y1 - best.y0, best.x1 - best.x0] : [best.x1 - best.x0, best.y1 - best.y0];
+    if (size > 0.95 * T && len < 0.45 * T && k > 0) break;
+  }
+  return v.x1 - v.x0 > g.x1 - g.x0 || v.y1 - v.y0 > g.y1 - g.y0 ? v : null;
 }
 
 /** 1 行を、字の高さ 40 画素の白地の画像に切り出す（文字のない所の線は消す） */
-export function lineImage(gray: Uint8Array, ink: Uint8Array, w: number, h: number, g: TextLine, stretch = 1, blur = 1, textH = 40): { gray: Uint8Array; w: number; h: number } {
+export function lineImage(gray: Uint8Array, ink: Uint8Array | null, w: number, h: number, g: TextLine, stretch = 1, blur = 1, textH = 40): { gray: Uint8Array; w: number; h: number } {
   const T = g.upright ? g.x1 - g.x0 : g.y1 - g.y0;
   const L = g.upright ? g.y1 - g.y0 : g.x1 - g.x0;
   const k = T / textH;
@@ -144,6 +235,7 @@ export function lineImage(gray: Uint8Array, ink: Uint8Array, w: number, h: numbe
     const X = Math.round(x);
     const Y = Math.round(y);
     if (X < 0 || Y < 0 || X >= w || Y >= h) return 255;
+    if (!ink) return gray[Y * w + X];
     for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (X + dx >= 0 && Y + dy >= 0 && X + dx < w && Y + dy < h && ink[(Y + dy) * w + X + dx]) return gray[Y * w + X];
     return 255;
   };
@@ -188,6 +280,10 @@ const NAMES = [
   'ランドリールーム', '浴室', 'トイレ', '便所', '主寝室', '寝室', '洋室', '和室', '子供室', '子ども部屋', '書斎', 'ワークスペース', '吹抜', '吹き抜け', '上部吹抜', '上部吹抜け', 'バルコニー', 'ポーチ', '玄関ポーチ', 'ガレージ', '車庫', '中庭', 'ウッドデッキ',
   '階段', '高天井', 'カーポート', 'ロフト', '小屋裏収納', 'ファミリースペース', 'フリースペース', 'サンルーム', '家事室', 'リビングダイニング',
 ];
+/** 1〜2 文字の読み違いを直すとき・はっきり読めたときに使う、もう少し珍しい名前 */
+const MORE = ['ユーティリティ', 'ユーティリティー', '倉庫', 'サウナ', '応接室', '予備室', 'インナーバルコニー', 'セカンドリビング', '脱衣ランドリールーム', '駐車場', '客間', '仏間', '広縁', '縁側', '書庫', '多目的室', '勝手口'];
+const words = (): string[] => (off('WORDS') ? NAMES : [...NAMES, ...MORE]);
+const known = (s: string): boolean => words().includes(s);
 /** 英字の略した名前（1 文字違えば別の部屋なので、そのまま読めたときだけ） */
 const SHORT = /^(LDK|LD|DK|UB|FC|FCL|CL|WIC|W\.I\.C|SIC|S\.I\.C|SCL|SC|WC|WTC|PS|DEN)$/;
 
@@ -203,7 +299,7 @@ const PAIRS: [RegExp, string][] = [
   [/^脱衣(?!所)[一-龥]$/, '脱衣室'],
   // 「L」は「し」、「B」は「巳」「8」に読めやすい
   [/^([しレ|Il1古][DＤ]K|LD[ド下])$/, 'LDK'],
-  [/^(U巳|UB巳|UBB|U8|UB1[0-9]1[0-9])$/, 'UB'],
+  [/^(U巳|し巳|しB巳|UB巳|UBB|U8|UB1[0-9]1[0-9])$/, 'UB'],
 ];
 
 /** 小さい・にじんだ字の読み違いを、図面の言葉に戻す（前後に付いた線の切れ端を外し、名前の片方の字だけで決まるものを直す） */
@@ -260,8 +356,9 @@ export function planWord(raw: string, conf: number): { str: string; fixed?: bool
   if (m && conf >= 50) return { str: `${m[1]},${m[2]}` };
   if (/^\d{3}$/.test(spaced) && conf >= 80 && +spaced >= 300) return { str: spaced };
   // 帖数（小数点が空きになって読めることが多い）。片側のかっこだけのものは、頭の数字が欠けている
-  m = /^\(?\s?(\d{1,2})(?:\s?[.,\s]\s?(\d))?\s?[帖畳貼]\s?\)?$/.exec(spaced);
-  if (m && conf >= 60 && /^\(/.test(spaced) === /\)$/.test(spaced)) return { str: `${m[1]}${m[2] ? `.${m[2]}` : ''}帖` };
+  const tidy = off('HEAD') ? spaced : spaced.replace(/^[「『|\s]+\(/, '(').replace(/\)[」』|\s]+$/, ')');
+  m = /^\(?\s?(\d{1,2})(?:\s?[.,\s]\s?(\d))?\s?[帖畳貼]\s?\)?$/.exec(tidy);
+  if (m && conf >= 60 && /^\(/.test(tidy) === /\)$/.test(tidy)) return { str: `${m[1]}${m[2] ? `.${m[2]}` : ''}帖` };
   // かっこ付きの「数字＋漢字 1 文字」は、帖の読み違い（図面でこの形になるのは帖数だけ）
   m = /^\(\s?(\d{1,2})(?:\s?[.,\s]\s?(\d))?\s?[一-龥]{1,2}\s?\)$/.exec(spaced);
   if (m && conf >= 45 && !/[人台室階]/.test(spaced)) return { str: `${m[1]}${m[2] ? `.${m[2]}` : ''}帖` };
@@ -275,7 +372,7 @@ export function planWord(raw: string, conf: number): { str: string; fixed?: bool
   if (SHORT.test(s)) return conf >= 55 ? { str: s } : null;
   const core = s.replace(/[①-⑳\d]+$/, '');
   const no = s.slice(core.length);
-  if (NAMES.includes(core)) return conf >= [0, 60, 32, 15][Math.min(3, core.length)] ? { str: s } : null;
+  if (known(core)) return conf >= [0, 60, 32, 15][Math.min(3, core.length)] ? { str: s } : null;
   // 便器の線が「イ」に重なって消えた「トレ」（ほかにこの形の室名は無い）
   if (core === 'トレ' && conf >= 40) return { str: 'トイレ', fixed: true };
   // 後ろに付いた丸数字などが、別の 1 文字に読めている（「洋室 し」）
@@ -288,7 +385,7 @@ export function planWord(raw: string, conf: number): { str: string; fixed?: bool
   // 1 文字違い（長い名前は 3 割まで）で、答えが 1 つに決まるとき
   if (ch.length >= 3) {
     // 答えの一部でしかない語（コーナー → 畳コーナー、フリースペースの「スペース」）は、直しではなく作り話になる
-    const near = NAMES.filter((n) => n.length >= 3 && !/^[A-Z]/.test(n) && !n.includes(core) && !core.includes(n))
+    const near = words().filter((n) => n.length >= 3 && !/^[A-Z]/.test(n) && !n.includes(core) && !core.includes(n))
       .map((n) => ({ n, d: editDistance(ch, [...n]) / Math.max(ch.length, n.length), same: [...n].filter((c) => ch.includes(c)).length }))
       .sort((a, b) => a.d - b.d);
     if (near[0].d <= 0.34 && near[0].same >= 2 && near[1].d - near[0].d > 0.02) return { str: near[0].n + no, fixed: true };
@@ -299,67 +396,174 @@ export function planWord(raw: string, conf: number): { str: string; fixed?: bool
     // 最後の長音だけ欠けた「バルコニ」「パントリ」
     if (ch.length >= 4 && conf >= 40 && NAMES.includes(`${core}ー`)) return { str: `${core}ー${no}`, fixed: true };
   }
+  if (!off('WORDS')) {
+    // 図の題（立面図・断面図などのページを、間取りとして読まないために使う）
+    if (/^[東西南北]*(立面図|断面図|矩計図|展開図|配置図|屋根伏図)$/.test(s) && conf >= 70) return { str: s };
+    // 英字で書いたパントリー（頭の p を別の字に読みやすい）
+    if (/^.?ANTRY$/.test(s) && conf >= 60) return { str: 'pantry' };
+    // 間の点を打った「L・D・K」
+    if (/^[L乚し][・.]D[・.]K$/.test(s) && conf >= 60) return { str: 'LDK' };
+    // 用途の一覧に無くても、「◯◯部屋」「◯◯室」とはっきり読めれば部屋の名前（支度部屋・応接室）
+    if (conf >= 85 && ch.length >= 3 && ch.length <= 12 && /^[ぁ-んァ-ヺー一-龥・A-Z]+(部屋|室|ルーム|コーナー|スペース)$/.test(core)) return { str: s };
+  }
   // 言葉の一覧に無い名前（ポケモンコーナー・猫部屋）は、はっきり読めたときだけ
   if (conf >= 85 && ch.length >= 2 && ch.length <= 14 && classifyRoomName(s) && /^[ぁ-んァ-ヺー一-龥・A-Z]+$/.test(core)) return { str: s };
   return null;
 }
 
+type Step = (done: number, all: number) => void;
+export interface ScanTexts {
+  texts: RawText[];
+  erase: TextLine[];
+  fixed: string[];
+}
+
 /** 画像の中の文字を読む。erase は、文字として扱い線にしない四角（画素） */
-export async function readScanText(gray: Uint8Array, w: number, h: number, scale: number, ocr: OcrEngine, onStep?: (done: number, all: number) => void): Promise<{ texts: RawText[]; erase: TextLine[]; fixed: string[] }> {
-  const { lines, ink } = findTextLines(gray, w, h, scale);
+export async function readScanText(gray: Uint8Array, w: number, h: number, scale: number, ocr: OcrEngine, onStep?: Step): Promise<ScanTexts> {
+  if (off('TURN')) return readLines(gray, w, h, scale, ocr, onStep);
+  const mm = (scale * 72) / 25.4;
+  const turn = chooseTurn((turn) => {
+    const v = turnGray(gray, w, h, turn);
+    const { lines, ink } = findTextLines(v.gray, v.w, v.h, scale);
+    let n = 0;
+    for (const g of sampleLines(lines, mm, 60)) {
+      const im = lineImage(v.gray, ink, v.w, v.h, g, 1, g.y1 - g.y0 < 20 ? 1 : 0.35);
+      const r = ocr.line(im.gray, im.w, im.h);
+      const t = planWord(r.text, r.conf);
+      if (t && !t.fixed && classifyRoomName(t.str) && ++n >= 8) break;
+    }
+    return n;
+  });
+  (globalThis as { __scanTrace?: string[] }).__scanTrace?.push(`文字の向き ${turn * 90}°`);
+  const v = turnGray(gray, w, h, turn);
+  const r = await readLines(v.gray, v.w, v.h, scale, ocr, onStep);
+  if (!turn) return r;
+  return {
+    fixed: r.fixed,
+    texts: r.texts.map((t) => {
+      const [cx, cy] = turnBack(t.cx, t.cy, w / scale, h / scale, turn);
+      return { ...t, cx, cy, angle: t.angle - (turn * Math.PI) / 2 };
+    }),
+    erase: r.erase.map((g) => {
+      const [xa, ya] = turnBack(g.x0, g.y0, w, h, turn);
+      const [xb, yb] = turnBack(g.x1, g.y1, w, h, turn);
+      return { x0: Math.min(xa, xb), y0: Math.min(ya, yb), x1: Math.max(xa, xb), y1: Math.max(ya, yb), upright: turn % 2 ? !g.upright : g.upright };
+    }),
+  };
+}
+
+type Read = { text: string; conf: number };
+/** 1 枚で読み直す回数の上限（1 回 15〜40 ミリ秒） */
+const RETRY = { first: 260, more: 300 };
+
+async function readLines(gray: Uint8Array, w: number, h: number, scale: number, ocr: OcrEngine, onStep?: Step): Promise<ScanTexts> {
+  const { lines, ink, blobs } = findTextLines(gray, w, h, scale);
   const texts: RawText[] = [];
   const erase: TextLine[] = [];
   const fixed: string[] = [];
   const mm = (scale * 72) / 25.4;
-  let retry = 150;
+  const jobs: { g: TextLine; r: Read; word: ReturnType<typeof planWord>; long: number; b0: number }[] = [];
+  const all = lines.slice(0, 450);
   let done = 0;
   let last = Date.now();
-  for (const g of lines.slice(0, 400)) {
+  // 画面を止めない（文字認識は同じ所で動く）
+  const breathe = async () => {
+    if (Date.now() - last <= 60) return;
+    onStep?.(Math.min(done, all.length), all.length);
+    await new Promise((r) => setTimeout(r, 0));
+    last = Date.now();
+  };
+  const at = (g: TextLine, blur: number, stretch = 1, mask: Uint8Array | null = ink): Read => {
+    const q = lineImage(gray, mask, w, h, g, stretch, blur);
+    return q.w > 2400 ? { text: '', conf: 0 } : ocr.line(q.gray, q.w, q.h);
+  };
+  const size = (g: TextLine) => (g.upright ? g.x1 - g.x0 : g.y1 - g.y0);
+  for (let g of all) {
     done++;
-    // 画面を止めない（文字認識は同じ所で動く）
-    if (Date.now() - last > 60) {
-      onStep?.(done, lines.length);
-      await new Promise((r) => setTimeout(r, 0));
-      last = Date.now();
-    }
-    const T = g.upright ? g.x1 - g.x0 : g.y1 - g.y0;
+    await breathe();
+    const T = size(g);
     // 字が大きく写っていれば、ならすのは少しだけ
     const b0 = T < 20 ? 1 : 0.35;
     const im = lineImage(gray, ink, w, h, g, 1, b0);
     if (im.w > 2400) continue;
     let r = ocr.line(im.gray, im.w, im.h);
     let word = planWord(r.text, r.conf);
-    const long = im.w / im.h;
-    if (!word && long < 9 && T < 4.5 * mm && retry-- > 0) {
-      // 読めなかった行の読み直し: ならし方を弱く・強く → 数字だけとして → 幅の狭い字（半角のカナ）を広げて
-      const cut = g.row;
-      const tries: (() => { text: string; conf: number })[] = [
-        ...(b0 < 1 ? [0, 1] : [0.6, 1.7]).map((b) => () => at(b)),
-        ...(/\d/.test(r.text) && long < 4 ? [() => ocr.line(im.gray, im.w, im.h, '0123456789.,')] : []),
-        ...(long < 3.5 ? [() => abbr(ocr.line(im.gray, im.w, im.h, 'BCDFIKLPSTUW'))] : []),
-        () => at(b0, 1.7),
-        ...(cut ? [1, 1.5].map((st) => () => at(b0, st, { ...g, y0: cut[0], y1: cut[1] })) : []),
-      ];
-      // 英字の略した室名だけを受け取る
-      const abbr = (d: { text: string; conf: number }) => (SHORT.test(d.text.replace(/\s/g, '')) ? d : { text: '', conf: 0 });
-      const at = (blur: number, stretch = 1, of = g) => {
-        const q = lineImage(gray, ink, w, h, of, stretch, blur);
-        return ocr.line(q.gray, q.w, q.h);
-      };
-      for (const t of tries) {
-        const d = t();
-        const v = planWord(d.text, d.conf);
-        if (!v) continue;
-        [r, word] = [d, v];
-        break;
-      }
+    // 帖数の頭（かっこと、小数点の前の数字）が、行の外に残っている
+    if (!word && !off('HEAD') && /[帖畳]\s?[)）]?$/.test(r.text) && !/[(（]/.test(r.text)) {
+      const v = widenHead(g, blobs);
+      const d = v && at(v, b0);
+      const t = d && planWord(d.text, d.conf);
+      if (t) [g, r, word] = [v!, d!, t];
     }
-    (globalThis as { __ocrLines?: string[] }).__ocrLines?.push(`${r.conf} ${r.text} → ${word?.str ?? '-'}${word?.fixed ? '（直した）' : ''}`);
-    if (word || (r.conf >= 75 && /[ぁ-んァ-ヺ一-龥]{2}|\d{2}/.test(r.text.replace(/\s/g, '')))) erase.push(g.row ? { ...g, y0: g.row[0], y1: g.row[1] } : g);
+    jobs.push({ g, r, word, long: im.w / im.h, b0 });
+  }
+  // 読めなかった行の読み直し。図面の言葉ではないとはっきり読めた行（「可動棚5段」「CH=2400」）は、直しようがない
+  const again = jobs.filter((j) => !j.word && j.long < 9 && size(j.g) < 4.5 * mm && !(j.r.conf >= 88 && j.r.text.replace(/\s/g, '').length >= 4));
+  const take = (j: (typeof jobs)[number], d: Read): boolean => {
+    const v = planWord(d.text, d.conf);
+    if (v) [j.r, j.word] = [d, v];
+    return !!v;
+  };
+  // 線を消すときに画が欠けた字は、消す前の画素で、少し広く切り出して読む
+  const raw = (j: (typeof jobs)[number], p: number): Read => {
+    const b = Math.round(p * size(j.g));
+    const e = p > 0.2 ? b : 0;
+    const [px, py] = j.g.upright ? [b, e] : [e, b];
+    return at({ ...j.g, x0: j.g.x0 - px, x1: j.g.x1 + px, y0: j.g.y0 - py, y1: j.g.y1 + py }, j.b0, 1, null);
+  };
+  if (!off('RAW'))
+    for (const p of [0.12, 0.3])
+      for (const j of again.filter((q) => !q.word).slice(0, RETRY.first)) {
+        await breathe();
+        take(j, raw(j, p));
+      }
+  // 日本語らしく読めた行から順に、ほかの読み方も試す: ならし方を弱く・強く → 数字だけとして → 幅の狭い字（半角のカナ）を広げて
+  const kana = (j: (typeof jobs)[number]) => (/[ァ-ヺ一-龥]{2}/.test(j.r.text.replace(/\s/g, '')) ? 0 : j.r.conf > 0 ? 1 : 2);
+  let left = RETRY.more;
+  for (const j of again.filter((q) => !q.word).sort((a, b) => kana(a) - kana(b))) {
+    if (left <= 0) break;
+    await breathe();
+    const { g, b0, long, r } = j;
+    // 英字の略した室名だけを受け取る
+    const abbr = (d: Read): Read => (SHORT.test(d.text.replace(/\s/g, '')) ? d : { text: '', conf: 0 });
+    const only = (letters: string): Read => {
+      const q = lineImage(gray, ink, w, h, g, 1, b0);
+      return ocr.line(q.gray, q.w, q.h, letters);
+    };
+    const tries: (() => Read)[] = [
+      ...(b0 < 1 ? [0, 1] : [0.6, 1.7]).map((b) => () => at(g, b)),
+      ...(/\d/.test(r.text) && long < 4 ? [() => only('0123456789.,')] : []),
+      ...(long < 3.5 ? [() => abbr(only('BCDFIKLPSTUW'))] : []),
+      () => at(g, b0, 1.7),
+      ...(g.row ? [1, 1.5].map((st) => () => at({ ...g, y0: g.row![0], y1: g.row![1] }, b0, st)) : []),
+    ];
+    for (const t of tries) if (left-- <= 0 || take(j, t())) break;
+  }
+  const trace = (g: TextLine, s: string) =>
+    (globalThis as { __ocrLines?: string[] }).__ocrLines?.push(`${s} @${((g.x0 + g.x1) / 2 / scale).toFixed(0)},${((g.y0 + g.y1) / 2 / scale).toFixed(0)} ${((g.x1 - g.x0) / mm).toFixed(1)}x${((g.y1 - g.y0) / mm).toFixed(1)}${g.upright ? ' 縦' : ''}`);
+  for (const { g, r, word } of jobs) {
+    trace(g, `${r.conf} ${r.text} → ${word?.str ?? '-'}${word?.fixed ? '（直した）' : ''}`);
+    if (word || isWriting(r)) erase.push(g.row ? { ...g, y0: g.row[0], y1: g.row[1] } : g);
     if (!word) continue;
     if (word.fixed) fixed.push(word.str);
-    const L = g.upright ? g.y1 - g.y0 : g.x1 - g.x0;
-    texts.push({ str: word.str, cx: (g.x0 + g.x1) / 2 / scale, cy: (g.y0 + g.y1) / 2 / scale, size: T / 0.9 / scale, width: L / scale, angle: g.upright ? -Math.PI / 2 : 0 });
+    texts.push({ str: word.str, cx: (g.x0 + g.x1) / 2 / scale, cy: (g.y0 + g.y1) / 2 / scale, size: size(g) / 0.9 / scale, width: (g.upright ? g.y1 - g.y0 : g.x1 - g.x0) / scale, angle: g.upright ? -Math.PI / 2 : 0 });
   }
-  return { texts, erase, fixed };
+  if (!off('SHORT')) {
+    // 行として読めた所の中は見ない
+    const read = (g: TextLine) => erase.some((e) => Math.min(e.x1, g.x1) - Math.max(e.x0, g.x0) > 0.5 * (g.x1 - g.x0) && Math.min(e.y1, g.y1) - Math.max(e.y0, g.y0) > 0.5 * (g.y1 - g.y0));
+    for (const { str, g, turned } of readShort(gray, w, h, { blobs, ink }, mm, ocr, read)) {
+      trace(g, `短い字 → ${str}`);
+      erase.push(g);
+      texts.push({ str, cx: (g.x0 + g.x1) / 2 / scale, cy: (g.y0 + g.y1) / 2 / scale, size: size(g) / 0.9 / scale, width: (g.upright ? g.y1 - g.y0 : g.x1 - g.x0) / scale, angle: (g.upright ? -Math.PI / 2 : 0) + (turned ? Math.PI : 0) });
+    }
+  }
+  if (!off('STEPS'))
+    for (const { n, g } of readSteps(gray, w, h, { blobs, ink }, mm, ocr)) {
+      trace(g, `段の番号 → ${n}`);
+      erase.push(g);
+      texts.push({ str: String(n), cx: (g.x0 + g.x1) / 2 / scale, cy: (g.y0 + g.y1) / 2 / scale, size: size(g) / 0.9 / scale, width: (g.upright ? g.y1 - g.y0 : g.x1 - g.x0) / scale, angle: g.upright ? -Math.PI / 2 : 0 });
+    }
+  // 「浴室」のすぐ下に書いた型番（UB1616）を、もう 1 つの部屋の名前にしない
+  const bath = texts.filter((t) => t.str === '浴室');
+  return { texts: off('WORDS') ? texts : texts.filter((t) => t.str !== 'UB' || !bath.some((b) => Math.hypot(b.cx - t.cx, b.cy - t.cy) < 4 * b.size)), erase, fixed };
 }

@@ -7,7 +7,7 @@ import { alignByTiltedStairs } from './tiltedStairs';
 import { dropCoveredWalls } from './coveredWalls';
 import { repairPlan, repairWarnings } from './planRepair';
 import { areaCountOf } from '../core/floorArea';
-import { compareReadings, readingStats } from './readingGate';
+import { compareReadings, criticalSpots, readingStats } from './readingGate';
 import { guessedOf } from './readingScore';
 import { legacyOverhangPosts, overhangNotes, planOverhangPosts } from '../core/posts';
 import { oneScanLdk, scanEntrance } from './scanOutline';
@@ -62,6 +62,8 @@ export interface ParseOptions {
   onProgress?: (msg: string, ratio: number) => void;
   /** 線のあるページでも、大きな画像の部分を画像として解析する（平面図が画像で貼られた資料用） */
   rasterImages?: boolean;
+  /** 太い線の帯だけで読み直す（自動で読んで壁が見つからなかったときの読み直し用） */
+  bandsOnly?: boolean;
   /** ページの多い PDF で読まなかったページの数（読み込みの側が入れる。お知らせに使う） */
   skippedPages?: number;
   /** 図面全体が傾いている PDF を水平に戻してから読む */
@@ -114,7 +116,8 @@ export async function loadPdfVectors(data: Uint8Array, pdfjs: PdfjsLike, opts: P
     const pv = await extractPageVectors(page, pdfjs.OPS, i - 1);
     // 線がほとんど無く画像だけのページ（スキャン図面）は、画像にして太い線（壁）を取り出す
     const bigImages = (pv.images ?? []).filter((r) => (r.x1 - r.x0) * (r.y1 - r.y0) > pv.width * pv.height * 0.04);
-    const imagePlan = opts.rasterImages && bigImages.length > 0;
+    // 紙をそのままスキャンしたページは、種類を手で選んでも「自動」と同じ読み方にする（文字と線も起こす）
+    const imagePlan = opts.rasterImages && bigImages.length > 0 && (opts.bandsOnly || !isPaperScan(pv));
     if ((pv.segments.length < 50 && (pv.imageCount ?? 0) > 0) || imagePlan) {
       try {
         opts.onProgress?.(`${k + 1}/${n} ページ: スキャン画像を解析中`, ((k + 0.5) / n) * 0.5);
@@ -126,14 +129,19 @@ export async function loadPdfVectors(data: Uint8Array, pdfjs: PdfjsLike, opts: P
     pages.push(pv);
   }
   // 平面図らしい太い線のある画像のページは、300dpi でもう一度描いて線を起こす（parser/scanVector.ts）
-  if (onlyScans(pages) && !opts.rasterImages && !(globalThis as { __NO_SCAN_TRACE?: boolean }).__NO_SCAN_TRACE)
+  if (onlyScans(pages) && !opts.bandsOnly && (!opts.rasterImages || pages.some(isPaperScan)) && !(globalThis as { __NO_SCAN_TRACE?: boolean }).__NO_SCAN_TRACE)
     // 1 ページに 10〜30 秒かかるので、始めの 6 ページまで
-    for (const { pv, i } of pages.map((pv, k) => ({ pv, i: nos[k] })).filter((q) => q.pv.raster).slice(0, 6)) {
+    for (const { pv, i } of pages.map((pv, k) => ({ pv, i: nos[k] })).filter((q) => q.pv.raster && (!opts.rasterImages || isPaperScan(q.pv))).slice(0, 6)) {
       const page = (await doc.getPage(i)) as PdfPageLike;
       // 描画できない環境では、太い線の帯だけで解析
       pv.traced = await traceScanPage(page, doc.canvasFactory, pv.width, pv.height, opts, pv.raster?.photo, (t) => opts.onProgress?.(`${i} ページ目: ${t}`, 0.5)).catch(() => undefined);
     }
   return pages;
+}
+
+/** 紙をそのままスキャンしたページか（線がほとんど無く、1 枚の画像がページのほとんどを占める） */
+export function isPaperScan(p: Pick<PageVectors, 'segments' | 'images' | 'width' | 'height'>): boolean {
+  return p.segments.length < 50 && (p.images ?? []).some((r) => (r.x1 - r.x0) * (r.y1 - r.y0) > p.width * p.height * 0.8);
 }
 
 /** 図面が画像のページだけか。CAD の線で描いたページがあれば、図面はそちらで読めるので、混じった画像（表紙・付録など）は起こさない */
@@ -170,7 +178,7 @@ async function renderPage(page: PdfPageLike, factory: any, scale: number): Promi
 /** 画像の図面を 300dpi（最大 1,800 万画素）で描き、線・曲線・塗り・文字を起こす */
 async function traceScanPage(page: PdfPageLike, factory: any, wPt: number, hPt: number, opts: ParseOptions, photo: PhotoFix | undefined, say: (text: string) => void): Promise<PageVectors['traced']> {
   // 画像の図面のときだけ読み込む（ふだんの読み込みを重くしない）
-  const [{ inkGray, vectorizeScan }, { loadOcr }, { readScanText }, { fillHollowWalls }] = await Promise.all([import('./scanVector'), import('./scanOcr'), import('./scanText'), import('./scanHollow')]);
+  const [{ inkGray, vectorizeScan }, { loadOcr }, { readScanText }, { fillHollowWalls }, { fillGrayWalls }, { stoveRings }] = await Promise.all([import('./scanVector'), import('./scanOcr'), import('./scanText'), import('./scanHollow'), import('./scanGray'), import('./scanRings')]);
   const scale = Math.min(300 / 72, Math.sqrt(18e6 / (wPt * hPt)));
   const { rgba, w, h } = await renderPage(page, factory, scale);
   const ink = inkGray(photo ? applyPhoto(rgba, w, h, scale, photo) : rgba, w, h);
@@ -179,11 +187,14 @@ async function traceScanPage(page: PdfPageLike, factory: any, wPt: number, hPt: 
   say('画像から線を起こしています');
   await new Promise((r) => setTimeout(r, 0));
   // 壁の厚みの見当に使う、文字だけから分かる縮尺（寸法の数字の並び・「1/100」の表記）
-  const chain = estimateFromChains({ texts: read.texts } as PageVectors);
+  const chain = estimateFromChains({ texts: read.texts, fromScan: true } as PageVectors);
   const perMm = chain && chain.matches >= 3 ? chain.mmPerPt / PT_TO_MM : parseScaleText(read.texts);
+  const grayed = fillGrayWalls(ink, w, h, scale);
   const filled = fillHollowWalls(ink, w, h, scale, perMm, read.erase);
-  (globalThis as { __scanTrace?: string[] }).__scanTrace?.push(`文字の縮尺 1/${perMm?.toFixed(0) ?? '？'} 塗った中空の壁 ${filled.toFixed(0)}mm`);
+  (globalThis as { __scanTrace?: string[] }).__scanTrace?.push(`文字の縮尺 1/${perMm?.toFixed(0) ?? '？'} 塗った灰色の壁 ${grayed.toFixed(0)}mm・中空の壁 ${filled.toFixed(0)}mm`);
   const { tiles, ...lines } = vectorizeScan(ink, w, h, scale, read.erase);
+  // 小さな塊として捨てられた、コンロの丸
+  for (const c of stoveRings(ink, w, h, scale, read.erase)) lines.curves.push(c);
   return { ...lines, texts: [...read.texts, ...tilePorches(tiles, read.texts)], fixedTexts: read.fixed };
 }
 
@@ -343,16 +354,20 @@ export function tracedReadable(m: BuildingModel): boolean {
   const area = Math.max(...m.floors.map((f) => f.rooms.reduce((n, r) => n + (r.type === 'balcony' || r.type === 'porch' ? 0 : r.area), 0)));
   const read = m.floors.flatMap((f) => f.rooms).filter((r) => !r.inferred && !/^(室|収納|通路)$/.test(r.name)).length;
   const st = readingStats(m);
-  if (area >= 28 && read >= 4 && st.score >= 60 && st.critical <= 3 * st.floors) return true;
+  const spots = criticalSpots(m);
+  if (area >= 28 && read >= 4 && st.score >= 60 && spots <= 3 * st.floors) return true;
   // 室名が 7 つ以上読めて家の広さに収まっていれば、直す所が残っていても、何も出ないよりよい（直す所は画面に並ぶ）
-  return !(globalThis as { __NO_SCAN_GATE?: boolean }).__NO_SCAN_GATE && area >= 28 && area <= 200 && read >= 7 && st.score >= 45 && st.critical <= 4 * st.floors;
+  return !(globalThis as { __NO_SCAN_GATE?: boolean }).__NO_SCAN_GATE && area >= 28 && area <= 200 && read >= 7 && st.score >= 45 && spots <= 4 * st.floors;
 }
 
 /** 画像の図面: 起こした線で CAD の図面と同じに読んだ結果が、家として成り立っていて、太い線の帯だけの読みより階が減らなければ、そちらを返す */
 function pickScanReading(pages: PageVectors[], opts: ParseOptions): BuildingModel {
   const cand = modelFromVectors(pages.map(({ traced, raster, ...p }) => (traced ? { ...p, ...traced, fromScan: true } : { ...p, ...(raster ? { raster } : {}) })), opts);
   const ok = tracedReadable(cand);
-  const plain = modelFromVectors(pages.map(({ traced: _, ...p }) => p), opts);
+  // 太い線の帯だけで読むときも、読めた文字（室名・階の見出し・寸法）は使う（切り替え: globalThis.__NO_SCAN_NAMED）
+  const named = !(globalThis as { __NO_SCAN_NAMED?: boolean }).__NO_SCAN_NAMED;
+  const plain = modelFromVectors(pages.map(({ traced, ...p }) => (named && traced && !p.texts.length ? { ...p, texts: traced.texts, fixedTexts: traced.fixedTexts ?? [] } : p)), opts);
+  (globalThis as { __scanTrace?: string[] }).__scanTrace?.push(`起こした線の読み ${cand.floors.length} 階 ${ok ? '○' : '×'} 帯だけの読み ${plain.floors.length} 階`);
   return ok && cand.floors.length >= plain.floors.length ? cand : plain;
 }
 
@@ -418,7 +433,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   let wAsm = warnings.length;
   let res = assembleModel(mmPages, opts.name ?? '新築計画', warnings, { module: opts.module, ...detail });
   if ((scanned || traced) && res.floors.length) {
-    warnings.push(traced ? SCAN_NOTE : 'スキャン画像の図面のため、画像から壁を読み取りました。室名は読み取れないため、下の一覧で部屋名と用途を指定してください');
+    warnings.push(traced || pages.some((p) => p.raster && p.fixedTexts) ? SCAN_NOTE : 'スキャン画像の図面のため、画像から壁を読み取りました。室名は読み取れないため、下の一覧で部屋名と用途を指定してください');
     // 文字の読めないスキャン図面は、壁の芯が 910mm モジュールにそろう性質から縮尺を補正する
     if (sc.source === 'default' && !opts.scaleDenominator) {
       const walls = res.floors.flatMap((f) => f.walls);
@@ -871,7 +886,7 @@ export async function parseFloorPlanPdfs(input: { name: string; data: Uint8Array
   const noWalls = !model.floors.length || model.floors.every((f) => f.walls.length < 4);
   if (noWalls && !opts.rasterImages && pages.some((p) => (p.images ?? []).some((r) => (r.x1 - r.x0) * (r.y1 - r.y0) > p.width * p.height * 0.04))) {
     opts.onProgress?.('平面図の画像から壁を読み取っています', 0.65);
-    pages = await loadAll({ ...opts, rasterImages: true });
+    pages = await loadAll({ ...opts, rasterImages: true, bandsOnly: true });
     const m2 = modelFromVectors(pages, opts);
     if (m2.floors.some((f) => f.walls.length >= 4)) {
       model = m2;

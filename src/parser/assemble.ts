@@ -4393,6 +4393,9 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         // 帯の中の平行線だけが根拠（確信度 0.7 以下）で幅 1.1m 以上の途切れは引戸にしない（建具なしの開口にする。室内の引戸は 1 枚 650〜910 が大半）。
         // 事例15の実施図 1 階で幅 1m を超える「引戸」が 24 か所できていた
         if (kind === 'sliding' && plan.detail && op.kind === 'window' && op.confidence <= 0.7 && width >= 1100 && !(globalThis as { __NO_DETAIL_SLIDE?: boolean }).__NO_DETAIL_SLIDE) kind = 'open';
+        // 画像の図面も同じ: 途切れた壁の面の線・棚や床の見切りの線・タイルの目地から、幅 1〜4m の「引戸」ができる（練習の図面で、合う物 6 に対して違う物 70 あまり）。
+        // 通り口の印も、真ん中を横切る線も無ければ、戸とは決めず建具なしの開口のままにする
+        if (kind === 'sliding' && plan.traced && op.kind === 'window' && op.confidence <= 0.7 && width >= 1000 && noteKind == null && !opMarked(w, op) && !hasCrossTick(plan.segs, w.a, w.u, t0, t1) && !(globalThis as { __NO_SCAN_SLIDE?: boolean }).__NO_SCAN_SLIDE) kind = 'open';
         // 室内窓・建具なしの開口（印を使い、開口を白抜きで描く図面）: 通り口の印が無い白抜きの開口は、人が通る建具ではない。
         //  - 中に建具の線が 1〜2 本（FIX の芯の線・引違いの 2 本）→ 室内窓（ガラス）
         //  - 中に線が無い（白抜きだけ）→ 建具なしの開口（玄関と LDK の間の式台の所など）
@@ -4625,11 +4628,13 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       .sort((a, b) => a.d - b.d || b.c.treadCount - a.c.treadCount)[0];
     if (near) supported.add(near.c);
   }
+  // 画像の図面は UP・DN の一部しか読めない。読めた印のそばに階段が 1 つも無ければ、その印は段差などの物とみて、印の無い図面と同じに扱う
+  const markless = !stairMarks.length || (!!plan.traced && !supported.size && !(globalThis as { __NO_SCAN_FARMARK?: boolean }).__NO_SCAN_FARMARK);
   for (const c of stairCands) {
     const why = (globalThis as { __stairTrace?: string[] }).__stairTrace;
     // 「UP・DN・階段」の文字が近くに無いもの（タイル目地・デッキ材など）は階段にしない
     // ただし、中壁をはさんで同じ長さ・同じ間隔の段が 4 本以上ずつ 2 列並ぶもの（折り返しの往復）は、文字が無くても階段（床の目地は途中で切れない）
-    if (stairMarks.length && !supported.has(c) && !isTwinFlight(c)) {
+    if (!markless && !supported.has(c) && !isTwinFlight(c)) {
       why?.push(`${level}F skip(no mark) ${Math.round(c.minX)},${Math.round(c.minY)}`);
       continue;
     }
@@ -4922,7 +4927,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         return (Math.abs(fw - tw) <= 90 && fh >= 600) || (Math.abs(fh - tw) <= 90 && fw >= 600);
       };
       // 隣の別の階段（3 階建ての 2 階: 壁 1 枚をはさんで昇る階段と降りる階段が並ぶ）の塗りは仲間にしない
-      const others = stairCands.filter((o) => o !== c && (!stairMarks.length || supported.has(o)));
+      const others = stairCands.filter((o) => o !== c && (markless || supported.has(o)));
       const ovRect = (a: { minX: number; minY: number; maxX: number; maxY: number }, b: { minX: number; minY: number; maxX: number; maxY: number }) =>
         Math.max(0, Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX)) * Math.max(0, Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY));
       const foreign: JoineryFill[] = [];
@@ -6551,13 +6556,15 @@ export function wallStripCoverage(fills: { poly: Vec2[]; color: string }[], wall
  * - other: 他のページに室名があるのに、このページには室名も「平面図」の見出しも無い（表・図面枠・配置図など）
  * - plan: それ以外
  */
-export function pageDrawingKind(texts: { str: string }[], opts: { raster?: boolean; docHasRooms: boolean; multiPage: boolean }): 'plan' | 'elevation' | 'other' {
+export function pageDrawingKind(texts: { str: string }[], opts: { raster?: boolean; traced?: boolean; docHasRooms: boolean; multiPage: boolean }): 'plan' | 'elevation' | 'other' {
   if (opts.raster) return 'plan';
   const norm = texts.map((t) => normalizeText(t.str));
   const hasPlanTitle = norm.some((s) => /平面図|平面|PLAN/.test(s));
   const hasElevTitle = norm.some((s) => /立面図|断面図|矩計図|展開図/.test(s));
   const roomTextN = texts.filter((t) => classifyRoomName(t.str) != null || parseAreaLabel(t.str) != null).length;
   if (hasElevTitle && !hasPlanTitle && roomTextN < 3) return 'elevation';
+  // 画像の図面の立面図は、窓の脇に室名を書いた物も室名として読める。立面図の題が 2 つ以上あれば立面図のページ（切り替え: globalThis.__NO_SCAN_ELEV_PAGE）
+  if (opts.traced && !hasPlanTitle && !(globalThis as { __NO_SCAN_ELEV_PAGE?: boolean }).__NO_SCAN_ELEV_PAGE && norm.filter((s) => /^[東西南北].*立面図$/.test(s)).length >= 2) return 'elevation';
   if (opts.multiPage && opts.docHasRooms && roomTextN === 0 && !hasPlanTitle) return 'other';
   return 'plan';
 }
@@ -6634,7 +6641,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       warnings.push(`${page.pageIndex + 1}ページ目: 図面名が「${PAGE_KIND_LABEL[tk as keyof typeof PAGE_KIND_LABEL]}」のページなので平面図としては読みません`);
       continue;
     }
-    const kind = pageDrawingKind(page.texts, { raster: !!page.rasterMask, docHasRooms, multiPage: pages.length > 1 });
+    const kind = pageDrawingKind(page.texts, { raster: !!page.rasterMask, traced: !!page.traced, docHasRooms, multiPage: pages.length > 1 });
     if (kind === 'elevation') {
       warnings.push(`${page.pageIndex + 1}ページ目: 立面図・断面図のページなので平面図としては読みません（高さの寸法は使います）`);
       continue;
@@ -9011,7 +9018,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
     for (const f of floors.slice(1)) {
       if (f.stairs.length || areaOf(f) >= areaOf(base) * 0.6) continue;
       // 画像の図面は部屋の壁が途切れて広さを数えられない。図の大きさが母屋の 4 割以上なら、上の階の図のまま（階は「見る所」で確かめてもらう）
-      if (!(globalThis as { __NO_SCAN_UPPER?: boolean }).__NO_SCAN_UPPER && planOf.get(f)?.scan && boxArea(planOf.get(f)!.bbox) >= boxArea(planOf.get(base)!.bbox) * 0.4) continue;
+      if (!(globalThis as { __NO_SCAN_UPPER?: boolean }).__NO_SCAN_UPPER && (planOf.get(f)?.scan || (planOf.get(f)?.traced && !(globalThis as { __NO_SCAN_UPPER_LINES?: boolean }).__NO_SCAN_UPPER_LINES)) && boxArea(planOf.get(f)!.bbox) >= boxArea(planOf.get(base)!.bbox) * 0.4) continue;
       base.walls.push(...f.walls);
       base.openings.push(...f.openings);
       base.rooms.push(...f.rooms);

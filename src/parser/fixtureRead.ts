@@ -149,7 +149,7 @@ export function readFixtures(segs: ShapeSeg[], arcs0: ShapeArc[], rooms: Room[],
       room.name = big ? 'LDK' : 'キッチン';
       room.type = big ? 'ldk' : 'kitchen';
     }
-    const it = kitchenOf(k, id);
+    const it = kitchenOf(k, id, traced);
     if (!it) continue;
     const mine = out.filter((o) => o.kind === 'kitchen' && o.roomId === room.id);
     // 読めているキッチンはそのまま。ただし、コンロと流しが同じ台にあるのに、並びの向きが台と直角の物は置き直す
@@ -339,7 +339,7 @@ function covers(it: FurnitureItem, p: Vec2): boolean {
 const sameStrip = (p: Strip, q: Strip) => p.vertical === q.vertical && Math.abs(p.c0 - q.c0) < 60 && Math.abs(p.c1 - q.c1) < 60 && p.a < q.b && q.a < p.b;
 
 /** コンロ・流しの台から、キッチンの型と位置 */
-function kitchenOf(k: KitchenRead, id: () => string): FurnitureItem | null {
+function kitchenOf(k: KitchenRead, id: () => string, traced = false): FurnitureItem | null {
   const f = k.frame;
   const dirOf = (v: Vec2) => {
     const o = f.back({ x: 0, y: 0 });
@@ -389,7 +389,14 @@ function kitchenOf(k: KitchenRead, id: () => string): FurnitureItem | null {
   const s = A && B && !sameStrip(A, B) ? A : (A ?? B);
   if (!s) return null;
   const back = wallBack(s);
-  if (back) return mk(s, back, lay(s, back).pt(back < 0 ? s.c0 : s.c1, (s.a + s.b) / 2), { kitchenType: 'wall', len: Math.min(3.4, lenOf(s) + 0.3), drawnLen: lenOf(s) });
+  if (back) {
+    const len = Math.min(3.4, lenOf(s) + 0.3);
+    const mid = (s.a + s.b) / 2;
+    // 画像の図面は、台の線が続きの棚・冷蔵庫置場の線までつながって長く読める。台所は、コンロが中に入る所に置く（切り替え: globalThis.__NO_SCAN_STOVE_IN）
+    const reach = len * 500 - 450;
+    const at = traced && st && !(globalThis as { __NO_SCAN_STOVE_IN?: boolean }).__NO_SCAN_STOVE_IN ? Math.min(u(s, st) + reach, Math.max(u(s, st) - reach, mid)) : mid;
+    return mk(s, back, lay(s, back).pt(back < 0 ? s.c0 : s.c1, at), { kitchenType: 'wall', len, drawnLen: lenOf(s) });
+  }
   // 壁から離れた台: 通路（0.6m 以上）を挟んで近い壁の側が、作業する側
   const g0 = s.wall0 >= 600 ? s.wall0 : Infinity;
   const g1 = s.wall1 >= 600 ? s.wall1 : Infinity;

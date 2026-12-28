@@ -40,10 +40,10 @@ export function rotatePage(p: PageVectors, k: 1 | 2 | 3): PageVectors {
 
 /**
  * 横向きに綴じたページ: 文字のほとんど（95% 以上）が同じ向きに回っていれば、文字が起きる向きに回して読む。
- * 縦の寸法の文字は普通の図面でも回っているので、寸法の数字は数えない。画像のページは回さない（画素を持つので）
+ * 縦の寸法の文字は普通の図面でも回っているので、寸法の数字は数えない。画像のページは回さない（画素を持つので。線を起こした物も、紙の見たままの向きで返す）
  */
 export function uprightPage(p: PageVectors): PageVectors {
-  if (off('UPRIGHT') || p.raster) return p;
+  if (off('UPRIGHT') || p.raster || (p.fromScan && !off('SCAN_AS_SEEN'))) return p;
   const n = [0, 0, 0, 0];
   let all = 0;
   for (const t of p.texts) {

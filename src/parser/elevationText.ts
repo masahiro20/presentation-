@@ -6,6 +6,7 @@
  *   「9,302（最高高さ）」「8,570（最高軒高）」、勾配「10」と「0.5」の組
  * から、各階の床の高さ・階高・最高高さ・屋根勾配を読む。ページが 90° 回して描かれていても、ラベルの並ぶ向きで判断する。
  */
+import { dropImpossibleStairLines } from './stairLines';
 import type { RawSegment, RawText } from './pdfExtract';
 
 export interface ElevationHeights {
@@ -233,6 +234,7 @@ export function applyElevationHeights(floors: { level: number; elevation: number
     if (h && h > 2900) fl[i].ceilingHeight = Math.max(fl[i].ceilingHeight, h - 500);
     if (i > 0 && elev.storyHeights[i - 1]) fl[i].elevation = fl[i - 1].elevation + elev.storyHeights[i - 1];
   }
+  dropImpossibleStairLines(floors);
   return describeElevationHeights(elev, !!elev.basementHeight && below.length === 1);
 }
 

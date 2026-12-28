@@ -92,6 +92,8 @@ export interface Wall {
    * thin = 塗りの無い細い 2 本線（手すり・腰壁・見切りかもしれない）
    */
   drawn?: 'cut' | 'thin';
+  /** 吹抜の縁の壁が、図面で腰壁として描かれている（塗りの無い、壁の太さの 2 本線。parser/voidEdges.ts）。人の指定が無ければ 3D は腰壁で立てる */
+  guard?: 'half';
 }
 
 /** 部屋ごとの床仕上げの上書き（省略時は部屋の種類から: 水まわりはタイル、和室は畳、玄関・ガレージは土間） */
@@ -281,6 +283,8 @@ export interface Stair {
    * 列ごとに長さ・幅が違う階段（昇り始めは階段室の幅いっぱい、踊り場から先は半分の幅など）だけが持つ
    */
   flights?: StairFlight[];
+  /** 折り返しの中央の壁が、上の階の腰の高さまで立つ（上の階の図で、壁の太さの帯の先の列の側に、手すりが帯の端まで付いて描かれている。parser/stairMidWall.ts） */
+  midWallUp?: boolean;
   /**
    * その階の図に段が描いてある範囲（切断線まで。parser/drawnStairs.ts）。範囲（minX…maxY = 階段の全長。3D・段数はこちら）の中の割合で、
    * s = 昇り口の辺からの奥行、t = 昇る人の左手の辺からの幅。全長が描いてある・分からないときは無い。mm の四角は core/stairs.ts の drawnRectOf
@@ -297,6 +301,13 @@ export interface StairFlight {
   t0: number;
   t1: number;
   landing?: boolean;
+  /** 曲がった先の列（奥の辺に沿って進む列）: t0 → t1 が昇る向き（s0 < s1 は列の幅） */
+  across?: boolean;
+  /**
+   * 回り段・段差で分かれた踊り場（図の斜めの線・踊り場の中央の線のとおり）: 段ごとの多角形（昇る順。[s, t] の割合）。
+   * 最初の 2 点がその段に上がる縁、最後の 2 点が次の段へ上がる縁。s0…t1 は曲がり角の範囲、n = 多角形の数
+   */
+  polys?: [number, number][][];
 }
 
 /**

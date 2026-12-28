@@ -3,6 +3,7 @@
  * 単位: m。平面 (x, y[下向き]) → ワールド (X = x, Z = y)、Y が上。
  */
 import * as THREE from 'three';
+import { stairOverHole } from './stairOverHole';
 import { postInWall, postSpan } from '../core/posts';
 import { ATTACHED_WALL_REACH, carriesUpperFloor } from '../core/supportWalls';
 import { DOMA_DROP_MM, isDomaRoom, isHabitable, isExteriorWorks, isSeparateGarage, roomFloorOffsetMm, type BuildingModel, type Floor, type Opening, type Room, type Stair, type StairBuild, type StairLook, type StairRail, type StairStringer, type Vec2, type VoidGuard, type Wall } from '../core/types';
@@ -1002,7 +1003,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       const s = planned.stair;
       // 途中の高さの床に着く・途中の床から出る階段は、その高さから・その高さまで（まわりの壁は、途中の床から上は上の階の壁）
       const sp = planned.span;
-      const build = (at: Floor) => buildStairs(mb, s, sp ? fl + sp.from * MM : fl, sp ? fl + sp.to * MM : upper!.elevation * MM, sp?.from ? upper! : at, opts.stairBuild, { glow: spec.indirectLighting, stringer: opts.stairStringer });
+      const build = (at: Floor) => buildStairs(mb, s, sp ? fl + sp.from * MM : fl, sp ? fl + sp.to * MM : upper!.elevation * MM, sp?.from ? upper! : at, opts.stairBuild, { glow: spec.indirectLighting, stringer: opts.stairStringer, overHole: !sp?.from && stairOverHole(stairPlanOf(model), s, f.level, planned.steps) });
       if (s.tilt) {
         // 斜めに振れた階段: まわりの壁・部屋を、傾きを戻した位置に置いた階で組み、できた形を傾きの分だけ回す
         mb.turned((s.tilt * Math.PI) / 180, ((s.minX + s.maxX) / 2) * MM, ((s.minY + s.maxY) / 2) * MM, () => build(untilted(f, s)));
@@ -1627,7 +1628,7 @@ export function voidGuardOfWall(f: Floor, w: Wall, spec: BuilderSpec): VoidGuard
   if (voidPlus === voidMinus || outdoorRoom(rPlus) || outdoorRoom(rMinus)) return null;
   const other = voidPlus ? rMinus : rPlus;
   if (!other || !['hall', 'ldk', 'living', 'dining', 'kitchen', 'stairs', 'entrance', 'other'].includes(other.type)) return null;
-  return guardKindOf(voidPlus ? rPlus : rMinus, spec);
+  return wallGuardKind(w, voidPlus ? rPlus : rMinus, spec);
 }
 
 /**
@@ -1909,6 +1910,13 @@ function voidGlassOnTop(mb: MeshBuilder, A: THREE.Vector3, B: THREE.Vector3, y: 
 export function guardKindOf(r: Room | null | undefined, spec: BuilderSpec): VoidGuard {
   if (r?.voidGuard) return r.voidGuard;
   return spec.voidGuard === 'rail' ? 'steel' : spec.voidGuard;
+}
+
+/** 吹抜に面する壁 1 本の落下防止: 吹抜ごと・「納まり」の指定 → 図面の描き方（腰壁の 2 本線・高さの書き込み）→ テイストの既定 */
+function wallGuardKind(w: Wall, r: Room | null | undefined, spec: BuilderSpec): VoidGuard {
+  const drawn = w.guard === 'half' || w.topMm != null;
+  if (drawn && !r?.voidGuard && !spec.voidGuardPicked && !(globalThis as { __NO_VOID_EDGE_WALLS?: boolean }).__NO_VOID_EDGE_WALLS) return 'half';
+  return guardKindOf(r, spec);
 }
 
 /**
@@ -2397,7 +2405,7 @@ function voidGuardOf(f: Floor, w: Wall, spec: BuilderSpec, rPlus: Room | null | 
   const other = voidPlus ? rMinus : rPlus;
   const openSide = !!other && ['hall', 'ldk', 'living', 'dining', 'kitchen', 'stairs', 'entrance', 'other'].includes(other.type);
   const voidEdge = f.level >= 2 && voidPlus !== voidMinus && !w.exterior && !facesOutdoor && openSide && w.drawn !== 'cut';
-  return voidEdge ? guardKindOf(voidPlus ? rPlus : rMinus, spec) : 'wall';
+  return voidEdge ? wallGuardKind(w, voidPlus ? rPlus : rMinus, spec) : 'wall';
 }
 
 /** 壁の左右の部屋（壁の真ん中から、面の 80mm 外の点で見る。buildWall と同じ） */
@@ -3667,7 +3675,7 @@ function buildStairSoffits(mb: MeshBuilder, p: PlannedStair, f: Floor, y0: numbe
  *  - cantilever: 片持ち。厚さ 90 の踏板だけ（桁・側板は見せない）。手すりは上の 1 本だけ（横桟なし）。
  *    御社のご提案パースの片持ち階段は、厚い板（蹴上の半分ほど）が壁から浮いて並び、細い手すりが 1 本通る
  */
-function buildStairs(mb: MeshBuilder, s: Stair, y0: number, y1: number, f?: Floor, build: StairBuild = 'steel', opts: { glow?: boolean; stringer?: StairStringer } = {}) {
+function buildStairs(mb: MeshBuilder, s: Stair, y0: number, y1: number, f?: Floor, build: StairBuild = 'steel', opts: { glow?: boolean; stringer?: StairStringer; overHole?: boolean } = {}) {
   const rise = y1 - y0;
   const n = effectiveStepCount(rise / MM, s);
   const rh = rise / n;
@@ -3688,7 +3696,7 @@ function buildStairs(mb: MeshBuilder, s: Stair, y0: number, y1: number, f?: Floo
   // 鉄骨階段で、曲がる階段の最初の列が 2〜6 段のとき: その列と、続く踊り場・回り段を床まで木で詰める。
   // 昇り口の広い段（ひな壇）のある階段は、ひな壇がその役をするので変えない
   const boxed = new Set<object>();
-  if (build === 'steel' && !centerStringer && !lay.plinths?.length && !(globalThis as { __NO_STAIR_BOX?: boolean }).__NO_STAIR_BOX) {
+  if (build === 'steel' && !opts.overHole && !centerStringer && !lay.plinths?.length && !(globalThis as { __NO_STAIR_BOX?: boolean }).__NO_STAIR_BOX) {
     const ps = lay.pieces;
     let k = 0;
     while (k < ps.length && ps[k].kind === 'tread' && ps[k].dir.x === ps[0].dir.x && ps[k].dir.y === ps[0].dir.y) k++;
@@ -3899,7 +3907,7 @@ function buildStairs(mb: MeshBuilder, s: Stair, y0: number, y1: number, f?: Floo
   for (const p of lay.pieces) if (!p.wide) put(p, y0 + rh * p.i);
   mb.capSelf = false;
   // 折り返し階段の中央の腰壁（切り口は、ほかの壁と同じ白い断面）
-  if (lay.wall) mb.aabb('int.wall', V(lay.wall.minX * MM, y0, lay.wall.minY * MM), V(lay.wall.maxX * MM, y0 + rise * 0.5 + 0.9, lay.wall.maxY * MM));
+  if (lay.wall) mb.aabb('int.wall', V(lay.wall.minX * MM, y0, lay.wall.minY * MM), V(lay.wall.maxX * MM, lay.wallUp ? y1 + 1.1 : y0 + rise * 0.5 + 0.9, lay.wall.maxY * MM));
   mb.capSelf = !noCapSelf;
   stairRunDetails(mb, lay, rh, y0, f, build, rail, thick, centerStringer, frame, !!opts.glow, { zigzag, boxed });
   mb.capSelf = false;

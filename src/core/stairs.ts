@@ -5,6 +5,7 @@
  * 局所座標で段を並べ、矩形の mm 座標に戻す。
  */
 import { pointInPolygon } from './geometry';
+import { isLinedStair } from './stairFlights';
 import type { Stair } from './types';
 
 /** 斜めに振れた階段（Stair.tilt）: 傾きを戻した図の点 → 実際の位置（inverse = 逆） */
@@ -61,6 +62,8 @@ export interface StairLayout {
   pieces: StairPiece[];
   /** 折り返し階段の中央の腰壁（平面の矩形） */
   wall?: { minX: number; minY: number; maxX: number; maxY: number };
+  /** 中央の腰壁が、上の階の床から腰の高さまで立つ（Stair.midWallUp） */
+  wallUp?: boolean;
   /** コの字階段の中央の吹抜（平面の矩形。上下階がつながり、手すりで囲う） */
   well?: { minX: number; minY: number; maxX: number; maxY: number };
   /** 昇り口の広い段（ひな壇）の台。入れ子に重なる（図面の描き方と同じ: どの台も、手前の縁から奥の壁まで） */
@@ -301,12 +304,64 @@ export function stairLayout(s0: Stair, n = 14): StairLayout {
   if (s.flights) {
     // 図面の列の並びのとおりに置く。上がり切りの 1 段は、着く床の縁なので踏板は無い（pieces は n − 1 枚）
     let i = 0;
-    for (const f of s.flights)
-      for (let j = 0; j < f.n; j++) {
-        const at = (k: number) => (f.s0 + ((f.s1 - f.s0) * k) / f.n) * Ls;
-        pieces.push({ kind: f.landing ? 'landing' : 'tread', ...rect(at(j), at(j + 1), f.t0 * Lt, f.t1 * Lt), i: ++i, dir: f.s1 >= f.s0 ? F.u : neg(F.u) });
+    const lined = isLinedStair(s);
+    s.flights.forEach((f, k) => {
+      if (f.polys) {
+        for (const q of f.polys) {
+          const ps = q.map(([sv, tv]) => P(sv * Ls, tv * Lt));
+          // 進む向き: 上がる縁と直交する、縁から段の中へ向かう向き（縦横に丸める）
+          const c = { x: ps.reduce((m, p) => m + p.x, 0) / ps.length, y: ps.reduce((m, p) => m + p.y, 0) / ps.length };
+          const e = { x: ps[1].x - ps[0].x, y: ps[1].y - ps[0].y };
+          const m = { x: c.x - (ps[0].x + ps[1].x) / 2, y: c.y - (ps[0].y + ps[1].y) / 2 };
+          const sg = -e.y * m.x + e.x * m.y >= 0 ? 1 : -1;
+          const nx = -e.y * sg;
+          const ny = e.x * sg;
+          const dir = Math.abs(nx) >= Math.abs(ny) ? { x: Math.sign(nx), y: 0 } : { x: 0, y: Math.sign(ny) };
+          pieces.push({ kind: 'winder', minX: Math.min(...ps.map((p) => p.x)), minY: Math.min(...ps.map((p) => p.y)), maxX: Math.max(...ps.map((p) => p.x)), maxY: Math.max(...ps.map((p) => p.y)), i: ++i, dir, poly: ps });
+        }
+        return;
       }
-    return { n: i + 1, pieces, ...(s.flights.some((f) => f.s1 < f.s0) ? { innerOpen: true } : {}) };
+      if (f.across) {
+        const dir = f.t1 >= f.t0 ? F.r : neg(F.r);
+        for (let j = 0; j < f.n; j++) pieces.push({ kind: 'tread', ...rect(f.s0 * Ls, f.s1 * Ls, (f.t0 + ((f.t1 - f.t0) * j) / f.n) * Lt, (f.t0 + ((f.t1 - f.t0) * (j + 1)) / f.n) * Lt), i: ++i, dir });
+        return;
+      }
+      const prev = f.landing && k > 0 && !s.flights![k - 1].polys ? pieces[pieces.length - 1]?.dir : undefined;
+      for (let j = 0; j < f.n; j++) {
+        const at = (q: number) => (f.s0 + ((f.s1 - f.s0) * q) / f.n) * Ls;
+        pieces.push({ kind: f.landing ? 'landing' : 'tread', ...rect(at(j), at(j + 1), f.t0 * Lt, f.t1 * Lt), i: ++i, dir: prev ?? (f.s1 >= f.s0 ? F.u : neg(F.u)) });
+      }
+    });
+    // 端が回り段の階段: 最後の段を出ていく向き（最後の縁と直交）
+    const z = pieces[pieces.length - 1];
+    if (z?.poly) {
+      const [p, q] = [z.poly[z.poly.length - 2], z.poly[z.poly.length - 1]];
+      const alongX = Math.abs(p.x - q.x) >= Math.abs(p.y - q.y);
+      const mid = { x: (z.minX + z.maxX) / 2, y: (z.minY + z.maxY) / 2 };
+      const out = alongX ? { x: 0, y: Math.sign((p.y + q.y) / 2 - mid.y) } : { x: Math.sign((p.x + q.x) / 2 - mid.x), y: 0 };
+      if (out.x !== z.dir.x || out.y !== z.dir.y) z.out = out;
+    }
+    const lay: StairLayout = { n: i + 1, pieces };
+    if (!lined) return { ...lay, ...(s.flights.some((f) => f.s1 < f.s0) ? { innerOpen: true } : {}) };
+    // 折り返しの中央の腰壁・コの字の中央の吹抜は、列の間に
+    const runs = s.flights.filter((f) => !f.landing && !f.polys && !f.across);
+    if (s.kind === 'u' && runs.length >= 2) {
+      const [a, b] = [runs[0], runs[runs.length - 1]];
+      const land = Math.max(a.s0, a.s1, b.s0, b.s1) * Ls;
+      const from = Math.max(0, Math.min(a.s0, a.s1) * Ls, Math.min(b.s0, b.s1) * Ls);
+      const over = Math.min(a.s0, a.s1, b.s0, b.s1) * Ls < -100;
+      if (over) return { ...lay, innerOpen: true };
+      const tm = ((Math.max(Math.min(a.t0, a.t1), Math.min(b.t0, b.t1)) + Math.min(Math.max(a.t0, a.t1), Math.max(b.t0, b.t1))) / 2) * Lt;
+      if (land - from > 200) {
+        lay.wall = rect(from, land, tm - 50, tm + 50);
+        if (s.midWallUp) lay.wallUp = true;
+      }
+    } else if (s.kind === 'uOpen' && runs.length >= 2) {
+      const [a, b] = [runs[0], runs[runs.length - 1]];
+      const [lo, hi] = [Math.min(Math.max(a.t0, a.t1), Math.max(b.t0, b.t1)), Math.max(Math.min(a.t0, a.t1), Math.min(b.t0, b.t1))];
+      if (hi - lo > 0.02) lay.well = rect(0, Math.max(a.s0, a.s1, b.s0, b.s1) * Ls, lo * Lt, hi * Lt);
+    }
+    return lay;
   }
   if (s.kind === 'straight') {
     const st = Ls / n;
@@ -510,8 +565,14 @@ export function stairFootprint(s0: Stair): { minX: number; minY: number; maxX: n
     const b = P(a1, t1);
     return { minX: Math.min(a.x, b.x), minY: Math.min(a.y, b.y), maxX: Math.max(a.x, b.x), maxY: Math.max(a.y, b.y) };
   };
-  if (s.flights) return s.flights.map((f) => rect(Math.min(f.s0, f.s1) * Ls, Math.max(f.s0, f.s1) * Ls, f.t0 * Lt, f.t1 * Lt));
+  if (s.flights && !isLinedStair(s)) return s.flights.map((f) => rect(Math.min(f.s0, f.s1) * Ls, Math.max(f.s0, f.s1) * Ls, f.t0 * Lt, f.t1 * Lt));
   if (s.kind !== 'l') {
+    // 先の列が、階段の範囲の途中で上の階に着く折り返し（図の段の線がそこで終わる）: その先は上の階の床
+    const arrive = s.kind === 'u' ? s.flights?.[s.flights.length - 1] : undefined;
+    if (arrive && arrive.s1 * Ls > 300) {
+      const first = s.flights![0];
+      return [rect(0, Ls, first.t0 * Lt, first.t1 * Lt), rect(arrive.s1 * Ls, Ls, arrive.t0 * Lt, arrive.t1 * Lt)];
+    }
     const out = [{ minX: s.minX, minY: s.minY, maxX: s.maxX, maxY: s.maxY }];
     // 先の列が範囲を越えて伸びる折り返し: 伸びた分（先の列の幅）も、上の階の床の穴
     if (s.kind === 'u' && (s.overrun ?? 0) > 0) {

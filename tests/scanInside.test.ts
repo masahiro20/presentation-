@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { OcrEngine } from '../src/parser/scanOcr';
 import { buildFloor, detectPlans, type PageMm } from '../src/parser/assemble';
 import { readFixtures } from '../src/parser/fixtureRead';
+import { estimateFromChains, PT_TO_MM } from '../src/parser/scale';
 import { findRings, stoveRings } from '../src/parser/scanRings';
 import { readShort, shortCells } from '../src/parser/scanShort';
 import { readSteps } from '../src/parser/scanSteps';
@@ -123,7 +124,9 @@ describe('室名の受け取り', () => {
     expect(planWord('支度 部屋', 60)).toBeNull();
     expect(planWord('PANTRY', 70)?.str).toBe('pantry');
     expect(planWord('L・D・K', 80)?.str).toBe('LDK');
+    expect(planWord('北 立 面 図', 88)?.str).toBe('北立面図');
     G.__NO_SCAN_WORDS = true;
+    expect(planWord('北 立 面 図', 88)).toBeNull();
     expect(planWord('PANTRY', 70)?.str).not.toBe('pantry');
   });
   it('長い線を「一 一 一」と読んだ行は、字として消さない', () => {
@@ -214,5 +217,17 @@ describe('階段から離れた所の UP', () => {
     expect(stairs(false)).toBe(0);
     G.__NO_SCAN_FARMARK = true;
     expect(stairs(true)).toBe(0);
+  });
+});
+
+describe('画像の図面の縮尺', () => {
+  it('ありえない縮尺でそろった数字の並びは使わない', () => {
+    // 1/100 の並び 3 つと、1/17 でそろう注記の数字
+    const row = (y: number, den: number, n: number) => Array.from({ length: n }, (_, i) => ({ str: '910', cx: 100 + (i * 910) / (den * PT_TO_MM), cy: y, size: 6, width: 12, angle: 0 }));
+    const page = (fromScan: boolean) => ({ texts: [...row(100, 100, 4), ...row(200, 17, 7)], fromScan }) as unknown as Parameters<typeof estimateFromChains>[0];
+    expect(estimateFromChains(page(true))!.mmPerPt / PT_TO_MM).toBeCloseTo(100, 0);
+    expect(estimateFromChains(page(false))!.mmPerPt / PT_TO_MM).toBeCloseTo(17, 0);
+    G.__NO_SCAN_SANE_SCALE = true;
+    expect(estimateFromChains(page(true))!.mmPerPt / PT_TO_MM).toBeCloseTo(17, 0);
   });
 });

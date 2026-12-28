@@ -139,7 +139,9 @@ export function estimateFromChains(page: PageVectors): { mmPerPt: number; matche
     }
     if (best) ratios.push((v + best.v) / 2 / best.d);
   }
-  return modeOf(ratios.sort((a, b) => a - b));
+  // 画像の図面は、寸法でない数字（品番・注記）も「寸法」に読めて、ありえない縮尺（1/17）で並びがそろうことがある。平面図の縮尺（1/30〜1/300）だけで見る
+  const sane = page.fromScan && !(globalThis as { __NO_SCAN_SANE_SCALE?: boolean }).__NO_SCAN_SANE_SCALE ? ratios.filter((r) => r > 28 * PT_TO_MM && r < 320 * PT_TO_MM) : ratios;
+  return modeOf(sane.sort((a, b) => a - b));
 }
 
 export function detectScale(pages: PageVectors[]): ScaleResult {

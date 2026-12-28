@@ -397,6 +397,8 @@ export function planWord(raw: string, conf: number): { str: string; fixed?: bool
     if (ch.length >= 4 && conf >= 40 && NAMES.includes(`${core}ー`)) return { str: `${core}ー${no}`, fixed: true };
   }
   if (!off('WORDS')) {
+    // 図の題（立面図・断面図などのページを、間取りとして読まないために使う）
+    if (/^[東西南北]*(立面図|断面図|矩計図|展開図|配置図|屋根伏図)$/.test(s) && conf >= 70) return { str: s };
     // 英字で書いたパントリー（頭の p を別の字に読みやすい）
     if (/^.?ANTRY$/.test(s) && conf >= 60) return { str: 'pantry' };
     // 間の点を打った「L・D・K」

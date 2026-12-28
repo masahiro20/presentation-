@@ -179,7 +179,7 @@ async function traceScanPage(page: PdfPageLike, factory: any, wPt: number, hPt: 
   say('画像から線を起こしています');
   await new Promise((r) => setTimeout(r, 0));
   // 壁の厚みの見当に使う、文字だけから分かる縮尺（寸法の数字の並び・「1/100」の表記）
-  const chain = estimateFromChains({ texts: read.texts } as PageVectors);
+  const chain = estimateFromChains({ texts: read.texts, fromScan: true } as PageVectors);
   const perMm = chain && chain.matches >= 3 ? chain.mmPerPt / PT_TO_MM : parseScaleText(read.texts);
   const filled = fillHollowWalls(ink, w, h, scale, perMm, read.erase);
   (globalThis as { __scanTrace?: string[] }).__scanTrace?.push(`文字の縮尺 1/${perMm?.toFixed(0) ?? '？'} 塗った中空の壁 ${filled.toFixed(0)}mm`);

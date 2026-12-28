@@ -47,6 +47,7 @@ import { readWallTvs } from './wallTv';
 import { readCounterSymbols, readKitchenettes } from './counterSymbols';
 import { readShelfMarks } from './shelfMarks';
 import { readCeilingMarks } from './ceilingMarks';
+import { readNicheMarks } from './nicheMarks';
 import { ceilingsFromFloor, floorCeilingOf } from './ceilingLevels';
 import { readPillowBeds } from './pillowBeds';
 import { readXBoxes } from './xBoxes';
@@ -6357,6 +6358,13 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   }
   // 図面の CH は、その部屋の床からの高さ。3D の高さ（FL から）にそろえる（parser/ceilingLevels.ts）
   for (const t of ceilingsFromFloor(rooms, heightNotes)) (globalThis as { __roomTrace?: string[] }).__roomTrace?.push(`${level}F ${t}`);
+  // ニッチの注記と、壁の中のくぼみの線（parser/nicheMarks.ts）。くぼみの所を素通しの開口と読んでいたら取り消す
+  const niche = plan.scan || plan.loose ? null : readNicheMarks([...plan.texts, ...plan.siteTexts.filter((t) => !plan.texts.some((q) => q.str === t.str && Math.hypot(q.x - t.x, q.y - t.y) < 5))], segsU, outWalls, openings, level);
+  if (niche) {
+    if (niche.openings.length < openings.length) openings.splice(0, openings.length, ...niche.openings);
+    heightNotes.push(...niche.notes);
+    (globalThis as { __ctxTrace?: string[] }).__ctxTrace?.push(...niche.trace);
+  }
   // 戸・シャッター・玄関ドアが読めなかった部屋を常識で補う（事例01: 2 階の洋室・トイレに戸が無い、玄関ドア・シャッターが無い）
   for (const t of hints?.noAutoOpenings ? [] : ensureOpenings(outWalls, openings, rooms, level, { marksDoors: !!hints?.marksDoors })) {
     warnings.push(t);
@@ -6422,6 +6430,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     symbolCandidates: ctx?.candidates.length ? ctx.candidates : undefined,
     ...(heightNotes.length ? { heightNotes } : {}),
     ...(recess?.recesses.length ? { ceilingRecesses: recess.recesses } : {}),
+    ...(niche?.niches.length ? { niches: niche.niches } : {}),
     exterior: sym.exterior.cars.length || sym.exterior.trees.length ? sym.exterior : undefined,
     notes: notes.length ? notes : undefined,
   };
@@ -9589,6 +9598,10 @@ export function translateFloor(f: Floor, dx: number, dy: number) {
     s.maxY += dy;
   }
   for (const m of f.midLevels ?? []) moveMidLevel(m, tr);
+  for (const n of f.niches ?? []) {
+    n.a = tr(n.a);
+    n.b = tr(n.b);
+  }
   for (const c of f.ceilingRecesses ?? []) {
     c.minX += dx;
     c.maxX += dx;
@@ -9823,5 +9836,5 @@ export function rebuildFloor(f: Floor, labels: RoomLabel[], northAngleDeg: numbe
   // 図面から読んだ家具は、部屋が描き直されても同じ位置にあるものとして部屋を引き直す
   const planItems = f.planItems?.map((it) => ({ ...it, roomId: nf.rooms.find((r) => pointInPolygon({ x: it.x, y: it.y }, r.polygon))?.id ?? it.roomId }));
   const notes = f.notes?.map((n) => ({ ...n, roomId: nf.rooms.find((r) => pointInPolygon({ x: n.x, y: n.y }, r.polygon))?.id ?? n.roomId }));
-  return { ...nf, elevation: f.elevation, height: f.height, ceilingHeight: f.ceilingHeight, stairs: f.stairs, planItems, exterior: f.exterior, notes, ...(f.heightNotes ? { heightNotes: f.heightNotes } : {}), ...(f.posts ? { posts: f.posts } : {}), ...(f.midLevels ? { midLevels: f.midLevels } : {}), ...(f.ceilingRecesses ? { ceilingRecesses: f.ceilingRecesses } : {}) };
+  return { ...nf, elevation: f.elevation, height: f.height, ceilingHeight: f.ceilingHeight, stairs: f.stairs, planItems, exterior: f.exterior, notes, ...(f.heightNotes ? { heightNotes: f.heightNotes } : {}), ...(f.posts ? { posts: f.posts } : {}), ...(f.midLevels ? { midLevels: f.midLevels } : {}), ...(f.ceilingRecesses ? { ceilingRecesses: f.ceilingRecesses } : {}), ...(f.niches ? { niches: f.niches } : {}) };
 }

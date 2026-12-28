@@ -165,6 +165,22 @@ export function readFloorHeightNotes(f: { rooms: Room[]; walls: Wall[]; openings
     out.push({ kind: 'lowCeiling', state: 'ask', text, x: t.x, y: t.y, ...(value != null ? { value } : {}), ...(target.length ? { rooms: target.map(at) } : {}) });
   }
 
+  // ---- 勾配天井 ----
+  // 「勾配天井」「CH 4000〜」: 高い側・低い側の高さと範囲がそろって読める図面は無いので、3D の天井は平らなまま、階ごとに 1 件の要確認に出す。
+  // 「上部勾配天井」（吹抜の下の階の注記）は、上の階の図の注記で数える。globalThis.__NO_SLOPE_ASK = true で出さない
+  if (!(globalThis as { __NO_SLOPE_ASK?: boolean }).__NO_SLOPE_ASK) {
+    const slope: { t: NoteText; text: string }[] = [];
+    for (const t of inner) {
+      const s = normNote(t.str).replace(/\s+/g, '');
+      if (!/^勾配天井|^天井勾配/.test(s) && !/^\(?(?:CH|天井高)[=:]?\d{4}[~〜～]/i.test(s)) continue;
+      if (slope.some((q) => Math.hypot(q.t.x - t.x, q.t.y - t.y) < 300)) continue;
+      // 同じ注記のすぐ脇に書いた高さ（「H2400〜3400」）
+      const h = texts.find((q) => q !== t && /^C?H[=:]?\d{4}[~〜～]\d{4}$/i.test(normNote(q.str).replace(/\s+/g, '')) && Math.hypot(q.x - t.x, q.y - t.y) < t.size * 6);
+      slope.push({ t, text: s.replace(/[()]/g, '') + (h ? ` ${normNote(h.str)}` : '') });
+    }
+    if (slope.length) out.push({ kind: 'slopeCeiling', state: 'ask', text: [...new Set(slope.map((q) => q.text))].join('・'), x: slope[0].t.x, y: slope[0].t.y, rooms: slope.map(({ t }) => ({ x: t.x, y: t.y, name: (rooms.find((r) => pointInPolygon(t, r.polygon)) ?? { name: '' }).name })) });
+  }
+
   // ---- 床の高さ ----
   const marks = texts
     .map((t) => ({ t, m: parseLevelMark(t.str), r: roomAt(rooms, t) }))

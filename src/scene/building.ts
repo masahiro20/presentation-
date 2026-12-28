@@ -7,6 +7,8 @@ import { postInWall, postSpan } from '../core/posts';
 import { ATTACHED_WALL_REACH, carriesUpperFloor } from '../core/supportWalls';
 import { DOMA_DROP_MM, isDomaRoom, isHabitable, isExteriorWorks, isSeparateGarage, roomFloorOffsetMm, type BuildingModel, type Floor, type Opening, type Room, type Stair, type StairBuild, type StairLook, type StairRail, type StairStringer, type Vec2, type VoidGuard, type Wall } from '../core/types';
 import { buildCeilingRecess, recessAt, recessesIn } from './ceilingRecess3d';
+import { buildNiche } from './niche3d';
+import { nichesOn } from '../core/niche';
 import { basementShape, groundFloorOf, isBasementLevel, type BasementShape } from '../core/basement';
 import { pointInPolygon, insideLoops, isHoleLoop, bboxOf, mergeIntervals, subtractIntervals } from '../core/geometry';
 import { isOpenSkyBalcony } from '../core/balcony';
@@ -831,7 +833,11 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       const ground = groundRunsOverBasement(model, f, w);
       if (ground) groundRuns.set(w, ground);
       if (!(globalThis as { __NO_CARRY_WALLS?: boolean }).__NO_CARRY_WALLS && carriesUpperFloor(w, upperOutlinesOf(model, f))) carryingWalls.add(w);
-      buildWall(mb, f, w, shift?.size ? ops.map((o) => (shift.has(o) ? { ...o, sill: o.sill + shift.get(o)! } : o)) : ops, fl, top - (underUpperRoom(model, f, w) ? UNDER_FLOOR : 0), isBasementLevel(f.level) ? BASEMENT_WALL_KEY : accentHere ? 'ext.accent' : 'ext.wall', isTop, spec, accentSides.get(w));
+      // 図面のニッチ（壁のくぼみ）。scene/niche3d.ts
+      const niches = f.niches?.length ? nichesOn(f, w, ops) : [];
+      const cuts = shift?.size ? ops.map((o) => (shift.has(o) ? { ...o, sill: o.sill + shift.get(o)! } : o)) : ops;
+      buildWall(mb, f, w, niches.length ? [...cuts, ...niches.map((c) => c.op)].sort((a, b) => a.t0 - b.t0) : cuts, fl, top - (underUpperRoom(model, f, w) ? UNDER_FLOOR : 0), isBasementLevel(f.level) ? BASEMENT_WALL_KEY : accentHere ? 'ext.accent' : 'ext.wall', isTop, spec, accentSides.get(w));
+      for (const c of niches) buildNiche(mb, w, c, fl, wallShells.get(w)!);
       for (const o of ops) buildOpening(mb, shift?.has(o) ? { ...f, ceilingHeight: f.ceilingHeight - shift.get(o)! } : f, w, o, fl + (shift?.get(o) ?? 0) * MM, meta, spec, upperOutlinesOf(model, f), drawnRoofsOf(model, f));
       if (w.topMm == null && !isRail(voidGuardOfWall(f, w, spec))) buildVoidWallDrop(mb, model, f, w, fl);
       if (!isBasementLevel(f.level)) buildOverhangSkirt(mb, model, f, w, fl, accentHere ? 'ext.accent' : 'ext.wall');

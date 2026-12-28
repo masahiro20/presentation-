@@ -37,6 +37,18 @@ describe('天井の文字', () => {
   });
 });
 
+describe('勾配天井', () => {
+  it('天井は平らなまま、階ごとに 1 件の要確認。脇に書いた高さも添える', () => {
+    const h = house();
+    const n = readFloorHeightNotes(h, [t('勾配天井', 1000, 1000), t('H2400～3400', 1000, 1250), t('勾配天井', 3000, 6000), t('上部勾配天井', 7000, 1000)]);
+    expect(n.filter((q) => q.kind === 'slopeCeiling')).toMatchObject([{ state: 'ask', text: '勾配天井 H2400~3400・勾配天井', rooms: [{ name: 'LDK' }, { name: '洗面' }] }]);
+    expect(h.ldk.ceilingHeight).toBeUndefined();
+  });
+  it('「CH 4000～」も勾配天井の書き込みとして確かめてもらう', () => {
+    expect(readFloorHeightNotes(house(), [t('（CH 4,000～）', 1000, 1000)]).some((q) => q.kind === 'slopeCeiling')).toBe(true);
+  });
+});
+
 describe('部屋に入れる・入れない', () => {
   it('FL の印・段差の語は、その部屋の床に入れる', () => {
     const h = house();

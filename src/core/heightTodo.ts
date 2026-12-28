@@ -68,6 +68,33 @@ export function heightTodos(model: BuildingModel): HeightTodo[] {
       if (h.kind === 'mid') {
         if (midLevelsOf(model.floors[model.floors.indexOf(f) - 1]).length) continue;
         out.push({ ...base, title: `${floorName(f.level)}: 階段の途中に、高さの違う床（中間のホール・スキップフロア）があるようです`, detail: 'UP・DN の向き合う 2 つの段の列の間に床が描かれています。下の階からの段のつながりか段数が図から読めないので、3D には作っていません。図面と見比べてください' });
+      } else if (h.kind === 'slopeCeiling') {
+        const names = short((h.rooms ?? []).map((r) => r.name).filter(Boolean));
+        out.push({
+          ...base,
+          rects: (h.rooms ?? [h]).map((p) => ({ minX: p.x - 500, maxX: p.x + 500, minY: p.y - 350, maxY: p.y + 350 })),
+          title: `${floorName(f.level)}${names ? ` ${names}` : ''}: 勾配天井の書き込みがあります（${h.text}）`,
+          detail: '高い側・低い側の高さと斜めにする範囲が、平面図だけでは決まりません。3D の天井は平らなまま、見積の「勾配天井」の面積も 0 のままです。断面図・展開図で確かめてください',
+        });
+      } else if (h.kind === 'niche') {
+        const near = (g: Floor | undefined) => g?.niches?.find((c) => Math.hypot((c.a.x + c.b.x) / 2 - h.x, (c.a.y + c.b.y) / 2 - h.y) < 300);
+        const c = near(f);
+        if (!c?.guess) continue;
+        const set = (sill: number, height: number) => (m: BuildingModel) => {
+          const q = near(m.floors.find((x) => x.level === f.level));
+          if (q) Object.assign(q, { sill, height, guess: undefined });
+        };
+        out.push({
+          ...base,
+          title: `${floorName(f.level)}: ニッチの高さは仮です（${h.text}）`,
+          detail: `位置・幅・奥行は図面の線のとおりです。高さは平面図に無いので、床から ${n(c.sill)}〜${n(c.sill + c.height)} mm に置いています。展開図で確かめてください`,
+          choices: [
+            { label: '床から 1,000〜1,400', apply: set(1000, 400) },
+            { label: '床から 900〜1,200', apply: set(900, 300) },
+            { label: '床から 800〜1,600', apply: set(800, 800) },
+            { label: 'くぼみを付けない', apply: (m) => { const g = m.floors.find((x) => x.level === f.level); const q = near(g); if (g && q) g.niches = g.niches!.filter((x) => x !== q); } },
+          ],
+        });
       } else if (h.kind === 'lowCeiling') {
         if (rooms.length && rooms.every((r) => r.ceilingHeight != null)) continue;
         const left = rooms.filter((r) => r.ceilingHeight == null);

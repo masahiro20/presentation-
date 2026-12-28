@@ -1,7 +1,7 @@
 // 画像の図面の中身の読み（離れた短い英字・段の番号・紙の向き・行の切り分け・コンロの丸）。画像は全部ここで描いた合成の物、文字読みは決まった答えを返す代わりの物
 import { afterEach, describe, expect, it } from 'vitest';
 import type { OcrEngine } from '../src/parser/scanOcr';
-import { buildFloor, detectPlans, type PageMm } from '../src/parser/assemble';
+import { buildFloor, detectPlans, pageDrawingKind, type PageMm } from '../src/parser/assemble';
 import { readFixtures } from '../src/parser/fixtureRead';
 import { estimateFromChains, PT_TO_MM } from '../src/parser/scale';
 import { findRings, stoveRings } from '../src/parser/scanRings';
@@ -229,5 +229,51 @@ describe('画像の図面の縮尺', () => {
     expect(estimateFromChains(page(false))!.mmPerPt / PT_TO_MM).toBeCloseTo(17, 0);
     G.__NO_SCAN_SANE_SCALE = true;
     expect(estimateFromChains(page(true))!.mmPerPt / PT_TO_MM).toBeCloseTo(17, 0);
+  });
+});
+
+describe('立面図のページ', () => {
+  it('窓の脇に室名があっても、立面図の題が 2 つ以上なら間取りとして読まない（画像の図面だけ）', () => {
+    const texts = ['北立面図', '東立面図', '主寝室', '洋室', '洋室', 'トイレ'].map((str) => ({ str }));
+    const kind = (traced: boolean) => pageDrawingKind(texts, { traced, docHasRooms: true, multiPage: true });
+    expect(kind(true)).toBe('elevation');
+    expect(kind(false)).toBe('plan');
+    expect(pageDrawingKind([...texts, { str: '1階平面図' }], { traced: true, docHasRooms: true, multiPage: true })).toBe('plan');
+    G.__NO_SCAN_ELEV_PAGE = true;
+    expect(kind(true)).toBe('plan');
+  });
+});
+
+describe('線だけが根拠の広い引戸', () => {
+  const O = 5000;
+  const box = (x0: number, y0: number, x1: number, y1: number) => [{ x: O + x0 - 53, y: O + y0 - 53 }, { x: O + x1 + 53, y: O + y0 - 53 }, { x: O + x1 + 53, y: O + y1 + 53 }, { x: O + x0 - 53, y: O + y1 + 53 }];
+  const line = (x0: number, y0: number, x1: number, y1: number) => ({ a: { x: x0, y: y0 }, b: { x: x1, y: y1 }, width: 0.2, dashed: false, source: 'stroke' as const });
+  /** 洋室と LDK の間の壁が、幅 gap だけ 2 本の線で描かれている */
+  const page = (gap: number, tick: boolean, traced: boolean): PageMm => {
+    const [a, b] = [3640 - gap / 2, 3640 + gap / 2];
+    const walls = [box(0, 0, 7280, 0), box(0, 5460, 7280, 5460), box(0, 0, 0, 5460), box(7280, 0, 7280, 5460), box(0, 2730, a - 53, 2730), box(b + 53, 2730, 7280, 2730)];
+    const text = (str: string, x: number, y: number, size = 300) => ({ str, x: O + x, y: O + y, size, angle: 0 });
+    return {
+      pageIndex: 0,
+      segs: [
+        ...walls.flatMap((w) => w.map((p, i) => ({ a: p, b: w[(i + 1) % 4], width: 0, dashed: false, source: 'fill' as const, color: '#808080' }))),
+        line(O + a, O + 2700, O + b, O + 2700), line(O + a, O + 2760, O + b, O + 2760),
+        ...(tick ? [line(O + 3640, O + 2430, O + 3640, O + 3030)] : []),
+        line(0, 0, 500, 0), line(29000, 20500, 29700, 20500), line(29700, 20000, 29700, 21000),
+      ],
+      arcs: [], fills: [], masks: [],
+      texts: [text('洋室', 3600, 1300), text('LDK', 3600, 4200), text('1 階', 3000, 6500, 398), text('平 面 図', 4450, 6500, 398)],
+      colorFills: walls.map((poly) => ({ poly, color: '#808080' })),
+      ...(traced ? { traced: true } : {}),
+    };
+  };
+  const kinds = (gap: number, tick: boolean, traced: boolean) => buildFloor(detectPlans([page(gap, tick, traced)], [])[0], 1, 0, []).openings.map((o) => o.kind);
+  it('画像の図面で、印の無い幅 1m 以上は建具なしの開口。印のある物・ふつうの幅・CAD の図面は引戸のまま', () => {
+    expect(kinds(1820, false, true)).toEqual(['open']);
+    expect(kinds(1820, true, true)).toEqual(['sliding']);
+    expect(kinds(800, false, true)).toEqual(['sliding']);
+    expect(kinds(1820, false, false)).toEqual(['sliding']);
+    G.__NO_SCAN_SLIDE = true;
+    expect(kinds(1820, false, true)).toEqual(['sliding']);
   });
 });

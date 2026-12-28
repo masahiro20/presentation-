@@ -4393,6 +4393,9 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         // 帯の中の平行線だけが根拠（確信度 0.7 以下）で幅 1.1m 以上の途切れは引戸にしない（建具なしの開口にする。室内の引戸は 1 枚 650〜910 が大半）。
         // 中田様邸の実施図 1 階で幅 1m を超える「引戸」が 24 か所できていた
         if (kind === 'sliding' && plan.detail && op.kind === 'window' && op.confidence <= 0.7 && width >= 1100 && !(globalThis as { __NO_DETAIL_SLIDE?: boolean }).__NO_DETAIL_SLIDE) kind = 'open';
+        // 画像の図面も同じ: 途切れた壁の面の線・棚や床の見切りの線・タイルの目地から、幅 1〜4m の「引戸」ができる（練習の図面で、合う物 6 に対して違う物 70 あまり）。
+        // 通り口の印も、真ん中を横切る線も無ければ、戸とは決めず建具なしの開口のままにする
+        if (kind === 'sliding' && plan.traced && op.kind === 'window' && op.confidence <= 0.7 && width >= 1000 && noteKind == null && !opMarked(w, op) && !hasCrossTick(plan.segs, w.a, w.u, t0, t1) && !(globalThis as { __NO_SCAN_SLIDE?: boolean }).__NO_SCAN_SLIDE) kind = 'open';
         // 室内窓・建具なしの開口（印を使い、開口を白抜きで描く図面）: 通り口の印が無い白抜きの開口は、人が通る建具ではない。
         //  - 中に建具の線が 1〜2 本（FIX の芯の線・引違いの 2 本）→ 室内窓（ガラス）
         //  - 中に線が無い（白抜きだけ）→ 建具なしの開口（玄関と LDK の間の式台の所など）
@@ -6553,13 +6556,15 @@ export function wallStripCoverage(fills: { poly: Vec2[]; color: string }[], wall
  * - other: 他のページに室名があるのに、このページには室名も「平面図」の見出しも無い（表・図面枠・配置図など）
  * - plan: それ以外
  */
-export function pageDrawingKind(texts: { str: string }[], opts: { raster?: boolean; docHasRooms: boolean; multiPage: boolean }): 'plan' | 'elevation' | 'other' {
+export function pageDrawingKind(texts: { str: string }[], opts: { raster?: boolean; traced?: boolean; docHasRooms: boolean; multiPage: boolean }): 'plan' | 'elevation' | 'other' {
   if (opts.raster) return 'plan';
   const norm = texts.map((t) => normalizeText(t.str));
   const hasPlanTitle = norm.some((s) => /平面図|平面|PLAN/.test(s));
   const hasElevTitle = norm.some((s) => /立面図|断面図|矩計図|展開図/.test(s));
   const roomTextN = texts.filter((t) => classifyRoomName(t.str) != null || parseAreaLabel(t.str) != null).length;
   if (hasElevTitle && !hasPlanTitle && roomTextN < 3) return 'elevation';
+  // 画像の図面の立面図は、窓の脇に室名を書いた物も室名として読める。立面図の題が 2 つ以上あれば立面図のページ（切り替え: globalThis.__NO_SCAN_ELEV_PAGE）
+  if (opts.traced && !hasPlanTitle && !(globalThis as { __NO_SCAN_ELEV_PAGE?: boolean }).__NO_SCAN_ELEV_PAGE && norm.filter((s) => /^[東西南北].*立面図$/.test(s)).length >= 2) return 'elevation';
   if (opts.multiPage && opts.docHasRooms && roomTextN === 0 && !hasPlanTitle) return 'other';
   return 'plan';
 }
@@ -6636,7 +6641,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       warnings.push(`${page.pageIndex + 1}ページ目: 図面名が「${PAGE_KIND_LABEL[tk as keyof typeof PAGE_KIND_LABEL]}」のページなので平面図としては読みません`);
       continue;
     }
-    const kind = pageDrawingKind(page.texts, { raster: !!page.rasterMask, docHasRooms, multiPage: pages.length > 1 });
+    const kind = pageDrawingKind(page.texts, { raster: !!page.rasterMask, traced: !!page.traced, docHasRooms, multiPage: pages.length > 1 });
     if (kind === 'elevation') {
       warnings.push(`${page.pageIndex + 1}ページ目: 立面図・断面図のページなので平面図としては読みません（高さの寸法は使います）`);
       continue;

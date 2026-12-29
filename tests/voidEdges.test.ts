@@ -87,9 +87,9 @@ describe('ひと続きの縁は、大半が腰壁なら腰壁でそろえる', (
     const open = (segs: ReturnType<typeof ln>[], other: Room['type'] = 'hall') => {
       const f = floor(wall({ b: P(2000, 0) }));
       f.rooms[1].type = other;
-      return read(f, segs).rooms[0].lowEdges;
+      return read(f, segs).rooms[0].lowEdges?.map((e) => [e.i, Math.round(e.t0 * 3000), Math.round(e.t1 * 3000)]);
     };
-    expect(open([ln(-52, 0, 2000), ln(53, 0, 2000)])).toEqual([{ a: P(3000, 0), b: P(2000, 0) }]);
+    expect(open([ln(-52, 0, 2000), ln(53, 0, 2000)])).toEqual([[2, 0, 1000]]);
     expect(open([ln(-52, 0, 2000), ln(53, 0, 2000), ln(100, 2000), ln(145, 2000)])).toBeUndefined();
     expect(open([ln(-52, 0, 2000), ln(53, 0, 2000)], 'stairs')).toBeUndefined();
   });

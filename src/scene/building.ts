@@ -1982,7 +1982,7 @@ function buildVoidGuardsOnOpenEdges(mb: MeshBuilder, f: Floor, fl: number, spec:
       // （途中から始まる手すりの壁の続きなら、その壁と同じ線に）
       const inset = new THREE.Vector3(nx, 0, ny).multiplyScalar(hasWall ? 0 : 0.06);
       // 図の腰壁の続きの縁（parser/voidEdges.ts）は、人の指定が無ければ腰壁でそろえる
-      const low = !r.voidGuard && !spec.voidGuardPicked && edgeEven() && !!r.lowEdges?.some((e) => distToSeg({ x: c.x, y: c.y }, e.a, e.b) < 60);
+      const low = !r.voidGuard && !spec.voidGuardPicked && edgeEven() && !!r.lowEdges?.some((e) => e.i === i && (s0 + s1) / 2 > e.t0 && (s0 + s1) / 2 < e.t1);
       const kind = low ? 'half' : guardKindOf(r, spec);
       // 腰壁の天端も壁と同じ仕上げ（塗り回し）。以前は白い板の色で、グレーの壁の家では天端だけ白く浮いていた
       const wallKeys = ['int.wall', 'int.wall', 'int.wall', 'int.wall', 'int.wall', 'int.wall'];

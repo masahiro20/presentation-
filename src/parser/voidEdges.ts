@@ -89,8 +89,7 @@ function evenEdges(f: Floor, voids: Room[], faces: (w: Wall) => boolean, segs: L
         const other = f.rooms.find((k) => pointInPolygon(at(m, out), k.polygon));
         // 階段の降り口には、立てるときに付けない（scene/stairMouths.ts）
         if (!other || NOT_ROOM.has(other.type)) continue;
-        const [a, b] = [at(s0), at(s1)].map((k) => ({ x: Math.round(k.x), y: Math.round(k.y) }));
-        parts.push({ a, b, low: false, set: () => (r.lowEdges = [...(r.lowEdges ?? []), { a, b }]) });
+        parts.push({ a: at(s0), b: at(s1), low: false, set: () => (r.lowEdges = [...(r.lowEdges ?? []), { i, t0: s0, t1: s1 }]) });
       }
     });
   const todo = new Set(parts);

@@ -134,6 +134,7 @@ import { attachDrawnExterior } from './exteriorSteps';
 import { checkedWalls, dropOpeningsOnStuds } from './wallEvidence';
 import { readingOn } from './readingSwitches';
 import { fitClearWidth, leafRuns, partitionRuns, runsInOpens } from './leafRuns';
+import { slantedDoors, thinPairs } from './thinPartition';
 import { tagsBeforeArcs } from './openingTags';
 
 export interface MmText {
@@ -2226,6 +2227,25 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       walls.push({ a, b, u, n, d: 100, t0, t1: t0 + L, o, g, openings: [{ g, o, d: 100, t0: t0 + 60, t1: t0 + L - 60, kind: 'window', confidence: 0.8 }], joinedA: true, joinedB: true });
       (globalThis as { __slideTrace?: string[] }).__slideTrace?.push(`L${level} 引戸だけの境 ${Math.round(L)}`);
     });
+  // 細い 2 本線の間仕切りと、斜めの壁に付いた戸（thinPartition.ts）
+  if (readingOn('thinPartition') && !plan.scan && !plan.loose) {
+    const put = (a0: Vec2, b0: Vec2, d: number, g: number, op?: { t0: number; t1: number; kind: DetectedOpening['kind'] }) => {
+      const L = Math.hypot(b0.x - a0.x, b0.y - a0.y);
+      const u = { x: (b0.x - a0.x) / L, y: (b0.y - a0.y) / L };
+      const n = { x: -u.y, y: u.x };
+      const t0 = a0.x * u.x + a0.y * u.y;
+      const o = a0.x * n.x + a0.y * n.y;
+      walls.push({ a: a0, b: b0, u, n, d, t0, t1: t0 + L, o, g, openings: op ? [{ g, o, d, t0: t0 + op.t0, t1: t0 + op.t1, kind: op.kind, confidence: 0.85 }] : [], joinedA: true, joinedB: true });
+    };
+    slantedDoors(passMarks, plan.segs, walls, plan.arcs).forEach((q, i) => {
+      put(q.a, q.b, q.d, -(9800 + i), { t0: q.t0, t1: q.t1, kind: 'door' });
+      warnings.push(`${level}階: 斜めの壁に付いた戸（幅 ${Math.round(q.t1 - q.t0).toLocaleString()}mm）を読みました（要確認）`);
+    });
+    thinPairs(plan.segs, walls, plan.texts).forEach((q, i) => {
+      put(q.a, q.b, q.d, -(9700 + i));
+      warnings.push(`${level}階: 細い 2 本線の間仕切り（長さ ${Math.round(Math.hypot(q.b.x - q.a.x, q.b.y - q.a.y)).toLocaleString()}mm）${q.kind ? `を「${q.kind}」として読みました` : 'は、腰壁か手すりか図面から決まりません（要確認）'}`);
+    });
+  }
   // 壁が無く、引戸の板だけで仕切っている所（leafRuns.ts）
   if (readingOn('slidingPartition') && !plan.scan && !plan.loose)
     partitionRuns(leafRuns(plan.segs, passMarks), walls, plan.segs).forEach(({ a, b, t0: d0, t1: d1 }, i) => {

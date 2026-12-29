@@ -171,11 +171,13 @@ export function dropOpeningsOnStuds(walls: Wall[], openings: Opening[], segs: re
 export function openUnnamedGaps(f: Floor, added: Set<string>): number {
   let n = 0;
   for (const r of f.rooms) {
-    if (r.type !== 'other' || !/^室\d*$/.test(r.name)) continue;
+    // 名前の無い区画か、補った外壁に接する 1㎡ 未満のくぼみ（斜めの壁の外側など）
+    const nook = Math.abs(r.polygon.reduce((s, p, i) => s + p.x * r.polygon[(i + 1) % r.polygon.length].y - r.polygon[(i + 1) % r.polygon.length].x * p.y, 0)) / 2 < 1e6;
+    if (!nook && (r.type !== 'other' || !/^室\d*$/.test(r.name))) continue;
     const c = { x: r.polygon.reduce((s, p) => s + p.x, 0) / r.polygon.length, y: r.polygon.reduce((s, p) => s + p.y, 0) / r.polygon.length };
     const edge = f.walls.filter((w) => added.has(w.id) && ((m) => r.polygon.some((p, i) => segDistTo(m, p, r.polygon[(i + 1) % r.polygon.length]) < 200))({ x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 }));
     // 向かい合う 2 辺とも、補っただけの壁
-    if (edge.length < 2 || !edge.some((p) => edge.some((q) => p !== q && ((p.a.x + p.b.x) / 2 - c.x) * ((q.a.x + q.b.x) / 2 - c.x) + ((p.a.y + p.b.y) / 2 - c.y) * ((q.a.y + q.b.y) / 2 - c.y) < 0))) continue;
+    if (nook ? !edge.length : edge.length < 2 || !edge.some((p) => edge.some((q) => p !== q && ((p.a.x + p.b.x) / 2 - c.x) * ((q.a.x + q.b.x) / 2 - c.x) + ((p.a.y + p.b.y) / 2 - c.y) * ((q.a.y + q.b.y) / 2 - c.y) < 0))) continue;
     for (const w of edge) {
       f.walls.splice(f.walls.indexOf(w), 1);
       f.openings = f.openings.filter((o) => o.wallId !== w.id);

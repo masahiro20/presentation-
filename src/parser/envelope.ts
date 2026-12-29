@@ -34,10 +34,12 @@ export interface EnvelopeReport {
   added: number;
   addedLen: number;
   glazed: number;
+  /** 補った外壁（既存の壁を分けたものは含まない） */
+  ids: string[];
 }
 
 export function repairEnvelope(f: Floor): EnvelopeReport {
-  const rep: EnvelopeReport = { split: 0, added: 0, addedLen: 0, glazed: 0 };
+  const rep: EnvelopeReport = { split: 0, added: 0, addedLen: 0, glazed: 0, ids: [] };
   const loops = f.outline.filter((l) => l.length >= 3);
   if (!loops.length) return rep;
   const extT = (() => {
@@ -281,6 +283,7 @@ export function repairEnvelope(f: Floor): EnvelopeReport {
   for (const { w, ops } of added) {
     f.walls.push(w);
     f.openings.push(...ops);
+    rep.ids.push(w.id);
   }
   return rep;
 }

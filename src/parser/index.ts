@@ -633,9 +633,8 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
     if (sw.landings + sw.crossings) warnings.push(`${f.level}階: 階段の中を通っていた壁を ${sw.landings + sw.crossings} か所切りました（${[sw.landings ? `踊り場をふさぐ中壁 ${sw.landings}` : '', sw.crossings ? `段を横切る壁 ${sw.crossings}` : ''].filter(Boolean).join('・')}）`);
     // 階段の縁の細い線（壁の色で塗られていない 2 本線）を手すり壁に。どちらとも決められない細い線は「要確認」
     if (!(globalThis as { __NO_THIN_LINES?: boolean }).__NO_THIN_LINES) warnings.push(...thinWallNotes(f.level, settleThinWalls(f)));
-    const had = new Set(f.walls.map((w) => w.id));
     const r = repairEnvelope(f);
-    if (readingOn('wallEvidence') && !scanned && r.added && openUnnamedGaps(f, new Set(f.walls.filter((w) => !had.has(w.id)).map((w) => w.id)))) warnings.push(`${f.level}階: 図面に壁が描かれていない、名前の無い区画を、屋外の通路（アプローチ）として読みました（要確認）`);
+    if (readingOn('wallEvidence') && !scanned && r.added && openUnnamedGaps(f, new Set(r.ids))) warnings.push(`${f.level}階: 図面に壁が描かれていない、名前の無い区画を、屋外の通路（アプローチ）として読みました（要確認）`);
     if (r.added) warnings.push(`${f.level}階: 外形に沿って壁が読めなかった ${r.added} か所（計 ${(r.addedLen / 1000).toFixed(1)} m）に外壁を補いました${r.glazed ? `（うち LDK の ${r.glazed} か所は掃き出し窓）` : ''}。修正画面で確認してください`);
     const op = openPorchSides(f);
     if (op) warnings.push(`${f.level}階: 両側とも屋外（ポーチ・デッキ）の窓 ${op} か所を、壁の無い開いた所として読みました`);

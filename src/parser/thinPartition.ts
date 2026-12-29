@@ -14,7 +14,7 @@ export interface ThinWall {
   a: Vec2;
   b: Vec2;
   d: number;
-  kind: '腰壁' | '手摺' | 'ガラス' | null;
+  kind: '腰壁' | '手摺' | 'ガラス' | '薄壁' | null;
 }
 
 const sub = (p: Vec2, q: Vec2) => ({ x: p.x - q.x, y: p.y - q.y });
@@ -29,8 +29,10 @@ export function distTo(p: Vec2, a: Vec2, b: Vec2): number {
 export function thinPairs(segs: readonly Seg[], walls: readonly EvidenceWall[], texts: readonly { str: string; x: number; y: number }[]): ThinWall[] {
   const usual = usualThickness([...walls]);
   if (!usual.length) return [];
+  /** 「薄壁」の字のそば: 図面の壁厚に合わない細い組も、短い組も壁とみてよい */
+  const slim = texts.filter((t) => /^薄壁$/.test(t.str.normalize('NFKC').replace(/\s/g, '')));
   const ln = segs
-    .filter((s) => s.source === 'stroke' && !s.dashed && len(sub(s.b, s.a)) >= 600)
+    .filter((s) => s.source === 'stroke' && !s.dashed && len(sub(s.b, s.a)) >= (slim.some((t) => distTo(t, s.a, s.b) < 500) ? 400 : 600))
     .map((s) => {
       const L = len(sub(s.b, s.a));
       let u = { x: (s.b.x - s.a.x) / L, y: (s.b.y - s.a.y) / L };
@@ -44,13 +46,16 @@ export function thinPairs(segs: readonly Seg[], walls: readonly EvidenceWall[], 
   for (const p of ln)
     for (const q of ln) {
       const d = q.o - p.o;
-      if (d < 60 || d > 220 || dot(p.u, q.u) < 0.9999 || !usual.some((k) => Math.abs(k - d) <= 8)) continue;
+      if (d < 30 || d > 220 || dot(p.u, q.u) < 0.9999) continue;
+      const mid = { x: p.u.x * ((p.t0 + p.t1) / 2) + (p.n.x * (p.o + q.o)) / 2, y: p.u.y * ((p.t0 + p.t1) / 2) + (p.n.y * (p.o + q.o)) / 2 };
+      const thin = d <= 100 && slim.some((t) => len(sub(t, mid)) < 700);
+      if (!thin && (d < 60 || p.t1 - p.t0 < 600 || !usual.some((k) => Math.abs(k - d) <= 8))) continue;
       // 2 本の端は、直角か斜めの継ぎ目の分（間隔まで）しかずれない
       if (Math.abs(p.t0 - q.t0) > d * 1.1 || Math.abs(p.t1 - q.t1) > d * 1.1) continue;
       // 間に別の平行線がある組は、サッシ・戸・段
       if (ln.some((k) => k !== p && k !== q && dot(k.u, p.u) > 0.9999 && k.o > p.o + 6 && k.o < q.o - 6 && Math.min(k.t1, p.t1) - Math.max(k.t0, p.t0) > 300)) continue;
       // 外側にも平行線が続く組は、棚板・段・床の目地
-      if (ln.some((k) => k !== p && k !== q && dot(k.u, p.u) > 0.9999 && (Math.abs(k.o - p.o) > 6 && Math.abs(k.o - q.o) > 6) && k.o > p.o - 260 && k.o < q.o + 260 && Math.min(k.t1, p.t1) - Math.max(k.t0, p.t0) > Math.min(p.t1 - p.t0, 900) * 0.5)) continue;
+      if (!thin && ln.some((k) => k !== p && k !== q && dot(k.u, p.u) > 0.9999 && (Math.abs(k.o - p.o) > 6 && Math.abs(k.o - q.o) > 6) && k.o > p.o - 260 && k.o < q.o + 260 && Math.min(k.t1, p.t1) - Math.max(k.t0, p.t0) > Math.min(p.t1 - p.t0, 900) * 0.5)) continue;
       const o = (p.o + q.o) / 2;
       const at = (t: number) => ({ x: p.u.x * t + p.n.x * o, y: p.u.y * t + p.n.y * o });
       const [a, b] = [at((p.t0 + q.t0) / 2), at((p.t1 + q.t1) / 2)];
@@ -70,13 +75,13 @@ export function thinPairs(segs: readonly Seg[], walls: readonly EvidenceWall[], 
   }
   // 室内の細い 2 本線は、造作・框・家具のこともある。間仕切りと言えるのは、吹抜の縁（落ちないための壁か手すりが要る）か、種類の文字がある所
   const voids = texts.filter((t) => /吹き?抜/.test(t.str.normalize('NFKC')) && t.str.length <= 8);
-  const word = (t: { str: string }) => /腰壁|手摺|手すり|ガラス|硝子/.test(t.str.normalize('NFKC')) && t.str.length <= 14;
+  const word = (t: { str: string }) => /薄壁|腰壁|手摺|手すり|ガラス|硝子/.test(t.str.normalize('NFKC')) && t.str.length <= 14;
   const linked = new Set(live.filter((c) => voids.some((v) => distTo(v, c.a, c.b) < 2800) || texts.some((t) => word(t) && distTo(t, c.a, c.b) < 500)));
   live = live.filter((c) => linked.has(c));
   return live.map((c) => {
-    const near = texts.find((t) => /腰壁|手摺|手すり|ガラス|硝子/.test(t.str.normalize('NFKC')) && t.str.length <= 14 && distTo(t, c.a, c.b) < 900);
+    const near = texts.find((t) => /薄壁|腰壁|手摺|手すり|ガラス|硝子/.test(t.str.normalize('NFKC')) && t.str.length <= 14 && distTo(t, c.a, c.b) < 900);
     const s = near?.str.normalize('NFKC') ?? '';
-    return { ...c, kind: /腰壁/.test(s) ? '腰壁' : /手摺|手すり/.test(s) ? '手摺' : /ガラス|硝子/.test(s) ? 'ガラス' : null };
+    return { ...c, kind: /薄壁/.test(s) ? '薄壁' : /腰壁/.test(s) ? '腰壁' : /手摺|手すり/.test(s) ? '手摺' : /ガラス|硝子/.test(s) ? 'ガラス' : null };
   });
 }
 

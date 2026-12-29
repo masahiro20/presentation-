@@ -98,6 +98,16 @@ export function checkedWalls<W extends EvidenceWall>(walls: W[], segs: Seg[], fi
   const drop = new Set<W>();
   for (const w of walls) {
     const e = ev.get(w)!;
+    // 棚板の線: 塗りも柱の印も開口も無く、根拠のある壁のすぐ手前（450mm まで）を同じ長さで平行に通っている
+    if (e.fill <= 0.1 && !e.posts && !w.openings.length && w.t1 - w.t0 <= 2800) {
+      const len = w.t1 - w.t0;
+      const back = walls.find((q) => q !== w && !drop.has(q) && Math.abs(q.u.x * w.u.x + q.u.y * w.u.y) > 0.999 && (ev.get(q)!.fill > 0.5 || ev.get(q)!.posts > 1) && Math.abs(q.o - w.o) > 180 && Math.abs(q.o - w.o) <= 450 && Math.min(q.t1, w.t1) - Math.max(q.t0, w.t0) > len * 0.85);
+      (globalThis as { __cueTrace?: string[] }).__cueTrace?.push(`棚の線か 長さ ${Math.round(len)} 厚 ${Math.round(w.d)} @${Math.round(w.u.x * w.t0 + w.n.x * w.o)},${Math.round(w.u.y * w.t0 + w.n.y * w.o)} ${back ? `奥の壁まで ${Math.round(Math.abs(back.o - w.o))}` : '×'}`);
+      if (back) {
+        drop.add(w);
+        continue;
+      }
+    }
     if (e.ends === 2) continue;
     // 開いた窓・戸の線: 開口の片側に壁が無い（戸は両側を壁に挟まれる）
     const len = w.t1 - w.t0;

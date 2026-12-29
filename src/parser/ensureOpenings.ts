@@ -206,6 +206,8 @@ export function ensureOpenings(walls: Wall[], openings: Opening[], rooms: Room[]
   // 2. ビルトインガレージのシャッター
   for (const g of rooms) {
     if (g.type !== 'garage' || (g.garageKind && g.garageKind !== 'builtin')) continue;
+    // 1 辺に壁の無い車庫（openSideRoom.ts が閉じた部屋）は、開いた側が車の出入口
+    if (/-RO\d+$/.test(g.id)) continue;
     const mine = segsOf(g);
     if (mine.some((s) => openings.some((o) => o.wallId === s.wall.id && o.kind === 'shutter'))) continue;
     // 前面が開いた車庫（扉の無い間口が読めている。openGarage.ts）は、そこが車の出入口

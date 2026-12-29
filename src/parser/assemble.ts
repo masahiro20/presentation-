@@ -134,7 +134,8 @@ import { attachDrawnExterior } from './exteriorSteps';
 import { checkedWalls, dropOpeningsOnStuds } from './wallEvidence';
 import { readingOn } from './readingSwitches';
 import { extendOverPockets, fitClearWidth, leafRuns, partitionRuns, runsInOpens } from './leafRuns';
-import { joinCueless, recutByLevel } from './floorCues';
+import { asJoined, joinCueless, recutByLevel } from './floorCues';
+import { closeOpenRooms, growToWalls } from './openSideRoom';
 import { slantedDoors, thinPairs } from './thinPartition';
 import { tagsBeforeArcs } from './openingTags';
 
@@ -6479,7 +6480,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   }
   // 設備の点数の読み（部屋の名前・置かれ方・大きさ・形・文字の合計。描き方に頼らない）。parser/fixtureRead.ts
   if (!plan.scan && !plan.loose) {
-    const fx = readFixtures(plan.segs, plan.arcs, rooms, plan.texts, mergedItems, level, inStair, !!plan.traced, (str) => {
+    const fx = readFixtures(plan.segs, plan.arcs, readingOn('boundaryByFloor') ? asJoined(rooms, outWalls, openings) : rooms, plan.texts, mergedItems, level, inStair, !!plan.traced, (str) => {
       const nm = cleanRoomName(str);
       return nm != null && (classifyRoomName(nm) != null || looksLikeRoomName(nm));
     });
@@ -9597,6 +9598,13 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
       const plan = planOf.get(f);
       if (!plan || plan.scan || plan.loose) continue;
       for (const t of [...joinCueless(f.rooms, f.walls, f.openings, plan.segs, plan.texts), ...recutByLevel(f.rooms, f.walls, f.openings, plan.segs, plan.texts)]) warnings.push(`${floorName(f.level)} ${t}`);
+    }
+  // 片側が開いた部屋を閉じる（openSideRoom.ts）
+  if (readingOn('openSideRoom'))
+    for (const f of floors) {
+      const plan = planOf.get(f);
+      if (!plan || plan.scan || plan.loose) continue;
+      for (const t of [...growToWalls(f.rooms, f.walls), ...closeOpenRooms(f.rooms, f.walls, [...plan.texts, ...plan.siteTexts], f.level)]) warnings.push(`${floorName(f.level)} ${t}`);
     }
   treesInStairWells(floors);
   windowsBySashMarks(floors);

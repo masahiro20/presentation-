@@ -241,3 +241,16 @@ export function joinCueless(rooms: Room[], walls: Wall[], openings: Opening[], s
   }
   return said;
 }
+
+/** 設備を読むときの部屋の見方: 名前の無い推定の収納でも、名前のある部屋と壁無しでつながるなら、その部屋の一部として見る */
+export function asJoined(rooms: Room[], walls: Wall[], openings: Opening[]): Room[] {
+  return rooms.map((r) => {
+    if (!r.inferred || (r.type !== 'storage' && r.type !== 'closet')) return r;
+    const o = rooms.find((q) => {
+      if (q === r || q.inferred || q.type === 'stairs' || OUTDOOR_TYPES.includes(q.type)) return false;
+      const w = wallFree(r, q, walls, openings);
+      return w.len >= 600 && w.free >= w.len * 0.85;
+    });
+    return o ? { ...r, type: o.type, name: o.name } : r;
+  });
+}

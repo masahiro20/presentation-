@@ -11,6 +11,7 @@
  */
 import type { Vec2 } from '../core/types';
 import type { Seg } from './walls';
+import { leaderTips, type MarkText } from './shelfMarks';
 
 export interface TreeMark {
   x: number;
@@ -321,6 +322,19 @@ export function evenDots(ring: { x: number; y: number; w: number }, segs: Seg[])
   return on.length >= 24 && a.filled >= 0.95 && a.gap <= Math.PI / 6 && beside < on.length * 0.35;
 }
 
+/** 短い線が円周をぐるりと埋めた、実線の丸か */
+export function isSolidRing(ring: { x: number; y: number; w: number }, segs: Seg[]): boolean {
+  const r = ring.w / 2;
+  const on = segs.filter((s) => {
+    const m = mid(s);
+    const d = Math.hypot(m.x - ring.x, m.y - ring.y);
+    const l = len(s);
+    return s.source !== 'fill' && l > 1 && l <= r * 0.5 && Math.abs(d - r) <= Math.max(15, r * 0.04) && Math.abs((m.x - ring.x) * (s.b.x - s.a.x) + (m.y - ring.y) * (s.b.y - s.a.y)) < d * l * 0.3;
+  });
+  const a = around(on.map((s) => Math.atan2(mid(s).y - ring.y, mid(s).x - ring.x)));
+  return a.filled >= 0.95 && on.reduce((t, s) => t + len(s), 0) >= r * Math.PI * 2 * 0.8;
+}
+
 /**
  * 線のまとまりから「植物」と読んだ記号が、実は方位記号か: なめらかな円の外周があり、その中心を通る線が円の外まで伸びている。
  */
@@ -385,6 +399,13 @@ export function surrounds(segs: { a: Vec2; b: Vec2 }[]): boolean {
   const c = { x: (xs.reduce((a, v) => Math.min(a, v), Infinity) + xs.reduce((a, v) => Math.max(a, v), -Infinity)) / 2, y: (ys.reduce((a, v) => Math.min(a, v), Infinity) + ys.reduce((a, v) => Math.max(a, v), -Infinity)) / 2 };
   const a = around(segs.map((s) => Math.atan2(mid(s).y - c.y, mid(s).x - c.x)));
   return a.filled >= 0.8 && a.gap <= Math.PI / 3;
+}
+
+/** 「ツリー」「植栽」などの注記の引き出し線が指している丸（設計士が丸だけで木を描き、言葉で添えた図面） */
+export function notedTrees<T extends Vec2 & { w: number; h: number }>(rounds: T[], texts: MarkText[], segs: Seg[]): T[] {
+  if (!rounds.length) return [];
+  const tips = texts.filter((t) => /ツリー(?!ハウス)|植栽|樹木|植木|観葉植物/.test(t.str.normalize('NFKC'))).flatMap((t) => leaderTips(t, segs));
+  return rounds.filter((s) => tips.some((p) => Math.hypot(p.x - s.x, p.y - s.y) < Math.max(s.w, s.h) / 2 + 50));
 }
 
 /** 敷地の外（隣地・道路の先・図面の余白）に描かれた丸は、この家の庭木ではない。敷地の線から 1m までは採る */

@@ -41982,6 +41982,455 @@ function readShelfMarks(texts, segs, rooms, existing, level) {
 	};
 }
 //#endregion
+//#region src/parser/treeSymbols.ts
+var MIN_R = 150;
+var MAX_R = 1400;
+var len$4 = (s) => Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
+var mid$3 = (s) => ({
+	x: (s.a.x + s.b.x) / 2,
+	y: (s.a.y + s.b.y) / 2
+});
+/** 角度の抜けと、15°ごとの升の埋まり方 */
+function around(angles) {
+	const a = [...angles].sort((p, q) => p - q);
+	if (!a.length) return {
+		gap: Math.PI * 2,
+		filled: 0
+	};
+	let gap = a[0] + Math.PI * 2 - a[a.length - 1];
+	for (let i = 1; i < a.length; i++) gap = Math.max(gap, a[i] - a[i - 1]);
+	return {
+		gap,
+		filled: new Set(a.map((v) => Math.floor((v + Math.PI) / (Math.PI * 2) * 24) % 24)).size / 24
+	};
+}
+/** 最小二乗の円（中心） */
+function circleCenter(pts) {
+	const n = pts.length;
+	const mx = pts.reduce((s, p) => s + p.x, 0) / n;
+	const my = pts.reduce((s, p) => s + p.y, 0) / n;
+	let suu = 0;
+	let svv = 0;
+	let suv = 0;
+	let su = 0;
+	let sv = 0;
+	for (const p of pts) {
+		const u = p.x - mx;
+		const v = p.y - my;
+		const q = u * u + v * v;
+		suu += u * u;
+		svv += v * v;
+		suv += u * v;
+		su += u * q / 2;
+		sv += v * q / 2;
+	}
+	const det = suu * svv - suv * suv;
+	if (Math.abs(det) < 1e-6) return null;
+	return {
+		x: mx + (su * svv - sv * suv) / det,
+		y: my + (sv * suu - su * suv) / det
+	};
+}
+/** 中心を向く短い線が円周に並ぶ輪 */
+function tickRings(segs) {
+	const CELL = 100;
+	const ticks = segs.filter((s) => len$4(s) >= 10 && len$4(s) <= 220).map((s) => ({
+		m: mid$3(s),
+		u: {
+			x: (s.b.x - s.a.x) / len$4(s),
+			y: (s.b.y - s.a.y) / len$4(s)
+		}
+	}));
+	if (ticks.length < 18) return [];
+	const key = (x, y) => x * 100003 + y;
+	const votes = /* @__PURE__ */ new Map();
+	for (const t of ticks) {
+		const seen = /* @__PURE__ */ new Set();
+		for (let r = MIN_R; r <= MAX_R; r += 60) for (const sg of [1, -1]) {
+			const cx = Math.round((t.m.x + t.u.x * r * sg) / CELL);
+			const cy = Math.round((t.m.y + t.u.y * r * sg) / CELL);
+			const k = key(cx, cy);
+			if (seen.has(k)) continue;
+			seen.add(k);
+			const v = votes.get(k);
+			if (v) v.n++;
+			else votes.set(k, {
+				n: 1,
+				x: cx,
+				y: cy
+			});
+		}
+	}
+	const bucket = /* @__PURE__ */ new Map();
+	const B = 500;
+	for (const t of ticks) {
+		const k = key(Math.floor(t.m.x / B), Math.floor(t.m.y / B));
+		const l = bucket.get(k);
+		if (l) l.push(t);
+		else bucket.set(k, [t]);
+	}
+	const near = (c) => {
+		const out = [];
+		for (let x = Math.floor((c.x - MAX_R) / B); x <= Math.floor((c.x + MAX_R) / B); x++) for (let y = Math.floor((c.y - MAX_R) / B); y <= Math.floor((c.y + MAX_R) / B); y++) out.push(...bucket.get(key(x, y)) ?? []);
+		return out;
+	};
+	const cands = [...votes.values()].filter((v) => v.n >= 10).sort((p, q) => q.n - p.n).slice(0, 3e3);
+	const out = [];
+	const cos = Math.cos(14 * Math.PI / 180);
+	for (const cand of cands) {
+		let c = {
+			x: cand.x * CELL,
+			y: cand.y * CELL
+		};
+		if (out.some((o) => Math.hypot(o.x - c.x, o.y - c.y) < Math.max(200, o.r * .6))) continue;
+		const list = near(c);
+		let found = null;
+		for (let turn = 0; turn < 4; turn++) {
+			const loose = turn === 0 ? Math.cos(25 * Math.PI / 180) : cos;
+			const hit = list.map((t) => ({
+				t,
+				d: Math.hypot(t.m.x - c.x, t.m.y - c.y)
+			})).filter((h) => h.d >= MIN_R * .8 && h.d <= MAX_R && Math.abs((h.t.m.x - c.x) * h.t.u.x + (h.t.m.y - c.y) * h.t.u.y) / h.d >= loose).sort((p, q) => p.d - q.d);
+			let best = [];
+			for (let i = 0, j = 0; i < hit.length; i++) {
+				while (j < hit.length && hit[j].d <= hit[i].d * 1.15 + 10) j++;
+				if (j - i > best.length) best = hit.slice(i, j);
+			}
+			found = null;
+			if (best.length < 16) break;
+			const c2 = circleCenter(best.map((h) => h.t.m));
+			if (!c2) break;
+			c = c2;
+			const ang = around(best.map((h) => Math.atan2(h.t.m.y - c.y, h.t.m.x - c.x)));
+			const r = best.reduce((s, h) => s + Math.hypot(h.t.m.x - c.x, h.t.m.y - c.y), 0) / best.length;
+			if (turn > 0 && ang.filled >= .85 && ang.gap <= Math.PI / 4 && r >= MIN_R && r <= MAX_R) found = {
+				x: c.x,
+				y: c.y,
+				r,
+				n: best.length
+			};
+		}
+		if (!found) continue;
+		const f = found;
+		if (list.filter((t) => {
+			const d = Math.hypot(t.m.x - f.x, t.m.y - f.y);
+			return Math.abs(d - f.r) < f.r * .12 && Math.abs((t.m.x - f.x) * t.u.x + (t.m.y - f.y) * t.u.y) / d < .25;
+		}).length > f.n * 1.3) continue;
+		if (out.some((o) => Math.hypot(o.x - f.x, o.y - f.y) < Math.max(o.r, f.r) * .35)) continue;
+		out.push(f);
+	}
+	return out;
+}
+/** 1 点から四方へ枝の出る木 */
+function branchTrees(segs) {
+	const CELL = 40;
+	const short = segs.filter((s) => {
+		const l = len$4(s);
+		return l > .5 && l <= 700;
+	});
+	const key = (x, y) => x * 100003 + y;
+	const ends = /* @__PURE__ */ new Map();
+	for (const s of short) for (const [p, q] of [[s.a, s.b], [s.b, s.a]]) {
+		if (len$4(s) < 25) continue;
+		const k = key(Math.floor(p.x / CELL), Math.floor(p.y / CELL));
+		const l = ends.get(k);
+		if (l) l.push({
+			p,
+			q
+		});
+		else ends.set(k, [{
+			p,
+			q
+		}]);
+	}
+	const out = [];
+	const hubs = [];
+	for (const [, l0] of ends) {
+		if (l0.length < 3) continue;
+		const at = l0[0].p;
+		const cx = Math.floor(at.x / CELL);
+		const cy = Math.floor(at.y / CELL);
+		const l = [];
+		for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) l.push(...ends.get(key(cx + i, cy + j)) ?? []);
+		for (const e of l0.slice(0, 4)) {
+			const at0 = l.filter((o) => Math.hypot(o.p.x - e.p.x, o.p.y - e.p.y) <= 45);
+			if (at0.length < 8) continue;
+			const c = {
+				x: at0.reduce((s, o) => s + o.p.x, 0) / at0.length,
+				y: at0.reduce((s, o) => s + o.p.y, 0) / at0.length
+			};
+			const root = at0.filter((o) => {
+				const L = Math.hypot(o.q.x - o.p.x, o.q.y - o.p.y);
+				return Math.hypot(o.q.x - c.x, o.q.y - c.y) > L * .8 && Math.abs((c.x - o.p.x) * (o.q.y - o.p.y) - (c.y - o.p.y) * (o.q.x - o.p.x)) / L < 7;
+			});
+			if (root.length < 8) continue;
+			const dirs = root.map((o) => Math.atan2(o.q.y - c.y, o.q.x - c.x));
+			if (new Set(dirs.map((v) => Math.round(v / .15))).size < 8 || around(dirs).gap > Math.PI / 2) continue;
+			if (!hubs.some((h) => Math.hypot(h.c.x - c.x, h.c.y - c.y) < 60)) hubs.push({
+				c,
+				n: root.length
+			});
+		}
+	}
+	for (const { c } of hubs.sort((p, q) => q.n - p.n)) {
+		const rel = short.map((s) => ({
+			m: mid$3(s),
+			l: len$4(s)
+		})).map((o) => ({
+			d: Math.hypot(o.m.x - c.x, o.m.y - c.y),
+			a: Math.atan2(o.m.y - c.y, o.m.x - c.x),
+			l: o.l
+		})).filter((o) => o.d <= MAX_R);
+		const step = 40;
+		let r = 0;
+		for (let d = step; d < MAX_R; d += step) {
+			if (around(rel.filter((o) => o.d >= d - step && o.d < d + step * .75).map((o) => o.a)).filled < .45) break;
+			r = d;
+		}
+		if (r < MIN_R) continue;
+		if (out.some((o) => Math.hypot(o.x - c.x, o.y - c.y) < Math.max(o.r, r) * .6)) continue;
+		if (short.reduce((sum, s) => {
+			const m = mid$3(s);
+			const d = Math.hypot(m.x - c.x, m.y - c.y);
+			const l = len$4(s);
+			return d > r * .75 && d < r * 1.4 && Math.abs((m.x - c.x) * (s.b.x - s.a.x) + (m.y - c.y) * (s.b.y - s.a.y)) < d * l * .12 ? sum + l : sum;
+		}, 0) > r * Math.PI * 2) continue;
+		const inside = rel.filter((o) => o.d <= r);
+		if (inside.length < 80 || inside.filter((o) => o.l < r * .25).length < inside.length * .6) continue;
+		out.push({
+			x: c.x,
+			y: c.y,
+			r,
+			n: inside.length
+		});
+	}
+	return out;
+}
+/**
+* 枝だけで描いた木: 端点のつながった線のまとまりで、つながっていない枝先が 16 本以上、四方の外を向く。
+* 家具・設備・車の線は閉じた形なので、枝先（どこにもつながらない端）がほとんど無い
+*/
+function twigTrees(segs) {
+	const use = segs.filter((s) => len$4(s) > 8 && len$4(s) <= 900 && (Math.abs(s.a.x - s.b.x) > 2 || Math.abs(s.a.y - s.b.y) > 2));
+	const TOL = 10;
+	const parent = use.map((_, i) => i);
+	const find = (i) => parent[i] === i ? i : parent[i] = find(parent[i]);
+	const cells = /* @__PURE__ */ new Map();
+	const deg = /* @__PURE__ */ new Map();
+	use.forEach((s, i) => {
+		for (const [e, p] of [s.a, s.b].entries()) {
+			const cx = Math.floor(p.x / TOL);
+			const cy = Math.floor(p.y / TOL);
+			let touch = 0;
+			for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (const o of cells.get(`${cx + x},${cy + y}`) ?? []) {
+				if (Math.hypot(o.p.x - p.x, o.p.y - p.y) > TOL || o.i === i) continue;
+				touch++;
+				parent[find(o.i)] = find(i);
+				const k = `${o.i}:${o.p === use[o.i].a ? 0 : 1}`;
+				deg.set(k, (deg.get(k) ?? 0) + 1);
+			}
+			deg.set(`${i}:${e}`, (deg.get(`${i}:${e}`) ?? 0) + touch);
+			const k = `${cx},${cy}`;
+			const l = cells.get(k);
+			if (l) l.push({
+				i,
+				p
+			});
+			else cells.set(k, [{
+				i,
+				p
+			}]);
+		}
+	});
+	const groups = /* @__PURE__ */ new Map();
+	use.forEach((_, i) => {
+		const g = find(i);
+		const l = groups.get(g);
+		if (l) l.push(i);
+		else groups.set(g, [i]);
+	});
+	const parts = [];
+	for (const g of groups.values()) {
+		if (g.length < 8) continue;
+		const tips = g.flatMap((i) => [{
+			p: use[i].a,
+			q: use[i].b,
+			d: deg.get(`${i}:0`) ?? 0
+		}, {
+			p: use[i].b,
+			q: use[i].a,
+			d: deg.get(`${i}:1`) ?? 0
+		}]).filter((t) => t.d === 0);
+		if (tips.length < 4 || tips.length < g.length * .25) continue;
+		const pts = g.flatMap((i) => [use[i].a, use[i].b]);
+		parts.push({
+			x0: Math.min(...pts.map((p) => p.x)),
+			x1: Math.max(...pts.map((p) => p.x)),
+			y0: Math.min(...pts.map((p) => p.y)),
+			y1: Math.max(...pts.map((p) => p.y)),
+			n: g.length,
+			tips
+		});
+	}
+	const area = (p) => Math.max(0, p.x1 - p.x0) * Math.max(0, p.y1 - p.y0);
+	for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) {
+		const [p, q] = [parts[i], parts[j]];
+		if (area({
+			x0: Math.max(p.x0, q.x0),
+			x1: Math.min(p.x1, q.x1),
+			y0: Math.max(p.y0, q.y0),
+			y1: Math.min(p.y1, q.y1)
+		}) < Math.min(area(p), area(q)) * .5) continue;
+		parts[i] = {
+			x0: Math.min(p.x0, q.x0),
+			x1: Math.max(p.x1, q.x1),
+			y0: Math.min(p.y0, q.y0),
+			y1: Math.max(p.y1, q.y1),
+			n: p.n + q.n,
+			tips: [...p.tips, ...q.tips]
+		};
+		parts.splice(j, 1);
+		j = i;
+	}
+	const out = [];
+	for (const g of parts) {
+		const L = Math.max(g.x1 - g.x0, g.y1 - g.y0);
+		if (g.n < 25 || g.tips.length < 10 || L < 300 || L > MAX_R * 2 || Math.min(g.x1 - g.x0, g.y1 - g.y0) < L * .6) continue;
+		const c = {
+			x: (g.x0 + g.x1) / 2,
+			y: (g.y0 + g.y1) / 2
+		};
+		if (g.tips.filter((t) => (t.p.x - t.q.x) * (t.p.x - c.x) + (t.p.y - t.q.y) * (t.p.y - c.y) > 0).length < g.tips.length * .75 || around(g.tips.map((t) => Math.atan2(t.p.y - c.y, t.p.x - c.x))).filled < .4) continue;
+		out.push({
+			...c,
+			r: L / 2,
+			n: g.n
+		});
+	}
+	return out;
+}
+/** 植栽の記号。スキャンでない図面の線から */
+function readTreeMarks(segs) {
+	const use = segs.filter((s) => s.source !== "fill" && !s.dashed);
+	const trees = branchTrees(use);
+	for (const t of twigTrees(use)) if (!trees.some((o) => Math.hypot(o.x - t.x, o.y - t.y) < Math.max(o.r, t.r) * .6)) trees.push(t);
+	const branched = trees.length;
+	for (const t of tickRings(use)) if (!trees.some((o, i) => Math.hypot(o.x - t.x, o.y - t.y) < (i < branched ? o.r * .95 : Math.max(o.r, t.r) * .5))) trees.push(t);
+	return trees;
+}
+/** 点線の丸が、1 つの円周にすき間なくそろっているか（文字・ハッチの点がたまたま輪に見えたものを除く） */
+function evenDots(ring, segs) {
+	const r = ring.w / 2;
+	const d = segs.filter((s) => s.source !== "fill" && len$4(s) <= 30).map((s) => ({
+		m: mid$3(s),
+		l: len$4(s),
+		d: Math.hypot(mid$3(s).x - ring.x, mid$3(s).y - ring.y)
+	}));
+	const on = d.filter((o) => Math.abs(o.d - r) <= Math.max(15, r * .04));
+	const beside = d.filter((o) => Math.abs(o.d - r) > r * .08 && Math.abs(o.d - r) <= r * .3).length;
+	const a = around(on.map((o) => Math.atan2(o.m.y - ring.y, o.m.x - ring.x)));
+	if (on.reduce((s, o) => s + o.l, 0) > r * Math.PI * 2 * .45) return false;
+	return on.length >= 24 && a.filled >= .95 && a.gap <= Math.PI / 6 && beside < on.length * .35;
+}
+/** 短い線が円周をぐるりと埋めた、実線の丸か */
+function isSolidRing(ring, segs) {
+	const r = ring.w / 2;
+	const on = segs.filter((s) => {
+		const m = mid$3(s);
+		const d = Math.hypot(m.x - ring.x, m.y - ring.y);
+		const l = len$4(s);
+		return s.source !== "fill" && l > 1 && l <= r * .5 && Math.abs(d - r) <= Math.max(15, r * .04) && Math.abs((m.x - ring.x) * (s.b.x - s.a.x) + (m.y - ring.y) * (s.b.y - s.a.y)) < d * l * .3;
+	});
+	return around(on.map((s) => Math.atan2(mid$3(s).y - ring.y, mid$3(s).x - ring.x))).filled >= .95 && on.reduce((t, s) => t + len$4(s), 0) >= r * Math.PI * 2 * .8;
+}
+/**
+* 線のまとまりから「植物」と読んだ記号が、実は方位記号か: なめらかな円の外周があり、その中心を通る線が円の外まで伸びている。
+*/
+function isCompass(mark, segs) {
+	const r = Math.max(mark.w, mark.h) / 2;
+	let smooth = 0;
+	let needle = false;
+	for (const s of segs) {
+		const l = len$4(s);
+		if (l < 1) continue;
+		const m = mid$3(s);
+		const d = Math.hypot(m.x - mark.x, m.y - mark.y);
+		if (d > r * 3) continue;
+		const u = {
+			x: (s.b.x - s.a.x) / l,
+			y: (s.b.y - s.a.y) / l
+		};
+		if (Math.abs(d - r) < r * .12 && Math.abs((m.x - mark.x) * u.x + (m.y - mark.y) * u.y) / d < .12) smooth += l;
+		const off = Math.abs((mark.x - s.a.x) * u.y - (mark.y - s.a.y) * u.x);
+		const reach = Math.max(Math.hypot(s.a.x - mark.x, s.a.y - mark.y), Math.hypot(s.b.x - mark.x, s.b.y - mark.y));
+		if (off < r * .15 && l > r * .7 && reach > r * 1.2) needle = true;
+	}
+	return needle && smooth > r * Math.PI * 2 * .6;
+}
+/**
+* つながった線の向きがなめらかに変わる形か（車の窓・屋根の丸み、設備の丸、柱の丸）。
+* 木の輪郭は、つなぎ目ごとに向きが大きく変わる（ぎざぎざ）。つなぎ目の 8 割以上が 25° 以内の折れなら、なめらかな形
+*/
+function isSmoothShape(segs) {
+	const ends = /* @__PURE__ */ new Map();
+	const key = (p) => `${Math.round(p.x / 3)},${Math.round(p.y / 3)}`;
+	for (const s of segs) {
+		const l = len$4(s);
+		if (l < 2) continue;
+		const u = {
+			x: (s.b.x - s.a.x) / l,
+			y: (s.b.y - s.a.y) / l
+		};
+		for (const [p, d] of [[s.a, u], [s.b, {
+			x: -u.x,
+			y: -u.y
+		}]]) {
+			const k = key(p);
+			const list = ends.get(k);
+			if (list) list.push({ u: d });
+			else ends.set(k, [{ u: d }]);
+		}
+	}
+	let joints = 0;
+	let soft = 0;
+	for (const l of ends.values()) {
+		if (l.length < 2) continue;
+		joints++;
+		if (l.some((p, i) => l.some((q, j) => j > i && p.u.x * q.u.x + p.u.y * q.u.y < -.906))) soft++;
+	}
+	return joints >= 20 && soft >= joints * .8;
+}
+/** 線が中心のまわりの全部の向きにあるか（戸の枠と扉・車の窓の丸みのような、片側に寄った形は木ではない） */
+function surrounds(segs) {
+	const pts = segs.flatMap((s) => [s.a, s.b]);
+	const xs = pts.map((p) => p.x);
+	const ys = pts.map((p) => p.y);
+	const c = {
+		x: (xs.reduce((a, v) => Math.min(a, v), Infinity) + xs.reduce((a, v) => Math.max(a, v), -Infinity)) / 2,
+		y: (ys.reduce((a, v) => Math.min(a, v), Infinity) + ys.reduce((a, v) => Math.max(a, v), -Infinity)) / 2
+	};
+	const a = around(segs.map((s) => Math.atan2(mid$3(s).y - c.y, mid$3(s).x - c.x)));
+	return a.filled >= .8 && a.gap <= Math.PI / 3;
+}
+/** 「ツリー」「植栽」などの注記の引き出し線が指している丸（設計士が丸だけで木を描き、言葉で添えた図面） */
+function notedTrees(rounds, texts, segs) {
+	if (!rounds.length) return [];
+	const tips = texts.filter((t) => /ツリー(?!ハウス)|植栽|樹木|植木|観葉植物/.test(t.str.normalize("NFKC"))).flatMap((t) => leaderTips(t, segs));
+	return rounds.filter((s) => tips.some((p) => Math.hypot(p.x - s.x, p.y - s.y) < Math.max(s.w, s.h) / 2 + 50));
+}
+/** 敷地の外（隣地・道路の先・図面の余白）に描かれた丸は、この家の庭木ではない。敷地の線から 1m までは採る */
+function treesOnSite(trees, outline, bounds = {}) {
+	if (globalThis.__NO_TREE_SYMBOLS || !outline.length) return trees;
+	const xs = outline.flat().map((p) => p.x);
+	const ys = outline.flat().map((p) => p.y);
+	const OUT = 1e3;
+	const l = (bounds.left ?? Math.min(...xs) - 7e3) - OUT;
+	const r = (bounds.right ?? Math.max(...xs) + 7e3) + OUT;
+	const t = (bounds.top ?? Math.min(...ys) - 7e3) - OUT;
+	const b = (bounds.bottom ?? Math.max(...ys) + 7e3) + OUT;
+	return trees.filter((p) => p.x >= l && p.x <= r && p.y >= t && p.y <= b);
+}
+//#endregion
 //#region src/parser/ceilingMarks.ts
 init_geometry();
 function parseRecessMark(str) {
@@ -47238,438 +47687,6 @@ function openGarageFronts(names, segs, walls) {
 	return out;
 }
 //#endregion
-//#region src/parser/treeSymbols.ts
-var MIN_R = 150;
-var MAX_R = 1400;
-var len$4 = (s) => Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
-var mid$3 = (s) => ({
-	x: (s.a.x + s.b.x) / 2,
-	y: (s.a.y + s.b.y) / 2
-});
-/** 角度の抜けと、15°ごとの升の埋まり方 */
-function around(angles) {
-	const a = [...angles].sort((p, q) => p - q);
-	if (!a.length) return {
-		gap: Math.PI * 2,
-		filled: 0
-	};
-	let gap = a[0] + Math.PI * 2 - a[a.length - 1];
-	for (let i = 1; i < a.length; i++) gap = Math.max(gap, a[i] - a[i - 1]);
-	return {
-		gap,
-		filled: new Set(a.map((v) => Math.floor((v + Math.PI) / (Math.PI * 2) * 24) % 24)).size / 24
-	};
-}
-/** 最小二乗の円（中心） */
-function circleCenter(pts) {
-	const n = pts.length;
-	const mx = pts.reduce((s, p) => s + p.x, 0) / n;
-	const my = pts.reduce((s, p) => s + p.y, 0) / n;
-	let suu = 0;
-	let svv = 0;
-	let suv = 0;
-	let su = 0;
-	let sv = 0;
-	for (const p of pts) {
-		const u = p.x - mx;
-		const v = p.y - my;
-		const q = u * u + v * v;
-		suu += u * u;
-		svv += v * v;
-		suv += u * v;
-		su += u * q / 2;
-		sv += v * q / 2;
-	}
-	const det = suu * svv - suv * suv;
-	if (Math.abs(det) < 1e-6) return null;
-	return {
-		x: mx + (su * svv - sv * suv) / det,
-		y: my + (sv * suu - su * suv) / det
-	};
-}
-/** 中心を向く短い線が円周に並ぶ輪 */
-function tickRings(segs) {
-	const CELL = 100;
-	const ticks = segs.filter((s) => len$4(s) >= 10 && len$4(s) <= 220).map((s) => ({
-		m: mid$3(s),
-		u: {
-			x: (s.b.x - s.a.x) / len$4(s),
-			y: (s.b.y - s.a.y) / len$4(s)
-		}
-	}));
-	if (ticks.length < 18) return [];
-	const key = (x, y) => x * 100003 + y;
-	const votes = /* @__PURE__ */ new Map();
-	for (const t of ticks) {
-		const seen = /* @__PURE__ */ new Set();
-		for (let r = MIN_R; r <= MAX_R; r += 60) for (const sg of [1, -1]) {
-			const cx = Math.round((t.m.x + t.u.x * r * sg) / CELL);
-			const cy = Math.round((t.m.y + t.u.y * r * sg) / CELL);
-			const k = key(cx, cy);
-			if (seen.has(k)) continue;
-			seen.add(k);
-			const v = votes.get(k);
-			if (v) v.n++;
-			else votes.set(k, {
-				n: 1,
-				x: cx,
-				y: cy
-			});
-		}
-	}
-	const bucket = /* @__PURE__ */ new Map();
-	const B = 500;
-	for (const t of ticks) {
-		const k = key(Math.floor(t.m.x / B), Math.floor(t.m.y / B));
-		const l = bucket.get(k);
-		if (l) l.push(t);
-		else bucket.set(k, [t]);
-	}
-	const near = (c) => {
-		const out = [];
-		for (let x = Math.floor((c.x - MAX_R) / B); x <= Math.floor((c.x + MAX_R) / B); x++) for (let y = Math.floor((c.y - MAX_R) / B); y <= Math.floor((c.y + MAX_R) / B); y++) out.push(...bucket.get(key(x, y)) ?? []);
-		return out;
-	};
-	const cands = [...votes.values()].filter((v) => v.n >= 10).sort((p, q) => q.n - p.n).slice(0, 3e3);
-	const out = [];
-	const cos = Math.cos(14 * Math.PI / 180);
-	for (const cand of cands) {
-		let c = {
-			x: cand.x * CELL,
-			y: cand.y * CELL
-		};
-		if (out.some((o) => Math.hypot(o.x - c.x, o.y - c.y) < Math.max(200, o.r * .6))) continue;
-		const list = near(c);
-		let found = null;
-		for (let turn = 0; turn < 4; turn++) {
-			const loose = turn === 0 ? Math.cos(25 * Math.PI / 180) : cos;
-			const hit = list.map((t) => ({
-				t,
-				d: Math.hypot(t.m.x - c.x, t.m.y - c.y)
-			})).filter((h) => h.d >= MIN_R * .8 && h.d <= MAX_R && Math.abs((h.t.m.x - c.x) * h.t.u.x + (h.t.m.y - c.y) * h.t.u.y) / h.d >= loose).sort((p, q) => p.d - q.d);
-			let best = [];
-			for (let i = 0, j = 0; i < hit.length; i++) {
-				while (j < hit.length && hit[j].d <= hit[i].d * 1.15 + 10) j++;
-				if (j - i > best.length) best = hit.slice(i, j);
-			}
-			found = null;
-			if (best.length < 16) break;
-			const c2 = circleCenter(best.map((h) => h.t.m));
-			if (!c2) break;
-			c = c2;
-			const ang = around(best.map((h) => Math.atan2(h.t.m.y - c.y, h.t.m.x - c.x)));
-			const r = best.reduce((s, h) => s + Math.hypot(h.t.m.x - c.x, h.t.m.y - c.y), 0) / best.length;
-			if (turn > 0 && ang.filled >= .85 && ang.gap <= Math.PI / 4 && r >= MIN_R && r <= MAX_R) found = {
-				x: c.x,
-				y: c.y,
-				r,
-				n: best.length
-			};
-		}
-		if (!found) continue;
-		const f = found;
-		if (list.filter((t) => {
-			const d = Math.hypot(t.m.x - f.x, t.m.y - f.y);
-			return Math.abs(d - f.r) < f.r * .12 && Math.abs((t.m.x - f.x) * t.u.x + (t.m.y - f.y) * t.u.y) / d < .25;
-		}).length > f.n * 1.3) continue;
-		if (out.some((o) => Math.hypot(o.x - f.x, o.y - f.y) < Math.max(o.r, f.r) * .35)) continue;
-		out.push(f);
-	}
-	return out;
-}
-/** 1 点から四方へ枝の出る木 */
-function branchTrees(segs) {
-	const CELL = 40;
-	const short = segs.filter((s) => {
-		const l = len$4(s);
-		return l > .5 && l <= 700;
-	});
-	const key = (x, y) => x * 100003 + y;
-	const ends = /* @__PURE__ */ new Map();
-	for (const s of short) for (const [p, q] of [[s.a, s.b], [s.b, s.a]]) {
-		if (len$4(s) < 25) continue;
-		const k = key(Math.floor(p.x / CELL), Math.floor(p.y / CELL));
-		const l = ends.get(k);
-		if (l) l.push({
-			p,
-			q
-		});
-		else ends.set(k, [{
-			p,
-			q
-		}]);
-	}
-	const out = [];
-	const hubs = [];
-	for (const [, l0] of ends) {
-		if (l0.length < 3) continue;
-		const at = l0[0].p;
-		const cx = Math.floor(at.x / CELL);
-		const cy = Math.floor(at.y / CELL);
-		const l = [];
-		for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) l.push(...ends.get(key(cx + i, cy + j)) ?? []);
-		for (const e of l0.slice(0, 4)) {
-			const at0 = l.filter((o) => Math.hypot(o.p.x - e.p.x, o.p.y - e.p.y) <= 45);
-			if (at0.length < 8) continue;
-			const c = {
-				x: at0.reduce((s, o) => s + o.p.x, 0) / at0.length,
-				y: at0.reduce((s, o) => s + o.p.y, 0) / at0.length
-			};
-			const root = at0.filter((o) => {
-				const L = Math.hypot(o.q.x - o.p.x, o.q.y - o.p.y);
-				return Math.hypot(o.q.x - c.x, o.q.y - c.y) > L * .8 && Math.abs((c.x - o.p.x) * (o.q.y - o.p.y) - (c.y - o.p.y) * (o.q.x - o.p.x)) / L < 7;
-			});
-			if (root.length < 8) continue;
-			const dirs = root.map((o) => Math.atan2(o.q.y - c.y, o.q.x - c.x));
-			if (new Set(dirs.map((v) => Math.round(v / .15))).size < 8 || around(dirs).gap > Math.PI / 2) continue;
-			if (!hubs.some((h) => Math.hypot(h.c.x - c.x, h.c.y - c.y) < 60)) hubs.push({
-				c,
-				n: root.length
-			});
-		}
-	}
-	for (const { c } of hubs.sort((p, q) => q.n - p.n)) {
-		const rel = short.map((s) => ({
-			m: mid$3(s),
-			l: len$4(s)
-		})).map((o) => ({
-			d: Math.hypot(o.m.x - c.x, o.m.y - c.y),
-			a: Math.atan2(o.m.y - c.y, o.m.x - c.x),
-			l: o.l
-		})).filter((o) => o.d <= MAX_R);
-		const step = 40;
-		let r = 0;
-		for (let d = step; d < MAX_R; d += step) {
-			if (around(rel.filter((o) => o.d >= d - step && o.d < d + step * .75).map((o) => o.a)).filled < .45) break;
-			r = d;
-		}
-		if (r < MIN_R) continue;
-		if (out.some((o) => Math.hypot(o.x - c.x, o.y - c.y) < Math.max(o.r, r) * .6)) continue;
-		if (short.reduce((sum, s) => {
-			const m = mid$3(s);
-			const d = Math.hypot(m.x - c.x, m.y - c.y);
-			const l = len$4(s);
-			return d > r * .75 && d < r * 1.4 && Math.abs((m.x - c.x) * (s.b.x - s.a.x) + (m.y - c.y) * (s.b.y - s.a.y)) < d * l * .12 ? sum + l : sum;
-		}, 0) > r * Math.PI * 2) continue;
-		const inside = rel.filter((o) => o.d <= r);
-		if (inside.length < 80 || inside.filter((o) => o.l < r * .25).length < inside.length * .6) continue;
-		out.push({
-			x: c.x,
-			y: c.y,
-			r,
-			n: inside.length
-		});
-	}
-	return out;
-}
-/**
-* 枝だけで描いた木: 端点のつながった線のまとまりで、つながっていない枝先が 16 本以上、四方の外を向く。
-* 家具・設備・車の線は閉じた形なので、枝先（どこにもつながらない端）がほとんど無い
-*/
-function twigTrees(segs) {
-	const use = segs.filter((s) => len$4(s) > 8 && len$4(s) <= 900 && (Math.abs(s.a.x - s.b.x) > 2 || Math.abs(s.a.y - s.b.y) > 2));
-	const TOL = 10;
-	const parent = use.map((_, i) => i);
-	const find = (i) => parent[i] === i ? i : parent[i] = find(parent[i]);
-	const cells = /* @__PURE__ */ new Map();
-	const deg = /* @__PURE__ */ new Map();
-	use.forEach((s, i) => {
-		for (const [e, p] of [s.a, s.b].entries()) {
-			const cx = Math.floor(p.x / TOL);
-			const cy = Math.floor(p.y / TOL);
-			let touch = 0;
-			for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (const o of cells.get(`${cx + x},${cy + y}`) ?? []) {
-				if (Math.hypot(o.p.x - p.x, o.p.y - p.y) > TOL || o.i === i) continue;
-				touch++;
-				parent[find(o.i)] = find(i);
-				const k = `${o.i}:${o.p === use[o.i].a ? 0 : 1}`;
-				deg.set(k, (deg.get(k) ?? 0) + 1);
-			}
-			deg.set(`${i}:${e}`, (deg.get(`${i}:${e}`) ?? 0) + touch);
-			const k = `${cx},${cy}`;
-			const l = cells.get(k);
-			if (l) l.push({
-				i,
-				p
-			});
-			else cells.set(k, [{
-				i,
-				p
-			}]);
-		}
-	});
-	const groups = /* @__PURE__ */ new Map();
-	use.forEach((_, i) => {
-		const g = find(i);
-		const l = groups.get(g);
-		if (l) l.push(i);
-		else groups.set(g, [i]);
-	});
-	const parts = [];
-	for (const g of groups.values()) {
-		if (g.length < 8) continue;
-		const tips = g.flatMap((i) => [{
-			p: use[i].a,
-			q: use[i].b,
-			d: deg.get(`${i}:0`) ?? 0
-		}, {
-			p: use[i].b,
-			q: use[i].a,
-			d: deg.get(`${i}:1`) ?? 0
-		}]).filter((t) => t.d === 0);
-		if (tips.length < 4 || tips.length < g.length * .25) continue;
-		const pts = g.flatMap((i) => [use[i].a, use[i].b]);
-		parts.push({
-			x0: Math.min(...pts.map((p) => p.x)),
-			x1: Math.max(...pts.map((p) => p.x)),
-			y0: Math.min(...pts.map((p) => p.y)),
-			y1: Math.max(...pts.map((p) => p.y)),
-			n: g.length,
-			tips
-		});
-	}
-	const area = (p) => Math.max(0, p.x1 - p.x0) * Math.max(0, p.y1 - p.y0);
-	for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) {
-		const [p, q] = [parts[i], parts[j]];
-		if (area({
-			x0: Math.max(p.x0, q.x0),
-			x1: Math.min(p.x1, q.x1),
-			y0: Math.max(p.y0, q.y0),
-			y1: Math.min(p.y1, q.y1)
-		}) < Math.min(area(p), area(q)) * .5) continue;
-		parts[i] = {
-			x0: Math.min(p.x0, q.x0),
-			x1: Math.max(p.x1, q.x1),
-			y0: Math.min(p.y0, q.y0),
-			y1: Math.max(p.y1, q.y1),
-			n: p.n + q.n,
-			tips: [...p.tips, ...q.tips]
-		};
-		parts.splice(j, 1);
-		j = i;
-	}
-	const out = [];
-	for (const g of parts) {
-		const L = Math.max(g.x1 - g.x0, g.y1 - g.y0);
-		if (g.n < 25 || g.tips.length < 10 || L < 300 || L > MAX_R * 2 || Math.min(g.x1 - g.x0, g.y1 - g.y0) < L * .6) continue;
-		const c = {
-			x: (g.x0 + g.x1) / 2,
-			y: (g.y0 + g.y1) / 2
-		};
-		if (g.tips.filter((t) => (t.p.x - t.q.x) * (t.p.x - c.x) + (t.p.y - t.q.y) * (t.p.y - c.y) > 0).length < g.tips.length * .75 || around(g.tips.map((t) => Math.atan2(t.p.y - c.y, t.p.x - c.x))).filled < .4) continue;
-		out.push({
-			...c,
-			r: L / 2,
-			n: g.n
-		});
-	}
-	return out;
-}
-/** 植栽の記号。スキャンでない図面の線から */
-function readTreeMarks(segs) {
-	const use = segs.filter((s) => s.source !== "fill" && !s.dashed);
-	const trees = branchTrees(use);
-	for (const t of twigTrees(use)) if (!trees.some((o) => Math.hypot(o.x - t.x, o.y - t.y) < Math.max(o.r, t.r) * .6)) trees.push(t);
-	const branched = trees.length;
-	for (const t of tickRings(use)) if (!trees.some((o, i) => Math.hypot(o.x - t.x, o.y - t.y) < (i < branched ? o.r * .95 : Math.max(o.r, t.r) * .5))) trees.push(t);
-	return trees;
-}
-/** 点線の丸が、1 つの円周にすき間なくそろっているか（文字・ハッチの点がたまたま輪に見えたものを除く） */
-function evenDots(ring, segs) {
-	const r = ring.w / 2;
-	const d = segs.filter((s) => s.source !== "fill" && len$4(s) <= 30).map((s) => ({
-		m: mid$3(s),
-		l: len$4(s),
-		d: Math.hypot(mid$3(s).x - ring.x, mid$3(s).y - ring.y)
-	}));
-	const on = d.filter((o) => Math.abs(o.d - r) <= Math.max(15, r * .04));
-	const beside = d.filter((o) => Math.abs(o.d - r) > r * .08 && Math.abs(o.d - r) <= r * .3).length;
-	const a = around(on.map((o) => Math.atan2(o.m.y - ring.y, o.m.x - ring.x)));
-	if (on.reduce((s, o) => s + o.l, 0) > r * Math.PI * 2 * .45) return false;
-	return on.length >= 24 && a.filled >= .95 && a.gap <= Math.PI / 6 && beside < on.length * .35;
-}
-/**
-* 線のまとまりから「植物」と読んだ記号が、実は方位記号か: なめらかな円の外周があり、その中心を通る線が円の外まで伸びている。
-*/
-function isCompass(mark, segs) {
-	const r = Math.max(mark.w, mark.h) / 2;
-	let smooth = 0;
-	let needle = false;
-	for (const s of segs) {
-		const l = len$4(s);
-		if (l < 1) continue;
-		const m = mid$3(s);
-		const d = Math.hypot(m.x - mark.x, m.y - mark.y);
-		if (d > r * 3) continue;
-		const u = {
-			x: (s.b.x - s.a.x) / l,
-			y: (s.b.y - s.a.y) / l
-		};
-		if (Math.abs(d - r) < r * .12 && Math.abs((m.x - mark.x) * u.x + (m.y - mark.y) * u.y) / d < .12) smooth += l;
-		const off = Math.abs((mark.x - s.a.x) * u.y - (mark.y - s.a.y) * u.x);
-		const reach = Math.max(Math.hypot(s.a.x - mark.x, s.a.y - mark.y), Math.hypot(s.b.x - mark.x, s.b.y - mark.y));
-		if (off < r * .15 && l > r * .7 && reach > r * 1.2) needle = true;
-	}
-	return needle && smooth > r * Math.PI * 2 * .6;
-}
-/**
-* つながった線の向きがなめらかに変わる形か（車の窓・屋根の丸み、設備の丸、柱の丸）。
-* 木の輪郭は、つなぎ目ごとに向きが大きく変わる（ぎざぎざ）。つなぎ目の 8 割以上が 25° 以内の折れなら、なめらかな形
-*/
-function isSmoothShape(segs) {
-	const ends = /* @__PURE__ */ new Map();
-	const key = (p) => `${Math.round(p.x / 3)},${Math.round(p.y / 3)}`;
-	for (const s of segs) {
-		const l = len$4(s);
-		if (l < 2) continue;
-		const u = {
-			x: (s.b.x - s.a.x) / l,
-			y: (s.b.y - s.a.y) / l
-		};
-		for (const [p, d] of [[s.a, u], [s.b, {
-			x: -u.x,
-			y: -u.y
-		}]]) {
-			const k = key(p);
-			const list = ends.get(k);
-			if (list) list.push({ u: d });
-			else ends.set(k, [{ u: d }]);
-		}
-	}
-	let joints = 0;
-	let soft = 0;
-	for (const l of ends.values()) {
-		if (l.length < 2) continue;
-		joints++;
-		if (l.some((p, i) => l.some((q, j) => j > i && p.u.x * q.u.x + p.u.y * q.u.y < -.906))) soft++;
-	}
-	return joints >= 20 && soft >= joints * .8;
-}
-/** 線が中心のまわりの全部の向きにあるか（戸の枠と扉・車の窓の丸みのような、片側に寄った形は木ではない） */
-function surrounds(segs) {
-	const pts = segs.flatMap((s) => [s.a, s.b]);
-	const xs = pts.map((p) => p.x);
-	const ys = pts.map((p) => p.y);
-	const c = {
-		x: (xs.reduce((a, v) => Math.min(a, v), Infinity) + xs.reduce((a, v) => Math.max(a, v), -Infinity)) / 2,
-		y: (ys.reduce((a, v) => Math.min(a, v), Infinity) + ys.reduce((a, v) => Math.max(a, v), -Infinity)) / 2
-	};
-	const a = around(segs.map((s) => Math.atan2(mid$3(s).y - c.y, mid$3(s).x - c.x)));
-	return a.filled >= .8 && a.gap <= Math.PI / 3;
-}
-/** 敷地の外（隣地・道路の先・図面の余白）に描かれた丸は、この家の庭木ではない。敷地の線から 1m までは採る */
-function treesOnSite(trees, outline, bounds = {}) {
-	if (globalThis.__NO_TREE_SYMBOLS || !outline.length) return trees;
-	const xs = outline.flat().map((p) => p.x);
-	const ys = outline.flat().map((p) => p.y);
-	const OUT = 1e3;
-	const l = (bounds.left ?? Math.min(...xs) - 7e3) - OUT;
-	const r = (bounds.right ?? Math.max(...xs) + 7e3) + OUT;
-	const t = (bounds.top ?? Math.min(...ys) - 7e3) - OUT;
-	const b = (bounds.bottom ?? Math.max(...ys) + 7e3) + OUT;
-	return trees.filter((p) => p.x >= l && p.x <= r && p.y >= t && p.y <= b);
-}
-//#endregion
 //#region src/core/planNotes.ts
 /** 読み取りが足した注記の言い回し（parser/ensureOpenings.ts・assemble.ts の文面） */
 var TOOL_NOTE = /違えば方眼|図面の注記|読めなかったので|として扱いました|壁で閉じていたので/;
@@ -48233,7 +48250,7 @@ function detectSymbols(segs) {
 				longLen: Math.round(longLen)
 			});
 			continue;
-		} else if (n >= 80 && within(L, 300, 2800) && S / L >= .7 && shortFrac > .7 && within(bump, .03, .5)) kind = !noChairPlant && longLen >= L * .4 && within(L, 400, 950) && bump < .25 ? "chair" : !oldTrees && !noChairPlant && (isSmoothShape(c.segs) || longLen >= L * .4 && !surrounds(c.segs)) ? null : "plant";
+		} else if (n >= 80 && within(L, 300, 2800) && S / L >= .7 && shortFrac > .7 && within(bump, .03, .5)) kind = !noChairPlant && longLen >= L * .4 && within(L, 400, 950) && bump < .25 ? "chair" : !oldTrees && !noChairPlant && isSmoothShape(c.segs) ? S / L >= .92 && L >= 760 && surrounds(c.segs) ? "round" : null : !oldTrees && !noChairPlant && longLen >= L * .4 && !surrounds(c.segs) ? null : "plant";
 		if (!kind) continue;
 		out.push({
 			kind,
@@ -48327,7 +48344,13 @@ function detectSymbols(segs) {
 		});
 	}
 	for (const ring of dottedRings(segs)) {
-		if (!oldTrees && !evenDots(ring, segs)) continue;
+		if (!oldTrees && !evenDots(ring, segs)) {
+			if (ring.w >= 760 && isSolidRing(ring, segs) && !out.some((s) => (s.kind === "round" || s.kind === "plant") && Math.hypot(s.x - ring.x, s.y - ring.y) < Math.max(s.w, ring.w) / 2)) out.push({
+				...ring,
+				kind: "round"
+			});
+			continue;
+		}
 		if (out.some((s) => s.kind === "plant" && Math.hypot(s.x - ring.x, s.y - ring.y) < Math.max(s.w, ring.w) / 2)) continue;
 		out.push(ring);
 	}
@@ -61998,7 +62021,12 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 	const segsU = plan.scan || plan.loose ? [] : uniqueSegs([...plan.segs, ...plan.siteSegs]);
 	const dashed = segsU.length ? dashedOutlines(segsU) : [];
 	const solidSymbols = segsU.length ? detectSymbols(segsU) : [];
-	const symbols = [...solidSymbols, ...dashedCarSymbols(dashed, solidSymbols)];
+	const symbols = [...solidSymbols.filter((s) => s.kind !== "round"), ...dashedCarSymbols(dashed, solidSymbols)];
+	/** なめらかな丸（直径 760 以上）。階段の吹抜に掛かるか、「ツリー」の注記が指していれば木 */
+	const rounds = solidSymbols.filter((s) => s.kind === "round").map((s) => ({
+		...s,
+		kind: "plant"
+	}));
 	if (globalThis.__DBG_PLANS) {
 		(globalThis.__DBG_SYMBOLS ??= []).push({
 			level,
@@ -66402,10 +66430,12 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 	const notes = plan.scan ? [] : detectNotes([...plan.texts, ...nearTexts], labelSize, rooms);
 	const inStair = (p) => stairs.some((st) => p.x > st.minX - 100 && p.x < st.maxX + 100 && p.y > st.minY - 100 && p.y < st.maxY + 100);
 	const treeInWell = (s) => s.kind === "plant" && Math.max(s.w, s.h) >= 760 && stairs.some((st) => st.kind === "uOpen" && s.x > st.minX - 100 && s.x < st.maxX + 100 && s.y > st.minY - 100 && s.y < st.maxY + 100);
-	const symbolsOut = symbols.filter((s) => s.kind === "car" || !inStair({
+	const noted = notedTrees(rounds, [...plan.texts, ...plan.siteTexts], segsU);
+	const roundTrees = rounds.filter((s) => treeInWell(s) || noted.includes(s));
+	const symbolsOut = [...symbols.filter((s) => s.kind === "car" || !inStair({
 		x: s.x,
 		y: s.y
-	}) || treeInWell(s));
+	}) || treeInWell(s)), ...roundTrees];
 	const earlyTatami = reconcileBeforeFurniture(rooms, outWalls, openings, level);
 	joinRoomPieces(new Set((earlyTatami?.renamed ?? []).map((q) => q.roomId)));
 	const sym = plan.scan || plan.loose ? {

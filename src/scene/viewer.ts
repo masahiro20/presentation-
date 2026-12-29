@@ -3078,6 +3078,9 @@ export class Viewer {
 
   /** 止まった絵を描く直前の用意（空をカメラに合わせる・影・映り込み） */
   private prepareFrame(force = false) {
+    // 材料は、遅れて届く素材や仕上げの変更で作り直される。そのたびにガラスの色・外壁の影の面が初期値に戻り、カメラを動かすまで
+    // 合わせ直していなかった（撮った 1 枚目の窓だけが、昼の外観なのに白く抜ける）。描く直前に必ず合わせる（同じ値なら何もしない）
+    this.applyLightBalance();
     if (this.skyDome) this.skyDome.position.copy(this.camera.position);
     if (this.photoSky) {
       this.photoSky.dome.position.copy(this.camera.position);

@@ -198,6 +198,15 @@ describe('張り分けを 3D の外壁に付ける', () => {
     expect(areaOf(mb, 'ext.wall')).toBeCloseTo(8 * 3.3, 3);
   });
 
+  it('張り出しの下で奥の壁の上端だけに掛かった細い帯は塗らない', () => {
+    const mb = new MeshBuilder();
+    // 張り出した 2 階の壁（手前・下の端 3.6m）と、その下の奥の 1 階の壁
+    mb.quad('ext.wall', V(0, 3.6, 6), V(8, 3.6, 6), V(8, 6, 6), V(0, 6, 6));
+    mb.quad('ext.wall', V(0, 0, 5), V(8, 0, 5), V(8, 3.8, 5), V(0, 3.8, 5));
+    const z = zone({ s0: 0, s1: 8000, z0: 3000, pattern: 'courses', kind: 'metal' });
+    expect(paintFacade(mb, model([z]))).toBeCloseTo(8 * 2.4, 3);
+  });
+
   it('人が「通常」と決めた壁は、図面の範囲でも替えない', () => {
     const mb = walls();
     const fs = floors();

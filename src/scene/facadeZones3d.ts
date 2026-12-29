@@ -111,12 +111,19 @@ export function paintFacade(mb: MeshBuilder, model: BuildingModel, key = 'ext.wa
       return t > -0.1 && t < L + 0.1 && d < w.thickness * MM * 0.5 + 0.06;
     });
   const mid = (q: Poly) => q.reduce((s, v) => s.add(v.p), new THREE.Vector3()).multiplyScalar(1 / q.length);
+  // 張り出しを支える細い柱の面（幅 0.3m 未満で、範囲の下へ 1m より長く続く）は、範囲に頭が掛かっても塗らない
+  const post = (y0: number, r: THREE.Vector3) => (q: Poly) => {
+    const s = q.map((v) => v.p.dot(r));
+    const y = q.map((v) => v.p.y);
+    return Math.max(...s) - Math.min(...s) < 0.3 && y0 - Math.min(...y) > 1 && Math.max(...y) - y0 < 1.2;
+  };
   const painted = new Map<string, Poly[]>();
   let area = 0;
   for (const z of model.facade.zones) {
     const n = dir(z.n);
     const r = dir(z.r);
     const box = { s0: z.s0 * MM, s1: z.s1 * MM, y0: z.z0 * MM, y1: z.z1 * MM };
+    const isPost = post(box.y0, r);
     const facing = polys.filter((q) => q[0].n.dot(n) > 0.98 && q.some((v) => v.p.dot(r) > box.s0) && q.some((v) => v.p.dot(r) < box.s1) && q.some((v) => v.p.y > box.y0) && q.some((v) => v.p.y < box.y1));
     if (!facing.length) continue;
     // 面の奥行ごとに分け、範囲の升のうち自分がいちばん外にある割合を数える（奥の壁・中庭の壁は塗らない）
@@ -163,12 +170,18 @@ export function paintFacade(mb: MeshBuilder, model: BuildingModel, key = 'ext.wa
     for (const [d, qs] of planes) {
       const cells = seen.get(d)!;
       if (!cells.length || cells.filter((c) => front.get(c) === d).length < cells.length * 0.5) continue;
+      // 張り出しの下で奥の壁の上の方だけに掛かった細い帯（立面図では張り出しの裾に隠れている。3D の裾が図面より高いと見えてしまう）
+      const cols = new Map<number, number[]>();
+      for (const c of cells) if (front.get(c) === d) { const [i, j] = c.split(',').map(Number); cols.set(i, [...(cols.get(i) ?? []), j]); }
+      const strip = [...cols].filter(([i, js]) => js.length * dy < 1.2 && (front.get(`${i},${Math.max(...js) + 1}`) ?? -Infinity) > d + 0.04);
+      if (strip.length > cols.size * 0.5) continue;
       const inS = polys.filter((q) => q[0].n.dot(n) > 0.98 && Math.abs(q[0].p.dot(n) - d) < 0.04 && Math.max(...q.map((v) => v.p.dot(r))) > box.s0 + 0.05 && Math.min(...q.map((v) => v.p.dot(r))) < box.s1 - 0.05);
       const [bot, crown] = [Math.min(...inS.flatMap((q) => q.map((v) => v.p.y))), Math.max(...inS.flatMap((q) => q.map((v) => v.p.y)))];
       // 上の階の範囲の裾が、手前の下の階の壁の天端に少し掛かっただけ（高さの推定の差）
       if (crown - box.y0 < 0.45 && top - box.y0 > 1.2) continue;
       const y0 = z.pattern === 'courses' && box.y0 - bot > 0 && box.y0 - bot < 1.2 ? bot : box.y0;
       for (const q of inS) {
+        if (isPost(q)) continue;
         ok.add(q);
         low.set(q, y0);
       }

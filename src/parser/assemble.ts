@@ -131,7 +131,7 @@ import { findStairCores } from './stairCore';
 import { readMidFloors } from './midFloors';
 import { readEaveRoofs, type EaveReading } from './eaveLines';
 import { attachDrawnExterior } from './exteriorSteps';
-import { checkedWalls } from './wallEvidence';
+import { checkedWalls, dropOpeningsOnStuds } from './wallEvidence';
 import { readingOn } from './readingSwitches';
 import { fitClearWidth, leafRuns, partitionRuns, runsInOpens } from './leafRuns';
 import { tagsBeforeArcs } from './openingTags';
@@ -2262,7 +2262,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   if ((globalThis as any).__DBG_PLANS) {
     ((globalThis as any).__DBG_SYMBOLS ??= []).push({ level, symbols });
     ((globalThis as any).__DBG_SEGSU ??= []).push({ level, segs: segsU });
-    ((globalThis as any).__DBG_WOPS ??= []).push({ level, walls: walls.map((w) => ({ a: w.a, b: w.b, d: w.d, weak: !!w.weak, ops: w.openings.map((op) => ({ a: wallPoint(w, op.t0), b: wallPoint(w, op.t1), kind: op.kind, conf: op.confidence, unmarked: unmarkedSet.has(op), marked: opMarked(w, op) })) })) });
+    ((globalThis as any).__DBG_WOPS ??= []).push({ level, marks: passMarks, walls: walls.map((w) => ({ a: w.a, b: w.b, d: w.d, weak: !!w.weak, ops: w.openings.map((op) => ({ a: wallPoint(w, op.t0), b: wallPoint(w, op.t1), kind: op.kind, conf: op.confidence, unmarked: unmarkedSet.has(op), marked: opMarked(w, op) })) })) });
   }
   // オーバースライダー（ガレージのドア）のレールを壁から外す（車庫の室名か車の記号が近くにある出入口だけ）
   if (!plan.scan && !plan.loose) {
@@ -4626,6 +4626,10 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   if (!plan.scan && !plan.loose) {
     freeSwingDoors(outWalls, openings, plan.arcs);
     panelRunSliding(outWalls, openings, plan.segs);
+  }
+  if (readingOn('wallEvidence') && !plan.scan && !plan.loose) {
+    const n = dropOpeningsOnStuds(outWalls, openings, plan.segs);
+    if (n) warnings.push(`${level}階: 柱・間柱の印が中にある ${n} か所は、窓・戸ではなく壁にしました`);
   }
   if (readingOn('slidingPartition') && !plan.scan && !plan.loose && runsInOpens(outWalls, openings, leafRuns(plan.segs, passMarks))) warnings.push(`${level}階: 開口と読んでいた境に、引戸の板が描かれている所を引戸にしました（要確認）`);
   if (readingOn('slidingClearWidth') && !plan.scan && !plan.loose) {

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Vec2 } from '../src/core/types';
 import type { PageVectors, RawFill, RawSegment, RawText } from '../src/parser/pdfExtract';
+import { wallsCross } from '../src/parser/assemble';
 import { cellBorderPage } from '../src/parser/cellBorders';
 import { dashedChevrons } from '../src/parser/dashedFolds';
 import { dashedSwings } from '../src/parser/dashedSwings';
@@ -391,5 +392,16 @@ describe('部屋の境いっぱいの引戸', () => {
     const op = { g: 0, o: 30, d: 120, t0: 60, t1: 1760, kind: 'open', confidence: 0.7 } as DetectedOpening;
     expect(slideFronts(pair, [...sides, wall(v(0, 30), v(1820, 30), [op])])).toEqual([]);
     expect(op.kind).toBe('window');
+  });
+});
+
+describe('途中どうしで交わる壁', () => {
+  const w = (ax: number, ay: number, bx: number, by: number) => ({ a: v(ax, ay), b: v(bx, by) });
+  it('十字に交わる袖壁はつながっている。届かない壁・平行な壁は違う', () => {
+    expect(wallsCross(w(0, 0, 4000, 0), w(1000, -700, 1000, 700))).toBe(true);
+    expect(wallsCross(w(0, 0, 4000, 0), w(1000, 100, 1000, 700))).toBe(false);
+    expect(wallsCross(w(0, 0, 4000, 0), w(0, 100, 4000, 100))).toBe(false);
+    off('__NO_CROSS_UNITE');
+    expect(wallsCross(w(0, 0, 4000, 0), w(1000, -700, 1000, 700))).toBe(false);
   });
 });

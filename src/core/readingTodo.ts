@@ -55,7 +55,13 @@ export interface ReadingTodoResult {
   settled: { title: string; keys: string[] }[];
   /** 設計の注意（読み取りの直しではない） */
   design: WoodIssue[];
+  /** 寸法・使い勝手の注意（通路や戸の幅・天井の低さなど）。読み取りの根拠の旗（Floor.weakSpots）を使う読み方のときだけ、todos から分ける */
+  sizes: Todo[];
 }
+
+/** 読み取りの疑いではなく、寸法・使い勝手の注意か */
+const SIZE_KINDS = new Set(['door-narrow', 'door-hits-wall', 'stair-width', 'stair-landing', 'ceiling-low']);
+const isSizeNote = (t: Todo) => t.sev === 'check' && !t.also.length && (t.build ? SIZE_KINDS.has(t.build.kind) : /^narrow-/.test(t.score?.issue?.id ?? ''));
 
 export function readingTodo(model: BuildingModel, opts: { wood?: WoodIssue[]; build?: BuildIssue[] } = {}): ReadingTodoResult {
   const wood = opts.wood ?? woodCheck(model);
@@ -105,7 +111,9 @@ export function readingTodo(model: BuildingModel, opts: { wood?: WoodIssue[]; bu
     ...Object.keys(model.confirmed ?? {}).filter((k) => k.startsWith('height:')).map((k) => ({ title: `「${k.split(':').slice(3).join(':')}」`, keys: [k] })),
   ];
   const settledIds = new Set(score.settled.map((f) => f.issue?.id));
-  return { score, todos: list.map(({ topic: _t, ...t }) => t), settled, design: wood.filter((i) => !used.has(i.id) && !settledIds.has(i.id)) };
+  const all: Todo[] = list.map(({ topic: _t, ...t }) => t);
+  const split = model.floors.some((f) => f.weakSpots);
+  return { score, todos: split ? all.filter((t) => !isSizeNote(t)) : all, sizes: split ? all.filter(isSizeNote) : [], settled, design: wood.filter((i) => !used.has(i.id) && !settledIds.has(i.id)) };
 }
 
 /** 一覧の見出し（1 行）。残りが 0 のときだけ「良好」と言う */

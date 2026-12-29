@@ -26,6 +26,12 @@ export function distTo(p: Vec2, a: Vec2, b: Vec2): number {
   return len(sub(p, { x: a.x + d.x * t, y: a.y + d.y * t }));
 }
 
+/** 線分 p–q が、線分 a–b を横切るか */
+function crosses(p: Vec2, q: Vec2, a: Vec2, b: Vec2): boolean {
+  const s = (o: Vec2, u: Vec2, v: Vec2) => (u.x - o.x) * (v.y - o.y) - (u.y - o.y) * (v.x - o.x);
+  return s(p, q, a) * s(p, q, b) < 0 && s(a, b, p) * s(a, b, q) < 0;
+}
+
 export function thinPairs(segs: readonly Seg[], walls: readonly EvidenceWall[], texts: readonly { str: string; x: number; y: number }[]): ThinWall[] {
   const usual = usualThickness([...walls]);
   if (!usual.length) return [];
@@ -76,7 +82,7 @@ export function thinPairs(segs: readonly Seg[], walls: readonly EvidenceWall[], 
   // 室内の細い 2 本線は、造作・框・家具のこともある。間仕切りと言えるのは、吹抜の縁（落ちないための壁か手すりが要る）か、種類の文字がある所
   const voids = texts.filter((t) => /吹き?抜/.test(t.str.normalize('NFKC')) && t.str.length <= 8);
   const word = (t: { str: string }) => /薄壁|腰壁|手摺|手すり|ガラス|硝子/.test(t.str.normalize('NFKC')) && t.str.length <= 14;
-  const linked = new Set(live.filter((c) => voids.some((v) => distTo(v, c.a, c.b) < 2800) || texts.some((t) => word(t) && distTo(t, c.a, c.b) < 500)));
+  const linked = new Set(live.filter((c) => voids.some((v) => distTo(v, c.a, c.b) < 2800 && [0.25, 0.5, 0.75].some((f) => !walls.some((w) => crosses(v, { x: c.a.x + (c.b.x - c.a.x) * f, y: c.a.y + (c.b.y - c.a.y) * f }, w.a, w.b)))) || texts.some((t) => word(t) && distTo(t, c.a, c.b) < 500)));
   live = live.filter((c) => linked.has(c));
   return live.map((c) => {
     const near = texts.find((t) => /薄壁|腰壁|手摺|手すり|ガラス|硝子/.test(t.str.normalize('NFKC')) && t.str.length <= 14 && distTo(t, c.a, c.b) < 900);

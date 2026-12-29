@@ -1849,6 +1849,9 @@ function checkCard(model: BuildingModel, openEditor: () => void, focusNorth: () 
     });
   }
 
+  // 通路や戸の幅などの注意。読み取りの疑いとは分けて、設計の注意に並べる
+  for (const t of todo.sizes) designRows.push({ ok: null, label: '寸法', detail: `${t.title} — ${t.detail}${leftNote((t.build?.id ?? t.score?.issue?.id)!)}`, action: { label: '方眼で確認', fn: () => (t.level != null ? openLevel(t.level) : openEditor()) } });
+
   // 建築として成り立つか（建具と壁の位置・戸の可動範囲・階段の寸法と上下階の接続・階の高さ・壁の重なり）。形は直さず、根拠つきで示す
   const SEV: Record<BuildIssue['severity'], string> = { critical: '重大', confirm: '要確認', note: '参考' };
   // 自動で直した所（図面の読み込み・立面・パースの 3 つのタイミングをまとめて）: どのタイミングか・変更前→変更後・金額と面積・根拠を見せ、1 件ずつ取り消せる

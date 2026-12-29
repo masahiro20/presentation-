@@ -376,6 +376,14 @@ export interface Niche {
   text?: string;
 }
 
+/** 読み取りの根拠が弱い所（parser/weakSpots.ts）。画面の印（core/readingDoubt.ts）だけが使う */
+export interface WeakSpot {
+  rule: 'door-no-mark' | 'kind-clash' | 'window-no-tag' | 'bare-wall' | 'bare-border' | 'odd-fixture';
+  at: Vec2;
+  reason: string;
+  target?: { type: 'opening' | 'wall' | 'room'; id: string };
+}
+
 export interface Floor {
   level: number; // 1 = 1階
   /** 地盤面(GL)からの床高さ (mm) */
@@ -398,6 +406,8 @@ export interface Floor {
   exterior?: { cars: { x: number; y: number; rot: number }[]; trees: { x: number; y: number; r: number }[]; steps?: ExteriorStep[]; fences?: ExteriorFence[]; lattices?: ExteriorLattice[] };
   /** 図面に書かれた設計士のメモ（吹き出しの説明文） */
   notes?: { text: string; x: number; y: number; roomId?: string }[];
+  /** 読み取りの根拠が弱い所（読み方のスイッチ weakSpotMarks が入のときだけ） */
+  weakSpots?: WeakSpot[];
   /** 図面の高さの書き込み（CH・FL±・階高・段差など。parser/heightNotes.ts）。3D に入れたものと、図面だけでは決まらず確かめてもらうもの */
   heightNotes?: HeightNote[];
   /** 図面に破線と文字で描かれた天井の凹み（カーテンBOX・折上げ天井。parser/ceilingMarks.ts） */

@@ -136,6 +136,7 @@ import { readingOn } from './readingSwitches';
 import { extendOverPockets, fitClearWidth, leafRuns, partitionRuns, runsInOpens } from './leafRuns';
 import { asJoined, joinCueless, recutByLevel } from './floorCues';
 import { closeOpenRooms, growToWalls } from './openSideRoom';
+import { weakSpots } from './weakSpots';
 import { slantedDoors, thinPairs } from './thinPartition';
 import { tagsBeforeArcs } from './openingTags';
 
@@ -9625,6 +9626,12 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   readStairLines(floors, (f) => planOf.get(f));
   // 吹抜の縁の、壁の太さの 2 本線は腰壁（voidEdges.ts）
   readVoidEdges(floors, (f) => planOf.get(f));
+  // 根拠の弱い所を控える（weakSpots.ts。読みは変えない）
+  if (readingOn('weakSpotMarks'))
+    for (const f of floors) {
+      const plan = planOf.get(f);
+      if (plan && !plan.scan && !plan.loose) f.weakSpots = weakSpots(f, plan);
+    }
   // 原点を1階外壁芯の左上に揃える（地下のある家も 1 階。地下の図は 1 階より小さいことがある）
   const o1 = groundFloorOf({ floors })?.outline.flat() ?? [];
   const originShift = { x: 0, y: 0 };
@@ -9713,6 +9720,7 @@ export function translateFloor(f: Floor, dx: number, dy: number) {
   f.outline = f.outline.map((l) => l.map(tr));
   if (f.planItems) for (const it of f.planItems) { it.x = Math.round(it.x + dx); it.y = Math.round(it.y + dy); }
   if (f.notes) for (const n of f.notes) { n.x = Math.round(n.x + dx); n.y = Math.round(n.y + dy); }
+  for (const n of f.weakSpots ?? []) n.at = tr(n.at);
   for (const n of f.heightNotes ?? []) for (const q of [n, ...(n.rooms ?? [])]) { q.x = Math.round(q.x + dx); q.y = Math.round(q.y + dy); }
   if (f.posts) for (const q of f.posts) { q.x = Math.round((q.x + dx) * 10) / 10; q.y = Math.round((q.y + dy) * 10) / 10; }
   if (f.exterior) {

@@ -142,8 +142,8 @@ export function publicProject(p: ProjectFile): ProjectFile {
     rest.model = { ...rest.model, confirmed: Object.fromEntries(Object.entries(rest.model.confirmed).filter(([k]) => !k.startsWith(DOUBT_PREFIX))) };
   }
   // 図面のメモは、設計士が書いたものだけ渡す（読み取りが足した「戸が読めなかったので…」などは社内の作業用）
-  if (rest.model?.floors.some((f) => f.notes?.length)) {
-    rest.model = { ...rest.model, floors: rest.model.floors.map((f) => (f.notes ? { ...f, notes: designerNotes(f) } : f)) };
+  if (rest.model?.floors.some((f) => f.notes?.length || f.weakSpots)) {
+    rest.model = { ...rest.model, floors: rest.model.floors.map((f) => ({ ...f, weakSpots: undefined, ...(f.notes ? { notes: designerNotes(f) } : {}) })) };
   }
   return rest;
 }

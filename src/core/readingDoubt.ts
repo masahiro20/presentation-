@@ -8,7 +8,7 @@
  *  - ここは調べるだけで、モデルは変えない
  *  - 社内の画面だけで使う。お客様に見せる画面・資料・共有リンクからは読み込まない（tests/readingDoubt.test.ts で確かめている）
  */
-import type { BuildingModel, Floor, Opening, Room, Vec2 } from './types';
+import type { BuildingModel, Floor, Opening, Room, Vec2, WeakSpot } from './types';
 import { interiorPoint, pointInPolygon } from './geometry';
 import { DOUBT_PREFIX, floorMove, openingPlace, readFloor, readOpening, shifted, type AsRead } from './asRead';
 import { stairCheck } from './stairCheck';
@@ -30,14 +30,15 @@ export type DoubtRule =
   | 'huge-window'
   | 'weak-window'
   | 'huge-door'
-  | 'stair';
+  | 'stair'
+  | WeakSpot['rule'];
 
 export interface Doubt {
   /** 確認の記録（model.confirmed）のキー。場所で決まるので、作り直しで部屋や壁の id が変わっても同じ所を指す */
   key: string;
   rule: DoubtRule;
   level: number;
-  target: { type: 'room' | 'opening' | 'stair'; id: string };
+  target: { type: 'room' | 'opening' | 'stair' | 'wall'; id: string };
   /** 印を置く所 */
   at: Vec2;
   /** 囲む範囲 */
@@ -118,6 +119,7 @@ export function readingDoubts(model: BuildingModel): Doubt[] {
     const push = (rule: DoubtRule, target: Doubt['target'], at: Vec2, rect: Rect, name: string, reason: string, weight: number, value = '') => out.push({ key: doubtKey(f.level, rule, at, value), rule, level: f.level, target, at, rect, name: `${floorWord(f.level)} ${name}`, reason, weight });
     roomDoubts(f, read, push);
     openingDoubts(f, read, push);
+    weakSpotDoubts(f, read, push);
   }
   stairDoubts(model, out);
   const open = out.filter((d) => !isConfirmed(model, d));
@@ -130,6 +132,33 @@ export function readingDoubts(model: BuildingModel): Doubt[] {
   });
 }
 
+/** 読み取りの時に控えた、根拠の弱い所（parser/weakSpots.ts。スイッチが切なら空）。直された・無くなった窓や戸のものは出さない */
+function weakSpotDoubts(f: Floor, read: AsRead | undefined, push: Push) {
+  for (const s of f.weakSpots ?? []) {
+    const near = (p: Vec2) => Math.hypot(p.x - s.at.x, p.y - s.at.y);
+    let target: Doubt['target'];
+    let name = f.rooms.find((r) => pointInPolygon(s.at, r.polygon))?.name ?? '';
+    if (s.target?.type === 'opening') {
+      const o = f.openings.map((q) => ({ q, p: openingPlace(f, q) })).filter((x) => x.p && near(x.p.c) < 300).sort((a, b) => near(a.p!.c) - near(b.p!.c))[0];
+      if (!o || openingRead(read, f, o.q).touched) continue;
+      target = { type: 'opening', id: o.q.id };
+      name = OPENING_WORD[o.q.kind];
+    } else if (s.target?.type === 'wall') {
+      if (!f.walls.some((w) => w.id === s.target!.id)) continue;
+      target = { type: 'wall', id: s.target.id };
+      name = '壁';
+    } else {
+      const r = f.rooms.find((q) => q.id === s.target?.id) ?? f.rooms.find((q) => pointInPolygon(s.at, q.polygon));
+      if (!r) continue;
+      // 境・設備の印は部屋そのものの印とは別の話なので、理由を付けて分ける
+      target = { type: 'room', id: `${r.id}#${s.rule}${s.rule === 'bare-border' ? `:${Math.round(s.at.x)},${Math.round(s.at.y)}` : ''}` };
+      name = r.name;
+    }
+    const R = 300;
+    push(s.rule, target, s.at, { minX: s.at.x - R, minY: s.at.y - R, maxX: s.at.x + R, maxY: s.at.y + R }, name, s.reason, s.rule === 'bare-border' ? 45 : 60);
+  }
+}
+
 type Push = (rule: DoubtRule, target: Doubt['target'], at: Vec2, rect: Rect, name: string, reason: string, weight: number, value?: string) => void;
 
 function roomDoubts(f: Floor, read: AsRead | undefined, push: Push) {
@@ -139,8 +168,10 @@ function roomDoubts(f: Floor, read: AsRead | undefined, push: Push) {
     const at = pointInPolygon(r.labelPos, r.polygon) ? r.labelPos : interiorPoint(r.polygon);
     const add = (rule: DoubtRule, reason: string, weight: number, value = '') => push(rule, { type: 'room', id: r.id }, at, b, r.name, reason, weight, value);
     const t = r.area / 1.62;
+    // 書いてある帖数が、中で仕切った隣の部屋の分まで含んでいる（根拠の弱い所を控える読み方のときだけ見る）
+    const whole = !!f.weakSpots && !!r.labeledTatami && f.rooms.some((q) => q !== r && Math.abs((r.area + q.area) / 1.62 - r.labeledTatami!) < r.labeledTatami! * 0.03 && q.polygon.some((p) => r.polygon.some((k) => Math.hypot(p.x - k.x, p.y - k.y) < 100)));
     // 図面の帖数と大きく違う（1 割 5 分以上。小さな差は一覧の「帖数」で見る）
-    if (r.labeledTatami && Math.abs(t - r.labeledTatami) > Math.max(0.8, r.labeledTatami * 0.15)) add('tatami', `図面の帖数 ${jo(r.labeledTatami)} に対して、読みは ${jo(t)} です`, 90 + Math.min(9, Math.abs(t - r.labeledTatami)), jo(t));
+    if (!whole && r.labeledTatami && Math.abs(t - r.labeledTatami) > Math.max(0.8, r.labeledTatami * 0.15)) add('tatami', `図面の帖数 ${jo(r.labeledTatami)} に対して、読みは ${jo(t)} です`, 90 + Math.min(9, Math.abs(t - r.labeledTatami)), jo(t));
     const short = Math.min(b.maxX - b.minX, b.maxY - b.minY);
     // 人が入る部屋なのに、いちばん広い所でも半間に足りない（配管・ダクトの場所は狭いのが普通）
     if (short < 850 && !['closet', 'storage', 'void', 'balcony'].includes(r.type) && !/^(PS|DS|MB|EPS|SK)/i.test(r.name.normalize('NFKC').trim())) add('thin-room', `幅が ${(short / 1000).toFixed(2)} m しかありません。壁の位置がずれているかもしれません`, 80);

@@ -972,8 +972,9 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
   /** 直す道具へ: 窓・戸と部屋の名前はそれを選んだ状態に、壁・階段はその道具にする */
   const fixDoubt = (d: Doubt) => {
     const f = W().floor;
-    setTool(d.rule === 'door-in-room' ? 'wall' : d.target.type === 'stair' ? 'stairs' : 'select');
-    if (d.target.type === 'opening' && d.rule !== 'door-in-room') sel = { kind: 'opening', id: d.target.id };
+    setTool(d.rule === 'door-in-room' || d.rule === 'bare-border' ? 'wall' : d.target.type === 'stair' ? 'stairs' : 'select');
+    if (d.target.type === 'wall') sel = { kind: 'wall', id: d.target.id };
+    else if (d.target.type === 'opening' && d.rule !== 'door-in-room') sel = { kind: 'opening', id: d.target.id };
     else if (d.target.type === 'stair') stairSel = f.stairs.some((x) => x.id === d.target.id) ? d.target.id : null;
     else if (d.rule === 'guess-name' || d.rule === 'no-name') {
       const poly = f.rooms.find((x) => x.id === d.target.id)?.polygon;

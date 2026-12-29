@@ -51,6 +51,7 @@ export function translateFloor(f: Floor, d: Vec2): void {
   translateXY(f.posts, d);
   translateXY(f.planItems, d);
   translateXY(f.notes, d);
+  for (const n of f.weakSpots ?? []) n.at = { x: n.at.x + d.x, y: n.at.y + d.y };
   translateXY(f.heightNotes, d);
   for (const n of f.heightNotes ?? []) translateXY(n.rooms, d);
   if (f.symbolCandidates)

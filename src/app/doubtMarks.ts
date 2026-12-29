@@ -47,7 +47,11 @@ export function fixWord(d: Doubt): string {
       return '名前を直す';
     case 'tatami':
     case 'thin-room':
+    case 'bare-wall':
+    case 'bare-border':
       return '壁を直す';
+    case 'odd-fixture':
+      return '部屋を見る';
     case 'door-in-room':
       return '壁を描く';
     case 'stair':
@@ -57,6 +61,7 @@ export function fixWord(d: Doubt): string {
     case 'outside-window':
     case 'huge-window':
     case 'weak-window':
+    case 'window-no-tag':
       return /窓$/.test(d.name) ? '窓を直す' : '戸を直す';
     default:
       return '戸を直す';

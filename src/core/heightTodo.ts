@@ -76,6 +76,12 @@ export function heightTodos(model: BuildingModel): HeightTodo[] {
           title: `${floorName(f.level)}${names ? ` ${names}` : ''}: 勾配天井の書き込みがあります（${h.text}）`,
           detail: '高い側・低い側の高さと斜めにする範囲が、平面図だけでは決まりません。3D の天井は平らなまま、見積の「勾配天井」の面積も 0 のままです。断面図・展開図で確かめてください',
         });
+      } else if (h.kind === 'nicheFilled') {
+        out.push({
+          ...base,
+          title: `${floorName(f.level)}: ニッチの書き込みがあります（${h.text}）`,
+          detail: '壁のくぼみで、向こうの部屋へ抜ける戸や開口ではないと読みました。くぼみと扉は 3D に作れないので、壁のままにしています。高さと扉は展開図で確かめてください',
+        });
       } else if (h.kind === 'niche') {
         const near = (g: Floor | undefined) => g?.niches?.find((c) => Math.hypot((c.a.x + c.b.x) / 2 - h.x, (c.a.y + c.b.y) / 2 - h.y) < 300);
         const c = near(f);

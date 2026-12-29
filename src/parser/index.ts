@@ -1,6 +1,7 @@
 /**
  * 平面図 PDF → 建物モデル
  */
+import { eavesFromPlanRoofs } from './houseStandard';
 import { desketchedPage } from './desketch';
 import { framedPage, type FrameMemo } from './framingWalls';
 import { alignByTiltedStairs } from './tiltedStairs';
@@ -725,6 +726,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   }
   // 1 階の平面図の破線の軒先（屋根付きテラス・ポーチ）
   if (res.eaveRoofs) warnings.push(applyEaveRoofs(roofHolder, res.eaveRoofs));
+  warnings.push(...eavesFromPlanRoofs(roofHolder));
   // 下がった軒より上に出る推定の高さの窓を、軒の下に納める（core/wallTop）
   const fitted = fitHeadsUnderEaves({ floors: res.floors, roofPatches: roofHolder.roofPatches }, resolveSpec(undefined, undefined));
   if (fitted) warnings.push(`立面図に見当たらない窓 ${fitted} か所は、標準の高さだと軒より上に出るため、上端を同じ面の窓か軒の下にそろえました（推定。方眼・3D で直せます）`);

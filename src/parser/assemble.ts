@@ -56,6 +56,7 @@ import { readPillowBeds } from './pillowBeds';
 import { readXBoxes } from './xBoxes';
 import { applySymbolLabels } from './symbolLabels';
 import { applyThinSpans, classifyThinWalls, restoreTrimmedIntoVoid, trimmedSpansInOneRoom } from './thinLines';
+import { defaultFloor1, defaultStorey, windowsByHouseStandard } from './houseStandard';
 import { OUTDOOR_TYPES, excludedFromFloorArea, isExteriorWorks, type BuildingModel, type Floor, type FurnitureKind, type Opening, type PlanSide, type Room, type RoomType, type Stair, type Vec2, type Wall, type WindowStyle, type GarageKind, floorOffsetByName, type VoidGuard, type FloorFinish, type FloorAlignCheck } from '../core/types';
 import { bboxGap, bboxOf, distPointSegment, pointInPolygon, polygonArea, polygonCentroid, type BBox } from '../core/geometry';
 import { effectiveStepCount, isCornerL, mouthSpan, stairFootprint, stairLayout } from '../core/stairs';
@@ -6503,7 +6504,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   const floorOut: Floor = {
     level,
     elevation: 0,
-    height: 2900,
+    height: defaultStorey(),
     ceilingHeight: plan.scan || plan.loose ? 2400 : floorCeilingOf(rooms, 2400),
     walls: outWalls,
     openings,
@@ -9140,7 +9141,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   const areaHint = (lv: number): number | undefined => (lv >= 1 ? areaTable[lv] : undefined);
   const floors: Floor[] = [];
   const thicknesses = new Set<number>();
-  let elev = 500;
+  let elev = defaultFloor1();
   const planOf = new Map<Floor, PlanData>();
   const marksDoors = sorted.some((p) => !p.scan && !p.loose && detectPassMarks(p.segs, p.arcs).length >= 4);
   const singleStorey = sorted.length === 1 && (areaTable[2] === 0 || pages.some((pg) => pg.texts.some((t) => /平屋/.test(t.str))));
@@ -9197,7 +9198,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
       }
     // 落ちた区画（敷地の枠など）の分だけ階番号が飛んでいたら詰める
     let lv = 1;
-    let e = 500;
+    let e = defaultFloor1();
     for (const f of floors) {
       f.level = lv++;
       f.elevation = e;
@@ -9618,6 +9619,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   }
   // 高さの根拠が無い窓を、家全体を見て決め直す（上の階の掃き出し・並んだ窓・縁側・採光）
   warnings.push(...settleWindowHeights(floors).notes);
+  warnings.push(...windowsByHouseStandard(floors));
   // R 壁: 重なり合う短い壁の集まりを、円の上の端と端がつながる弦に並べ直す（3D でなめらかな曲面になる）
   for (const f of floors) smoothArcWalls(f);
   // 階段の、図に段が描いてある範囲（切断線まで）。全長（3D・段数）とは別に持つ

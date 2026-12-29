@@ -13,7 +13,13 @@ export type ReadingSwitch =
   | 'slidingPartition'
   | 'boundaryByFloor'
   | 'openSideRoom'
-  | 'weakSpotMarks';
+  | 'weakSpotMarks'
+  // 3D の立ち上げ（平面図に書かれていない高さ・軒）: parser/houseStandard.ts
+  | 'houseHeights'
+  | 'slimHighWindow'
+  | 'windowBySymbol'
+  | 'eavesFromPlan'
+  | 'parkingNotEaves';
 
 export function readingOn(name: ReadingSwitch): boolean {
   return !!(globalThis as { __READ?: Partial<Record<ReadingSwitch, boolean>> }).__READ?.[name];

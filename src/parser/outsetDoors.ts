@@ -11,6 +11,7 @@
  */
 import type { AngleGroup, DetectedOpening, Seg, WallPiece } from './walls';
 import { dashTrains } from './walls';
+import { tickLeaves } from './tickLeaves';
 
 interface Ln {
   o: number;
@@ -79,6 +80,13 @@ export function findOutsetLeaves(groups: AngleGroup[], segs: readonly Seg[]): Ou
           break;
         }
       }
+    // 真ん中に目盛りの付いた 1 本線の板（tickLeaves.ts）。引き込み先の破線は、描かれていれば使う
+    for (const l of tickLeaves(segs, grp.u, grp.n)) {
+      if (out.some((q) => q.g === g && Math.abs(q.o - l.o) < 30 && Math.abs(q.t0 - l.t0) < 30)) continue;
+      const L = l.t1 - l.t0;
+      const run = dashed.find((d) => Math.abs(d.o - l.o) < 12 && Math.min(Math.abs(d.t1 - l.t0), Math.abs(d.t0 - l.t1)) <= 100 && d.t1 - d.t0 >= L * 0.5 && d.t1 - d.t0 <= L * 1.4);
+      out.push({ g, o: l.o, t0: l.t0, t1: l.t1, d0: run?.t0 ?? l.t0, d1: run?.t1 ?? l.t0 });
+    }
   });
   return out;
 }

@@ -15,6 +15,7 @@
  * 親子・両開きの片方の板だけが開口として読めていたとき（もう 1 枚の円弧まで広げる）だけ。
  */
 import type { DoorLeaf, Opening, Vec2, Wall } from '../core/types';
+import { dashedChevrons } from './dashedFolds';
 import type { Arc, Seg } from './walls';
 
 /** くの字: 頂点 apex と 2 本の足 f0・f1、足の長さ leg（= 板 1 枚の幅） */
@@ -36,7 +37,9 @@ export function detectChevrons(segs: Seg[]): Chevron[] {
   const JOIN = 12;
   const cand = segs.filter((s) => s.source === 'stroke' && !s.dashed).map((s) => ({ s, len: dist(s.a, s.b) }));
   const legs = cand.filter((c) => c.len >= 180 && c.len <= 700);
-  if (legs.length < 2) return [];
+  // 開けた形を破線で描く図面（dashedFolds.ts）
+  const dashed = dashedChevrons(segs);
+  if (legs.length < 2) return [...dashed];
   // 端点を 50mm の升目に入れて、近い端点どうしだけを比べる
   const CELL = 50;
   const key = (x: number, y: number) => `${Math.floor(x / CELL)},${Math.floor(y / CELL)}`;
@@ -66,7 +69,7 @@ export function detectChevrons(segs: Seg[]): Chevron[] {
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const q of allEnds.get(`${cx + dx},${cy + dy}`) ?? []) if (dist(p, q) <= JOIN) n++;
     return n;
   };
-  const out: Chevron[] = [];
+  const out: Chevron[] = [...dashed];
   const seen = new Set<string>();
   legs.forEach((c, i) => {
     for (const end of [0, 1] as const) {

@@ -133,7 +133,8 @@ import { readEaveRoofs, type EaveReading } from './eaveLines';
 import { attachDrawnExterior } from './exteriorSteps';
 import { checkedWalls, dropOpeningsOnStuds } from './wallEvidence';
 import { readingOn } from './readingSwitches';
-import { fitClearWidth, leafRuns, partitionRuns, runsInOpens } from './leafRuns';
+import { extendOverPockets, fitClearWidth, leafRuns, partitionRuns, runsInOpens } from './leafRuns';
+import { joinCueless, recutByLevel } from './floorCues';
 import { slantedDoors, thinPairs } from './thinPartition';
 import { tagsBeforeArcs } from './openingTags';
 
@@ -2247,7 +2248,9 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     });
   }
   // 壁が無く、引戸の板だけで仕切っている所（leafRuns.ts）
-  if (readingOn('slidingPartition') && !plan.scan && !plan.loose)
+  if (readingOn('slidingPartition') && !plan.scan && !plan.loose) {
+    const n = extendOverPockets(leafRuns(plan.segs, passMarks), walls, plan.segs);
+    if (n) warnings.push(`${level}階: 引戸の壁 ${n} か所を、戸袋の先の壁まで延ばしました（要確認）`);
     partitionRuns(leafRuns(plan.segs, passMarks), walls, plan.segs).forEach(({ a, b, t0: d0, t1: d1 }, i) => {
       const L = Math.hypot(b.x - a.x, b.y - a.y);
       const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
@@ -2258,6 +2261,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       walls.push({ a, b, u, n, d: 100, t0, t1: t0 + L, o, g, openings: [{ g, o, d: 100, t0: t0 + Math.max(30, d0), t1: t0 + Math.min(L - 30, d1), kind: 'window', confidence: 0.85 }], joinedA: true, joinedB: true });
       warnings.push(`${level}階: 壁が無く、引戸だけで仕切っている所（幅 ${Math.round(L).toLocaleString()}mm）を部屋の境として読みました（要確認）`);
     });
+  }
   /** 通り口の印がその区間を横切っているか */
   const opMarksAt = (a: Vec2, b: Vec2, t0: number, t1: number) => marksCrossing(passMarks, a, b, t0, t1) > 0;
   const wallPoint = (w: WWall, t: number): Vec2 => ({ x: w.u.x * t + w.n.x * w.o, y: w.u.y * t + w.n.y * w.o });
@@ -9587,6 +9591,13 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   roomsUnderStairs(floors);
   dropItemClashes(floors);
   for (const f of floors) joinSplitHalls(f.rooms, f.walls, f.openings, f.stairs);
+  // 壁も戸も無い境を、床の手がかりで引き直す（floorCues.ts）
+  if (readingOn('boundaryByFloor'))
+    for (const f of floors) {
+      const plan = planOf.get(f);
+      if (!plan || plan.scan || plan.loose) continue;
+      for (const t of [...joinCueless(f.rooms, f.walls, f.openings, plan.segs, plan.texts), ...recutByLevel(f.rooms, f.walls, f.openings, plan.segs, plan.texts)]) warnings.push(`${floorName(f.level)} ${t}`);
+    }
   treesInStairWells(floors);
   windowsBySashMarks(floors);
   windowsOverCounters(floors);

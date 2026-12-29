@@ -133,6 +133,50 @@ interface W {
   openings: DetectedOpening[];
 }
 
+/** 戸袋の薄い板: 並びの端から続く実線（400〜1,500mm）の先の端 */
+function pocketEnd(r: LeafRun, t: number, dir: 1 | -1, segs: readonly Seg[]): number | null {
+  let far: number | null = null;
+  for (const s of segs) {
+    if (s.source !== 'stroke' || s.dashed) continue;
+    const [ta, tb, oa, ob] = r.h ? [s.a.x, s.b.x, s.a.y, s.b.y] : [s.a.y, s.b.y, s.a.x, s.b.x];
+    if (Math.abs(oa - ob) > 2 || Math.abs(oa - r.o) > 110) continue;
+    const near = dir > 0 ? Math.min(ta, tb) : Math.max(ta, tb);
+    const end = dir > 0 ? Math.max(ta, tb) : Math.min(ta, tb);
+    const L = Math.abs(ta - tb);
+    if (Math.abs(near - t) > 120 || L < 400 || L > 1500) continue;
+    if (far == null || (end - far) * dir > 0) far = end;
+  }
+  return far;
+}
+
+/** 引戸の付いた壁が、戸袋の手前で止まっている所: 戸袋の先の、直交する壁まで延ばす。延ばした数を返す */
+export function extendOverPockets(runs: LeafRun[], walls: (W & { u: Vec2; n: Vec2; t0: number; t1: number; o: number })[], segs: readonly Seg[]): number {
+  let n = 0;
+  for (const r of runs) {
+    for (const w of walls) {
+      if ((Math.abs(w.u.x) > 0.99) !== r.h || Math.abs((r.h ? w.a.y : w.a.x) - r.o) > w.d / 2 + 60) continue;
+      const pos = (p: Vec2) => (r.h ? p.x : p.y);
+      const [lo, hi] = pos(w.a) <= pos(w.b) ? (['a', 'b'] as const) : (['b', 'a'] as const);
+      if (pos(w[lo]) > r.t0 + 200 || pos(w[hi]) < r.t1 - 200) continue;
+      for (const [key, dir, t] of [[lo, -1, r.t0], [hi, 1, r.t1]] as const) {
+        const e = pos(w[key]);
+        const cross = (q: number) => walls.find((k) => k !== w && Math.abs(k.u.x * w.u.x + k.u.y * w.u.y) < 0.05 && Math.abs((r.h ? k.a.x : k.a.y) - q) <= k.d / 2 + 60 && Math.min(r.h ? k.a.y : k.a.x, r.h ? k.b.y : k.b.x) <= r.o + 60 && Math.max(r.h ? k.a.y : k.a.x, r.h ? k.b.y : k.b.x) >= r.o - 60);
+        if (cross(e)) continue;
+        const far = pocketEnd(r, t, dir, segs);
+        const hit = far != null && (far - e) * dir > 300 ? cross(far) : undefined;
+        if (!hit) continue;
+        const q = r.h ? hit.a.x : hit.a.y;
+        w[key] = r.h ? { x: q, y: w[key].y } : { x: w[key].x, y: q };
+        const s = w[key].x * w.u.x + w[key].y * w.u.y;
+        if (key === 'a') w.t0 = s;
+        else w.t1 = s;
+        n++;
+      }
+    }
+  }
+  return n;
+}
+
 /** 壁が無く、引戸の板だけで仕切っている所。両端は、直交する壁か、直交する板の並びまで伸ばす */
 export function partitionRuns(runs: LeafRun[], walls: readonly W[], segs: readonly Seg[]): { a: Vec2; b: Vec2; t0: number; t1: number }[] {
   const ax = walls.map((w) => {
@@ -143,21 +187,7 @@ export function partitionRuns(runs: LeafRun[], walls: readonly W[], segs: readon
   const cross = [...ax, ...bare.map((r) => ({ h: r.h, d: 60, o: r.o, t0: r.t0, t1: r.t1 }))];
   const out: { a: Vec2; b: Vec2; t0: number; t1: number }[] = [];
   for (const r of bare) {
-    /** 戸袋の薄い板: 並びの端から続く実線（400〜1,500mm）の先の端 */
-    const pocket = (t: number, dir: 1 | -1): number | null => {
-      let far: number | null = null;
-      for (const s of segs) {
-        if (s.source !== 'stroke' || s.dashed) continue;
-        const [ta, tb, oa, ob] = r.h ? [s.a.x, s.b.x, s.a.y, s.b.y] : [s.a.y, s.b.y, s.a.x, s.b.x];
-        if (Math.abs(oa - ob) > 2 || Math.abs(oa - r.o) > 110) continue;
-        const near = dir > 0 ? Math.min(ta, tb) : Math.max(ta, tb);
-        const end = dir > 0 ? Math.max(ta, tb) : Math.min(ta, tb);
-        const L = Math.abs(ta - tb);
-        if (Math.abs(near - t) > 120 || L < 400 || L > 1500) continue;
-        if (far == null || (end - far) * dir > 0) far = end;
-      }
-      return far;
-    };
+    const pocket = (t: number, dir: 1 | -1) => pocketEnd(r, t, dir, segs);
     const reach = (t: number, dir: 1 | -1): number | null => touch(t, dir) ?? ((q) => (q == null ? null : touch(q, dir)))(pocket(t, dir));
     const touch = (t: number, dir: 1 | -1): number | null =>
       cross

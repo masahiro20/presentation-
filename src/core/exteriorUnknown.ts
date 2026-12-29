@@ -55,7 +55,8 @@ export function exteriorStepUnknowns(model: BuildingModel): UnknownItem[] {
   const ext = g?.exterior;
   const steps = ext?.steps ?? [];
   const fences = ext?.fences ?? [];
-  if (!g || (!steps.length && !fences.length)) return [];
+  const lattices = ext?.lattices ?? [];
+  if (!g || (!steps.length && !fences.length && !lattices.length)) return [];
   const value: string[] = [];
   const why: string[] = [];
   let confidence = 0.7;
@@ -94,10 +95,15 @@ export function exteriorStepUnknowns(model: BuildingModel): UnknownItem[] {
     value.push([w ? `塀 ${w} 枚（高さ 1.6m）` : '', p ? `門柱 ${p} 本（高さ 1.4m）` : ''].filter(Boolean).join('・'));
     why.push('塀・門柱の位置と長さは図面のとおり、高さは標準');
   }
+  for (const w of lattices) {
+    value.push(`縦格子 桟 ${w.count} 本（高さ ${((w.top ?? w.wall ?? 1800) / 1000).toFixed(1)}m）`);
+    why.push(`縦格子の位置・桟の幅・ピッチは平面図のとおり、高さは${w.top ? '立面図の線から' : w.wall ? '並びの壁に合わせた推定' : '標準'}`);
+    if (!w.top) confidence = Math.min(confidence, 0.5);
+  }
   return [
     {
       key: 'exteriorSteps',
-      label: '外の土間・段・塀の高さ',
+      label: lattices.length ? '外の土間・段・塀・格子の高さ' : '外の土間・段・塀の高さ',
       value: value.join('・'),
       basis: why.join('。'),
       confidence,

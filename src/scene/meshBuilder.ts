@@ -669,6 +669,21 @@ export class MeshBuilder {
     this.buckets.delete(key);
   }
 
+  /** その材料キーの形を取り出す（面を切り分けて、別の材料で戻す: facadeZones3d） */
+  take(key: string): Bucket {
+    const b = this.buckets.get(key) ?? { pos: [], nor: [], uv: [] };
+    this.buckets.delete(key);
+    return b;
+  }
+
+  /** 出来ている三角形をそのまま足す（切断面は掛け直さない） */
+  put(key: string, b: Bucket) {
+    const d = this.bucket(key);
+    for (const v of b.pos) d.pos.push(v);
+    for (const v of b.nor) d.nor.push(v);
+    for (const v of b.uv) d.uv.push(v);
+  }
+
   /** あるキーの形があるか */
   has(key: string): boolean {
     return (this.buckets.get(key)?.pos.length ?? 0) > 0;

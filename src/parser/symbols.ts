@@ -7,6 +7,7 @@
  *   洗面ボウル 0.7×0.4（D 形） / キッチンのシンク 0.5×0.6 ＋ コンロの輪（0.29×0.06 の弧） / 植栽（ぎざぎざの丸）
  * 認識した家具は自動配置より優先して、図面どおりの位置・向きに置く。
  */
+import { evenDots, isCompass, isSmoothShape, readTreeMarks, surrounds } from './treeSymbols';
 import { OUTDOOR_TYPES, type FurnitureItem, type FurnitureKind, type Room, type RoomType, type Vec2, type Wall } from '../core/types';
 import { distPointSegment, pointInPolygon } from '../core/geometry';
 import { noteKind } from '../core/planNotes';
@@ -327,6 +328,8 @@ export function detectSymbols(segs: Seg[]): PlanSymbol[] {
   const noDetailSofa = !!(globalThis as { __NO_DETAIL_SOFA?: boolean }).__NO_DETAIL_SOFA;
   /** 椅子の記号を植物と読む決まり（以前の動き）に戻す */
   const noChairPlant = !!(globalThis as { __NO_CHAIR_NOT_PLANT?: boolean }).__NO_CHAIR_NOT_PLANT;
+  /** 植栽の記号の読み方を以前の動きに戻す（parser/treeSymbols.ts） */
+  const oldTrees = !!(globalThis as { __NO_TREE_SYMBOLS?: boolean }).__NO_TREE_SYMBOLS;
   // 線 3 本のまとまりも拾う（×印の小さな正方形の部品は、辺の 1 本がハッチ扱いで抜けて 3 本になることがある）
   const clusters = assembleCars(clusterSegments(segs, 3400, 3));
   const out: PlanSymbol[] = [];
@@ -465,7 +468,7 @@ export function detectSymbols(segs: Seg[]): PlanSymbol[] {
     }
     // 植物: ぎざぎざの丸。端から端まで通るまっすぐな線（座面・背の縁）があるものは椅子（バルコニーのラウンジチェア 0.7×0.78m
     // が白い鉢の木になっていた）。植物の記号のいちばん長い線は外形の 3 割ほど（長い線があっても、ぎざぎざの大きいものは植物）
-    else if (n >= 80 && within(L, 300, 2800) && S / L >= 0.7 && shortFrac > 0.7 && within(bump, 0.03, 0.5)) kind = !noChairPlant && longLen >= L * 0.4 && within(L, 400, 950) && bump < 0.25 ? 'chair' : 'plant';
+    else if (n >= 80 && within(L, 300, 2800) && S / L >= 0.7 && shortFrac > 0.7 && within(bump, 0.03, 0.5)) kind = !noChairPlant && longLen >= L * 0.4 && within(L, 400, 950) && bump < 0.25 ? 'chair' : !oldTrees && !noChairPlant && (isSmoothShape(c.segs) || (longLen >= L * 0.4 && !surrounds(c.segs))) ? null : 'plant';
     if (!kind) continue;
     void longCount;
     out.push({ kind, ...base, bump: +bump.toFixed(3), shortFrac: +shortFrac.toFixed(2), longLen: Math.round(longLen) } as PlanSymbol);
@@ -524,8 +527,25 @@ export function detectSymbols(segs: Seg[]): PlanSymbol[] {
       out.push({ kind: 'xbox', x: (minX + maxX) / 2, y: (minY + maxY) / 2, w: gw, h: gh, n: group.reduce((a, g) => a + g.segs.length, 0) });
     }
   }
+  if (!oldTrees) {
+    // 植栽の記号は、線の並び方から読む（parser/treeSymbols.ts）。同じ木を「線のまとまり」でも読んでいたら、並び方の方を採る。
+    // まとまりで読んだ「植物」のうち、方位記号は捨てる
+    const marks = readTreeMarks(segs);
+    const dropped = new Set<(typeof marks)[number]>();
+    for (let i = out.length - 1; i >= 0; i--) {
+      const s = out[i];
+      if (s.kind !== 'plant') continue;
+      const r = Math.max(s.w, s.h) / 2;
+      const over = marks.filter((m) => Math.hypot(m.x - s.x, m.y - s.y) < Math.max(m.r, r));
+      // 枝葉を細かく描いた大きな木の一部が輪に見えただけなら、まとまりで読んだ大きさの方が合っている
+      if (over.length === 1 && r > over[0].r * 1.25 && s.n > over[0].n * 3) dropped.add(over[0]);
+      else if (over.length || isCompass(s, segs)) out.splice(i, 1);
+    }
+    for (const m of marks) if (!dropped.has(m)) out.push({ kind: 'plant', x: m.x, y: m.y, w: m.r * 2, h: m.r * 2, n: m.n, bump: 0.3, shortFrac: 1, longLen: 0 });
+  }
   // 点線の丸（植栽）。実線で読めた植栽と重なるものは除く
   for (const ring of dottedRings(segs)) {
+    if (!oldTrees && !evenDots(ring, segs)) continue;
     if (out.some((s) => s.kind === 'plant' && Math.hypot(s.x - ring.x, s.y - ring.y) < Math.max(s.w, ring.w) / 2)) continue;
     out.push(ring);
   }

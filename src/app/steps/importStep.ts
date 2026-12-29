@@ -11,6 +11,7 @@ import type { Step, StepCtx } from '../app';
 import { byFileName } from '../../parser/pageFrame';
 import { parsePdfInBrowser, extractPdfText, readElevationPdfInBrowser, readElevationSheetInBrowser, renderPdfPageJpeg } from '../../parser/browser';
 import { applyElevationWindows, floorShiftsFromElevation } from '../../parser/elevationWindows';
+import { heightsFromElevation, placeFacade } from '../../parser/elevationFinish';
 import { applyRoofHints, describeRoofHints, roofHintsFromElevation, placeViews } from '../../parser/elevationRoof';
 import { resolveSpec } from '../../styles/spec';
 import { fitHeadsUnderEaves } from '../../core/wallTop';
@@ -270,6 +271,14 @@ async function heightsFromElevationPdf(f: File): Promise<boolean> {
       if (nRoof) fitHeadsUnderEaves(model, resolveSpec(state.design.specId, state.design.specPatch));
       if (applyEntranceCanopies(model, readEntranceCanopies(model.floors, placeViews(model.floors, sheet.views, model.northAngleDeg), !!(sheet.heights ?? model.heights)?.storyHeights?.length)).length) done.push('玄関の庇');
       if (applyParapets(model.floors, readParapets(model.floors, placeViews(model.floors, sheet.views, model.northAngleDeg), model.roofPatches, !!(sheet.heights ?? model.heights)?.storyHeights?.length)).length) done.push('下屋のパラペット');
+      // 仕上げの張り分け・縦格子
+      const facade = placeFacade(model.floors, placeViews(model.floors, sheet.views, model.northAngleDeg), sheet.finishTable);
+      heightsFromElevation(model.floors, facade);
+      if (facade && (facade.zones.length || facade.lattices.length)) {
+        model.facade = facade;
+        if (facade.zones.length) done.push('外壁の張り分け');
+        if (facade.lattices.length) done.push('縦格子');
+      }
       if (shifts.length) setTimeout(() => askFloorShift(shifts), 300);
     }
     // 立面図から足した窓・高さは、人の直しに数えない

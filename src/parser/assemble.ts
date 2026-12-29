@@ -133,6 +133,7 @@ import { readEaveRoofs, type EaveReading } from './eaveLines';
 import { attachDrawnExterior } from './exteriorSteps';
 import { checkedWalls } from './wallEvidence';
 import { readingOn } from './readingSwitches';
+import { fitClearWidth, leafRuns, partitionRuns, runsInOpens } from './leafRuns';
 import { tagsBeforeArcs } from './openingTags';
 
 export interface MmText {
@@ -2224,6 +2225,18 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       const g = -(9500 + i);
       walls.push({ a, b, u, n, d: 100, t0, t1: t0 + L, o, g, openings: [{ g, o, d: 100, t0: t0 + 60, t1: t0 + L - 60, kind: 'window', confidence: 0.8 }], joinedA: true, joinedB: true });
       (globalThis as { __slideTrace?: string[] }).__slideTrace?.push(`L${level} 引戸だけの境 ${Math.round(L)}`);
+    });
+  // 壁が無く、引戸の板だけで仕切っている所（leafRuns.ts）
+  if (readingOn('slidingPartition') && !plan.scan && !plan.loose)
+    partitionRuns(leafRuns(plan.segs, passMarks), walls, plan.segs).forEach(({ a, b, t0: d0, t1: d1 }, i) => {
+      const L = Math.hypot(b.x - a.x, b.y - a.y);
+      const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+      const n = { x: -u.y, y: u.x };
+      const t0 = a.x * u.x + a.y * u.y;
+      const o = a.x * n.x + a.y * n.y;
+      const g = -(9600 + i);
+      walls.push({ a, b, u, n, d: 100, t0, t1: t0 + L, o, g, openings: [{ g, o, d: 100, t0: t0 + Math.max(30, d0), t1: t0 + Math.min(L - 30, d1), kind: 'window', confidence: 0.85 }], joinedA: true, joinedB: true });
+      warnings.push(`${level}階: 壁が無く、引戸だけで仕切っている所（幅 ${Math.round(L).toLocaleString()}mm）を部屋の境として読みました（要確認）`);
     });
   /** 通り口の印がその区間を横切っているか */
   const opMarksAt = (a: Vec2, b: Vec2, t0: number, t1: number) => marksCrossing(passMarks, a, b, t0, t1) > 0;
@@ -4613,6 +4626,11 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   if (!plan.scan && !plan.loose) {
     freeSwingDoors(outWalls, openings, plan.arcs);
     panelRunSliding(outWalls, openings, plan.segs);
+  }
+  if (readingOn('slidingPartition') && !plan.scan && !plan.loose && runsInOpens(outWalls, openings, leafRuns(plan.segs, passMarks))) warnings.push(`${level}階: 開口と読んでいた境に、引戸の板が描かれている所を引戸にしました（要確認）`);
+  if (readingOn('slidingClearWidth') && !plan.scan && !plan.loose) {
+    const n = fitClearWidth(outWalls, openings, plan.segs, passMarks);
+    if (n) warnings.push(`${level}階: 引戸 ${n} か所の幅を、戸袋を除いた通れる幅にしました`);
   }
   glazeBalconySlides({ level, rooms } as Floor, outWalls, openings);
   if (readingOn('openingTagFirst') && !plan.scan && !plan.loose) warnings.push(...tagsBeforeArcs({ walls: outWalls, openings, rooms }, [...plan.texts, ...plan.siteTexts]).map((n) => `${level}階: ${n}`));

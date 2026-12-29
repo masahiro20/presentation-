@@ -569,7 +569,7 @@ export function readStairLines(floors: Floor[], planOf: (f: Floor) => { segs: Li
       if (!s.goesUp || s.flights) continue;
       const mate = up.stairs.filter((u) => !u.goesUp && !u.flights && !u.fromMid && !u.toMid && !u.tilt && overlap(s, u) >= 0.5).sort((a, b) => overlap(s, b) - overlap(s, a))[0];
       const low = mate ? lowerStairFromUpper(mate) : undefined;
-      const fl = stairFlightsFromLines(s, rise, sheets, writtenSteps(s, marks));
+      const fl = stairFlightsFromLines(s, rise, sheets, writtenSteps(mate ? { ...s, minX: Math.min(s.minX, mate.minX), minY: Math.min(s.minY, mate.minY), maxX: Math.max(s.maxX, mate.maxX), maxY: Math.max(s.maxY, mate.maxY) } : s, marks));
       if (fl) s.flights = fl;
       if (fl && midWallReachesUp(s, sheets[1])) s.midWallUp = true;
       if (!mate || !low) continue;

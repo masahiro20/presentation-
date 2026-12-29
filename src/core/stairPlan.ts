@@ -20,6 +20,7 @@ import type { BuildingModel, Floor, Room, Stair, Wall } from './types';
 import { pointInPolygon, polygonArea } from './geometry';
 import { isMidStair, stairSpan } from './midLevels';
 import { isLinedStair, reversedFlights } from './stairFlights';
+import { drawnSteps, stopsShort } from './shortStair';
 import { STAIR_KIND_LABEL, effectiveStair, effectiveStepCount, isCornerL, lFlightWidth, stairFootprint, stairFrame, stairLayout, stairTreadDepth, wrapFlights } from './stairs';
 
 /** 住宅の階段の法規の下限・上限（建築基準法施行令 23 条 1 項ただし書。core/buildCheck.ts の LAW と同じ値） */
@@ -585,6 +586,20 @@ export function planStairs(model: BuildingModel): StairPlan {
           best = ov;
           mate = u;
         }
+      }
+      // 図の段だけでは上の階に届かず、上の階の図にも着く所が無い短い階段は、引き伸ばして立てない（core/shortStair.ts）
+      if (!mate && !L.flipped && stopsShort(L.s, rise, up, lows.some((o) => o !== L && downs.some((d) => overlap(o.s, d.s) >= 0.2)))) {
+        const n = drawnSteps(L.s);
+        notes.push({
+          level: lo.level,
+          stairId: L.s.id,
+          sourceLevel: lo.level,
+          code: 'not-built',
+          title: `${lo.level}階の短い階段: 3D には立てていません（図の段では${up.level}階に届きません）`,
+          reason: `${n ? `図の段は ${n} 段で、` : '線の間隔が段の奥行（180mm 以上）に足りず、'}${up.level}階の図の同じ位置にも階段がありません。小上がり・台へ上がる段か、床の線を段と読んだものと見ています。`,
+          advice: `${up.level}階へ昇る階段なら、方眼の「階段」で段数か範囲を直してください（直すと 3D に立ちます）。`,
+        });
+        continue;
       }
       // 相手は、降りる階段なら昇る向きに直してから比べる。昇る階段（中間の階・最上階の読み違い）は、範囲だけを使う
       const mateUp = mate ? (!mate.goesUp ? lowerStairFromUpper(mate) : ({ ...L.s, ...rectOf(mate), flights: undefined } as Stair)) : null;

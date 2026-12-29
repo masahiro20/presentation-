@@ -358,6 +358,21 @@ export interface CeilingRecess {
   text?: string;
 }
 
+/** 壁のくぼみ（ニッチ）。a–b = 部屋に開いた面の線、dir = 奥の向き（長さ 1）、depth = 奥行 (mm)。sill は床からの下端 */
+export interface Niche {
+  id: string;
+  a: Vec2;
+  b: Vec2;
+  dir: Vec2;
+  depth: number;
+  sill: number;
+  height: number;
+  /** 下端・高さが図面に無く、標準の高さで仮に置いた */
+  guess?: boolean;
+  /** 図面の文字 */
+  text?: string;
+}
+
 export interface Floor {
   level: number; // 1 = 1階
   /** 地盤面(GL)からの床高さ (mm) */
@@ -384,6 +399,8 @@ export interface Floor {
   heightNotes?: HeightNote[];
   /** 図面に破線と文字で描かれた天井の凹み（カーテンBOX・折上げ天井。parser/ceilingMarks.ts） */
   ceilingRecesses?: CeilingRecess[];
+  /** 図面に注記と線で描かれたニッチ（parser/nicheMarks.ts） */
+  niches?: Niche[];
   /**
    * 柱（修正画面で置いた柱）。その階の床から上の階の床（最上階は軒）まで立つ。
    * 2 階の張り出し（オーバーハング）の足元の柱は 1 階に置く。通し柱は 1 階に置き、2 階の上まで通る
@@ -474,8 +491,8 @@ export interface ExteriorFence {
 
 /** 図面の高さの書き込み 1 つ */
 export interface HeightNote {
-  /** ceiling = 部屋の天井高／lowCeiling = 天井が低い（高さか範囲が決まらない）／level = 床の高さ／step = 段差の印（UP・DN）／skip = スキップフロア／story = 階高／floor1 = 1 階の床／footing = 基礎を上げる／riser = 蹴上をそろえる／mid = 途中の高さの床があるようだが、段のつながりが読めない／storyFit = 階高が図面に無く、書いてある天井高が納まる高さに上げた */
-  kind: 'ceiling' | 'lowCeiling' | 'level' | 'step' | 'skip' | 'story' | 'storyFit' | 'floor1' | 'footing' | 'riser' | 'mid';
+  /** ceiling = 部屋の天井高／lowCeiling = 天井が低い（高さか範囲が決まらない）／level = 床の高さ／step = 段差の印（UP・DN）／skip = スキップフロア／story = 階高／floor1 = 1 階の床／footing = 基礎を上げる／riser = 蹴上をそろえる／mid = 途中の高さの床があるようだが、段のつながりが読めない／storyFit = 階高が図面に無く、書いてある天井高が納まる高さに上げた／slopeCeiling = 勾配天井（高い側・低い側の高さが決まらず平らなまま）／niche = 高さの書いていないニッチ */
+  kind: 'ceiling' | 'lowCeiling' | 'level' | 'step' | 'skip' | 'story' | 'storyFit' | 'floor1' | 'footing' | 'riser' | 'mid' | 'slopeCeiling' | 'niche';
   /** applied = 図面の書き込みどおりに 3D へ入れた／ask = 形は変えず、確かめてもらう */
   state: 'applied' | 'ask';
   /** 図面の文字 */

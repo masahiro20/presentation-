@@ -11,6 +11,7 @@
  */
 import { floorOffsetByName, OUTDOOR_TYPES, type Floor, type HeightNote, type Opening, type Room, type RoomType, type Stair, type Vec2, type Wall } from '../core/types';
 import { pointInPolygon } from '../core/geometry';
+import { chFromFl } from '../core/ceilingHeight';
 
 export interface NoteText {
   str: string;
@@ -162,6 +163,22 @@ export function readFloorHeightNotes(f: { rooms: Room[]; walls: Wall[]; openings
     // 部屋の外に書いてある: 線と矢印で範囲が分かれば候補に。範囲を決めるのは人（部屋ごとに書いた高さが優先）
     const target = roomsBeyondLine(t, rooms, segs).filter((q) => !explicit.has(q) && q.ceilingHeight == null);
     out.push({ kind: 'lowCeiling', state: 'ask', text, x: t.x, y: t.y, ...(value != null ? { value } : {}), ...(target.length ? { rooms: target.map(at) } : {}) });
+  }
+
+  // ---- 勾配天井 ----
+  // 「勾配天井」「CH 4000〜」: 高い側・低い側の高さと範囲がそろって読める図面は無いので、3D の天井は平らなまま、階ごとに 1 件の要確認に出す。
+  // 「上部勾配天井」（吹抜の下の階の注記）は、上の階の図の注記で数える。globalThis.__NO_SLOPE_ASK = true で出さない
+  if (!(globalThis as { __NO_SLOPE_ASK?: boolean }).__NO_SLOPE_ASK) {
+    const slope: { t: NoteText; text: string }[] = [];
+    for (const t of inner) {
+      const s = normNote(t.str).replace(/\s+/g, '');
+      if (!/^勾配天井|^天井勾配/.test(s) && !/^\(?(?:CH|天井高)[=:]?\d{4}[~〜～]/i.test(s)) continue;
+      if (slope.some((q) => Math.hypot(q.t.x - t.x, q.t.y - t.y) < 300)) continue;
+      // 同じ注記のすぐ脇に書いた高さ（「H2400〜3400」）
+      const h = texts.find((q) => q !== t && /^C?H[=:]?\d{4}[~〜～]\d{4}$/i.test(normNote(q.str).replace(/\s+/g, '')) && Math.hypot(q.x - t.x, q.y - t.y) < t.size * 6);
+      slope.push({ t, text: s.replace(/[()]/g, '') + (h ? ` ${normNote(h.str)}` : '') });
+    }
+    if (slope.length) out.push({ kind: 'slopeCeiling', state: 'ask', text: [...new Set(slope.map((q) => q.text))].join('・'), x: slope[0].t.x, y: slope[0].t.y, rooms: slope.map(({ t }) => ({ x: t.x, y: t.y, name: (rooms.find((r) => pointInPolygon(t, r.polygon)) ?? { name: '' }).name })) });
   }
 
   // ---- 床の高さ ----
@@ -323,8 +340,8 @@ export function fitGuessedStories(floors: Floor[], drawn: (level: number) => boo
     const was = f.height;
     f.height = need;
     const p = { x: high.labelPos.x, y: high.labelPos.y };
-    f.heightNotes = [...(f.heightNotes ?? []), { kind: 'storyFit', state: 'ask', house: true, text: `${high.name} CH ${high.ceilingHeight}`, ...p, value: need, was, rooms: [{ ...p, name: high.name }] }];
-    words.push(`${f.level}階の階高は図面に無いので推定です。標準の ${was.toLocaleString()} では「${high.name}」の天井高 ${high.ceilingHeight!.toLocaleString()} が納まらないため、${need.toLocaleString()} にしました（要確認）`);
+    f.heightNotes = [...(f.heightNotes ?? []), { kind: 'storyFit', state: 'ask', house: true, text: `${high.name} CH ${chFromFl(high, high.ceilingHeight!)}`, ...p, value: need, was, rooms: [{ ...p, name: high.name }] }];
+    words.push(`${f.level}階の階高は図面に無いので推定です。標準の ${was.toLocaleString()} では「${high.name}」の天井高 ${chFromFl(high, high.ceilingHeight!).toLocaleString()} が納まらないため、${need.toLocaleString()} にしました（要確認）`);
   });
   if (words.length) for (let i = 1; i < ups.length; i++) ups[i].elevation = ups[i - 1].elevation + ups[i - 1].height;
   return words;

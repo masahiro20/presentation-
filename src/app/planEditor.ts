@@ -23,6 +23,7 @@ import { rebuildFloorTracked, workSignature } from './rebuildTracked';
 import { readingDoubts, type Doubt } from '../core/readingDoubt';
 import { createDoubtMarks, type DoubtMarks } from './doubtMarks';
 import { pointInPolygon } from '../core/geometry';
+import { chFromFl, flFromCh } from '../core/ceilingHeight';
 import { furnitureGaps, openingGaps, mmText } from '../core/dims';
 import { loadSymbolDict, saveSymbolDict, learnSymbol, signatureOf } from '../parser/symbolDict';
 import { h, clear, toast, useSelect, modal } from './dom';
@@ -161,6 +162,11 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
   /** 天井高の範囲指定（ドラッグの矩形）と、当てる天井高 */
   let ceilDraw: { a: Vec2; b: Vec2 } | null = null;
   let ceilH = 3500;
+  /** 札の付いた部屋の床の高さ（天井高は、その部屋の床からの CH で見せる・入れる） */
+  const labelFloor = (l: RoomLabel) => {
+    const room = W().floor.rooms.find((r) => pointInPolygon(l, r.polygon));
+    return { type: l.type ?? room?.type ?? ('other' as const), name: l.name, floorOffset: l.floorOffset ?? room?.floorOffset };
+  };
   let stairDrag: { id: string; sx: number; sy: number; ox: number; oy: number; moved: boolean } | null = null;
   // 上下階: 階ごと動かす（ドラッグの開始点と、ここまで動かした量）・刻み・上の階も一緒に動かすか
   let alignDrag: { sx: number; sy: number; acc: Vec2; moved: boolean } | null = null;
@@ -1161,12 +1167,12 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     drawPosts(f);
     W().labels.forEach((l, i) => {
       const on = sel?.kind === 'label' && sel.index === i;
-      // 個別の天井高のある部屋: 床を薄く塗り、名前の下に CH を書く
+      // 個別の天井高のある部屋: 床を薄く塗り、名前の下に CH（図面と同じ、その部屋の床からの高さ）を書く
       if (l.ceilingHeight) {
         const room = f.rooms.find((r) => pointInPolygon({ x: l.x, y: l.y }, r.polygon));
         if (room) el('polygon', { points: room.polygon.map((p) => `${p.x},${p.y}`).join(' '), fill: '#d9a066', 'fill-opacity': 0.14, 'pointer-events': 'none' }, gLabels);
         const c = el('text', { x: l.x, y: l.y + fs * 1.05, 'font-size': fs * 0.72, 'text-anchor': 'middle', fill: '#8a5a2a', 'font-weight': 600, stroke: '#fff', 'stroke-width': fs * 0.2, 'paint-order': 'stroke', 'pointer-events': 'none' }, gLabels);
-        c.textContent = `CH${l.ceilingHeight}`;
+        c.textContent = `CH${chFromFl(labelFloor(l), l.ceilingHeight)}`;
       }
       const t = el('text', { x: l.x, y: l.y, 'font-size': fs, 'text-anchor': 'middle', fill: on ? '#d9822b' : '#22252a', 'font-weight': 600, class: 'pe-label', stroke: '#fff', 'stroke-width': fs * 0.2, 'paint-order': 'stroke' }, gLabels);
       t.textContent = l.name;
@@ -1593,8 +1599,8 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     if (tool === 'ceiling') {
       const n = W().labels.filter((l) => l.ceilingHeight).length;
       panel.append(
-        h('label', { class: 'field' }, h('span', { class: 'field-label' }, '囲んだ範囲の天井高 (mm)'), h('input', { type: 'number', step: 50, min: 2000, max: 6000, value: ceilH, onchange: (e: Event) => (ceilH = +(e.target as HTMLInputElement).value || 3500) })),
-        h('p', { class: 'hint' }, `この階の標準は ${f.ceilingHeight} mm。${n ? `${n} 室に個別の天井高があります（床が薄い橙・CH の表示）` : '個別の天井高はまだありません'}`),
+        h('label', { class: 'field' }, h('span', { class: 'field-label' }, '囲んだ部屋の天井高 CH（部屋の床から mm）'), h('input', { type: 'number', step: 50, min: 2000, max: 6000, value: ceilH, onchange: (e: Event) => (ceilH = +(e.target as HTMLInputElement).value || 3500) })),
+        h('p', { class: 'hint' }, `図面の CH と同じ、その部屋の床からの高さです。この階の標準は ${f.ceilingHeight} mm。${n ? `${n} 室に個別の天井高があります（床が薄い橙・CH の表示）` : '個別の天井高はまだありません'}`),
         ...(n
           ? [
               h(
@@ -2009,6 +2015,16 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
               h('span', { class: 'hint', style: 'margin:0' }, 'mm'),
             ),
           ),
+          ...(room && !OUTDOOR_TYPES.includes(room.type) && room.type !== 'void' && room.type !== 'stairs'
+            ? [
+                h(
+                  'label',
+                  { class: 'field' },
+                  h('span', { class: 'field-label' }, '天井高 CH（この部屋の床から mm）'),
+                  h('input', { type: 'number', step: 50, min: 1200, max: 6000, value: chFromFl(labelFloor(l), l.ceilingHeight ?? f.ceilingHeight), onchange: (e: Event) => { const v = Math.round(Number((e.target as HTMLInputElement).value)); pushUndo(); const fl = v >= 1200 ? flFromCh(labelFloor(l), v) : f.ceilingHeight; l.ceilingHeight = fl === f.ceilingHeight ? undefined : fl; markChanged(); rebuild(); draw(); } }),
+                ),
+              ]
+            : []),
           ...((room?.type === 'void' || l.type === 'void')
             ? [
                 h(
@@ -3173,8 +3189,8 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
         return;
       }
       pushUndo();
-      const allSame = hit.every((l) => l.ceilingHeight === ceilH);
-      for (const l of hit) l.ceilingHeight = allSame ? undefined : ceilH;
+      const allSame = hit.every((l) => l.ceilingHeight === flFromCh(labelFloor(l), ceilH));
+      for (const l of hit) l.ceilingHeight = allSame ? undefined : flFromCh(labelFloor(l), ceilH);
       markChanged();
       rebuild();
       draw();

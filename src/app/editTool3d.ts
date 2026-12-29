@@ -12,6 +12,7 @@ import { h, clear, toast } from './dom';
 import { state } from './state';
 import type { DimLine3D, Handle3D, Viewer } from '../scene/viewer';
 import { distPointSegment, pointInPolygon } from '../core/geometry';
+import { roomCh, setRoomCh } from '../core/ceilingHeight';
 import { mmText, openingGaps } from '../core/dims';
 import { OUTDOOR_TYPES, FLOOR_FINISH_LABEL, FLOOR_OFFSET_PRESETS, VOID_GUARDS, VOID_GUARD_LABEL, ROOF_KIND_LABEL, type BuildingModel, type Floor, type FloorFinish, type Opening, type RoofHigh, type RoofKind, type RoofPatch, type Canopy, type VoidGuard, type Wall } from '../core/types';
 import { SHUTTER_LAYOUTS, applyShutterLayout, autoShutterLayout, shutterLayoutOf } from '../core/shutter';
@@ -1167,8 +1168,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     }
     for (const { f, r } of rs) {
       if (r.type === 'void') continue;
-      if (ceilH === f.ceilingHeight) delete r.ceilingHeight;
-      else r.ceilingHeight = ceilH;
+      setRoomCh(f, r, ceilH);
     }
     toast(`${rs.length} 室の天井高を ${ceilH} mm にしました`, 'ok');
     commit();
@@ -1228,11 +1228,11 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     }
     if (mode === 'ceiling') {
       const rs = roomsSelected();
-      const custom = m ? m.floors.flatMap((f) => f.rooms.filter((r) => r.ceilingHeight).map((r) => `${floorName(f.level)} ${r.name} ${r.ceilingHeight}`)) : [];
+      const custom = m ? m.floors.flatMap((f) => f.rooms.filter((r) => r.ceilingHeight).map((r) => `${floorName(f.level)} ${r.name} CH${roomCh(f, r)}`)) : [];
       panel.append(
         h('p', { class: 'hint', style: 'margin:0 0 6px' }, '部屋の床をクリックして選びます（複数可。もう一度で外す）。選んだ部屋だけの天井高・床の仕上げ・床の段差（小上がり・ダウンリビング）になります。吹抜を選ぶと落下防止の種類を選べます。'),
-        h('div', { class: 'furn-sel' }, rs.length ? rs.map(({ f, r }) => h('div', null, `${floorName(f.level)} ${r.name || r.type}${r.ceilingHeight ? `（天井 ${r.ceilingHeight}）` : ''}${r.floorFinish ? `（床: ${FLOOR_FINISH_LABEL[r.floorFinish]}）` : ''}`)) : h('div', { class: 'hint' }, 'まだ選んでいません')),
-        h('label', { class: 'field' }, h('span', { class: 'field-label' }, '天井高 (mm)'), h('input', { type: 'number', step: 50, min: 2000, max: 6000, value: ceilH, onchange: (e: Event) => (ceilH = +(e.target as HTMLInputElement).value || 3500) })),
+        h('div', { class: 'furn-sel' }, rs.length ? rs.map(({ f, r }) => h('div', null, `${floorName(f.level)} ${r.name || r.type}${r.type === 'void' ? '' : `（CH${roomCh(f, r)}）`}${r.floorFinish ? `（床: ${FLOOR_FINISH_LABEL[r.floorFinish]}）` : ''}`)) : h('div', { class: 'hint' }, 'まだ選んでいません')),
+        h('label', { class: 'field' }, h('span', { class: 'field-label' }, '天井高 CH（部屋の床から mm）'), h('input', { type: 'number', step: 50, min: 2000, max: 6000, value: ceilH, onchange: (e: Event) => (ceilH = +(e.target as HTMLInputElement).value || 3500) })),
         h('div', { class: 'btn-row' }, h('button', { class: 'btn sm primary', onclick: applyCeiling }, '選んだ部屋に適用'), ...(rs.some(({ r }) => r.ceilingHeight) ? [h('button', { class: 'btn sm ghost', onclick: resetCeiling }, '階の天井高に戻す')] : [])),
       );
       if (rs.length) {

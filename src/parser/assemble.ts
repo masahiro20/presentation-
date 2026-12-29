@@ -131,6 +131,9 @@ import { findStairCores } from './stairCore';
 import { readMidFloors } from './midFloors';
 import { readEaveRoofs, type EaveReading } from './eaveLines';
 import { attachDrawnExterior } from './exteriorSteps';
+import { checkedWalls } from './wallEvidence';
+import { readingOn } from './readingSwitches';
+import { tagsBeforeArcs } from './openingTags';
 
 export interface MmText {
   str: string;
@@ -4612,6 +4615,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     panelRunSliding(outWalls, openings, plan.segs);
   }
   glazeBalconySlides({ level, rooms } as Floor, outWalls, openings);
+  if (readingOn('openingTagFirst') && !plan.scan && !plan.loose) warnings.push(...tagsBeforeArcs({ walls: outWalls, openings, rooms }, [...plan.texts, ...plan.siteTexts]).map((n) => `${level}階: ${n}`));
   // 窓の札（天井付・床付・FL+ と 5 桁の呼称）で、設計士が決めた窓の高さを入れる（parser/sashTags.ts）
   const sashTags = applySashTags({ level, walls: outWalls, openings, rooms }, [...plan.texts, ...plan.siteTexts], undefined, hasSwingArc(outWalls, plan.arcs));
   warnings.push(...sashTags.notes);
@@ -7060,6 +7064,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
     p.siteTexts = p.siteTexts.filter((t) => !inOther(t));
   }
   keepOwnSiteMarks(plans);
+  for (const p of plans) if (!p.loose) p.walls = checkedWalls(p.walls, p.segs, p.wallPolys, (globalThis as { __EVID?: unknown[] }).__EVID && ((w, e) => (globalThis as unknown as { __EVID: unknown[] }).__EVID.push({ page: p.pageIndex, level: p.floorHint, a: w.a, b: w.b, d: w.d, ops: w.openings.map((q) => [q.t0 - w.t0, q.t1 - w.t0, q.kind, q.confidence]), ...e })));
   // どの図にも入らなかった壁片を、近くの図に預ける（上の階を受ける袖壁・控え壁の候補。重ね位置が決まってから採る）
   for (const [pi, all] of pageWallsOf) for (const [pl, st] of collectStrayWalls(all, plans.filter((p) => p.pageIndex === pi))) pl.strayWalls = st;
   return plans;

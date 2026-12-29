@@ -123,6 +123,8 @@ export const WALL_TREE_OFFSET = 0.85;
 
 /** 図面に描かれた独立した塀の高さ (m)。御社の目隠し壁は 1.5〜1.8m・笠木なし */
 const DRAWN_FENCE_H = 1.6;
+/** 図面に桟が描かれた縦格子の、高さが立面図から読めないときの高さ (m)。御社の「木の縦格子」の塀と同じくらい */
+export const DRAWN_LATTICE_H = 1.8;
 
 /** 図面の記号から読んだ外構（ワールド座標 m）と、手で置いた物 */
 export interface PlanExterior {
@@ -131,6 +133,8 @@ export interface PlanExterior {
   items?: ExteriorItem[];
   /** 図面から読んだ、離れて立つ塀・門柱（m） */
   fences?: { a: { x: number; z: number }; b: { x: number; z: number }; t: number; kind: 'fence' | 'post' }[];
+  /** 平面図に桟が描かれた縦格子（m） */
+  lattices?: { a: { x: number; z: number }; b: { x: number; z: number }; n: number; slat: number; depth: number; top?: number }[];
 }
 
 /** 建物モデルから、外構に渡す「図面の記号の車・植栽」と「手で置いた物」をまとめる（3D と平面図で同じ） */
@@ -143,6 +147,7 @@ export function planExteriorOf(model: BuildingModel): PlanExterior | undefined {
     trees: (ex0?.trees ?? []).map((t) => ({ x: t.x / 1000, z: t.y / 1000, r: t.r / 1000 })),
     items,
     ...(ex0?.fences?.length ? { fences: ex0.fences.map((w) => ({ a: { x: w.a.x / 1000, z: w.a.y / 1000 }, b: { x: w.b.x / 1000, z: w.b.y / 1000 }, t: w.thickness / 1000, kind: w.kind })) } : {}),
+    ...(ex0?.lattices?.length ? { lattices: ex0.lattices.map((w) => ({ a: { x: w.a.x / 1000, z: w.a.y / 1000 }, b: { x: w.b.x / 1000, z: w.b.y / 1000 }, n: w.count, slat: w.slat / 1000, depth: w.depth / 1000, ...(w.top ?? w.wall ? { top: (w.top ?? w.wall!) / 1000 } : {}) })) } : {}),
   };
 }
 
@@ -774,6 +779,19 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
     const c = V(w.b.x, 0, w.b.z);
     const h = w.kind === 'post' ? 1.4 : DRAWN_FENCE_H;
     propAt(a, c, 0, h).box('ext.wall', a.clone().add(c).multiplyScalar(0.5), c.clone().sub(a).normalize(), a.distanceTo(c), h, w.t);
+    fences.push({ a, b: c, top: h });
+  }
+  // 平面図に桟が並んで描かれた縦格子（parser/exteriorLattice.ts）。桟の位置・幅・ピッチは図面のとおり、上下を細い横材でつなぐ
+  for (const w of planExt?.lattices ?? []) {
+    if (terrain) break;
+    const a = V(w.a.x, 0, w.a.z);
+    const c = V(w.b.x, 0, w.b.z);
+    const h = w.top ?? DRAWN_LATTICE_H;
+    const dir = c.clone().sub(a).normalize();
+    const pm = propAt(a, c, 0, h);
+    for (let i = 0; i < w.n; i++) pm.box('l.fenceWood', a.clone().lerp(c, i / (w.n - 1)).setY(0.06), dir, w.slat, h - 0.1, w.depth);
+    const mid = a.clone().add(c).multiplyScalar(0.5);
+    for (const y of [0.02, h - 0.04]) pm.box('l.fenceWood', mid.clone().setY(y), dir, a.distanceTo(c) + w.slat, 0.04, w.depth);
     fences.push({ a, b: c, top: h });
   }
   // フェンス・生垣（道路側以外の3辺）

@@ -9611,6 +9611,7 @@ export function translateFloor(f: Floor, dx: number, dy: number) {
     f.exterior.trees = f.exterior.trees.map((t) => ({ ...t, x: Math.round(t.x + dx), y: Math.round(t.y + dy) }));
     if (f.exterior.steps) f.exterior.steps = f.exterior.steps.map((s) => ({ ...s, polygon: s.polygon.map(tr) }));
     if (f.exterior.fences) f.exterior.fences = f.exterior.fences.map((w) => ({ ...w, a: tr(w.a), b: tr(w.b) }));
+    if (f.exterior.lattices) f.exterior.lattices = f.exterior.lattices.map((w) => ({ ...w, a: tr(w.a), b: tr(w.b) }));
   }
 }
 

@@ -19,6 +19,7 @@ import { buildBuilding, buildSectionFigures, buildSectionRoofBand, CUT_HEIGHT, M
 import { MeshBuilder, topClip, verticalClip } from './meshBuilder';
 import { cutGround } from './basementCut';
 import { buildRoofs, type RoofInfo } from './roof';
+import { buildFacadeLattices, exteriorForFacade, paintFacade } from './facadeZones3d';
 import { accentHintsOf, buildFurniture, setKitchenFinish, setFurnitureLighting, setFurnitureVocab, type LightPoint, type Footprint } from './furniture';
 import { contactShadows } from './contactShadow';
 import { placeModels } from './models';
@@ -70,7 +71,7 @@ function soffitWoodOf(design: DesignOptions): boolean {
 
 /** 最初の 3D を作るときの材料一式 */
 export function firstRegistry(design: DesignOptions): MaterialRegistry {
-  return new MaterialRegistry(exteriorFor(design), interiorFor(design), { night: design.timeOfDay === 'night', evening: design.timeOfDay === 'evening', clay: design.clay, townLook: design.townLook, soffitWood: soffitWoodOf(design) });
+  return new MaterialRegistry(exteriorFor(design), interiorFor(design), { night: design.timeOfDay === 'night', evening: design.timeOfDay === 'evening', clay: design.clay, townLook: design.townLook, soffitWood: soffitWoodOf(design), accentChosen: design.finishes?.accent });
 }
 
 function isDarkColor(hex: string): boolean {
@@ -540,7 +541,7 @@ export class Viewer {
     const outside = !this.cameraInside();
     this.tuneGlass(outside);
     const cast = skinShadowSide(outside);
-    for (const k of SKIN_KEYS) {
+    for (const k of [...SKIN_KEYS, ...this.registry.zoneKeys()]) {
       const m = this.registry.get(k);
       if (m.shadowSide === cast) continue;
       m.shadowSide = cast;
@@ -3101,7 +3102,7 @@ export class Viewer {
 
   setModel(model: BuildingModel) {
     this.probeDirty = true;
-    const ext = this.extStyle();
+    const ext = exteriorForFacade(this.extStyle(), model);
     for (const g of [this.groups.building, this.groups.roof, this.groups.furniture, this.groups.landscape, this.groups.lights, this.groups.cut]) clearGroup(g);
     this.cutBuilt = null;
     // 天井高の上書き（仕様の調整）
@@ -3115,6 +3116,9 @@ export class Viewer {
     this.furPlan = { potRoom: fur.potRoom, accentHints: accentHintsOf(fur.items) };
     const { mb, meta } = buildBuilding(model, { accentHints: this.furPlan.accentHints, exterior: ext, spec: resolveSpec(this.design.specId, this.design.specPatch), stairBuild: stairBuildOf(this.design), stairStringer: stairStringerOf(this.design), woodTrim: woodTrimOf(this.design) });
     const resolve = (k: string) => this.registry.get(k);
+    // 立面図の張り分け・縦格子
+    paintFacade(mb, model);
+    buildFacadeLattices(mb, model);
     this.groups.building.add(mb.build(resolve, { name: 'building' }));
     // 扉は独立した部品にして、ウォークスルーで開閉できるようにする
     this.doors = [];
@@ -3133,6 +3137,7 @@ export class Viewer {
     }
     this.setDoors(null);
     const roof = buildRoofs(model, ext, this.design.roofOverride, this.design.roofPitch);
+    paintFacade(roof.mb, model);
     this.groups.roof.add(roof.mb.build(resolve, { name: 'roof' }));
     this.edgeLines = [];
     this.rebuildEdges([this.groups.building, this.groups.roof]);
@@ -3365,6 +3370,7 @@ export class Viewer {
       clay: design.clay,
       townLook: this.realTown ? 'color' : design.townLook,
       soffitWood: soffitWoodOf(design),
+      accentChosen: design.finishes?.accent,
     });
     if (!this.state) return;
     const ext = exteriorFor(design);
@@ -4592,7 +4598,7 @@ export class Viewer {
       const key = [JSON.stringify(spec), this.design.exteriorId, this.design.interiorId, this.design.specId, JSON.stringify(this.design.specPatch ?? null), this.design.furniture, this.design.roofOverride ?? '', this.design.roofPitch ?? '', this.design.eaves ?? ''].join('|');
       if (!this.cutBuilt || this.cutBuilt.key !== key) {
         clearGroup(this.groups.cut);
-        const ext = this.extStyle();
+        const ext = exteriorForFacade(this.extStyle(), model);
         const resolve = (k: string) => this.registry.get(k);
         const cutY = f ? f.elevation * MM + CUT_HEIGHT : 0;
         const clip = sec ? verticalClip(sec.nx, sec.nz, sec.d) : topClip(cutY);
@@ -4606,10 +4612,12 @@ export class Viewer {
           cut: f ? { level: level!, height: CUT_HEIGHT } : undefined,
           clip: sec ? clip : undefined,
         });
+        paintFacade(mb, model);
         this.groups.cut.add(mb.build(resolve, { name: 'cut-building' }));
         // 切断面より低い屋根（下屋・ポーチ屋根）／断面では切った屋根を残す
         const cutRoof = buildRoofs(model, ext, this.design.roofOverride, this.design.roofPitch, clip);
         // 下の階の屋根（下屋）は 3D 間取り図でも残す（消すと、上の階より張り出した下の階の部屋が上から透けて見える）
+        paintFacade(cutRoof.mb, model);
         const cutRoofGroup = cutRoof.mb.build(resolve, { name: 'cut-roof' });
         this.groups.cut.add(cutRoofGroup);
         // 断面: 屋根の切り口に、壁・床と同じ白い帯（屋根の厚み）を張る

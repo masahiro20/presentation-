@@ -3,6 +3,7 @@
  */
 import { GROUND_MIX_KEYS, applyGroundMix, applyThinLineFade } from './groundMix';
 import * as THREE from 'three';
+import { facadeZoneSpec, ZONE_KEY } from './facadeZones3d';
 import { makeMaterial, nextLook, leafCardTexture, leafSprayTexture, type MatSpec } from '../styles/textures';
 import { dayLampsShown, TATAMI, type ExteriorStyle, type InteriorStyle } from '../styles/presets';
 import { FABRIC_COLORS } from '../core/types';
@@ -138,6 +139,8 @@ export interface RegistryOpts {
   townLook?: 'color';
   /** 軒の出が 600 以上で、軒天の仕上げを選んでいない: 軒天を、庇・ポーチの裏と同じ木の板にする */
   soffitWood?: boolean;
+  /** 画面で選んだアクセント外壁の商品 id（立面図の張り分けの範囲より優先: facadeZones3d.ts） */
+  accentChosen?: string;
 }
 
 /** タイル・モルタル・石の床か（木の床でない）。このテイストでは、テラス・庭のデッキを LDK の床と同じ素材で続ける */
@@ -183,7 +186,27 @@ export class MaterialRegistry {
   }
 
   get(key: string): THREE.Material {
-    return this.map.get(key) ?? this.map.get(key.split(':')[0]) ?? this.fallback;
+    const m = this.map.get(key);
+    if (m) return m;
+    if (key.startsWith(ZONE_KEY) && !this.opts.clay) return this.zone(key);
+    return this.map.get(key.split(':')[0]) ?? this.fallback;
+  }
+
+  /** 今ある、立面図の張り分けの材料のキー */
+  zoneKeys(): string[] {
+    return [...this.map.keys()].filter((k) => k.startsWith(ZONE_KEY));
+  }
+
+  /** 立面図の張り分けの材料（使う範囲があるときだけ作る） */
+  private zone(key: string): THREE.Material {
+    const e = this.ext;
+    const m = makeMaterial(facadeZoneSpec(key, e, this.opts.wallColor ? { ...e.wall, color: this.opts.wallColor } : e.wall, this.opts.accentChosen));
+    m.name = key;
+    patchRoomProbe(m, false);
+    // 影の受け方は、となりの外壁と同じにする
+    m.shadowSide = this.map.get('ext.wall')?.shadowSide ?? m.shadowSide;
+    this.map.set(key, m);
+    return m;
   }
 
   update(ext: ExteriorStyle, int: InteriorStyle, opts: RegistryOpts = {}) {
@@ -203,6 +226,7 @@ export class MaterialRegistry {
   }
 
   private rebuild() {
+    for (const k of [...this.map.keys()]) if (k.startsWith(ZONE_KEY)) this.map.delete(k);
     const e = this.ext;
     const i = this.int;
     const M = (s: MatSpec, side?: THREE.Side) => makeMaterial(s, { side });

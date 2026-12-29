@@ -14,6 +14,7 @@ import { isOpenSkyBalcony } from './balcony';
 import { basementFloors, floorName, groundFloorOf, settleBasement } from './basement';
 import { courtMarked } from './courtyard';
 import { exteriorStepUnknowns } from './exteriorUnknown';
+import { facadeUnknowns } from './facadeUnknown';
 import { buildCheck, type BuildIssue } from './buildCheck';
 import { okKey } from '../parser/readingScore';
 import { readingTodo } from './readingTodo';
@@ -188,6 +189,7 @@ export function unknownsOf(model: BuildingModel): UnknownItem[] {
       });
   }
   out.push(...exteriorStepUnknowns(model));
+  out.push(...facadeUnknowns(model));
   const upStairs = floors.flatMap((f) => f.stairs.filter((s) => s.goesUp));
   const noSteps = upStairs.filter((s) => !s.steps && !s.treadPitch);
   if (noSteps.length)

@@ -18,6 +18,7 @@ import { settleThinWalls, thinWallNotes } from './thinLines';
 import { applyHouseHeightNotes, fitGuessedStories, readHouseHeightNotes, storyFromStairTable } from './heightNotes';
 import { readElevationHeights, applyElevationHeights, type ElevationHeights } from './elevationText';
 import { readElevationViews, applyElevationWindows, floorShiftsFromElevation, planScaleFromElevation, type ElevationView } from './elevationWindows';
+import { attachFacadeMarks, facadeNotes, heightsFromElevation, placeFacade } from './elevationFinish';
 import { applyRoofHints, describeRoofHints, placeViews, roofHintsFromElevation } from './elevationRoof';
 import { fitHeadsUnderEaves } from '../core/wallTop';
 import { resolveSpec } from '../styles/spec';
@@ -585,6 +586,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   let views: ElevationView[] = [];
   try {
     views = res.floors.length ? readElevationViews(pages, sc.mmPerPt, elev) : [];
+    attachFacadeMarks(pages, views);
     if (views.length && res.floors.length >= 2 && !(globalThis as { __NO_ELEV_SHIFT?: boolean }).__NO_ELEV_SHIFT) {
       const grid = res.module ? res.module.size / 2 : undefined;
       const shifts = floorShiftsFromElevation(res.floors, views, res.northAngleDeg, grid);
@@ -737,6 +739,18 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
   } catch {
     // 仕上表が読めなくても読み取りはそのまま
   }
+  // 立面図の仕上げの張り分け・縦格子（parser/elevationFinish.ts）
+  let facade: BuildingModel['facade'];
+  try {
+    const read = views.length ? placeFacade(res.floors, placeViews(res.floors, views, res.northAngleDeg), finishTable) : null;
+    heightsFromElevation(res.floors, read);
+    if (read && (read.zones.length || read.lattices.length)) {
+      facade = read;
+      warnings.push(...facadeNotes(read));
+    }
+  } catch (e) {
+    warnings.push(`立面図の仕上げの範囲を読めませんでした（${(e as Error).message}）`);
+  }
 
   const nameKey = (t: string) => t.normalize('NFKC').replace(/[\s()（）]/g, '');
   const pageStrs = new Set(pages.flatMap((p) => p.texts.filter((t) => /[・･]/.test(t.str)).map((t) => nameKey(t.str))));
@@ -768,6 +782,7 @@ function modelFromVectorsOnce(pages: PageVectors[], opts: ParseOptions, detail: 
     ...(heights ? { heights } : {}),
     ...(roofHolder.roofPatches?.length ? { roofPatches: roofHolder.roofPatches } : {}),
     ...(canopies?.length ? { canopies } : {}),
+    ...(facade ? { facade } : {}),
     report: {
       pages: pages.length,
       scaleDenominator: sc.denominator,
@@ -880,6 +895,7 @@ export async function readElevationSheet(data: Uint8Array, pdfjs: PdfjsLike, opt
   let views: ElevationView[] = [];
   try {
     views = readElevationViews(pages, mm, heights);
+    attachFacadeMarks(pages, views);
   } catch {
     views = [];
   }

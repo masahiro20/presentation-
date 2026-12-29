@@ -14,7 +14,7 @@ export const PASS_LABEL: Record<PassKind, string> = { depth: '深度', normal: '
 
 /** 素材ID の色（AI の領域指定・照合に使う。値は固定） */
 export const SEGMENTS: { id: string; ja: string; color: string; test: (k: string) => boolean }[] = [
-  { id: 'ext_wall', ja: '外壁', color: '#ff0000', test: (k) => k === 'ext.wall' || k === 'ext.accent' || k === 'ext.wallTop' },
+  { id: 'ext_wall', ja: '外壁', color: '#ff0000', test: (k) => k === 'ext.wall' || k.startsWith('ext.accent') || k === 'ext.wallTop' },
   { id: 'foundation', ja: '基礎', color: '#800000', test: (k) => k === 'ext.foundation' },
   { id: 'roof', ja: '屋根・軒', color: '#0000ff', test: (k) => /^ext\.(roof|fascia|gutter|canopy|soffit)/.test(k) },
   { id: 'glass', ja: 'ガラス', color: '#00ffff', test: (k) => k.startsWith('ext.glass') || k === 'f.mirror' },

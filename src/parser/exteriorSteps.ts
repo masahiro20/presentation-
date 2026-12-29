@@ -16,6 +16,8 @@
 import type { ExteriorFence, ExteriorStep, Floor, SiteData, SiteEdge, Vec2 } from '../core/types';
 import { bboxOf, distPointSegment, pointInPolygon, polygonArea, removeCollinear, simplifyClosed } from '../core/geometry';
 import { readExteriorFences } from './exteriorFences';
+import { openWallsAtLattices, readExteriorLattices } from './exteriorLattice';
+import { treesOnSite } from './treeSymbols';
 import { normalizeText } from './labels';
 import { Grid, traceMask } from './raster';
 import type { Seg } from './walls';
@@ -720,8 +722,11 @@ export function attachDrawnExterior(floors: Floor[], planOf: (f: Floor) => { seg
   const p = f && planOf(f);
   if (!f || !p || p.scan || p.loose) return;
   const segs = [...p.segs, ...(p.siteSegs ?? [])];
+  if (f.exterior?.trees.length) f.exterior = { ...f.exterior, trees: treesOnSite(f.exterior.trees, f.outline, site?.bounds) };
   const fences = readExteriorFences(f, segs, shift, site?.bounds);
   const { steps } = readExteriorSteps(f, segs, [...p.texts, ...(p.siteTexts ?? [])], site?.edges ?? [], shift, fences);
-  if (!steps.length && !fences.length) return;
-  f.exterior = { cars: [], trees: [], ...f.exterior, ...(steps.length ? { steps } : {}), ...(fences.length ? { fences } : {}) };
+  const lattices = readExteriorLattices(f, segs, shift, site?.bounds);
+  if (!steps.length && !fences.length && !lattices.length) return;
+  openWallsAtLattices(f, lattices);
+  f.exterior = { cars: [], trees: [], ...f.exterior, ...(steps.length ? { steps } : {}), ...(fences.length ? { fences } : {}), ...(lattices.length ? { lattices } : {}) };
 }

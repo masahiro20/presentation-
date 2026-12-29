@@ -377,7 +377,7 @@ export interface Floor {
   /** 家具の判定に使った図面の長方形（修正画面で直した答えを記号辞書に覚えるため） */
   symbolCandidates?: { id: number; cx: number; cy: number; w: number; h: number; inner: number; arcs?: number; roomId: string; kind?: FurnitureKind }[];
   /** 図面の記号から読み取った外構（車・植栽。図面座標 mm） */
-  exterior?: { cars: { x: number; y: number; rot: number }[]; trees: { x: number; y: number; r: number }[]; steps?: ExteriorStep[]; fences?: ExteriorFence[] };
+  exterior?: { cars: { x: number; y: number; rot: number }[]; trees: { x: number; y: number; r: number }[]; steps?: ExteriorStep[]; fences?: ExteriorFence[]; lattices?: ExteriorLattice[] };
   /** 図面に書かれた設計士のメモ（吹き出しの説明文） */
   notes?: { text: string; x: number; y: number; roomId?: string }[];
   /** 図面の高さの書き込み（CH・FL±・階高・段差など。parser/heightNotes.ts）。3D に入れたものと、図面だけでは決まらず確かめてもらうもの */
@@ -470,6 +470,61 @@ export interface ExteriorFence {
   b: Vec2;
   thickness: number;
   kind: 'fence' | 'post';
+}
+
+/** 平面図に桟の断面が並んで描かれた、外の縦格子・ルーバー（parser/exteriorLattice.ts。図面座標 mm） */
+export interface ExteriorLattice {
+  /** 最初と最後の桟の中心 */
+  a: Vec2;
+  b: Vec2;
+  /** 桟の本数 */
+  count: number;
+  /** 桟の幅（並びの向き）と奥行 */
+  slat: number;
+  depth: number;
+  /** 天端の高さ（地面から mm）。立面図に同じ範囲の格子があるときだけ。無ければ 3D の標準の高さ（要確認） */
+  top?: number;
+  /** 外壁の並びにあって、その範囲の壁に代わる格子: 壁の天端の高さ（地面から mm）。top が無ければこの高さまで立てる */
+  wall?: number;
+}
+
+/**
+ * 立面図で、外壁の仕上げが違う範囲（parser/elevationFinish.ts）。
+ * n = 面の外向き・r = その面を外から見たときの右手の向き（図面座標）。s は点·r、z は地面から（mm）
+ */
+export interface FacadeZone {
+  n: Vec2;
+  r: Vec2;
+  s0: number;
+  s1: number;
+  z0: number;
+  z1: number;
+  /** hatch = 斜線・点々を敷いた範囲／courses = 横張り・横葺きの線を敷いた範囲 */
+  pattern: 'hatch' | 'courses';
+  /** 素材の種類。図面から決まらないものは unknown（3D は控えめな差・要確認） */
+  kind: 'unknown' | 'metal' | 'plaster' | 'wood' | 'tile' | 'solido' | 'siding';
+  /** 引き出しの番号と、外部仕上表の欄の文字・色の名前 */
+  mark?: string;
+  text?: string;
+  color?: string;
+  /** 壁に掛かる面積 (㎡) */
+  area: number;
+}
+/** 立面図にだけ描かれた縦格子。face = 立つ面の位置（点·n。mm） */
+export interface FacadeLattice {
+  n: Vec2;
+  r: Vec2;
+  s0: number;
+  s1: number;
+  z0: number;
+  z1: number;
+  count: number;
+  slat: number;
+  face?: number;
+}
+export interface FacadeReading {
+  zones: FacadeZone[];
+  lattices: FacadeLattice[];
 }
 
 /** 図面の高さの書き込み 1 つ */
@@ -964,6 +1019,8 @@ export interface BuildingModel {
   roofPatches?: RoofPatch[];
   /** 手で足した庇（3D の「窓・戸」の道具で） */
   canopies?: Canopy[];
+  /** 立面図から読んだ、外壁の仕上げの違う範囲と縦格子（parser/elevationFinish.ts） */
+  facade?: FacadeReading;
   /** 敷地の高低差（道路・隣地との差、擁壁・階段・道路レベルの駐車場）。無ければ平ら */
   siteLevels?: SiteLevels;
   /** 木造のモジュール（尺 910／メーター 1000）。読み取った壁芯を格子へ寄せた結果 */

@@ -7,14 +7,14 @@
  *   洗面ボウル 0.7×0.4（D 形） / キッチンのシンク 0.5×0.6 ＋ コンロの輪（0.29×0.06 の弧） / 植栽（ぎざぎざの丸）
  * 認識した家具は自動配置より優先して、図面どおりの位置・向きに置く。
  */
-import { evenDots, isCompass, isSmoothShape, readTreeMarks, surrounds } from './treeSymbols';
+import { evenDots, isCompass, isSmoothShape, isSolidRing, readTreeMarks, surrounds } from './treeSymbols';
 import { OUTDOOR_TYPES, type FurnitureItem, type FurnitureKind, type Room, type RoomType, type Vec2, type Wall } from '../core/types';
 import { distPointSegment, pointInPolygon } from '../core/geometry';
 import { noteKind } from '../core/planNotes';
 import type { Seg } from './walls';
 import type { MmText } from './assemble';
 
-export type SymbolKind = 'car' | 'chair' | 'chairBack' | 'sofaModule' | 'sofa' | 'bed' | 'toilet' | 'bath' | 'sink' | 'counter' | 'plant' | 'xbox';
+export type SymbolKind = 'car' | 'chair' | 'chairBack' | 'sofaModule' | 'sofa' | 'bed' | 'toilet' | 'bath' | 'sink' | 'counter' | 'plant' | 'xbox' | 'round';
 
 export interface PlanSymbol {
   kind: SymbolKind;
@@ -468,7 +468,8 @@ export function detectSymbols(segs: Seg[]): PlanSymbol[] {
     }
     // 植物: ぎざぎざの丸。端から端まで通るまっすぐな線（座面・背の縁）があるものは椅子（バルコニーのラウンジチェア 0.7×0.78m
     // が白い鉢の木になっていた）。植物の記号のいちばん長い線は外形の 3 割ほど（長い線があっても、ぎざぎざの大きいものは植物）
-    else if (n >= 80 && within(L, 300, 2800) && S / L >= 0.7 && shortFrac > 0.7 && within(bump, 0.03, 0.5)) kind = !noChairPlant && longLen >= L * 0.4 && within(L, 400, 950) && bump < 0.25 ? 'chair' : !oldTrees && !noChairPlant && (isSmoothShape(c.segs) || (longLen >= L * 0.4 && !surrounds(c.segs))) ? null : 'plant';
+    else if (n >= 80 && within(L, 300, 2800) && S / L >= 0.7 && shortFrac > 0.7 && within(bump, 0.03, 0.5)) kind = !noChairPlant && longLen >= L * 0.4 && within(L, 400, 950) && bump < 0.25 ? 'chair' : !oldTrees && !noChairPlant && isSmoothShape(c.segs) ? (S / L >= 0.92 && L >= 760 && surrounds(c.segs) ? 'round' : null) : !oldTrees && !noChairPlant && longLen >= L * 0.4 && !surrounds(c.segs) ? null : 'plant';
+    // なめらかな丸（round）は、それだけでは木か設備か決められない。まわり（階段の吹抜・「ツリー」の注記）を見て assemble.ts で決める
     if (!kind) continue;
     void longCount;
     out.push({ kind, ...base, bump: +bump.toFixed(3), shortFrac: +shortFrac.toFixed(2), longLen: Math.round(longLen) } as PlanSymbol);
@@ -545,7 +546,11 @@ export function detectSymbols(segs: Seg[]): PlanSymbol[] {
   }
   // 点線の丸（植栽）。実線で読めた植栽と重なるものは除く
   for (const ring of dottedRings(segs)) {
-    if (!oldTrees && !evenDots(ring, segs)) continue;
+    if (!oldTrees && !evenDots(ring, segs)) {
+      // 実線の丸: 木とは限らないので round（階段の吹抜・「ツリー」の注記を見て assemble.ts で決める。注記の引き出し線は方位の針と見分けられないので、ここでは捨てない）
+      if (ring.w >= 760 && isSolidRing(ring, segs) && !out.some((s) => (s.kind === 'round' || s.kind === 'plant') && Math.hypot(s.x - ring.x, s.y - ring.y) < Math.max(s.w, ring.w) / 2)) out.push({ ...ring, kind: 'round' });
+      continue;
+    }
     if (out.some((s) => s.kind === 'plant' && Math.hypot(s.x - ring.x, s.y - ring.y) < Math.max(s.w, ring.w) / 2)) continue;
     out.push(ring);
   }

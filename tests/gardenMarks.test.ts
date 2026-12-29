@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { detectSymbols } from '../src/parser/symbols';
-import { isCompass, readTreeMarks, treesOnSite } from '../src/parser/treeSymbols';
+import { isCompass, notedTrees, readTreeMarks, treesOnSite } from '../src/parser/treeSymbols';
 import { openWallsAtLattices, readExteriorLattices } from '../src/parser/exteriorLattice';
 import { exteriorStepUnknowns } from '../src/core/exteriorUnknown';
 import type { Seg } from '../src/parser/walls';
@@ -72,6 +72,22 @@ describe('平面図の植栽の記号', () => {
     expect(plants(compass)).toEqual([]);
     expect(isCompass({ ...C, w: 1000, h: 1000 }, compass)).toBe(true);
     expect(isCompass({ ...C, w: 1400, h: 1400 }, furRing(C, 700))).toBe(false);
+  });
+
+  it('実線の丸は「丸」として残す（木かどうかは、まわりを見て決める）', () => {
+    const got = detectSymbols(circle(C, 460, 120));
+    expect(got.filter((x) => x.kind === 'plant')).toEqual([]);
+    expect(got.filter((x) => x.kind === 'round')).toHaveLength(1);
+  });
+
+  it('「ツリー」の注記の引き出し線が指す丸は木。ほかの言葉・ほかの丸は木にしない', () => {
+    const near = { ...C, w: 920, h: 920 };
+    const far = { x: C.x + 5000, y: C.y, w: 920, h: 920 };
+    const note = (str: string) => ({ str, x: C.x + 1200, y: C.y - 2000, size: 150, angle: 0 });
+    // 文字の下の線 → 折れて丸の中へ
+    const lead = [seg(C.x + 500, C.y - 1880, C.x + 1900, C.y - 1880), seg(C.x + 500, C.y - 1880, C.x - 100, C.y - 50)];
+    expect(notedTrees([near, far], [note('玄関からもツリーが見えます！')], lead)).toEqual([near]);
+    expect(notedTrees([near, far], [note('丸柱は籐で巻いても素敵です')], lead)).toEqual([]);
   });
 
   it('敷地の外の木は採らない（敷地の線が無い側は家から 8m まで）', () => {

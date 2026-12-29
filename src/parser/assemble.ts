@@ -48,6 +48,7 @@ import { isWoodFillColor, joineryRectOf, readJoineryFills, type JoineryFill } fr
 import { readWallTvs } from './wallTv';
 import { readCounterSymbols, readKitchenettes } from './counterSymbols';
 import { readShelfMarks } from './shelfMarks';
+import { notedTrees } from './treeSymbols';
 import { readCeilingMarks } from './ceilingMarks';
 import { readNicheMarks } from './nicheMarks';
 import { ceilingsFromFloor, floorCeilingOf } from './ceilingLevels';
@@ -2239,7 +2240,9 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   const segsU = plan.scan || plan.loose ? [] : uniqueSegs([...plan.segs, ...plan.siteSegs]);
   const dashed = segsU.length ? dashedOutlines(segsU) : [];
   const solidSymbols = segsU.length ? detectSymbols(segsU) : [];
-  const symbols = [...solidSymbols, ...dashedCarSymbols(dashed, solidSymbols)];
+  const symbols = [...solidSymbols.filter((s) => s.kind !== 'round'), ...dashedCarSymbols(dashed, solidSymbols)];
+  /** なめらかな丸（直径 760 以上）。階段の吹抜に掛かるか、「ツリー」の注記が指していれば木 */
+  const rounds = solidSymbols.filter((s) => s.kind === 'round').map((s) => ({ ...s, kind: 'plant' as const }));
   if ((globalThis as any).__DBG_PLANS) {
     ((globalThis as any).__DBG_SYMBOLS ??= []).push({ level, symbols });
     ((globalThis as any).__DBG_SEGSU ??= []).push({ level, segs: segsU });
@@ -6201,7 +6204,9 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
   const inStair = (p: Vec2) => stairs.some((st) => p.x > st.minX - 100 && p.x < st.maxX + 100 && p.y > st.minY - 100 && p.y < st.maxY + 100);
   // 大きな植物の記号（直径 760 以上）は、コの字階段の範囲の中でも残す（吹抜・階段ヌックのシンボルツリー。treesInStairWells が吹抜の中へ寄せる）
   const treeInWell = (s: (typeof symbols)[number]) => s.kind === 'plant' && Math.max(s.w, s.h) >= 760 && stairs.some((st) => st.kind === 'uOpen' && s.x > st.minX - 100 && s.x < st.maxX + 100 && s.y > st.minY - 100 && s.y < st.maxY + 100);
-  const symbolsOut = symbols.filter((s) => s.kind === 'car' || !inStair({ x: s.x, y: s.y }) || treeInWell(s));
+  const noted = notedTrees(rounds, [...plan.texts, ...plan.siteTexts], segsU);
+  const roundTrees = rounds.filter((s) => treeInWell(s) || noted.includes(s));
+  const symbolsOut = [...symbols.filter((s) => s.kind === 'car' || !inStair({ x: s.x, y: s.y }) || treeInWell(s)), ...roundTrees];
   // 帖数との照合（開口付きの壁で分かれた LDK に、隣の小部屋の名前が付いたのを戻す）は、家具の記号を読む前に。
   // 後で直すと、キッチン側の区画が「pantry（物入）」のまま記号を読むことになり、キッチン・食卓が読めなかった（3 階建ての LDK）。
   // `__NO_EARLY_TATAMI` で以前の動き（家具を読んだ後）

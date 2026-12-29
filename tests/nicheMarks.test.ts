@@ -37,6 +37,22 @@ describe('ニッチ', () => {
     g.__NO_NICHE_MARKS = true;
     expect(readNicheMarks([label], recess, [wall], [hole], 1)).toMatchObject({ niches: [], openings: [hole] });
   });
+  it('扉の付くニッチを戸と読んだ所は、壁に戻して要確認。閉じた四角の無い隣の通り抜けは残す', () => {
+    const box = [s(1000, 940, 1600, 940), s(1000, 1046, 1600, 1046)];
+    const niche: Opening = { ...hole, id: 'd', kind: 'door', t0: 940, t1: 1560 };
+    const pass: Opening = { ...hole, id: 'p', t0: 1800, t1: 2600 };
+    const lb = { ...label, str: 'ニッチ+扉', x: 1300, y: 760 };
+    const r = readNicheMarks([lb], box, [wall], [niche, pass], 1);
+    expect(r.openings).toEqual([pass]);
+    expect(r.notes).toMatchObject([{ kind: 'nicheFilled', state: 'ask' }]);
+    // 四角が無い・破線（下がり壁）・外壁・扉と書いていない・注記が開口の前に無いときは残す
+    expect(readNicheMarks([lb], [], [wall], [niche], 1).openings).toEqual([niche]);
+    expect(readNicheMarks([lb], box.map((q) => ({ ...q, dashed: true })), [wall], [niche], 1).openings).toEqual([niche]);
+    expect(readNicheMarks([lb], box, [{ ...wall, exterior: true }], [niche], 1).openings).toEqual([niche]);
+    expect(readNicheMarks([{ ...lb, str: 'ニッチ' }], box, [wall], [niche], 1).openings).toEqual([niche]);
+    expect(readNicheMarks([{ ...lb, str: 'フカシ壁+ニッチ' }], box, [wall], [{ ...niche, kind: 'open' }], 1).openings).toHaveLength(1);
+    expect(readNicheMarks([{ ...lb, x: 2200 }], box, [wall], [niche, pass], 1).openings).toEqual([niche, pass]);
+  });
   it('3D: 壁を裏まで抜かない（奥に壁の残りの厚みが立つ）', () => {
     const { niches } = readNicheMarks([label], recess, [wall], [], 1);
     const cuts = nichesOn({ niches } as unknown as Floor, wall, []);

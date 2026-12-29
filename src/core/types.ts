@@ -480,8 +480,8 @@ export interface ExteriorFence {
 
 /** 図面の高さの書き込み 1 つ */
 export interface HeightNote {
-  /** ceiling = 部屋の天井高／lowCeiling = 天井が低い（高さか範囲が決まらない）／level = 床の高さ／step = 段差の印（UP・DN）／skip = スキップフロア／story = 階高／floor1 = 1 階の床／footing = 基礎を上げる／riser = 蹴上をそろえる／mid = 途中の高さの床があるようだが、段のつながりが読めない／storyFit = 階高が図面に無く、書いてある天井高が納まる高さに上げた／slopeCeiling = 勾配天井（高い側・低い側の高さが決まらず平らなまま）／niche = 高さの書いていないニッチ */
-  kind: 'ceiling' | 'lowCeiling' | 'level' | 'step' | 'skip' | 'story' | 'storyFit' | 'floor1' | 'footing' | 'riser' | 'mid' | 'slopeCeiling' | 'niche';
+  /** ceiling = 部屋の天井高／lowCeiling = 天井が低い（高さか範囲が決まらない）／level = 床の高さ／step = 段差の印（UP・DN）／skip = スキップフロア／story = 階高／floor1 = 1 階の床／footing = 基礎を上げる／riser = 蹴上をそろえる／mid = 途中の高さの床があるようだが、段のつながりが読めない／storyFit = 階高が図面に無く、書いてある天井高が納まる高さに上げた／slopeCeiling = 勾配天井（高い側・低い側の高さが決まらず平らなまま）／niche = 高さの書いていないニッチ／nicheFilled = くぼみを作れず壁のままにしたニッチ */
+  kind: 'ceiling' | 'lowCeiling' | 'level' | 'step' | 'skip' | 'story' | 'storyFit' | 'floor1' | 'footing' | 'riser' | 'mid' | 'slopeCeiling' | 'niche' | 'nicheFilled';
   /** applied = 図面の書き込みどおりに 3D へ入れた／ask = 形は変えず、確かめてもらう */
   state: 'applied' | 'ask';
   /** 図面の文字 */

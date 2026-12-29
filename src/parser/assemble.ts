@@ -399,16 +399,6 @@ function wallBBox(w: Pick<WWall, 'a' | 'b' | 'd'>): BBox {
   };
 }
 
-/**
- * 2 枚の壁が途中どうしで十字に交わるか。背中合わせの収納の袖壁は、間の壁を突き抜ける 1 本の壁に読まれ、
- * どの端も相手から遠いので、つながりの無い切れ端として捨てられていた。元に戻す切り替え: globalThis.__NO_CROSS_UNITE
- */
-export function wallsCross(A: Pick<WWall, 'a' | 'b'>, B: Pick<WWall, 'a' | 'b'>): boolean {
-  if ((globalThis as { __NO_CROSS_UNITE?: boolean }).__NO_CROSS_UNITE) return false;
-  const side = (p: Vec2, w: Pick<WWall, 'a' | 'b'>) => (p.x - w.a.x) * (w.b.y - w.a.y) - (p.y - w.a.y) * (w.b.x - w.a.x);
-  return side(A.a, B) * side(A.b, B) < 0 && side(B.a, A) * side(B.b, A) < 0;
-}
-
 /** 接続関係から壁群をクラスタリングし、図面（階）ごとに分ける */
 function clusterPlans(walls: WWall[], ext?: BBox, mergeGap = 600, minPart = 2500, windowSegs?: Seg[], nearTol = 40): WWall[][] {
   const parent = walls.map((_, i) => i);
@@ -422,7 +412,6 @@ function clusterPlans(walls: WWall[], ext?: BBox, mergeGap = 600, minPart = 2500
       const B = walls[j];
       if (bboxGap(wallBBox(A), wallBBox(B)) > nearTol) continue;
       const near =
-        wallsCross(A, B) ||
         distPointSegment(A.a, B.a, B.b) <= B.d / 2 + nearTol ||
         distPointSegment(A.b, B.a, B.b) <= B.d / 2 + nearTol ||
         distPointSegment(B.a, A.a, A.b) <= A.d / 2 + nearTol ||

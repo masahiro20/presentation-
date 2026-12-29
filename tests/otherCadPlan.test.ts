@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Vec2 } from '../src/core/types';
 import type { PageVectors, RawFill, RawSegment, RawText } from '../src/parser/pdfExtract';
-import { wallsCross } from '../src/parser/assemble';
 import { cellBorderPage } from '../src/parser/cellBorders';
 import { dashedChevrons } from '../src/parser/dashedFolds';
 import { dashedSwings } from '../src/parser/dashedSwings';
@@ -369,23 +368,6 @@ describe('塗りの壁と白抜きの開口', () => {
   });
 });
 
-describe('塗りの壁の切れ目に付く開き戸', () => {
-  const fill = (x0: number, y0: number, x1: number, y1: number): Seg[] => {
-    const p = [v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)];
-    return p.map((q, i) => seg(q.x, q.y, p[(i + 1) % 4].x, p[(i + 1) % 4].y, { source: 'fill', color: '#969696' } as Partial<Seg>));
-  };
-  it('開いた板を描かない外開きの戸は、壁の切れ目に収まる側を閉じた位置にする', () => {
-    const K = 0.5523;
-    const walls = [...fill(0, -60, 2000, 60), ...fill(2800, -60, 12000, 60), ...fill(0, 7940, 12000, 8060), ...fill(-60, 0, 60, 8000), ...fill(11940, 0, 12060, 8000), ...fill(5940, 0, 6060, 8000)];
-    const shut = [seg(2000, -20, 2800, -20), seg(2000, 20, 2800, 20)];
-    const arc = { p0: v(2000, -800), p1: v(2000 + 800 * K, -800), p2: v(2800, -800 * K), p3: v(2800, 0) } as Arc;
-    const read = () => detectWalls([...walls, ...shut], [arc]).openings.map((q) => [q.kind, Math.abs(Math.round(q.o))]);
-    expect(read()).toEqual([['door', 0]]);
-    off('__NO_FILL_DOOR_GAP');
-    expect(read()).not.toEqual([['door', 0]]);
-  });
-});
-
 describe('部屋の境いっぱいの引戸', () => {
   // 横向きの板 2 枚: 厚み 30、30 ずれて、端が 40 重なる
   const slab = (x0: number, x1: number, y: number): Seg[] => [seg(x0, y, x1, y), seg(x0, y + 30, x1, y + 30), seg(x0, y, x0, y + 30), seg(x1, y, x1, y + 30)];
@@ -409,16 +391,5 @@ describe('部屋の境いっぱいの引戸', () => {
     const op = { g: 0, o: 30, d: 120, t0: 60, t1: 1760, kind: 'open', confidence: 0.7 } as DetectedOpening;
     expect(slideFronts(pair, [...sides, wall(v(0, 30), v(1820, 30), [op])])).toEqual([]);
     expect(op.kind).toBe('window');
-  });
-});
-
-describe('途中どうしで交わる壁', () => {
-  const w = (ax: number, ay: number, bx: number, by: number) => ({ a: v(ax, ay), b: v(bx, by) });
-  it('十字に交わる袖壁はつながっている。届かない壁・平行な壁は違う', () => {
-    expect(wallsCross(w(0, 0, 4000, 0), w(1000, -700, 1000, 700))).toBe(true);
-    expect(wallsCross(w(0, 0, 4000, 0), w(1000, 100, 1000, 700))).toBe(false);
-    expect(wallsCross(w(0, 0, 4000, 0), w(0, 100, 4000, 100))).toBe(false);
-    off('__NO_CROSS_UNITE');
-    expect(wallsCross(w(0, 0, 4000, 0), w(1000, -700, 1000, 700))).toBe(false);
   });
 });

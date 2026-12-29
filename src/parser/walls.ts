@@ -1145,10 +1145,7 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       }
     : undefined;
   /** 骨組みから読んだ壁の、両脇に壁片がある切れ目に、吊元 c から弧の端 e までが収まるか。切り替え: globalThis.__NO_DOOR_IN_GAP */
-  // 壁を塗りで描いた図面も同じ（閉じた戸の板と外へ開く弧だけで、開いた板を描かない玄関ドアは、弧の両端のどちらが閉じた位置か、切れ目でしか分からない）。
-  // 切り替え: globalThis.__NO_FILL_DOOR_GAP
-  const fillGap = !O.fillWalls && !!inWall && !(globalThis as { __NO_FILL_DOOR_GAP?: boolean }).__NO_FILL_DOOR_GAP;
-  const inGap = (O.fillWalls || fillGap) && !(globalThis as { __NO_DOOR_IN_GAP?: boolean }).__NO_DOOR_IN_GAP
+  const inGap = O.fillWalls && !(globalThis as { __NO_DOOR_IN_GAP?: boolean }).__NO_DOOR_IN_GAP
     ? (c: Vec2, e: Vec2): boolean => {
         const L = Math.hypot(e.x - c.x, e.y - c.y) || 1;
         return axes.some((ax) => {
@@ -1157,10 +1154,9 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
           if (Math.abs(((c.x + e.x) / 2) * n.x + ((c.y + e.y) / 2) * n.y - ax.o) > ax.d / 2 + 70) return false;
           const [tc, te] = [c.x * u.x + c.y * u.y, e.x * u.x + e.y * u.y];
           const [a, b] = [Math.min(tc, te), Math.max(tc, te)];
-          const walls = fillGap ? solids(ax) : ax.pieces.map((p) => [p.t0, p.t1] as [number, number]);
-          if (intervalsLength(walls.map((p) => [Math.max(a, p[0]), Math.min(b, p[1])] as [number, number]).filter(([x, y]) => y > x)) > L * 0.2) return false;
+          if (intervalsLength(ax.pieces.map((p) => [Math.max(a, p.t0), Math.min(b, p.t1)] as [number, number]).filter(([x, y]) => y > x)) > L * 0.2) return false;
           const over = Math.max(150, L * 0.12);
-          return walls.some((p) => Math.abs(p[1] - a) <= over) && walls.some((p) => Math.abs(p[0] - b) <= over);
+          return ax.pieces.some((p) => Math.abs(p.t1 - a) <= over) && ax.pieces.some((p) => Math.abs(p.t0 - b) <= over);
         });
       }
     : undefined;

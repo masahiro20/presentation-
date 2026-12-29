@@ -94,6 +94,8 @@ export interface Wall {
    * thin = 塗りの無い細い 2 本線（手すり・腰壁・見切りかもしれない）
    */
   drawn?: 'cut' | 'thin';
+  /** 吹抜の縁の壁が、図面で腰壁として描かれている（塗りの無い、壁の太さの 2 本線。parser/voidEdges.ts）。人の指定が無ければ 3D は腰壁で立てる */
+  guard?: 'half';
 }
 
 /** 部屋ごとの床仕上げの上書き（省略時は部屋の種類から: 水まわりはタイル、和室は畳、玄関・ガレージは土間） */
@@ -189,6 +191,9 @@ export interface Room {
   cut?: { minX: number; minY: number; maxX: number; maxY: number };
   /** 吹抜（type 'void'）の落下防止の種類。無ければテイスト（仕様）の既定 */
   voidGuard?: VoidGuard;
+  /** 壁の無い吹抜の縁のうち、続きの腰壁にそろえて腰壁で立てる所（parser/voidEdges.ts）。人の指定が無いときだけ使う。
+   *  polygon の i 番目の辺の、割合 t0〜t1（座標で持つと、階を動かしたときに置いていかれる） */
+  lowEdges?: { i: number; t0: number; t1: number }[];
   /**
    * 中庭（上は空・屋根なし）として扱う屋外の区画（type 'balcony'）。方眼の用途「中庭（屋根なし・上は空）」で付く。
    * 室名に「庭」の無い区画でも中庭にできる（室名に「中庭・坪庭・光庭」とあれば、印が無くても中庭）
@@ -286,6 +291,8 @@ export interface Stair {
    * 列ごとに長さ・幅が違う階段（昇り始めは階段室の幅いっぱい、踊り場から先は半分の幅など）だけが持つ
    */
   flights?: StairFlight[];
+  /** 折り返しの中央の壁が、上の階の腰の高さまで立つ（上の階の図で、壁の太さの帯の先の列の側に、手すりが帯の端まで付いて描かれている。parser/stairMidWall.ts） */
+  midWallUp?: boolean;
   /**
    * その階の図に段が描いてある範囲（切断線まで。parser/drawnStairs.ts）。範囲（minX…maxY = 階段の全長。3D・段数はこちら）の中の割合で、
    * s = 昇り口の辺からの奥行、t = 昇る人の左手の辺からの幅。全長が描いてある・分からないときは無い。mm の四角は core/stairs.ts の drawnRectOf
@@ -302,6 +309,13 @@ export interface StairFlight {
   t0: number;
   t1: number;
   landing?: boolean;
+  /** 曲がった先の列（奥の辺に沿って進む列）: t0 → t1 が昇る向き（s0 < s1 は列の幅） */
+  across?: boolean;
+  /**
+   * 回り段・段差で分かれた踊り場（図の斜めの線・踊り場の中央の線のとおり）: 段ごとの多角形（昇る順。[s, t] の割合）。
+   * 最初の 2 点がその段に上がる縁、最後の 2 点が次の段へ上がる縁。s0…t1 は曲がり角の範囲、n = 多角形の数
+   */
+  polys?: [number, number][][];
 }
 
 /**
@@ -333,6 +347,35 @@ export interface StairLook {
   frame?: StairFrame;
 }
 
+/** 天井の凹み（mm。図面座標の四角）。天井の面から depth だけ上がる */
+export interface CeilingRecess {
+  id: string;
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  depth: number;
+  /** 図面に間接照明と書いてある */
+  light?: boolean;
+  /** 図面の文字 */
+  text?: string;
+}
+
+/** 壁のくぼみ（ニッチ）。a–b = 部屋に開いた面の線、dir = 奥の向き（長さ 1）、depth = 奥行 (mm)。sill は床からの下端 */
+export interface Niche {
+  id: string;
+  a: Vec2;
+  b: Vec2;
+  dir: Vec2;
+  depth: number;
+  sill: number;
+  height: number;
+  /** 下端・高さが図面に無く、標準の高さで仮に置いた */
+  guess?: boolean;
+  /** 図面の文字 */
+  text?: string;
+}
+
 export interface Floor {
   level: number; // 1 = 1階
   /** 地盤面(GL)からの床高さ (mm) */
@@ -357,6 +400,10 @@ export interface Floor {
   notes?: { text: string; x: number; y: number; roomId?: string }[];
   /** 図面の高さの書き込み（CH・FL±・階高・段差など。parser/heightNotes.ts）。3D に入れたものと、図面だけでは決まらず確かめてもらうもの */
   heightNotes?: HeightNote[];
+  /** 図面に破線と文字で描かれた天井の凹み（カーテンBOX・折上げ天井。parser/ceilingMarks.ts） */
+  ceilingRecesses?: CeilingRecess[];
+  /** 図面に注記と線で描かれたニッチ（parser/nicheMarks.ts） */
+  niches?: Niche[];
   /**
    * 柱（修正画面で置いた柱）。その階の床から上の階の床（最上階は軒）まで立つ。
    * 2 階の張り出し（オーバーハング）の足元の柱は 1 階に置く。通し柱は 1 階に置き、2 階の上まで通る
@@ -447,8 +494,8 @@ export interface ExteriorFence {
 
 /** 図面の高さの書き込み 1 つ */
 export interface HeightNote {
-  /** ceiling = 部屋の天井高／lowCeiling = 天井が低い（高さか範囲が決まらない）／level = 床の高さ／step = 段差の印（UP・DN）／skip = スキップフロア／story = 階高／floor1 = 1 階の床／footing = 基礎を上げる／riser = 蹴上をそろえる／mid = 途中の高さの床があるようだが、段のつながりが読めない／storyFit = 階高が図面に無く、書いてある天井高が納まる高さに上げた */
-  kind: 'ceiling' | 'lowCeiling' | 'level' | 'step' | 'skip' | 'story' | 'storyFit' | 'floor1' | 'footing' | 'riser' | 'mid';
+  /** ceiling = 部屋の天井高／lowCeiling = 天井が低い（高さか範囲が決まらない）／level = 床の高さ／step = 段差の印（UP・DN）／skip = スキップフロア／story = 階高／floor1 = 1 階の床／footing = 基礎を上げる／riser = 蹴上をそろえる／mid = 途中の高さの床があるようだが、段のつながりが読めない／storyFit = 階高が図面に無く、書いてある天井高が納まる高さに上げた／slopeCeiling = 勾配天井（高い側・低い側の高さが決まらず平らなまま）／niche = 高さの書いていないニッチ */
+  kind: 'ceiling' | 'lowCeiling' | 'level' | 'step' | 'skip' | 'story' | 'storyFit' | 'floor1' | 'footing' | 'riser' | 'mid' | 'slopeCeiling' | 'niche';
   /** applied = 図面の書き込みどおりに 3D へ入れた／ask = 形は変えず、確かめてもらう */
   state: 'applied' | 'ask';
   /** 図面の文字 */
@@ -798,9 +845,13 @@ export interface FurnitureItem {
   stoveOff?: number;
   /** 造作家具の形（kind が builtin のとき） */
   variant?: BuiltinVariant;
+  /** 棚板の段数（可動棚・飾り棚。図面の「可動棚5段」）。省略時は形ごとの既定 */
+  tiers?: number;
+  /** ハンガーパイプの有無。枕棚（hanger）で false = 棚板だけ、可動棚（shelves）で true = 棚の下にパイプ（図面の「可動棚+HP」） */
+  pipe?: boolean;
   /** カウンター（造作）に並べる椅子の数。図面で、椅子が壁に向かって 1 列に並んでいたときに入る（スタディカウンター・カウンター席） */
   seats?: number;
-  /** 高さ (m)（造作家具。省略時は形ごとの既定・天井まで）。植物（plant）では、2 以上で地植えの室内の木（株立ち）になる */
+  /** 高さ (m)（造作家具。省略時は形ごとの既定・天井まで。枕棚では棚板の高さ = 図面の「枕棚H1800」）。植物（plant）では、2 以上で地植えの室内の木（株立ち）になる */
   h?: number;
   /** コンロの位置（部屋側からキッチンを見て左／右。既定: 右） */
   stoveSide?: 'left' | 'right';

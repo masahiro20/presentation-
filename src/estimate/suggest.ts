@@ -8,6 +8,7 @@ import { midTakeoff } from '../core/midGeometry';
 import { skipTakeoff } from '../core/skipFloor';
 import type { BuildingModel } from '../core/types';
 import { excludedFromFloorArea, isSeparateGarage } from '../core/types';
+import { highCeilingBasis } from '../core/ceilingHeight';
 import { RC_GROUP, type Areas } from './areas';
 import { rcVolume } from './basementRc';
 import { newChoice, type EstimateChoice } from './calc';
@@ -87,7 +88,7 @@ export function suggestOptions(model: BuildingModel, a: Areas, choice: EstimateC
   for (const k of ['wood', 'glass', 'frosted'] as const)
     if (fin[k]) out.push({ label: `${DOOR_FINISH_LABEL[k]} ${fin[k]} 枚`, reason: '建具の数には入っていますが、金額は標準の戸と同じです。この仕上げの単価が価格表に無いので、差額は別途（要見積）です。「追加・増減」で計上してください', applied: false, separate: true, customer: `${DOOR_FINISH_LABEL[k]} ${fin[k]} 枚の仕上げの差額` });
   // 高天井（H2500 からの差）は拾い（Areas.highCeil）で自動計上
-  const high = floors.filter((f) => f.level >= 1 || a.rcArea == null).flatMap((f) => f.rooms.filter((r) => (r.ceilingHeight ?? f.ceilingHeight) > 2500 && r.type !== 'void'));
+  const high = floors.filter((f) => f.level >= 1 || a.rcArea == null).flatMap((f) => f.rooms.filter((r) => highCeilingBasis(f, r) > 2500 && r.type !== 'void'));
   if (a.highCeil > 0) out.push({ label: `高天井 ${a.highCeil.toFixed(1)}㎥`, reason: `天井高 2,500 を超える部屋（${[...new Set(high.map((r) => r.name))].slice(0, 4).join('・')}）の高天井変更費は自動で計上済み（H2500 からの差）`, applied: true });
   if (a.elevator) out.push({ label: '家庭用エレベーター', reason: '図面に EV の区画があるので設備工事に概算で計上済み（メーカー見積で確定）', applied: true });
   if (a.tatami1 > 0) out.push({ label: `畳 ${a.tatami1} 枚`, reason: '和室の畳は自動で計上済み', applied: true });

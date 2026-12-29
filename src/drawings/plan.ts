@@ -16,6 +16,7 @@ import { excludedFromFloorArea, type BuildingModel, type Floor, type RoomType, t
 import { stairArrival, stairDrawing, stairFootprint, tiltTransform } from '../core/stairs';
 import { leafOf, leafSymbol } from '../core/doorLeaf';
 import { pointInPolygon, polygonCentroid } from '../core/geometry';
+import { nichesOn } from '../core/niche';
 import { isArcChord } from '../core/arcWalls';
 import { planFurniture, type PlanItem } from '../scene/furniture';
 import { boxAt, boxInside, placeLabel, type LabelBox } from './labelPlace';
@@ -670,6 +671,13 @@ export function floorPlanParts(model: BuildingModel, f: Floor, opts: PlanSvgOpti
       }
       // 御社の提案図面（1/100）: 壁は黒塗り（柱・間柱は描かない。柱は平面詳細図 1/50 の表記）
       s += hl ? `<polygon points="${p(t0, 1)} ${p(t1, 1)} ${p(t1, -1)} ${p(t0, -1)}" fill="#151515" stroke="#151515" stroke-width="4"/>` : `<polygon points="${p(t0, 1)} ${p(t1, 1)} ${p(t1, -1)} ${p(t0, -1)}" fill="#2b2b2b"/>`;
+    }
+    // ニッチ（壁のくぼみ）: 部屋に開いた側から、くぼみの奥行だけ壁の塗りを抜く
+    for (const c of low ? [] : nichesOn(f, w, ops)) {
+      const sg = nx * c.niche.dir.x + ny * c.niche.dir.y > 0 ? -1 : 1;
+      const deep = Math.min(c.niche.depth, w.thickness - 25);
+      const p = (t: number, d: number) => `${(w.a.x + ux * t + nx * (h - d) * sg).toFixed(0)},${(w.a.y + uy * t + ny * (h - d) * sg).toFixed(0)}`;
+      s += `<polygon points="${p(c.op.t0, -4)} ${p(c.op.t1, -4)} ${p(c.op.t1, deep)} ${p(c.op.t0, deep)}" fill="#fff"/>`;
     }
     // 柱（105 角）: 平面詳細図の表記（showPosts のときだけ）。腰壁には柱を描かない
     if (hl && opts.showPosts && !low) {

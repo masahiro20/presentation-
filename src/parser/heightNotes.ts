@@ -9,8 +9,9 @@
  *
  * globalThis.__NO_HEIGHT_NOTES = true で読まない（元の動き）。
  */
-import { OUTDOOR_TYPES, type Floor, type HeightNote, type Opening, type Room, type RoomType, type Stair, type Vec2, type Wall } from '../core/types';
+import { floorOffsetByName, OUTDOOR_TYPES, type Floor, type HeightNote, type Opening, type Room, type RoomType, type Stair, type Vec2, type Wall } from '../core/types';
 import { pointInPolygon } from '../core/geometry';
+import { chFromFl } from '../core/ceilingHeight';
 
 export interface NoteText {
   str: string;
@@ -34,7 +35,9 @@ const LIVING: readonly RoomType[] = ['ldk', 'living', 'dining', 'kitchen', 'bedr
 export type LevelMark = { value: number; strength: 'fl' | 'word' | 'bare'; signed: boolean };
 /** 床の高さの文字か。GL からの高さ・寸法・窓の記号は null */
 export function parseLevelMark(str: string): LevelMark | null {
-  const s = normNote(str).replace(/\s+/g, '');
+  let s = normNote(str).replace(/\s+/g, '');
+  // 「<FL-150>」「(FL+406.6)」: かっこで囲んだ書き方（室名・CH の下に添える）
+  if (!(globalThis as { __NO_FL_BRACKET?: boolean }).__NO_FL_BRACKET) s = s.replace(/^[(<〈【[](FL[±+-]\d{1,4})(\.\d+)?[)>〉】\]]$/i, (_, v: string, d?: string) => (d && Number(d) >= 0.5 ? v.replace(/\d+$/, (n) => String(Number(n) + 1)) : v));
   if (/GL|KBM|BM/i.test(s)) return null;
   let m = /^(?:[1-4]階?)?(?:床)?FL?(?:=)?([±+-])(\d{1,4})(?:mm)?$/i.exec(s);
   if (m && /FL/i.test(s)) return { value: m[1] === '±' ? 0 : (m[1] === '-' ? -1 : 1) * Number(m[2]), strength: 'fl', signed: true };
@@ -162,6 +165,22 @@ export function readFloorHeightNotes(f: { rooms: Room[]; walls: Wall[]; openings
     out.push({ kind: 'lowCeiling', state: 'ask', text, x: t.x, y: t.y, ...(value != null ? { value } : {}), ...(target.length ? { rooms: target.map(at) } : {}) });
   }
 
+  // ---- 勾配天井 ----
+  // 「勾配天井」「CH 4000〜」: 高い側・低い側の高さと範囲がそろって読める図面は無いので、3D の天井は平らなまま、階ごとに 1 件の要確認に出す。
+  // 「上部勾配天井」（吹抜の下の階の注記）は、上の階の図の注記で数える。globalThis.__NO_SLOPE_ASK = true で出さない
+  if (!(globalThis as { __NO_SLOPE_ASK?: boolean }).__NO_SLOPE_ASK) {
+    const slope: { t: NoteText; text: string }[] = [];
+    for (const t of inner) {
+      const s = normNote(t.str).replace(/\s+/g, '');
+      if (!/^勾配天井|^天井勾配/.test(s) && !/^\(?(?:CH|天井高)[=:]?\d{4}[~〜～]/i.test(s)) continue;
+      if (slope.some((q) => Math.hypot(q.t.x - t.x, q.t.y - t.y) < 300)) continue;
+      // 同じ注記のすぐ脇に書いた高さ（「H2400〜3400」）
+      const h = texts.find((q) => q !== t && /^C?H[=:]?\d{4}[~〜～]\d{4}$/i.test(normNote(q.str).replace(/\s+/g, '')) && Math.hypot(q.x - t.x, q.y - t.y) < t.size * 6);
+      slope.push({ t, text: s.replace(/[()]/g, '') + (h ? ` ${normNote(h.str)}` : '') });
+    }
+    if (slope.length) out.push({ kind: 'slopeCeiling', state: 'ask', text: [...new Set(slope.map((q) => q.text))].join('・'), x: slope[0].t.x, y: slope[0].t.y, rooms: slope.map(({ t }) => ({ x: t.x, y: t.y, name: (rooms.find((r) => pointInPolygon(t, r.polygon)) ?? { name: '' }).name })) });
+  }
+
   // ---- 床の高さ ----
   const marks = texts
     .map((t) => ({ t, m: parseLevelMark(t.str), r: roomAt(rooms, t) }))
@@ -171,7 +190,8 @@ export function readFloorHeightNotes(f: { rooms: Room[]; walls: Wall[]; openings
     .filter((x) => (globalThis as { __NO_FIXTURE_LEVEL?: boolean }).__NO_FIXTURE_LEVEL || x.m.strength !== 'fl' || RAISED_NAME.test(normNote(x.r.name)) || !ofFixture(x.t, texts))
     .filter((x) => !nearOpening(x.t, f.walls, f.openings) || x.m.value === 0);
   // 「+150」だけの印は、同じ図に ±0 か FL の印があるとき（床の高さを書き分けた図）か、段差のある名前の部屋のときだけ床の高さ
-  const levelled = marks.some((x) => x.m.strength === 'fl' || (x.m.strength === 'bare' && x.m.value === 0));
+  // （かっこの「(FL-150)」は室名ごとの添え書きなので、段の脇の「+150」（手前の床からの上がり）を床の高さと読む根拠にはしない）
+  const levelled = marks.some((x) => (x.m.strength === 'fl' && !/^[(<〈【[]/.test(normNote(x.t.str))) || (x.m.strength === 'bare' && x.m.value === 0));
   const byRoom = new Map<Room, typeof marks>();
   for (const x of marks) if (x.m.value !== 0) byRoom.set(x.r, [...(byRoom.get(x.r) ?? []), x]);
   const stepped = new Set<Room>();
@@ -183,7 +203,9 @@ export function readFloorHeightNotes(f: { rooms: Room[]; walls: Wall[]; openings
     const base = { text: xs.map((x) => normNote(x.t.str)).join('・'), x: xs[0].t.x, y: xs[0].t.y, rooms: [at(r)] };
     if (!inRange) continue;
     stepped.add(r);
-    if (same && strong && indoor(r) && r.type !== 'stairs') {
+    // 同じ部屋に ±0 もある（段の上と下で書き分けた 1 室。LDK の中の小上がり）: どこからが段かは文字だけでは決まらない
+    const mixed = !(globalThis as { __NO_FL_BRACKET?: boolean }).__NO_FL_BRACKET && marks.some((x) => x.r === r && x.m.value === 0 && x.m.strength === 'fl') && Math.sign(floorOffsetByName(r.name) ?? 0) !== Math.sign(v);
+    if (same && strong && !mixed && indoor(r) && r.type !== 'stairs') {
       r.floorOffset = v;
       out.push({ ...base, kind: 'level', state: 'applied', value: v });
     } else if (indoor(r) && r.type !== 'stairs') out.push({ ...base, kind: 'level', state: 'ask', ...(same ? { value: v } : {}) });
@@ -318,8 +340,8 @@ export function fitGuessedStories(floors: Floor[], drawn: (level: number) => boo
     const was = f.height;
     f.height = need;
     const p = { x: high.labelPos.x, y: high.labelPos.y };
-    f.heightNotes = [...(f.heightNotes ?? []), { kind: 'storyFit', state: 'ask', house: true, text: `${high.name} CH ${high.ceilingHeight}`, ...p, value: need, was, rooms: [{ ...p, name: high.name }] }];
-    words.push(`${f.level}階の階高は図面に無いので推定です。標準の ${was.toLocaleString()} では「${high.name}」の天井高 ${high.ceilingHeight!.toLocaleString()} が納まらないため、${need.toLocaleString()} にしました（要確認）`);
+    f.heightNotes = [...(f.heightNotes ?? []), { kind: 'storyFit', state: 'ask', house: true, text: `${high.name} CH ${chFromFl(high, high.ceilingHeight!)}`, ...p, value: need, was, rooms: [{ ...p, name: high.name }] }];
+    words.push(`${f.level}階の階高は図面に無いので推定です。標準の ${was.toLocaleString()} では「${high.name}」の天井高 ${chFromFl(high, high.ceilingHeight!).toLocaleString()} が納まらないため、${need.toLocaleString()} にしました（要確認）`);
   });
   if (words.length) for (let i = 1; i < ups.length; i++) ups[i].elevation = ups[i - 1].elevation + ups[i - 1].height;
   return words;

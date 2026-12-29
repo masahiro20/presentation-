@@ -19,6 +19,8 @@
 import type { BuildingModel, Floor, Room, Stair, Wall } from './types';
 import { pointInPolygon, polygonArea } from './geometry';
 import { isMidStair, stairSpan } from './midLevels';
+import { isLinedStair, reversedFlights } from './stairFlights';
+import { drawnSteps, stopsShort } from './shortStair';
 import { STAIR_KIND_LABEL, effectiveStair, effectiveStepCount, isCornerL, lFlightWidth, stairFootprint, stairFrame, stairLayout, stairTreadDepth, wrapFlights } from './stairs';
 
 /** 住宅の階段の法規の下限・上限（建築基準法施行令 23 条 1 項ただし書。core/buildCheck.ts の LAW と同じ値） */
@@ -101,6 +103,12 @@ const LEFT_OF: Record<Stair['entry'], Stair['entry']> = { w: 'n', e: 's', s: 'w'
  */
 export function lowerStairFromUpper(u: Stair): Stair {
   const base: Stair = { ...u, goesUp: true };
+  if (isLinedStair(u)) {
+    // 図の段の線から読んだ列の並びは、昇る順・下の口の辺から見た割合に直す
+    const { flights, ...rest } = u;
+    const low = lowerStairFromUpper(rest);
+    return { ...low, flights: reversedFlights(flights!, stairFrame(u), stairFrame(low)) };
+  }
   // 段数の指定・踏面の間隔はそのまま使える（同じ階段を上から見ている）。上の列の伸び（overrun）は下の階の階段だけが持つ
   if (u.kind === 'straight') return { ...base, entry: OPPOSITE[u.entry] };
   if (u.kind === 'l') {
@@ -273,6 +281,7 @@ function foldIntoRect(b: Stair, r: Rect, upperFlight: boolean): Stair {
   const span: [number, number] = horiz ? [r.minY, r.maxY] : [r.minX, r.maxX];
   const u: Stair = { ...b, ...r, kind: 'u' };
   delete u.treadPitch;
+  delete u.flights;
   delete u.midRun;
   delete u.overrun;
   delete u.turn;
@@ -315,6 +324,7 @@ function reshapeCandidates(b: Stair, mate: Stair | null, mateStrong: boolean, ri
     if (!sameRect(r, b)) {
       delete same.midRun;
       delete same.overrun;
+      delete same.flights;
       if (same.kind !== 'straight') delete same.treadPitch;
     }
     if (effectiveStair(same).kind === 'straight' && stairFrame(same).Lt >= 1500) push(foldIntoRect({ ...b, kind: 'straight' }, r, fromUpper), `${why}、幅が 2 列ぶんあるので折り返し階段として`);
@@ -577,8 +587,22 @@ export function planStairs(model: BuildingModel): StairPlan {
           mate = u;
         }
       }
+      // 図の段だけでは上の階に届かず、上の階の図にも着く所が無い短い階段は、引き伸ばして立てない（core/shortStair.ts）
+      if (!mate && !L.flipped && stopsShort(L.s, rise, up, lows.some((o) => o !== L && downs.some((d) => overlap(o.s, d.s) >= 0.2)))) {
+        const n = drawnSteps(L.s);
+        notes.push({
+          level: lo.level,
+          stairId: L.s.id,
+          sourceLevel: lo.level,
+          code: 'not-built',
+          title: `${lo.level}階の短い階段: 3D には立てていません（図の段では${up.level}階に届きません）`,
+          reason: `${n ? `図の段は ${n} 段で、` : '線の間隔が段の奥行（180mm 以上）に足りず、'}${up.level}階の図の同じ位置にも階段がありません。小上がり・台へ上がる段か、床の線を段と読んだものと見ています。`,
+          advice: `${up.level}階へ昇る階段なら、方眼の「階段」で段数か範囲を直してください（直すと 3D に立ちます）。`,
+        });
+        continue;
+      }
       // 相手は、降りる階段なら昇る向きに直してから比べる。昇る階段（中間の階・最上階の読み違い）は、範囲だけを使う
-      const mateUp = mate ? (!mate.goesUp ? lowerStairFromUpper(mate) : ({ ...L.s, ...rectOf(mate) } as Stair)) : null;
+      const mateUp = mate ? (!mate.goesUp ? lowerStairFromUpper(mate) : ({ ...L.s, ...rectOf(mate), flights: undefined } as Stair)) : null;
       todo.push({ b: L.s, source: L.s, sourceLevel: lo.level, mate: mateUp, mateStrong: !!mate && !mate.goesUp, fromUpper: false, flipped: L.flipped });
     }
     for (const U of downs) {
@@ -586,7 +610,7 @@ export function planStairs(model: BuildingModel): StairPlan {
       // 下の階の同じ位置の階段（降りる階段 = もう 1 つ下の階から上がってきた階段）があれば、範囲の手がかりにする
       const under = lo.stairs.find((q) => overlap(q, U.s) >= 0.2) ?? null;
       const b = U.flipped ? ({ ...U.s, goesUp: true } as Stair) : lowerStairFromUpper(U.s);
-      todo.push({ b, source: U.s, sourceLevel: up.level, mate: under ? ({ ...b, ...rectOf(under) } as Stair) : null, mateStrong: false, fromUpper: true, flipped: U.flipped });
+      todo.push({ b, source: U.s, sourceLevel: up.level, mate: under ? ({ ...b, ...rectOf(under), flights: undefined } as Stair) : null, mateStrong: false, fromUpper: true, flipped: U.flipped });
     }
 
     for (const t of todo) {
@@ -602,7 +626,7 @@ export function planStairs(model: BuildingModel): StairPlan {
       // 上の階の図の形ならふつうの寸法になるときは、その形で立てる（上の階の階段室の一部がただの床になり、図面より急な階段になっていた）
       const mate = t.mate;
       const upperWider =
-        feasible && !demoted && d0.tread >= 180 && d0.tread < 210 && t.mateStrong && !!mate && !sameRect(mate, t.b) && mate.minX <= t.b.minX + 60 && mate.minY <= t.b.minY + 60 && mate.maxX >= t.b.maxX - 60 && mate.maxY >= t.b.maxY - 60 && !(globalThis as { __NO_STAIR_UPPER_DRAWING?: boolean }).__NO_STAIR_UPPER_DRAWING;
+        feasible && !demoted && !t.b.flights && d0.tread >= 180 && d0.tread < 210 && t.mateStrong && !!mate && !sameRect(mate, t.b) && mate.minX <= t.b.minX + 60 && mate.minY <= t.b.minY + 60 && mate.maxX >= t.b.maxX - 60 && mate.maxY >= t.b.maxY - 60 && !(globalThis as { __NO_STAIR_UPPER_DRAWING?: boolean }).__NO_STAIR_UPPER_DRAWING;
       if (!feasible || demoted || d0.tread < 180 || upperWider) {
         const cands: Candidate[] =
           upperWider && mate

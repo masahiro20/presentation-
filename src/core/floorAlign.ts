@@ -38,6 +38,16 @@ export function translateFloor(f: Floor, d: Vec2): void {
   }
   for (const m of f.midLevels ?? []) moveMidLevel(m, (p) => mv(p, d));
   f.outline = f.outline.map((loop) => loop.map((p) => mv(p, d)));
+  for (const n of f.niches ?? []) {
+    n.a = mv(n.a, d);
+    n.b = mv(n.b, d);
+  }
+  for (const c of f.ceilingRecesses ?? []) {
+    c.minX += d.x;
+    c.maxX += d.x;
+    c.minY += d.y;
+    c.maxY += d.y;
+  }
   translateXY(f.posts, d);
   translateXY(f.planItems, d);
   translateXY(f.notes, d);

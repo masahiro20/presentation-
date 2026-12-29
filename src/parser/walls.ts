@@ -8,6 +8,8 @@
  * 4. 同一軸上の壁片を結合し、残った隙間を開口部候補とする
  * 5. 壁端部を直交壁へ延長して接合
  */
+import { doorTicks } from './tickLeaves';
+import { joinMullioned } from './mullionJoin';
 import { placeOutsetDoors } from './outsetDoors';
 import { trimGapToLines } from './thinLines';
 import type { Vec2 } from '../core/types';
@@ -993,7 +995,10 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
     const fulls = infills.map(fullOf);
     // この図面が「塗り＋白抜き」の描き方か: 塗りの壁の中の infill の半分以上（3 か所以上）が白抜きになっている
     const onFill = infills.map((f, k) => (filled(f, f.t0, f.t1) ? k : -1)).filter((k) => k >= 0);
-    const masked = onFill.filter((k) => intervalsLength(fulls[k]) >= (infills[k].t1 - infills[k].t0) * 0.5);
+    // 壁の中を端から端まで通る色の線（部屋の面積を拾う線）があると、並んだ窓が 1 つの長い infill につながり、白抜きは長さの半分に満たない。
+    // 開口の幅の白抜きが中にあれば、白抜きで描かれていると数える（外壁の 1 面がまるごと幅 3〜10m の窓になっていた）。切り替え: globalThis.__NO_WIDE_MASKED
+    const wideMasked = !(globalThis as { __NO_WIDE_MASKED?: boolean }).__NO_WIDE_MASKED;
+    const masked = onFill.filter((k) => intervalsLength(fulls[k]) >= (infills[k].t1 - infills[k].t0) * 0.5 || (wideMasked && infills[k].t1 - infills[k].t0 >= 1800 && fulls[k].some(([a, b]) => b - a >= 500)));
     if (masked.length >= 3 && masked.length >= onFill.length * 0.5) {
       maskStyle = true;
       const keepInf: Infill[] = [];
@@ -1140,7 +1145,10 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       }
     : undefined;
   /** 骨組みから読んだ壁の、両脇に壁片がある切れ目に、吊元 c から弧の端 e までが収まるか。切り替え: globalThis.__NO_DOOR_IN_GAP */
-  const inGap = O.fillWalls && !(globalThis as { __NO_DOOR_IN_GAP?: boolean }).__NO_DOOR_IN_GAP
+  // 壁を塗りで描いた図面も同じ（閉じた戸の板と外へ開く弧だけで、開いた板を描かない玄関ドアは、弧の両端のどちらが閉じた位置か、切れ目でしか分からない）。
+  // 切り替え: globalThis.__NO_FILL_DOOR_GAP
+  const fillGap = !O.fillWalls && !!inWall && !(globalThis as { __NO_FILL_DOOR_GAP?: boolean }).__NO_FILL_DOOR_GAP;
+  const inGap = (O.fillWalls || fillGap) && !(globalThis as { __NO_DOOR_IN_GAP?: boolean }).__NO_DOOR_IN_GAP
     ? (c: Vec2, e: Vec2): boolean => {
         const L = Math.hypot(e.x - c.x, e.y - c.y) || 1;
         return axes.some((ax) => {
@@ -1149,13 +1157,14 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
           if (Math.abs(((c.x + e.x) / 2) * n.x + ((c.y + e.y) / 2) * n.y - ax.o) > ax.d / 2 + 70) return false;
           const [tc, te] = [c.x * u.x + c.y * u.y, e.x * u.x + e.y * u.y];
           const [a, b] = [Math.min(tc, te), Math.max(tc, te)];
-          if (intervalsLength(ax.pieces.map((p) => [Math.max(a, p.t0), Math.min(b, p.t1)] as [number, number]).filter(([x, y]) => y > x)) > L * 0.2) return false;
+          const walls = fillGap ? solids(ax) : ax.pieces.map((p) => [p.t0, p.t1] as [number, number]);
+          if (intervalsLength(walls.map((p) => [Math.max(a, p[0]), Math.min(b, p[1])] as [number, number]).filter(([x, y]) => y > x)) > L * 0.2) return false;
           const over = Math.max(150, L * 0.12);
-          return ax.pieces.some((p) => Math.abs(p.t1 - a) <= over) && ax.pieces.some((p) => Math.abs(p.t0 - b) <= over);
+          return walls.some((p) => Math.abs(p[1] - a) <= over) && walls.some((p) => Math.abs(p[0] - b) <= over);
         });
       }
     : undefined;
-  const doors = detectDoorSymbols(arcs, allSegs, groups, heavyT, inWall, marked, inGap);
+  const doors = detectDoorSymbols(arcs, allSegs, groups, heavyT, inWall, marked, inGap, arcs.length ? doorTicks(allSegs) : undefined);
   if ((globalThis as any).__WALLDBG) for (const dr of doors) console.log('DOOR', dr.g, Math.round(dr.o), Math.round(dr.t0), Math.round(dr.t1), 'curvedUsed', curved.used.size, 'arcsLeft', arcs.length);
   for (const dr of doors) {
     const span = (a: Axis) => {
@@ -1584,6 +1593,8 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
   }
   // 壁の脇に描いた閉まった引戸（板の四角＋引き込み先の破線）
   placeOutsetDoors(groups, finalPieces, openings, allSegs);
+  // 方立で分かれた連窓は 1 つの窓（mullionJoin.ts）
+  joinMullioned(openings, finalPieces);
   // 柱 1 本を挟んで並ぶ 2 つの窓（連窓）を、1 つの広い窓に読んでいれば分ける
   for (const { op, p, q } of mullionPosts(groups, openings, allSegs)) {
     openings.push({ ...op, t0: q });
@@ -2319,7 +2330,7 @@ export function curvedWallChords(arcs: Arc[], segs: Seg[], heavyT: number | null
   return { segs: out, used };
 }
 
-export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[], heavyT: number | null = null, inWall?: (c: Vec2, e: Vec2) => number, marked?: (c: Vec2, e: Vec2) => boolean, inGap?: (c: Vec2, e: Vec2) => boolean): DoorSym[] {
+export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[], heavyT: number | null = null, inWall?: (c: Vec2, e: Vec2) => number, marked?: (c: Vec2, e: Vec2) => boolean, inGap?: (c: Vec2, e: Vec2) => boolean, ticked?: (c: Vec2, e: Vec2) => boolean): DoorSym[] {
   // 連続するベジェを同一円弧にまとめる
   interface A {
     c: Vec2;
@@ -2390,6 +2401,11 @@ export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[]
     return os.length >= 2 && Math.max(...os) - Math.min(...os) >= 60;
   };
   const out: (DoorSym & { r: number })[] = [];
+  // 戸の閉じた位置に目盛りを付ける図面か: 戸の大きさの弧の 3 分の 1 以上（4 枚以上）で、片方の端だけに目盛りがある
+  const doorSized = ticked ? parts.filter((p) => p.r >= 500 && p.r <= 1200 && Math.hypot(p.e0.x - p.e1.x, p.e0.y - p.e1.y) > p.r * 1.2) : [];
+  const oneTick = doorSized.filter((p) => ticked!(p.c, p.e0) !== ticked!(p.c, p.e1)).length;
+  if (oneTick < 4 || oneTick < doorSized.length * 0.35) ticked = undefined;
+  if ((globalThis as any).__WALLDBG) console.log('DOORTICK', oneTick, doorSized.length);
   for (const p of parts) {
     const v0 = { x: p.e0.x - p.c.x, y: p.e0.y - p.c.y };
     const v1 = { x: p.e1.x - p.c.x, y: p.e1.y - p.c.y };
@@ -2453,10 +2469,16 @@ export function detectDoorSymbols(arcs: Arc[], segs: Seg[], groups: AngleGroup[]
     if (candidates.length === 2 && !(globalThis as { __NO_DOOR_SIDE_WALL?: boolean }).__NO_DOOR_SIDE_WALL && throughWall(p.c, candidates[0][0], p.r) && !throughWall(p.c, candidates[1][0], p.r)) candidates.reverse();
     // 骨組みから読んだ壁: 両脇に壁がある切れ目にちょうど収まる側が、閉じた位置。破線の板が描いてあれば、その反対の端
     // 通り口の印がどちらかの端だけにあるときは、印のほうが確か
+    // 閉じた位置の板の真ん中に短い目盛りがあれば、それがいちばん確か（tickLeaves.ts）。寸法線の両端の黒丸は、通り口の印に見えることがある
+    const [k0, k1] = [!closedEnd && !!ticked?.(p.c, p.e0), !closedEnd && !!ticked?.(p.c, p.e1)];
+    if (k0 !== k1) {
+      closedEnd = k0 ? p.e0 : p.e1;
+      candidates.splice(0, candidates.length, [closedEnd, k0 ? p.e1 : p.e0]);
+    }
     const byMark = !!marked && marked(p.c, p.e0) !== marked(p.c, p.e1);
     const g0 = !closedEnd && !p.tip && !byMark && !!inGap?.(p.c, p.e0);
     const g1 = !closedEnd && !p.tip && !byMark && !!inGap?.(p.c, p.e1);
-    if (p.tip || g0 !== g1) {
+    if (k0 === k1 && (p.tip || g0 !== g1)) {
       const shut = p.tip ? (p.tip === p.e0 ? p.e1 : p.e0) : g0 ? p.e0 : p.e1;
       closedEnd = shut;
       candidates.splice(0, candidates.length, [shut, shut === p.e0 ? p.e1 : p.e0]);

@@ -1,15 +1,20 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Vec2 } from '../src/core/types';
 import type { PageVectors, RawFill, RawSegment, RawText } from '../src/parser/pdfExtract';
+import { wallsCross } from '../src/parser/assemble';
 import { cellBorderPage } from '../src/parser/cellBorders';
+import { dashedChevrons } from '../src/parser/dashedFolds';
 import { dashedSwings } from '../src/parser/dashedSwings';
 import { filledShare, findBoxStuds, findPosts, findWidePosts, framingRuns, type FrameSash } from '../src/parser/framingWalls';
 import { classifyRoomName } from '../src/parser/labels';
 import { drawGlyphs, joinHalves, joinSplitNames, outlinedWord } from '../src/parser/outlinedText';
+import { joinMullioned } from '../src/parser/mullionJoin';
 import { outsetSash, outsetSashRow } from '../src/parser/outsetSash';
 import { cutPlanBridge } from '../src/parser/planBridge';
+import { slideFronts, slideRows } from '../src/parser/slideFronts';
+import { doorTicks, hasTickLeaf } from '../src/parser/tickLeaves';
 import { dimensionScaleAlong, evenPage, unevenRatio } from '../src/parser/unevenScale';
-import { detectWalls, type Arc, type Seg } from '../src/parser/walls';
+import { detectWalls, type Arc, type DetectedOpening, type Seg, type WallPiece } from '../src/parser/walls';
 
 // 標準の CAD 以外で描いた平面図（作図ソフト・表計算ソフト）の読み方。どれも作りもののデータ
 
@@ -255,5 +260,165 @@ describe('英語の室名', () => {
   ])('%s', (s, t) => expect(classifyRoomName(s)).toBe(t));
   it('家具・注記の語は室名にしない', () => {
     for (const s of ['TV BOARD', 'CLOSE', 'LIVE', 'ROOM', 'DISPLAY CASE']) expect(classifyRoomName(s)).toBeNull();
+  });
+});
+
+describe('破線・点線のくの字で描いた折れ戸', () => {
+  // 足 (0,0)・(200,0)、頂点 (100,430)
+  const legs: [Vec2, Vec2][] = [[v(0, 0), v(100, 430)], [v(200, 0), v(100, 430)]];
+  const dots = ([a, b]: [Vec2, Vec2]): Seg[] =>
+    Array.from({ length: 8 }, (_, i) => {
+      const at = (k: number) => v(a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k);
+      const [p, q] = [at(i / 7.6), at(i / 7.6 + 0.0789)];
+      return seg(p.x, p.y, q.x, q.y);
+    });
+  it('破線の線 2 本でも、短い線を並べた点線でも、くの字になる', () => {
+    const line = dashedChevrons(legs.map(([a, b]) => seg(a.x, a.y, b.x, b.y, { dashed: true })));
+    const dotted = dashedChevrons(legs.flatMap(dots));
+    for (const got of [line, dotted]) {
+      expect(got).toHaveLength(1);
+      expect(got[0].apex.x).toBeCloseTo(100, 0);
+      expect(got[0].leg).toBeGreaterThan(400);
+    }
+    off('__NO_DASHED_FOLD');
+    expect(dashedChevrons(legs.flatMap(dots))).toEqual([]);
+  });
+  it('長さの違う 2 本・斜めに開く 2 本は見ない', () => {
+    expect(dashedChevrons([seg(0, 0, 100, 430, { dashed: true }), seg(145, 230, 100, 430, { dashed: true })])).toEqual([]);
+    expect(dashedChevrons([seg(0, 0, 300, 300, { dashed: true }), seg(150, -100, 300, 300, { dashed: true })])).toEqual([]);
+  });
+});
+
+describe('方立で分かれた連窓', () => {
+  const win = (t0: number, t1: number, o: Partial<DetectedOpening> = {}): DetectedOpening => ({ g: 0, o: 0, d: 120, t0, t1, kind: 'window', confidence: 0.85, ...o }) as DetectedOpening;
+  const piece = (t0: number, t1: number): WallPiece => ({ g: 0, o: 0, d: 120, t0, t1 }) as WallPiece;
+  it('30mm の方立をはさむ窓は 1 つ。柱をはさむ窓・戸はそのまま', () => {
+    const run = () => {
+      const ops = [win(0, 800), win(830, 2400), win(2430, 3200), win(3305, 4000), win(4030, 4800, { kind: 'door' })];
+      const ps = [piece(800, 830), piece(2400, 2430), piece(3200, 3305), piece(4000, 4030)];
+      joinMullioned(ops, ps);
+      return { ops, ps };
+    };
+    const { ops, ps } = run();
+    expect(ops.map((o) => [o.t0, o.t1])).toEqual([[0, 3200], [3305, 4000], [4030, 4800]]);
+    expect(ps).toHaveLength(2);
+    off('__NO_MULLION_JOIN');
+    expect(run().ops).toHaveLength(5);
+  });
+});
+
+describe('真ん中に目盛りの付いた戸', () => {
+  const o = v(0, 0);
+  const u = v(1, 0);
+  const leaf = seg(1000, 60, 1800, 60);
+  const on = (segs: Seg[]) => hasTickLeaf(segs, o, u, 1000, 1800, 60);
+  it('1 本線の板の真ん中を短い線が横切れば引戸', () => {
+    expect(on([leaf, seg(1400, 0, 1400, 120)])).toBe(true);
+    off('__NO_TICK_LEAF');
+    expect(on([leaf, seg(1400, 0, 1400, 120)])).toBe(false);
+  });
+  it('端の目盛り・何本も並ぶ線・一点鎖線の 1 節・長い線は、戸にしない', () => {
+    expect(on([leaf])).toBe(false);
+    expect(on([leaf, seg(1080, 0, 1080, 120)])).toBe(false);
+    expect(on([leaf, seg(1300, 0, 1300, 120), seg(1400, 0, 1400, 120), seg(1500, 0, 1500, 120)])).toBe(false);
+    expect(on([leaf, seg(1400, 0, 1400, 120), seg(1400, 150, 1400, 170), seg(1400, 200, 1400, 600)])).toBe(false);
+    expect(on([leaf, seg(1400, -100, 1400, 220)])).toBe(false);
+  });
+  it('開き戸は、閉じた位置の側だけに目盛りがある', () => {
+    const at = doorTicks([seg(400, -60, 400, 60)])!;
+    expect(at(o, v(800, 0))).toBe(true);
+    expect(at(o, v(0, 800))).toBe(false);
+    off('__NO_DOOR_TICK');
+    expect(doorTicks([])).toBeUndefined();
+  });
+  // 吊元 (x,0) から、横に閉じて下へ開く戸 5 枚。開いた側（縦）にも壁の線があり、目盛りだけが手がかり
+  const K = 0.5523;
+  const swings = Array.from({ length: 5 }, (_, i) => ({ p0: v(i * 3000, 800), p1: v(i * 3000 + 800 * K, 800), p2: v(i * 3000 + 800, 800 * K), p3: v(i * 3000 + 800, 0) }) as Arc);
+  const ticks = swings.map((a) => seg(a.p3.x - 400, -60, a.p3.x - 400, 60));
+  const walls = swings.flatMap((_, i) => {
+    const x = i * 3000;
+    return [-60, 60].flatMap((d) => [seg(x + 860, d, x + 2940, d), seg(x + d, 860, x + d, 4000), seg(x + d, -4000, x + d, -60)]);
+  });
+  const across = (extra: Seg[]) => detectWalls([...walls, ...extra], swings).openings.filter((q) => q.kind === 'door' && Math.abs(q.o) < 100 && q.t1 - q.t0 > 600);
+  it('目盛りを付ける図面では、目盛りの側を閉じた位置にする', () => {
+    const doors = across(ticks);
+    expect(doors.length).toBe(5);
+    expect(across([]).length).toBeLessThan(2);
+  });
+});
+
+describe('塗りの壁と白抜きの開口', () => {
+  const rect = (x0: number, y0: number, x1: number, y1: number) => [v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)];
+  const fill = (p: Vec2[]): Seg[] => p.map((q, i) => seg(q.x, q.y, p[(i + 1) % 4].x, p[(i + 1) % 4].y, { source: 'fill', color: '#969696' } as Partial<Seg>));
+  const rows = [0, 10000, 20000];
+  const ring = [...rows.map((y) => rect(0, y - 60, 12000, y + 60)), rect(-60, 0, 60, 20000), rect(11940, 0, 12060, 20000)];
+  /** 横の壁 3 枚に、幅 600 の小窓を 4 つずつ。guide = 窓の並びの端から端まで壁の中を通る線 */
+  const read = () => {
+    const xs = [1500, 4000, 6500, 9000];
+    const holes = rows.flatMap((y) => xs.map((x) => rect(x, y - 60, x + 600, y + 60)));
+    const sash = rows.flatMap((y) => xs.flatMap((x) => [-15, 15].map((d) => seg(x, y + d, x + 600, y + d))));
+    const guide = rows.flatMap((y) => [-20, 20].map((d) => seg(1400, y + d, 9700, y + d)));
+    return detectWalls([...ring.flatMap(fill), ...sash, ...guide], [], {}, holes).openings.filter((q) => q.kind === 'window').map((q) => Math.round(q.t1 - q.t0));
+  };
+  it('壁の中を線が通っても、並んだ小窓を 1 つの広い窓にしない', () => {
+    const w = read();
+    expect(w).toHaveLength(12);
+    expect(Math.max(...w)).toBeLessThan(700);
+    off('__NO_WIDE_MASKED');
+    expect(Math.max(...read())).toBeGreaterThan(3000);
+  });
+});
+
+describe('塗りの壁の切れ目に付く開き戸', () => {
+  const fill = (x0: number, y0: number, x1: number, y1: number): Seg[] => {
+    const p = [v(x0, y0), v(x1, y0), v(x1, y1), v(x0, y1)];
+    return p.map((q, i) => seg(q.x, q.y, p[(i + 1) % 4].x, p[(i + 1) % 4].y, { source: 'fill', color: '#969696' } as Partial<Seg>));
+  };
+  it('開いた板を描かない外開きの戸は、壁の切れ目に収まる側を閉じた位置にする', () => {
+    const K = 0.5523;
+    const walls = [...fill(0, -60, 2000, 60), ...fill(2800, -60, 12000, 60), ...fill(0, 7940, 12000, 8060), ...fill(-60, 0, 60, 8000), ...fill(11940, 0, 12060, 8000), ...fill(5940, 0, 6060, 8000)];
+    const shut = [seg(2000, -20, 2800, -20), seg(2000, 20, 2800, 20)];
+    const arc = { p0: v(2000, -800), p1: v(2000 + 800 * K, -800), p2: v(2800, -800 * K), p3: v(2800, 0) } as Arc;
+    const read = () => detectWalls([...walls, ...shut], [arc]).openings.map((q) => [q.kind, Math.abs(Math.round(q.o))]);
+    expect(read()).toEqual([['door', 0]]);
+    off('__NO_FILL_DOOR_GAP');
+    expect(read()).not.toEqual([['door', 0]]);
+  });
+});
+
+describe('部屋の境いっぱいの引戸', () => {
+  // 横向きの板 2 枚: 厚み 30、30 ずれて、端が 40 重なる
+  const slab = (x0: number, x1: number, y: number): Seg[] => [seg(x0, y, x1, y), seg(x0, y + 30, x1, y + 30), seg(x0, y, x0, y + 30), seg(x1, y, x1, y + 30)];
+  const pair = [...slab(60, 920, 0), ...slab(880, 1760, 30)];
+  const wall = (a: Vec2, b: Vec2, openings: DetectedOpening[] = []) => ({ a, b, d: 120, openings });
+  const sides = [wall(v(0, -2000), v(0, 2000)), wall(v(1820, -2000), v(1820, 2000))];
+  it('両端が直交する壁に届けば、部屋の境にする', () => {
+    expect(slideRows(pair).filter((r) => r.h)).toHaveLength(1);
+    const got = slideFronts(pair, sides);
+    expect(got).toHaveLength(1);
+    expect([got[0].a.x, got[0].b.x]).toEqual([0, 1820]);
+    off('__NO_SLIDE_FRONT');
+    expect(slideFronts(pair, sides)).toEqual([]);
+  });
+  it('板 1 枚・片方が壁に届かない並び・同じ通りに壁がある所（引違い窓）は触らない', () => {
+    expect(slideFronts(slab(60, 1760, 0), sides)).toEqual([]);
+    expect(slideFronts(pair, sides.slice(0, 1))).toEqual([]);
+    expect(slideFronts(pair, [...sides, wall(v(0, 30), v(1820, 30))])).toEqual([]);
+  });
+  it('建具なしと読んだ開口は、その場で引戸に直す', () => {
+    const op = { g: 0, o: 30, d: 120, t0: 60, t1: 1760, kind: 'open', confidence: 0.7 } as DetectedOpening;
+    expect(slideFronts(pair, [...sides, wall(v(0, 30), v(1820, 30), [op])])).toEqual([]);
+    expect(op.kind).toBe('window');
+  });
+});
+
+describe('途中どうしで交わる壁', () => {
+  const w = (ax: number, ay: number, bx: number, by: number) => ({ a: v(ax, ay), b: v(bx, by) });
+  it('十字に交わる袖壁はつながっている。届かない壁・平行な壁は違う', () => {
+    expect(wallsCross(w(0, 0, 4000, 0), w(1000, -700, 1000, 700))).toBe(true);
+    expect(wallsCross(w(0, 0, 4000, 0), w(1000, 100, 1000, 700))).toBe(false);
+    expect(wallsCross(w(0, 0, 4000, 0), w(0, 100, 4000, 100))).toBe(false);
+    off('__NO_CROSS_UNITE');
+    expect(wallsCross(w(0, 0, 4000, 0), w(1000, -700, 1000, 700))).toBe(false);
   });
 });

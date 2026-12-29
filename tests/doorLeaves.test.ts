@@ -37,11 +37,18 @@ describe('くの字（折れ戸の記号）を拾う', () => {
     expect(Math.round(cv[0].leg)).toBe(360);
     expect(Math.round(cv[0].apex.y)).toBe(Math.round(Math.sin(FOLD_ANGLE) * 360));
   });
-  it('矢印の先（頂点から軸の線が出る）・長さの違う線・破線は、くの字にしない', () => {
+  it('矢印の先（頂点から軸の線が出る）・長さの違う線は、くの字にしない', () => {
     const arrow = [...chevron(1000, 200), seg(1000 + Math.cos(FOLD_ANGLE) * 200, Math.sin(FOLD_ANGLE) * 200, 1000 + Math.cos(FOLD_ANGLE) * 200, -1200)];
     expect(detectChevrons(arrow)).toHaveLength(0);
     expect(detectChevrons([seg(0, 0, 100, 350), seg(100, 350, 150, 100), seg(2000, 0, 2100, 600), seg(2100, 600, 2130, 420)])).toHaveLength(0);
-    expect(detectChevrons(chevron(1000, 360).map((s) => ({ ...s, dashed: true })))).toHaveLength(0);
+  });
+  it('開けた形を破線で描いた折れ戸も拾う（dashedFolds.ts）。切り替えを入れると、破線は見ない', () => {
+    const dashed = chevron(1000, 360).map((s) => ({ ...s, dashed: true }));
+    expect(detectChevrons(dashed)).toHaveLength(1);
+    const g = globalThis as { __NO_DASHED_FOLD?: boolean };
+    g.__NO_DASHED_FOLD = true;
+    expect(detectChevrons([...dashed])).toHaveLength(0);
+    delete g.__NO_DASHED_FOLD;
   });
 });
 

@@ -30,6 +30,8 @@ import { bandsAtMarks } from './markBands';
 import { areDiagonalsOf, crossInWalls, innerCross, dashDiagonals } from './dashDiagonals';
 import { loosePenalty, markCut, wallRunBeyond } from './splitChoice';
 import { futurePartitions } from './futurePartition';
+import { slideFronts } from './slideFronts';
+import { hasTickLeaf } from './tickLeaves';
 import { detectPassMarks, markedSpan, marksCrossing, soleMarkAt, type PassMark } from './passMarks';
 import { restBeyondClosetFront } from './closetFront';
 import { longestSpan, sillBandSpan } from './sillBand';
@@ -397,6 +399,16 @@ function wallBBox(w: Pick<WWall, 'a' | 'b' | 'd'>): BBox {
   };
 }
 
+/**
+ * 2 枚の壁が途中どうしで十字に交わるか。背中合わせの収納の袖壁は、間の壁を突き抜ける 1 本の壁に読まれ、
+ * どの端も相手から遠いので、つながりの無い切れ端として捨てられていた。元に戻す切り替え: globalThis.__NO_CROSS_UNITE
+ */
+export function wallsCross(A: Pick<WWall, 'a' | 'b'>, B: Pick<WWall, 'a' | 'b'>): boolean {
+  if ((globalThis as { __NO_CROSS_UNITE?: boolean }).__NO_CROSS_UNITE) return false;
+  const side = (p: Vec2, w: Pick<WWall, 'a' | 'b'>) => (p.x - w.a.x) * (w.b.y - w.a.y) - (p.y - w.a.y) * (w.b.x - w.a.x);
+  return side(A.a, B) * side(A.b, B) < 0 && side(B.a, A) * side(B.b, A) < 0;
+}
+
 /** 接続関係から壁群をクラスタリングし、図面（階）ごとに分ける */
 function clusterPlans(walls: WWall[], ext?: BBox, mergeGap = 600, minPart = 2500, windowSegs?: Seg[], nearTol = 40): WWall[][] {
   const parent = walls.map((_, i) => i);
@@ -410,6 +422,7 @@ function clusterPlans(walls: WWall[], ext?: BBox, mergeGap = 600, minPart = 2500
       const B = walls[j];
       if (bboxGap(wallBBox(A), wallBBox(B)) > nearTol) continue;
       const near =
+        wallsCross(A, B) ||
         distPointSegment(A.a, B.a, B.b) <= B.d / 2 + nearTol ||
         distPointSegment(A.b, B.a, B.b) <= B.d / 2 + nearTol ||
         distPointSegment(B.a, A.a, A.b) <= A.d / 2 + nearTol ||
@@ -2195,6 +2208,18 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       const g = -(9000 + i);
       walls.push({ a, b, u, n, d: 100, t0, t1: t0 + L, o, g, openings: [{ g, o, d: 100, t0: t0 + 30, t1: t0 + L - 30, kind: 'window', confidence: 0.8 }], joinedA: true, joinedB: true });
       (globalThis as { __foldTrace?: string[] }).__foldTrace?.push(`L${level} 折れ戸の間口 ${Math.round(L)}`);
+    });
+  // 部屋の境いっぱいの引戸（両端が直交する壁に突き当たる引違い・連動の襖。slideFronts.ts）
+  if (!plan.scan && !plan.loose)
+    slideFronts(plan.segs, walls).forEach(({ a, b }, i) => {
+      const L = Math.hypot(b.x - a.x, b.y - a.y);
+      const u = { x: (b.x - a.x) / L, y: (b.y - a.y) / L };
+      const n = { x: -u.y, y: u.x };
+      const t0 = a.x * u.x + a.y * u.y;
+      const o = a.x * n.x + a.y * n.y;
+      const g = -(9500 + i);
+      walls.push({ a, b, u, n, d: 100, t0, t1: t0 + L, o, g, openings: [{ g, o, d: 100, t0: t0 + 60, t1: t0 + L - 60, kind: 'window', confidence: 0.8 }], joinedA: true, joinedB: true });
+      (globalThis as { __slideTrace?: string[] }).__slideTrace?.push(`L${level} 引戸だけの境 ${Math.round(L)}`);
     });
   /** 通り口の印がその区間を横切っているか */
   const opMarksAt = (a: Vec2, b: Vec2, t0: number, t1: number) => marksCrossing(passMarks, a, b, t0, t1) > 0;
@@ -4456,7 +4481,7 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
             }
           }
         }
-        if (kind === 'open' && !noteOpen && hasOutsetSlider(plan.segs, w.a, w.u, t0, t1, w.d / 2)) kind = 'sliding';
+        if (kind === 'open' && !noteOpen && (hasOutsetSlider(plan.segs, w.a, w.u, t0, t1, w.d / 2) || (!plan.scan && !plan.loose && hasTickLeaf(plan.segs, w.a, w.u, t0, t1, w.d / 2)))) kind = 'sliding';
         height = 2000;
         if (noteSash && Math.abs(noteSash.width - width) <= Math.max(300, width * 0.35)) height = noteSash.height >= 1800 ? noteSash.height : 2000;
         void otherRoom;

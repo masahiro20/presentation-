@@ -16,6 +16,8 @@ export type ReadingSwitch =
   | 'weakSpotMarks'
   // 3D の立ち上げ（平面図に書かれていない高さ・軒）: parser/houseStandard.ts
   | 'houseHeights'
+  | 'doorSideGlass'
+  | 'stairMustMeet'
   | 'slimHighWindow'
   | 'windowBySymbol'
   | 'eavesFromPlan'

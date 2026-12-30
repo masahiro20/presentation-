@@ -25,6 +25,8 @@ export interface GlassPanel {
   /** 水平の幅 (m) と向き（x 方向に長いか） */
   width: number;
   alongX: boolean;
+  /** 上から見た短い方の寸法 (m)。斜めの壁のガラスは幅と同じくらいになる */
+  depth?: number;
 }
 
 export interface Measured3d {
@@ -209,7 +211,7 @@ export function glassPanels(glass: Float32Array): GlassPanel[] {
     .filter((b) => b.y1 - b.y0 > 0.15 && Math.max(b.x1 - b.x0, b.z1 - b.z0) > 0.12)
     .map((b) => {
       const alongX = b.x1 - b.x0 >= b.z1 - b.z0;
-      return { cx: (b.x0 + b.x1) / 2, cz: (b.z0 + b.z1) / 2, yMin: b.y0, yMax: b.y1, width: alongX ? b.x1 - b.x0 : b.z1 - b.z0, alongX };
+      return { cx: (b.x0 + b.x1) / 2, cz: (b.z0 + b.z1) / 2, yMin: b.y0, yMax: b.y1, width: alongX ? b.x1 - b.x0 : b.z1 - b.z0, alongX, depth: alongX ? b.z1 - b.z0 : b.x1 - b.x0 };
     });
 }
 

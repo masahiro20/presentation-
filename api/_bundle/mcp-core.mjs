@@ -6567,7 +6567,21 @@ function detectWalls(allSegs, arcs, opts = {}, masks = []) {
 			}
 			if (t1 - t0 < 250 || t1 - t0 > 4600) continue;
 			const over = ax.openings.filter((o) => o.t0 < t1 && o.t1 > t0);
-			const rest = over.length && over.every((o) => Math.min(o.t1, t1) - Math.max(o.t0, t0) <= 150) ? subtractIntervals([t0, t1], over.map((o) => [o.t0, o.t1])).filter(([a, b]) => b - a >= 250) : over.length ? [] : [[t0, t1]];
+			const beside = readingOn("doorSideGlass") && over.length > 0 && over.every((o) => o.t0 >= t0 - 60 && o.t1 <= t1 + 60);
+			const glazed = (a, b) => {
+				const iv = [];
+				for (const q of allSegs) {
+					if (q.source === "fill") continue;
+					const [oa, ob] = [q.a.x * grp.n.x + q.a.y * grp.n.y - ax.o, q.b.x * grp.n.x + q.b.y * grp.n.y - ax.o];
+					if (Math.abs(oa) > ax.d * .25 || Math.abs(ob) > ax.d * .25 || Math.abs(oa - ob) > 5) continue;
+					const [ta, tb] = [q.a.x * grp.u.x + q.a.y * grp.u.y, q.b.x * grp.u.x + q.b.y * grp.u.y];
+					const [lo, hi] = [Math.min(ta, tb), Math.max(ta, tb)];
+					if (hi - lo >= 150 && lo >= a - 60 && hi <= b + 60) iv.push([Math.max(a, lo), Math.min(b, hi)]);
+				}
+				return intervalsLength(mergeIntervals(iv)) >= (b - a) * .8;
+			};
+			const panes = beside ? subtractIntervals([t0, t1], over.map((o) => [o.t0, o.t1])).filter(([a, b]) => b - a >= 250 && glazed(a, b)) : [];
+			const rest = panes.length ? panes : over.length && over.every((o) => Math.min(o.t1, t1) - Math.max(o.t0, t0) <= 150) ? subtractIntervals([t0, t1], over.map((o) => [o.t0, o.t1])).filter(([a, b]) => b - a >= 250) : over.length ? [] : [[t0, t1]];
 			for (const [a, b] of rest) {
 				if (!ax.pieces.some((p) => p.t0 < a + 10 && p.t1 > b - 10)) continue;
 				ax.pieces = ax.pieces.flatMap((p) => subtractIntervals([p.t0, p.t1], [[a, b]]).filter(([x, y]) => y - x >= 20).map(([x, y]) => ({
@@ -57584,8 +57598,27 @@ function judgeFloorAlign(lower, upper, opts = {}) {
 		return u == null ? null : Math.abs(u - build) / build;
 	};
 	const AREA_TOL = .006;
+	const one = pairs.length === 1 && readingOn("stairMustMeet") ? pairs[0] : null;
+	const cornerMeets = (d) => {
+		if (!one || one[0].kind === "straight" === (one[1].kind === "straight")) return false;
+		const [a, b] = one;
+		const dx = Math.min(Math.abs(a.minX - b.minX - d.x), Math.abs(a.maxX - b.maxX - d.x));
+		const dy = Math.min(Math.abs(a.minY - b.minY - d.y), Math.abs(a.maxY - b.maxY - d.y));
+		const ix = Math.min(a.maxX, b.maxX + d.x) - Math.max(a.minX, b.minX + d.x);
+		const iy = Math.min(a.maxY, b.maxY + d.y) - Math.max(a.minY, b.minY + d.y);
+		const w = b.maxX - b.minX;
+		const h = b.maxY - b.minY;
+		return dx <= 60 && dy <= 60 && ix > 0 && iy > 0 && (w < h ? ix / w >= .9 && iy / h >= .3 : iy / h >= .9 && ix / w >= .3);
+	};
+	/** 上下の階段が 1 か所も重ならない位置（階段がつながらない） */
+	const stairsApart = (d) => {
+		if (!one) return false;
+		const [a, b] = one;
+		return Math.min(a.maxX, b.maxX + d.x) <= Math.max(a.minX, b.minX + d.x) || Math.min(a.maxY, b.maxY + d.y) <= Math.max(a.minY, b.minY + d.y);
+	};
 	const stairsOk = (d) => {
 		if (!pairs.length) return null;
+		if (cornerMeets(d)) return true;
 		for (const [a, b] of pairs) {
 			const ix = Math.min(a.maxX, b.maxX + d.x) - Math.max(a.minX, b.minX + d.x);
 			const iy = Math.min(a.maxY, b.maxY + d.y) - Math.max(a.minY, b.minY + d.y);
@@ -57741,7 +57774,7 @@ function judgeFloorAlign(lower, upper, opts = {}) {
 		put("sheet", sheetOk(d));
 		const areaErr = areaErrAt(d);
 		put("area", areaErr == null ? null : areaErr <= AREA_TOL);
-		put("stairs", stairsOk(d));
+		put("stairs", stairsOk(d), stairsApart(d));
 		put("climb", climbOk(d), true);
 		put("arrive", arriveOk(d), true);
 		put("labels", labelsOk(d));
@@ -57825,7 +57858,9 @@ function judgeFloorAlign(lower, upper, opts = {}) {
 		rivals: []
 	};
 	const top = rivals[0];
-	const decisive = rivals.every((c) => c === top || c.net < top.net || !far(c, top)) && top.net - here.net >= 2 && top.no.length === 0;
+	const unique = rivals.every((c) => c === top || c.net < top.net || !far(c, top));
+	const need = here.no.includes("stairs") && top.yes.includes("stairs") ? 1 : 2;
+	const decisive = unique && top.net - here.net >= need && top.no.length === 0;
 	return {
 		current: strip(current),
 		best: strip(top),

@@ -270,3 +270,30 @@ describe('重ね位置が決めきれない階は、建築の検証で重大と�
     expect(buildCheck(model({ x: -910, y: 910 })).some((i) => i.kind === 'floor-align-uncertain')).toBe(false);
   });
 });
+
+describe('stairMustMeet: 上下の階段がつながらない位置は成り立たない', () => {
+  const G = globalThis as { __READ?: Record<string, boolean> };
+  /** 1 階はかね折れの昇り始め（切断線まで）、2 階は同じ階段の直の列。2 階は at に置かれている（設計の位置は x=0） */
+  const make = (x: number, more: Stair[] = []) => {
+    const lower = box(1, 0, 0, 16380, 10920, { xs: [4095], stairs: [{ ...stair('F1-S1', 9100, 0, 10920, 1820, true), kind: 'l' }, ...more] });
+    const upper = box(2, x, 0, x + 10920, 7280, { stairs: [{ ...stair('F2-S1', x + 10010, 0, x + 10920, 3640, false), kind: 'straight' }] });
+    return [side(lower, { sheet: sheetOf(lower, 1000, 1000) }), side(upper, { sheet: sheetOf(upper, 20000, 1000) })] as const;
+  };
+  it('階段が離れた今の位置から、曲がりの角がそろう位置へ動かす', () => {
+    const [l, u] = make(5460);
+    expect(judgeFloorAlign(l, u).move).toBeNull();
+    G.__READ = { stairMustMeet: true };
+    try {
+      const v = judgeFloorAlign(l, u);
+      expect(v.current.no).toContain('stairs');
+      expect(v.move).toEqual({ x: -5460, y: 0 });
+    } finally { delete G.__READ; }
+  });
+  it('合っている位置は動かさない。階段が 2 つある家では使わない', () => {
+    G.__READ = { stairMustMeet: true };
+    try {
+      expect(judgeFloorAlign(...make(0)).move).toBeNull();
+      expect(judgeFloorAlign(...make(5460, [stair('F1-S2', 1000, 5000, 1900, 8000, true)])).current.no).not.toContain('stairs');
+    } finally { delete G.__READ; }
+  });
+});

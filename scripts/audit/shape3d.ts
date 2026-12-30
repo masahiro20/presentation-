@@ -23,7 +23,7 @@ import { repairElevation } from '../../src/scene/elevationRepair';
 import { DEFAULT_DESIGN, exteriorById } from '../../src/styles/presets';
 import { resolveSpec } from '../../src/styles/spec';
 import { pointInPolygon } from '../../src/core/geometry';
-import type { BuildingModel } from '../../src/core/types';
+import { OUTDOOR_TYPES, type BuildingModel } from '../../src/core/types';
 
 export interface Soup { pos: Float32Array; glass: boolean; key: string }
 export interface Shape { all: Soup[] }
@@ -259,21 +259,55 @@ export function compare(model: BuildingModel, truth0: Soup[], ours: Soup[]) {
   const lvOf = (y: number) => [...FL].filter(([, e]) => e <= y + 0.35).sort((a, b) => b[1] - a[1])[0]?.[0] ?? fl[0].level;
   // 車のガラス（床から 1.0m より下で終わる）と、室内の戸の細いガラス（幅 30cm 未満）は窓に数えない
   const isCar = (t: GlassPanel) => t.yMax - FL.get(lvOf(t.yMin))! < 1.0;
-  const used = new Set<GlassPanel>();
-  const wins: { level: number; at: [number, number]; ours: number[] | null; truth: number[] | null }[] = [];
-  for (const t of gt.filter((x) => !isCar(x))) {
-    let best: GlassPanel | null = null, bd = 0.6;
-    const lv = lvOf(t.yMin);
-    for (const o of go) {
-      if (used.has(o) || o.alongX !== t.alongX || Math.abs((o.yMin + o.yMax) / 2 - (t.yMin + t.yMax) / 2) > 1.6) continue;
-      const d = Math.hypot(o.cx - t.cx, o.cz - t.cz);
-      if (d < bd) { bd = d; best = o; }
+  const roomAt = (lv: number, x: number, z: number) => fl.find((f) => f.level === lv)?.rooms.find((r) => pointInPolygon({ x: x / MM, y: z / MM }, r.polygon));
+  // 両側とも室内の部屋にあるガラス（浴室の中・室内の建具）は、外まわりの窓と分けて数える
+  const isInner = (t: GlassPanel, lv: number) => {
+    const d = [-0.35, 0.35].map((k) => roomAt(lv, t.cx + (t.alongX ? 0 : k), t.cz + (t.alongX ? k : 0)));
+    return d.every((r) => r && !OUTDOOR_TYPES.includes(r.type) && r.type !== 'void');
+  };
+  // 続き窓は 1 枚にまとまっていたり分かれていたりするので、同じ壁の面で幅が重なるものを 1 組にして比べる
+  const [A, B] = [gt.filter((x) => !isCar(x)), go];
+  const span = (p: GlassPanel): [number, number] => { const c = p.alongX ? p.cx : p.cz; return [c - p.width / 2, c + p.width / 2]; };
+  const pair = (t: GlassPanel, o: GlassPanel) => {
+    if (Math.abs((o.yMin + o.yMax) / 2 - (t.yMin + t.yMax) / 2) > 2) return false;
+    if (Math.hypot(o.cx - t.cx, o.cz - t.cz) < 0.6 && o.alongX === t.alongX) return true;
+    // 斜めの壁のガラスどうしは、上から見た範囲の中に相手の中心が入っていれば同じ所
+    const [dt, dn] = [t.depth ?? 0, o.depth ?? 0];
+    if (dt > t.width * 0.3 && dn > o.width * 0.3) {
+      const [big, small] = o.width >= t.width ? [o, t] : [t, o];
+      const [hx, hz] = big.alongX ? [big.width, big.depth!] : [big.depth!, big.width];
+      return Math.abs(big.cx - small.cx) <= hx / 2 && Math.abs(big.cz - small.cz) <= hz / 2;
     }
-    const e = FL.get(lv)!, eo = (fl.find((f) => f.level === lv)?.elevation ?? 0) * MM;
-    if (best) used.add(best);
-    wins.push({ level: lv, at: [+t.cx.toFixed(2), +t.cz.toFixed(2)], truth: [mm(t.yMin - e)!, mm(t.yMax - e)!, mm(t.width)!], ours: best ? [mm(best.yMin - eo)!, mm(best.yMax - eo)!, mm(best.width)!] : null });
+    if (o.alongX !== t.alongX || Math.abs(t.alongX ? o.cz - t.cz : o.cx - t.cx) > 0.35) return false;
+    const [p, q] = [span(t), span(o)];
+    return Math.min(p[1], q[1]) - Math.max(p[0], q[0]) >= 0.5 * Math.min(t.width, o.width);
+  };
+  const wins: { level: number; at: [number, number]; ours: number[] | null; truth: number[] | null; inner: boolean; inDoor: boolean }[] = [];
+  const seen = new Set<GlassPanel>();
+  const lvOurs = (o: GlassPanel) => ([...fl].reverse().find((x) => x.elevation * MM <= o.yMin + 0.35) ?? fl[0]).level;
+  const len = (ps: GlassPanel[]) => { let end = -Infinity, sum = 0; for (const [lo, hi] of ps.map(span).sort((x, y) => x[0] - y[0])) { sum += Math.max(0, hi - Math.max(lo, end)); end = Math.max(end, hi); } return sum; };
+  for (const start of [...A, ...B]) {
+    if (seen.has(start)) continue;
+    const [ts, os]: [GlassPanel[], GlassPanel[]] = [[], []];
+    const todo = [start];
+    seen.add(start);
+    while (todo.length) {
+      const p = todo.pop()!;
+      const mine = A.includes(p);
+      (mine ? ts : os).push(p);
+      for (const q of mine ? B : A) if (!seen.has(q) && (mine ? pair(p, q) : pair(q, p))) { seen.add(q); todo.push(q); }
+    }
+    const lv = ts.length ? lvOf(Math.min(...ts.map((t) => t.yMin))) : lvOurs(os[0]);
+    const row = (ps: GlassPanel[], e: number) => (ps.length ? [mm(Math.min(...ps.map((p) => p.yMin)) - e)!, mm(Math.max(...ps.map((p) => p.yMax)) - e)!, mm(len(ps))!] : null);
+    // 相手の無いガラスのうち、図面で戸と読んだ所のもの（戸に付く細いガラス）は、余分な窓と分けて数える
+    const inDoor = !ts.length && os.every((p) => fl.find((f) => f.level === lv)?.openings.some((o) => {
+      const w = fl.find((f) => f.level === lv)!.walls.find((x) => x.id === o.wallId);
+      if (!w || o.kind === 'window') return false;
+      const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1, t = (o.t0 + o.t1) / 2 / L;
+      return Math.hypot((w.a.x + (w.b.x - w.a.x) * t) * MM - p.cx, (w.a.y + (w.b.y - w.a.y) * t) * MM - p.cz) < 0.5;
+    }));
+    wins.push({ inDoor, level: lv, at: [+start.cx.toFixed(2), +start.cz.toFixed(2)], truth: row(ts, FL.get(lv)!), ours: row(os, (fl.find((f) => f.level === lv)?.elevation ?? 0) * MM), inner: isInner(start, lv) });
   }
-  for (const o of go) if (!used.has(o)) { const f = [...fl].reverse().find((x) => x.elevation * MM <= o.yMin + 0.35) ?? fl[0]; const eo = f.elevation * MM; wins.push({ level: f.level, at: [+o.cx.toFixed(2), +o.cz.toFixed(2)], truth: null, ours: [mm(o.yMin - eo)!, mm(o.yMax - eo)!, mm(o.width)!] }); }
   // ---- 上から見た形: いちばん上の面 ----
   const foot = new Uint8Array(ct.nx * ct.nz);
   const topOf = (cc: Cols, q: number) => { const h = cc.hits[q]; return h.length ? h[h.length - 1].y : -9; };
@@ -328,7 +362,8 @@ export function tally(r: ReturnType<typeof compare>) {
     if (x.ceil[1] != null) add('部屋の天井', ok(x.ceil[0], x.ceil[1], 60));
   }
   for (const w of r.wins) {
-    if (!w.truth) { add('余分な窓', false); continue; }
+    if (w.inner) { if (w.truth) add('室内のガラス', !!w.ours); continue; }
+    if (!w.truth) { add(w.inDoor ? '戸のガラス（設計の3Dに無い）' : '余分な窓', false); continue; }
     add('窓がある', !!w.ours);
     if (!w.ours) continue;
     add('窓の下端', ok(w.ours[0], w.truth[0], 100));

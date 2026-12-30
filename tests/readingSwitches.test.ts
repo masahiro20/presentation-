@@ -35,7 +35,7 @@ const ev = (w: Wall, t0 = 0): EvidenceWall => {
 
 describe('既定は切', () => {
   it('何も指定しなければ全部切。根拠の弱い所の欄も付かない', async () => {
-    for (const k of ['wallEvidence', 'thinPartition', 'openingTagFirst', 'slidingClearWidth', 'slidingPartition', 'boundaryByFloor', 'openSideRoom', 'weakSpotMarks', 'houseHeights', 'eavesFromPlan'] as const) expect(readingOn(k)).toBe(false);
+    for (const k of ['wallEvidence', 'thinPartition', 'openingTagFirst', 'slidingClearWidth', 'slidingPartition', 'boundaryByFloor', 'openSideRoom', 'weakSpotMarks', 'houseHeights', 'eavesFromPlan', 'doorSideGlass', 'stairMustMeet'] as const) expect(readingOn(k)).toBe(false);
     const m = await parseSample('sample_house_A3.pdf');
     expect(m.floors.every((f) => f.weakSpots === undefined)).toBe(true);
     expect(readingTodo(m).sizes).toEqual([]);

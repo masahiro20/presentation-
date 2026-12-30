@@ -28,7 +28,8 @@ import type { BuildingModel } from '../../src/core/types';
 export interface Soup { pos: Float32Array; glass: boolean; key: string }
 export interface Shape { all: Soup[] }
 const MM = 0.001;
-const sw = (e?: string) => Object.fromEntries((e ?? '').split(',').filter(Boolean).map((k) => [k, true]));
+// 「名前」= 入、「-名前」= 切
+const sw = (e?: string) => Object.fromEntries((e ?? '').split(',').filter(Boolean).map((k) => (k.startsWith('-') ? [k.slice(1), false] : [k, true])));
 (globalThis as Record<string, unknown>).__READ = sw(process.env.READ);
 const g = globalThis as Record<string, unknown>;
 // three の 3DS 読み込みが画像の読み先に触るだけなので、形だけのものを置く

@@ -4,6 +4,7 @@ import type { DashLine } from '../src/parser/eaveLines';
 import type { Floor, Opening, RoofPatch, Room, Vec2, Wall } from '../src/core/types';
 
 const G = globalThis as { __READ?: Record<string, boolean> };
+const off = (...k: string[]) => { G.__READ = Object.fromEntries(k.map((x) => [x, false])); };
 const on = (...k: string[]) => { G.__READ = Object.fromEntries(k.map((x) => [x, true])); };
 afterEach(() => { delete G.__READ; });
 
@@ -25,6 +26,7 @@ describe('高さの標準', () => {
 describe('窓の高さ', () => {
   const marks = [win('a', 500, 2200, { sash: 'awning', windowStyle: 'koshi', sill: 900, height: 1100 }), win('b', 2600, 4300, { sash: 'awning' })];
   it('切なら何も変えない', () => {
+    off('windowBySymbol', 'slimHighWindow');
     const f = floor(1, 9000, 6000, [...marks.map((o) => ({ ...o })), win('c', 5000, 7000)]);
     const before = JSON.stringify(f);
     expect(windowsByHouseStandard([f])).toEqual([]);
@@ -79,6 +81,7 @@ describe('駐車枠の線', () => {
     expect(withoutParking([...cars, eave])).toEqual([eave]);
   });
   it('片側しか線の無い範囲（ポーチの屋根）は外さない・切なら何もしない', () => {
+    off('parkingNotEaves');
     expect(withoutParking(cars)).toHaveLength(cars.length);
     on('parkingNotEaves');
     const porch = [h(0, 0, 5000), h(2500, 0, 5000), v(0, 0, 2500)];

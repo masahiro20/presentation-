@@ -3980,8 +3980,14 @@ function compCenter(comp) {
 }
 //#endregion
 //#region src/parser/readingSwitches.ts
+/** 2026-12-30 に本番へ出したもの */
+var DEFAULT_ON = /* @__PURE__ */ new Set([
+	"slimHighWindow",
+	"windowBySymbol",
+	"parkingNotEaves"
+]);
 function readingOn(name) {
-	return !!globalThis.__READ?.[name];
+	return globalThis.__READ?.[name] ?? DEFAULT_ON.has(name);
 }
 //#endregion
 //#region src/parser/houseStandard.ts

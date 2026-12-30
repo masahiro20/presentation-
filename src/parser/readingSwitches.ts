@@ -1,8 +1,8 @@
 /**
- * 新しい読み方の入・切（すべて既定は「切」）。
+ * 新しい読み方の入・切（既定は「切」。局長が了承して本番に出したものだけ DEFAULT_ON で「入」）。
  *
  * 採点で「良くなった数 > 増えた間違い」を確かめたものだけをここに置く。本番の読みを変えるかどうかは、結果を見てから決めるので、
- * 何も指定しなければ今までと 1 つも変わらない。
+ * 何も指定しなければ本番と 1 つも変わらない。
  * 入れ方: globalThis.__READ = { wallEvidence: true, … }
  */
 export type ReadingSwitch =
@@ -21,6 +21,9 @@ export type ReadingSwitch =
   | 'eavesFromPlan'
   | 'parkingNotEaves';
 
+/** 2026-12-30 に本番へ出したもの */
+const DEFAULT_ON: ReadonlySet<ReadingSwitch> = new Set(['slimHighWindow', 'windowBySymbol', 'parkingNotEaves']);
+
 export function readingOn(name: ReadingSwitch): boolean {
-  return !!(globalThis as { __READ?: Partial<Record<ReadingSwitch, boolean>> }).__READ?.[name];
+  return (globalThis as { __READ?: Partial<Record<ReadingSwitch, boolean>> }).__READ?.[name] ?? DEFAULT_ON.has(name);
 }

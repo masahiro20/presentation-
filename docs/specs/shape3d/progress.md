@@ -1,7 +1,7 @@
 # 3D の立ち上げの精度（2026-12-29〜）
 
 平面提案の PDF だけから起こした 3D を、同じプランの設計ソフトの 3D データ（3DS）と比べて採点し、重い順に直す。
-作業の枝は `claude/reading-switches`。スイッチの既定はすべて切（`src/parser/readingSwitches.ts`、中身は `src/parser/houseStandard.ts`）。
+作業の枝は `claude/reading-switches`。窓の 2 つと駐車枠は 2026-12-30 に本番へ出して既定を入にした。残りの既定は切（`src/parser/readingSwitches.ts`、中身は `src/parser/houseStandard.ts`）。
 
 - 学ぶ用 5 件・確かめ用 4 件（採点だけ。中身と絵は見ない）・統計だけの 3D データ 7 件。重なりなし。
 - 物差し: `scripts/audit/shape3d.ts`（`READ=スイッチ,…`）。高さの統計: `scripts/audit/houseHeights.ts`。

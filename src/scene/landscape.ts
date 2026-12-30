@@ -11,6 +11,7 @@ import type { BuildingModel, ExteriorItem, ExteriorKind, PlanSide, RoadInfo, Sit
 import { buildExteriorObject, exteriorFootprint } from './exteriorItems';
 import { PLAN_SIDES, levelAtSide, sideOfOutward, stepCount } from '../core/siteLevels';
 import { subtractIntervals } from '../core/geometry';
+import { readingOn } from '../parser/readingSwitches';
 import { buildTown, type Town } from './town';
 import { buildTerrainLandscape, type Rect } from './terrainLandscape';
 import { parkingAtRoadOf } from '../core/siteTerrain';
@@ -1169,7 +1170,8 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
             // 窓と塀の位置の間に、図面に描かれた壁（中庭の向こうの棟の壁・庭の囲いの壁）が立っているときは、その壁が目隠しなので塀を足さない
             // （壁の向こう＝屋根だけの自転車置き場の外の縁に、白い塀が 1 枚ぽつんと立っていた）。元の動きに戻す切り替え: globalThis.__NO_GARDEN_WALL_SCREENED
             const eye = at((u0 + u1) / 2, 0.4, 0);
-            const tgt = at((u0 + u1) / 2, far - 0.3, 0);
+            // 塀のすぐ向こう（1m 以内）に囲いの壁が立っているときも足さない（二重の塀になる）
+            const tgt = at((u0 + u1) / 2, far + (readingOn('courtStatement') ? 1 : -0.3), 0);
             const cross = (ax: number, az: number, bx: number, bz: number, cx: number, cz: number) => (bx - ax) * (cz - az) - (bz - az) * (cx - ax);
             const f1Walls = meta.rooms.find((ri) => ri.floor.level === 1)?.floor.walls ?? [];
             const screened =

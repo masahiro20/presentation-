@@ -18,6 +18,7 @@ export type ReadingSwitch =
   | 'houseHeights'
   | 'doorSideGlass'
   | 'stairMustMeet'
+  | 'courtStatement'
   | 'slimHighWindow'
   | 'windowBySymbol'
   | 'eavesFromPlan'

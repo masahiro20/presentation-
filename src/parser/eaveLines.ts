@@ -14,6 +14,7 @@ import type { Floor, RoofHigh, RoofPatch, Vec2 } from '../core/types';
 import { insideLoops } from '../core/geometry';
 import { polygonToRects, rectArea, rectsMinus, rectsOutline, type Rect } from '../core/rects';
 import { groupLoops, unionRects } from '../core/roofFootprint';
+import { withoutParking } from './houseStandard';
 import type { Seg } from './walls';
 
 export interface EaveRoof {
@@ -155,7 +156,7 @@ export function readEaveRoofs(floors: Floor[], segs: Seg[] | undefined, shift: V
   const moved = segs
     .map((s) => ({ ...s, a: { x: s.a.x + shift.x, y: s.a.y + shift.y }, b: { x: s.b.x + shift.x, y: s.b.y + shift.y } }))
     .filter((s) => [s.a, s.b].every((p) => p.x > box.minX && p.x < box.maxX && p.y > box.minY && p.y < box.maxY));
-  const zones = dashLines(moved)
+  const zones = withoutParking(dashLines(moved))
     .map((l) => spanToWall(l, outlines))
     .filter((z): z is NonNullable<typeof z> => !!z)
     .map((z) => ({ ...z, rects: rectsMinus(z.rects, solid) }))

@@ -56,6 +56,7 @@ import { readPillowBeds } from './pillowBeds';
 import { readXBoxes } from './xBoxes';
 import { applySymbolLabels } from './symbolLabels';
 import { applyThinSpans, classifyThinWalls, restoreTrimmedIntoVoid, trimmedSpansInOneRoom } from './thinLines';
+import { windowsByHouseStandard } from './houseStandard';
 import { OUTDOOR_TYPES, excludedFromFloorArea, isExteriorWorks, type BuildingModel, type Floor, type FurnitureKind, type Opening, type PlanSide, type Room, type RoomType, type Stair, type Vec2, type Wall, type WindowStyle, type GarageKind, floorOffsetByName, type VoidGuard, type FloorFinish, type FloorAlignCheck } from '../core/types';
 import { bboxGap, bboxOf, distPointSegment, pointInPolygon, polygonArea, polygonCentroid, type BBox } from '../core/geometry';
 import { effectiveStepCount, isCornerL, mouthSpan, stairFootprint, stairLayout } from '../core/stairs';
@@ -9551,6 +9552,7 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   }
   // 高さの根拠が無い窓を、家全体を見て決め直す（上の階の掃き出し・並んだ窓・縁側・採光）
   warnings.push(...settleWindowHeights(floors).notes);
+  warnings.push(...windowsByHouseStandard(floors));
   // R 壁: 重なり合う短い壁の集まりを、円の上の端と端がつながる弦に並べ直す（3D でなめらかな曲面になる）
   for (const f of floors) smoothArcWalls(f);
   // 階段の、図に段が描いてある範囲（切断線まで）。全長（3D・段数）とは別に持つ

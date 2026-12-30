@@ -3984,7 +3984,9 @@ function compCenter(comp) {
 var DEFAULT_ON = /* @__PURE__ */ new Set([
 	"slimHighWindow",
 	"windowBySymbol",
-	"parkingNotEaves"
+	"parkingNotEaves",
+	"doorSideGlass",
+	"stairMustMeet"
 ]);
 function readingOn(name) {
 	return globalThis.__READ?.[name] ?? DEFAULT_ON.has(name);

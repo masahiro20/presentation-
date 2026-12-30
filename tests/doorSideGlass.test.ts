@@ -25,8 +25,9 @@ function read(glass: boolean) {
 
 describe('doorSideGlass: 戸の横のガラスを壁にしない', () => {
   it('壁の芯を通るガラスの線があれば、戸を除いた残りを窓にする', () => {
+    G.__READ = { doorSideGlass: false };
     expect(read(true).filter((o) => o.kind === 'window')).toHaveLength(0);
-    G.__READ = { doorSideGlass: true };
+    delete G.__READ; // 既定は入
     const on = read(true);
     expect(on.some((o) => o.kind === 'door')).toBe(true);
     const win = on.filter((o) => o.kind === 'window').reduce((n, o) => n + o.w, 0);
@@ -34,8 +35,9 @@ describe('doorSideGlass: 戸の横のガラスを壁にしない', () => {
     expect(win).toBeLessThan(1900);
   });
   it('ガラスの線が無ければ、窓を足さない', () => {
+    G.__READ = { doorSideGlass: false };
     const off = read(false);
-    G.__READ = { doorSideGlass: true };
+    delete G.__READ;
     expect(read(false)).toEqual(off);
   });
 });

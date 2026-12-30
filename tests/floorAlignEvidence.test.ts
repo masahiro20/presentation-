@@ -281,16 +281,16 @@ describe('stairMustMeet: 上下の階段がつながらない位置は成り立�
   };
   it('階段が離れた今の位置から、曲がりの角がそろう位置へ動かす', () => {
     const [l, u] = make(5460);
-    expect(judgeFloorAlign(l, u).move).toBeNull();
-    G.__READ = { stairMustMeet: true };
     try {
+      G.__READ = { stairMustMeet: false };
+      expect(judgeFloorAlign(l, u).move).toBeNull();
+      delete G.__READ; // 既定は入
       const v = judgeFloorAlign(l, u);
       expect(v.current.no).toContain('stairs');
       expect(v.move).toEqual({ x: -5460, y: 0 });
     } finally { delete G.__READ; }
   });
   it('合っている位置は動かさない。階段が 2 つある家では使わない', () => {
-    G.__READ = { stairMustMeet: true };
     try {
       expect(judgeFloorAlign(...make(0)).move).toBeNull();
       expect(judgeFloorAlign(...make(5460, [stair('F1-S2', 1000, 5000, 1900, 8000, true)])).current.no).not.toContain('stairs');

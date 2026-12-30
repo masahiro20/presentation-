@@ -8,6 +8,7 @@
  * 4. 同一軸上の壁片を結合し、残った隙間を開口部候補とする
  * 5. 壁端部を直交壁へ延長して接合
  */
+import { readingOn } from './readingSwitches';
 import { doorTicks } from './tickLeaves';
 import { joinMullioned } from './mullionJoin';
 import { placeOutsetDoors } from './outsetDoors';
@@ -1223,7 +1224,22 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
         // 開き戸の横の FIX（袖のガラス）: 白抜きが戸の開口に少し（15cm まで）掛かっているだけなら、掛かった分を除いた残りを見る
         // （事例05 1 階の猫部屋: 戸の横の FIX 781mm の白抜きが戸の開口に 5cm 重なり、まるごと捨てられて壁になっていた）
         const over = ax.openings.filter((o) => o.t0 < t1 && o.t1 > t0);
-        const rest = over.length && over.every((o) => Math.min(o.t1, t1) - Math.max(o.t0, t0) <= 150) ? subtractIntervals([t0, t1], over.map((o) => [o.t0, o.t1] as [number, number])).filter(([a, b]) => b - a >= 250) : over.length ? [] : [[t0, t1] as [number, number]];
+        // 戸とガラスを 1 つの白抜きで続けて描いた所（テラスへの戸＋FIX 2 枚）: 戸を除いた残りに、壁の芯を通るガラスの線が端まであれば窓
+        const beside = readingOn('doorSideGlass') && over.length > 0 && over.every((o) => o.t0 >= t0 - 60 && o.t1 <= t1 + 60);
+        const glazed = (a: number, b: number) => {
+          const iv: [number, number][] = [];
+          for (const q of allSegs) {
+            if (q.source === 'fill') continue;
+            const [oa, ob] = [q.a.x * grp.n.x + q.a.y * grp.n.y - ax.o, q.b.x * grp.n.x + q.b.y * grp.n.y - ax.o];
+            if (Math.abs(oa) > ax.d * 0.25 || Math.abs(ob) > ax.d * 0.25 || Math.abs(oa - ob) > 5) continue;
+            const [ta, tb] = [q.a.x * grp.u.x + q.a.y * grp.u.y, q.b.x * grp.u.x + q.b.y * grp.u.y];
+            const [lo, hi] = [Math.min(ta, tb), Math.max(ta, tb)];
+            if (hi - lo >= 150 && lo >= a - 60 && hi <= b + 60) iv.push([Math.max(a, lo), Math.min(b, hi)]);
+          }
+          return intervalsLength(mergeIntervals(iv)) >= (b - a) * 0.8;
+        };
+        const panes = beside ? subtractIntervals([t0, t1], over.map((o) => [o.t0, o.t1] as [number, number])).filter(([a, b]) => b - a >= 250 && glazed(a, b)) : [];
+        const rest = panes.length ? panes : over.length && over.every((o) => Math.min(o.t1, t1) - Math.max(o.t0, t0) <= 150) ? subtractIntervals([t0, t1], over.map((o) => [o.t0, o.t1] as [number, number])).filter(([a, b]) => b - a >= 250) : over.length ? [] : [[t0, t1] as [number, number]];
         for (const [a, b] of rest) {
           if (!ax.pieces.some((p) => p.t0 < a + 10 && p.t1 > b - 10)) continue;
           ax.pieces = ax.pieces.flatMap((p) =>

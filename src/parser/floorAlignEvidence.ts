@@ -26,6 +26,7 @@ import type { Floor, Stair, Vec2 } from '../core/types';
 import { distPointSegment, insideLoops, pointInPolygon, polygonArea, type BBox } from '../core/geometry';
 import type { AlignEvidenceKind } from '../core/floorAlign';
 import { normalizeText } from './labels';
+import { readingOn } from './readingSwitches';
 import { climbable, climbLength } from './straightRun';
 
 export type { AlignEvidenceKind };
@@ -329,8 +330,29 @@ export function judgeFloorAlign(lower: AlignSide, upper: AlignSide, opts: AlignJ
   const AREA_TOL = 0.006;
 
   // stairs: 読めている階段どうしが重なる（小さいほうの 9 割以上が、相手の範囲に入る。片方が切れ端でもよい）
+  // stairMustMeet: 1 階の図は昇り始め、2 階の図は降り口の側だけが切断線まで描かれるので、曲がり階段（かね折れ）と直の列は 9 割は重ならない。
+  // 上下とも階段が 1 つずつの家で、曲がりの角（外側の 2 辺）がそろい、上の階の列の幅いっぱいが下の階の階段に載れば、同じ階段とみる
+  const one = pairs.length === 1 && readingOn('stairMustMeet') ? pairs[0] : null;
+  const cornerMeets = (d: Vec2): boolean => {
+    if (!one || (one[0].kind === 'straight') === (one[1].kind === 'straight')) return false;
+    const [a, b] = one;
+    const dx = Math.min(Math.abs(a.minX - b.minX - d.x), Math.abs(a.maxX - b.maxX - d.x));
+    const dy = Math.min(Math.abs(a.minY - b.minY - d.y), Math.abs(a.maxY - b.maxY - d.y));
+    const ix = Math.min(a.maxX, b.maxX + d.x) - Math.max(a.minX, b.minX + d.x);
+    const iy = Math.min(a.maxY, b.maxY + d.y) - Math.max(a.minY, b.minY + d.y);
+    const w = b.maxX - b.minX;
+    const h = b.maxY - b.minY;
+    return dx <= 60 && dy <= 60 && ix > 0 && iy > 0 && (w < h ? ix / w >= 0.9 && iy / h >= 0.3 : iy / h >= 0.9 && ix / w >= 0.3);
+  };
+  /** 上下の階段が 1 か所も重ならない位置（階段がつながらない） */
+  const stairsApart = (d: Vec2): boolean => {
+    if (!one) return false;
+    const [a, b] = one;
+    return Math.min(a.maxX, b.maxX + d.x) <= Math.max(a.minX, b.minX + d.x) || Math.min(a.maxY, b.maxY + d.y) <= Math.max(a.minY, b.minY + d.y);
+  };
   const stairsOk = (d: Vec2): boolean | null => {
     if (!pairs.length) return null;
+    if (cornerMeets(d)) return true;
     for (const [a, b] of pairs) {
       const ix = Math.min(a.maxX, b.maxX + d.x) - Math.max(a.minX, b.minX + d.x);
       const iy = Math.min(a.maxY, b.maxY + d.y) - Math.max(a.minY, b.minY + d.y);
@@ -485,7 +507,7 @@ export function judgeFloorAlign(lower: AlignSide, upper: AlignSide, opts: AlignJ
     put('sheet', sheetOk(d));
     const areaErr = areaErrAt(d);
     put('area', areaErr == null ? null : areaErr <= AREA_TOL);
-    put('stairs', stairsOk(d));
+    put('stairs', stairsOk(d), stairsApart(d));
     put('climb', climbOk(d), true);
     put('arrive', arriveOk(d), true);
     put('labels', labelsOk(d));
@@ -529,7 +551,9 @@ export function judgeFloorAlign(lower: AlignSide, upper: AlignSide, opts: AlignJ
   // 今の位置と同じ数・1 つ違いの候補が離れた所にあるときは、動かさずに要確認
   const top = rivals[0];
   const unique = rivals.every((c) => c === top || c.net < top.net || !far(c, top));
-  const decisive = unique && top.net - here.net >= 2 && top.no.length === 0;
+  // 今の位置では階段がつながらず、候補ではつながるときは、1 つ多いだけで動かす（つながらない階段は建物として成り立たない）
+  const need = here.no.includes('stairs') && top.yes.includes('stairs') ? 1 : 2;
+  const decisive = unique && top.net - here.net >= need && top.no.length === 0;
   return {
     current: strip(current),
     best: strip(top),

@@ -7,6 +7,7 @@ import { USDZExporter } from 'three/examples/jsm/exporters/USDZExporter.js';
 import type { Viewer } from './viewer';
 import { prepareMaterials, restoreMaterials } from './photoFinish';
 import { stripUnexportableTextures } from './exportAr';
+import { withPlainPhotos } from '../styles/photoTextures';
 
 export async function exportUsdz(viewer: Viewer, opts: { landscape?: boolean; scale?: number } = {}): Promise<Uint8Array> {
   await viewer.assetsReady();
@@ -23,12 +24,15 @@ export async function exportUsdz(viewer: Viewer, opts: { landscape?: boolean; sc
     if (opts.scale && opts.scale !== 1) holder.scale.setScalar(opts.scale);
     holder.updateMatrixWorld(true);
     const exporter = new USDZExporter();
-    const restore = stripUnexportableTextures(holder);
-    try {
-      return await exporter.parseAsync(holder, { maxTextureSize: 1024, quickLookCompatible: true });
-    } finally {
-      restore();
-    }
+    // 縮めた写真は渡せないので、書き出す間だけ元の写真に戻す（外すより先に）
+    return await withPlainPhotos(roots, async () => {
+      const restore = stripUnexportableTextures(holder);
+      try {
+        return await exporter.parseAsync(holder, { maxTextureSize: 1024, quickLookCompatible: true });
+      } finally {
+        restore();
+      }
+    });
   } finally {
     roots.forEach((r, i) => parents[i]?.add(r));
     restoreMaterials(saved);

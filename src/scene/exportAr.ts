@@ -9,6 +9,7 @@
 import * as THREE from "three";
 import { GLTFExporter } from "three/examples/jsm/exporters/GLTFExporter.js";
 import { USDZExporter } from "three/examples/jsm/exporters/USDZExporter.js";
+import { withPlainPhotos } from "../styles/photoTextures";
 import type { Viewer } from "./viewer";
 import { prepareMaterials, restoreMaterials } from "./photoFinish";
 
@@ -65,6 +66,17 @@ export async function exportAr(
   format: "glb" | "usdz",
   scale = 1,
   opts: { furniture?: boolean; tex?: number } = {},
+): Promise<Uint8Array> {
+  await viewer.assetsReady();
+  const g = viewer.groups;
+  return withPlainPhotos([g.building, g.roof, g.furniture], () => writeAr(viewer, format, scale, opts));
+}
+
+async function writeAr(
+  viewer: Viewer,
+  format: "glb" | "usdz",
+  scale: number,
+  opts: { furniture?: boolean; tex?: number },
 ): Promise<Uint8Array> {
   await viewer.assetsReady();
   const g = viewer.groups;

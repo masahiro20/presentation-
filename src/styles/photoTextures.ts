@@ -6,7 +6,10 @@
  * 読み込みは非同期（読み込むまでは手続き的なテクスチャで表示し、読み込み後に差し替える）。
  */
 import * as THREE from 'three';
+import { focusOn } from '../core/focusSwitches';
+import { loadLightPhotos, type LightPhoto } from './lightPhotos';
 import { LookCache } from './lookCache';
+import { photoTone, toneOff, toneOn, type PhotoTone } from './photoTone';
 import type { MatSpec, Pattern } from './textures';
 
 interface PhotoDef {
@@ -148,13 +151,36 @@ export function photoToneTable(mean: number, k: number, detail: number): Uint8Cl
   return t;
 }
 
+/** 縮めた形式の写真（lightPhotos が入で、読めたとき） */
+let light: Map<string, LightPhoto> | null = null;
+const photoIds = () => [...new Set(Object.values(PHOTO).map((d) => d!.id))];
+
 /** 実写テクスチャを読み込む（一度だけ）。読み込めなかった素材は手続き的なまま */
 export function preloadPhotoTextures(): Promise<void> {
   if (preload) return preload;
   if (typeof document === 'undefined') return (preload = Promise.resolve());
+  const heavy = () => loadPlainPhotos();
+  preload = (
+    focusOn('lightPhotos')
+      ? loadLightPhotos(texBase(), photoIds(), loadImage).then(
+          (m) => void (light = m),
+          (e) => {
+            console.warn('縮めた写真を使えないので、元の写真を読みます', e);
+            return heavy();
+          },
+        )
+      : heavy()
+  ).then(() => void (settled = true));
+  return preload;
+}
+
+let plain: Promise<void> | null = null;
+/** 元の写真（JPEG）を読む */
+function loadPlainPhotos(): Promise<void> {
+  if (plain) return plain;
   const base = texBase();
-  const ids = [...new Set(Object.values(PHOTO).map((d) => d!.id))];
-  preload = Promise.all(
+  const ids = photoIds();
+  plain = Promise.all(
     ids.map(async (id) => {
       try {
         const [d, n, r] = await Promise.all(['diff', 'nor', 'rough'].map((k) => loadImage(`${base}${id}/${k}.jpg`)));
@@ -177,8 +203,8 @@ export function preloadPhotoTextures(): Promise<void> {
         console.warn('実写テクスチャを読み込めませんでした', id, e);
       }
     }),
-  ).then(() => void (settled = true));
-  return preload;
+  ).then(() => undefined);
+  return plain;
 }
 
 /** 読み込みが終わったか（読めなかった素材があっても、これ以上は変わらない） */
@@ -187,7 +213,7 @@ export function photoTexturesSettled(): boolean {
 }
 
 export function photoTexturesLoaded(): boolean {
-  return loaded.size > 0;
+  return loaded.size > 0 || !!light;
 }
 
 export interface PhotoSet {
@@ -197,6 +223,10 @@ export interface PhotoSet {
   tile: number;
   /** 粗さの倍率（テイストの粗さに平均を合わせる） */
   roughnessScale: number;
+  /** 描くときに掛ける色合わせ（lightPhotos。無ければ、絵がもう色合わせ済み） */
+  tone?: PhotoTone;
+  /** 木目を u の向きに流す（縦横を入れ替えて貼る。tone のあるときだけ。無いときは絵が入れ替え済み） */
+  swap?: boolean;
 }
 
 const setCache = new LookCache<PhotoSet>();
@@ -241,8 +271,85 @@ function reliefOf(L: Loaded, def: PhotoDef, swap: boolean): { normalMap: THREE.T
   return made;
 }
 
+const roughScale = (spec: MatSpec, mean: number) => Math.min(2.5, (spec.roughness ?? mean) / Math.max(0.05, mean));
+
 /** 実写の素材（読み込み済みで、そのパターンに割り当てがある場合） */
 export function photoSet(spec: MatSpec): PhotoSet | null {
+  const def = PHOTO[spec.pattern];
+  const L = def && light?.get(def.id);
+  if (!def || !L) return plainPhotoSet(spec);
+  const c = new THREE.Color(spec.color); // three の Color は線形
+  return {
+    map: L.diff,
+    normalMap: L.nor,
+    roughnessMap: L.rough,
+    tile: def.tile,
+    roughnessScale: roughScale(spec, L.meanRough),
+    tone: photoTone(L.mean, [c.r, c.g, c.b], def.detail ?? 1, L.meanRough, def.roughDetail ?? 1),
+    swap: !!def.grainAlongV && !spec.grainV,
+  };
+}
+
+/** 見本板用の絵（色合わせ済み）。実写の割り当てが無い・まだ読めていなければ null。縮めた形式でないときも null（材料の絵をそのまま使える） */
+export function photoChip(spec: MatSpec): HTMLCanvasElement | null {
+  const def = PHOTO[spec.pattern];
+  const L = def && light?.get(def.id);
+  if (!def || !L) return null;
+  const swap = !!def.grainAlongV && !spec.grainV;
+  const src = imageData(L.chip);
+  const d = swap ? transpose(src) : src;
+  const t = new THREE.Color(spec.color);
+  const tables = [t.r, t.g, t.b].map((v, ch) => photoToneTable(L.mean[ch], v / Math.max(1e-4, L.mean[ch]), def.detail ?? 1));
+  for (let i = 0; i < d.data.length; i++) if (i % 4 < 3) d.data[i] = tables[i % 4][d.data[i]];
+  const c = document.createElement('canvas');
+  c.width = d.width;
+  c.height = d.height;
+  c.getContext('2d')!.putImageData(d, 0, 0);
+  return c;
+}
+
+/**
+ * 書き出し（AR・glTF・光の計算）の間だけ、材料の写真を、色合わせ済みの元の写真に置き換える。
+ * 縮めた形式の写真と、描くときの色合わせは、外のソフトには渡せないため。lightPhotos が切なら何もしない
+ */
+export async function withPlainPhotos<T>(roots: THREE.Object3D[], run: () => Promise<T>): Promise<T> {
+  const mats = new Set<THREE.MeshStandardMaterial>();
+  for (const r of roots) r.traverse((o) => [(o as THREE.Mesh).material].flat().forEach((m) => m?.userData?.photoTone && mats.add(m as THREE.MeshStandardMaterial)));
+  if (!mats.size) return run();
+  await loadPlainPhotos();
+  const undo: (() => void)[] = [];
+  const made: THREE.Texture[] = [];
+  try {
+    for (const m of mats) {
+      const { spec, repeat } = m.userData.photoSpec as { spec: MatSpec; repeat: number };
+      const set = plainPhotoSet(spec);
+      if (!set) continue;
+      const { map, normalMap, roughnessMap } = m;
+      undo.push(() => {
+        Object.assign(m, { map, normalMap, roughnessMap });
+        toneOn(m);
+      });
+      const use = (t: THREE.Texture) => {
+        const c = t.clone();
+        c.repeat.set(repeat, repeat);
+        c.needsUpdate = true;
+        made.push(c);
+        return c;
+      };
+      m.map = use(set.map);
+      m.normalMap = use(set.normalMap);
+      m.roughnessMap = use(set.roughnessMap);
+      toneOff(m);
+    }
+    return await run();
+  } finally {
+    undo.forEach((f) => f());
+    made.forEach((t) => t.dispose());
+  }
+}
+
+/** 元の写真を、画素ごとに色合わせした素材 */
+function plainPhotoSet(spec: MatSpec): PhotoSet | null {
   const def = PHOTO[spec.pattern];
   if (!def) return null;
   const L = loaded.get(def.id);
@@ -275,8 +382,7 @@ export function photoSet(spec: MatSpec): PhotoSet | null {
   ctx.putImageData(out, 0, 0);
   const map = wrap(new THREE.CanvasTexture(c), true);
   const { normalMap, roughnessMap } = reliefOf(L, def, swap);
-  const want = spec.roughness ?? L.meanRough;
-  const set: PhotoSet = { map, normalMap, roughnessMap, tile: def.tile, roughnessScale: Math.min(2.5, want / Math.max(0.05, L.meanRough)) };
+  const set: PhotoSet = { map, normalMap, roughnessMap, tile: def.tile, roughnessScale: roughScale(spec, L.meanRough) };
   setCache.set(key, set);
   return set;
 }

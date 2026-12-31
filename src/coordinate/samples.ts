@@ -9,6 +9,7 @@
 import { FINISH_CATEGORIES, resolveProductId, type Product } from './catalog';
 import { officeSamples } from '../app/officeAssets';
 import { exteriorById, interiorById, type DesignOptions, type ExteriorStyle, type InteriorStyle } from '../styles/presets';
+import { photoChip } from '../styles/photoTextures';
 import { makeMaterial, type MatSpec } from '../styles/textures';
 
 const DB = 'madori-library';
@@ -156,7 +157,7 @@ export function textureChip(spec: MatSpec, w = 240, h = 160): string {
   g.fillStyle = spec.color;
   g.fillRect(0, 0, w, h);
   try {
-    const img = makeMaterial(spec).map?.image as CanvasImageSource & { width?: number; height?: number } | undefined;
+    const img = (photoChip(spec) ?? makeMaterial(spec).map?.image) as CanvasImageSource & { width?: number; height?: number } | undefined;
     if (img && img.width && img.height) {
       // 実物の見本板に近い範囲（テクスチャ 1 枚の約半分 ≒ 1m 前後）を切り出す
       const sw = img.width * 0.45;

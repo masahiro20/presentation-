@@ -7,6 +7,7 @@
  */
 import * as THREE from 'three';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
+import { withPlainPhotos } from '../styles/photoTextures';
 import type { Viewer } from './viewer';
 import { prepareMaterials, restoreMaterials } from './photoFinish';
 
@@ -21,7 +22,7 @@ export async function exportGlb(viewer: Viewer): Promise<ArrayBuffer> {
   const saved = prepareMaterials(viewer.scene);
   try {
     const exporter = new GLTFExporter();
-    const out = await exporter.parseAsync(roots, { binary: true, onlyVisible: true, maxTextureSize: 2048 });
+    const out = await withPlainPhotos(roots, () => exporter.parseAsync(roots, { binary: true, onlyVisible: true, maxTextureSize: 2048 }));
     return out as ArrayBuffer;
   } finally {
     restoreMaterials(saved);

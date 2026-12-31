@@ -6,6 +6,7 @@
  * 画像は増えない（読む回数だけ）。globalThis.__NO_GROUND_MIX で元のくり返し。
  */
 import * as THREE from 'three';
+import { PHOTO_MAP } from '../styles/photoTone';
 
 /** くり返しを消す地面の材料（敷地・街並みの区画の砂利と草） */
 export const GROUND_MIX_KEYS = ['l.ground', 'l.nbLotA', 'l.nbLotB', 'l.nbLotC', 'l.far'];
@@ -31,6 +32,7 @@ export function applyGroundMix(m: THREE.Material): void {
   // 材料は使い回される（styles/textures の控え）。2 度足さない・ほかの足し込み（roomProbe）を消さない
   if (m.userData.groundMix) return;
   m.userData.groundMix = true;
+  const toned = !!m.userData.photoTone;
   const prev = m.onBeforeCompile;
   const prevKey = m.customProgramCacheKey;
   m.onBeforeCompile = (sh, renderer) => {
@@ -38,13 +40,14 @@ export function applyGroundMix(m: THREE.Material): void {
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <map_pars_fragment>', '#include <map_pars_fragment>\n' + FN)
       .replace(
-        '#include <map_fragment>',
+        toned ? PHOTO_MAP : '#include <map_fragment>',
         `#ifdef USE_MAP
           float gmW = gmWeight( vMapUv );
           float gmF = gmFar();
           vec4 gmColor = mix( texture2D( map, vMapUv ), texture2D( map, gmUv2( vMapUv ) ), gmW );
           // 遠くの地面: 小石 1 つ 1 つが画素より細かくなる所は、ぼかした色へ寄せる（刷毛で掃いたような筋に見えるのを防ぐ）
           gmColor = mix( gmColor, mix( texture2D( map, vMapUv, 4.0 ), texture2D( map, gmUv2( vMapUv ), 4.0 ), gmW ), 0.6 * gmF );
+          ${toned ? 'gmColor = phTone( gmColor );' : ''}
           // 2〜5m ほどの、ごくゆるい明暗（±5%）
           gmColor.rgb *= 0.95 + 0.1 * ( 0.6 * gmNoise( vMapUv * 0.31 + 7.0 ) + 0.4 * gmNoise( vMapUv * 0.83 + 3.0 ) );
           diffuseColor *= gmColor;

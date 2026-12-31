@@ -302,7 +302,8 @@ w.__renderShot = async (id, W, H, grade) => {
   const t0 = performance.now();
   try {
     const { renderPhotoreal } = await import('./lab/photoreal');
-    const url = await renderPhotoreal(viewer, { width: W, height: H, samples, timeLimit, interior, denoise: false, safe: true, textureSize: 512 });
+    const { withPlainPhotos } = await import('./styles/photoTextures');
+    const url = await withPlainPhotos([viewer.scene], () => renderPhotoreal(viewer, { width: W, height: H, samples, timeLimit, interior, denoise: false, safe: true, textureSize: 512 }));
     return { url, engine: 'pathtracer', ms: Math.round(performance.now() - t0) };
   } catch (e) {
     const url = await renderStudio(viewer, { width: W, height: H, interior });

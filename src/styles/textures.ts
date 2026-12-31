@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { ValueNoise, mulberry32 } from './noise';
 import { LookCache } from './lookCache';
 import { nextPhotoLook, photoSet } from './photoTextures';
+import { applyPhotoTone } from './photoTone';
 
 export type Pattern =
   | 'plaster'
@@ -663,7 +664,15 @@ export function makeMaterial(spec: MatSpec, opts: MatOpts = {}): THREE.MeshStand
     const cl = (tx: THREE.Texture) => {
       const c = tx.clone();
       c.repeat.set(rep, rep);
-      c.needsUpdate = true;
+      if (photo.tone) {
+        // 縮めた写真は、どの色の材料も同じ 1 枚を使う（needsUpdate を立てると、材料を作るたびに GPU へ送り直してしまう）
+        c.version = tx.version;
+        // 木目を u の向きに: 絵を入れ替える代わりに、貼る向きを対角線で折り返す
+        if (photo.swap) {
+          c.matrixAutoUpdate = false;
+          c.matrix.set(0, -rep, 0, -rep, 0, 0, 0, 0, 1);
+        }
+      } else c.needsUpdate = true;
       return c;
     };
     mat = physical({
@@ -676,6 +685,10 @@ export function makeMaterial(spec: MatSpec, opts: MatOpts = {}): THREE.MeshStand
     // 凹凸は少し強めに（1.3）: 塗り壁の粒子・床の木目の陰影が斜めの光で立つ
     const ns = spec.normalStrength != null ? Math.max(0.3, spec.normalStrength * 2) : 1.3;
     mat.normalScale.set(ns, ns);
+    if (photo.tone) {
+      mat.userData.photoSpec = { spec, repeat: rep };
+      applyPhotoTone(mat, photo.tone);
+    }
   } else if (flat) {
     mat = new THREE.MeshStandardMaterial({ color: spec.color, roughness: spec.roughness ?? 0.85, metalness: spec.metalness ?? 0 });
   } else {

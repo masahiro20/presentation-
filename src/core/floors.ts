@@ -21,6 +21,7 @@ export function removeFloor(model: BuildingModel, level: number): boolean {
   const shift = (lv: number) => (level < 1 ? (lv < level ? lv + 1 : lv) : lv > level ? lv - 1 : lv);
   for (const f of model.floors) f.level = shift(f.level);
   if (model.roofPatches) model.roofPatches = model.roofPatches.filter((p) => p.level !== level).map((p) => ({ ...p, level: shift(p.level) }));
+  if (model.wallPaints) model.wallPaints = model.wallPaints.filter((p) => p.level !== level).map((p) => ({ ...p, level: shift(p.level) }));
   if (model.canopies) model.canopies = model.canopies.filter((c) => c.level !== level).map((c) => ({ ...c, level: shift(c.level) }));
   if (model.furniture) model.furniture = model.furniture.filter((f) => f.level !== level).map((f) => ({ ...f, level: shift(f.level) }));
   if (level >= 1 && model.heights?.storyHeights && model.heights.storyHeights.length >= level) {
@@ -58,6 +59,7 @@ export function renumberFloors(model: BuildingModel): boolean {
   const to = (lv: number) => map.get(lv) ?? lv;
   for (const f of model.floors) f.level = to(f.level);
   if (model.roofPatches) model.roofPatches = model.roofPatches.map((p) => ({ ...p, level: to(p.level) }));
+  if (model.wallPaints) model.wallPaints = model.wallPaints.map((p) => ({ ...p, level: to(p.level) }));
   if (model.canopies) model.canopies = model.canopies.map((c) => ({ ...c, level: to(c.level) }));
   if (model.furniture) model.furniture = model.furniture.map((f) => ({ ...f, level: to(f.level) }));
   // 面積表・読み込んだときに数えた床面積も、階の番号に付いていく（階の番号でない行 = 延床・建築面積などはそのまま。無い階の行は持ち越さない）

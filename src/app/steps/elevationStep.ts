@@ -95,7 +95,7 @@ function* sheetSteps(app: StepCtx['app'], color: boolean): Steps<void> {
   yield REST;
   const sheets: { title: string; svg: string; floors?: number[] }[] = composePlanSheets(model, parts, at, 1);
   // 立面図は御社の立面図シートと同じ構成: 上に外部仕上表の帯、その下に 4 面を 2 × 2（南・東／北・西）
-  const finish = exteriorFinishTableSvg(state.design, 0, 0, SHEET_TOP_W);
+  const finish = exteriorFinishTableSvg(state.design, 0, 0, SHEET_TOP_W, { model });
   // 外部仕上表のすぐ下に外部数量の帯（外壁面積・屋根面積など。見積の拾いと同じ計算。テイストの屋根・軒の出に合わせる）。
   // 前は右の列に縦長の表を置いていたので、4 面が 1/100 で入らず 1/150 に縮み、紙の右と下が大きく空いていた
   const ext = exteriorById(state.design.exteriorId);

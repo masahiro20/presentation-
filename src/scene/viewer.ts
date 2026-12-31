@@ -19,6 +19,7 @@ import { buildBuilding, buildSectionFigures, buildSectionRoofBand, CUT_HEIGHT, M
 import { MeshBuilder, topClip, verticalClip } from './meshBuilder';
 import { cutGround } from './basementCut';
 import { buildRoofs, type RoofInfo } from './roof';
+import { paintWalls } from './wallPaint3d';
 import { buildFacadeLattices, exteriorForFacade, paintFacade } from './facadeZones3d';
 import { accentHintsOf, buildFurniture, setKitchenFinish, setFurnitureLighting, setFurnitureVocab, type LightPoint, type Footprint } from './furniture';
 import { contactShadows } from './contactShadow';
@@ -3125,6 +3126,7 @@ export class Viewer {
     const resolve = (k: string) => this.registry.get(k);
     // 立面図の張り分け・縦格子
     paintFacade(mb, model);
+    paintWalls(mb, model);
     buildFacadeLattices(mb, model);
     this.groups.building.add(mb.build(resolve, { name: 'building' }));
     // 扉は独立した部品にして、ウォークスルーで開閉できるようにする
@@ -3145,6 +3147,7 @@ export class Viewer {
     this.setDoors(null);
     const roof = buildRoofs(model, ext, this.design.roofOverride, this.design.roofPitch);
     paintFacade(roof.mb, model);
+    paintWalls(roof.mb, model);
     this.groups.roof.add(roof.mb.build(resolve, { name: 'roof' }));
     this.edgeLines = [];
     this.rebuildEdges([this.groups.building, this.groups.roof]);
@@ -4620,11 +4623,13 @@ export class Viewer {
           clip: sec ? clip : undefined,
         });
         paintFacade(mb, model);
+        paintWalls(mb, model);
         this.groups.cut.add(mb.build(resolve, { name: 'cut-building' }));
         // 切断面より低い屋根（下屋・ポーチ屋根）／断面では切った屋根を残す
         const cutRoof = buildRoofs(model, ext, this.design.roofOverride, this.design.roofPitch, clip);
         // 下の階の屋根（下屋）は 3D 間取り図でも残す（消すと、上の階より張り出した下の階の部屋が上から透けて見える）
         paintFacade(cutRoof.mb, model);
+        paintWalls(cutRoof.mb, model);
         const cutRoofGroup = cutRoof.mb.build(resolve, { name: 'cut-roof' });
         this.groups.cut.add(cutRoofGroup);
         // 断面: 屋根の切り口に、壁・床と同じ白い帯（屋根の厚み）を張る

@@ -137,7 +137,13 @@ function isOn(l: LineDef, choice: EstimateChoice): boolean {
 /** 選んだ行から決まる数量側の条件（給湯の種類など） */
 function deriveAreas(a: Areas, choice: EstimateChoice): Areas {
   const water = choice.groups.water ?? '';
-  return { ...a, waterHeater: /ecocute/.test(water) ? 'ecocute' : 'gas' };
+  const out: Areas = { ...a, waterHeater: /ecocute/.test(water) ? 'ecocute' : 'gas' };
+  // 塗り分けた所が家の外壁と同じ種類なら（色違いだけ）、家の外壁の行にまとめる
+  const main = choice.groups.extwall ?? defaultGroups(choice.grade).extwall;
+  if (main === 'ext.jolypat') out.paintJolypat = 0;
+  if (main === 'ext.sto') out.paintSto = 0;
+  if (main === 'ext.gl') out.paintGl = 0;
+  return out;
 }
 
 export function computeEstimate(areasIn: Areas, choice: EstimateChoice): EstimateResult {

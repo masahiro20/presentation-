@@ -51,7 +51,7 @@ import { ROOF_KIND_LABEL, type RoofPatch } from '../core/types';
 import { exteriorById } from '../styles/presets';
 import { state } from './state';
 import { massName, massSourceTag, massState, roofPatchControls } from './roofPatchPanel';
-import { alignEvidenceText, floorAlignRel, floorAlignReport, offsetText, stairAlignOffset, translateFloor, translateRoofPatches, translateXY, wallAlignOffset } from '../core/floorAlign';
+import { alignEvidenceText, floorAlignRel, floorAlignReport, offsetText, stairAlignOffset, translateFloor, translateRoofPatches, translateWallPaints, translateXY, wallAlignOffset } from '../core/floorAlign';
 
 type Tool = 'select' | 'wall' | 'window' | 'door' | 'sliding' | 'shutter' | 'label' | 'furniture' | 'stairs' | 'post' | 'ceiling' | 'skip' | 'roof' | 'align';
 type Sel = { kind: 'wall'; id: string } | { kind: 'opening'; id: string } | { kind: 'label'; index: number } | null;
@@ -96,6 +96,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
   const autoFloors = clone(model.floors);
   // 屋根の手直しは model に直接書く（階の壁のように作業用の写しを持たない）ので、「やめる」で戻せるように開いたときの物を取っておく
   const roofPatches0 = clone(model.roofPatches ?? null);
+  const wallPaints0 = clone(model.wallPaints ?? null);
   /** 作り直しの元にする部屋: スキップフロアに切り出した範囲は、元の部屋に戻しておく（範囲は札が持ち、作り直しのたびに切る） */
   const uncut = (f: Floor): Room[] => {
     const rooms = clone(f.rooms);
@@ -191,7 +192,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
   let seq = 0;
 
   const W = () => works[fi];
-  const snapshot = () => JSON.stringify({ floor: W().floor, labels: W().labels, removed: W().removed, furn: furn.get(W().floor.level) ?? null, site: model.site ?? null, roof: model.roofPatches ?? null, mids: works.map((w) => w.floor.midLevels ?? null) });
+  const snapshot = () => JSON.stringify({ floor: W().floor, labels: W().labels, removed: W().removed, furn: furn.get(W().floor.level) ?? null, site: model.site ?? null, roof: model.roofPatches ?? null, paints: model.wallPaints ?? null, mids: works.map((w) => w.floor.midLevels ?? null) });
   // 修正にかかった操作の回数と時間（正解データに添えて、手直しの手間を測る。操作の間が 2 分を超えたら休みとして数えない）
   const edits = { ops: 0, activeMs: 0, firstAt: '', lastAt: 0 };
   const pushUndo = () => {
@@ -222,6 +223,10 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     if ('roof' in o) {
       if (o.roof) model.roofPatches = o.roof;
       else delete model.roofPatches;
+    }
+    if ('paints' in o) {
+      if (o.paints) model.wallPaints = o.paints;
+      else delete model.wallPaints;
     }
     autoCache = null;
     roofCache = null;
@@ -287,6 +292,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       }
       translateXY(furn.get(w.floor.level) ?? undefined, d);
       translateRoofPatches(model.roofPatches, w.floor.level, d);
+      translateWallPaints(model.wallPaints, w.floor.level, d);
     }
     autoCache = null;
     roofCache = null;
@@ -3467,6 +3473,8 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       // やめる: 屋根の手直しは model に直接書いているので開いたときの物に戻す
       if (roofPatches0) model.roofPatches = roofPatches0;
       else delete model.roofPatches;
+      if (wallPaints0) model.wallPaints = wallPaints0;
+      else delete model.wallPaints;
       onDone(false);
     }
   };

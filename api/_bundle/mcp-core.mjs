@@ -2370,7 +2370,7 @@ var spanRect = (a, b) => ({
 	minY: Math.min(a.y, b.y),
 	maxY: Math.max(a.y, b.y)
 });
-var near$3 = (v, y) => Math.abs(v - y) < 60;
+var near$4 = (v, y) => Math.abs(v - y) < 60;
 /** 縁の上の点から段を組む。低い側に床が無い・高低差が無いなら null */
 function placeStep(decks, d, step) {
 	let best = null;
@@ -2388,7 +2388,7 @@ function placeStep(decks, d, step) {
 	const { e } = best;
 	const width = Math.min(step.width ?? STEP_W, e.L);
 	const t = Math.max(width / 2, Math.min(e.L - width / 2, best.t));
-	const other = surfacesAt(decks, d.lo, d.up, e.at(t, 250)).filter((s) => !near$3(s.y, d.h));
+	const other = surfacesAt(decks, d.lo, d.up, e.at(t, 250)).filter((s) => !near$4(s.y, d.h));
 	const to = step.up ? other.find((s) => s.y > d.h)?.y : d.h;
 	const from = step.up ? d.h : other.filter((s) => s.y < d.h).slice(-1)[0]?.y;
 	if (to == null || from == null) return null;
@@ -2492,7 +2492,7 @@ function stepSpots(model, decks, d, up) {
 					x: inset.maxX,
 					y: inset.maxY
 				}
-			].every((p) => surfacesAt(decks, d.lo, d.up, p).some((q) => near$3(q.y, pl.from)));
+			].every((p) => surfacesAt(decks, d.lo, d.up, p).some((q) => near$4(q.y, pl.from)));
 			const hitsWall = foot.walls.some((q) => overlap$7(inset, {
 				minX: Math.min(q.a.x, q.b.x) - q.thickness / 2,
 				maxX: Math.max(q.a.x, q.b.x) + q.thickness / 2,
@@ -2516,7 +2516,7 @@ function autoSteps(model, decks, d) {
 	const out = (inUp ? stepSpots(model, decks, d, true) : []).slice(0, 1);
 	const fromDeck = down.find((s) => {
 		const p = placeStep(decks, d, s);
-		return p && decks.some((q) => q !== d && near$3(q.h, p.from) && q.lo === d.lo && q.h < d.h);
+		return p && decks.some((q) => q !== d && near$4(q.h, p.from) && q.lo === d.lo && q.h < d.h);
 	});
 	if (fromDeck) out.push(fromDeck);
 	else if (!out.length || !inUp) out.push(...down.slice(0, 1));
@@ -2541,7 +2541,7 @@ function withStepBlocks(model) {
 			x: (s.rect.minX + s.rect.maxX) / 2,
 			y: (s.rect.minY + s.rect.maxY) / 2
 		};
-		const on = surfacesAt(decks, d.lo, d.up, c).find((q) => near$3(q.y, s.from));
+		const on = surfacesAt(decks, d.lo, d.up, c).find((q) => near$4(q.y, s.from));
 		const level = on?.deck?.g.level ?? (on?.kind === "up" ? d.up.level : d.lo.level);
 		const st = {
 			id: `skip-${d.m.id}-${i}`,
@@ -2552,7 +2552,7 @@ function withStepBlocks(model) {
 		};
 		add.set(level, [...add.get(level) ?? [], st]);
 	}));
-	for (const d of decks) skipGuards(model, decks, d).filter((g) => near$3(g.y, d.h)).forEach((g, i) => {
+	for (const d of decks) skipGuards(model, decks, d).filter((g) => near$4(g.y, d.h)).forEach((g, i) => {
 		const b = spanRect(g.a, g.b);
 		const st = {
 			id: `skip-${d.m.id}-g${i}`,
@@ -2595,7 +2595,7 @@ function skipGuards(model, decks, d, steps = skipSteps(model, decks, d)) {
 		const put = (t0, y, drop, o) => {
 			const last = flat.filter((q) => q.o === o).slice(-1)[0];
 			const t1 = Math.min(e.L, t0 + 50);
-			if (last && Math.abs(last.t1 - t0) < 1 && near$3(last.y, y)) last.t1 = t1, last.drop = Math.max(last.drop, drop);
+			if (last && Math.abs(last.t1 - t0) < 1 && near$4(last.y, y)) last.t1 = t1, last.drop = Math.max(last.drop, drop);
 			else flat.push({
 				t0,
 				t1,
@@ -13943,4025 +13943,133 @@ function raisedWalls(model) {
 	return out;
 }
 //#endregion
-//#region src/core/circulation.ts
+//#region src/core/wallPaints.ts
 /**
-* 暮らしの動線: 部屋どうしのつながり（戸・開口の位置）から、毎日の動き（朝・帰宅・洗濯・買い物）の経路と長さを出す。
+* 外壁の塗り分け（three 非依存）: 階・箱・壁ごとに、外壁の仕上げを変える。
 *
-* 見る人（お客様）: 平面図の上の矢印と「約 6 m・9 歩」で、要望（寝室とトイレは近く・回遊）が体で分かる。
-* 使う人（設計士）: 動線の長さを数字で言える。ご要望との照合の「近さ」の根拠にもなる。
-*
-* 経路は部屋のつながりの最短（部屋の中心 → 戸 → 次の部屋の中心）。階をまたぐ動きは階段の部屋を経由する。
+* 御社のパースは「2 階の箱は明るく、1 階は濃く」のように、箱ごとに外壁の色が分かれる。平面図には色が書かれていないので、画面で決める。
+* 持ち方は 3 段で、細かい指定が勝つ: 壁 1 枚（Wall.finish）→ 箱（WallPaint.loop の中）→ その階ぜんぶ（loop なし）。
+* 仕上げは商品の id（coordinate/catalog の ext.* / acc.*）か、色の指定（#rrggbb。肌理は家の外壁のまま）。
 */
 init_geometry();
-var centroid$1 = (poly) => {
-	let a = 0;
-	let cx = 0;
-	let cy = 0;
-	for (let i = 0; i < poly.length; i++) {
-		const p = poly[i];
-		const q = poly[(i + 1) % poly.length];
-		const w = p.x * q.y - q.x * p.y;
-		a += w;
-		cx += (p.x + q.x) * w;
-		cy += (p.y + q.y) * w;
-	}
-	if (Math.abs(a) < 1) return {
-		x: poly.reduce((s, p) => s + p.x, 0) / poly.length,
-		y: poly.reduce((s, p) => s + p.y, 0) / poly.length
-	};
-	return {
-		x: cx / (3 * a),
-		y: cy / (3 * a)
-	};
+var hasPaints = (m) => !!m.wallPaints?.length || m.floors.some((f) => f.walls.some((w) => !!w.finish));
+var near$3 = (w, p, reach) => {
+	const [dx, dy] = [w.b.x - w.a.x, w.b.y - w.a.y];
+	const L = Math.hypot(dx, dy) || 1;
+	const t = ((p.x - w.a.x) * dx + (p.y - w.a.y) * dy) / L;
+	const d = Math.abs((p.x - w.a.x) * dy - (p.y - w.a.y) * dx) / L;
+	return t > -reach && t < L + reach && d < w.thickness / 2 + 60 ? d : null;
 };
-var dist$10 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-var roomAt$5 = (f, p) => f.rooms.find((r) => pointInPolygon(p, r.polygon)) ?? null;
-/** 途中の高さの床に着く階段（中心が hit の中）から、床を渡って上の階に着いた先の部屋。途中の床につながらない階段は undefined */
-function midArrival(lo, hi, hit) {
-	const into = lo.stairs.find((s) => s.goesUp && isMidStair(s) && s.toMid != null && hit({
-		x: (s.minX + s.maxX) / 2,
-		y: (s.minY + s.maxY) / 2
-	}));
-	const out = into && lo.stairs.find((s) => s.goesUp && s.fromMid === into.toMid);
-	if (!out) return void 0;
-	const F = stairFrame(out);
-	return roomAt$5(hi, {
-		x: F.o.x + F.u.x * (F.Ls + 300) + F.r.x * F.Lt / 2,
-		y: F.o.y + F.u.y * (F.Ls + 300) + F.r.y * F.Lt / 2
-	}) ?? void 0;
-}
-/** 部屋のつながり（同じ階は戸・開口で、階は階段の区画どうしで） */
-function roomGraph(model) {
-	const nodes = /* @__PURE__ */ new Map();
-	const edges = /* @__PURE__ */ new Map();
-	const add = (a, b, at, cost, stairs = false) => {
-		(edges.get(a) ?? edges.set(a, []).get(a)).push({
-			to: b,
-			at,
-			cost,
-			stairs
-		});
-		(edges.get(b) ?? edges.set(b, []).get(b)).push({
-			to: a,
-			at,
-			cost,
-			stairs
-		});
-	};
-	for (const f of model.floors) {
-		for (const r of f.rooms) if (r.type !== "void") nodes.set(`${f.level}:${r.id}`, {
-			key: `${f.level}:${r.id}`,
-			room: r,
-			floor: f,
-			c: centroid$1(r.polygon)
-		});
-		for (const o of f.openings) {
-			if (o.kind === "window") continue;
-			const w = f.walls.find((q) => q.id === o.wallId);
-			if (!w) continue;
-			const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
-			const ux = (w.b.x - w.a.x) / L;
-			const uy = (w.b.y - w.a.y) / L;
-			const off = w.thickness / 2 + 250;
-			/** 開口の、壁に沿った位置 t の両側の部屋 */
-			const pairAt = (t) => {
-				const at = {
-					x: w.a.x + ux * t,
-					y: w.a.y + uy * t
-				};
-				const ra = roomAt$5(f, {
-					x: at.x - uy * off,
-					y: at.y + ux * off
-				});
-				const rb = roomAt$5(f, {
-					x: at.x + uy * off,
-					y: at.y - ux * off
-				});
-				if (!ra || !rb || ra === rb) return null;
-				const ka = `${f.level}:${ra.id}`;
-				const kb = `${f.level}:${rb.id}`;
-				if (!nodes.has(ka) || !nodes.has(kb)) return null;
-				return {
-					ka,
-					kb,
-					at,
-					key: ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`
-				};
-			};
-			const link = (p) => add(p.ka, p.kb, p.at, dist$10(nodes.get(p.ka).c, p.at) + dist$10(p.at, nodes.get(p.kb).c));
-			const mid = pairAt((o.t0 + o.t1) / 2);
-			if (mid) link(mid);
-			if (o.kind === "open" && o.t1 - o.t0 >= 1200 && !globalThis.__NO_WIDE_OPEN_LINKS) {
-				const done = new Set(mid ? [mid.key] : []);
-				let run = null;
-				const flush = () => {
-					if (run && run.t1 - run.t0 >= 500 && !done.has(run.key)) {
-						const p = pairAt((run.t0 + run.t1) / 2);
-						if (p && p.key === run.key) {
-							link(p);
-							done.add(run.key);
-						}
-					}
-					run = null;
-				};
-				for (let t = o.t0 + 50; t <= o.t1 - 50 + 1e-6; t += 100) {
-					const p = pairAt(t);
-					if (run && p && p.key === run.key) run.t1 = t;
-					else {
-						flush();
-						if (p) run = {
-							key: p.key,
-							t0: t,
-							t1: t
-						};
-					}
-				}
-				flush();
-			}
-		}
-		for (const a of f.rooms) for (const b of f.rooms) {
-			if (a.id >= b.id || a.type === "void" || b.type === "void") continue;
-			const ka = `${f.level}:${a.id}`;
-			const kb = `${f.level}:${b.id}`;
-			if (edges.get(ka)?.some((e) => e.to === kb)) continue;
-			const pass = openStretch(sharedEdges$1(a.polygon, b.polygon), f.walls);
-			if (!pass) continue;
-			add(ka, kb, pass, dist$10(nodes.get(ka).c, pass) + dist$10(pass, nodes.get(kb).c));
-		}
-	}
-	for (let i = 0; i + 1 < model.floors.length; i++) {
-		const lo = model.floors[i];
-		const hi = model.floors[i + 1];
-		const stairsLo = lo.rooms.filter((r) => r.type === "stairs");
-		const stairsHi = hi.rooms.filter((r) => r.type === "stairs" || r.type === "hall");
-		for (const s of stairsLo) {
-			const c = centroid$1(s.polygon);
-			const up = midArrival(lo, hi, (p) => pointInPolygon(p, s.polygon)) ?? stairsHi.filter((r) => pointInPolygon(c, r.polygon) || dist$10(centroid$1(r.polygon), c) < 2500).sort((p, q) => dist$10(centroid$1(p.polygon), c) - dist$10(centroid$1(q.polygon), c))[0];
-			if (!up) continue;
-			add(`${lo.level}:${s.id}`, `${hi.level}:${up.id}`, c, 4e3, true);
-		}
-		for (const st of lo.stairs) {
-			if (isMidStair(st) && st.fromMid != null) continue;
-			const c = {
-				x: (st.minX + st.maxX) / 2,
-				y: (st.minY + st.maxY) / 2
-			};
-			if (stairsLo.some((r) => pointInPolygon(c, r.polygon))) continue;
-			if (stairsLo.length && st.goesUp === false) continue;
-			const landing = (f) => {
-				const r = roomAt$5(f, c);
-				if (r && r.type !== "void") return r;
-				return f.rooms.filter((q) => q.type === "stairs" || q.type === "hall").sort((p, q) => dist$10(centroid$1(p.polygon), c) - dist$10(centroid$1(q.polygon), c))[0];
-			};
-			const a = landing(lo);
-			const b = midArrival(lo, hi, (p) => p.x === c.x && p.y === c.y) ?? landing(hi);
-			if (!a || !b) continue;
-			const ka = `${lo.level}:${a.id}`;
-			const kb = `${hi.level}:${b.id}`;
-			if (edges.get(ka)?.some((e) => e.to === kb && e.stairs)) continue;
-			add(ka, kb, c, 4e3, true);
-		}
-	}
-	return {
-		nodes,
-		edges
-	};
-}
-/**
-* 2 つの部屋が共有する辺（同一直線上で重なる区間）を全部。300 mm 未満は除く。
-* 細い線（階段の手すり・框の線）で区切られた区画どうしは、輪郭がその線の幅だけ重なり、向かい合う辺が平行に最大 12cm ほどずれる
-* （事例04 1 階: 階段の昇り口と玄関ホール）。140mm までのずれは同じ辺として扱い、区間は 2 本の辺の真ん中の線で返す（gap = ずれ）
-*/
-function sharedEdges$1(a, b) {
-	const out = [];
-	const noGap = !!globalThis.__NO_GAP_EDGES;
-	for (let i = 0; i < a.length; i++) {
-		const p = a[i];
-		const q = a[(i + 1) % a.length];
-		for (let j = 0; j < b.length; j++) {
-			const r = b[j];
-			const s = b[(j + 1) % b.length];
-			const L = dist$10(p, q);
-			if (L < 1) continue;
-			const ux = (q.x - p.x) / L;
-			const uy = (q.y - p.y) / L;
-			const off = (v) => (v.x - p.x) * -uy + (v.y - p.y) * ux;
-			const or = off(r);
-			const os = off(s);
-			if (!(Math.abs(or) <= 60 && Math.abs(os) <= 60) && (noGap || Math.abs(or) > 140 || Math.abs(os) > 140 || Math.abs(or - os) > 60)) continue;
-			const t0 = Math.max(0, Math.min((r.x - p.x) * ux + (r.y - p.y) * uy, (s.x - p.x) * ux + (s.y - p.y) * uy));
-			const t1 = Math.min(L, Math.max((r.x - p.x) * ux + (r.y - p.y) * uy, (s.x - p.x) * ux + (s.y - p.y) * uy));
-			if (t1 - t0 < 300) continue;
-			const gap = (or + os) / 2;
-			const h = Math.abs(gap) > 60 ? gap / 2 : 0;
-			out.push({
-				a: {
-					x: p.x + ux * t0 - uy * h,
-					y: p.y + uy * t0 + ux * h
-				},
-				b: {
-					x: p.x + ux * t1 - uy * h,
-					y: p.y + uy * t1 + ux * h
-				},
-				len: t1 - t0,
-				gap: Math.abs(gap) > 60 ? Math.abs(gap) : 0
-			});
-		}
-	}
-	return out.sort((x, y) => y.len - x.len);
-}
-/** 共有辺のうち、壁の無い区間が 455 以上続く所の中点（通れる所）。無ければ null。ずれた辺（gap）は、2 本の辺の間のどこかに壁があれば壁あり */
-function openStretch(edges, walls) {
-	for (const e of edges) {
-		const n = Math.max(1, Math.round(e.len / 150));
-		const at = (t) => ({
-			x: e.a.x + (e.b.x - e.a.x) * t,
-			y: e.a.y + (e.b.y - e.a.y) * t
-		});
-		const near = 100 + (e.gap ?? 0) / 2;
-		let run = 0;
-		for (let i = 0; i < n; i++) {
-			const p = at((i + .5) / n);
-			if (walls.some((w) => distToSeg$2(p, w.a, w.b) < near)) {
-				run = 0;
-				continue;
-			}
-			run++;
-			if (run * e.len / n >= 455) return at((i + 1 - run / 2) / n);
-		}
-	}
-	return null;
-}
-function distToSeg$2(p, a, b) {
-	const dx = b.x - a.x;
-	const dy = b.y - a.y;
-	const L2 = dx * dx + dy * dy || 1;
-	const u = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2));
-	return Math.hypot(p.x - a.x - dx * u, p.y - a.y - dy * u);
-}
-//#endregion
-//#region src/parser/livingCheck.ts
-/**
-* 住まいの成立チェック: 読み取った間取りが「人が住む家」として成り立っているかを、動線・戸・窓・階段の常識で確かめる。
-* 木造の常識チェック（woodCheck）が構造と寸法の違和感を見るのに対して、こちらは「使えるか」を見る:
-*  - 玄関から戸・開口・階段をたどって行けない部屋
-*  - 戸の向き先: 個室・トイレ・浴室・階段の戸が外に直接開く（掃き出し窓・勝手口の読み違い）、浴室が脱衣室以外に開く、
-*    トイレが居室・食事の場に直接開く、個室どうしが戸でつながる
-*  - 階段の昇り口・降り口が外・壁・収納に向いている（矢印の読み違いで向きが逆）
-*  - 部屋と部屋の間の壁にある窓（室内窓か、戸の読み違い）
-*  - 居室の採光（窓の面積が床面積の 1/7 未満）
-* WoodIssue で返し、木造チェックと同じ一覧に出る（id は live- で始まる。読み取りの点数には入れない）。
-* 御社の図面（コーパス）と方眼で直した正解データで誤検出を見ながらルールを増やす（docs/HOUSE_SENSE.md）
-*/
-init_geometry();
-var len$12 = (w) => Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
-var rectOf$1 = (poly) => ({
-	minX: Math.min(...poly.map((p) => p.x)),
-	minY: Math.min(...poly.map((p) => p.y)),
-	maxX: Math.max(...poly.map((p) => p.x)),
-	maxY: Math.max(...poly.map((p) => p.y))
-});
-var roomAt$4 = (f, p) => f.rooms.find((r) => pointInPolygon(p, r.polygon)) ?? null;
-/** 外・吹抜（部屋の間の窓・採光の判定で「外」とみなす） */
-var OUTSIDE$2 = [...OUTDOOR_TYPES, "void"];
-/** 個室（戸で閉じる部屋） */
-var PRIVATE = [
-	"bedroom",
-	"kids",
-	"study",
-	"japanese"
-];
-/** 居室・食事の場（トイレの戸が直接開くのは避ける） */
-var LIVING$1 = [
-	"ldk",
-	"living",
-	"dining",
-	"kitchen",
-	"bedroom",
-	"kids",
-	"japanese",
-	"study"
-];
-/** 採光（1/7）を見る居室 */
-var DAYLIGHT = [
-	"ldk",
-	"living",
-	"dining",
-	"bedroom",
-	"kids",
-	"japanese",
-	"study"
-];
-/** 玄関から行けなくても問題にしない区画 */
-var SKIP_REACH = [
-	"void",
-	"other",
-	...OUTDOOR_TYPES
-];
-var SIDE_LABEL = {
-	n: "図面の上",
-	s: "図面の下",
-	e: "図面の右",
-	w: "図面の左"
-};
-/** 建物の外形（外壁芯）の中か。外形が読めていない図面は「中」とみなす（外と断定しない） */
-var insideOutline$2 = (f, p) => !f.outline.length || f.outline.some((loop) => pointInPolygon(p, loop));
-/**
-* 戸・窓の位置（壁の上の線分）と、壁の法線の両側 250 mm 先にある部屋。
-* 外なら null、建物の中なのに部屋が読めていない所（読み取りの抜け）は undefined（外と断定しない）
-*/
-function openingSides(f, w, o) {
-	const L = len$12(w) || 1;
-	const ux = (w.b.x - w.a.x) / L;
-	const uy = (w.b.y - w.a.y) / L;
-	const P = (t) => ({
-		x: w.a.x + ux * t,
-		y: w.a.y + uy * t
+/** 外壁の面が属する階と、その階の外形の内側へ入れた点。n = 外へ向く向き（上を向く面は 0,0） */
+function faceOwner(floors, p, n, z) {
+	const fs = floors.filter((f) => f.level >= 1).sort((a, b) => a.level - b.level);
+	if (!fs.length) return null;
+	let k = 0;
+	fs.forEach((f, i) => {
+		if (z >= f.elevation - 255 - 1) k = i;
 	});
-	const c = P((o.t0 + o.t1) / 2);
-	const off = w.thickness / 2 + 250;
-	const side = (p) => roomAt$4(f, p) ?? (insideOutline$2(f, p) ? void 0 : null);
-	return {
-		a: side({
-			x: c.x - uy * off,
-			y: c.y + ux * off
-		}),
-		b: side({
-			x: c.x + uy * off,
-			y: c.y - ux * off
-		}),
-		line: {
-			a: P(o.t0),
-			b: P(o.t1)
-		}
-	};
-}
-/** (1) 玄関から戸・開口・階段をたどって行けない部屋 */
-function reachIssues(model) {
-	const out = [];
-	const floors = model.floors.slice().sort((a, b) => a.level - b.level);
-	if (!floors.length) return out;
-	const base = floors[0];
-	const g = roomGraph(model);
-	const starts = /* @__PURE__ */ new Set();
-	for (const r of base.rooms) if (r.type === "entrance") starts.add(`${base.level}:${r.id}`);
-	const entranceRooms = [...starts];
-	/** 外に面した戸・開口（玄関ドア・勝手口・テラス戸）の内側の部屋 */
-	const exteriorDoorRooms = (onlyEntrance) => {
-		const keys = [];
-		for (const o of base.openings) {
-			if (o.kind === "window" || onlyEntrance && o.kind !== "entrance") continue;
-			const w = base.walls.find((x) => x.id === o.wallId);
-			if (!w) continue;
-			const s = openingSides(base, w, o);
-			if (o.kind !== "entrance" && s.a === null === (s.b === null)) continue;
-			for (const r of [s.a, s.b]) if (r && r.type !== "void") keys.push(`${base.level}:${r.id}`);
-		}
-		return keys;
-	};
-	for (const k of exteriorDoorRooms(true)) starts.add(k);
-	if (entranceRooms.length && entranceRooms.every((k) => !g.edges.get(k)?.length)) {
-		const rooms = entranceRooms.map((k) => g.nodes.get(k).room);
-		out.push({
-			id: `live-reach-entrance`,
-			level: base.level,
-			severity: "warn",
-			title: `${base.level}階 玄関: ホールへの出入口が読めていません`,
-			detail: "玄関とホールの間が壁で閉じて読まれています（上がり框の線が壁になった、戸・開口が読めなかった）。方眼でその壁を消すか、開口を置いてください",
-			marks: [{
-				level: base.level,
-				rects: rooms.map((r) => rectOf$1(r.polygon)),
-				label: "玄関がつながらない"
-			}]
-		});
-		for (const k of exteriorDoorRooms(false)) starts.add(k);
-	}
-	if (!starts.size) return out;
-	const seen = new Set(starts);
-	const queue = [...starts];
-	while (queue.length) {
-		const k = queue.shift();
-		for (const e of g.edges.get(k) ?? []) {
-			if (seen.has(e.to)) continue;
-			seen.add(e.to);
-			queue.push(e.to);
-		}
-	}
-	for (const f of floors) {
-		const rooms = f.rooms.filter((r) => !SKIP_REACH.includes(r.type) && r.area >= 1.2);
-		const miss = rooms.filter((r) => !seen.has(`${f.level}:${r.id}`) && (g.edges.get(`${f.level}:${r.id}`)?.length ?? 0) > 0);
-		if (!miss.length) continue;
-		const marks = [{
-			level: f.level,
-			rects: miss.map((r) => rectOf$1(r.polygon)),
-			label: "玄関から行けない"
-		}];
-		const reachable = rooms.filter((r) => seen.has(`${f.level}:${r.id}`));
-		if (f !== base && !reachable.length) {
-			out.push({
-				id: `live-reach-${f.level}`,
-				level: f.level,
-				severity: "warn",
-				title: `${f.level}階へ階段でつながっていません`,
-				detail: `${f.level}階のどの部屋にも、玄関から戸と階段をたどって行けません。下の階の階段の真上の区画（階段・ホール）が ${f.level}階で読めていないか、階段ホールが壁で閉じて読まれています。方眼の「階段」か「上下階」で確認してください`,
-				marks
-			});
-			continue;
-		}
-		const names = miss.slice(0, 4).map((r) => r.name).join("・");
-		out.push({
-			id: `live-reach-${f.level}`,
-			level: f.level,
-			severity: "warn",
-			title: `${f.level}階 ${names}${miss.length > 4 ? ` ほか ${miss.length - 4} 室` : ""}: 玄関から戸をたどって行けません`,
-			detail: "戸が別の部屋にしか開いていないか、ホール・廊下との壁の戸が読めていません。方眼でその壁に戸を置くと直ります。読み取りが正しくて本当に行けない間取りなら、設計の見直しです",
-			marks
-		});
-	}
-	return out;
-}
-/** (2) 戸の向き先 */
-function doorIssues(model) {
-	const out = [];
-	for (const f of model.floors) for (const o of f.openings) {
-		if (o.kind !== "door" && o.kind !== "sliding") continue;
-		const w = f.walls.find((x) => x.id === o.wallId);
-		if (!w) continue;
-		const { a, b, line } = openingSides(f, w, o);
-		const mark = (label) => [{
-			level: f.level,
-			lines: [line],
-			label
-		}];
-		if (!a !== !b) {
-			const r = a ?? b;
-			if ([
-				"bedroom",
-				"kids",
-				"study",
-				"japanese",
-				"toilet",
-				"bath",
-				"closet",
-				"stairs"
-			].includes(r.type)) out.push({
-				id: `live-doorout-${f.level}-${o.id}`,
-				level: f.level,
-				severity: "info",
-				title: `${f.level}階 ${r.name}: 戸が外に直接開いています`,
-				detail: "個室・トイレ・浴室・階段の戸が外壁にあるのは珍しい形です。掃き出し窓・勝手口・隣の部屋の戸を読み違えている可能性があります。方眼で種類（窓・引戸）か位置を直してください",
-				marks: mark("外に開く戸")
-			});
-			continue;
-		}
-		if (!a || !b || a === b) continue;
-		const other = (t) => a.type === t ? b : b.type === t ? a : null;
-		const bathOther = other("bath");
-		if (bathOther && ![
-			"washroom",
-			"toilet",
-			"hall",
-			"bath",
-			"other"
-		].includes(bathOther.type)) out.push({
-			id: `live-bath-${f.level}-${o.id}`,
-			level: f.level,
-			severity: "info",
-			title: `${f.level}階 浴室: 戸が${bathOther.name}に開いています`,
-			detail: "浴室は洗面脱衣室を介して入るのが普通です。脱衣室の室名が読めていない（洗面と結合している）か、戸の位置が隣の壁にずれている可能性があります",
-			marks: mark("浴室の戸")
-		});
-		const wcOther = other("toilet");
-		if (wcOther && LIVING$1.includes(wcOther.type)) out.push({
-			id: `live-wc-${f.level}-${o.id}`,
-			level: f.level,
-			severity: "info",
-			title: `${f.level}階 トイレ: 戸が${wcOther.name}に直接開いています`,
-			detail: "トイレはホール・廊下・洗面から入るのが普通です。読み取りの戸が隣の壁にずれているか、間取りの意図（寝室の専用トイレなど）か確認してください",
-			marks: mark("トイレの戸")
-		});
-		if (PRIVATE.includes(a.type) && PRIVATE.includes(b.type)) out.push({
-			id: `live-private-${f.level}-${o.id}`,
-			level: f.level,
-			severity: "info",
-			title: `${f.level}階 ${a.name}と${b.name}: 個室どうしが戸でつながっています`,
-			detail: "将来間仕切る子供室や、寝室と書斎なら自然です。そうでなければ廊下側の戸が隣の部屋側に読まれた可能性があります",
-			marks: mark("個室どうしの戸")
-		});
-	}
-	return out;
-}
-/**
-* (3) 階段の昇り口・降り口の向き先。
-* 折り返し・かね折れの階段の口は、辺の一部（片方の段の幅）だけで、残りは手すり壁でふさがっている。
-* 辺の真ん中だけを見ると、口が開いていても「壁に向いている」になる（事例01・事例07・事例36・事例02の 5 か所で誤報）。
-* 辺を 100mm ごとに見て、人の通れる所（壁が無いか戸・開口があり、先が通れる部屋）が 50cm 以上続けば、口は開いている
-*/
-function stairIssues(model) {
-	const out = [];
-	for (const f of model.floors) for (const st of f.stairs) {
-		if (isMidStair(st) && (st.goesUp ? st.fromMid != null : st.toMid != null)) continue;
-		const what = stairMouthBlock(f, st);
-		if (!what) continue;
-		const mouth = st.goesUp ? "昇り口" : "降り口";
-		out.push({
-			id: `live-stair-${f.level}-${st.id}`,
-			level: f.level,
-			severity: "warn",
-			title: `${f.level}階 階段: ${mouth}（${SIDE_LABEL[st.entry]}）が${what}に向いています`,
-			detail: "階段は人の通る所（ホール・廊下・LDK）から上がります。図面の矢印（UP・DN）の読み違いで向きが逆になっているか、階段の範囲が隣の区画まで広がっているか、階段の前の床（ホール）が隣の部屋とひと続きの区画に読めています。方眼の「階段」ツールで昇り口の辺と範囲を、「部屋」で区切りを直せます",
-			marks: [{
-				level: f.level,
-				rects: [{
-					minX: st.minX,
-					minY: st.minY,
-					maxX: st.maxX,
-					maxY: st.maxY
-				}],
-				label: `${mouth}が${what}`
-			}]
-		});
-	}
-	return out;
-}
-/** (4) 部屋と部屋の間の壁にある窓、(5) 居室の採光 */
-function windowIssues(model) {
-	const out = [];
-	for (const f of model.floors) {
-		const wins = f.openings.filter((o) => o.kind === "window").map((o) => {
-			const w = f.walls.find((x) => x.id === o.wallId);
-			return w ? {
-				o,
-				w,
-				...openingSides(f, w, o)
-			} : null;
-		}).filter((x) => !!x);
-		const inner = wins.filter((x) => !x.o.interior && x.a && x.b && x.a !== x.b && !OUTSIDE$2.includes(x.a.type) && !OUTSIDE$2.includes(x.b.type));
-		if (inner.length) out.push({
-			id: `live-winin-${f.level}`,
-			level: f.level,
-			severity: "info",
-			title: `${f.level}階: 部屋と部屋の間の壁に窓が ${inner.length} か所`,
-			detail: "室内窓（LDK と書斎の間など）なら意図どおりです。そうでなければ、戸や壁の線を窓に読み違えています。方眼で種類を直してください",
-			marks: [{
-				level: f.level,
-				lines: inner.map((x) => x.line),
-				label: "部屋の間の窓"
-			}]
-		});
-		for (const r of f.rooms) {
-			if (!DAYLIGHT.includes(r.type) || r.area < 4) continue;
-			let area = 0;
-			let n = 0;
-			for (const x of wins) {
-				const other = x.a === r ? x.b : x.b === r ? x.a : void 0;
-				if (other === void 0) continue;
-				if (other && !OUTSIDE$2.includes(other.type)) continue;
-				area += (x.o.t1 - x.o.t0) * (x.o.height || 1100) / 1e6;
-				n++;
-			}
-			if (!n) continue;
-			const need = r.area / 7;
-			if (area < need * .9) out.push({
-				id: `live-light-${f.level}-${r.id}`,
-				level: f.level,
-				severity: "info",
-				title: `${f.level}階 ${r.name}: 窓の面積 ${area.toFixed(1)} ㎡ は床面積の 1/7（${need.toFixed(1)} ㎡）に足りません`,
-				detail: "居室の採光は床面積の 1/7 以上の窓が基準です（建築基準法 28 条。隣地境界が近いと有効面積はさらに減ります）。窓が小さく読めているか、高窓・FIX を読み落としているかもしれません。方眼で窓の幅・高さを直せます",
-				marks: [{
-					level: f.level,
-					rects: [rectOf$1(r.polygon)],
-					label: `窓 ${area.toFixed(1)} ㎡ / 必要 ${need.toFixed(1)} ㎡`
-				}]
-			});
-		}
-	}
-	return out;
-}
-function livingCheck(model) {
-	return [
-		...reachIssues(model),
-		...doorIssues(model),
-		...stairIssues(model),
-		...windowIssues(model)
+	const order = [
+		fs[k],
+		...fs.slice(0, k).reverse(),
+		...fs.slice(k + 1, k + 2)
 	];
-}
-//#endregion
-//#region src/estimate/areas.ts
-/**
-* 積算の「面」シートにあたる数量: 読み込んだ間取り（部屋・外形・開口）と屋根・軒の設定から自動で拾う。
-* 設計士が直せるように、すべての値は上書きできる（areasOverride）。
-*/
-init_geometry();
-/** 地下のある家だけの欄の見出し */
-var RC_GROUP = "地下（RC造）";
-/** その家に出す欄: 地下・途中の床の欄は、それがある家（または上書きした家）だけ */
-function areaFieldsFor(a, overridden = {}) {
-	return AREA_FIELDS.filter((f) => {
-		if (overridden[f.key] != null) return true;
-		if (f.key === "floorB") return (a.floorB ?? 0) > 0;
-		if (f.key === "midVoid") return (a.midVoid ?? 0) > 0;
-		return f.group !== "地下（RC造）" || a.rcArea != null;
-	});
-}
-/** 画面で編集できる項目の説明（順番どおりに並べる） */
-var AREA_FIELDS = [
-	{
-		key: "floor1",
-		label: "1階床面積",
-		unit: "㎡",
-		group: "面積"
-	},
-	{
-		key: "floor2",
-		label: "2階床面積",
-		unit: "㎡",
-		group: "面積"
-	},
-	{
-		key: "floor3",
-		label: "3階床面積",
-		unit: "㎡",
-		group: "面積"
-	},
-	{
-		key: "floorB",
-		label: "地下階床面積 ※車庫を除く",
-		unit: "㎡",
-		group: "面積"
-	},
-	{
-		key: "porchOut",
-		label: "外部ポーチ・テラス面積",
-		unit: "㎡",
-		group: "面積"
-	},
-	{
-		key: "porchIn",
-		label: "内部ポーチ・テラス面積",
-		unit: "㎡",
-		group: "面積"
-	},
-	{
-		key: "extraArea",
-		label: "施工面積（追加分）",
-		unit: "㎡",
-		group: "面積"
-	},
-	{
-		key: "garageArea",
-		label: "ビルトインガレージ ※施工面積に",
-		unit: "㎡",
-		group: "面積"
-	},
-	{
-		key: "balconyArea",
-		label: "バルコニー面積",
-		unit: "㎡",
-		group: "面積"
-	},
-	{
-		key: "voidArea",
-		label: "吹き抜け",
-		unit: "㎡",
-		group: "面積"
-	},
-	{
-		key: "loftArea",
-		label: "ロフト ※半分換算",
-		unit: "㎡",
-		group: "面積"
-	},
-	{
-		key: "buildArea",
-		label: "建築面積",
-		unit: "㎡",
-		group: "面積"
-	},
-	...RC_FIELDS.map((f) => ({
-		...f,
-		group: RC_GROUP
-	})),
-	{
-		key: "extWall",
-		label: "外壁面積",
-		unit: "㎡",
-		group: "外部"
-	},
-	{
-		key: "foundPerim",
-		label: "基礎外周",
-		unit: "m",
-		group: "外部"
-	},
-	{
-		key: "soffitArea",
-		label: "軒天面積",
-		unit: "㎡",
-		group: "外部"
-	},
-	{
-		key: "roofArea",
-		label: "屋根面積",
-		unit: "㎡",
-		group: "外部"
-	},
-	{
-		key: "eaveLen",
-		label: "軒先（鼻隠し）",
-		unit: "m",
-		group: "外部"
-	},
-	{
-		key: "ridgeLen",
-		label: "棟長さ",
-		unit: "m",
-		group: "外部"
-	},
-	{
-		key: "corners",
-		label: "建物角 1階・2階・3階",
-		unit: "ヵ所",
-		group: "外部"
-	},
-	{
-		key: "insulArea",
-		label: "断熱面積 室内天井＆外部床",
-		unit: "㎡",
-		group: "外部"
-	},
-	{
-		key: "insulWall",
-		label: "断熱面積 壁 ※ガレージを除く",
-		unit: "㎡",
-		group: "外部"
-	},
-	{
-		key: "siteEdge",
-		label: "敷地外周",
-		unit: "m",
-		group: "外部"
-	},
-	{
-		key: "downspouts1",
-		label: "竪樋 1階",
-		unit: "本",
-		group: "外部"
-	},
-	{
-		key: "downspouts2",
-		label: "竪樋 2階",
-		unit: "本",
-		group: "外部"
-	},
-	{
-		key: "solidoArea",
-		label: "SOLIDO 面積",
-		unit: "㎡",
-		group: "外部"
-	},
-	{
-		key: "solidoCorners",
-		label: "SOLIDO 角数",
-		unit: "ヵ所",
-		group: "外部"
-	},
-	{
-		key: "highCeil",
-		label: "高天井（H2500からの差）",
-		unit: "㎥",
-		group: "内部"
-	},
-	{
-		key: "slopeCeil",
-		label: "勾配天井",
-		unit: "㎡",
-		group: "内部"
-	},
-	{
-		key: "doors",
-		label: "建具個数",
-		unit: "箇所",
-		group: "内部"
-	},
-	{
-		key: "flooringArea",
-		label: "フローリング面積",
-		unit: "㎡",
-		group: "内部"
-	},
-	{
-		key: "floorTileArea",
-		label: "フロアタイル面積",
-		unit: "㎡",
-		group: "内部"
-	},
-	{
-		key: "toilets",
-		label: "トイレ数",
-		unit: "ヵ所",
-		group: "内部"
-	},
-	{
-		key: "stairs",
-		label: "階段数",
-		unit: "ヵ所",
-		group: "内部"
-	},
-	{
-		key: "midVoid",
-		label: "途中の高さの床（吹抜の中）",
-		unit: "㎡",
-		group: "内部"
-	},
-	{
-		key: "tatami1",
-		label: "畳（1帖）",
-		unit: "枚",
-		group: "内部"
-	},
-	{
-		key: "tatamiHalf",
-		label: "畳（半帖）",
-		unit: "枚",
-		group: "内部"
-	},
-	{
-		key: "fanDucts",
-		label: "換気扇ダクト",
-		unit: "ヵ所",
-		group: "設備"
-	},
-	{
-		key: "pipeFans",
-		label: "パイプファン",
-		unit: "ヵ所",
-		group: "設備"
-	},
-	{
-		key: "deepFound100",
-		label: "深基礎 H-100",
-		unit: "m",
-		group: "任意"
-	},
-	{
-		key: "deepFound200",
-		label: "深基礎 H-200",
-		unit: "m",
-		group: "任意"
-	},
-	{
-		key: "deepFound300",
-		label: "深基礎 H-300",
-		unit: "m",
-		group: "任意"
-	},
-	{
-		key: "deepFound400",
-		label: "深基礎 H-400",
-		unit: "m",
-		group: "任意"
-	},
-	{
-		key: "soundArea",
-		label: "室内防音材",
-		unit: "㎡",
-		group: "任意"
-	},
-	{
-		key: "innerTileArea",
-		label: "室内タイル床",
-		unit: "㎡",
-		group: "任意"
-	},
-	{
-		key: "innerSolidoArea",
-		label: "室内 SOLIDO 壁",
-		unit: "㎡",
-		group: "任意"
-	},
-	{
-		key: "paintWallArea",
-		label: "室内塗り壁",
-		unit: "㎡",
-		group: "任意"
-	},
-	{
-		key: "woodCeilArea",
-		label: "木板天井",
-		unit: "㎡",
-		group: "任意"
-	},
-	{
-		key: "handrailLen",
-		label: "St 手摺",
-		unit: "m",
-		group: "任意"
-	},
-	{
-		key: "doorCloth",
-		label: "建具クロス張り",
-		unit: "ヵ所",
-		group: "任意"
-	},
-	{
-		key: "soStyle",
-		label: "So スタイル スイッチ",
-		unit: "ヵ所",
-		group: "任意"
-	},
-	{
-		key: "travelKm",
-		label: "交通費（15km 超）",
-		unit: "km",
-		group: "任意"
-	}
-];
-var T$1 = .3025;
-var r2$1 = (v) => Math.round(v * 100) / 100;
-/** 1 階の外壁に足す基礎の立ち上がり（GL+500）(m) */
-var FOUND_H = .5;
-/** 陸屋根・片流れの箱のパラペットの高さ (m) */
-var PARAPET_H = .9;
-function perimeter(poly) {
-	let s = 0;
-	for (let i = 0; i < poly.length; i++) {
-		const p = poly[i];
-		const q = poly[(i + 1) % poly.length];
-		s += Math.hypot(q.x - p.x, q.y - p.y);
-	}
-	return s;
-}
-function roomsArea(f, types) {
-	return f.rooms.filter((r) => types.includes(r.type)).reduce((s, r) => s + r.area, 0);
-}
-function outlineArea(f) {
-	return f.outline.reduce((s, l) => s + (isHoleLoop(l, f.outline) ? -1 : 1) * Math.abs(polygonArea$2(l)) / 1e6, 0);
-}
-/** 点が階の外形の内側か（外形の輪が複数・中庭の穴があっても偶奇で判定） */
-function inFloor(f, x, y) {
-	let inside = false;
-	for (const l of f.outline) for (let i = 0, j = l.length - 1; i < l.length; j = i++) {
-		const a = l[i];
-		const b = l[j];
-		if (a.y > y !== b.y > y && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) inside = !inside;
-	}
-	return inside;
-}
-function centroid(poly) {
-	let x = 0;
-	let y = 0;
-	for (const p of poly) {
-		x += p.x;
-		y += p.y;
-	}
-	return {
-		x: x / poly.length,
-		y: y / poly.length
-	};
-}
-/**
-* 各階の外形を 50mm 格子で重ね合わせて面積を数える（㎡）。
-*  union: どれかの階の外形に入る（建築面積）
-*  openSky: そのうち、いちばん上に来る階が「空に開いたバルコニー」（ルーフバルコニーなど。屋根を掛けない。core/balcony.ts）の所と、
-*    上の階の中庭の床（2 階の中庭のデッキ・地下の上の中庭。core/courtyard.ts の courtsAbove）の下になる所（中庭の床が屋根の代わり）
-*  exposedBelow[i]: i 階の外形のうち、すぐ下の階の外形の外にある所（ピロティ・オーバーハング・張り出しの床下）
-*/
-function overlay(floors, step = 50) {
-	const loops = floors.flatMap((f) => f.outline);
-	const xs = loops.flat().map((p) => p.x);
-	const ys = loops.flat().map((p) => p.y);
-	const exposedBelow = floors.map(() => 0);
-	let union = 0;
-	let openSky = 0;
-	if (!xs.length) return {
-		union,
-		openSky,
-		exposedBelow
-	};
-	const open = floors.map((f, k) => [...f.rooms.filter((r) => isOpenSkyBalcony(floors, k, r)).map((r) => r.polygon), ...courtsAbove(f)]);
-	const hasOpen = open.some((o) => o.length > 0);
-	const cell = step * step / 1e6;
-	for (let x = Math.min(...xs) + step / 2; x < Math.max(...xs); x += step) for (let y = Math.min(...ys) + step / 2; y < Math.max(...ys); y += step) {
-		const ins = floors.map((f) => inFloor(f, x, y));
-		if (ins.some(Boolean)) {
-			union += cell;
-			if (hasOpen) {
-				if (open[ins.lastIndexOf(true)].some((poly) => pointInPolygon({
-					x,
-					y
-				}, poly))) openSky += cell;
-			}
-		}
-		for (let i = 1; i < floors.length; i++) if (ins[i] && !ins[i - 1]) exposedBelow[i] += cell;
-	}
-	return {
-		union,
-		openSky,
-		exposedBelow
-	};
-}
-/**
-* 建築面積（表示用。提案資料の建築概要・図面の面積表）: 図面の面積表の値が読めていて、自動の値の 0.9〜1.5 倍ならその値。
-* 無ければ各階の外形を真上から重ねた面積（2 階の張り出しも入る）。見積の拾い（takeoff の buildArea）と同じ決まり。
-* 以前は、資料が「1 階の区画の合計」・図面が「いちばん広い階の外形」と別々に数えていて、1 階の小さい 3 階建てでは
-* 資料の建築面積が面積表の半分以下で出ていた（1 階の区画の合計が面積表の 0.9 倍に届かず、面積表の値が捨てられていた）
-*/
-function displayBuildArea(model) {
-	const auto = overlay(countedModel(model).floors.slice().sort((a, b) => a.level - b.level)).union;
-	const t = tableBuildArea(model, auto);
-	return t != null ? {
-		area: t,
-		fromTable: true
-	} : {
-		area: Math.round(auto * 100) / 100,
-		fromTable: false
-	};
-}
-/** i 階の外周のうち、上の階の外形の下に入っていない長さ（m）: 下屋の屋根の縁（パラペット・軒先になる） */
-function uncoveredEdge(f, upper, step = 100) {
-	return uncoveredRuns(f, upper, step).reduce((s, r) => s + r.len, 0) / 1e3;
-}
-/** 下屋の縁の区間: i 階の外形の辺のうち、上の階の外形の下に入っていない部分（辺ごとに区切る。根拠の図に描く） */
-function uncoveredRuns(f, upper, step = 100) {
-	const out = [];
-	for (const l of f.outline) for (let i = 0; i < l.length; i++) {
-		const a = l[i];
-		const b = l[(i + 1) % l.length];
-		const L = Math.hypot(b.x - a.x, b.y - a.y);
-		if (L < 1) continue;
-		const n = Math.max(1, Math.round(L / step));
-		let run = null;
-		for (let k = 0; k <= n; k++) {
-			const open = k < n && (() => {
-				const t = (k + .5) / n;
-				const p = {
-					x: a.x + (b.x - a.x) * t,
-					y: a.y + (b.y - a.y) * t
-				};
-				return !upper || !inFloor(upper, p.x, p.y);
-			})();
-			if (open && run == null) run = k;
-			if (!open && run != null) {
-				const t0 = run / n;
-				const t1 = k / n;
-				out.push({
-					a: {
-						x: a.x + (b.x - a.x) * t0,
-						y: a.y + (b.y - a.y) * t0
-					},
-					b: {
-						x: a.x + (b.x - a.x) * t1,
-						y: a.y + (b.y - a.y) * t1
-					},
-					len: L * (k - run) / n
-				});
-				run = null;
-			}
-		}
-	}
-	return out;
-}
-/** 家の中に組み込まれたガレージ（床は土間。床面積に入れず施工面積に、断熱は入れない） */
-function isBuiltinGarage$1(r) {
-	return r.type === "garage" && !isSeparateGarage(r) && r.polygon.length >= 3;
-}
-/** 多角形のうち、上の階の外形に覆われていない面積 (㎡)（50mm 格子）: ガレージの上が屋根（天井の断熱の対象外）かどうか */
-function uncoveredArea(poly, uppers, step = 50) {
-	if (poly.length < 3) return 0;
-	const bb = bboxOf$2(poly);
-	const cell = step * step / 1e6;
-	let area = 0;
-	for (let x = bb.minX + step / 2; x < bb.maxX; x += step) for (let y = bb.minY + step / 2; y < bb.maxY; y += step) {
-		if (!inPoly$2(poly, x, y)) continue;
-		if (!uppers.some((u) => inFloor(u, x, y))) area += cell;
-	}
-	return area;
-}
-/**
-* 図面の軒先の線から読んだ屋根・手で足した屋根（ポーチ・テラス・カーポート。RoofPatch の範囲）のうち、外形にも軒の出の帯にも入らない面積 (㎡)。
-* 外形の重ね合わせだけで拾うと、3D に描いている屋根が見積の屋根・軒天から丸ごと抜けていた（チケット 46）。
-* 屋根なし（omit）の範囲は数えない。重なった範囲は 1 度だけ数える
-*/
-function addedRoofArea(model, eaveM, step = 50) {
-	if (globalThis.__NO_ADDED_ROOF_AREA) return 0;
-	const loops = (model.roofPatches ?? []).filter((p) => !p.omit && !p.box).map(patchLoop).filter((l) => !!l);
-	if (!loops.length) return 0;
-	const outs = model.floors.flatMap((f) => f.outline);
-	const eave = eaveM * 1e3;
-	const near = (p) => outs.some((l) => l.some((a, i) => {
-		const b = l[(i + 1) % l.length];
-		const [dx, dy] = [b.x - a.x, b.y - a.y];
-		const L2 = dx * dx + dy * dy || 1;
-		const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2;
-		return t >= 0 && t <= 1 && Math.abs((p.x - a.x) * dy - (p.y - a.y) * dx) / Math.sqrt(L2) < eave;
+	const up = !n.x && !n.y;
+	const S = up ? [p, ...[
+		[150, 0],
+		[-150, 0],
+		[0, 150],
+		[0, -150]
+	].map(([x, y]) => ({
+		x: p.x + x,
+		y: p.y + y
+	}))] : [
+		250,
+		100,
+		0
+	].map((d) => ({
+		x: p.x - n.x * d,
+		y: p.y - n.y * d
 	}));
-	const bb = bboxOf$2(loops.flat());
-	const cell = step * step / 1e6;
-	let area = 0;
-	for (let x = bb.minX + step / 2; x < bb.maxX; x += step) for (let y = bb.minY + step / 2; y < bb.maxY; y += step) {
-		if (!loops.some((l) => inPoly$2(l, x, y)) || model.floors.some((f) => inFloor(f, x, y))) continue;
-		if (eave > 0 && near({
-			x,
-			y
-		})) continue;
-		area += cell;
+	for (const f of order) for (const q of S) if (insideLoops$1(q, f.outline)) return {
+		floor: f,
+		q,
+		inside: true
+	};
+	if (!up) {
+		for (const f of order) if (f.walls.some((w) => near$3(w, p, 100) != null)) return {
+			floor: f,
+			q: S[0],
+			inside: false
+		};
 	}
-	return Math.round(area * 100) / 100;
+	return {
+		floor: fs[k],
+		q: S[0],
+		inside: false
+	};
 }
-function inPoly$2(poly, x, y) {
-	let inside = false;
-	for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-		const a = poly[i];
-		const b = poly[j];
-		if (a.y > y !== b.y > y && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+/** 外壁の面の仕上げ（塗り分けていない所は undefined）。wall = 分かっていれば、その面の壁 */
+function finishAt(m, p, n, z, wall) {
+	const own = faceOwner(m.floors, p, n, z);
+	if (!own) return void 0;
+	const { floor, q, inside } = own;
+	let w = wall;
+	if (!w && floor.walls.some((x) => x.finish || x.accent != null)) {
+		let best = Infinity;
+		for (const x of floor.walls) {
+			const L = Math.hypot(x.b.x - x.a.x, x.b.y - x.a.y) || 1;
+			if ((n.x || n.y) && Math.abs((x.b.x - x.a.x) * n.x + (x.b.y - x.a.y) * n.y) / L > .3) continue;
+			const d = near$3(x, p, 100);
+			if (d != null && d < best) best = d, w = x;
+		}
 	}
-	return inside;
+	if (w?.finish) return w.finish;
+	const list = (m.wallPaints ?? []).filter((x) => x.level === floor.level);
+	if (!list.length || w?.accent === true) return void 0;
+	const boxes = list.filter((x) => x.loop);
+	const toOutline = inside || !boxes.length ? 0 : distToLoops$1(q, floor.outline);
+	return (boxes.find((x) => inside ? insideLoops$1(q, [x.loop]) : distToLoops$1(q, [x.loop]) <= toOutline + 5) ?? list.find((x) => !x.loop))?.finish;
 }
-/** 多角形の辺のうち外壁になっている長さ (m)（辺の中点を外へ 150 ずらした点が階の外形の外） */
-function exteriorEdgeLen(f, poly, step = 100) {
-	return exteriorRuns(f, poly, step).reduce((s, r) => s + r.len, 0) / 1e3;
-}
-/**
-* 多角形の辺のうち外壁になっている区間（根拠の図に描く）。outward は外側（階の外形の外）へ向く単位法線
-*/
-function exteriorRuns(f, poly, step = 100) {
+/** 階の外周の、同じ仕上げが続く区間（長さ m）。見積の面積に使う */
+function paintedRuns(m, f) {
 	const out = [];
-	for (let i = 0; i < poly.length; i++) {
-		const a = poly[i];
-		const b = poly[(i + 1) % poly.length];
+	const z = f.elevation + f.height / 2;
+	for (const l of f.outline) l.forEach((a, i) => {
+		const b = l[(i + 1) % l.length];
 		const L = Math.hypot(b.x - a.x, b.y - a.y);
-		if (L < 1) continue;
-		const nx = -(b.y - a.y) / L;
-		const ny = (b.x - a.x) / L;
-		const n = Math.max(1, Math.round(L / step));
-		let run = null;
-		let sign = 1;
-		const flush = (k) => {
-			if (run == null) return;
-			const t0 = run / n;
-			const t1 = k / n;
-			out.push({
-				a: {
-					x: a.x + (b.x - a.x) * t0,
-					y: a.y + (b.y - a.y) * t0
-				},
-				b: {
-					x: a.x + (b.x - a.x) * t1,
-					y: a.y + (b.y - a.y) * t1
-				},
-				len: L * (k - run) / n,
-				outward: {
-					x: nx * sign,
-					y: ny * sign
-				}
-			});
-			run = null;
+		if (L < 1) return;
+		let n = {
+			x: -(b.y - a.y) / L,
+			y: (b.x - a.x) / L
 		};
-		for (let k = 0; k <= n; k++) {
-			let ext = false;
-			let s = 1;
-			if (k < n) {
-				const t = (k + .5) / n;
-				const p = {
-					x: a.x + (b.x - a.x) * t,
-					y: a.y + (b.y - a.y) * t
-				};
-				const outA = !inFloor(f, p.x + nx * 150, p.y + ny * 150);
-				ext = outA !== !inFloor(f, p.x - nx * 150, p.y - ny * 150);
-				s = outA ? 1 : -1;
-			}
-			if (ext && run != null && s !== sign) flush(k);
-			if (ext && run == null) {
-				run = k;
-				sign = s;
-			}
-			if (!ext) flush(k);
+		const c = {
+			x: (a.x + b.x) / 2,
+			y: (a.y + b.y) / 2
+		};
+		if (insideLoops$1({
+			x: c.x + n.x * 100,
+			y: c.y + n.y * 100
+		}, f.outline)) n = {
+			x: -n.x,
+			y: -n.y
+		};
+		const k = Math.max(1, Math.round(L / 200));
+		for (let j = 0; j < k; j++) {
+			const t = (j + .5) / k;
+			const fin = finishAt(m, {
+				x: a.x + (b.x - a.x) * t,
+				y: a.y + (b.y - a.y) * t
+			}, n, z);
+			if (!fin) continue;
+			const same = out.find((o) => o.finish === fin);
+			if (same) same.len += L / k / 1e3;
+			else out.push({
+				finish: fin,
+				len: L / k / 1e3
+			});
 		}
-	}
+	});
 	return out;
-}
-/** 外形の出隅（外側に尖った角）の数 */
-function convexCorners(f) {
-	let n = 0;
-	for (const l of f.outline) {
-		const sgn = Math.sign(polygonArea$2(l)) || 1;
-		for (let i = 0; i < l.length; i++) {
-			const a = l[(i - 1 + l.length) % l.length];
-			const b = l[i];
-			const c = l[(i + 1) % l.length];
-			const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
-			if (Math.abs(cross) < 1e3) continue;
-			if (Math.sign(cross) === sgn) n++;
-		}
-	}
-	return n;
-}
-/** 間取りから数量を拾う */
-function takeoff(model, opts) {
-	model = countedModel(model);
-	const floors = model.floors.slice().sort((a, b) => a.level - b.level);
-	const fl = (lv) => floors.find((f) => f.level === lv);
-	const garageRooms = (f) => f.rooms.filter((r) => isBuiltinGarage$1(r) && inFloor(f, centroid(r.polygon).x, centroid(r.polygon).y));
-	const rc = rcHouse(model);
-	const ups = rc ? floors.filter((f) => f.level >= 1) : floors;
-	const garageArea = r2$1(ups.reduce((s, f) => s + garageRooms(f).reduce((t, r) => t + r.area, 0), 0));
-	const isStairwell = (f, r) => isStairwellVoid(r, fl(f.level - 1));
-	const floorArea = (f) => {
-		if (!f || isLoftFloor(f, floors)) return 0;
-		const inner = f.rooms.filter((r) => (r.type === "void" || r.type === "balcony") && r.polygon.length >= 3 && inFloor(f, centroid(r.polygon).x, centroid(r.polygon).y) && !isStairwell(f, r));
-		return Math.max(0, outlineArea(f) - inner.reduce((s, r) => s + r.area, 0) - garageRooms(f).reduce((s, r) => s + r.area, 0));
-	};
-	const tableRows = globalThis.__NO_TABLE_FLOOR_AREA ? [] : floorAreaSummary(model).floors;
-	const floorOf = (lv) => r2$1(estimateFloorArea(tableRows.find((r) => r.level === lv)) ?? floorArea(fl(lv)));
-	const floor1 = floorOf(1);
-	const floor2 = floorOf(2);
-	const floor3 = floorOf(3);
-	const floorB = globalThis.__NO_BASEMENT_FLOOR_AREA ? 0 : r2$1(floors.filter((f) => f.level < 1).reduce((s, f) => s + floorOf(f.level), 0));
-	const totalArea = r2$1(floor1 + floor2 + floor3 + floorB);
-	const porchRooms = ups.reduce((s, f) => s + roomsArea(f, ["porch"]), 0);
-	const isCourt = (name) => /中庭|坪庭|パティオ|ライトコート|テラス|ドッグラン/.test(name);
-	const overStructure = (f, r) => {
-		if (globalThis.__NO_COURT_DECK_WATERPROOF) return false;
-		const lower = fl(f.level - 1);
-		if (!lower) return false;
-		const solid = lower.rooms.filter((q) => q.polygon.length >= 3 && (q.type === "porch" || q.type === "garage" || !excludedFromFloorArea(q.type)));
-		const xs = r.polygon.map((p) => p.x);
-		const ys = r.polygon.map((p) => p.y);
-		const x0 = Math.min(...xs);
-		const y0 = Math.min(...ys);
-		const N = 8;
-		let inside = 0;
-		let over = 0;
-		for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
-			const pt = {
-				x: x0 + (Math.max(...xs) - x0) * (i + .5) / N,
-				y: y0 + (Math.max(...ys) - y0) * (j + .5) / N
-			};
-			if (!pointInPolygon(pt, r.polygon)) continue;
-			inside++;
-			if (solid.some((q) => pointInPolygon(pt, q.polygon))) over++;
-		}
-		return inside > 0 && over >= inside * .5;
-	};
-	const balconyArea = r2$1(floors.filter((f) => f.level >= 2).reduce((s, f) => s + f.rooms.filter((r) => r.type === "balcony" && (!isCourt(r.name) || overStructure(f, r))).reduce((t, r) => t + r.area, 0), 0));
-	const voidArea = r2$1(floors.filter((f) => f.level >= 2).reduce((s, f) => s + f.rooms.filter((r) => r.type === "void" && !isStairwell(f, r)).reduce((t, r) => t + r.area, 0), 0));
-	const ov = overlay(ups);
-	const pilotis = ov.exposedBelow[1] ?? 0;
-	const exposedFloors = ov.exposedBelow.reduce((s, v) => s + v, 0);
-	const loftArea = r2$1(floors.filter((f) => isLoftFloor(f, floors)).reduce((s, f) => s + loftRoomsArea(f) / 2, 0));
-	const table = model.report?.areaTable;
-	const base = totalArea + balconyArea + loftArea + voidArea;
-	const tableConst = table?.const != null && table.const >= base - .5 && table.const <= base * 1.8 ? table.const : null;
-	const autoExtra = porchRooms + pilotis + garageArea;
-	let extraArea = r2$1(tableConst != null ? Math.max(0, tableConst - base) : autoExtra);
-	const rcGarage = rc ? floors.filter((f) => f.level < 1).reduce((s, f) => s + garageRooms(f).reduce((t, r) => t + r.area, 0), 0) : 0;
-	if (tableConst != null && rcGarage > 0 && Math.abs(extraArea - rcGarage - autoExtra) < Math.abs(extraArea - autoExtra)) extraArea = r2$1(Math.max(0, extraArea - rcGarage));
-	const constArea = r2$1(totalArea + extraArea + balconyArea + loftArea + voidArea);
-	const autoBuild = Math.max(rc ? overlay(floors).union : ov.union, floor1);
-	const buildArea = r2$1(table?.build != null && table.build >= autoBuild * .9 && table.build <= autoBuild * 1.5 ? table.build : autoBuild);
-	let extWall = 0;
-	let corners = 0;
-	for (const f of ups) {
-		const per = f.outline.reduce((s, l) => s + perimeter(l), 0) / 1e3;
-		extWall += per * (f.height / 1e3 + (f.level === 1 ? FOUND_H : 0));
-		corners += convexCorners(f);
-	}
-	const f1 = fl(1);
-	const foundPerim = r2$1(f1 ? f1.outline.reduce((s, l) => s + perimeter(l), 0) / 1e3 : 0);
-	const top = ups[ups.length - 1];
-	const topPerim = top ? top.outline.reduce((s, l) => s + perimeter(l), 0) / 1e3 : 0;
-	let lowerEdges = 0;
-	for (let i = 0; i < ups.length - 1; i++) lowerEdges += uncoveredEdge(ups[i], ups[i + 1]);
-	if (opts.roofType === "flat" || opts.roofType === "shed") extWall += topPerim * PARAPET_H;
-	else if (opts.roofType === "gable" && top) extWall += 2 * gableTriangleArea(top, opts.pitch);
-	extWall += raisedWallArea(model);
-	extWall = r2$1(Math.max(0, extWall));
-	const eaveOut = opts.roofType === "flat" ? 0 : opts.eavesMm / 1e3;
-	const roofPlan = Math.max(0, ov.union - ov.openSky);
-	const slope = opts.roofType === "flat" ? 1 : Math.sqrt(1 + (opts.pitch / 10) ** 2);
-	const addedRoof = addedRoofArea(model, eaveOut);
-	const roofArea = r2$1((roofPlan + (topPerim + lowerEdges) * eaveOut + addedRoof) * slope);
-	const overhang = exposedFloors;
-	const bb = top ? bboxOf$2(top.outline.flat()) : null;
-	const longSide = bb ? Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY) / 1e3 : 0;
-	const shortSide = bb ? Math.min(bb.maxX - bb.minX, bb.maxY - bb.minY) / 1e3 : 0;
-	let lowerShort = 0;
-	for (let i = 0; i < ups.length - 1; i++) for (const loop of ups[i].outline) {
-		if (loop.length < 3) continue;
-		const area = Math.abs(polygonArea$2(loop)) / 1e6;
-		if (area < 6 || uncoveredArea(loop, ups.slice(i + 1)) < area * .5) continue;
-		const lb = bboxOf$2(loop);
-		lowerShort += Math.min(lb.maxX - lb.minX, lb.maxY - lb.minY) / 1e3;
-	}
-	const eaveLen = r2$1(opts.roofType === "gable" ? longSide * 2 + 2 * eaveOut * 2 : opts.roofType === "shed" ? shortSide + 2 * eaveOut + lowerShort : topPerim + 8 * eaveOut);
-	const ridgeLen = r2$1(opts.roofType === "flat" ? 0 : opts.roofType === "shed" ? 10 : longSide);
-	let garageCeil = 0;
-	let garageWall = 0;
-	let porchCeil = 0;
-	for (let i = 0; i < ups.length; i++) {
-		const f = ups[i];
-		for (const g of garageRooms(f)) {
-			garageCeil += uncoveredArea(g.polygon, ups.slice(i + 1));
-			garageWall += exteriorEdgeLen(f, g.polygon) * (f.height / 1e3 + (f.level === 1 ? FOUND_H : 0));
-		}
-		for (const p of f.rooms.filter((r) => r.type === "porch" && r.polygon.length >= 3 && inFloor(f, centroid(r.polygon).x, centroid(r.polygon).y))) porchCeil += uncoveredArea(p.polygon, ups.slice(i + 1));
-	}
-	const insulArea = r2$1(Math.max(0, roofPlan - garageCeil - porchCeil + overhang));
-	const soffitArea = r2$1((topPerim + lowerEdges) * eaveOut + overhang + garageCeil + porchCeil + addedRoof);
-	const insulWall = r2$1(Math.max(0, extWall - garageWall));
-	const siteEdge = r2$1(model.site?.polygon?.length ? perimeter(model.site.polygon) / 1e3 : Math.max(40, 4 * Math.sqrt(buildArea * 2.4)));
-	const doors = floors.reduce((s, f) => s + interiorDoors(f).length, 0);
-	const catArea = (cat) => r2$1(floors.reduce((s, f) => s + f.rooms.filter((r) => floorCategory(r) === cat).reduce((t, r) => t + r.area, 0), 0));
-	const budgetTile = opts.grade === "S";
-	const defaultWood = (r) => floorCategory(r) === "flooring" && !r.floorFinish;
-	const defaultWoodArea = r2$1(floors.reduce((s, f) => s + f.rooms.filter(defaultWood).reduce((t, r) => t + r.area, 0), 0));
-	const mid = midFloorSplit(model);
-	const flooringArea = r2$1(catArea("flooring") - (budgetTile ? defaultWoodArea : 0) + (budgetTile ? 0 : mid.floor));
-	const floorTileArea = r2$1(catArea("tile") + (budgetTile ? defaultWoodArea + mid.floor : 0));
-	const porchIn = catArea("doma");
-	const porchOut = r2$1(porchRooms > 0 ? porchRooms : 2.48);
-	const toilets = Math.max(1, floors.reduce((s, f) => s + f.rooms.filter((r) => r.type === "toilet" || /トイレ|便所|ＷＣ|WC/.test(r.name)).length, 0));
-	const stairs = Math.max(0, ups.length - 1);
-	const tatami = floors.reduce((s, f) => s + f.rooms.filter((r) => floorCategory(r) === "tatami").reduce((t, r) => t + r.area, 0), 0) / 1.62;
-	const totalTsubo = Math.floor(totalArea * T$1 * 100) / 100;
-	const constTsubo = Math.floor(constArea * T$1 * 100) / 100;
-	const f2 = fl(2);
-	const wet2f = f2?.rooms.some((r) => r.type === "ldk" || r.type === "kitchen") ? "ldk" : f2?.rooms.some((r) => [
-		"toilet",
-		"washroom",
-		"bath"
-	].includes(r.type)) ? "some" : "none";
-	const solido = opts.solido ?? "none";
-	const upperWall = f2 ? f2.outline.reduce((s, l) => s + perimeter(l), 0) / 1e3 * (f2.height / 1e3) * .85 : 0;
-	const solidoArea = r2$1(solido === "upper" ? upperWall : solido === "lower" ? extWall - upperWall : solido === "entrance" ? 15 : 0);
-	const solidoCorners = solido === "upper" ? f2?.outline.reduce((s, l) => s + l.length, 0) ?? 0 : solido === "lower" ? f1?.outline.reduce((s, l) => s + l.length, 0) ?? 0 : solido === "entrance" ? 2 : 0;
-	const highCeil = r2$1(ups.reduce((s, f) => s + f.rooms.filter((r) => !excludedFromFloorArea(r.type)).reduce((t, r) => {
-		const ch = highCeilingBasis(f, r);
-		return t + (ch > 2500 ? (ch - 2500) / 1e3 * r.area : 0);
-	}, 0), 0));
-	return {
-		grade: opts.grade,
-		floor1,
-		floor2,
-		floor3,
-		floorB,
-		totalArea,
-		totalTsubo,
-		porchOut,
-		porchIn,
-		extraArea,
-		garageArea,
-		balconyArea,
-		voidArea,
-		loftArea,
-		constArea,
-		constTsubo,
-		buildArea,
-		extWall,
-		foundPerim,
-		soffitArea,
-		roofArea,
-		eaveLen,
-		ridgeLen,
-		corners,
-		insulArea,
-		insulWall,
-		highCeil,
-		slopeCeil: 0,
-		siteEdge,
-		doors,
-		flooringArea,
-		floorTileArea,
-		toilets,
-		stairs,
-		downspouts1: ups.length >= 2 ? 3 : 4,
-		downspouts2: ups.length >= 2 ? 3 : 0,
-		tatami1: Math.round(tatami),
-		tatamiHalf: 0,
-		scale: totalTsubo / 30,
-		fanDucts: opts.grade === "P" ? 3 : 6,
-		pipeFans: opts.grade === "P" ? 3 : 5,
-		wet2f,
-		waterHeater: "ecocute",
-		solidoArea,
-		solidoCorners,
-		deepFound100: 0,
-		deepFound200: 0,
-		deepFound300: 0,
-		deepFound400: 0,
-		fireZone: false,
-		evoltz: opts.grade === "S",
-		soffitWood: false,
-		addInsul: false,
-		pocketKey: false,
-		solidFloor: false,
-		doorPaint: false,
-		balconyTile: false,
-		handwash: false,
-		kanta: false,
-		slopSink: false,
-		septic: false,
-		structCalc: opts.grade === "S",
-		evOutlet: false,
-		elevator: floors.some((f) => f.rooms.some((r) => /^(EV|ＥＶ|ELV|ＥＬＶ|エレベーター|エレベータ)$/i.test(r.name.replace(/\s/g, "")))),
-		soundArea: 0,
-		innerTileArea: 0,
-		innerSolidoArea: 0,
-		paintWallArea: 0,
-		woodCeilArea: 0,
-		handrailLen: (midTakeoff(model)?.guard ?? 0) + (skipTakeoff(model)?.guard ?? 0),
-		doorCloth: floors.reduce((s, f) => s + interiorDoors(f).filter((o) => o.finish === "blend" && takesDoorFinish(f, o)).length, 0),
-		soStyle: 0,
-		travelKm: 0,
-		kitchenType: [...(model.furniture ?? []).flatMap((x) => x.items), ...floors.flatMap((f) => f.planItems ?? [])].find((it) => it.kind === "kitchen" && it.kitchenType)?.kitchenType,
-		...mid.inVoid > 0 ? { midVoid: mid.inVoid } : {},
-		...rc ? rcTakeoff(model, {
-			garage: rcGarage,
-			unionAll: overlay(floors).union,
-			unionUp: ov.union,
-			build: buildArea,
-			rcArea: outlineArea(floors.filter((f) => f.level < 1).slice(-1)[0])
-		}) : {}
-	};
-}
-/**
-* 途中の高さの床（中間のホール・スキップフロア）のうち、まだ数えていない分。上の階の同じ所の区画で決める（100mm 格子）:
-*  - floor: 床仕上げ。上の階の区画がフローリングの部屋なら、そこで数えてある。階段・吹抜の中なら足す
-*  - inVoid: 床を張る手間。施工面積に数えている吹抜（延床に入らない）の中なら足す。階段室の中・部屋の中は延床に入っているので足さない
-*/
-function midFloorSplit(model, step = 100) {
-	let floor = 0;
-	let inVoid = 0;
-	if (globalThis.__NO_MID_FLOOR_COST) return {
-		floor,
-		inVoid
-	};
-	for (const f of model.floors) {
-		const up = model.floors.find((x) => x.level === f.level + 1);
-		if (!up) continue;
-		for (const m of midLevelsOf(f)) {
-			const bb = bboxOf$2(m.polygon);
-			let [n, nf, nv] = [
-				0,
-				0,
-				0
-			];
-			for (let x = bb.minX + step / 2; x < bb.maxX; x += step) for (let y = bb.minY + step / 2; y < bb.maxY; y += step) {
-				if (!pointInPolygon({
-					x,
-					y
-				}, m.polygon)) continue;
-				n++;
-				const r = up.rooms.find((q) => q.polygon.length >= 3 && pointInPolygon({
-					x,
-					y
-				}, q.polygon));
-				if (!r || floorCategory(r) !== "flooring") nf++;
-				if (r?.type === "void" && up.level >= 2 && !isStairwellVoid(r, f)) nv++;
-			}
-			const area = Math.abs(polygonArea$2(m.polygon)) / 1e6;
-			if (n) {
-				floor += area * nf / n;
-				inVoid += area * nv / n;
-			}
-		}
-	}
-	return {
-		floor: r2$1(floor),
-		inVoid: r2$1(inVoid)
-	};
-}
-/** 切妻の妻壁の三角 1 面の面積 (㎡): 底辺 = 最上階の短辺、高さ = 短辺の半分 × 勾配 */
-function gableTriangleArea(top, pitch) {
-	const tb = bboxOf$2(top.outline.flat());
-	const shortSide = Math.min(tb.maxX - tb.minX, tb.maxY - tb.minY) / 1e3;
-	return shortSide / 2 * (shortSide / 2 * (pitch / 10));
-}
-var FLOORING_TYPES = [
-	"ldk",
-	"living",
-	"dining",
-	"kitchen",
-	"bedroom",
-	"kids",
-	"study",
-	"hall",
-	"other"
-];
-var TILE_TYPES = [
-	"washroom",
-	"toilet",
-	"closet",
-	"storage"
-];
-var isDomaName = (name) => /土間|SIC|シューズ/.test(name);
-function floorCategory(r) {
-	if (r.floorFinish === "wood") return "flooring";
-	if (r.floorFinish === "tile") return "tile";
-	if (r.floorFinish === "tatami") return "tatami";
-	if (r.floorFinish === "doma") return "doma";
-	if (r.type === "japanese") return "tatami";
-	if (r.type === "entrance" || (r.type === "storage" || r.type === "closet") && isDomaName(r.name)) return "doma";
-	if (FLOORING_TYPES.includes(r.type)) return "flooring";
-	if (TILE_TYPES.includes(r.type)) return "tile";
-	return "none";
-}
-/** 室内の建具（片開き戸・引戸。外壁の戸は玄関ドア・勝手口なので数えない） */
-/**
-* 室内建具（見積の「建具個数」）として数える戸。
-* 御社の積算では、ユニットバスの扉（浴室に付いてくる）とホームエレベーターの扉（エレベーター本体に含まれる）は建具に入れない
-* （事例08・事例01・事例37・事例06の積算と突き合わせて、数えすぎが 1 邸あたり 1〜4 か所あった）。
-* 戸の両側が同じ部屋になるもの（読み違い）も数えない
-*/
-function interiorDoors(f) {
-	const isUnit = (r) => !!r && (r.type === "bath" || /^(ＵＢ|UB|浴室|バス|ＥＶ|EV|エレベーター|ホームエレベーター)$/.test(r.name.trim()));
-	return f.openings.filter((o) => {
-		if (o.kind !== "door" && o.kind !== "sliding") return false;
-		const w = f.walls.find((x) => x.id === o.wallId);
-		if (!w) return true;
-		if (w.exterior) return false;
-		const s = openingSides(f, w, o);
-		if (isUnit(s.a) || isUnit(s.b)) return false;
-		if (s.a && s.b && s.a === s.b) return false;
-		return true;
-	});
-}
-function bboxOf$2(pts) {
-	let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-	for (const p of pts) {
-		if (p.x < minX) minX = p.x;
-		if (p.x > maxX) maxX = p.x;
-		if (p.y < minY) minY = p.y;
-		if (p.y > maxY) maxY = p.y;
-	}
-	return {
-		minX,
-		minY,
-		maxX,
-		maxY
-	};
-}
-//#endregion
-//#region src/estimate/catalog.ts
-/** サッシの概算の式数: 40 坪で 1 式、0.5 式刻み（最小 1 式） */
-var sashQty = (a) => Math.max(1, Math.round(a.totalTsubo / 40 * 2) / 2);
-/** 地下（RC 造）のある家の拾いか */
-var isRc = (a) => a.rcArea != null;
-var notRc = (a) => a.rcArea == null;
-/** 地下の階の床（RC の躯体の中。木造の構造材は要らない） */
-var rcFloor = (a) => isRc(a) ? a.floorB ?? 0 : 0;
-/** 木造の基礎の面積: 建築面積 − 地下の躯体が基礎を兼ねる分（社内の積算の地下のある家と同じ引き方） */
-var foundArea = (a) => Math.max(0, a.buildArea - (a.rcFoundCut ?? 0));
-var T = .3025;
-var CATEGORIES = [
-	{
-		id: "temp",
-		no: 1,
-		name: "仮設工事",
-		lines: [
-			{
-				id: "temp.set",
-				spec: "仮設工事",
-				desc: "仮設工事一式",
-				unit: "式",
-				cost: 176e3,
-				on: "both"
-			},
-			{
-				id: "temp.fence",
-				spec: "仮囲い工事",
-				desc: "仮囲い（グリーンネット・パネル・単管）組立て共 ※敷地境界計上",
-				unit: "m",
-				cost: 1100,
-				qty: (a) => a.siteEdge,
-				qtyNote: "敷地外周",
-				on: "both"
-			},
-			{
-				id: "temp.scaffold",
-				spec: "外部足場",
-				desc: "外部足場組立・解体",
-				unit: "㎡",
-				cost: 550,
-				qty: (a) => a.extWall + a.insulArea,
-				qtyNote: "外壁面積＋断熱面積",
-				on: "both"
-			},
-			{
-				id: "temp.mesh",
-				spec: "外部足場",
-				desc: "メッシュシート",
-				unit: "㎡",
-				cost: 150,
-				qty: (a) => a.extWall,
-				qtyNote: "外壁面積",
-				on: "both"
-			},
-			{
-				id: "temp.inner",
-				spec: "内部足場",
-				desc: "吹抜け足場 ※4.5帖毎に一式",
-				unit: "式",
-				cost: 65e3,
-				qty: (a) => a.voidArea / 7.29,
-				qtyNote: "吹抜面積 ÷ 7.29",
-				on: "both"
-			},
-			{
-				id: "temp.waste",
-				spec: "残材処理費",
-				desc: "残材処理費",
-				unit: "㎡",
-				cost: 1650,
-				qty: (a) => a.constArea,
-				qtyNote: "施工面積",
-				on: "both"
-			},
-			{
-				id: "temp.crane",
-				spec: "上棟クレーン",
-				desc: "上棟用クレーン一式",
-				unit: "日",
-				cost: 55e3,
-				on: "both"
-			},
-			{
-				id: "temp.parking",
-				spec: "工事車両駐車場",
-				desc: "工事車両駐車場確保費用 ※状況により判断 18ヵ月/台分",
-				unit: "式",
-				cost: 8e4,
-				on: "both"
-			},
-			{
-				id: "temp.guard",
-				spec: "ガードマン費用",
-				desc: "ガードマン費用",
-				unit: "人工",
-				cost: 2e4,
-				qty: () => 10,
-				on: "both"
-			}
-		]
-	},
-	{
-		id: "found",
-		no: 2,
-		name: "基礎工事",
-		lines: [
-			{
-				id: "found.hw1",
-				spec: "基礎工事一式",
-				desc: "基礎立ち上がり W150㎜ 金物工法 シングル配筋",
-				unit: "㎡",
-				cost: 28e3,
-				round: -2,
-				qty: foundArea,
-				qtyNote: "建築面積",
-				qtyNoteRc: "建築面積 − 地下の躯体が基礎を兼ねる分",
-				group: "found",
-				on: ["S"]
-			},
-			{
-				id: "found.se1",
-				spec: "基礎工事一式",
-				desc: "基礎立ち上がり W170㎜ SE工法 シングル配筋",
-				unit: "㎡",
-				cost: 3e4,
-				round: -2,
-				qty: foundArea,
-				qtyNote: "建築面積",
-				qtyNoteRc: "建築面積 − 地下の躯体が基礎を兼ねる分",
-				group: "found",
-				on: "none"
-			},
-			{
-				id: "found.hw2",
-				spec: "基礎工事一式",
-				desc: "基礎立ち上がり W150㎜ 金物工法 ダブル配筋",
-				unit: "㎡",
-				cost: 33e3,
-				round: -2,
-				qty: foundArea,
-				qtyNote: "建築面積",
-				qtyNoteRc: "建築面積 − 地下の躯体が基礎を兼ねる分",
-				group: "found",
-				on: "none"
-			},
-			{
-				id: "found.se",
-				spec: "基礎工事一式",
-				desc: "基礎立ち上がり W170㎜ SE構法",
-				unit: "㎡",
-				cost: 34e3,
-				round: -2,
-				qty: foundArea,
-				qtyNote: "建築面積",
-				qtyNoteRc: "建築面積 − 地下の躯体が基礎を兼ねる分",
-				group: "found",
-				on: ["P"]
-			},
-			{
-				id: "found.soil",
-				spec: "残土処分",
-				desc: "残土処分 ※計画・敷地条件により変更となる場合があります",
-				unit: "㎡",
-				cost: 4e3,
-				qty: (a) => a.buildArea,
-				qtyNote: "建築面積",
-				when: notRc,
-				on: "both"
-			},
-			{
-				id: "found.rc",
-				spec: "地下（RC造）",
-				desc: "RC躯体 底盤350・壁300・天井スラブ300・前面梁柱・RC階段・地中梁 ※予算組",
-				unit: "㎥",
-				cost: 126e3,
-				qty: rcVolume,
-				qtyNote: "地下の寸法から部位ごとに",
-				when: isRc,
-				on: "both"
-			},
-			{
-				id: "found.rcDeep",
-				spec: "地下（RC造）",
-				desc: "深基礎 壁250・ハンチ共 ※予算組・長さは推定",
-				unit: "㎥",
-				cost: 173e3,
-				round: -2,
-				qty: deepVolume,
-				qtyNote: "深基礎の長さ × 断面",
-				when: isRc,
-				on: "both"
-			},
-			{
-				id: "found.rcWater",
-				spec: "地下（RC造）",
-				desc: "防水・配管工事費 ※予算組",
-				unit: "式",
-				cost: 95e4,
-				round: -2,
-				when: isRc,
-				on: "both"
-			},
-			{
-				id: "found.rcSoil",
-				spec: "残土処分",
-				desc: "残土処分（地下のある家） ※計画・敷地条件により変更となる場合があります",
-				unit: "㎡",
-				cost: 8e3,
-				qty: (a) => a.buildArea,
-				qtyNote: "建築面積",
-				when: isRc,
-				on: "both"
-			},
-			{
-				id: "found.rcShore",
-				spec: "山留工事",
-				desc: "山留め（親杭横矢板） ※予算組・長さと深さは推定",
-				unit: "㎡",
-				cost: 28600,
-				qty: shoreArea,
-				qtyNote: "山留めの長さ × 掘削の深さ",
-				when: isRc,
-				on: "both"
-			},
-			{
-				id: "found.rcShoreFee",
-				spec: "山留工事",
-				desc: "山留めの現場諸経費 ※予算組",
-				unit: "㎡",
-				cost: 2288,
-				qty: shoreArea,
-				qtyNote: "山留めの面積",
-				when: isRc,
-				on: "both"
-			},
-			{
-				id: "found.rcDig",
-				spec: "掘削工事",
-				desc: "掘削・積込 ※予算組・数量は推定",
-				unit: "㎥",
-				cost: 2160,
-				qty: digVolume,
-				qtyNote: "（地下の外形 ＋ 余掘り）× 深さ",
-				when: isRc,
-				on: "both"
-			},
-			{
-				id: "found.rcBackfill",
-				spec: "掘削工事",
-				desc: "埋戻し・転圧 ※予算組・数量は推定",
-				unit: "㎥",
-				cost: 3240,
-				qty: backfillVolume,
-				qtyNote: "山留めの面積 × 1.25",
-				when: isRc,
-				on: "both"
-			},
-			{
-				id: "found.rcDigSet",
-				spec: "掘削工事",
-				desc: "重機回送・敷鉄板・湧水対策・安全設備 ※予算組",
-				unit: "式",
-				cost: 648e3,
-				when: isRc,
-				on: "both"
-			},
-			{
-				id: "found.rcPaint",
-				spec: "基礎塗り",
-				desc: "地上に出る RC の壁 ジョリパット塗り ※面積は推定",
-				unit: "㎡",
-				cost: 4200,
-				qty: (a) => a.rcExposed ?? 0,
-				qtyNote: "車の出入口の面",
-				when: isRc,
-				on: "both"
-			},
-			{
-				id: "found.deep1",
-				spec: "深基礎",
-				desc: "基礎立ち上がり H-100",
-				unit: "m",
-				cost: 3500,
-				round: -2,
-				qty: (a) => a.deepFound100,
-				qtyNote: "入力",
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "found.deep2",
-				spec: "深基礎",
-				desc: "基礎立ち上がり H-200",
-				unit: "m",
-				cost: 7e3,
-				round: -2,
-				qty: (a) => a.deepFound200,
-				qtyNote: "入力",
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "found.deep3",
-				spec: "深基礎",
-				desc: "基礎立ち上がり H-300",
-				unit: "m",
-				cost: 10500,
-				round: -2,
-				qty: (a) => a.deepFound300,
-				qtyNote: "入力",
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "found.deep4",
-				spec: "深基礎",
-				desc: "基礎立ち上がり H-400",
-				unit: "m",
-				cost: 14e3,
-				round: -2,
-				qty: (a) => a.deepFound400,
-				qtyNote: "入力",
-				optional: true,
-				on: "both"
-			}
-		]
-	},
-	{
-		id: "wood",
-		no: 3,
-		name: "木工事",
-		lines: [
-			{
-				id: "wood.precutHw",
-				spec: "プレカット・構造材・金物",
-				desc: "プレカット構造材 金物工法 ※下地材等込",
-				unit: "㎡",
-				cost: 29e3,
-				round: -2,
-				qty: (a) => a.constArea - rcFloor(a),
-				qtyNote: "施工面積",
-				qtyNoteRc: "施工面積 − 地下の階",
-				group: "precut",
-				on: ["S"]
-			},
-			{
-				id: "wood.precutSe",
-				spec: "プレカット・構造材・金物",
-				desc: "プレカット構造材 SE工法 ※下地材等込",
-				unit: "㎡",
-				cost: 46e3,
-				round: -2,
-				qty: (a) => a.constArea - rcFloor(a),
-				qtyNote: "施工面積",
-				qtyNoteRc: "施工面積 − 地下の階",
-				group: "precut",
-				on: ["P"]
-			},
-			{
-				id: "wood.carpHw",
-				spec: "大工工事",
-				desc: "大工工事 手間代 ※交通諸経費込み",
-				unit: "坪",
-				cost: 45e3,
-				round: -2,
-				qty: (a) => a.totalTsubo,
-				qtyNote: "延床坪",
-				group: "carp",
-				on: ["S"]
-			},
-			{
-				id: "wood.carpSe",
-				spec: "大工工事",
-				desc: "大工工事 手間代 SE構法",
-				unit: "坪",
-				cost: 5e4,
-				round: -2,
-				qty: (a) => a.totalTsubo,
-				qtyNote: "延床坪",
-				group: "carp",
-				on: ["P"]
-			},
-			{
-				id: "wood.carpExtra",
-				spec: "大工工事",
-				desc: "大工工事 手間代 施工面積",
-				unit: "坪",
-				cost: 2e4,
-				round: -2,
-				qty: (a) => (a.extraArea + (a.midVoid ?? 0)) * T,
-				qtyNote: "施工面積（追加分）坪",
-				on: "both"
-			},
-			{
-				id: "wood.airtight",
-				spec: "大工工事",
-				desc: "気密施工 手間代",
-				unit: "人工",
-				cost: 2e4,
-				round: -2,
-				qty: () => 10,
-				on: "both"
-			},
-			{
-				id: "wood.gwLabor",
-				spec: "大工工事",
-				desc: "断熱材（グラスウール） 手間代 ※10坪一人工",
-				unit: "人工",
-				cost: 2e4,
-				round: -2,
-				qty: (a) => Math.ceil(a.totalTsubo / 10),
-				qtyNote: "延床坪 ÷ 10",
-				group: "insulLabor",
-				on: ["S"]
-			},
-			{
-				id: "wood.soffitPb",
-				spec: "大工工事",
-				desc: "外部天井PB貼り上げ",
-				unit: "人工",
-				cost: 2e4,
-				round: -2,
-				qty: (a) => a.soffitArea / 8,
-				qtyNote: "軒天面積 ÷ 8",
-				on: "both"
-			},
-			{
-				id: "wood.slopeCeil",
-				spec: "大工工事",
-				desc: "勾配天井施工費",
-				unit: "㎡",
-				cost: 5e3,
-				round: -2,
-				qty: (a) => a.slopeCeil,
-				qtyNote: "勾配天井面積",
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "wood.evoltz",
-				spec: "大工工事",
-				desc: "エボルツ施工費",
-				unit: "人工",
-				cost: 2e4,
-				round: -2,
-				qty: (a) => a.evoltz ? 2 : 0,
-				qtyNote: "制振ダンパー採用時",
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "wood.soffitWood",
-				spec: "大工工事",
-				desc: "木板軒天 大工梁手間",
-				unit: "人工",
-				cost: 2e4,
-				round: -2,
-				qty: (a) => a.soffitWood ? 2 : 0,
-				qtyNote: "木板軒天採用時",
-				optional: true,
-				on: "both"
-			}
-		]
-	},
-	{
-		id: "roof",
-		no: 4,
-		name: "屋根・樋工事・板金",
-		lines: [
-			{
-				id: "roof.gl",
-				spec: "ガルバリウム鋼板葺き",
-				desc: "ガルバリウム鋼板 カラーGL0.35",
-				unit: "㎡",
-				cost: 4400,
-				qty: (a) => a.roofArea,
-				qtyNote: "屋根面積",
-				on: "both"
-			},
-			{
-				id: "roof.under",
-				spec: "ガルバリウム鋼板葺き",
-				desc: "下地 改質アスルーフィング",
-				unit: "㎡",
-				cost: 1e3,
-				qty: (a) => a.roofArea,
-				qtyNote: "屋根面積",
-				group: "roofing",
-				on: "both"
-			},
-			{
-				id: "roof.underKmew",
-				spec: "ガルバリウム鋼板葺き",
-				desc: "KMEW イーグルガード 保証なし",
-				unit: "㎡",
-				cost: 1500,
-				qty: (a) => a.roofArea,
-				qtyNote: "屋根面積",
-				group: "roofing",
-				on: "none"
-			},
-			{
-				id: "roof.underLiner",
-				spec: "ガルバリウム鋼板葺き",
-				desc: "田島 ライナールーフィング 保証なし",
-				unit: "㎡",
-				cost: 1300,
-				qty: (a) => a.roofArea,
-				qtyNote: "屋根面積",
-				group: "roofing",
-				on: "none"
-			},
-			{
-				id: "roof.underMaster",
-				spec: "ガルバリウム鋼板葺き",
-				desc: "田島 マスタールーフィング 30年保証",
-				unit: "㎡",
-				cost: 3800,
-				qty: (a) => a.roofArea,
-				qtyNote: "屋根面積",
-				group: "roofing",
-				on: "none"
-			},
-			{
-				id: "roof.verge",
-				spec: "ガルバリウム鋼板葺き",
-				desc: "水上けらば包み（下地・唐草共）",
-				unit: "m",
-				cost: 1700,
-				qty: (a) => a.eaveLen,
-				qtyNote: "軒先長さ",
-				on: "both"
-			},
-			{
-				id: "roof.ridgeVent",
-				spec: "換気棟",
-				desc: "換気棟 ※棟長さ計上",
-				unit: "m",
-				cost: 8e3,
-				qty: (a) => a.ridgeLen,
-				qtyNote: "棟長さ",
-				on: "both"
-			},
-			{
-				id: "roof.gutterPana",
-				spec: "軒樋",
-				desc: "〈Panasonic〉KAKU 材工",
-				unit: "m",
-				cost: 3800,
-				qty: (a) => a.eaveLen,
-				qtyNote: "軒先長さ",
-				group: "gutter",
-				on: "both"
-			},
-			{
-				id: "roof.gutterTanita",
-				spec: "軒樋",
-				desc: "〈タニタハウジング〉ハコH6号 or 半丸105",
-				unit: "m",
-				cost: 5500,
-				qty: (a) => a.eaveLen,
-				qtyNote: "軒先長さ",
-				group: "gutter",
-				on: "none"
-			},
-			{
-				id: "roof.down1",
-				spec: "竪樋",
-				desc: "〈Panasonic〉竪樋丸60 材工 1階 3.5m",
-				unit: "箇所",
-				cost: 8e3,
-				qty: (a) => a.downspouts1,
-				qtyNote: "1階 竪樋本数",
-				group: "down1",
-				on: "both"
-			},
-			{
-				id: "roof.down2",
-				spec: "竪樋",
-				desc: "〈Panasonic〉竪樋丸60 材工 2階 6.5m",
-				unit: "箇所",
-				cost: 14500,
-				qty: (a) => a.downspouts2,
-				qtyNote: "2階 竪樋本数",
-				group: "down2",
-				on: "both"
-			},
-			{
-				id: "roof.downT1",
-				spec: "竪樋",
-				desc: "〈タニタハウジング〉タニタ丸60 1階 3.5m",
-				unit: "箇所",
-				cost: 14e3,
-				qty: (a) => a.downspouts1,
-				qtyNote: "1階 竪樋本数",
-				group: "down1",
-				on: "none"
-			},
-			{
-				id: "roof.downT2",
-				spec: "竪樋",
-				desc: "〈タニタハウジング〉タニタ丸60 2階 6.5m",
-				unit: "箇所",
-				cost: 27e3,
-				qty: (a) => a.downspouts2,
-				qtyNote: "2階 竪樋本数",
-				group: "down2",
-				on: "none"
-			},
-			{
-				id: "roof.downK1",
-				spec: "竪樋",
-				desc: "〈タニタハウジング〉角たてとい76×46 1階 3.5m",
-				unit: "箇所",
-				cost: 18500,
-				qty: (a) => a.downspouts1,
-				qtyNote: "1階 竪樋本数",
-				group: "down1",
-				on: "none"
-			},
-			{
-				id: "roof.downK2",
-				spec: "竪樋",
-				desc: "〈タニタハウジング〉角たてとい76×46 2階 6.5m",
-				unit: "箇所",
-				cost: 35e3,
-				qty: (a) => a.downspouts2,
-				qtyNote: "2階 竪樋本数",
-				group: "down2",
-				on: "none"
-			},
-			{
-				id: "roof.balc",
-				spec: "バルコニー防水工事",
-				desc: "バルコニー床 防水工事",
-				unit: "㎡",
-				cost: 7e3,
-				qty: (a) => a.balconyArea,
-				qtyNote: "バルコニー面積",
-				on: "both"
-			},
-			{
-				id: "roof.balcMin",
-				spec: "バルコニー防水工事",
-				desc: "バルコニー床 防水工事 ※最低価格",
-				unit: "式",
-				cost: 6e4,
-				qty: (a) => a.balconyArea > 0 && a.balconyArea * 1e4 < 85710 ? 1 : 0,
-				qtyNote: "小さいバルコニーのとき",
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "roof.flash",
-				spec: "土台水切り",
-				desc: "板金水切り",
-				unit: "m",
-				cost: 1100,
-				round: -2,
-				qty: (a) => a.foundPerim,
-				qtyNote: "基礎外周",
-				group: "flash",
-				on: "both"
-			},
-			{
-				id: "roof.flashWm",
-				spec: "土台水切り",
-				desc: "鋼板製 WM防鼠付シャープ水切り",
-				unit: "m",
-				cost: 2200,
-				round: -2,
-				qty: (a) => a.foundPerim,
-				qtyNote: "基礎外周",
-				group: "flash",
-				on: "none"
-			}
-		]
-	},
-	{
-		id: "sash",
-		no: 5,
-		name: "金属建具工事",
-		lines: [
-			{
-				id: "sash.thermos",
-				spec: "LIXIL",
-				desc: "【LIXIL】サーモス2H ※概算",
-				unit: "式",
-				cost: 8e5,
-				round: -2,
-				qty: sashQty,
-				qtyNote: "延床 40 坪で 1 式（0.5 式刻み）",
-				group: "sash",
-				on: ["S"]
-			},
-			{
-				id: "sash.tw",
-				spec: "LIXIL",
-				desc: "【LIXIL】TW ※概算",
-				unit: "式",
-				cost: 95e4,
-				round: -2,
-				qty: sashQty,
-				qtyNote: "延床 40 坪で 1 式（0.5 式刻み）",
-				group: "sash",
-				on: ["P"]
-			},
-			{
-				id: "sash.thermosFire",
-				spec: "LIXIL",
-				desc: "【LIXIL】サーモス2H 防火 ※概算",
-				unit: "式",
-				cost: 12e5,
-				round: -2,
-				qty: sashQty,
-				qtyNote: "延床 40 坪で 1 式（0.5 式刻み）",
-				group: "sash",
-				on: "none"
-			},
-			{
-				id: "sash.twFire",
-				spec: "LIXIL",
-				desc: "【LIXIL】TW 防火 ※概算",
-				unit: "式",
-				cost: 14e5,
-				round: -2,
-				qty: sashQty,
-				qtyNote: "延床 40 坪で 1 式（0.5 式刻み）",
-				group: "sash",
-				on: "none"
-			},
-			{
-				id: "sash.doorVenato",
-				spec: "YKK",
-				desc: "玄関開き戸 ヴェナートD30 ストレートハンドル",
-				unit: "式",
-				cost: 12e4,
-				round: -2,
-				group: "entDoor",
-				on: "both"
-			},
-			{
-				id: "sash.doorVenatoFire",
-				spec: "YKK",
-				desc: "玄関開き戸 ヴェナートD30 ストレートハンドル ※防火",
-				unit: "式",
-				cost: 24e4,
-				round: -2,
-				group: "entDoor",
-				on: "none"
-			},
-			{
-				id: "sash.doorConcord",
-				spec: "YKK",
-				desc: "玄関引き戸 コンコード",
-				unit: "式",
-				cost: 28e4,
-				round: -2,
-				group: "entDoor",
-				on: "none"
-			},
-			{
-				id: "sash.doorConcordFire",
-				spec: "YKK",
-				desc: "玄関引き戸 コンコード ※防火",
-				unit: "式",
-				cost: 37e4,
-				round: -2,
-				group: "entDoor",
-				on: "none"
-			},
-			{
-				id: "sash.pocketKey",
-				spec: "YKK",
-				desc: "ポケットキー追加 ※電源直結",
-				unit: "式",
-				cost: 11e4,
-				round: -2,
-				qty: (a) => a.pocketKey ? 1 : 0,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "sash.shutterElec1",
-				spec: "ガレージシャッター",
-				desc: "電動オーバースライダー 幅 3m 1 台 ※単価は目安（メーカー見積で確定）",
-				unit: "箇所",
-				cost: 32e4,
-				round: -2,
-				qty: () => 0,
-				qtyNote: "提案から入れる",
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "sash.shutterElec2",
-				spec: "ガレージシャッター",
-				desc: "電動オーバースライダー 幅 5.5m 2 台一体 ※単価は目安（メーカー見積で確定）",
-				unit: "箇所",
-				cost: 52e4,
-				round: -2,
-				qty: () => 0,
-				qtyNote: "提案から入れる",
-				optional: true,
-				on: "both"
-			}
-		]
-	},
-	{
-		id: "extwall",
-		no: 6,
-		name: "外壁工事",
-		lines: [
-			{
-				id: "ext.jolypat",
-				spec: "外壁サイディング＋塗り壁",
-				desc: "ジョリパット塗装＋サイディング15㎜",
-				unit: "㎡",
-				cost: 11500,
-				qty: (a) => a.extWall - a.solidoArea,
-				qtyNote: "外壁面積 − SOLIDO 部分",
-				group: "extwall",
-				on: "both"
-			},
-			{
-				id: "ext.sto",
-				spec: "外壁サイディング＋塗り壁",
-				desc: "Sto 塗装＋サイディング15㎜",
-				unit: "㎡",
-				cost: 11500,
-				qty: (a) => a.extWall - a.solidoArea,
-				qtyNote: "外壁面積 − SOLIDO 部分",
-				group: "extwall",
-				on: "none"
-			},
-			{
-				id: "ext.gl",
-				spec: "ガルバリウム鋼板",
-				desc: "ガルバリウム鋼板 Kスパン＋プラスターボード×2",
-				unit: "㎡",
-				cost: 10500,
-				qty: (a) => a.extWall - a.solidoArea,
-				qtyNote: "外壁面積 − SOLIDO 部分",
-				group: "extwall",
-				on: "none"
-			},
-			{
-				id: "ext.solido",
-				spec: "SOLIDO",
-				desc: "〈ケイミュー〉SOLIDO LAP",
-				unit: "㎡",
-				cost: 14500,
-				qty: (a) => a.solidoArea,
-				qtyNote: "SOLIDO 面積",
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "ext.tyvek",
-				spec: "下地",
-				desc: "透湿防水シート〈デュポン〉タイベックシルバー（遮熱付き）貼り",
-				unit: "㎡",
-				cost: 300,
-				qty: (a) => a.extWall,
-				qtyNote: "外壁面積",
-				on: "both"
-			},
-			{
-				id: "ext.corner",
-				spec: "出隅",
-				desc: "同質出隅材 サイディング",
-				unit: "箇所",
-				cost: 12e3,
-				qty: (a) => a.corners - a.solidoCorners,
-				qtyNote: "建物角 − SOLIDO 部分",
-				on: "both"
-			},
-			{
-				id: "ext.cornerSolidoA",
-				spec: "出隅",
-				desc: "同質出隅材 SOLIDO アングル",
-				unit: "箇所",
-				cost: 7e3,
-				qty: (a) => a.solidoCorners,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "ext.cornerSolidoB",
-				spec: "出隅",
-				desc: "同質出隅材 SOLIDO 突き付け",
-				unit: "箇所",
-				cost: 17500,
-				qty: () => 0,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "ext.caulk",
-				spec: "コーキング",
-				desc: "外部コーキング",
-				unit: "式",
-				cost: 62e3,
-				on: "both"
-			},
-			{
-				id: "ext.soffitFire",
-				spec: "軒天ボード",
-				desc: "軒天ボード二重張り ※準防火",
-				unit: "㎡",
-				cost: 4500,
-				round: -2,
-				qty: (a) => a.fireZone ? a.soffitArea : 0,
-				qtyNote: "準防火地域のとき 軒天面積",
-				group: "soffit",
-				on: "none"
-			},
-			{
-				id: "ext.soffit",
-				spec: "軒天ボード",
-				desc: "軒天ボード張り",
-				unit: "㎡",
-				cost: 2250,
-				round: -2,
-				qty: (a) => a.soffitArea,
-				qtyNote: "軒天面積",
-				group: "soffit",
-				on: "both"
-			},
-			{
-				id: "ext.soffitVent",
-				spec: "軒天見切り材",
-				desc: "軒天換気見切り〈Joto〉FV-016P L=1,820",
-				unit: "式",
-				cost: 4e4,
-				round: -2,
-				on: "both"
-			},
-			{
-				id: "ext.soffitWood",
-				spec: "軒天木板",
-				desc: "〈チャネルオリジナル〉軒天羽目板 杉＋自然塗装",
-				unit: "㎡",
-				cost: 8500,
-				round: -2,
-				qty: (a) => a.soffitWood ? a.soffitArea : 0,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "ext.neoma",
-				spec: "外壁付加断熱",
-				desc: "ネオマフォーム t25",
-				unit: "㎡",
-				cost: 4500,
-				round: -2,
-				qty: (a) => a.addInsul ? a.insulWall ?? a.extWall : 0,
-				qtyNote: "外壁面積（ガレージを除く）",
-				optional: true,
-				on: "both"
-			}
-		]
-	},
-	{
-		id: "inmat",
-		no: 7,
-		name: "内部建材工事",
-		lines: [
-			{
-				id: "in.floorIns",
-				spec: "床断熱材（大引間）",
-				desc: "スタイロフォームⅢ種 805×805 90㎜",
-				unit: "㎡",
-				cost: 4e3,
-				qty: (a) => a.floor1,
-				qtyNote: "1階床面積",
-				group: "floorIns",
-				on: ["S"]
-			},
-			{
-				id: "in.foundIns",
-				spec: "基礎断熱",
-				desc: "スタイロフォームⅢ種 805×805 90㎜",
-				unit: "㎡",
-				cost: 5e3,
-				qty: (a) => a.floor1,
-				qtyNote: "1階床面積",
-				group: "floorIns",
-				on: ["P"]
-			},
-			{
-				id: "in.roofGw",
-				spec: "屋根断熱材",
-				desc: "グラスウール16K t200",
-				unit: "㎡",
-				cost: 3e3,
-				qty: (a) => a.insulArea,
-				qtyNote: "断熱面積",
-				group: "roofIns",
-				on: ["S"]
-			},
-			{
-				id: "in.roofCf",
-				spec: "屋根断熱材",
-				desc: "セルロースファイバー t200 ※シート施工込",
-				unit: "㎡",
-				cost: 3500,
-				qty: (a) => a.insulArea,
-				qtyNote: "断熱面積",
-				group: "roofIns",
-				on: ["P"]
-			},
-			{
-				id: "in.wallGw105",
-				spec: "壁断熱",
-				desc: "グラスウール16K t105",
-				unit: "㎡",
-				cost: 1e3,
-				qty: (a) => a.insulWall ?? a.extWall,
-				qtyNote: "外壁面積（ガレージを除く）",
-				group: "wallIns",
-				on: ["S"]
-			},
-			{
-				id: "in.wallGw120",
-				spec: "壁断熱",
-				desc: "グラスウール16K t120",
-				unit: "㎡",
-				cost: 1500,
-				qty: (a) => a.insulWall ?? a.extWall,
-				qtyNote: "外壁面積（ガレージを除く）",
-				group: "wallIns",
-				on: "none"
-			},
-			{
-				id: "in.wallCf105",
-				spec: "壁断熱",
-				desc: "セルロースファイバー t105",
-				unit: "㎡",
-				cost: 2800,
-				qty: (a) => a.insulWall ?? a.extWall,
-				qtyNote: "外壁面積（ガレージを除く）",
-				group: "wallIns",
-				on: "none"
-			},
-			{
-				id: "in.wallCf120",
-				spec: "壁断熱",
-				desc: "セルロースファイバー t120 ※シート施工込",
-				unit: "㎡",
-				cost: 3500,
-				qty: (a) => a.insulWall ?? a.extWall,
-				qtyNote: "外壁面積（ガレージを除く）",
-				group: "wallIns",
-				on: ["P"]
-			},
-			{
-				id: "in.sound",
-				spec: "室内防音材",
-				desc: "セルロースファイバー t120 ※シート施工込",
-				unit: "㎡",
-				cost: 5e3,
-				qty: (a) => a.soundArea,
-				optional: true,
-				on: "both"
-			}
-		]
-	},
-	{
-		id: "plaster",
-		no: 8,
-		name: "塗り・左官工事・タイル",
-		lines: [
-			{
-				id: "pl.paint",
-				spec: "内部 塗装",
-				desc: "内部棚等 塗装工事一式 ※造作家具塗装は別途",
-				unit: "坪",
-				cost: 4500,
-				qty: (a) => a.totalTsubo,
-				qtyNote: "延床坪",
-				on: "both"
-			},
-			{
-				id: "pl.seal",
-				spec: "室内シーリング",
-				desc: "キッチン・洗面 他",
-				unit: "式",
-				cost: 4e4,
-				on: "both"
-			},
-			{
-				id: "pl.foundSkirt",
-				spec: "基礎外周巾木",
-				desc: "立ち上がりモルタル刷毛引き仕上げ",
-				unit: "㎡",
-				cost: 1500,
-				qty: (a) => a.buildArea,
-				qtyNote: "建築面積",
-				on: "both"
-			},
-			{
-				id: "pl.boilerBase",
-				spec: "給湯器台",
-				desc: "給湯器下土間",
-				unit: "式",
-				cost: 33e3,
-				round: -2,
-				on: "both"
-			},
-			{
-				id: "pl.porchTile",
-				spec: "土間・ポーチタイル貼り",
-				desc: "ポーチ（磁器質タイル 600×600程度）＋外部ポーチ",
-				unit: "㎡",
-				cost: 23e3,
-				round: -2,
-				qty: (a) => a.porchIn,
-				qtyNote: "内部ポーチ・テラス面積",
-				on: "both"
-			},
-			{
-				id: "pl.porchBase",
-				spec: "土間・ポーチタイル貼り",
-				desc: "ポーチ下地",
-				unit: "㎡",
-				cost: 15e3,
-				round: -2,
-				qty: (a) => a.porchOut,
-				qtyNote: "外部ポーチ・テラス面積",
-				on: "both"
-			},
-			{
-				id: "pl.doma",
-				spec: "土間仕上げ",
-				desc: "土間モルタル金鏝＆刷毛引き仕上げ",
-				unit: "㎡",
-				cost: 1400,
-				round: -2,
-				qty: (a) => a.porchOut,
-				qtyNote: "外部ポーチ・テラス面積",
-				on: "both"
-			},
-			{
-				id: "pl.oil",
-				spec: "無垢床塗装",
-				desc: "無垢床現場塗り 自然クリア塗装",
-				unit: "㎡",
-				cost: 2200,
-				round: -2,
-				qty: (a) => a.solidFloor ? a.flooringArea : 0,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "pl.floorTile",
-				spec: "室内タイル床",
-				desc: "磁器質タイル張り 600×600 ※LDK ホール",
-				unit: "㎡",
-				cost: 2e4,
-				round: -2,
-				qty: (a) => a.innerTileArea,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "pl.wallSolido",
-				spec: "室内壁タイル",
-				desc: "SOLIDO張り 600×600 ※リビング・キッチン",
-				unit: "㎡",
-				cost: 12e3,
-				round: -2,
-				qty: (a) => a.innerSolidoArea,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "pl.doorPaint",
-				spec: "建具塗装",
-				desc: "神谷建具塗装",
-				unit: "箇所",
-				cost: 13e3,
-				round: -2,
-				qty: (a) => a.doorPaint ? a.doors : 0,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "pl.porters",
-				spec: "室内塗り壁",
-				desc: "ポーターズペイント＋塗り壁用クロス ストーン",
-				unit: "㎡",
-				cost: 8e3,
-				round: -2,
-				qty: (a) => a.paintWallArea,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "pl.balcTile",
-				spec: "バルコニータイル",
-				desc: "バルコニータイル＋床上げ",
-				unit: "㎡",
-				cost: 35e3,
-				round: -2,
-				qty: (a) => a.balconyTile ? a.balconyArea : 0,
-				optional: true,
-				on: "both"
-			}
-		]
-	},
-	{
-		id: "inbuild",
-		no: 9,
-		name: "内装建材工事",
-		lines: [
-			{
-				id: "ib.kamachi",
-				spec: "玄関 上り框",
-				desc: "【イエモン】木製上がり框 L=2,000",
-				unit: "式",
-				cost: 25e3,
-				on: "both"
-			},
-			{
-				id: "ib.floorIemonClear",
-				spec: "床材",
-				desc: "【イエモン】挽板 t15 w158 ジャイロオーク クリア・スモーク",
-				unit: "㎡",
-				cost: 6800,
-				round: -2,
-				qty: (a) => a.flooringArea,
-				qtyNote: "フローリング面積",
-				group: "floor",
-				on: "none"
-			},
-			{
-				id: "ib.floorIemonMocha",
-				spec: "床材",
-				desc: "【イエモン】挽板 t15 w158 ジャイロオーク モカ",
-				unit: "㎡",
-				cost: 7e3,
-				round: -2,
-				qty: (a) => a.flooringArea,
-				qtyNote: "フローリング面積",
-				group: "floor",
-				on: "none"
-			},
-			{
-				id: "ib.floorChannel",
-				spec: "床材",
-				desc: "【チャネルオリジナル】挽板 t15 オーク W150",
-				unit: "㎡",
-				cost: 7e3,
-				round: -2,
-				qty: (a) => a.flooringArea,
-				qtyNote: "フローリング面積",
-				group: "floor",
-				on: "both"
-			},
-			{
-				id: "ib.floorIoc",
-				spec: "床材",
-				desc: "【IOC】無垢床",
-				unit: "㎡",
-				cost: 18e3,
-				round: -2,
-				qty: (a) => a.flooringArea,
-				qtyNote: "フローリング面積",
-				group: "floor",
-				on: "none"
-			},
-			{
-				id: "ib.doorKamiya",
-				spec: "建具",
-				desc: "【神谷コーポレーション】キューブ 高さ 2.7m",
-				unit: "箇所",
-				cost: 7e4,
-				round: -2,
-				qty: (a) => a.doors,
-				qtyNote: "建具個数",
-				group: "door",
-				on: "both"
-			},
-			{
-				id: "ib.doorKamiya25",
-				spec: "建具",
-				desc: "【神谷コーポレーション】キューブ 高さ 2.5m",
-				unit: "箇所",
-				cost: 51300,
-				round: -2,
-				qty: (a) => a.doors,
-				qtyNote: "建具個数",
-				group: "door",
-				on: "none"
-			},
-			{
-				id: "ib.doorLixil",
-				spec: "建具",
-				desc: "【LIXIL】ラシッサ",
-				unit: "箇所",
-				cost: 28e3,
-				round: -2,
-				qty: (a) => a.doors,
-				qtyNote: "建具個数",
-				group: "door",
-				on: "none"
-			},
-			{
-				id: "ib.sill",
-				spec: "窓枠",
-				desc: "【イエモン】木製下台 or クロス巻込み",
-				unit: "坪",
-				cost: 1700,
-				round: -2,
-				qty: (a) => a.totalTsubo,
-				qtyNote: "延床坪",
-				on: "both"
-			},
-			{
-				id: "ib.skirting",
-				spec: "巾木",
-				desc: "【神谷コーポレーション】スリム巾木",
-				unit: "坪",
-				cost: 1100,
-				round: -2,
-				qty: (a) => a.totalTsubo,
-				qtyNote: "延床坪",
-				on: "both"
-			},
-			{
-				id: "ib.highCeil",
-				spec: "高天井",
-				desc: "高天井変更費 ※H2500以上",
-				unit: "㎥",
-				cost: 4e4,
-				round: -2,
-				qty: (a) => a.highCeil,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "ib.stairSt",
-				spec: "階段",
-				desc: "St鉄骨階段 St手摺 木踏板",
-				unit: "式",
-				cost: 85e4,
-				round: -2,
-				qty: (a) => a.stairs,
-				qtyNote: "階段数",
-				group: "stair",
-				on: "both"
-			},
-			{
-				id: "ib.stairBox",
-				spec: "階段",
-				desc: "箱階段（蹴込みあり）木踏板 手摺",
-				unit: "式",
-				cost: 4e5,
-				round: -2,
-				qty: (a) => a.stairs,
-				qtyNote: "階段数",
-				group: "stair",
-				on: "none"
-			},
-			{
-				id: "ib.handrail",
-				spec: "手摺",
-				desc: "St手摺",
-				unit: "m",
-				cost: 35e3,
-				round: -2,
-				qty: (a) => a.handrailLen,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "ib.shelves",
-				spec: "棚工事一式",
-				desc: "【WOODONE】室内棚工事一式 ※概算 仕様打合せにて詳細決定",
-				unit: "式",
-				cost: 3e5,
-				round: -2,
-				on: "both"
-			},
-			{
-				id: "ib.floorHatch",
-				spec: "床下点検口",
-				desc: "高断熱型床下点検口",
-				unit: "式",
-				cost: 32e3,
-				round: -2,
-				on: "both"
-			},
-			{
-				id: "ib.ceilHatch",
-				spec: "天井点検口",
-				desc: "アルミ天井点検口 450サイズ",
-				unit: "式",
-				cost: 17e3,
-				round: -2,
-				on: "both"
-			},
-			{
-				id: "ib.evoltz",
-				spec: "制振ダンパー",
-				desc: "evoltz B5 6本",
-				unit: "式",
-				cost: 38e4,
-				round: -2,
-				qty: (a) => a.evoltz ? 1 : 0,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "ib.woodCeil",
-				spec: "木板天井",
-				desc: "〈チャネルオリジナル〉軒天羽目板 杉＋自然塗装",
-				unit: "㎡",
-				cost: 8500,
-				round: -2,
-				qty: (a) => a.woodCeilArea,
-				optional: true,
-				on: "both"
-			}
-		]
-	},
-	{
-		id: "custom",
-		no: 10,
-		name: "造作工事",
-		lines: [
-			{
-				id: "cu.vanity1200",
-				spec: "造作洗面",
-				desc: "造作洗面 W1200 ※概算",
-				unit: "式",
-				cost: 33e4,
-				group: "vanity",
-				on: "both"
-			},
-			{
-				id: "cu.vanity750",
-				spec: "造作洗面",
-				desc: "造作洗面 W750 ※概算",
-				unit: "式",
-				cost: 22e4,
-				group: "vanity",
-				on: "none"
-			},
-			{
-				id: "cu.cupboard",
-				spec: "造作カップボード",
-				desc: "造作カップボード W1820 ※概算",
-				unit: "式",
-				cost: 385e3,
-				round: -2,
-				on: "both"
-			}
-		]
-	},
-	{
-		id: "interior",
-		no: 11,
-		name: "内装工事",
-		lines: [
-			{
-				id: "it.clothAA",
-				spec: "ビニールクロス",
-				desc: "天井・壁 ビニールクロス貼り（AA級・普及品）・耐震パテ",
-				unit: "坪",
-				cost: 29e3,
-				qty: (a) => (a.grade === "S" ? a.totalTsubo : a.constTsubo) + a.voidArea * T,
-				qtyNote: "施工坪＋吹抜坪",
-				group: "cloth",
-				on: "both"
-			},
-			{
-				id: "it.clothA",
-				spec: "ビニールクロス",
-				desc: "天井・壁 ビニールクロス貼り（A級・普及品）",
-				unit: "坪",
-				cost: 26e3,
-				qty: (a) => a.totalTsubo + a.voidArea * T,
-				qtyNote: "延床坪＋吹抜坪",
-				group: "cloth",
-				on: "none"
-			},
-			{
-				id: "it.floorTile",
-				spec: "フロアタイル",
-				desc: "床フロアタイル貼り",
-				unit: "㎡",
-				cost: 8e3,
-				qty: (a) => a.floorTileArea,
-				qtyNote: "フロアタイル面積",
-				on: "both"
-			},
-			{
-				id: "it.floorTileWc",
-				spec: "フロアタイル",
-				desc: "床フロアタイル貼り トイレ",
-				unit: "式",
-				cost: 2e4,
-				qty: (a) => a.toilets,
-				qtyNote: "トイレ数",
-				on: "both"
-			},
-			{
-				id: "it.doorCloth",
-				spec: "建具クロス張り",
-				desc: "神谷コーポレーション 建具クロス張り",
-				unit: "箇所",
-				cost: 5e3,
-				qty: (a) => a.doorCloth,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "it.tatami1",
-				spec: "畳（縁無し 1帖）",
-				desc: "スタイロ畳",
-				unit: "枚",
-				cost: 2e4,
-				qty: (a) => a.tatami1,
-				qtyNote: "和室の帖数",
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "it.tatamiHalf",
-				spec: "畳（縁無し 半帖）",
-				desc: "スタイロ畳",
-				unit: "枚",
-				cost: 15e3,
-				qty: (a) => a.tatamiHalf,
-				optional: true,
-				on: "both"
-			}
-		]
-	},
-	{
-		id: "equip",
-		no: 12,
-		name: "設備工事",
-		lines: [
-			{
-				id: "eq.bath1616",
-				spec: "ユニットバス",
-				desc: "【TOTO】サザナ 1616",
-				unit: "式",
-				cost: 42e4,
-				margin: .8,
-				group: "bath",
-				on: "both"
-			},
-			{
-				id: "eq.bath1620",
-				spec: "ユニットバス",
-				desc: "【TOTO】サザナ 1620 ※概算",
-				unit: "式",
-				cost: 8e5,
-				margin: .8,
-				group: "bath",
-				on: "none"
-			},
-			{
-				id: "eq.wc1",
-				spec: "1階トイレ",
-				desc: "【TOTO】NJ1",
-				unit: "式",
-				cost: 12e4,
-				margin: .8,
-				qty: (a) => Math.min(1, a.toilets),
-				on: "both"
-			},
-			{
-				id: "eq.handwash",
-				spec: "1階トイレ",
-				desc: "手洗いカウンター＋水栓",
-				unit: "式",
-				cost: 75e3,
-				margin: .8,
-				qty: (a) => a.handwash ? 1 : 0,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "eq.wc2",
-				spec: "2階トイレ",
-				desc: "【TOTO】ZJ1",
-				unit: "式",
-				cost: 7e4,
-				margin: .8,
-				qty: (a) => Math.max(0, a.toilets - 1),
-				qtyNote: "トイレ数 − 1",
-				on: "both"
-			},
-			{
-				id: "eq.kitchenHl",
-				spec: "システムキッチン",
-				desc: "【HLオリジナル】LINEキッチン ペニンシュラ型",
-				unit: "式",
-				cost: 1e6,
-				margin: .8,
-				group: "kitchen",
-				on: "both"
-			},
-			{
-				id: "eq.kitchenHlIsland",
-				spec: "システムキッチン",
-				desc: "【HLオリジナル】LINEキッチン アイランド型 フロントオープン食洗機600 ※概算",
-				unit: "式",
-				cost: 165e4,
-				margin: .8,
-				group: "kitchen",
-				on: "none"
-			},
-			{
-				id: "eq.kitchenHlWall",
-				spec: "システムキッチン",
-				desc: "【HLオリジナル】LINEキッチン 壁付型＋カップボード ボッシュ食洗機W450",
-				unit: "式",
-				cost: 1147500,
-				margin: .8,
-				group: "kitchen",
-				on: "none"
-			},
-			{
-				id: "eq.kitchenCustom",
-				spec: "システムキッチン",
-				desc: "造作キッチン",
-				unit: "式",
-				cost: 35e5,
-				margin: .8,
-				group: "kitchen",
-				on: "none"
-			},
-			{
-				id: "eq.vent3wall",
-				spec: "換気設備",
-				desc: "第三種 壁式 換気",
-				unit: "式",
-				cost: 85e3,
-				group: "vent",
-				on: ["S"]
-			},
-			{
-				id: "eq.vent3dsdd",
-				spec: "換気設備",
-				desc: "第三種換気 ダクト式 DSDD ※防蟻をセントリコンに変更",
-				unit: "式",
-				cost: 12e5,
-				group: "vent",
-				on: "none"
-			},
-			{
-				id: "eq.vent3lufro",
-				spec: "換気設備",
-				desc: "第三種換気 ダクト式 ルフロ",
-				unit: "式",
-				cost: 3e5,
-				group: "vent",
-				on: ["P"]
-			},
-			{
-				id: "eq.vent1lossnay",
-				spec: "換気設備",
-				desc: "第一種換気 ダクト式 ロスナイ",
-				unit: "式",
-				cost: 6e5,
-				group: "vent",
-				on: "none"
-			},
-			{
-				id: "eq.vent1sumika",
-				spec: "換気設備",
-				desc: "第一種換気 ダクト式 澄家",
-				unit: "式",
-				cost: 14e5,
-				group: "vent",
-				on: "none"
-			},
-			{
-				id: "eq.acFloor",
-				spec: "空調",
-				desc: "床下エアコン ※ガラリ・エアコン設置工事 基礎断熱は別途",
-				unit: "式",
-				cost: 42e4,
-				group: "ac",
-				on: ["P"]
-			},
-			{
-				id: "eq.acDaikin",
-				spec: "空調",
-				desc: "ダイキン アメニティ エアコン",
-				unit: "式",
-				cost: 13e5,
-				group: "ac",
-				on: "none"
-			},
-			{
-				id: "eq.acNone",
-				spec: "空調",
-				desc: "空調なし（エアコンは別途）",
-				unit: "式",
-				cost: 0,
-				group: "ac",
-				on: ["S"]
-			},
-			{
-				id: "eq.acc",
-				spec: "設備アクセサリー",
-				desc: "中部レプ一式",
-				unit: "式",
-				cost: 25e3,
-				on: "both"
-			},
-			{
-				id: "eq.kanta",
-				spec: "衣類乾燥機",
-				desc: "幹太くん引き込み工事のみ",
-				unit: "式",
-				cost: 4e4,
-				qty: (a) => a.kanta ? 1 : 0,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "eq.slop",
-				spec: "衣類乾燥機",
-				desc: "スロップシンク＆単水栓",
-				unit: "式",
-				cost: 8e4,
-				qty: (a) => a.slopSink ? 1 : 0,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "eq.ecojozu",
-				spec: "給湯器",
-				desc: "エコジョーズ",
-				unit: "式",
-				cost: 25e4,
-				group: "water",
-				on: ["S"]
-			},
-			{
-				id: "eq.ecocute360",
-				spec: "給湯器",
-				desc: "エコキュート 360L",
-				unit: "式",
-				cost: 38e4,
-				group: "water",
-				on: ["P"]
-			},
-			{
-				id: "eq.ecocute460",
-				spec: "給湯器",
-				desc: "エコキュート 460L",
-				unit: "式",
-				cost: 4e5,
-				group: "water",
-				on: "none"
-			},
-			{
-				id: "eq.ecoone",
-				spec: "給湯器",
-				desc: "エコワン 70L ※ウルトラファインバブル付き",
-				unit: "式",
-				cost: 65e4,
-				group: "water",
-				on: "none"
-			},
-			{
-				id: "eq.pv43",
-				spec: "太陽光",
-				desc: "【キューセルズ】4.3kw パワコン込",
-				unit: "式",
-				cost: 11e5,
-				group: "pv",
-				on: ["P"]
-			},
-			{
-				id: "eq.pvNone",
-				spec: "太陽光",
-				desc: "太陽光なし",
-				unit: "式",
-				cost: 0,
-				group: "pv",
-				on: ["S"]
-			},
-			{
-				id: "eq.elevator",
-				spec: "昇降設備",
-				desc: "家庭用エレベーター ※概算（メーカー見積で確定）",
-				unit: "式",
-				cost: 3081e3,
-				margin: .8,
-				qty: (a) => a.elevator ? 1 : 0,
-				qtyNote: "図面に EV の区画があれば 1",
-				optional: true,
-				on: "both"
-			}
-		]
-	},
-	{
-		id: "elec",
-		no: 13,
-		name: "電気工事",
-		lines: [
-			{
-				id: "el.main",
-				spec: "電気工事",
-				desc: "引込み幹線・仮設ポール工事・他電気工事費",
-				unit: "式",
-				cost: 496650,
-				on: "both"
-			},
-			{
-				id: "el.ecocute",
-				spec: "電気工事",
-				desc: "エコキュート接続工事",
-				unit: "式",
-				cost: 4e4,
-				qty: (a) => a.waterHeater === "ecocute" ? 1 : 0,
-				qtyNote: "エコキュートのとき",
-				on: "both"
-			},
-			{
-				id: "el.light",
-				spec: "電灯コンセント設備工事",
-				desc: "電灯配線工事",
-				unit: "箇所",
-				cost: 1700,
-				qty: (a) => Math.round(40 * a.scale),
-				qtyNote: "延床 30 坪で 40",
-				on: "both"
-			},
-			{
-				id: "el.switch",
-				spec: "電灯コンセント設備工事",
-				desc: "スイッチ配線工事",
-				unit: "箇所",
-				cost: 3e3,
-				qty: (a) => Math.round(30 * a.scale),
-				qtyNote: "延床 30 坪で 30",
-				on: "both"
-			},
-			{
-				id: "el.switch3",
-				spec: "電灯コンセント設備工事",
-				desc: "3路スイッチ配線工事",
-				unit: "箇所",
-				cost: 7500,
-				qty: (a) => Math.round(5 * a.scale),
-				qtyNote: "延床 30 坪で 5",
-				on: "both"
-			},
-			{
-				id: "el.outlet",
-				spec: "電灯コンセント設備工事",
-				desc: "コンセント配線工事",
-				unit: "箇所",
-				cost: 3e3,
-				qty: (a) => Math.round(25 * a.scale),
-				qtyNote: "延床 30 坪で 25",
-				on: "both"
-			},
-			{
-				id: "el.outletE",
-				spec: "電灯コンセント設備工事",
-				desc: "E付専用コンセント工事",
-				unit: "箇所",
-				cost: 1e4,
-				qty: (a) => Math.round(8 * a.scale),
-				qtyNote: "延床 30 坪で 8",
-				on: "both"
-			},
-			{
-				id: "el.ac",
-				spec: "電灯コンセント設備工事",
-				desc: "100W or 200W エアコン用コンセント工事＆スリーブ工事",
-				unit: "箇所",
-				cost: 13e3,
-				qty: (a) => Math.round(5 * a.scale),
-				qtyNote: "延床 30 坪で 5",
-				on: "both"
-			},
-			{
-				id: "el.outletWp",
-				spec: "電灯コンセント設備工事",
-				desc: "アース付防水コンセント配線工事",
-				unit: "箇所",
-				cost: 7500,
-				qty: (a) => Math.round(5 * a.scale),
-				qtyNote: "延床 30 坪で 5",
-				on: "both"
-			},
-			{
-				id: "el.soStyle",
-				spec: "電灯コンセント設備工事",
-				desc: "So スタイル スイッチ or コンセント設置",
-				unit: "箇所",
-				cost: 1550,
-				qty: (a) => a.soStyle,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "el.furnOutlet",
-				spec: "電灯コンセント設備工事",
-				desc: "家具用コンセント工事 ※神保コンセント",
-				unit: "箇所",
-				cost: 3300,
-				qty: (a) => Math.round(10 * a.scale),
-				qtyNote: "延床 30 坪で 10",
-				on: "both"
-			},
-			{
-				id: "el.kitchenOutlet",
-				spec: "電灯コンセント設備工事",
-				desc: "キッチン家具コンセント埋め込み工事",
-				unit: "箇所",
-				cost: 8e3,
-				qty: () => 0,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "el.jb",
-				spec: "電灯コンセント設備工事",
-				desc: "JB取付工事",
-				unit: "箇所",
-				cost: 2500,
-				qty: () => 0,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "el.ev",
-				spec: "電灯コンセント設備工事",
-				desc: "EVコンセント工事",
-				unit: "箇所",
-				cost: 18e3,
-				qty: (a) => a.evOutlet ? 1 : 0,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "el.autoSw",
-				spec: "電灯コンセント設備工事",
-				desc: "かってにスイッチ設置",
-				unit: "箇所",
-				cost: 9e3,
-				qty: () => 0,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "el.ventDuct",
-				spec: "換気扇設備工事",
-				desc: "換気扇ダクト工事＆ベントキャップ",
-				unit: "箇所",
-				cost: 13500,
-				qty: (a) => a.fanDucts,
-				qtyNote: "P: 3 ／ S: 6",
-				on: "both"
-			},
-			{
-				id: "el.pipeFan",
-				spec: "換気扇設備工事",
-				desc: "壁・天井換気扇 パイプファン",
-				unit: "箇所",
-				cost: 14e3,
-				qty: (a) => a.pipeFans,
-				qtyNote: "P: 3 ／ S: 5",
-				on: "both"
-			},
-			{
-				id: "el.intercom",
-				spec: "弱電設備工事",
-				desc: "インターホン工事",
-				unit: "箇所",
-				cost: 45e3,
-				on: "both"
-			},
-			{
-				id: "el.tv",
-				spec: "弱電設備工事",
-				desc: "テレビ配線工事",
-				unit: "箇所",
-				cost: 7e3,
-				on: "both"
-			},
-			{
-				id: "el.tel",
-				spec: "弱電設備工事",
-				desc: "電話工事",
-				unit: "箇所",
-				cost: 7e3,
-				on: "both"
-			},
-			{
-				id: "el.lan",
-				spec: "弱電設備工事",
-				desc: "LAN工事",
-				unit: "箇所",
-				cost: 13500,
-				qty: () => 2,
-				on: "both"
-			},
-			{
-				id: "el.conduit",
-				spec: "弱電設備工事",
-				desc: "空配管",
-				unit: "箇所",
-				cost: 5e3,
-				on: "both"
-			},
-			{
-				id: "el.fixtures",
-				spec: "照明器具",
-				desc: "照明器具 ※概算",
-				unit: "箇所",
-				cost: 4e5,
-				margin: .8,
-				on: "both"
-			}
-		]
-	},
-	{
-		id: "plumb",
-		no: 14,
-		name: "給排水工事",
-		lines: [
-			{
-				id: "pb.outWater",
-				spec: "屋外給水設備工事",
-				desc: "配管工事費",
-				unit: "式",
-				cost: 55e3,
-				on: "both"
-			},
-			{
-				id: "pb.tap",
-				spec: "屋外給水設備工事",
-				desc: "外部立水栓 or 散水栓",
-				unit: "式",
-				cost: 2e4,
-				on: "both"
-			},
-			{
-				id: "pb.outDrain",
-				spec: "屋外排水設備工事",
-				desc: "配管工事費",
-				unit: "式",
-				cost: 145e3,
-				on: "both"
-			},
-			{
-				id: "pb.sewerPit",
-				spec: "屋外排水設備工事",
-				desc: "汚水桝",
-				unit: "箇所",
-				cost: 11e3,
-				qty: () => 10,
-				on: "both"
-			},
-			{
-				id: "pb.rainPit",
-				spec: "屋外排水設備工事",
-				desc: "雨水桝",
-				unit: "箇所",
-				cost: 14e3,
-				qty: () => 10,
-				on: "both"
-			},
-			{
-				id: "pb.septic",
-				spec: "浄化槽",
-				desc: "5人槽 ※130㎡未満",
-				unit: "式",
-				cost: 65e4,
-				qty: (a) => a.septic ? 1 : 0,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "pb.inner",
-				spec: "屋内給排水設備工事",
-				desc: "屋内給排水工事",
-				unit: "式",
-				cost: 48e4,
-				on: "both"
-			},
-			{
-				id: "pb.no2f",
-				spec: "屋内給排水設備工事",
-				desc: "二階水回り無し",
-				unit: "式",
-				cost: -7e4,
-				qty: (a) => a.wet2f === "none" ? 1 : 0,
-				qtyNote: "2階に水回りが無いとき",
-				on: "both"
-			},
-			{
-				id: "pb.ldk2f",
-				spec: "屋内給排水設備工事",
-				desc: "二階リビング水回り給排水工事",
-				unit: "式",
-				cost: 165e3,
-				qty: (a) => a.wet2f === "ldk" ? 1 : 0,
-				qtyNote: "2階リビングのとき",
-				on: "both"
-			},
-			{
-				id: "pb.sleeve",
-				spec: "土間スリーブ工事",
-				desc: "基礎貫通スリーブ",
-				unit: "式",
-				cost: 8e4,
-				on: "both"
-			},
-			{
-				id: "pb.wcSet",
-				spec: "土間スリーブ工事",
-				desc: "トイレ設置＆接続",
-				unit: "箇所",
-				cost: 17e3,
-				qty: (a) => a.toilets,
-				qtyNote: "トイレ数",
-				on: "both"
-			},
-			{
-				id: "pb.handwashSet",
-				spec: "土間スリーブ工事",
-				desc: "手洗い設置＆接続",
-				unit: "式",
-				cost: 2e4,
-				qty: (a) => a.handwash ? 1 : 0,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "pb.vanitySet",
-				spec: "土間スリーブ工事",
-				desc: "洗面化粧台設置＆接続",
-				unit: "式",
-				cost: 66e3,
-				on: "both"
-			},
-			{
-				id: "pb.washerSet",
-				spec: "土間スリーブ工事",
-				desc: "洗濯水栓・洗濯トラップ設置＆接続",
-				unit: "組",
-				cost: 9e3,
-				on: "both"
-			},
-			{
-				id: "pb.kitchenSet",
-				spec: "土間スリーブ工事",
-				desc: "キッチン接続",
-				unit: "式",
-				cost: 35e3,
-				on: "both"
-			},
-			{
-				id: "pb.bathSet",
-				spec: "土間スリーブ工事",
-				desc: "ユニットバス接続",
-				unit: "式",
-				cost: 9e3,
-				on: "both"
-			},
-			{
-				id: "pb.slopSet",
-				spec: "土間スリーブ工事",
-				desc: "スロップシンク接続",
-				unit: "式",
-				cost: 17e3,
-				qty: (a) => a.slopSink ? 1 : 0,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "pb.mixer",
-				spec: "土間スリーブ工事",
-				desc: "混合栓変更",
-				unit: "箇所",
-				cost: 25e3,
-				qty: () => 0,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "pb.gas",
-				spec: "ガス工事",
-				desc: "ガス配管工事",
-				unit: "式",
-				cost: 17e4,
-				qty: (a) => a.waterHeater === "ecocute" ? 0 : 1,
-				qtyNote: "ガス給湯のとき",
-				on: "both"
-			}
-		]
-	},
-	{
-		id: "misc",
-		no: 15,
-		name: "雑工事",
-		lines: [
-			{
-				id: "mi.clean",
-				spec: "美装工事",
-				desc: "美装工事（お引渡し掃除）",
-				unit: "㎡",
-				cost: 550,
-				round: -1,
-				qty: (a) => a.totalArea,
-				qtyNote: "延床面積",
-				on: "both"
-			},
-			{
-				id: "mi.termite",
-				spec: "防蟻処置",
-				desc: "防蟻処置 ※DSDD の場合除く",
-				unit: "㎡",
-				cost: 500,
-				qty: (a) => a.buildArea,
-				qtyNote: "建築面積",
-				on: "both"
-			},
-			{
-				id: "mi.airtest",
-				spec: "気密測定",
-				desc: "気密測定一式",
-				unit: "式",
-				cost: 6e4,
-				on: "both"
-			},
-			{
-				id: "mi.travel",
-				spec: "交通費",
-				desc: "交通費 ※支店から15km以上計上",
-				unit: "km",
-				cost: 1e4,
-				round: -2,
-				qty: (a) => a.travelKm,
-				optional: true,
-				on: "both"
-			}
-		]
-	},
-	{
-		id: "design",
-		no: 16,
-		name: "諸経費",
-		lines: [
-			{
-				id: "de.design",
-				spec: "設計費用",
-				desc: "設計監理費用",
-				unit: "式",
-				cost: 3e5,
-				fixedPrice: 1e6,
-				on: "both"
-			},
-			{
-				id: "de.struct",
-				spec: "許容応力度計算",
-				desc: "許容応力度計算",
-				unit: "式",
-				cost: 3e5,
-				round: -2,
-				qty: (a) => a.structCalc ? 1 : 0,
-				optional: true,
-				on: "both"
-			},
-			{
-				id: "de.longlife",
-				spec: "長期優良住宅",
-				desc: "長期優良住宅申請代行費",
-				unit: "式",
-				cost: 3e5,
-				fixedPrice: 38e4,
-				on: "both"
-			},
-			{
-				id: "de.inspect",
-				spec: "第三者機関目視録",
-				desc: "第三者機関による目視録",
-				unit: "式",
-				cost: 15e4,
-				margin: .75,
-				round: -2,
-				on: "both"
-			}
-		]
-	}
-];
-/** 雑工事・諸経費は金額を 1 円単位（シートの ROUNDDOWN(…,0)）、それ以外は十円単位 */
-var AMOUNT_ROUND = {
-	misc: 0,
-	design: 0
-};
-//#endregion
-//#region src/estimate/calc.ts
-/** 見積の計算: 価格表 × 数量 → 行・工事ごとの小計・合計・税 */
-var TAX_RATE = .1;
-function roundDown(v, digits) {
-	const k = Math.pow(10, -digits);
-	return Math.floor(v / k) * k;
-}
-function unitPriceOf(l, costOverride) {
-	if (l.fixedPrice != null && costOverride == null) return l.fixedPrice;
-	return roundDown((costOverride ?? l.cost) / (l.margin ?? .7), l.round ?? -1);
-}
-/** 追加の行・選択肢の売価（原価 ÷ 粗利係数、十円切り捨て） */
-var priceFromCost = (cost, margin) => roundDown(cost / Math.max(.05, margin || .7), -1);
-var extraPrice = (x) => x.margin != null ? priceFromCost(x.cost, x.margin) : x.price;
-/** group の既定（グレードごと） */
-function defaultGroups(grade) {
-	const g = {};
-	for (const c of CATEGORIES) for (const l of c.lines) {
-		if (!l.group || g[l.group]) continue;
-		if (l.on === "both" || Array.isArray(l.on) && l.on.includes(grade)) g[l.group] = l.id;
-	}
-	for (const c of CATEGORIES) for (const l of c.lines) if (l.group && !g[l.group]) g[l.group] = l.id;
-	return g;
-}
-/** 新しい見積の選択。areas を渡すと、図面から読んだキッチンの形（アイランド・壁付け）を既定にする */
-function newChoice(grade, areas) {
-	const groups = defaultGroups(grade);
-	if (areas?.kitchenType === "island") groups.kitchen = "eq.kitchenHlIsland";
-	else if (areas?.kitchenType === "wall" || areas?.kitchenType === "two" || areas?.kitchenType === "l") groups.kitchen = "eq.kitchenHlWall";
-	return {
-		grade,
-		groups,
-		qty: {},
-		off: [],
-		extras: [],
-		roundUnit: 1e4
-	};
-}
-function isOn(l, choice) {
-	if (choice.off.includes(l.id)) return false;
-	if (l.group) return (choice.groups[l.group] ?? defaultGroups(choice.grade)[l.group]) === l.id;
-	if (l.on === "none") return false;
-	if (l.on === "both" || l.on == null) return true;
-	return l.on.includes(choice.grade);
-}
-/** 選んだ行から決まる数量側の条件（給湯の種類など） */
-function deriveAreas(a, choice) {
-	const water = choice.groups.water ?? "";
-	return {
-		...a,
-		waterHeater: /ecocute/.test(water) ? "ecocute" : "gas"
-	};
-}
-function computeEstimate(areasIn, choice) {
-	const a = deriveAreas(areasIn, choice);
-	const categories = CATEGORIES.map((def) => {
-		const lines = def.lines.filter((l) => !l.when || l.when(a)).map((l) => {
-			const selected = isOn(l, choice);
-			const qtyAuto = l.qty ? Math.max(0, l.qty(a)) : 1;
-			const qty = selected ? choice.qty[l.id] ?? qtyAuto : 0;
-			const unitCost = choice.costOverride?.[l.id] ?? l.cost;
-			const unitPrice = unitPriceOf(l, choice.costOverride?.[l.id]);
-			const amount = roundDown(unitPrice * qty, AMOUNT_ROUND[def.id] ?? -1);
-			return {
-				def: l,
-				id: l.id,
-				cat: def.id,
-				spec: l.spec,
-				desc: l.desc,
-				unit: l.unit,
-				unitPrice,
-				unitCost,
-				qty,
-				qtyAuto,
-				qtyNote: a.rcArea != null && l.qtyNoteRc || l.qtyNote,
-				amount,
-				cost: unitCost * qty,
-				selected,
-				group: l.group,
-				optional: !!l.optional
-			};
-		});
-		for (const x of (choice.customLines ?? []).filter((e) => e.cat === def.id)) {
-			const baseDef = def.lines.find((l) => l.id === x.base) ?? CATEGORIES.flatMap((c) => c.lines).find((l) => l.id === x.base);
-			const selected = (choice.groups[x.group] ?? "") === x.id && !choice.off.includes(x.id);
-			const qtyAuto = baseDef?.qty ? Math.max(0, baseDef.qty(a)) : 1;
-			const qty = selected ? choice.qty[x.id] ?? qtyAuto : 0;
-			const unitPrice = priceFromCost(x.cost, x.margin);
-			lines.push({
-				id: x.id,
-				cat: def.id,
-				spec: x.spec,
-				desc: x.desc,
-				unit: x.unit,
-				unitPrice,
-				unitCost: x.cost,
-				qty,
-				qtyAuto,
-				qtyNote: baseDef?.qtyNote,
-				amount: roundDown(unitPrice * qty, AMOUNT_ROUND[def.id] ?? -1),
-				cost: x.cost * qty,
-				selected,
-				group: x.group,
-				optional: false,
-				extra: true
-			});
-		}
-		for (const x of choice.extras.filter((e) => e.cat === def.id)) {
-			const price = extraPrice(x);
-			lines.push({
-				id: x.id,
-				cat: def.id,
-				spec: x.spec || "追加",
-				desc: x.desc,
-				unit: x.unit,
-				unitPrice: price,
-				unitCost: x.cost,
-				qty: x.qty,
-				qtyAuto: x.qty,
-				amount: roundDown(price * x.qty, -1),
-				cost: x.cost * x.qty,
-				selected: x.qty > 0,
-				optional: true,
-				extra: true
-			});
-		}
-		return {
-			def,
-			lines,
-			amount: lines.reduce((s, l) => s + l.amount, 0),
-			cost: lines.reduce((s, l) => s + l.cost, 0)
-		};
-	});
-	const rawSubtotal = categories.reduce((s, c) => s + c.amount, 0);
-	const unit = choice.roundUnit ?? 1e4;
-	const adjust = unit > 0 && rawSubtotal > 0 ? -(rawSubtotal % unit) : 0;
-	const subtotal = rawSubtotal + adjust;
-	const cost = categories.reduce((s, c) => s + c.cost, 0);
-	const tax = Math.floor(subtotal * TAX_RATE);
-	return {
-		categories,
-		rawSubtotal,
-		adjust,
-		subtotal,
-		cost,
-		tax,
-		total: subtotal + tax,
-		perTsubo: a.totalTsubo > 0 ? subtotal / a.totalTsubo : 0,
-		perTsuboConst: a.constTsubo > 0 ? subtotal / a.constTsubo : 0
-	};
 }
 //#endregion
 //#region src/styles/presets.ts
@@ -21274,6 +17382,6499 @@ function exteriorById(id) {
 }
 function interiorById(id) {
 	return INTERIOR_STYLES.find((s) => s.id === id) ?? INTERIOR_STYLES[0];
+}
+//#endregion
+//#region src/coordinate/catalog.ts
+/**
+* コーディネート: メーカー・品番つきの仕上げ・設備のカタログ。
+* 選ぶと (1) 3D の材質（外観・内観のテイストに上書き）と (2) 見積の該当行（group の選択）が同時に変わる。
+* 社内の積算シートに載っている商品を中心に、ホームランディックの標準仕様（塗り壁の箱・黒サッシ・オーク床・白壁・鉄骨階段）でそろえている。
+*/
+var paint = (color, roughness = .55) => ({
+	pattern: "paint",
+	color,
+	roughness
+});
+/** セラミック天板（目地の無い大判。わずかな石目） */
+var ceramic = (color, color2) => ({
+	pattern: "marble",
+	color,
+	color2,
+	roughness: .3,
+	size: 3.2,
+	size2: 3.2
+});
+/** LINE KITCHEN のモルタル調メラミン（モルタライト・モルタブラック・グレーストーン）: ざらつきのある塗り調 */
+var mortar = (color, color2) => ({
+	pattern: "plaster",
+	color,
+	color2,
+	roughness: .55,
+	normalStrength: .12
+});
+/** ステンレス バイブレーション天板 */
+var stainless = () => ({
+	pattern: "paint",
+	color: "#b9bbbd",
+	roughness: .32,
+	metalness: .9
+});
+/** 挽板・無垢のフローリング */
+var wood = (color, color2, size, roughness = .5) => ({
+	pattern: "woodFloor",
+	color,
+	color2,
+	roughness,
+	size
+});
+/** 大判の床タイル・フロアタイル（a × b m、目地の濃さは tile） */
+var tile = (color, a, b = a, color2, roughness = .45) => ({
+	pattern: "tileFloor",
+	color,
+	color2: color2 ?? color,
+	roughness,
+	size: a,
+	size2: b,
+	tile: Math.max(a, b) * 2
+});
+/** モールテックス（目地の無い薄塗りのモルタル）: 床・壁・カウンター */
+var mortex = (color, color2) => ({
+	pattern: "plaster",
+	color,
+	color2,
+	roughness: .62,
+	normalStrength: .16
+});
+/** 杉の羽目板（チャネルオリジナル 杉羽目板 自然塗装） */
+var sugi = () => ({
+	pattern: "woodSiding",
+	color: "#b08d66",
+	color2: "#977550",
+	roughness: .78,
+	size: .105
+});
+/** 外壁の塗り壁（ジョリパット・Sto・そとん壁）: 色と肌理の粗さ */
+var plaster = (color, color2, coarse = .3) => (s) => {
+	s.ext.wall = {
+		...s.ext.wall,
+		pattern: "stucco",
+		color,
+		color2,
+		roughness: .97,
+		normalStrength: coarse
+	};
+};
+var solido = (color) => (s) => {
+	s.ext.accent = {
+		pattern: "solido",
+		color,
+		roughness: .92,
+		normalStrength: .6
+	};
+	if (s.ext.accentRule === "none") s.ext.accentRule = "entrance";
+};
+/**
+* 部位の並びと商品。表記は御社の図面（立面図・内部仕上表・床仕様書・建具表）の書き方に合わせている:
+*   塗り壁材 ジョリパット ミーティア仕上げ／塗り壁材 Sto ミーティア仕上げ／【ケイミュー】SOLIDO typeM LAP（灰・鉄黒）／
+*   【チャネルオリジナル】杉羽目板 自然塗装／【LIXIL】TW 樹脂アルミ複合サッシ 3+16+3 Low-E クリア／【YKK】ヴェナート D30 D2 仕様／
+*   【イエモン】ジャイロオーク W158 塗装：クリア／【サンゲツ】IS-2071 ワイドモルタル・IS-2033 モルテストーン／
+*   【神谷コーポレーション】フルハイトドア／【TOTO】サザナ HT シリーズ S タイプ など
+* 色名・品番がメーカーの資料で確かめられないものは書かず、「品番メモ」に正確な品番を入れてもらう。
+*/
+var FINISH_CATEGORIES = [
+	{
+		id: "extWall",
+		label: "外壁",
+		part: "外部",
+		defaultFor: (d) => /galva|gl/.test(d.exteriorId) ? "ext.gl.black" : /sto/.test(d.exteriorId) ? "ext.sto.white" : /soton/.test(d.exteriorId) ? "ext.soton" : "ext.jp.mid",
+		products: [
+			{
+				id: "ext.jp.white",
+				maker: "アイカ工業",
+				name: "塗り壁材 ジョリパット",
+				code: "ミーティア仕上げ",
+				color: "ホワイト",
+				swatch: ["#e8e6e0"],
+				apply: plaster("#e8e6e0", "#e2e0da"),
+				estimate: {
+					group: "extwall",
+					line: "ext.jolypat"
+				},
+				note: "色番号はジョリパットの色見本で（例: N-25 合わせ）",
+				used: "外壁（N-25 合わせ など）"
+			},
+			{
+				id: "ext.jp.light",
+				maker: "アイカ工業",
+				name: "塗り壁材 ジョリパット",
+				code: "ミーティア仕上げ",
+				color: "ライトグレー",
+				swatch: ["#cfcdc7"],
+				apply: plaster("#cfcdc7", "#c8c6c0"),
+				estimate: {
+					group: "extwall",
+					line: "ext.jolypat"
+				}
+			},
+			{
+				id: "ext.jp.mid",
+				maker: "アイカ工業",
+				name: "塗り壁材 ジョリパット",
+				code: "ミーティア仕上げ",
+				color: "中間グレー",
+				swatch: ["#9a9893"],
+				apply: plaster("#9a9893", "#93918c"),
+				estimate: {
+					group: "extwall",
+					line: "ext.jolypat"
+				}
+			},
+			{
+				id: "ext.jp.dark",
+				maker: "アイカ工業",
+				name: "塗り壁材 ジョリパット",
+				code: "ミーティア仕上げ",
+				color: "ダークグレー",
+				swatch: ["#5d5c59"],
+				apply: plaster("#5d5c59", "#575653"),
+				estimate: {
+					group: "extwall",
+					line: "ext.jolypat"
+				}
+			},
+			{
+				id: "ext.jp.beige",
+				maker: "アイカ工業",
+				name: "塗り壁材 ジョリパット",
+				code: "ミーティア仕上げ",
+				color: "サンドベージュ",
+				swatch: ["#cbbfab"],
+				apply: plaster("#cbbfab", "#c3b7a3"),
+				estimate: {
+					group: "extwall",
+					line: "ext.jolypat"
+				}
+			},
+			{
+				id: "ext.sto.white",
+				maker: "Sto",
+				name: "塗り壁材 Sto",
+				code: "ミーティア仕上げ",
+				color: "オフホワイト",
+				swatch: ["#ebe9e3"],
+				apply: plaster("#ebe9e3", "#e5e3dd", .25),
+				estimate: {
+					group: "extwall",
+					line: "ext.sto"
+				},
+				note: "色番号は Sto の色見本で（例: T4005 合わせ）",
+				used: "外壁・軒裏（ケイカル板＋Sto）"
+			},
+			{
+				id: "ext.sto.light",
+				maker: "Sto",
+				name: "塗り壁材 Sto",
+				code: "ミーティア仕上げ",
+				color: "ライトグレー",
+				swatch: ["#c9c8c3"],
+				apply: plaster("#c9c8c3", "#c2c1bc", .25),
+				estimate: {
+					group: "extwall",
+					line: "ext.sto"
+				}
+			},
+			{
+				id: "ext.sto.grey",
+				maker: "Sto",
+				name: "塗り壁材 Sto",
+				code: "ミーティア仕上げ",
+				color: "グレージュ",
+				swatch: ["#b3aea4"],
+				apply: plaster("#b3aea4", "#aca79d", .25),
+				estimate: {
+					group: "extwall",
+					line: "ext.sto"
+				}
+			},
+			{
+				id: "ext.soton",
+				maker: "高千穂",
+				name: "塗り壁材 そとん壁W",
+				code: "掻き落とし仕上げ",
+				color: "グレー系",
+				swatch: ["#a8a59e"],
+				apply: plaster("#a8a59e", "#9f9c95", .55),
+				estimate: {
+					group: "extwall",
+					line: "ext.jolypat"
+				},
+				note: "粗い肌理で陰影が出ます。見積はジョリパットと同じ単価で仮置き"
+			},
+			{
+				id: "ext.gl.black",
+				maker: "—",
+				name: "ガルバリウム鋼板 Kスパン（縦張り）",
+				code: "GL 鋼板 ＋ PB×2",
+				color: "ブラック",
+				swatch: ["#2b2c2e"],
+				apply: (s) => {
+					s.ext.wall = {
+						pattern: "standingSeam",
+						color: "#2b2c2e",
+						roughness: .5,
+						metalness: .4
+					};
+				},
+				estimate: {
+					group: "extwall",
+					line: "ext.gl"
+				}
+			},
+			{
+				id: "ext.gl.silver",
+				maker: "—",
+				name: "ガルバリウム鋼板 Kスパン（縦張り）",
+				code: "GL 鋼板 ＋ PB×2",
+				color: "シルバー",
+				swatch: ["#6b6d70"],
+				apply: (s) => {
+					s.ext.wall = {
+						pattern: "standingSeam",
+						color: "#6b6d70",
+						roughness: .45,
+						metalness: .5
+					};
+				},
+				estimate: {
+					group: "extwall",
+					line: "ext.gl"
+				}
+			}
+		]
+	},
+	{
+		id: "accent",
+		label: "アクセント外壁",
+		part: "外部",
+		defaultFor: (d) => exteriorById(d.exteriorId).accent ? "acc.solido.black" : "acc.none",
+		products: [
+			{
+				id: "acc.none",
+				maker: "—",
+				name: "アクセントなし（外壁一色）",
+				code: "",
+				swatch: ["#dddbd5"],
+				apply: (s) => {
+					s.ext.accent = void 0;
+					s.ext.accentRule = "none";
+				},
+				note: "SOLIDO の行が 0 になります"
+			},
+			{
+				id: "acc.solido.black",
+				maker: "ケイミュー",
+				name: "SOLIDO typeM LAP",
+				code: "窯業系 通気パネル工法 防火 PC030BE-4146(1)",
+				color: "鉄黒",
+				swatch: ["#3f3d3a"],
+				apply: solido("#3f3d3a"),
+				used: "外壁の一部（窯業系平形ストレート 通気パネル工法）"
+			},
+			{
+				id: "acc.solido.grey",
+				maker: "ケイミュー",
+				name: "SOLIDO typeM LAP",
+				code: "窯業系 通気パネル工法 防火 PC030BE-4146(1)",
+				color: "灰",
+				swatch: ["#8d8b86"],
+				apply: solido("#8d8b86"),
+				used: "リビングの壁にも"
+			},
+			{
+				id: "acc.wood",
+				maker: "チャネルオリジナル",
+				name: "杉羽目板",
+				code: "木板 杉板",
+				color: "自然塗装",
+				used: "軒裏・外壁の一部",
+				swatch: ["#a5845f"],
+				apply: (s) => {
+					s.ext.accent = {
+						pattern: "wood",
+						color: "#a5845f",
+						color2: "#8d6d4a",
+						roughness: .8
+					};
+					if (s.ext.accentRule === "none") s.ext.accentRule = "entrance";
+				}
+			}
+		]
+	},
+	{
+		id: "roof",
+		label: "屋根",
+		part: "外部",
+		products: [{
+			id: "roof.gl.black",
+			maker: "—",
+			name: "カラーガルバリウム鋼板 立平葺",
+			code: "t0.35 防火 NM-8697",
+			color: "ブラック",
+			swatch: ["#2a2b2d"],
+			apply: (s) => {
+				s.ext.roof.material = {
+					pattern: "standingSeam",
+					color: "#2a2b2d",
+					roughness: .5,
+					metalness: .4
+				};
+				s.ext.roof.fascia = "#1f1f1f";
+			}
+		}, {
+			id: "roof.gl.silver",
+			maker: "—",
+			name: "カラーガルバリウム鋼板 立平葺",
+			code: "t0.35 防火 NM-8697",
+			color: "シルバー",
+			swatch: ["#9a9c9e"],
+			apply: (s) => {
+				s.ext.roof.material = {
+					pattern: "standingSeam",
+					color: "#9a9c9e",
+					roughness: .4,
+					metalness: .6
+				};
+			}
+		}]
+	},
+	{
+		id: "soffit",
+		label: "軒天（軒の裏）",
+		part: "外部",
+		products: [
+			{
+				id: "soffit.same",
+				maker: "—",
+				name: "ケイ酸カルシウム板 t10 ＋ 外壁と同じ塗り壁",
+				code: "防火 QF030RS-0134",
+				color: "外壁同色",
+				swatch: ["#9a9893"],
+				apply: (s) => {
+					s.ext.roof.soffit = {
+						pattern: "paint",
+						color: s.ext.wall.color,
+						roughness: .95
+					};
+				},
+				note: "軒の裏まで外壁と同じ色で回し、箱の輪郭を強調します"
+			},
+			{
+				id: "soffit.white",
+				maker: "—",
+				name: "ケイ酸カルシウム板 t10（塗装軒天ボード）",
+				code: "防火 QF030RS-0134",
+				color: "ホワイト",
+				swatch: ["#efeeea"],
+				apply: (s) => {
+					s.ext.roof.soffit = {
+						pattern: "paint",
+						color: "#efeeea",
+						roughness: .9
+					};
+				}
+			},
+			{
+				id: "soffit.black",
+				maker: "—",
+				name: "ケイ酸カルシウム板 t10（塗装軒天ボード）",
+				code: "防火 QF030RS-0134",
+				color: "ブラック",
+				swatch: ["#2c2c2d"],
+				apply: (s) => {
+					s.ext.roof.soffit = {
+						pattern: "paint",
+						color: "#2c2c2d",
+						roughness: .85
+					};
+				}
+			},
+			{
+				id: "soffit.cedar",
+				maker: "チャネルオリジナル",
+				name: "杉羽目板（軒天）",
+				code: "木板 杉板",
+				color: "自然塗装",
+				swatch: ["#a88762"],
+				apply: (s) => {
+					s.ext.roof.soffit = {
+						pattern: "woodSiding",
+						color: "#a88762",
+						color2: "#8f6f4c",
+						roughness: .75,
+						size: .1
+					};
+				},
+				note: "準防火地域では軒裏の防火仕様を確認"
+			}
+		]
+	},
+	{
+		id: "sash",
+		label: "サッシ",
+		part: "外部",
+		products: [
+			{
+				id: "sash.tw.black",
+				maker: "LIXIL",
+				name: "TW（樹脂アルミ複合サッシ）",
+				code: "3+16+3 Low-E クリア ＋ 網戸",
+				color: "外ブラック・内ブラック",
+				swatch: ["#1f1f1f"],
+				apply: (s) => {
+					s.ext.frame = {
+						color: "#1f1f1f",
+						metalness: .3
+					};
+				},
+				estimate: {
+					group: "sash",
+					line: "sash.tw"
+				}
+			},
+			{
+				id: "sash.tw.silver",
+				maker: "LIXIL",
+				name: "TW（樹脂アルミ複合サッシ）",
+				code: "3+16+3 Low-E クリア ＋ 網戸",
+				color: "ナチュラルシルバー",
+				swatch: ["#b9bcbf"],
+				apply: (s) => {
+					s.ext.frame = {
+						color: "#b9bcbf",
+						metalness: .6
+					};
+				},
+				estimate: {
+					group: "sash",
+					line: "sash.tw"
+				}
+			},
+			{
+				id: "sash.tw.white",
+				maker: "LIXIL",
+				name: "TW（樹脂アルミ複合サッシ）",
+				code: "3+16+3 Low-E クリア ＋ 網戸",
+				color: "ホワイト",
+				swatch: ["#f0f0ee"],
+				apply: (s) => {
+					s.ext.frame = {
+						color: "#f0f0ee",
+						metalness: .2
+					};
+				},
+				estimate: {
+					group: "sash",
+					line: "sash.tw"
+				}
+			},
+			{
+				id: "sash.thermos.black",
+				maker: "LIXIL",
+				name: "サーモスⅡ-H",
+				code: "Low-E 複層ガラス",
+				color: "ブラック",
+				swatch: ["#1f1f1f"],
+				apply: (s) => {
+					s.ext.frame = {
+						color: "#1f1f1f",
+						metalness: .3
+					};
+				},
+				estimate: {
+					group: "sash",
+					line: "sash.thermos"
+				},
+				note: "S シリーズ標準"
+			},
+			{
+				id: "sash.thermos.silver",
+				maker: "LIXIL",
+				name: "サーモスⅡ-H",
+				code: "Low-E 複層ガラス",
+				color: "ナチュラルシルバー",
+				swatch: ["#b9bcbf"],
+				apply: (s) => {
+					s.ext.frame = {
+						color: "#b9bcbf",
+						metalness: .6
+					};
+				},
+				estimate: {
+					group: "sash",
+					line: "sash.thermos"
+				}
+			}
+		]
+	},
+	{
+		id: "entDoor",
+		label: "玄関ドア",
+		part: "外部",
+		products: [
+			{
+				id: "door.venato.black",
+				maker: "YKK AP",
+				name: "ヴェナート D30 片開き",
+				code: "D2 仕様（断熱）ストレートハンドル",
+				color: "ブラック",
+				swatch: ["#2a2a2a"],
+				apply: (s) => {
+					s.ext.entranceDoor = paint("#2a2a2a", .5);
+				},
+				estimate: {
+					group: "entDoor",
+					line: "sash.doorVenato"
+				}
+			},
+			{
+				id: "door.venato.grey",
+				maker: "YKK AP",
+				name: "ヴェナート D30 片開き",
+				code: "D2 仕様（断熱）ストレートハンドル",
+				color: "ディープグレイ",
+				swatch: ["#4a4c4f"],
+				apply: (s) => {
+					s.ext.entranceDoor = paint("#4a4c4f", .5);
+				},
+				estimate: {
+					group: "entDoor",
+					line: "sash.doorVenato"
+				}
+			},
+			{
+				id: "door.venato.walnut",
+				maker: "YKK AP",
+				name: "ヴェナート D30 片開き",
+				code: "D2 仕様（断熱）ストレートハンドル",
+				color: "木目（濃）",
+				swatch: ["#5a3d2b"],
+				apply: (s) => {
+					s.ext.entranceDoor = {
+						pattern: "wood",
+						color: "#5a3d2b",
+						color2: "#4a3223",
+						roughness: .55
+					};
+				},
+				estimate: {
+					group: "entDoor",
+					line: "sash.doorVenato"
+				},
+				note: "木目の色名はヴェナートの色見本で"
+			},
+			{
+				id: "door.venato.oak",
+				maker: "YKK AP",
+				name: "ヴェナート D30 片開き",
+				code: "D2 仕様（断熱）ストレートハンドル",
+				color: "木目（明）",
+				swatch: ["#a2764d"],
+				apply: (s) => {
+					s.ext.entranceDoor = {
+						pattern: "wood",
+						color: "#a2764d",
+						color2: "#8c6340",
+						roughness: .55
+					};
+				},
+				estimate: {
+					group: "entDoor",
+					line: "sash.doorVenato"
+				},
+				note: "木目の色名はヴェナートの色見本で"
+			},
+			{
+				id: "door.concord.black",
+				maker: "YKK AP",
+				name: "コンコード 玄関引き戸",
+				code: "コンコード S30",
+				color: "ブラック",
+				swatch: ["#2a2a2a"],
+				apply: (s) => {
+					s.ext.entranceDoor = paint("#2a2a2a", .5);
+				},
+				estimate: {
+					group: "entDoor",
+					line: "sash.doorConcord"
+				}
+			}
+		]
+	},
+	{
+		id: "entFloor",
+		label: "玄関土間・ポーチ",
+		part: "内部",
+		products: [
+			{
+				id: "ent.denver",
+				maker: "名古屋モザイク工業",
+				name: "デンバーストン",
+				code: "PST-X3640 600角 t10",
+				swatch: ["#8c8a85"],
+				apply: (s) => {
+					s.int.entranceFloor = tile("#8c8a85", .6, .6, "#85837e", .55);
+				},
+				used: "玄関・LDK・中庭（ポーチは 20 厚 PST-X3240G）"
+			},
+			{
+				id: "ent.nagoya.9840",
+				maker: "名古屋モザイク工業",
+				name: "磁器質タイル",
+				code: "PST-X9840G",
+				swatch: ["#6f6d69"],
+				apply: (s) => {
+					s.int.entranceFloor = tile("#6f6d69", .6, .6, "#6a6864", .55);
+				},
+				used: "玄関・ポーチ",
+				note: "色はサンプルで確認"
+			},
+			{
+				id: "ent.hirata.qtz",
+				maker: "平田タイル",
+				name: "磁器質タイル",
+				code: "QTZ-6060D-9T 598×598×9",
+				color: "ストーンホワイト",
+				swatch: ["#d7d4cd"],
+				apply: (s) => {
+					s.int.entranceFloor = tile("#d7d4cd", .6, .6, "#d0cdc6", .5);
+				},
+				used: "玄関土間（目地：ダークグレー）"
+			},
+			{
+				id: "ent.sanwa.dust",
+				maker: "サンワカンパニー",
+				name: "ダスト601",
+				code: "TL76511 601×601×9",
+				color: "パール",
+				swatch: ["#c9c6bf"],
+				apply: (s) => {
+					s.int.entranceFloor = tile("#c9c6bf", .6, .6, "#c2bfb8", .5);
+				},
+				used: "土間・ポーチ（目地揃え・目地カラーはタイル合わせ）"
+			},
+			{
+				id: "ent.mortar",
+				maker: "—",
+				name: "モルタル金ごて仕上げ",
+				code: "土間",
+				swatch: ["#8f8d88"],
+				apply: (s) => {
+					s.int.entranceFloor = {
+						pattern: "concrete",
+						color: "#8f8d88",
+						roughness: .75
+					};
+				},
+				used: "玄関土間・ポーチ"
+			}
+		]
+	},
+	{
+		id: "floor",
+		label: "床材（LDK・居室）",
+		part: "内部",
+		defaultFor: (d) => /slate|tile/.test(d.interiorId) ? "floor.tile.black" : "floor.channel.oak",
+		products: [
+			{
+				id: "floor.channel.oak",
+				maker: "チャネルオリジナル",
+				name: "オーク 挽板フローリング",
+				code: "挽板 t15 W150",
+				color: "ナチュラル（自然塗装）",
+				swatch: ["#c9a97c"],
+				apply: (s) => {
+					s.int.floor = wood("#c9a97c", "#b8976c", .15, .55);
+				},
+				estimate: {
+					group: "floor",
+					line: "ib.floorChannel"
+				}
+			},
+			{
+				id: "floor.iemon.clear",
+				maker: "イエモン",
+				name: "ジャイロオーク W158（複合フローリング・挽板）",
+				code: "GY-C158-IE-05 15×158×乱尺",
+				color: "塗装：クリア",
+				swatch: ["#cdb089"],
+				apply: (s) => {
+					s.int.floor = wood("#cdb089", "#bd9e77", .158);
+				},
+				estimate: {
+					group: "floor",
+					line: "ib.floorIemonClear"
+				},
+				used: "1・2 階フローリングの定番（上框・笠木も同じイエモンで）"
+			},
+			{
+				id: "floor.iemon.latte",
+				maker: "イエモン",
+				name: "ジャイロオーク W158（複合フローリング・挽板）",
+				code: "15×158×乱尺",
+				color: "塗装：ラテ",
+				swatch: ["#bfa17d"],
+				apply: (s) => {
+					s.int.floor = wood("#bfa17d", "#ae906c", .158);
+				},
+				estimate: {
+					group: "floor",
+					line: "ib.floorIemonClear"
+				},
+				used: "1 階ベース（建具巾木はストーンホワイト）"
+			},
+			{
+				id: "floor.iemon.smoke",
+				maker: "イエモン",
+				name: "ジャイロオーク W158（複合フローリング・挽板）",
+				code: "15×158×乱尺",
+				color: "塗装：スモーク",
+				swatch: ["#a88f6c"],
+				apply: (s) => {
+					s.int.floor = wood("#a88f6c", "#98805f", .158);
+				},
+				estimate: {
+					group: "floor",
+					line: "ib.floorIemonClear"
+				}
+			},
+			{
+				id: "floor.iemon.mocha",
+				maker: "イエモン",
+				name: "ジャイロオーク W158（複合フローリング・挽板）",
+				code: "15×158×乱尺",
+				color: "塗装：モカ",
+				swatch: ["#8c7152"],
+				apply: (s) => {
+					s.int.floor = wood("#8c7152", "#7c6347", .158);
+				},
+				estimate: {
+					group: "floor",
+					line: "ib.floorIemonMocha"
+				}
+			},
+			{
+				id: "floor.prairie.whiteoak",
+				maker: "プレイリーホームズ",
+				name: "ナチュラルフローリング ホワイトオーク",
+				code: "PHFL1278 15×150",
+				color: "クランプオイル（クリア）",
+				swatch: ["#d0b48c"],
+				apply: (s) => {
+					s.int.floor = wood("#d0b48c", "#bfa27a", .15, .6);
+				},
+				estimate: {
+					group: "floor",
+					line: "ib.floorIoc"
+				},
+				used: "1 階ベース",
+				note: "見積は無垢床の単価で仮置き"
+			},
+			{
+				id: "floor.prairie.nara",
+				maker: "プレイリーホームズ",
+				name: "ナラ 120 キャラクター",
+				code: "PHFL1407 W120",
+				color: "キャラクターグレード（節あり）",
+				swatch: ["#bf9d72"],
+				apply: (s) => {
+					s.int.floor = wood("#bf9d72", "#a9875d", .12, .62);
+				},
+				estimate: {
+					group: "floor",
+					line: "ib.floorIoc"
+				},
+				used: "1・2 階フローリング",
+				note: "見積は無垢床の単価で仮置き"
+			},
+			{
+				id: "floor.ioc.oak",
+				maker: "IOC",
+				name: "オーク 無垢フローリング",
+				code: "無垢 t15 W120",
+				color: "ナチュラル",
+				swatch: ["#d2b58d"],
+				apply: (s) => {
+					s.int.floor = wood("#d2b58d", "#c2a47c", .12, .6);
+				},
+				estimate: {
+					group: "floor",
+					line: "ib.floorIoc"
+				},
+				note: "無垢。床塗装の行（任意）も"
+			},
+			{
+				id: "floor.sangetsu.widemortar",
+				maker: "サンゲツ",
+				name: "フロアタイル ワイドモルタル",
+				code: "IS-2071 t2.5",
+				color: "モルタル調グレー",
+				swatch: ["#a7a49e"],
+				apply: (s) => {
+					s.int.floor = tile("#a7a49e", .914, .914, "#a09d97", .55);
+				},
+				estimate: {
+					group: "floor",
+					line: "ib.floorChannel"
+				},
+				used: "玄関ホール・ホール・FC・DK（塩化ビニルタイル）",
+				note: "フロアタイルは単価が下がるので「任意の項目」で調整"
+			},
+			{
+				id: "floor.sangetsu.mortestone",
+				maker: "サンゲツ",
+				name: "フロアタイル モルテストーン",
+				code: "IS-2033-A 609.6×609.6 t2.5",
+				swatch: ["#b9b5ad"],
+				apply: (s) => {
+					s.int.floor = tile("#b9b5ad", .6096, .6096, "#b2aea6", .52);
+				},
+				estimate: {
+					group: "floor",
+					line: "ib.floorChannel"
+				},
+				used: "FC・脱衣室・DK・トイレ"
+			},
+			{
+				id: "floor.denver",
+				maker: "名古屋モザイク工業",
+				name: "デンバーストン（磁器質タイル）",
+				code: "PST-X3640 600角 t10",
+				swatch: ["#8c8a85"],
+				apply: (s) => {
+					s.int.floor = tile("#8c8a85", .6, .6, "#85837e", .42);
+				},
+				estimate: {
+					group: "floor",
+					line: "ib.floorChannel"
+				},
+				used: "LDK・玄関（床暖房と相性がよい）",
+				note: "LDK タイル床は「室内タイル床」の数量で別途"
+			},
+			{
+				id: "floor.hirata.qtz",
+				maker: "平田タイル",
+				name: "磁器質タイル",
+				code: "QTZ-6060D-9T 598×598×9",
+				color: "ストーンホワイト",
+				swatch: ["#d7d4cd"],
+				apply: (s) => {
+					s.int.floor = tile("#d7d4cd", .6, .6, "#d0cdc6", .4);
+				},
+				estimate: {
+					group: "floor",
+					line: "ib.floorChannel"
+				},
+				note: "LDK タイル床は「室内タイル床」の数量で別途"
+			},
+			{
+				id: "floor.tile.black",
+				maker: "サンワカンパニー",
+				name: "磁器質タイル 600角",
+				code: "セメント調 600×600 ※品番は品番メモに",
+				color: "チャコール",
+				swatch: ["#3b3a38"],
+				apply: (s) => {
+					s.int.floor = tile("#3b3a38", .6, .6, "#3b3a38", .4);
+				},
+				estimate: {
+					group: "floor",
+					line: "ib.floorChannel"
+				},
+				note: "LDK タイル床は「室内タイル床」の数量で別途"
+			},
+			{
+				id: "floor.mortex",
+				maker: "Beal International",
+				name: "モールテックス（床）",
+				code: "薄塗りモルタル",
+				color: "セージライト",
+				swatch: ["#b7b5a8"],
+				apply: (s) => {
+					s.int.floor = mortex("#b7b5a8", "#aeac9f");
+				},
+				estimate: {
+					group: "floor",
+					line: "ib.floorChannel"
+				},
+				used: "ホール・土間・玄関框（巾木もモールテックス）",
+				note: "左官工事。「任意の項目」で数量を入れてください"
+			}
+		]
+	},
+	{
+		id: "wall",
+		label: "内壁（ベース）",
+		part: "内部",
+		products: [
+			{
+				id: "wall.cloth.white",
+				maker: "サンゲツ",
+				name: "ビニールクロス（量産・AA 級）",
+				code: "SP シリーズ ※品番は品番メモに（例: SP-2564）",
+				color: "ホワイト",
+				swatch: ["#efede8"],
+				apply: (s) => {
+					s.int.wall = {
+						pattern: "plaster",
+						color: "#efede8",
+						color2: "#e8e5df",
+						roughness: .95,
+						normalStrength: .18
+					};
+				},
+				estimate: {
+					group: "cloth",
+					line: "it.clothAA"
+				},
+				used: "特記なきベースのクロス（天井・壁）"
+			},
+			{
+				id: "wall.cloth.grey",
+				maker: "サンゲツ",
+				name: "ビニールクロス（量産・AA 級）",
+				code: "SP シリーズ ※品番は品番メモに",
+				color: "ライトグレー",
+				swatch: ["#dcdad5"],
+				apply: (s) => {
+					s.int.wall = {
+						pattern: "plaster",
+						color: "#dcdad5",
+						color2: "#d5d3ce",
+						roughness: .95,
+						normalStrength: .18
+					};
+				},
+				estimate: {
+					group: "cloth",
+					line: "it.clothAA"
+				}
+			},
+			{
+				id: "wall.cloth.greige",
+				maker: "サンゲツ",
+				name: "ビニールクロス（量産・AA 級）",
+				code: "SP シリーズ ※品番は品番メモに",
+				color: "グレージュ",
+				swatch: ["#cfc8bd"],
+				apply: (s) => {
+					s.int.wall = {
+						pattern: "plaster",
+						color: "#cfc8bd",
+						color2: "#c8c1b6",
+						roughness: .95,
+						normalStrength: .18
+					};
+				},
+				estimate: {
+					group: "cloth",
+					line: "it.clothAA"
+				}
+			},
+			{
+				id: "wall.cloth.beige",
+				maker: "サンゲツ",
+				name: "ビニールクロス（量産・AA 級）",
+				code: "SP シリーズ ※品番は品番メモに",
+				color: "ペールベージュ",
+				swatch: ["#e6ddd0"],
+				apply: (s) => {
+					s.int.wall = {
+						pattern: "plaster",
+						color: "#e6ddd0",
+						color2: "#ded5c8",
+						roughness: .95,
+						normalStrength: .18
+					};
+				},
+				estimate: {
+					group: "cloth",
+					line: "it.clothAA"
+				}
+			},
+			{
+				id: "wall.lilycolor",
+				maker: "リリカラ",
+				name: "ビニールクロス",
+				code: "LV シリーズ ※品番は品番メモに",
+				color: "オフホワイト",
+				swatch: ["#ece9e3"],
+				apply: (s) => {
+					s.int.wall = {
+						pattern: "plaster",
+						color: "#ece9e3",
+						color2: "#e5e2dc",
+						roughness: .95,
+						normalStrength: .18
+					};
+				},
+				estimate: {
+					group: "cloth",
+					line: "it.clothAA"
+				}
+			},
+			{
+				id: "wall.sincol",
+				maker: "シンコール",
+				name: "ビニールクロス",
+				code: "BB シリーズ ※品番は品番メモに",
+				color: "ホワイト",
+				swatch: ["#f0eeea"],
+				apply: (s) => {
+					s.int.wall = {
+						pattern: "plaster",
+						color: "#f0eeea",
+						color2: "#e9e7e2",
+						roughness: .95,
+						normalStrength: .18
+					};
+				},
+				estimate: {
+					group: "cloth",
+					line: "it.clothAA"
+				}
+			},
+			{
+				id: "wall.porters.stone",
+				maker: "ポーターズペイント",
+				name: "塗装仕上げ（塗り壁用クロスの上）",
+				code: "ストーン ※色番号は品番メモに",
+				color: "ライムストーン系",
+				swatch: ["#d9d4c8"],
+				apply: (s) => {
+					s.int.wall = {
+						pattern: "plaster",
+						color: "#d9d4c8",
+						color2: "#d1ccbf",
+						roughness: .97,
+						normalStrength: .35
+					};
+				},
+				note: "「室内塗り壁」の面積を入れると見積に反映"
+			}
+		]
+	},
+	{
+		id: "accentWall",
+		label: "アクセント壁（LDK のテレビ壁など）",
+		part: "内部",
+		products: [
+			{
+				id: "aw.none",
+				maker: "—",
+				name: "アクセントなし（ベースと同じ）",
+				code: "",
+				swatch: ["#efede8"],
+				apply: (s) => {
+					s.int.accentWall = void 0;
+				}
+			},
+			{
+				id: "aw.cloth.greige",
+				maker: "サンゲツ",
+				name: "アクセントクロス",
+				code: "FE・RE シリーズ ※品番は品番メモに",
+				color: "グレージュ",
+				swatch: ["#b9b0a3"],
+				apply: (s) => {
+					s.int.accentWall = {
+						pattern: "plaster",
+						color: "#b9b0a3",
+						color2: "#b2a99c",
+						roughness: .95,
+						normalStrength: .2
+					};
+				},
+				used: "LDK・寝室の一面（FE-76519 など）"
+			},
+			{
+				id: "aw.cloth.charcoal",
+				maker: "サンゲツ",
+				name: "アクセントクロス",
+				code: "FE・RE シリーズ ※品番は品番メモに",
+				color: "チャコール",
+				swatch: ["#55534f"],
+				apply: (s) => {
+					s.int.accentWall = {
+						pattern: "plaster",
+						color: "#55534f",
+						color2: "#4f4d49",
+						roughness: .95,
+						normalStrength: .2
+					};
+				}
+			},
+			{
+				id: "aw.cloth.green",
+				maker: "サンゲツ",
+				name: "アクセントクロス",
+				code: "FE・RE シリーズ ※品番は品番メモに",
+				color: "くすみグリーン",
+				swatch: ["#7f8a76"],
+				apply: (s) => {
+					s.int.accentWall = {
+						pattern: "plaster",
+						color: "#7f8a76",
+						color2: "#78836f",
+						roughness: .95,
+						normalStrength: .2
+					};
+				}
+			},
+			{
+				id: "aw.cloth.terracotta",
+				maker: "サンゲツ",
+				name: "アクセントクロス",
+				code: "FE・RE シリーズ ※品番は品番メモに",
+				color: "テラコッタ",
+				swatch: ["#b07a5c"],
+				apply: (s) => {
+					s.int.accentWall = {
+						pattern: "plaster",
+						color: "#b07a5c",
+						color2: "#a87254",
+						roughness: .95,
+						normalStrength: .2
+					};
+				}
+			},
+			{
+				id: "aw.mortex.grey",
+				maker: "Beal International",
+				name: "モールテックス（壁）",
+				code: "薄塗りモルタル",
+				color: "グレー",
+				swatch: ["#9d9b95"],
+				apply: (s) => {
+					s.int.accentWall = mortex("#9d9b95", "#95938d");
+				},
+				note: "「室内塗り壁」の面積を入れると見積に反映"
+			},
+			{
+				id: "aw.porters",
+				maker: "ポーターズペイント",
+				name: "塗装仕上げ（塗り壁用クロスの上）",
+				code: "ストーン ※色番号は品番メモに",
+				color: "ライムストーン系",
+				swatch: ["#cfc8b8"],
+				apply: (s) => {
+					s.int.accentWall = {
+						pattern: "plaster",
+						color: "#cfc8b8",
+						color2: "#c7c0b0",
+						roughness: .97,
+						normalStrength: .38
+					};
+				},
+				note: "「室内塗り壁」の面積を入れると見積に反映"
+			},
+			{
+				id: "aw.solido",
+				maker: "ケイミュー",
+				name: "SOLIDO（室内壁）",
+				code: "600×600 張り",
+				color: "灰",
+				swatch: ["#8d8b86"],
+				apply: (s) => {
+					s.int.accentWall = {
+						pattern: "solido",
+						color: "#8d8b86",
+						roughness: .92,
+						normalStrength: .55
+					};
+				},
+				note: "「室内 SOLIDO 壁」の面積を入れると見積に反映"
+			},
+			{
+				id: "aw.sugi",
+				maker: "チャネルオリジナル",
+				name: "杉羽目板（壁）",
+				code: "木板 杉板",
+				color: "自然塗装",
+				swatch: ["#b08d66"],
+				apply: (s) => {
+					s.int.accentWall = sugi();
+				}
+			}
+		]
+	},
+	{
+		id: "ceiling",
+		label: "天井",
+		part: "内部",
+		products: [
+			{
+				id: "ceil.cloth",
+				maker: "サンゲツ",
+				name: "ビニールクロス（壁と同じ色）",
+				code: "SP シリーズ（壁と同じ品番）",
+				color: "壁と同じ",
+				swatch: ["#dcdad5"],
+				apply: (s) => {
+					s.int.ceiling = {
+						...s.int.wall,
+						roughness: .96,
+						normalStrength: Math.min(.12, s.int.wall.normalStrength ?? .12)
+					};
+					s.int.ceilingMain = void 0;
+				},
+				note: "壁と天井を同じ色でつなげます（御社の施工事例で最も多い納まり）"
+			},
+			{
+				id: "ceil.white",
+				maker: "サンゲツ",
+				name: "ビニールクロス",
+				code: "SP シリーズ",
+				color: "ホワイト",
+				swatch: ["#f1efeb"],
+				apply: (s) => {
+					s.int.ceiling = {
+						pattern: "plaster",
+						color: "#f1efeb",
+						color2: "#ebe9e4",
+						roughness: .96,
+						normalStrength: .12
+					};
+					s.int.ceilingMain = void 0;
+				},
+				note: "壁に色があっても、天井は白く明るく"
+			},
+			{
+				id: "ceil.dark",
+				maker: "サンゲツ",
+				name: "ビニールクロス",
+				code: "※品番は品番メモに",
+				color: "チャコール",
+				swatch: ["#4d4c49"],
+				apply: (s) => {
+					s.int.ceiling = {
+						pattern: "plaster",
+						color: "#4d4c49",
+						color2: "#484744",
+						roughness: .95,
+						normalStrength: .12
+					};
+					s.int.ceilingMain = void 0;
+				},
+				note: "天井を暗くすると落ち着いた「こもり感」が出ます（天井高 2,400 以上で）"
+			},
+			{
+				id: "ceil.sugi",
+				maker: "チャネルオリジナル",
+				name: "杉羽目板（LDK の天井だけ）",
+				code: "木板 杉板",
+				color: "自然塗装",
+				swatch: ["#b08d66"],
+				apply: (s) => {
+					s.int.ceilingMain = sugi();
+				},
+				note: "LDK の天井だけに張ります（ほかの部屋・廊下は壁と同じ色のまま）。家じゅうの天井を板張りにはしません。勾配天井と相性がよい"
+			}
+		]
+	},
+	{
+		id: "door",
+		label: "建具（室内ドア）",
+		part: "内部",
+		products: [
+			{
+				id: "door.kamiya.cube",
+				maker: "神谷コーポレーション",
+				name: "フルハイトドア F/S 片開",
+				code: "W07/H25（天井まで）ノブ YH クローム",
+				color: "クロス巻き（壁と同色）",
+				swatch: ["#efede8"],
+				apply: (s) => {
+					s.int.door = {
+						pattern: "paint",
+						color: s.int.wall.color,
+						roughness: .6
+					};
+				},
+				estimate: {
+					group: "door",
+					line: "ib.doorKamiya"
+				},
+				used: "個室・トイレ・収納の基本"
+			},
+			{
+				id: "door.kamiya.black",
+				maker: "神谷コーポレーション",
+				name: "フルハイトドア F/S 片開",
+				code: "W07/H25（天井まで）",
+				color: "サタンブラック",
+				swatch: ["#2a2a2a"],
+				apply: (s) => {
+					s.int.door = paint("#2a2a2a", .5);
+				},
+				estimate: {
+					group: "door",
+					line: "ib.doorKamiya"
+				},
+				used: "LDK の入口・アクセントに"
+			},
+			{
+				id: "door.kamiya.glass",
+				maker: "神谷コーポレーション",
+				name: "フルハイトドア CUBE アウトセット片引",
+				code: "W16/H25 CG-9",
+				color: "透明ガラス・サタンブラック枠",
+				swatch: ["#2a2a2a", "#cfd8dc"],
+				apply: (s) => {
+					s.int.door = paint("#2a2a2a", .45);
+				},
+				estimate: {
+					group: "door",
+					line: "ib.doorKamiya"
+				},
+				used: "リビング入口（光と視線を通す）"
+			},
+			{
+				id: "door.custom.oak",
+				maker: "造作（家具工事）",
+				name: "造作建具",
+				code: "オーク集成材",
+				color: "クリア塗装",
+				swatch: ["#c3a06f"],
+				apply: (s) => {
+					s.int.door = {
+						pattern: "wood",
+						color: "#c3a06f",
+						color2: "#ae8b5d",
+						roughness: .55
+					};
+				},
+				estimate: {
+					group: "door",
+					line: "ib.doorKamiya"
+				},
+				used: "猫用開口・プッシュラッチなど特注の扉"
+			},
+			{
+				id: "door.lixil.lasissa",
+				maker: "LIXIL",
+				name: "ラシッサ D",
+				code: "ラシッサD パレット",
+				color: "木目（明）",
+				swatch: ["#b89572"],
+				apply: (s) => {
+					s.int.door = {
+						pattern: "wood",
+						color: "#b89572",
+						color2: "#a2805d",
+						roughness: .55
+					};
+				},
+				estimate: {
+					group: "door",
+					line: "ib.doorLixil"
+				},
+				note: "S シリーズ向け。色名はラシッサの色見本で"
+			},
+			{
+				id: "door.panasonic.veritis",
+				maker: "パナソニック",
+				name: "ベリティス",
+				code: "ハイドア（H2400）",
+				color: "ホワイトオーク柄",
+				swatch: ["#d8c6a8"],
+				apply: (s) => {
+					s.int.door = {
+						pattern: "wood",
+						color: "#d8c6a8",
+						color2: "#c8b394",
+						roughness: .55
+					};
+				},
+				estimate: {
+					group: "door",
+					line: "ib.doorLixil"
+				},
+				note: "S シリーズ向け"
+			}
+		]
+	},
+	{
+		id: "baseboard",
+		label: "巾木・見切り",
+		part: "内部",
+		products: [
+			{
+				id: "bb.kamiya.white",
+				maker: "神谷コーポレーション",
+				name: "巾木",
+				code: "t7×H30",
+				color: "ストーンホワイト",
+				swatch: ["#ece9e2"],
+				used: "基本（壁に溶ける細い巾木）"
+			},
+			{
+				id: "bb.kamiya.black",
+				maker: "神谷コーポレーション",
+				name: "巾木",
+				code: "t7×H30",
+				color: "ブラック",
+				swatch: ["#2a2a2a"],
+				used: "濃い床・黒い建具と合わせて"
+			},
+			{
+				id: "bb.kamiya.grey",
+				maker: "神谷コーポレーション",
+				name: "巾木",
+				code: "t7×H30",
+				color: "フラットグレー",
+				swatch: ["#9a9893"]
+			},
+			{
+				id: "bb.soken.alumi",
+				maker: "創建",
+				name: "アルミ巾木",
+				code: "アルミ平角 3×10",
+				color: "アルマイトシルバー",
+				swatch: ["#c4c6c8"],
+				used: "玄関ホール・LDK（モールテックス・タイルの床に）"
+			}
+		]
+	},
+	{
+		id: "stair",
+		label: "階段",
+		part: "内部",
+		products: [
+			{
+				id: "stair.steel",
+				maker: "造作（鉄工）",
+				name: "スチール階段",
+				code: "St 鉄骨 ＋ 木踏板 ＋ St 手摺",
+				color: "黒皮鉄・オーク",
+				swatch: ["#2a2a2a", "#c9a97c"],
+				estimate: {
+					group: "stair",
+					line: "ib.stairSt"
+				}
+			},
+			{
+				id: "stair.wood",
+				maker: "造作",
+				name: "木製スケルトン階段",
+				code: "側板 黒塗りつぶし塗装 ＋ 木踏板",
+				color: "ブラック・オーク",
+				swatch: ["#2a2a2a", "#c9a97c"],
+				estimate: {
+					group: "stair",
+					line: "ib.stairSt"
+				},
+				note: "見積は鉄骨階段の行で仮置き"
+			},
+			{
+				id: "stair.box",
+				maker: "造作",
+				name: "箱階段",
+				code: "蹴込み板あり ＋ 木踏板",
+				color: "オーク",
+				swatch: ["#c9a97c", "#ece9e2"],
+				estimate: {
+					group: "stair",
+					line: "ib.stairBox"
+				},
+				note: "階段下を収納・トイレに使うときに。見積は箱階段の行（お客様への金額で約 57 万円。目安 55〜60 万円）"
+			},
+			{
+				id: "stair.cantilever",
+				maker: "造作（鉄工）",
+				name: "片持ち階段",
+				code: "壁から持ち出し ＋ 木踏板",
+				color: "黒皮鉄・オーク",
+				swatch: ["#2a2a2a", "#c9a97c"],
+				estimate: {
+					group: "stair",
+					line: "ib.stairSt"
+				},
+				note: "リビング階段を軽く見せたいときに。見積は鉄骨階段と同額。壁の中の下地・構造の検討が要ります"
+			}
+		]
+	},
+	{
+		id: "kitchen",
+		label: "キッチン",
+		part: "内部",
+		defaultFor: (d) => /slate|grey|cedar|dark/.test(d.interiorId) ? "kitchen.hl.line.mortablack" : "kitchen.hl.line.mortalight",
+		products: [
+			{
+				id: "kitchen.hl.line.mortalight",
+				maker: "ホームランディック",
+				name: "LINE KITCHEN ペニンシュラ",
+				code: "W2590 H850 カウンタースタイル",
+				color: "モルタライト（天板・扉同色）",
+				swatch: ["#cdc7ba", "#cdc7ba"],
+				apply: (s) => {
+					s.int.furniture.counter = mortar("#c6c0b3", "#bcb6a9");
+					s.int.furniture.cabinet = mortar("#d3cdc1", "#c9c3b6");
+				},
+				estimate: {
+					group: "kitchen",
+					line: "eq.kitchenHl"
+				},
+				used: "天板・扉：モルタライト（定番）"
+			},
+			{
+				id: "kitchen.hl.line.mortablack",
+				maker: "ホームランディック",
+				name: "LINE KITCHEN ペニンシュラ",
+				code: "W2590 H850 カウンタースタイル",
+				color: "モルタブラック（天板・扉同色）",
+				swatch: ["#3a3a36", "#3a3a36"],
+				apply: (s) => {
+					s.int.furniture.counter = mortar("#3a3a36", "#33332f");
+					s.int.furniture.cabinet = mortar("#3a3a36", "#33332f");
+				},
+				estimate: {
+					group: "kitchen",
+					line: "eq.kitchenHl"
+				}
+			},
+			{
+				id: "kitchen.hl.line.darkgrey",
+				maker: "ホームランディック",
+				name: "LINE KITCHEN ペニンシュラ",
+				code: "W2590 H850 カウンタースタイル",
+				color: "ダークグレー × ステンレス バイブレーション天板",
+				swatch: ["#b9bbbd", "#2f3a40"],
+				apply: (s) => {
+					s.int.furniture.counter = stainless();
+					s.int.furniture.cabinet = paint("#2f3a40", .5);
+				},
+				estimate: {
+					group: "kitchen",
+					line: "eq.kitchenHl"
+				}
+			},
+			{
+				id: "kitchen.hl.line.greystone",
+				maker: "ホームランディック",
+				name: "LINE KITCHEN ペニンシュラ",
+				code: "W2590 H850 カウンタースタイル",
+				color: "グレーストーン（天板・扉同色）",
+				swatch: ["#5e6165", "#5e6165"],
+				apply: (s) => {
+					s.int.furniture.counter = mortar("#5e6165", "#55585c");
+					s.int.furniture.cabinet = mortar("#5e6165", "#55585c");
+				},
+				estimate: {
+					group: "kitchen",
+					line: "eq.kitchenHl"
+				}
+			},
+			{
+				id: "kitchen.hl.line.white",
+				maker: "ホームランディック",
+				name: "LINE KITCHEN ペニンシュラ",
+				code: "W2590 H850 カウンタースタイル",
+				color: "ナチュラルホワイト × ステンレス バイブレーション天板",
+				swatch: ["#b9bbbd", "#f1f0ec"],
+				apply: (s) => {
+					s.int.furniture.counter = stainless();
+					s.int.furniture.cabinet = paint("#f1f0ec", .45);
+				},
+				estimate: {
+					group: "kitchen",
+					line: "eq.kitchenHl"
+				}
+			},
+			{
+				id: "kitchen.hl.line.darkbeige",
+				maker: "ホームランディック",
+				name: "LINE KITCHEN ペニンシュラ",
+				code: "W2590 H850 カウンタースタイル",
+				color: "ダークベージュ（天板・扉同色）",
+				swatch: ["#a89f99", "#a89f99"],
+				apply: (s) => {
+					s.int.furniture.counter = paint("#a89f99", .4);
+					s.int.furniture.cabinet = paint("#a89f99", .5);
+				},
+				estimate: {
+					group: "kitchen",
+					line: "eq.kitchenHl"
+				}
+			},
+			{
+				id: "kitchen.hl.line.walnut",
+				maker: "ホームランディック",
+				name: "LINE KITCHEN ペニンシュラ",
+				code: "W2590 H850 カウンタースタイル",
+				color: "ウォールナット（GROUP2）× ステンレス バイブレーション天板",
+				swatch: ["#b9bbbd", "#6e4b36"],
+				apply: (s) => {
+					s.int.furniture.counter = stainless();
+					s.int.furniture.cabinet = {
+						pattern: "wood",
+						color: "#6e4b36",
+						color2: "#5a3c2b",
+						roughness: .5
+					};
+				},
+				estimate: {
+					group: "kitchen",
+					line: "eq.kitchenHl"
+				}
+			},
+			{
+				id: "kitchen.hl.line.ash",
+				maker: "ホームランディック",
+				name: "LINE KITCHEN ペニンシュラ",
+				code: "W2590 H850 カウンタースタイル",
+				color: "アッシュ（GROUP2）× ステンレス バイブレーション天板",
+				swatch: ["#b9bbbd", "#cfb58d"],
+				apply: (s) => {
+					s.int.furniture.counter = stainless();
+					s.int.furniture.cabinet = {
+						pattern: "wood",
+						color: "#cfb58d",
+						color2: "#bca27a",
+						roughness: .5
+					};
+				},
+				estimate: {
+					group: "kitchen",
+					line: "eq.kitchenHl"
+				}
+			},
+			{
+				id: "kitchen.lixil.richelle",
+				maker: "LIXIL",
+				name: "リシェルSI ペニンシュラ I 型",
+				code: "W2585 セラミックトップ",
+				color: "セラミック グレー系 × 扉 木目（濃）",
+				swatch: ["#7d7b78", "#6e5542"],
+				apply: (s) => {
+					s.int.furniture.counter = ceramic("#7d7b78", "#747270");
+					s.int.furniture.cabinet = {
+						pattern: "wood",
+						color: "#6e5542",
+						color2: "#5c4535",
+						roughness: .5
+					};
+				},
+				estimate: {
+					group: "kitchen",
+					line: "eq.kitchenHl"
+				},
+				note: "LINE キッチンと同等の金額として見積に載せます。色名はショールームで"
+			},
+			{
+				id: "kitchen.panasonic.lclass",
+				maker: "パナソニック",
+				name: "L クラス フラット対面",
+				code: "W2600 有機ガラス系ワークトップ",
+				color: "ホワイト × 扉 ライトグレー",
+				swatch: ["#ecebe8", "#c6c5c1"],
+				apply: (s) => {
+					s.int.furniture.counter = {
+						pattern: "paint",
+						color: "#ecebe8",
+						roughness: .22
+					};
+					s.int.furniture.cabinet = paint("#c6c5c1", .45);
+				},
+				estimate: {
+					group: "kitchen",
+					line: "eq.kitchenHl"
+				},
+				note: "LINE キッチンと同等の金額として見積に載せます"
+			},
+			{
+				id: "kitchen.cleanup.centro",
+				maker: "クリナップ",
+				name: "セントロ ペニンシュラ",
+				code: "W2550 ステンレスワークトップ",
+				color: "ステンレス × 扉 チャコール",
+				swatch: ["#b9bbbd", "#3a3b3d"],
+				apply: (s) => {
+					s.int.furniture.counter = {
+						pattern: "paint",
+						color: "#b9bbbd",
+						roughness: .35,
+						metalness: .9
+					};
+					s.int.furniture.cabinet = paint("#3a3b3d", .5);
+				},
+				estimate: {
+					group: "kitchen",
+					line: "eq.kitchenHl"
+				},
+				note: "LINE キッチンと同等の金額として見積に載せます"
+			},
+			{
+				id: "kitchen.graftekt",
+				maker: "グラフテクト",
+				name: "メルクリオ ペニンシュラ",
+				code: "W2600 ラミネート天板",
+				color: "グレー系 × 扉 同色",
+				swatch: ["#9a9893", "#9a9893"],
+				apply: (s) => {
+					s.int.furniture.counter = {
+						pattern: "plaster",
+						color: "#9a9893",
+						color2: "#92908b",
+						roughness: .45,
+						normalStrength: .15
+					};
+					s.int.furniture.cabinet = paint("#9a9893", .5);
+				},
+				estimate: {
+					group: "kitchen",
+					line: "eq.kitchenHl"
+				},
+				note: "LINE キッチンと同等の金額として見積に載せます。色名はショールームで"
+			},
+			{
+				id: "kitchen.custom.oak",
+				maker: "造作（家具工事）",
+				name: "造作キッチン",
+				code: "オーク突板 ＋ ステンレスバイブレーション天板",
+				color: "オーク × ステンレス",
+				swatch: ["#b9bbbd", "#c3a06f"],
+				apply: (s) => {
+					s.int.furniture.counter = {
+						pattern: "paint",
+						color: "#b9bbbd",
+						roughness: .35,
+						metalness: .9
+					};
+					s.int.furniture.cabinet = {
+						pattern: "wood",
+						color: "#c3a06f",
+						color2: "#ae8b5d",
+						roughness: .5
+					};
+				},
+				estimate: {
+					group: "kitchen",
+					line: "eq.kitchenCustom"
+				}
+			},
+			{
+				id: "kitchen.custom.mortex",
+				maker: "造作（家具工事）",
+				name: "造作キッチン",
+				code: "モールテックス仕上げ ＋ ステンレス天板",
+				color: "モールテックス グレー",
+				swatch: ["#b9bbbd", "#a3a19b"],
+				apply: (s) => {
+					s.int.furniture.counter = stainless();
+					s.int.furniture.cabinet = mortex("#a3a19b", "#9b9993");
+				},
+				estimate: {
+					group: "kitchen",
+					line: "eq.kitchenCustom"
+				}
+			}
+		]
+	},
+	{
+		id: "cupboard",
+		label: "カップボード（背面収納）",
+		part: "内部",
+		products: [
+			{
+				id: "cup.counter.shelf",
+				maker: "ホームランディック",
+				name: "LINE KITCHEN カップボード カウンタータイプ ＋ 飾り棚",
+				code: "W2440〜2740 D450 H850 ＋ 壁の棚板 2 枚（吊戸・トールなし）",
+				color: "キッチン扉と同色",
+				swatch: ["#b3a995"],
+				apply: (s) => {
+					s.int.furniture.cabinet = { ...s.int.furniture.cabinet };
+					s.int.vocab = {
+						...s.int.vocab ?? {},
+						cupboard: "counter"
+					};
+				},
+				note: "最初のご提案のパースは、背面を腰の高さのカウンターと棚板だけにして、壁を見せます。吊戸・トールが要るときは、下のミックスタイプに"
+			},
+			{
+				id: "cup.line.same",
+				maker: "ホームランディック",
+				name: "LINE KITCHEN カップボード ミックスタイプ",
+				code: "W2440〜2740 D450 H850 ＋ 吊戸 ＋ トール",
+				color: "キッチン扉と同色",
+				swatch: ["#b3a995"],
+				apply: (s) => {
+					s.int.furniture.cabinet = { ...s.int.furniture.cabinet };
+					s.int.vocab = {
+						...s.int.vocab ?? {},
+						cupboard: "mix"
+					};
+				},
+				note: "扉はキッチンと同じ面材。取っ手なし"
+			},
+			{
+				id: "cup.custom.oak",
+				maker: "造作（家具工事）",
+				name: "造作カップボード",
+				code: "オーク突板 ＋ 石目カウンター",
+				color: "オーク",
+				swatch: ["#c3a06f"],
+				apply: (s) => {
+					s.int.furniture.cabinet = {
+						pattern: "wood",
+						color: "#c3a06f",
+						color2: "#ae8b5d",
+						roughness: .5
+					};
+					s.int.vocab = {
+						...s.int.vocab ?? {},
+						cupboard: "mix"
+					};
+				}
+			},
+			{
+				id: "cup.custom.white",
+				maker: "造作（家具工事）",
+				name: "造作カップボード",
+				code: "メラミン ホワイト ＋ 石目カウンター",
+				color: "ホワイト",
+				swatch: ["#ecebe8"],
+				apply: (s) => {
+					s.int.furniture.cabinet = paint("#ecebe8", .5);
+					s.int.vocab = {
+						...s.int.vocab ?? {},
+						cupboard: "mix"
+					};
+				}
+			},
+			{
+				id: "cup.lixil.richelle",
+				maker: "LIXIL",
+				name: "リシェルSI カップボード",
+				code: "W2700 トール＋カウンター",
+				color: "キッチン同色",
+				swatch: ["#6e5542"],
+				apply: (s) => {
+					s.int.furniture.cabinet = { ...s.int.furniture.cabinet };
+					s.int.vocab = {
+						...s.int.vocab ?? {},
+						cupboard: "mix"
+					};
+				}
+			}
+		]
+	},
+	{
+		id: "pendant",
+		label: "ダイニングの照明",
+		part: "内部",
+		defaultFor: (d) => `pend.${interiorById(d.interiorId).vocab?.pendant ?? "none"}`,
+		products: [
+			{
+				id: "pend.none",
+				maker: "—",
+				name: "ペンダントなし（ダウンライトだけ）",
+				code: "照明計画で決めるまで、パースには描きません",
+				color: "—",
+				swatch: ["#dcdad5"],
+				apply: (s) => {
+					s.int.vocab = {
+						...s.int.vocab ?? {},
+						pendant: "none"
+					};
+				},
+				note: "最初のご提案のパースは、食卓の上に器具を下げずに、窓の外と部屋の奥行きを見せます"
+			},
+			{
+				id: "pend.paper",
+				maker: "—",
+				name: "和紙の球のペンダント（大・1 灯）",
+				code: "照明計画の器具 ※品番は品番メモに",
+				color: "白（和紙・布）",
+				swatch: ["#f1ece3"],
+				apply: (s) => {
+					s.int.vocab = {
+						...s.int.vocab ?? {},
+						pendant: "paper"
+					};
+				},
+				note: "白い内装の明るい LDK に、大きな球を 1 灯だけ下げます"
+			},
+			{
+				id: "pend.ph5",
+				maker: "Louis Poulsen",
+				name: "PH 5",
+				code: "ペンダント",
+				color: "ホワイト",
+				swatch: ["#f2f0ea"],
+				apply: (s) => {
+					s.int.vocab = {
+						...s.int.vocab ?? {},
+						pendant: "ph5"
+					};
+				},
+				note: "施主支給・照明計画の器具で。白い多層シェードで手元に柔らかい光"
+			},
+			{
+				id: "pend.dome",
+				maker: "—",
+				name: "ドーム型ペンダント（大）",
+				code: "照明計画の器具 ※品番は品番メモに",
+				color: "ブラック",
+				swatch: ["#2a2a2a"],
+				apply: (s) => {
+					s.int.vocab = {
+						...s.int.vocab ?? {},
+						pendant: "dome"
+					};
+				}
+			},
+			{
+				id: "pend.globes",
+				maker: "—",
+				name: "ガラスの小さな球 2〜3 灯",
+				code: "照明計画の器具 ※品番は品番メモに",
+				color: "乳白ガラス",
+				swatch: ["#efece4"],
+				apply: (s) => {
+					s.int.vocab = {
+						...s.int.vocab ?? {},
+						pendant: "globes"
+					};
+				}
+			}
+		]
+	},
+	{
+		id: "light",
+		label: "照明の色（色温度）",
+		part: "内部",
+		products: [
+			{
+				id: "light.3000",
+				maker: "DAIKO／パナソニック",
+				name: "ダウンライト・間接照明 一式",
+				code: "電球色 3000K",
+				color: "3000K",
+				swatch: ["#ffd9a8"],
+				apply: (s) => {
+					s.int.lightKelvin = 3e3;
+				}
+			},
+			{
+				id: "light.2700",
+				maker: "DAIKO／パナソニック",
+				name: "ダウンライト・間接照明 一式",
+				code: "電球色 2700K",
+				color: "2700K",
+				swatch: ["#ffc98a"],
+				apply: (s) => {
+					s.int.lightKelvin = 2700;
+				}
+			},
+			{
+				id: "light.3500",
+				maker: "DAIKO／パナソニック",
+				name: "ダウンライト・間接照明 一式",
+				code: "温白色 3500K",
+				color: "3500K",
+				swatch: ["#ffe7c4"],
+				apply: (s) => {
+					s.int.lightKelvin = 3500;
+				}
+			}
+		]
+	},
+	{
+		id: "wetFloor",
+		label: "水まわり・トイレの床",
+		part: "内部",
+		products: [
+			{
+				id: "wet.sangetsu.is2033",
+				maker: "サンゲツ",
+				name: "フロアタイル モルテストーン",
+				code: "IS-2033-A 609.6×609.6 t2.5",
+				swatch: ["#b9b5ad"],
+				apply: (s) => {
+					s.int.wetFloor = tile("#b9b5ad", .6096, .6096, "#b2aea6", .5);
+				},
+				used: "FC・脱衣室・トイレの定番"
+			},
+			{
+				id: "wet.sangetsu.is2032",
+				maker: "サンゲツ",
+				name: "フロアタイル モルテストーン",
+				code: "IS-2032 304.8×609.6 t2.5（馬目地）",
+				swatch: ["#a9a59d"],
+				apply: (s) => {
+					s.int.wetFloor = tile("#a9a59d", .3048, .6096, "#a29e96", .5);
+				},
+				used: "トイレ（馬目地）・ランドリー（デザイン貼り）"
+			},
+			{
+				id: "wet.sangetsu.is2071",
+				maker: "サンゲツ",
+				name: "フロアタイル ワイドモルタル",
+				code: "IS-2071 t2.5",
+				swatch: ["#a7a49e"],
+				apply: (s) => {
+					s.int.wetFloor = tile("#a7a49e", .914, .914, "#a09d97", .52);
+				},
+				used: "脱衣ランドリー・トイレ"
+			},
+			{
+				id: "wet.denver",
+				maker: "名古屋モザイク工業",
+				name: "デンバーストン（磁器質タイル）",
+				code: "PST-X3640 600角 t10",
+				swatch: ["#8c8a85"],
+				apply: (s) => {
+					s.int.wetFloor = tile("#8c8a85", .6, .6, "#85837e", .45);
+				},
+				note: "LDK と同じタイルで続けると広く見えます"
+			},
+			{
+				id: "wet.sangetsu.cf",
+				maker: "サンゲツ",
+				name: "クッションフロア（石目）",
+				code: "H-FLOOR ※品番は品番メモに",
+				color: "ホワイトマーブル",
+				swatch: ["#dcd9d3"],
+				apply: (s) => {
+					s.int.wetFloor = {
+						pattern: "marble",
+						color: "#dcd9d3",
+						color2: "#cfccc6",
+						roughness: .35,
+						size: .6,
+						size2: .6
+					};
+				}
+			}
+		]
+	},
+	{
+		id: "washWall",
+		label: "洗面の壁",
+		part: "内部",
+		products: [
+			{
+				id: "ww.cloth",
+				maker: "サンゲツ",
+				name: "ビニールクロス（ベースと同じ）",
+				code: "",
+				color: "ホワイト",
+				swatch: ["#efede8"]
+			},
+			{
+				id: "ww.danto.mov",
+				maker: "ダントータイル",
+				name: "磁器質タイル",
+				code: "MOV-102 300×600",
+				swatch: ["#c9c5bd"],
+				used: "洗面・脱衣ランドリーの壁（タイル張り）",
+				note: "色はサンプルで確認"
+			},
+			{
+				id: "ww.mirror",
+				maker: "—",
+				name: "一面鏡（接着張り）＋ 上下の間接照明",
+				code: "ブラックミラーも可",
+				swatch: ["#9aa3a8"],
+				used: "洗面ホール（ブラックミラー張り）"
+			}
+		]
+	},
+	{
+		id: "vanity",
+		label: "洗面台",
+		part: "内部",
+		products: [
+			{
+				id: "vanity.custom1200",
+				maker: "造作",
+				name: "造作洗面 W1200",
+				code: "メラミンカウンター ＋ 実験用シンク",
+				color: "ホワイト",
+				swatch: ["#e6e4df"],
+				estimate: {
+					group: "vanity",
+					line: "cu.vanity1200"
+				}
+			},
+			{
+				id: "vanity.custom750",
+				maker: "造作",
+				name: "造作洗面 W750",
+				code: "メラミンカウンター ＋ 実験用シンク",
+				color: "ホワイト",
+				swatch: ["#e6e4df"],
+				estimate: {
+					group: "vanity",
+					line: "cu.vanity750"
+				}
+			},
+			{
+				id: "vanity.aica",
+				maker: "アイカ工業",
+				name: "スマートサニタリー（スタイリッシュカウンター）",
+				code: "オンボウルタイプ メラミン",
+				swatch: ["#e9e7e2"],
+				estimate: {
+					group: "vanity",
+					line: "cu.vanity1200"
+				},
+				used: "1 階洗面",
+				note: "見積は造作洗面 W1200 の行で仮置き"
+			}
+		]
+	},
+	{
+		id: "bath",
+		label: "浴室",
+		part: "内部",
+		products: [{
+			id: "bath.toto.sazana1616",
+			maker: "TOTO",
+			name: "サザナ 1616",
+			code: "HT シリーズ S タイプ",
+			color: "ほっカラリ床 × アクセントパネル",
+			swatch: ["#e9e7e2", "#8e8c88"],
+			estimate: {
+				group: "bath",
+				line: "eq.bath1616"
+			},
+			note: "壁パネルの色はショールームで"
+		}, {
+			id: "bath.toto.sazana1620",
+			maker: "TOTO",
+			name: "サザナ 1620",
+			code: "HT シリーズ S タイプ",
+			color: "ほっカラリ床 × アクセントパネル",
+			swatch: ["#e9e7e2", "#8e8c88"],
+			estimate: {
+				group: "bath",
+				line: "eq.bath1620"
+			},
+			note: "壁パネルの色はショールームで"
+		}]
+	},
+	{
+		id: "toilet",
+		label: "トイレ",
+		part: "設備",
+		equipment: true,
+		products: [{
+			id: "toilet.toto",
+			maker: "TOTO",
+			name: "1 階 NJ1 ／ 2 階 ZJ1",
+			code: "NJ1・ZJ1（ZJ2 も可）",
+			color: "ホワイト",
+			swatch: ["#f4f3f0"]
+		}]
+	},
+	{
+		id: "water",
+		label: "給湯",
+		part: "設備",
+		equipment: true,
+		products: [
+			{
+				id: "water.ecocute360",
+				maker: "三菱電機",
+				name: "エコキュート 360L",
+				code: "SRT-S376",
+				swatch: ["#dcdcdc"],
+				estimate: {
+					group: "water",
+					line: "eq.ecocute360"
+				}
+			},
+			{
+				id: "water.ecocute460",
+				maker: "三菱電機",
+				name: "エコキュート 460L",
+				code: "SRT-S466",
+				swatch: ["#dcdcdc"],
+				estimate: {
+					group: "water",
+					line: "eq.ecocute460"
+				}
+			},
+			{
+				id: "water.ecoone",
+				maker: "リンナイ",
+				name: "エコワン 70L",
+				code: "ECO ONE ハイブリッド",
+				swatch: ["#dcdcdc"],
+				estimate: {
+					group: "water",
+					line: "eq.ecoone"
+				},
+				note: "ガス配管の行が入ります"
+			},
+			{
+				id: "water.ecojozu",
+				maker: "リンナイ",
+				name: "エコジョーズ",
+				code: "RUF-E",
+				swatch: ["#dcdcdc"],
+				estimate: {
+					group: "water",
+					line: "eq.ecojozu"
+				}
+			}
+		]
+	},
+	{
+		id: "vent",
+		label: "換気",
+		part: "設備",
+		equipment: true,
+		products: [
+			{
+				id: "vent.lufro",
+				maker: "日本住環境",
+				name: "ルフロ 400（ダクト式第三種）",
+				code: "LUFRO 400",
+				swatch: ["#dcdcdc"],
+				estimate: {
+					group: "vent",
+					line: "eq.vent3lufro"
+				}
+			},
+			{
+				id: "vent.wall",
+				maker: "パナソニック",
+				name: "壁式 第三種換気",
+				code: "パイプファン",
+				swatch: ["#dcdcdc"],
+				estimate: {
+					group: "vent",
+					line: "eq.vent3wall"
+				}
+			},
+			{
+				id: "vent.lossnay",
+				maker: "三菱電機",
+				name: "ロスナイ（ダクト式第一種）",
+				code: "VL-",
+				swatch: ["#dcdcdc"],
+				estimate: {
+					group: "vent",
+					line: "eq.vent1lossnay"
+				}
+			},
+			{
+				id: "vent.sumika",
+				maker: "マーベックス",
+				name: "澄家（第一種 全熱交換）",
+				code: "sumika",
+				swatch: ["#dcdcdc"],
+				estimate: {
+					group: "vent",
+					line: "eq.vent1sumika"
+				}
+			}
+		]
+	},
+	{
+		id: "ac",
+		label: "空調",
+		part: "設備",
+		equipment: true,
+		products: [{
+			id: "ac.floor",
+			maker: "ダイキン／三菱",
+			name: "床下エアコン",
+			code: "壁掛け 1 台を床下へ",
+			swatch: ["#dcdcdc"],
+			estimate: {
+				group: "ac",
+				line: "eq.acFloor"
+			}
+		}, {
+			id: "ac.daikin",
+			maker: "ダイキン",
+			name: "アメニティエアコン（ビルトイン）",
+			code: "ハウジングエアコン",
+			swatch: ["#dcdcdc"],
+			estimate: {
+				group: "ac",
+				line: "eq.acDaikin"
+			}
+		}]
+	},
+	{
+		id: "pv",
+		label: "太陽光",
+		part: "設備",
+		equipment: true,
+		products: [{
+			id: "pv.qcells",
+			maker: "Q セルズ",
+			name: "太陽光 4.3kW",
+			code: "Q.TRON パワコン込",
+			swatch: ["#1c2a3a"],
+			estimate: {
+				group: "pv",
+				line: "eq.pv43"
+			}
+		}, {
+			id: "pv.none",
+			maker: "—",
+			name: "太陽光なし",
+			code: "",
+			swatch: ["#dddbd5"],
+			estimate: {
+				group: "pv",
+				line: "eq.pvNone"
+			}
+		}]
+	}
+];
+//#endregion
+//#region src/coordinate/wallPaint.ts
+/** 外壁の塗り分けに使う仕上げ（商品 id か #rrggbb）の、色・名前・見積の行 */
+var products = (cat) => FINISH_CATEGORIES.find((c) => c.id === cat)?.products ?? [];
+/** 塗り分けに選べる商品（外壁と、アクセント外壁の「なし」以外） */
+var paintProducts = () => [...products("extWall"), ...products("accent").filter((p) => p.id !== "acc.none")];
+var paintProduct = (finish) => paintProducts().find((p) => p.id === finish);
+/** 見積の数え方: 塗り壁・鋼板はその行、SOLIDO と杉板は SOLIDO の行（今のアクセント外壁と同じ仮置き）、色だけの指定は家の外壁と同じ行 */
+var paintLine = (finish) => finish.startsWith("acc.") ? "solido" : paintProduct(finish)?.estimate?.line ?? null;
+//#endregion
+//#region src/core/circulation.ts
+/**
+* 暮らしの動線: 部屋どうしのつながり（戸・開口の位置）から、毎日の動き（朝・帰宅・洗濯・買い物）の経路と長さを出す。
+*
+* 見る人（お客様）: 平面図の上の矢印と「約 6 m・9 歩」で、要望（寝室とトイレは近く・回遊）が体で分かる。
+* 使う人（設計士）: 動線の長さを数字で言える。ご要望との照合の「近さ」の根拠にもなる。
+*
+* 経路は部屋のつながりの最短（部屋の中心 → 戸 → 次の部屋の中心）。階をまたぐ動きは階段の部屋を経由する。
+*/
+init_geometry();
+var centroid$1 = (poly) => {
+	let a = 0;
+	let cx = 0;
+	let cy = 0;
+	for (let i = 0; i < poly.length; i++) {
+		const p = poly[i];
+		const q = poly[(i + 1) % poly.length];
+		const w = p.x * q.y - q.x * p.y;
+		a += w;
+		cx += (p.x + q.x) * w;
+		cy += (p.y + q.y) * w;
+	}
+	if (Math.abs(a) < 1) return {
+		x: poly.reduce((s, p) => s + p.x, 0) / poly.length,
+		y: poly.reduce((s, p) => s + p.y, 0) / poly.length
+	};
+	return {
+		x: cx / (3 * a),
+		y: cy / (3 * a)
+	};
+};
+var dist$10 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+var roomAt$5 = (f, p) => f.rooms.find((r) => pointInPolygon(p, r.polygon)) ?? null;
+/** 途中の高さの床に着く階段（中心が hit の中）から、床を渡って上の階に着いた先の部屋。途中の床につながらない階段は undefined */
+function midArrival(lo, hi, hit) {
+	const into = lo.stairs.find((s) => s.goesUp && isMidStair(s) && s.toMid != null && hit({
+		x: (s.minX + s.maxX) / 2,
+		y: (s.minY + s.maxY) / 2
+	}));
+	const out = into && lo.stairs.find((s) => s.goesUp && s.fromMid === into.toMid);
+	if (!out) return void 0;
+	const F = stairFrame(out);
+	return roomAt$5(hi, {
+		x: F.o.x + F.u.x * (F.Ls + 300) + F.r.x * F.Lt / 2,
+		y: F.o.y + F.u.y * (F.Ls + 300) + F.r.y * F.Lt / 2
+	}) ?? void 0;
+}
+/** 部屋のつながり（同じ階は戸・開口で、階は階段の区画どうしで） */
+function roomGraph(model) {
+	const nodes = /* @__PURE__ */ new Map();
+	const edges = /* @__PURE__ */ new Map();
+	const add = (a, b, at, cost, stairs = false) => {
+		(edges.get(a) ?? edges.set(a, []).get(a)).push({
+			to: b,
+			at,
+			cost,
+			stairs
+		});
+		(edges.get(b) ?? edges.set(b, []).get(b)).push({
+			to: a,
+			at,
+			cost,
+			stairs
+		});
+	};
+	for (const f of model.floors) {
+		for (const r of f.rooms) if (r.type !== "void") nodes.set(`${f.level}:${r.id}`, {
+			key: `${f.level}:${r.id}`,
+			room: r,
+			floor: f,
+			c: centroid$1(r.polygon)
+		});
+		for (const o of f.openings) {
+			if (o.kind === "window") continue;
+			const w = f.walls.find((q) => q.id === o.wallId);
+			if (!w) continue;
+			const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+			const ux = (w.b.x - w.a.x) / L;
+			const uy = (w.b.y - w.a.y) / L;
+			const off = w.thickness / 2 + 250;
+			/** 開口の、壁に沿った位置 t の両側の部屋 */
+			const pairAt = (t) => {
+				const at = {
+					x: w.a.x + ux * t,
+					y: w.a.y + uy * t
+				};
+				const ra = roomAt$5(f, {
+					x: at.x - uy * off,
+					y: at.y + ux * off
+				});
+				const rb = roomAt$5(f, {
+					x: at.x + uy * off,
+					y: at.y - ux * off
+				});
+				if (!ra || !rb || ra === rb) return null;
+				const ka = `${f.level}:${ra.id}`;
+				const kb = `${f.level}:${rb.id}`;
+				if (!nodes.has(ka) || !nodes.has(kb)) return null;
+				return {
+					ka,
+					kb,
+					at,
+					key: ka < kb ? `${ka}|${kb}` : `${kb}|${ka}`
+				};
+			};
+			const link = (p) => add(p.ka, p.kb, p.at, dist$10(nodes.get(p.ka).c, p.at) + dist$10(p.at, nodes.get(p.kb).c));
+			const mid = pairAt((o.t0 + o.t1) / 2);
+			if (mid) link(mid);
+			if (o.kind === "open" && o.t1 - o.t0 >= 1200 && !globalThis.__NO_WIDE_OPEN_LINKS) {
+				const done = new Set(mid ? [mid.key] : []);
+				let run = null;
+				const flush = () => {
+					if (run && run.t1 - run.t0 >= 500 && !done.has(run.key)) {
+						const p = pairAt((run.t0 + run.t1) / 2);
+						if (p && p.key === run.key) {
+							link(p);
+							done.add(run.key);
+						}
+					}
+					run = null;
+				};
+				for (let t = o.t0 + 50; t <= o.t1 - 50 + 1e-6; t += 100) {
+					const p = pairAt(t);
+					if (run && p && p.key === run.key) run.t1 = t;
+					else {
+						flush();
+						if (p) run = {
+							key: p.key,
+							t0: t,
+							t1: t
+						};
+					}
+				}
+				flush();
+			}
+		}
+		for (const a of f.rooms) for (const b of f.rooms) {
+			if (a.id >= b.id || a.type === "void" || b.type === "void") continue;
+			const ka = `${f.level}:${a.id}`;
+			const kb = `${f.level}:${b.id}`;
+			if (edges.get(ka)?.some((e) => e.to === kb)) continue;
+			const pass = openStretch(sharedEdges$1(a.polygon, b.polygon), f.walls);
+			if (!pass) continue;
+			add(ka, kb, pass, dist$10(nodes.get(ka).c, pass) + dist$10(pass, nodes.get(kb).c));
+		}
+	}
+	for (let i = 0; i + 1 < model.floors.length; i++) {
+		const lo = model.floors[i];
+		const hi = model.floors[i + 1];
+		const stairsLo = lo.rooms.filter((r) => r.type === "stairs");
+		const stairsHi = hi.rooms.filter((r) => r.type === "stairs" || r.type === "hall");
+		for (const s of stairsLo) {
+			const c = centroid$1(s.polygon);
+			const up = midArrival(lo, hi, (p) => pointInPolygon(p, s.polygon)) ?? stairsHi.filter((r) => pointInPolygon(c, r.polygon) || dist$10(centroid$1(r.polygon), c) < 2500).sort((p, q) => dist$10(centroid$1(p.polygon), c) - dist$10(centroid$1(q.polygon), c))[0];
+			if (!up) continue;
+			add(`${lo.level}:${s.id}`, `${hi.level}:${up.id}`, c, 4e3, true);
+		}
+		for (const st of lo.stairs) {
+			if (isMidStair(st) && st.fromMid != null) continue;
+			const c = {
+				x: (st.minX + st.maxX) / 2,
+				y: (st.minY + st.maxY) / 2
+			};
+			if (stairsLo.some((r) => pointInPolygon(c, r.polygon))) continue;
+			if (stairsLo.length && st.goesUp === false) continue;
+			const landing = (f) => {
+				const r = roomAt$5(f, c);
+				if (r && r.type !== "void") return r;
+				return f.rooms.filter((q) => q.type === "stairs" || q.type === "hall").sort((p, q) => dist$10(centroid$1(p.polygon), c) - dist$10(centroid$1(q.polygon), c))[0];
+			};
+			const a = landing(lo);
+			const b = midArrival(lo, hi, (p) => p.x === c.x && p.y === c.y) ?? landing(hi);
+			if (!a || !b) continue;
+			const ka = `${lo.level}:${a.id}`;
+			const kb = `${hi.level}:${b.id}`;
+			if (edges.get(ka)?.some((e) => e.to === kb && e.stairs)) continue;
+			add(ka, kb, c, 4e3, true);
+		}
+	}
+	return {
+		nodes,
+		edges
+	};
+}
+/**
+* 2 つの部屋が共有する辺（同一直線上で重なる区間）を全部。300 mm 未満は除く。
+* 細い線（階段の手すり・框の線）で区切られた区画どうしは、輪郭がその線の幅だけ重なり、向かい合う辺が平行に最大 12cm ほどずれる
+* （事例04 1 階: 階段の昇り口と玄関ホール）。140mm までのずれは同じ辺として扱い、区間は 2 本の辺の真ん中の線で返す（gap = ずれ）
+*/
+function sharedEdges$1(a, b) {
+	const out = [];
+	const noGap = !!globalThis.__NO_GAP_EDGES;
+	for (let i = 0; i < a.length; i++) {
+		const p = a[i];
+		const q = a[(i + 1) % a.length];
+		for (let j = 0; j < b.length; j++) {
+			const r = b[j];
+			const s = b[(j + 1) % b.length];
+			const L = dist$10(p, q);
+			if (L < 1) continue;
+			const ux = (q.x - p.x) / L;
+			const uy = (q.y - p.y) / L;
+			const off = (v) => (v.x - p.x) * -uy + (v.y - p.y) * ux;
+			const or = off(r);
+			const os = off(s);
+			if (!(Math.abs(or) <= 60 && Math.abs(os) <= 60) && (noGap || Math.abs(or) > 140 || Math.abs(os) > 140 || Math.abs(or - os) > 60)) continue;
+			const t0 = Math.max(0, Math.min((r.x - p.x) * ux + (r.y - p.y) * uy, (s.x - p.x) * ux + (s.y - p.y) * uy));
+			const t1 = Math.min(L, Math.max((r.x - p.x) * ux + (r.y - p.y) * uy, (s.x - p.x) * ux + (s.y - p.y) * uy));
+			if (t1 - t0 < 300) continue;
+			const gap = (or + os) / 2;
+			const h = Math.abs(gap) > 60 ? gap / 2 : 0;
+			out.push({
+				a: {
+					x: p.x + ux * t0 - uy * h,
+					y: p.y + uy * t0 + ux * h
+				},
+				b: {
+					x: p.x + ux * t1 - uy * h,
+					y: p.y + uy * t1 + ux * h
+				},
+				len: t1 - t0,
+				gap: Math.abs(gap) > 60 ? Math.abs(gap) : 0
+			});
+		}
+	}
+	return out.sort((x, y) => y.len - x.len);
+}
+/** 共有辺のうち、壁の無い区間が 455 以上続く所の中点（通れる所）。無ければ null。ずれた辺（gap）は、2 本の辺の間のどこかに壁があれば壁あり */
+function openStretch(edges, walls) {
+	for (const e of edges) {
+		const n = Math.max(1, Math.round(e.len / 150));
+		const at = (t) => ({
+			x: e.a.x + (e.b.x - e.a.x) * t,
+			y: e.a.y + (e.b.y - e.a.y) * t
+		});
+		const near = 100 + (e.gap ?? 0) / 2;
+		let run = 0;
+		for (let i = 0; i < n; i++) {
+			const p = at((i + .5) / n);
+			if (walls.some((w) => distToSeg$2(p, w.a, w.b) < near)) {
+				run = 0;
+				continue;
+			}
+			run++;
+			if (run * e.len / n >= 455) return at((i + 1 - run / 2) / n);
+		}
+	}
+	return null;
+}
+function distToSeg$2(p, a, b) {
+	const dx = b.x - a.x;
+	const dy = b.y - a.y;
+	const L2 = dx * dx + dy * dy || 1;
+	const u = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2));
+	return Math.hypot(p.x - a.x - dx * u, p.y - a.y - dy * u);
+}
+//#endregion
+//#region src/parser/livingCheck.ts
+/**
+* 住まいの成立チェック: 読み取った間取りが「人が住む家」として成り立っているかを、動線・戸・窓・階段の常識で確かめる。
+* 木造の常識チェック（woodCheck）が構造と寸法の違和感を見るのに対して、こちらは「使えるか」を見る:
+*  - 玄関から戸・開口・階段をたどって行けない部屋
+*  - 戸の向き先: 個室・トイレ・浴室・階段の戸が外に直接開く（掃き出し窓・勝手口の読み違い）、浴室が脱衣室以外に開く、
+*    トイレが居室・食事の場に直接開く、個室どうしが戸でつながる
+*  - 階段の昇り口・降り口が外・壁・収納に向いている（矢印の読み違いで向きが逆）
+*  - 部屋と部屋の間の壁にある窓（室内窓か、戸の読み違い）
+*  - 居室の採光（窓の面積が床面積の 1/7 未満）
+* WoodIssue で返し、木造チェックと同じ一覧に出る（id は live- で始まる。読み取りの点数には入れない）。
+* 御社の図面（コーパス）と方眼で直した正解データで誤検出を見ながらルールを増やす（docs/HOUSE_SENSE.md）
+*/
+init_geometry();
+var len$12 = (w) => Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+var rectOf$1 = (poly) => ({
+	minX: Math.min(...poly.map((p) => p.x)),
+	minY: Math.min(...poly.map((p) => p.y)),
+	maxX: Math.max(...poly.map((p) => p.x)),
+	maxY: Math.max(...poly.map((p) => p.y))
+});
+var roomAt$4 = (f, p) => f.rooms.find((r) => pointInPolygon(p, r.polygon)) ?? null;
+/** 外・吹抜（部屋の間の窓・採光の判定で「外」とみなす） */
+var OUTSIDE$2 = [...OUTDOOR_TYPES, "void"];
+/** 個室（戸で閉じる部屋） */
+var PRIVATE = [
+	"bedroom",
+	"kids",
+	"study",
+	"japanese"
+];
+/** 居室・食事の場（トイレの戸が直接開くのは避ける） */
+var LIVING$1 = [
+	"ldk",
+	"living",
+	"dining",
+	"kitchen",
+	"bedroom",
+	"kids",
+	"japanese",
+	"study"
+];
+/** 採光（1/7）を見る居室 */
+var DAYLIGHT = [
+	"ldk",
+	"living",
+	"dining",
+	"bedroom",
+	"kids",
+	"japanese",
+	"study"
+];
+/** 玄関から行けなくても問題にしない区画 */
+var SKIP_REACH = [
+	"void",
+	"other",
+	...OUTDOOR_TYPES
+];
+var SIDE_LABEL = {
+	n: "図面の上",
+	s: "図面の下",
+	e: "図面の右",
+	w: "図面の左"
+};
+/** 建物の外形（外壁芯）の中か。外形が読めていない図面は「中」とみなす（外と断定しない） */
+var insideOutline$2 = (f, p) => !f.outline.length || f.outline.some((loop) => pointInPolygon(p, loop));
+/**
+* 戸・窓の位置（壁の上の線分）と、壁の法線の両側 250 mm 先にある部屋。
+* 外なら null、建物の中なのに部屋が読めていない所（読み取りの抜け）は undefined（外と断定しない）
+*/
+function openingSides(f, w, o) {
+	const L = len$12(w) || 1;
+	const ux = (w.b.x - w.a.x) / L;
+	const uy = (w.b.y - w.a.y) / L;
+	const P = (t) => ({
+		x: w.a.x + ux * t,
+		y: w.a.y + uy * t
+	});
+	const c = P((o.t0 + o.t1) / 2);
+	const off = w.thickness / 2 + 250;
+	const side = (p) => roomAt$4(f, p) ?? (insideOutline$2(f, p) ? void 0 : null);
+	return {
+		a: side({
+			x: c.x - uy * off,
+			y: c.y + ux * off
+		}),
+		b: side({
+			x: c.x + uy * off,
+			y: c.y - ux * off
+		}),
+		line: {
+			a: P(o.t0),
+			b: P(o.t1)
+		}
+	};
+}
+/** (1) 玄関から戸・開口・階段をたどって行けない部屋 */
+function reachIssues(model) {
+	const out = [];
+	const floors = model.floors.slice().sort((a, b) => a.level - b.level);
+	if (!floors.length) return out;
+	const base = floors[0];
+	const g = roomGraph(model);
+	const starts = /* @__PURE__ */ new Set();
+	for (const r of base.rooms) if (r.type === "entrance") starts.add(`${base.level}:${r.id}`);
+	const entranceRooms = [...starts];
+	/** 外に面した戸・開口（玄関ドア・勝手口・テラス戸）の内側の部屋 */
+	const exteriorDoorRooms = (onlyEntrance) => {
+		const keys = [];
+		for (const o of base.openings) {
+			if (o.kind === "window" || onlyEntrance && o.kind !== "entrance") continue;
+			const w = base.walls.find((x) => x.id === o.wallId);
+			if (!w) continue;
+			const s = openingSides(base, w, o);
+			if (o.kind !== "entrance" && s.a === null === (s.b === null)) continue;
+			for (const r of [s.a, s.b]) if (r && r.type !== "void") keys.push(`${base.level}:${r.id}`);
+		}
+		return keys;
+	};
+	for (const k of exteriorDoorRooms(true)) starts.add(k);
+	if (entranceRooms.length && entranceRooms.every((k) => !g.edges.get(k)?.length)) {
+		const rooms = entranceRooms.map((k) => g.nodes.get(k).room);
+		out.push({
+			id: `live-reach-entrance`,
+			level: base.level,
+			severity: "warn",
+			title: `${base.level}階 玄関: ホールへの出入口が読めていません`,
+			detail: "玄関とホールの間が壁で閉じて読まれています（上がり框の線が壁になった、戸・開口が読めなかった）。方眼でその壁を消すか、開口を置いてください",
+			marks: [{
+				level: base.level,
+				rects: rooms.map((r) => rectOf$1(r.polygon)),
+				label: "玄関がつながらない"
+			}]
+		});
+		for (const k of exteriorDoorRooms(false)) starts.add(k);
+	}
+	if (!starts.size) return out;
+	const seen = new Set(starts);
+	const queue = [...starts];
+	while (queue.length) {
+		const k = queue.shift();
+		for (const e of g.edges.get(k) ?? []) {
+			if (seen.has(e.to)) continue;
+			seen.add(e.to);
+			queue.push(e.to);
+		}
+	}
+	for (const f of floors) {
+		const rooms = f.rooms.filter((r) => !SKIP_REACH.includes(r.type) && r.area >= 1.2);
+		const miss = rooms.filter((r) => !seen.has(`${f.level}:${r.id}`) && (g.edges.get(`${f.level}:${r.id}`)?.length ?? 0) > 0);
+		if (!miss.length) continue;
+		const marks = [{
+			level: f.level,
+			rects: miss.map((r) => rectOf$1(r.polygon)),
+			label: "玄関から行けない"
+		}];
+		const reachable = rooms.filter((r) => seen.has(`${f.level}:${r.id}`));
+		if (f !== base && !reachable.length) {
+			out.push({
+				id: `live-reach-${f.level}`,
+				level: f.level,
+				severity: "warn",
+				title: `${f.level}階へ階段でつながっていません`,
+				detail: `${f.level}階のどの部屋にも、玄関から戸と階段をたどって行けません。下の階の階段の真上の区画（階段・ホール）が ${f.level}階で読めていないか、階段ホールが壁で閉じて読まれています。方眼の「階段」か「上下階」で確認してください`,
+				marks
+			});
+			continue;
+		}
+		const names = miss.slice(0, 4).map((r) => r.name).join("・");
+		out.push({
+			id: `live-reach-${f.level}`,
+			level: f.level,
+			severity: "warn",
+			title: `${f.level}階 ${names}${miss.length > 4 ? ` ほか ${miss.length - 4} 室` : ""}: 玄関から戸をたどって行けません`,
+			detail: "戸が別の部屋にしか開いていないか、ホール・廊下との壁の戸が読めていません。方眼でその壁に戸を置くと直ります。読み取りが正しくて本当に行けない間取りなら、設計の見直しです",
+			marks
+		});
+	}
+	return out;
+}
+/** (2) 戸の向き先 */
+function doorIssues(model) {
+	const out = [];
+	for (const f of model.floors) for (const o of f.openings) {
+		if (o.kind !== "door" && o.kind !== "sliding") continue;
+		const w = f.walls.find((x) => x.id === o.wallId);
+		if (!w) continue;
+		const { a, b, line } = openingSides(f, w, o);
+		const mark = (label) => [{
+			level: f.level,
+			lines: [line],
+			label
+		}];
+		if (!a !== !b) {
+			const r = a ?? b;
+			if ([
+				"bedroom",
+				"kids",
+				"study",
+				"japanese",
+				"toilet",
+				"bath",
+				"closet",
+				"stairs"
+			].includes(r.type)) out.push({
+				id: `live-doorout-${f.level}-${o.id}`,
+				level: f.level,
+				severity: "info",
+				title: `${f.level}階 ${r.name}: 戸が外に直接開いています`,
+				detail: "個室・トイレ・浴室・階段の戸が外壁にあるのは珍しい形です。掃き出し窓・勝手口・隣の部屋の戸を読み違えている可能性があります。方眼で種類（窓・引戸）か位置を直してください",
+				marks: mark("外に開く戸")
+			});
+			continue;
+		}
+		if (!a || !b || a === b) continue;
+		const other = (t) => a.type === t ? b : b.type === t ? a : null;
+		const bathOther = other("bath");
+		if (bathOther && ![
+			"washroom",
+			"toilet",
+			"hall",
+			"bath",
+			"other"
+		].includes(bathOther.type)) out.push({
+			id: `live-bath-${f.level}-${o.id}`,
+			level: f.level,
+			severity: "info",
+			title: `${f.level}階 浴室: 戸が${bathOther.name}に開いています`,
+			detail: "浴室は洗面脱衣室を介して入るのが普通です。脱衣室の室名が読めていない（洗面と結合している）か、戸の位置が隣の壁にずれている可能性があります",
+			marks: mark("浴室の戸")
+		});
+		const wcOther = other("toilet");
+		if (wcOther && LIVING$1.includes(wcOther.type)) out.push({
+			id: `live-wc-${f.level}-${o.id}`,
+			level: f.level,
+			severity: "info",
+			title: `${f.level}階 トイレ: 戸が${wcOther.name}に直接開いています`,
+			detail: "トイレはホール・廊下・洗面から入るのが普通です。読み取りの戸が隣の壁にずれているか、間取りの意図（寝室の専用トイレなど）か確認してください",
+			marks: mark("トイレの戸")
+		});
+		if (PRIVATE.includes(a.type) && PRIVATE.includes(b.type)) out.push({
+			id: `live-private-${f.level}-${o.id}`,
+			level: f.level,
+			severity: "info",
+			title: `${f.level}階 ${a.name}と${b.name}: 個室どうしが戸でつながっています`,
+			detail: "将来間仕切る子供室や、寝室と書斎なら自然です。そうでなければ廊下側の戸が隣の部屋側に読まれた可能性があります",
+			marks: mark("個室どうしの戸")
+		});
+	}
+	return out;
+}
+/**
+* (3) 階段の昇り口・降り口の向き先。
+* 折り返し・かね折れの階段の口は、辺の一部（片方の段の幅）だけで、残りは手すり壁でふさがっている。
+* 辺の真ん中だけを見ると、口が開いていても「壁に向いている」になる（事例01・事例07・事例36・事例02の 5 か所で誤報）。
+* 辺を 100mm ごとに見て、人の通れる所（壁が無いか戸・開口があり、先が通れる部屋）が 50cm 以上続けば、口は開いている
+*/
+function stairIssues(model) {
+	const out = [];
+	for (const f of model.floors) for (const st of f.stairs) {
+		if (isMidStair(st) && (st.goesUp ? st.fromMid != null : st.toMid != null)) continue;
+		const what = stairMouthBlock(f, st);
+		if (!what) continue;
+		const mouth = st.goesUp ? "昇り口" : "降り口";
+		out.push({
+			id: `live-stair-${f.level}-${st.id}`,
+			level: f.level,
+			severity: "warn",
+			title: `${f.level}階 階段: ${mouth}（${SIDE_LABEL[st.entry]}）が${what}に向いています`,
+			detail: "階段は人の通る所（ホール・廊下・LDK）から上がります。図面の矢印（UP・DN）の読み違いで向きが逆になっているか、階段の範囲が隣の区画まで広がっているか、階段の前の床（ホール）が隣の部屋とひと続きの区画に読めています。方眼の「階段」ツールで昇り口の辺と範囲を、「部屋」で区切りを直せます",
+			marks: [{
+				level: f.level,
+				rects: [{
+					minX: st.minX,
+					minY: st.minY,
+					maxX: st.maxX,
+					maxY: st.maxY
+				}],
+				label: `${mouth}が${what}`
+			}]
+		});
+	}
+	return out;
+}
+/** (4) 部屋と部屋の間の壁にある窓、(5) 居室の採光 */
+function windowIssues(model) {
+	const out = [];
+	for (const f of model.floors) {
+		const wins = f.openings.filter((o) => o.kind === "window").map((o) => {
+			const w = f.walls.find((x) => x.id === o.wallId);
+			return w ? {
+				o,
+				w,
+				...openingSides(f, w, o)
+			} : null;
+		}).filter((x) => !!x);
+		const inner = wins.filter((x) => !x.o.interior && x.a && x.b && x.a !== x.b && !OUTSIDE$2.includes(x.a.type) && !OUTSIDE$2.includes(x.b.type));
+		if (inner.length) out.push({
+			id: `live-winin-${f.level}`,
+			level: f.level,
+			severity: "info",
+			title: `${f.level}階: 部屋と部屋の間の壁に窓が ${inner.length} か所`,
+			detail: "室内窓（LDK と書斎の間など）なら意図どおりです。そうでなければ、戸や壁の線を窓に読み違えています。方眼で種類を直してください",
+			marks: [{
+				level: f.level,
+				lines: inner.map((x) => x.line),
+				label: "部屋の間の窓"
+			}]
+		});
+		for (const r of f.rooms) {
+			if (!DAYLIGHT.includes(r.type) || r.area < 4) continue;
+			let area = 0;
+			let n = 0;
+			for (const x of wins) {
+				const other = x.a === r ? x.b : x.b === r ? x.a : void 0;
+				if (other === void 0) continue;
+				if (other && !OUTSIDE$2.includes(other.type)) continue;
+				area += (x.o.t1 - x.o.t0) * (x.o.height || 1100) / 1e6;
+				n++;
+			}
+			if (!n) continue;
+			const need = r.area / 7;
+			if (area < need * .9) out.push({
+				id: `live-light-${f.level}-${r.id}`,
+				level: f.level,
+				severity: "info",
+				title: `${f.level}階 ${r.name}: 窓の面積 ${area.toFixed(1)} ㎡ は床面積の 1/7（${need.toFixed(1)} ㎡）に足りません`,
+				detail: "居室の採光は床面積の 1/7 以上の窓が基準です（建築基準法 28 条。隣地境界が近いと有効面積はさらに減ります）。窓が小さく読めているか、高窓・FIX を読み落としているかもしれません。方眼で窓の幅・高さを直せます",
+				marks: [{
+					level: f.level,
+					rects: [rectOf$1(r.polygon)],
+					label: `窓 ${area.toFixed(1)} ㎡ / 必要 ${need.toFixed(1)} ㎡`
+				}]
+			});
+		}
+	}
+	return out;
+}
+function livingCheck(model) {
+	return [
+		...reachIssues(model),
+		...doorIssues(model),
+		...stairIssues(model),
+		...windowIssues(model)
+	];
+}
+//#endregion
+//#region src/estimate/areas.ts
+/**
+* 積算の「面」シートにあたる数量: 読み込んだ間取り（部屋・外形・開口）と屋根・軒の設定から自動で拾う。
+* 設計士が直せるように、すべての値は上書きできる（areasOverride）。
+*/
+init_geometry();
+/** 地下のある家だけの欄の見出し */
+var RC_GROUP = "地下（RC造）";
+/** その家に出す欄: 地下・途中の床の欄は、それがある家（または上書きした家）だけ */
+function areaFieldsFor(a, overridden = {}) {
+	return AREA_FIELDS.filter((f) => {
+		if (overridden[f.key] != null) return true;
+		if (f.key === "floorB") return (a.floorB ?? 0) > 0;
+		if (f.key === "paintJolypat" || f.key === "paintSto" || f.key === "paintGl") return (a[f.key] ?? 0) > 0;
+		if (f.key === "midVoid") return (a.midVoid ?? 0) > 0;
+		return f.group !== "地下（RC造）" || a.rcArea != null;
+	});
+}
+/** 画面で編集できる項目の説明（順番どおりに並べる） */
+var AREA_FIELDS = [
+	{
+		key: "floor1",
+		label: "1階床面積",
+		unit: "㎡",
+		group: "面積"
+	},
+	{
+		key: "floor2",
+		label: "2階床面積",
+		unit: "㎡",
+		group: "面積"
+	},
+	{
+		key: "floor3",
+		label: "3階床面積",
+		unit: "㎡",
+		group: "面積"
+	},
+	{
+		key: "floorB",
+		label: "地下階床面積 ※車庫を除く",
+		unit: "㎡",
+		group: "面積"
+	},
+	{
+		key: "porchOut",
+		label: "外部ポーチ・テラス面積",
+		unit: "㎡",
+		group: "面積"
+	},
+	{
+		key: "porchIn",
+		label: "内部ポーチ・テラス面積",
+		unit: "㎡",
+		group: "面積"
+	},
+	{
+		key: "extraArea",
+		label: "施工面積（追加分）",
+		unit: "㎡",
+		group: "面積"
+	},
+	{
+		key: "garageArea",
+		label: "ビルトインガレージ ※施工面積に",
+		unit: "㎡",
+		group: "面積"
+	},
+	{
+		key: "balconyArea",
+		label: "バルコニー面積",
+		unit: "㎡",
+		group: "面積"
+	},
+	{
+		key: "voidArea",
+		label: "吹き抜け",
+		unit: "㎡",
+		group: "面積"
+	},
+	{
+		key: "loftArea",
+		label: "ロフト ※半分換算",
+		unit: "㎡",
+		group: "面積"
+	},
+	{
+		key: "buildArea",
+		label: "建築面積",
+		unit: "㎡",
+		group: "面積"
+	},
+	...RC_FIELDS.map((f) => ({
+		...f,
+		group: RC_GROUP
+	})),
+	{
+		key: "extWall",
+		label: "外壁面積",
+		unit: "㎡",
+		group: "外部"
+	},
+	{
+		key: "foundPerim",
+		label: "基礎外周",
+		unit: "m",
+		group: "外部"
+	},
+	{
+		key: "soffitArea",
+		label: "軒天面積",
+		unit: "㎡",
+		group: "外部"
+	},
+	{
+		key: "roofArea",
+		label: "屋根面積",
+		unit: "㎡",
+		group: "外部"
+	},
+	{
+		key: "eaveLen",
+		label: "軒先（鼻隠し）",
+		unit: "m",
+		group: "外部"
+	},
+	{
+		key: "ridgeLen",
+		label: "棟長さ",
+		unit: "m",
+		group: "外部"
+	},
+	{
+		key: "corners",
+		label: "建物角 1階・2階・3階",
+		unit: "ヵ所",
+		group: "外部"
+	},
+	{
+		key: "insulArea",
+		label: "断熱面積 室内天井＆外部床",
+		unit: "㎡",
+		group: "外部"
+	},
+	{
+		key: "insulWall",
+		label: "断熱面積 壁 ※ガレージを除く",
+		unit: "㎡",
+		group: "外部"
+	},
+	{
+		key: "siteEdge",
+		label: "敷地外周",
+		unit: "m",
+		group: "外部"
+	},
+	{
+		key: "downspouts1",
+		label: "竪樋 1階",
+		unit: "本",
+		group: "外部"
+	},
+	{
+		key: "downspouts2",
+		label: "竪樋 2階",
+		unit: "本",
+		group: "外部"
+	},
+	{
+		key: "paintJolypat",
+		label: "塗り分け ジョリパット",
+		unit: "㎡",
+		group: "外部"
+	},
+	{
+		key: "paintSto",
+		label: "塗り分け Sto",
+		unit: "㎡",
+		group: "外部"
+	},
+	{
+		key: "paintGl",
+		label: "塗り分け ガルバリウム",
+		unit: "㎡",
+		group: "外部"
+	},
+	{
+		key: "solidoArea",
+		label: "SOLIDO 面積",
+		unit: "㎡",
+		group: "外部"
+	},
+	{
+		key: "solidoCorners",
+		label: "SOLIDO 角数",
+		unit: "ヵ所",
+		group: "外部"
+	},
+	{
+		key: "highCeil",
+		label: "高天井（H2500からの差）",
+		unit: "㎥",
+		group: "内部"
+	},
+	{
+		key: "slopeCeil",
+		label: "勾配天井",
+		unit: "㎡",
+		group: "内部"
+	},
+	{
+		key: "doors",
+		label: "建具個数",
+		unit: "箇所",
+		group: "内部"
+	},
+	{
+		key: "flooringArea",
+		label: "フローリング面積",
+		unit: "㎡",
+		group: "内部"
+	},
+	{
+		key: "floorTileArea",
+		label: "フロアタイル面積",
+		unit: "㎡",
+		group: "内部"
+	},
+	{
+		key: "toilets",
+		label: "トイレ数",
+		unit: "ヵ所",
+		group: "内部"
+	},
+	{
+		key: "stairs",
+		label: "階段数",
+		unit: "ヵ所",
+		group: "内部"
+	},
+	{
+		key: "midVoid",
+		label: "途中の高さの床（吹抜の中）",
+		unit: "㎡",
+		group: "内部"
+	},
+	{
+		key: "tatami1",
+		label: "畳（1帖）",
+		unit: "枚",
+		group: "内部"
+	},
+	{
+		key: "tatamiHalf",
+		label: "畳（半帖）",
+		unit: "枚",
+		group: "内部"
+	},
+	{
+		key: "fanDucts",
+		label: "換気扇ダクト",
+		unit: "ヵ所",
+		group: "設備"
+	},
+	{
+		key: "pipeFans",
+		label: "パイプファン",
+		unit: "ヵ所",
+		group: "設備"
+	},
+	{
+		key: "deepFound100",
+		label: "深基礎 H-100",
+		unit: "m",
+		group: "任意"
+	},
+	{
+		key: "deepFound200",
+		label: "深基礎 H-200",
+		unit: "m",
+		group: "任意"
+	},
+	{
+		key: "deepFound300",
+		label: "深基礎 H-300",
+		unit: "m",
+		group: "任意"
+	},
+	{
+		key: "deepFound400",
+		label: "深基礎 H-400",
+		unit: "m",
+		group: "任意"
+	},
+	{
+		key: "soundArea",
+		label: "室内防音材",
+		unit: "㎡",
+		group: "任意"
+	},
+	{
+		key: "innerTileArea",
+		label: "室内タイル床",
+		unit: "㎡",
+		group: "任意"
+	},
+	{
+		key: "innerSolidoArea",
+		label: "室内 SOLIDO 壁",
+		unit: "㎡",
+		group: "任意"
+	},
+	{
+		key: "paintWallArea",
+		label: "室内塗り壁",
+		unit: "㎡",
+		group: "任意"
+	},
+	{
+		key: "woodCeilArea",
+		label: "木板天井",
+		unit: "㎡",
+		group: "任意"
+	},
+	{
+		key: "handrailLen",
+		label: "St 手摺",
+		unit: "m",
+		group: "任意"
+	},
+	{
+		key: "doorCloth",
+		label: "建具クロス張り",
+		unit: "ヵ所",
+		group: "任意"
+	},
+	{
+		key: "soStyle",
+		label: "So スタイル スイッチ",
+		unit: "ヵ所",
+		group: "任意"
+	},
+	{
+		key: "travelKm",
+		label: "交通費（15km 超）",
+		unit: "km",
+		group: "任意"
+	}
+];
+var T$1 = .3025;
+var r2$1 = (v) => Math.round(v * 100) / 100;
+/** 1 階の外壁に足す基礎の立ち上がり（GL+500）(m) */
+var FOUND_H = .5;
+/** 陸屋根・片流れの箱のパラペットの高さ (m) */
+var PARAPET_H = .9;
+function perimeter(poly) {
+	let s = 0;
+	for (let i = 0; i < poly.length; i++) {
+		const p = poly[i];
+		const q = poly[(i + 1) % poly.length];
+		s += Math.hypot(q.x - p.x, q.y - p.y);
+	}
+	return s;
+}
+function roomsArea(f, types) {
+	return f.rooms.filter((r) => types.includes(r.type)).reduce((s, r) => s + r.area, 0);
+}
+function outlineArea(f) {
+	return f.outline.reduce((s, l) => s + (isHoleLoop(l, f.outline) ? -1 : 1) * Math.abs(polygonArea$2(l)) / 1e6, 0);
+}
+/** 点が階の外形の内側か（外形の輪が複数・中庭の穴があっても偶奇で判定） */
+function inFloor(f, x, y) {
+	let inside = false;
+	for (const l of f.outline) for (let i = 0, j = l.length - 1; i < l.length; j = i++) {
+		const a = l[i];
+		const b = l[j];
+		if (a.y > y !== b.y > y && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+	}
+	return inside;
+}
+function centroid(poly) {
+	let x = 0;
+	let y = 0;
+	for (const p of poly) {
+		x += p.x;
+		y += p.y;
+	}
+	return {
+		x: x / poly.length,
+		y: y / poly.length
+	};
+}
+/**
+* 各階の外形を 50mm 格子で重ね合わせて面積を数える（㎡）。
+*  union: どれかの階の外形に入る（建築面積）
+*  openSky: そのうち、いちばん上に来る階が「空に開いたバルコニー」（ルーフバルコニーなど。屋根を掛けない。core/balcony.ts）の所と、
+*    上の階の中庭の床（2 階の中庭のデッキ・地下の上の中庭。core/courtyard.ts の courtsAbove）の下になる所（中庭の床が屋根の代わり）
+*  exposedBelow[i]: i 階の外形のうち、すぐ下の階の外形の外にある所（ピロティ・オーバーハング・張り出しの床下）
+*/
+function overlay(floors, step = 50) {
+	const loops = floors.flatMap((f) => f.outline);
+	const xs = loops.flat().map((p) => p.x);
+	const ys = loops.flat().map((p) => p.y);
+	const exposedBelow = floors.map(() => 0);
+	let union = 0;
+	let openSky = 0;
+	if (!xs.length) return {
+		union,
+		openSky,
+		exposedBelow
+	};
+	const open = floors.map((f, k) => [...f.rooms.filter((r) => isOpenSkyBalcony(floors, k, r)).map((r) => r.polygon), ...courtsAbove(f)]);
+	const hasOpen = open.some((o) => o.length > 0);
+	const cell = step * step / 1e6;
+	for (let x = Math.min(...xs) + step / 2; x < Math.max(...xs); x += step) for (let y = Math.min(...ys) + step / 2; y < Math.max(...ys); y += step) {
+		const ins = floors.map((f) => inFloor(f, x, y));
+		if (ins.some(Boolean)) {
+			union += cell;
+			if (hasOpen) {
+				if (open[ins.lastIndexOf(true)].some((poly) => pointInPolygon({
+					x,
+					y
+				}, poly))) openSky += cell;
+			}
+		}
+		for (let i = 1; i < floors.length; i++) if (ins[i] && !ins[i - 1]) exposedBelow[i] += cell;
+	}
+	return {
+		union,
+		openSky,
+		exposedBelow
+	};
+}
+/**
+* 建築面積（表示用。提案資料の建築概要・図面の面積表）: 図面の面積表の値が読めていて、自動の値の 0.9〜1.5 倍ならその値。
+* 無ければ各階の外形を真上から重ねた面積（2 階の張り出しも入る）。見積の拾い（takeoff の buildArea）と同じ決まり。
+* 以前は、資料が「1 階の区画の合計」・図面が「いちばん広い階の外形」と別々に数えていて、1 階の小さい 3 階建てでは
+* 資料の建築面積が面積表の半分以下で出ていた（1 階の区画の合計が面積表の 0.9 倍に届かず、面積表の値が捨てられていた）
+*/
+function displayBuildArea(model) {
+	const auto = overlay(countedModel(model).floors.slice().sort((a, b) => a.level - b.level)).union;
+	const t = tableBuildArea(model, auto);
+	return t != null ? {
+		area: t,
+		fromTable: true
+	} : {
+		area: Math.round(auto * 100) / 100,
+		fromTable: false
+	};
+}
+/** i 階の外周のうち、上の階の外形の下に入っていない長さ（m）: 下屋の屋根の縁（パラペット・軒先になる） */
+function uncoveredEdge(f, upper, step = 100) {
+	return uncoveredRuns(f, upper, step).reduce((s, r) => s + r.len, 0) / 1e3;
+}
+/** 下屋の縁の区間: i 階の外形の辺のうち、上の階の外形の下に入っていない部分（辺ごとに区切る。根拠の図に描く） */
+function uncoveredRuns(f, upper, step = 100) {
+	const out = [];
+	for (const l of f.outline) for (let i = 0; i < l.length; i++) {
+		const a = l[i];
+		const b = l[(i + 1) % l.length];
+		const L = Math.hypot(b.x - a.x, b.y - a.y);
+		if (L < 1) continue;
+		const n = Math.max(1, Math.round(L / step));
+		let run = null;
+		for (let k = 0; k <= n; k++) {
+			const open = k < n && (() => {
+				const t = (k + .5) / n;
+				const p = {
+					x: a.x + (b.x - a.x) * t,
+					y: a.y + (b.y - a.y) * t
+				};
+				return !upper || !inFloor(upper, p.x, p.y);
+			})();
+			if (open && run == null) run = k;
+			if (!open && run != null) {
+				const t0 = run / n;
+				const t1 = k / n;
+				out.push({
+					a: {
+						x: a.x + (b.x - a.x) * t0,
+						y: a.y + (b.y - a.y) * t0
+					},
+					b: {
+						x: a.x + (b.x - a.x) * t1,
+						y: a.y + (b.y - a.y) * t1
+					},
+					len: L * (k - run) / n
+				});
+				run = null;
+			}
+		}
+	}
+	return out;
+}
+/** 家の中に組み込まれたガレージ（床は土間。床面積に入れず施工面積に、断熱は入れない） */
+function isBuiltinGarage$1(r) {
+	return r.type === "garage" && !isSeparateGarage(r) && r.polygon.length >= 3;
+}
+/** 多角形のうち、上の階の外形に覆われていない面積 (㎡)（50mm 格子）: ガレージの上が屋根（天井の断熱の対象外）かどうか */
+function uncoveredArea(poly, uppers, step = 50) {
+	if (poly.length < 3) return 0;
+	const bb = bboxOf$2(poly);
+	const cell = step * step / 1e6;
+	let area = 0;
+	for (let x = bb.minX + step / 2; x < bb.maxX; x += step) for (let y = bb.minY + step / 2; y < bb.maxY; y += step) {
+		if (!inPoly$2(poly, x, y)) continue;
+		if (!uppers.some((u) => inFloor(u, x, y))) area += cell;
+	}
+	return area;
+}
+/**
+* 図面の軒先の線から読んだ屋根・手で足した屋根（ポーチ・テラス・カーポート。RoofPatch の範囲）のうち、外形にも軒の出の帯にも入らない面積 (㎡)。
+* 外形の重ね合わせだけで拾うと、3D に描いている屋根が見積の屋根・軒天から丸ごと抜けていた（チケット 46）。
+* 屋根なし（omit）の範囲は数えない。重なった範囲は 1 度だけ数える
+*/
+function addedRoofArea(model, eaveM, step = 50) {
+	if (globalThis.__NO_ADDED_ROOF_AREA) return 0;
+	const loops = (model.roofPatches ?? []).filter((p) => !p.omit && !p.box).map(patchLoop).filter((l) => !!l);
+	if (!loops.length) return 0;
+	const outs = model.floors.flatMap((f) => f.outline);
+	const eave = eaveM * 1e3;
+	const near = (p) => outs.some((l) => l.some((a, i) => {
+		const b = l[(i + 1) % l.length];
+		const [dx, dy] = [b.x - a.x, b.y - a.y];
+		const L2 = dx * dx + dy * dy || 1;
+		const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / L2;
+		return t >= 0 && t <= 1 && Math.abs((p.x - a.x) * dy - (p.y - a.y) * dx) / Math.sqrt(L2) < eave;
+	}));
+	const bb = bboxOf$2(loops.flat());
+	const cell = step * step / 1e6;
+	let area = 0;
+	for (let x = bb.minX + step / 2; x < bb.maxX; x += step) for (let y = bb.minY + step / 2; y < bb.maxY; y += step) {
+		if (!loops.some((l) => inPoly$2(l, x, y)) || model.floors.some((f) => inFloor(f, x, y))) continue;
+		if (eave > 0 && near({
+			x,
+			y
+		})) continue;
+		area += cell;
+	}
+	return Math.round(area * 100) / 100;
+}
+function inPoly$2(poly, x, y) {
+	let inside = false;
+	for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+		const a = poly[i];
+		const b = poly[j];
+		if (a.y > y !== b.y > y && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x) inside = !inside;
+	}
+	return inside;
+}
+/** 多角形の辺のうち外壁になっている長さ (m)（辺の中点を外へ 150 ずらした点が階の外形の外） */
+function exteriorEdgeLen(f, poly, step = 100) {
+	return exteriorRuns(f, poly, step).reduce((s, r) => s + r.len, 0) / 1e3;
+}
+/**
+* 多角形の辺のうち外壁になっている区間（根拠の図に描く）。outward は外側（階の外形の外）へ向く単位法線
+*/
+function exteriorRuns(f, poly, step = 100) {
+	const out = [];
+	for (let i = 0; i < poly.length; i++) {
+		const a = poly[i];
+		const b = poly[(i + 1) % poly.length];
+		const L = Math.hypot(b.x - a.x, b.y - a.y);
+		if (L < 1) continue;
+		const nx = -(b.y - a.y) / L;
+		const ny = (b.x - a.x) / L;
+		const n = Math.max(1, Math.round(L / step));
+		let run = null;
+		let sign = 1;
+		const flush = (k) => {
+			if (run == null) return;
+			const t0 = run / n;
+			const t1 = k / n;
+			out.push({
+				a: {
+					x: a.x + (b.x - a.x) * t0,
+					y: a.y + (b.y - a.y) * t0
+				},
+				b: {
+					x: a.x + (b.x - a.x) * t1,
+					y: a.y + (b.y - a.y) * t1
+				},
+				len: L * (k - run) / n,
+				outward: {
+					x: nx * sign,
+					y: ny * sign
+				}
+			});
+			run = null;
+		};
+		for (let k = 0; k <= n; k++) {
+			let ext = false;
+			let s = 1;
+			if (k < n) {
+				const t = (k + .5) / n;
+				const p = {
+					x: a.x + (b.x - a.x) * t,
+					y: a.y + (b.y - a.y) * t
+				};
+				const outA = !inFloor(f, p.x + nx * 150, p.y + ny * 150);
+				ext = outA !== !inFloor(f, p.x - nx * 150, p.y - ny * 150);
+				s = outA ? 1 : -1;
+			}
+			if (ext && run != null && s !== sign) flush(k);
+			if (ext && run == null) {
+				run = k;
+				sign = s;
+			}
+			if (!ext) flush(k);
+		}
+	}
+	return out;
+}
+/** 外形の出隅（外側に尖った角）の数 */
+function convexCorners(f) {
+	let n = 0;
+	for (const l of f.outline) {
+		const sgn = Math.sign(polygonArea$2(l)) || 1;
+		for (let i = 0; i < l.length; i++) {
+			const a = l[(i - 1 + l.length) % l.length];
+			const b = l[i];
+			const c = l[(i + 1) % l.length];
+			const cross = (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
+			if (Math.abs(cross) < 1e3) continue;
+			if (Math.sign(cross) === sgn) n++;
+		}
+	}
+	return n;
+}
+/** 間取りから数量を拾う */
+/**
+* 画面で塗り分けた外壁（core/wallPaints）の面積を、見積の行ごとに分ける。数え方は外壁面積と同じ
+* （外周 × 階高。1 階は基礎の立ち上がりから、最上階はパラペットまで。開口は引かない）。切妻の三角は家の外壁に数える
+*/
+function paintAreas(model, ups, top, box) {
+	const sum = {
+		jolypat: 0,
+		sto: 0,
+		gl: 0,
+		solido: 0,
+		solidoCorners: 0,
+		share: /* @__PURE__ */ new Map()
+	};
+	if (!hasPaints(model)) return sum;
+	const add = (finish, m2) => {
+		const line = finish ? paintLine(finish) : null;
+		if (line) sum[line === "solido" ? "solido" : line.slice(4)] += m2;
+	};
+	for (const f of ups) {
+		const h = f.height / 1e3 + (f.level === 1 ? FOUND_H : 0) + (box && f === top ? PARAPET_H : 0);
+		const runs = paintedRuns(model, f);
+		for (const r of runs) add(r.finish, r.len * h);
+		const all = f.outline.reduce((s, l) => s + perimeter(l), 0) / 1e3;
+		if (all > 0) sum.share.set(f, runs.reduce((s, r) => s + r.len, 0) / all);
+		if (runs.filter((r) => paintLine(r.finish) === "solido").reduce((s, r) => s + r.len, 0) > all * .95) sum.solidoCorners += convexCorners(f);
+	}
+	for (const w of raisedWalls(model)) {
+		const f = model.floors.find((x) => x.level === w.level);
+		add(finishAt(model, {
+			x: (w.a.x + w.b.x) / 2,
+			y: (w.a.y + w.b.y) / 2
+		}, w.out, f.elevation + f.height / 2), Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) * (w.top - w.base) / 1e6);
+	}
+	for (const k of [
+		"jolypat",
+		"sto",
+		"gl",
+		"solido"
+	]) sum[k] = r2$1(sum[k]);
+	return sum;
+}
+function takeoff(model, opts) {
+	model = countedModel(model);
+	const floors = model.floors.slice().sort((a, b) => a.level - b.level);
+	const fl = (lv) => floors.find((f) => f.level === lv);
+	const garageRooms = (f) => f.rooms.filter((r) => isBuiltinGarage$1(r) && inFloor(f, centroid(r.polygon).x, centroid(r.polygon).y));
+	const rc = rcHouse(model);
+	const ups = rc ? floors.filter((f) => f.level >= 1) : floors;
+	const garageArea = r2$1(ups.reduce((s, f) => s + garageRooms(f).reduce((t, r) => t + r.area, 0), 0));
+	const isStairwell = (f, r) => isStairwellVoid(r, fl(f.level - 1));
+	const floorArea = (f) => {
+		if (!f || isLoftFloor(f, floors)) return 0;
+		const inner = f.rooms.filter((r) => (r.type === "void" || r.type === "balcony") && r.polygon.length >= 3 && inFloor(f, centroid(r.polygon).x, centroid(r.polygon).y) && !isStairwell(f, r));
+		return Math.max(0, outlineArea(f) - inner.reduce((s, r) => s + r.area, 0) - garageRooms(f).reduce((s, r) => s + r.area, 0));
+	};
+	const tableRows = globalThis.__NO_TABLE_FLOOR_AREA ? [] : floorAreaSummary(model).floors;
+	const floorOf = (lv) => r2$1(estimateFloorArea(tableRows.find((r) => r.level === lv)) ?? floorArea(fl(lv)));
+	const floor1 = floorOf(1);
+	const floor2 = floorOf(2);
+	const floor3 = floorOf(3);
+	const floorB = globalThis.__NO_BASEMENT_FLOOR_AREA ? 0 : r2$1(floors.filter((f) => f.level < 1).reduce((s, f) => s + floorOf(f.level), 0));
+	const totalArea = r2$1(floor1 + floor2 + floor3 + floorB);
+	const porchRooms = ups.reduce((s, f) => s + roomsArea(f, ["porch"]), 0);
+	const isCourt = (name) => /中庭|坪庭|パティオ|ライトコート|テラス|ドッグラン/.test(name);
+	const overStructure = (f, r) => {
+		if (globalThis.__NO_COURT_DECK_WATERPROOF) return false;
+		const lower = fl(f.level - 1);
+		if (!lower) return false;
+		const solid = lower.rooms.filter((q) => q.polygon.length >= 3 && (q.type === "porch" || q.type === "garage" || !excludedFromFloorArea(q.type)));
+		const xs = r.polygon.map((p) => p.x);
+		const ys = r.polygon.map((p) => p.y);
+		const x0 = Math.min(...xs);
+		const y0 = Math.min(...ys);
+		const N = 8;
+		let inside = 0;
+		let over = 0;
+		for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+			const pt = {
+				x: x0 + (Math.max(...xs) - x0) * (i + .5) / N,
+				y: y0 + (Math.max(...ys) - y0) * (j + .5) / N
+			};
+			if (!pointInPolygon(pt, r.polygon)) continue;
+			inside++;
+			if (solid.some((q) => pointInPolygon(pt, q.polygon))) over++;
+		}
+		return inside > 0 && over >= inside * .5;
+	};
+	const balconyArea = r2$1(floors.filter((f) => f.level >= 2).reduce((s, f) => s + f.rooms.filter((r) => r.type === "balcony" && (!isCourt(r.name) || overStructure(f, r))).reduce((t, r) => t + r.area, 0), 0));
+	const voidArea = r2$1(floors.filter((f) => f.level >= 2).reduce((s, f) => s + f.rooms.filter((r) => r.type === "void" && !isStairwell(f, r)).reduce((t, r) => t + r.area, 0), 0));
+	const ov = overlay(ups);
+	const pilotis = ov.exposedBelow[1] ?? 0;
+	const exposedFloors = ov.exposedBelow.reduce((s, v) => s + v, 0);
+	const loftArea = r2$1(floors.filter((f) => isLoftFloor(f, floors)).reduce((s, f) => s + loftRoomsArea(f) / 2, 0));
+	const table = model.report?.areaTable;
+	const base = totalArea + balconyArea + loftArea + voidArea;
+	const tableConst = table?.const != null && table.const >= base - .5 && table.const <= base * 1.8 ? table.const : null;
+	const autoExtra = porchRooms + pilotis + garageArea;
+	let extraArea = r2$1(tableConst != null ? Math.max(0, tableConst - base) : autoExtra);
+	const rcGarage = rc ? floors.filter((f) => f.level < 1).reduce((s, f) => s + garageRooms(f).reduce((t, r) => t + r.area, 0), 0) : 0;
+	if (tableConst != null && rcGarage > 0 && Math.abs(extraArea - rcGarage - autoExtra) < Math.abs(extraArea - autoExtra)) extraArea = r2$1(Math.max(0, extraArea - rcGarage));
+	const constArea = r2$1(totalArea + extraArea + balconyArea + loftArea + voidArea);
+	const autoBuild = Math.max(rc ? overlay(floors).union : ov.union, floor1);
+	const buildArea = r2$1(table?.build != null && table.build >= autoBuild * .9 && table.build <= autoBuild * 1.5 ? table.build : autoBuild);
+	let extWall = 0;
+	let corners = 0;
+	for (const f of ups) {
+		const per = f.outline.reduce((s, l) => s + perimeter(l), 0) / 1e3;
+		extWall += per * (f.height / 1e3 + (f.level === 1 ? FOUND_H : 0));
+		corners += convexCorners(f);
+	}
+	const f1 = fl(1);
+	const foundPerim = r2$1(f1 ? f1.outline.reduce((s, l) => s + perimeter(l), 0) / 1e3 : 0);
+	const top = ups[ups.length - 1];
+	const topPerim = top ? top.outline.reduce((s, l) => s + perimeter(l), 0) / 1e3 : 0;
+	let lowerEdges = 0;
+	for (let i = 0; i < ups.length - 1; i++) lowerEdges += uncoveredEdge(ups[i], ups[i + 1]);
+	const box = opts.roofType === "flat" || opts.roofType === "shed";
+	if (box) extWall += topPerim * PARAPET_H;
+	else if (opts.roofType === "gable" && top) extWall += 2 * gableTriangleArea(top, opts.pitch);
+	extWall += raisedWallArea(model);
+	extWall = r2$1(Math.max(0, extWall));
+	const eaveOut = opts.roofType === "flat" ? 0 : opts.eavesMm / 1e3;
+	const roofPlan = Math.max(0, ov.union - ov.openSky);
+	const slope = opts.roofType === "flat" ? 1 : Math.sqrt(1 + (opts.pitch / 10) ** 2);
+	const addedRoof = addedRoofArea(model, eaveOut);
+	const roofArea = r2$1((roofPlan + (topPerim + lowerEdges) * eaveOut + addedRoof) * slope);
+	const overhang = exposedFloors;
+	const bb = top ? bboxOf$2(top.outline.flat()) : null;
+	const longSide = bb ? Math.max(bb.maxX - bb.minX, bb.maxY - bb.minY) / 1e3 : 0;
+	const shortSide = bb ? Math.min(bb.maxX - bb.minX, bb.maxY - bb.minY) / 1e3 : 0;
+	let lowerShort = 0;
+	for (let i = 0; i < ups.length - 1; i++) for (const loop of ups[i].outline) {
+		if (loop.length < 3) continue;
+		const area = Math.abs(polygonArea$2(loop)) / 1e6;
+		if (area < 6 || uncoveredArea(loop, ups.slice(i + 1)) < area * .5) continue;
+		const lb = bboxOf$2(loop);
+		lowerShort += Math.min(lb.maxX - lb.minX, lb.maxY - lb.minY) / 1e3;
+	}
+	const eaveLen = r2$1(opts.roofType === "gable" ? longSide * 2 + 2 * eaveOut * 2 : opts.roofType === "shed" ? shortSide + 2 * eaveOut + lowerShort : topPerim + 8 * eaveOut);
+	const ridgeLen = r2$1(opts.roofType === "flat" ? 0 : opts.roofType === "shed" ? 10 : longSide);
+	let garageCeil = 0;
+	let garageWall = 0;
+	let porchCeil = 0;
+	for (let i = 0; i < ups.length; i++) {
+		const f = ups[i];
+		for (const g of garageRooms(f)) {
+			garageCeil += uncoveredArea(g.polygon, ups.slice(i + 1));
+			garageWall += exteriorEdgeLen(f, g.polygon) * (f.height / 1e3 + (f.level === 1 ? FOUND_H : 0));
+		}
+		for (const p of f.rooms.filter((r) => r.type === "porch" && r.polygon.length >= 3 && inFloor(f, centroid(r.polygon).x, centroid(r.polygon).y))) porchCeil += uncoveredArea(p.polygon, ups.slice(i + 1));
+	}
+	const insulArea = r2$1(Math.max(0, roofPlan - garageCeil - porchCeil + overhang));
+	const soffitArea = r2$1((topPerim + lowerEdges) * eaveOut + overhang + garageCeil + porchCeil + addedRoof);
+	const insulWall = r2$1(Math.max(0, extWall - garageWall));
+	const siteEdge = r2$1(model.site?.polygon?.length ? perimeter(model.site.polygon) / 1e3 : Math.max(40, 4 * Math.sqrt(buildArea * 2.4)));
+	const doors = floors.reduce((s, f) => s + interiorDoors(f).length, 0);
+	const catArea = (cat) => r2$1(floors.reduce((s, f) => s + f.rooms.filter((r) => floorCategory(r) === cat).reduce((t, r) => t + r.area, 0), 0));
+	const budgetTile = opts.grade === "S";
+	const defaultWood = (r) => floorCategory(r) === "flooring" && !r.floorFinish;
+	const defaultWoodArea = r2$1(floors.reduce((s, f) => s + f.rooms.filter(defaultWood).reduce((t, r) => t + r.area, 0), 0));
+	const mid = midFloorSplit(model);
+	const flooringArea = r2$1(catArea("flooring") - (budgetTile ? defaultWoodArea : 0) + (budgetTile ? 0 : mid.floor));
+	const floorTileArea = r2$1(catArea("tile") + (budgetTile ? defaultWoodArea + mid.floor : 0));
+	const porchIn = catArea("doma");
+	const porchOut = r2$1(porchRooms > 0 ? porchRooms : 2.48);
+	const toilets = Math.max(1, floors.reduce((s, f) => s + f.rooms.filter((r) => r.type === "toilet" || /トイレ|便所|ＷＣ|WC/.test(r.name)).length, 0));
+	const stairs = Math.max(0, ups.length - 1);
+	const tatami = floors.reduce((s, f) => s + f.rooms.filter((r) => floorCategory(r) === "tatami").reduce((t, r) => t + r.area, 0), 0) / 1.62;
+	const totalTsubo = Math.floor(totalArea * T$1 * 100) / 100;
+	const constTsubo = Math.floor(constArea * T$1 * 100) / 100;
+	const f2 = fl(2);
+	const wet2f = f2?.rooms.some((r) => r.type === "ldk" || r.type === "kitchen") ? "ldk" : f2?.rooms.some((r) => [
+		"toilet",
+		"washroom",
+		"bath"
+	].includes(r.type)) ? "some" : "none";
+	const solido = opts.solido ?? "none";
+	const upperWall = f2 ? f2.outline.reduce((s, l) => s + perimeter(l), 0) / 1e3 * (f2.height / 1e3) * .85 : 0;
+	const paint = paintAreas(model, ups, top, box);
+	const free = (f) => {
+		const rest = f ? 1 - (paint.share.get(f) ?? 0) : 1;
+		return rest < .001 ? 0 : rest;
+	};
+	const solidoArea = r2$1(paint.solido + (solido === "upper" ? upperWall * free(f2) : solido === "lower" ? (extWall - upperWall) * free(f1) : solido === "entrance" ? 15 * free(f1) : 0));
+	const solidoCorners = paint.solidoCorners + (solido === "upper" && free(f2) > 0 ? f2?.outline.reduce((s, l) => s + l.length, 0) ?? 0 : solido === "lower" && free(f1) > 0 ? f1?.outline.reduce((s, l) => s + l.length, 0) ?? 0 : solido === "entrance" && free(f1) > 0 ? 2 : 0);
+	const highCeil = r2$1(ups.reduce((s, f) => s + f.rooms.filter((r) => !excludedFromFloorArea(r.type)).reduce((t, r) => {
+		const ch = highCeilingBasis(f, r);
+		return t + (ch > 2500 ? (ch - 2500) / 1e3 * r.area : 0);
+	}, 0), 0));
+	return {
+		grade: opts.grade,
+		floor1,
+		floor2,
+		floor3,
+		floorB,
+		totalArea,
+		totalTsubo,
+		porchOut,
+		porchIn,
+		extraArea,
+		garageArea,
+		balconyArea,
+		voidArea,
+		loftArea,
+		constArea,
+		constTsubo,
+		buildArea,
+		extWall,
+		foundPerim,
+		soffitArea,
+		roofArea,
+		eaveLen,
+		ridgeLen,
+		corners,
+		insulArea,
+		insulWall,
+		highCeil,
+		slopeCeil: 0,
+		siteEdge,
+		doors,
+		flooringArea,
+		floorTileArea,
+		toilets,
+		stairs,
+		downspouts1: ups.length >= 2 ? 3 : 4,
+		downspouts2: ups.length >= 2 ? 3 : 0,
+		tatami1: Math.round(tatami),
+		tatamiHalf: 0,
+		scale: totalTsubo / 30,
+		fanDucts: opts.grade === "P" ? 3 : 6,
+		pipeFans: opts.grade === "P" ? 3 : 5,
+		wet2f,
+		waterHeater: "ecocute",
+		solidoArea,
+		...paint.jolypat ? { paintJolypat: paint.jolypat } : {},
+		...paint.sto ? { paintSto: paint.sto } : {},
+		...paint.gl ? { paintGl: paint.gl } : {},
+		solidoCorners,
+		deepFound100: 0,
+		deepFound200: 0,
+		deepFound300: 0,
+		deepFound400: 0,
+		fireZone: false,
+		evoltz: opts.grade === "S",
+		soffitWood: false,
+		addInsul: false,
+		pocketKey: false,
+		solidFloor: false,
+		doorPaint: false,
+		balconyTile: false,
+		handwash: false,
+		kanta: false,
+		slopSink: false,
+		septic: false,
+		structCalc: opts.grade === "S",
+		evOutlet: false,
+		elevator: floors.some((f) => f.rooms.some((r) => /^(EV|ＥＶ|ELV|ＥＬＶ|エレベーター|エレベータ)$/i.test(r.name.replace(/\s/g, "")))),
+		soundArea: 0,
+		innerTileArea: 0,
+		innerSolidoArea: 0,
+		paintWallArea: 0,
+		woodCeilArea: 0,
+		handrailLen: (midTakeoff(model)?.guard ?? 0) + (skipTakeoff(model)?.guard ?? 0),
+		doorCloth: floors.reduce((s, f) => s + interiorDoors(f).filter((o) => o.finish === "blend" && takesDoorFinish(f, o)).length, 0),
+		soStyle: 0,
+		travelKm: 0,
+		kitchenType: [...(model.furniture ?? []).flatMap((x) => x.items), ...floors.flatMap((f) => f.planItems ?? [])].find((it) => it.kind === "kitchen" && it.kitchenType)?.kitchenType,
+		...mid.inVoid > 0 ? { midVoid: mid.inVoid } : {},
+		...rc ? rcTakeoff(model, {
+			garage: rcGarage,
+			unionAll: overlay(floors).union,
+			unionUp: ov.union,
+			build: buildArea,
+			rcArea: outlineArea(floors.filter((f) => f.level < 1).slice(-1)[0])
+		}) : {}
+	};
+}
+/**
+* 途中の高さの床（中間のホール・スキップフロア）のうち、まだ数えていない分。上の階の同じ所の区画で決める（100mm 格子）:
+*  - floor: 床仕上げ。上の階の区画がフローリングの部屋なら、そこで数えてある。階段・吹抜の中なら足す
+*  - inVoid: 床を張る手間。施工面積に数えている吹抜（延床に入らない）の中なら足す。階段室の中・部屋の中は延床に入っているので足さない
+*/
+function midFloorSplit(model, step = 100) {
+	let floor = 0;
+	let inVoid = 0;
+	if (globalThis.__NO_MID_FLOOR_COST) return {
+		floor,
+		inVoid
+	};
+	for (const f of model.floors) {
+		const up = model.floors.find((x) => x.level === f.level + 1);
+		if (!up) continue;
+		for (const m of midLevelsOf(f)) {
+			const bb = bboxOf$2(m.polygon);
+			let [n, nf, nv] = [
+				0,
+				0,
+				0
+			];
+			for (let x = bb.minX + step / 2; x < bb.maxX; x += step) for (let y = bb.minY + step / 2; y < bb.maxY; y += step) {
+				if (!pointInPolygon({
+					x,
+					y
+				}, m.polygon)) continue;
+				n++;
+				const r = up.rooms.find((q) => q.polygon.length >= 3 && pointInPolygon({
+					x,
+					y
+				}, q.polygon));
+				if (!r || floorCategory(r) !== "flooring") nf++;
+				if (r?.type === "void" && up.level >= 2 && !isStairwellVoid(r, f)) nv++;
+			}
+			const area = Math.abs(polygonArea$2(m.polygon)) / 1e6;
+			if (n) {
+				floor += area * nf / n;
+				inVoid += area * nv / n;
+			}
+		}
+	}
+	return {
+		floor: r2$1(floor),
+		inVoid: r2$1(inVoid)
+	};
+}
+/** 切妻の妻壁の三角 1 面の面積 (㎡): 底辺 = 最上階の短辺、高さ = 短辺の半分 × 勾配 */
+function gableTriangleArea(top, pitch) {
+	const tb = bboxOf$2(top.outline.flat());
+	const shortSide = Math.min(tb.maxX - tb.minX, tb.maxY - tb.minY) / 1e3;
+	return shortSide / 2 * (shortSide / 2 * (pitch / 10));
+}
+var FLOORING_TYPES = [
+	"ldk",
+	"living",
+	"dining",
+	"kitchen",
+	"bedroom",
+	"kids",
+	"study",
+	"hall",
+	"other"
+];
+var TILE_TYPES = [
+	"washroom",
+	"toilet",
+	"closet",
+	"storage"
+];
+var isDomaName = (name) => /土間|SIC|シューズ/.test(name);
+function floorCategory(r) {
+	if (r.floorFinish === "wood") return "flooring";
+	if (r.floorFinish === "tile") return "tile";
+	if (r.floorFinish === "tatami") return "tatami";
+	if (r.floorFinish === "doma") return "doma";
+	if (r.type === "japanese") return "tatami";
+	if (r.type === "entrance" || (r.type === "storage" || r.type === "closet") && isDomaName(r.name)) return "doma";
+	if (FLOORING_TYPES.includes(r.type)) return "flooring";
+	if (TILE_TYPES.includes(r.type)) return "tile";
+	return "none";
+}
+/** 室内の建具（片開き戸・引戸。外壁の戸は玄関ドア・勝手口なので数えない） */
+/**
+* 室内建具（見積の「建具個数」）として数える戸。
+* 御社の積算では、ユニットバスの扉（浴室に付いてくる）とホームエレベーターの扉（エレベーター本体に含まれる）は建具に入れない
+* （事例08・事例01・事例37・事例06の積算と突き合わせて、数えすぎが 1 邸あたり 1〜4 か所あった）。
+* 戸の両側が同じ部屋になるもの（読み違い）も数えない
+*/
+function interiorDoors(f) {
+	const isUnit = (r) => !!r && (r.type === "bath" || /^(ＵＢ|UB|浴室|バス|ＥＶ|EV|エレベーター|ホームエレベーター)$/.test(r.name.trim()));
+	return f.openings.filter((o) => {
+		if (o.kind !== "door" && o.kind !== "sliding") return false;
+		const w = f.walls.find((x) => x.id === o.wallId);
+		if (!w) return true;
+		if (w.exterior) return false;
+		const s = openingSides(f, w, o);
+		if (isUnit(s.a) || isUnit(s.b)) return false;
+		if (s.a && s.b && s.a === s.b) return false;
+		return true;
+	});
+}
+function bboxOf$2(pts) {
+	let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+	for (const p of pts) {
+		if (p.x < minX) minX = p.x;
+		if (p.x > maxX) maxX = p.x;
+		if (p.y < minY) minY = p.y;
+		if (p.y > maxY) maxY = p.y;
+	}
+	return {
+		minX,
+		minY,
+		maxX,
+		maxY
+	};
+}
+//#endregion
+//#region src/estimate/catalog.ts
+/** サッシの概算の式数: 40 坪で 1 式、0.5 式刻み（最小 1 式） */
+var sashQty = (a) => Math.max(1, Math.round(a.totalTsubo / 40 * 2) / 2);
+/** 地下（RC 造）のある家の拾いか */
+var isRc = (a) => a.rcArea != null;
+var notRc = (a) => a.rcArea == null;
+/** 地下の階の床（RC の躯体の中。木造の構造材は要らない） */
+var rcFloor = (a) => isRc(a) ? a.floorB ?? 0 : 0;
+/** 木造の基礎の面積: 建築面積 − 地下の躯体が基礎を兼ねる分（社内の積算の地下のある家と同じ引き方） */
+var foundArea = (a) => Math.max(0, a.buildArea - (a.rcFoundCut ?? 0));
+var T = .3025;
+var CATEGORIES = [
+	{
+		id: "temp",
+		no: 1,
+		name: "仮設工事",
+		lines: [
+			{
+				id: "temp.set",
+				spec: "仮設工事",
+				desc: "仮設工事一式",
+				unit: "式",
+				cost: 176e3,
+				on: "both"
+			},
+			{
+				id: "temp.fence",
+				spec: "仮囲い工事",
+				desc: "仮囲い（グリーンネット・パネル・単管）組立て共 ※敷地境界計上",
+				unit: "m",
+				cost: 1100,
+				qty: (a) => a.siteEdge,
+				qtyNote: "敷地外周",
+				on: "both"
+			},
+			{
+				id: "temp.scaffold",
+				spec: "外部足場",
+				desc: "外部足場組立・解体",
+				unit: "㎡",
+				cost: 550,
+				qty: (a) => a.extWall + a.insulArea,
+				qtyNote: "外壁面積＋断熱面積",
+				on: "both"
+			},
+			{
+				id: "temp.mesh",
+				spec: "外部足場",
+				desc: "メッシュシート",
+				unit: "㎡",
+				cost: 150,
+				qty: (a) => a.extWall,
+				qtyNote: "外壁面積",
+				on: "both"
+			},
+			{
+				id: "temp.inner",
+				spec: "内部足場",
+				desc: "吹抜け足場 ※4.5帖毎に一式",
+				unit: "式",
+				cost: 65e3,
+				qty: (a) => a.voidArea / 7.29,
+				qtyNote: "吹抜面積 ÷ 7.29",
+				on: "both"
+			},
+			{
+				id: "temp.waste",
+				spec: "残材処理費",
+				desc: "残材処理費",
+				unit: "㎡",
+				cost: 1650,
+				qty: (a) => a.constArea,
+				qtyNote: "施工面積",
+				on: "both"
+			},
+			{
+				id: "temp.crane",
+				spec: "上棟クレーン",
+				desc: "上棟用クレーン一式",
+				unit: "日",
+				cost: 55e3,
+				on: "both"
+			},
+			{
+				id: "temp.parking",
+				spec: "工事車両駐車場",
+				desc: "工事車両駐車場確保費用 ※状況により判断 18ヵ月/台分",
+				unit: "式",
+				cost: 8e4,
+				on: "both"
+			},
+			{
+				id: "temp.guard",
+				spec: "ガードマン費用",
+				desc: "ガードマン費用",
+				unit: "人工",
+				cost: 2e4,
+				qty: () => 10,
+				on: "both"
+			}
+		]
+	},
+	{
+		id: "found",
+		no: 2,
+		name: "基礎工事",
+		lines: [
+			{
+				id: "found.hw1",
+				spec: "基礎工事一式",
+				desc: "基礎立ち上がり W150㎜ 金物工法 シングル配筋",
+				unit: "㎡",
+				cost: 28e3,
+				round: -2,
+				qty: foundArea,
+				qtyNote: "建築面積",
+				qtyNoteRc: "建築面積 − 地下の躯体が基礎を兼ねる分",
+				group: "found",
+				on: ["S"]
+			},
+			{
+				id: "found.se1",
+				spec: "基礎工事一式",
+				desc: "基礎立ち上がり W170㎜ SE工法 シングル配筋",
+				unit: "㎡",
+				cost: 3e4,
+				round: -2,
+				qty: foundArea,
+				qtyNote: "建築面積",
+				qtyNoteRc: "建築面積 − 地下の躯体が基礎を兼ねる分",
+				group: "found",
+				on: "none"
+			},
+			{
+				id: "found.hw2",
+				spec: "基礎工事一式",
+				desc: "基礎立ち上がり W150㎜ 金物工法 ダブル配筋",
+				unit: "㎡",
+				cost: 33e3,
+				round: -2,
+				qty: foundArea,
+				qtyNote: "建築面積",
+				qtyNoteRc: "建築面積 − 地下の躯体が基礎を兼ねる分",
+				group: "found",
+				on: "none"
+			},
+			{
+				id: "found.se",
+				spec: "基礎工事一式",
+				desc: "基礎立ち上がり W170㎜ SE構法",
+				unit: "㎡",
+				cost: 34e3,
+				round: -2,
+				qty: foundArea,
+				qtyNote: "建築面積",
+				qtyNoteRc: "建築面積 − 地下の躯体が基礎を兼ねる分",
+				group: "found",
+				on: ["P"]
+			},
+			{
+				id: "found.soil",
+				spec: "残土処分",
+				desc: "残土処分 ※計画・敷地条件により変更となる場合があります",
+				unit: "㎡",
+				cost: 4e3,
+				qty: (a) => a.buildArea,
+				qtyNote: "建築面積",
+				when: notRc,
+				on: "both"
+			},
+			{
+				id: "found.rc",
+				spec: "地下（RC造）",
+				desc: "RC躯体 底盤350・壁300・天井スラブ300・前面梁柱・RC階段・地中梁 ※予算組",
+				unit: "㎥",
+				cost: 126e3,
+				qty: rcVolume,
+				qtyNote: "地下の寸法から部位ごとに",
+				when: isRc,
+				on: "both"
+			},
+			{
+				id: "found.rcDeep",
+				spec: "地下（RC造）",
+				desc: "深基礎 壁250・ハンチ共 ※予算組・長さは推定",
+				unit: "㎥",
+				cost: 173e3,
+				round: -2,
+				qty: deepVolume,
+				qtyNote: "深基礎の長さ × 断面",
+				when: isRc,
+				on: "both"
+			},
+			{
+				id: "found.rcWater",
+				spec: "地下（RC造）",
+				desc: "防水・配管工事費 ※予算組",
+				unit: "式",
+				cost: 95e4,
+				round: -2,
+				when: isRc,
+				on: "both"
+			},
+			{
+				id: "found.rcSoil",
+				spec: "残土処分",
+				desc: "残土処分（地下のある家） ※計画・敷地条件により変更となる場合があります",
+				unit: "㎡",
+				cost: 8e3,
+				qty: (a) => a.buildArea,
+				qtyNote: "建築面積",
+				when: isRc,
+				on: "both"
+			},
+			{
+				id: "found.rcShore",
+				spec: "山留工事",
+				desc: "山留め（親杭横矢板） ※予算組・長さと深さは推定",
+				unit: "㎡",
+				cost: 28600,
+				qty: shoreArea,
+				qtyNote: "山留めの長さ × 掘削の深さ",
+				when: isRc,
+				on: "both"
+			},
+			{
+				id: "found.rcShoreFee",
+				spec: "山留工事",
+				desc: "山留めの現場諸経費 ※予算組",
+				unit: "㎡",
+				cost: 2288,
+				qty: shoreArea,
+				qtyNote: "山留めの面積",
+				when: isRc,
+				on: "both"
+			},
+			{
+				id: "found.rcDig",
+				spec: "掘削工事",
+				desc: "掘削・積込 ※予算組・数量は推定",
+				unit: "㎥",
+				cost: 2160,
+				qty: digVolume,
+				qtyNote: "（地下の外形 ＋ 余掘り）× 深さ",
+				when: isRc,
+				on: "both"
+			},
+			{
+				id: "found.rcBackfill",
+				spec: "掘削工事",
+				desc: "埋戻し・転圧 ※予算組・数量は推定",
+				unit: "㎥",
+				cost: 3240,
+				qty: backfillVolume,
+				qtyNote: "山留めの面積 × 1.25",
+				when: isRc,
+				on: "both"
+			},
+			{
+				id: "found.rcDigSet",
+				spec: "掘削工事",
+				desc: "重機回送・敷鉄板・湧水対策・安全設備 ※予算組",
+				unit: "式",
+				cost: 648e3,
+				when: isRc,
+				on: "both"
+			},
+			{
+				id: "found.rcPaint",
+				spec: "基礎塗り",
+				desc: "地上に出る RC の壁 ジョリパット塗り ※面積は推定",
+				unit: "㎡",
+				cost: 4200,
+				qty: (a) => a.rcExposed ?? 0,
+				qtyNote: "車の出入口の面",
+				when: isRc,
+				on: "both"
+			},
+			{
+				id: "found.deep1",
+				spec: "深基礎",
+				desc: "基礎立ち上がり H-100",
+				unit: "m",
+				cost: 3500,
+				round: -2,
+				qty: (a) => a.deepFound100,
+				qtyNote: "入力",
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "found.deep2",
+				spec: "深基礎",
+				desc: "基礎立ち上がり H-200",
+				unit: "m",
+				cost: 7e3,
+				round: -2,
+				qty: (a) => a.deepFound200,
+				qtyNote: "入力",
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "found.deep3",
+				spec: "深基礎",
+				desc: "基礎立ち上がり H-300",
+				unit: "m",
+				cost: 10500,
+				round: -2,
+				qty: (a) => a.deepFound300,
+				qtyNote: "入力",
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "found.deep4",
+				spec: "深基礎",
+				desc: "基礎立ち上がり H-400",
+				unit: "m",
+				cost: 14e3,
+				round: -2,
+				qty: (a) => a.deepFound400,
+				qtyNote: "入力",
+				optional: true,
+				on: "both"
+			}
+		]
+	},
+	{
+		id: "wood",
+		no: 3,
+		name: "木工事",
+		lines: [
+			{
+				id: "wood.precutHw",
+				spec: "プレカット・構造材・金物",
+				desc: "プレカット構造材 金物工法 ※下地材等込",
+				unit: "㎡",
+				cost: 29e3,
+				round: -2,
+				qty: (a) => a.constArea - rcFloor(a),
+				qtyNote: "施工面積",
+				qtyNoteRc: "施工面積 − 地下の階",
+				group: "precut",
+				on: ["S"]
+			},
+			{
+				id: "wood.precutSe",
+				spec: "プレカット・構造材・金物",
+				desc: "プレカット構造材 SE工法 ※下地材等込",
+				unit: "㎡",
+				cost: 46e3,
+				round: -2,
+				qty: (a) => a.constArea - rcFloor(a),
+				qtyNote: "施工面積",
+				qtyNoteRc: "施工面積 − 地下の階",
+				group: "precut",
+				on: ["P"]
+			},
+			{
+				id: "wood.carpHw",
+				spec: "大工工事",
+				desc: "大工工事 手間代 ※交通諸経費込み",
+				unit: "坪",
+				cost: 45e3,
+				round: -2,
+				qty: (a) => a.totalTsubo,
+				qtyNote: "延床坪",
+				group: "carp",
+				on: ["S"]
+			},
+			{
+				id: "wood.carpSe",
+				spec: "大工工事",
+				desc: "大工工事 手間代 SE構法",
+				unit: "坪",
+				cost: 5e4,
+				round: -2,
+				qty: (a) => a.totalTsubo,
+				qtyNote: "延床坪",
+				group: "carp",
+				on: ["P"]
+			},
+			{
+				id: "wood.carpExtra",
+				spec: "大工工事",
+				desc: "大工工事 手間代 施工面積",
+				unit: "坪",
+				cost: 2e4,
+				round: -2,
+				qty: (a) => (a.extraArea + (a.midVoid ?? 0)) * T,
+				qtyNote: "施工面積（追加分）坪",
+				on: "both"
+			},
+			{
+				id: "wood.airtight",
+				spec: "大工工事",
+				desc: "気密施工 手間代",
+				unit: "人工",
+				cost: 2e4,
+				round: -2,
+				qty: () => 10,
+				on: "both"
+			},
+			{
+				id: "wood.gwLabor",
+				spec: "大工工事",
+				desc: "断熱材（グラスウール） 手間代 ※10坪一人工",
+				unit: "人工",
+				cost: 2e4,
+				round: -2,
+				qty: (a) => Math.ceil(a.totalTsubo / 10),
+				qtyNote: "延床坪 ÷ 10",
+				group: "insulLabor",
+				on: ["S"]
+			},
+			{
+				id: "wood.soffitPb",
+				spec: "大工工事",
+				desc: "外部天井PB貼り上げ",
+				unit: "人工",
+				cost: 2e4,
+				round: -2,
+				qty: (a) => a.soffitArea / 8,
+				qtyNote: "軒天面積 ÷ 8",
+				on: "both"
+			},
+			{
+				id: "wood.slopeCeil",
+				spec: "大工工事",
+				desc: "勾配天井施工費",
+				unit: "㎡",
+				cost: 5e3,
+				round: -2,
+				qty: (a) => a.slopeCeil,
+				qtyNote: "勾配天井面積",
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "wood.evoltz",
+				spec: "大工工事",
+				desc: "エボルツ施工費",
+				unit: "人工",
+				cost: 2e4,
+				round: -2,
+				qty: (a) => a.evoltz ? 2 : 0,
+				qtyNote: "制振ダンパー採用時",
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "wood.soffitWood",
+				spec: "大工工事",
+				desc: "木板軒天 大工梁手間",
+				unit: "人工",
+				cost: 2e4,
+				round: -2,
+				qty: (a) => a.soffitWood ? 2 : 0,
+				qtyNote: "木板軒天採用時",
+				optional: true,
+				on: "both"
+			}
+		]
+	},
+	{
+		id: "roof",
+		no: 4,
+		name: "屋根・樋工事・板金",
+		lines: [
+			{
+				id: "roof.gl",
+				spec: "ガルバリウム鋼板葺き",
+				desc: "ガルバリウム鋼板 カラーGL0.35",
+				unit: "㎡",
+				cost: 4400,
+				qty: (a) => a.roofArea,
+				qtyNote: "屋根面積",
+				on: "both"
+			},
+			{
+				id: "roof.under",
+				spec: "ガルバリウム鋼板葺き",
+				desc: "下地 改質アスルーフィング",
+				unit: "㎡",
+				cost: 1e3,
+				qty: (a) => a.roofArea,
+				qtyNote: "屋根面積",
+				group: "roofing",
+				on: "both"
+			},
+			{
+				id: "roof.underKmew",
+				spec: "ガルバリウム鋼板葺き",
+				desc: "KMEW イーグルガード 保証なし",
+				unit: "㎡",
+				cost: 1500,
+				qty: (a) => a.roofArea,
+				qtyNote: "屋根面積",
+				group: "roofing",
+				on: "none"
+			},
+			{
+				id: "roof.underLiner",
+				spec: "ガルバリウム鋼板葺き",
+				desc: "田島 ライナールーフィング 保証なし",
+				unit: "㎡",
+				cost: 1300,
+				qty: (a) => a.roofArea,
+				qtyNote: "屋根面積",
+				group: "roofing",
+				on: "none"
+			},
+			{
+				id: "roof.underMaster",
+				spec: "ガルバリウム鋼板葺き",
+				desc: "田島 マスタールーフィング 30年保証",
+				unit: "㎡",
+				cost: 3800,
+				qty: (a) => a.roofArea,
+				qtyNote: "屋根面積",
+				group: "roofing",
+				on: "none"
+			},
+			{
+				id: "roof.verge",
+				spec: "ガルバリウム鋼板葺き",
+				desc: "水上けらば包み（下地・唐草共）",
+				unit: "m",
+				cost: 1700,
+				qty: (a) => a.eaveLen,
+				qtyNote: "軒先長さ",
+				on: "both"
+			},
+			{
+				id: "roof.ridgeVent",
+				spec: "換気棟",
+				desc: "換気棟 ※棟長さ計上",
+				unit: "m",
+				cost: 8e3,
+				qty: (a) => a.ridgeLen,
+				qtyNote: "棟長さ",
+				on: "both"
+			},
+			{
+				id: "roof.gutterPana",
+				spec: "軒樋",
+				desc: "〈Panasonic〉KAKU 材工",
+				unit: "m",
+				cost: 3800,
+				qty: (a) => a.eaveLen,
+				qtyNote: "軒先長さ",
+				group: "gutter",
+				on: "both"
+			},
+			{
+				id: "roof.gutterTanita",
+				spec: "軒樋",
+				desc: "〈タニタハウジング〉ハコH6号 or 半丸105",
+				unit: "m",
+				cost: 5500,
+				qty: (a) => a.eaveLen,
+				qtyNote: "軒先長さ",
+				group: "gutter",
+				on: "none"
+			},
+			{
+				id: "roof.down1",
+				spec: "竪樋",
+				desc: "〈Panasonic〉竪樋丸60 材工 1階 3.5m",
+				unit: "箇所",
+				cost: 8e3,
+				qty: (a) => a.downspouts1,
+				qtyNote: "1階 竪樋本数",
+				group: "down1",
+				on: "both"
+			},
+			{
+				id: "roof.down2",
+				spec: "竪樋",
+				desc: "〈Panasonic〉竪樋丸60 材工 2階 6.5m",
+				unit: "箇所",
+				cost: 14500,
+				qty: (a) => a.downspouts2,
+				qtyNote: "2階 竪樋本数",
+				group: "down2",
+				on: "both"
+			},
+			{
+				id: "roof.downT1",
+				spec: "竪樋",
+				desc: "〈タニタハウジング〉タニタ丸60 1階 3.5m",
+				unit: "箇所",
+				cost: 14e3,
+				qty: (a) => a.downspouts1,
+				qtyNote: "1階 竪樋本数",
+				group: "down1",
+				on: "none"
+			},
+			{
+				id: "roof.downT2",
+				spec: "竪樋",
+				desc: "〈タニタハウジング〉タニタ丸60 2階 6.5m",
+				unit: "箇所",
+				cost: 27e3,
+				qty: (a) => a.downspouts2,
+				qtyNote: "2階 竪樋本数",
+				group: "down2",
+				on: "none"
+			},
+			{
+				id: "roof.downK1",
+				spec: "竪樋",
+				desc: "〈タニタハウジング〉角たてとい76×46 1階 3.5m",
+				unit: "箇所",
+				cost: 18500,
+				qty: (a) => a.downspouts1,
+				qtyNote: "1階 竪樋本数",
+				group: "down1",
+				on: "none"
+			},
+			{
+				id: "roof.downK2",
+				spec: "竪樋",
+				desc: "〈タニタハウジング〉角たてとい76×46 2階 6.5m",
+				unit: "箇所",
+				cost: 35e3,
+				qty: (a) => a.downspouts2,
+				qtyNote: "2階 竪樋本数",
+				group: "down2",
+				on: "none"
+			},
+			{
+				id: "roof.balc",
+				spec: "バルコニー防水工事",
+				desc: "バルコニー床 防水工事",
+				unit: "㎡",
+				cost: 7e3,
+				qty: (a) => a.balconyArea,
+				qtyNote: "バルコニー面積",
+				on: "both"
+			},
+			{
+				id: "roof.balcMin",
+				spec: "バルコニー防水工事",
+				desc: "バルコニー床 防水工事 ※最低価格",
+				unit: "式",
+				cost: 6e4,
+				qty: (a) => a.balconyArea > 0 && a.balconyArea * 1e4 < 85710 ? 1 : 0,
+				qtyNote: "小さいバルコニーのとき",
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "roof.flash",
+				spec: "土台水切り",
+				desc: "板金水切り",
+				unit: "m",
+				cost: 1100,
+				round: -2,
+				qty: (a) => a.foundPerim,
+				qtyNote: "基礎外周",
+				group: "flash",
+				on: "both"
+			},
+			{
+				id: "roof.flashWm",
+				spec: "土台水切り",
+				desc: "鋼板製 WM防鼠付シャープ水切り",
+				unit: "m",
+				cost: 2200,
+				round: -2,
+				qty: (a) => a.foundPerim,
+				qtyNote: "基礎外周",
+				group: "flash",
+				on: "none"
+			}
+		]
+	},
+	{
+		id: "sash",
+		no: 5,
+		name: "金属建具工事",
+		lines: [
+			{
+				id: "sash.thermos",
+				spec: "LIXIL",
+				desc: "【LIXIL】サーモス2H ※概算",
+				unit: "式",
+				cost: 8e5,
+				round: -2,
+				qty: sashQty,
+				qtyNote: "延床 40 坪で 1 式（0.5 式刻み）",
+				group: "sash",
+				on: ["S"]
+			},
+			{
+				id: "sash.tw",
+				spec: "LIXIL",
+				desc: "【LIXIL】TW ※概算",
+				unit: "式",
+				cost: 95e4,
+				round: -2,
+				qty: sashQty,
+				qtyNote: "延床 40 坪で 1 式（0.5 式刻み）",
+				group: "sash",
+				on: ["P"]
+			},
+			{
+				id: "sash.thermosFire",
+				spec: "LIXIL",
+				desc: "【LIXIL】サーモス2H 防火 ※概算",
+				unit: "式",
+				cost: 12e5,
+				round: -2,
+				qty: sashQty,
+				qtyNote: "延床 40 坪で 1 式（0.5 式刻み）",
+				group: "sash",
+				on: "none"
+			},
+			{
+				id: "sash.twFire",
+				spec: "LIXIL",
+				desc: "【LIXIL】TW 防火 ※概算",
+				unit: "式",
+				cost: 14e5,
+				round: -2,
+				qty: sashQty,
+				qtyNote: "延床 40 坪で 1 式（0.5 式刻み）",
+				group: "sash",
+				on: "none"
+			},
+			{
+				id: "sash.doorVenato",
+				spec: "YKK",
+				desc: "玄関開き戸 ヴェナートD30 ストレートハンドル",
+				unit: "式",
+				cost: 12e4,
+				round: -2,
+				group: "entDoor",
+				on: "both"
+			},
+			{
+				id: "sash.doorVenatoFire",
+				spec: "YKK",
+				desc: "玄関開き戸 ヴェナートD30 ストレートハンドル ※防火",
+				unit: "式",
+				cost: 24e4,
+				round: -2,
+				group: "entDoor",
+				on: "none"
+			},
+			{
+				id: "sash.doorConcord",
+				spec: "YKK",
+				desc: "玄関引き戸 コンコード",
+				unit: "式",
+				cost: 28e4,
+				round: -2,
+				group: "entDoor",
+				on: "none"
+			},
+			{
+				id: "sash.doorConcordFire",
+				spec: "YKK",
+				desc: "玄関引き戸 コンコード ※防火",
+				unit: "式",
+				cost: 37e4,
+				round: -2,
+				group: "entDoor",
+				on: "none"
+			},
+			{
+				id: "sash.pocketKey",
+				spec: "YKK",
+				desc: "ポケットキー追加 ※電源直結",
+				unit: "式",
+				cost: 11e4,
+				round: -2,
+				qty: (a) => a.pocketKey ? 1 : 0,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "sash.shutterElec1",
+				spec: "ガレージシャッター",
+				desc: "電動オーバースライダー 幅 3m 1 台 ※単価は目安（メーカー見積で確定）",
+				unit: "箇所",
+				cost: 32e4,
+				round: -2,
+				qty: () => 0,
+				qtyNote: "提案から入れる",
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "sash.shutterElec2",
+				spec: "ガレージシャッター",
+				desc: "電動オーバースライダー 幅 5.5m 2 台一体 ※単価は目安（メーカー見積で確定）",
+				unit: "箇所",
+				cost: 52e4,
+				round: -2,
+				qty: () => 0,
+				qtyNote: "提案から入れる",
+				optional: true,
+				on: "both"
+			}
+		]
+	},
+	{
+		id: "extwall",
+		no: 6,
+		name: "外壁工事",
+		lines: [
+			{
+				id: "ext.jolypat",
+				spec: "外壁サイディング＋塗り壁",
+				desc: "ジョリパット塗装＋サイディング15㎜",
+				unit: "㎡",
+				cost: 11500,
+				qty: (a) => a.extWall - a.solidoArea - (a.paintJolypat ?? 0) - (a.paintSto ?? 0) - (a.paintGl ?? 0),
+				qtyNote: "外壁面積 − SOLIDO・塗り分けの部分",
+				group: "extwall",
+				on: "both"
+			},
+			{
+				id: "ext.sto",
+				spec: "外壁サイディング＋塗り壁",
+				desc: "Sto 塗装＋サイディング15㎜",
+				unit: "㎡",
+				cost: 11500,
+				qty: (a) => a.extWall - a.solidoArea - (a.paintJolypat ?? 0) - (a.paintSto ?? 0) - (a.paintGl ?? 0),
+				qtyNote: "外壁面積 − SOLIDO・塗り分けの部分",
+				group: "extwall",
+				on: "none"
+			},
+			{
+				id: "ext.gl",
+				spec: "ガルバリウム鋼板",
+				desc: "ガルバリウム鋼板 Kスパン＋プラスターボード×2",
+				unit: "㎡",
+				cost: 10500,
+				qty: (a) => a.extWall - a.solidoArea - (a.paintJolypat ?? 0) - (a.paintSto ?? 0) - (a.paintGl ?? 0),
+				qtyNote: "外壁面積 − SOLIDO・塗り分けの部分",
+				group: "extwall",
+				on: "none"
+			},
+			{
+				id: "ext.paintJolypat",
+				spec: "外壁サイディング＋塗り壁",
+				desc: "ジョリパット塗装＋サイディング15㎜（塗り分けた所）",
+				unit: "㎡",
+				cost: 11500,
+				qty: (a) => a.paintJolypat ?? 0,
+				qtyNote: "画面で塗り分けた外壁",
+				when: (a) => (a.paintJolypat ?? 0) > 0,
+				on: "both"
+			},
+			{
+				id: "ext.paintSto",
+				spec: "外壁サイディング＋塗り壁",
+				desc: "Sto 塗装＋サイディング15㎜（塗り分けた所）",
+				unit: "㎡",
+				cost: 11500,
+				qty: (a) => a.paintSto ?? 0,
+				qtyNote: "画面で塗り分けた外壁",
+				when: (a) => (a.paintSto ?? 0) > 0,
+				on: "both"
+			},
+			{
+				id: "ext.paintGl",
+				spec: "ガルバリウム鋼板",
+				desc: "ガルバリウム鋼板 Kスパン＋プラスターボード×2（塗り分けた所）",
+				unit: "㎡",
+				cost: 10500,
+				qty: (a) => a.paintGl ?? 0,
+				qtyNote: "画面で塗り分けた外壁",
+				when: (a) => (a.paintGl ?? 0) > 0,
+				on: "both"
+			},
+			{
+				id: "ext.solido",
+				spec: "SOLIDO",
+				desc: "〈ケイミュー〉SOLIDO LAP",
+				unit: "㎡",
+				cost: 14500,
+				qty: (a) => a.solidoArea,
+				qtyNote: "SOLIDO 面積",
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "ext.tyvek",
+				spec: "下地",
+				desc: "透湿防水シート〈デュポン〉タイベックシルバー（遮熱付き）貼り",
+				unit: "㎡",
+				cost: 300,
+				qty: (a) => a.extWall,
+				qtyNote: "外壁面積",
+				on: "both"
+			},
+			{
+				id: "ext.corner",
+				spec: "出隅",
+				desc: "同質出隅材 サイディング",
+				unit: "箇所",
+				cost: 12e3,
+				qty: (a) => a.corners - a.solidoCorners,
+				qtyNote: "建物角 − SOLIDO 部分",
+				on: "both"
+			},
+			{
+				id: "ext.cornerSolidoA",
+				spec: "出隅",
+				desc: "同質出隅材 SOLIDO アングル",
+				unit: "箇所",
+				cost: 7e3,
+				qty: (a) => a.solidoCorners,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "ext.cornerSolidoB",
+				spec: "出隅",
+				desc: "同質出隅材 SOLIDO 突き付け",
+				unit: "箇所",
+				cost: 17500,
+				qty: () => 0,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "ext.caulk",
+				spec: "コーキング",
+				desc: "外部コーキング",
+				unit: "式",
+				cost: 62e3,
+				on: "both"
+			},
+			{
+				id: "ext.soffitFire",
+				spec: "軒天ボード",
+				desc: "軒天ボード二重張り ※準防火",
+				unit: "㎡",
+				cost: 4500,
+				round: -2,
+				qty: (a) => a.fireZone ? a.soffitArea : 0,
+				qtyNote: "準防火地域のとき 軒天面積",
+				group: "soffit",
+				on: "none"
+			},
+			{
+				id: "ext.soffit",
+				spec: "軒天ボード",
+				desc: "軒天ボード張り",
+				unit: "㎡",
+				cost: 2250,
+				round: -2,
+				qty: (a) => a.soffitArea,
+				qtyNote: "軒天面積",
+				group: "soffit",
+				on: "both"
+			},
+			{
+				id: "ext.soffitVent",
+				spec: "軒天見切り材",
+				desc: "軒天換気見切り〈Joto〉FV-016P L=1,820",
+				unit: "式",
+				cost: 4e4,
+				round: -2,
+				on: "both"
+			},
+			{
+				id: "ext.soffitWood",
+				spec: "軒天木板",
+				desc: "〈チャネルオリジナル〉軒天羽目板 杉＋自然塗装",
+				unit: "㎡",
+				cost: 8500,
+				round: -2,
+				qty: (a) => a.soffitWood ? a.soffitArea : 0,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "ext.neoma",
+				spec: "外壁付加断熱",
+				desc: "ネオマフォーム t25",
+				unit: "㎡",
+				cost: 4500,
+				round: -2,
+				qty: (a) => a.addInsul ? a.insulWall ?? a.extWall : 0,
+				qtyNote: "外壁面積（ガレージを除く）",
+				optional: true,
+				on: "both"
+			}
+		]
+	},
+	{
+		id: "inmat",
+		no: 7,
+		name: "内部建材工事",
+		lines: [
+			{
+				id: "in.floorIns",
+				spec: "床断熱材（大引間）",
+				desc: "スタイロフォームⅢ種 805×805 90㎜",
+				unit: "㎡",
+				cost: 4e3,
+				qty: (a) => a.floor1,
+				qtyNote: "1階床面積",
+				group: "floorIns",
+				on: ["S"]
+			},
+			{
+				id: "in.foundIns",
+				spec: "基礎断熱",
+				desc: "スタイロフォームⅢ種 805×805 90㎜",
+				unit: "㎡",
+				cost: 5e3,
+				qty: (a) => a.floor1,
+				qtyNote: "1階床面積",
+				group: "floorIns",
+				on: ["P"]
+			},
+			{
+				id: "in.roofGw",
+				spec: "屋根断熱材",
+				desc: "グラスウール16K t200",
+				unit: "㎡",
+				cost: 3e3,
+				qty: (a) => a.insulArea,
+				qtyNote: "断熱面積",
+				group: "roofIns",
+				on: ["S"]
+			},
+			{
+				id: "in.roofCf",
+				spec: "屋根断熱材",
+				desc: "セルロースファイバー t200 ※シート施工込",
+				unit: "㎡",
+				cost: 3500,
+				qty: (a) => a.insulArea,
+				qtyNote: "断熱面積",
+				group: "roofIns",
+				on: ["P"]
+			},
+			{
+				id: "in.wallGw105",
+				spec: "壁断熱",
+				desc: "グラスウール16K t105",
+				unit: "㎡",
+				cost: 1e3,
+				qty: (a) => a.insulWall ?? a.extWall,
+				qtyNote: "外壁面積（ガレージを除く）",
+				group: "wallIns",
+				on: ["S"]
+			},
+			{
+				id: "in.wallGw120",
+				spec: "壁断熱",
+				desc: "グラスウール16K t120",
+				unit: "㎡",
+				cost: 1500,
+				qty: (a) => a.insulWall ?? a.extWall,
+				qtyNote: "外壁面積（ガレージを除く）",
+				group: "wallIns",
+				on: "none"
+			},
+			{
+				id: "in.wallCf105",
+				spec: "壁断熱",
+				desc: "セルロースファイバー t105",
+				unit: "㎡",
+				cost: 2800,
+				qty: (a) => a.insulWall ?? a.extWall,
+				qtyNote: "外壁面積（ガレージを除く）",
+				group: "wallIns",
+				on: "none"
+			},
+			{
+				id: "in.wallCf120",
+				spec: "壁断熱",
+				desc: "セルロースファイバー t120 ※シート施工込",
+				unit: "㎡",
+				cost: 3500,
+				qty: (a) => a.insulWall ?? a.extWall,
+				qtyNote: "外壁面積（ガレージを除く）",
+				group: "wallIns",
+				on: ["P"]
+			},
+			{
+				id: "in.sound",
+				spec: "室内防音材",
+				desc: "セルロースファイバー t120 ※シート施工込",
+				unit: "㎡",
+				cost: 5e3,
+				qty: (a) => a.soundArea,
+				optional: true,
+				on: "both"
+			}
+		]
+	},
+	{
+		id: "plaster",
+		no: 8,
+		name: "塗り・左官工事・タイル",
+		lines: [
+			{
+				id: "pl.paint",
+				spec: "内部 塗装",
+				desc: "内部棚等 塗装工事一式 ※造作家具塗装は別途",
+				unit: "坪",
+				cost: 4500,
+				qty: (a) => a.totalTsubo,
+				qtyNote: "延床坪",
+				on: "both"
+			},
+			{
+				id: "pl.seal",
+				spec: "室内シーリング",
+				desc: "キッチン・洗面 他",
+				unit: "式",
+				cost: 4e4,
+				on: "both"
+			},
+			{
+				id: "pl.foundSkirt",
+				spec: "基礎外周巾木",
+				desc: "立ち上がりモルタル刷毛引き仕上げ",
+				unit: "㎡",
+				cost: 1500,
+				qty: (a) => a.buildArea,
+				qtyNote: "建築面積",
+				on: "both"
+			},
+			{
+				id: "pl.boilerBase",
+				spec: "給湯器台",
+				desc: "給湯器下土間",
+				unit: "式",
+				cost: 33e3,
+				round: -2,
+				on: "both"
+			},
+			{
+				id: "pl.porchTile",
+				spec: "土間・ポーチタイル貼り",
+				desc: "ポーチ（磁器質タイル 600×600程度）＋外部ポーチ",
+				unit: "㎡",
+				cost: 23e3,
+				round: -2,
+				qty: (a) => a.porchIn,
+				qtyNote: "内部ポーチ・テラス面積",
+				on: "both"
+			},
+			{
+				id: "pl.porchBase",
+				spec: "土間・ポーチタイル貼り",
+				desc: "ポーチ下地",
+				unit: "㎡",
+				cost: 15e3,
+				round: -2,
+				qty: (a) => a.porchOut,
+				qtyNote: "外部ポーチ・テラス面積",
+				on: "both"
+			},
+			{
+				id: "pl.doma",
+				spec: "土間仕上げ",
+				desc: "土間モルタル金鏝＆刷毛引き仕上げ",
+				unit: "㎡",
+				cost: 1400,
+				round: -2,
+				qty: (a) => a.porchOut,
+				qtyNote: "外部ポーチ・テラス面積",
+				on: "both"
+			},
+			{
+				id: "pl.oil",
+				spec: "無垢床塗装",
+				desc: "無垢床現場塗り 自然クリア塗装",
+				unit: "㎡",
+				cost: 2200,
+				round: -2,
+				qty: (a) => a.solidFloor ? a.flooringArea : 0,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "pl.floorTile",
+				spec: "室内タイル床",
+				desc: "磁器質タイル張り 600×600 ※LDK ホール",
+				unit: "㎡",
+				cost: 2e4,
+				round: -2,
+				qty: (a) => a.innerTileArea,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "pl.wallSolido",
+				spec: "室内壁タイル",
+				desc: "SOLIDO張り 600×600 ※リビング・キッチン",
+				unit: "㎡",
+				cost: 12e3,
+				round: -2,
+				qty: (a) => a.innerSolidoArea,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "pl.doorPaint",
+				spec: "建具塗装",
+				desc: "神谷建具塗装",
+				unit: "箇所",
+				cost: 13e3,
+				round: -2,
+				qty: (a) => a.doorPaint ? a.doors : 0,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "pl.porters",
+				spec: "室内塗り壁",
+				desc: "ポーターズペイント＋塗り壁用クロス ストーン",
+				unit: "㎡",
+				cost: 8e3,
+				round: -2,
+				qty: (a) => a.paintWallArea,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "pl.balcTile",
+				spec: "バルコニータイル",
+				desc: "バルコニータイル＋床上げ",
+				unit: "㎡",
+				cost: 35e3,
+				round: -2,
+				qty: (a) => a.balconyTile ? a.balconyArea : 0,
+				optional: true,
+				on: "both"
+			}
+		]
+	},
+	{
+		id: "inbuild",
+		no: 9,
+		name: "内装建材工事",
+		lines: [
+			{
+				id: "ib.kamachi",
+				spec: "玄関 上り框",
+				desc: "【イエモン】木製上がり框 L=2,000",
+				unit: "式",
+				cost: 25e3,
+				on: "both"
+			},
+			{
+				id: "ib.floorIemonClear",
+				spec: "床材",
+				desc: "【イエモン】挽板 t15 w158 ジャイロオーク クリア・スモーク",
+				unit: "㎡",
+				cost: 6800,
+				round: -2,
+				qty: (a) => a.flooringArea,
+				qtyNote: "フローリング面積",
+				group: "floor",
+				on: "none"
+			},
+			{
+				id: "ib.floorIemonMocha",
+				spec: "床材",
+				desc: "【イエモン】挽板 t15 w158 ジャイロオーク モカ",
+				unit: "㎡",
+				cost: 7e3,
+				round: -2,
+				qty: (a) => a.flooringArea,
+				qtyNote: "フローリング面積",
+				group: "floor",
+				on: "none"
+			},
+			{
+				id: "ib.floorChannel",
+				spec: "床材",
+				desc: "【チャネルオリジナル】挽板 t15 オーク W150",
+				unit: "㎡",
+				cost: 7e3,
+				round: -2,
+				qty: (a) => a.flooringArea,
+				qtyNote: "フローリング面積",
+				group: "floor",
+				on: "both"
+			},
+			{
+				id: "ib.floorIoc",
+				spec: "床材",
+				desc: "【IOC】無垢床",
+				unit: "㎡",
+				cost: 18e3,
+				round: -2,
+				qty: (a) => a.flooringArea,
+				qtyNote: "フローリング面積",
+				group: "floor",
+				on: "none"
+			},
+			{
+				id: "ib.doorKamiya",
+				spec: "建具",
+				desc: "【神谷コーポレーション】キューブ 高さ 2.7m",
+				unit: "箇所",
+				cost: 7e4,
+				round: -2,
+				qty: (a) => a.doors,
+				qtyNote: "建具個数",
+				group: "door",
+				on: "both"
+			},
+			{
+				id: "ib.doorKamiya25",
+				spec: "建具",
+				desc: "【神谷コーポレーション】キューブ 高さ 2.5m",
+				unit: "箇所",
+				cost: 51300,
+				round: -2,
+				qty: (a) => a.doors,
+				qtyNote: "建具個数",
+				group: "door",
+				on: "none"
+			},
+			{
+				id: "ib.doorLixil",
+				spec: "建具",
+				desc: "【LIXIL】ラシッサ",
+				unit: "箇所",
+				cost: 28e3,
+				round: -2,
+				qty: (a) => a.doors,
+				qtyNote: "建具個数",
+				group: "door",
+				on: "none"
+			},
+			{
+				id: "ib.sill",
+				spec: "窓枠",
+				desc: "【イエモン】木製下台 or クロス巻込み",
+				unit: "坪",
+				cost: 1700,
+				round: -2,
+				qty: (a) => a.totalTsubo,
+				qtyNote: "延床坪",
+				on: "both"
+			},
+			{
+				id: "ib.skirting",
+				spec: "巾木",
+				desc: "【神谷コーポレーション】スリム巾木",
+				unit: "坪",
+				cost: 1100,
+				round: -2,
+				qty: (a) => a.totalTsubo,
+				qtyNote: "延床坪",
+				on: "both"
+			},
+			{
+				id: "ib.highCeil",
+				spec: "高天井",
+				desc: "高天井変更費 ※H2500以上",
+				unit: "㎥",
+				cost: 4e4,
+				round: -2,
+				qty: (a) => a.highCeil,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "ib.stairSt",
+				spec: "階段",
+				desc: "St鉄骨階段 St手摺 木踏板",
+				unit: "式",
+				cost: 85e4,
+				round: -2,
+				qty: (a) => a.stairs,
+				qtyNote: "階段数",
+				group: "stair",
+				on: "both"
+			},
+			{
+				id: "ib.stairBox",
+				spec: "階段",
+				desc: "箱階段（蹴込みあり）木踏板 手摺",
+				unit: "式",
+				cost: 4e5,
+				round: -2,
+				qty: (a) => a.stairs,
+				qtyNote: "階段数",
+				group: "stair",
+				on: "none"
+			},
+			{
+				id: "ib.handrail",
+				spec: "手摺",
+				desc: "St手摺",
+				unit: "m",
+				cost: 35e3,
+				round: -2,
+				qty: (a) => a.handrailLen,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "ib.shelves",
+				spec: "棚工事一式",
+				desc: "【WOODONE】室内棚工事一式 ※概算 仕様打合せにて詳細決定",
+				unit: "式",
+				cost: 3e5,
+				round: -2,
+				on: "both"
+			},
+			{
+				id: "ib.floorHatch",
+				spec: "床下点検口",
+				desc: "高断熱型床下点検口",
+				unit: "式",
+				cost: 32e3,
+				round: -2,
+				on: "both"
+			},
+			{
+				id: "ib.ceilHatch",
+				spec: "天井点検口",
+				desc: "アルミ天井点検口 450サイズ",
+				unit: "式",
+				cost: 17e3,
+				round: -2,
+				on: "both"
+			},
+			{
+				id: "ib.evoltz",
+				spec: "制振ダンパー",
+				desc: "evoltz B5 6本",
+				unit: "式",
+				cost: 38e4,
+				round: -2,
+				qty: (a) => a.evoltz ? 1 : 0,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "ib.woodCeil",
+				spec: "木板天井",
+				desc: "〈チャネルオリジナル〉軒天羽目板 杉＋自然塗装",
+				unit: "㎡",
+				cost: 8500,
+				round: -2,
+				qty: (a) => a.woodCeilArea,
+				optional: true,
+				on: "both"
+			}
+		]
+	},
+	{
+		id: "custom",
+		no: 10,
+		name: "造作工事",
+		lines: [
+			{
+				id: "cu.vanity1200",
+				spec: "造作洗面",
+				desc: "造作洗面 W1200 ※概算",
+				unit: "式",
+				cost: 33e4,
+				group: "vanity",
+				on: "both"
+			},
+			{
+				id: "cu.vanity750",
+				spec: "造作洗面",
+				desc: "造作洗面 W750 ※概算",
+				unit: "式",
+				cost: 22e4,
+				group: "vanity",
+				on: "none"
+			},
+			{
+				id: "cu.cupboard",
+				spec: "造作カップボード",
+				desc: "造作カップボード W1820 ※概算",
+				unit: "式",
+				cost: 385e3,
+				round: -2,
+				on: "both"
+			}
+		]
+	},
+	{
+		id: "interior",
+		no: 11,
+		name: "内装工事",
+		lines: [
+			{
+				id: "it.clothAA",
+				spec: "ビニールクロス",
+				desc: "天井・壁 ビニールクロス貼り（AA級・普及品）・耐震パテ",
+				unit: "坪",
+				cost: 29e3,
+				qty: (a) => (a.grade === "S" ? a.totalTsubo : a.constTsubo) + a.voidArea * T,
+				qtyNote: "施工坪＋吹抜坪",
+				group: "cloth",
+				on: "both"
+			},
+			{
+				id: "it.clothA",
+				spec: "ビニールクロス",
+				desc: "天井・壁 ビニールクロス貼り（A級・普及品）",
+				unit: "坪",
+				cost: 26e3,
+				qty: (a) => a.totalTsubo + a.voidArea * T,
+				qtyNote: "延床坪＋吹抜坪",
+				group: "cloth",
+				on: "none"
+			},
+			{
+				id: "it.floorTile",
+				spec: "フロアタイル",
+				desc: "床フロアタイル貼り",
+				unit: "㎡",
+				cost: 8e3,
+				qty: (a) => a.floorTileArea,
+				qtyNote: "フロアタイル面積",
+				on: "both"
+			},
+			{
+				id: "it.floorTileWc",
+				spec: "フロアタイル",
+				desc: "床フロアタイル貼り トイレ",
+				unit: "式",
+				cost: 2e4,
+				qty: (a) => a.toilets,
+				qtyNote: "トイレ数",
+				on: "both"
+			},
+			{
+				id: "it.doorCloth",
+				spec: "建具クロス張り",
+				desc: "神谷コーポレーション 建具クロス張り",
+				unit: "箇所",
+				cost: 5e3,
+				qty: (a) => a.doorCloth,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "it.tatami1",
+				spec: "畳（縁無し 1帖）",
+				desc: "スタイロ畳",
+				unit: "枚",
+				cost: 2e4,
+				qty: (a) => a.tatami1,
+				qtyNote: "和室の帖数",
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "it.tatamiHalf",
+				spec: "畳（縁無し 半帖）",
+				desc: "スタイロ畳",
+				unit: "枚",
+				cost: 15e3,
+				qty: (a) => a.tatamiHalf,
+				optional: true,
+				on: "both"
+			}
+		]
+	},
+	{
+		id: "equip",
+		no: 12,
+		name: "設備工事",
+		lines: [
+			{
+				id: "eq.bath1616",
+				spec: "ユニットバス",
+				desc: "【TOTO】サザナ 1616",
+				unit: "式",
+				cost: 42e4,
+				margin: .8,
+				group: "bath",
+				on: "both"
+			},
+			{
+				id: "eq.bath1620",
+				spec: "ユニットバス",
+				desc: "【TOTO】サザナ 1620 ※概算",
+				unit: "式",
+				cost: 8e5,
+				margin: .8,
+				group: "bath",
+				on: "none"
+			},
+			{
+				id: "eq.wc1",
+				spec: "1階トイレ",
+				desc: "【TOTO】NJ1",
+				unit: "式",
+				cost: 12e4,
+				margin: .8,
+				qty: (a) => Math.min(1, a.toilets),
+				on: "both"
+			},
+			{
+				id: "eq.handwash",
+				spec: "1階トイレ",
+				desc: "手洗いカウンター＋水栓",
+				unit: "式",
+				cost: 75e3,
+				margin: .8,
+				qty: (a) => a.handwash ? 1 : 0,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "eq.wc2",
+				spec: "2階トイレ",
+				desc: "【TOTO】ZJ1",
+				unit: "式",
+				cost: 7e4,
+				margin: .8,
+				qty: (a) => Math.max(0, a.toilets - 1),
+				qtyNote: "トイレ数 − 1",
+				on: "both"
+			},
+			{
+				id: "eq.kitchenHl",
+				spec: "システムキッチン",
+				desc: "【HLオリジナル】LINEキッチン ペニンシュラ型",
+				unit: "式",
+				cost: 1e6,
+				margin: .8,
+				group: "kitchen",
+				on: "both"
+			},
+			{
+				id: "eq.kitchenHlIsland",
+				spec: "システムキッチン",
+				desc: "【HLオリジナル】LINEキッチン アイランド型 フロントオープン食洗機600 ※概算",
+				unit: "式",
+				cost: 165e4,
+				margin: .8,
+				group: "kitchen",
+				on: "none"
+			},
+			{
+				id: "eq.kitchenHlWall",
+				spec: "システムキッチン",
+				desc: "【HLオリジナル】LINEキッチン 壁付型＋カップボード ボッシュ食洗機W450",
+				unit: "式",
+				cost: 1147500,
+				margin: .8,
+				group: "kitchen",
+				on: "none"
+			},
+			{
+				id: "eq.kitchenCustom",
+				spec: "システムキッチン",
+				desc: "造作キッチン",
+				unit: "式",
+				cost: 35e5,
+				margin: .8,
+				group: "kitchen",
+				on: "none"
+			},
+			{
+				id: "eq.vent3wall",
+				spec: "換気設備",
+				desc: "第三種 壁式 換気",
+				unit: "式",
+				cost: 85e3,
+				group: "vent",
+				on: ["S"]
+			},
+			{
+				id: "eq.vent3dsdd",
+				spec: "換気設備",
+				desc: "第三種換気 ダクト式 DSDD ※防蟻をセントリコンに変更",
+				unit: "式",
+				cost: 12e5,
+				group: "vent",
+				on: "none"
+			},
+			{
+				id: "eq.vent3lufro",
+				spec: "換気設備",
+				desc: "第三種換気 ダクト式 ルフロ",
+				unit: "式",
+				cost: 3e5,
+				group: "vent",
+				on: ["P"]
+			},
+			{
+				id: "eq.vent1lossnay",
+				spec: "換気設備",
+				desc: "第一種換気 ダクト式 ロスナイ",
+				unit: "式",
+				cost: 6e5,
+				group: "vent",
+				on: "none"
+			},
+			{
+				id: "eq.vent1sumika",
+				spec: "換気設備",
+				desc: "第一種換気 ダクト式 澄家",
+				unit: "式",
+				cost: 14e5,
+				group: "vent",
+				on: "none"
+			},
+			{
+				id: "eq.acFloor",
+				spec: "空調",
+				desc: "床下エアコン ※ガラリ・エアコン設置工事 基礎断熱は別途",
+				unit: "式",
+				cost: 42e4,
+				group: "ac",
+				on: ["P"]
+			},
+			{
+				id: "eq.acDaikin",
+				spec: "空調",
+				desc: "ダイキン アメニティ エアコン",
+				unit: "式",
+				cost: 13e5,
+				group: "ac",
+				on: "none"
+			},
+			{
+				id: "eq.acNone",
+				spec: "空調",
+				desc: "空調なし（エアコンは別途）",
+				unit: "式",
+				cost: 0,
+				group: "ac",
+				on: ["S"]
+			},
+			{
+				id: "eq.acc",
+				spec: "設備アクセサリー",
+				desc: "中部レプ一式",
+				unit: "式",
+				cost: 25e3,
+				on: "both"
+			},
+			{
+				id: "eq.kanta",
+				spec: "衣類乾燥機",
+				desc: "幹太くん引き込み工事のみ",
+				unit: "式",
+				cost: 4e4,
+				qty: (a) => a.kanta ? 1 : 0,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "eq.slop",
+				spec: "衣類乾燥機",
+				desc: "スロップシンク＆単水栓",
+				unit: "式",
+				cost: 8e4,
+				qty: (a) => a.slopSink ? 1 : 0,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "eq.ecojozu",
+				spec: "給湯器",
+				desc: "エコジョーズ",
+				unit: "式",
+				cost: 25e4,
+				group: "water",
+				on: ["S"]
+			},
+			{
+				id: "eq.ecocute360",
+				spec: "給湯器",
+				desc: "エコキュート 360L",
+				unit: "式",
+				cost: 38e4,
+				group: "water",
+				on: ["P"]
+			},
+			{
+				id: "eq.ecocute460",
+				spec: "給湯器",
+				desc: "エコキュート 460L",
+				unit: "式",
+				cost: 4e5,
+				group: "water",
+				on: "none"
+			},
+			{
+				id: "eq.ecoone",
+				spec: "給湯器",
+				desc: "エコワン 70L ※ウルトラファインバブル付き",
+				unit: "式",
+				cost: 65e4,
+				group: "water",
+				on: "none"
+			},
+			{
+				id: "eq.pv43",
+				spec: "太陽光",
+				desc: "【キューセルズ】4.3kw パワコン込",
+				unit: "式",
+				cost: 11e5,
+				group: "pv",
+				on: ["P"]
+			},
+			{
+				id: "eq.pvNone",
+				spec: "太陽光",
+				desc: "太陽光なし",
+				unit: "式",
+				cost: 0,
+				group: "pv",
+				on: ["S"]
+			},
+			{
+				id: "eq.elevator",
+				spec: "昇降設備",
+				desc: "家庭用エレベーター ※概算（メーカー見積で確定）",
+				unit: "式",
+				cost: 3081e3,
+				margin: .8,
+				qty: (a) => a.elevator ? 1 : 0,
+				qtyNote: "図面に EV の区画があれば 1",
+				optional: true,
+				on: "both"
+			}
+		]
+	},
+	{
+		id: "elec",
+		no: 13,
+		name: "電気工事",
+		lines: [
+			{
+				id: "el.main",
+				spec: "電気工事",
+				desc: "引込み幹線・仮設ポール工事・他電気工事費",
+				unit: "式",
+				cost: 496650,
+				on: "both"
+			},
+			{
+				id: "el.ecocute",
+				spec: "電気工事",
+				desc: "エコキュート接続工事",
+				unit: "式",
+				cost: 4e4,
+				qty: (a) => a.waterHeater === "ecocute" ? 1 : 0,
+				qtyNote: "エコキュートのとき",
+				on: "both"
+			},
+			{
+				id: "el.light",
+				spec: "電灯コンセント設備工事",
+				desc: "電灯配線工事",
+				unit: "箇所",
+				cost: 1700,
+				qty: (a) => Math.round(40 * a.scale),
+				qtyNote: "延床 30 坪で 40",
+				on: "both"
+			},
+			{
+				id: "el.switch",
+				spec: "電灯コンセント設備工事",
+				desc: "スイッチ配線工事",
+				unit: "箇所",
+				cost: 3e3,
+				qty: (a) => Math.round(30 * a.scale),
+				qtyNote: "延床 30 坪で 30",
+				on: "both"
+			},
+			{
+				id: "el.switch3",
+				spec: "電灯コンセント設備工事",
+				desc: "3路スイッチ配線工事",
+				unit: "箇所",
+				cost: 7500,
+				qty: (a) => Math.round(5 * a.scale),
+				qtyNote: "延床 30 坪で 5",
+				on: "both"
+			},
+			{
+				id: "el.outlet",
+				spec: "電灯コンセント設備工事",
+				desc: "コンセント配線工事",
+				unit: "箇所",
+				cost: 3e3,
+				qty: (a) => Math.round(25 * a.scale),
+				qtyNote: "延床 30 坪で 25",
+				on: "both"
+			},
+			{
+				id: "el.outletE",
+				spec: "電灯コンセント設備工事",
+				desc: "E付専用コンセント工事",
+				unit: "箇所",
+				cost: 1e4,
+				qty: (a) => Math.round(8 * a.scale),
+				qtyNote: "延床 30 坪で 8",
+				on: "both"
+			},
+			{
+				id: "el.ac",
+				spec: "電灯コンセント設備工事",
+				desc: "100W or 200W エアコン用コンセント工事＆スリーブ工事",
+				unit: "箇所",
+				cost: 13e3,
+				qty: (a) => Math.round(5 * a.scale),
+				qtyNote: "延床 30 坪で 5",
+				on: "both"
+			},
+			{
+				id: "el.outletWp",
+				spec: "電灯コンセント設備工事",
+				desc: "アース付防水コンセント配線工事",
+				unit: "箇所",
+				cost: 7500,
+				qty: (a) => Math.round(5 * a.scale),
+				qtyNote: "延床 30 坪で 5",
+				on: "both"
+			},
+			{
+				id: "el.soStyle",
+				spec: "電灯コンセント設備工事",
+				desc: "So スタイル スイッチ or コンセント設置",
+				unit: "箇所",
+				cost: 1550,
+				qty: (a) => a.soStyle,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "el.furnOutlet",
+				spec: "電灯コンセント設備工事",
+				desc: "家具用コンセント工事 ※神保コンセント",
+				unit: "箇所",
+				cost: 3300,
+				qty: (a) => Math.round(10 * a.scale),
+				qtyNote: "延床 30 坪で 10",
+				on: "both"
+			},
+			{
+				id: "el.kitchenOutlet",
+				spec: "電灯コンセント設備工事",
+				desc: "キッチン家具コンセント埋め込み工事",
+				unit: "箇所",
+				cost: 8e3,
+				qty: () => 0,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "el.jb",
+				spec: "電灯コンセント設備工事",
+				desc: "JB取付工事",
+				unit: "箇所",
+				cost: 2500,
+				qty: () => 0,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "el.ev",
+				spec: "電灯コンセント設備工事",
+				desc: "EVコンセント工事",
+				unit: "箇所",
+				cost: 18e3,
+				qty: (a) => a.evOutlet ? 1 : 0,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "el.autoSw",
+				spec: "電灯コンセント設備工事",
+				desc: "かってにスイッチ設置",
+				unit: "箇所",
+				cost: 9e3,
+				qty: () => 0,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "el.ventDuct",
+				spec: "換気扇設備工事",
+				desc: "換気扇ダクト工事＆ベントキャップ",
+				unit: "箇所",
+				cost: 13500,
+				qty: (a) => a.fanDucts,
+				qtyNote: "P: 3 ／ S: 6",
+				on: "both"
+			},
+			{
+				id: "el.pipeFan",
+				spec: "換気扇設備工事",
+				desc: "壁・天井換気扇 パイプファン",
+				unit: "箇所",
+				cost: 14e3,
+				qty: (a) => a.pipeFans,
+				qtyNote: "P: 3 ／ S: 5",
+				on: "both"
+			},
+			{
+				id: "el.intercom",
+				spec: "弱電設備工事",
+				desc: "インターホン工事",
+				unit: "箇所",
+				cost: 45e3,
+				on: "both"
+			},
+			{
+				id: "el.tv",
+				spec: "弱電設備工事",
+				desc: "テレビ配線工事",
+				unit: "箇所",
+				cost: 7e3,
+				on: "both"
+			},
+			{
+				id: "el.tel",
+				spec: "弱電設備工事",
+				desc: "電話工事",
+				unit: "箇所",
+				cost: 7e3,
+				on: "both"
+			},
+			{
+				id: "el.lan",
+				spec: "弱電設備工事",
+				desc: "LAN工事",
+				unit: "箇所",
+				cost: 13500,
+				qty: () => 2,
+				on: "both"
+			},
+			{
+				id: "el.conduit",
+				spec: "弱電設備工事",
+				desc: "空配管",
+				unit: "箇所",
+				cost: 5e3,
+				on: "both"
+			},
+			{
+				id: "el.fixtures",
+				spec: "照明器具",
+				desc: "照明器具 ※概算",
+				unit: "箇所",
+				cost: 4e5,
+				margin: .8,
+				on: "both"
+			}
+		]
+	},
+	{
+		id: "plumb",
+		no: 14,
+		name: "給排水工事",
+		lines: [
+			{
+				id: "pb.outWater",
+				spec: "屋外給水設備工事",
+				desc: "配管工事費",
+				unit: "式",
+				cost: 55e3,
+				on: "both"
+			},
+			{
+				id: "pb.tap",
+				spec: "屋外給水設備工事",
+				desc: "外部立水栓 or 散水栓",
+				unit: "式",
+				cost: 2e4,
+				on: "both"
+			},
+			{
+				id: "pb.outDrain",
+				spec: "屋外排水設備工事",
+				desc: "配管工事費",
+				unit: "式",
+				cost: 145e3,
+				on: "both"
+			},
+			{
+				id: "pb.sewerPit",
+				spec: "屋外排水設備工事",
+				desc: "汚水桝",
+				unit: "箇所",
+				cost: 11e3,
+				qty: () => 10,
+				on: "both"
+			},
+			{
+				id: "pb.rainPit",
+				spec: "屋外排水設備工事",
+				desc: "雨水桝",
+				unit: "箇所",
+				cost: 14e3,
+				qty: () => 10,
+				on: "both"
+			},
+			{
+				id: "pb.septic",
+				spec: "浄化槽",
+				desc: "5人槽 ※130㎡未満",
+				unit: "式",
+				cost: 65e4,
+				qty: (a) => a.septic ? 1 : 0,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "pb.inner",
+				spec: "屋内給排水設備工事",
+				desc: "屋内給排水工事",
+				unit: "式",
+				cost: 48e4,
+				on: "both"
+			},
+			{
+				id: "pb.no2f",
+				spec: "屋内給排水設備工事",
+				desc: "二階水回り無し",
+				unit: "式",
+				cost: -7e4,
+				qty: (a) => a.wet2f === "none" ? 1 : 0,
+				qtyNote: "2階に水回りが無いとき",
+				on: "both"
+			},
+			{
+				id: "pb.ldk2f",
+				spec: "屋内給排水設備工事",
+				desc: "二階リビング水回り給排水工事",
+				unit: "式",
+				cost: 165e3,
+				qty: (a) => a.wet2f === "ldk" ? 1 : 0,
+				qtyNote: "2階リビングのとき",
+				on: "both"
+			},
+			{
+				id: "pb.sleeve",
+				spec: "土間スリーブ工事",
+				desc: "基礎貫通スリーブ",
+				unit: "式",
+				cost: 8e4,
+				on: "both"
+			},
+			{
+				id: "pb.wcSet",
+				spec: "土間スリーブ工事",
+				desc: "トイレ設置＆接続",
+				unit: "箇所",
+				cost: 17e3,
+				qty: (a) => a.toilets,
+				qtyNote: "トイレ数",
+				on: "both"
+			},
+			{
+				id: "pb.handwashSet",
+				spec: "土間スリーブ工事",
+				desc: "手洗い設置＆接続",
+				unit: "式",
+				cost: 2e4,
+				qty: (a) => a.handwash ? 1 : 0,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "pb.vanitySet",
+				spec: "土間スリーブ工事",
+				desc: "洗面化粧台設置＆接続",
+				unit: "式",
+				cost: 66e3,
+				on: "both"
+			},
+			{
+				id: "pb.washerSet",
+				spec: "土間スリーブ工事",
+				desc: "洗濯水栓・洗濯トラップ設置＆接続",
+				unit: "組",
+				cost: 9e3,
+				on: "both"
+			},
+			{
+				id: "pb.kitchenSet",
+				spec: "土間スリーブ工事",
+				desc: "キッチン接続",
+				unit: "式",
+				cost: 35e3,
+				on: "both"
+			},
+			{
+				id: "pb.bathSet",
+				spec: "土間スリーブ工事",
+				desc: "ユニットバス接続",
+				unit: "式",
+				cost: 9e3,
+				on: "both"
+			},
+			{
+				id: "pb.slopSet",
+				spec: "土間スリーブ工事",
+				desc: "スロップシンク接続",
+				unit: "式",
+				cost: 17e3,
+				qty: (a) => a.slopSink ? 1 : 0,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "pb.mixer",
+				spec: "土間スリーブ工事",
+				desc: "混合栓変更",
+				unit: "箇所",
+				cost: 25e3,
+				qty: () => 0,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "pb.gas",
+				spec: "ガス工事",
+				desc: "ガス配管工事",
+				unit: "式",
+				cost: 17e4,
+				qty: (a) => a.waterHeater === "ecocute" ? 0 : 1,
+				qtyNote: "ガス給湯のとき",
+				on: "both"
+			}
+		]
+	},
+	{
+		id: "misc",
+		no: 15,
+		name: "雑工事",
+		lines: [
+			{
+				id: "mi.clean",
+				spec: "美装工事",
+				desc: "美装工事（お引渡し掃除）",
+				unit: "㎡",
+				cost: 550,
+				round: -1,
+				qty: (a) => a.totalArea,
+				qtyNote: "延床面積",
+				on: "both"
+			},
+			{
+				id: "mi.termite",
+				spec: "防蟻処置",
+				desc: "防蟻処置 ※DSDD の場合除く",
+				unit: "㎡",
+				cost: 500,
+				qty: (a) => a.buildArea,
+				qtyNote: "建築面積",
+				on: "both"
+			},
+			{
+				id: "mi.airtest",
+				spec: "気密測定",
+				desc: "気密測定一式",
+				unit: "式",
+				cost: 6e4,
+				on: "both"
+			},
+			{
+				id: "mi.travel",
+				spec: "交通費",
+				desc: "交通費 ※支店から15km以上計上",
+				unit: "km",
+				cost: 1e4,
+				round: -2,
+				qty: (a) => a.travelKm,
+				optional: true,
+				on: "both"
+			}
+		]
+	},
+	{
+		id: "design",
+		no: 16,
+		name: "諸経費",
+		lines: [
+			{
+				id: "de.design",
+				spec: "設計費用",
+				desc: "設計監理費用",
+				unit: "式",
+				cost: 3e5,
+				fixedPrice: 1e6,
+				on: "both"
+			},
+			{
+				id: "de.struct",
+				spec: "許容応力度計算",
+				desc: "許容応力度計算",
+				unit: "式",
+				cost: 3e5,
+				round: -2,
+				qty: (a) => a.structCalc ? 1 : 0,
+				optional: true,
+				on: "both"
+			},
+			{
+				id: "de.longlife",
+				spec: "長期優良住宅",
+				desc: "長期優良住宅申請代行費",
+				unit: "式",
+				cost: 3e5,
+				fixedPrice: 38e4,
+				on: "both"
+			},
+			{
+				id: "de.inspect",
+				spec: "第三者機関目視録",
+				desc: "第三者機関による目視録",
+				unit: "式",
+				cost: 15e4,
+				margin: .75,
+				round: -2,
+				on: "both"
+			}
+		]
+	}
+];
+/** 雑工事・諸経費は金額を 1 円単位（シートの ROUNDDOWN(…,0)）、それ以外は十円単位 */
+var AMOUNT_ROUND = {
+	misc: 0,
+	design: 0
+};
+//#endregion
+//#region src/estimate/calc.ts
+/** 見積の計算: 価格表 × 数量 → 行・工事ごとの小計・合計・税 */
+var TAX_RATE = .1;
+function roundDown(v, digits) {
+	const k = Math.pow(10, -digits);
+	return Math.floor(v / k) * k;
+}
+function unitPriceOf(l, costOverride) {
+	if (l.fixedPrice != null && costOverride == null) return l.fixedPrice;
+	return roundDown((costOverride ?? l.cost) / (l.margin ?? .7), l.round ?? -1);
+}
+/** 追加の行・選択肢の売価（原価 ÷ 粗利係数、十円切り捨て） */
+var priceFromCost = (cost, margin) => roundDown(cost / Math.max(.05, margin || .7), -1);
+var extraPrice = (x) => x.margin != null ? priceFromCost(x.cost, x.margin) : x.price;
+/** group の既定（グレードごと） */
+function defaultGroups(grade) {
+	const g = {};
+	for (const c of CATEGORIES) for (const l of c.lines) {
+		if (!l.group || g[l.group]) continue;
+		if (l.on === "both" || Array.isArray(l.on) && l.on.includes(grade)) g[l.group] = l.id;
+	}
+	for (const c of CATEGORIES) for (const l of c.lines) if (l.group && !g[l.group]) g[l.group] = l.id;
+	return g;
+}
+/** 新しい見積の選択。areas を渡すと、図面から読んだキッチンの形（アイランド・壁付け）を既定にする */
+function newChoice(grade, areas) {
+	const groups = defaultGroups(grade);
+	if (areas?.kitchenType === "island") groups.kitchen = "eq.kitchenHlIsland";
+	else if (areas?.kitchenType === "wall" || areas?.kitchenType === "two" || areas?.kitchenType === "l") groups.kitchen = "eq.kitchenHlWall";
+	return {
+		grade,
+		groups,
+		qty: {},
+		off: [],
+		extras: [],
+		roundUnit: 1e4
+	};
+}
+function isOn(l, choice) {
+	if (choice.off.includes(l.id)) return false;
+	if (l.group) return (choice.groups[l.group] ?? defaultGroups(choice.grade)[l.group]) === l.id;
+	if (l.on === "none") return false;
+	if (l.on === "both" || l.on == null) return true;
+	return l.on.includes(choice.grade);
+}
+/** 選んだ行から決まる数量側の条件（給湯の種類など） */
+function deriveAreas(a, choice) {
+	const water = choice.groups.water ?? "";
+	const out = {
+		...a,
+		waterHeater: /ecocute/.test(water) ? "ecocute" : "gas"
+	};
+	const main = choice.groups.extwall ?? defaultGroups(choice.grade).extwall;
+	if (main === "ext.jolypat") out.paintJolypat = 0;
+	if (main === "ext.sto") out.paintSto = 0;
+	if (main === "ext.gl") out.paintGl = 0;
+	return out;
+}
+function computeEstimate(areasIn, choice) {
+	const a = deriveAreas(areasIn, choice);
+	const categories = CATEGORIES.map((def) => {
+		const lines = def.lines.filter((l) => !l.when || l.when(a)).map((l) => {
+			const selected = isOn(l, choice);
+			const qtyAuto = l.qty ? Math.max(0, l.qty(a)) : 1;
+			const qty = selected ? choice.qty[l.id] ?? qtyAuto : 0;
+			const unitCost = choice.costOverride?.[l.id] ?? l.cost;
+			const unitPrice = unitPriceOf(l, choice.costOverride?.[l.id]);
+			const amount = roundDown(unitPrice * qty, AMOUNT_ROUND[def.id] ?? -1);
+			return {
+				def: l,
+				id: l.id,
+				cat: def.id,
+				spec: l.spec,
+				desc: l.desc,
+				unit: l.unit,
+				unitPrice,
+				unitCost,
+				qty,
+				qtyAuto,
+				qtyNote: a.rcArea != null && l.qtyNoteRc || l.qtyNote,
+				amount,
+				cost: unitCost * qty,
+				selected,
+				group: l.group,
+				optional: !!l.optional
+			};
+		});
+		for (const x of (choice.customLines ?? []).filter((e) => e.cat === def.id)) {
+			const baseDef = def.lines.find((l) => l.id === x.base) ?? CATEGORIES.flatMap((c) => c.lines).find((l) => l.id === x.base);
+			const selected = (choice.groups[x.group] ?? "") === x.id && !choice.off.includes(x.id);
+			const qtyAuto = baseDef?.qty ? Math.max(0, baseDef.qty(a)) : 1;
+			const qty = selected ? choice.qty[x.id] ?? qtyAuto : 0;
+			const unitPrice = priceFromCost(x.cost, x.margin);
+			lines.push({
+				id: x.id,
+				cat: def.id,
+				spec: x.spec,
+				desc: x.desc,
+				unit: x.unit,
+				unitPrice,
+				unitCost: x.cost,
+				qty,
+				qtyAuto,
+				qtyNote: baseDef?.qtyNote,
+				amount: roundDown(unitPrice * qty, AMOUNT_ROUND[def.id] ?? -1),
+				cost: x.cost * qty,
+				selected,
+				group: x.group,
+				optional: false,
+				extra: true
+			});
+		}
+		for (const x of choice.extras.filter((e) => e.cat === def.id)) {
+			const price = extraPrice(x);
+			lines.push({
+				id: x.id,
+				cat: def.id,
+				spec: x.spec || "追加",
+				desc: x.desc,
+				unit: x.unit,
+				unitPrice: price,
+				unitCost: x.cost,
+				qty: x.qty,
+				qtyAuto: x.qty,
+				amount: roundDown(price * x.qty, -1),
+				cost: x.cost * x.qty,
+				selected: x.qty > 0,
+				optional: true,
+				extra: true
+			});
+		}
+		return {
+			def,
+			lines,
+			amount: lines.reduce((s, l) => s + l.amount, 0),
+			cost: lines.reduce((s, l) => s + l.cost, 0)
+		};
+	});
+	const rawSubtotal = categories.reduce((s, c) => s + c.amount, 0);
+	const unit = choice.roundUnit ?? 1e4;
+	const adjust = unit > 0 && rawSubtotal > 0 ? -(rawSubtotal % unit) : 0;
+	const subtotal = rawSubtotal + adjust;
+	const cost = categories.reduce((s, c) => s + c.cost, 0);
+	const tax = Math.floor(subtotal * TAX_RATE);
+	return {
+		categories,
+		rawSubtotal,
+		adjust,
+		subtotal,
+		cost,
+		tax,
+		total: subtotal + tax,
+		perTsubo: a.totalTsubo > 0 ? subtotal / a.totalTsubo : 0,
+		perTsuboConst: a.constTsubo > 0 ? subtotal / a.constTsubo : 0
+	};
 }
 //#endregion
 //#region src/parser/labels.ts
@@ -27369,6 +29970,7 @@ function smoothArcWalls(f) {
 		const topBest = [...topCount.entries()].sort((a, b) => b[1] - a[1])[0];
 		const topMm = topBest && topBest[1] * 2 >= cl.walls.length ? topBest[0] : void 0;
 		const accent = cl.walls.find((w) => w.accent !== void 0)?.accent;
+		const finish = cl.walls.find((w) => w.finish)?.finish;
 		const joined = (p) => others.some((w) => {
 			const dx = w.b.x - w.a.x;
 			const dy = w.b.y - w.a.y;
@@ -27399,6 +30001,7 @@ function smoothArcWalls(f) {
 			if (exterior) w.outsideSign = outer >= 0 ? -1 : 1;
 			if (topMm != null) w.topMm = topMm;
 			if (accent !== void 0) w.accent = accent;
+			if (finish) w.finish = finish;
 			made.push(w);
 		}
 		const kept = f.walls.filter((w) => !drop.has(w.id));
@@ -77268,6 +79871,10 @@ var MeshBuilder = class {
 		for (const v of b.nor) d.nor.push(v);
 		for (const v of b.uv) d.uv.push(v);
 	}
+	/** 形のある材料キーの一覧 */
+	keys() {
+		return [...this.buckets.keys()].filter((k) => this.has(k));
+	}
 	/** あるキーの形があるか */
 	has(key) {
 		return (this.buckets.get(key)?.pos.length ?? 0) > 0;
@@ -95577,2362 +98184,6 @@ function suggestOptions(model, a, choice) {
 	if (storeys >= 3 && !flagOn("structCalc")) flag("structCalc", "許容応力度計算", "3 階建て");
 	return out;
 }
-//#endregion
-//#region src/coordinate/catalog.ts
-/**
-* コーディネート: メーカー・品番つきの仕上げ・設備のカタログ。
-* 選ぶと (1) 3D の材質（外観・内観のテイストに上書き）と (2) 見積の該当行（group の選択）が同時に変わる。
-* 社内の積算シートに載っている商品を中心に、ホームランディックの標準仕様（塗り壁の箱・黒サッシ・オーク床・白壁・鉄骨階段）でそろえている。
-*/
-var paint = (color, roughness = .55) => ({
-	pattern: "paint",
-	color,
-	roughness
-});
-/** セラミック天板（目地の無い大判。わずかな石目） */
-var ceramic = (color, color2) => ({
-	pattern: "marble",
-	color,
-	color2,
-	roughness: .3,
-	size: 3.2,
-	size2: 3.2
-});
-/** LINE KITCHEN のモルタル調メラミン（モルタライト・モルタブラック・グレーストーン）: ざらつきのある塗り調 */
-var mortar = (color, color2) => ({
-	pattern: "plaster",
-	color,
-	color2,
-	roughness: .55,
-	normalStrength: .12
-});
-/** ステンレス バイブレーション天板 */
-var stainless = () => ({
-	pattern: "paint",
-	color: "#b9bbbd",
-	roughness: .32,
-	metalness: .9
-});
-/** 挽板・無垢のフローリング */
-var wood = (color, color2, size, roughness = .5) => ({
-	pattern: "woodFloor",
-	color,
-	color2,
-	roughness,
-	size
-});
-/** 大判の床タイル・フロアタイル（a × b m、目地の濃さは tile） */
-var tile = (color, a, b = a, color2, roughness = .45) => ({
-	pattern: "tileFloor",
-	color,
-	color2: color2 ?? color,
-	roughness,
-	size: a,
-	size2: b,
-	tile: Math.max(a, b) * 2
-});
-/** モールテックス（目地の無い薄塗りのモルタル）: 床・壁・カウンター */
-var mortex = (color, color2) => ({
-	pattern: "plaster",
-	color,
-	color2,
-	roughness: .62,
-	normalStrength: .16
-});
-/** 杉の羽目板（チャネルオリジナル 杉羽目板 自然塗装） */
-var sugi = () => ({
-	pattern: "woodSiding",
-	color: "#b08d66",
-	color2: "#977550",
-	roughness: .78,
-	size: .105
-});
-/** 外壁の塗り壁（ジョリパット・Sto・そとん壁）: 色と肌理の粗さ */
-var plaster = (color, color2, coarse = .3) => (s) => {
-	s.ext.wall = {
-		...s.ext.wall,
-		pattern: "stucco",
-		color,
-		color2,
-		roughness: .97,
-		normalStrength: coarse
-	};
-};
-var solido = (color) => (s) => {
-	s.ext.accent = {
-		pattern: "solido",
-		color,
-		roughness: .92,
-		normalStrength: .6
-	};
-	if (s.ext.accentRule === "none") s.ext.accentRule = "entrance";
-};
-/**
-* 部位の並びと商品。表記は御社の図面（立面図・内部仕上表・床仕様書・建具表）の書き方に合わせている:
-*   塗り壁材 ジョリパット ミーティア仕上げ／塗り壁材 Sto ミーティア仕上げ／【ケイミュー】SOLIDO typeM LAP（灰・鉄黒）／
-*   【チャネルオリジナル】杉羽目板 自然塗装／【LIXIL】TW 樹脂アルミ複合サッシ 3+16+3 Low-E クリア／【YKK】ヴェナート D30 D2 仕様／
-*   【イエモン】ジャイロオーク W158 塗装：クリア／【サンゲツ】IS-2071 ワイドモルタル・IS-2033 モルテストーン／
-*   【神谷コーポレーション】フルハイトドア／【TOTO】サザナ HT シリーズ S タイプ など
-* 色名・品番がメーカーの資料で確かめられないものは書かず、「品番メモ」に正確な品番を入れてもらう。
-*/
-var FINISH_CATEGORIES = [
-	{
-		id: "extWall",
-		label: "外壁",
-		part: "外部",
-		defaultFor: (d) => /galva|gl/.test(d.exteriorId) ? "ext.gl.black" : /sto/.test(d.exteriorId) ? "ext.sto.white" : /soton/.test(d.exteriorId) ? "ext.soton" : "ext.jp.mid",
-		products: [
-			{
-				id: "ext.jp.white",
-				maker: "アイカ工業",
-				name: "塗り壁材 ジョリパット",
-				code: "ミーティア仕上げ",
-				color: "ホワイト",
-				swatch: ["#e8e6e0"],
-				apply: plaster("#e8e6e0", "#e2e0da"),
-				estimate: {
-					group: "extwall",
-					line: "ext.jolypat"
-				},
-				note: "色番号はジョリパットの色見本で（例: N-25 合わせ）",
-				used: "外壁（N-25 合わせ など）"
-			},
-			{
-				id: "ext.jp.light",
-				maker: "アイカ工業",
-				name: "塗り壁材 ジョリパット",
-				code: "ミーティア仕上げ",
-				color: "ライトグレー",
-				swatch: ["#cfcdc7"],
-				apply: plaster("#cfcdc7", "#c8c6c0"),
-				estimate: {
-					group: "extwall",
-					line: "ext.jolypat"
-				}
-			},
-			{
-				id: "ext.jp.mid",
-				maker: "アイカ工業",
-				name: "塗り壁材 ジョリパット",
-				code: "ミーティア仕上げ",
-				color: "中間グレー",
-				swatch: ["#9a9893"],
-				apply: plaster("#9a9893", "#93918c"),
-				estimate: {
-					group: "extwall",
-					line: "ext.jolypat"
-				}
-			},
-			{
-				id: "ext.jp.dark",
-				maker: "アイカ工業",
-				name: "塗り壁材 ジョリパット",
-				code: "ミーティア仕上げ",
-				color: "ダークグレー",
-				swatch: ["#5d5c59"],
-				apply: plaster("#5d5c59", "#575653"),
-				estimate: {
-					group: "extwall",
-					line: "ext.jolypat"
-				}
-			},
-			{
-				id: "ext.jp.beige",
-				maker: "アイカ工業",
-				name: "塗り壁材 ジョリパット",
-				code: "ミーティア仕上げ",
-				color: "サンドベージュ",
-				swatch: ["#cbbfab"],
-				apply: plaster("#cbbfab", "#c3b7a3"),
-				estimate: {
-					group: "extwall",
-					line: "ext.jolypat"
-				}
-			},
-			{
-				id: "ext.sto.white",
-				maker: "Sto",
-				name: "塗り壁材 Sto",
-				code: "ミーティア仕上げ",
-				color: "オフホワイト",
-				swatch: ["#ebe9e3"],
-				apply: plaster("#ebe9e3", "#e5e3dd", .25),
-				estimate: {
-					group: "extwall",
-					line: "ext.sto"
-				},
-				note: "色番号は Sto の色見本で（例: T4005 合わせ）",
-				used: "外壁・軒裏（ケイカル板＋Sto）"
-			},
-			{
-				id: "ext.sto.light",
-				maker: "Sto",
-				name: "塗り壁材 Sto",
-				code: "ミーティア仕上げ",
-				color: "ライトグレー",
-				swatch: ["#c9c8c3"],
-				apply: plaster("#c9c8c3", "#c2c1bc", .25),
-				estimate: {
-					group: "extwall",
-					line: "ext.sto"
-				}
-			},
-			{
-				id: "ext.sto.grey",
-				maker: "Sto",
-				name: "塗り壁材 Sto",
-				code: "ミーティア仕上げ",
-				color: "グレージュ",
-				swatch: ["#b3aea4"],
-				apply: plaster("#b3aea4", "#aca79d", .25),
-				estimate: {
-					group: "extwall",
-					line: "ext.sto"
-				}
-			},
-			{
-				id: "ext.soton",
-				maker: "高千穂",
-				name: "塗り壁材 そとん壁W",
-				code: "掻き落とし仕上げ",
-				color: "グレー系",
-				swatch: ["#a8a59e"],
-				apply: plaster("#a8a59e", "#9f9c95", .55),
-				estimate: {
-					group: "extwall",
-					line: "ext.jolypat"
-				},
-				note: "粗い肌理で陰影が出ます。見積はジョリパットと同じ単価で仮置き"
-			},
-			{
-				id: "ext.gl.black",
-				maker: "—",
-				name: "ガルバリウム鋼板 Kスパン（縦張り）",
-				code: "GL 鋼板 ＋ PB×2",
-				color: "ブラック",
-				swatch: ["#2b2c2e"],
-				apply: (s) => {
-					s.ext.wall = {
-						pattern: "standingSeam",
-						color: "#2b2c2e",
-						roughness: .5,
-						metalness: .4
-					};
-				},
-				estimate: {
-					group: "extwall",
-					line: "ext.gl"
-				}
-			},
-			{
-				id: "ext.gl.silver",
-				maker: "—",
-				name: "ガルバリウム鋼板 Kスパン（縦張り）",
-				code: "GL 鋼板 ＋ PB×2",
-				color: "シルバー",
-				swatch: ["#6b6d70"],
-				apply: (s) => {
-					s.ext.wall = {
-						pattern: "standingSeam",
-						color: "#6b6d70",
-						roughness: .45,
-						metalness: .5
-					};
-				},
-				estimate: {
-					group: "extwall",
-					line: "ext.gl"
-				}
-			}
-		]
-	},
-	{
-		id: "accent",
-		label: "アクセント外壁",
-		part: "外部",
-		defaultFor: (d) => exteriorById(d.exteriorId).accent ? "acc.solido.black" : "acc.none",
-		products: [
-			{
-				id: "acc.none",
-				maker: "—",
-				name: "アクセントなし（外壁一色）",
-				code: "",
-				swatch: ["#dddbd5"],
-				apply: (s) => {
-					s.ext.accent = void 0;
-					s.ext.accentRule = "none";
-				},
-				note: "SOLIDO の行が 0 になります"
-			},
-			{
-				id: "acc.solido.black",
-				maker: "ケイミュー",
-				name: "SOLIDO typeM LAP",
-				code: "窯業系 通気パネル工法 防火 PC030BE-4146(1)",
-				color: "鉄黒",
-				swatch: ["#3f3d3a"],
-				apply: solido("#3f3d3a"),
-				used: "外壁の一部（窯業系平形ストレート 通気パネル工法）"
-			},
-			{
-				id: "acc.solido.grey",
-				maker: "ケイミュー",
-				name: "SOLIDO typeM LAP",
-				code: "窯業系 通気パネル工法 防火 PC030BE-4146(1)",
-				color: "灰",
-				swatch: ["#8d8b86"],
-				apply: solido("#8d8b86"),
-				used: "リビングの壁にも"
-			},
-			{
-				id: "acc.wood",
-				maker: "チャネルオリジナル",
-				name: "杉羽目板",
-				code: "木板 杉板",
-				color: "自然塗装",
-				used: "軒裏・外壁の一部",
-				swatch: ["#a5845f"],
-				apply: (s) => {
-					s.ext.accent = {
-						pattern: "wood",
-						color: "#a5845f",
-						color2: "#8d6d4a",
-						roughness: .8
-					};
-					if (s.ext.accentRule === "none") s.ext.accentRule = "entrance";
-				}
-			}
-		]
-	},
-	{
-		id: "roof",
-		label: "屋根",
-		part: "外部",
-		products: [{
-			id: "roof.gl.black",
-			maker: "—",
-			name: "カラーガルバリウム鋼板 立平葺",
-			code: "t0.35 防火 NM-8697",
-			color: "ブラック",
-			swatch: ["#2a2b2d"],
-			apply: (s) => {
-				s.ext.roof.material = {
-					pattern: "standingSeam",
-					color: "#2a2b2d",
-					roughness: .5,
-					metalness: .4
-				};
-				s.ext.roof.fascia = "#1f1f1f";
-			}
-		}, {
-			id: "roof.gl.silver",
-			maker: "—",
-			name: "カラーガルバリウム鋼板 立平葺",
-			code: "t0.35 防火 NM-8697",
-			color: "シルバー",
-			swatch: ["#9a9c9e"],
-			apply: (s) => {
-				s.ext.roof.material = {
-					pattern: "standingSeam",
-					color: "#9a9c9e",
-					roughness: .4,
-					metalness: .6
-				};
-			}
-		}]
-	},
-	{
-		id: "soffit",
-		label: "軒天（軒の裏）",
-		part: "外部",
-		products: [
-			{
-				id: "soffit.same",
-				maker: "—",
-				name: "ケイ酸カルシウム板 t10 ＋ 外壁と同じ塗り壁",
-				code: "防火 QF030RS-0134",
-				color: "外壁同色",
-				swatch: ["#9a9893"],
-				apply: (s) => {
-					s.ext.roof.soffit = {
-						pattern: "paint",
-						color: s.ext.wall.color,
-						roughness: .95
-					};
-				},
-				note: "軒の裏まで外壁と同じ色で回し、箱の輪郭を強調します"
-			},
-			{
-				id: "soffit.white",
-				maker: "—",
-				name: "ケイ酸カルシウム板 t10（塗装軒天ボード）",
-				code: "防火 QF030RS-0134",
-				color: "ホワイト",
-				swatch: ["#efeeea"],
-				apply: (s) => {
-					s.ext.roof.soffit = {
-						pattern: "paint",
-						color: "#efeeea",
-						roughness: .9
-					};
-				}
-			},
-			{
-				id: "soffit.black",
-				maker: "—",
-				name: "ケイ酸カルシウム板 t10（塗装軒天ボード）",
-				code: "防火 QF030RS-0134",
-				color: "ブラック",
-				swatch: ["#2c2c2d"],
-				apply: (s) => {
-					s.ext.roof.soffit = {
-						pattern: "paint",
-						color: "#2c2c2d",
-						roughness: .85
-					};
-				}
-			},
-			{
-				id: "soffit.cedar",
-				maker: "チャネルオリジナル",
-				name: "杉羽目板（軒天）",
-				code: "木板 杉板",
-				color: "自然塗装",
-				swatch: ["#a88762"],
-				apply: (s) => {
-					s.ext.roof.soffit = {
-						pattern: "woodSiding",
-						color: "#a88762",
-						color2: "#8f6f4c",
-						roughness: .75,
-						size: .1
-					};
-				},
-				note: "準防火地域では軒裏の防火仕様を確認"
-			}
-		]
-	},
-	{
-		id: "sash",
-		label: "サッシ",
-		part: "外部",
-		products: [
-			{
-				id: "sash.tw.black",
-				maker: "LIXIL",
-				name: "TW（樹脂アルミ複合サッシ）",
-				code: "3+16+3 Low-E クリア ＋ 網戸",
-				color: "外ブラック・内ブラック",
-				swatch: ["#1f1f1f"],
-				apply: (s) => {
-					s.ext.frame = {
-						color: "#1f1f1f",
-						metalness: .3
-					};
-				},
-				estimate: {
-					group: "sash",
-					line: "sash.tw"
-				}
-			},
-			{
-				id: "sash.tw.silver",
-				maker: "LIXIL",
-				name: "TW（樹脂アルミ複合サッシ）",
-				code: "3+16+3 Low-E クリア ＋ 網戸",
-				color: "ナチュラルシルバー",
-				swatch: ["#b9bcbf"],
-				apply: (s) => {
-					s.ext.frame = {
-						color: "#b9bcbf",
-						metalness: .6
-					};
-				},
-				estimate: {
-					group: "sash",
-					line: "sash.tw"
-				}
-			},
-			{
-				id: "sash.tw.white",
-				maker: "LIXIL",
-				name: "TW（樹脂アルミ複合サッシ）",
-				code: "3+16+3 Low-E クリア ＋ 網戸",
-				color: "ホワイト",
-				swatch: ["#f0f0ee"],
-				apply: (s) => {
-					s.ext.frame = {
-						color: "#f0f0ee",
-						metalness: .2
-					};
-				},
-				estimate: {
-					group: "sash",
-					line: "sash.tw"
-				}
-			},
-			{
-				id: "sash.thermos.black",
-				maker: "LIXIL",
-				name: "サーモスⅡ-H",
-				code: "Low-E 複層ガラス",
-				color: "ブラック",
-				swatch: ["#1f1f1f"],
-				apply: (s) => {
-					s.ext.frame = {
-						color: "#1f1f1f",
-						metalness: .3
-					};
-				},
-				estimate: {
-					group: "sash",
-					line: "sash.thermos"
-				},
-				note: "S シリーズ標準"
-			},
-			{
-				id: "sash.thermos.silver",
-				maker: "LIXIL",
-				name: "サーモスⅡ-H",
-				code: "Low-E 複層ガラス",
-				color: "ナチュラルシルバー",
-				swatch: ["#b9bcbf"],
-				apply: (s) => {
-					s.ext.frame = {
-						color: "#b9bcbf",
-						metalness: .6
-					};
-				},
-				estimate: {
-					group: "sash",
-					line: "sash.thermos"
-				}
-			}
-		]
-	},
-	{
-		id: "entDoor",
-		label: "玄関ドア",
-		part: "外部",
-		products: [
-			{
-				id: "door.venato.black",
-				maker: "YKK AP",
-				name: "ヴェナート D30 片開き",
-				code: "D2 仕様（断熱）ストレートハンドル",
-				color: "ブラック",
-				swatch: ["#2a2a2a"],
-				apply: (s) => {
-					s.ext.entranceDoor = paint("#2a2a2a", .5);
-				},
-				estimate: {
-					group: "entDoor",
-					line: "sash.doorVenato"
-				}
-			},
-			{
-				id: "door.venato.grey",
-				maker: "YKK AP",
-				name: "ヴェナート D30 片開き",
-				code: "D2 仕様（断熱）ストレートハンドル",
-				color: "ディープグレイ",
-				swatch: ["#4a4c4f"],
-				apply: (s) => {
-					s.ext.entranceDoor = paint("#4a4c4f", .5);
-				},
-				estimate: {
-					group: "entDoor",
-					line: "sash.doorVenato"
-				}
-			},
-			{
-				id: "door.venato.walnut",
-				maker: "YKK AP",
-				name: "ヴェナート D30 片開き",
-				code: "D2 仕様（断熱）ストレートハンドル",
-				color: "木目（濃）",
-				swatch: ["#5a3d2b"],
-				apply: (s) => {
-					s.ext.entranceDoor = {
-						pattern: "wood",
-						color: "#5a3d2b",
-						color2: "#4a3223",
-						roughness: .55
-					};
-				},
-				estimate: {
-					group: "entDoor",
-					line: "sash.doorVenato"
-				},
-				note: "木目の色名はヴェナートの色見本で"
-			},
-			{
-				id: "door.venato.oak",
-				maker: "YKK AP",
-				name: "ヴェナート D30 片開き",
-				code: "D2 仕様（断熱）ストレートハンドル",
-				color: "木目（明）",
-				swatch: ["#a2764d"],
-				apply: (s) => {
-					s.ext.entranceDoor = {
-						pattern: "wood",
-						color: "#a2764d",
-						color2: "#8c6340",
-						roughness: .55
-					};
-				},
-				estimate: {
-					group: "entDoor",
-					line: "sash.doorVenato"
-				},
-				note: "木目の色名はヴェナートの色見本で"
-			},
-			{
-				id: "door.concord.black",
-				maker: "YKK AP",
-				name: "コンコード 玄関引き戸",
-				code: "コンコード S30",
-				color: "ブラック",
-				swatch: ["#2a2a2a"],
-				apply: (s) => {
-					s.ext.entranceDoor = paint("#2a2a2a", .5);
-				},
-				estimate: {
-					group: "entDoor",
-					line: "sash.doorConcord"
-				}
-			}
-		]
-	},
-	{
-		id: "entFloor",
-		label: "玄関土間・ポーチ",
-		part: "内部",
-		products: [
-			{
-				id: "ent.denver",
-				maker: "名古屋モザイク工業",
-				name: "デンバーストン",
-				code: "PST-X3640 600角 t10",
-				swatch: ["#8c8a85"],
-				apply: (s) => {
-					s.int.entranceFloor = tile("#8c8a85", .6, .6, "#85837e", .55);
-				},
-				used: "玄関・LDK・中庭（ポーチは 20 厚 PST-X3240G）"
-			},
-			{
-				id: "ent.nagoya.9840",
-				maker: "名古屋モザイク工業",
-				name: "磁器質タイル",
-				code: "PST-X9840G",
-				swatch: ["#6f6d69"],
-				apply: (s) => {
-					s.int.entranceFloor = tile("#6f6d69", .6, .6, "#6a6864", .55);
-				},
-				used: "玄関・ポーチ",
-				note: "色はサンプルで確認"
-			},
-			{
-				id: "ent.hirata.qtz",
-				maker: "平田タイル",
-				name: "磁器質タイル",
-				code: "QTZ-6060D-9T 598×598×9",
-				color: "ストーンホワイト",
-				swatch: ["#d7d4cd"],
-				apply: (s) => {
-					s.int.entranceFloor = tile("#d7d4cd", .6, .6, "#d0cdc6", .5);
-				},
-				used: "玄関土間（目地：ダークグレー）"
-			},
-			{
-				id: "ent.sanwa.dust",
-				maker: "サンワカンパニー",
-				name: "ダスト601",
-				code: "TL76511 601×601×9",
-				color: "パール",
-				swatch: ["#c9c6bf"],
-				apply: (s) => {
-					s.int.entranceFloor = tile("#c9c6bf", .6, .6, "#c2bfb8", .5);
-				},
-				used: "土間・ポーチ（目地揃え・目地カラーはタイル合わせ）"
-			},
-			{
-				id: "ent.mortar",
-				maker: "—",
-				name: "モルタル金ごて仕上げ",
-				code: "土間",
-				swatch: ["#8f8d88"],
-				apply: (s) => {
-					s.int.entranceFloor = {
-						pattern: "concrete",
-						color: "#8f8d88",
-						roughness: .75
-					};
-				},
-				used: "玄関土間・ポーチ"
-			}
-		]
-	},
-	{
-		id: "floor",
-		label: "床材（LDK・居室）",
-		part: "内部",
-		defaultFor: (d) => /slate|tile/.test(d.interiorId) ? "floor.tile.black" : "floor.channel.oak",
-		products: [
-			{
-				id: "floor.channel.oak",
-				maker: "チャネルオリジナル",
-				name: "オーク 挽板フローリング",
-				code: "挽板 t15 W150",
-				color: "ナチュラル（自然塗装）",
-				swatch: ["#c9a97c"],
-				apply: (s) => {
-					s.int.floor = wood("#c9a97c", "#b8976c", .15, .55);
-				},
-				estimate: {
-					group: "floor",
-					line: "ib.floorChannel"
-				}
-			},
-			{
-				id: "floor.iemon.clear",
-				maker: "イエモン",
-				name: "ジャイロオーク W158（複合フローリング・挽板）",
-				code: "GY-C158-IE-05 15×158×乱尺",
-				color: "塗装：クリア",
-				swatch: ["#cdb089"],
-				apply: (s) => {
-					s.int.floor = wood("#cdb089", "#bd9e77", .158);
-				},
-				estimate: {
-					group: "floor",
-					line: "ib.floorIemonClear"
-				},
-				used: "1・2 階フローリングの定番（上框・笠木も同じイエモンで）"
-			},
-			{
-				id: "floor.iemon.latte",
-				maker: "イエモン",
-				name: "ジャイロオーク W158（複合フローリング・挽板）",
-				code: "15×158×乱尺",
-				color: "塗装：ラテ",
-				swatch: ["#bfa17d"],
-				apply: (s) => {
-					s.int.floor = wood("#bfa17d", "#ae906c", .158);
-				},
-				estimate: {
-					group: "floor",
-					line: "ib.floorIemonClear"
-				},
-				used: "1 階ベース（建具巾木はストーンホワイト）"
-			},
-			{
-				id: "floor.iemon.smoke",
-				maker: "イエモン",
-				name: "ジャイロオーク W158（複合フローリング・挽板）",
-				code: "15×158×乱尺",
-				color: "塗装：スモーク",
-				swatch: ["#a88f6c"],
-				apply: (s) => {
-					s.int.floor = wood("#a88f6c", "#98805f", .158);
-				},
-				estimate: {
-					group: "floor",
-					line: "ib.floorIemonClear"
-				}
-			},
-			{
-				id: "floor.iemon.mocha",
-				maker: "イエモン",
-				name: "ジャイロオーク W158（複合フローリング・挽板）",
-				code: "15×158×乱尺",
-				color: "塗装：モカ",
-				swatch: ["#8c7152"],
-				apply: (s) => {
-					s.int.floor = wood("#8c7152", "#7c6347", .158);
-				},
-				estimate: {
-					group: "floor",
-					line: "ib.floorIemonMocha"
-				}
-			},
-			{
-				id: "floor.prairie.whiteoak",
-				maker: "プレイリーホームズ",
-				name: "ナチュラルフローリング ホワイトオーク",
-				code: "PHFL1278 15×150",
-				color: "クランプオイル（クリア）",
-				swatch: ["#d0b48c"],
-				apply: (s) => {
-					s.int.floor = wood("#d0b48c", "#bfa27a", .15, .6);
-				},
-				estimate: {
-					group: "floor",
-					line: "ib.floorIoc"
-				},
-				used: "1 階ベース",
-				note: "見積は無垢床の単価で仮置き"
-			},
-			{
-				id: "floor.prairie.nara",
-				maker: "プレイリーホームズ",
-				name: "ナラ 120 キャラクター",
-				code: "PHFL1407 W120",
-				color: "キャラクターグレード（節あり）",
-				swatch: ["#bf9d72"],
-				apply: (s) => {
-					s.int.floor = wood("#bf9d72", "#a9875d", .12, .62);
-				},
-				estimate: {
-					group: "floor",
-					line: "ib.floorIoc"
-				},
-				used: "1・2 階フローリング",
-				note: "見積は無垢床の単価で仮置き"
-			},
-			{
-				id: "floor.ioc.oak",
-				maker: "IOC",
-				name: "オーク 無垢フローリング",
-				code: "無垢 t15 W120",
-				color: "ナチュラル",
-				swatch: ["#d2b58d"],
-				apply: (s) => {
-					s.int.floor = wood("#d2b58d", "#c2a47c", .12, .6);
-				},
-				estimate: {
-					group: "floor",
-					line: "ib.floorIoc"
-				},
-				note: "無垢。床塗装の行（任意）も"
-			},
-			{
-				id: "floor.sangetsu.widemortar",
-				maker: "サンゲツ",
-				name: "フロアタイル ワイドモルタル",
-				code: "IS-2071 t2.5",
-				color: "モルタル調グレー",
-				swatch: ["#a7a49e"],
-				apply: (s) => {
-					s.int.floor = tile("#a7a49e", .914, .914, "#a09d97", .55);
-				},
-				estimate: {
-					group: "floor",
-					line: "ib.floorChannel"
-				},
-				used: "玄関ホール・ホール・FC・DK（塩化ビニルタイル）",
-				note: "フロアタイルは単価が下がるので「任意の項目」で調整"
-			},
-			{
-				id: "floor.sangetsu.mortestone",
-				maker: "サンゲツ",
-				name: "フロアタイル モルテストーン",
-				code: "IS-2033-A 609.6×609.6 t2.5",
-				swatch: ["#b9b5ad"],
-				apply: (s) => {
-					s.int.floor = tile("#b9b5ad", .6096, .6096, "#b2aea6", .52);
-				},
-				estimate: {
-					group: "floor",
-					line: "ib.floorChannel"
-				},
-				used: "FC・脱衣室・DK・トイレ"
-			},
-			{
-				id: "floor.denver",
-				maker: "名古屋モザイク工業",
-				name: "デンバーストン（磁器質タイル）",
-				code: "PST-X3640 600角 t10",
-				swatch: ["#8c8a85"],
-				apply: (s) => {
-					s.int.floor = tile("#8c8a85", .6, .6, "#85837e", .42);
-				},
-				estimate: {
-					group: "floor",
-					line: "ib.floorChannel"
-				},
-				used: "LDK・玄関（床暖房と相性がよい）",
-				note: "LDK タイル床は「室内タイル床」の数量で別途"
-			},
-			{
-				id: "floor.hirata.qtz",
-				maker: "平田タイル",
-				name: "磁器質タイル",
-				code: "QTZ-6060D-9T 598×598×9",
-				color: "ストーンホワイト",
-				swatch: ["#d7d4cd"],
-				apply: (s) => {
-					s.int.floor = tile("#d7d4cd", .6, .6, "#d0cdc6", .4);
-				},
-				estimate: {
-					group: "floor",
-					line: "ib.floorChannel"
-				},
-				note: "LDK タイル床は「室内タイル床」の数量で別途"
-			},
-			{
-				id: "floor.tile.black",
-				maker: "サンワカンパニー",
-				name: "磁器質タイル 600角",
-				code: "セメント調 600×600 ※品番は品番メモに",
-				color: "チャコール",
-				swatch: ["#3b3a38"],
-				apply: (s) => {
-					s.int.floor = tile("#3b3a38", .6, .6, "#3b3a38", .4);
-				},
-				estimate: {
-					group: "floor",
-					line: "ib.floorChannel"
-				},
-				note: "LDK タイル床は「室内タイル床」の数量で別途"
-			},
-			{
-				id: "floor.mortex",
-				maker: "Beal International",
-				name: "モールテックス（床）",
-				code: "薄塗りモルタル",
-				color: "セージライト",
-				swatch: ["#b7b5a8"],
-				apply: (s) => {
-					s.int.floor = mortex("#b7b5a8", "#aeac9f");
-				},
-				estimate: {
-					group: "floor",
-					line: "ib.floorChannel"
-				},
-				used: "ホール・土間・玄関框（巾木もモールテックス）",
-				note: "左官工事。「任意の項目」で数量を入れてください"
-			}
-		]
-	},
-	{
-		id: "wall",
-		label: "内壁（ベース）",
-		part: "内部",
-		products: [
-			{
-				id: "wall.cloth.white",
-				maker: "サンゲツ",
-				name: "ビニールクロス（量産・AA 級）",
-				code: "SP シリーズ ※品番は品番メモに（例: SP-2564）",
-				color: "ホワイト",
-				swatch: ["#efede8"],
-				apply: (s) => {
-					s.int.wall = {
-						pattern: "plaster",
-						color: "#efede8",
-						color2: "#e8e5df",
-						roughness: .95,
-						normalStrength: .18
-					};
-				},
-				estimate: {
-					group: "cloth",
-					line: "it.clothAA"
-				},
-				used: "特記なきベースのクロス（天井・壁）"
-			},
-			{
-				id: "wall.cloth.grey",
-				maker: "サンゲツ",
-				name: "ビニールクロス（量産・AA 級）",
-				code: "SP シリーズ ※品番は品番メモに",
-				color: "ライトグレー",
-				swatch: ["#dcdad5"],
-				apply: (s) => {
-					s.int.wall = {
-						pattern: "plaster",
-						color: "#dcdad5",
-						color2: "#d5d3ce",
-						roughness: .95,
-						normalStrength: .18
-					};
-				},
-				estimate: {
-					group: "cloth",
-					line: "it.clothAA"
-				}
-			},
-			{
-				id: "wall.cloth.greige",
-				maker: "サンゲツ",
-				name: "ビニールクロス（量産・AA 級）",
-				code: "SP シリーズ ※品番は品番メモに",
-				color: "グレージュ",
-				swatch: ["#cfc8bd"],
-				apply: (s) => {
-					s.int.wall = {
-						pattern: "plaster",
-						color: "#cfc8bd",
-						color2: "#c8c1b6",
-						roughness: .95,
-						normalStrength: .18
-					};
-				},
-				estimate: {
-					group: "cloth",
-					line: "it.clothAA"
-				}
-			},
-			{
-				id: "wall.cloth.beige",
-				maker: "サンゲツ",
-				name: "ビニールクロス（量産・AA 級）",
-				code: "SP シリーズ ※品番は品番メモに",
-				color: "ペールベージュ",
-				swatch: ["#e6ddd0"],
-				apply: (s) => {
-					s.int.wall = {
-						pattern: "plaster",
-						color: "#e6ddd0",
-						color2: "#ded5c8",
-						roughness: .95,
-						normalStrength: .18
-					};
-				},
-				estimate: {
-					group: "cloth",
-					line: "it.clothAA"
-				}
-			},
-			{
-				id: "wall.lilycolor",
-				maker: "リリカラ",
-				name: "ビニールクロス",
-				code: "LV シリーズ ※品番は品番メモに",
-				color: "オフホワイト",
-				swatch: ["#ece9e3"],
-				apply: (s) => {
-					s.int.wall = {
-						pattern: "plaster",
-						color: "#ece9e3",
-						color2: "#e5e2dc",
-						roughness: .95,
-						normalStrength: .18
-					};
-				},
-				estimate: {
-					group: "cloth",
-					line: "it.clothAA"
-				}
-			},
-			{
-				id: "wall.sincol",
-				maker: "シンコール",
-				name: "ビニールクロス",
-				code: "BB シリーズ ※品番は品番メモに",
-				color: "ホワイト",
-				swatch: ["#f0eeea"],
-				apply: (s) => {
-					s.int.wall = {
-						pattern: "plaster",
-						color: "#f0eeea",
-						color2: "#e9e7e2",
-						roughness: .95,
-						normalStrength: .18
-					};
-				},
-				estimate: {
-					group: "cloth",
-					line: "it.clothAA"
-				}
-			},
-			{
-				id: "wall.porters.stone",
-				maker: "ポーターズペイント",
-				name: "塗装仕上げ（塗り壁用クロスの上）",
-				code: "ストーン ※色番号は品番メモに",
-				color: "ライムストーン系",
-				swatch: ["#d9d4c8"],
-				apply: (s) => {
-					s.int.wall = {
-						pattern: "plaster",
-						color: "#d9d4c8",
-						color2: "#d1ccbf",
-						roughness: .97,
-						normalStrength: .35
-					};
-				},
-				note: "「室内塗り壁」の面積を入れると見積に反映"
-			}
-		]
-	},
-	{
-		id: "accentWall",
-		label: "アクセント壁（LDK のテレビ壁など）",
-		part: "内部",
-		products: [
-			{
-				id: "aw.none",
-				maker: "—",
-				name: "アクセントなし（ベースと同じ）",
-				code: "",
-				swatch: ["#efede8"],
-				apply: (s) => {
-					s.int.accentWall = void 0;
-				}
-			},
-			{
-				id: "aw.cloth.greige",
-				maker: "サンゲツ",
-				name: "アクセントクロス",
-				code: "FE・RE シリーズ ※品番は品番メモに",
-				color: "グレージュ",
-				swatch: ["#b9b0a3"],
-				apply: (s) => {
-					s.int.accentWall = {
-						pattern: "plaster",
-						color: "#b9b0a3",
-						color2: "#b2a99c",
-						roughness: .95,
-						normalStrength: .2
-					};
-				},
-				used: "LDK・寝室の一面（FE-76519 など）"
-			},
-			{
-				id: "aw.cloth.charcoal",
-				maker: "サンゲツ",
-				name: "アクセントクロス",
-				code: "FE・RE シリーズ ※品番は品番メモに",
-				color: "チャコール",
-				swatch: ["#55534f"],
-				apply: (s) => {
-					s.int.accentWall = {
-						pattern: "plaster",
-						color: "#55534f",
-						color2: "#4f4d49",
-						roughness: .95,
-						normalStrength: .2
-					};
-				}
-			},
-			{
-				id: "aw.cloth.green",
-				maker: "サンゲツ",
-				name: "アクセントクロス",
-				code: "FE・RE シリーズ ※品番は品番メモに",
-				color: "くすみグリーン",
-				swatch: ["#7f8a76"],
-				apply: (s) => {
-					s.int.accentWall = {
-						pattern: "plaster",
-						color: "#7f8a76",
-						color2: "#78836f",
-						roughness: .95,
-						normalStrength: .2
-					};
-				}
-			},
-			{
-				id: "aw.cloth.terracotta",
-				maker: "サンゲツ",
-				name: "アクセントクロス",
-				code: "FE・RE シリーズ ※品番は品番メモに",
-				color: "テラコッタ",
-				swatch: ["#b07a5c"],
-				apply: (s) => {
-					s.int.accentWall = {
-						pattern: "plaster",
-						color: "#b07a5c",
-						color2: "#a87254",
-						roughness: .95,
-						normalStrength: .2
-					};
-				}
-			},
-			{
-				id: "aw.mortex.grey",
-				maker: "Beal International",
-				name: "モールテックス（壁）",
-				code: "薄塗りモルタル",
-				color: "グレー",
-				swatch: ["#9d9b95"],
-				apply: (s) => {
-					s.int.accentWall = mortex("#9d9b95", "#95938d");
-				},
-				note: "「室内塗り壁」の面積を入れると見積に反映"
-			},
-			{
-				id: "aw.porters",
-				maker: "ポーターズペイント",
-				name: "塗装仕上げ（塗り壁用クロスの上）",
-				code: "ストーン ※色番号は品番メモに",
-				color: "ライムストーン系",
-				swatch: ["#cfc8b8"],
-				apply: (s) => {
-					s.int.accentWall = {
-						pattern: "plaster",
-						color: "#cfc8b8",
-						color2: "#c7c0b0",
-						roughness: .97,
-						normalStrength: .38
-					};
-				},
-				note: "「室内塗り壁」の面積を入れると見積に反映"
-			},
-			{
-				id: "aw.solido",
-				maker: "ケイミュー",
-				name: "SOLIDO（室内壁）",
-				code: "600×600 張り",
-				color: "灰",
-				swatch: ["#8d8b86"],
-				apply: (s) => {
-					s.int.accentWall = {
-						pattern: "solido",
-						color: "#8d8b86",
-						roughness: .92,
-						normalStrength: .55
-					};
-				},
-				note: "「室内 SOLIDO 壁」の面積を入れると見積に反映"
-			},
-			{
-				id: "aw.sugi",
-				maker: "チャネルオリジナル",
-				name: "杉羽目板（壁）",
-				code: "木板 杉板",
-				color: "自然塗装",
-				swatch: ["#b08d66"],
-				apply: (s) => {
-					s.int.accentWall = sugi();
-				}
-			}
-		]
-	},
-	{
-		id: "ceiling",
-		label: "天井",
-		part: "内部",
-		products: [
-			{
-				id: "ceil.cloth",
-				maker: "サンゲツ",
-				name: "ビニールクロス（壁と同じ色）",
-				code: "SP シリーズ（壁と同じ品番）",
-				color: "壁と同じ",
-				swatch: ["#dcdad5"],
-				apply: (s) => {
-					s.int.ceiling = {
-						...s.int.wall,
-						roughness: .96,
-						normalStrength: Math.min(.12, s.int.wall.normalStrength ?? .12)
-					};
-					s.int.ceilingMain = void 0;
-				},
-				note: "壁と天井を同じ色でつなげます（御社の施工事例で最も多い納まり）"
-			},
-			{
-				id: "ceil.white",
-				maker: "サンゲツ",
-				name: "ビニールクロス",
-				code: "SP シリーズ",
-				color: "ホワイト",
-				swatch: ["#f1efeb"],
-				apply: (s) => {
-					s.int.ceiling = {
-						pattern: "plaster",
-						color: "#f1efeb",
-						color2: "#ebe9e4",
-						roughness: .96,
-						normalStrength: .12
-					};
-					s.int.ceilingMain = void 0;
-				},
-				note: "壁に色があっても、天井は白く明るく"
-			},
-			{
-				id: "ceil.dark",
-				maker: "サンゲツ",
-				name: "ビニールクロス",
-				code: "※品番は品番メモに",
-				color: "チャコール",
-				swatch: ["#4d4c49"],
-				apply: (s) => {
-					s.int.ceiling = {
-						pattern: "plaster",
-						color: "#4d4c49",
-						color2: "#484744",
-						roughness: .95,
-						normalStrength: .12
-					};
-					s.int.ceilingMain = void 0;
-				},
-				note: "天井を暗くすると落ち着いた「こもり感」が出ます（天井高 2,400 以上で）"
-			},
-			{
-				id: "ceil.sugi",
-				maker: "チャネルオリジナル",
-				name: "杉羽目板（LDK の天井だけ）",
-				code: "木板 杉板",
-				color: "自然塗装",
-				swatch: ["#b08d66"],
-				apply: (s) => {
-					s.int.ceilingMain = sugi();
-				},
-				note: "LDK の天井だけに張ります（ほかの部屋・廊下は壁と同じ色のまま）。家じゅうの天井を板張りにはしません。勾配天井と相性がよい"
-			}
-		]
-	},
-	{
-		id: "door",
-		label: "建具（室内ドア）",
-		part: "内部",
-		products: [
-			{
-				id: "door.kamiya.cube",
-				maker: "神谷コーポレーション",
-				name: "フルハイトドア F/S 片開",
-				code: "W07/H25（天井まで）ノブ YH クローム",
-				color: "クロス巻き（壁と同色）",
-				swatch: ["#efede8"],
-				apply: (s) => {
-					s.int.door = {
-						pattern: "paint",
-						color: s.int.wall.color,
-						roughness: .6
-					};
-				},
-				estimate: {
-					group: "door",
-					line: "ib.doorKamiya"
-				},
-				used: "個室・トイレ・収納の基本"
-			},
-			{
-				id: "door.kamiya.black",
-				maker: "神谷コーポレーション",
-				name: "フルハイトドア F/S 片開",
-				code: "W07/H25（天井まで）",
-				color: "サタンブラック",
-				swatch: ["#2a2a2a"],
-				apply: (s) => {
-					s.int.door = paint("#2a2a2a", .5);
-				},
-				estimate: {
-					group: "door",
-					line: "ib.doorKamiya"
-				},
-				used: "LDK の入口・アクセントに"
-			},
-			{
-				id: "door.kamiya.glass",
-				maker: "神谷コーポレーション",
-				name: "フルハイトドア CUBE アウトセット片引",
-				code: "W16/H25 CG-9",
-				color: "透明ガラス・サタンブラック枠",
-				swatch: ["#2a2a2a", "#cfd8dc"],
-				apply: (s) => {
-					s.int.door = paint("#2a2a2a", .45);
-				},
-				estimate: {
-					group: "door",
-					line: "ib.doorKamiya"
-				},
-				used: "リビング入口（光と視線を通す）"
-			},
-			{
-				id: "door.custom.oak",
-				maker: "造作（家具工事）",
-				name: "造作建具",
-				code: "オーク集成材",
-				color: "クリア塗装",
-				swatch: ["#c3a06f"],
-				apply: (s) => {
-					s.int.door = {
-						pattern: "wood",
-						color: "#c3a06f",
-						color2: "#ae8b5d",
-						roughness: .55
-					};
-				},
-				estimate: {
-					group: "door",
-					line: "ib.doorKamiya"
-				},
-				used: "猫用開口・プッシュラッチなど特注の扉"
-			},
-			{
-				id: "door.lixil.lasissa",
-				maker: "LIXIL",
-				name: "ラシッサ D",
-				code: "ラシッサD パレット",
-				color: "木目（明）",
-				swatch: ["#b89572"],
-				apply: (s) => {
-					s.int.door = {
-						pattern: "wood",
-						color: "#b89572",
-						color2: "#a2805d",
-						roughness: .55
-					};
-				},
-				estimate: {
-					group: "door",
-					line: "ib.doorLixil"
-				},
-				note: "S シリーズ向け。色名はラシッサの色見本で"
-			},
-			{
-				id: "door.panasonic.veritis",
-				maker: "パナソニック",
-				name: "ベリティス",
-				code: "ハイドア（H2400）",
-				color: "ホワイトオーク柄",
-				swatch: ["#d8c6a8"],
-				apply: (s) => {
-					s.int.door = {
-						pattern: "wood",
-						color: "#d8c6a8",
-						color2: "#c8b394",
-						roughness: .55
-					};
-				},
-				estimate: {
-					group: "door",
-					line: "ib.doorLixil"
-				},
-				note: "S シリーズ向け"
-			}
-		]
-	},
-	{
-		id: "baseboard",
-		label: "巾木・見切り",
-		part: "内部",
-		products: [
-			{
-				id: "bb.kamiya.white",
-				maker: "神谷コーポレーション",
-				name: "巾木",
-				code: "t7×H30",
-				color: "ストーンホワイト",
-				swatch: ["#ece9e2"],
-				used: "基本（壁に溶ける細い巾木）"
-			},
-			{
-				id: "bb.kamiya.black",
-				maker: "神谷コーポレーション",
-				name: "巾木",
-				code: "t7×H30",
-				color: "ブラック",
-				swatch: ["#2a2a2a"],
-				used: "濃い床・黒い建具と合わせて"
-			},
-			{
-				id: "bb.kamiya.grey",
-				maker: "神谷コーポレーション",
-				name: "巾木",
-				code: "t7×H30",
-				color: "フラットグレー",
-				swatch: ["#9a9893"]
-			},
-			{
-				id: "bb.soken.alumi",
-				maker: "創建",
-				name: "アルミ巾木",
-				code: "アルミ平角 3×10",
-				color: "アルマイトシルバー",
-				swatch: ["#c4c6c8"],
-				used: "玄関ホール・LDK（モールテックス・タイルの床に）"
-			}
-		]
-	},
-	{
-		id: "stair",
-		label: "階段",
-		part: "内部",
-		products: [
-			{
-				id: "stair.steel",
-				maker: "造作（鉄工）",
-				name: "スチール階段",
-				code: "St 鉄骨 ＋ 木踏板 ＋ St 手摺",
-				color: "黒皮鉄・オーク",
-				swatch: ["#2a2a2a", "#c9a97c"],
-				estimate: {
-					group: "stair",
-					line: "ib.stairSt"
-				}
-			},
-			{
-				id: "stair.wood",
-				maker: "造作",
-				name: "木製スケルトン階段",
-				code: "側板 黒塗りつぶし塗装 ＋ 木踏板",
-				color: "ブラック・オーク",
-				swatch: ["#2a2a2a", "#c9a97c"],
-				estimate: {
-					group: "stair",
-					line: "ib.stairSt"
-				},
-				note: "見積は鉄骨階段の行で仮置き"
-			},
-			{
-				id: "stair.box",
-				maker: "造作",
-				name: "箱階段",
-				code: "蹴込み板あり ＋ 木踏板",
-				color: "オーク",
-				swatch: ["#c9a97c", "#ece9e2"],
-				estimate: {
-					group: "stair",
-					line: "ib.stairBox"
-				},
-				note: "階段下を収納・トイレに使うときに。見積は箱階段の行（お客様への金額で約 57 万円。目安 55〜60 万円）"
-			},
-			{
-				id: "stair.cantilever",
-				maker: "造作（鉄工）",
-				name: "片持ち階段",
-				code: "壁から持ち出し ＋ 木踏板",
-				color: "黒皮鉄・オーク",
-				swatch: ["#2a2a2a", "#c9a97c"],
-				estimate: {
-					group: "stair",
-					line: "ib.stairSt"
-				},
-				note: "リビング階段を軽く見せたいときに。見積は鉄骨階段と同額。壁の中の下地・構造の検討が要ります"
-			}
-		]
-	},
-	{
-		id: "kitchen",
-		label: "キッチン",
-		part: "内部",
-		defaultFor: (d) => /slate|grey|cedar|dark/.test(d.interiorId) ? "kitchen.hl.line.mortablack" : "kitchen.hl.line.mortalight",
-		products: [
-			{
-				id: "kitchen.hl.line.mortalight",
-				maker: "ホームランディック",
-				name: "LINE KITCHEN ペニンシュラ",
-				code: "W2590 H850 カウンタースタイル",
-				color: "モルタライト（天板・扉同色）",
-				swatch: ["#cdc7ba", "#cdc7ba"],
-				apply: (s) => {
-					s.int.furniture.counter = mortar("#c6c0b3", "#bcb6a9");
-					s.int.furniture.cabinet = mortar("#d3cdc1", "#c9c3b6");
-				},
-				estimate: {
-					group: "kitchen",
-					line: "eq.kitchenHl"
-				},
-				used: "天板・扉：モルタライト（定番）"
-			},
-			{
-				id: "kitchen.hl.line.mortablack",
-				maker: "ホームランディック",
-				name: "LINE KITCHEN ペニンシュラ",
-				code: "W2590 H850 カウンタースタイル",
-				color: "モルタブラック（天板・扉同色）",
-				swatch: ["#3a3a36", "#3a3a36"],
-				apply: (s) => {
-					s.int.furniture.counter = mortar("#3a3a36", "#33332f");
-					s.int.furniture.cabinet = mortar("#3a3a36", "#33332f");
-				},
-				estimate: {
-					group: "kitchen",
-					line: "eq.kitchenHl"
-				}
-			},
-			{
-				id: "kitchen.hl.line.darkgrey",
-				maker: "ホームランディック",
-				name: "LINE KITCHEN ペニンシュラ",
-				code: "W2590 H850 カウンタースタイル",
-				color: "ダークグレー × ステンレス バイブレーション天板",
-				swatch: ["#b9bbbd", "#2f3a40"],
-				apply: (s) => {
-					s.int.furniture.counter = stainless();
-					s.int.furniture.cabinet = paint("#2f3a40", .5);
-				},
-				estimate: {
-					group: "kitchen",
-					line: "eq.kitchenHl"
-				}
-			},
-			{
-				id: "kitchen.hl.line.greystone",
-				maker: "ホームランディック",
-				name: "LINE KITCHEN ペニンシュラ",
-				code: "W2590 H850 カウンタースタイル",
-				color: "グレーストーン（天板・扉同色）",
-				swatch: ["#5e6165", "#5e6165"],
-				apply: (s) => {
-					s.int.furniture.counter = mortar("#5e6165", "#55585c");
-					s.int.furniture.cabinet = mortar("#5e6165", "#55585c");
-				},
-				estimate: {
-					group: "kitchen",
-					line: "eq.kitchenHl"
-				}
-			},
-			{
-				id: "kitchen.hl.line.white",
-				maker: "ホームランディック",
-				name: "LINE KITCHEN ペニンシュラ",
-				code: "W2590 H850 カウンタースタイル",
-				color: "ナチュラルホワイト × ステンレス バイブレーション天板",
-				swatch: ["#b9bbbd", "#f1f0ec"],
-				apply: (s) => {
-					s.int.furniture.counter = stainless();
-					s.int.furniture.cabinet = paint("#f1f0ec", .45);
-				},
-				estimate: {
-					group: "kitchen",
-					line: "eq.kitchenHl"
-				}
-			},
-			{
-				id: "kitchen.hl.line.darkbeige",
-				maker: "ホームランディック",
-				name: "LINE KITCHEN ペニンシュラ",
-				code: "W2590 H850 カウンタースタイル",
-				color: "ダークベージュ（天板・扉同色）",
-				swatch: ["#a89f99", "#a89f99"],
-				apply: (s) => {
-					s.int.furniture.counter = paint("#a89f99", .4);
-					s.int.furniture.cabinet = paint("#a89f99", .5);
-				},
-				estimate: {
-					group: "kitchen",
-					line: "eq.kitchenHl"
-				}
-			},
-			{
-				id: "kitchen.hl.line.walnut",
-				maker: "ホームランディック",
-				name: "LINE KITCHEN ペニンシュラ",
-				code: "W2590 H850 カウンタースタイル",
-				color: "ウォールナット（GROUP2）× ステンレス バイブレーション天板",
-				swatch: ["#b9bbbd", "#6e4b36"],
-				apply: (s) => {
-					s.int.furniture.counter = stainless();
-					s.int.furniture.cabinet = {
-						pattern: "wood",
-						color: "#6e4b36",
-						color2: "#5a3c2b",
-						roughness: .5
-					};
-				},
-				estimate: {
-					group: "kitchen",
-					line: "eq.kitchenHl"
-				}
-			},
-			{
-				id: "kitchen.hl.line.ash",
-				maker: "ホームランディック",
-				name: "LINE KITCHEN ペニンシュラ",
-				code: "W2590 H850 カウンタースタイル",
-				color: "アッシュ（GROUP2）× ステンレス バイブレーション天板",
-				swatch: ["#b9bbbd", "#cfb58d"],
-				apply: (s) => {
-					s.int.furniture.counter = stainless();
-					s.int.furniture.cabinet = {
-						pattern: "wood",
-						color: "#cfb58d",
-						color2: "#bca27a",
-						roughness: .5
-					};
-				},
-				estimate: {
-					group: "kitchen",
-					line: "eq.kitchenHl"
-				}
-			},
-			{
-				id: "kitchen.lixil.richelle",
-				maker: "LIXIL",
-				name: "リシェルSI ペニンシュラ I 型",
-				code: "W2585 セラミックトップ",
-				color: "セラミック グレー系 × 扉 木目（濃）",
-				swatch: ["#7d7b78", "#6e5542"],
-				apply: (s) => {
-					s.int.furniture.counter = ceramic("#7d7b78", "#747270");
-					s.int.furniture.cabinet = {
-						pattern: "wood",
-						color: "#6e5542",
-						color2: "#5c4535",
-						roughness: .5
-					};
-				},
-				estimate: {
-					group: "kitchen",
-					line: "eq.kitchenHl"
-				},
-				note: "LINE キッチンと同等の金額として見積に載せます。色名はショールームで"
-			},
-			{
-				id: "kitchen.panasonic.lclass",
-				maker: "パナソニック",
-				name: "L クラス フラット対面",
-				code: "W2600 有機ガラス系ワークトップ",
-				color: "ホワイト × 扉 ライトグレー",
-				swatch: ["#ecebe8", "#c6c5c1"],
-				apply: (s) => {
-					s.int.furniture.counter = {
-						pattern: "paint",
-						color: "#ecebe8",
-						roughness: .22
-					};
-					s.int.furniture.cabinet = paint("#c6c5c1", .45);
-				},
-				estimate: {
-					group: "kitchen",
-					line: "eq.kitchenHl"
-				},
-				note: "LINE キッチンと同等の金額として見積に載せます"
-			},
-			{
-				id: "kitchen.cleanup.centro",
-				maker: "クリナップ",
-				name: "セントロ ペニンシュラ",
-				code: "W2550 ステンレスワークトップ",
-				color: "ステンレス × 扉 チャコール",
-				swatch: ["#b9bbbd", "#3a3b3d"],
-				apply: (s) => {
-					s.int.furniture.counter = {
-						pattern: "paint",
-						color: "#b9bbbd",
-						roughness: .35,
-						metalness: .9
-					};
-					s.int.furniture.cabinet = paint("#3a3b3d", .5);
-				},
-				estimate: {
-					group: "kitchen",
-					line: "eq.kitchenHl"
-				},
-				note: "LINE キッチンと同等の金額として見積に載せます"
-			},
-			{
-				id: "kitchen.graftekt",
-				maker: "グラフテクト",
-				name: "メルクリオ ペニンシュラ",
-				code: "W2600 ラミネート天板",
-				color: "グレー系 × 扉 同色",
-				swatch: ["#9a9893", "#9a9893"],
-				apply: (s) => {
-					s.int.furniture.counter = {
-						pattern: "plaster",
-						color: "#9a9893",
-						color2: "#92908b",
-						roughness: .45,
-						normalStrength: .15
-					};
-					s.int.furniture.cabinet = paint("#9a9893", .5);
-				},
-				estimate: {
-					group: "kitchen",
-					line: "eq.kitchenHl"
-				},
-				note: "LINE キッチンと同等の金額として見積に載せます。色名はショールームで"
-			},
-			{
-				id: "kitchen.custom.oak",
-				maker: "造作（家具工事）",
-				name: "造作キッチン",
-				code: "オーク突板 ＋ ステンレスバイブレーション天板",
-				color: "オーク × ステンレス",
-				swatch: ["#b9bbbd", "#c3a06f"],
-				apply: (s) => {
-					s.int.furniture.counter = {
-						pattern: "paint",
-						color: "#b9bbbd",
-						roughness: .35,
-						metalness: .9
-					};
-					s.int.furniture.cabinet = {
-						pattern: "wood",
-						color: "#c3a06f",
-						color2: "#ae8b5d",
-						roughness: .5
-					};
-				},
-				estimate: {
-					group: "kitchen",
-					line: "eq.kitchenCustom"
-				}
-			},
-			{
-				id: "kitchen.custom.mortex",
-				maker: "造作（家具工事）",
-				name: "造作キッチン",
-				code: "モールテックス仕上げ ＋ ステンレス天板",
-				color: "モールテックス グレー",
-				swatch: ["#b9bbbd", "#a3a19b"],
-				apply: (s) => {
-					s.int.furniture.counter = stainless();
-					s.int.furniture.cabinet = mortex("#a3a19b", "#9b9993");
-				},
-				estimate: {
-					group: "kitchen",
-					line: "eq.kitchenCustom"
-				}
-			}
-		]
-	},
-	{
-		id: "cupboard",
-		label: "カップボード（背面収納）",
-		part: "内部",
-		products: [
-			{
-				id: "cup.counter.shelf",
-				maker: "ホームランディック",
-				name: "LINE KITCHEN カップボード カウンタータイプ ＋ 飾り棚",
-				code: "W2440〜2740 D450 H850 ＋ 壁の棚板 2 枚（吊戸・トールなし）",
-				color: "キッチン扉と同色",
-				swatch: ["#b3a995"],
-				apply: (s) => {
-					s.int.furniture.cabinet = { ...s.int.furniture.cabinet };
-					s.int.vocab = {
-						...s.int.vocab ?? {},
-						cupboard: "counter"
-					};
-				},
-				note: "最初のご提案のパースは、背面を腰の高さのカウンターと棚板だけにして、壁を見せます。吊戸・トールが要るときは、下のミックスタイプに"
-			},
-			{
-				id: "cup.line.same",
-				maker: "ホームランディック",
-				name: "LINE KITCHEN カップボード ミックスタイプ",
-				code: "W2440〜2740 D450 H850 ＋ 吊戸 ＋ トール",
-				color: "キッチン扉と同色",
-				swatch: ["#b3a995"],
-				apply: (s) => {
-					s.int.furniture.cabinet = { ...s.int.furniture.cabinet };
-					s.int.vocab = {
-						...s.int.vocab ?? {},
-						cupboard: "mix"
-					};
-				},
-				note: "扉はキッチンと同じ面材。取っ手なし"
-			},
-			{
-				id: "cup.custom.oak",
-				maker: "造作（家具工事）",
-				name: "造作カップボード",
-				code: "オーク突板 ＋ 石目カウンター",
-				color: "オーク",
-				swatch: ["#c3a06f"],
-				apply: (s) => {
-					s.int.furniture.cabinet = {
-						pattern: "wood",
-						color: "#c3a06f",
-						color2: "#ae8b5d",
-						roughness: .5
-					};
-					s.int.vocab = {
-						...s.int.vocab ?? {},
-						cupboard: "mix"
-					};
-				}
-			},
-			{
-				id: "cup.custom.white",
-				maker: "造作（家具工事）",
-				name: "造作カップボード",
-				code: "メラミン ホワイト ＋ 石目カウンター",
-				color: "ホワイト",
-				swatch: ["#ecebe8"],
-				apply: (s) => {
-					s.int.furniture.cabinet = paint("#ecebe8", .5);
-					s.int.vocab = {
-						...s.int.vocab ?? {},
-						cupboard: "mix"
-					};
-				}
-			},
-			{
-				id: "cup.lixil.richelle",
-				maker: "LIXIL",
-				name: "リシェルSI カップボード",
-				code: "W2700 トール＋カウンター",
-				color: "キッチン同色",
-				swatch: ["#6e5542"],
-				apply: (s) => {
-					s.int.furniture.cabinet = { ...s.int.furniture.cabinet };
-					s.int.vocab = {
-						...s.int.vocab ?? {},
-						cupboard: "mix"
-					};
-				}
-			}
-		]
-	},
-	{
-		id: "pendant",
-		label: "ダイニングの照明",
-		part: "内部",
-		defaultFor: (d) => `pend.${interiorById(d.interiorId).vocab?.pendant ?? "none"}`,
-		products: [
-			{
-				id: "pend.none",
-				maker: "—",
-				name: "ペンダントなし（ダウンライトだけ）",
-				code: "照明計画で決めるまで、パースには描きません",
-				color: "—",
-				swatch: ["#dcdad5"],
-				apply: (s) => {
-					s.int.vocab = {
-						...s.int.vocab ?? {},
-						pendant: "none"
-					};
-				},
-				note: "最初のご提案のパースは、食卓の上に器具を下げずに、窓の外と部屋の奥行きを見せます"
-			},
-			{
-				id: "pend.paper",
-				maker: "—",
-				name: "和紙の球のペンダント（大・1 灯）",
-				code: "照明計画の器具 ※品番は品番メモに",
-				color: "白（和紙・布）",
-				swatch: ["#f1ece3"],
-				apply: (s) => {
-					s.int.vocab = {
-						...s.int.vocab ?? {},
-						pendant: "paper"
-					};
-				},
-				note: "白い内装の明るい LDK に、大きな球を 1 灯だけ下げます"
-			},
-			{
-				id: "pend.ph5",
-				maker: "Louis Poulsen",
-				name: "PH 5",
-				code: "ペンダント",
-				color: "ホワイト",
-				swatch: ["#f2f0ea"],
-				apply: (s) => {
-					s.int.vocab = {
-						...s.int.vocab ?? {},
-						pendant: "ph5"
-					};
-				},
-				note: "施主支給・照明計画の器具で。白い多層シェードで手元に柔らかい光"
-			},
-			{
-				id: "pend.dome",
-				maker: "—",
-				name: "ドーム型ペンダント（大）",
-				code: "照明計画の器具 ※品番は品番メモに",
-				color: "ブラック",
-				swatch: ["#2a2a2a"],
-				apply: (s) => {
-					s.int.vocab = {
-						...s.int.vocab ?? {},
-						pendant: "dome"
-					};
-				}
-			},
-			{
-				id: "pend.globes",
-				maker: "—",
-				name: "ガラスの小さな球 2〜3 灯",
-				code: "照明計画の器具 ※品番は品番メモに",
-				color: "乳白ガラス",
-				swatch: ["#efece4"],
-				apply: (s) => {
-					s.int.vocab = {
-						...s.int.vocab ?? {},
-						pendant: "globes"
-					};
-				}
-			}
-		]
-	},
-	{
-		id: "light",
-		label: "照明の色（色温度）",
-		part: "内部",
-		products: [
-			{
-				id: "light.3000",
-				maker: "DAIKO／パナソニック",
-				name: "ダウンライト・間接照明 一式",
-				code: "電球色 3000K",
-				color: "3000K",
-				swatch: ["#ffd9a8"],
-				apply: (s) => {
-					s.int.lightKelvin = 3e3;
-				}
-			},
-			{
-				id: "light.2700",
-				maker: "DAIKO／パナソニック",
-				name: "ダウンライト・間接照明 一式",
-				code: "電球色 2700K",
-				color: "2700K",
-				swatch: ["#ffc98a"],
-				apply: (s) => {
-					s.int.lightKelvin = 2700;
-				}
-			},
-			{
-				id: "light.3500",
-				maker: "DAIKO／パナソニック",
-				name: "ダウンライト・間接照明 一式",
-				code: "温白色 3500K",
-				color: "3500K",
-				swatch: ["#ffe7c4"],
-				apply: (s) => {
-					s.int.lightKelvin = 3500;
-				}
-			}
-		]
-	},
-	{
-		id: "wetFloor",
-		label: "水まわり・トイレの床",
-		part: "内部",
-		products: [
-			{
-				id: "wet.sangetsu.is2033",
-				maker: "サンゲツ",
-				name: "フロアタイル モルテストーン",
-				code: "IS-2033-A 609.6×609.6 t2.5",
-				swatch: ["#b9b5ad"],
-				apply: (s) => {
-					s.int.wetFloor = tile("#b9b5ad", .6096, .6096, "#b2aea6", .5);
-				},
-				used: "FC・脱衣室・トイレの定番"
-			},
-			{
-				id: "wet.sangetsu.is2032",
-				maker: "サンゲツ",
-				name: "フロアタイル モルテストーン",
-				code: "IS-2032 304.8×609.6 t2.5（馬目地）",
-				swatch: ["#a9a59d"],
-				apply: (s) => {
-					s.int.wetFloor = tile("#a9a59d", .3048, .6096, "#a29e96", .5);
-				},
-				used: "トイレ（馬目地）・ランドリー（デザイン貼り）"
-			},
-			{
-				id: "wet.sangetsu.is2071",
-				maker: "サンゲツ",
-				name: "フロアタイル ワイドモルタル",
-				code: "IS-2071 t2.5",
-				swatch: ["#a7a49e"],
-				apply: (s) => {
-					s.int.wetFloor = tile("#a7a49e", .914, .914, "#a09d97", .52);
-				},
-				used: "脱衣ランドリー・トイレ"
-			},
-			{
-				id: "wet.denver",
-				maker: "名古屋モザイク工業",
-				name: "デンバーストン（磁器質タイル）",
-				code: "PST-X3640 600角 t10",
-				swatch: ["#8c8a85"],
-				apply: (s) => {
-					s.int.wetFloor = tile("#8c8a85", .6, .6, "#85837e", .45);
-				},
-				note: "LDK と同じタイルで続けると広く見えます"
-			},
-			{
-				id: "wet.sangetsu.cf",
-				maker: "サンゲツ",
-				name: "クッションフロア（石目）",
-				code: "H-FLOOR ※品番は品番メモに",
-				color: "ホワイトマーブル",
-				swatch: ["#dcd9d3"],
-				apply: (s) => {
-					s.int.wetFloor = {
-						pattern: "marble",
-						color: "#dcd9d3",
-						color2: "#cfccc6",
-						roughness: .35,
-						size: .6,
-						size2: .6
-					};
-				}
-			}
-		]
-	},
-	{
-		id: "washWall",
-		label: "洗面の壁",
-		part: "内部",
-		products: [
-			{
-				id: "ww.cloth",
-				maker: "サンゲツ",
-				name: "ビニールクロス（ベースと同じ）",
-				code: "",
-				color: "ホワイト",
-				swatch: ["#efede8"]
-			},
-			{
-				id: "ww.danto.mov",
-				maker: "ダントータイル",
-				name: "磁器質タイル",
-				code: "MOV-102 300×600",
-				swatch: ["#c9c5bd"],
-				used: "洗面・脱衣ランドリーの壁（タイル張り）",
-				note: "色はサンプルで確認"
-			},
-			{
-				id: "ww.mirror",
-				maker: "—",
-				name: "一面鏡（接着張り）＋ 上下の間接照明",
-				code: "ブラックミラーも可",
-				swatch: ["#9aa3a8"],
-				used: "洗面ホール（ブラックミラー張り）"
-			}
-		]
-	},
-	{
-		id: "vanity",
-		label: "洗面台",
-		part: "内部",
-		products: [
-			{
-				id: "vanity.custom1200",
-				maker: "造作",
-				name: "造作洗面 W1200",
-				code: "メラミンカウンター ＋ 実験用シンク",
-				color: "ホワイト",
-				swatch: ["#e6e4df"],
-				estimate: {
-					group: "vanity",
-					line: "cu.vanity1200"
-				}
-			},
-			{
-				id: "vanity.custom750",
-				maker: "造作",
-				name: "造作洗面 W750",
-				code: "メラミンカウンター ＋ 実験用シンク",
-				color: "ホワイト",
-				swatch: ["#e6e4df"],
-				estimate: {
-					group: "vanity",
-					line: "cu.vanity750"
-				}
-			},
-			{
-				id: "vanity.aica",
-				maker: "アイカ工業",
-				name: "スマートサニタリー（スタイリッシュカウンター）",
-				code: "オンボウルタイプ メラミン",
-				swatch: ["#e9e7e2"],
-				estimate: {
-					group: "vanity",
-					line: "cu.vanity1200"
-				},
-				used: "1 階洗面",
-				note: "見積は造作洗面 W1200 の行で仮置き"
-			}
-		]
-	},
-	{
-		id: "bath",
-		label: "浴室",
-		part: "内部",
-		products: [{
-			id: "bath.toto.sazana1616",
-			maker: "TOTO",
-			name: "サザナ 1616",
-			code: "HT シリーズ S タイプ",
-			color: "ほっカラリ床 × アクセントパネル",
-			swatch: ["#e9e7e2", "#8e8c88"],
-			estimate: {
-				group: "bath",
-				line: "eq.bath1616"
-			},
-			note: "壁パネルの色はショールームで"
-		}, {
-			id: "bath.toto.sazana1620",
-			maker: "TOTO",
-			name: "サザナ 1620",
-			code: "HT シリーズ S タイプ",
-			color: "ほっカラリ床 × アクセントパネル",
-			swatch: ["#e9e7e2", "#8e8c88"],
-			estimate: {
-				group: "bath",
-				line: "eq.bath1620"
-			},
-			note: "壁パネルの色はショールームで"
-		}]
-	},
-	{
-		id: "toilet",
-		label: "トイレ",
-		part: "設備",
-		equipment: true,
-		products: [{
-			id: "toilet.toto",
-			maker: "TOTO",
-			name: "1 階 NJ1 ／ 2 階 ZJ1",
-			code: "NJ1・ZJ1（ZJ2 も可）",
-			color: "ホワイト",
-			swatch: ["#f4f3f0"]
-		}]
-	},
-	{
-		id: "water",
-		label: "給湯",
-		part: "設備",
-		equipment: true,
-		products: [
-			{
-				id: "water.ecocute360",
-				maker: "三菱電機",
-				name: "エコキュート 360L",
-				code: "SRT-S376",
-				swatch: ["#dcdcdc"],
-				estimate: {
-					group: "water",
-					line: "eq.ecocute360"
-				}
-			},
-			{
-				id: "water.ecocute460",
-				maker: "三菱電機",
-				name: "エコキュート 460L",
-				code: "SRT-S466",
-				swatch: ["#dcdcdc"],
-				estimate: {
-					group: "water",
-					line: "eq.ecocute460"
-				}
-			},
-			{
-				id: "water.ecoone",
-				maker: "リンナイ",
-				name: "エコワン 70L",
-				code: "ECO ONE ハイブリッド",
-				swatch: ["#dcdcdc"],
-				estimate: {
-					group: "water",
-					line: "eq.ecoone"
-				},
-				note: "ガス配管の行が入ります"
-			},
-			{
-				id: "water.ecojozu",
-				maker: "リンナイ",
-				name: "エコジョーズ",
-				code: "RUF-E",
-				swatch: ["#dcdcdc"],
-				estimate: {
-					group: "water",
-					line: "eq.ecojozu"
-				}
-			}
-		]
-	},
-	{
-		id: "vent",
-		label: "換気",
-		part: "設備",
-		equipment: true,
-		products: [
-			{
-				id: "vent.lufro",
-				maker: "日本住環境",
-				name: "ルフロ 400（ダクト式第三種）",
-				code: "LUFRO 400",
-				swatch: ["#dcdcdc"],
-				estimate: {
-					group: "vent",
-					line: "eq.vent3lufro"
-				}
-			},
-			{
-				id: "vent.wall",
-				maker: "パナソニック",
-				name: "壁式 第三種換気",
-				code: "パイプファン",
-				swatch: ["#dcdcdc"],
-				estimate: {
-					group: "vent",
-					line: "eq.vent3wall"
-				}
-			},
-			{
-				id: "vent.lossnay",
-				maker: "三菱電機",
-				name: "ロスナイ（ダクト式第一種）",
-				code: "VL-",
-				swatch: ["#dcdcdc"],
-				estimate: {
-					group: "vent",
-					line: "eq.vent1lossnay"
-				}
-			},
-			{
-				id: "vent.sumika",
-				maker: "マーベックス",
-				name: "澄家（第一種 全熱交換）",
-				code: "sumika",
-				swatch: ["#dcdcdc"],
-				estimate: {
-					group: "vent",
-					line: "eq.vent1sumika"
-				}
-			}
-		]
-	},
-	{
-		id: "ac",
-		label: "空調",
-		part: "設備",
-		equipment: true,
-		products: [{
-			id: "ac.floor",
-			maker: "ダイキン／三菱",
-			name: "床下エアコン",
-			code: "壁掛け 1 台を床下へ",
-			swatch: ["#dcdcdc"],
-			estimate: {
-				group: "ac",
-				line: "eq.acFloor"
-			}
-		}, {
-			id: "ac.daikin",
-			maker: "ダイキン",
-			name: "アメニティエアコン（ビルトイン）",
-			code: "ハウジングエアコン",
-			swatch: ["#dcdcdc"],
-			estimate: {
-				group: "ac",
-				line: "eq.acDaikin"
-			}
-		}]
-	},
-	{
-		id: "pv",
-		label: "太陽光",
-		part: "設備",
-		equipment: true,
-		products: [{
-			id: "pv.qcells",
-			maker: "Q セルズ",
-			name: "太陽光 4.3kW",
-			code: "Q.TRON パワコン込",
-			swatch: ["#1c2a3a"],
-			estimate: {
-				group: "pv",
-				line: "eq.pv43"
-			}
-		}, {
-			id: "pv.none",
-			maker: "—",
-			name: "太陽光なし",
-			code: "",
-			swatch: ["#dddbd5"],
-			estimate: {
-				group: "pv",
-				line: "eq.pvNone"
-			}
-		}]
-	}
-];
 //#endregion
 //#region src/mcp/tools.ts
 /**

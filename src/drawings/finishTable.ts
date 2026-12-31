@@ -6,6 +6,9 @@
  */
 import type { DesignOptions } from '../styles/presets';
 import { exteriorFor, FINISH_CATEGORIES } from '../coordinate/catalog';
+import { isHexFinish, paintMark, paintPlace, paintProduct } from '../coordinate/wallPaint';
+import { paintFinishes } from '../core/wallPaints';
+import type { BuildingModel } from '../core/types';
 import { esc } from './sheet';
 
 export interface FinishCell {
@@ -49,7 +52,15 @@ export function noteColor(design: DesignOptions, catId: string): string | undefi
 }
 
 /** 御社の標準仕様（コーディネートの選択で置き換わる部分以外は固定の文言） */
-export function exteriorFinishRows(design: DesignOptions): FinishRow[][] {
+/** 塗り分けた外壁の 1 行（材料名と色） */
+const paintLineText = (finish: string): { a: string; c: string } => {
+  const p = paintProduct(finish);
+  if (!p) return { a: '外壁①と同じ材料', c: isHexFinish(finish) ? `指定色 ${finish.toUpperCase()}` : '' };
+  const a = /ジョリパット|Sto/.test(p.name) ? `${p.name} ミーティア仕上げ` : /ガルバ/.test(p.name) ? 'ガルバリウム鋼板 Kスパン 縦張り' : p.name;
+  return { a, c: p.color ?? '' };
+};
+
+export function exteriorFinishRows(design: DesignOptions, model?: Pick<BuildingModel, 'floors' | 'wallPaints'> | null): FinishRow[][] {
   const st = exteriorFor(design);
   const roofP = product(design, 'roof');
   const wallP = product(design, 'extWall');
@@ -134,11 +145,20 @@ export function exteriorFinishRows(design: DesignOptions): FinishRow[][] {
     { label: '断熱材', cell: { a: '屋根：高性能グラスウール t200', b: '壁：高性能グラスウール t105' } },
     { label: '断熱材', cell: { a: '基礎：カネライトフォーム（押出法ポリスチレンフォーム）t50', b: '（基礎内断熱 立ち上がり）' } },
   ];
+  // 塗り分けた外壁: 2 つまでは 1 行ずつ、それより多い分は最後の行にまとめる
+  const paints = (model ? paintFinishes(model) : []).map((x, i) => ({ ...paintLineText(x), mark: paintMark(i), where: paintPlace(model!, x) }));
+  const paintRows: FinishRow[] = paints.length
+    ? [0, 1].map((i) => {
+        const p = paints[i];
+        if (!p) return { label: '', cell: { a: '' } };
+        const rest = i === 1 ? paints.slice(2) : [];
+        return { label: `外壁${p.mark}${rest.map((r) => r.mark).join('')}`, cell: { a: `${rest.length ? p.mark : ''}${p.a}`, ar: p.c ? `色：${p.c}` : '', b: rest.length ? rest.map((r) => `${r.mark}${r.a} ${r.c}`).join('　') : p.where } };
+      })
+    : [{ label: 'その他', cell: { a: '' } }, { label: '', cell: { a: '' } }];
   const otherRows: FinishRow[] = [
     { label: 'ポーチ', cell: { a: '磁器質タイル張り', b: '【ダントータイル】MDV-102 300×600' } },
     { label: 'バルコニー', cell: { a: 'FRP 防水仕上げ' } },
-    { label: 'その他', cell: { a: '' } },
-    { label: '', cell: { a: '' } },
+    ...paintRows,
   ];
   return [roofRows, gutterRows, baseRows, doorRows, otherRows];
 }
@@ -147,8 +167,8 @@ export function exteriorFinishRows(design: DesignOptions): FinishRow[][] {
  * 外部仕上表の SVG。左上 (x, y)、幅 w。戻り値に高さ
  * 文字は紙の上で約 1.4mm（1/100 のとき 140）。図枠に入れると縮尺に合わせて拡大される
  */
-export function exteriorFinishTableSvg(design: DesignOptions, x: number, y: number, w: number, opts: { rowH?: number; fs?: number } = {}): { svg: string; w: number; h: number } {
-  const groups = exteriorFinishRows(design);
+export function exteriorFinishTableSvg(design: DesignOptions, x: number, y: number, w: number, opts: { rowH?: number; fs?: number; model?: BuildingModel | null } = {}): { svg: string; w: number; h: number } {
+  const groups = exteriorFinishRows(design, opts.model);
   // 紙の上で文字 2.2mm（以前の 1.35mm は印刷すると読めなかった）
   const rowH = opts.rowH ?? 860;
   const fs = opts.fs ?? 220;

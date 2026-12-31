@@ -13,6 +13,7 @@ import { floorName } from '../core/basement';
 import type { BuildingModel, Vec2 } from '../core/types';
 import { polygonArea, polygonCentroid } from '../core/geometry';
 import type { Areas, TakeoffOptions } from '../estimate/areas';
+import { takeoff } from '../estimate/areas';
 import { RC_FIELDS, rcHouse, rcParts, rcVolume, deepVolume, shoreArea, digVolume, backfillVolume, DEEP_HAUNCH, DIG_MARGIN } from '../estimate/basementRc';
 import { basementBasis, outerFloors, areaBasis, wallBasis, roofBasis, interiorBasis, exposedRegion, EXCLUDE_LABEL, WALL_DIRS, WALL_DIR_JA, WALL_KIND_LABEL, INTERIOR_CAT_LABEL, rightVec, type WallKind, type InteriorCat, type WallPiece, type WallRow } from '../estimate/basis';
 import { floorPlanParts } from './plan';
@@ -297,6 +298,9 @@ function wallSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetInfo, 
     rows.push([`${WALL_DIR_JA[dir]}面 計`, '', `${f1(d.total)} ㎡`]);
   }
   rows.push(['外壁面積 合計', '開口は引かない（社内の拾い方）', `${f1(wb.extWall)} ㎡`]);
+  const ar = takeoff(model, opts);
+  for (const [lab, val] of [['ジョリパット', ar.paintJolypat], ['Sto', ar.paintSto], ['ガルバリウム', ar.paintGl]] as const) if (val) rows.push([`うち 塗り分け ${lab}`, '画面で塗り分けた所', `${f1(val)} ㎡`]);
+  if (ar.solidoArea > 0) rows.push(['うち SOLIDO・木板', 'アクセント外壁・塗り分けた所', `${f1(ar.solidoArea)} ㎡`]);
   if (wb.garageWall > 0) {
     rows.push(['− ガレージの外壁', '断熱を入れない', `${f1(wb.garageWall)} ㎡`]);
     rows.push(['壁の断熱面積', '', `${f1(wb.insulWall)} ㎡`]);
@@ -537,7 +541,7 @@ export function basisSheets(model: BuildingModel, opts: TakeoffOptions, info: Sh
 export function basisSheetFor(key: keyof Areas): BasisSheetId | null {
   if (RC_FIELDS.some((f) => f.key === key)) return 'basement';
   if (['floor1', 'floor2', 'floor3', 'floorB', 'porchOut', 'extraArea', 'garageArea', 'balconyArea', 'voidArea', 'loftArea', 'buildArea', 'porchIn'].includes(key)) return 'area';
-  if (['extWall', 'foundPerim', 'corners', 'insulWall', 'solidoArea', 'solidoCorners'].includes(key)) return 'wall';
+  if (['extWall', 'foundPerim', 'corners', 'insulWall', 'solidoArea', 'solidoCorners', 'paintJolypat', 'paintSto', 'paintGl'].includes(key)) return 'wall';
   if (['roofArea', 'soffitArea', 'eaveLen', 'ridgeLen', 'insulArea', 'downspouts1', 'downspouts2'].includes(key)) return 'roof';
   if (['doors', 'flooringArea', 'floorTileArea', 'toilets', 'stairs', 'midVoid', 'doorCloth', 'tatami1', 'tatamiHalf'].includes(key)) return 'interior';
   return null;

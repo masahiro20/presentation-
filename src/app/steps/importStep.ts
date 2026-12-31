@@ -18,7 +18,7 @@ import { fitHeadsUnderEaves } from '../../core/wallTop';
 import { applyParapets, readParapets } from '../../parser/elevationParapet';
 import { applyEntranceCanopies, readEntranceCanopies } from '../../parser/elevationCanopy';
 import { finishesFromTable } from '../../coordinate/fromFinishTable';
-import { translateFloor, translateRoofPatches } from '../../core/floorAlign';
+import { translateFloor, translateRoofPatches, translateWallPaints } from '../../core/floorAlign';
 import { buildDigest, getDesignRules, getReviewModel, REVIEW_MODELS, ruleFromFinding, runDesignReview, setDesignRules, setReviewModel, type ReviewResult } from '../aiDesigner';
 import { getGeminiKey } from '../aiFinish';
 import { parseDxf, type ModuleMode } from '../../parser';
@@ -331,6 +331,7 @@ function askFloorShift(shifts: { level: number; dx: number; dy: number; evidence
             if (d.x || d.y) {
               translateFloor(f, d);
               translateRoofPatches(model.roofPatches, f.level, d);
+              translateWallPaints(model.wallPaints, f.level, d);
             }
             carry = d;
           }

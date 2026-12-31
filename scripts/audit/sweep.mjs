@@ -537,6 +537,59 @@ const sweep3dTool = async () => {
         await page.waitForTimeout(400);
       }
       await sweepIn(`${cur}:パネル`, tool, { skip: /消す|やめる|戻す|削除|足す|閉じる/ });
+      if (label === '外壁の色') {
+        // 外壁を押す → 階ぜんぶに塗る → 壁 1 枚に塗る → すべて元に戻す（core/wallPaints）
+        await modes.nth(i).click({ timeout: 10000 });
+        const outBtn = page.locator('button', { hasText: /^外観$/ }).first();
+        if (await outBtn.count()) await outBtn.click({ timeout: 5000 }).catch(() => {});
+        await page.waitForTimeout(3000);
+        await waitCalm();
+        const painted = () => page.evaluate(() => [window.__state.model.wallPaints?.length ?? 0, window.__state.model.floors.flatMap((f) => f.walls).filter((w) => w.finish).length]);
+        // パネルの総当たりで塗った分を戻してから始める
+        const clearBtn = tool.locator('button', { hasText: '塗り分けをすべて元に戻す' });
+        if (await clearBtn.count()) await clearBtn.click({ timeout: 10000 });
+        await waitCalm();
+        const spots = await page.evaluate(() => {
+          const v = window.__viewer;
+          const r = v.renderer.domElement.getBoundingClientRect();
+          const V3 = v.camera.position.constructor;
+          const out = [];
+          for (const f of window.__state.model.floors)
+            for (const w of f.walls.filter((x) => x.exterior))
+              for (const h of [0.3, 1.2, 2.6]) {
+                const c = { x: (w.a.x + w.b.x) / 2000, z: (w.a.y + w.b.y) / 2000 };
+                const q = new V3(c.x, f.elevation / 1000 + h, c.z).project(v.camera);
+                if (Math.abs(q.x) > 0.95 || Math.abs(q.y) > 0.95 || q.z > 1) continue;
+                const hit = v.pickHit({ x: q.x, y: q.y });
+                if (!hit || !/^ext\.(wall|accent)/.test(hit.matKey) || Math.hypot(hit.point.x - c.x, hit.point.z - c.z) > 0.3) continue;
+                const p = { x: r.left + ((q.x + 1) / 2) * r.width, y: r.top + ((1 - q.y) / 2) * r.height };
+                if (document.elementFromPoint(p.x, p.y) === v.renderer.domElement) out.push(p);
+              }
+          return out;
+        });
+        const sw = tool.locator('.paint-grid button');
+        if (!spots.length) console.log(`[${cur}] 正面から押せる外壁が無く、塗る確認は省いた`);
+        else {
+          await page.mouse.click(spots[0].x, spots[0].y);
+          await page.waitForTimeout(700);
+          if (!(await sw.count())) log.push({ step: cur, kind: 'check', msg: '外壁を押しても色の見本が出ない' });
+          else {
+            await tool.locator('.segmented button', { hasText: '階ぜんぶ' }).click({ timeout: 10000 });
+            await sw.first().click({ timeout: 10000 });
+            await waitCalm();
+            const [a] = await painted();
+            await tool.locator('.segmented button', { hasText: 'この壁' }).click({ timeout: 10000 });
+            await sw.nth(3).click({ timeout: 10000 });
+            await waitCalm();
+            const [, b] = await painted();
+            await clearBtn.click({ timeout: 10000 });
+            await waitCalm();
+            const rest = await painted();
+            if (a !== 1 || b !== 1 || rest[0] || rest[1]) log.push({ step: cur, kind: 'check', msg: `外壁の塗り分けが効かない（階 ${a}・壁 ${b}・戻した後 ${rest.join('/')}）` });
+            else console.log(`[${cur}] 階・壁の塗り分けと、元に戻すを確認`);
+          }
+        }
+      }
       if (label === '屋根') {
         // 塊を選ぶ → 線で分ける → 箱を高くする → ひとつに戻す（core/roofBoxes）。屋根の点から順に当てて、分けられる塊を探す
         const patches = () => page.evaluate(() => (window.__state.model.roofPatches ?? []).map((p) => ({ box: !!p.box, raise: p.raiseMm ?? 0 })));

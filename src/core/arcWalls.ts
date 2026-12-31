@@ -194,6 +194,7 @@ export function smoothArcWalls(f: Pick<Floor, 'walls' | 'openings'>): number {
     const topBest = [...topCount.entries()].sort((a, b) => b[1] - a[1])[0];
     const topMm = topBest && topBest[1] * 2 >= cl.walls.length ? topBest[0] : undefined;
     const accent = cl.walls.find((w) => w.accent !== undefined)?.accent;
+    const finish = cl.walls.find((w) => w.finish)?.finish;
     // 円弧の端が、ほかの壁につながっているか
     const joined = (p: Vec2) =>
       others.some((w) => {
@@ -222,6 +223,7 @@ export function smoothArcWalls(f: Pick<Floor, 'walls' | 'openings'>): number {
       if (exterior) w.outsideSign = outer >= 0 ? -1 : 1;
       if (topMm != null) w.topMm = topMm;
       if (accent !== undefined) w.accent = accent;
+      if (finish) w.finish = finish;
       made.push(w);
     }
     const kept = f.walls.filter((w) => !drop.has(w.id));

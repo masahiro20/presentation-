@@ -1,0 +1,71 @@
+{
+  "note": "比較用の3場面。段階0で決めた値。以後変えない（変えると前後を比べられなくなる）。家は同梱のサンプル住宅（架空の家）。",
+  "fixedOn": "2026-12-31",
+  "base": "before-focus-3d (d3acf64)",
+  "plan": "samples/sample_house_A3.pdf",
+  "place": {
+    "lat": 35.6581,
+    "lon": 139.7414,
+    "northAngleDeg": 0
+  },
+  "design": {
+    "specId": "minimal-lines",
+    "exteriorId": "hl-jolypat-grey",
+    "interiorId": "hl-grey-oak",
+    "timeOfDay": "day",
+    "furniture": true
+  },
+  "size": {
+    "pc": [1280, 720],
+    "phone": [640, 360]
+  },
+  "scenes": [
+    {
+      "id": "ldk",
+      "title": "LDK 昼（冬至の正午）",
+      "shot": "ldk",
+      "at": "2026-12-22T12:00+09:00",
+      "sunAzimuth": 185.49,
+      "sunElevation": 30.73,
+      "sunDir": [-0.08225, 0.51101, 0.85563],
+      "pos": [5.9, 1.45, 3.3],
+      "target": [2.2, 1.45, 6.6],
+      "fov": 42,
+      "architectural": true,
+      "exposure": 1.576
+    },
+    {
+      "id": "entrance",
+      "title": "玄関（冬至の正午）",
+      "shot": "entry",
+      "at": "2026-12-22T12:00+09:00",
+      "sunAzimuth": 185.49,
+      "sunElevation": 30.73,
+      "sunDir": [-0.08225, 0.51101, 0.85563],
+      "pos": [7.35, 1.45, 2.55],
+      "target": [8.9, 0.95, 0.75],
+      "fov": 60,
+      "architectural": true,
+      "exposure": 1.576
+    },
+    {
+      "id": "exterior",
+      "title": "外観（春分の午前10時）",
+      "shot": "ext-front",
+      "at": "2027-03-21T10:00+09:00",
+      "sunAzimuth": 138.67,
+      "sunElevation": 46.41,
+      "sunDir": [0.45533, 0.7243, 0.51776],
+      "pos": [21.35, 1.5, 3.64],
+      "target": [4.55, 4.2, 3.64],
+      "fov": 38,
+      "architectural": true,
+      "exposure": 0.92
+    }
+  ],
+  "walk": {
+    "from": [5.0, 1.6, 6.4],
+    "target": [1.0, 1.6, 6.0],
+    "seconds": 8
+  }
+}

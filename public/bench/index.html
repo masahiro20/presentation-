@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex" />
+<title>3Dの速さを測る</title>
+<style>
+  :root { --ink: #10263b; --sub: #48617a; --line: #c9dbea; --bg: #f3f9fd; --main: #0b63b5; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.7 'Noto Sans JP', 'Hiragino Sans', 'Yu Gothic', Meiryo, sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 32px 16px 80px; }
+  h1 { font-size: 26px; margin: 0 0 8px; } h2 { font-size: 18px; margin: 32px 0 8px; }
+  p { margin: 0 0 12px; } .sub { color: var(--sub); font-size: 14px; }
+  label { display: block; font-size: 14px; font-weight: 700; margin: 16px 0 4px; }
+  input[type=text] { width: 100%; max-width: 480px; height: 44px; padding: 0 12px; font-size: 16px; border: 1px solid var(--line); background: #fff; color: var(--ink); }
+  button { min-height: 48px; padding: 0 24px; font-size: 16px; font-weight: 700; border: 1px solid var(--main); background: #fff; color: var(--main); cursor: pointer; }
+  button.main { background: var(--main); color: #fff; } button:disabled { opacity: .45; cursor: default; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; margin: 24px 0 16px; }
+  #bar { height: 8px; background: var(--line); } #bar i { display: block; height: 100%; width: 0; background: var(--main); }
+  #now { min-height: 28px; margin: 8px 0; font-weight: 700; }
+  table { border-collapse: collapse; width: 100%; background: #fff; } th, td { text-align: left; padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: 15px; vertical-align: top; } td:nth-child(2) { white-space: nowrap; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #stage { position: relative; overflow: auto; border: 1px solid var(--line); background: #fff; margin-top: 16px; } #stage:empty { display: none; } iframe { border: 0; display: block; }
+  textarea { width: 100%; height: 160px; font: 12px/1.5 monospace; border: 1px solid var(--line); padding: 8px; }
+  #pics { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); } #pics img { width: 100%; display: block; } #pics p { font-size: 14px; margin: 4px 0 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>3Dの速さを測る</h1>
+  <p>いまのツールを、この端末で自動で動かして測ります。終わるまで、この画面を開いたままにしてください。</p>
+  <label for="name">端末の名前（機種名）</label>
+  <input id="name" type="text" placeholder="例：打ち合わせ用ノートPC" autocomplete="off" />
+  <div class="row"><button class="main" id="go">測る</button><button id="copy" hidden>結果をコピー</button></div>
+  <div id="bar"><i></i></div>
+  <div id="now" role="status"></div>
+  <div id="stage"></div>
+  <div id="out" hidden>
+    <h2>結果</h2>
+    <table><tbody id="rows"></tbody></table>
+    <h2>3つの場面</h2>
+    <div id="pics"></div>
+    <h2>送る内容</h2>
+    <p class="sub">「結果をコピー」を押して、チャットに貼り付けてください。端末の名前と数字だけが入ります。</p>
+    <textarea id="json" readonly aria-label="送る内容"></textarea>
+  </div>
+  <details style="margin-top:32px"><summary class="sub">別の図面で測る</summary><p class="sub">選んだ図面は、この端末の中だけで読みます。外には送りません。</p><input id="pdf" type="file" accept="application/pdf" /></details>
+</main>
+<script type="module" src="./bench.js"></script>
+</body>
+</html>

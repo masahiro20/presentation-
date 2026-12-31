@@ -4256,10 +4256,44 @@ function desketch(segs) {
 function desketchedPage(page) {
 	if (globalThis.__NO_DESKETCH || page.rasterMask) return page;
 	const d = desketch(page.segs);
-	return d.share >= .15 ? {
+	if (d.share < .15) return page;
+	return {
 		...page,
-		segs: alignLines(d.segs)
-	} : page;
+		...readingOn("sketchWalls") ? { wavy: true } : {},
+		segs: alignLines(readingOn("sketchFills") ? dropWavyFills(d.segs) : d.segs)
+	};
+}
+/**
+* 手描き風で壁を黒く塗った図面: 塗りの縁は、壁の線とは別に 1〜3cm ずつ揺れた短い線の並びになり、壁の面の線の組を崩す
+* （壁の線はきれいに戻っているのに、階が丸ごと消える）。壁の線のすぐ脇（6cm 以内）を通る塗りの縁だけを外す。
+* 線の無い所の塗り（塗りだけで描いた壁）は残す
+*/
+function dropWavyFills(segs) {
+	const NEAR = 60;
+	const CELL = 500;
+	const grid = /* @__PURE__ */ new Map();
+	const strokes = segs.filter((s) => s.source === "stroke" && !s.dashed && len$17(s.a, s.b) >= 90);
+	for (const s of strokes) {
+		const [x0, x1] = [Math.min(s.a.x, s.b.x) - NEAR, Math.max(s.a.x, s.b.x) + NEAR].map((v) => Math.floor(v / CELL));
+		const [y0, y1] = [Math.min(s.a.y, s.b.y) - NEAR, Math.max(s.a.y, s.b.y) + NEAR].map((v) => Math.floor(v / CELL));
+		if ((x1 - x0) * (y1 - y0) > 4e3) continue;
+		for (let i = x0; i <= x1; i++) for (let j = y0; j <= y1; j++) (grid.get(`${i},${j}`) ?? grid.set(`${i},${j}`, []).get(`${i},${j}`)).push(s);
+	}
+	return segs.filter((f) => {
+		if (f.source !== "fill") return true;
+		const m = {
+			x: (f.a.x + f.b.x) / 2,
+			y: (f.a.y + f.b.y) / 2
+		};
+		const L = len$17(f.a, f.b) || 1;
+		return !(grid.get(`${Math.floor(m.x / CELL)},${Math.floor(m.y / CELL)}`) ?? []).some((s) => {
+			const l = len$17(s.a, s.b);
+			const ux = (s.b.x - s.a.x) / l;
+			const uy = (s.b.y - s.a.y) / l;
+			const t = (m.x - s.a.x) * ux + (m.y - s.a.y) * uy;
+			return t >= -60 && t <= l + NEAR && off$18(m, s.a, s.b) <= NEAR && Math.abs(((f.b.x - f.a.x) * ux + (f.b.y - f.a.y) * uy) / L) > .94;
+		});
+	});
 }
 /** 縦・横の線の位置を、同じ太さの近い線どうしでそろえる（柱の間ごとに 1〜2cm ずつずれた壁の面を 1 本の面に戻す） */
 function alignLines(segs) {
@@ -5931,12 +5965,15 @@ function detectWalls(allSegs, arcs, opts = {}, masks = []) {
 	if (fillSegs.length > 40) {
 		for (const g of findAngleGroups(fillSegs, .006)) if (groups.every((q) => angleDiff(q.theta, g.theta) > .8 * Math.PI / 180)) groups.push(g);
 	}
+	if (O.wavy && heavyT != null) {
+		for (const g of findAngleGroups(segs.filter((s) => s.source !== "fill" && s.width >= heavyT && segLen$2(s) >= 300), .006)) if (groups.every((q) => angleDiff(q.theta, g.theta) > 3 * Math.PI / 180)) groups.push(g);
+	}
 	refineSkewedGroups(groups, segs, (s) => s.source === "fill" ? !(s.color && O.softFillColors?.has(s.color)) : heavyT != null && s.width >= heavyT);
 	const groupLines = groups.map(() => []);
 	/** 塗りの輪郭の線を、塗りの色ごとに（軸の向きごと）。壁の色の塗りだけを見分けるため */
 	const fillByColor = groups.map(() => /* @__PURE__ */ new Map());
 	for (const s of segs) {
-		const gi = assignGroup(s, groups, 1.2 * Math.PI / 180);
+		const gi = assignGroup(s, groups, (O.wavy && segLen$2(s) < 2500 ? 3.2 : 1.2) * Math.PI / 180);
 		if (gi < 0) continue;
 		const g = groups[gi];
 		const ta = s.a.x * g.u.x + s.a.y * g.u.y;
@@ -6073,7 +6110,7 @@ function detectWalls(allSegs, arcs, opts = {}, masks = []) {
 				h.set(b, (h.get(b) ?? 0) + (q.t1 - q.t0));
 			}
 			let best = 0;
-			for (const [b, v] of h) if (v > best) {
+			for (const [b, v] of h) if (v > best && !(O.wavy && b < 75)) {
 				best = v;
 				domT = b;
 			}
@@ -6119,7 +6156,7 @@ function detectWalls(allSegs, arcs, opts = {}, masks = []) {
 					const ov = Math.min(C.t1, q.t1) - Math.max(C.t0, q.t0);
 					const cLo = Math.min(...innerOs);
 					const cHi = Math.max(...innerOs);
-					const nearT = (d) => d >= Math.max(O.minThickness, 75) && (domT <= 0 || Math.abs(d - domT) <= Math.max(12, domT * .12));
+					const nearT = (d) => d >= Math.max(O.minThickness, 75) && (domT <= 0 || Math.abs(d - domT) <= Math.max(O.wavy ? 20 : 12, domT * .12));
 					if (C.heavy && ov > (q.t1 - q.t0) * .5 && C.t1 - C.t0 >= 600 && nearT(cHi - ls[q.i].o) && nearT(ls[q.j].o - cLo)) {
 						if (globalThis.__WALLDBG_O) console.log("DOUBLE", q.g, JSON.stringify({
 							o0: Math.round(ls[q.i].o),
@@ -6192,7 +6229,7 @@ function detectWalls(allSegs, arcs, opts = {}, masks = []) {
 		}
 	}
 	const peaks = thicknessPeaks(hist, binSize, O.minThickness);
-	const matchesPeak = (d) => peaks.some((p) => Math.abs(d - p) <= Math.max(12, p * .1));
+	const matchesPeak = (d) => peaks.some((p) => Math.abs(d - p) <= Math.max(O.wavy && p >= 80 ? 20 : 12, p * .1));
 	const pieces = [];
 	const pieceLines = [];
 	const infills = [];
@@ -64534,8 +64571,8 @@ function makeWalls(det) {
 	}
 	return walls;
 }
-/** 壁端を他の壁へ延長して接合する */
-function joinWalls(walls) {
+/** 壁端を他の壁へ延長して接合する。wavy = 手描き風の図面（斜めの壁の端は、角の柱の手前で切れて読めるので、斜めに突き当たる分だけ遠くまで届かせる） */
+function joinWalls(walls, wavy = false) {
 	const ext = walls.map((w) => ({
 		t0: w.t0,
 		t1: w.t1
@@ -64552,7 +64589,7 @@ function joinWalls(walls) {
 				const nwv = w.n.x * v.n.x + w.n.y * v.n.y;
 				const t = (v.o - nwv * w.o) / den;
 				const beyond = (t - tEnd) * dir;
-				const reach = v.d / 2 + w.d + 60;
+				const reach = wavy && Math.abs(den) < .95 ? (v.d / 2 + w.d + 140) / Math.abs(den) : v.d / 2 + w.d + 60;
 				if (beyond < -(v.d / 2 + 5) || beyond > reach) continue;
 				const p = {
 					x: w.u.x * t + w.n.x * w.o,
@@ -71839,6 +71876,7 @@ function detectPlans(pages, warnings, dopts = {}) {
 		}
 		const detailPlan = detailPage && (typeof dopts.detailMin === "object" ? dopts.detailMin.has(page.pageIndex) : dopts.detailMin !== false) && !globalThis.__NO_DETAIL_MIN;
 		const det0 = detectWalls(page.segs, page.arcs, {
+			...page.wavy ? { wavy: true } : {},
 			...globalThis.__wallBands ? { bands: true } : {},
 			...page.framed ? {
 				fillWalls: page.framed,
@@ -71852,7 +71890,7 @@ function detectPlans(pages, warnings, dopts = {}) {
 			missed: det0.maskMissed ?? []
 		};
 		let skinBands = det0.skinBands ?? [];
-		joinWalls(ww);
+		joinWalls(ww, page.wavy);
 		let groups = clusterPlans(ww, pageExt);
 		if (!groups.length && page.framed) {
 			const read = (openings) => {
@@ -71946,6 +71984,7 @@ function detectPlans(pages, warnings, dopts = {}) {
 			const cov1 = wallStripCoverage(page.colorFills, wallColors, ww);
 			if (soft.size && cov1.n >= 20 && cov1.on < cov1.n) {
 				const det2 = detectWalls(page.segs, page.arcs, {
+					...page.wavy ? { wavy: true } : {},
 					...globalThis.__wallBands ? { bands: true } : {},
 					...page.framed ? {
 						fillWalls: page.framed,
@@ -71955,7 +71994,7 @@ function detectPlans(pages, warnings, dopts = {}) {
 					softFillColors: soft
 				}, page.masks);
 				const ww2 = makeWalls(det2);
-				joinWalls(ww2);
+				joinWalls(ww2, page.wavy);
 				const cov2 = wallStripCoverage(page.colorFills, wallColors, ww2);
 				globalThis.__softTrace?.push(`p${page.pageIndex + 1} 壁の塗りの縁 ${cov1.n} 点: 1 回目 ${cov1.on}・読み直し ${cov2.on}（壁 ${ww.length} → ${ww2.length}）soft=${[...soft].join(",")}`);
 				if (cov2.on > cov1.on + Math.max(2, cov1.n * .01)) {
@@ -71979,7 +72018,7 @@ function detectPlans(pages, warnings, dopts = {}) {
 				}
 			}
 		}
-		if (!loose && !scan && extendWallsAlongFills(ww, page.fills, wallColors, page.masks)) joinWalls(ww);
+		if (!loose && !scan && extendWallsAlongFills(ww, page.fills, wallColors, page.masks)) joinWalls(ww, page.wavy);
 		const stripTrace = globalThis.__stripTrace;
 		if (stripTrace) {
 			const softC = softFillColors(page.colorFills, wallColors);

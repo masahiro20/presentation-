@@ -294,6 +294,33 @@ describe('手描き風の線・縮尺・2 枚並んだ図', () => {
     no('DESKETCH');
     expect(desketchedPage({ segs: wavy }).segs).toHaveLength(120);
   });
+  it('手描き風の黒塗りの壁: 壁の線のすぐ脇の塗りの縁だけを外す。壁から離れた塗りは残す', () => {
+    const wavy = Array.from({ length: 6 }, (_, k) => Array.from({ length: 20 }, (_, i) => ln(i * 200, k * 1000 + (i % 2) * 8, (i + 1) * 200, k * 1000 + ((i + 1) % 2) * 8))).flat();
+    const edge = (y: number): Seg => ({ ...ln(500, y, 1500, y), source: 'fill' }) as Seg;
+    const across: Seg = { ...ln(800, 990, 800, 1050), source: 'fill' } as Seg;
+    const fills = () => desketchedPage({ segs: [...wavy, edge(1030), edge(1500), across] }).segs.filter((s) => s.source === 'fill');
+    expect(fills()).toHaveLength(3);
+    G.__READ = { sketchFills: true };
+    // 残るのは、線の無い所の塗り（y = 1,500）と、壁の線に直交する縁
+    expect(fills().map((s) => Math.round(s.a.y))).toEqual([1500, 990]);
+    delete G.__READ;
+  });
+  it('手描き風の図面: 91〜118mm に散らばった壁の厚みを 1 つの厚みとして読む。普通の図面の読みは変えない', () => {
+    const wall = (y: number, d: number) => [ln(0, y, 6000, y, 0.54), ln(0, y + d, 6000, y + d, 0.54)];
+    const side = (x: number, d: number) => [ln(x, 0, x, 6000, 0.54), ln(x + d, 0, x + d, 6000, 0.54)];
+    const segs = [...wall(0, 105), ...wall(2000, 91), ...wall(4000, 118), ...wall(6000, 105), ...side(0, 105), ...side(6000, 105)];
+    const n = (o: object) => {
+      const { groups, pieces } = detectWalls(segs, [], o);
+      const len = (y: number) => pieces.filter((w) => Math.abs(Math.sin(groups[w.g].theta)) < 0.1 && Math.abs(Math.abs(w.o) - y - 50) < 30).reduce((a, w) => a + w.t1 - w.t0, 0);
+      return [0, 2000, 4000, 6000].filter((y) => len(y) > 5000).length;
+    };
+    expect(n({ wavy: true })).toBe(4);
+    expect(n({})).toBe(3);
+    G.__READ = { sketchWalls: true };
+    const pg = { segs };
+    expect(desketchedPage(pg)).toBe(pg);
+    delete G.__READ;
+  });
   it('読み直して図の数が減っても、階らしい図と室名が減らなければ採る', () => {
     // 図ごとの室名の数。1 つの階が 10 と 2 に分かれていた → 12
     expect(keepsPlans([9, 10, 2], [9, 12])).toBe(true);

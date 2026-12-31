@@ -6,6 +6,7 @@
  * 角・円弧（1 か所の折れが大きい所）では切れるので、壁の角や戸の軌跡は残る。
  */
 import type { Vec2 } from '../core/types';
+import { readingOn } from './readingSwitches';
 import type { Seg } from './walls';
 
 const TOL = 32;
@@ -61,11 +62,42 @@ export function desketch(segs: Seg[]): { segs: Seg[]; share: number } {
 }
 
 /** 手描き風のページなら、線をまっすぐに戻したページを返す。元の動きに戻す切り替え: globalThis.__NO_DESKETCH */
-export function desketchedPage<P extends { segs: Seg[]; rasterMask?: unknown }>(page: P): P {
+export function desketchedPage<P extends { segs: Seg[]; rasterMask?: unknown; wavy?: boolean }>(page: P): P {
   if ((globalThis as { __NO_DESKETCH?: boolean }).__NO_DESKETCH || page.rasterMask) return page;
   const d = desketch(page.segs);
   // 普通の CAD の図面では 0〜2%、手描き風の図面では 3 割を超える
-  return d.share >= 0.15 ? { ...page, segs: alignLines(d.segs) } : page;
+  if (d.share < 0.15) return page;
+  return { ...page, ...(readingOn('sketchWalls') ? { wavy: true } : {}), segs: alignLines(readingOn('sketchFills') ? dropWavyFills(d.segs) : d.segs) };
+}
+
+/**
+ * 手描き風で壁を黒く塗った図面: 塗りの縁は、壁の線とは別に 1〜3cm ずつ揺れた短い線の並びになり、壁の面の線の組を崩す
+ * （壁の線はきれいに戻っているのに、階が丸ごと消える）。壁の線のすぐ脇（6cm 以内）を通る塗りの縁だけを外す。
+ * 線の無い所の塗り（塗りだけで描いた壁）は残す
+ */
+function dropWavyFills(segs: Seg[]): Seg[] {
+  const NEAR = 60;
+  const CELL = 500;
+  const grid = new Map<string, Seg[]>();
+  const strokes = segs.filter((s) => s.source === 'stroke' && !s.dashed && len(s.a, s.b) >= 90);
+  for (const s of strokes) {
+    const [x0, x1] = [Math.min(s.a.x, s.b.x) - NEAR, Math.max(s.a.x, s.b.x) + NEAR].map((v) => Math.floor(v / CELL));
+    const [y0, y1] = [Math.min(s.a.y, s.b.y) - NEAR, Math.max(s.a.y, s.b.y) + NEAR].map((v) => Math.floor(v / CELL));
+    if ((x1 - x0) * (y1 - y0) > 4000) continue;
+    for (let i = x0; i <= x1; i++) for (let j = y0; j <= y1; j++) (grid.get(`${i},${j}`) ?? grid.set(`${i},${j}`, []).get(`${i},${j}`)!).push(s);
+  }
+  return segs.filter((f) => {
+    if (f.source !== 'fill') return true;
+    const m = { x: (f.a.x + f.b.x) / 2, y: (f.a.y + f.b.y) / 2 };
+    const L = len(f.a, f.b) || 1;
+    return !(grid.get(`${Math.floor(m.x / CELL)},${Math.floor(m.y / CELL)}`) ?? []).some((s) => {
+      const l = len(s.a, s.b);
+      const ux = (s.b.x - s.a.x) / l;
+      const uy = (s.b.y - s.a.y) / l;
+      const t = (m.x - s.a.x) * ux + (m.y - s.a.y) * uy;
+      return t >= -NEAR && t <= l + NEAR && off(m, s.a, s.b) <= NEAR && Math.abs(((f.b.x - f.a.x) * ux + (f.b.y - f.a.y) * uy) / L) > 0.94;
+    });
+  });
 }
 
 /** 縦・横の線の位置を、同じ太さの近い線どうしでそろえる（柱の間ごとに 1〜2cm ずつずれた壁の面を 1 本の面に戻す） */

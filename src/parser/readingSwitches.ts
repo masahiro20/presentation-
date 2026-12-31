@@ -22,7 +22,10 @@ export type ReadingSwitch =
   | 'slimHighWindow'
   | 'windowBySymbol'
   | 'eavesFromPlan'
-  | 'parkingNotEaves';
+  | 'parkingNotEaves'
+  // 手描き風の線の図面: parser/desketch.ts
+  | 'sketchFills'
+  | 'sketchWalls';
 
 /** 本番へ出したもの（2026-12-30。courtStatement は 12-31） */
 const DEFAULT_ON: ReadonlySet<ReadingSwitch> = new Set(['slimHighWindow', 'windowBySymbol', 'parkingNotEaves', 'doorSideGlass', 'stairMustMeet', 'courtStatement']);

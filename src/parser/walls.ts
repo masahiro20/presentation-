@@ -235,6 +235,8 @@ export interface WallDetectOptions {
   panels?: { a: Vec2; b: Vec2 }[];
   /** 柱の列から外れて付くサッシを、柱の芯の上へ寄せた間口（framingWalls.ts・outsetSash.ts）。両脇は柱・枠なので、壁片が読めなくても窓とする */
   sashes?: { a: Vec2; b: Vec2; depth: number }[];
+  /** 手描き風の線をまっすぐに戻したページ（desketch.ts）。壁の面の線が 1〜2cm ずつずれて残る */
+  wavy?: boolean;
 }
 
 export const DEFAULTS: WallDetectOptions = { minThickness: 45, maxThickness: 420, minSegment: 40, ignoreWidth: false, bands: false };
@@ -572,6 +574,13 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
     }
   }
 
+  // 手描き風の図面: 斜めの壁は、床の目地・方眼・図面枠の線に埋もれて向きが拾えない。壁の太さの線だけで数え直す
+  if (O.wavy && heavyT != null) {
+    for (const g of findAngleGroups(segs.filter((s) => s.source !== 'fill' && s.width >= heavyT && segLen(s) >= 300), 0.006)) {
+      if (groups.every((q) => angleDiff(q.theta, g.theta) > (3 * Math.PI) / 180)) groups.push(g);
+    }
+  }
+
   refineSkewedGroups(groups, segs, (s) => (s.source === 'fill' ? !(s.color && O.softFillColors?.has(s.color)) : heavyT != null && s.width >= heavyT));
 
   // グループごとの線
@@ -579,7 +588,8 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
   /** 塗りの輪郭の線を、塗りの色ごとに（軸の向きごと）。壁の色の塗りだけを見分けるため */
   const fillByColor: Map<string, Line[]>[] = groups.map(() => new Map<string, Line[]>());
   for (const s of segs) {
-    const gi = assignGroup(s, groups, (1.2 * Math.PI) / 180);
+    // 手描き風の斜めの壁は、まっすぐに戻しても 1 本ごとに 1〜3° ずれる（縦横は desketch.ts でそろえてある）
+    const gi = assignGroup(s, groups, ((O.wavy && segLen(s) < 2500 ? 3.2 : 1.2) * Math.PI) / 180);
     if (gi < 0) continue;
     const g = groups[gi];
     const ta = s.a.x * g.u.x + s.a.y * g.u.y;
@@ -742,7 +752,8 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
         h.set(b, (h.get(b) ?? 0) + (q.t1 - q.t0));
       }
       let best = 0;
-      for (const [b, v] of h) if (v > best) { best = v; domT = b; }
+      // 手描き風の図面では、図面枠の二重線（51mm・全長 40m）のほうが、短く切れた壁の面より長くなる。壁になり得る厚みだけで決める
+      for (const [b, v] of h) if (v > best && !(O.wavy && b < 75)) { best = v; domT = b; }
     }
     {
       // デバッグ: __WALLDBG_O = [min, max] の範囲にある線とペアを出力
@@ -775,7 +786,7 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
           const cHi = Math.max(...innerOs);
           // 引違い戸の 3 本線や棚の線（間隔が狭い・短い）は対象外: 両側の間隔が壁厚相当で、長さもある場合だけ
           // 両側の間隔がどちらも主要な壁厚（±12%）であること（収納のパイプ・棚の線は間隔が壁厚と違う）
-          const nearT = (d: number) => d >= Math.max(O.minThickness, 75) && (domT <= 0 || Math.abs(d - domT) <= Math.max(12, domT * 0.12));
+          const nearT = (d: number) => d >= Math.max(O.minThickness, 75) && (domT <= 0 || Math.abs(d - domT) <= Math.max(O.wavy ? 20 : 12, domT * 0.12));
           if (C.heavy && ov > (q.t1 - q.t0) * 0.5 && C.t1 - C.t0 >= 600 && nearT(cHi - ls[q.i].o) && nearT(ls[q.j].o - cLo)) {
             if ((globalThis as any).__WALLDBG_O) console.log('DOUBLE', q.g, JSON.stringify({ o0: Math.round(ls[q.i].o), oc: Math.round(C.o), o1: Math.round(ls[q.j].o), t0: Math.round(q.t0), t1: Math.round(q.t1), ct0: Math.round(C.t0), ct1: Math.round(C.t1), cw: C.width }));
             continue;
@@ -843,7 +854,8 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
     }
   }
   const peaks = thicknessPeaks(hist, binSize, O.minThickness);
-  const matchesPeak = (d: number) => peaks.some((p) => Math.abs(d - p) <= Math.max(12, p * 0.1));
+  // 手描き風の図面では、同じ厚みの壁が 91〜118mm のように散らばる（両側の面がそれぞれ揺れるので、CAD の図面の幅では外壁が抜ける）
+  const matchesPeak = (d: number) => peaks.some((p) => Math.abs(d - p) <= Math.max(O.wavy && p >= 80 ? 20 : 12, p * 0.1));
 
   // ---- 壁片の確定（近い相手を優先） ----
   const pieces: WallPiece[] = [];

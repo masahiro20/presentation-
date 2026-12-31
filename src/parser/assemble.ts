@@ -163,6 +163,8 @@ export interface PageMm {
   colorFills: { poly: Vec2[]; color: string }[];
   /** スキャン図面の「太い線（壁）」の画像（mm 座標） */
   rasterMask?: BinaryImage;
+  /** 手描き風の線をまっすぐに戻したページ（desketch.ts） */
+  wavy?: boolean;
   /** スキャン図面を縮小した色の画像（mm 座標）。着色した図面の部屋の色を読む */
   scanColor?: ScanColor;
   /** 壁を骨組み（柱・間柱）から読んで塗りの帯に置き換えたページ（parser/framingWalls.ts） */
@@ -352,8 +354,8 @@ function makeWalls(det: WallDetection): WWall[] {
   return walls;
 }
 
-/** 壁端を他の壁へ延長して接合する */
-function joinWalls(walls: WWall[]) {
+/** 壁端を他の壁へ延長して接合する。wavy = 手描き風の図面（斜めの壁の端は、角の柱の手前で切れて読めるので、斜めに突き当たる分だけ遠くまで届かせる） */
+function joinWalls(walls: WWall[], wavy = false) {
   const ext: { t0: number; t1: number }[] = walls.map((w) => ({ t0: w.t0, t1: w.t1 }));
   walls.forEach((w, i) => {
     for (const end of [0, 1] as const) {
@@ -369,7 +371,7 @@ function joinWalls(walls: WWall[]) {
         const nwv = w.n.x * v.n.x + w.n.y * v.n.y;
         const t = (v.o - nwv * w.o) / den;
         const beyond = (t - tEnd) * dir; // 端から外向きの距離
-        const reach = v.d / 2 + w.d + 60;
+        const reach = wavy && Math.abs(den) < 0.95 ? (v.d / 2 + w.d + 140) / Math.abs(den) : v.d / 2 + w.d + 60;
         if (beyond < -(v.d / 2 + 5) || beyond > reach) continue;
         // 交点が v の区間内にあるか
         const p = { x: w.u.x * t + w.n.x * w.o, y: w.u.y * t + w.n.y * w.o };
@@ -6815,13 +6817,13 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       dopts.seen.pages?.push(page.pageIndex);
     }
     const detailPlan = detailPage && (typeof dopts.detailMin === 'object' ? dopts.detailMin.has(page.pageIndex) : dopts.detailMin !== false) && !(globalThis as { __NO_DETAIL_MIN?: boolean }).__NO_DETAIL_MIN;
-    const det0 = detectWalls(page.segs, page.arcs, { ...((globalThis as { __wallBands?: boolean }).__wallBands ? { bands: true } : {}), ...(page.framed ? { fillWalls: page.framed, panels: page.framedDoors, sashes: page.framedSashes } : detailPlan ? { minThickness: 90 } : {}) }, page.masks);
+    const det0 = detectWalls(page.segs, page.arcs, { ...(page.wavy ? { wavy: true } : {}), ...((globalThis as { __wallBands?: boolean }).__wallBands ? { bands: true } : {}), ...(page.framed ? { fillWalls: page.framed, panels: page.framedDoors, sashes: page.framedSashes } : detailPlan ? { minThickness: 90 } : {}) }, page.masks);
     let ww = makeWalls(det0);
     // 開口を白抜きで描く図面か（読めなかった白抜きの位置つき）。壁を読み直したら、その結果のものに替える
     let maskInfo: { style: boolean; missed: Vec2[] } = { style: !!det0.maskStyle, missed: det0.maskMissed ?? [] };
     // 外壁の外側に重ねて描いた帯（ふかし。壁にしていない）: この帯の塗り・白抜きは、壁の升目にも塗らない
     let skinBands = det0.skinBands ?? [];
-    joinWalls(ww);
+    joinWalls(ww, page.wavy);
     let groups = clusterPlans(ww, pageExt);
     if (!groups.length && page.framed) {
       const read = (openings: typeof det0.openings) => {
@@ -6897,9 +6899,9 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       const soft = softFillColors(page.colorFills, wallColors);
       const cov1 = wallStripCoverage(page.colorFills, wallColors, ww);
       if (soft.size && cov1.n >= 20 && cov1.on < cov1.n) {
-        const det2 = detectWalls(page.segs, page.arcs, { ...((globalThis as { __wallBands?: boolean }).__wallBands ? { bands: true } : {}), ...(page.framed ? { fillWalls: page.framed, panels: page.framedDoors, sashes: page.framedSashes } : {}), softFillColors: soft }, page.masks);
+        const det2 = detectWalls(page.segs, page.arcs, { ...(page.wavy ? { wavy: true } : {}), ...((globalThis as { __wallBands?: boolean }).__wallBands ? { bands: true } : {}), ...(page.framed ? { fillWalls: page.framed, panels: page.framedDoors, sashes: page.framedSashes } : {}), softFillColors: soft }, page.masks);
         const ww2 = makeWalls(det2);
-        joinWalls(ww2);
+        joinWalls(ww2, page.wavy);
         const cov2 = wallStripCoverage(page.colorFills, wallColors, ww2);
         (globalThis as { __softTrace?: string[] }).__softTrace?.push(`p${page.pageIndex + 1} 壁の塗りの縁 ${cov1.n} 点: 1 回目 ${cov1.on}・読み直し ${cov2.on}（壁 ${ww.length} → ${ww2.length}）soft=${[...soft].join(',')}`);
         // 読み直しのほうが、描かれた壁を 1% 以上多く説明できるときだけ切り替える
@@ -6921,7 +6923,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       }
     }
     // 破断線などで面の線が途切れた壁を、壁の色の塗りが続く所まで伸ばす（wallFillExtend.ts）
-    if (!loose && !scan && extendWallsAlongFills(ww, page.fills, wallColors, page.masks)) joinWalls(ww);
+    if (!loose && !scan && extendWallsAlongFills(ww, page.fills, wallColors, page.masks)) joinWalls(ww, page.wavy);
     // 確かめ用: 壁の色ではない細長い帯の塗り（框・笠木・カウンター・手すり）。globalThis.__stripTrace に配列を置くと入る
     const stripTrace = (globalThis as { __stripTrace?: string[] }).__stripTrace;
     if (stripTrace) {

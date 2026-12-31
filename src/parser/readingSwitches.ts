@@ -24,8 +24,8 @@ export type ReadingSwitch =
   | 'eavesFromPlan'
   | 'parkingNotEaves';
 
-/** 2026-12-30 に本番へ出したもの */
-const DEFAULT_ON: ReadonlySet<ReadingSwitch> = new Set(['slimHighWindow', 'windowBySymbol', 'parkingNotEaves', 'doorSideGlass', 'stairMustMeet']);
+/** 本番へ出したもの（2026-12-30。courtStatement は 12-31） */
+const DEFAULT_ON: ReadonlySet<ReadingSwitch> = new Set(['slimHighWindow', 'windowBySymbol', 'parkingNotEaves', 'doorSideGlass', 'stairMustMeet', 'courtStatement']);
 
 export function readingOn(name: ReadingSwitch): boolean {
   return (globalThis as { __READ?: Partial<Record<ReadingSwitch, boolean>> }).__READ?.[name] ?? DEFAULT_ON.has(name);

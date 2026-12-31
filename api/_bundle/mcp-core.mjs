@@ -3980,13 +3980,14 @@ function compCenter(comp) {
 }
 //#endregion
 //#region src/parser/readingSwitches.ts
-/** 2026-12-30 に本番へ出したもの */
+/** 本番へ出したもの（2026-12-30。courtStatement は 12-31） */
 var DEFAULT_ON = /* @__PURE__ */ new Set([
 	"slimHighWindow",
 	"windowBySymbol",
 	"parkingNotEaves",
 	"doorSideGlass",
-	"stairMustMeet"
+	"stairMustMeet",
+	"courtStatement"
 ]);
 function readingOn(name) {
 	return globalThis.__READ?.[name] ?? DEFAULT_ON.has(name);

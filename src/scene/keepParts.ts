@@ -23,6 +23,7 @@ export function partsKey(parts: unknown[]): string {
       if (v instanceof MeshBuilder) return undefined; // 出来た形（戸の板など）は、鍵の元になった値から決まる
       if (v instanceof Map) return ['Map', ...v];
       if (v instanceof Set) return ['Set', ...v];
+      if (typeof v === 'number' && !Number.isFinite(v)) return `数${v}`; // そのままだと null と見分けがつかない
       return v;
     })
   );

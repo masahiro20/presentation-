@@ -46,6 +46,7 @@ describe('使い回しの鍵', () => {
     map.m.get('a')![0] = 2;
     expect(partsKey([room])).not.toBe(base);
     expect(partsKey([map])).not.toBe(base);
+    expect(partsKey([{ x: NaN }])).not.toBe(partsKey([{ x: null }]));
     store.__NO_TREE_FIT = true;
     expect(partsKey([v()])).not.toBe(base);
   });

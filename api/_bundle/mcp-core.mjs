@@ -91783,6 +91783,7 @@ function partsKey(parts) {
 		if (v instanceof MeshBuilder) return void 0;
 		if (v instanceof Map) return ["Map", ...v];
 		if (v instanceof Set) return ["Set", ...v];
+		if (typeof v === "number" && !Number.isFinite(v)) return `数${v}`;
 		return v;
 	});
 }

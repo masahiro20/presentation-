@@ -132,6 +132,8 @@ import { findStairCores } from './stairCore';
 import { readMidFloors } from './midFloors';
 import { readEaveRoofs, type EaveReading } from './eaveLines';
 import { attachDrawnExterior } from './exteriorSteps';
+import { applyFenceHeights, statesCourt } from './courtNotes';
+import { readingOn } from './readingSwitches';
 
 export interface MmText {
   str: string;
@@ -3158,6 +3160,16 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
         const a = l && (!only || only.has(l)) ? acc.get(l) : undefined;
         if (a && !a.names.length && !a.others.length) a.names.push({ str: '中庭', type: 'balcony', size: t.size, x: t.x, y: t.y });
       }
+    // 「約30帖の中庭です」のように、ここが中庭だと言い切る書き込みがあり、ほかの名前が無いか「庇・軒」だけの区画は、中庭。
+    // 庇は屋根の部分の名前で、区画の名前ではない（中庭の一角に「庇」と書いた図面で、中庭の全体に屋根が掛かっていた）
+    if (readingOn('courtStatement'))
+      for (const t of plan.texts) {
+        if (!statesCourt(t.str)) continue;
+        const l = labelAt({ x: t.x, y: t.y });
+        const a = l && (!only || only.has(l)) ? acc.get(l) : undefined;
+        if (!a || a.stair || a.others.length || a.names.some((n) => !/^(庇|軒|軒下)$/.test(n.str))) continue;
+        a.names = [{ str: '中庭', type: 'balcony', size: t.size, x: t.x, y: t.y }];
+      }
     // 帖数は、室名に最も近い表記を採用（1つの領域に複数の部屋が入った場合）
     for (const a of acc.values()) {
       // 部屋の中の物・仕上げの説明でしかない名前を外す（roomNames.ts）
@@ -3631,6 +3643,8 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
           const { r, idx } = cand[b];
           const l = labelOfRoom.get(idx);
           if (l == null) continue;
+          // 車庫に接する大きな区画は、床面積に入らない玄関前のアプローチ（下の名前付けと同じ見方）。上には屋根がある。中庭にして屋根を外さない
+          if (level <= 1 && r.area >= 10 && readingOn('courtStatement') && rooms.some((o) => o.type === 'garage' && polysAdjacent(r.polygon, o.polygon))) continue;
           // 内外判定で塞いだ切れ目に接する → 屋外に開いたポーチ、接しない → 中庭
           let open = false;
           for (let i = 0; i < labels.length && !open; i++) {
@@ -9561,6 +9575,10 @@ export function assembleModel(pages: PageMm[], name: string, warnings: string[],
   readStairLines(floors, (f) => planOf.get(f));
   // 吹抜の縁の、壁の太さの 2 本線は腰壁（voidEdges.ts）
   readVoidEdges(floors, (f) => planOf.get(f));
+  // 中庭の囲いの塀の高さの書き込み（courtNotes.ts）
+  if (readingOn('courtStatement'))
+    for (const f of floors)
+      for (const mm of applyFenceHeights(f, planOf.get(f)?.texts ?? [])) warnings.push(`${f.level}階: 図面の書き込みから、中庭を囲う塀の高さを ${(mm / 1000).toFixed(1)}m にしました（3D の「窓・戸」の道具で直せます）`);
   // 原点を1階外壁芯の左上に揃える（地下のある家も 1 階。地下の図は 1 階より小さいことがある）
   const o1 = groundFloorOf({ floors })?.outline.flat() ?? [];
   const originShift = { x: 0, y: 0 };

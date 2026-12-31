@@ -11,6 +11,8 @@ import * as THREE from 'three';
 import type { Viewer, SectionSpec } from '../scene/viewer';
 import { wrapSheet, boxedTitle, esc, type SheetInfo, type Vb } from './sheet';
 import { WALL_MARKS } from './finishTable';
+import { finishOfKey, PAINT_KEY, paintMark } from '../coordinate/wallPaint';
+import { paintFinishes } from '../core/wallPaints';
 import type { DesignOptions } from '../styles/presets';
 import { REST, runNow, type Steps } from '../core/steps';
 import { GlFence, type FenceGL } from '../scene/glFence';
@@ -112,7 +114,7 @@ interface OrthoResult {
   /** 線の太さの階層: 外形線（空との境）・見え掛かりの段差・開口まわり・目地などの細線 */
   weighted: { outline: string[]; step: string[]; opening: string[]; fine: string[] };
   /** 仕上げの引き出し線を付ける位置（図面 mm）。材料の種類ごと */
-  anchors: Partial<Record<MatCat, { x: number; y: number }>>;
+  anchors: Record<string, { x: number; y: number }>;
   fillUrl: string;
   Wmm: number;
   Hmm: number;
@@ -139,6 +141,10 @@ const catOf = (key: string | undefined): MatCat | null => {
   for (const [c, re] of CAT_KEYS) if (re.test(key)) return c;
   return null;
 };
+
+/** 塗り分けた外壁は、仕上げごとに別の番号（材料の丸数字を分けるため）。種類としてはアクセントと同じに扱う */
+const PAINT_ID = 20;
+const wallLike = (id: number) => id === CAT_ID.wall || id === CAT_ID.accent || id === CAT_ID.foundation || id >= PAINT_ID;
 
 /** 正投影の線画＋塗り（立面図・断面図の共通部分） */
 interface LineDrawing extends Pick<OrthoResult, 'lines' | 'weighted' | 'anchors' | 'project'> {
@@ -176,6 +182,7 @@ export function shapeKeyOf(roots: THREE.Object3D[], params: unknown[]): string {
 /** 正投影の線画＋塗り。区切りの間に、ほかの操作が入れる（core/steps.ts） */
 function* orthoDrawing(viewer: Viewer, p: OrthoParams): Steps<OrthoResult> {
   const viewDir = p.viewDir;
+  const paints = viewer.state ? paintFinishes(viewer.state.model) : [];
   const up = new THREE.Vector3(0, 1, 0);
   const right = new THREE.Vector3().crossVectors(viewDir, up).normalize(); // 画面右
   const roots = p.groups.map((k) => (viewer.groups as Record<string, THREE.Group>)[k]);
@@ -286,7 +293,8 @@ function* orthoDrawing(viewer: Viewer, p: OrthoParams): Steps<OrthoResult> {
               if (!m.isMesh) return;
               const c = catOf(m.userData.matKey as string | undefined);
               swapped.push([m, m.material]);
-              m.material = matFor(c ? CAT_ID[c] : 0);
+              const key = (m.userData.matKey as string | undefined) ?? '';
+              m.material = matFor(key.startsWith(PAINT_KEY) ? PAINT_ID + Math.max(0, paints.indexOf(finishOfKey(key))) : c ? CAT_ID[c] : 0);
             });
           const prevTM = renderer.toneMapping;
           const prevCS = renderer.outputColorSpace;
@@ -374,7 +382,7 @@ function* orthoDrawing(viewer: Viewer, p: OrthoParams): Steps<OrthoResult> {
         const ib = idAt(pb[0], pb[1]);
         if ([ia, ib].some((i) => i === CAT_ID.glass || i === CAT_ID.frame || i === CAT_ID.door)) open++;
         // 同じ塗り壁の同じ面の中の線（モデルの継ぎ目）は描かない（塗り壁に目地は無い）
-        if (ia === ib && (ia === CAT_ID.wall || ia === CAT_ID.accent || ia === CAT_ID.foundation) && Math.abs(da - db) * (dMax - dMin + 2) < 0.02) seam++;
+        if (ia === ib && wallLike(ia) && Math.abs(da - db) * (dMax - dMin + 2) < 0.02) seam++;
       }
       if (seam >= 4) return null;
       if (bg >= 2) return 'outline';
@@ -394,7 +402,7 @@ function* orthoDrawing(viewer: Viewer, p: OrthoParams): Steps<OrthoResult> {
       const ia = idAt(pa[0], pa[1]);
       const ib = idAt(pb[0], pb[1]);
       if ([ia, ib].some((i) => i === CAT_ID.glass || i === CAT_ID.frame || i === CAT_ID.door)) return 'opening';
-      if (ia === ib && (ia === CAT_ID.wall || ia === CAT_ID.accent || ia === CAT_ID.foundation) && gapM < 0.02) return null;
+      if (ia === ib && wallLike(ia) && gapM < 0.02) return null;
       return 'fine';
     };
     /**
@@ -447,13 +455,13 @@ function* orthoDrawing(viewer: Viewer, p: OrthoParams): Steps<OrthoResult> {
     const anchors: OrthoResult['anchors'] = {};
     {
       const stride = 4;
-      const best: Partial<Record<MatCat, { x: number; y: number; r: number }>> = {};
+      const best: Record<string, { x: number; y: number; r: number }> = {};
       const rs = [64, 44, 30, 20, 12, 6];
       for (let py = stride; py < H - stride; py += stride)
         for (let px = stride; px < W - stride; px += stride) {
           const id = idAt(px, py);
           if (!id) continue;
-          const cat = (Object.keys(CAT_ID) as MatCat[]).find((c) => CAT_ID[c] === id);
+          const cat = id >= PAINT_ID ? `paint${id - PAINT_ID}` : (Object.keys(CAT_ID) as MatCat[]).find((c) => CAT_ID[c] === id);
           if (!cat) continue;
           const cur = best[cat]?.r ?? 0;
           for (const r of rs) {
@@ -465,7 +473,7 @@ function* orthoDrawing(viewer: Viewer, p: OrthoParams): Steps<OrthoResult> {
             }
           }
         }
-      for (const [c, b] of Object.entries(best) as [MatCat, { x: number; y: number; r: number }][]) anchors[c] = { x: b.x * mmPerPx, y: b.y * mmPerPx };
+      for (const [c, b] of Object.entries(best)) anchors[c] = { x: b.x * mmPerPx, y: b.y * mmPerPx };
     }
     for (const e of edges) {
       const A = toPx(e.a);
@@ -600,7 +608,7 @@ interface ComposeOpts {
   /** 屋根勾配（寸）。0 なら勾配の記号を描かない */
   pitch?: number;
   /** 材料の面に置く丸数字（外部仕上表の行名と対応） */
-  marks?: { cat: MatCat; text: string }[];
+  marks?: { cat: string; text: string }[];
   /** 右側に足す高さの線（断面図の天井高など） */
   rightExtra?: { label: string; y: number }[];
   /** 線画に重ねる記号（建具記号など。図面 mm） */
@@ -785,7 +793,9 @@ export function* elevationSteps(viewer: Viewer, dir: ElevationDir, opts: Elevati
   const o = yield* orthoDrawing(viewer, { viewDir, groups: ['building', 'roof'], mmPerPx: opts.mmPerPx ?? 8, color: opts.color !== false, includeInterior: false });
   const title = `${JP[dir]}側 立面図`;
   const ext = exteriorFor(viewer.design);
-  const marks: { cat: MatCat; text: string }[] = ext.accent ? [{ cat: 'accent', text: WALL_MARKS.accent }] : [];
+  const paints = paintFinishes(model);
+  const marks: { cat: string; text: string }[] = ext.accent ? [{ cat: 'accent', text: WALL_MARKS.accent }] : [];
+  if (paints.length) marks.push({ cat: 'wall', text: WALL_MARKS.wall }, ...paints.map((_, i) => ({ cat: `paint${i}`, text: paintMark(i) })));
   const { svg, vb, inner } = compose(o, { title, heights: elevationHeights(viewer), pitch: roofPitchOf(viewer.design), marks, symbols: sashSymbols(o, st.meta.sashes, viewDir), sheet: opts.sheet ? { ...opts.sheet, drawing: opts.sheet.drawing || title } : undefined });
   return { dir, title, svg, widthMm: vb.w, heightMm: vb.h, inner, vb };
 }

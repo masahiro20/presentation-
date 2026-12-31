@@ -684,6 +684,11 @@ export class MeshBuilder {
     for (const v of b.uv) d.uv.push(v);
   }
 
+  /** 形のある材料キーの一覧 */
+  keys(): string[] {
+    return [...this.buckets.keys()].filter((k) => this.has(k));
+  }
+
   /** あるキーの形があるか */
   has(key: string): boolean {
     return (this.buckets.get(key)?.pos.length ?? 0) > 0;

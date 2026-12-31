@@ -30,6 +30,7 @@ import { emit } from './state';
 import { isGardenWall, setGardenOpeningGlazed } from '../core/gardenWall';
 import { gardenGlazingFields, gardenSummary } from './gardenWallFields';
 import { stairStringerOf } from '../coordinate/catalog';
+import { pickPaintWall, wallPaintControls, type PaintSel } from './wallPaintPanel';
 import { massName, massSourceTag, massState, roofPatchControls, segButtons, sideLabel } from './roofPatchPanel';
 import type { Stair, StairBuild, StairFrame, StairLook, StairRail, StairStringer, StairTread } from '../core/types';
 import { STAIR_ENTRY_LABEL, STAIR_KIND_LABEL, wrapFlights } from '../core/stairs';
@@ -44,7 +45,10 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
   const panel = h('div', { class: 'furn-tool edit3d', hidden: true });
   host.appendChild(panel);
   let active = false;
-  let mode: 'ceiling' | 'shutter' | 'opening' | 'roof' | 'stairs' = 'opening';
+  let mode: 'ceiling' | 'shutter' | 'opening' | 'roof' | 'stairs' | 'paint' = 'opening';
+  /** 外壁の色: 選んだ外壁と、塗る範囲 */
+  let paintSel: PaintSel | null = null;
+  let paintFlash = 0;
   /** 階段: 選んだ階段（3D でクリック）。掴んで動かす・回すハンドルで回している間の状態（linked = 上下の階の同じ階段） */
   let stairSel: { level: number; id: string } | null = null;
   let stairDrag: (StairRef & { linked: StairRef[]; press: { x: number; y: number }; o: { minX: number; minY: number }; preview: { minX: number; minY: number } | null }) | null = null;
@@ -1036,6 +1040,18 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
       }
       return;
     }
+    if (mode === 'paint') {
+      const hit = ndc ? v.pickHit(ndc) : null;
+      const at = hit && hit.group !== 'furniture' && hit.group !== 'landscape' ? hit.point : null;
+      const m = model();
+      const got = m && at ? pickPaintWall(m, { x: at.x * 1000, y: at.z * 1000 }, at.y * 1000) : null;
+      if (!got) {
+        toast('外壁をクリックしてください');
+        return;
+      }
+      selectPaintWall(got.f, got.w);
+      return;
+    }
     if (mode === 'roof') {
       const hit = ndc ? v.pickHit(ndc) : null;
       const p = hit ? { x: hit.point.x * 1000, y: hit.point.z * 1000 } : { x: pt0.x * 1000, y: pt0.z * 1000 };
@@ -1205,6 +1221,19 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     commit();
   };
 
+  /** 外壁を選ぶ。枠は少しの間だけ出す（重ねたままだと色が違って見える） */
+  const selectPaintWall = (f: Floor, w: Wall) => {
+    mode = 'paint';
+    paintSel = { level: f.level, wallId: w.id, scope: paintSel?.scope ?? null };
+    render();
+    const y0 = f.elevation / 1000;
+    const y1 = wallTopOf(model()!, f) / 1000;
+    const P = (p: { x: number; y: number }, y: number) => new THREE.Vector3(p.x / 1000, y, p.y / 1000);
+    v.setSelection([P(w.a, y0), P(w.b, y0), P(w.b, y1), P(w.a, y1)]);
+    window.clearTimeout(paintFlash);
+    paintFlash = window.setTimeout(() => { if (active && mode === 'paint') v.setSelection(null); }, 900);
+  };
+
   const applyCeiling = () => {
     const rs = roomsSelected();
     if (!rs.length) {
@@ -1228,6 +1257,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
   const render = () => {
     clear(panel);
     panel.hidden = !active;
+    panel.classList.toggle('paint', mode === 'paint');
     if (!(active && ((mode === 'opening' && opSel && !canopySel && !wallDraw.on) || (mode === 'roof' && roofSel && !roofDraw.on) || (mode === 'stairs' && stairSel)))) v.setHandles(null);
     if (!(active && mode === 'opening' && opSel && !canopySel && !wallDraw.on)) {
       v.setDimLines(null);
@@ -1258,9 +1288,13 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
         },
         label,
       );
-    panel.append(h('div', { class: 'furn-head' }, h('span', null, '3D で直す'), h('button', { class: 'btn xs ghost', onclick: () => setActive(false) }, '閉じる')), h('div', { style: 'display:flex;gap:6px;margin:4px 0 8px;flex-wrap:wrap' }, modeBtn('opening', '窓・戸'), modeBtn('ceiling', '天井高'), modeBtn('shutter', 'シャッター'), modeBtn('roof', '屋根'), modeBtn('stairs', '階段')));
+    panel.append(h('div', { class: 'furn-head' }, h('span', null, '3D で直す'), h('button', { class: 'btn xs ghost', onclick: () => setActive(false) }, '閉じる')), h('div', { style: 'display:flex;gap:6px;margin:4px 0 8px;flex-wrap:wrap' }, modeBtn('opening', '窓・戸'), modeBtn('ceiling', '天井高'), modeBtn('shutter', 'シャッター'), modeBtn('roof', '屋根'), modeBtn('paint', '外壁の色'), modeBtn('stairs', '階段')));
     if (mode === 'opening') {
       renderOpening(m);
+      return;
+    }
+    if (mode === 'paint') {
+      if (m) panel.append(...wallPaintControls({ model: m, sel: paintSel, masses, setScope: (s) => { if (paintSel) paintSel.scope = s; render(); }, commit }));
       return;
     }
     if (mode === 'stairs') {
@@ -1760,6 +1794,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
         const setAccent = (val: boolean | undefined) => {
           if (val === undefined) delete w.accent;
           else w.accent = val;
+          if (val !== undefined) delete w.finish;
           toast(val === undefined ? 'テイストの決まりに戻しました' : val ? (w.exterior ? 'この壁をアクセント仕上げにしました' : 'この壁をアクセントクロスにしました') : '通常の仕上げにしました', 'ok');
           commit();
         };
@@ -1794,6 +1829,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
           ),
           h('div', { class: 'field-label', style: 'margin-top:8px' }, w.exterior ? '壁の仕上げ（テイストのアクセント材）' : '壁の仕上げ（アクセントクロス）'),
           h('div', { class: 'segmented' }, h('button', { class: w.accent === undefined ? 'on' : '', onclick: () => setAccent(undefined) }, 'テイストのまま'), h('button', { class: w.accent === true ? 'on' : '', onclick: () => setAccent(true) }, 'アクセント'), h('button', { class: w.accent === false ? 'on' : '', onclick: () => setAccent(false) }, '通常')),
+          ...((w.exterior || isGardenWall(fl, w)) && fl.level >= 1 ? [h('div', { class: 'btn-row', style: 'margin-top:8px' }, h('button', { class: 'btn sm', onclick: () => selectPaintWall(fl, w) }, '外壁の色を選ぶ'))] : []),
           h('p', { class: 'hint' }, w.exterior ? 'アクセント材はテイスト（外観）で決まります。' : '内壁は両面とも変わります。'),
         );
       }
@@ -1818,6 +1854,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
       opEdge = null;
       roofHd = null;
       roofSel = null;
+      paintSel = null;
       stairSel = null;
       stairDrag = null;
       stairRot = null;
@@ -1900,6 +1937,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     if (opSel && !selectedOpening()) opSel = null;
     if (stairSel && !selectedStair()) stairSel = null;
     const m = model();
+    if (paintSel && !m?.floors.some((f) => f.level === paintSel!.level && f.walls.some((w) => w.id === paintSel!.wallId))) paintSel = null;
     if (canopySel && !m?.canopies?.some((c) => c.id === canopySel!.id)) canopySel = null;
     opSpot = null;
     paintOverlay();

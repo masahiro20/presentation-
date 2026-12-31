@@ -62,8 +62,10 @@ interface Vtx {
   v: number;
 }
 type Poly = Vtx[];
+export type FacePoly = Poly;
 
 /** 多角形を f(p) >= 0 の側と、残りに分ける */
+export { split as splitPoly };
 function split(poly: Poly, f: (p: THREE.Vector3) => number): [Poly, Poly] {
   const inn: Poly = [];
   const out: Poly = [];

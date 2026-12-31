@@ -10,6 +10,8 @@ import { FINISH_GUIDE_LINES } from './finishGuide';
 import { promptLibraryText } from './promptLibrary';
 import { renderPass, segmentLegend, type PassKind } from '../scene/passes';
 import type { StepCtx } from './app';
+import { isHexFinish, paintName, paintPlace, paintProduct } from '../coordinate/wallPaint';
+import { paintFinishes } from '../core/wallPaints';
 import { state } from './state';
 import { progressModal, toast, download } from './dom';
 import { shotSize, type Shot } from '../scene/shots';
@@ -178,6 +180,16 @@ const list = (ids: [string, string, string][], lang: 'ja' | 'en', tail?: Record<
     })
     .filter(Boolean)
     .join(lang === 'ja' ? '。' : '; ');
+/** 外壁の塗り分け（どこが何色か）。3D の色分けどおりに仕上げてもらうため */
+const paintedWords = (lang: 'ja' | 'en'): string => {
+  const m = state.model;
+  const fs = m ? paintFinishes(m) : [];
+  if (!fs.length) return '';
+  const hex = (f: string) => (isHexFinish(f) ? f : (paintProduct(f)?.swatch[0] ?? ''));
+  return lang === 'ja'
+    ? `。外壁は塗り分け（3D の色の境目どおり）: ${fs.map((f) => `${paintPlace(m!, f)} = ${paintName(f)} ${hex(f)}`).join('、')}`
+    : `; the exterior walls are in different colours, keep every colour boundary exactly as in the image: ${fs.map((f) => hex(f)).join(', ')}`;
+};
 const TOD_JA: Record<TimeOfDay, string> = { morning: '朝（低い横からの光・薄い靄）', day: '昼（自然光）', evening: '夕方（マジックアワー）', night: '夜（室内照明）' };
 const TOD_EN: Record<TimeOfDay, string> = { morning: 'early morning, low raking sunlight, light mist', day: 'daytime natural light with soft shadows', evening: 'golden hour, warm low sun', night: 'blue hour, warm interior lighting glowing through the windows' };
 
@@ -356,8 +368,8 @@ function cutPromptBase(shot: Shot, index: number): { ja: string; en: string } {
   }
   const roofJa = ext.roof.type === 'shed' ? '片流れ' : ext.roof.type === 'gable' ? '切妻' : ext.roof.type === 'hip' ? '寄棟' : '陸屋根';
   const roofEn = ext.roof.type === 'shed' ? 'mono-pitch (shed)' : ext.roof.type === 'gable' ? 'gable' : ext.roof.type === 'hip' ? 'hip' : 'flat';
-  const ja = `${common.ja}\n外観${shot.kind === 'aerial' ? '（鳥瞰）' : ''}: ${model ? storeysLabel(model) : `${floors}階建て`}の木造住宅、屋根は${roofJa}で軒の出 ${ext.roof.eaves}mm。${list(EXT_PARTS, 'ja')}。テイスト「${ext.name}」: ${ext.catch}。時間帯は${TOD_JA[tod]}。建築写真のように、周囲は落ち着いた日本の住宅地（隣家は低く控えめに）、道路はアスファルト、空は自然に、植栽は株立ちの落葉樹と下草を少し。`;
-  const en = `${common.en}\nExterior${shot.kind === 'aerial' ? ' (aerial view)' : ''}: ${floors}-story timber house${model && hasBasement(model) ? ' above a basement level (dug-in garage)' : ''} with a ${roofEn} roof and ${ext.roof.eaves} mm eaves. ${list(EXT_PARTS, 'en')}. Style: ${ext.name}. Lighting: ${TOD_EN[tod]}. Photorealistic architectural exterior photography, quiet Japanese residential neighborhood with low, unobtrusive neighboring houses, asphalt road, natural sky, a multi-stem deciduous tree and low ground-cover planting.`;
+  const ja = `${common.ja}\n外観${shot.kind === 'aerial' ? '（鳥瞰）' : ''}: ${model ? storeysLabel(model) : `${floors}階建て`}の木造住宅、屋根は${roofJa}で軒の出 ${ext.roof.eaves}mm。${list(EXT_PARTS, 'ja')}${paintedWords('ja')}。テイスト「${ext.name}」: ${ext.catch}。時間帯は${TOD_JA[tod]}。建築写真のように、周囲は落ち着いた日本の住宅地（隣家は低く控えめに）、道路はアスファルト、空は自然に、植栽は株立ちの落葉樹と下草を少し。`;
+  const en = `${common.en}\nExterior${shot.kind === 'aerial' ? ' (aerial view)' : ''}: ${floors}-story timber house${model && hasBasement(model) ? ' above a basement level (dug-in garage)' : ''} with a ${roofEn} roof and ${ext.roof.eaves} mm eaves. ${list(EXT_PARTS, 'en')}${paintedWords('en')}. Style: ${ext.name}. Lighting: ${TOD_EN[tod]}. Photorealistic architectural exterior photography, quiet Japanese residential neighborhood with low, unobtrusive neighboring houses, asphalt road, natural sky, a multi-stem deciduous tree and low ground-cover planting.`;
   void index;
   // 外の天井の木（庇の裏・ポーチの天井、軒の深い家は軒天）: 3D の素材の色で固定する（「軒天」の商品の言葉で塗りつぶされないように）
   const extNow = exteriorFor(state.design);

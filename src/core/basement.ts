@@ -115,6 +115,7 @@ function shiftLevels(model: BuildingModel, delta: number): void {
   if (!delta) return;
   for (const f of model.floors) f.level += delta;
   if (model.roofPatches) model.roofPatches = model.roofPatches.map((p) => ({ ...p, level: p.level + delta }));
+  if (model.wallPaints) model.wallPaints = model.wallPaints.map((p) => ({ ...p, level: p.level + delta }));
   if (model.canopies) model.canopies = model.canopies.map((c) => ({ ...c, level: c.level + delta }));
   if (model.furniture) model.furniture = model.furniture.map((f) => ({ ...f, level: f.level + delta }));
   const at = model.report?.areaTable;

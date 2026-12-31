@@ -4,6 +4,10 @@
 import { GROUND_MIX_KEYS, applyGroundMix, applyThinLineFade } from './groundMix';
 import * as THREE from 'three';
 import { facadeZoneSpec, ZONE_KEY } from './facadeZones3d';
+import { finishOfKey, PAINT_KEY, paintSpec } from '../coordinate/wallPaint';
+
+/** 使うときだけ作る外壁の材料（立面図の張り分け・画面で決めた塗り分け） */
+const isExtraSkin = (k: string) => k.startsWith(ZONE_KEY) || k.startsWith(PAINT_KEY);
 import { makeMaterial, nextLook, leafCardTexture, leafSprayTexture, type MatSpec } from '../styles/textures';
 import { dayLampsShown, TATAMI, type ExteriorStyle, type InteriorStyle } from '../styles/presets';
 import { FABRIC_COLORS } from '../core/types';
@@ -188,19 +192,20 @@ export class MaterialRegistry {
   get(key: string): THREE.Material {
     const m = this.map.get(key);
     if (m) return m;
-    if (key.startsWith(ZONE_KEY) && !this.opts.clay) return this.zone(key);
+    if (isExtraSkin(key) && !this.opts.clay) return this.zone(key);
     return this.map.get(key.split(':')[0]) ?? this.fallback;
   }
 
   /** 今ある、立面図の張り分けの材料のキー */
   zoneKeys(): string[] {
-    return [...this.map.keys()].filter((k) => k.startsWith(ZONE_KEY));
+    return [...this.map.keys()].filter(isExtraSkin);
   }
 
   /** 立面図の張り分けの材料（使う範囲があるときだけ作る） */
   private zone(key: string): THREE.Material {
     const e = this.ext;
-    const m = makeMaterial(facadeZoneSpec(key, e, this.opts.wallColor ? { ...e.wall, color: this.opts.wallColor } : e.wall, this.opts.accentChosen));
+    const wall = this.opts.wallColor ? { ...e.wall, color: this.opts.wallColor } : e.wall;
+    const m = makeMaterial(key.startsWith(PAINT_KEY) ? paintSpec(finishOfKey(key), { ...e, wall }) : facadeZoneSpec(key, e, wall, this.opts.accentChosen));
     m.name = key;
     patchRoomProbe(m, false);
     // 影の受け方は、となりの外壁と同じにする
@@ -226,7 +231,7 @@ export class MaterialRegistry {
   }
 
   private rebuild() {
-    for (const k of [...this.map.keys()]) if (k.startsWith(ZONE_KEY)) this.map.delete(k);
+    for (const k of [...this.map.keys()]) if (isExtraSkin(k)) this.map.delete(k);
     const e = this.ext;
     const i = this.int;
     const M = (s: MatSpec, side?: THREE.Side) => makeMaterial(s, { side });

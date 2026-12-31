@@ -69,6 +69,8 @@ export interface Wall {
   joinedB?: boolean;
   /** この壁だけの仕上げ: true = アクセント（外壁ならテイストのアクセント材、内壁ならアクセントクロス）、false = 通常に戻す。省略時はテイストの決まり */
   accent?: boolean;
+  /** この外壁 1 枚だけの仕上げ（商品 id か #rrggbb）。core/wallPaints.ts */
+  finish?: string;
   /**
    * 壁の天端の高さ（その階の床からの mm）の指定。袖壁（2,400 など）・腰壁（1,100）・パラペット（軒より高く立ち上げる）。
    * 無ければ自動（天井まで／外壁は軒まで／バルコニーの縁は手すり壁 1.1m）
@@ -1046,11 +1048,22 @@ export interface Canopy {
   source?: 'elevation';
 }
 
+/** 外壁の塗り分け: 階ぜんぶ（loop なし）か、箱（loop = 階の座標 mm の範囲）の仕上げ。core/wallPaints.ts */
+export interface WallPaint {
+  id: string;
+  level: number;
+  loop?: Vec2[];
+  /** 商品 id（coordinate/catalog の ext.* / acc.*）か、色の指定 #rrggbb */
+  finish: string;
+}
+
 export interface BuildingModel {
   name: string;
   floors: Floor[];
   /** 屋根の塊ごとの手直し（3D の「屋根」の道具で）。無い塊はおまかせ */
   roofPatches?: RoofPatch[];
+  /** 外壁の塗り分け（3D の「外壁の色」の道具で）。無ければ家ぜんぶ同じ外壁 */
+  wallPaints?: WallPaint[];
   /** 手で足した庇（3D の「窓・戸」の道具で） */
   canopies?: Canopy[];
   /** 立面図から読んだ、外壁の仕上げの違う範囲と縦格子（parser/elevationFinish.ts） */

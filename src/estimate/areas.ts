@@ -12,7 +12,9 @@ import { highCeilingBasis } from '../core/ceilingHeight';
 import { isHoleLoop, pointInPolygon, polygonArea } from '../core/geometry';
 import { isOpenSkyBalcony } from '../core/balcony';
 import { patchLoop } from '../core/roofGrid';
-import { raisedWallArea } from '../core/roofBoxes';
+import { raisedWallArea, raisedWalls } from '../core/roofBoxes';
+import { finishAt, hasPaints, paintedRuns } from '../core/wallPaints';
+import { paintLine } from '../coordinate/wallPaint';
 import { estimateFloorArea, floorAreaSummary, isLoftFloor, isStairwellVoid, loftRoomsArea, tableBuildArea } from '../core/floorArea';
 import { countedModel, courtsAbove } from '../core/courtyard';
 import type { Grade } from './catalog';
@@ -102,6 +104,10 @@ export interface Areas extends Partial<RcAreas> {
   waterHeater: 'ecocute' | 'gas';
   /** SOLIDO 面積・角数（アクセント外壁） */
   solidoArea: number;
+  /** 画面で塗り分けた外壁のうち、ジョリパット・Sto・ガルバの分（㎡）。家の外壁と同じ行の分は見積で 1 行にまとめる（calc.ts） */
+  paintJolypat?: number;
+  paintSto?: number;
+  paintGl?: number;
   solidoCorners: number;
   /** 深基礎 (m) */
   deepFound100: number;
@@ -159,6 +165,7 @@ export function areaFieldsFor(a: Areas, overridden: Partial<Areas> = {}): AreaFi
   return AREA_FIELDS.filter((f) => {
     if (overridden[f.key] != null) return true;
     if (f.key === 'floorB') return (a.floorB ?? 0) > 0;
+    if (f.key === 'paintJolypat' || f.key === 'paintSto' || f.key === 'paintGl') return (a[f.key] ?? 0) > 0;
     if (f.key === 'midVoid') return (a.midVoid ?? 0) > 0;
     return f.group !== RC_GROUP || a.rcArea != null;
   });
@@ -191,6 +198,9 @@ export const AREA_FIELDS: AreaField[] = [
   { key: 'siteEdge', label: '敷地外周', unit: 'm', group: '外部' },
   { key: 'downspouts1', label: '竪樋 1階', unit: '本', group: '外部' },
   { key: 'downspouts2', label: '竪樋 2階', unit: '本', group: '外部' },
+  { key: 'paintJolypat', label: '塗り分け ジョリパット', unit: '㎡', group: '外部' },
+  { key: 'paintSto', label: '塗り分け Sto', unit: '㎡', group: '外部' },
+  { key: 'paintGl', label: '塗り分け ガルバリウム', unit: '㎡', group: '外部' },
   { key: 'solidoArea', label: 'SOLIDO 面積', unit: '㎡', group: '外部' },
   { key: 'solidoCorners', label: 'SOLIDO 角数', unit: 'ヵ所', group: '外部' },
   { key: 'highCeil', label: '高天井（H2500からの差）', unit: '㎥', group: '内部' },
@@ -509,6 +519,35 @@ export function convexCorners(f: Floor): number {
 }
 
 /** 間取りから数量を拾う */
+/**
+ * 画面で塗り分けた外壁（core/wallPaints）の面積を、見積の行ごとに分ける。数え方は外壁面積と同じ
+ * （外周 × 階高。1 階は基礎の立ち上がりから、最上階はパラペットまで。開口は引かない）。切妻の三角は家の外壁に数える
+ */
+function paintAreas(model: BuildingModel, ups: Floor[], top: Floor | undefined, box: boolean) {
+  const sum = { jolypat: 0, sto: 0, gl: 0, solido: 0, solidoCorners: 0, share: new Map<Floor, number>() };
+  if (!hasPaints(model)) return sum;
+  const add = (finish: string | undefined, m2: number) => {
+    const line = finish ? paintLine(finish) : null;
+    if (line) sum[line === 'solido' ? 'solido' : (line.slice(4) as 'jolypat' | 'sto' | 'gl')] += m2;
+  };
+  for (const f of ups) {
+    const h = f.height / 1000 + (f.level === 1 ? FOUND_H : 0) + (box && f === top ? PARAPET_H : 0);
+    const runs = paintedRuns(model, f);
+    for (const r of runs) add(r.finish, r.len * h);
+    const all = f.outline.reduce((s, l) => s + perimeter(l), 0) / 1000;
+    if (all > 0) sum.share.set(f, runs.reduce((s, r) => s + r.len, 0) / all);
+    // 出隅: その階の外周がほぼ全部 SOLIDO のときだけ数える
+    if (runs.filter((r) => paintLine(r.finish) === 'solido').reduce((s, r) => s + r.len, 0) > all * 0.95) sum.solidoCorners += convexCorners(f);
+  }
+  for (const w of raisedWalls(model)) {
+    const f = model.floors.find((x) => x.level === w.level)!;
+    const c = { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 };
+    add(finishAt(model, c, w.out, f.elevation + f.height / 2), (Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) * (w.top - w.base)) / 1e6);
+  }
+  for (const k of ['jolypat', 'sto', 'gl', 'solido'] as const) sum[k] = r2(sum[k]);
+  return sum;
+}
+
 export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
   // 中庭の真上の「部屋ではない区画」は、床も屋根も無い（3D と同じ判定）。床面積・吹抜・屋根・外壁をその形で拾う
   model = countedModel(model);
@@ -697,8 +736,14 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
   // SOLIDO アクセント: 上階なら 2 階の外壁、玄関まわりなら 15 ㎡ ほど
   const solido = opts.solido ?? 'none';
   const upperWall = f2 ? (f2.outline.reduce((s, l) => s + perimeter(l), 0) / 1000) * (f2.height / 1000) * 0.85 : 0;
-  const solidoArea = r2(solido === 'upper' ? upperWall : solido === 'lower' ? extWall - upperWall : solido === 'entrance' ? 15 : 0);
-  const solidoCorners = solido === 'upper' ? (f2?.outline.reduce((s, l) => s + l.length, 0) ?? 0) : solido === 'lower' ? (f1?.outline.reduce((s, l) => s + l.length, 0) ?? 0) : solido === 'entrance' ? 2 : 0;
+  const paint = paintAreas(model, ups, top, box);
+  // 塗り分けた所は、テイストのアクセントより塗り分けが勝つ
+  const free = (f: Floor | undefined) => {
+    const rest = f ? 1 - (paint.share.get(f) ?? 0) : 1;
+    return rest < 0.001 ? 0 : rest;
+  };
+  const solidoArea = r2(paint.solido + (solido === 'upper' ? upperWall * free(f2) : solido === 'lower' ? (extWall - upperWall) * free(f1) : solido === 'entrance' ? 15 * free(f1) : 0));
+  const solidoCorners = paint.solidoCorners + (solido === 'upper' && free(f2) > 0 ? (f2?.outline.reduce((s, l) => s + l.length, 0) ?? 0) : solido === 'lower' && free(f1) > 0 ? (f1?.outline.reduce((s, l) => s + l.length, 0) ?? 0) : solido === 'entrance' && free(f1) > 0 ? 2 : 0);
   // 高天井（H2500 からの差）: 階の天井高・部屋ごとの天井高（図面の注記「CH=2700」・修正画面の範囲指定）が 2,500 を超える分 × 床面積（㎥）。
   // 御社の積算の「高天井（H2500からの差）」（事例01 1st plan: 102 ㎥）に当たる
   const highCeil = r2(
@@ -759,6 +804,9 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
     wet2f,
     waterHeater: 'ecocute',
     solidoArea,
+    ...(paint.jolypat ? { paintJolypat: paint.jolypat } : {}),
+    ...(paint.sto ? { paintSto: paint.sto } : {}),
+    ...(paint.gl ? { paintGl: paint.gl } : {}),
     solidoCorners,
     deepFound100: 0,
     deepFound200: 0,

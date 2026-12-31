@@ -4,7 +4,7 @@
  * 910 の格子に乗った家は半間ずれた位置も同じくらい良く見えるので、人が確かめて直せるようにする（方眼の「上下階」の道具）。
  * ここは画面に依らない計算だけ（テスト用に分けている）。座標は図面座標 mm（x 右・y 下）。
  */
-import type { Floor, RoofPatch, Stair, Vec2 } from './types';
+import type { Floor, RoofPatch, Stair, Vec2, WallPaint } from './types';
 import { distPointSegment, insideLoops } from './geometry';
 import { moveCut, moveMidLevel } from './midLevels';
 
@@ -77,6 +77,11 @@ export function translateRoofPatches(patches: RoofPatch[] | undefined, level: nu
     if (rp.rect) rp.rect = { minX: rp.rect.minX + d.x, maxX: rp.rect.maxX + d.x, minY: rp.rect.minY + d.y, maxY: rp.rect.maxY + d.y };
     if (rp.loop) rp.loop = rp.loop.map((p) => mv(p, d));
   }
+}
+
+/** 外壁の塗り分けの範囲を、階と一緒にずらす */
+export function translateWallPaints(paints: WallPaint[] | undefined, level: number, d: Vec2): void {
+  for (const p of paints ?? []) if (p.level === level && p.loop) p.loop = p.loop.map((q) => mv(q, d));
 }
 
 /** 重ね位置の根拠の種類（parser/floorAlignEvidence.ts が確かめる）と、お知らせ・画面に出す呼び名 */

@@ -538,6 +538,45 @@ const sweep3dTool = async () => {
       }
       await sweepIn(`${cur}:パネル`, tool, { skip: /消す|やめる|戻す|削除|足す|閉じる/ });
       if (label === '屋根') {
+        // 塊を選ぶ → 線で分ける → 箱を高くする → ひとつに戻す（core/roofBoxes）。屋根の点から順に当てて、分けられる塊を探す
+        const patches = () => page.evaluate(() => (window.__state.model.roofPatches ?? []).map((p) => ({ box: !!p.box, raise: p.raiseMm ?? 0 })));
+        const splitBtn = tool.locator('button', { hasText: 'この屋根を分ける' });
+        // パネルの総当たりでほかの道具（階段など）に移っているので、屋根の道具へ戻し、見下ろしてから屋根の上を順にクリックする
+        await modes.nth(i).click({ timeout: 10000 });
+        const birdBtn = page.locator('button', { hasText: /^鳥瞰$/ }).first();
+        if (await birdBtn.count()) await birdBtn.click({ timeout: 5000 }).catch(() => {});
+        await page.waitForTimeout(3000);
+        await waitCalm();
+        const spots = await page.evaluate(() => {
+          const v = window.__viewer;
+          const out = [];
+          for (const f of [...window.__state.model.floors].reverse())
+            for (const r of f.rooms.slice().sort((x, y) => y.area - x.area).slice(0, 5)) out.push({ x: r.labelPos.x, y: r.labelPos.y, h: Math.min(v.roofTopY() - 0.2, (f.elevation + f.height) / 1000) });
+          return out;
+        });
+        for (const q of spots) {
+          const c = await screenOf(q.x, q.y, q.h);
+          await page.mouse.click(c.x, c.y);
+          await page.waitForTimeout(700);
+          if (await splitBtn.count()) break;
+        }
+        const giveUp = tool.locator('button', { hasText: '分けるのをやめる' });
+        if (await giveUp.count()) await giveUp.click({ timeout: 8000 });
+        if (await splitBtn.count()) {
+          const n0 = (await patches()).filter((p) => p.box).length;
+          await splitBtn.click({ timeout: 8000 });
+          await page.waitForTimeout(300);
+          await tool.locator('button', { hasText: 'ここで分ける' }).click({ timeout: 8000 });
+          await page.waitForTimeout(1200);
+          const n1 = (await patches()).filter((p) => p.box).length;
+          if (n1 <= n0) log.push({ step: cur, kind: 'check', msg: `屋根を分けても箱が増えない（${n0} → ${n1}）` });
+          await tool.locator('.segmented button', { hasText: '＋450' }).click({ timeout: 8000 });
+          await page.waitForTimeout(1200);
+          if (!(await patches()).some((p) => p.box && p.raise === 450)) log.push({ step: cur, kind: 'check', msg: '分けた箱の高さが変わらない' });
+          await tool.locator('button', { hasText: 'ひとつに戻す' }).click({ timeout: 8000 });
+          await page.waitForTimeout(1200);
+          if ((await patches()).some((p) => p.box && p.raise === 450)) log.push({ step: cur, kind: 'check', msg: '分けた屋根がひとつに戻らない' });
+        } else log.push({ step: cur, kind: 'note', msg: '分けられる屋根の塊を選べず、屋根を分ける確認を省いた' });
         // 屋根を足す（床を 2 回クリック）→ 消す。壁を足す → やめる
         const add = tool.locator('button', { hasText: '屋根を足す' }).first();
         // 見えている庭を探す。今の視点で見えなければ鳥瞰に切り替えて探し直す

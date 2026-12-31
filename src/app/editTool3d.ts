@@ -20,6 +20,8 @@ import { leafOf } from '../core/doorLeaf';
 import { OPENING_LABEL, OPENING_DEFAULT, OPENING_KINDS, WINDOW_SHAPES, applyWindowShape, applyOpeningKind, setInteriorWindow, setOpeningWidth, flipHinge, flipSwing, openingSummary, openingLabel, setExteriorDoorRole, DOOR_LEAF_CHOICES, setDoorLeaf, isSlidingWindow, clampToWall } from '../core/openings';
 import { effectiveOpening, resolveSpec } from '../styles/spec';
 import { doorFinishControls } from './doorFinishPanel';
+import { massEaveMm, raiseOf } from '../core/roofHeight';
+import { BOX_MIN_MM, BOX_RAISE_MAX, cutChoices, isEmptyPatch, mergeBoxes, splitMass, type RoofCut } from '../core/roofBoxes';
 import { roofMasses, roofMassAt, roofPickOf, patchLoop, pickedRoofMass, type RoofMass, type RoofPick } from '../scene/roof';
 import { SASH_MIN_CHECK, SASH_QUICK_WIDTHS, isStandardSashWidth, nearestSashWidth, sashWidthLabel } from '../core/sash';
 import { wallTopOf } from '../scene/building';
@@ -638,6 +640,15 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     return m ? roofMasses(m, exteriorById(state.design.exteriorId), state.design.roofOverride) : [];
   };
   const selectedMass = (): RoofMass | null => pickedRoofMass(masses(), roofSel);
+  /** 屋根の軒の高さ（m。持ち上げた高さも入る） */
+  const eaveY = (m: BuildingModel, ms: RoofMass, f: Floor): number => {
+    const top = wallTopOf(m, f) - f.elevation;
+    return (f.elevation + (ms.manual ? (ms.patch?.topMm ?? top) : massEaveMm(ms.patch, top, (ms.patch?.pitch ?? 0) / 10))) / 1000;
+  };
+  /** 屋根を分ける線を選んでいる間の線（選んだ塊が変わったら消える） */
+  let roofCut: (RoofCut & { of: string }) | null = null;
+  const cutKey = (ms: RoofMass) => `${ms.level}:${ms.patch?.box ? ms.patch.id : ''}:${Math.round(ms.center.x)},${Math.round(ms.center.y)}`;
+  const cutOf = (ms: RoofMass) => (roofCut?.of === cutKey(ms) ? roofCut : null);
   /** 選んだ屋根の塊の範囲に橙の枠（軒の高さ） */
   const showRoofSel = () => {
     const ms = selectedMass();
@@ -647,8 +658,17 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
       v.setSelection(null);
       return;
     }
-    const y = (ms.patch?.topMm != null ? (f.elevation + ms.patch.topMm) / 1000 : wallTopOf(m, f) / 1000) + 0.1;
+    const y = eaveY(m, ms, f) + 0.1;
     const b = ms.bbox;
+    const cut = cutOf(ms);
+    if (cut) {
+      // 分ける線: 屋根のいちばん高い所を通る帯
+      const top = Math.max(y, v.roofTopY() + 0.05);
+      const [x0, x1, z0, z1] = cut.axis === 'x' ? [cut.at - 60, cut.at + 60, b.minY - 600, b.maxY + 600] : [b.minX - 600, b.maxX + 600, cut.at - 60, cut.at + 60];
+      v.setSelection([new THREE.Vector3(x0 / 1000, top, z0 / 1000), new THREE.Vector3(x1 / 1000, top, z0 / 1000), new THREE.Vector3(x1 / 1000, top, z1 / 1000), new THREE.Vector3(x0 / 1000, top, z1 / 1000)]);
+      v.setHandles(null);
+      return;
+    }
     v.setSelection([new THREE.Vector3(b.minX / 1000, y, b.minY / 1000), new THREE.Vector3(b.maxX / 1000, y, b.minY / 1000), new THREE.Vector3(b.maxX / 1000, y, b.maxY / 1000), new THREE.Vector3(b.minX / 1000, y, b.maxY / 1000)]);
     v.setHandles(ms.omit ? null : roofHandles(m, ms, f));
   };
@@ -664,7 +684,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
       ridgeX: p?.ridge ? p.ridge === 'x' : ms.bbox.maxX - ms.bbox.minX >= ms.bbox.maxY - ms.bbox.minY,
     };
   };
-  type RoofPreview = { eavesBy?: Partial<Record<RoofHigh, number>>; pitch?: number; high?: RoofHigh; parapet?: number };
+  type RoofPreview = { eavesBy?: Partial<Record<RoofHigh, number>>; pitch?: number; high?: RoofHigh; parapet?: number; raise?: number };
   /**
    * 屋根のハンドル（CAD 感覚で屋根を直す）:
    *  - 軒の出: 4 辺の軒先の矢印。外へ引っ張ると伸びる（上の階に接する辺には無い）
@@ -677,7 +697,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     const eaveOf = (s: RoofHigh) => pv.eavesBy?.[s] ?? now.eaveOf(s);
     const pitch = pv.pitch ?? now.pitch;
     const high = pv.high ?? ms.high;
-    const y0 = ms.patch?.topMm != null ? (f.elevation + ms.patch.topMm) / 1000 : wallTopOf(m, f) / 1000;
+    const y0 = eaveY(m, ms, f) + (pv.raise != null ? (pv.raise - raiseOf(ms.patch)) / 1000 : 0);
     const b = ms.bbox;
     const cx = (b.minX + b.maxX) / 2000;
     const cz = (b.minY + b.maxY) / 2000;
@@ -690,6 +710,11 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
       if (ms.attached.includes(s)) continue;
       const [x, z] = edgeMid(s, eaveOf(s) / 1000);
       out.push({ id: `eave:${s}`, kind: 'eave', pos: new THREE.Vector3(x, y0 + 0.1, z), title: `${sideLabel(s, north)}の軒の出 ${Math.round(eaveOf(s))} mm。外へ引っ張ると伸びる（50 mm 刻み。Shift で細かく）` });
+    }
+    // 屋根の高さ: 角の上下の矢印（足した屋根は右の欄で決める）
+    if (!ms.manual) {
+      const r = pv.raise ?? raiseOf(ms.patch);
+      out.push({ id: 'raise', kind: 'pitch', on: true, pos: new THREE.Vector3(b.minX / 1000, y0 + 0.1, b.maxY / 1000), title: `屋根の高さ ${r ? `＋${r} mm` : '標準'}。上下にドラッグ（50 mm 刻み。Shift で細かく）` });
     }
     if (ms.kind === 'flat') {
       const par = (pv.parapet ?? now.parapet) / 1000;
@@ -715,7 +740,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     const m = model();
     const f = m && ms ? m.floors.find((x) => x.level === ms.level) : null;
     if (!ms || !m || !f) return false;
-    const y0 = ms.patch?.topMm != null ? (f.elevation + ms.patch.topMm) / 1000 : wallTopOf(m, f) / 1000;
+    const y0 = eaveY(m, ms, f);
     roofHd = { ms, f, m, id: hd.id, anchor: hd.pos.clone(), y0, pv: {}, label: '' };
     return true;
   };
@@ -732,6 +757,12 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
       const val = Math.max(0, Math.min(2500, snap(raw * 1000, fine ? 10 : 50)));
       roofHd.pv = { eavesBy: { [s]: val } };
       roofHd.label = `${sideLabel(s, m.northAngleDeg)}の軒の出 ${val} mm`;
+    } else if (id === 'raise') {
+      const vp = ndc ? v.verticalPoint(ndc, anchor) : null;
+      if (!vp) return;
+      const val = Math.max(0, Math.min(BOX_RAISE_MAX, snap(raiseOf(ms.patch) + (vp.y - anchor.y) * 1000, fine ? 10 : 50)));
+      roofHd.pv = { raise: val };
+      roofHd.label = val ? `屋根の高さ ＋${val} mm` : '屋根の高さ 標準';
     } else if (id === 'pitch') {
       const vp = ndc ? v.verticalPoint(ndc, anchor) : null;
       if (!vp) return;
@@ -774,7 +805,8 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     if (pv.eavesBy) {
       const [s, val] = Object.entries(pv.eavesBy)[0] as [RoofHigh, number];
       patchRoof((q) => { (q.eavesBy ??= {})[s] = val; }, `${sideLabel(s, d.m.northAngleDeg)}の軒の出を ${val} mm にしました`);
-    } else if (pv.parapet != null) patchRoof((q) => { q.parapet = pv.parapet; }, `パラペットを ${pv.parapet} mm にしました`);
+    } else if (pv.raise != null) patchRoof((q) => { if (pv.raise) q.raiseMm = pv.raise; else delete q.raiseMm; }, pv.raise ? `屋根を ${pv.raise} mm 高くしました` : '屋根の高さを標準に戻しました');
+    else if (pv.parapet != null) patchRoof((q) => { q.parapet = pv.parapet; }, `パラペットを ${pv.parapet} mm にしました`);
     else if (pv.pitch != null) patchRoof((q) => { q.pitch = pv.pitch; }, `勾配を ${pv.pitch} 寸にしました`);
     else if (pv.high) patchRoof((q) => { q.high = pv.high; q.kind = 'shed'; }, `高い側を${sideLabel(pv.high, d.m.northAngleDeg)}にしました`);
   };
@@ -826,7 +858,7 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     // 手で直した塊は、立面図を読み直しても上書きしない（「立面図から」の印を外す）
     delete p.source;
     // 手で描いた範囲（足した屋根・屋根なし）は項目が空でも残す
-    if (!patchLoop(p) && !p.kind && !p.high && !p.ridge && p.pitch == null && p.eaves == null && !p.eavesBy && p.parapet == null) m.roofPatches = list.filter((x) => x !== p);
+    if (isEmptyPatch(p)) m.roofPatches = list.filter((x) => x !== p);
     if (msg) toast(msg, 'ok', 2500);
     commit();
   };
@@ -1008,6 +1040,19 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
       const hit = ndc ? v.pickHit(ndc) : null;
       const p = hit ? { x: hit.point.x * 1000, y: hit.point.z * 1000 } : { x: pt0.x * 1000, y: pt0.z * 1000 };
       if (hit && (hit.group === 'furniture' || hit.group === 'landscape') && ndc && v.onPickIdle?.(hit, ndc)) return;
+      // 分ける線を選んでいる間: クリックした所へ線を動かす（近くに壁の位置があればそこへ）
+      const now = selectedMass();
+      const cut = now && cutOf(now);
+      const cm = model();
+      const cf = cm?.floors.find((x) => x.level === now?.level);
+      if (now && cut && cm && cf) {
+        const c = cut.axis === 'x' ? p.x : p.y;
+        const [lo, hi] = cut.axis === 'x' ? [now.bbox.minX, now.bbox.maxX] : [now.bbox.minY, now.bbox.maxY];
+        const wall = cutChoices(cm.floors, cf, now.rects).filter((q) => q.axis === cut.axis && Math.abs(q.at - c) < 500).sort((a, b) => Math.abs(a.at - c) - Math.abs(b.at - c))[0];
+        roofCut = { ...cut, at: Math.round(wall?.at ?? Math.max(lo + BOX_MIN_MM, Math.min(hi - BOX_MIN_MM, c))) };
+        render();
+        return;
+      }
       const ms = selectMassAt(p);
       if (!ms) toast('屋根をクリックして選んでください（軒の下の壁でも可）');
       else toast(`${massName(ms)}を選びました`, 'ok', 2500);
@@ -1519,12 +1564,12 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
     );
     if (!ms || !m) {
       const n = m?.roofPatches?.length ?? 0;
-      const added = m?.roofPatches?.filter((x) => patchLoop(x)).length ?? 0;
+      const added = m?.roofPatches?.filter((x) => patchLoop(x) && !x.box).length ?? 0;
       const fromElev = m?.roofPatches?.filter((x) => x.source === 'elevation').length ?? 0;
       panel.append(addRow, h('p', { class: 'hint', style: 'margin-top:8px' }, n ? `塊ごとの手直し ${n - added} か所${fromElev ? `（うち立面図から読んだ掛け方 ${fromElev} か所）` : ''}${added ? `・手で描いた屋根・屋根なし ${added} か所` : ''}` : 'まだ塊を選んでいません'));
       if (n > added)
         panel.append(
-          h('div', { class: 'btn-row' }, h('button', { class: 'btn sm ghost', onclick: () => { if (m) m.roofPatches = m.roofPatches?.filter((x) => patchLoop(x)) ?? []; toast('屋根の手直しをすべておまかせに戻しました（手で描いた屋根は残します）', 'ok'); commit(); } }, 'すべておまかせに戻す')),
+          h('div', { class: 'btn-row' }, h('button', { class: 'btn sm ghost', onclick: () => { if (m) m.roofPatches = m.roofPatches?.filter((x) => patchLoop(x) && !x.box) ?? []; toast('屋根の手直しをすべておまかせに戻しました（手で描いた屋根は残します）', 'ok'); commit(); } }, 'すべておまかせに戻す')),
         );
       return;
     }
@@ -1544,6 +1589,25 @@ export function createEditTool3d(v: Viewer, host: HTMLElement, onModelEdited: ()
           v.setSelection(null);
           toast(ms.omit ? '屋根なしの範囲を消しました' : '足した屋根を消しました', 'ok');
           commit();
+        },
+        split: {
+          cur: cutOf(ms),
+          set: (c) => { roofCut = c && { ...c, of: cutKey(ms) }; render(); },
+          apply: (c) => {
+            const made = splitMass(m, ms, c, Date.now().toString(36));
+            if (!made.length) return;
+            roofCut = null;
+            roofSel = { level: ms.level, at: { ...made[0].at }, id: made[0].id };
+            toast(`屋根を ${made.length} つの箱に分けました。高くしたい箱をクリックして、高さを変えてください`, 'ok', 4000);
+            commit();
+          },
+          merge: () => {
+            if (!p) return;
+            mergeBoxes(m, p);
+            roofSel = null;
+            toast('分けた屋根をひとつに戻しました', 'ok');
+            commit();
+          },
         },
         deselect: () => { roofSel = null; render(); },
       }),

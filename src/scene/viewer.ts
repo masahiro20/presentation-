@@ -1338,6 +1338,10 @@ export class Viewer {
     const p = new THREE.Vector3();
     return rc.ray.intersectPlane(plane, p) ? p : null;
   }
+  /** 屋根のいちばん高い所（m） */
+  roofTopY(): number {
+    return this.state?.roof.maxY ?? 0;
+  }
   /** ハンドルを出す（null で消す）。選んだ物の枠（setSelection）とは別に管理 */
   setHandles(handles: Handle3D[] | null) {
     clearGroup(this.handleGroup);

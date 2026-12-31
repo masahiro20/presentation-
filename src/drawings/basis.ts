@@ -56,7 +56,7 @@ const C = {
   doma: '#b7ada0',
   door: '#c0392b',
 };
-const WALL_COLOR: Record<WallKind, string> = { found: C.found, wall: C.wall1, parapet: C.parapet, gable: C.gable, garage: '#d9534f' };
+const WALL_COLOR: Record<WallKind, string> = { found: C.found, wall: C.wall1, parapet: C.parapet, gable: C.gable, raise: C.parapet, garage: '#d9534f' };
 const wallColor = (p: WallPiece) => (p.kind === 'wall' ? (p.level === 1 ? C.wall1 : p.level === 2 ? C.wall2 : C.wall3) : WALL_COLOR[p.kind]);
 
 const FONT = `'Noto Sans JP','Hiragino Sans','Yu Gothic',sans-serif`;
@@ -311,6 +311,7 @@ function wallSheet(model: BuildingModel, opts: TakeoffOptions, info: SheetInfo, 
   if (wb.bands.length >= 2) items.push({ color: C.wall2, text: '2階の外壁（外周 × 階高）' });
   if (wb.bands.length >= 3) items.push({ color: C.wall3, text: '3階の外壁' });
   if (wb.pieces.some((p) => p.kind === 'parapet')) items.push({ color: C.parapet, text: 'パラペット 0.9 m（最上階の外周＋下屋の縁）' });
+  if (wb.pieces.some((p) => p.kind === 'raise')) items.push({ color: C.parapet, text: '屋根を高くした分の外壁' });
   if (wb.pieces.some((p) => p.kind === 'gable')) items.push({ color: C.gable, text: '妻壁の三角（短辺 × 勾配の高さ ÷ 2 を 2 面）' });
   if (wb.garageWall > 0) items.push({ color: '#d9534f', hatch: true, text: 'ガレージの外壁（壁の断熱から引く）' });
   const lg = legend(0, tbl.h + 600, items);

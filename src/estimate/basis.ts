@@ -6,6 +6,7 @@
 import type { BuildingModel, Floor, Room, Vec2 } from '../core/types';
 import { countedModel } from '../core/courtyard';
 import { patchLoop } from '../core/roofGrid';
+import { raisedWalls } from '../core/roofBoxes';
 import { estimateFloorArea, floorAreaSummary, isLoftFloor } from '../core/floorArea';
 import {
   addedRoofArea,
@@ -154,8 +155,8 @@ export function exposedRegion(upper: Floor, lower: Floor, step = 100): { area: n
 export type WallDir = 'south' | 'east' | 'north' | 'west';
 export const WALL_DIRS: WallDir[] = ['south', 'east', 'north', 'west'];
 export const WALL_DIR_JA: Record<WallDir, string> = { south: '南', east: '東', north: '北', west: '西' };
-export type WallKind = 'found' | 'wall' | 'parapet' | 'gable' | 'garage';
-export const WALL_KIND_LABEL: Record<WallKind, string> = { found: '基礎の立ち上がり', wall: '外壁', parapet: 'パラペット', gable: '妻壁（三角）', garage: 'ガレージの外壁（断熱から引く）' };
+export type WallKind = 'found' | 'wall' | 'parapet' | 'gable' | 'raise' | 'garage';
+export const WALL_KIND_LABEL: Record<WallKind, string> = { found: '基礎の立ち上がり', wall: '外壁', parapet: 'パラペット', gable: '妻壁（三角）', raise: '屋根を高くした分', garage: 'ガレージの外壁（断熱から引く）' };
 
 /** 立面（方位）の上に置く 1 枚の帯。u は立面の左→右 (mm)、y は GL からの高さ (mm) */
 export interface WallPiece {
@@ -309,6 +310,11 @@ export function wallBasis(model: BuildingModel, opts: TakeoffOptions): WallBasis
       pieces.push({ dir, level: top.level, kind: 'gable', u0: Math.min(...us), u1: Math.max(...us), y0: band.y1, y1: band.y1 + rise, near: Math.max(...corners.map((c) => dot(c, d))), len: S / 1000, height: rise / 1000, area: tri });
     }
   }
+  // 画面で持ち上げた屋根の分（core/roofBoxes）
+  for (const w of raisedWalls(model)) {
+    const y1 = bandOf(w.level).y1 + (box && w.level === top?.level ? PARAPET_H * 1000 : 0); // 図ではパラペットの帯の上に置く
+    add(wallDirOf(w.out, axes), w.level, 'raise', w.a, w.b, y1 + w.base, y1 + w.top);
+  }
   // ガレージの外壁（断熱は入れないので壁の断熱面積から引く）: 1 階は基礎の立ち上がり分も
   for (const f of floors) {
     const band = bandOf(f.level);
@@ -319,14 +325,14 @@ export function wallBasis(model: BuildingModel, opts: TakeoffOptions): WallBasis
   }
   // 集計（方位 × 種類 × 階）
   const byDir = Object.fromEntries(WALL_DIRS.map((d) => [d, { rows: [] as WallRow[], total: 0 }])) as WallBasis['byDir'];
-  const order: WallKind[] = ['found', 'wall', 'parapet', 'gable'];
+  const order: WallKind[] = ['found', 'wall', 'parapet', 'gable', 'raise'];
   for (const d of WALL_DIRS) {
     for (const kind of order)
       for (const band of bands) {
         const ps = pieces.filter((p) => p.dir === d && p.kind === kind && p.level === band.level);
         if (!ps.length) continue;
         if (kind === 'found' && band.level !== 1) continue;
-        byDir[d].rows.push({ kind, level: band.level, len: r2(ps.reduce((s, p) => s + p.len, 0)), height: r2(ps[0].height), area: r2(ps.reduce((s, p) => s + p.area, 0)) });
+        byDir[d].rows.push({ kind, level: band.level, len: r2(ps.reduce((s, p) => s + p.len, 0)), height: r2(kind === 'raise' ? ps.reduce((s, p) => s + p.area, 0) / ps.reduce((s, p) => s + p.len, 0) : ps[0].height), area: r2(ps.reduce((s, p) => s + p.area, 0)) });
       }
     byDir[d].total = r2(byDir[d].rows.reduce((s, r) => s + r.area, 0));
   }
@@ -438,7 +444,7 @@ export function roofBasis(model: BuildingModel, opts: TakeoffOptions): RoofBasis
     garage,
     porchCeil: r2(porchCeil),
     added: addedRoofArea(model, eavesM),
-    addedLoops: (model.roofPatches ?? []).filter((p) => !p.omit).map(patchLoop).filter((l): l is Vec2[] => !!l),
+    addedLoops: (model.roofPatches ?? []).filter((p) => !p.omit && !p.box).map(patchLoop).filter((l): l is Vec2[] => !!l),
     insulArea: areas.insulArea,
     roofName,
   };

@@ -12,6 +12,7 @@ import { buildExteriorObject, exteriorFootprint } from './exteriorItems';
 import { PLAN_SIDES, levelAtSide, sideOfOutward, stepCount } from '../core/siteLevels';
 import { subtractIntervals } from '../core/geometry';
 import { readingOn } from '../parser/readingSwitches';
+import { partsKey } from './keepParts';
 import { buildTown, type Town } from './town';
 import { buildTerrainLandscape, type Rect } from './terrainLandscape';
 import { parkingAtRoadOf } from '../core/siteTerrain';
@@ -157,7 +158,7 @@ export function planExteriorOf(model: BuildingModel): PlanExterior | undefined {
  * 玄関アプローチに階段（またはスロープ）、駐車場を道路の高さに下げる。擁壁・階段は walls（影を落とす）に入れる。
  * opts.town = false で想定の街並みを作らない（平面図に外構だけ要るとき）。opts.light は軽い表示（街並みを減らす）
  */
-export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteData?: SiteData, planExt?: PlanExterior, levels?: SiteLevels, opts: { light?: boolean; town?: boolean; eavesMm?: number } = {}): { mb: MeshBuilder; walls: MeshBuilder; site: SiteInfo; trees: MeshBuilder; plan: LandscapePlan; town: Town; terrain: boolean; parts: LandscapeParts } {
+export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteData?: SiteData, planExt?: PlanExterior, levels?: SiteLevels, opts: { light?: boolean; town?: boolean; eavesMm?: number; /** 前に作った街並みの townKey。同じなら街並みを作らない（townSame。reuseParts） */ keptTown?: string } = {}): { mb: MeshBuilder; walls: MeshBuilder; site: SiteInfo; trees: MeshBuilder; plan: LandscapePlan; town: Town; townKey?: string; townSame?: boolean; terrain: boolean; parts: LandscapeParts } {
   // mb = 地面・道路・舗装など（切断表示でもそのまま出す物）。高さのある添景は props、植栽は plants に分けて作り、最後に束ねて返す
   const mb = new MeshBuilder();
   const walls = new MeshBuilder();
@@ -1724,8 +1725,7 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
   const sideBack: PlanSide = road.x > 0 ? 'left' : road.x < 0 ? 'right' : road.z > 0 ? 'top' : 'bottom';
   /** 主の道路のほかに道路が接する面（角地・二方道路）の、その道路の幅。接していなければ undefined */
   const sideRoadW = (sd: PlanSide) => (sd !== roadSide && roadSides.has(sd) ? clampW(siteData?.roads.find((r) => r.side === sd)?.widthMm, roadW) : undefined);
-  const town: Town = opts.town === false ? { lots: [], roads: new MeshBuilder() } : buildTown({
-    toWorld: (a, q, y) => toWorld(a, siteEdge - sgnR * q, y),
+  const frame = {
     a0: alongMin,
     a1: alongMax,
     depth: road.x !== 0 ? max.x - min.x : max.y - min.y,
@@ -1739,7 +1739,11 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
     roadRight: sideRoadW(sideA1),
     roadBack: sideRoadW(sideBack),
     light: opts.light,
-  });
+  };
+  // 傾斜地の街並みは、敷地の外の地面に載せる高さでも変わるので、使い回さない
+  const townKey = tl ? undefined : partsKey([frame, road, siteEdge]);
+  const townSame = !!townKey && townKey === opts.keptTown;
+  const town: Town = opts.town === false || townSame ? { lots: [], roads: new MeshBuilder() } : buildTown({ ...frame, toWorld: (a, q, y) => toWorld(a, siteEdge - sgnR * q, y) });
   // 傾斜地: 街並みを外の地面に載せる（区画の地面・道は頂点ごと、家は区画の中心の高さに）
   if (tl) {
     const outer = tl.outer;
@@ -1759,18 +1763,27 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
     town.roads.offsetY(outer);
   }
 
-  // これまでどおりの束（mb = 外構の全部、trees = 植栽の全部）と、切断表示で出し入れする単位（parts）の両方を返す
-  const all = new MeshBuilder();
-  all.merge(mb);
-  for (const pr of props) all.merge(pr.mb);
-  const trees = new MeshBuilder();
-  for (const pl of plants) trees.merge(pl.mb);
+  // これまでどおりの束（mb = 外構の全部、trees = 植栽の全部）と、切断表示で出し入れする単位（parts）の両方を返す。
+  // 束は、求められたときに作る（3D の画面は parts だけを使う）
+  let all: MeshBuilder | undefined;
+  let trees: MeshBuilder | undefined;
+  const joined = (list: MeshBuilder[]) => {
+    const out = new MeshBuilder();
+    for (const m of list) out.merge(m);
+    return out;
+  };
   return {
-    mb: all,
+    get mb() {
+      return (all ??= joined([mb, ...props.map((p) => p.mb)]));
+    },
     parts: { base: mb, props, plants },
     walls,
-    trees,
+    get trees() {
+      return (trees ??= joined(plants.map((p) => p.mb)));
+    },
     town,
+    townKey,
+    townSame,
     terrain: !!tl,
     site: { min, max, roadDir: road, roadCenter, parking, fences, trees: siteTrees, ...(siteCars.length ? { cars: siteCars } : {}), ...(tl ? { groundAt: tl.height } : {}) },
     plan,

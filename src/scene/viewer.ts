@@ -38,6 +38,8 @@ import { resetShotCost, shotCost, withBoxes, type FrameBox } from './shotFrame';
 import { keyedRay, shotRayParts } from './shotRay';
 import { bakeWorldTriangles, buildOccluder, externalHasVisibleMesh, occluderFromTriangles } from '../sun/analysis';
 import { stepSolidsOf } from './exteriorSteps3d';
+import { focusOn } from '../core/focusSwitches';
+import { partsKey, takeParts } from './keepParts';
 import { buildLandscape, planExteriorOf, type SiteInfo, type LandscapePlan } from './landscape';
 import { hiddenForCut, rootedOverBasement } from './plantSpace';
 import { buildExteriorLights, windowPortals, type WindowPortal } from './interiorLights';
@@ -1612,8 +1614,24 @@ export class Viewer {
   }
 
   /** 外構（敷地・道路・植栽・隣家・手で置いた物）を作って landscape のグループに入れる */
-  private addLandscape(model: BuildingModel, meta: BuildingMeta, ext: ExteriorStyle, resolve: (k: string) => THREE.Material) {
-    const land = buildLandscape(meta, ext, model.site, planExteriorOf(model), model.siteLevels, { light: this.lowPower, eavesMm: this.design.eaves });
+  private addLandscape(model: BuildingModel, meta: BuildingMeta, ext: ExteriorStyle, resolve: (k: string) => THREE.Material, old: THREE.Object3D[] = []): { site: SiteInfo; plan: LandscapePlan } {
+    const planExt = planExteriorOf(model);
+    const lopts = { light: this.lowPower, eavesMm: this.design.eaves };
+    const key = this.reusing() ? partsKey([meta, ext, model.site, planExt, model.siteLevels, lopts]) : '';
+    const was = this.landKept;
+    if (key && was?.key === key && old.length) {
+      this.groups.landscape.add(...old);
+      this.registry.apply(this.groups.landscape);
+      this.cullTown();
+      this.updateTownCasters();
+      return was;
+    }
+    // 街並みだけ同じなら、街並みは残して敷地の中だけを作り直す
+    const land = buildLandscape(meta, ext, model.site, planExt, model.siteLevels, { ...lopts, keptTown: key && old.length ? was?.townKey : undefined });
+    const keepTown = !!land.townSame;
+    const townObjs = new Set<THREE.Object3D>(keepTown ? [...this.town.flatMap((t) => [t.g, t.flat]), ...(this.townRoads ? [this.townRoads] : [])] : []);
+    disposeParts(old.filter((o) => !townObjs.has(o)));
+    this.landKept = key ? { key, townKey: land.townKey, site: land.site, plan: land.plan } : null;
     const landG = land.parts.base.build(resolve, { name: 'landscape', castShadow: false });
     this.groups.landscape.add(landG);
     // 高さのある添景（塀・生垣・手で置いた物）は 1 つずつ: 断面では、切った手前の物だけを隠す
@@ -1654,8 +1672,13 @@ export class Viewer {
     }
     this.groups.landscape.add(treesG);
     // 想定の街並み: 区画ごとに 1 つのまとまり（家・塀・生垣・木・車＋区画の地面）。カメラの前に入る区画は丸ごと隠す
-    this.town = [];
-    this.townRoads = null;
+    if (keepTown) {
+      this.groups.landscape.add(...townObjs);
+      for (const o of townObjs) this.registry.apply(o);
+    } else {
+      this.town = [];
+      this.townRoads = null;
+    }
     for (const t of land.town.lots) {
       const g = t.mb.build(resolve, { name: 'town', castShadow: false });
       const flat = t.flat.build(resolve, { name: 'townFlat', castShadow: false });
@@ -1674,14 +1697,23 @@ export class Viewer {
     return land;
   }
 
+  /** 使い回し（reuseParts）をするか。断面・輪切りの表示中は、地面に切り口の材料が付いているので作り直す */
+  private reusing() {
+    return focusOn('reuseParts') && !this.cut;
+  }
+  /** 今 groups.landscape に入っている外構の元（reuseParts） */
+  private landKept: { key: string; townKey?: string; site: SiteInfo; plan: LandscapePlan } | null = null;
+  /** 今 groups.furniture に入っている家具の元（reuseParts） */
+  private furKept: { key: string; fur: Pick<ReturnType<typeof buildFurniture>, 'potRoom' | 'items' | 'lights' | 'occupancy'> } | null = null;
+
   /** 外構だけを作り直す（3D 画面で植栽・フェンス・車などを置いたとき。建物・屋根・家具はそのまま） */
   rebuildLandscape(model: BuildingModel) {
     if (!this.state) return;
     // 敷地の高低差が変わると、玄関の土間・段（建物の側で作る）の高さも変わる
     if (JSON.stringify(stepSolidsOf(model)) !== JSON.stringify(this.state.meta.steps ?? [])) return this.setModel(model);
-    clearGroup(this.groups.landscape);
+    const old = this.reusing() ? takeParts(this.groups.landscape) : (clearGroup(this.groups.landscape), []);
     const resolve = (k: string) => this.registry.get(k);
-    const land = this.addLandscape(model, this.state.meta, exteriorFor(this.design), resolve);
+    const land = this.addLandscape(model, this.state.meta, exteriorFor(this.design), resolve, old);
     this.state = { ...this.state, model, site: land.site, plan: land.plan };
     this.walkOcc = null;
     this.roomOcc = null;
@@ -1698,6 +1730,7 @@ export class Viewer {
   rebuildFurniture(model: BuildingModel) {
     if (!this.state) return;
     clearGroup(this.groups.furniture);
+    this.furKept = null;
     const resolve = (k: string) => this.registry.get(k);
     setKitchenFinish(kitchenFinishOf(interiorFor(this.design).furniture.cabinet.color));
     setFurnitureVocab(interiorFor(this.design));
@@ -3111,6 +3144,9 @@ export class Viewer {
   setModel(model: BuildingModel) {
     this.probeDirty = true;
     const ext = exteriorForFacade(this.extStyle(), model);
+    const reuse = this.reusing();
+    const oldFur = reuse ? takeParts(this.groups.furniture) : [];
+    const oldLand = reuse ? takeParts(this.groups.landscape) : [];
     for (const g of [this.groups.building, this.groups.roof, this.groups.furniture, this.groups.landscape, this.groups.lights, this.groups.cut]) clearGroup(g);
     this.cutBuilt = null;
     // 天井高の上書き（仕様の調整）
@@ -3120,7 +3156,12 @@ export class Viewer {
     setKitchenFinish(kitchenFinishOf(interiorFor(this.design).furniture.cabinet.color));
     setFurnitureVocab(interiorFor(this.design));
     this.setFurnitureSpec();
-    const fur = buildFurniture(model);
+    const furKey = reuse ? partsKey([{ ...model, report: null }, interiorFor(this.design), resolveSpec(this.design.specId, this.design.specPatch)]) : '';
+    const sameFur = reuse && oldFur.length && this.furKept?.key === furKey ? this.furKept.fur : null;
+    if (!sameFur) disposeParts(oldFur);
+    const newFur = sameFur ? null : buildFurniture(model);
+    const fur = sameFur ?? newFur!;
+    this.furKept = reuse ? { key: furKey, fur: { potRoom: fur.potRoom, items: fur.items, lights: fur.lights, occupancy: fur.occupancy } } : null;
     this.furPlan = { potRoom: fur.potRoom, accentHints: accentHintsOf(fur.items) };
     const { mb, meta } = buildBuilding(model, { accentHints: this.furPlan.accentHints, exterior: ext, spec: resolveSpec(this.design.specId, this.design.specPatch), stairBuild: stairBuildOf(this.design), stairStringer: stairStringerOf(this.design), woodTrim: woodTrimOf(this.design) });
     const resolve = (k: string) => this.registry.get(k);
@@ -3151,16 +3192,22 @@ export class Viewer {
     this.groups.roof.add(roof.mb.build(resolve, { name: 'roof' }));
     this.edgeLines = [];
     this.rebuildEdges([this.groups.building, this.groups.roof]);
-    this.groups.furniture.add(fur.mb.build(resolve, { name: 'furniture' }));
-    this.groups.furniture.add(contactShadows(fur.occupancy));
-    // 実物のモデル（観葉植物・ラウンジチェア）は読み込み後に追加
-    const gen = ++this.modelGen;
-    this.loads.track(
-      placeModels(fur.models, this.groups.furniture, () => gen === this.modelGen).then((n) => {
-        if (n) this.dirty = true;
-      }),
-    );
-    const land = this.addLandscape(model, meta, ext, resolve);
+    if (newFur) {
+      this.groups.furniture.add(newFur.mb.build(resolve, { name: 'furniture' }));
+      this.groups.furniture.add(contactShadows(fur.occupancy));
+      // 実物のモデル（観葉植物・ラウンジチェア）は読み込み後に追加
+      const gen = ++this.modelGen;
+      this.loads.track(
+        placeModels(newFur.models, this.groups.furniture, () => gen === this.modelGen).then((n) => {
+          if (n) this.dirty = true;
+        }),
+      );
+    } else {
+      // 前と同じ家具。読み込み中の実物のモデルも、そのまま同じ入れ物に入る（modelGen を進めない）
+      this.groups.furniture.add(...oldFur);
+      this.registry.apply(this.groups.furniture);
+    }
+    const land = this.addLandscape(model, meta, ext, resolve, oldLand);
     // ガラスは影を落とさない
     this.root.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -5084,8 +5131,11 @@ function handleTexture(kind: Handle3D['kind'], on: boolean): THREE.CanvasTexture
 }
 
 export function clearGroup(g: THREE.Group) {
-  for (const c of [...g.children]) {
-    g.remove(c);
+  disposeParts(takeParts(g));
+}
+
+function disposeParts(list: THREE.Object3D[]) {
+  for (const c of list) {
     c.traverse((o) => {
       const m = o as THREE.Mesh;
       if (m.isMesh) m.geometry.dispose();

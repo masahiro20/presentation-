@@ -3,6 +3,7 @@
  * UV はメートル単位（テクスチャ側で repeat = 1/tile）。
  */
 import * as THREE from 'three';
+import { focusOn } from '../core/focusSwitches';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 type V3 = THREE.Vector3;
@@ -462,6 +463,8 @@ export class MeshBuilder {
   roundedBox(key: string, base: V3, dir: V3, len: number, height: number, depth: number, radius: number, segments = 3) {
     const r = Math.min(radius, len / 2 - 0.001, height / 2 - 0.001, depth / 2 - 0.001);
     if (r <= 0.002) return this.box(key, base, dir, len, height, depth);
+    const fast = !this.clip && focusOn('reuseParts');
+    if (fast) return this.roundedBoxFast(key, base, dir, len, height, depth, r, segments);
     const geo = new RoundedBoxGeometry(len, height, depth, segments, r);
     const u = dir.clone().setY(0).normalize();
     const up = new THREE.Vector3(0, 1, 0);
@@ -500,6 +503,66 @@ export class MeshBuilder {
       }
     }
     g.dispose();
+  }
+
+  /**
+   * roundedBox の速い道（reuseParts）。同じ寸法の角丸の箱は、原点に作った形を使い回し、置く所だけを計算する。
+   * 答えは元の道と 1 桁も違わないようにする（途中を 32 ビットに丸める所も同じ。tests/reuseParts.test.ts）
+   */
+  private roundedBoxFast(key: string, base: V3, dir: V3, len: number, height: number, depth: number, r: number, segments: number) {
+    const { pos, nor } = roundedShape(len, height, depth, segments, r);
+    const u = dir.clone().setY(0).normalize();
+    const n = new THREE.Vector3().crossVectors(u, new THREE.Vector3(0, 1, 0)).normalize();
+    const at = base.clone().addScaledVector(new THREE.Vector3(0, 1, 0), height / 2);
+    const m = new THREE.Matrix4().makeBasis(u, new THREE.Vector3(0, 1, 0), n).setPosition(at);
+    const e = m.elements;
+    const ne = new THREE.Matrix3().getNormalMatrix(m).elements;
+    const f = Math.fround;
+    const size = [len, height, depth];
+    const ax = [u.x, u.y, u.z, 0, 1, 0, n.x, n.y, n.z];
+    const bk = this.bucket(key);
+    const P = new Float64Array(9);
+    const N = new Float64Array(9);
+    for (let i = 0; i < pos.length; i += 9) {
+      let sx = 0;
+      let sy = 0;
+      let sz = 0;
+      for (let k = 0; k < 9; k += 3) {
+        const x = pos[i + k];
+        const y = pos[i + k + 1];
+        const z = pos[i + k + 2];
+        // applyMatrix4（最後の行が 0,0,0,1 なので割り算は 1 倍）
+        P[k] = f(e[0] * x + e[4] * y + e[8] * z + e[12]);
+        P[k + 1] = f(e[1] * x + e[5] * y + e[9] * z + e[13]);
+        P[k + 2] = f(e[2] * x + e[6] * y + e[10] * z + e[14]);
+        const a = nor[i + k];
+        const b = nor[i + k + 1];
+        const c = nor[i + k + 2];
+        const nx = ne[0] * a + ne[3] * b + ne[6] * c;
+        const ny = ne[1] * a + ne[4] * b + ne[7] * c;
+        const nz = ne[2] * a + ne[5] * b + ne[8] * c;
+        const q = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1);
+        sx += N[k] = f(nx * q);
+        sy += N[k + 1] = f(ny * q);
+        sz += N[k + 2] = f(nz * q);
+      }
+      const d0 = Math.abs(sx * ax[0] + sy * ax[1] + sz * ax[2]);
+      const d1 = Math.abs(sx * ax[3] + sy * ax[4] + sz * ax[5]);
+      const d2 = Math.abs(sx * ax[6] + sy * ax[7] + sz * ax[8]);
+      const face = d0 >= d1 && d0 >= d2 ? 0 : d1 >= d2 ? 1 : 2;
+      const p0 = face === 0 ? 1 : 0;
+      const p1 = face === 2 ? 1 : 2;
+      const ua = 3 * (size[p0] >= size[p1] ? p0 : p1);
+      const va = 3 * (size[p0] >= size[p1] ? p1 : p0);
+      for (let k = 0; k < 9; k += 3) {
+        const x = P[k];
+        const y = P[k + 1];
+        const z = P[k + 2];
+        bk.pos.push(x, y, z);
+        bk.uv.push(x * ax[ua] + y * ax[ua + 1] + z * ax[ua + 2], x * ax[va] + y * ax[va + 1] + z * ax[va + 2]);
+        bk.nor.push(N[k], N[k + 1], N[k + 2]);
+      }
+    }
   }
 
   /**
@@ -776,6 +839,25 @@ export class MeshBuilder {
  * 木目の向きを持つ素材（家具・造作の木、カウンター、収納の面材、踏板、窓の額縁・腰壁の笠木）。これらは面ごとに「長い辺の向き = u」で UV を作る
  * （戸・板張りの壁は、木目を縦に流す素材（MatSpec.grainV）を使うので含めない）
  */
+interface Shape {
+  pos: Float32Array;
+  nor: Float32Array;
+}
+/** 原点に作った角丸の箱（寸法 → 形）。家 1 軒で 200 種ほど。増え続けないよう、上限で古い物から捨てる */
+const roundedShapes = new Map<string, Shape>();
+const MAX_SHAPES = 600;
+function roundedShape(len: number, height: number, depth: number, segments: number, r: number): Shape {
+  const k = `${len},${height},${depth},${segments},${r}`;
+  const got = roundedShapes.get(k);
+  if (got) return got;
+  const geo = new RoundedBoxGeometry(len, height, depth, segments, r);
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  const s = { pos: g.getAttribute('position').array as Float32Array, nor: g.getAttribute('normal').array as Float32Array };
+  if (roundedShapes.size >= MAX_SHAPES) roundedShapes.delete(roundedShapes.keys().next().value!);
+  roundedShapes.set(k, s);
+  return s;
+}
+
 const GRAIN_KEY = /^(f\.wood|f\.cabinet|f\.counter|int\.woodTrim|int\.stairs(?!Mass))/;
 
 function autoAxes(n: V3): [V3, V3] {

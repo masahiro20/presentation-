@@ -161,7 +161,8 @@ function texMB(w) {
   let photo = 0;
   let photoN = 0;
   let targets = 0;
-  const size = (t, mip) => { const i = t?.image; const n = (i?.width ?? 0) * (i?.height ?? 0) * (t?.type === w.__THREE.HalfFloatType ? 8 : t?.type === w.__THREE.FloatType ? 16 : 4); return mip && t.generateMipmaps ? n * 1.333 : n; };
+  // 縮めたまま GPU に置く画像（KTX2）は、実際の中身の大きさで数える
+  const size = (t, mip) => { if (t?.isCompressedTexture) return t.mipmaps.reduce((n, x) => n + x.data.byteLength, 0); const i = t?.image; const n = (i?.width ?? 0) * (i?.height ?? 0) * (t?.type === w.__THREE.HalfFloatType ? 8 : t?.type === w.__THREE.FloatType ? 16 : 4); return mip && t.generateMipmaps ? n * 1.333 : n; };
   const add = (t) => { if (!t?.isTexture || seen.has(t.source ?? t)) return; seen.add(t.source ?? t); photo += size(t, true); photoN++; };
   v.scene.traverse((o) => { for (const m of [].concat(o.material ?? [])) for (const k in m) if (m[k]?.isTexture) add(m[k]); });
   const rt = new Set();
@@ -271,7 +272,7 @@ const nice = (v, u) => (v == null ? '測れません' : `${v} ${u}`);
 function show() {
   const m = (a, f) => r1(median(a.map(f)));
   const sec = (v) => (v == null ? null : Math.round(v / 10) / 100);
-  const rows = [];
+  const rows = [['測った版', R.focus ? '軽くした版' : '今のツール', '']];
   if (R.start.length) rows.push(['最初に操作できるまで', nice(sec(R.start[0].ms), '秒'), R.start.length > 1 ? `1回目。端末に前の分が残っている2回目からは ${sec(m(R.start.slice(1), (x) => x.ms))} 秒` : '']);
   if (R.import.length) rows.push(['図面を入れて立体が出るまで', nice(sec(m(R.import, (x) => x.total)), '秒'), `読み取り ${sec(m(R.import, (x) => x.readParts.load + x.readParts.analyze))}・点検と直し ${sec(m(R.import, (x) => x.readParts.repair))}・立体化 ${sec(m(R.import, (x) => x.build))}・最初の絵 ${sec(m(R.import, (x) => x.firstPicture))}（うち、描くためのプログラム ${sec(m(R.import, (x) => x.parts.shaders ?? 0))}・画像を送る ${sec(m(R.import, (x) => x.parts.sendImages ?? 0))}）`]);
   if (R.swap.floor.length) rows.push(['床の素材を替えて出るまで', nice(sec(m(R.swap.floor, (x) => x.shown)), '秒'), '']);
@@ -289,8 +290,11 @@ function show() {
   $('copy').hidden = false;
 }
 
-async function run() {
-  $('go').disabled = true;
+async function run(focus) {
+  FOCUS = focus;
+  R.version = focus ? `軽くした版（${focus}）` : '今のツール';
+  R.focus = focus;
+  $('go').disabled = $('light').disabled = true;
   done = 0;
   for (const k of ['start', 'import', 'walk']) R[k] = [];
   R.swap = { floor: [], exterior: [], style: [] };
@@ -345,9 +349,10 @@ async function run() {
   drop();
   show();
   globalThis.__benchDone = true;
-  $('go').disabled = false;
+  $('go').disabled = $('light').disabled = false;
 }
-$('go').addEventListener('click', run);
+$('go').addEventListener('click', () => run(q.get('focus') ?? ''));
+$('light').addEventListener('click', () => run('all'));
 $('copy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText($('json').value); } catch { $('json').select(); document.execCommand('copy'); }
   $('copy').textContent = 'コピーしました';

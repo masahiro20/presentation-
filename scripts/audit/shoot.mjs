@@ -9,6 +9,8 @@ import { readFileSync, readdirSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 
 const [inDir, outDir, base = 'http://localhost:8765/'] = process.argv.slice(2);
+// 環境変数 FOCUS=all（または fastRead,focusMode など）で、軽くする切り替えを入れて点検する（src/core/focusSwitches.ts）
+const focus = process.env.FOCUS ? `?focus=${process.env.FOCUS}` : '';
 if (!inDir || !outDir) throw new Error('usage: shoot.mjs <pdfDir> <outDir> [baseUrl]');
 mkdirSync(outDir, { recursive: true });
 const only = process.env.ONLY ? new Set(process.env.ONLY.split(',')) : null;
@@ -39,7 +41,7 @@ for (const f of files) {
       model = JSON.parse(readFileSync(path.join(inDir, f), 'utf8'));
       await page.close();
     } else {
-    await page.goto(base + '#import');
+    await page.goto(base + focus + '#import');
     await page.waitForTimeout(1500);
     await page.evaluate(
       ([b64, name]) => {
@@ -70,7 +72,7 @@ for (const f of files) {
     const rp = await browser.newPage({ viewport: { width: 960, height: 600 } });
     rp.on('pageerror', (e) => errors.push(`render pageerror: ${e.message}`));
     await rp.route('**/__audit/model.json', (route) => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ model }) }));
-    await rp.goto(base + 'render.html?src=' + encodeURIComponent(base + '__audit/model.json'));
+    await rp.goto(base + 'render.html?src=' + encodeURIComponent(base + '__audit/model.json') + focus.replace('?', '&'));
     await rp.waitForFunction(() => window.__ready === true || window.__failed === true, null, { timeout: 180000 });
     if (await rp.evaluate(() => window.__failed === true)) errors.push('render.html が失敗しました');
     // 光線による外皮の点検（外壁の抜け・屋根の穴）

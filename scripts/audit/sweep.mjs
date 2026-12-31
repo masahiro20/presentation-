@@ -10,6 +10,8 @@
 import { chromium } from 'playwright-core';
 import { mkdirSync, readFileSync, writeFileSync, globSync } from 'node:fs';
 const [pdf, out, base = 'http://localhost:8765/'] = process.argv.slice(2);
+// 環境変数 FOCUS=all（または fastRead,focusMode など）で、軽くする切り替えを入れて点検する（src/core/focusSwitches.ts）
+const focus = process.env.FOCUS ? `?focus=${process.env.FOCUS}` : '';
 if (!pdf || !out) {
   console.error('usage: node scripts/audit/sweep.mjs <pdf> <outDir> [base]');
   process.exit(1);
@@ -34,7 +36,7 @@ page.on('console', (m) => {
 page.on('dialog', (d) => d.dismiss().catch(() => {}));
 // 新しいタブ（印刷用）は閉じる
 ctx.on('page', (p) => p.waitForLoadState('domcontentloaded').then(() => p.close()).catch(() => {}));
-await page.goto(base + '#import');
+await page.goto(base + focus + '#import');
 await page.waitForTimeout(2500);
 await page.locator('input[accept*="pdf"]').first().setInputFiles({ name: 'sweep.pdf', mimeType: 'application/pdf', buffer: readFileSync(pdf) });
 await page.getByRole('button', { name: /3D パースを作成する/ }).waitFor({ timeout: 180000 });

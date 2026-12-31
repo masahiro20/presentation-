@@ -23,7 +23,7 @@ import { currentShots } from './designStep';
 import { captureDraft, hasFinished } from '../draftCapture';
 import { renderElevation, type ElevationDir } from '../../drawings/elevation';
 import { buildSheets } from './elevationStep';
-import { estimateSummary, showsEstimate } from '../estimateDoor';
+import { estimateSummary, showsEstimate, showsVideo } from '../estimateDoor';
 import { floorPlanSvg } from '../../drawings/plan';
 import { analyzeRooms } from '../../sun/analysis';
 import { externalController, externalSampleY, setExternalMounted } from '../externalBuilding';
@@ -710,7 +710,7 @@ export function buildDeckAll(opts: { disclosure?: SunDisclosure | null } = {}): 
   }
   // 「上質を支える納まり」のページは載せない（お客様には仕上げ・パースで伝わる）
   // 動画
-  if (state.videos.length) {
+  if (state.videos.length && showsVideo()) {
     add('video', '動画', slide('full', h('video', { src: state.videos[0].url, controls: true, muted: true, loop: true, poster: hero?.url }), h('div', { class: 'capbox' }, h('div', { class: 'latin' }, 'Movie'), h('h3', { class: 'serif' }, state.videos[0].title))));
   }
   // 締め（社内の提案書と同じ: 言葉・事務所・担当・連絡先）
@@ -883,7 +883,7 @@ export const presentStep: Step = {
             const pl = plannedLine(deckDisclosure(state.sun.disclosure, collectDisclosure(activeSunContext())));
             return pl ? h('li', null, `${pl}（資料の日照のページに注記）`) : null;
           })(),
-          h('li', null, `動画 ${state.videos.length} 本`),
+          showsVideo() && h('li', null, `動画 ${state.videos.length} 本`),
         ),
         h('p', { class: 'hint' }, '外部で仕上げて取り込んだ写真がある場合は優先して使われます。印刷は A4 横に最適化されています。')
       );
@@ -1021,7 +1021,7 @@ export const presentStep: Step = {
           ] as const
         ).map(([k, label]) => h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), h('input', { type: 'text', value: state[k] ?? '', onchange: (e: Event) => { state[k] = (e.target as HTMLInputElement).value; render(); } }))),
         // 敷地所在地は住所を入れる欄。日照で座標から決めた地点（緯度／経度 付近）や既定の（仮）は資料・見積に出さず、空欄にして住所を書いてもらう
-        h('label', { class: 'field' }, h('span', { class: 'field-label' }, '敷地所在地（住所。建築概要・見積に記載）'), h('input', { type: 'text', value: documentAddress(state.site.address) ?? '', placeholder: '例: 岐阜県可児市坂戸1234-5', onchange: (e: Event) => { state.site = { ...state.site, address: siteAddressFromInput(state.site, (e.target as HTMLInputElement).value) }; render(); } })),
+        h('label', { class: 'field' }, h('span', { class: 'field-label' }, `敷地所在地（住所。建築概要${showsEstimate() ? '・見積' : ''}に記載）`), h('input', { type: 'text', value: documentAddress(state.site.address) ?? '', placeholder: '例: 岐阜県可児市坂戸1234-5', onchange: (e: Event) => { state.site = { ...state.site, address: siteAddressFromInput(state.site, (e.target as HTMLInputElement).value) }; render(); } })),
         h('p', { class: 'hint', style: 'margin:-4px 0 6px' }, '住所（番地まで）を入れてください。日照で座標から建設地を決めたときは空欄になります（座標は資料に出しません）。'),
       ),
       pagesBox,

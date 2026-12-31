@@ -1,52 +1,24 @@
 /** ブラウザ用の pdf.js 読み込み */
-import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
-import workerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
-import { parseFloorPlanPdf, parseFloorPlanPdfs, readElevationPdf, readElevationSheet, type ParseOptions } from './index';
+import type { BuildingModel } from '../core/types';
+import { focusOn } from '../core/focusSwitches';
+import { readElevationPdf, readElevationSheet } from './index';
 import { extractPageVectors } from './pdfExtract';
+import { assetBase, FallbackBinaryDataFactory, pdfjs, readPlanHere, type PlanInput, type ReadOptions } from './readHere';
+import { readInWorker } from './readInWorker';
 
-pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
-
-export function assetBase() {
-  return new URL('./', window.location.href).toString();
-}
-
-/**
- * CMap・標準フォントの読み込み。通常はバイナリを取得し、取得できない公開先では
- * base64 テキスト版（/pdfjs/b64/…/*.txt）を使う。
- */
-class FallbackBinaryDataFactory {
-  constructor(private readonly opts: { cMapUrl?: string; standardFontDataUrl?: string; wasmUrl?: string }) {}
-  async fetch({ kind, filename }: { kind: string; filename: string }): Promise<Uint8Array> {
-    const base = kind === 'cMapUrl' ? this.opts.cMapUrl : kind === 'standardFontDataUrl' ? this.opts.standardFontDataUrl : kind === 'wasmUrl' ? this.opts.wasmUrl : null;
-    if (!base) throw new Error(`${kind} is not available`);
-    try {
-      const r = await fetch(base + filename);
-      if (r.ok) return new Uint8Array(await r.arrayBuffer());
-    } catch {
-      // 次の方法で取得
-    }
-    const dir = kind === 'cMapUrl' ? 'cmaps' : kind === 'wasmUrl' ? 'wasm' : 'standard_fonts';
-    const r = await fetch(`${assetBase()}pdfjs/b64/${dir}/${filename}.txt`);
-    if (!r.ok) throw new Error(`Unable to load ${filename}`);
-    const bin = atob((await r.text()).trim());
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out;
-  }
-}
+export { assetBase };
 
 /** data は 1 つの PDF、または階ごとに分かれた何枚かの PDF（1 つにまとめたのと同じに読む） */
-export async function parsePdfInBrowser(data: Uint8Array | { name: string; data: Uint8Array }[], opts: Omit<ParseOptions, 'cMapUrl' | 'standardFontDataUrl' | 'wasmUrl' | 'BinaryDataFactory'> = {}) {
-  const base = assetBase();
-  const o: ParseOptions = {
-    ...opts,
-    cMapUrl: `${base}pdfjs/cmaps/`,
-    standardFontDataUrl: `${base}pdfjs/standard_fonts/`,
-    wasmUrl: `${base}pdfjs/wasm/`,
-    ocrUrl: `${base}ocr/`,
-    BinaryDataFactory: FallbackBinaryDataFactory,
-  };
-  return Array.isArray(data) ? parseFloorPlanPdfs(data, pdfjs as any, o) : parseFloorPlanPdf(data, pdfjs as any, o);
+export async function parsePdfInBrowser(data: PlanInput, opts: ReadOptions = {}): Promise<BuildingModel> {
+  if (focusOn('readInWorker') && typeof Worker !== 'undefined') {
+    // 裏の働き手で読む。使えない環境・途中で止まったときは、これまでと同じ読み方で読み直す（読めない PDF の知らせも、これまでと同じものが出る）
+    const model = await readInWorker(data, opts).catch((e) => {
+      console.warn('裏での読み取りをやめて、画面の側で読み直します', e);
+      return null;
+    });
+    if (model) return model;
+  }
+  return readPlanHere(data, opts);
 }
 
 /** 立面図だけの PDF（別ファイル）から高さ・屋根勾配を読む。立面図のページが無ければ null */

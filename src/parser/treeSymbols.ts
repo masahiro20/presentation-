@@ -10,6 +10,7 @@
  * globalThis.__NO_TREE_SYMBOLS = true で以前の動き（点の輪だけ・車や方位記号も木と読む）。
  */
 import type { Vec2 } from '../core/types';
+import { focusOn } from '../core/focusSwitches';
 import type { Seg } from './walls';
 import { leaderTips, type MarkText } from './shelfMarks';
 
@@ -61,6 +62,40 @@ function circleCenter(pts: Vec2[]): Vec2 | null {
   return { x: mx + (su * svv - sv * suv) / det, y: my + (sv * suu - su * suv) / det };
 }
 
+/** 半径ごとの本数の升 (mm) */
+const BIN = 20;
+/**
+ * いちばん線の多い半径の幅（下の「幅 14%」）が、どの範囲にありうるか。幅に入る本数を升ごとに多め・少なめに見積もり、
+ * いちばん多くなりうる升だけを残す。16 本に届かないなら null。境目の丸めの分は 0.01mm の余裕でのみ込む
+ */
+function bandRange(bins: Uint32Array): [number, number] | null {
+  const end = (at: number) => Math.min(bins.length, Math.max(0, Math.floor(at / BIN)));
+  const upper: number[] = [];
+  let sure = 0;
+  let hi = 0;
+  let sum = 0;
+  for (let b = 0; b < bins.length; b++) {
+    const to = end((b + 1) * BIN * 1.15 + 10.01) + 1;
+    while (hi < to && hi < bins.length) sum += bins[hi++];
+    upper.push(bins[b] ? sum : 0);
+    if (bins[b]) {
+      let least = sum;
+      for (let e = Math.max(b + 1, end(b * BIN * 1.15 + 9.99)); e < hi; e++) least -= bins[e];
+      if (least > sure) sure = least;
+    }
+    sum -= bins[b];
+  }
+  const need = Math.max(16, sure);
+  let from = -1;
+  let last = -1;
+  upper.forEach((n, b) => {
+    if (n < need) return;
+    if (from < 0) from = b;
+    last = b;
+  });
+  return from < 0 ? null : [from * BIN - 0.01, (last + 1) * BIN * 1.15 + 10.02];
+}
+
 /** 中心を向く短い線が円周に並ぶ輪 */
 export function tickRings(segs: { a: Vec2; b: Vec2 }[]): TreeMark[] {
   const CELL = 100;
@@ -100,28 +135,100 @@ export function tickRings(segs: { a: Vec2; b: Vec2 }[]): TreeMark[] {
   const cands = [...votes.values()].filter((v) => v.n >= 10).sort((p, q) => q.n - p.n).slice(0, 3000);
   const out: TreeMark[] = [];
   const cos = Math.cos((14 * Math.PI) / 180);
+  const fast = focusOn('fastRead');
+  const bins = new Uint32Array(Math.ceil(MAX_R / BIN) + 2);
+  const R2_MAX = MAX_R * MAX_R * (1 + 1e-9);
+  // 候補のまわりの線（中点と向き）を数の並びに写したもの・その中で残った線の番号
+  const xyuv = new Float64Array(fast ? ticks.length * 4 : 0);
+  const picked = new Int32Array(fast ? ticks.length : 0);
+  const radius = new Float64Array(fast ? ticks.length : 0);
+  let listed = 0;
+  const R2_MIN = MIN_R * 0.8 * MIN_R * 0.8 * (1 - 1e-9);
+  /** 中心を向く線のうち、いちばん線の多い半径になりうる線を picked に拾って本数を返す。輪になりえないときは -1 */
+  const nearLines = (c: Vec2, loose: number): number => {
+    bins.fill(0);
+    const { x: cx, y: cy } = c;
+    const l2 = loose * loose * (1 - 1e-9);
+    let n = 0;
+    for (let i = 0, k = 0; i < listed; i++, k += 4) {
+      const dx = xyuv[k] - cx;
+      const dy = xyuv[k + 1] - cy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 > R2_MAX || d2 < R2_MIN) continue;
+      const dot = dx * xyuv[k + 2] + dy * xyuv[k + 3];
+      if (dot * dot < l2 * d2) continue;
+      const d = Math.sqrt(d2);
+      radius[n] = d;
+      picked[n++] = i;
+      bins[(d / BIN) | 0]++;
+    }
+    const range = bandRange(bins);
+    if (!range) return -1;
+    let m = 0;
+    for (let i = 0; i < n; i++) if (radius[i] >= range[0] && radius[i] <= range[1]) picked[m++] = picked[i];
+    return m;
+  };
   for (const cand of cands) {
     let c = { x: cand.x * CELL, y: cand.y * CELL };
     if (out.some((o) => Math.hypot(o.x - c.x, o.y - c.y) < Math.max(200, o.r * 0.6))) continue;
     const list = near(c);
+    listed = list.length;
+    if (fast)
+      for (let i = 0, k = 0; i < listed; i++) {
+        const { m, u } = list[i];
+        xyuv[k++] = m.x;
+        xyuv[k++] = m.y;
+        xyuv[k++] = u.x;
+        xyuv[k++] = u.y;
+      }
     let found: TreeMark | null = null;
     for (let turn = 0; turn < 4; turn++) {
       const loose = turn === 0 ? Math.cos((25 * Math.PI) / 180) : cos;
-      const hit = list
-        .map((t) => ({ t, d: Math.hypot(t.m.x - c.x, t.m.y - c.y) }))
-        .filter((h) => h.d >= MIN_R * 0.8 && h.d <= MAX_R && Math.abs((h.t.m.x - c.x) * h.t.u.x + (h.t.m.y - c.y) * h.t.u.y) / h.d >= loose)
-        .sort((p, q) => p.d - q.d);
+      const hit: { t: (typeof ticks)[number]; d: number }[] = [];
+      if (fast) {
+        // 数を 2 乗のまま比べて、明らかに外れる線を外し、残りのおおよその半径を数える。正確な距離（Math.hypot）は、残った候補だけで測る
+        const n = nearLines(c, loose);
+        // どの半径の幅にも 16 本は入らないと分かった候補はここでやめる（下の「16 本未満」と同じ結論）
+        if (n < 0) {
+          found = null;
+          break;
+        }
+        for (let i = 0; i < n; i++) {
+          const t = list[picked[i]];
+          const d = Math.hypot(t.m.x - c.x, t.m.y - c.y);
+          if (d >= MIN_R * 0.8 && d <= MAX_R && Math.abs((t.m.x - c.x) * t.u.x + (t.m.y - c.y) * t.u.y) / d >= loose) hit.push({ t, d });
+        }
+      } else
+        for (const t of list) {
+          const d = Math.hypot(t.m.x - c.x, t.m.y - c.y);
+          if (d >= MIN_R * 0.8 && d <= MAX_R && Math.abs((t.m.x - c.x) * t.u.x + (t.m.y - c.y) * t.u.y) / d >= loose) hit.push({ t, d });
+        }
       // いちばん線の多い半径（幅 14%）
       let best: typeof hit = [];
-      for (let i = 0, j = 0; i < hit.length; i++) {
-        while (j < hit.length && hit[j].d <= hit[i].d * 1.15 + 10) j++;
-        if (j - i > best.length) best = hit.slice(i, j);
+      if (fast) {
+        // 距離だけを並べて幅を決め、その幅に入る線だけを並べ替える（同じ距離の線は必ず一緒に入るので、下と同じ線が同じ順に並ぶ）
+        const ds = Float64Array.from(hit, (h) => h.d).sort();
+        let at = 0;
+        let most = 0;
+        for (let i = 0, j = 0; i < ds.length; i++) {
+          while (j < ds.length && ds[j] <= ds[i] * 1.15 + 10) j++;
+          if (j - i > most) [at, most] = [i, j - i];
+        }
+        if (most) best = hit.filter((h) => h.d >= ds[at] && h.d <= ds[at + most - 1]).sort((p, q) => p.d - q.d);
+      } else {
+        hit.sort((p, q) => p.d - q.d);
+        for (let i = 0, j = 0; i < hit.length; i++) {
+          while (j < hit.length && hit[j].d <= hit[i].d * 1.15 + 10) j++;
+          if (j - i > best.length) best = hit.slice(i, j);
+        }
       }
       found = null;
       if (best.length < 16) break;
       const c2 = circleCenter(best.map((h) => h.t.m));
       if (!c2) break;
       c = c2;
+      // 中心を寄せている途中の回は、輪かどうかの判定を使わない（最後の回の判定だけが残る）
+      if (fast && turn < 3) continue;
       const ang = around(best.map((h) => Math.atan2(h.t.m.y - c.y, h.t.m.x - c.x)));
       const r = best.reduce((s, h) => s + Math.hypot(h.t.m.x - c.x, h.t.m.y - c.y), 0) / best.length;
       if (turn > 0 && ang.filled >= 0.85 && ang.gap <= Math.PI / 4 && r >= MIN_R && r <= MAX_R) found = { x: c.x, y: c.y, r, n: best.length };

@@ -1,6 +1,7 @@
 /**
  * 部屋領域抽出用のラスタグリッド
  */
+import { focusOn } from '../core/focusSwitches';
 import type { Vec2 } from '../core/types';
 import { removeCollinear, simplifyClosed, polygonArea } from '../core/geometry';
 
@@ -141,8 +142,9 @@ export class Grid {
         size++;
         const x = i % w;
         const y = (i / w) | 0;
-        const nb = [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1];
-        for (const j of nb) {
+        // 左・右・上・下の順（升ごとに並びを作り直さない）
+        for (let d = 0; d < 4; d++) {
+          const j = d === 0 ? (x > 0 ? i - 1 : -1) : d === 1 ? (x < w - 1 ? i + 1 : -1) : d === 2 ? (y > 0 ? i - w : -1) : y < h - 1 ? i + w : -1;
           if (j >= 0 && data[j] === FREE && !labels[j]) {
             labels[j] = next;
             q[tail++] = j;
@@ -157,12 +159,35 @@ export class Grid {
 }
 
 /** マスクを k セル膨張（allowed に含まれるセルのみ） */
+/** 印の付いた升の範囲（[x0, y0, x1, y1]、両端を含む）。1 つも無ければ null */
+function markedBox(mask: Uint8Array, w: number, h: number): [number, number, number, number] | null {
+  let first = 0;
+  while (first < mask.length && !mask[first]) first++;
+  if (first === mask.length) return null;
+  let last = mask.length - 1;
+  while (!mask[last]) last--;
+  const y0 = Math.floor(first / w);
+  const y1 = Math.floor(last / w);
+  let x0 = w;
+  let x1 = -1;
+  for (let y = y0; y <= y1; y++) {
+    const row = y * w;
+    for (let x = 0; x < x0; x++) if (mask[row + x]) x0 = x;
+    for (let x = w - 1; x > x1; x--) if (mask[row + x]) x1 = x;
+  }
+  return [x0, y0, x1, Math.min(h - 1, y1)];
+}
+
 export function dilateMask(mask: Uint8Array, w: number, h: number, k: number, allowed?: (i: number) => boolean): Uint8Array {
   let cur = mask;
+  // 広がるのは印のまわりだけなので、印の範囲の 1 升外までを見れば足りる（部屋 1 つのために図面全体を何度も見ない）
+  const box = focusOn('fastRead') ? markedBox(mask, w, h) : [0, 0, w - 1, h - 1];
+  if (!box) return k > 0 ? mask.slice() : mask;
   for (let it = 0; it < k; it++) {
     const nxt = cur.slice();
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
+    const [x0, y0, x1, y1] = [Math.max(0, box[0] - it - 1), Math.max(0, box[1] - it - 1), Math.min(w - 1, box[2] + it + 1), Math.min(h - 1, box[3] + it + 1)];
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
         const i = y * w + x;
         if (cur[i]) continue;
         if (allowed && !allowed(i)) continue;
@@ -207,8 +232,10 @@ export function traceMask(mask: Uint8Array, grid: Grid, simplifyTol?: number): V
     next.get(k0)!.push(key(x1, y1));
   };
   const at = (x: number, y: number) => x >= 0 && y >= 0 && x < w && y < h && mask[y * w + x] === 1;
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
+  const box = focusOn('fastRead') ? markedBox(mask, w, h) : [0, 0, w - 1, h - 1];
+  if (!box) return [];
+  for (let y = box[1]; y <= box[3]; y++) {
+    for (let x = box[0]; x <= box[2]; x++) {
       if (!at(x, y)) continue;
       if (!at(x, y - 1)) addEdge(x + 1, y, x, y); // 上辺: 右→左
       if (!at(x, y + 1)) addEdge(x, y + 1, x + 1, y + 1); // 下辺: 左→右

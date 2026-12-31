@@ -4,6 +4,8 @@
  *   npx tsx scripts/audit/keepSame.ts <out.json> <図面.pdf> [...]        … 1 件ごとの指紋を書き出す
  *   npx tsx scripts/audit/keepSame.ts --compare <前.json> <後.json>     … 違う所を並べる（違えば終了コード 1）
  *
+ * スイッチを入れて確かめるとき: FOCUS=fastRead（コンマ区切り・all）を付けて実行する（src/core/focusSwitches.ts）。
+ *
  * 基準は印 before-focus-3d の版で書き出す。スイッチをすべて切った版の指紋が、これと 1 件残らず同じなら合格。
  * 指紋だけを書き、図面の中身・名前は書かない（名前は図面のファイル名。お客様の名前の付いたファイルを渡さない）。書き出した物もリポジトリに入れない。
  */
@@ -21,6 +23,9 @@ import type { MeshBuilder } from '../../src/scene/meshBuilder';
 import { computeEstimate, newChoice } from '../../src/estimate/calc';
 import { takeoff } from '../../src/estimate/areas';
 import { DEFAULT_DESIGN, exteriorById } from '../../src/styles/presets';
+
+const focus = (process.env.FOCUS ?? '').split(',').filter(Boolean);
+(globalThis as { __FOCUS?: Record<string, boolean> }).__FOCUS = Object.fromEntries((focus[0] === 'all' ? ['fastRead', 'readInWorker', 'lightPhotos', 'reuseParts', 'focusMode'] : focus).map((k) => [k, true]));
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 16);
 /** 測った時間だけは、同じ図面でも毎回変わるので比べない */

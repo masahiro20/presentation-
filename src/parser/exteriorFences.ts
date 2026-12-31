@@ -8,6 +8,7 @@
  * globalThis.__NO_EXT_FENCES = true で読まない（元の動き: 図面の独立した塀は立たない）。
  */
 import type { ExteriorFence, Floor, PlanSide, Vec2 } from '../core/types';
+import { focusOn } from '../core/focusSwitches';
 import { bboxOf, distPointSegment, pointInPolygon } from '../core/geometry';
 import type { Seg } from './walls';
 
@@ -42,7 +43,9 @@ export function readExteriorFences(floor: Floor, segs: Seg[], shift: Vec2 = { x:
   const wallColor = [...tally].sort((a, b) => b[1] - a[1])[0]?.[0];
   const out: ExteriorFence[] = [];
   const known = (p: Vec2, th: number) => floor.walls.some((w) => distPointSegment(p, w.a, w.b) < th / 2 + w.thickness / 2) || out.some((w) => distPointSegment(p, w.a, w.b) < th);
+  const fast = focusOn('fastRead');
   const pairs = (list: typeof moved, dMin: number, dMax: number, lMin: number, lMax: number, use: (a: Vec2, b: Vec2, d: number) => void) => {
+    const lens = fast ? Float64Array.from(list, (s) => Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y)) : null;
     for (let i = 0; i < list.length; i++) {
       const s = list[i];
       const L = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
@@ -50,7 +53,7 @@ export function readExteriorFences(floor: Floor, segs: Seg[], shift: Vec2 = { x:
       const u = { x: (s.b.x - s.a.x) / L, y: (s.b.y - s.a.y) / L };
       for (let j = i + 1; j < list.length; j++) {
         const t = list[j];
-        const M = Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y);
+        const M = lens ? lens[j] : Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y);
         if (Math.abs(M - L) > 12) continue;
         // 向きをそろえて、端どうしが真横に並ぶか
         const same = (t.b.x - t.a.x) * u.x + (t.b.y - t.a.y) * u.y > 0;
@@ -74,7 +77,7 @@ export function readExteriorFences(floor: Floor, segs: Seg[], shift: Vec2 = { x:
   // 塗りの無い四角: 短い辺が両端にある（4 辺そろう）ものだけ
   const strokes = moved.filter((s) => !s.fill);
   pairs(strokes, 80, 200, 600, 1250, (a, b, d) => {
-    const cap = (p: Vec2) => strokes.some((s) => Math.abs(Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) - d) <= 25 && Math.hypot((s.a.x + s.b.x) / 2 - p.x, (s.a.y + s.b.y) / 2 - p.y) <= 15);
+    const cap = (p: Vec2) => strokes.some((s) => (!fast || (Math.abs((s.a.x + s.b.x) / 2 - p.x) <= 15 && Math.abs((s.a.y + s.b.y) / 2 - p.y) <= 15)) && Math.abs(Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) - d) <= 25 && Math.hypot((s.a.x + s.b.x) / 2 - p.x, (s.a.y + s.b.y) / 2 - p.y) <= 15);
     if (!cap(a) || !cap(b)) return;
     // ほかの線にくっついていない（家具・車・設備の一部ではない）
     const lone = !strokes.some((s) => {

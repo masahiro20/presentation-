@@ -3216,7 +3216,10 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
    */
   const traceLabel = (l: number, extra?: Uint8Array | null, blocked?: Uint8Array | null): { poly: Vec2[]; area: number; mask: Uint8Array } | null => {
     const mask = new Uint8Array(grid.w * grid.h);
-    for (let i = 0; i < mask.length; i++) if (labels[i] === l || (extra && extra[i])) mask[i] = 1;
+    // この部屋の升がある所だけを見る
+    const first = extra ? 0 : labels.indexOf(l);
+    const last = extra ? mask.length - 1 : labels.lastIndexOf(l);
+    if (first >= 0) for (let i = first; i <= last; i++) if (labels[i] === l || (extra && extra[i])) mask[i] = 1;
     const dil = dilateMask(mask, grid.w, grid.h, k, (i) => grid.data[i] === WALL && !(blocked && blocked[i]));
     const loops = traceMask(dil, grid);
     if (!loops.length) return null;

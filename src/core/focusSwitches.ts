@@ -1,0 +1,39 @@
+/**
+ * 「3D の絞り込みと質の向上」（docs/specs/focus-3d）の入・切。1 つの変更に 1 つのスイッチ。既定はすべて切で、切なら着手前（印 before-focus-3d）と同じ動き。
+ *
+ * 試すとき: URL に ?focus=all（全部入れる）・?focus=fastRead,focusMode（選んで入れる）・?focus=off（全部切る）。
+ * 点検の道具からは globalThis.__FOCUS = { fastRead: true, … }。裏の働き手（Web Worker）へは focusState() を渡す。
+ */
+export type FocusSwitch =
+  /** 平面の読み取り: 関係しない線を、距離を測る前に外す（結果は同じ） */
+  | 'fastRead'
+  /** 平面の読み取りを裏の働き手で動かし、画面を止めない */
+  | 'readInWorker'
+  /** 素材の写真を軽い形式で読む */
+  | 'lightPhotos'
+  /** 家を作り直すとき、変わっていない部品を使い回す */
+  | 'reuseParts'
+  /** 見積・動画を画面から外す */
+  | 'focusMode';
+
+const ALL: readonly FocusSwitch[] = ['fastRead', 'readInWorker', 'lightPhotos', 'reuseParts', 'focusMode'];
+const DEFAULT_ON: ReadonlySet<FocusSwitch> = new Set();
+
+type State = Partial<Record<FocusSwitch, boolean>>;
+const store = globalThis as { __FOCUS?: State; location?: { search?: string } };
+
+function fromUrl(): State | undefined {
+  const v = new URLSearchParams(store.location?.search ?? '').get('focus');
+  if (v == null) return undefined;
+  const on = new Set(v.split(','));
+  return Object.fromEntries(ALL.map((k) => [k, v === 'all' || on.has(k)]));
+}
+store.__FOCUS ??= fromUrl();
+
+export function focusOn(name: FocusSwitch): boolean {
+  return store.__FOCUS?.[name] ?? DEFAULT_ON.has(name);
+}
+/** いまの入・切を全部（裏の働き手へ渡す・記録する） */
+export function focusState(): Record<FocusSwitch, boolean> {
+  return Object.fromEntries(ALL.map((k) => [k, focusOn(k)])) as Record<FocusSwitch, boolean>;
+}

@@ -9,6 +9,7 @@
  */
 import { evenDots, isCompass, isSmoothShape, isSolidRing, readTreeMarks, surrounds } from './treeSymbols';
 import { OUTDOOR_TYPES, type FurnitureItem, type FurnitureKind, type Room, type RoomType, type Vec2, type Wall } from '../core/types';
+import { focusOn } from '../core/focusSwitches';
 import { distPointSegment, pointInPolygon } from '../core/geometry';
 import { noteKind } from '../core/planNotes';
 import type { Seg } from './walls';
@@ -688,7 +689,8 @@ export function dashedOutlines(segs: Seg[], gap = 70, maxLen = 120): DashOutline
   /** 端点ごとに、つながった相手があるか（a: bit0, b: bit1） */
   const linkedEnd = new Uint8Array(n);
   const MAXA = (40 * Math.PI) / 180;
-  frags.forEach((s, i) => {
+  if (focusOn('fastRead')) linkNear();
+  else frags.forEach((s, i) => {
     [s.a, s.b].forEach((q, ei) => {
       const cx = Math.floor(q.x / cell);
       const cy = Math.floor(q.y / cell);
@@ -715,6 +717,61 @@ export function dashedOutlines(segs: Seg[], gap = 70, maxLen = 120): DashOutline
         }
     });
   });
+  /**
+   * 上と同じつなぎ方を、速く。点の多い図面ではここが数千万回になるので、座標を数の並びに写し、向きの合わない線・両端とも届かない線を、
+   * 正確な距離（Math.hypot）を測る前に外す（距離は縦・横の差より短くならない）。見る順番と数え方は上と同じ
+   */
+  function linkNear() {
+    const G2 = gap * gap;
+    const xy = new Float64Array(n * 4);
+    frags.forEach((s, i) => xy.set([s.a.x, s.a.y, s.b.x, s.b.y], i * 4));
+    for (let i = 0; i < n; i++)
+      for (let ei = 0; ei < 2; ei++) {
+        const qx = xy[i * 4 + ei * 2];
+        const qy = xy[i * 4 + ei * 2 + 1];
+        const cx = Math.floor(qx / cell);
+        const cy = Math.floor(qy / cell);
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dx = -1; dx <= 1; dx++) {
+            const list = hash.get(`${cx + dx},${cy + dy}`);
+            if (!list) continue;
+            for (let m = 0; m < list.length; m++) {
+              const j = list[m];
+              if (j === i) continue;
+              const k = j * 4;
+              const ax = Math.abs(xy[k] - qx);
+              const ay = Math.abs(xy[k + 1] - qy);
+              const bx = Math.abs(xy[k + 2] - qx);
+              const by = Math.abs(xy[k + 3] - qy);
+              if ((ax > gap || ay > gap) && (bx > gap || by > gap)) continue;
+              // 向きの差（180° で同じ向き）。割り算の余りは重いので引き算で
+              let da = Math.abs(ang[i] - ang[j]);
+              while (da >= Math.PI) da -= Math.PI;
+              if (da > Math.PI / 2) da = Math.PI - da;
+              if (da > MAXA) continue;
+              // 2 乗のままで大小がはっきり決まる組はそのまま、境目に近い組だけ正確な距離で決める
+              const a2 = ax * ax + ay * ay;
+              const b2 = bx * bx + by * by;
+              const m2 = Math.min(a2, b2);
+              const clear = Math.abs(a2 - b2) > 1e-6 * Math.max(a2, b2) && Math.abs(m2 - G2) > 1e-6 * G2 && Math.abs(m2 - 36) > 1e-6;
+              const ea = clear ? a2 : Math.hypot(ax, ay);
+              const eb = clear ? b2 : Math.hypot(bx, by);
+              const d = Math.min(ea, eb);
+              if (d > (clear ? G2 : gap)) continue;
+              linkedEnd[i] |= ei === 0 ? 1 : 2;
+              linkedEnd[j] |= ea <= eb ? 1 : 2;
+              if (j < i) continue;
+              unite(i, j);
+              linkAll[i]++;
+              linkAll[j]++;
+              if (d > (clear ? 36 : 6)) {
+                linkGap[i]++;
+                linkGap[j]++;
+              }
+            }
+          }
+      }
+  }
   interface Chain {
     ids: number[];
     minX: number;

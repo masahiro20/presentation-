@@ -42,6 +42,8 @@ import { SASH_QUICK_WIDTHS, isStandardSashWidth, nearestSashWidth, sashWidthLabe
 import { siteSize, syncSiteFromPolygon } from '../parser/site';
 import { stairDrawing, tiltTransform } from '../core/stairs';
 import { SOFA_SHAPES, LEG_SIDES, WASH_STYLES } from '../scene/furniture';
+import { raiseOf } from '../core/roofHeight';
+import { isEmptyPatch, mergeBoxes, resetPatch, splitMass, type RoofCut } from '../core/roofBoxes';
 import { roofMasses, patchLoop, pickedRoofMass, type RoofMass, type RoofPick } from '../scene/roof';
 import { rectsOutline } from '../core/rects';
 import { interiorPoint, polygonArea } from '../core/geometry';
@@ -788,10 +790,22 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     // 手で直した塊は、立面図を読み直しても上書きしない（「立面図から」の印を外す）
     delete p.source;
     // 手で描いた範囲（足した屋根・屋根なし）は項目が空でも残す
-    if (!patchLoop(p) && !p.kind && !p.high && !p.ridge && p.pitch == null && p.eaves == null && !p.eavesBy && p.parapet == null) model.roofPatches = list.filter((x) => x !== p);
+    if (isEmptyPatch(p)) model.roofPatches = list.filter((x) => x !== p);
     dropEmptyRoofPatches();
     roofCache = null;
     if (msg) toast(msg, 'ok', 2500);
+    markChanged();
+    draw();
+  };
+  /** 屋根を分ける線を選んでいる間の線（選んだ塊が変わったら消える） */
+  let roofCut: (RoofCut & { of: string }) | null = null;
+  const cutKey = (ms: RoofMass) => `${ms.level}:${ms.patch?.box ? ms.patch.id : ''}:${Math.round(ms.center.x)},${Math.round(ms.center.y)}`;
+  const cutOf = (ms: RoofMass) => (roofCut?.of === cutKey(ms) ? roofCut : null);
+  const afterBoxes = (msg: string) => {
+    dropEmptyRoofPatches();
+    roofCut = null;
+    roofCache = null;
+    toast(msg, 'ok', 4000);
     markChanged();
     draw();
   };
@@ -876,12 +890,18 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       g.dataset.level = String(ms.level);
       g.dataset.cx = String(ms.center.x);
       g.dataset.cy = String(ms.center.y);
-      if (ms.manual && ms.patch) g.dataset.patch = ms.patch.id;
+      if ((ms.manual || ms.box) && ms.patch) g.dataset.patch = ms.patch.id;
       const col = ms.omit ? '#c0392b' : ms.manual ? '#d9822b' : ms.isTop ? '#4f74a0' : '#7d93a8';
       el('path', { d, 'fill-rule': 'evenodd', fill: ms.omit ? '#c0392b' : ms.manual ? '#f0b27a' : ms.isTop ? '#9db6d1' : '#c3d0dc', 'fill-opacity': ms.omit ? 0.08 : on ? 0.5 : 0.3, stroke: on ? '#d9822b' : col, 'stroke-width': (on ? 3 : 1.6) * px, 'stroke-dasharray': ms.manual ? `${9 * px} ${5 * px}` : 'none', 'stroke-linejoin': 'round', cursor: 'pointer' }, g);
       if (ms.omit) el('path', { d, 'fill-rule': 'evenodd', fill: 'url(#pe-hatch)', 'pointer-events': 'none' }, g);
+      const cut = on ? cutOf(ms) : null;
+      if (cut) {
+        const b = ms.bbox;
+        const [x1, y1, x2, y2] = cut.axis === 'x' ? [cut.at, b.minY - 400, cut.at, b.maxY + 400] : [b.minX - 400, cut.at, b.maxX + 400, cut.at];
+        el('line', { x1, y1, x2, y2, stroke: '#1f6fd6', 'stroke-width': 4 * px, 'pointer-events': 'none', class: 'pe-roof-cut' }, g);
+      }
       const c = ms.center;
-      const label = ms.omit ? '屋根なし' : `${ms.isTop || ms.manual ? '' : '下屋 '}${ROOF_KIND_LABEL[ms.kind]}${ms.kind !== 'flat' && ms.patch?.pitch != null ? ` ${ms.patch.pitch} 寸` : ''}`;
+      const label = ms.omit ? '屋根なし' : `${ms.isTop || ms.manual ? '' : '下屋 '}${ROOF_KIND_LABEL[ms.kind]}${ms.kind !== 'flat' && ms.patch?.pitch != null ? ` ${ms.patch.pitch} 寸` : ''}${raiseOf(ms.patch) ? ` ＋${raiseOf(ms.patch)}` : ''}`;
       const t = el('text', { x: c.x, y: c.y - 6 * px, 'font-size': fs * 0.78, 'text-anchor': 'middle', fill: on ? '#b4621e' : ms.omit ? '#a93226' : '#2f4a66', 'font-weight': 600, stroke: '#fff', 'stroke-width': fs * 0.18, 'paint-order': 'stroke', 'pointer-events': 'none' }, g);
       t.textContent = label;
       const bw = ms.bbox.maxX - ms.bbox.minX;
@@ -2146,7 +2166,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
     );
     if (!ms) {
       const mine = masses.filter((x) => x.level === f.level);
-      const autoPatches = (model.roofPatches ?? []).filter((x) => x.level === f.level && !patchLoop(x));
+      const autoPatches = (model.roofPatches ?? []).filter((x) => x.level === f.level && (!patchLoop(x) || x.box));
       panel.append(
         h('p', { class: 'hint' }, `${floorName(f.level)}の屋根: ${mine.filter((x) => !x.omit).length} か所${mine.some((x) => x.manual) ? `（手で描いた屋根・屋根なし ${mine.filter((x) => x.manual).length}）` : ''}。屋根をクリックして選ぶと、掛け方・向き・勾配・軒の出を変えられます。`),
         startRow,
@@ -2176,6 +2196,24 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
         wholeEaves: whole.eaves,
         edit: editRoofPatch,
         remove: () => { if (ms.patch) removeRoofPatch(ms.patch, ms.omit ? '屋根なしの範囲を消しました' : '足した屋根を消しました'); },
+        split: {
+          cur: cutOf(ms),
+          set: (c) => { roofCut = c && { ...c, of: cutKey(ms) }; draw(); },
+          apply: (c) => {
+            pushUndo();
+            const made = splitMass(model, ms, c, Date.now().toString(36));
+            if (!made.length) return;
+            roofSel = { level: ms.level, at: { ...made[0].at }, id: made[0].id };
+            afterBoxes(`屋根を ${made.length} つの箱に分けました。高くしたい箱をクリックして、高さを変えてください`);
+          },
+          merge: () => {
+            if (!ms.patch) return;
+            pushUndo();
+            mergeBoxes(model, ms.patch);
+            roofSel = null;
+            afterBoxes('分けた屋根をひとつに戻しました');
+          },
+        },
         deselect: () => { roofSel = null; draw(); },
       }),
       ms.manual ? h('p', { class: 'hint', style: 'margin-top:6px' }, '角の丸をドラッグすると形を直せます（方眼・壁の端に吸着、Alt でフリー）。Delete で消します。') : h('p', { class: 'hint', style: 'margin-top:6px' }, 'この塊の一部だけ違う掛け方にしたい・形を変えたいときは、その範囲を点で囲んで屋根を足します（囲んだ所は自動の屋根から除かれます）。'),
@@ -2211,7 +2249,7 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
       const ms = selectedRoof(roofMassList());
       if (!ms?.patch) return;
       if (ms.manual) removeRoofPatch(ms.patch, ms.omit ? '屋根なしの範囲を消しました' : '足した屋根を消しました');
-      else editRoofPatch((q) => { delete q.kind; delete q.high; delete q.ridge; delete q.pitch; delete q.eaves; delete q.eavesBy; delete q.parapet; }, 'この塊をおまかせに戻しました');
+      else editRoofPatch(resetPatch, 'この塊をおまかせに戻しました');
       return;
     }
     if (tool === 'post') {

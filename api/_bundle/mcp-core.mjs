@@ -13947,6 +13947,209 @@ var roomCh = (f, r) => chFromFl(r, r.ceilingHeight ?? f.ceilingHeight);
 * 玄関（床が下がる分だけ CH が大きい）も、小上がり（FL からは高いが CH は低い）も、高天井ではない
 */
 var highCeilingBasis = (f, r) => Math.min(r.ceilingHeight ?? f.ceilingHeight, roomCh(f, r));
+/** 外壁の芯から、壁の天端を隠すのに要る出（mm。壁厚の半分 + 15） */
+var FACE_MM = 95;
+/** 塊の手直しの軒の高さ（その階の床からの mm）。無ければ null。手で足した屋根（loop・rect）は別に扱う */
+function massTopMm(p) {
+	if (globalThis.__NO_ROOF_MASS_TOP) return null;
+	return p?.topMm != null && (p.box || !patchLoop(p)) ? p.topMm : null;
+}
+/** 壁の天端 wallTop（床からの mm）が屋根の上に突き出さない、いちばん低い軒の高さ */
+var lowestTop = (wallTop, slope) => wallTop + 10 - 200 + slope * FACE_MM;
+/** 画面で持ち上げた高さ（mm）。手で足した屋根は topMm で決めるので 0 */
+var raiseOf = (p) => p?.raiseMm && (p.box || !patchLoop(p)) ? Math.max(0, p.raiseMm) : 0;
+/**
+* 最上階の屋根がどの塊も壁の天端 wallTop（床からの mm）より低く描かれているとき、壁の天端を下げる高さ。下げなくてよければ wallTop。
+* floor = これより下げない高さ（図面から読めた窓の上端など）
+*/
+function loweredWallTop(floors, f, patches, wallTop, floor) {
+	const own = (patches ?? []).filter((p) => p.level === f.level && massTopMm(p) != null);
+	if (!own.length || own.every((p) => p.topMm >= lowestTop(wallTop, (p.pitch ?? 0) / 10))) return wallTop;
+	const sorted = [...floors].sort((a, b) => a.level - b.level);
+	const g = floorGrid(sorted, sorted.indexOf(f), manualLoopsOf(patches, f.level));
+	const tops = [];
+	for (const c of maskComponents(g.xs, g.zs, g.mask)) {
+		const t = massTopMm(patchFor(patches, f.level, c, g.xs, g.zs, g.nx));
+		if (t != null) tops.push(t);
+		else if (c.rects.reduce((s, r) => s + (r.maxX - r.minX) * (r.maxY - r.minY), 0) >= 1e6) return wallTop;
+	}
+	for (const p of patches ?? []) {
+		if (p.level !== f.level || !p.box || p.omit) continue;
+		const t = massTopMm(p);
+		if (t == null) return wallTop;
+		tops.push(t);
+	}
+	return tops.length ? Math.min(wallTop, Math.max(floor, ...tops)) : wallTop;
+}
+//#endregion
+//#region src/core/roofFootprint.ts
+init_geometry();
+var uniq = (vals, tol) => {
+	const s = vals.slice().sort((a, b) => a - b);
+	const out = [];
+	for (const v of s) if (!out.length || v - out[out.length - 1] > tol) out.push(v);
+	return out;
+};
+/** 四角形の集まり（重なってよい）を、座標を圧縮した升目に塗って、重ならない四角形にまとめ直す。skip の升目は塗らない */
+function unionRects(rects, skip) {
+	const X = uniq(rects.flatMap((r) => [r.minX, r.maxX]), .5);
+	const Y = uniq(rects.flatMap((r) => [r.minY, r.maxY]), .5);
+	const nx = X.length - 1;
+	const ny = Y.length - 1;
+	if (nx <= 0 || ny <= 0) return [];
+	const m = new Uint8Array(nx * ny);
+	const idx = (axis, v) => {
+		let best = 0;
+		for (let i = 1; i < axis.length; i++) if (Math.abs(axis[i] - v) < Math.abs(axis[best] - v)) best = i;
+		return best;
+	};
+	for (const r of rects) {
+		const i0 = idx(X, r.minX);
+		const i1 = idx(X, r.maxX);
+		const j0 = idx(Y, r.minY);
+		const j1 = idx(Y, r.maxY);
+		for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) m[j * nx + i] = 1;
+	}
+	if (skip) {
+		for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (m[j * nx + i] && skip((X[i] + X[i + 1]) / 2, (Y[j] + Y[j + 1]) / 2)) m[j * nx + i] = 0;
+	}
+	const runs = [];
+	for (let j = 0; j < ny; j++) {
+		let i = 0;
+		while (i < nx) {
+			if (!m[j * nx + i]) {
+				i++;
+				continue;
+			}
+			let k = i;
+			while (k + 1 < nx && m[j * nx + k + 1]) k++;
+			const prev = runs.find((r) => r.j1 === j - 1 && r.i0 === i && r.i1 === k);
+			if (prev) prev.j1 = j;
+			else runs.push({
+				j0: j,
+				j1: j,
+				i0: i,
+				i1: k
+			});
+			i = k + 1;
+		}
+	}
+	return runs.map((r) => ({
+		minX: X[r.i0],
+		maxX: X[r.i1 + 1],
+		minY: Y[r.j0],
+		maxY: Y[r.j1 + 1]
+	}));
+}
+/** 輪の集まりを、外周とその中の穴の組に分ける（入れ子の深さが偶数 = 外周） */
+function groupLoops(loops) {
+	const inside = (p, l) => insideLoops$1(p, [l]);
+	const probe = (l) => ({
+		x: (l[0].x + l[1].x) / 2,
+		y: (l[0].y + l[1].y) / 2
+	});
+	const depth = loops.map((l, i) => loops.filter((m, k) => k !== i && inside(probe(l), m)).length);
+	const out = [];
+	loops.forEach((l, i) => {
+		if (depth[i] % 2 === 0) out.push({
+			outer: l,
+			holes: []
+		});
+	});
+	loops.forEach((l, i) => {
+		if (depth[i] % 2 === 0) return;
+		let best = -1;
+		loops.forEach((m, k) => {
+			if (k === i || depth[k] % 2 !== 0 || !inside(probe(l), m)) return;
+			if (best < 0 || depth[k] > depth[best]) best = k;
+		});
+		const g = out.find((x) => x.outer === loops[best]);
+		if (g) g.holes.push(l);
+	});
+	return out;
+}
+//#endregion
+//#region src/core/roofBoxes.ts
+/**
+* 屋根の「箱」（three 非依存）: つながった 1 枚の屋根を線で分け、箱ごとに高さ・掛け方を変える。
+*
+* 御社の 3D では、2 階を 2 つの箱に分けて片方の屋根を 0.4〜0.5m 高くする家がある。平面図には高さが書かれていないので、画面で分けて決める。
+* 箱 = RoofPatch の loop（階の座標 mm）に box の印を付けたもの。範囲は「loop の中で、その階の外形に入り、上の階が載らない所」。
+* 分ける前の塊の手直しは一覧に残しておき（箱に覆われて効かない）、箱をひとつに戻すとそのまま生き返る。
+*/
+init_geometry();
+var isRoofBox = (p) => !!p.box && !p.omit && !!patchLoop(p);
+var boxesOf = (patches, level) => (patches ?? []).filter((p) => p.level === level && isRoofBox(p));
+/** 屋根を持ち上げて増えた外壁（㎡） */
+var raisedWallArea = (model) => raisedWalls(model).reduce((s, w) => s + Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) * (w.top - w.base) / 1e6, 0);
+/** 屋根を持ち上げて増えた外壁。上の階の外壁に接する辺は数えず、隣の箱との境は高さの差だけ数える */
+function raisedWalls(model) {
+	const raised = (model.roofPatches ?? []).filter((p) => raiseOf(p) > 0);
+	if (!raised.length) return [];
+	const floors = [...model.floors].sort((a, b) => a.level - b.level);
+	const out = [];
+	for (const f of floors) {
+		if (!raised.some((p) => p.level === f.level)) continue;
+		const regions = boxesOf(model.roofPatches, f.level).map((p) => ({
+			loops: [patchLoop(p)],
+			raise: raiseOf(p)
+		}));
+		const g = floorGrid(floors, floors.indexOf(f), manualLoopsOf(model.roofPatches, f.level));
+		for (const c of maskComponents(g.xs, g.zs, g.mask)) regions.push({
+			loops: rectsOutline(c.rects),
+			raise: raiseOf(patchFor(model.roofPatches, f.level, c, g.xs, g.zs, g.nx))
+		});
+		const upper = floors.filter((x) => x.level > f.level).map(roofLoops);
+		for (const r of regions) {
+			if (!r.raise) continue;
+			for (const l of r.loops) l.forEach((a, i) => {
+				const b = l[(i + 1) % l.length];
+				const L = Math.hypot(b.x - a.x, b.y - a.y);
+				const n = Math.max(1, Math.round(L / 100));
+				const at = (t) => ({
+					x: a.x + (b.x - a.x) * t,
+					y: a.y + (b.y - a.y) * t
+				});
+				let last = null;
+				for (let k = 0; k < n; k++) {
+					const t = (k + .5) / n;
+					let o1 = {
+						x: -(b.y - a.y) / L,
+						y: (b.x - a.x) / L
+					};
+					let q = {
+						x: a.x + (b.x - a.x) * t + -(b.y - a.y) / L * 60,
+						y: a.y + (b.y - a.y) * t + (b.x - a.x) / L * 60
+					};
+					if (insideLoops$1(q, r.loops)) {
+						q = {
+							x: q.x - o1.x * 120,
+							y: q.y - o1.y * 120
+						};
+						o1 = {
+							x: -o1.x,
+							y: -o1.y
+						};
+					}
+					const covered = upper.some((u) => insideLoops$1(q, u));
+					const beside = regions.find((o) => o !== r && insideLoops$1(q, o.loops));
+					const base = covered ? r.raise : beside?.raise ?? 0;
+					if (base >= r.raise) last = null;
+					else if (last && last.base === base) last.b = at((k + 1) / n);
+					else out.push(last = {
+						level: f.level,
+						a: at(k / n),
+						b: at((k + 1) / n),
+						out: o1,
+						base,
+						top: r.raise
+					});
+				}
+			});
+		}
+	}
+	return out;
+}
 //#endregion
 //#region src/core/circulation.ts
 /**
@@ -15050,7 +15253,7 @@ function uncoveredArea(poly, uppers, step = 50) {
 */
 function addedRoofArea(model, eaveM, step = 50) {
 	if (globalThis.__NO_ADDED_ROOF_AREA) return 0;
-	const loops = (model.roofPatches ?? []).filter((p) => !p.omit).map(patchLoop).filter((l) => !!l);
+	const loops = (model.roofPatches ?? []).filter((p) => !p.omit && !p.box).map(patchLoop).filter((l) => !!l);
 	if (!loops.length) return 0;
 	const outs = model.floors.flatMap((f) => f.outline);
 	const eave = eaveM * 1e3;
@@ -15240,6 +15443,7 @@ function takeoff(model, opts) {
 	for (let i = 0; i < ups.length - 1; i++) lowerEdges += uncoveredEdge(ups[i], ups[i + 1]);
 	if (opts.roofType === "flat" || opts.roofType === "shed") extWall += topPerim * PARAPET_H;
 	else if (opts.roofType === "gable" && top) extWall += 2 * gableTriangleArea(top, opts.pitch);
+	extWall += raisedWallArea(model);
 	extWall = r2$1(Math.max(0, extWall));
 	const eaveOut = opts.roofType === "flat" ? 0 : opts.eavesMm / 1e3;
 	const roofPlan = Math.max(0, ov.union - ov.openSky);
@@ -23648,93 +23852,6 @@ function entranceDoorOf(f) {
 	return garage;
 }
 //#endregion
-//#region src/core/roofFootprint.ts
-init_geometry();
-var uniq = (vals, tol) => {
-	const s = vals.slice().sort((a, b) => a - b);
-	const out = [];
-	for (const v of s) if (!out.length || v - out[out.length - 1] > tol) out.push(v);
-	return out;
-};
-/** 四角形の集まり（重なってよい）を、座標を圧縮した升目に塗って、重ならない四角形にまとめ直す。skip の升目は塗らない */
-function unionRects(rects, skip) {
-	const X = uniq(rects.flatMap((r) => [r.minX, r.maxX]), .5);
-	const Y = uniq(rects.flatMap((r) => [r.minY, r.maxY]), .5);
-	const nx = X.length - 1;
-	const ny = Y.length - 1;
-	if (nx <= 0 || ny <= 0) return [];
-	const m = new Uint8Array(nx * ny);
-	const idx = (axis, v) => {
-		let best = 0;
-		for (let i = 1; i < axis.length; i++) if (Math.abs(axis[i] - v) < Math.abs(axis[best] - v)) best = i;
-		return best;
-	};
-	for (const r of rects) {
-		const i0 = idx(X, r.minX);
-		const i1 = idx(X, r.maxX);
-		const j0 = idx(Y, r.minY);
-		const j1 = idx(Y, r.maxY);
-		for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) m[j * nx + i] = 1;
-	}
-	if (skip) {
-		for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) if (m[j * nx + i] && skip((X[i] + X[i + 1]) / 2, (Y[j] + Y[j + 1]) / 2)) m[j * nx + i] = 0;
-	}
-	const runs = [];
-	for (let j = 0; j < ny; j++) {
-		let i = 0;
-		while (i < nx) {
-			if (!m[j * nx + i]) {
-				i++;
-				continue;
-			}
-			let k = i;
-			while (k + 1 < nx && m[j * nx + k + 1]) k++;
-			const prev = runs.find((r) => r.j1 === j - 1 && r.i0 === i && r.i1 === k);
-			if (prev) prev.j1 = j;
-			else runs.push({
-				j0: j,
-				j1: j,
-				i0: i,
-				i1: k
-			});
-			i = k + 1;
-		}
-	}
-	return runs.map((r) => ({
-		minX: X[r.i0],
-		maxX: X[r.i1 + 1],
-		minY: Y[r.j0],
-		maxY: Y[r.j1 + 1]
-	}));
-}
-/** 輪の集まりを、外周とその中の穴の組に分ける（入れ子の深さが偶数 = 外周） */
-function groupLoops(loops) {
-	const inside = (p, l) => insideLoops$1(p, [l]);
-	const probe = (l) => ({
-		x: (l[0].x + l[1].x) / 2,
-		y: (l[0].y + l[1].y) / 2
-	});
-	const depth = loops.map((l, i) => loops.filter((m, k) => k !== i && inside(probe(l), m)).length);
-	const out = [];
-	loops.forEach((l, i) => {
-		if (depth[i] % 2 === 0) out.push({
-			outer: l,
-			holes: []
-		});
-	});
-	loops.forEach((l, i) => {
-		if (depth[i] % 2 === 0) return;
-		let best = -1;
-		loops.forEach((m, k) => {
-			if (k === i || depth[k] % 2 !== 0 || !inside(probe(l), m)) return;
-			if (best < 0 || depth[k] > depth[best]) best = k;
-		});
-		const g = out.find((x) => x.outer === loops[best]);
-		if (g) g.holes.push(l);
-	});
-	return out;
-}
-//#endregion
 //#region src/parser/eaveLines.ts
 init_geometry();
 /** 破線とみなす 1 本の長さの上限（mm） */
@@ -32000,32 +32117,6 @@ function facadeNotes(r) {
 	}
 	if (r.lattices.length) out.push(`立面図の縦格子 ${r.lattices.length} か所を立てました（奥行は図面に無いので推定）`);
 	return out;
-}
-/** 外壁の芯から、壁の天端を隠すのに要る出（mm。壁厚の半分 + 15） */
-var FACE_MM = 95;
-/** 塊の手直しの軒の高さ（その階の床からの mm）。無ければ null。手で足した屋根（loop・rect）は別に扱う */
-function massTopMm(p) {
-	if (globalThis.__NO_ROOF_MASS_TOP) return null;
-	return p?.topMm != null && !patchLoop(p) ? p.topMm : null;
-}
-/** 壁の天端 wallTop（床からの mm）が屋根の上に突き出さない、いちばん低い軒の高さ */
-var lowestTop = (wallTop, slope) => wallTop + 10 - 200 + slope * FACE_MM;
-/**
-* 最上階の屋根がどの塊も壁の天端 wallTop（床からの mm）より低く描かれているとき、壁の天端を下げる高さ。下げなくてよければ wallTop。
-* floor = これより下げない高さ（図面から読めた窓の上端など）
-*/
-function loweredWallTop(floors, f, patches, wallTop, floor) {
-	const own = (patches ?? []).filter((p) => p.level === f.level && massTopMm(p) != null);
-	if (!own.length || own.every((p) => p.topMm >= lowestTop(wallTop, (p.pitch ?? 0) / 10))) return wallTop;
-	const sorted = [...floors].sort((a, b) => a.level - b.level);
-	const g = floorGrid(sorted, sorted.indexOf(f), manualLoopsOf(patches, f.level));
-	const tops = [];
-	for (const c of maskComponents(g.xs, g.zs, g.mask)) {
-		const t = massTopMm(patchFor(patches, f.level, c, g.xs, g.zs, g.nx));
-		if (t != null) tops.push(t);
-		else if (c.rects.reduce((s, r) => s + (r.maxX - r.minX) * (r.maxY - r.minY), 0) >= 1e6) return wallTop;
-	}
-	return tops.length ? Math.min(wallTop, Math.max(floor, ...tops)) : wallTop;
 }
 //#endregion
 //#region src/parser/elevationEaves.ts

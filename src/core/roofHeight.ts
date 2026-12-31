@@ -16,16 +16,19 @@ const FACE_MM = 95;
 /** 塊の手直しの軒の高さ（その階の床からの mm）。無ければ null。手で足した屋根（loop・rect）は別に扱う */
 export function massTopMm(p: RoofPatch | undefined): number | null {
   if ((globalThis as { __NO_ROOF_MASS_TOP?: boolean }).__NO_ROOF_MASS_TOP) return null;
-  return p?.topMm != null && !patchLoop(p) ? p.topMm : null;
+  return p?.topMm != null && (p.box || !patchLoop(p)) ? p.topMm : null;
 }
 
 /** 壁の天端 wallTop（床からの mm）が屋根の上に突き出さない、いちばん低い軒の高さ */
 const lowestTop = (wallTop: number, slope: number) => wallTop + 10 - ROOF_SURFACE_MM + slope * FACE_MM;
 
+/** 画面で持ち上げた高さ（mm）。手で足した屋根は topMm で決めるので 0 */
+export const raiseOf = (p: RoofPatch | undefined): number => (p?.raiseMm && (p.box || !patchLoop(p)) ? Math.max(0, p.raiseMm) : 0);
+
 /** 塊の軒の高さ（床からの mm）。壁の天端が屋根の上に出ない所まで上げる */
 export function massEaveMm(p: RoofPatch | undefined, wallTop: number, slope: number): number {
   const t = massTopMm(p);
-  return t == null ? wallTop : Math.max(t, lowestTop(wallTop, slope));
+  return (t == null ? wallTop : Math.max(t, lowestTop(wallTop, slope))) + raiseOf(p);
 }
 
 /**
@@ -43,6 +46,13 @@ export function loweredWallTop(floors: Floor[], f: Floor, patches: RoofPatch[] |
     const t = massTopMm(p);
     if (t != null) tops.push(t);
     else if (c.rects.reduce((s, r) => s + (r.maxX - r.minX) * (r.maxY - r.minY), 0) >= 1e6) return wallTop;
+  }
+  // 箱に分けた屋根（core/roofBoxes）: 高さの無い箱が 1 つでもあれば、壁は下げない
+  for (const p of patches ?? []) {
+    if (p.level !== f.level || !p.box || p.omit) continue;
+    const t = massTopMm(p);
+    if (t == null) return wallTop;
+    tops.push(t);
   }
   return tops.length ? Math.min(wallTop, Math.max(floor, ...tops)) : wallTop;
 }

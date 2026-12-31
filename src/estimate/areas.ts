@@ -12,6 +12,7 @@ import { highCeilingBasis } from '../core/ceilingHeight';
 import { isHoleLoop, pointInPolygon, polygonArea } from '../core/geometry';
 import { isOpenSkyBalcony } from '../core/balcony';
 import { patchLoop } from '../core/roofGrid';
+import { raisedWallArea } from '../core/roofBoxes';
 import { estimateFloorArea, floorAreaSummary, isLoftFloor, isStairwellVoid, loftRoomsArea, tableBuildArea } from '../core/floorArea';
 import { countedModel, courtsAbove } from '../core/courtyard';
 import type { Grade } from './catalog';
@@ -405,7 +406,7 @@ export function uncoveredArea(poly: Vec2[], uppers: Floor[], step = 50): number 
  */
 export function addedRoofArea(model: Pick<BuildingModel, 'floors' | 'roofPatches'>, eaveM: number, step = 50): number {
   if ((globalThis as { __NO_ADDED_ROOF_AREA?: boolean }).__NO_ADDED_ROOF_AREA) return 0;
-  const loops = (model.roofPatches ?? []).filter((p) => !p.omit).map(patchLoop).filter((l): l is Vec2[] => !!l);
+  const loops = (model.roofPatches ?? []).filter((p) => !p.omit && !p.box).map(patchLoop).filter((l): l is Vec2[] => !!l);
   if (!loops.length) return 0;
   const outs = model.floors.flatMap((f) => f.outline);
   const eave = eaveM * 1000;
@@ -620,6 +621,8 @@ export function takeoff(model: BuildingModel, opts: TakeoffOptions): Areas {
     // （以前は 1 面分しか足していなかった。妻側の立面を見れば三角は両端に 1 つずつある）
     extWall += 2 * gableTriangleArea(top, opts.pitch);
   }
+  // 画面で持ち上げた屋根の分だけ増えた外壁
+  extWall += raisedWallArea(model);
   extWall = r2(Math.max(0, extWall));
   const eaveOut = opts.roofType === 'flat' ? 0 : opts.eavesMm / 1000;
   // 屋根の平面: 各階の外形を真上から重ねた面積（吹抜の上にも屋根はある。下屋も入る）から、空に開いたバルコニー（ルーフバルコニーなど。

@@ -6,16 +6,17 @@
  */
 import * as THREE from 'three';
 import type { BuildingModel, RoofHigh, RoofKind, RoofPatch, Vec2 } from '../core/types';
-import { insideLoops } from '../core/geometry';
+import { bboxOf, insideLoops } from '../core/geometry';
 import { maximalRectCoverMask, offsetPolygon, type Rect } from '../core/rects';
 import { cellIndex, distToLoops, floorGrid, gridOfLoops, manualLoopsOf, maskComponents, patchFor, patchLoop, roofLoops, upperWedges, type RoofGrid } from '../core/roofGrid';
 import { courtsAbove, openCourtyards } from '../core/courtyard';
 import { isOpenSkyBalcony } from '../core/balcony';
-import { groupLoops, shedFootprint, strayVertices } from '../core/roofFootprint';
+import { groupLoops, shedFootprint, sleeveParts, strayVertices } from '../core/roofFootprint';
 import { MeshBuilder, type ClipPlane, V } from './meshBuilder';
 import { MM, alignUpperWalls, wallTopOf } from './building';
 import { buildParapets, parapetEdges, slopeUnderParapet } from './parapet3d';
-import { massEaveMm } from '../core/roofHeight';
+import { massEaveMm, raiseOf } from '../core/roofHeight';
+import { boxesOf, boxesTouch } from '../core/roofBoxes';
 import type { ExteriorStyle, RoofType } from '../styles/presets';
 
 type V3 = THREE.Vector3;
@@ -41,6 +42,8 @@ export interface RoofMass {
   manual?: boolean;
   /** 手で描いた「屋根なし」の範囲 */
   omit?: boolean;
+  /** 1 枚の屋根を線で分けた箱（core/roofBoxes） */
+  box?: boolean;
 }
 
 // 屋根の塊の分け方（格子・塊・手直しの当て方）は core/roofGrid（立面図から屋根の形を読む処理と共通）
@@ -211,11 +214,15 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
     defaultKind: RoofKind,
     /** 図面に描かれた屋根の範囲（軒先の線そのもの）に掛けるとき: 壁の立ち上がりは階の外形に沿って立て、軒は足さない */
     drawn?: { risePolys: Vec2[][] },
+    /** 線で分けた箱（core/roofBoxes）: 外壁の線・上の階だけのマスク（隣の箱も maskUpper に入っているので、壁の立ち上がりはこちらで見る） */
+    box?: { risePolys: Vec2[][]; upper: Vec2[][]; maskUpper: Uint8Array; over: boolean },
   ) => {
     const { polys, xs, zs, nx, nz, mask, maskUpper } = g;
     if (!polys.length || nx <= 0 || nz <= 0) return;
     const comps = maskComponents(xs, zs, mask);
     if (!comps.length) return;
+    /** 箱の縁のうち、上の階の外壁に接する所（そこには妻壁・パラペットを立てない） */
+    const hiddenSide = (x: number, y: number) => !!box && insideLoops({ x, y }, box.upper);
     const upperAccent = style.accent && style.accentRule === 'upper' && f.level >= 2;
     const ctx: RoofCtx = {
       mb,
@@ -242,7 +249,7 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
           const mz = (z0 + (z1 - z0) * f) / MM;
           const inA = insideLoops({ x: mx + nxp * 60, y: mz + nzp * 60 }, polys);
           const inB = insideLoops({ x: mx - nxp * 60, y: mz - nzp * 60 }, polys);
-          if (inA !== inB) return true;
+          if (inA !== inB && !hiddenSide(mx + nxp * 60 * (inA ? -1 : 1), mz + nzp * 60 * (inA ? -1 : 1))) return true;
         }
         return false;
       },
@@ -267,7 +274,7 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
           const mz = z0 + dz * f;
           const inA = insideLoops({ x: mx / MM + nxp * 60, y: mz / MM + nzp * 60 }, polys);
           const inB = insideLoops({ x: mx / MM - nxp * 60, y: mz / MM - nzp * 60 }, polys);
-          flags.push(inA !== inB);
+          flags.push(inA !== inB && !hiddenSide(mx / MM + nxp * 60 * (inA ? -1 : 1), mz / MM + nzp * 60 * (inA ? -1 : 1)));
         }
         // 壁厚ほどの短い端の区間（角の延長）は、隣が外周ならつなげる
         for (let i = 0; i < flags.length; i++) {
@@ -357,7 +364,8 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
         const para = (patch?.parapet ?? 550) * MM;
         cctx.clips = [];
         cctx.wallTopY = H;
-        flatRoofMask(cctx, xs, zs, cmask, maskUpper, H, para);
+        // 画面で高くした陸屋根は、壁の天端から屋上までの壁も立てる
+        flatRoofMask(cctx, xs, zs, cmask, box?.maskUpper ?? maskUpper, H, para, raiseOf(patch) ? Math.max(0, H - wallH) : 0);
         info.maxY = Math.max(info.maxY, H + para);
         info.eaveY = Math.max(info.eaveY, H + para);
         continue;
@@ -380,8 +388,14 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
           if (!drawn) planes.push({ ...own, level: f.level, H, high, slope, cells: comp.rects });
           const y = shedRoofComp(sub, g, cmask, H, high, G, {
             plane: drawn ? continued(f.level, H, high, slope, own, comp.rects) : undefined,
-            risePolys: drawn?.risePolys ?? polys,
-            sleeves: f.walls.filter((w) => w.exterior && !w.arc && !w.parapets?.length).map((w) => ({ a: w.a, b: w.b })),
+            risePolys: drawn?.risePolys ?? box?.risePolys ?? polys,
+            riseUpper: box?.maskUpper,
+            upper: box?.upper,
+            cover: box?.over,
+            // 箱に分けた屋根: 隣の箱の外壁を袖壁と取り違えないよう、階の外形より外へ伸びる分だけを、付け根がこの箱にあるときに渡す
+            sleeves: box
+              ? sleeveParts(box.risePolys, f.walls.filter((w) => w.exterior && !w.arc && !w.parapets?.length)).filter((q) => distToLoops(q.root, polys) < 300 || insideLoops(q.root, polys)).map((q) => ({ a: q.root, b: Math.hypot(q.a.x - q.root.x, q.a.y - q.root.y) > Math.hypot(q.b.x - q.root.x, q.b.y - q.root.y) ? q.a : q.b }))
+              : f.walls.filter((w) => w.exterior && !w.arc && !w.parapets?.length).map((w) => ({ a: w.a, b: w.b })),
             exact: !!drawn,
             building: floors.flatMap((x) => x.outline),
             wedges: drawn
@@ -459,7 +473,7 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
         const R = { minX: r.minX * MM, maxX: r.maxX * MM, minZ: r.minY * MM, maxZ: r.maxY * MM };
         cctx.clips = clipsFor(r);
         cctx.wallTopY = H;
-        const attached = isTop ? new Set<RoofHigh>() : rectAttached(r, xs, zs, nx, nz, maskUpper);
+        const attached = isTop && !box ? new Set<RoofHigh>() : rectAttached(r, xs, zs, nx, nz, maskUpper);
         const y = kind === 'gable' ? gableRoof(cctx, R, H, patch?.ridge, attached) : hipRoof(cctx, R, H, patch?.ridge);
         if (cctx.riseFrom != null) eaveBoxes(cctx, R, H, kind === 'hip' ? null : (patch?.ridge ?? (R.maxX - R.minX >= R.maxZ - R.minZ ? 'x' : 'z')));
         info.maxY = Math.max(info.maxY, y);
@@ -482,6 +496,15 @@ export function buildRoofs(model: BuildingModel, style: ExteriorStyle, typeOverr
   for (const p of model.roofPatches ?? []) {
     const loop = patchLoop(p);
     if (!loop || p.omit) continue;
+    if (p.box) {
+      const k = floors.findIndex((x) => x.level === p.level);
+      if (k < 0) continue;
+      const isTop = k === floors.length - 1;
+      const defaultKind: RoofKind = type === 'flat' ? 'flat' : isTop ? type : 'shed';
+      const b = boxGrid(model, k, p, { kind: defaultKind, slope: (pitchOverride ?? style.roof.pitch) / 10, isTop });
+      drawComps(b.g, floors[k], wallTopOf(model, floors[k]) * MM, isTop, () => p, defaultKind, undefined, b);
+      continue;
+    }
     const f = floors.find((x) => x.level === p.level) ?? floors[0];
     const H = p.topMm != null ? (f.elevation + p.topMm) * MM : wallTopOf(model, f) * MM;
     // 上の階の平面図に描かれた屋根の線から読んだ範囲（source = 'plan'）: 軒先の線そのものなので軒を足さず、
@@ -532,7 +555,7 @@ export function roofMasses(model: BuildingModel, style: ExteriorStyle, typeOverr
       // 塊の目印の点: 手で描いた範囲はその at（L 字などで at が範囲の外に出ていれば、いちばん大きい四角形の中心）
       const atIn = manual && comp.rects.some((r) => manual.at.x >= r.minX && manual.at.x <= r.maxX && manual.at.y >= r.minY && manual.at.y <= r.maxY);
       const center = atIn ? { x: manual!.at.x, y: manual!.at.y } : { x: (big.minX + big.maxX) / 2, y: (big.minY + big.maxY) / 2 };
-      out.push({ level, isTop, rects: comp.rects, bbox: comp.bbox, center, patch, kind, high, attached: isTop || manual ? [] : touchingSides(comp, nx, nz, maskUpper), ...(manual ? { manual: true, ...(manual.omit ? { omit: true } : {}) } : {}) });
+      out.push({ level, isTop, rects: comp.rects, bbox: comp.bbox, center, patch, kind, high, attached: (isTop && !patch?.box) || manual ? [] : touchingSides(comp, nx, nz, maskUpper), ...(patch?.box ? { box: true } : {}), ...(manual ? { manual: true, ...(manual.omit ? { omit: true } : {}) } : {}) });
     }
   };
   for (let k = floors.length - 1; k >= 0; k--) {
@@ -545,9 +568,61 @@ export function roofMasses(model: BuildingModel, style: ExteriorStyle, typeOverr
   for (const p of model.roofPatches ?? []) {
     const loop = patchLoop(p);
     if (!loop) continue;
+    if (p.box) {
+      const k = floors.findIndex((x) => x.level === p.level);
+      if (k < 0) continue;
+      const isTop = k === floors.length - 1;
+      const defaultKind: RoofKind = type === 'flat' ? 'flat' : isTop ? type : 'shed';
+      massesOf(boxGrid(model, k, p, { kind: defaultKind, slope: style.roof.pitch / 10, isTop }).g, p.level, isTop, () => p, defaultKind);
+      continue;
+    }
     massesOf(gridOfLoops([loop], []), p.level, false, () => p, p.kind ?? (type === 'flat' ? 'flat' : 'shed'), p);
   }
   return out;
+}
+
+/** 隣の箱の上へ軒を出してよい、屋根どうしのすき間（m） */
+const BOX_CLEAR = 0.2;
+/**
+ * 線で分けた箱（core/roofBoxes）の格子。隣の箱の屋根が、自分の軒の下を通るほど低くなければ、隣を「上の階」と同じに扱って
+ * その辺には軒を出さない（隣の壁に突き刺さらない・同じ高さの屋根が重なってちらつかない）
+ */
+function boxGrid(model: BuildingModel, k: number, p: RoofPatch, d: { kind: RoofKind; slope: number; isTop: boolean }): { g: RoofGrid; risePolys: Vec2[][]; upper: Vec2[][]; maskUpper: Uint8Array; over: boolean } {
+  const { floors } = model;
+  const f = floors[k];
+  const loop = patchLoop(p)!;
+  const higher = floors.slice(k + 1).map((h) => roofLoops(h));
+  const outline = roofLoops(f);
+  const wallTop = wallTopOf(model, f) - f.elevation;
+  const eave = (q: RoofPatch) => massEaveMm(q, wallTop, (q.pitch ?? 0) / 10) * MM;
+  /** 箱の屋根のいちばん高い所（壁の芯で。床から m） */
+  const peak = (q: RoofPatch) => {
+    const kind = q.kind ?? d.kind;
+    if (kind === 'flat') return eave(q) + (q.parapet ?? 550) * MM;
+    const b = bboxOf(patchLoop(q)!);
+    const [w, h] = [(b.maxX - b.minX) * MM, (b.maxY - b.minY) * MM];
+    const alongZ = q.high === 'n' || q.high === 's';
+    const run = kind === 'shed' ? (q.high ? (alongZ ? h : w) : Math.max(w, h)) : (q.ridge ? (q.ridge === 'x' ? h : w) : Math.min(w, h)) / 2;
+    const slope = q.pitch != null ? q.pitch / 10 : kind !== 'shed' ? d.slope : d.isTop ? Math.min(d.slope, 2.4 / Math.max(0.5, run)) : Math.min(d.slope, 0.1);
+    return eave(q) + 0.2 + run * slope;
+  };
+  const beside = boxesOf(model.roofPatches, p.level).filter((q) => q.id !== p.id && boxesTouch(p, q));
+  const blocking = beside.filter((q) => eave(p) < peak(q) + BOX_CLEAR).map((q) => patchLoop(q)!);
+  // 手で描いた屋根・屋根なし・中庭・空に開いたバルコニーは、箱からも除く
+  const others = (model.roofPatches ?? []).filter((q) => q.level === p.level && !q.box).map(patchLoop).filter((l): l is Vec2[] => !!l);
+  const open = f.rooms.filter((r) => isOpenSkyBalcony(floors, k, r)).map((r) => r.polygon);
+  const exclude = [...others, ...courtsAbove(f)];
+  const g = gridOfLoops([loop], [...higher, ...blocking.map((l) => [l])], exclude, open);
+  const maskUpper = new Uint8Array(g.maskUpper.length);
+  for (let j = 0; j < g.nz; j++)
+    for (let i = 0; i < g.nx; i++) {
+      const c = { x: (g.xs[i] + g.xs[i + 1]) / 2, y: (g.zs[j] + g.zs[j + 1]) / 2 };
+      const n = j * g.nx + i;
+      if (g.maskUpper[n] && higher.some((h) => insideLoops(c, h))) maskUpper[n] = 1;
+      // 分けたあとに外壁を直して外形の外へ出た所には掛けない
+      if (g.mask[n] && !insideLoops(c, outline)) g.mask[n] = 0;
+    }
+  return { g, risePolys: outline, upper: higher.flat(), maskUpper, over: beside.some((q) => eave(p) > eave(q) + 0.005) };
 }
 
 /** 選んでいる屋根: 階と目印の点。手で描いた屋根・図面から読んだ屋根は、その手直しの id も持つ */
@@ -557,7 +632,7 @@ export interface RoofPick {
   id?: string;
 }
 /** 塊 → 選んでいる屋根の控え */
-export const roofPickOf = (ms: RoofMass): RoofPick => ({ level: ms.level, at: { ...ms.center }, ...(ms.manual && ms.patch ? { id: ms.patch.id } : {}) });
+export const roofPickOf = (ms: RoofMass): RoofPick => ({ level: ms.level, at: { ...ms.center }, ...((ms.manual || ms.box) && ms.patch ? { id: ms.patch.id } : {}) });
 /**
  * 選んでいる屋根の塊。描いた屋根は id で引く: 点だけで引くと、図面から読んだ屋根に重ねて足した屋根が下の屋根に化けたり、
  * 角を動かして目印の点が格子の升目から外れると「選んでいない」扱いになって Delete が効かない。
@@ -567,7 +642,7 @@ export function pickedRoofMass(masses: RoofMass[], sel: RoofPick | null): RoofMa
   if (!sel) return null;
   const on = masses.filter((x) => x.level === sel.level);
   if (sel.id && !(globalThis as { __NO_ROOF_PICK_ID?: boolean }).__NO_ROOF_PICK_ID) {
-    const own = on.filter((x) => x.manual && x.patch?.id === sel.id);
+    const own = on.filter((x) => (x.manual || x.box) && x.patch?.id === sel.id);
     if (own.length) return roofMassAt(own, sel.at, 0) ?? own[0];
   }
   return roofMassAt(on, sel.at, 0);
@@ -1338,7 +1413,7 @@ function shedRoofComp(
   H: number,
   high: RoofHigh,
   G: Region,
-  o: { risePolys: Vec2[][]; sleeves: { a: Vec2; b: Vec2 }[]; exact: boolean; building: Vec2[][]; wedges: Vec2[][]; /** 隣の屋根の面（同じ面の続きにする） */ plane?: { S: number; hiC: number; cells: Rect[] } },
+  o: { risePolys: Vec2[][]; sleeves: { a: Vec2; b: Vec2 }[]; exact: boolean; building: Vec2[][]; /** 壁の立ち上がりを見るときの上の階のマスク（箱に分けた屋根） */ riseUpper?: Uint8Array; /** 上の階の外形（箱に分けた屋根） */ upper?: Vec2[][]; /** 隣の箱より高い: 境でも、立ち上がる壁の面まで屋根をかぶせる */ cover?: boolean; wedges: Vec2[][]; /** 隣の屋根の面（同じ面の続きにする） */ plane?: { S: number; hiC: number; cells: Rect[] } },
 ): number | null {
   const { mb, slope, eaves: e, verge: gv, T } = ctx;
   const { xs, zs, nx } = g;
@@ -1366,7 +1441,7 @@ function shedRoofComp(
     polys: g.polys,
     out: { n: outOf('n'), e: outOf('e'), s: outOf('s'), w: outOf('w') },
     ...(ctx.eavesEdge || ctx.parapets?.length ? { outAt } : {}),
-    attach: 0,
+    attach: o.cover ? (ctx.wallT / 2 + 0.005) / MM : 0,
     inner: minOut / MM,
     jog: o.exact ? 0 : EAVE_JOG_MM,
     diagOff: Math.max(o.exact ? 0 : e, minOut) / MM,
@@ -1434,11 +1509,19 @@ function shedRoofComp(
   const under = (x: number, z: number) => yTop(x, z) - T + topAdd;
   const rise = riser(ctx, ctx.riseFrom ?? H, under);
   // 1) 外形の壁の線（斜めの壁も）: この塊の下にある区間だけ。出隅では隣の壁の面まで延ばす
-  outlineRises(ctx, g, cmask, o.risePolys, rise);
+  const upperMask = o.riseUpper ?? g.maskUpper;
+  outlineRises(ctx, { ...g, maskUpper: upperMask }, cmask, o.risePolys, rise);
   if (!o.exact) {
     // 2) 建物の中の境（屋根なしのバルコニー・別に描いた屋根との境）: 升目の辺に沿って
     const nz = zs.length - 1;
-    const other = (i: number, j: number) => i >= 0 && j >= 0 && i < nx && j < nz && !cmask[j * nx + i] && !g.maskUpper[j * nx + i] && insideLoops({ x: (xs[i] + xs[i + 1]) / 2, y: (zs[j] + zs[j + 1]) / 2 }, o.risePolys);
+    // 升目の外（隣の箱が格子に入っていないとき）は、縁のすぐ外の点で見る。ここを「外」と決めると、箱の境に壁が立たず室内が見える
+    const mid = (v: number[], k: number) => (k < 0 ? v[0] - 60 : k >= v.length - 1 ? v[v.length - 1] + 60 : (v[k] + v[k + 1]) / 2);
+    const other = (i: number, j: number) => {
+      const inGrid = i >= 0 && j >= 0 && i < nx && j < nz;
+      if (inGrid ? cmask[j * nx + i] || upperMask[j * nx + i] : !o.riseUpper) return false;
+      const c = { x: mid(xs, i), y: mid(zs, j) };
+      return insideLoops(c, o.risePolys) && (inGrid || !insideLoops(c, o.upper ?? []));
+    };
     const segs = new Map<string, [number, number][]>();
     const put = (k: string, lo: number, hi: number) => {
       const list = segs.get(k) ?? [];
@@ -1487,7 +1570,7 @@ function shedRoofComp(
  * 陸屋根（パラペット）: この階の範囲（上階の載らない所）に、重ならない四角形で屋上を張り、
  * 外形の外周に当たる格子の辺だけにパラペットを立てる（四角形ごとに架けていた頃の二重の屋上・屋根の上の壁を無くす）
  */
-function flatRoofMask(ctx: RoofCtx, xs: number[], zs: number[], mask: Uint8Array, maskUpper: Uint8Array, H: number, para = 0.55) {
+function flatRoofMask(ctx: RoofCtx, xs: number[], zs: number[], mask: Uint8Array, maskUpper: Uint8Array, H: number, para = 0.55, rise = 0) {
   const t = ctx.wallT;
   const nx = xs.length - 1;
   const nz = zs.length - 1;
@@ -1518,13 +1601,14 @@ function flatRoofMask(ctx: RoofCtx, xs: number[], zs: number[], mask: Uint8Array
     return false;
   }
   // パラペット: 外周（外に面する格子の辺）を向きごとにつなげて箱に
-  const edge = (x0: number, z0: number, x1: number, z1: number) => {
+  // (ox, oz) = 外へ向く向き。立ち上がりの外の面を外壁の面にそろえる（向きを渡さないと東・北の面で内へ寄り、屋上の板の小口が黒い帯になって見えた）
+  const edge = (x0: number, z0: number, x1: number, z1: number, ox: number, oz: number) => {
     const dir = V(x1 - x0, 0, z1 - z0);
     const L = dir.length();
     dir.normalize();
-    const c = V((x0 + x1) / 2, H - 0.01, (z0 + z1) / 2);
-    const R = { minX: Math.min(x0, x1) - 1, maxX: Math.max(x0, x1) + 1, minZ: Math.min(z0, z1) - 1, maxZ: Math.max(z0, z1) + 1 };
-    gableBoxWhole(ctx, R, c, dir, L + t - boxLen(), para + 0.01);
+    const c = V((x0 + x1) / 2, H - 0.01 - rise, (z0 + z1) / 2);
+    const R = { minX: Math.min(x0, x1) - ox, maxX: Math.max(x0, x1) - ox, minZ: Math.min(z0, z1) - oz, maxZ: Math.max(z0, z1) - oz };
+    gableBoxWhole(ctx, R, c, dir, L + t - boxLen(), para + 0.01 + rise);
     ctx.mb.box('ext.fascia', c.clone().setY(H + para), dir, L + t + 0.02, 0.04, t + 0.03);
   };
   // 北辺・南辺（行ごとに x 方向へつなげる）
@@ -1540,7 +1624,7 @@ function flatRoofMask(ctx: RoofCtx, xs: number[], zs: number[], mask: Uint8Array
         let k = i;
         while (k + 1 < nx && open(k + 1)) k++;
         const z = (side < 0 ? zs[j] : zs[j + 1]) * MM;
-        edge(xs[i] * MM, z, xs[k + 1] * MM, z);
+        edge(xs[i] * MM, z, xs[k + 1] * MM, z, 0, side);
         i = k + 1;
       }
     }
@@ -1557,7 +1641,7 @@ function flatRoofMask(ctx: RoofCtx, xs: number[], zs: number[], mask: Uint8Array
         let k = j;
         while (k + 1 < nz && open(k + 1)) k++;
         const x = (side < 0 ? xs[i] : xs[i + 1]) * MM;
-        edge(x, zs[j] * MM, x, zs[k + 1] * MM);
+        edge(x, zs[j] * MM, x, zs[k + 1] * MM, side, 0);
         j = k + 1;
       }
     }

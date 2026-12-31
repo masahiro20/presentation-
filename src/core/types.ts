@@ -1009,6 +1009,10 @@ export interface RoofPatch {
   rect?: { minX: number; minY: number; maxX: number; maxY: number };
   /** 手で描いた屋根の範囲（多角形。図面座標 mm）。方眼の「屋根」の道具で点を打って描く。rect より優先 */
   loop?: Vec2[];
+  /** 画面で屋根を持ち上げた高さ（mm。壁の上端、または topMm から。階高を変えても付いてくる）。壁は屋根まで伸びる */
+  raiseMm?: number;
+  /** true = 1 枚の屋根を線で分けた「箱」。loop の範囲のうち、階の外形に入り上の階が載らない所に掛ける（core/roofBoxes） */
+  box?: boolean;
   /** true = この範囲には屋根を掛けない（自動の屋根から除く。余分な下屋を消すときに） */
   omit?: boolean;
   /** 屋根の軒の高さ（その階の床からの mm）。省略 = その階の壁の天端。立面図から読んだ塊では、屋根の線の高さから決める（core/roofHeight） */

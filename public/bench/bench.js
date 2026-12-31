@@ -51,7 +51,25 @@ async function open(tag) {
   await new Promise((r) => w.requestAnimationFrame(() => r()));
   return { w, ms: performance.now() - t0 };
 }
+/** 絵を描く側の手間（GPU へ画像を送る・描くためのプログラムを用意する）にも時計を付ける */
+const GL = {
+  sendImages: ['texSubImage2D', 'texImage2D', 'texStorage2D', 'generateMipmap'],
+  shaders: ['compileShader', 'linkProgram', 'useProgram', 'getProgramParameter', 'getProgramInfoLog', 'getShaderInfoLog', 'getActiveUniform', 'getUniformLocation', 'getActiveAttrib', 'getAttribLocation'],
+};
+function clockGl(w) {
+  const wrap = (proto, k, name) => {
+    const f = proto[k];
+    proto[k] = function (...a) {
+      const t = w.performance.now();
+      const out = f.apply(this, a);
+      w.__log.push([name, t, w.performance.now() - t]);
+      return out;
+    };
+  };
+  for (const name in GL) for (const k of GL[name]) wrap(w.WebGL2RenderingContext.prototype, k, name);
+}
 function clock(w, v) {
+  clockGl(w);
   for (const k of ['setModel', 'updateEnvironment', 'prepareShots', 'rebuildEdges', 'addLandscape', 'fitShadow', 'updateInteriorLights']) {
     const f = v[k];
     if (typeof f !== 'function') continue;
@@ -103,7 +121,9 @@ async function importOnce(w) {
   const tm = w.__state.model.report?.timingsMs ?? {};
   const sum = {};
   for (const [k, , d] of w.__log) sum[k] = r1((sum[k] ?? 0) + d);
-  return { read: r1(t1 - t0), build: r1(t2 - t1), firstPicture: r1(t3 - t2), total: r1(t3 - t0), late: r1(t4 - t3), longestFreezeRead: longOf(w, t0, t1), longestFreezeBuild: longOf(w, t1, t3), readParts: { load: r1(tm.load), analyze: r1(tm.analyze), repair: r1(tm.repair) }, parts: sum, net: net(w) };
+  const tex = w.performance.getEntriesByType('resource').filter((e) => /\/tex\//.test(e.name));
+  const photosIn = tex.length ? r1(Math.max(...tex.map((e) => e.responseEnd)) - t1) : null;
+  return { photosIn, read: r1(t1 - t0), build: r1(t2 - t1), firstPicture: r1(t3 - t2), total: r1(t3 - t0), late: r1(t4 - t3), longestFreezeRead: longOf(w, t0, t1), longestFreezeBuild: longOf(w, t1, t3), readParts: { load: r1(tm.load), analyze: r1(tm.analyze), repair: r1(tm.repair) }, parts: sum, net: net(w) };
 }
 
 /** 3D の描く大きさを決めた値にする */
@@ -250,8 +270,8 @@ function show() {
   const m = (a, f) => r1(median(a.map(f)));
   const sec = (v) => (v == null ? null : Math.round(v / 10) / 100);
   const rows = [];
-  if (R.start.length) rows.push(['最初に操作できるまで', nice(sec(m(R.start, (x) => x.ms)), '秒'), `1回目 ${sec(R.start[0].ms)} 秒`]);
-  if (R.import.length) rows.push(['図面を入れて立体が出るまで', nice(sec(m(R.import, (x) => x.total)), '秒'), `読み取り ${sec(m(R.import, (x) => x.readParts.load + x.readParts.analyze))}・点検と直し ${sec(m(R.import, (x) => x.readParts.repair))}・立体化 ${sec(m(R.import, (x) => x.build))}・最初の絵 ${sec(m(R.import, (x) => x.firstPicture))}`]);
+  if (R.start.length) rows.push(['最初に操作できるまで', nice(sec(R.start[0].ms), '秒'), R.start.length > 1 ? `1回目。端末に前の分が残っている2回目からは ${sec(m(R.start.slice(1), (x) => x.ms))} 秒` : '']);
+  if (R.import.length) rows.push(['図面を入れて立体が出るまで', nice(sec(m(R.import, (x) => x.total)), '秒'), `読み取り ${sec(m(R.import, (x) => x.readParts.load + x.readParts.analyze))}・点検と直し ${sec(m(R.import, (x) => x.readParts.repair))}・立体化 ${sec(m(R.import, (x) => x.build))}・最初の絵 ${sec(m(R.import, (x) => x.firstPicture))}（うち、描くためのプログラム ${sec(m(R.import, (x) => x.parts.shaders ?? 0))}・画像を送る ${sec(m(R.import, (x) => x.parts.sendImages ?? 0))}）`]);
   if (R.swap.floor.length) rows.push(['床の素材を替えて出るまで', nice(sec(m(R.swap.floor, (x) => x.shown)), '秒'), '']);
   if (R.swap.exterior.length) rows.push(['外壁の素材を替えて出るまで', nice(sec(m(R.swap.exterior, (x) => x.shown)), '秒'), '']);
   if (R.swap.style.length) rows.push(['外観のテイストを替えて出るまで', nice(sec(m(R.swap.style, (x) => x.shown)), '秒'), '家全体を作り直す替え方']);

@@ -4,7 +4,7 @@ import { confirmBeforeExport } from './exportCheck';
 import { h, clear, toast } from './dom';
 import { createWalkHud } from './walkHud';
 import { state, on, emit } from './state';
-import { estimateSummary } from './steps/estimateStep';
+import { estimateSummary } from './estimateDoor';
 import { yenMan } from '../core/planDiff';
 import { shareDialog } from './share';
 import { saveProjectFile, openProjectFile, purgeLegacyAutosave } from './project';

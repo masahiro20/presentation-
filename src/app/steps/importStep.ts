@@ -51,7 +51,7 @@ import { isSpecialRoomName } from '../../parser/labels';
 import { ENTRANCE_VIA_LABEL, entranceDoorOf } from '../../core/entrance';
 import { parseWishes, checkWishes, WISH_STATUS_LABEL, type WishResult } from '../../core/wishes';
 import { planSummary, diffPlans, type PlanCost, type PlanSummary } from '../../core/planDiff';
-import { estimateCosts, estimateSummary } from './estimateStep';
+import { estimateCosts, estimateSummary, showsEstimate } from '../estimateDoor';
 import { receiveCustomerInbox, inboxSummary } from '../customerInbox';
 import { openSiteStudy, siteStudyCheck, rowsEl } from '../siteStudyDialog';
 import { loadSymbolDict, saveSymbolDict, learnSymbol, signatureOf, countDict, exportDict, importDict, type SymbolSignature } from '../../parser/symbolDict';
@@ -486,7 +486,7 @@ function dropScreen(ctx: StepCtx) {
       'div',
       { class: 'lp-hero short' },
       h('img', { src: './brand/works-tower.jpg', alt: '' }),
-      h('div', { class: 'lp-hero-tx' }, h('h1', null, '平面図を置くだけで、', h('br'), '家が立ち上がる。'), h('p', null, '3D パース・図面・日照・見積・資料まで、この画面ひとつで。')),
+      h('div', { class: 'lp-hero-tx' }, h('h1', null, '平面図を置くだけで、', h('br'), '家が立ち上がる。'), h('p', null, '3D パース・図面・日照・' + (showsEstimate() ? '見積・' : '') + '資料まで、この画面ひとつで。')),
     ),
     h(
       'section',

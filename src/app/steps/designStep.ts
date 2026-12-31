@@ -21,7 +21,7 @@ import { exportCuts } from '../cuts';
 import { listRefs, addRef, deleteRef, REF_KIND_LABEL, type RefKind } from '../styleRefs';
 import { importFinishedImages, importFinishedVideos } from '../finishImport';
 import { aiFinishSection } from '../aiFinishPanel';
-import { exportRoomTour, exportTourVideo, previewRoomTour } from '../roomTour';
+import { showsVideo } from '../estimateDoor';
 import { startCinema } from '../cinema';
 import { progress, reconcileDecided } from '../../coordinate/decisions';
 import { harmonyCheck } from '../../coordinate/harmony';
@@ -569,7 +569,7 @@ export const designStep: Step = {
       const size = () => ({ width: state.render.width, height: state.render.height });
       let stopTour: (() => void) | null = null;
       const tourBtn = h('button', { class: 'btn sm' }, '▶ 経路を 3D で確かめる') as HTMLButtonElement;
-      tourBtn.onclick = () => {
+      tourBtn.onclick = async () => {
         if (stopTour) {
           stopTour();
           stopTour = null;
@@ -577,7 +577,8 @@ export const designStep: Step = {
           return;
         }
         tourBtn.textContent = '■ 止める';
-        stopTour = previewRoomTour(ctx, shots, () => {
+        const begin = await import('../roomTour');
+        stopTour = begin.previewRoomTour(ctx, shots, () => {
           stopTour = null;
           tourBtn.textContent = '▶ 経路を 3D で確かめる';
         });
@@ -666,26 +667,26 @@ export const designStep: Step = {
           refsBox,
           h('div', { class: 'btn-row' }, h('button', { class: 'btn sm', onclick: () => void pickRef('exterior') }, '＋外観のお手本'), h('button', { class: 'btn sm', onclick: () => void pickRef('interior') }, '＋内観のお手本')),
         ),
-        section(
+        ...(showsVideo() ? [section(
           '仕上げ（外部）② ルームツアー動画の素材',
           h('p', { class: 'hint', style: 'margin-top:0' }, 'YouTube のルームツアーのように、玄関から入って目線の高さ・超広角（16mm 相当）で各部屋を見せる経路を図面から作り、部屋ごとの見せ場で見回す始めと終わりのキーフレーム（下絵。壁しか写らない構図は除く）と、2 枚ずつをつなぐ動画 AI 向けの指示文を ZIP にします。キーフレームを Nano Banana Pro で仕上げ → 動画 AI（Veo など、最初と最後のフレーム指定）でクリップに → つないで ③ で取り込みます。'),
-          h('button', { class: 'btn primary block', onclick: () => void exportTourVideo(ctx, shots, size()) }, '🎬 歩く下絵の動画を書き出す（video-to-video 用）'),
+          h('button', { class: 'btn primary block', onclick: () => void import('../roomTour').then((m) => m.exportTourVideo(ctx, shots, size())) }, '🎬 歩く下絵の動画を書き出す（video-to-video 用）'),
           h('p', { class: 'hint' }, '3D を目線の高さで歩いた MP4 と、動画 AI（Seedance・Kling・Runway など）向けの説明文。間取りとカメラの動きは下絵が決め、AI は見た目だけを乗せるので、廊下や部屋が増えません。'),
-          h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => void exportRoomTour(ctx, shots, size()) }, 'キーフレームの素材を保存（ZIP・静止画の AI 向け）'),
+          h('button', { class: 'btn block', style: 'margin-top:8px', onclick: () => void import('../roomTour').then((m) => m.exportRoomTour(ctx, shots, size())) }, 'キーフレームの素材を保存（ZIP・静止画の AI 向け）'),
           h('div', { class: 'btn-row' }, tourBtn),
-        ),
+        )] : []),
         section(
-          '仕上げ（外部）③ 仕上がりを取り込む',
-          h('p', { class: 'hint', style: 'margin-top:0' }, `仕上げた写真・動画を取り込むと、${FEATURES.shareLink ? 'プレゼン資料と「お客様に渡す」リンク' : 'プレゼン資料'}に入ります。写真はファイル名の末尾の「__c-…」を残すと、どのカットか自動で分かります（名前が変わっても一覧で選び直せます）。`),
+          `仕上げ（外部）${showsVideo() ? '③' : '②'} 仕上がりを取り込む`,
+          h('p', { class: 'hint', style: 'margin-top:0' }, `仕上げた写真${showsVideo() ? '・動画' : ''}を取り込むと、${FEATURES.shareLink ? 'プレゼン資料と「お客様に渡す」リンク' : 'プレゼン資料'}に入ります。写真はファイル名の末尾の「__c-…」を残すと、どのカットか自動で分かります（名前が変わっても一覧で選び直せます）。`),
           h('button', { class: 'btn dark block', onclick: () => void importFinishedImages(ctx, shots) }, '仕上げた写真を取り込む（複数可）'),
-          h('button', { class: 'btn dark block', style: 'margin-top:8px', onclick: () => void importFinishedVideos(() => renderGallery()) }, '仕上げた動画を取り込む（MP4・MOV・WebM）'),
+          showsVideo() && h('button', { class: 'btn dark block', style: 'margin-top:8px', onclick: () => void importFinishedVideos(() => renderGallery()) }, '仕上げた動画を取り込む（MP4・MOV・WebM）'),
         ),
       );
       const gal = h('div', { class: 'gallery' });
       side.append(section('仕上げ（外部）ギャラリー（プレゼン資料に使われます）', gal));
       const renderGallery = () => {
         clear(gal);
-        if (!state.gallery.length && !state.videos.length) gal.appendChild(h('p', { class: 'hint' }, 'まだ取り込んだ写真・動画がありません（資料には 3D の下絵が入ります）'));
+        if (!state.gallery.length && !state.videos.length) gal.appendChild(h('p', { class: 'hint' }, `まだ取り込んだ写真${showsVideo() ? '・動画' : ''}がありません（資料には 3D の下絵が入ります）`));
         for (const vd of state.videos) {
           gal.appendChild(
             h(

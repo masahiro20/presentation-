@@ -39,7 +39,7 @@ import { createPointCloudBlock } from './sunPointCloud';
 import { getGoogleKey, googleKeyPanel, onGoogleKeyChange } from '../googleKey';
 import { recordProgram } from '../../video/recorder';
 import { sunTimelapseProgram, streetProgram, type CameraProgram } from '../../video/paths';
-import { showBaseVideoDone, streetVideoPrompt } from '../roomTour';
+import { showsVideo } from '../estimateDoor';
 import { dirName as terrainDirName, hasRelief, sunBehindHorizon, terrainMetaText, terrainStatusText } from '../../sun/terrainContext';
 
 export { NEIGHBOR_SOURCE_LABEL, neighborTitle, neighborWhere };
@@ -860,6 +860,7 @@ export const sunStep: Step = {
         const name = `${state.customer ? `${state.customer}_` : ''}街並み下絵.${r.ext}`;
         download(URL.createObjectURL(r.blob), name);
         const info = sc.baseVideoInfo();
+        const { showBaseVideoDone, streetVideoPrompt } = await import('../roomTour');
         showBaseVideoDone(
           '街並みの下絵の動画を保存しました',
           name,
@@ -907,7 +908,7 @@ export const sunStep: Step = {
       h('div', null, timeEl, subEl),
       slider,
       speedSel,
-      movieBtn,
+      showsVideo() && movieBtn,
       h('div', { style: 'flex-basis:100%;height:0' }),
       chips,
     );

@@ -13,7 +13,7 @@ import { ROOM_TYPE_LABEL } from '../core/types';
 import { areaMismatchLines, areaSourceLabel, floorAreaSummary } from '../core/floorArea';
 import { FINISH_CATEGORIES, selectedProduct } from '../coordinate/catalog';
 import { itemOf, STATUS_LABEL, isFixed } from '../coordinate/decisions';
-import { estimateSummary } from './steps/estimateStep';
+import { estimateSummary } from './estimateDoor';
 
 export const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const today = () => {

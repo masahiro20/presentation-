@@ -23,7 +23,7 @@ import { currentShots } from './designStep';
 import { captureDraft, hasFinished } from '../draftCapture';
 import { renderElevation, type ElevationDir } from '../../drawings/elevation';
 import { buildSheets } from './elevationStep';
-import { estimateSummary } from './estimateStep';
+import { estimateSummary, showsEstimate } from '../estimateDoor';
 import { floorPlanSvg } from '../../drawings/plan';
 import { analyzeRooms } from '../../sun/analysis';
 import { externalController, externalSampleY, setExternalMounted } from '../externalBuilding';
@@ -363,7 +363,8 @@ export function buildDeckAll(opts: { disclosure?: SunDisclosure | null } = {}): 
   if (state.plans.length) chapters.push({ en: 'Floor Plan', ja: '間取り' });
   if (state.wishes?.trim()) chapters.push({ en: 'Wishes', ja: 'ご要望との照合' });
   if (state.elevations.length) chapters.push({ en: 'Drawings', ja: '図面' });
-  if (state.deckFunding) chapters.push({ en: 'Budget', ja: '資金計画' });
+  const funding = state.deckFunding && showsEstimate();
+  if (funding) chapters.push({ en: 'Budget', ja: '資金計画' });
   // 傾斜地の断面（道路 → 奥。擁壁・地盤・建物・冬至の日差し）
   const tctx = model.siteLevels?.terrain?.points.length ? terrainCtx(model) : null;
   const terrainSec = tctx ? terrainSectionSvg(model, tctx.ext, tctx.roadSide, { lat: siteLatLon(state.site).lat, roadWidthMm: model.site?.roads.find((r) => r.side === tctx.roadSide)?.widthMm, width: 560, height: 420 }) : null;
@@ -720,7 +721,7 @@ export function buildDeckAll(opts: { disclosure?: SunDisclosure | null } = {}): 
     ['URL', state.url],
   ];
   // 資金計画（概算）: 本体工事〜総合計。数字は見積の画面の資金計画書と同じ
-  if (state.deckFunding) {
+  if (funding) {
     const sm = estimateSummary();
     if (sm) {
       const yenJ = (v: number) => `¥${Math.round(v).toLocaleString('ja-JP')}`;
@@ -1005,7 +1006,7 @@ export const presentStep: Step = {
       h('h2', null, 'プレゼン資料'),
       h('button', { class: 'btn primary block', onclick: async () => { await autoGenerate(ctx); render(); } }, '足りない素材を自動作成して資料を完成'),
       h('p', { class: 'hint' }, 'パースは、外部（Nano Banana Pro）で仕上げて取り込んだ写真を使います。まだ仕上げていないカットには 3D の下絵（「下絵」の印付き）が入り、あとで取り込むと入れ替わります（パース →「仕上げ（外部）」）。'),
-      h('label', { class: 'check', style: 'display:flex;gap:8px;align-items:center;margin:10px 0 4px;font-size:12.5px' }, h('input', { type: 'checkbox', checked: !!state.deckFunding, onchange: (e: Event) => { state.deckFunding = (e.target as HTMLInputElement).checked; render(); } }), '資金計画（概算）のページを入れる'),
+      ...(showsEstimate() ? [h('label', { class: 'check', style: 'display:flex;gap:8px;align-items:center;margin:10px 0 4px;font-size:12.5px' }, h('input', { type: 'checkbox', checked: !!state.deckFunding, onchange: (e: Event) => { state.deckFunding = (e.target as HTMLInputElement).checked; render(); } }), '資金計画（概算）のページを入れる')] : []),
       section(
         '表紙の情報',
         h('label', { class: 'field' }, h('span', { class: 'field-label' }, 'プロジェクト名'), h('input', { type: 'text', value: state.name, onchange: (e: Event) => { state.name = (e.target as HTMLInputElement).value; render(); } })),

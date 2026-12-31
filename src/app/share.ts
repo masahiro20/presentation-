@@ -7,7 +7,7 @@ import { upload } from '@vercel/blob/client';
 import { state } from './state';
 import { publicProject, serializeProject } from './project';
 import { h, modal, toast } from './dom';
-import { finishDeltas, estimateSummary } from './steps/estimateStep';
+import { finishDeltas, estimateSummary } from './estimateDoor';
 import { exportAr, type ArFiles } from '../scene/exportAr';
 import type { Viewer } from '../scene/viewer';
 import type { SunContext } from '../sun/context';

@@ -541,10 +541,24 @@ const sweep3dTool = async () => {
         // 塊を選ぶ → 線で分ける → 箱を高くする → ひとつに戻す（core/roofBoxes）。屋根の点から順に当てて、分けられる塊を探す
         const patches = () => page.evaluate(() => (window.__state.model.roofPatches ?? []).map((p) => ({ box: !!p.box, raise: p.raiseMm ?? 0 })));
         const splitBtn = tool.locator('button', { hasText: 'この屋根を分ける' });
-        if (!(await splitBtn.count())) {
-          const c = await screenOf(inside.x, inside.y, 6);
+        // パネルの総当たりでほかの道具（階段など）に移っているので、屋根の道具へ戻し、見下ろしてから屋根の上を順にクリックする
+        await modes.nth(i).click({ timeout: 10000 });
+        const birdBtn = page.locator('button', { hasText: /^鳥瞰$/ }).first();
+        if (await birdBtn.count()) await birdBtn.click({ timeout: 5000 }).catch(() => {});
+        await page.waitForTimeout(3000);
+        await waitCalm();
+        const spots = await page.evaluate(() => {
+          const v = window.__viewer;
+          const out = [];
+          for (const f of [...window.__state.model.floors].reverse())
+            for (const r of f.rooms.slice().sort((x, y) => y.area - x.area).slice(0, 5)) out.push({ x: r.labelPos.x, y: r.labelPos.y, h: Math.min(v.roofTopY() - 0.2, (f.elevation + f.height) / 1000) });
+          return out;
+        });
+        for (const q of spots) {
+          const c = await screenOf(q.x, q.y, q.h);
           await page.mouse.click(c.x, c.y);
-          await page.waitForTimeout(800);
+          await page.waitForTimeout(700);
+          if (await splitBtn.count()) break;
         }
         const giveUp = tool.locator('button', { hasText: '分けるのをやめる' });
         if (await giveUp.count()) await giveUp.click({ timeout: 8000 });

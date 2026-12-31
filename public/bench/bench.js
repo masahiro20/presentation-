@@ -1,10 +1,12 @@
 /**
  * 段階0の測定（docs/specs/focus-3d/phase0.md）。アプリのコードには手を加えず、同じ公開先の index.html を枠の中で動かして外から測る。
- * ?n=回数（既定 5）・?only=start,import,scene,walk,swap,mem（一部だけ）・?w=幅&h=高さ（点検用）
+ * ?focus=all（軽くした版を測る）・?n=回数（既定 5）・?only=start,import,scene,walk,swap,mem（一部だけ）・?w=幅&h=高さ（点検用）
  */
 const $ = (id) => document.getElementById(id);
 const q = new URLSearchParams(location.search);
 const N = Number(q.get('n') ?? 5);
+/** 測る版（src/core/focusSwitches.ts の ?focus= と同じ。空 = 着手前と同じ動き） */
+let FOCUS = q.get('focus') ?? '';
 const ONLY = (q.get('only') ?? 'start,import,scene,walk,swap,mem').split(',');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const median = (a) => { const s = a.filter((v) => v != null).sort((x, y) => x - y); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : null; };
@@ -39,7 +41,7 @@ async function open(tag) {
   frame.height = '800';
   $('stage').append(frame);
   const t0 = performance.now();
-  frame.src = `../index.html?bench=${tag}`;
+  frame.src = `../index.html?bench=${tag}${FOCUS ? `&focus=${FOCUS}` : ''}`;
   await until(() => { try { return frame.contentWindow.location.search.includes(`bench=${tag}`) && frame.contentDocument.readyState !== 'loading'; } catch { return false; } });
   const w = frame.contentWindow;
   w.__log = [];

@@ -3211,7 +3211,7 @@ function outsetSash(lines, o, d, t0, t1) {
 }
 //#endregion
 //#region src/parser/readingSwitches.ts
-var DEFAULT_ON = /* @__PURE__ */ new Set([
+var DEFAULT_ON$1 = /* @__PURE__ */ new Set([
 	"slimHighWindow",
 	"windowBySymbol",
 	"parkingNotEaves",
@@ -3220,7 +3220,7 @@ var DEFAULT_ON = /* @__PURE__ */ new Set([
 	"courtStatement"
 ]);
 function readingOn(name) {
-	return globalThis.__READ?.[name] ?? DEFAULT_ON.has(name);
+	return globalThis.__READ?.[name] ?? DEFAULT_ON$1.has(name);
 }
 //#endregion
 //#region src/parser/tickLeaves.ts
@@ -28755,13 +28755,73 @@ function repairWarnings(done) {
 	return done.map((f) => `自動で直しました: ${f.label}（${f.before} → ${f.after}）。読み込み結果の「自動で直した所」で取り消せます`);
 }
 //#endregion
+//#region src/core/focusSwitches.ts
+function fromUrl() {
+	const v = new URLSearchParams(store.location?.search ?? "").get("focus");
+	if (v == null) return void 0;
+	const on = new Set(v.split(","));
+	return Object.fromEntries(ALL.map((k) => [k, v === "all" || on.has(k)]));
+}
+function focusOn(name) {
+	return store.__FOCUS?.[name] ?? DEFAULT_ON.has(name);
+}
+var ALL, DEFAULT_ON, store;
+var init_focusSwitches = __esmMin((() => {
+	ALL = [
+		"fastRead",
+		"readInWorker",
+		"lightPhotos",
+		"reuseParts",
+		"focusMode"
+	];
+	DEFAULT_ON = /* @__PURE__ */ new Set();
+	store = globalThis;
+	store.__FOCUS ??= fromUrl();
+}));
+//#endregion
 //#region src/parser/raster.ts
 /** マスクを k セル膨張（allowed に含まれるセルのみ） */
+/** 印の付いた升の範囲（[x0, y0, x1, y1]、両端を含む）。1 つも無ければ null */
+function markedBox(mask, w, h) {
+	let first = 0;
+	while (first < mask.length && !mask[first]) first++;
+	if (first === mask.length) return null;
+	let last = mask.length - 1;
+	while (!mask[last]) last--;
+	const y0 = Math.floor(first / w);
+	const y1 = Math.floor(last / w);
+	let x0 = w;
+	let x1 = -1;
+	for (let y = y0; y <= y1; y++) {
+		const row = y * w;
+		for (let x = 0; x < x0; x++) if (mask[row + x]) x0 = x;
+		for (let x = w - 1; x > x1; x--) if (mask[row + x]) x1 = x;
+	}
+	return [
+		x0,
+		y0,
+		x1,
+		Math.min(h - 1, y1)
+	];
+}
 function dilateMask(mask, w, h, k, allowed) {
 	let cur = mask;
+	const box = focusOn("fastRead") ? markedBox(mask, w, h) : [
+		0,
+		0,
+		w - 1,
+		h - 1
+	];
+	if (!box) return k > 0 ? mask.slice() : mask;
 	for (let it = 0; it < k; it++) {
 		const nxt = cur.slice();
-		for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+		const [x0, y0, x1, y1] = [
+			Math.max(0, box[0] - it - 1),
+			Math.max(0, box[1] - it - 1),
+			Math.min(w - 1, box[2] + it + 1),
+			Math.min(h - 1, box[3] + it + 1)
+		];
+		for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
 			const i = y * w + x;
 			if (cur[i]) continue;
 			if (allowed && !allowed(i)) continue;
@@ -28792,7 +28852,14 @@ function traceMask(mask, grid, simplifyTol) {
 		next.get(k0).push(key(x1, y1));
 	};
 	const at = (x, y) => x >= 0 && y >= 0 && x < w && y < h && mask[y * w + x] === 1;
-	for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+	const box = focusOn("fastRead") ? markedBox(mask, w, h) : [
+		0,
+		0,
+		w - 1,
+		h - 1
+	];
+	if (!box) return [];
+	for (let y = box[1]; y <= box[3]; y++) for (let x = box[0]; x <= box[2]; x++) {
 		if (!at(x, y)) continue;
 		if (!at(x, y - 1)) addEdge(x + 1, y, x, y);
 		if (!at(x, y + 1)) addEdge(x, y + 1, x + 1, y + 1);
@@ -28849,6 +28916,7 @@ function traceMask(mask, grid, simplifyTol) {
 }
 var Grid;
 var init_raster = __esmMin((() => {
+	init_focusSwitches();
 	init_geometry();
 	Grid = class Grid {
 		w;
@@ -28991,15 +29059,12 @@ var init_raster = __esmMin((() => {
 					size++;
 					const x = i % w;
 					const y = i / w | 0;
-					const nb = [
-						x > 0 ? i - 1 : -1,
-						x < w - 1 ? i + 1 : -1,
-						y > 0 ? i - w : -1,
-						y < h - 1 ? i + w : -1
-					];
-					for (const j of nb) if (j >= 0 && data[j] === 0 && !labels[j]) {
-						labels[j] = next;
-						q[tail++] = j;
+					for (let d = 0; d < 4; d++) {
+						const j = d === 0 ? x > 0 ? i - 1 : -1 : d === 1 ? x < w - 1 ? i + 1 : -1 : d === 2 ? y > 0 ? i - w : -1 : y < h - 1 ? i + w : -1;
+						if (j >= 0 && data[j] === 0 && !labels[j]) {
+							labels[j] = next;
+							q[tail++] = j;
+						}
 					}
 				}
 				sizes.push(size);
@@ -44824,6 +44889,7 @@ function readShelfMarks(texts, segs, rooms, existing, level) {
 }
 //#endregion
 //#region src/parser/treeSymbols.ts
+init_focusSwitches();
 var MIN_R = 150;
 var MAX_R = 1400;
 var len$4 = (s) => Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
@@ -44872,6 +44938,39 @@ function circleCenter(pts) {
 		y: my + (sv * suu - su * suv) / det
 	};
 }
+/** 半径ごとの本数の升 (mm) */
+var BIN = 20;
+/**
+* いちばん線の多い半径の幅（下の「幅 14%」）が、どの範囲にありうるか。幅に入る本数を升ごとに多め・少なめに見積もり、
+* いちばん多くなりうる升だけを残す。16 本に届かないなら null。境目の丸めの分は 0.01mm の余裕でのみ込む
+*/
+function bandRange(bins) {
+	const end = (at) => Math.min(bins.length, Math.max(0, Math.floor(at / BIN)));
+	const upper = [];
+	let sure = 0;
+	let hi = 0;
+	let sum = 0;
+	for (let b = 0; b < bins.length; b++) {
+		const to = end((b + 1) * BIN * 1.15 + 10.01) + 1;
+		while (hi < to && hi < bins.length) sum += bins[hi++];
+		upper.push(bins[b] ? sum : 0);
+		if (bins[b]) {
+			let least = sum;
+			for (let e = Math.max(b + 1, end(b * BIN * 1.15 + 9.99)); e < hi; e++) least -= bins[e];
+			if (least > sure) sure = least;
+		}
+		sum -= bins[b];
+	}
+	const need = Math.max(16, sure);
+	let from = -1;
+	let last = -1;
+	upper.forEach((n, b) => {
+		if (n < need) return;
+		if (from < 0) from = b;
+		last = b;
+	});
+	return from < 0 ? null : [from * BIN - .01, (last + 1) * BIN * 1.15 + 10.02];
+}
 /** 中心を向く短い線が円周に並ぶ輪 */
 function tickRings(segs) {
 	const CELL = 100;
@@ -44918,6 +45017,38 @@ function tickRings(segs) {
 	const cands = [...votes.values()].filter((v) => v.n >= 10).sort((p, q) => q.n - p.n).slice(0, 3e3);
 	const out = [];
 	const cos = Math.cos(14 * Math.PI / 180);
+	const fast = focusOn("fastRead");
+	const bins = new Uint32Array(Math.ceil(MAX_R / BIN) + 2);
+	const R2_MAX = MAX_R * MAX_R * (1 + 1e-9);
+	const xyuv = new Float64Array(fast ? ticks.length * 4 : 0);
+	const picked = new Int32Array(fast ? ticks.length : 0);
+	const radius = new Float64Array(fast ? ticks.length : 0);
+	let listed = 0;
+	const R2_MIN = MIN_R * .8 * MIN_R * .8 * (1 - 1e-9);
+	/** 中心を向く線のうち、いちばん線の多い半径になりうる線を picked に拾って本数を返す。輪になりえないときは -1 */
+	const nearLines = (c, loose) => {
+		bins.fill(0);
+		const { x: cx, y: cy } = c;
+		const l2 = loose * loose * (1 - 1e-9);
+		let n = 0;
+		for (let i = 0, k = 0; i < listed; i++, k += 4) {
+			const dx = xyuv[k] - cx;
+			const dy = xyuv[k + 1] - cy;
+			const d2 = dx * dx + dy * dy;
+			if (d2 > R2_MAX || d2 < R2_MIN) continue;
+			const dot = dx * xyuv[k + 2] + dy * xyuv[k + 3];
+			if (dot * dot < l2 * d2) continue;
+			const d = Math.sqrt(d2);
+			radius[n] = d;
+			picked[n++] = i;
+			bins[d / BIN | 0]++;
+		}
+		const range = bandRange(bins);
+		if (!range) return -1;
+		let m = 0;
+		for (let i = 0; i < n; i++) if (radius[i] >= range[0] && radius[i] <= range[1]) picked[m++] = picked[i];
+		return m;
+	};
 	for (const cand of cands) {
 		let c = {
 			x: cand.x * CELL,
@@ -44925,23 +45056,62 @@ function tickRings(segs) {
 		};
 		if (out.some((o) => Math.hypot(o.x - c.x, o.y - c.y) < Math.max(200, o.r * .6))) continue;
 		const list = near(c);
+		listed = list.length;
+		if (fast) for (let i = 0, k = 0; i < listed; i++) {
+			const { m, u } = list[i];
+			xyuv[k++] = m.x;
+			xyuv[k++] = m.y;
+			xyuv[k++] = u.x;
+			xyuv[k++] = u.y;
+		}
 		let found = null;
 		for (let turn = 0; turn < 4; turn++) {
 			const loose = turn === 0 ? Math.cos(25 * Math.PI / 180) : cos;
-			const hit = list.map((t) => ({
-				t,
-				d: Math.hypot(t.m.x - c.x, t.m.y - c.y)
-			})).filter((h) => h.d >= MIN_R * .8 && h.d <= MAX_R && Math.abs((h.t.m.x - c.x) * h.t.u.x + (h.t.m.y - c.y) * h.t.u.y) / h.d >= loose).sort((p, q) => p.d - q.d);
+			const hit = [];
+			if (fast) {
+				const n = nearLines(c, loose);
+				if (n < 0) {
+					found = null;
+					break;
+				}
+				for (let i = 0; i < n; i++) {
+					const t = list[picked[i]];
+					const d = Math.hypot(t.m.x - c.x, t.m.y - c.y);
+					if (d >= MIN_R * .8 && d <= MAX_R && Math.abs((t.m.x - c.x) * t.u.x + (t.m.y - c.y) * t.u.y) / d >= loose) hit.push({
+						t,
+						d
+					});
+				}
+			} else for (const t of list) {
+				const d = Math.hypot(t.m.x - c.x, t.m.y - c.y);
+				if (d >= MIN_R * .8 && d <= MAX_R && Math.abs((t.m.x - c.x) * t.u.x + (t.m.y - c.y) * t.u.y) / d >= loose) hit.push({
+					t,
+					d
+				});
+			}
 			let best = [];
-			for (let i = 0, j = 0; i < hit.length; i++) {
-				while (j < hit.length && hit[j].d <= hit[i].d * 1.15 + 10) j++;
-				if (j - i > best.length) best = hit.slice(i, j);
+			if (fast) {
+				const ds = Float64Array.from(hit, (h) => h.d).sort();
+				let at = 0;
+				let most = 0;
+				for (let i = 0, j = 0; i < ds.length; i++) {
+					while (j < ds.length && ds[j] <= ds[i] * 1.15 + 10) j++;
+					if (j - i > most) [at, most] = [i, j - i];
+				}
+				if (most) best = hit.filter((h) => h.d >= ds[at] && h.d <= ds[at + most - 1]).sort((p, q) => p.d - q.d);
+			} else {
+				hit.sort((p, q) => p.d - q.d);
+				for (let i = 0, j = 0; i < hit.length; i++) {
+					while (j < hit.length && hit[j].d <= hit[i].d * 1.15 + 10) j++;
+					if (j - i > best.length) best = hit.slice(i, j);
+				}
 			}
 			found = null;
 			if (best.length < 16) break;
 			const c2 = circleCenter(best.map((h) => h.t.m));
 			if (!c2) break;
 			c = c2;
+			if (fast && turn < 3) continue;
 			const ang = around(best.map((h) => Math.atan2(h.t.m.y - c.y, h.t.m.x - c.x)));
 			const r = best.reduce((s, h) => s + Math.hypot(h.t.m.x - c.x, h.t.m.y - c.y), 0) / best.length;
 			if (turn > 0 && ang.filled >= .85 && ang.gap <= Math.PI / 4 && r >= MIN_R && r <= MAX_R) found = {
@@ -50559,6 +50729,7 @@ function noteKind(n) {
 *   洗面ボウル 0.7×0.4（D 形） / キッチンのシンク 0.5×0.6 ＋ コンロの輪（0.29×0.06 の弧） / 植栽（ぎざぎざの丸）
 * 認識した家具は自動配置より優先して、図面どおりの位置・向きに置く。
 */
+init_focusSwitches();
 init_geometry();
 /** 線のまとまりの主方向（長さ加重・90° 周期）。-45°〜45° の rad */
 function dominantAngle(segs) {
@@ -51311,7 +51482,8 @@ function dashedOutlines(segs, gap = 70, maxLen = 120) {
 	/** 端点ごとに、つながった相手があるか（a: bit0, b: bit1） */
 	const linkedEnd = new Uint8Array(n);
 	const MAXA = 40 * Math.PI / 180;
-	frags.forEach((s, i) => {
+	if (focusOn("fastRead")) linkNear();
+	else frags.forEach((s, i) => {
 		[s.a, s.b].forEach((q, ei) => {
 			const cx = Math.floor(q.x / cell);
 			const cy = Math.floor(q.y / cell);
@@ -51335,6 +51507,62 @@ function dashedOutlines(segs, gap = 70, maxLen = 120) {
 			}
 		});
 	});
+	/**
+	* 上と同じつなぎ方を、速く。点の多い図面ではここが数千万回になるので、座標を数の並びに写し、向きの合わない線・両端とも届かない線を、
+	* 正確な距離（Math.hypot）を測る前に外す（距離は縦・横の差より短くならない）。見る順番と数え方は上と同じ
+	*/
+	function linkNear() {
+		const G2 = gap * gap;
+		const xy = new Float64Array(n * 4);
+		frags.forEach((s, i) => xy.set([
+			s.a.x,
+			s.a.y,
+			s.b.x,
+			s.b.y
+		], i * 4));
+		for (let i = 0; i < n; i++) for (let ei = 0; ei < 2; ei++) {
+			const qx = xy[i * 4 + ei * 2];
+			const qy = xy[i * 4 + ei * 2 + 1];
+			const cx = Math.floor(qx / cell);
+			const cy = Math.floor(qy / cell);
+			for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+				const list = hash.get(`${cx + dx},${cy + dy}`);
+				if (!list) continue;
+				for (let m = 0; m < list.length; m++) {
+					const j = list[m];
+					if (j === i) continue;
+					const k = j * 4;
+					const ax = Math.abs(xy[k] - qx);
+					const ay = Math.abs(xy[k + 1] - qy);
+					const bx = Math.abs(xy[k + 2] - qx);
+					const by = Math.abs(xy[k + 3] - qy);
+					if ((ax > gap || ay > gap) && (bx > gap || by > gap)) continue;
+					let da = Math.abs(ang[i] - ang[j]);
+					while (da >= Math.PI) da -= Math.PI;
+					if (da > Math.PI / 2) da = Math.PI - da;
+					if (da > MAXA) continue;
+					const a2 = ax * ax + ay * ay;
+					const b2 = bx * bx + by * by;
+					const m2 = Math.min(a2, b2);
+					const clear = Math.abs(a2 - b2) > 1e-6 * Math.max(a2, b2) && Math.abs(m2 - G2) > 1e-6 * G2 && Math.abs(m2 - 36) > 1e-6;
+					const ea = clear ? a2 : Math.hypot(ax, ay);
+					const eb = clear ? b2 : Math.hypot(bx, by);
+					const d = Math.min(ea, eb);
+					if (d > (clear ? G2 : gap)) continue;
+					linkedEnd[i] |= ei === 0 ? 1 : 2;
+					linkedEnd[j] |= ea <= eb ? 1 : 2;
+					if (j < i) continue;
+					unite(i, j);
+					linkAll[i]++;
+					linkAll[j]++;
+					if (d > (clear ? 36 : 6)) {
+						linkGap[i]++;
+						linkGap[j]++;
+					}
+				}
+			}
+		}
+	}
 	const byRoot = /* @__PURE__ */ new Map();
 	frags.forEach((_, i) => {
 		const r = find(i);
@@ -61203,6 +61431,7 @@ function facing(f, o, p) {
 }
 //#endregion
 //#region src/parser/exteriorFences.ts
+init_focusSwitches();
 init_geometry();
 /** 外形からこの距離までの塀を採る (mm)。それより遠いものは別の図の一部 */
 var REACH$2 = 3500;
@@ -61251,7 +61480,9 @@ function readExteriorFences(floor, segs, shift = {
 	const wallColor = [...tally].sort((a, b) => b[1] - a[1])[0]?.[0];
 	const out = [];
 	const known = (p, th) => floor.walls.some((w) => distPointSegment(p, w.a, w.b) < th / 2 + w.thickness / 2) || out.some((w) => distPointSegment(p, w.a, w.b) < th);
+	const fast = focusOn("fastRead");
 	const pairs = (list, dMin, dMax, lMin, lMax, use) => {
+		const lens = fast ? Float64Array.from(list, (s) => Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y)) : null;
 		for (let i = 0; i < list.length; i++) {
 			const s = list[i];
 			const L = Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y);
@@ -61262,7 +61493,7 @@ function readExteriorFences(floor, segs, shift = {
 			};
 			for (let j = i + 1; j < list.length; j++) {
 				const t = list[j];
-				const M = Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y);
+				const M = lens ? lens[j] : Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y);
 				if (Math.abs(M - L) > 12) continue;
 				const [ta, tb] = (t.b.x - t.a.x) * u.x + (t.b.y - t.a.y) * u.y > 0 ? [t.a, t.b] : [t.b, t.a];
 				const da = {
@@ -61311,7 +61542,7 @@ function readExteriorFences(floor, segs, shift = {
 	if (wallColor) pairs(moved.filter((s) => s.fill && s.color === wallColor), 85, 215, 700, 9e3, (a, b, d) => add(a, b, d, "fence", 200));
 	const strokes = moved.filter((s) => !s.fill);
 	pairs(strokes, 80, 200, 600, 1250, (a, b, d) => {
-		const cap = (p) => strokes.some((s) => Math.abs(Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) - d) <= 25 && Math.hypot((s.a.x + s.b.x) / 2 - p.x, (s.a.y + s.b.y) / 2 - p.y) <= 15);
+		const cap = (p) => strokes.some((s) => (!fast || Math.abs((s.a.x + s.b.x) / 2 - p.x) <= 15 && Math.abs((s.a.y + s.b.y) / 2 - p.y) <= 15) && Math.abs(Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) - d) <= 25 && Math.hypot((s.a.x + s.b.x) / 2 - p.x, (s.a.y + s.b.y) / 2 - p.y) <= 15);
 		if (!cap(a) || !cap(b)) return;
 		const lone = !strokes.some((s) => {
 			if (Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) < 60) return false;
@@ -66171,7 +66402,11 @@ function buildFloor(plan, level, northAngleDeg, warnings, expectedArea, hints) {
 	*/
 	const traceLabel = (l, extra, blocked) => {
 		const mask = new Uint8Array(grid.w * grid.h);
-		for (let i = 0; i < mask.length; i++) if (labels[i] === l || extra && extra[i]) mask[i] = 1;
+		const first = extra ? 0 : labels.indexOf(l);
+		const last = extra ? mask.length - 1 : labels.lastIndexOf(l);
+		if (first >= 0) {
+			for (let i = first; i <= last; i++) if (labels[i] === l || extra && extra[i]) mask[i] = 1;
+		}
 		const loops = traceMask(dilateMask(mask, grid.w, grid.h, k, (i) => grid.data[i] === 1 && !(blocked && blocked[i])), grid);
 		if (!loops.length) return null;
 		return {
@@ -79164,6 +79399,7 @@ var faultsOk = (r, o = {}) => r.out <= 0 && r.overlap <= .04 && (o.doors === fal
 * マテリアルキーごとに三角形を蓄積し、まとめて Mesh を作るビルダー。
 * UV はメートル単位（テクスチャ側で repeat = 1/tile）。
 */
+init_focusSwitches();
 /** 水平に切る（この高さより上を取り除く） */
 function topClip(y, capKey = "cut.face") {
 	return {
@@ -79664,6 +79900,7 @@ var MeshBuilder = class {
 	roundedBox(key, base, dir, len, height, depth, radius, segments = 3) {
 		const r = Math.min(radius, len / 2 - .001, height / 2 - .001, depth / 2 - .001);
 		if (r <= .002) return this.box(key, base, dir, len, height, depth);
+		if (!this.clip && focusOn("reuseParts")) return this.roundedBoxFast(key, base, dir, len, height, depth, r, segments);
 		const geo = new RoundedBoxGeometry(len, height, depth, segments, r);
 		const u = dir.clone().setY(0).normalize();
 		const up = new THREE.Vector3(0, 1, 0);
@@ -79703,6 +79940,78 @@ var MeshBuilder = class {
 			}
 		}
 		g.dispose();
+	}
+	/**
+	* roundedBox の速い道（reuseParts）。同じ寸法の角丸の箱は、原点に作った形を使い回し、置く所だけを計算する。
+	* 答えは元の道と 1 桁も違わないようにする（途中を 32 ビットに丸める所も同じ。tests/reuseParts.test.ts）
+	*/
+	roundedBoxFast(key, base, dir, len, height, depth, r, segments) {
+		const { pos, nor } = roundedShape(len, height, depth, segments, r);
+		const u = dir.clone().setY(0).normalize();
+		const n = new THREE.Vector3().crossVectors(u, new THREE.Vector3(0, 1, 0)).normalize();
+		const at = base.clone().addScaledVector(new THREE.Vector3(0, 1, 0), height / 2);
+		const m = new THREE.Matrix4().makeBasis(u, new THREE.Vector3(0, 1, 0), n).setPosition(at);
+		const e = m.elements;
+		const ne = new THREE.Matrix3().getNormalMatrix(m).elements;
+		const f = Math.fround;
+		const size = [
+			len,
+			height,
+			depth
+		];
+		const ax = [
+			u.x,
+			u.y,
+			u.z,
+			0,
+			1,
+			0,
+			n.x,
+			n.y,
+			n.z
+		];
+		const bk = this.bucket(key);
+		const P = /* @__PURE__ */ new Float64Array(9);
+		const N = /* @__PURE__ */ new Float64Array(9);
+		for (let i = 0; i < pos.length; i += 9) {
+			let sx = 0;
+			let sy = 0;
+			let sz = 0;
+			for (let k = 0; k < 9; k += 3) {
+				const x = pos[i + k];
+				const y = pos[i + k + 1];
+				const z = pos[i + k + 2];
+				P[k] = f(e[0] * x + e[4] * y + e[8] * z + e[12]);
+				P[k + 1] = f(e[1] * x + e[5] * y + e[9] * z + e[13]);
+				P[k + 2] = f(e[2] * x + e[6] * y + e[10] * z + e[14]);
+				const a = nor[i + k];
+				const b = nor[i + k + 1];
+				const c = nor[i + k + 2];
+				const nx = ne[0] * a + ne[3] * b + ne[6] * c;
+				const ny = ne[1] * a + ne[4] * b + ne[7] * c;
+				const nz = ne[2] * a + ne[5] * b + ne[8] * c;
+				const q = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1);
+				sx += N[k] = f(nx * q);
+				sy += N[k + 1] = f(ny * q);
+				sz += N[k + 2] = f(nz * q);
+			}
+			const d0 = Math.abs(sx * ax[0] + sy * ax[1] + sz * ax[2]);
+			const d1 = Math.abs(sx * ax[3] + sy * ax[4] + sz * ax[5]);
+			const d2 = Math.abs(sx * ax[6] + sy * ax[7] + sz * ax[8]);
+			const face = d0 >= d1 && d0 >= d2 ? 0 : d1 >= d2 ? 1 : 2;
+			const p0 = face === 0 ? 1 : 0;
+			const p1 = face === 2 ? 1 : 2;
+			const ua = 3 * (size[p0] >= size[p1] ? p0 : p1);
+			const va = 3 * (size[p0] >= size[p1] ? p1 : p0);
+			for (let k = 0; k < 9; k += 3) {
+				const x = P[k];
+				const y = P[k + 1];
+				const z = P[k + 2];
+				bk.pos.push(x, y, z);
+				bk.uv.push(x * ax[ua] + y * ax[ua + 1] + z * ax[ua + 2], x * ax[va] + y * ax[va + 1] + z * ax[va + 2]);
+				bk.nor.push(N[k], N[k + 1], N[k + 2]);
+			}
+		}
 	}
 	/**
 	* ふくらみのあるクッション（ソファの座・背、置きクッション）。
@@ -79950,10 +80259,23 @@ var MeshBuilder = class {
 		return g;
 	}
 };
-/**
-* 木目の向きを持つ素材（家具・造作の木、カウンター、収納の面材、踏板、窓の額縁・腰壁の笠木）。これらは面ごとに「長い辺の向き = u」で UV を作る
-* （戸・板張りの壁は、木目を縦に流す素材（MatSpec.grainV）を使うので含めない）
-*/
+/** 原点に作った角丸の箱（寸法 → 形）。家 1 軒で 200 種ほど。増え続けないよう、上限で古い物から捨てる */
+var roundedShapes = /* @__PURE__ */ new Map();
+var MAX_SHAPES = 600;
+function roundedShape(len, height, depth, segments, r) {
+	const k = `${len},${height},${depth},${segments},${r}`;
+	const got = roundedShapes.get(k);
+	if (got) return got;
+	const geo = new RoundedBoxGeometry(len, height, depth, segments, r);
+	const g = geo.index ? geo.toNonIndexed() : geo;
+	const s = {
+		pos: g.getAttribute("position").array,
+		nor: g.getAttribute("normal").array
+	};
+	if (roundedShapes.size >= MAX_SHAPES) roundedShapes.delete(roundedShapes.keys().next().value);
+	roundedShapes.set(k, s);
+	return s;
+}
 var GRAIN_KEY = /^(f\.wood|f\.cabinet|f\.counter|int\.woodTrim|int\.stairs(?!Mass))/;
 function autoAxes(n) {
 	if (Math.abs(n.y) > .7) return [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1)];
@@ -91450,6 +91772,21 @@ function stepCount(diffMm) {
 	};
 }
 //#endregion
+//#region src/scene/keepParts.ts
+/** 点検の道具が入れる切り替え（__NO_… など）も、形に効くので鍵に入れる */
+function switches() {
+	const g = globalThis;
+	return Object.keys(g).filter((k) => /^__[A-Z]/.test(k) && (typeof g[k] !== "object" || k === "__READ")).map((k) => `${k}=${JSON.stringify(g[k])}`).join();
+}
+function partsKey(parts) {
+	return switches() + JSON.stringify(parts, (_, v) => {
+		if (v instanceof MeshBuilder) return void 0;
+		if (v instanceof Map) return ["Map", ...v];
+		if (v instanceof Set) return ["Set", ...v];
+		return v;
+	});
+}
+//#endregion
 //#region src/sun/plannedHouse.ts
 var ROOF_TYPES = [
 	"gable",
@@ -95862,11 +96199,7 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 	const sideBack = road.x > 0 ? "left" : road.x < 0 ? "right" : road.z > 0 ? "top" : "bottom";
 	/** 主の道路のほかに道路が接する面（角地・二方道路）の、その道路の幅。接していなければ undefined */
 	const sideRoadW = (sd) => sd !== roadSide && roadSides.has(sd) ? clampW(siteData?.roads.find((r) => r.side === sd)?.widthMm, roadW) : void 0;
-	const town = opts.town === false ? {
-		lots: [],
-		roads: new MeshBuilder()
-	} : buildTown({
-		toWorld: (a, q, y) => toWorld(a, siteEdge - sgnR * q, y),
+	const frame = {
 		a0: alongMin,
 		a1: alongMax,
 		depth: road.x !== 0 ? max.x - min.x : max.y - min.y,
@@ -95880,6 +96213,19 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 		roadRight: sideRoadW(sideA1),
 		roadBack: sideRoadW(sideBack),
 		light: opts.light
+	};
+	const townKey = tl ? void 0 : partsKey([
+		frame,
+		road,
+		siteEdge
+	]);
+	const townSame = !!townKey && townKey === opts.keptTown;
+	const town = opts.town === false || townSame ? {
+		lots: [],
+		roads: new MeshBuilder()
+	} : buildTown({
+		...frame,
+		toWorld: (a, q, y) => toWorld(a, siteEdge - sgnR * q, y)
 	});
 	if (tl) {
 		const outer = tl.outer;
@@ -95897,21 +96243,29 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 		}
 		town.roads.offsetY(outer);
 	}
-	const all = new MeshBuilder();
-	all.merge(mb);
-	for (const pr of props) all.merge(pr.mb);
-	const trees = new MeshBuilder();
-	for (const pl of plants) trees.merge(pl.mb);
+	let all;
+	let trees;
+	const joined = (list) => {
+		const out = new MeshBuilder();
+		for (const m of list) out.merge(m);
+		return out;
+	};
 	return {
-		mb: all,
+		get mb() {
+			return all ??= joined([mb, ...props.map((p) => p.mb)]);
+		},
 		parts: {
 			base: mb,
 			props,
 			plants
 		},
 		walls,
-		trees,
+		get trees() {
+			return trees ??= joined(plants.map((p) => p.mb));
+		},
 		town,
+		townKey,
+		townSame,
 		terrain: !!tl,
 		site: {
 			min,

@@ -101,6 +101,23 @@ describe('玄関ドアの表', () => {
   });
 });
 
+describe('玄関ドアの明かり取り', () => {
+  it('板を抜いてガラスをはめる。ガラスの後ろに木の板が無い', async () => {
+    const model = await parseSample('sample_house_A3.pdf');
+    const o = model.floors[0].openings.find((x) => x.kind === 'entrance')!;
+    const hits = (on: boolean) => {
+      g.__FOCUS = { doorFace: on };
+      const { meta } = buildBuilding(model, { exterior: EXTERIOR_STYLES[0] });
+      const root = meta.doors.find((x) => x.id === o.id)!.mb.build(() => new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+      root.updateMatrixWorld(true);
+      const y = meta.entrance!.pos.y + 1.1;
+      return new THREE.Raycaster(new THREE.Vector3(0.12, y, 1), new THREE.Vector3(0, 0, -1)).intersectObject(root, true).map((h) => h.object.userData.matKey);
+    };
+    expect(new Set(hits(true))).toEqual(new Set(['ext.glassFrosted']));
+    expect(hits(false)).toContain('ext.door');
+  });
+});
+
 describe('玄関の前のポーチ', () => {
   it('図面の線から立てるポーチと段は、ひとまとまりで、下げたドアの下端から 30mm 下にそろう。離れた土間は動かない', async () => {
     const model = await parseSample('sample_house_A3.pdf');

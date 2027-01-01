@@ -86309,13 +86309,18 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines, drawnRoofs = [
 			dmb.box("f.metal", V$1(dw - .1, sill + 1, zOut * .04), V$1(1, 0, 0), .12, .02, .02);
 			dmb.box("f.metal", V$1(dw - .1, sill + 1, -zOut * .04), V$1(1, 0, 0), .12, .02, .02);
 		} else {
-			dmb.box("ext.door", V$1(dw / 2, sill, 0), V$1(1, 0, 0), dw, H - fw, .045);
-			dmb.box("f.metal", V$1(dw - .12, sill + .75, zOut * .05), V$1(1, 0, 0), .02, .8, .02);
-			dmb.box("ext.glassFrosted", V$1(.12, sill + .3, zOut * .024), V$1(1, 0, 0), .08, H - .6, .004);
 			if (face) {
-				dmb.box("ext.glassFrosted", V$1(.12, sill + .3, -zOut * .024), V$1(1, 0, 0), .08, H - .6, .004);
-				dmb.box("f.metal", V$1(dw - .12, sill + .9, -zOut * .05), V$1(1, 0, 0), .02, .3, .02);
-			}
+				const x0 = .08;
+				const x1 = .16;
+				dmb.box("ext.door", V$1(x0 / 2, sill, 0), V$1(1, 0, 0), x0, H - fw, .045);
+				dmb.box("ext.door", V$1((x1 + dw) / 2, sill, 0), V$1(1, 0, 0), dw - x1, H - fw, .045);
+				dmb.box("ext.door", V$1(.12, sill, 0), V$1(1, 0, 0), .08, .3, .045);
+				dmb.box("ext.door", V$1(.12, sill + H - .3, 0), V$1(1, 0, 0), .08, .25, .045);
+				dmb.box("ext.glassFrosted", V$1(.12, sill + .3, 0), V$1(1, 0, 0), .08, H - .6, .006);
+			} else dmb.box("ext.door", V$1(dw / 2, sill, 0), V$1(1, 0, 0), dw, H - fw, .045);
+			dmb.box("f.metal", V$1(dw - .12, sill + .75, zOut * .05), V$1(1, 0, 0), .02, .8, .02);
+			if (face) dmb.box("f.metal", V$1(dw - .12, sill + .9, -zOut * .05), V$1(1, 0, 0), .02, .3, .02);
+			else dmb.box("ext.glassFrosted", V$1(.12, sill + .3, zOut * .024), V$1(1, 0, 0), .08, H - .6, .004);
 		}
 		const outward = outN.clone();
 		meta.doors.push({

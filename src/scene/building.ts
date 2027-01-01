@@ -3183,15 +3183,20 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
       dmb.box('f.metal', V(dw - 0.1, sill + 1.0, zOut * 0.04), V(1, 0, 0), 0.12, 0.02, 0.02);
       dmb.box('f.metal', V(dw - 0.1, sill + 1.0, -zOut * 0.04), V(1, 0, 0), 0.12, 0.02, 0.02);
     } else {
-      dmb.box('ext.door', V(dw / 2, sill, 0), V(1, 0, 0), dw, H - fw, 0.045);
+      if (face) {
+        // 明かり取りの所は板を抜いて、ガラスを 1 枚はめる。前は穴の無い板の上にガラスを貼っていて、外の光が入らず、後ろの木が透けた
+        const x0 = 0.08;
+        const x1 = 0.16;
+        dmb.box('ext.door', V(x0 / 2, sill, 0), V(1, 0, 0), x0, H - fw, 0.045);
+        dmb.box('ext.door', V((x1 + dw) / 2, sill, 0), V(1, 0, 0), dw - x1, H - fw, 0.045);
+        dmb.box('ext.door', V(0.12, sill, 0), V(1, 0, 0), x1 - x0, 0.3, 0.045);
+        dmb.box('ext.door', V(0.12, sill + H - 0.3, 0), V(1, 0, 0), x1 - x0, 0.3 - fw, 0.045);
+        dmb.box('ext.glassFrosted', V(0.12, sill + 0.3, 0), V(1, 0, 0), x1 - x0, H - 0.6, 0.006);
+      } else dmb.box('ext.door', V(dw / 2, sill, 0), V(1, 0, 0), dw, H - fw, 0.045);
       // 縦長の取っ手（戸先側・外側）と採光スリット（ヒンジ側）
       dmb.box('f.metal', V(dw - 0.12, sill + 0.75, zOut * 0.05), V(1, 0, 0), 0.02, 0.8, 0.02);
-      dmb.box('ext.glassFrosted', V(0.12, sill + 0.3, zOut * 0.024), V(1, 0, 0), 0.08, H - 0.6, 0.004);
-      if (face) {
-        // 室内の側: 明かり取りは両面から見える。取っ手は短いもの
-        dmb.box('ext.glassFrosted', V(0.12, sill + 0.3, -zOut * 0.024), V(1, 0, 0), 0.08, H - 0.6, 0.004);
-        dmb.box('f.metal', V(dw - 0.12, sill + 0.9, -zOut * 0.05), V(1, 0, 0), 0.02, 0.3, 0.02);
-      }
+      if (face) dmb.box('f.metal', V(dw - 0.12, sill + 0.9, -zOut * 0.05), V(1, 0, 0), 0.02, 0.3, 0.02);
+      else dmb.box('ext.glassFrosted', V(0.12, sill + 0.3, zOut * 0.024), V(1, 0, 0), 0.08, H - 0.6, 0.004);
     }
     // 玄関ドアは外開き（日本の玄関は靴を脱ぐ土間に扉が来ないように外へ開く。以前は内開きになっていた）
     const outward = outN.clone();

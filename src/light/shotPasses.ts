@@ -36,6 +36,7 @@ export function drawShotPasses(v: Viewer, objects: THREE.Mesh[], glass: (m: THRE
   const mats = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
   const flat = new Map<string, THREE.MeshBasicMaterial>();
   const sides = new Set<THREE.Material>();
+  const solid = new Set<THREE.Material>();
   const out = {} as ShotImages['data'];
   try {
     scene.traverse((o) => {
@@ -87,6 +88,13 @@ export function drawShotPasses(v: Viewer, objects: THREE.Mesh[], glass: (m: THRE
           sides.add(m);
         }
     for (const g of glasses) g.layers.disable(0);
+    // 曇りガラスは、後ろの物と混ぜずに、それ自体の色で描く
+    for (const o of objects)
+      for (const m of [o.material].flat())
+        if (/glassFrosted/.test(String(o.userData.matKey ?? '')) && m.transparent) {
+          m.transparent = false;
+          solid.add(m);
+        }
     for (const [name, n] of Object.entries(PASS) as [ShotPass, number][]) {
       shotUniforms.shotPass.value = n;
       draw(name);
@@ -110,6 +118,7 @@ export function drawShotPasses(v: Viewer, objects: THREE.Mesh[], glass: (m: THRE
   } finally {
     shotUniforms.shotPass.value = 0;
     for (const [m, mat] of mats) m.material = mat;
+    for (const m of solid) m.transparent = true;
     for (const m of sides) {
       m.side = THREE.FrontSide;
       m.needsUpdate = true;

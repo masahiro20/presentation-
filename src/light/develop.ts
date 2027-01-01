@@ -61,11 +61,43 @@ export function readShot(buf: ArrayBuffer): ShotFile {
 const GROUPS = ['sun', 'sky', 'lamp'] as const;
 const lum = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
+type RGB = [number, number, number];
+/**
+ * 昼の室内で、窓の青い光と照明の電球色が混ざるとき、それぞれの色の寄りを半分ほど別々に戻す倍率（明るさは変えない）。
+ * 1 つの補正で直すと、電球色に合わせて戻した分だけ窓の光が青くなり、窓の近くの黒や灰色の家具が青く写る。夕方・夜は、色の差が見どころなので戻さない
+ */
+export function groupTint(f: ShotFile): { sky: RGB; lamp: RGB } {
+  const one: RGB = [1, 1, 1];
+  const tod = f.record.light.timeOfDay;
+  if (!f.interior || (tod !== 'day' && tod !== 'morning')) return { sky: one, lamp: one };
+  const px = (n: string) => f.layers.get(n)?.image.data as unknown as Uint16Array | undefined;
+  const half = THREE.DataUtils.fromHalfFloat;
+  const alb = px('albedo')!;
+  const al = px('in.alpha')!;
+  const of = (name: string): RGB => {
+    const a = px(name);
+    if (!a) return one;
+    const s: RGB = [0, 0, 0];
+    for (let i = 0; i < f.width * f.height; i += 7) {
+      if (half(al[i * 4]) < 0.98) continue;
+      const c = [0, 1, 2].map((k) => half(a[i * 4 + k]) / Math.max(0.04, half(alb[i * 4 + k])));
+      const l = lum(c[0], c[1], c[2]);
+      if (l > 1e-6) for (const k of [0, 1, 2]) s[k] += c[k] / l;
+    }
+    const l = lum(...s);
+    if (!l) return one;
+    const w = s.map((v) => (l / Math.max(1e-6, v)) ** 0.55);
+    const back = l / lum(s[0] * w[0], s[1] * w[1], s[2] * w[2]);
+    return w.map((v) => v * back) as RGB;
+  };
+  return { sky: of('in.sky'), lamp: of('in.lamp') };
+}
+
 /**
  * おすすめの露出。室内は、歩く画面と同じ考え方（部屋の光の平均をそろえ、色の寄りを途中まで戻す）。日だまりに引っぱられないよう、明るい 3 割は外す。
  * 昼と夜の外観は固定。夕景の外観は、絵の平均に合わせる
  */
-export function autoGain(f: ShotFile): [number, number, number] {
+export function autoGain(f: ShotFile, tint = groupTint(f)): [number, number, number] {
   const day = f.record.light.timeOfDay === 'day' || f.record.light.timeOfDay === 'morning';
   if (!f.interior && day) return [1.35 / 1.9, 1.35 / 1.9, 1.35 / 1.9];
   // 夜の外観: 平均にそろえると、暗い外壁を昼のように持ち上げて窓が白く飛ぶ。窓の灯りが電球色に写る明るさで固定する
@@ -74,11 +106,11 @@ export function autoGain(f: ShotFile): [number, number, number] {
   const half = THREE.DataUtils.fromHalfFloat;
   const alb = px('albedo')!;
   const al = px('in.alpha')!;
-  const src = GROUPS.map((g) => px(`in.${g}`)).filter((a): a is Uint16Array => !!a);
+  const src = GROUPS.flatMap((g) => (px(`in.${g}`) ? [{ a: px(`in.${g}`)!, t: g === 'sun' ? [1, 1, 1] : tint[g] }] : []));
   const list: [number, number, number, number][] = [];
   for (let i = 0; i < f.width * f.height; i += 7) {
     if (half(al[i * 4]) < 0.98) continue;
-    const c = [0, 1, 2].map((k) => src.reduce((s, a) => s + half(a[i * 4 + k]), 0) / Math.max(0.04, half(alb[i * 4 + k])));
+    const c = [0, 1, 2].map((k) => src.reduce((s, { a, t }) => s + half(a[i * 4 + k]) * t[k], 0) / Math.max(0.04, half(alb[i * 4 + k])));
     const l = lum(c[0], c[1], c[2]);
     if (l > 1e-6) list.push([l, c[0], c[1], c[2]]);
   }
@@ -99,7 +131,7 @@ const FRAG = /* glsl */ `
 #include <tonemapping_pars_fragment>
 varying vec2 vUv;
 uniform sampler2D tSunIn, tSkyIn, tLampIn, tGlow, tAlphaIn, tSunOut, tSkyOut, tLampOut, tAlphaOut, tAlbedo, tPlate;
-uniform vec3 gain, outside;
+uniform vec3 gain, outside, tintSky, tintLamp;
 uniform vec3 power;
 uniform float hasOut;
 uniform vec2 pixel;
@@ -116,7 +148,7 @@ void main() {
 			if ( k > top + 0.001 ) { top = k; q = t; }
 		}
 	}
-	vec3 i = texture2D( tSunIn, q ).rgb * power.x + texture2D( tSkyIn, q ).rgb * power.y + texture2D( tLampIn, q ).rgb * power.z;
+	vec3 i = texture2D( tSunIn, q ).rgb * power.x + texture2D( tSkyIn, q ).rgb * tintSky * power.y + texture2D( tLampIn, q ).rgb * tintLamp * power.z;
 	i /= max( texture2D( tAlphaIn, q ).r, 1e-3 );
 	vec3 alb = max( texture2D( tAlbedo, q ).rgb, vec3( 0.04 ) );
 	vec3 g = i * gain;
@@ -144,7 +176,8 @@ export class Developer {
     plate: THREE.Texture | null,
   ) {
     installAgxLook();
-    this.auto = autoGain(file);
+    const tint = groupTint(file);
+    this.auto = autoGain(file, tint);
     this.renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(1);
     this.renderer.setSize(file.width, file.height, false);
@@ -157,6 +190,7 @@ export class Developer {
         tSunIn: t('in.sun'), tSkyIn: t('in.sky'), tLampIn: t('in.lamp'), tGlow: t('in.glow'), tAlphaIn: t('in.alpha'),
         tSunOut: t('out.sun'), tSkyOut: t('out.sky'), tLampOut: t('out.lamp'), tAlphaOut: t('out.alpha'),
         tAlbedo: t('albedo'), tPlate: { value: plate ?? black },
+        tintSky: { value: new THREE.Vector3(...tint.sky) }, tintLamp: { value: new THREE.Vector3(...tint.lamp) },
         gain: { value: new THREE.Vector3() }, outside: { value: new THREE.Vector3(1, 1, 1) }, power: { value: new THREE.Vector3(1, 1, 1) },
         pixel: { value: new THREE.Vector2(1 / file.width, 1 / file.height) },
         hasOut: { value: file.layers.has('out.alpha') ? 1 : 0 },

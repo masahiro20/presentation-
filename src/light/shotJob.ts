@@ -123,15 +123,13 @@ export async function exportShotJob(v: Viewer, quality: ShotQuality, aspect = 16
     const e = reg?.emissive && reg.emissiveIntensity > 0 && !/leaf/i.test(key) ? reg.emissive.clone().multiplyScalar(reg.emissiveIntensity) : null;
     materials[key] = {
       ...m,
-      side: m.kind === 'glass' || m.kind === 'frosted' ? 'glass' : /^(int\.|f\.|m\.|ext\.(frame|door|glass))/.test(key) ? 'in' : 'out',
+      // 曇りガラスは向こうが見えないので、室内の側の物として写す（透明なガラスと同じ扱いだと、外の絵が二重に足されて木が透けた）
+      side: m.kind === 'glass' ? 'glass' : m.kind === 'frosted' ? 'in' : /^(int\.|f\.|m\.|ext\.(frame|door|glass))/.test(key) ? 'in' : 'out',
       segment: segmentColor(key),
       emission: e && Math.max(e.r, e.g, e.b) > 0.02 ? [r4(e.r), r4(e.g), r4(e.b)] : null,
     };
   }
-  const isGlass = (m: THREE.Mesh) => {
-    const k = materials[String(m.userData.matKey ?? '')]?.kind;
-    return k === 'glass' || k === 'frosted';
-  };
+  const isGlass = (m: THREE.Mesh) => materials[String(m.userData.matKey ?? '')]?.kind === 'glass';
   const [iw, ih] = [width * q.scale, height * q.scale];
   const drawn = drawShotPasses(v, objects, isGlass, iw, ih);
   const images: ShotJob['images'] = {};

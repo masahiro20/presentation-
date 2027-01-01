@@ -1262,6 +1262,10 @@ export interface DesignOptions {
   finishNotes?: Record<string, string>;
   /** 床・壁の割付（張る向き・継ぎ目のずらし・起点）。部位 id → 割付。12 点の素材（heroList.ts）にだけ効く */
   layouts?: Record<string, import('./heroList').HeroLay>;
+  /** 焼く光の日時（月・日・時。日本標準時）。無ければ冬至の 12 時 */
+  lightAt?: { month: number; day: number; hour: number };
+  /** 焼いた光の部屋の明るさ（露出）の手直し。「部屋 id:時間帯」→ 段（1 = 2 倍）。無い部屋は、焼いた光から決めた値 */
+  roomExposure?: Record<string, number>;
 }
 
 export const DEFAULT_DESIGN: DesignOptions = {

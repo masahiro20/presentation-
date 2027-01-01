@@ -97,7 +97,11 @@ const READ = (kind: HeroDef['kind']) => /* glsl */ `
   #ifdef HERO_MIX
   hTex = mix( hTex, texture2D( map, mat2( 0.66, 0.5, -0.5, 0.66 ) * hP.uv + 0.37 ), smoothstep( 0.38, 0.62, hNoise( hMm / ( hPhoto.x * 0.6 ) ) ) );
   #endif` : kind === 'metal' ? 'hTex = vec4( hMean, 1.0 ); hNor = vec3( 0.0, 0.0, 1.0 ); hRgh = hRough.x;' : /* glsl */ `
-  hTex = texture2D( map, hP.uv ); hNor = texture2D( normalMap, hP.uv ).xyz * 2.0 - 1.0; hRgh = texture2D( roughnessMap, hP.uv ).g;`}
+  hTex = texture2D( map, hP.uv ); hNor = texture2D( normalMap, hP.uv ).xyz * 2.0 - 1.0; hRgh = texture2D( roughnessMap, hP.uv ).g;
+  ${kind === 'plank' || kind === 'tile' ? /* glsl */ `
+  // 継ぎ目の両側では、写真の位置が飛ぶので画素どうしの差から選ぶ縮小画像が狂い、縫い目のようにギザつく。そこだけ細かさを決めて読む
+  { vec2 q = abs( hDx ) + abs( hDy ); if ( hP.edge.x < 2.0 * q.x + hSize.z || hP.edge.y < 2.0 * q.y + hSize.z ) { float l = max( 0.0, log2( hPx / hPhoto.x * float( textureSize( map, 0 ).x ) ) );
+    hTex = textureLod( map, hP.uv, l ); hNor = textureLod( normalMap, hP.uv, l ).xyz * 2.0 - 1.0; hRgh = textureLod( roughnessMap, hP.uv, l ).g; } }` : ''}`}
   ${kind === 'tile' || kind === 'plain' ? /* glsl */ `
   // 石・塗り: 写真からは濃淡だけを使う（写真の中の苔・しみの色を持ち込まない）
   hTex.rgb = hMean * dot( hTex.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) / dot( hMean, vec3( 0.2126, 0.7152, 0.0722 ) );` : ''}

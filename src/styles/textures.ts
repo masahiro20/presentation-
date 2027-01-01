@@ -727,6 +727,8 @@ export function makeMaterial(spec: MatSpec, opts: MatOpts = {}): THREE.MeshStand
     mat.emissiveIntensity = spec.emissiveIntensity ?? 1;
   }
   if (opts.side !== undefined) mat.side = opts.side;
+  // 平均の色（写真は、この色に合わせてある）。光の計算で、面が返す光の色に使う（src/light/lightJob.ts）
+  mat.userData.tone = spec.color;
   mat.name = spec.pattern;
   matCache.set(key, mat);
   return mat;

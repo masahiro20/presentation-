@@ -15,7 +15,7 @@ import { sunPosition, sunDirectionWorld, localDate, keyDates, sunriseSunset } fr
 import { ALIGN_COLORS, type EN } from './align';
 import { PLANNED_COLORS, PLANNED_DEFAULT_LABEL, buildPlannedHouseGeometry, clampHouse, plannedFootprint, syncPlannedHouse, type PlannedHouse } from './plannedHouse';
 import { fillGapsWith } from './footprint';
-import { rankShadowCasters } from './keyNeighbors';
+import { estimatedCastersAt, rankShadowCasters } from './keyNeighbors';
 import { PointCloudLayer } from './pointcloud/layer';
 import { fitBuildings, type CloudFitResult } from './pointcloud/fit';
 import type { SiteCloud } from './pointcloud/place';
@@ -1148,13 +1148,25 @@ export class SunContext {
     return { neighbors, aerial: this.aerial.visible && this.aerial.children.length > 0, streets: this.state.showStreets && !!this.streetCounts && this.streetCounts.roads + this.streetCounts.trees > 0 };
   }
 
+  /** 影を落とすかを調べる建物（画面に出ているもの） */
+  private casterCandidates() {
+    // 高台の建物は足元の高さの分だけ高い建物として影の時間を数える（丘の上の学校など）
+    return this.state.neighbors
+      .filter((b) => this.isActive(b) && !b.planned && (!b.hidden || this.hideModeOf(b) === 'view'))
+      .map((b) => ({ ring: b.ring, height: this.heightOf(b) + Math.max(0, this.groundLevelOf(b)), source: b.source as string, heightKind: b.heightKind, plateau: b.plateau, mesh: b.mesh, confirmed: this.isConfirmed(b), b }));
+  }
+
+  /** この太陽の向きで敷地へ影を落としている建物の数と、うち高さが推定の数 */
+  castersAt(azimuth: number, elevation: number): { casters: number; estimated: number } {
+    // 手で直した高さは「推定」ではない
+    const list = this.casterCandidates().map((c) => (this.edits.heights.has(this.keyOf(c.b)) ? { ...c, heightKind: 'manual' as const } : c));
+    return estimatedCastersAt(list, this.targetRing(), azimuth, elevation);
+  }
+
   keyNeighbors(): { b: NeighborBuilding; hours: number }[] {
     const target = this.targetRing();
     const { lat, lon } = siteLatLon(this.state.site);
-    // 高台の建物は足元の高さの分だけ高い建物として影の時間を数える（丘の上の学校など）
-    const cands = this.state.neighbors
-      .filter((b) => this.isActive(b) && !b.planned && (!b.hidden || this.hideModeOf(b) === 'view'))
-      .map((b) => ({ ring: b.ring, height: this.heightOf(b) + Math.max(0, this.groundLevelOf(b)), source: b.source as string, heightKind: b.heightKind, plateau: b.plateau, mesh: b.mesh, confirmed: this.isConfirmed(b), b }));
+    const cands = this.casterCandidates();
     const ranked = rankShadowCasters(cands, target, lat, lon, new Date().getFullYear());
     return ranked.map((r) => ({ b: r.n.b, hours: r.hours })).sort((x, y) => Number(this.isConfirmed(x.b)) - Number(this.isConfirmed(y.b)) || y.hours - x.hours);
   }

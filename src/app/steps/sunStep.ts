@@ -28,7 +28,7 @@ import { createExternalPanel, twoPointBlock, isClick, type ExternalPanel } from 
 import { createSunInside, type SunInside } from './sunInside';
 import { pointInPolygon } from '../../core/geometry';
 import { NEIGHBOR_SOURCE_LABEL, appendSvgFootnote, collectDisclosure, disclosureLines, heightKindOf, neighborTitle, neighborWhere, plateauYearLod, type SunDisclosure } from '../sunDisclosure';
-import { ACCURACY_LABEL, accuracyOf, basisSummary } from '../../sun/keyNeighbors';
+import { ACCURACY_LABEL, accuracyOf, basisSummary, sunCautions } from '../../sun/keyNeighbors';
 import { createRoofEditor } from '../roofEditor';
 import { DEFAULT_PLANNED_PRESET, PLANNED_DEFAULT_LABEL, PLANNED_PRESETS, ROOF_LABEL, houseFromPreset, houseInLot, isPlannedPresetId, plannedPreset, type PlannedHouse, type PlannedPresetId } from '../../sun/plannedHouse';
 import type { PlanSide } from '../../core/types';
@@ -40,6 +40,7 @@ import { getGoogleKey, googleKeyPanel, onGoogleKeyChange } from '../googleKey';
 import { recordProgram } from '../../video/recorder';
 import { sunTimelapseProgram, streetProgram, type CameraProgram } from '../../video/paths';
 import { showsVideo } from '../estimateDoor';
+import { focusOn } from '../../core/focusSwitches';
 import { dirName as terrainDirName, hasRelief, sunBehindHorizon, terrainMetaText, terrainStatusText } from '../../sun/terrainContext';
 
 export { NEIGHBOR_SOURCE_LABEL, neighborTitle, neighborWhere };
@@ -67,6 +68,7 @@ function plannedLotsOf(v: Viewer): LotStore {
 }
 
 /** Google 実写 3D（日照ステップを離れるときに止める） */
+let cleanupCover: (() => void) | null = null;
 let cleanupEarth: (() => void) | null = null;
 let cleanupKey: (() => void) | null = null;
 
@@ -533,6 +535,8 @@ export const sunStep: Step = {
     cleanupEarth = null;
     if (activeSc) activeSc.onTerrainChange = null;
     activeViewer?.setRealTown(false);
+    cleanupCover?.();
+    cleanupCover = null;
   },
   async mount(ctx) {
     const v = ctx.app.viewer;
@@ -590,6 +594,68 @@ export const sunStep: Step = {
     const subEl = h('div', { class: 'sub' });
     const slider = h('input', { type: 'range', min: 4, max: 20, step: 1 / 60, value: ui.hour }) as HTMLInputElement;
     let lastEnv = 0;
+    const sunView = focusOn('sunView');
+    /** 推定が影に効いているときだけ出す注意（周辺の高さ・真北・仮の敷地） */
+    const cautions = (az: number, el: number): string[] => {
+      if (!sunView) return [];
+      const m = state.model!;
+      return sunCautions({ ...sc.castersAt(az, el), north: m.northSet ? 'set' : m.report?.northDetected === false ? 'guess' : 'drawing', site: !/（仮）/.test(state.site.address) });
+    };
+    // 朝・昼・夕: 季節で日の出入りが 2 時間以上動くので、時計の時刻ではなく日の出・日の入りから決める
+    const times = h('div', { class: 'sun-chips sun-times', style: 'display:flex;gap:6px;flex-wrap:wrap' });
+    const half = (x: number) => Math.round(x * 2) / 2;
+    const timesOf = (rs: { sunrise: number; sunset: number }) => [
+      { label: '朝', hour: half(rs.sunrise + 2), title: '日の出の 2 時間後' },
+      { label: '昼', hour: 12, title: '正午' },
+      { label: '夕', hour: half(rs.sunset - 2), title: '日の入りの 2 時間前' },
+    ];
+    /**
+     * 影を描く範囲を、いま見ている広さに合わせる（近くを見ているときは細かく、街ごと見ているときは広く）。
+     * 段々に替えるので、見回している間に影の縁がちらつかない
+     */
+    const coverShadow = () => {
+      if (!sunView || !v.state) return;
+      const bb = v.state.meta.bbox;
+      const near = Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z) * 0.5 + 7;
+      const see = v.camera.position.y > 7 ? v.camera.position.distanceTo(v.controls.target) * 1.1 : near;
+      const radius = Math.min(150, near * 1.4 ** Math.max(0, Math.ceil(Math.log(see / near) / Math.log(1.4))));
+      const mid = bb.getCenter(new THREE.Vector3());
+      let y0 = Math.min(0, bb.min.y) - 1;
+      let y1 = Math.max(bb.max.y, v.state.meta.topY, v.state.roof.maxY) + 0.5;
+      let top = y1;
+      for (const b of sc.state.neighbors) {
+        if (b.hidden || !b.ring.length) continue;
+        const g = sc.groundLevelOf(b);
+        top = Math.max(top, g + sc.heightOf(b) + 1);
+        const p = sc.toWorld(b.ring[0].e, b.ring[0].n);
+        if (Math.hypot(p.x - mid.x, p.z - mid.z) > radius + 10) continue;
+        y0 = Math.min(y0, g - 1);
+        y1 = Math.max(y1, g + sc.heightOf(b) + 1);
+      }
+      v.setSunCoverage({ radius, y0, y1, top });
+    };
+    const cautionEl = h('div', { class: 'sun-caution' });
+    let timesKey = '';
+    /** いま選んでいる時間帯（日付を替えても、朝なら朝のまま） */
+    const slotOf = (rs: { sunrise: number; sunset: number }) => timesOf(rs).find((t) => Math.abs(t.hour - ui.hour) < 1e-3)?.label;
+    const syncTimes = (rs: { sunrise: number; sunset: number }) => {
+      if (!sunView) return;
+      const key = `${ui.month}/${ui.day}|${slotOf(rs) ?? ''}`;
+      if (key === timesKey) return;
+      timesKey = key;
+      clear(times);
+      for (const t of timesOf(rs))
+        times.appendChild(h('button', { class: `chip ${Math.abs(t.hour - ui.hour) < 1e-3 ? 'on' : ''}`, title: t.title, onclick: () => { ui.hour = t.hour; apply(true); } }, `${t.label} ${formatHM(t.hour)}`));
+    };
+    /** 日付を替える。朝・昼・夕を選んでいたら、その季節の朝・昼・夕へ */
+    const setDate = (month: number, day: number) => {
+      const d = sunDay();
+      const slot = sunView ? slotOf(sunriseSunset(ui.year, ui.month, ui.day, d.lat, d.lon)) : undefined;
+      ui.month = month;
+      ui.day = day;
+      const t = slot && timesOf(sunriseSunset(ui.year, month, day, d.lat, d.lon)).find((x) => x.label === slot);
+      if (t) ui.hour = t.hour;
+    };
     const apply = (envNow = false) => {
       const ge = v.userData.googleEarth as GoogleEarthLayer | undefined;
       if (ge?.active) {
@@ -609,6 +675,7 @@ export const sunStep: Step = {
       if (env) lastEnv = now;
       // 遠くの山並み（地形 ±10 km の地平線）の陰: 太陽は出ているが敷地には届かない → 直射を消して空の光だけにする（印は本当の位置に出す）
       const behindHill = sc.terrainActive && sunBehindHorizon(sc.terrain?.horizon, sp.azimuth, sp.elevation);
+      coverShadow();
       v.setSunDirection(behindHill ? dir.clone().setY(-0.02).normalize() : dir, env);
       sc.updateSunMarker(dir);
       sunInside?.sync();
@@ -623,6 +690,9 @@ export const sunStep: Step = {
         h('div', { style: 'color:#8b9098' }, `日の出 ${formatHM(rs.sunrise)}／南中 ${formatHM(rs.noon)}／日の入 ${formatHM(rs.sunset)}`),
         h('div', { style: 'color:#8b9098' }, `昼の長さ ${formatHM(rs.sunset - rs.sunrise).replace(':', '時間')}分`),
       );
+      // 再生中は 0.4 秒ごとに調べ直す（周辺が数百棟あると、毎コマは重い）
+      if (env) cautionEl.textContent = cautions(sp.azimuth, sp.elevation).join('　');
+      syncTimes(rs);
       slider.value = String(ui.hour);
     };
 
@@ -640,8 +710,7 @@ export const sunStep: Step = {
             {
               class: `chip ${ui.month === o.m && ui.day === o.d ? 'on' : ''}`,
               onclick: () => {
-                ui.month = o.m;
-                ui.day = o.d;
+                setDate(o.m, o.d);
                 renderChips();
                 apply(true);
               },
@@ -658,8 +727,7 @@ export const sunStep: Step = {
             const [y, m, d] = (e.target as HTMLInputElement).value.split('-').map(Number);
             if (!y) return;
             ui.year = y;
-            ui.month = m;
-            ui.day = d;
+            setDate(m, d);
             renderChips();
             apply(true);
           },
@@ -910,7 +978,9 @@ export const sunStep: Step = {
       speedSel,
       showsVideo() && movieBtn,
       h('div', { style: 'flex-basis:100%;height:0' }),
+      sunView && times,
       chips,
+      sunView && cautionEl,
     );
     // 視点
     const c = v.state!.meta.bbox.getCenter(new THREE.Vector3());
@@ -934,6 +1004,13 @@ export const sunStep: Step = {
       v.applyView({ pos: c.clone().add(new THREE.Vector3(26, 30, 38)), target: c.clone().setY(2), fov: 45 });
     }
     apply(true);
+    if (sunView) {
+      v.controls.addEventListener('change', coverShadow);
+      cleanupCover = () => {
+        v.controls.removeEventListener('change', coverShadow);
+        v.setSunCoverage(null);
+      };
+    }
 
     // ---- サイドパネル ----
     const side = ctx.side;
@@ -1106,6 +1183,7 @@ export const sunStep: Step = {
     const rotate = (d: number) => {
       extPanel?.cancelTwoPoint(TWO_POINT_ABORT_SITE);
       state.model!.northAngleDeg = normDeg180(state.model!.northAngleDeg + d);
+      state.model!.northSet = true;
       emit('model');
       ctx.app.ensureScene();
       // PDF の建物を作り直したので、3DS（external）を再同期（影の範囲・隠す設定）

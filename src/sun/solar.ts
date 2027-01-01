@@ -2,6 +2,7 @@
  * 太陽位置の計算（NOAA Solar Calculator の式、誤差 ±0.01° 程度）
  */
 import * as THREE from 'three';
+import { focusOn } from '../core/focusSwitches';
 
 const rad = Math.PI / 180;
 const deg = 180 / Math.PI;
@@ -11,6 +12,8 @@ export interface SunPos {
   azimuth: number;
   /** 高度角 (度, 大気差補正込み) */
   elevation: number;
+  /** 大気差を入れない、幾何の高度角 (度)。日の出入りの判定に使う */
+  trueElevation: number;
   declination: number;
   /** 均時差 (分) */
   eqTime: number;
@@ -72,7 +75,7 @@ export function sunPosition(date: Date, lat: number, lon: number): SunPos {
   } else {
     elev += -20.774 / Math.tan(elev * rad) / 3600;
   }
-  return { azimuth: az, elevation: elev, declination: decl, eqTime };
+  return { azimuth: az, elevation: elev, trueElevation: 90 - zenith, declination: decl, eqTime };
 }
 
 /** 指定日（ローカル日付）・ローカル時刻 → Date。tz は UTC からの時差（時間） */
@@ -90,8 +93,10 @@ export function trueSolarToLocal(year: number, month: number, day: number, solar
 }
 
 export function sunriseSunset(year: number, month: number, day: number, lat: number, lon: number, tz = 9): { sunrise: number; sunset: number; noon: number } {
-  // 高度 -0.833° を二分探索
-  const elevAt = (h: number) => sunPosition(localDate(year, month, day, h, tz), lat, lon).elevation + 0.833;
+  // 太陽の上辺が地平線に重なる時刻 = 大気差を入れない高度が -0.833°（大気差 34′ + 太陽の半径 16′）になる時刻を二分探索。
+  // 以前は大気差を入れた高度で -0.833° を探していて、大気差を二重に数え、日の出が最大 2 分早く・日の入りが最大 2 分遅く出ていた
+  const key = focusOn('sunView') ? 'trueElevation' : 'elevation';
+  const elevAt = (h: number) => sunPosition(localDate(year, month, day, h, tz), lat, lon)[key] + 0.833;
   const noonLocal = trueSolarToLocal(year, month, day, 12, lon, tz);
   const find = (a: number, b: number) => {
     let fa = elevAt(a);

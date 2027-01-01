@@ -47,3 +47,28 @@ export function fitShadowBox(dir: { x: number; y: number; z: number }, region: S
     far: D + depth + 20,
   };
 }
+
+/**
+ * 計画建物のまわりを写す画面（3D パース・日照）の影の箱。範囲の中の地面・建物に影を落としうる物が、必ず入る奥行きにする:
+ * 太陽の側へは、いちばん高い物の上を光が越える所まで。それより遠い建物の影は、ここまで届かないので、影の計算から外れる
+ * （least = 最低でも見る奥行き。遠くの丘の影が届く地形のとき）
+ */
+export function fitCasterBox(dir: { x: number; y: number; z: number }, region: ShadowRegion, top: number, reach: { least?: number; most?: number } = {}): ShadowBox {
+  const s = Math.max(0.02, dir.y);
+  const c = Math.sqrt(Math.max(0, 1 - s * s));
+  const mid = (region.y0 + region.y1) / 2;
+  const half = (region.y1 - region.y0) / 2;
+  const v = region.radius * s + half * c + 1;
+  const depth = region.radius * c + half * s;
+  const D = Math.max(reach.least ?? 0, Math.min(reach.most ?? 600, depth + Math.max(0, top - region.y0) / s)) + 2;
+  return {
+    position: [region.x + dir.x * D, mid + dir.y * D, region.z + dir.z * D],
+    target: [region.x, mid, region.z],
+    left: -region.radius,
+    right: region.radius,
+    top: v,
+    bottom: -v,
+    near: 0.5,
+    far: D + depth + 2,
+  };
+}

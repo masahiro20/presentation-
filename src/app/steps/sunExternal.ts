@@ -548,6 +548,7 @@ export function createExternalPanel(deps: ExternalPanelDeps): ExternalPanel {
     const r = applyTwoPointToSite(state.site, state.model.northAngleDeg, fit);
     cancelTwoPoint();
     state.model.northAngleDeg = r.northAngleDeg;
+    state.model.northSet = true;
     state.site = { ...state.site, offsetE: r.offsetE, offsetN: r.offsetN };
     emit('model');
     ctx.app.ensureScene();

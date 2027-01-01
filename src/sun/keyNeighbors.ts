@@ -120,3 +120,29 @@ export function rankShadowCasters<T extends KeyCandidate>(list: T[], target: EN[
   }
   return out.sort((a, b) => b.hours - a.hours || b.n.height - a.n.height);
 }
+
+/** いま（この太陽の向きで）敷地・建物に影を落としている建物のうち、高さが推定のものの数。想定の家・隠した建物は数えない */
+export function estimatedCastersAt<T extends KeyCandidate>(list: T[], target: EN[] | null, azimuth: number, elevation: number): { casters: number; estimated: number } {
+  const out = { casters: 0, estimated: 0 };
+  if (!target || target.length < 3 || elevation <= 0.5) return out;
+  for (const n of list) {
+    if (n.planned || (n.hidden && n.hideMode !== 'view') || n.ring.length < 3 || !(n.height > 0)) continue;
+    if (!ringsOverlap(shadowHull(n.ring, n.height, azimuth, elevation), target)) continue;
+    out.casters++;
+    const a = accuracyOf(n);
+    if (a === 'estimated' || a === 'est-roof') out.estimated++;
+  }
+  return out;
+}
+
+/**
+ * 日照の画面に出す、根拠の注意。推定が影に効いていないときは何も出さない（いつも出ている注意は読まれなくなる）。
+ * north = 図面の方位記号から読めたか／人が合わせたか／どちらでもないか
+ */
+export function sunCautions(c: { casters: number; estimated: number; north: 'drawing' | 'set' | 'guess'; site: boolean }): string[] {
+  const out: string[] = [];
+  if (!c.site) out.push('敷地は仮の場所です');
+  if (c.north === 'guess') out.push('真北は推定（図面の上を北としています）');
+  if (c.estimated) out.push(`周辺の高さは推定（いま影を落とす ${c.casters} 棟のうち ${c.estimated} 棟）`);
+  return out;
+}

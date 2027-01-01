@@ -944,7 +944,7 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
       if (holes.includes(poly)) continue;
       // 外周の小口は外から見える（2階の跳ね出しの下など）ので外壁の仕上げ。吹抜・階段の穴の縁には、下の階の天井からこの階の床まで幕板を張る
       const fasciaY0 = lower ? Math.min(fl - 0.24, lower.elevation * MM + lower.ceilingHeight * MM) : fl - 0.24;
-      emitSlab(mb, 'int.slab', poly, [...voids, ...holeRects], fl - 0.24, fl - 0.005, 'ext.wall', lower ? { rects: decks.length ? [...voids, ...skipRects(decks, f)] : voids, y0: fasciaY0, y1: fl } : undefined, exactV && { rects: [...exactV.rects, ...holeRects], polys: exactV.polys, faceRects: exactV.rects }, f.level === 1 ? shutterGaps(f) : []);
+      emitSlab(mb, 'int.slab', poly, [...voids, ...holeRects], fl - 0.24, fl - 0.005, 'ext.wall', lower ? { rects: decks.length ? [...voids, ...skipRects(decks, f)] : voids, y0: fasciaY0, y1: fl } : undefined, exactV && { rects: [...exactV.rects, ...holeRects], polys: exactV.polys, faceRects: exactV.rects }, f.level === 1 ? [...shutterGaps(f), ...entryGaps(f)] : []);
       // 下階からはみ出した部分（オーバーハング・ピロティの天井）は軒天の仕上げで見せる
       if (lower) emitFlat(mb, 'ext.soffit', poly, [...voids, ...holeRects, ...lowerRects], fl - 0.25, false, exactV || lowerSlant.length ? { rects: [...(exactV ? exactV.rects : voids), ...holeRects, ...(lowerSlant.length ? polygonToRects(lowerSquare) : lowerRects)], polys: [...(exactV?.polys ?? []), ...lowerSlant] } : undefined);
     }
@@ -1051,6 +1051,14 @@ export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: M
     // シャッターの口（車の乗り入れ口）には基礎の立ち上がりを出さない: 土間から道路へ段差なしで続く
     const gaps = shutterGaps(f1);
     meta.carGates = gaps.map(({ a, b }) => ({ a, b }));
+    // 土間の高さに下げた玄関ドアの下: 基礎の帯と水切りはそこで切り、ドアの下端までの基礎と下枠だけにする
+    for (const g of entryGaps(f1)) {
+      gaps.push(g);
+      const top = (f1.elevation + g.drop) * MM;
+      const mid = g.a.clone().lerp(g.b, 0.5);
+      mb.box('ext.foundation', mid.clone().setY(-0.06), g.dir, g.a.distanceTo(g.b), top - 0.005 + 0.06, g.t - 0.024);
+      mb.box('ext.frame', mid.clone().setY(top - 0.005), g.dir, g.a.distanceTo(g.b), 0.02, g.t - 0.024);
+    }
     /** 線分 A→B（m）を、シャッターの口に重なる部分を除いた区間に分ける */
     const splitByGaps = (A: THREE.Vector3, B: THREE.Vector3): [number, number][] => {
       const L = A.distanceTo(B);
@@ -2247,6 +2255,38 @@ function isGarageServiceDoor(f: Floor, w: Wall, o: Opening): boolean {
   return o.kind === 'door' && !!o.service && w.exterior && f.level === 1 && besideGarage(f, w, o);
 }
 
+/**
+ * 玄関ドアを土間の高さに下げる量（mm、0 以下。スイッチ entryLevel）。ドアの下端・壁の穴・基礎の切り欠きの 3 か所で同じ値を使う
+ * （前は、ドアだけが下がり、壁の穴と基礎は床の高さのままで、ドアの上にすき間、下に基礎の立ち上がりが見えていた）。
+ * 壁の outsideSign は逆のことがあるので、外形の内外で確かめてから、室内側の部屋の床の下がりを見る
+ */
+function entryDropMm(f: Floor, w: Wall, o: Opening): number {
+  if (f.level !== 1 || !w.exterior || o.service || (o.kind !== 'entrance' && o.kind !== 'door') || o.sill > 50 || !focusOn('entryLevel')) return 0;
+  const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+  const n = { x: -(w.b.y - w.a.y) / L, y: (w.b.x - w.a.x) / L };
+  const m = { x: w.a.x + ((w.b.x - w.a.x) * (o.t0 + o.t1)) / 2 / L, y: w.a.y + ((w.b.y - w.a.y) * (o.t0 + o.t1)) / 2 / L };
+  const at = (sg: number, d: number) => ({ x: m.x + n.x * sg * (w.thickness / 2 + d), y: m.y + n.y * sg * (w.thickness / 2 + d) });
+  const within = (sg: number) => f.outline.some((l) => pointInPolygon(at(sg, 350), l));
+  const out = within(1) !== within(-1) ? (within(1) ? -1 : 1) : (w.outsideSign ?? 1);
+  const q = at(out, 300);
+  const beyond = roomAt(f, q.x, q.y);
+  if (o.kind === 'door' && beyond && !(outdoorRoom(beyond) && beyond.type !== 'balcony')) return 0;
+  const i = at(-out, 300);
+  return Math.min(0, roomFloorOffsetMm(roomAt(f, i.x, i.y)));
+}
+
+/** 土間の高さに下げた玄関ドアの口（床の板の縁・基礎の帯を、ここで切る） */
+function entryGaps(f: Floor): { a: THREE.Vector3; b: THREE.Vector3; dir: THREE.Vector3; t: number; drop: number }[] {
+  return f.openings.flatMap((o) => {
+    const w = f.walls.find((x) => x.id === o.wallId);
+    const drop = w ? entryDropMm(f, w, o) : 0;
+    if (!w || drop >= 0) return [];
+    const A = V(w.a.x * MM, 0, w.a.y * MM);
+    const dir = new THREE.Vector3(w.b.x - w.a.x, 0, w.b.y - w.a.y).normalize();
+    return [{ a: A.clone().addScaledVector(dir, o.t0 * MM), b: A.clone().addScaledVector(dir, o.t1 * MM), dir, t: w.thickness * MM, drop }];
+  });
+}
+
 /** 前面が開いた車庫（シャッターの無いビルトインガレージ）の間口か。切り替え: globalThis.__NO_OPEN_GARAGE_GATE */
 function isOpenGarageFront(f: Floor, w: Wall, o: Opening): boolean {
   if ((globalThis as { __NO_OPEN_GARAGE_GATE?: boolean }).__NO_OPEN_GARAGE_GATE) return false;
@@ -2729,9 +2769,11 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
           const [c0, c1] = [q(from, y0), q(to, y0)];
           const [d0, d1] = [q(from, bottom), q(to, bottom)];
           const key = sg === 1 ? kPlus : kMinus;
-          if (cur[1]) mb.box('int.entranceFloor', A.clone().addScaledVector(dir, (from + to) / 2).addScaledVector(nrm, t / 4).setY(y0), dir, to - from, fl - y0 - 0.002, t / 2);
-          else if (sg === 1) mb.quad(key, c0, c1, d1, d0, dir, V(0, 1, 0));
-          else mb.quad(key, c1, c0, d0, d1, dir, V(0, 1, 0));
+          const low = cur[1] && ops.some((o) => (from + to) / 2 > o.t0 * MM && (from + to) / 2 < o.t1 * MM && entryDropMm(f, w, o) <= cur[0]);
+          // 戸の下端が土間まで下りている所（entryLevel）には、立ち上がりを付けない
+          if (cur[1] && !low) mb.box('int.entranceFloor', A.clone().addScaledVector(dir, (from + to) / 2).addScaledVector(nrm, t / 4).setY(y0), dir, to - from, fl - y0 - 0.002, t / 2);
+          else if (!cur[1] && sg === 1) mb.quad(key, c0, c1, d1, d0, dir, V(0, 1, 0));
+          else if (!cur[1]) mb.quad(key, c1, c0, d0, d1, dir, V(0, 1, 0));
         }
         from = to;
         if (next) cur = next;
@@ -2766,7 +2808,7 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
     if (oldSeams) seg(cursor, s0, bottom, wallTop, i === 0 ? firstCap : jambKeyFor(ops[i - 1], w.exterior, jambKey), jk);
     else seg(cursor, s0, bottom, wallTop, i === 0 ? firstCap : null, null);
     // シャッターは土間（GL+40）から立ち上がる（家の床の高さに合わせると、車の乗り入れ口に段差ができる）
-    const base = (o.kind === 'shutter' && f.level === 1) || isGarageServiceDoor(f, w, o) || isOpenGarageFront(f, w, o) ? GARAGE_FLOOR_Y : fl;
+    const base = (o.kind === 'shutter' && f.level === 1) || isGarageServiceDoor(f, w, o) || isOpenGarageFront(f, w, o) ? GARAGE_FLOOR_Y : fl + entryDropMm(f, w, o) * MM;
     const sill = base + o.sill * MM;
     let head = Math.min(wallTop, base + (o.sill + o.height) * MM);
     if (o.sill > 0) seg(s0, s1, bottom, sill, null, null, true);
@@ -2777,7 +2819,7 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
     }
     if (head < wallTop - 0.005) seg(s0, s1, head, wallTop, null, null, true);
     if (!oldSeams) {
-      const y0 = o.sill > 0 ? Math.max(bottom, sill) : bottom;
+      const y0 = o.sill > 0 ? Math.max(bottom, sill) : Math.min(bottom, base < fl && base > GARAGE_FLOOR_Y ? base : bottom);
       const y1 = head < wallTop - 0.005 ? head : wallTop;
       if (s0 - cursor >= 0.005) jamb(jk, s0, y0, y1, 1);
       if ((ops[i + 1] ? Math.max(0, ops[i + 1].t0 * MM) : L) - s1 >= 0.005) jamb(jk, s1, y0, y1, -1);
@@ -2869,6 +2911,8 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
     // ガレージの通用口はガレージの土間から（家の床の高さに付けると、土間から 50cm 浮いた戸になる）
     if (isGarageServiceDoor(f, w, o)) base = GARAGE_FLOOR_Y;
     else if (offIn < 0) base = fl + offIn * MM;
+    const drop = entryDropMm(f, w, o);
+    if (drop < 0) base = fl + drop * MM;
   }
   const sill = base + o.sill * MM;
   const head = base + (o.sill + o.height) * MM;
@@ -3290,6 +3334,13 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
     const leafDir = dir.clone().multiplyScalar(towards * Math.cos(ang)).addScaledVector(nW, side * Math.sin(ang)).normalize();
     const lw = width - 0.008;
     meta.doorLeaves.push({ a: hinge.clone().setY(fl), b: hinge.clone().addScaledVector(leafDir, lw).setY(fl) });
+    if (!w.exterior && focusOn('doorStops')) {
+      // 戸当たり: 閉じた戸のすぐ裏に、左右と上の細い桟（12mm 角）。無いと、戸先の 8mm のすき間から向こうの部屋の光が線になって見える
+      const c = mid.clone().addScaledVector(nW, side * (t / 2 - doorT / 2 - 0.008));
+      const k = 0.012;
+      for (const sg of [-1, 1]) mb.box('int.door', c.clone().addScaledVector(dir, (sg * (width - k)) / 2).setY(fl), dir, k, H, k);
+      mb.box('int.door', c.clone().setY(head - k), dir, width - k * 2, k, k);
+    }
     // 扉の板は独立した部品（ヒンジが原点、+X が閉じた板の向き）。通常表示は従来どおりの開き具合、ウォークスルーで開閉する
     const closedDir = dir.clone().multiplyScalar(towards);
     const fullOpen = dir.clone().multiplyScalar(towards * Math.cos(1.396)).addScaledVector(nW, side * Math.sin(1.396)).normalize();

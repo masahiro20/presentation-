@@ -8,6 +8,8 @@
 import * as THREE from 'three';
 import { focusOn } from '../core/focusSwitches';
 import { loadLightPhotos, type LightPhoto } from './lightPhotos';
+import { heroPhotoIds } from './heroList';
+import type { HeroTextures } from './heroMaterials';
 import { LookCache } from './lookCache';
 import { photoTone, toneOff, toneOn, type PhotoTone } from './photoTone';
 import type { MatSpec, Pattern } from './textures';
@@ -67,6 +69,8 @@ interface Loaded {
   swapped?: { diff: ImageData; nor: HTMLCanvasElement; rough: ImageData };
   /** 色に関わらない絵（法線・粗さ）。同じ素材なら、テイストの色が違っても同じ 1 枚を使う（色ごとに GPU へ送り直さない） */
   relief?: Map<string, { normalMap: THREE.Texture; roughnessMap: THREE.Texture }>;
+  /** 色合わせ前の写真を、そのまま絵にしたもの（rawPhoto） */
+  raw?: HeroTextures;
 }
 
 /** 画像の縦横を入れ替える（対角線で折り返す）。法線マップは、向きも入れ替わるので R と G を入れ替える */
@@ -153,7 +157,7 @@ export function photoToneTable(mean: number, k: number, detail: number): Uint8Cl
 
 /** 縮めた形式の写真（lightPhotos が入で、読めたとき） */
 let light: Map<string, LightPhoto> | null = null;
-const photoIds = () => [...new Set(Object.values(PHOTO).map((d) => d!.id))];
+const photoIds = () => [...new Set([...Object.values(PHOTO).map((d) => d!.id), ...(focusOn('heroMats') ? heroPhotoIds() : [])])];
 
 /** 実写テクスチャを読み込む（一度だけ）。読み込めなかった素材は手続き的なまま */
 export function preloadPhotoTextures(): Promise<void> {
@@ -290,6 +294,25 @@ export function photoSet(spec: MatSpec): PhotoSet | null {
   };
 }
 
+/** 色合わせ前の写真（12 点の素材 heroMaterials.ts が、部材の寸法から読む所を決めて使う）。まだ読めていなければ null */
+export function rawPhoto(id: string): HeroTextures | null {
+  const k = light?.get(id);
+  if (k) return { map: k.diff, normalMap: k.nor, roughnessMap: k.rough, mean: k.mean, meanRough: k.meanRough };
+  const L = loaded.get(id);
+  if (!L) return null;
+  if (!L.raw) {
+    const canvas = (d: ImageData) => {
+      const c = document.createElement('canvas');
+      c.width = d.width;
+      c.height = d.height;
+      c.getContext('2d')!.putImageData(d, 0, 0);
+      return new THREE.CanvasTexture(c);
+    };
+    L.raw = { map: wrap(canvas(L.diff), true), normalMap: wrap(new THREE.Texture(L.nor as HTMLImageElement), false), roughnessMap: wrap(canvas(L.rough), false), mean: L.mean, meanRough: L.meanRough };
+  }
+  return L.raw;
+}
+
 /** 見本板用の絵（色合わせ済み）。実写の割り当てが無い・まだ読めていなければ null。縮めた形式でないときも null（材料の絵をそのまま使える） */
 export function photoChip(spec: MatSpec): HTMLCanvasElement | null {
   const def = PHOTO[spec.pattern];
@@ -314,21 +337,32 @@ export function photoChip(spec: MatSpec): HTMLCanvasElement | null {
  */
 export async function withPlainPhotos<T>(roots: THREE.Object3D[], run: () => Promise<T>): Promise<T> {
   const mats = new Set<THREE.MeshStandardMaterial>();
-  for (const r of roots) r.traverse((o) => [(o as THREE.Mesh).material].flat().forEach((m) => m?.userData?.photoTone && mats.add(m as THREE.MeshStandardMaterial)));
+  for (const r of roots) r.traverse((o) => [(o as THREE.Mesh).material].flat().forEach((m) => (m?.userData?.photoTone || m?.userData?.hero) && mats.add(m as THREE.MeshStandardMaterial)));
   if (!mats.size) return run();
   await loadPlainPhotos();
   const undo: (() => void)[] = [];
   const made: THREE.Texture[] = [];
   try {
     for (const m of mats) {
-      const { spec, repeat } = m.userData.photoSpec as { spec: MatSpec; repeat: number };
+      const { spec, repeat: kept } = m.userData.photoSpec as { spec: MatSpec; repeat?: number };
       const set = plainPhotoSet(spec);
-      if (!set) continue;
-      const { map, normalMap, roughnessMap } = m;
+      const { map, normalMap, roughnessMap, roughness } = m;
+      const color = m.color.clone();
       undo.push(() => {
-        Object.assign(m, { map, normalMap, roughnessMap });
+        Object.assign(m, { map, normalMap, roughnessMap, roughness });
+        m.color.copy(color);
         toneOn(m);
       });
+      if (!set) {
+        // 写真の無い素材（ステンレスなど）は、色だけ
+        if (m.userData.hero) {
+          Object.assign(m, { map: null, normalMap: null, roughnessMap: null, roughness: spec.roughness ?? 0.6 });
+          m.color.set(spec.color);
+        }
+        continue;
+      }
+      if (m.userData.hero) m.roughness = set.roughnessScale;
+      const repeat = kept ?? 1 / set.tile;
       const use = (t: THREE.Texture) => {
         const c = t.clone();
         c.repeat.set(repeat, repeat);

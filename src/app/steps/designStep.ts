@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { floorName } from '../../core/basement';
 import { focusChips, focusNotes, onDesignFromFocus, onFocusChange, openFocusDialog } from '../focusNotes';
 import { FINISH_CATEGORIES } from '../../coordinate/catalog';
+import { materialPicker } from '../materialPicker';
 
 /** テイストを変えたとき、その部位のコーディネートの選択を既定に戻す */
 function clearFinishes(part: '外部' | '内部'): Record<string, string> | undefined {
@@ -303,6 +304,7 @@ export const designStep: Step = {
       const others = (cards: HTMLElement[], open: boolean) =>
         h('details', { open, style: 'margin-top:8px' }, h('summary', { style: 'font-size:12.5px;color:#8b9098;cursor:pointer' }, 'その他のテイスト（比較用）'), h('div', { class: 'style-grid', style: 'margin-top:8px' }, cards));
       const spec = resolveSpec(state.design.specId, state.design.specPatch);
+      const materials = materialPicker(() => state.design, update);
       side.append(
         section(
           '標準仕様（納まり）',
@@ -426,6 +428,7 @@ export const designStep: Step = {
           h('div', { class: 'style-grid' }, MAIN_INTERIOR_IDS.map((id) => INTERIOR_STYLES.find((s) => s.id === id)!).filter(Boolean).map(intCard)),
           others(INTERIOR_STYLES.filter((s) => !MAIN_INTERIOR_IDS.includes(s.id)).map(intCard), !state.design.interiorId.startsWith('hl-')),
         ),
+        ...(materials ? [section('素材', materials)] : []),
         section(
           '細かく調整',
           h('div', { class: 'field-label' }, '屋根の形'),
@@ -726,7 +729,7 @@ export const designStep: Step = {
       renderGallery();
       // ---- 区画をタブにまとめる（縦に長い一覧をやめ、今の作業に必要なものだけを見せる） ----
       const TABS: { id: string; label: string; match: RegExp }[] = [
-        { id: 'taste', label: 'テイスト', match: /テイスト|細かく調整/ },
+        { id: 'taste', label: 'テイスト', match: /テイスト|細かく調整|^素材$/ },
         { id: 'coord', label: 'コーディネート', match: /コーディネート/ },
         { id: 'spec', label: '納まり', match: /標準仕様/ },
         { id: 'export', label: '仕上げ', match: /仕上げ（外部）|写真に仕上げる|お手本の写真|こだわりの参考資料|360° ビュー/ },

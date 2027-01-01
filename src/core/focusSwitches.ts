@@ -16,9 +16,15 @@ export type FocusSwitch =
   /** 見積・動画を画面から外す */
   | 'focusMode'
   /** 寸法で形が決まる造作（カウンター・棚・壁面収納・テレビボード・ニッチ・腰壁）を、3D の家具の道具で置く・直す */
-  | 'joinery';
+  | 'joinery'
+  /** よく使う 12 点の素材を、実寸の割付（板幅・目地・起点）で作る */
+  | 'heroMats'
+  /** 下がった床（玄関の土間など）に面する外壁の、室内側の足元のすき間を塞ぐ */
+  | 'wallFeet'
+  /** 影の板・光の面を、隅の陰影の計算（GTAO）から外し、浮かせた家具の底に影の板を置かない */
+  | 'cleanShade';
 
-const ALL: readonly FocusSwitch[] = ['fastRead', 'readInWorker', 'lightPhotos', 'reuseParts', 'focusMode', 'joinery'];
+const ALL: readonly FocusSwitch[] = ['fastRead', 'readInWorker', 'lightPhotos', 'reuseParts', 'focusMode', 'joinery', 'heroMats', 'wallFeet', 'cleanShade'];
 const DEFAULT_ON: ReadonlySet<FocusSwitch> = new Set();
 
 type State = Partial<Record<FocusSwitch, boolean>>;

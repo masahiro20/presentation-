@@ -17384,6 +17384,258 @@ function interiorById(id) {
 	return INTERIOR_STYLES.find((s) => s.id === id) ?? INTERIOR_STYLES[0];
 }
 //#endregion
+//#region src/core/focusSwitches.ts
+function fromUrl() {
+	const v = new URLSearchParams(store.location?.search ?? "").get("focus");
+	if (v == null) return void 0;
+	const on = new Set(v.split(","));
+	return Object.fromEntries(ALL.map((k) => [k, v === "all" || on.has(k)]));
+}
+function focusOn(name) {
+	return store.__FOCUS?.[name] ?? DEFAULT_ON.has(name);
+}
+var ALL, DEFAULT_ON, store;
+var init_focusSwitches = __esmMin((() => {
+	ALL = [
+		"fastRead",
+		"readInWorker",
+		"lightPhotos",
+		"reuseParts",
+		"focusMode",
+		"joinery",
+		"heroMats",
+		"wallFeet",
+		"cleanShade"
+	];
+	DEFAULT_ON = /* @__PURE__ */ new Set();
+	store = globalThis;
+	store.__FOCUS ??= fromUrl();
+}));
+//#endregion
+//#region src/styles/heroList.ts
+init_focusSwitches();
+/** 板の写真: 1 枚に 8 枚の板が横に並び、どの板も途中に継ぎ目が 1 か所ある（画素で測った位置）。継ぎ目をまたがない所だけを使う */
+var BOARDS = {
+	id: "laminate_floor_02",
+	px: 1024,
+	first: 66,
+	step: 128,
+	joints: [
+		60,
+		930,
+		771,
+		596,
+		922,
+		769,
+		616,
+		210
+	]
+};
+var plank = (o) => ({
+	kind: "plank",
+	photo: {
+		id: BOARDS.id,
+		mm: o.w / BOARDS.step * BOARDS.px
+	},
+	detail: 1,
+	vary: .1,
+	bump: .9,
+	roughVary: .7,
+	len: 1820,
+	random: true,
+	bevel: .8,
+	coat: [.12, .5],
+	guess: "板の長さの並びは見立て（乱尺の実際の長さは、商品ごとに確かめる）",
+	...o
+});
+var tile$1 = (o) => ({
+	kind: "tile",
+	photo: {
+		id: "concrete_floor_02",
+		mm: 1500
+	},
+	detail: .16,
+	vary: .018,
+	bump: .3,
+	roughVary: .4,
+	joint: 3,
+	jointShade: .55,
+	bond: "stack",
+	bevel: 1,
+	coat: [.1, .45],
+	guess: "柄の細かさは見立て（メーカーの見本で合わせる）",
+	...o
+});
+var HEROES = {
+	oak158: plank({
+		label: "オーク挽板 W158 クリア",
+		products: ["floor.iemon.clear"],
+		w: 158
+	}),
+	oak150: plank({
+		label: "ホワイトオーク W150 オイル",
+		products: ["floor.prairie.whiteoak"],
+		w: 150,
+		coat: [0, .6],
+		bevel: 1
+	}),
+	mocha158: plank({
+		label: "オーク挽板 W158 モカ",
+		products: ["floor.iemon.mocha"],
+		w: 158,
+		detail: .85
+	}),
+	denver600: tile$1({
+		label: "デンバーストン 600角",
+		products: [
+			"floor.denver",
+			"ent.denver",
+			"wet.denver"
+		],
+		w: 600,
+		h: 600
+	}),
+	qtz598: tile$1({
+		label: "磁器質タイル 598角 ストーンホワイト",
+		products: ["floor.hirata.qtz", "ent.hirata.qtz"],
+		w: 598,
+		h: 598,
+		joint: 3,
+		jointShade: .3,
+		detail: .09
+	}),
+	wideMortar: tile$1({
+		label: "フロアタイル ワイドモルタル",
+		products: ["floor.sangetsu.widemortar", "wet.sangetsu.is2071"],
+		w: 914,
+		h: 914,
+		joint: .5,
+		jointShade: .6,
+		bevel: .4,
+		photo: {
+			id: "painted_plaster_wall",
+			mm: 2200
+		},
+		detail: .75,
+		bump: .12,
+		coat: [0, .6]
+	}),
+	clothWhite: {
+		kind: "plain",
+		label: "ビニールクロス ホワイト",
+		products: ["wall.cloth.white"],
+		photo: {
+			id: "painted_plaster_wall",
+			mm: 420
+		},
+		detail: .06,
+		vary: 0,
+		bump: 1.1,
+		roughVary: .3,
+		cloud: [.006, 2400],
+		guess: "織り・凹凸の細かさは見立て"
+	},
+	mortex: {
+		kind: "plain",
+		label: "モールテックス",
+		products: ["floor.mortex", "aw.mortex.grey"],
+		photo: {
+			id: "painted_plaster_wall",
+			mm: 1900
+		},
+		detail: .42,
+		vary: 0,
+		bump: .14,
+		roughVary: .9,
+		cloud: [.045, 900],
+		guess: "コテむらの強さは職人・見本で変わる"
+	},
+	solido600: tile$1({
+		label: "SOLIDO 600×600 灰",
+		products: ["aw.solido", "acc.solido.grey"],
+		w: 600,
+		h: 600,
+		joint: 3,
+		jointShade: .35,
+		photo: {
+			id: "concrete_floor_02",
+			mm: 1300
+		},
+		detail: .24,
+		vary: .05,
+		bump: .6,
+		coat: void 0,
+		bevel: .6
+	}),
+	oakVeneer: {
+		kind: "veneer",
+		label: "オーク突板 クリア",
+		products: [
+			"door.custom.oak",
+			"kitchen.custom.oak",
+			"cup.custom.oak"
+		],
+		photo: {
+			id: "oak_veneer_01",
+			mm: 1300
+		},
+		detail: .62,
+		vary: .03,
+		bump: .5,
+		roughVary: .4,
+		leaf: 200,
+		coat: [.06, .45]
+	},
+	inoxVib: {
+		kind: "metal",
+		label: "ステンレス バイブレーション",
+		products: [
+			"kitchen.hl.line.white",
+			"kitchen.hl.line.darkgrey",
+			"kitchen.custom.oak",
+			"kitchen.custom.mortex"
+		],
+		photo: {
+			id: "painted_plaster_wall",
+			mm: 300
+		},
+		detail: 0,
+		vary: 0,
+		bump: 0,
+		roughVary: 0
+	},
+	oakEnd: {
+		kind: "end",
+		label: "オークの木口",
+		products: [],
+		photo: {
+			id: "oak_veneer_01",
+			mm: 400
+		},
+		detail: .25,
+		vary: 0,
+		bump: .2,
+		roughVary: .2
+	},
+	jolypate: {
+		kind: "plain",
+		label: "ジョリパット ミーティア 中間グレー",
+		products: ["ext.jp.mid"],
+		photo: {
+			id: "white_plaster_02",
+			mm: 800
+		},
+		detail: .16,
+		vary: 0,
+		bump: 1,
+		roughVary: .6,
+		cloud: [.01, 3e3],
+		guess: "粒の大きさは見立て"
+	}
+};
+var BY_PRODUCT = /* @__PURE__ */ new Map();
+for (const [id, d] of Object.entries(HEROES)) for (const p of d.products) BY_PRODUCT.set(p, [...BY_PRODUCT.get(p) ?? [], id]);
+//#endregion
 //#region src/coordinate/catalog.ts
 /**
 * コーディネート: メーカー・品番つきの仕上げ・設備のカタログ。
@@ -28754,31 +29006,6 @@ function repairPlan(model) {
 function repairWarnings(done) {
 	return done.map((f) => `自動で直しました: ${f.label}（${f.before} → ${f.after}）。読み込み結果の「自動で直した所」で取り消せます`);
 }
-//#endregion
-//#region src/core/focusSwitches.ts
-function fromUrl() {
-	const v = new URLSearchParams(store.location?.search ?? "").get("focus");
-	if (v == null) return void 0;
-	const on = new Set(v.split(","));
-	return Object.fromEntries(ALL.map((k) => [k, v === "all" || on.has(k)]));
-}
-function focusOn(name) {
-	return store.__FOCUS?.[name] ?? DEFAULT_ON.has(name);
-}
-var ALL, DEFAULT_ON, store;
-var init_focusSwitches = __esmMin((() => {
-	ALL = [
-		"fastRead",
-		"readInWorker",
-		"lightPhotos",
-		"reuseParts",
-		"focusMode",
-		"joinery"
-	];
-	DEFAULT_ON = /* @__PURE__ */ new Set();
-	store = globalThis;
-	store.__FOCUS ??= fromUrl();
-}));
 //#endregion
 //#region src/parser/raster.ts
 /** マスクを k セル膨張（allowed に含まれるセルのみ） */
@@ -79535,7 +79762,7 @@ var MeshBuilder = class {
 	/** 材料キーの差し替え（家具ごとの素材: 'f.wood' → 'f.wood@dark' など）。null で差し替え無し */
 	keyMap = null;
 	bucket(key) {
-		const k = this.keyMap?.[key] ?? key;
+		const k = this.keyMap?.[key] ?? (key.endsWith(":end") && this.keyMap?.[key.slice(0, -4)] ? `${this.keyMap[key.slice(0, -4)]}:end` : key);
 		let b = this.buckets.get(k);
 		if (!b) {
 			b = {
@@ -79650,6 +79877,10 @@ var MeshBuilder = class {
 			keys,
 			keys
 		] : [...keys];
+		if (typeof keys === "string" && END_GRAIN.test(keys) && focusOn("heroMats")) {
+			const at = len >= height && len >= depth ? 4 : height >= depth ? 2 : 0;
+			k[at] = k[at + 1] = `${keys}:end`;
+		}
 		const u = dir.clone().setY(0).normalize();
 		const up = new THREE.Vector3(0, 1, 0);
 		const n = new THREE.Vector3().crossVectors(u, up).normalize();
@@ -80277,6 +80508,8 @@ function roundedShape(len, height, depth, segments, r) {
 	roundedShapes.set(k, s);
 	return s;
 }
+/** 無垢の板として作る木の部材（両端に木口を見せる）。戸・収納の扉は突板なので入れない */
+var END_GRAIN = /^(f\.wood|int\.stairs(?!Mass))(@(light|dark|oak|walnut|white|black))?$/;
 var GRAIN_KEY = /^(f\.wood|f\.cabinet|f\.counter|int\.woodTrim|int\.stairs(?!Mass))/;
 function autoAxes(n) {
 	if (Math.abs(n.y) > .7) return [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1)];
@@ -82814,6 +83047,7 @@ function stepExits(solids, model) {
 * 建物モデル → 3D ジオメトリ
 * 単位: m。平面 (x, y[下向き]) → ワールド (X = x, Z = y)、Y が上。
 */
+init_focusSwitches();
 init_geometry();
 var MM$2 = .001;
 /** 庇の下の面（軒天）の材料の鍵。内装の木と同じ色の板（materials.ts） */
@@ -85537,6 +85771,40 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 			bottom: 0,
 			top: SEAM_LAP
 		});
+	}
+	if (w.exterior && f.level === 1 && !toGround && focusOn("wallFeet")) for (const sg of [1, -1]) {
+		const nrm = new THREE.Vector3(-dir.z, 0, dir.x).multiplyScalar(sg);
+		const offAt = (s) => {
+			const p = A.clone().addScaledVector(dir, s).addScaledVector(nrm, t / 2 + .08);
+			const r = roomAt(f, p.x / MM$2, p.z / MM$2);
+			return r && !isOutdoor(r) && !isBuiltinGarage(r) ? roomFloorOffsetMm(r) : 0;
+		};
+		const isDoor = (s) => ops.some((o) => o.sill < 50 && s > o.t0 * .001 && s < o.t1 * .001);
+		const cuts = [.../* @__PURE__ */ new Set([
+			...Array.from({ length: Math.ceil(L / .05) }, (_, i) => i * .05),
+			...ops.flatMap((o) => [o.t0 * MM$2, o.t1 * MM$2]),
+			L
+		])].filter((s) => s >= 0 && s <= L + 1e-9).sort((a, b) => a - b);
+		let from = 0;
+		const at = (i) => [offAt((cuts[i] + cuts[i + 1]) / 2), isDoor((cuts[i] + cuts[i + 1]) / 2)];
+		let cur = at(0);
+		for (let i = 1; i < cuts.length; i++) {
+			const next = i < cuts.length - 1 ? at(i) : null;
+			if (next && next[0] === cur[0] && next[1] === cur[1]) continue;
+			const to = cuts[i];
+			const y0 = fl + cur[0] * MM$2 - .01;
+			if (cur[0] < -100 && y0 < bottom - .005) {
+				const q = (s, y) => A.clone().addScaledVector(dir, s).addScaledVector(nrm, t / 2).setY(y);
+				const [c0, c1] = [q(from, y0), q(to, y0)];
+				const [d0, d1] = [q(from, bottom), q(to, bottom)];
+				const key = sg === 1 ? kPlus : kMinus;
+				if (cur[1]) mb.box("int.entranceFloor", A.clone().addScaledVector(dir, (from + to) / 2).addScaledVector(nrm, t / 4).setY(y0), dir, to - from, fl - y0 - .002, t / 2);
+				else if (sg === 1) mb.quad(key, c0, c1, d1, d0, dir, V$1(0, 1, 0));
+				else mb.quad(key, c1, c0, d0, d1, dir, V$1(0, 1, 0));
+			}
+			from = to;
+			if (next) cur = next;
+		}
 	}
 	let cursor = 0;
 	const endKey = w.exterior || facesOutdoor ? extKey : jambKey;

@@ -14,7 +14,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import type { BuildingModel, Room } from '../core/types';
+import { roomFloorOffsetMm, type BuildingModel, type Room } from '../core/types';
 import { buildBuilding, buildSectionFigures, buildSectionRoofBand, CUT_HEIGHT, MM, type BuildingMeta, type DoorInfo, type RoomInfo } from './building';
 import { MeshBuilder, topClip, verticalClip } from './meshBuilder';
 import { cutGround } from './basementCut';
@@ -334,6 +334,11 @@ function leafBoxes(root: THREE.Object3D, keep?: (x: number, z: number) => boolea
  * globalThis.__NO_NIGHT_SUN = true で外す（元の動き）
  */
 export const sunInScene = (tod: DesignOptions['timeOfDay'], share: number) => share > 0.001 || (tod === 'night' && !(globalThis as { __NO_NIGHT_SUN?: boolean }).__NO_NIGHT_SUN);
+
+/** 部屋 id → 床の高さ（ワールド座標 m） */
+function floorHeights(model: BuildingModel): Map<string, number> {
+  return new Map(model.floors.flatMap((f) => f.rooms.map((r): [string, number] => [r.id, (f.elevation + roomFloorOffsetMm(r)) / 1000])));
+}
 
 export class Viewer {
   readonly renderer: THREE.WebGLRenderer;
@@ -1098,9 +1103,11 @@ export class Viewer {
     const baseOverride = gt._overrideVisibility.bind(gt);
     gt._overrideVisibility = () => {
       baseOverride();
+      // 影の板・間接照明の光の面は、形ではない。入れると、その面が床・壁の手前の板として計算され、白い板や黒い粒になる
+      const flatOff = focusOn('cleanShade');
       gt.scene.traverse((o) => {
         // 図の札・印（userData.noAO。日照の太陽の通り道など）も陰影の計算に入れない
-        if (o.visible && (o.userData.noAO || ((o as THREE.Mesh).isMesh && String(o.userData.matKey ?? '').startsWith('l.leaf')))) {
+        if (o.visible && (o.userData.noAO || (flatOff && (o.userData.decal || String(o.userData.matKey ?? '').startsWith('f.coveGlow'))) || ((o as THREE.Mesh).isMesh && String(o.userData.matKey ?? '').startsWith('l.leaf')))) {
           o.visible = false;
           gt._visibilityCache.push(o);
         }
@@ -1744,7 +1751,7 @@ export class Viewer {
     // 鉢を置く部屋は覚え直す。アクセントの壁は建物の形の側なので、次に建物を作り直すとき（setModel）に、テレビの位置へ合わせる
     this.furPlan = { potRoom: fur.potRoom, accentHints: this.furPlan?.accentHints ?? [] };
     this.groups.furniture.add(fur.mb.build(resolve, { name: 'furniture' }));
-    this.groups.furniture.add(contactShadows(fur.occupancy));
+    this.groups.furniture.add(contactShadows(fur.occupancy, undefined, focusOn('cleanShade') ? floorHeights(model) : undefined));
     const gen = ++this.modelGen;
     this.loads.track(
       placeModels(fur.models, this.groups.furniture, () => gen === this.modelGen).then((n) => {
@@ -3199,7 +3206,7 @@ export class Viewer {
     this.rebuildEdges([this.groups.building, this.groups.roof]);
     if (newFur) {
       this.groups.furniture.add(newFur.mb.build(resolve, { name: 'furniture' }));
-      this.groups.furniture.add(contactShadows(fur.occupancy));
+      this.groups.furniture.add(contactShadows(fur.occupancy, undefined, focusOn('cleanShade') ? floorHeights(model) : undefined));
       // 実物のモデル（観葉植物・ラウンジチェア）は読み込み後に追加
       const gen = ++this.modelGen;
       this.loads.track(

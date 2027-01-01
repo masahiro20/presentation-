@@ -4,6 +4,8 @@
  * 社内の積算シートに載っている商品を中心に、ホームランディックの標準仕様（塗り壁の箱・黒サッシ・オーク床・白壁・鉄骨階段）でそろえている。
  */
 import { exteriorById, interiorById, type DesignOptions, type ExteriorStyle, type InteriorStyle } from '../styles/presets';
+import { focusOn } from '../core/focusSwitches';
+import { applyLayouts, tagProduct, tagTaste } from '../styles/heroList';
 import type { MatSpec } from '../styles/textures';
 import type { StairBuild, StairStringer } from '../core/types';
 
@@ -497,16 +499,20 @@ function clone<T>(v: T): T {
 /** テイストにコーディネートの選択を重ねた外観・内観 */
 export function stylesFor(d: DesignOptions): { ext: ExteriorStyle; int: InteriorStyle } {
   const s = { ext: clone(exteriorById(d.exteriorId)), int: clone(interiorById(d.interiorId)) };
+  const hero = focusOn('heroMats');
+  if (hero) tagTaste(s);
   for (const cat of FINISH_CATEGORIES) {
     // キッチン・カップボードは選んでいなくても既定の商品（LINE KITCHEN）を 3D に反映する（仕上げ表と 3D を一致させる）。他の部位はテイストの素材のまま
     const raw = d.finishes?.[cat.id] ?? (cat.id === 'kitchen' || cat.id === 'cupboard' ? selectedProduct(cat, d).id : undefined);
     if (!raw) continue;
     const id = resolveProductId(raw);
     cat.products.find((p) => p.id === id)?.apply?.(s);
+    if (hero) tagProduct(s, id);
     // 内壁・天井を選んだら、個室も家じゅうその色（テイストの「個室だけ白」は、選ぶ前の既定）
     if (d.finishes?.[cat.id] && cat.id === 'wall') s.int.privateWall = undefined;
     if (d.finishes?.[cat.id] && (cat.id === 'wall' || cat.id === 'ceiling')) s.int.privateCeiling = undefined;
   }
+  if (hero) applyLayouts(s, d.layouts);
   return s;
 }
 export const exteriorFor = (d: DesignOptions) => stylesFor(d).ext;

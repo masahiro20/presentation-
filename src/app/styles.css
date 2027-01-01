@@ -1639,3 +1639,12 @@ body.text-lg aside, body.text-lg .pe-panel, body.text-lg .furn-tool, body.text-l
 
 /* 実写 3D: 囲んで消した範囲の一覧 */
 .earth-erase-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; padding: 2px 0; }
+
+/* コーディネート: 床・壁の割付（実寸で作る素材だけ） */
+.mats { display: grid; gap: 12px; color: #16324a; font-size: 13px; }
+.lay { margin: 8px 0 0; padding: 8px 12px; background: #eef5fa; color: #16324a; font-size: 13px; }
+.lay summary { cursor: pointer; min-height: 28px; line-height: 28px; }
+.lay-g { margin: 8px 0 4px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.lay-f { display: grid; gap: 4px; }
+.lay-f select, .lay-f input { width: 100%; min-width: 0; height: 36px; padding: 0 8px; border: 1px solid #b9cbda; border-radius: 0; background: #fff; color: #16324a; font-size: 15px; }
+@media (max-width: 600px) { .lay-f select, .lay-f input { height: 44px; font-size: 16px; } }

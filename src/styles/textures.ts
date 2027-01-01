@@ -5,7 +5,9 @@
 import * as THREE from 'three';
 import { ValueNoise, mulberry32 } from './noise';
 import { LookCache } from './lookCache';
-import { nextPhotoLook, photoSet } from './photoTextures';
+import { nextPhotoLook, photoSet, rawPhoto } from './photoTextures';
+import { HEROES, type HeroId, type HeroLay } from './heroList';
+import { heroMaterial } from './heroMaterials';
 import { applyPhotoTone } from './photoTone';
 
 export type Pattern =
@@ -55,6 +57,10 @@ export interface MatSpec {
   emissiveIntensity?: number;
   /** 木目を縦（面の上下の向き）に流す: 戸・板張りの壁。省略時は部材の長さの向き（実写の木の素材にだけ効く） */
   grainV?: boolean;
+  /** 実寸で作る 12 点の質感（heroMaterials.ts。スイッチ heroMats が入のときだけ付く） */
+  hero?: HeroId;
+  /** 割付（張る向き・ずらし・起点）。hero のあるときだけ効く */
+  lay?: HeroLay;
 }
 
 const DEFAULT_TILE: Record<Pattern, number> = {
@@ -634,6 +640,13 @@ export function makeMaterial(spec: MatSpec, opts: MatOpts = {}): THREE.MeshStand
   const key = JSON.stringify([spec, opts.side ?? 0]);
   const hit = matCache.get(key);
   if (hit) return hit;
+  const raw = spec.hero ? rawPhoto(HEROES[spec.hero].photo.id) : null;
+  if (spec.hero && raw) {
+    const h = heroMaterial(spec.hero, spec, raw, { ...spec.lay, turn: spec.lay?.turn || spec.grainV }, opts.side);
+    h.name = spec.pattern;
+    matCache.set(key, h);
+    return h;
+  }
   const flat = spec.pattern === 'paint' && !spec.normalStrength;
   let mat: THREE.MeshStandardMaterial;
   const photo = flat ? null : photoSet(spec);

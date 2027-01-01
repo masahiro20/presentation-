@@ -1260,6 +1260,8 @@ export interface DesignOptions {
   finishes?: Record<string, string>;
   /** コーディネート: 部位ごとの品番・メモ（カタログに無い正確な品番を書く。資料・図面の仕上げ表に出る） */
   finishNotes?: Record<string, string>;
+  /** 床・壁の割付（張る向き・継ぎ目のずらし・起点）。部位 id → 割付。12 点の素材（heroList.ts）にだけ効く */
+  layouts?: Record<string, import('./heroList').HeroLay>;
 }
 
 export const DEFAULT_DESIGN: DesignOptions = {

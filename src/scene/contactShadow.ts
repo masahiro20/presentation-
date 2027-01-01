@@ -44,8 +44,10 @@ let mat: THREE.MeshBasicMaterial | null = null;
 /**
  * 床に接している家具（底が床から 15cm 以内・高さ 30cm 以上・大きすぎない）の足元に影の板を置く。
  * roomIds を渡すとその部屋の家具だけ（輪切り模型用）。
+ * floorY（部屋 id → 床の高さ）を渡すと、床から浮かせた家具（浮いた靴入れ・テレビボード）の底には置かない。
+ * 以前は底の高さの宙に影の板があり、陰影の計算（GTAO）がそれを床と取り違えて、白い板が浮いて見えていた
  */
-export function contactShadows(occ: Map<string, Footprint[]>, roomIds?: Set<string>): THREE.Group {
+export function contactShadows(occ: Map<string, Footprint[]>, roomIds?: Set<string>, floorY?: Map<string, number>): THREE.Group {
   const g = new THREE.Group();
   g.name = 'contactShadows';
   if (!geo) {
@@ -60,6 +62,8 @@ export function contactShadows(occ: Map<string, Footprint[]>, roomIds?: Set<stri
     if (roomIds && !roomIds.has(roomId)) continue;
     for (const fp of fps) {
       if (fp.baseY == null) continue;
+      const floor = floorY?.get(roomId);
+      if (floor != null && fp.baseY - floor > 0.15) continue;
       const h = fp.maxY - fp.baseY;
       const w = fp.maxX - fp.minX;
       const d = fp.maxZ - fp.minZ;

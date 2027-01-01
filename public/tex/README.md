@@ -5,6 +5,7 @@
 
 - poly_wool_herringbone / rough_linen: 家具の布（ソファ・ラグ・寝具・カーテン。写真品質と Blender 連携で使用）
 - oak_veneer_01: 家具・造作・階段の踏板・戸の木（オークの突板。木目は部材の長さの向きに貼る。戸・板張りの壁は縦）
+- laminate_floor_02: 木の床（板 8 枚の写真から 1 枚ずつ切り出して、板幅・長さの実寸で並べる。スイッチ heroMats）
 
 ## 縮めた形式（*.ktx2・chip.webp。スイッチ lightPhotos）
 

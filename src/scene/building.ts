@@ -3,6 +3,7 @@
  * 単位: m。平面 (x, y[下向き]) → ワールド (X = x, Z = y)、Y が上。
  */
 import * as THREE from 'three';
+import { focusOn } from '../core/focusSwitches';
 import { besideSteps, stairHoles, stairMouths, withoutHoles } from './stairMouths';
 import { stairOverHole } from './stairOverHole';
 import { postInWall, postSpan } from '../core/posts';
@@ -2700,6 +2701,42 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
   for (const [a, b] of offBasement ?? []) {
     if (b - a < 60 || fl - 0.1 <= 0) continue;
     mb.box([kPlus, kMinus, null, null, extKey, extKey], A.clone().addScaledVector(dir, ((a + b) / 2) * MM).setY(-0.05), dir, (b - a) * MM, fl - 0.1 + 0.05, t, { start: 0, end: 0, bottom: 0, top: SEAM_LAP });
+  }
+
+  // 玄関の土間など、下がった床に面する外壁の室内側: 壁は 1 階の床 −100 で止まるので、土間（−180）との間に 80mm のすき間が開き、
+  // 基礎の天端が白い板のように見えていた。室内側の面だけを床まで下ろす（外側は基礎のまま）。戸の下は土間と同じ床材の立ち上がりにする
+  if (w.exterior && f.level === 1 && !toGround && focusOn('wallFeet')) {
+    for (const sg of [1, -1] as const) {
+      const nrm = new THREE.Vector3(-dir.z, 0, dir.x).multiplyScalar(sg);
+      const offAt = (s: number) => {
+        const p = A.clone().addScaledVector(dir, s).addScaledVector(nrm, t / 2 + 0.08);
+        const r = roomAt(f, p.x / MM, p.z / MM);
+        return r && !isOutdoor(r) && !isBuiltinGarage(r) ? roomFloorOffsetMm(r) : 0;
+      };
+      const isDoor = (s: number) => ops.some((o) => o.sill < 50 && s > o.t0 * MM && s < o.t1 * MM);
+      // 区切り: 50mm ごと（部屋の境を拾う）と、戸の両端（ちょうどの位置）
+      const cuts = [...new Set([...Array.from({ length: Math.ceil(L / 0.05) }, (_, i) => i * 0.05), ...ops.flatMap((o) => [o.t0 * MM, o.t1 * MM]), L])].filter((s) => s >= 0 && s <= L + 1e-9).sort((a, b) => a - b);
+      let from = 0;
+      const at = (i: number): [number, boolean] => [offAt((cuts[i] + cuts[i + 1]) / 2), isDoor((cuts[i] + cuts[i + 1]) / 2)];
+      let cur = at(0);
+      for (let i = 1; i < cuts.length; i++) {
+        const next = i < cuts.length - 1 ? at(i) : null;
+        if (next && next[0] === cur[0] && next[1] === cur[1]) continue;
+        const to = cuts[i];
+        const y0 = fl + cur[0] * MM - 0.01;
+        if (cur[0] < -100 && y0 < bottom - 0.005) {
+          const q = (s: number, y: number) => A.clone().addScaledVector(dir, s).addScaledVector(nrm, t / 2).setY(y);
+          const [c0, c1] = [q(from, y0), q(to, y0)];
+          const [d0, d1] = [q(from, bottom), q(to, bottom)];
+          const key = sg === 1 ? kPlus : kMinus;
+          if (cur[1]) mb.box('int.entranceFloor', A.clone().addScaledVector(dir, (from + to) / 2).addScaledVector(nrm, t / 4).setY(y0), dir, to - from, fl - y0 - 0.002, t / 2);
+          else if (sg === 1) mb.quad(key, c0, c1, d1, d0, dir, V(0, 1, 0));
+          else mb.quad(key, c1, c0, d0, d1, dir, V(0, 1, 0));
+        }
+        from = to;
+        if (next) cur = next;
+      }
+    }
   }
 
   let cursor = 0;

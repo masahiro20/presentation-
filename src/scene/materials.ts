@@ -3,6 +3,7 @@
  */
 import { GROUND_MIX_KEYS, applyGroundMix, applyThinLineFade } from './groundMix';
 import * as THREE from 'three';
+import { focusOn } from '../core/focusSwitches';
 import { facadeZoneSpec, ZONE_KEY } from './facadeZones3d';
 import { finishOfKey, PAINT_KEY, paintSpec } from '../coordinate/wallPaint';
 
@@ -342,12 +343,14 @@ export class MaterialRegistry {
     set('int.woodTrim', M(i.furniture.wood));
     // 踏板の木: 木の床ならその木。タイル・石の床の内装は、家具の木（食卓・造作と同じ木）に合わせる
     // （以前は決め打ちのオーク色で、暗い色の内装に明るい橙色の階段が立っていた。事例01のご提案は、暗い木の踏板）
-    set('int.stairs', M(stairWoodSpec(i)));
+    // 12 点の素材（heroMats）が入のときは、踏板・木の見切りも同じ突板の質感で（木の床の質感は、踏板には付けない）
+    const veneer = (sp: MatSpec): MatSpec => (focusOn('heroMats') && sp.pattern === 'wood' ? { ...sp, hero: 'oakVeneer' } : sp);
+    set('int.stairs', M(veneer(stairWoodSpec(i))));
     // 踏板の色（こだわりの参考資料で階段ごとに選べる。指定が無ければ int.stairs = 床に合わせた木）
-    set('int.stairs@oak', M({ pattern: 'wood', color: '#c2a071', color2: '#ad8c5f', roughness: 0.5 }));
-    set('int.stairs@walnut', M({ pattern: 'wood', color: '#5e4634', color2: '#4e3a2b', roughness: 0.5 }));
-    set('int.stairs@white', M({ pattern: 'wood', color: '#e9e4da', color2: '#dfd9cd', roughness: 0.55 }));
-    set('int.stairs@black', M({ pattern: 'wood', color: '#2e2b29', color2: '#252321', roughness: 0.55 }));
+    set('int.stairs@oak', M(veneer({ pattern: 'wood', color: '#c2a071', color2: '#ad8c5f', roughness: 0.5 })));
+    set('int.stairs@walnut', M(veneer({ pattern: 'wood', color: '#5e4634', color2: '#4e3a2b', roughness: 0.5 })));
+    set('int.stairs@white', M(veneer({ pattern: 'wood', color: '#e9e4da', color2: '#dfd9cd', roughness: 0.55 })));
+    set('int.stairs@black', M(veneer({ pattern: 'wood', color: '#2e2b29', color2: '#252321', roughness: 0.55 })));
     set('int.stairs@mortar', M({ pattern: 'plaster', color: '#9d9b95', color2: '#95938d', roughness: 0.62, normalStrength: 0.16 }));
     // 木の塊（昇り口の木の箱・ひな壇の台）の側面: 踏板と同じ素材。キーだけ分けて、木目を部材ごとに回さず横に通す（meshBuilder の GRAIN_KEY）
     for (const k of ['', '@oak', '@walnut', '@white', '@black', '@mortar']) set(`int.stairsMass${k}`, this.map.get(`int.stairs${k}`)!.clone());
@@ -356,6 +359,16 @@ export class MaterialRegistry {
     // 家具
     const F = i.furniture;
     set('f.wood', M(F.wood));
+    if (focusOn('heroMats')) {
+      // 木口: 長手に木目を通した部材の、両端の断面（meshBuilder の endKey）
+      const end = (sp: MatSpec): MatSpec => ({ pattern: 'wood', color: sp.color, roughness: 0.7, hero: 'oakEnd' });
+      if (F.wood.pattern === 'wood') {
+        set('f.wood:end', M(end(F.wood)));
+        set('f.wood@light:end', M(end({ ...F.wood, color: '#d6c2a0' })));
+        set('f.wood@dark:end', M(end({ ...F.wood, color: '#5b4432' })));
+      }
+      for (const [k, c] of [['', stairWoodSpec(i).color], ['@oak', '#c2a071'], ['@walnut', '#5e4634'], ['@white', '#e9e4da'], ['@black', '#2e2b29']]) set(`int.stairs${k}:end`, M(end({ pattern: 'wood', color: c })));
+    }
     set('f.fabric', M(F.fabric));
     set('f.fabric2', M(F.fabric2));
     // 家具ごとの素材の切替（3D で選んだ物の「素材」）: 木の色味 2 段階（標準はテイストの色）と張地の色。

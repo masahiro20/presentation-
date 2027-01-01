@@ -153,7 +153,7 @@ export class MeshBuilder {
   keyMap: Record<string, string> | null = null;
 
   private bucket(key: string): Bucket {
-    const k = this.keyMap?.[key] ?? key;
+    const k = this.keyMap?.[key] ?? (key.endsWith(':end') && this.keyMap?.[key.slice(0, -4)] ? `${this.keyMap[key.slice(0, -4)]}:end` : key);
     let b = this.buckets.get(k);
     if (!b) {
       b = { pos: [], nor: [], uv: [] };
@@ -243,6 +243,11 @@ export class MeshBuilder {
    */
   box(keys: string | (string | null)[], base: V3, dir: V3, len: number, height: number, depth: number, lap?: { start: number; end: number; bottom: number; top: number; trim?: { side: 1 | -1; start: number; end: number } }) {
     const k = typeof keys === 'string' ? [keys, keys, keys, keys, keys, keys] : [...keys];
+    if (typeof keys === 'string' && END_GRAIN.test(keys) && focusOn('heroMats')) {
+      // 木口: いちばん長い向きに木目を通すので、その両端の面は断面（年輪）の素材にする
+      const at = len >= height && len >= depth ? 4 : height >= depth ? 2 : 0;
+      k[at] = k[at + 1] = `${keys}:end`;
+    }
     const u = dir.clone().setY(0).normalize();
     const up = new THREE.Vector3(0, 1, 0);
     const n = new THREE.Vector3().crossVectors(u, up).normalize(); // 右手側
@@ -858,6 +863,8 @@ function roundedShape(len: number, height: number, depth: number, segments: numb
   return s;
 }
 
+/** 無垢の板として作る木の部材（両端に木口を見せる）。戸・収納の扉は突板なので入れない */
+const END_GRAIN = /^(f\.wood|int\.stairs(?!Mass))(@(light|dark|oak|walnut|white|black))?$/;
 const GRAIN_KEY = /^(f\.wood|f\.cabinet|f\.counter|int\.woodTrim|int\.stairs(?!Mass))/;
 
 function autoAxes(n: V3): [V3, V3] {

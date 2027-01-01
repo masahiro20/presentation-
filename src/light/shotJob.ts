@@ -54,17 +54,33 @@ const v4 = (v: THREE.Vector3): V3 => [r4(v.x), r4(v.y), r4(v.z)];
 export const horizontalFov = (fovY: number, aspect: number) => (2 * Math.atan(Math.tan((fovY * Math.PI) / 360) * aspect) * 180) / Math.PI;
 export const verticalFov = (fovX: number, aspect: number) => (2 * Math.atan(Math.tan((fovX * Math.PI) / 360) / aspect) * 180) / Math.PI;
 
+/** 屋外の灯り（ポーチ・足元・植栽）。歩く画面の夜景で点いているものと同じ位置・向き。強さは、室内のダウンライト（5.4）と同じ物差しに直した見立て */
+function outdoorLamps(v: Viewer): LightConditions['lamps'] {
+  const out: LightConditions['lamps'] = [];
+  const K = 0.28;
+  v.scene.getObjectByName('exterior-lights')?.traverse((o) => {
+    const l = o as THREE.SpotLight;
+    if (!l.isLight || l.intensity <= 0) return;
+    const base = { pos: v4(l.getWorldPosition(new THREE.Vector3())), candela: r4(l.intensity * K), color: l.color.toArray().map(r4) as V3 };
+    if (l.isSpotLight) out.push({ ...base, kind: 'spot', to: v4(l.target.getWorldPosition(new THREE.Vector3())), angle: r4(THREE.MathUtils.radToDeg(l.angle)) });
+    else if ((o as THREE.PointLight).isPointLight) out.push({ ...base, kind: 'bulb' });
+  });
+  return out;
+}
+
 /** 空だけを、画面と同じ階調で描く（太陽の高さに合った空の絵。街並み・建物は出さない） */
 function skyPlate(v: Viewer, width: number, height: number): string {
   const { renderer, scene, camera } = v;
   const layers = camera.layers.mask;
-  const dome = scene.getObjectByName('skydome');
+  // 歩く画面が写真の空（photoSky）で描いているときは、その空。無いときだけ計算の空（粗いので、星が大きな玉になる）
+  const photo = ['photoSky', 'photoHaze'].map((n) => scene.getObjectByName(n)).filter((o) => o?.visible);
+  const domes = photo.length ? photo : [scene.getObjectByName('skydome')];
   const size = renderer.getSize(new THREE.Vector2());
   const pr = renderer.getPixelRatio();
   const exposure = renderer.toneMappingExposure;
   const aspect = camera.aspect;
   try {
-    dome?.layers.enable(5);
+    for (const d of domes) d?.layers.enable(5);
     camera.layers.set(5);
     renderer.toneMappingExposure = v.light.on ? v.look.bakedExposure : 1;
     camera.aspect = width / height;
@@ -74,7 +90,7 @@ function skyPlate(v: Viewer, width: number, height: number): string {
     renderer.render(scene, camera);
     return renderer.domElement.toDataURL('image/jpeg', 0.95).split(',')[1];
   } finally {
-    dome?.layers.disable(5);
+    for (const d of domes) d?.layers.disable(5);
     camera.layers.mask = layers;
     renderer.toneMappingExposure = exposure;
     camera.aspect = aspect;
@@ -96,6 +112,11 @@ export async function exportShotJob(v: Viewer, quality: ShotQuality, aspect = 16
   const conditions = lightConditions(v, parts, v.sunDir.clone());
   const interior = v.cameraIndoors();
   const night = v.design.timeOfDay === 'night';
+  if (!interior) {
+    conditions.lamps.push(...outdoorLamps(v));
+    // 夜の外観は、日が沈んだ直後の空の明るさを残す（真っ暗にすると、外壁の形が読めない。建築写真の夜景と同じ時間帯）
+    if (night) conditions.sky.e = 0.16;
+  }
   const materials: ShotJob['materials'] = {};
   for (const [key, m] of Object.entries(mats)) {
     const reg = key.startsWith('m.') ? null : (v.registry.get(key) as THREE.MeshStandardMaterial);

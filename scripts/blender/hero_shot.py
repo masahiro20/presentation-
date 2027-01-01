@@ -260,7 +260,7 @@ if job['interior']:
     rd.resolution_x, rd.resolution_y = max(16, W // 12), max(16, H // 12); cy.samples = 24; cy.adaptive_threshold = 0.5
     im, f = render_multi('probe'); q = composite(im, ('in', 'Combined'), rd.resolution_x, rd.resolution_y); bpy.data.images.remove(im); os.remove(f)
     q = (q[..., :3] @ np.array([0.2126, 0.7152, 0.0722], np.float32))[q[..., 3] > 0.9]
-    if q.size: LIFT = float(np.clip(0.5 / max(1e-5, np.median(q)), 1, 1000))
+    if q.size: LIFT = float(np.clip(0.5 / max(1e-5, np.median(q)), 1, 1e5))
     rd.resolution_x, rd.resolution_y, cy.samples, cy.use_denoising = keep; cy.adaptive_threshold = 0.02 if SAMPLES > 200 else 0.06
     for l in scene.objects:
         if l.type == 'LIGHT': l.data.energy *= LIFT

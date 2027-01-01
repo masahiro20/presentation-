@@ -17405,7 +17405,12 @@ var init_focusSwitches = __esmMin((() => {
 		"joinery",
 		"heroMats",
 		"wallFeet",
-		"cleanShade"
+		"entryLevel",
+		"doorStops",
+		"cleanShade",
+		"bakedLight",
+		"heroShot",
+		"sunView"
 	];
 	DEFAULT_ON = /* @__PURE__ */ new Set();
 	store = globalThis;
@@ -83858,7 +83863,7 @@ function buildBuilding(model, opts) {
 				rects: [...exactV.rects, ...holeRects],
 				polys: exactV.polys,
 				faceRects: exactV.rects
-			}, f.level === 1 ? shutterGaps(f) : []);
+			}, f.level === 1 ? [...shutterGaps(f), ...entryGaps(f)] : []);
 			if (lower) emitFlat(mb, "ext.soffit", poly, [
 				...voids,
 				...holeRects,
@@ -83972,6 +83977,13 @@ function buildBuilding(model, opts) {
 			a,
 			b
 		}));
+		for (const g of entryGaps(f1)) {
+			gaps.push(g);
+			const top = (f1.elevation + g.drop) * MM$2;
+			const mid = g.a.clone().lerp(g.b, .5);
+			mb.box("ext.foundation", mid.clone().setY(-.06), g.dir, g.a.distanceTo(g.b), top - .005 + .06, g.t - .024);
+			mb.box("ext.frame", mid.clone().setY(top - .005), g.dir, g.a.distanceTo(g.b), .02, g.t - .024);
+		}
 		/** 線分 A→B（m）を、シャッターの口に重なる部分を除いた区間に分ける */
 		const splitByGaps = (A, B) => {
 			const L = A.distanceTo(B);
@@ -85322,6 +85334,51 @@ function buildCanopies(mb, model, f, fl) {
 function isGarageServiceDoor(f, w, o) {
 	return o.kind === "door" && !!o.service && w.exterior && f.level === 1 && besideGarage(f, w, o);
 }
+/**
+* 玄関ドアを土間の高さに下げる量（mm、0 以下。スイッチ entryLevel）。ドアの下端・壁の穴・基礎の切り欠きの 3 か所で同じ値を使う
+* （前は、ドアだけが下がり、壁の穴と基礎は床の高さのままで、ドアの上にすき間、下に基礎の立ち上がりが見えていた）。
+* 壁の outsideSign は逆のことがあるので、外形の内外で確かめてから、室内側の部屋の床の下がりを見る
+*/
+function entryDropMm(f, w, o) {
+	if (f.level !== 1 || !w.exterior || o.service || o.kind !== "entrance" && o.kind !== "door" || o.sill > 50 || !focusOn("entryLevel")) return 0;
+	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
+	const n = {
+		x: -(w.b.y - w.a.y) / L,
+		y: (w.b.x - w.a.x) / L
+	};
+	const m = {
+		x: w.a.x + (w.b.x - w.a.x) * (o.t0 + o.t1) / 2 / L,
+		y: w.a.y + (w.b.y - w.a.y) * (o.t0 + o.t1) / 2 / L
+	};
+	const at = (sg, d) => ({
+		x: m.x + n.x * sg * (w.thickness / 2 + d),
+		y: m.y + n.y * sg * (w.thickness / 2 + d)
+	});
+	const within = (sg) => f.outline.some((l) => pointInPolygon(at(sg, 350), l));
+	const out = within(1) !== within(-1) ? within(1) ? -1 : 1 : w.outsideSign ?? 1;
+	const q = at(out, 300);
+	const beyond = roomAt(f, q.x, q.y);
+	if (o.kind === "door" && beyond && !(outdoorRoom(beyond) && beyond.type !== "balcony")) return 0;
+	const i = at(-out, 300);
+	return Math.min(0, roomFloorOffsetMm(roomAt(f, i.x, i.y)));
+}
+/** 土間の高さに下げた玄関ドアの口（床の板の縁・基礎の帯を、ここで切る） */
+function entryGaps(f) {
+	return f.openings.flatMap((o) => {
+		const w = f.walls.find((x) => x.id === o.wallId);
+		const drop = w ? entryDropMm(f, w, o) : 0;
+		if (!w || drop >= 0) return [];
+		const A = V$1(w.a.x * MM$2, 0, w.a.y * MM$2);
+		const dir = new THREE.Vector3(w.b.x - w.a.x, 0, w.b.y - w.a.y).normalize();
+		return [{
+			a: A.clone().addScaledVector(dir, o.t0 * MM$2),
+			b: A.clone().addScaledVector(dir, o.t1 * MM$2),
+			dir,
+			t: w.thickness * MM$2,
+			drop
+		}];
+	});
+}
 /** 前面が開いた車庫（シャッターの無いビルトインガレージ）の間口か。切り替え: globalThis.__NO_OPEN_GARAGE_GATE */
 function isOpenGarageFront(f, w, o) {
 	if (globalThis.__NO_OPEN_GARAGE_GATE) return false;
@@ -85798,9 +85855,10 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 				const [c0, c1] = [q(from, y0), q(to, y0)];
 				const [d0, d1] = [q(from, bottom), q(to, bottom)];
 				const key = sg === 1 ? kPlus : kMinus;
-				if (cur[1]) mb.box("int.entranceFloor", A.clone().addScaledVector(dir, (from + to) / 2).addScaledVector(nrm, t / 4).setY(y0), dir, to - from, fl - y0 - .002, t / 2);
-				else if (sg === 1) mb.quad(key, c0, c1, d1, d0, dir, V$1(0, 1, 0));
-				else mb.quad(key, c1, c0, d0, d1, dir, V$1(0, 1, 0));
+				const low = cur[1] && ops.some((o) => (from + to) / 2 > o.t0 * .001 && (from + to) / 2 < o.t1 * .001 && entryDropMm(f, w, o) <= cur[0]);
+				if (cur[1] && !low) mb.box("int.entranceFloor", A.clone().addScaledVector(dir, (from + to) / 2).addScaledVector(nrm, t / 4).setY(y0), dir, to - from, fl - y0 - .002, t / 2);
+				else if (!cur[1] && sg === 1) mb.quad(key, c0, c1, d1, d0, dir, V$1(0, 1, 0));
+				else if (!cur[1]) mb.quad(key, c1, c0, d0, d1, dir, V$1(0, 1, 0));
 			}
 			from = to;
 			if (next) cur = next;
@@ -85827,7 +85885,7 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 		const jk = jambKeyFor(o, w.exterior, jambKey);
 		if (oldSeams) seg(cursor, s0, bottom, wallTop, i === 0 ? firstCap : jambKeyFor(ops[i - 1], w.exterior, jambKey), jk);
 		else seg(cursor, s0, bottom, wallTop, i === 0 ? firstCap : null, null);
-		const base = o.kind === "shutter" && f.level === 1 || isGarageServiceDoor(f, w, o) || isOpenGarageFront(f, w, o) ? GARAGE_FLOOR_Y : fl;
+		const base = o.kind === "shutter" && f.level === 1 || isGarageServiceDoor(f, w, o) || isOpenGarageFront(f, w, o) ? GARAGE_FLOOR_Y : fl + entryDropMm(f, w, o) * MM$2;
 		const sill = base + o.sill * MM$2;
 		let head = Math.min(wallTop, base + (o.sill + o.height) * MM$2);
 		if (o.sill > 0) seg(s0, s1, bottom, sill, null, null, true);
@@ -85838,7 +85896,7 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 		}
 		if (head < wallTop - .005) seg(s0, s1, head, wallTop, null, null, true);
 		if (!oldSeams) {
-			const y0 = o.sill > 0 ? Math.max(bottom, sill) : bottom;
+			const y0 = o.sill > 0 ? Math.max(bottom, sill) : Math.min(bottom, base < fl && base > .04 ? base : bottom);
 			const y1 = head < wallTop - .005 ? head : wallTop;
 			if (s0 - cursor >= .005) jamb(jk, s0, y0, y1, 1);
 			if ((ops[i + 1] ? Math.max(0, ops[i + 1].t0 * .001) : L) - s1 >= .005) jamb(jk, s1, y0, y1, -1);
@@ -85970,6 +86028,8 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines, drawnRoofs = [
 		const offIn = roomFloorOffsetMm(roomAt(f, qi.x / MM$2, qi.z / MM$2));
 		if (isGarageServiceDoor(f, w, o)) base = GARAGE_FLOOR_Y;
 		else if (offIn < 0) base = fl + offIn * MM$2;
+		const drop = entryDropMm(f, w, o);
+		if (drop < 0) base = fl + drop * MM$2;
 	}
 	const sill = base + o.sill * MM$2;
 	const head = base + (o.sill + o.height) * MM$2;
@@ -86407,6 +86467,12 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines, drawnRoofs = [
 			a: hinge.clone().setY(fl),
 			b: hinge.clone().addScaledVector(leafDir, lw).setY(fl)
 		});
+		if (!w.exterior && focusOn("doorStops")) {
+			const c = mid.clone().addScaledVector(nW, side * (t / 2 - doorT / 2 - .008));
+			const k = .012;
+			for (const sg of [-1, 1]) mb.box("int.door", c.clone().addScaledVector(dir, sg * (width - k) / 2).setY(fl), dir, k, H, k);
+			mb.box("int.door", c.clone().setY(head - k), dir, width - k * 2, k, k);
+		}
 		const closedDir = dir.clone().multiplyScalar(towards);
 		const fullOpen = dir.clone().multiplyScalar(towards * Math.cos(1.396)).addScaledVector(nW, side * Math.sin(1.396)).normalize();
 		const dmb = new MeshBuilder();

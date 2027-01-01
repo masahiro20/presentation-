@@ -627,7 +627,12 @@ export class Viewer {
     if (baked) {
       this.renderer.toneMappingExposure = this.exposureBase * this.look.bakedExposure;
       this.setRoomGain(this.light.gain(this.litRoom), force);
-    } else this.gainTo = null;
+    } else {
+      this.gainTo = null;
+      // 外から見るとき: 室内は部屋ごとに持ち上げない（暗い玄関の倍率のまま外へ出ると、窓がどれも真っ白に光る）。
+      // 焼いた光は外の光と同じ物差しなので、そのまま少しだけ足す = 昼は暗い窓、夜は灯りのともる窓
+      if (this.light.on) this.applyRoomGain(this.light.gain('outside'));
+    }
     // 焼いた光には、隅の陰りがもう入っている。画面の陰影の計算を重ねると、隅が二重に暗くなる
     this.gtao.enabled = !baked;
     // 光のにじみ: 屋外の昼は弱く（日なたの白い壁や隣家の箱まで光って見える）。室内と夕景・夜景は、窓・照明がにじむ

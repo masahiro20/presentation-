@@ -5,6 +5,7 @@ import { pngText, pngWithText } from '../src/light/develop';
 import { backPane, skyShare } from '../src/light/lightJob';
 import { horizontalFov, verticalFov } from '../src/light/shotJob';
 import { readLight } from '../src/light/bakedLight';
+import { SceneLight } from '../src/light/sceneLight';
 import { contactShadows } from '../src/scene/contactShadow';
 
 /** 焼いた光（bakedLight）・決めの 1 枚（heroShot）の、形と記録の決まり */
@@ -100,5 +101,25 @@ describe('影の板（cleanShade）', () => {
     const occ = new Map([['a', [fp(0.5), fp(0.9)]]]);
     expect(contactShadows(occ, undefined, new Map([['a', 0.5]])).children).toHaveLength(1);
     expect(contactShadows(occ).children).toHaveLength(2);
+  });
+});
+
+describe('部屋の明るさの倍率', () => {
+  const light = (tod: string) => {
+    const avg: Record<string, THREE.Vector3> = { ldk: new THREE.Vector3(0.03, 0.025, 0.018), ent: new THREE.Vector3(0.0011, 0.0009, 0.0005) };
+    const s = new SceneLight({ state: { meta: { rooms: Object.keys(avg).map((id) => ({ room: { id } })) } }, design: {} } as never);
+    s.pack = { conditions: { tod } } as never;
+    Object.assign(s, { average: (id: string) => avg[id] ?? null });
+    return s;
+  };
+  it('暗い部屋は持ち上げる。外から見るときは、どの部屋から出ても同じで、持ち上げない（窓が白く光らない）', () => {
+    const s = light('day');
+    expect(s.gain('ent').y / s.gain('ldk').y).toBeGreaterThan(15);
+    for (const tod of ['day', 'evening', 'night']) expect(light(tod).gain('outside').y).toBeLessThan(2);
+  });
+  it('夜は昼より暗く、灯りの暖かい色を残す', () => {
+    const [d, n] = [light('day').gain('ldk'), light('night').gain('ldk')];
+    expect(n.y / d.y).toBeLessThan(0.6);
+    expect(n.z / n.x).toBeLessThan(d.z / d.x);
   });
 });

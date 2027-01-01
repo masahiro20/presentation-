@@ -34,7 +34,8 @@ export interface LightConditions {
   sun: { dir: V3; e: number; color: V3 };
   /** 空だけで、開けた水平な面が受ける照度・色 */
   sky: { e: number; color: V3 };
-  lamps: { pos: V3; kind: 'down' | 'bulb'; candela: number; color: V3 }[];
+  /** spot = 向きのある灯り（屋外のポーチ・植栽。to = 照らす先、angle = 半分の開き・度） */
+  lamps: { pos: V3; kind: 'down' | 'bulb' | 'spot'; candela: number; color: V3; to?: V3; angle?: number }[];
   /** 間接照明の光る帯（材料 f.cove）の輝度と色。無ければ null */
   strip: { radiance: number; color: V3 } | null;
   glass: number;

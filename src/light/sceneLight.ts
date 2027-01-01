@@ -18,6 +18,10 @@ export type LightState = 'none' | 'on' | 'stale';
 const EXPOSURE_KEY = 0.68;
 /** 色の寄りを戻す割合（0 = 戻さない、1 = 灰色にそろえる） */
 const WHITE_BALANCE = 0.75;
+/** 夕方・夜は、昼より落とし、灯りの暖かい色も残す（[明るさの倍率, 色を戻す割合]）。昼と同じにそろえると、夜の部屋が昼のように白く写る */
+const MOOD: Partial<Record<string, [number, number]>> = { evening: [0.68, 0.5], night: [0.48, 0.45] };
+/** 室内を外から見るときの倍率（昼は 1.5） */
+const OUTSIDE: Partial<Record<string, number>> = { evening: 0.8, night: 0.6 };
 const ZERO = new THREE.Vector3();
 const lum = (c: THREE.Vector3) => 0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z;
 
@@ -148,15 +152,18 @@ export class SceneLight {
    *  - 明るさ: 焼いた光の平均から決めた値に、手直し（design.roomExposure）を掛ける。暗い部屋ほど上げるが、廊下や納戸を居間と同じ明るさにはしない
    *  - 色: 木の床や低い太陽の照り返しで黄色く寄った分を、写真のホワイトバランスと同じに途中まで戻す
    */
-  gain(roomId: string | null): THREE.Vector3 {
+  gain(roomId: string | null | 'outside'): THREE.Vector3 {
+    // 外から見るとき: 部屋ごとに持ち上げない。焼いた光は外の光と同じ物差しなので、昼は暗い窓、夜は灯りのともる窓に見える
+    if (roomId === 'outside') return new THREE.Vector3().setScalar(OUTSIDE[this.pack!.conditions.tod] ?? 1.5);
     const rooms = this.v.state?.meta.rooms ?? [];
     const best = Math.max(...rooms.map((r) => lum(this.average(r.room.id) ?? ZERO)), 1e-4);
     const a = (roomId && this.average(roomId)) || null;
     const l = Math.max(a ? lum(a) : best, best * 0.01);
-    const g = (EXPOSURE_KEY / l) * (l / best) ** 0.05 * 2 ** (this.v.design.roomExposure?.[`${roomId}:${this.pack!.conditions.tod}`] ?? 0);
+    const [dim, wb] = MOOD[this.pack!.conditions.tod] ?? [1, WHITE_BALANCE];
+    const g = ((EXPOSURE_KEY * dim) / l) * (l / best) ** 0.05 * 2 ** (this.v.design.roomExposure?.[`${roomId}:${this.pack!.conditions.tod}`] ?? 0);
     const out = new THREE.Vector3(g, g, g);
     if (a) {
-      const k = (c: number) => (lum(a) / Math.max(1e-6, c)) ** WHITE_BALANCE;
+      const k = (c: number) => (lum(a) / Math.max(1e-6, c)) ** wb;
       out.set(g * k(a.x), g * k(a.y), g * k(a.z));
       out.multiplyScalar((g * lum(a)) / lum(out.clone().multiply(a)));
     }

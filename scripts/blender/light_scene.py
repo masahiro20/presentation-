@@ -18,6 +18,12 @@ def add_lamps(scene, cond):
     lamps = []
     for i, l in enumerate(cond['lamps']):
         down = l['kind'] == 'down'
+        if l['kind'] == 'spot':
+            ld = bpy.data.lights.new(f'L{i}', 'SPOT'); ld.energy = l['candela'] * 4 * math.pi; ld.color = l['color']
+            ld.spot_size = math.radians(l['angle'] * 2); ld.spot_blend = 0.6; ld.shadow_soft_size = 0.04
+            lo = bpy.data.objects.new(f'L{i}', ld); a, b = to_b(l['pos']), to_b(l['to']); lo.location = a
+            lo.rotation_euler = (Vector(b) - Vector(a)).to_track_quat('-Z', 'Y').to_euler()
+            scene.collection.objects.link(lo); lamps.append(lo); continue
         ld = bpy.data.lights.new(f'L{i}', 'AREA' if down else 'POINT')
         # ダウンライトは、住宅用の拡散タイプ（真下の光度 candela、斜めにもゆるく広がる）。壁の上の方まで光が届く
         ld.energy = l['candela'] * (math.pi if down else 4 * math.pi)

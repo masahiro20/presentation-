@@ -63,11 +63,13 @@ const lum = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.072
 
 /**
  * おすすめの露出。室内は、歩く画面と同じ考え方（部屋の光の平均をそろえ、色の寄りを途中まで戻す）。日だまりに引っぱられないよう、明るい 3 割は外す。
- * 昼の外観は固定。夕景・夜の外観は、絵の平均に合わせる
+ * 昼と夜の外観は固定。夕景の外観は、絵の平均に合わせる
  */
 export function autoGain(f: ShotFile): [number, number, number] {
   const day = f.record.light.timeOfDay === 'day' || f.record.light.timeOfDay === 'morning';
   if (!f.interior && day) return [1.35 / 1.9, 1.35 / 1.9, 1.35 / 1.9];
+  // 夜の外観: 平均にそろえると、暗い外壁を昼のように持ち上げて窓が白く飛ぶ。窓の灯りが電球色に写る明るさで固定する
+  if (!f.interior && f.record.light.timeOfDay === 'night') return [0.95, 0.95, 0.95];
   const px = (n: string) => f.layers.get(n)?.image.data as unknown as Uint16Array | undefined;
   const half = THREE.DataUtils.fromHalfFloat;
   const alb = px('albedo')!;
@@ -85,7 +87,8 @@ export function autoGain(f: ShotFile): [number, number, number] {
   const use = list.slice(0, Math.max(1, Math.floor(list.length * 0.7)));
   const mean = Math.exp(use.reduce((s, a) => s + Math.log(a[0]), 0) / use.length);
   const avg = [1, 2, 3].map((k) => use.reduce((s, a) => s + a[k] / a[0], 0) / use.length);
-  const key = (f.interior ? 0.52 : 0.3) / mean;
+  // 夕方・夜の室内は、昼より落とす（歩く画面の MOOD と同じ考え方）
+  const key = (f.interior ? (day ? 0.52 : f.record.light.timeOfDay === 'night' ? 0.36 : 0.42) : 0.21) / mean;
   const wb = avg.map((c) => (1 / Math.max(1e-3, c)) ** (day ? 0.75 : 0.35));
   const back = lum(avg[0], avg[1], avg[2]) / lum(avg[0] * wb[0], avg[1] * wb[1], avg[2] * wb[2]);
   return wb.map((w) => w * back * key) as [number, number, number];

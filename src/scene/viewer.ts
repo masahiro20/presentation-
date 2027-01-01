@@ -1518,13 +1518,14 @@ export class Viewer {
   }
 
   /**
-   * 選んだ物の足元の枠（CAD の選択表示）: world の多角形（m。凸な四角・円を想定）。橙の線と薄い塗りを、物の手前でも見えるように描く。null で消す
+   * 選んだ物の足元の枠（CAD の選択表示）: world の多角形（m。凸な四角・円を想定）。橙の線と薄い塗りを、物の手前でも見えるように描く。null で消す。
+   * edge = 線だけ（造作の正面に出すとき。塗ると、素材の色が分からない）
    */
-  setSelection(points: THREE.Vector3[] | null) {
+  setSelection(points: THREE.Vector3[] | null, edge = false) {
     clearGroup(this.selGroup);
     if (points && points.length >= 3) {
-      const pts = points.map((p) => p.clone().setY(p.y + 0.02));
-      const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: 0xff7a1a, depthTest: false, transparent: true, opacity: 0.95 }));
+      const pts = points.map((p) => p.clone().setY(p.y + (edge ? 0 : 0.02)));
+      const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: edge ? 0x1f6fb2 : 0xff7a1a, depthTest: false, transparent: true, opacity: 0.95 }));
       line.renderOrder = 999;
       const pos: number[] = [];
       for (let i = 1; i + 1 < pts.length; i++) pos.push(pts[0].x, pts[0].y, pts[0].z, pts[i].x, pts[i].y, pts[i].z, pts[i + 1].x, pts[i + 1].y, pts[i + 1].z);
@@ -1537,7 +1538,11 @@ export class Viewer {
         o.castShadow = false;
         o.receiveShadow = false;
       }
-      this.selGroup.add(fill, line);
+      if (edge) {
+        g.dispose();
+        fill.material.dispose();
+        this.selGroup.add(line);
+      } else this.selGroup.add(fill, line);
     }
     this.dirty = true;
   }

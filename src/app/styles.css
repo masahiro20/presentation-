@@ -1144,6 +1144,44 @@ body.cinema .main { grid-template-columns: 1fr; }
 .furn-tool .chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .furn-tool .btn-row { display: flex; gap: 4px; flex-wrap: wrap; }
 
+/* 寸法の札（z-index 29）が、数字の欄の上に重ならないように */
+.furn-tool:has(.jn) { z-index: 30; }
+/* 造作の欄（家具の道具の中）。角は丸めない。数字の欄は 2 列 */
+.jn { display: flex; flex-direction: column; gap: 8px; color: #16324a; }
+.jn .btn, .jn input, .jn select { border-radius: 0; }
+.jn input, .jn select { width: 100%; min-width: 0; height: 36px; padding: 0 8px; border: 1px solid #b9cbda; background: #fff; color: #16324a; font: inherit; font-size: 15px; font-variant-numeric: tabular-nums; }
+.jn input:focus, .jn select:focus { outline: 2px solid #1f6fb2; outline-offset: -1px; }
+.jn-from { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
+.jn-ok { color: #1b6a8a; }
+.jn-clash { list-style: none; margin: 0; padding: 8px; border-left: 4px solid #b3261e; background: #fff; color: #8c1d18; font-weight: 700; font-size: 13px; line-height: 1.5; }
+.jn-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: end; }
+.jn-num { display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.3; }
+.jn-num > span { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+.jn-guess { flex: none; padding: 0 4px; border: 1px solid #5d7d96; color: #3d5d76; font-size: 11px; line-height: 16px; background: #eef5fa; }
+.jn-label { font-size: 13px; font-weight: 700; margin-top: 4px; }
+.jn-rows, .jn-list { display: flex; flex-direction: column; gap: 4px; }
+.jn-row { display: grid; grid-template-columns: 88px minmax(0, 1fr) auto; gap: 4px; }
+.jn-fine > summary { cursor: pointer; padding: 8px 0; font-weight: 700; font-size: 13px; }
+.jn-save { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; gap: 4px; border-top: 1px solid var(--line); padding-top: 8px; }
+.jn-kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; }
+.jn-kinds button, .jn-types button { min-height: 44px; border: 1px solid #b9cbda; border-radius: 0; background: #fff; color: #16324a; font: inherit; font-size: 14px; cursor: pointer; text-align: left; padding: 4px 8px; }
+.jn-kinds button:hover, .jn-types button:hover { border-color: #1f6fb2; }
+.jn-kinds button:active, .jn-types button:active { transform: translateY(1px); }
+.jn-kinds button.on, .jn-types button.on { background: #1f6fb2; border-color: #1f6fb2; color: #fff; }
+.jn-types { display: flex; flex-direction: column; gap: 4px; }
+.jn-types > div { display: grid; grid-template-columns: minmax(0, 1fr) 44px; }
+.jn-types button b { display: block; font-size: 14px; }
+.jn-types button span { font-size: 12px; font-variant-numeric: tabular-nums; }
+.jn-types .del { text-align: center; border-left: 0; font-size: 18px; }
+.jn-io { display: flex; flex-wrap: wrap; gap: 4px; }
+/* スマホ: 壁を見ながら寸法を直すので、欄を 3D の下に敷く（外壁の色と同じ形） */
+@media (max-width: 700px) {
+  .stage:has(.furn-tool.joinery:not([hidden])) { overflow: visible; clip-path: inset(0 0 -400px 0); z-index: 5; }
+  .furn-tool.joinery { top: 100%; bottom: auto; left: 0; width: 100%; max-width: none; height: 82%; max-height: none; padding: 8px 16px 40px; border-radius: 0; background: #fbfaf8; }
+  .jn input, .jn select { height: 44px; font-size: 16px; }
+  .jn .btn { min-height: 44px; }
+}
+
 /* Google 実写 3D の帰属表示（Google のロゴ文字と、表示中のタイルの著作権） */
 .earth-attr { position: absolute; left: 14px; bottom: 8px; z-index: 3; font: 500 11px/1.4 Roboto, Arial, sans-serif; color: #fff; text-shadow: 0 0 3px rgba(0, 0, 0, 0.7); pointer-events: none; max-width: 60%; }
 

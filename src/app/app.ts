@@ -1,6 +1,7 @@
 /** アプリ本体（ステップ切り替えと共有ビューア） */
 import { FEATURES } from './features';
 import { confirmBeforeExport } from './exportCheck';
+import { syncJoineryNiches } from '../core/joinery';
 import { h, clear, toast } from './dom';
 import { createWalkHud } from './walkHud';
 import { state, on, emit } from './state';
@@ -363,9 +364,11 @@ export class App {
     this.furnTool = createFurnitureTool(
       v,
       this.viewerHost,
-      () => {
+      (rebuild) => {
         this.edited3d();
-        this.builtVersion = this.modelVersion;
+        // 造作のニッチは壁に穴を開けるので、建物ごと作り直す
+        if (rebuild) this.ensureScene();
+        else this.builtVersion = this.modelVersion;
       },
       () => {
         this.editTool?.setActive(false);
@@ -407,6 +410,7 @@ export class App {
     v.onPickIdle = (hit, ndc) => {
       if (hit.group === 'furniture') return furnTool.pickHere(hit.point) || editTool.pickHere(hit, ndc);
       if (hit.group === 'landscape') return extTool.pickHere(hit.point);
+      if ((hit.group === 'building' || hit.group === 'cut') && furnTool.nicheHere(hit.point)) return furnTool.pickHere(hit.point);
       if (hit.group === 'building' || hit.group === 'cut') return editTool.pickHere(hit, ndc) || furnTool.pickHere(hit.point);
       if (hit.group === 'roof') return editTool.pickHere(hit, ndc);
       if (hit.group === 'ground') return extTool.pickHere(hit.point);
@@ -415,7 +419,7 @@ export class App {
     // 選んだ家具・外構の物は、そのまま掴んでドラッグで動かせる（CAD の直接操作。道具を開いて選んでいる物だけ）
     v.onDragStart = (p, ndc) => furnTool.dragStart(p, ndc) || extTool.dragStart(p, ndc) || editTool.dragStart(p, ndc);
     v.onDragMove = (p, ndc) => {
-      furnTool.dragMove(p);
+      furnTool.dragMove(p, ndc);
       extTool.dragMove(p);
       editTool.dragMove(p, ndc);
     };
@@ -478,6 +482,8 @@ export class App {
     if (!state.model) return;
     const v = this.viewer;
     if (this.builtVersion !== this.modelVersion) {
+      // 方眼の画面で造作を消した・動かしたときも、壁のニッチを合わせる
+      syncJoineryNiches(state.model);
       v.setModel(state.model);
       this.builtVersion = this.modelVersion;
       this.scheduleRepair();

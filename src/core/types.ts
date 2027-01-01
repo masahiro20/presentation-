@@ -378,6 +378,16 @@ export interface Niche {
   text?: string;
 }
 
+/** コンセント・スイッチの位置。x・y = 壁の面 (mm)、h = 床から器具の中心まで (mm)、rot = 壁に沿う向き（家具と同じ） */
+export interface Outlet {
+  id: string;
+  x: number;
+  y: number;
+  rot: number;
+  h: number;
+  kind?: 'outlet' | 'switch';
+}
+
 export interface Floor {
   level: number; // 1 = 1階
   /** 地盤面(GL)からの床高さ (mm) */
@@ -406,6 +416,8 @@ export interface Floor {
   ceilingRecesses?: CeilingRecess[];
   /** 図面に注記と線で描かれたニッチ（parser/nicheMarks.ts） */
   niches?: Niche[];
+  /** コンセント・スイッチ（人が置いたもの。造作とのぶつかりの点検に使う） */
+  outlets?: Outlet[];
   /**
    * 柱（修正画面で置いた柱）。その階の床から上の階の床（最上階は軒）まで立つ。
    * 2 階の張り出し（オーバーハング）の足元の柱は 1 階に置く。通し柱は 1 階に置き、2 階の上まで通る
@@ -934,6 +946,72 @@ export interface FurnitureItem {
   woodTone?: WoodTone;
   /** 張地の色（省略 = テイストの色） */
   fabricColor?: FabricColor;
+  /** 寸法で形が決まる造作（kind が builtin のとき。core/joinery.ts）。あれば variant より優先する */
+  joinery?: JoinerySpec;
+}
+
+/** 寸法で形が決まる造作の種類: カウンター・棚・壁面収納・テレビボード・ニッチ・キッチンの腰壁 */
+export type JoineryKind = 'counter' | 'shelf' | 'storage' | 'tvboard' | 'niche' | 'kitchenWall';
+/** 扉の段ごとの作り */
+export type JoineryFront = 'door' | 'drawer' | 'open';
+/** 造作の仕上げ: 木（テイストの木）・塗装（建具の色）・キッチンの扉の色・天板（石・人工大理石）・鉄 */
+export type JoineryFinish = 'wood' | 'paint' | 'cabinet' | 'stone' | 'metal';
+
+/**
+ * 造作の寸法と納まり。長さはすべて mm（0.5 刻みまで）。計算は core/joinery.ts の joineryParts が 1 か所で行う。
+ * 下端 = base、上端 = base + h。幅 w は壁との見切り（fillL・fillR）まで含めた総幅、奥行 d は扉まで含めた総奥行
+ */
+export interface JoinerySpec {
+  kind: JoineryKind;
+  w: number;
+  d: number;
+  h: number;
+  /** 取付高さ（床から下端まで） */
+  base: number;
+  /** 板厚 */
+  t: number;
+  /** 棚板の枚数（shelfAt があればそちら） */
+  tiers: number;
+  /** 棚板の上端の高さ（下端 base から）。図面に間隔の記入があるとき */
+  shelfAt?: number[];
+  /** 棚板の奥行（省略 = 中いっぱい） */
+  shelfD?: number;
+  /** 縦の割り: 1 つなら等分の数、並べたら左からの幅（合計が足りない・余る分は最後で合わせる） */
+  cols: number | number[];
+  /** 縦の割り 1 つに付く扉の枚数（両開きは 2） */
+  leaf: 1 | 2;
+  /** 扉の段（下から）。h の合計が足りない・余る分は最後の段で合わせる */
+  rows: { h: number; front: JoineryFront }[];
+  /** 台輪・巾木の高さ（0 = 無し）と、面からの引っ込み */
+  skirt: number;
+  skirtIn: number;
+  /** 天井との間の幕板の高さ（0 = 無し） */
+  topFill: number;
+  /** 扉の隙間 */
+  gap: number;
+  /** 壁との見切り（左・右。部屋側から見て） */
+  fillL: number;
+  fillR: number;
+  /** 天板の厚み（0 = 天板なし・本体の板のまま）と、出（前・左右） */
+  topT: number;
+  overF: number;
+  overS: number;
+  /** 支え: 側板（2 枚で床まで）・天板と同じ厚みで床まで（袖）・持ち送り・なし */
+  legs: 'panel' | 'waterfall' | 'bracket' | 'none';
+  /** 背板 */
+  back: boolean;
+  /** 仕上げ（本体・扉・天板） */
+  body: JoineryFinish;
+  face: JoineryFinish;
+  top: JoineryFinish;
+  /** 取っ手 */
+  pull: 'none' | 'bar';
+  /** テレビボードの上に壁掛けするテレビ（型。0・省略 = なし） */
+  tv?: number;
+  /** どこから来たか: 図面・人が置いた・推定 */
+  from: 'plan' | 'person' | 'guess';
+  /** 根拠のある項目（図面に記入があった、または人が入れた）。無い項目は画面で「推定」と出す */
+  known: string[];
 }
 
 /** 木造のモジュール（壁芯を合わせる基準の格子） */

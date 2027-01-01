@@ -5,13 +5,15 @@
 import * as THREE from 'three';
 import { withStepBlocks } from '../core/skipFloor';
 import { openCourtyards } from '../core/courtyard';
-import { excludedFromFloorArea, roomFloorOffsetMm, type BuildingModel, type BuiltinVariant, type Floor, type Room, type FurnitureItem, type FurnitureKind, type Opening, type Wall, type Vec2 } from '../core/types';
+import { excludedFromFloorArea, roomFloorOffsetMm, type BuildingModel, type BuiltinVariant, type Floor, type Room, type FurnitureItem, type FurnitureKind, type Opening, type Wall, type Vec2, type JoinerySpec } from '../core/types';
 import { mergeIntervals, pointInPolygon, subtractIntervals } from '../core/geometry';
 import { isShaftName, isSpecialRoomName } from '../parser/labels';
 import { largestInnerRect, rectsMinus, type Rect } from '../core/rects';
 import { faultsOk, furnitureFaults, isElevatorRoom, itemFaults, FIT_SKIP, type FurnitureFault } from '../core/furnitureFit';
 import { MeshBuilder, NoMesh, topClip, type ClipPlane, type CushionShape, V } from './meshBuilder';
 import { MM, stairVoidsFor } from './building';
+import { drawJoinery, drawOutlet } from './joinery3d';
+import { joineryBounds, joineryParts } from '../core/joinery';
 import { BUILDER_SPECS, effectiveOpening, type BuilderSpec } from '../styles/spec';
 
 export type Side = 'n' | 's' | 'e' | 'w';
@@ -310,6 +312,8 @@ export function furnitureDims(it: FurnitureItem): { w: number; d: number; v0: nu
       }
       return { w: Math.max(1.5, (it.len ?? 3) - 0.3), d: (it.kitchenType ?? 'peninsula') === 'wall' ? 0.7 : (it.d ? Math.max(1.2, Math.min(2.6, it.d)) : 1.52) + 0.45, v0: 0 };
     case 'builtin': {
+      // 寸法で作る造作（ニッチは壁の中へ。足元の外形は、選べるように壁の面の手前まで）
+      if (it.joinery) return it.joinery.kind === 'niche' ? { w: it.joinery.w * MM, d: it.joinery.d * MM + 0.05, v0: -it.joinery.d * MM } : { w: it.joinery.w * MM, d: it.joinery.d * MM, v0: 0 };
       const b = BUILTIN_VARIANTS[it.variant ?? 'wallShelf'];
       return { w: it.w ?? b.w, d: it.d ?? b.d, v0: 0 };
     }
@@ -621,6 +625,11 @@ export function buildFurniture(
       // 図面の植物の記号も、1 室の小物の上限（3 点）まで
       for (const it of planPlants) if (propCount() < PROP_MAX) emitItem({ ...it }, roomEnv);
     }
+    for (const o of f.outlets ?? []) {
+      const r = o.rot / DEG;
+      const room = f.rooms.find((q) => pointInPolygon({ x: o.x - Math.sin(r) * 150, y: o.y + Math.cos(r) * 150 }, q.polygon));
+      drawOutlet(mb, { origin: V(o.x * MM, env.y + roomFloorOffsetMm(room) * MM, o.y * MM), along: V(Math.cos(r), 0, Math.sin(r)), inward: V(-Math.sin(r), 0, Math.cos(r)) }, o.h, o.kind);
+    }
     if (override) {
       for (const it of override.items) {
         const room = (it.roomId && f.rooms.find((r) => r.id === it.roomId)) || f.rooms.find((r) => pointInPolygon({ x: it.x, y: it.y }, r.polygon));
@@ -879,7 +888,7 @@ function restoreTo(env: ItemEnv, s: Snap) {
  * 壁から離れる向きに押し戻して置き直し、それでも突き抜ける小物は置かない
  */
 function emitItem(it: FurnitureItem, env: ItemEnv) {
-  if (!env.walls?.length || !currentOcc) {
+  if (it.joinery || !env.walls?.length || !currentOcc) {
     emitItemRaw(it, env);
     return;
   }
@@ -1060,6 +1069,21 @@ function fitDepthToStairs(it: FurnitureItem, env: ItemEnv, d: number): number {
   return out;
 }
 
+/** 寸法で作る造作: 板を描き、平面図・歩く当たり判定には外形の箱を 1 つ載せる */
+function joineryFurniture(fr: Frame, spec: JoinerySpec) {
+  drawJoinery(fr.mb, fr, spec);
+  const b = joineryBounds(joineryParts(spec));
+  if (spec.kind === 'niche') return;
+  const [w, d] = [(b.u1 - b.u0) * MM, (b.v1 - b.v0) * MM];
+  const c = fr.point(((b.u0 + b.u1) / 2) * MM, ((b.v0 + b.v1) / 2) * MM, 0);
+  const key = spec.body === 'wood' || spec.top === 'wood' ? 'f.wood' : 'f.cabinet';
+  if (currentPlan && b.y0 < 1200) currentPlan.push({ key, shape: 'box', cx: c.x, cz: c.z, w, d, ax: fr.along.x, az: fr.along.z, r: 0, top: b.y1 * MM, roomId: currentRoomId });
+  if (!currentOcc || b.y1 <= 300) return;
+  const ex = (Math.abs(fr.along.x) * w + Math.abs(fr.inward.x) * d) / 2;
+  const ez = (Math.abs(fr.along.z) * w + Math.abs(fr.inward.z) * d) / 2;
+  currentOcc.push({ minX: c.x - ex, maxX: c.x + ex, minZ: c.z - ez, maxZ: c.z + ez, maxY: b.y1 * MM, baseY: fr.origin.y + b.y0 * MM, key });
+}
+
 function emitItemBody(it: FurnitureItem, env: ItemEnv) {
   currentItems?.push(it);
   const r = it.rot / DEG;
@@ -1151,6 +1175,11 @@ function emitItemBody(it: FurnitureItem, env: ItemEnv) {
       openShelf(fr, 0, 0, it.id);
       break;
     case 'builtin':
+      // 寸法で作る造作は、指定の寸法のまま描く（幅を詰める・押し戻すなどの自動の調整を通さない）
+      if (it.joinery) {
+        joineryFurniture(fr, it.joinery);
+        break;
+      }
       builtinFurniture(fr, { ...it, d: fitDepthToStairs(it, env, it.d ?? BUILTIN_VARIANTS[it.variant ?? 'wallShelf'].d) }, env.ceilingY, it.variant === 'counter' && it.seats ? openEnds(it, env) : undefined);
       break;
     case 'lowTable':

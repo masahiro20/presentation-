@@ -28772,7 +28772,8 @@ var init_focusSwitches = __esmMin((() => {
 		"readInWorker",
 		"lightPhotos",
 		"reuseParts",
-		"focusMode"
+		"focusMode",
+		"joinery"
 	];
 	DEFAULT_ON = /* @__PURE__ */ new Set();
 	store = globalThis;
@@ -80493,7 +80494,7 @@ function stairOverHole(plan, s, level, steps) {
 * 図面に間接照明と書いてある凹みだけ、中に光の線を入れる。
 */
 init_geometry();
-var MM$6 = .001;
+var MM$7 = .001;
 var V = (x, y, z) => new THREE.Vector3(x, y, z);
 var mid$1 = (c) => ({
 	x: (c.minX + c.maxX) / 2,
@@ -80508,16 +80509,16 @@ function recessesIn(f, r, voids) {
 var recessAt = (f, x, y) => !!f.ceilingRecesses?.some((c) => x > c.minX - 80 && x < c.maxX + 80 && y > c.minY - 80 && y < c.maxY + 80);
 /** 凹みの上の面（天井の仕上げ）と 4 つの側面。y = 天井の面の高さ (m)、max = 上の床・屋根までに上げられる高さ (m) */
 function buildCeilingRecess(mb, key, c, y, max, all) {
-	const h = Math.max(.03, Math.min(c.depth * MM$6, max));
+	const h = Math.max(.03, Math.min(c.depth * MM$7, max));
 	const [x0, x1, z0, z1] = [
-		c.minX * MM$6,
-		c.maxX * MM$6,
-		c.minY * MM$6,
-		c.maxY * MM$6
+		c.minX * MM$7,
+		c.maxX * MM$7,
+		c.minY * MM$7,
+		c.maxY * MM$7
 	];
 	const top = y + h;
 	mb.quad(key, V(x0, top, z0), V(x1, top, z0), V(x1, top, z1), V(x0, top, z1), V(1, 0, 0), V(0, 0, 1));
-	const open = (x, z) => all.some((q) => q !== c && x / MM$6 > q.minX - 5 && x / MM$6 < q.maxX + 5 && z / MM$6 > q.minY - 5 && z / MM$6 < q.maxY + 5);
+	const open = (x, z) => all.some((q) => q !== c && x / MM$7 > q.minX - 5 && x / MM$7 < q.maxX + 5 && z / MM$7 > q.minY - 5 && z / MM$7 < q.maxY + 5);
 	const T = .01;
 	const face = (ax, az, bx, bz, nx, nz) => {
 		const L = Math.hypot(bx - ax, bz - az);
@@ -80551,12 +80552,12 @@ function buildCeilingRecess(mb, key, c, y, max, all) {
 * ニッチ（壁のくぼみ。Floor.niches）の 3D: 壁に、くぼみの高さの分だけ穴をあけ（壁の側は開口として切る）、奥に壁の残りの厚みを張る。
 * 窓・戸と重なる所、壁の端に掛かる所には作らない。くぼみは壁の厚みの中で止め、裏の部屋へは抜けない。
 */
-var MM$5 = .001;
+var MM$6 = .001;
 /** 奥に残す壁の厚み (mm) */
 var BACK = 25;
 /** くぼみの奥の板。shell = 立てた壁の天端と両面の仕上げ */
 function buildNiche(mb, w, { niche: n, op }, fl, shell) {
-	const height = Math.min(op.height * MM$5, shell.top - fl - op.sill * MM$5);
+	const height = Math.min(op.height * MM$6, shell.top - fl - op.sill * MM$6);
 	if (height < .05) return;
 	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
 	const u = {
@@ -80567,7 +80568,7 @@ function buildNiche(mb, w, { niche: n, op }, fl, shell) {
 	const thick = Math.max(BACK, w.thickness - n.depth);
 	const off = sg * (w.thickness / 2 - thick / 2);
 	const c = (op.t0 + op.t1) / 2;
-	const at = new THREE.Vector3((w.a.x + u.x * c - u.y * off) * MM$5, fl + op.sill * MM$5, (w.a.y + u.y * c + u.x * off) * MM$5);
+	const at = new THREE.Vector3((w.a.x + u.x * c - u.y * off) * MM$6, fl + op.sill * MM$6, (w.a.y + u.y * c + u.x * off) * MM$6);
 	mb.box([
 		shell.kPlus,
 		shell.kMinus,
@@ -80575,7 +80576,7 @@ function buildNiche(mb, w, { niche: n, op }, fl, shell) {
 		null,
 		null,
 		null
-	], at, new THREE.Vector3(u.x, 0, u.y), (op.t1 - op.t0) * MM$5, height, thick * MM$5, {
+	], at, new THREE.Vector3(u.x, 0, u.y), (op.t1 - op.t0) * MM$6, height, thick * MM$6, {
 		start: .0015,
 		end: .0015,
 		bottom: .0015,
@@ -80594,13 +80595,13 @@ function buildNiche(mb, w, { niche: n, op }, fl, shell) {
 *    （途中の姿は実物の折れ方と少し違うが、閉じた姿と畳んだ姿は正しい）
 * 同じ開口の板は同じ id を持ち、いっしょに開け閉めする。
 */
-var MM$4 = .001;
+var MM$5 = .001;
 /** 両開き・親子・折れ戸の部品を作る。片開き（板 1 枚）は呼ばない */
 function leafDoorParts(sp) {
-	const widthMm = sp.width / MM$4;
+	const widthMm = sp.width / MM$5;
 	const panels = leafPanels(sp.o, sp.swingDeg, widthMm);
 	const fold = leafOf(sp.o) === "fold";
-	const at = (q) => sp.start.clone().addScaledVector(sp.dir, q.t * MM$4).addScaledVector(sp.out, q.n * MM$4);
+	const at = (q) => sp.start.clone().addScaledVector(sp.dir, q.t * MM$5).addScaledVector(sp.out, q.n * MM$5);
 	const fits = !sp.inside || panels.every((p) => sp.inside(at(p.o0)) && sp.inside(at(p.o1)));
 	const parts = [];
 	const leaves = [];
@@ -80664,26 +80665,26 @@ function leafDoorParts(sp) {
 * 途中の高さの床（core/midLevels.ts）の 3D: 床の板・縁の手すり・まわりの側面（形は core/midGeometry.ts）。
 * 階段そのものは building.ts の buildStairs が、途中の床の高さから・高さまで立てる。
 */
-var MM$3 = .001;
+var MM$4 = .001;
 function buildMidFloors(mb, model, f, host) {
 	const up = model.floors[model.floors.indexOf(f) + 1];
 	if (!up) return;
-	const y0 = f.elevation * MM$3;
-	const y1 = up.elevation * MM$3;
-	const V = (p, h) => new THREE.Vector3(p.x * MM$3, h, p.y * MM$3);
+	const y0 = f.elevation * MM$4;
+	const y1 = up.elevation * MM$4;
+	const V = (p, h) => new THREE.Vector3(p.x * MM$4, h, p.y * MM$4);
 	for (const m of midLevelsOf(f)) {
-		const y = y0 + midOffset(m, up.elevation - f.elevation) * MM$3;
+		const y = y0 + midOffset(m, up.elevation - f.elevation) * MM$4;
 		const bb = midBox(m.polygon);
 		mb.aabb("int.ceiling", V({
 			x: bb.minX,
 			y: bb.minY
-		}, y - 180 * MM$3), V({
+		}, y - 180 * MM$4), V({
 			x: bb.maxX,
 			y: bb.maxY
 		}, y - .004));
 		mb.polygon(host.floorKey, m.polygon.map((p) => V(p, y)), new THREE.Vector3(0, 1, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, 1));
 		for (const g of midGuards(model, f, m)) host.guard(g.map((p) => V(p, y)), y);
-		for (const s of midSides(model, f, m)) sideWall(mb, V(s.a, y0 + s.low * MM$3), V(s.b, y0 + (s.lowB ?? s.low) * MM$3), y1 - .001, s.thickness * MM$3);
+		for (const s of midSides(model, f, m)) sideWall(mb, V(s.a, y0 + s.low * MM$4), V(s.b, y0 + (s.lowB ?? s.low) * MM$4), y1 - .001, s.thickness * MM$4);
 	}
 }
 /** 上端が水平で、下端が a から b へ斜めの壁（a・b は下端の芯。水平なら直方体） */
@@ -80767,7 +80768,7 @@ function sideWall(mb, a, b, top, t) {
 * 部屋の床の仕上げ・家具・天井は、今までの部屋の仕組み（building.ts・furniture.ts）が作る。
 */
 init_geometry();
-var MM$2 = .001;
+var MM$3 = .001;
 /** 壁をスキップフロアの角で切り、区間ごとの足元・頭と、開口を上げ下げする量を出す。関わりの無い壁はそのまま返す */
 function splitAtSkip(model, decks, f, w, ops, ceilingMm) {
 	const none = /* @__PURE__ */ new Map();
@@ -80910,23 +80911,23 @@ function splitAtSkip(model, decks, f, w, ops, ceilingMm) {
 }
 /** 段・手すり（床の仕上げと台は building.ts が部屋の床として張る） */
 function buildSkipExtras(mb, model, decks, f, guard) {
-	const y0 = f.elevation * MM$2;
+	const y0 = f.elevation * MM$3;
 	for (const d of decks) {
 		if (d.lo.level !== f.level) continue;
 		const steps = skipSteps(model, decks, d);
 		for (const s of steps) {
 			for (const t of s.treads) {
-				const lo = new THREE.Vector3(t.rect.minX * MM$2, y0 + s.from * MM$2, t.rect.minY * MM$2);
-				const hi = new THREE.Vector3(t.rect.maxX * MM$2, y0 + t.top * MM$2, t.rect.maxY * MM$2);
+				const lo = new THREE.Vector3(t.rect.minX * MM$3, y0 + s.from * MM$3, t.rect.minY * MM$3);
+				const hi = new THREE.Vector3(t.rect.maxX * MM$3, y0 + t.top * MM$3, t.rect.maxY * MM$3);
 				mb.aabb("int.wall", lo.clone(), hi.clone().setY(hi.y - .03));
 				mb.aabb("f.wood", lo.clone().setY(hi.y - .03), hi);
 			}
 			if (s.to - s.from > 1e3 && s.treads.length > 1) {
 				const across = new THREE.Vector3(-s.dir.y, 0, s.dir.x);
-				const mid = (q) => new THREE.Vector3((q.rect.minX + q.rect.maxX) / 2 * MM$2, y0 + q.top * MM$2, (q.rect.minY + q.rect.maxY) / 2 * MM$2);
+				const mid = (q) => new THREE.Vector3((q.rect.minX + q.rect.maxX) / 2 * MM$3, y0 + q.top * MM$3, (q.rect.minY + q.rect.maxY) / 2 * MM$3);
 				const [p, q] = [mid(s.treads[0]), mid(s.treads[s.treads.length - 1])];
 				for (const sg of [1, -1]) {
-					const o = across.clone().multiplyScalar(sg * (s.width / 2 - 40) * MM$2);
+					const o = across.clone().multiplyScalar(sg * (s.width / 2 - 40) * MM$3);
 					const [a, b] = [p.clone().add(o), q.clone().add(o)];
 					for (const c of [a, b]) mb.box("f.metal", c, across, .02, .85, .02);
 					const h = new THREE.Vector3(0, .85, 0);
@@ -80937,8 +80938,8 @@ function buildSkipExtras(mb, model, decks, f, guard) {
 			}
 		}
 		for (const g of skipGuards(model, decks, d, steps)) {
-			const y = y0 + g.y * MM$2;
-			guard(d.m.guard === "half" ? "half" : "steel", [new THREE.Vector3(g.a.x * MM$2, y, g.a.y * MM$2), new THREE.Vector3(g.b.x * MM$2, y, g.b.y * MM$2)], y);
+			const y = y0 + g.y * MM$3;
+			guard(d.m.guard === "half" ? "half" : "steel", [new THREE.Vector3(g.a.x * MM$3, y, g.a.y * MM$3), new THREE.Vector3(g.b.x * MM$3, y, g.b.y * MM$3)], y);
 		}
 	}
 }
@@ -82814,7 +82815,7 @@ function stepExits(solids, model) {
 * 単位: m。平面 (x, y[下向き]) → ワールド (X = x, Z = y)、Y が上。
 */
 init_geometry();
-var MM$1 = .001;
+var MM$2 = .001;
 /** 庇の下の面（軒天）の材料の鍵。内装の木と同じ色の板（materials.ts） */
 var CANOPY_SOFFIT_KEY = "ext.canopy:soffit";
 /** ポーチの天井の材料の鍵。内装の木と同じ色の板（materials.ts） */
@@ -82885,7 +82886,7 @@ function drawnRoofsOf(model, f) {
 function upperOutlinesOf(model, f) {
 	return model.floors.filter((x) => x.level > f.level).flatMap((x) => x.outline.filter((l) => l.length >= 3 && !isHoleLoop(l, x.outline)));
 }
-180 * MM$1;
+180 * MM$2;
 /**
 * 床の段差の縁（上がり框・小上がりの框・ダウンリビングの段）: この部屋の縁のうち、床の高さが違う部屋と接する辺に、
 * 低い側へ 120 の木の蹴込み（高さ = 段差）と、高い側の床を 30mm 持ち出す天端（框）を付ける。壁の中に隠れる所はそのまま埋め、戸・開口の所で段として見える。
@@ -82918,18 +82919,18 @@ function buildStepEdges(mb, f, room, fl) {
 		if (Math.abs(diff) < 20) continue;
 		if (there !== 0 && here < there) continue;
 		const lowSide = diff > 0 ? -inSide : inSide;
-		const yLow = fl + Math.min(here, there) * MM$1;
-		const hgt = Math.abs(diff) * MM$1;
+		const yLow = fl + Math.min(here, there) * MM$2;
+		const hgt = Math.abs(diff) * MM$2;
 		const dir = V$1(ux, 0, uy);
 		for (const [t0, t1] of openRuns(f, a, ux, uy, L)) {
 			const len = t1 - t0;
 			if (len < 150) continue;
 			const mx = a.x + ux * (t0 + t1) / 2;
 			const my = a.y + uy * (t0 + t1) / 2;
-			const c = V$1((mx + nx * lowSide * 60) * MM$1, yLow, (my + ny * lowSide * 60) * MM$1);
-			mb.box("f.wood", c, dir, len * MM$1, hgt, .12);
-			const top = V$1((mx + nx * lowSide * 75) * MM$1, yLow + hgt - .03, (my + ny * lowSide * 75) * MM$1);
-			mb.box("f.wood", top, dir, len * MM$1, .03, .15);
+			const c = V$1((mx + nx * lowSide * 60) * MM$2, yLow, (my + ny * lowSide * 60) * MM$2);
+			mb.box("f.wood", c, dir, len * MM$2, hgt, .12);
+			const top = V$1((mx + nx * lowSide * 75) * MM$2, yLow + hgt - .03, (my + ny * lowSide * 75) * MM$2);
+			mb.box("f.wood", top, dir, len * MM$2, .03, .15);
 		}
 	}
 }
@@ -82983,12 +82984,12 @@ function shutterGaps(f) {
 	for (const o of f.openings) {
 		const w = f.walls.find((x) => x.id === o.wallId);
 		if (!w || o.kind !== "shutter" && !isOpenGarageFront(f, w, o)) continue;
-		const A = V$1(w.a.x * MM$1, 0, w.a.y * MM$1);
-		const B = V$1(w.b.x * MM$1, 0, w.b.y * MM$1);
+		const A = V$1(w.a.x * MM$2, 0, w.a.y * MM$2);
+		const B = V$1(w.b.x * MM$2, 0, w.b.y * MM$2);
 		const dir = new THREE.Vector3().subVectors(B, A).normalize();
 		out.push({
-			a: A.clone().addScaledVector(dir, o.t0 * MM$1),
-			b: A.clone().addScaledVector(dir, o.t1 * MM$1),
+			a: A.clone().addScaledVector(dir, o.t0 * MM$2),
+			b: A.clone().addScaledVector(dir, o.t1 * MM$2),
 			dir
 		});
 	}
@@ -83460,26 +83461,26 @@ function buildBuilding(model, opts) {
 	for (const f of model.floors) {
 		if (cutF && f.level > cutF.level) continue;
 		const isTop = model.floors.indexOf(f) === model.floors.length - 1;
-		const fl = f.elevation * MM$1;
-		const top = wallTopOf(model, f, opts) * MM$1 - (isBasementLevel(f.level) ? .1 : 0);
+		const fl = f.elevation * MM$2;
+		const top = wallTopOf(model, f, opts) * MM$2 - (isBasementLevel(f.level) ? .1 : 0);
 		meta.wallTop.push(top);
 		meta.outlines.push({
 			level: f.level,
 			y: fl,
-			polys: f.outline.map((l) => l.map((p) => new THREE.Vector2(p.x * MM$1, p.y * MM$1)))
+			polys: f.outline.map((l) => l.map((p) => new THREE.Vector2(p.x * MM$2, p.y * MM$2)))
 		});
 		for (const r of f.rooms) {
-			const poly = r.polygon.map((p) => new THREE.Vector2(p.x * MM$1, p.y * MM$1));
+			const poly = r.polygon.map((p) => new THREE.Vector2(p.x * MM$2, p.y * MM$2));
 			meta.rooms.push({
 				room: r,
 				floor: f,
 				poly,
-				center: V$1(r.labelPos.x * MM$1, fl, r.labelPos.y * MM$1),
+				center: V$1(r.labelPos.x * MM$2, fl, r.labelPos.y * MM$2),
 				floorY: fl
 			});
 			if (deckOfRoom(decks, r, f)) {
 				const ri = meta.rooms[meta.rooms.length - 1];
-				ri.floorY = fl + r.floorOffset * MM$1;
+				ri.floorY = fl + r.floorOffset * MM$2;
 				ri.center.y = ri.floorY;
 			}
 		}
@@ -83525,7 +83526,7 @@ function buildBuilding(model, opts) {
 			for (const o of ops) buildOpening(mb, shift?.has(o) ? {
 				...f,
 				ceilingHeight: f.ceilingHeight - shift.get(o)
-			} : f, w, o, fl + (shift?.get(o) ?? 0) * MM$1, meta, spec, upperOutlinesOf(model, f), drawnRoofsOf(model, f));
+			} : f, w, o, fl + (shift?.get(o) ?? 0) * MM$2, meta, spec, upperOutlinesOf(model, f), drawnRoofsOf(model, f));
 			if (w.topMm == null && !isRail(voidGuardOfWall(f, w, spec))) buildVoidWallDrop(mb, model, f, w, fl);
 			if (!isBasementLevel(f.level)) buildOverhangSkirt(mb, model, f, w, fl, accentHere ? "ext.accent" : "ext.wall");
 		}
@@ -83560,7 +83561,7 @@ function buildBuilding(model, opts) {
 			const shellTop = slantCornersOff() ? top : Math.min(top, shellNear(w, j.p)?.top ?? top, shellNear(j.v, j.p)?.top ?? top);
 			const wallTop = lowTop ?? (w.exterior ? shellTop : fl + f.ceilingHeight * .001);
 			const key = w.exterior ? ext.accent && (ext.accentRule === "upper" && f.level >= 2 || ext.accentRule === "lower" && f.level === 1) ? "ext.accent" : "ext.wall" : "int.wall";
-			mb.cylinder(key, V$1(j.p.x * MM$1, bottom, j.p.y * MM$1), j.t * MM$1 / 2 - .002, wallTop - bottom, 24, false);
+			mb.cylinder(key, V$1(j.p.x * MM$2, bottom, j.p.y * MM$2), j.t * MM$2 / 2 - .002, wallTop - bottom, 24, false);
 		}
 		const voids = stairVoidsFor(model, f);
 		const exactV = exactVoidsFor(model, f);
@@ -83580,9 +83581,9 @@ function buildBuilding(model, opts) {
 			const offMm = roomFloorOffsetMm(r);
 			const deck = deckOfRoom(decks, r, f);
 			if (deck) {
-				const y = fl + offMm * MM$1;
+				const y = fl + offMm * MM$2;
 				const slab = deck.m.in === "up" || deck.m.under === "open";
-				const low = slab ? y - 180 * MM$1 : fl - .24;
+				const low = slab ? y - 180 * MM$2 : fl - .24;
 				emitFlat(mb, key, r.polygon, voids, y, true, exactV);
 				emitSlab(mb, "int.slab", r.polygon, voids, low, y - .005, "int.wall", void 0, exactV);
 				if (slab) emitFlat(mb, "int.ceiling", r.polygon, voids, low - .002, false, exactV);
@@ -83593,7 +83594,7 @@ function buildBuilding(model, opts) {
 				continue;
 			}
 			if (offMm !== 0) {
-				const y = fl + offMm * MM$1;
+				const y = fl + offMm * MM$2;
 				emitFlat(mb, key, r.polygon, voids, y, true, exactV);
 				emitSlab(mb, "int.slab", r.polygon, voids, fl - .24, y - .005, offMm > 0 ? "int.wall" : "ext.wall", void 0, exactV);
 				buildStepEdges(mb, f, r, fl);
@@ -83614,7 +83615,7 @@ function buildBuilding(model, opts) {
 		const lowerRects = lower ? polygonToRects(lower.outline.filter((l) => !isHoleLoop(l, lower.outline))) : [];
 		for (const poly of f.outline) {
 			if (holes.includes(poly)) continue;
-			const fasciaY0 = lower ? Math.min(fl - .24, lower.elevation * MM$1 + lower.ceilingHeight * MM$1) : fl - .24;
+			const fasciaY0 = lower ? Math.min(fl - .24, lower.elevation * MM$2 + lower.ceilingHeight * MM$2) : fl - .24;
 			emitSlab(mb, "int.slab", poly, [...voids, ...holeRects], fl - .24, fl - .005, "ext.wall", lower ? {
 				rects: decks.length ? [...voids, ...skipRects(decks, f)] : voids,
 				y0: fasciaY0,
@@ -83654,7 +83655,7 @@ function buildBuilding(model, opts) {
 				continue;
 			}
 			if (r.type === "void") {
-				if (f.level >= 2) emitFlat(mb, "int.ceiling", r.polygon, ceilVoids, fl + f.ceilingHeight * MM$1, false, ceilExact);
+				if (f.level >= 2) emitFlat(mb, "int.ceiling", r.polygon, ceilVoids, fl + f.ceilingHeight * MM$2, false, ceilExact);
 				continue;
 			}
 			if (r.type === "balcony" || r.type === "porch") {
@@ -83678,33 +83679,33 @@ function buildBuilding(model, opts) {
 			if (upper && ceilMm > f.height - 100 && !globalThis.__NO_CEILING_CAP) {
 				const over = polygonToRects(upper.rooms.filter((q) => q.type !== "void").map((q) => q.polygon));
 				const bb = bboxOf$3(r.polygon);
-				emitFlat(mb, ceilKey, r.polygon, [...ceilVoids, ...rectsMinus([bb], over)], fl + f.ceilingHeight * MM$1, false);
-				emitFlat(mb, ceilKey, r.polygon, over, fl + Math.min(ceilMm, f.height + upper.ceilingHeight) * MM$1, false);
+				emitFlat(mb, ceilKey, r.polygon, [...ceilVoids, ...rectsMinus([bb], over)], fl + f.ceilingHeight * MM$2, false);
+				emitFlat(mb, ceilKey, r.polygon, over, fl + Math.min(ceilMm, f.height + upper.ceilingHeight) * MM$2, false);
 				continue;
 			}
-			const flatY = fl + (upper ? ceilMm : Math.min(ceilMm, Math.max(f.height - 20, f.ceilingHeight))) * MM$1;
+			const flatY = fl + (upper ? ceilMm : Math.min(ceilMm, Math.max(f.height - 20, f.ceilingHeight))) * MM$2;
 			const dents = recessesIn(f, r, ceilVoids);
 			emitFlat(mb, ceilKey, r.polygon, [...ceilVoids, ...dents], flatY, false, ceilExact && dents.length ? {
 				...ceilExact,
 				rects: [...ceilExact.rects, ...dents]
 			} : ceilExact);
-			for (const c of dents) buildCeilingRecess(mb, ceilKey, c, flatY, fl + (f.height - 60) * MM$1 - flatY, f.ceilingRecesses);
+			for (const c of dents) buildCeilingRecess(mb, ceilKey, c, flatY, fl + (f.height - 60) * MM$2 - flatY, f.ceilingRecesses);
 		}
 		buildCeilingDetails(mb, f, fl, spec, ceilVoids, meta.downlights);
 		for (const planned of upper ? stairPlanOf(model).stairs.filter((p) => p.level === f.level) : []) {
 			const s = planned.stair;
 			const sp = planned.span;
-			const build = (at) => buildStairs(mb, s, sp ? fl + sp.from * MM$1 : fl, sp ? fl + sp.to * MM$1 : upper.elevation * MM$1, sp?.from ? upper : at, opts.stairBuild, {
+			const build = (at) => buildStairs(mb, s, sp ? fl + sp.from * MM$2 : fl, sp ? fl + sp.to * MM$2 : upper.elevation * MM$2, sp?.from ? upper : at, opts.stairBuild, {
 				glow: spec.indirectLighting,
 				stringer: opts.stairStringer,
 				overHole: !sp?.from && stairOverHole(stairPlanOf(model), s, f.level, planned.steps)
 			});
 			if (s.tilt) {
-				mb.turned(s.tilt * Math.PI / 180, (s.minX + s.maxX) / 2 * MM$1, (s.minY + s.maxY) / 2 * MM$1, () => build(untilted(f, s)));
+				mb.turned(s.tilt * Math.PI / 180, (s.minX + s.maxX) / 2 * MM$2, (s.minY + s.maxY) / 2 * MM$2, () => build(untilted(f, s)));
 				continue;
 			}
 			build(f);
-			buildStairSoffits(mb, planned, f, fl, upper.elevation * MM$1);
+			buildStairSoffits(mb, planned, f, fl, upper.elevation * MM$2);
 			const holeBelow = stairPlanOf(model).stairs.some((p) => p.level === f.level - 1 && Math.min(p.stair.maxX, s.maxX) - Math.max(p.stair.minX, s.minX) > 100 && Math.min(p.stair.maxY, s.maxY) - Math.max(p.stair.minY, s.minY) > 100);
 			if (s.kind === "uOpen" && s.midRun != null && !holeBelow) {
 				const c = {
@@ -83712,7 +83713,7 @@ function buildBuilding(model, opts) {
 					y: (s.minY + s.maxY) / 2
 				};
 				const host = f.rooms.filter((r) => r.type !== "stairs" && !isDomaRoom(r) && pointInPolygon(c, r.polygon))[0] ?? f.rooms.find((r) => MAIN_CEILING_ROOMS.has(r.type));
-				mb.aabb(host ? floorKeyFor(host) : "int.floor", V$1(s.minX * MM$1 + .03, fl - .02, s.minY * MM$1 + .03), V$1(s.maxX * MM$1 - .03, fl - .003, s.maxY * MM$1 - .03));
+				mb.aabb(host ? floorKeyFor(host) : "int.floor", V$1(s.minX * MM$2 + .03, fl - .02, s.minY * MM$2 + .03), V$1(s.maxX * MM$2 - .03, fl - .003, s.maxY * MM$2 - .03));
 			}
 		}
 		if (decks.length) buildSkipExtras(mb, model, decks, f, (kind, pts, y) => {
@@ -83768,23 +83769,23 @@ function buildBuilding(model, opts) {
 			const runs = splitByGaps(A, B);
 			if (!under) return runs;
 			const mm = (p) => ({
-				x: (p.x + (axis?.x ?? 0)) / MM$1,
-				y: (p.z + (axis?.z ?? 0)) / MM$1
+				x: (p.x + (axis?.x ?? 0)) / MM$2,
+				y: (p.z + (axis?.z ?? 0)) / MM$2
 			});
 			const off = runsOffBasement(mm(A), mm(B), under);
 			const L = A.distanceTo(B);
-			return runs.flatMap(([a, b]) => off.map(([c, d]) => [Math.max(a, c * MM$1), Math.min(b, d * .001 > L - 1e-6 ? L : d * MM$1)]).filter(([c, d]) => d - c > .021));
+			return runs.flatMap(([a, b]) => off.map(([c, d]) => [Math.max(a, c * MM$2), Math.min(b, d * .001 > L - 1e-6 ? L : d * MM$2)]).filter(([c, d]) => d - c > .021));
 		};
 		for (const w of f1.walls) {
 			if (!w.exterior) continue;
-			const A = V$1(w.a.x * MM$1, 0, w.a.y * MM$1);
-			const B = V$1(w.b.x * MM$1, 0, w.b.y * MM$1);
+			const A = V$1(w.a.x * MM$2, 0, w.a.y * MM$2);
+			const B = V$1(w.b.x * MM$2, 0, w.b.y * MM$2);
 			const L = A.distanceTo(B);
 			if (L < .05) continue;
 			const dir = new THREE.Vector3().subVectors(B, A).normalize();
 			const runs = splitBase(A, B);
 			if (isArcChord(w) && runs.length === 1 && runs[0][0] === 0 && runs[0][1] === L) {
-				buildArcChord(mb, w, A, B, w.thickness * MM$1 - .03, -.06, f1.elevation * MM$1 - .1, "ext.foundation", "ext.foundation", "ext.foundation", w.joinedA ? null : "ext.foundation", w.joinedB ? null : "ext.foundation");
+				buildArcChord(mb, w, A, B, w.thickness * MM$2 - .03, -.06, f1.elevation * MM$2 - .1, "ext.foundation", "ext.foundation", "ext.foundation", w.joinedA ? null : "ext.foundation", w.joinedB ? null : "ext.foundation");
 				continue;
 			}
 			for (const [s0, s1] of runs) {
@@ -83792,25 +83793,25 @@ function buildBuilding(model, opts) {
 				const a1 = s1 === L ? L - .015 : s1;
 				if (a1 - a0 < .02) continue;
 				const c = A.clone().addScaledVector(dir, (a0 + a1) / 2).setY(-.06);
-				mb.box("ext.foundation", c, dir, a1 - a0, f1.elevation * MM$1 - .1 + .06, w.thickness * MM$1 - .03);
+				mb.box("ext.foundation", c, dir, a1 - a0, f1.elevation * MM$2 - .1 + .06, w.thickness * MM$2 - .03);
 			}
 		}
 		const extWalls1 = f1.walls.filter((w) => w.exterior);
 		const slants1 = slantCorners(extWalls1);
 		for (const c of slants1) {
 			if (under && overBasement(c.p, under.outline, under.half)) continue;
-			buildMiterCorner(mb, c, 15, 16.5, -.06, f1.elevation * MM$1 - .1, () => "ext.foundation", "ext.foundation");
+			buildMiterCorner(mb, c, 15, 16.5, -.06, f1.elevation * MM$2 - .1, () => "ext.foundation", "ext.foundation");
 		}
 		for (const j of diagonalJoints(f1.walls, true)) {
 			if (under && overBasement(j.p, under.outline, under.half)) continue;
 			if (slantJointClosed(slants1, extWalls1, j.p, j.t / 2 - 2)) continue;
-			mb.cylinder("ext.foundation", V$1(j.p.x * MM$1, -.06, j.p.y * MM$1), (j.t * MM$1 - .03) / 2 - .001, f1.elevation * MM$1 - .1 + .06, 24, false);
+			mb.cylinder("ext.foundation", V$1(j.p.x * MM$2, -.06, j.p.y * MM$2), (j.t * MM$2 - .03) / 2 - .001, f1.elevation * MM$2 - .1 + .06, 24, false);
 		}
-		const extT = Math.max(150, ...f1.walls.filter((w) => w.exterior).map((w) => w.thickness)) * MM$1;
+		const extT = Math.max(150, ...f1.walls.filter((w) => w.exterior).map((w) => w.thickness)) * MM$2;
 		for (const poly of f1.outline) {
 			const off = offsetPolygon(poly.map((p) => ({
-				x: p.x * MM$1,
-				y: p.y * MM$1
+				x: p.x * MM$2,
+				y: p.y * MM$2
 			})), extT / 2 - .012);
 			for (let i = 0; i < off.length; i++) {
 				const a = off[i];
@@ -83833,18 +83834,18 @@ function buildBuilding(model, opts) {
 					const p1 = A.clone().addScaledVector(dir, s1);
 					const pa = p0.clone().setY(-.05);
 					const pb = p1.clone().setY(-.05);
-					const ta = p0.clone().setY(f1.elevation * MM$1 - .1);
-					const tb = p1.clone().setY(f1.elevation * MM$1 - .1);
+					const ta = p0.clone().setY(f1.elevation * MM$2 - .1);
+					const tb = p1.clone().setY(f1.elevation * MM$2 - .1);
 					if (inside) mb.quad("ext.foundation", pa, pb, tb, ta);
 					else mb.quad("ext.foundation", pb, pa, ta, tb);
 				}
 			}
 			const dripH = globalThis.__NO_BASE_BAND ? .03 : .015;
 			const w2 = offsetPolygon(poly.map((p) => ({
-				x: p.x * MM$1,
-				y: p.y * MM$1
+				x: p.x * MM$2,
+				y: p.y * MM$2
 			})), extT / 2 + .01);
-			const y = f1.elevation * MM$1 - .1;
+			const y = f1.elevation * MM$2 - .1;
 			for (let i = 0; i < w2.length; i++) {
 				const a = w2[i];
 				const b = w2[(i + 1) % w2.length];
@@ -83879,17 +83880,17 @@ function buildBuilding(model, opts) {
 			const outside = !outer.some((l) => pointInPolygon(p, l));
 			const key = outside ? "ext.wall" : "int.wall";
 			const plinth = f.level === 1 && outside ? .15 : 0;
-			const yb = f.level === 1 && outside ? plinth : y0 * MM$1;
-			const hgt = y1 * MM$1 - yb;
-			if (plinth) mb.box("ext.foundation", V$1(p.x * MM$1, -.05, p.y * MM$1), V$1(1, 0, 0), p.size * MM$1 + .12, plinth + .05, p.size * MM$1 + .12);
-			const base = V$1(p.x * MM$1, yb, p.y * MM$1);
-			if (p.round) mb.cylinder(key, base, p.size * MM$1 / 2, hgt, 20, true);
-			else mb.box(key, base, V$1(1, 0, 0), p.size * MM$1, hgt, p.size * MM$1);
+			const yb = f.level === 1 && outside ? plinth : y0 * MM$2;
+			const hgt = y1 * MM$2 - yb;
+			if (plinth) mb.box("ext.foundation", V$1(p.x * MM$2, -.05, p.y * MM$2), V$1(1, 0, 0), p.size * MM$2 + .12, plinth + .05, p.size * MM$2 + .12);
+			const base = V$1(p.x * MM$2, yb, p.y * MM$2);
+			if (p.round) mb.cylinder(key, base, p.size * MM$2 / 2, hgt, 20, true);
+			else mb.box(key, base, V$1(1, 0, 0), p.size * MM$2, hgt, p.size * MM$2);
 		}
 	}
 	for (const f of model.floors) for (const w of f.walls) {
-		meta.bbox.expandByPoint(V$1(w.a.x * MM$1, 0, w.a.y * MM$1));
-		meta.bbox.expandByPoint(V$1(w.b.x * MM$1, 0, w.b.y * MM$1));
+		meta.bbox.expandByPoint(V$1(w.a.x * MM$2, 0, w.a.y * MM$2));
+		meta.bbox.expandByPoint(V$1(w.b.x * MM$2, 0, w.b.y * MM$2));
 	}
 	meta.topY = Math.max(...meta.wallTop);
 	meta.bbox.max.y = meta.topY;
@@ -83982,21 +83983,21 @@ function openEdges(f, r, minLen = 1800) {
 /** 後付け／離れのガレージ・物置の陸屋根とシャッター、カーポートの柱と屋根 */
 function buildAnnexRoof(mb, f, r) {
 	const poly = r.polygon.map((p) => ({
-		x: p.x * MM$1,
-		y: p.y * MM$1
+		x: p.x * MM$2,
+		y: p.y * MM$2
 	}));
 	if (isSeparateGarage(r) || r.type === "shed") {
 		const H = r.type === "shed" ? SHED_HEIGHT : 3;
-		const t = Math.max(.1, ...f.walls.map((w) => w.thickness * MM$1)) / 2;
+		const t = Math.max(.1, ...f.walls.map((w) => w.thickness * MM$2)) / 2;
 		const roof = offsetPolygon(poly, t).map((p) => ({
-			x: p.x / MM$1,
-			y: p.y / MM$1
+			x: p.x / MM$2,
+			y: p.y / MM$2
 		}));
 		emitSlab(mb, "ext.soffit", roof, [], H - .12, H + .05, "ext.wall");
 		emitFlat(mb, "ext.roof", roof, [], H + .05, true);
 		for (const e of openEdges(f, r)) {
-			const A = V$1(e.a.x * MM$1, 0, e.a.y * MM$1);
-			const B = V$1(e.b.x * MM$1, 0, e.b.y * MM$1);
+			const A = V$1(e.a.x * MM$2, 0, e.a.y * MM$2);
+			const B = V$1(e.b.x * MM$2, 0, e.b.y * MM$2);
 			const L = A.distanceTo(B);
 			const dir = new THREE.Vector3().subVectors(B, A).normalize();
 			const mid = A.clone().addScaledVector(dir, L / 2);
@@ -84025,8 +84026,8 @@ function buildAnnexRoof(mb, f, r) {
 			}
 		}
 		const roof = offsetPolygon(poly, .15).map((p) => ({
-			x: p.x / MM$1,
-			y: p.y / MM$1
+			x: p.x / MM$2,
+			y: p.y / MM$2
 		}));
 		emitSlab(mb, "ext.canopy", roof, [], H, 2.62, "ext.canopy");
 		emitFlat(mb, "ext.canopy", roof, [], 2.62, true);
@@ -84069,22 +84070,22 @@ function emitFlat(mb, key, polyMm, voidsMm, y, faceUp, exact) {
 	const vA = V$1(0, 0, 1);
 	const pieces = exactPieces(polyMm, exact);
 	if (pieces) {
-		for (const piece of pieces) mb.polygon(key, piece.map((p) => V$1(p.x * MM$1, y, p.y * MM$1)), n, uA, vA);
+		for (const piece of pieces) mb.polygon(key, piece.map((p) => V$1(p.x * MM$2, y, p.y * MM$2)), n, uA, vA);
 		return;
 	}
 	if (isRectilinear(polyMm, 2)) {
 		let rects = polygonToRects([polyMm], 3);
 		rects = rectsMinus(rects, voidsMm);
 		for (const r of rects) {
-			const a = V$1(r.minX * MM$1, y, r.minY * MM$1);
-			const b = V$1(r.maxX * MM$1, y, r.minY * MM$1);
-			const c = V$1(r.maxX * MM$1, y, r.maxY * MM$1);
-			const d = V$1(r.minX * MM$1, y, r.maxY * MM$1);
+			const a = V$1(r.minX * MM$2, y, r.minY * MM$2);
+			const b = V$1(r.maxX * MM$2, y, r.minY * MM$2);
+			const c = V$1(r.maxX * MM$2, y, r.maxY * MM$2);
+			const d = V$1(r.minX * MM$2, y, r.maxY * MM$2);
 			if (faceUp) mb.quad(key, a, d, c, b, uA, vA);
 			else mb.quad(key, a, b, c, d, uA, vA);
 		}
 	} else for (const piece of polygonMinusRects(polyMm, voidsMm)) {
-		const pts = piece.map((p) => V$1(p.x * MM$1, y, p.y * MM$1));
+		const pts = piece.map((p) => V$1(p.x * MM$2, y, p.y * MM$2));
 		mb.polygon(key, pts, n, uA, vA);
 	}
 }
@@ -84209,7 +84210,7 @@ function holeCuts(a, b, corners) {
 function buildVoidWallDrop(mb, model, f, w, fl) {
 	const lower = model.floors[model.floors.indexOf(f) - 1];
 	if (!lower || w.exterior || globalThis.__NO_VOID_WALL_DROP) return;
-	const y0 = (lower.elevation + lower.ceilingHeight) * MM$1;
+	const y0 = (lower.elevation + lower.ceilingHeight) * MM$2;
 	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
 	if (fl - y0 < .02 || L < 100) return;
 	const ux = (w.b.x - w.a.x) / L;
@@ -84254,7 +84255,7 @@ function buildVoidWallDrop(mb, model, f, w, fl) {
 			"int.wall",
 			"int.wall",
 			"int.wall"
-		], V$1((w.a.x + ux * m) * MM$1, y0, (w.a.y + uy * m) * MM$1), V$1(ux, 0, uy), (s1 - s0) * MM$1, fl - y0, w.thickness * MM$1);
+		], V$1((w.a.x + ux * m) * MM$2, y0, (w.a.y + uy * m) * MM$2), V$1(ux, 0, uy), (s1 - s0) * MM$2, fl - y0, w.thickness * MM$2);
 	}
 }
 /**
@@ -84311,7 +84312,7 @@ function emitSlab(mb, key, polyMm, voidsMm, y0, y1, edgeKey = key, fascia, exact
 				const on = k + 1 < cuts.length && inHole(a.x + (b.x - a.x) * tm + ox * 10, a.y + (b.y - a.y) * tm + oy * 10);
 				if (on && from < 0) from = cuts[k];
 				if (on || from < 0) continue;
-				const at = (t, y) => V$1((a.x + (b.x - a.x) * t) * MM$1, y, (a.y + (b.y - a.y) * t) * MM$1);
+				const at = (t, y) => V$1((a.x + (b.x - a.x) * t) * MM$2, y, (a.y + (b.y - a.y) * t) * MM$2);
 				const pa = at(from, fascia.y0);
 				const pb = at(cuts[k], fascia.y0);
 				const ta = at(from, fascia.y1);
@@ -84323,8 +84324,8 @@ function emitSlab(mb, key, polyMm, voidsMm, y0, y1, edgeKey = key, fascia, exact
 		}
 	}
 	const pts = polyMm.map((p) => ({
-		x: p.x * MM$1,
-		y: p.y * MM$1
+		x: p.x * MM$2,
+		y: p.y * MM$2
 	}));
 	const holeInside = (xMm, yMm) => {
 		if (!fascia?.rects.length) return false;
@@ -84408,8 +84409,8 @@ function jointTop(f, w, fl, spec) {
 	if (w.exterior) return void 0;
 	const guard = voidGuardOfWall(f, w, spec);
 	if (guard === "steel" || guard === "iron" || guard === "glass") return null;
-	if (w.topMm != null) return fl + Math.max(300, w.topMm) * MM$1;
-	if (underStairWallTop.has(w)) return fl + underStairWallTop.get(w) * MM$1;
+	if (w.topMm != null) return fl + Math.max(300, w.topMm) * MM$2;
+	if (underStairWallTop.has(w)) return fl + underStairWallTop.get(w) * MM$2;
 	if (guard === "half") return fl + 1.1;
 	if (guard === "halfGlass") return fl + .9;
 }
@@ -84593,8 +84594,8 @@ function beginGuards(f, spec) {
 /** 集めた区間を、端がつながるものどうし 1 本の折れ線にまとめて作る（角・曲がった縁・途中で分かれた壁で、支柱が重ならないように） */
 function flushGuards(mb) {
 	const mm2 = (p) => ({
-		x: p.x / MM$1,
-		y: p.z / MM$1
+		x: p.x / MM$2,
+		y: p.z / MM$2
 	});
 	const segs = noGuardRuns() ? guardSegs ?? [] : cleanGuards((guardSegs ?? []).map((g) => ({
 		a: mm2(g.a),
@@ -84743,8 +84744,8 @@ function buildVoidGuardsOnOpenEdges(mb, f, fl, spec, openings, mids = [], holes 
 				if (!other || other.type === "void" || outdoorRoom(other)) continue;
 				if (mids.some((h) => c.x + nx * 200 > h.minX && c.x + nx * 200 < h.maxX && c.y + ny * 200 > h.minY && c.y + ny * 200 < h.maxY)) continue;
 				if (hasWall && (other.type === "stairs" || openings.some((h) => c.x + nx * 200 > h.minX && c.x + nx * 200 < h.maxX && c.y + ny * 200 > h.minY && c.y + ny * 200 < h.maxY))) continue;
-				const A = V$1(at(s0).x * MM$1, 0, at(s0).y * MM$1);
-				const B = V$1(at(s1).x * MM$1, 0, at(s1).y * MM$1);
+				const A = V$1(at(s0).x * MM$2, 0, at(s0).y * MM$2);
+				const B = V$1(at(s1).x * MM$2, 0, at(s1).y * MM$2);
 				const dir = new THREE.Vector3().subVectors(B, A).normalize();
 				const L = A.distanceTo(B);
 				const midV = A.clone().addScaledVector(dir, L / 2);
@@ -84764,7 +84765,7 @@ function buildVoidGuardsOnOpenEdges(mb, f, fl, spec, openings, mids = [], holes 
 				} else if (kind === "halfGlass") {
 					mb.box(wallKeys, midV.clone().add(inset).setY(fl), dir, L, .9, .12);
 					voidGlassOnTop(mb, A.clone().add(inset), B.clone().add(inset), fl + .9);
-				} else if (kind === "wall") mb.box(wallKeys, midV.clone().add(inset).setY(fl), dir, L, f.ceilingHeight * MM$1, .12);
+				} else if (kind === "wall") mb.box(wallKeys, midV.clone().add(inset).setY(fl), dir, L, f.ceilingHeight * MM$2, .12);
 				else buildVoidGuard(mb, kind, A.clone().add(inset), B.clone().add(inset), fl);
 			}
 		}
@@ -85013,14 +85014,14 @@ function buildCanopies(mb, model, f, fl) {
 		if (c.level !== f.level) continue;
 		const w = f.walls.find((x) => x.id === c.wallId);
 		if (!w) continue;
-		const A = V$1(w.a.x * MM$1, 0, w.a.y * MM$1);
-		const B = V$1(w.b.x * MM$1, 0, w.b.y * MM$1);
+		const A = V$1(w.a.x * MM$2, 0, w.a.y * MM$2);
+		const B = V$1(w.b.x * MM$2, 0, w.b.y * MM$2);
 		const L = A.distanceTo(B);
 		if (L < .05) continue;
 		const dir = B.clone().sub(A).normalize();
 		const nW = V$1(-dir.z, 0, dir.x);
-		const t = w.thickness * MM$1;
-		const [t0, t1] = canopySpan(c, L / MM$1).map((v) => v * MM$1);
+		const t = w.thickness * MM$2;
+		const [t0, t1] = canopySpan(c, L / MM$2).map((v) => v * MM$2);
 		if (t1 - t0 < .2) continue;
 		const mid = A.clone().addScaledVector(dir, (t0 + t1) / 2);
 		let sg = w.outsideSign ?? 0;
@@ -85028,17 +85029,17 @@ function buildCanopies(mb, model, f, fl) {
 			const inside = (s) => {
 				const q = mid.clone().addScaledVector(nW, s * (t / 2 + .35));
 				return f.outline.length ? f.outline.some((l) => pointInPolygon({
-					x: q.x / MM$1,
-					y: q.z / MM$1
-				}, l)) : !!roomAt(f, q.x / MM$1, q.z / MM$1);
+					x: q.x / MM$2,
+					y: q.z / MM$2
+				}, l)) : !!roomAt(f, q.x / MM$2, q.z / MM$2);
 			};
 			sg = inside(1) && !inside(-1) ? -1 : 1;
 		}
 		const out = nW.clone().multiplyScalar(sg);
-		const depth = Math.max(.3, c.depth * MM$1);
-		const thick = (c.thickness ?? 120) * MM$1;
+		const depth = Math.max(.3, c.depth * MM$2);
+		const thick = (c.thickness ?? 120) * MM$2;
 		const slope = (c.pitch ?? .5) / 10;
-		const yWall = fl + c.bottomMm * MM$1;
+		const yWall = fl + c.bottomMm * MM$2;
 		const yTip = yWall - depth * slope;
 		const half = dir.clone().multiplyScalar((t1 - t0) / 2);
 		const back = mid.clone().addScaledVector(out, t / 2 - .02);
@@ -85314,7 +85315,7 @@ function buildOverhangSkirt(mb, model, f, w, fl, key) {
 		const s1 = k === n ? L : Math.min(L, L * k / n + near);
 		from = null;
 		if (s1 - s0 < 100) continue;
-		const c = V$1((w.a.x + ux * (s0 + s1) / 2) * MM$1, fl - .255, (w.a.y + uy * (s0 + s1) / 2) * MM$1);
+		const c = V$1((w.a.x + ux * (s0 + s1) / 2) * MM$2, fl - .255, (w.a.y + uy * (s0 + s1) / 2) * MM$2);
 		mb.box([
 			key,
 			key,
@@ -85322,7 +85323,7 @@ function buildOverhangSkirt(mb, model, f, w, fl, key) {
 			key,
 			key,
 			key
-		], c, V$1(ux, 0, uy), (s1 - s0) * MM$1, .255, w.thickness * MM$1);
+		], c, V$1(ux, 0, uy), (s1 - s0) * MM$2, .255, w.thickness * MM$2);
 	}
 }
 /** 地下の壁・部屋の上（外形から 20mm まで）か。図面座標 mm。outline は地下の階の外形、half は地下の外壁の半分の厚み */
@@ -85397,8 +85398,8 @@ function buildMiterCorner(mb, c, inset, lap, y0, y1, keysOf, topKey) {
 		k.tip,
 		k.f2
 	];
-	const low = pts.map((p) => V$1(p.x * MM$1, y0, p.y * MM$1));
-	const high = pts.map((p) => V$1(p.x * MM$1, y1, p.y * MM$1));
+	const low = pts.map((p) => V$1(p.x * MM$2, y0, p.y * MM$2));
+	const high = pts.map((p) => V$1(p.x * MM$2, y1, p.y * MM$2));
 	const up = V$1(0, 1, 0);
 	const face = (w, s, i, j) => {
 		const u = V$1(w.b.x - w.a.x, 0, w.b.y - w.a.y).normalize();
@@ -85421,12 +85422,12 @@ function buildMiterCorner(mb, c, inset, lap, y0, y1, keysOf, topKey) {
 	]));
 }
 function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
-	const A = V$1(w.a.x * MM$1, 0, w.a.y * MM$1);
-	const B = V$1(w.b.x * MM$1, 0, w.b.y * MM$1);
+	const A = V$1(w.a.x * MM$2, 0, w.a.y * MM$2);
+	const B = V$1(w.b.x * MM$2, 0, w.b.y * MM$2);
 	const L = A.distanceTo(B);
 	if (L < .02) return;
 	const dir = new THREE.Vector3().subVectors(B, A).normalize();
-	const t = w.thickness * MM$1;
+	const t = w.thickness * MM$2;
 	const nPlan = {
 		x: -(w.b.y - w.a.y),
 		y: w.b.x - w.a.x
@@ -85450,7 +85451,7 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 	const facesOutdoor = isOutdoor(rPlus) || isOutdoor(rMinus);
 	const guard = voidGuardOf(f, w, spec, rPlus, rMinus);
 	if (guard === "steel" || guard === "iron" || guard === "glass") {
-		buildVoidGuard(mb, guard, A, B, fl + (skipWalls.get(w)?.floor ?? 0) * MM$1);
+		buildVoidGuard(mb, guard, A, B, fl + (skipWalls.get(w)?.floor ?? 0) * MM$2);
 		return;
 	}
 	const skip = skipWalls.get(w);
@@ -85472,12 +85473,12 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 	const groundOut = groundOutdoorWall(f, w);
 	const toGround = groundOut || w.exterior && f.level === 1 && bothOutdoor;
 	const offBasement = toGround ? groundRuns.get(w) : void 0;
-	const bottom = skip?.bottom != null ? fl + skip.bottom * MM$1 : toGround && !offBasement ? -.05 : w.exterior && f.level === 1 || offBasement ? fl - .1 : garageSide ? .03 : lowest < 0 ? fl + lowest * MM$1 - .01 : fl;
+	const bottom = skip?.bottom != null ? fl + skip.bottom * MM$2 : toGround && !offBasement ? -.05 : w.exterior && f.level === 1 || offBasement ? fl - .1 : garageSide ? .03 : lowest < 0 ? fl + lowest * MM$2 - .01 : fl;
 	const annexTop = bothOutdoor ? Math.max(annexHeight(rPlus) ?? 0, annexHeight(rMinus) ?? 0) : 0;
 	const fence = f.elevation < 1500 && bothOutdoor && annexTop === 0 && w.balconyEdge !== "wall" && distToOutlineMm(f, w) > 900 && !carryingWalls.has(w);
-	const wallTopAuto0 = parapet ? Math.min(top, fl + 1.1) : guard === "half" ? fl + (skip?.floor ?? 0) * MM$1 + 1.1 : guard === "halfGlass" ? fl + (skip?.floor ?? 0) * MM$1 + .9 : annexTop > 0 ? annexTop : fence ? fenceTopM(fl, ops, top) : w.exterior || facesOutdoor || bothOutdoor && carryingWalls.has(w) ? top : fl + wallCeilingMm(f, w) * MM$1;
+	const wallTopAuto0 = parapet ? Math.min(top, fl + 1.1) : guard === "half" ? fl + (skip?.floor ?? 0) * MM$2 + 1.1 : guard === "halfGlass" ? fl + (skip?.floor ?? 0) * MM$2 + .9 : annexTop > 0 ? annexTop : fence ? fenceTopM(fl, ops, top) : w.exterior || facesOutdoor || bothOutdoor && carryingWalls.has(w) ? top : fl + wallCeilingMm(f, w) * MM$2;
 	const wallTopAuto = groundOut && (parapet || fence) ? raiseTopForWindows(wallTopAuto0, fl, ops, top) : wallTopAuto0;
-	const wallTop = skip?.top != null ? fl + skip.top * MM$1 : w.topMm != null ? fl + Math.max(300, w.topMm) * MM$1 : underStairWallTop.has(w) ? Math.min(wallTopAuto, fl + underStairWallTop.get(w) * MM$1) : wallTopAuto;
+	const wallTop = skip?.top != null ? fl + skip.top * MM$2 : w.topMm != null ? fl + Math.max(300, w.topMm) * MM$2 : underStairWallTop.has(w) ? Math.min(wallTopAuto, fl + underStairWallTop.get(w) * MM$2) : wallTopAuto;
 	const topKey = w.exterior || facesOutdoor ? "ext.wallTop" : "int.wall";
 	wallShells.set(w, {
 		bottom,
@@ -85486,7 +85487,7 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 		kMinus,
 		topKey
 	});
-	if (guard === "halfGlass") voidGlassOnTop(mb, A, B, fl + (skip?.floor ?? 0) * MM$1 + .9);
+	if (guard === "halfGlass") voidGlassOnTop(mb, A, B, fl + (skip?.floor ?? 0) * MM$2 + .9);
 	const jambKey = w.exterior ? spec.windows.interiorReveal === "plaster" ? "int.wall" : "int.trim" : spec.doors.frame === "casing" ? "int.trim" : "int.wall";
 	const oldSeams = !!globalThis.__NO_WALL_SEAMS;
 	const innerSide = !w.exterior || oldSeams || globalThis.__NO_INNER_END_TRIM ? 0 : kPlus !== extKey && kMinus === extKey ? 1 : kMinus !== extKey && kPlus === extKey ? -1 : 0;
@@ -85530,7 +85531,7 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 			null,
 			extKey,
 			extKey
-		], A.clone().addScaledVector(dir, (a + b) / 2 * MM$1).setY(-.05), dir, (b - a) * MM$1, fl - .1 + .05, t, {
+		], A.clone().addScaledVector(dir, (a + b) / 2 * MM$2).setY(-.05), dir, (b - a) * MM$2, fl - .1 + .05, t, {
 			start: 0,
 			end: 0,
 			bottom: 0,
@@ -85553,19 +85554,19 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 	});
 	for (let i = 0; i < ops.length; i++) {
 		const o = ops[i];
-		const s0 = Math.max(0, o.t0 * MM$1);
-		const s1 = Math.min(L, o.t1 * MM$1);
+		const s0 = Math.max(0, o.t0 * MM$2);
+		const s1 = Math.min(L, o.t1 * MM$2);
 		const jk = jambKeyFor(o, w.exterior, jambKey);
 		if (oldSeams) seg(cursor, s0, bottom, wallTop, i === 0 ? firstCap : jambKeyFor(ops[i - 1], w.exterior, jambKey), jk);
 		else seg(cursor, s0, bottom, wallTop, i === 0 ? firstCap : null, null);
 		const base = o.kind === "shutter" && f.level === 1 || isGarageServiceDoor(f, w, o) || isOpenGarageFront(f, w, o) ? GARAGE_FLOOR_Y : fl;
-		const sill = base + o.sill * MM$1;
-		let head = Math.min(wallTop, base + (o.sill + o.height) * MM$1);
+		const sill = base + o.sill * MM$2;
+		let head = Math.min(wallTop, base + (o.sill + o.height) * MM$2);
 		if (o.sill > 0) seg(s0, s1, bottom, sill, null, null, true);
 		for (const up of upperOf.get(o) ?? []) {
-			const y = Math.min(wallTop, base + up.sill * MM$1);
+			const y = Math.min(wallTop, base + up.sill * MM$2);
 			if (y > head + .005) seg(s0, s1, head, y, null, null, true);
-			head = Math.min(wallTop, base + (up.sill + up.height) * MM$1);
+			head = Math.min(wallTop, base + (up.sill + up.height) * MM$2);
 		}
 		if (head < wallTop - .005) seg(s0, s1, head, wallTop, null, null, true);
 		if (!oldSeams) {
@@ -85589,8 +85590,8 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 */
 function buildArcChord(mb, w, A, B, t, y0, y1, kPlus, kMinus, topKey, capA, capB) {
 	const arc = w.arc;
-	const C = V$1(arc.cx * MM$1, 0, arc.cy * MM$1);
-	const r = arc.r * MM$1;
+	const C = V$1(arc.cx * MM$2, 0, arc.cy * MM$2);
+	const r = arc.r * MM$2;
 	const rho = (P) => new THREE.Vector3(P.x - C.x, 0, P.z - C.z).normalize();
 	const rA = rho(A);
 	const rB = rho(B);
@@ -85675,20 +85676,20 @@ function buildArcChord(mb, w, A, B, t, y0, y1, kPlus, kMinus, topKey, capA, capB
 	], dir);
 }
 function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines, drawnRoofs = []) {
-	const A = V$1(w.a.x * MM$1, 0, w.a.y * MM$1);
-	const B = V$1(w.b.x * MM$1, 0, w.b.y * MM$1);
+	const A = V$1(w.a.x * MM$2, 0, w.a.y * MM$2);
+	const B = V$1(w.b.x * MM$2, 0, w.b.y * MM$2);
 	const dir = new THREE.Vector3().subVectors(B, A).normalize();
 	const nW = new THREE.Vector3(-dir.z, 0, dir.x);
-	const t = w.thickness * MM$1;
-	const s0 = o.t0 * MM$1;
-	const s1 = o.t1 * MM$1;
+	const t = w.thickness * MM$2;
+	const s0 = o.t0 * MM$2;
+	const s1 = o.t1 * MM$2;
 	const width = s1 - s0;
 	const mid = A.clone().addScaledVector(dir, (s0 + s1) / 2);
 	let outSign = w.exterior ? w.outsideSign ?? 1 : 1;
 	const serviceDoor = o.kind === "door" && !!o.service && w.exterior;
 	if (o.kind === "door" && w.exterior && f.level === 1 && !serviceDoor) {
 		const q = mid.clone().addScaledVector(nW, outSign * (t / 2 + .3));
-		const outsideRoom = roomAt(f, q.x / MM$1, q.z / MM$1);
+		const outsideRoom = roomAt(f, q.x / MM$2, q.z / MM$2);
 		if (!outsideRoom || outdoorRoom(outsideRoom) && outsideRoom.type !== "balcony") o = {
 			...o,
 			kind: "entrance",
@@ -85698,19 +85699,19 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines, drawnRoofs = [
 	let base = o.kind === "shutter" && f.level === 1 ? GARAGE_FLOOR_Y : fl;
 	if (o.kind === "entrance" || serviceDoor) {
 		const qi = mid.clone().addScaledVector(nW, -outSign * (t / 2 + .3));
-		const offIn = roomFloorOffsetMm(roomAt(f, qi.x / MM$1, qi.z / MM$1));
+		const offIn = roomFloorOffsetMm(roomAt(f, qi.x / MM$2, qi.z / MM$2));
 		if (isGarageServiceDoor(f, w, o)) base = GARAGE_FLOOR_Y;
-		else if (offIn < 0) base = fl + offIn * MM$1;
+		else if (offIn < 0) base = fl + offIn * MM$2;
 	}
-	const sill = base + o.sill * MM$1;
-	const head = base + (o.sill + o.height) * MM$1;
+	const sill = base + o.sill * MM$2;
+	const head = base + (o.sill + o.height) * MM$2;
 	const H = head - sill;
 	if (w.exterior && f.outline.length) {
 		const probe = (sg) => {
 			const q = mid.clone().addScaledVector(nW, sg * (t / 2 + .35));
 			return f.outline.some((l) => pointInPolygon({
-				x: q.x / MM$1,
-				y: q.z / MM$1
+				x: q.x / MM$2,
+				y: q.z / MM$2
 			}, l));
 		};
 		const plusIn = probe(1);
@@ -85841,7 +85842,7 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines, drawnRoofs = [
 		});
 		if (!interiorWin) mb.box(frame, mid.clone().addScaledVector(outN, t / 2 + .01).setY(sill - .02), dir, width + .04, .02, .05);
 		if (!interiorWin && o.sill > 0 && spec.windows.sillBoard) mb.box("int.trim", mid.clone().addScaledVector(outN, -t / 2 + .01).setY(sill - .02), dir, width + .06, .02, .06);
-		const inRoom = roomAt(f, (mid.x - outN.x * (t / 2 + .2)) / MM$1, (mid.z - outN.z * (t / 2 + .2)) / MM$1);
+		const inRoom = roomAt(f, (mid.x - outN.x * (t / 2 + .2)) / MM$2, (mid.z - outN.z * (t / 2 + .2)) / MM$2);
 		const curtainable = o.sill * .001 <= 1.2 && o.height * .001 >= .8;
 		if (!interiorWin && spec.curtains !== "none" && curtainable && inRoom && [
 			"ldk",
@@ -85851,7 +85852,7 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines, drawnRoofs = [
 			"kids",
 			"study"
 		].includes(inRoom.type) && width > .7) {
-			const ceil = fl + f.ceilingHeight * MM$1;
+			const ceil = fl + f.ceilingHeight * MM$2;
 			const inner = mid.clone().addScaledVector(outN, -t / 2 - .12);
 			const fitsAt = (u) => {
 				const q = inner.clone().addScaledVector(dir, u);
@@ -85875,10 +85876,10 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines, drawnRoofs = [
 				}
 				return;
 			}
-			const cy = fl + Math.min(2.35, (o.sill + o.height) * MM$1 + .1);
+			const cy = fl + Math.min(2.35, (o.sill + o.height) * MM$2 + .1);
 			for (const side of spec.drapes ? [-1, 1] : []) {
 				const c = inner.clone().addScaledVector(dir, fitsAt(side * (width / 2 + .2)) ? side * (width / 2 + .05) : side * (width / 2 - .15));
-				mb.box("f.curtain", c.setY(fl + (o.sill > 0 ? o.sill * MM$1 - .1 : .01)), dir, .28, cy - (fl + (o.sill > 0 ? o.sill * MM$1 - .1 : .01)), .1);
+				mb.box("f.curtain", c.setY(fl + (o.sill > 0 ? o.sill * MM$2 - .1 : .01)), dir, .28, cy - (fl + (o.sill > 0 ? o.sill * MM$2 - .1 : .01)), .1);
 			}
 			const extL = fitsAt(-(width / 2 + .26)) ? .25 : 0;
 			const extR = fitsAt(width / 2 + .26) ? .25 : 0;
@@ -85921,7 +85922,7 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines, drawnRoofs = [
 		mb.box("ext.frame", plane.clone().addScaledVector(dir, -width / 2 + fw / 2).setY(sill), dir, fw, H, .08);
 		mb.box("ext.frame", plane.clone().addScaledVector(dir, width / 2 - fw / 2).setY(sill), dir, fw, H, .08);
 		const dwAll = width - fw * 2;
-		const subW = serviceDoor ? 0 : leafOf(o) === "oyako" ? subLeafOf(o) * MM$1 * dwAll / width : leafOf(o) === "double" ? dwAll / 2 : 0;
+		const subW = serviceDoor ? 0 : leafOf(o) === "oyako" ? subLeafOf(o) * MM$2 * dwAll / width : leafOf(o) === "double" ? dwAll / 2 : 0;
 		const dw = dwAll - subW;
 		const hingeStart = o.hingeAtStart !== false;
 		const closedDir = dir.clone().multiplyScalar(hingeStart ? 1 : -1);
@@ -85982,7 +85983,7 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines, drawnRoofs = [
 			});
 		}
 		const outPt = mid.clone().addScaledVector(outN, t / 2 + .6);
-		const outRoom = roomAt(f, outPt.x / MM$1, outPt.z / MM$1);
+		const outRoom = roomAt(f, outPt.x / MM$2, outPt.z / MM$2);
 		const drawnPorch = f.level === 1 && stepTopAt(meta.steps, outPt.x, outPt.z) > 0;
 		if (serviceDoor) {
 			if (!outRoom && !drawnPorch && base > .15) {
@@ -86030,8 +86031,8 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines, drawnRoofs = [
 	}
 	const trim = "int.trim";
 	const cw = .03;
-	const doorT = spec.doors.thickness * MM$1;
-	const topGap = spec.doors.topGap * MM$1;
+	const doorT = spec.doors.thickness * MM$2;
+	const topGap = spec.doors.topGap * MM$2;
 	if (spec.doors.frame === "casing" && o.finish !== "blend") {
 		mb.box(trim, mid.clone().setY(head), dir, width + cw * 2, cw, t + .012);
 		mb.box(trim, mid.clone().addScaledVector(dir, -width / 2 - cw / 2).setY(fl), dir, cw, H + cw, t + .012);
@@ -86054,7 +86055,7 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines, drawnRoofs = [
 	};
 	const glassEntry = (() => {
 		if (w.exterior || woodTrim) return false;
-		const side = (sg) => roomAt(f, (mid.x + nW.x * sg * (t / 2 + .3)) / MM$1, (mid.z + nW.z * sg * (t / 2 + .3)) / MM$1);
+		const side = (sg) => roomAt(f, (mid.x + nW.x * sg * (t / 2 + .3)) / MM$2, (mid.z + nW.z * sg * (t / 2 + .3)) / MM$2);
 		return ldkEntryPair(side(1)?.type, side(-1)?.type);
 	})();
 	/** 扉の板: 通常は壁になじむフラット扉、LDK の入口は框（30mm の黒）＋ガラス */
@@ -86084,8 +86085,8 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines, drawnRoofs = [
 			swingDeg: 80,
 			clip: localClip,
 			inside: (q) => f.outline.some((l) => pointInPolygon({
-				x: q.x / MM$1,
-				y: q.z / MM$1
+				x: q.x / MM$2,
+				y: q.z / MM$2
 			}, l)),
 			draw: (m, pn, x0, z0, len, zOut) => {
 				leaf(m, V$1(x0 + len / 2, fl + .008, z0), len - (fold ? .005 : .003), H - .008 - topGap, doorT);
@@ -86122,8 +86123,8 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines, drawnRoofs = [
 			const ld = dir.clone().multiplyScalar(towards * Math.cos(1.396)).addScaledVector(nW, sd * Math.sin(1.396)).normalize();
 			const tip = hg.addScaledVector(ld, lw0);
 			return f.outline.some((l) => pointInPolygon({
-				x: tip.x / MM$1,
-				y: tip.z / MM$1
+				x: tip.x / MM$2,
+				y: tip.z / MM$2
 			}, l));
 		};
 		let ang = 80 * Math.PI / 180;
@@ -86170,8 +86171,8 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines, drawnRoofs = [
 		const avail = (sd) => {
 			let lim = sd > 0 ? Lw - .05 - s1 : s0 - .05;
 			for (const q of others) {
-				const q0 = q.t0 * MM$1;
-				const q1 = q.t1 * MM$1;
+				const q0 = q.t0 * MM$2;
+				const q1 = q.t1 * MM$2;
 				if (sd > 0 && q0 > s1 - .02) lim = Math.min(lim, q0 - .02 - s1);
 				if (sd < 0 && q1 < s0 + .02) lim = Math.min(lim, s0 - (q1 + .02));
 			}
@@ -86290,7 +86291,7 @@ function wallFaceOffsetM(f, p, q, inward) {
 		if (dist >= bd) continue;
 		bd = dist;
 		const s = (cx - mid.x) * inward.x + (cy - mid.y) * inward.y;
-		best = Math.max(.01, (s + w.thickness / 2) * MM$1);
+		best = Math.max(.01, (s + w.thickness / 2) * MM$2);
 	}
 	return best;
 }
@@ -86324,7 +86325,7 @@ function solidWallRuns(f, p, q) {
 		});
 		out.push(...subtractIntervals(run, mergeIntervals(holes)));
 	}
-	return mergeIntervals(out, 20).map(([a, b]) => [a * MM$1, b * MM$1]);
+	return mergeIntervals(out, 20).map(([a, b]) => [a * MM$2, b * MM$2]);
 }
 /**
 * ダウンライトが近くの壁に落とす光（スカラップ）。器具 (x, z)（m）から 0.3〜1.15 m の、天井まで立つ壁の面に、
@@ -86335,15 +86336,15 @@ function lampScallops(mb, f, r, x, z, ceil, fl, key = "f.coveGlowScallop") {
 	for (const w of f.walls) {
 		if (w.arc) continue;
 		if (w.topMm != null && w.topMm < roomCeilingMm(f, r) - 100) continue;
-		const ax = w.a.x * MM$1;
-		const az = w.a.y * MM$1;
-		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) * MM$1;
+		const ax = w.a.x * MM$2;
+		const az = w.a.y * MM$2;
+		const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) * MM$2;
 		if (L < .6) continue;
-		const ux = (w.b.x - w.a.x) * MM$1 / L;
-		const uz = (w.b.y - w.a.y) * MM$1 / L;
+		const ux = (w.b.x - w.a.x) * MM$2 / L;
+		const uz = (w.b.y - w.a.y) * MM$2 / L;
 		const t = (x - ax) * ux + (z - az) * uz;
 		const s = -(x - ax) * uz + (z - az) * ux;
-		const a = Math.abs(s) - w.thickness * MM$1 / 2;
+		const a = Math.abs(s) - w.thickness * MM$2 / 2;
 		if (a < .3 || a > 1.15 || t < .15 || t > L - .15) continue;
 		const sg = s >= 0 ? 1 : -1;
 		const nx = uz * sg;
@@ -86357,8 +86358,8 @@ function lampScallops(mb, f, r, x, z, ceil, fl, key = "f.coveGlowScallop") {
 		let blocked = false;
 		for (const o of f.openings) {
 			if (o.wallId !== w.id) continue;
-			const o0 = o.t0 * MM$1 - .05;
-			const o1 = o.t1 * MM$1 + .05;
+			const o0 = o.t0 * MM$2 - .05;
+			const o1 = o.t1 * MM$2 + .05;
 			if (t > o0 && t < o1) {
 				blocked = true;
 				break;
@@ -86370,7 +86371,7 @@ function lampScallops(mb, f, r, x, z, ceil, fl, key = "f.coveGlowScallop") {
 		const full = SCALLOP.z * a;
 		const h = Math.min(full, ceil - fl - .06);
 		const span = 2 * SCALLOP.u * a;
-		const c = V$1(ax + ux * ((lo + hi) / 2) - nx * (w.thickness * MM$1 / 2 + .004), ceil - .012 - h / 2, az + uz * ((lo + hi) / 2) - nz * (w.thickness * MM$1 / 2 + .004));
+		const c = V$1(ax + ux * ((lo + hi) / 2) - nx * (w.thickness * MM$2 / 2 + .004), ceil - .012 - h / 2, az + uz * ((lo + hi) / 2) - nz * (w.thickness * MM$2 / 2 + .004));
 		mb.glowPlane(key, c, V$1(ux, 0, uz), V$1(0, 1, 0), hi - lo, h, [
 			.5 + (lo - t) / span,
 			1 - h / full,
@@ -86399,7 +86400,7 @@ var MAIN_LAMP_SUFFIX = ":main";
 function buildCeilingDetails(mb, f, fl, spec, ceilVoids = [], out = []) {
 	const openAbove = (xMm, yMm, margin = 100) => ceilVoids.some((v) => xMm > v.minX - margin && xMm < v.maxX + margin && yMm > v.minY - margin && yMm < v.maxY + margin);
 	for (const r of f.rooms) {
-		const ceil = fl + roomCeilingMm(f, r) * MM$1;
+		const ceil = fl + roomCeilingMm(f, r) * MM$2;
 		if ([
 			"closet",
 			"storage",
@@ -86409,8 +86410,8 @@ function buildCeilingDetails(mb, f, fl, spec, ceilVoids = [], out = []) {
 			"stairs",
 			"garage"
 		].includes(r.type) || outdoorRoom(r)) continue;
-		const xs = r.polygon.map((p) => p.x * MM$1);
-		const zs = r.polygon.map((p) => p.y * MM$1);
+		const xs = r.polygon.map((p) => p.x * MM$2);
+		const zs = r.polygon.map((p) => p.y * MM$2);
 		const x0 = Math.min(...xs);
 		const x1 = Math.max(...xs);
 		const z0 = Math.min(...zs);
@@ -86485,7 +86486,7 @@ function buildCeilingDetails(mb, f, fl, spec, ceilVoids = [], out = []) {
 			for (let i = 0; i < r.polygon.length; i++) {
 				const p = r.polygon[i];
 				const q = r.polygon[(i + 1) % r.polygon.length];
-				const len = Math.hypot(q.x - p.x, q.y - p.y) * MM$1;
+				const len = Math.hypot(q.x - p.x, q.y - p.y) * MM$2;
 				if (len < 2.4) continue;
 				if (f.openings.some((o) => {
 					if (o.kind !== "window") return false;
@@ -86521,8 +86522,8 @@ function buildCeilingDetails(mb, f, fl, spec, ceilVoids = [], out = []) {
 					if (openAbove(inside.x, inside.y, 0)) continue;
 				}
 				if (!best || len > best.len) best = {
-					a: V$1(p.x * MM$1, 0, p.y * MM$1),
-					b: V$1(q.x * MM$1, 0, q.y * MM$1),
+					a: V$1(p.x * MM$2, 0, p.y * MM$2),
+					b: V$1(q.x * MM$2, 0, q.y * MM$2),
 					len,
 					p,
 					q
@@ -86642,25 +86643,25 @@ var frameKeyOf = (look) => look?.frame === "white" ? "f.steelWhite" : "f.metal";
 */
 function buildStairSoffits(mb, p, f, y0, y1) {
 	if (globalThis.__NO_STAIR_SOFFIT) return;
-	const covers = stairOverRooms(p, f, (y1 - y0) / MM$1);
+	const covers = stairOverRooms(p, f, (y1 - y0) / MM$2);
 	if (!covers.length) return;
 	/** 桁は、踏板の線から 1 段ぶんほど下まで出る */
 	const riser = (y1 - y0) / Math.max(1, p.steps);
 	const foot = stairFootprint(p.stair);
 	const inFoot = (x, y) => foot.some((r) => x > r.minX && x < r.maxX && y > r.minY && y < r.maxY);
 	for (const c of covers) {
-		const ceil = y0 + roomCeilingMm(f, c.room) * MM$1;
-		const y = Math.min(ceil, Math.max(y0 + 1.5, y0 + c.lowMm * MM$1 - riser - .1));
+		const ceil = y0 + roomCeilingMm(f, c.room) * MM$2;
+		const y = Math.min(ceil, Math.max(y0 + 1.5, y0 + c.lowMm * MM$2 - riser - .1));
 		const r = c.rect;
-		mb.aabb(MAIN_CEILING_ROOMS.has(c.room.type) ? "int.ceilingMain" : "int.ceiling", V$1(r.minX * MM$1, y - .012, r.minY * MM$1), V$1(r.maxX * MM$1, y, r.maxY * MM$1));
+		mb.aabb(MAIN_CEILING_ROOMS.has(c.room.type) ? "int.ceilingMain" : "int.ceiling", V$1(r.minX * MM$2, y - .012, r.minY * MM$2), V$1(r.maxX * MM$2, y, r.maxY * MM$2));
 		if (ceil - y < .02) continue;
 		const mx = (r.minX + r.maxX) / 2;
 		const my = (r.minY + r.maxY) / 2;
 		const T = .012;
-		if (!inFoot(r.minX - 30, my)) mb.aabb("int.wall", V$1(r.minX * MM$1, y, r.minY * MM$1), V$1(r.minX * MM$1 + T, ceil, r.maxY * MM$1));
-		if (!inFoot(r.maxX + 30, my)) mb.aabb("int.wall", V$1(r.maxX * MM$1 - T, y, r.minY * MM$1), V$1(r.maxX * MM$1, ceil, r.maxY * MM$1));
-		if (!inFoot(mx, r.minY - 30)) mb.aabb("int.wall", V$1(r.minX * MM$1, y, r.minY * MM$1), V$1(r.maxX * MM$1, ceil, r.minY * MM$1 + T));
-		if (!inFoot(mx, r.maxY + 30)) mb.aabb("int.wall", V$1(r.minX * MM$1, y, r.maxY * MM$1 - T), V$1(r.maxX * MM$1, ceil, r.maxY * MM$1));
+		if (!inFoot(r.minX - 30, my)) mb.aabb("int.wall", V$1(r.minX * MM$2, y, r.minY * MM$2), V$1(r.minX * MM$2 + T, ceil, r.maxY * MM$2));
+		if (!inFoot(r.maxX + 30, my)) mb.aabb("int.wall", V$1(r.maxX * MM$2 - T, y, r.minY * MM$2), V$1(r.maxX * MM$2, ceil, r.maxY * MM$2));
+		if (!inFoot(mx, r.minY - 30)) mb.aabb("int.wall", V$1(r.minX * MM$2, y, r.minY * MM$2), V$1(r.maxX * MM$2, ceil, r.minY * MM$2 + T));
+		if (!inFoot(mx, r.maxY + 30)) mb.aabb("int.wall", V$1(r.minX * MM$2, y, r.maxY * MM$2 - T), V$1(r.maxX * MM$2, ceil, r.maxY * MM$2));
 	}
 }
 /**
@@ -86675,7 +86676,7 @@ function buildStairSoffits(mb, p, f, y0, y1) {
 */
 function buildStairs(mb, s, y0, y1, f, build = "steel", opts = {}) {
 	const rise = y1 - y0;
-	const n = effectiveStepCount(rise / MM$1, s);
+	const n = effectiveStepCount(rise / MM$2, s);
 	const rh = rise / n;
 	const tread = treadKeyOf(s.look);
 	const mass = tread.replace(/^int\.stairs/, "int.stairsMass");
@@ -86701,12 +86702,12 @@ function buildStairs(mb, s, y0, y1, f, build = "steel", opts = {}) {
 		if (boxed.has(q) && j + 1 < lay.pieces.length && boxed.has(lay.pieces[j + 1])) boxedThenBox.add(q);
 	});
 	const put = (p, yTop) => {
-		const min = V$1(p.minX * MM$1, yTop - thick, p.minY * MM$1);
-		const max = V$1(p.maxX * MM$1, yTop, p.maxY * MM$1);
+		const min = V$1(p.minX * MM$2, yTop - thick, p.minY * MM$2);
+		const max = V$1(p.maxX * MM$2, yTop, p.maxY * MM$2);
 		if (max.x - min.x < .01 || max.z - min.z < .01) return;
 		const inBox = boxed.has(p);
 		if (p.poly && p.poly.length >= 3) {
-			const pts = p.poly.map((q) => V$1(q.x * MM$1, 0, q.y * MM$1));
+			const pts = p.poly.map((q) => V$1(q.x * MM$2, 0, q.y * MM$2));
 			prism(mb, tread, pts, yTop - thick, yTop);
 			if (inBox) {
 				if (yTop - thick - y0 > .01) prism(mb, mass, pts, y0, yTop - thick);
@@ -86863,12 +86864,12 @@ function buildStairs(mb, s, y0, y1, f, build = "steel", opts = {}) {
 		const t = pl.top;
 		const b = pl.base;
 		if (t.maxX - t.minX < 50 || t.maxY - t.minY < 50) continue;
-		mb.roundedBox(tread, V$1((t.minX + t.maxX) / 2 * MM$1, yTop - thick, (t.minY + t.maxY) / 2 * MM$1), V$1(1, 0, 0), (t.maxX - t.minX) * MM$1, thick, (t.maxY - t.minY) * MM$1, .004, 2);
-		if (yTop - thick - y0 > .005 && b.maxX - b.minX > 5 && b.maxY - b.minY > 5) mb.aabb(build === "box" ? "int.wall" : mass, V$1(b.minX * MM$1, y0, b.minY * MM$1), V$1(b.maxX * MM$1, yTop - thick, b.maxY * MM$1));
+		mb.roundedBox(tread, V$1((t.minX + t.maxX) / 2 * MM$2, yTop - thick, (t.minY + t.maxY) / 2 * MM$2), V$1(1, 0, 0), (t.maxX - t.minX) * MM$2, thick, (t.maxY - t.minY) * MM$2, .004, 2);
+		if (yTop - thick - y0 > .005 && b.maxX - b.minX > 5 && b.maxY - b.minY > 5) mb.aabb(build === "box" ? "int.wall" : mass, V$1(b.minX * MM$2, y0, b.minY * MM$2), V$1(b.maxX * MM$2, yTop - thick, b.maxY * MM$2));
 	}
 	for (const p of lay.pieces) if (!p.wide) put(p, y0 + rh * p.i);
 	mb.capSelf = false;
-	if (lay.wall) mb.aabb("int.wall", V$1(lay.wall.minX * MM$1, y0, lay.wall.minY * MM$1), V$1(lay.wall.maxX * MM$1, lay.wallUp ? y1 + 1.1 : y0 + rise * .5 + .9, lay.wall.maxY * MM$1));
+	if (lay.wall) mb.aabb("int.wall", V$1(lay.wall.minX * MM$2, y0, lay.wall.minY * MM$2), V$1(lay.wall.maxX * MM$2, lay.wallUp ? y1 + 1.1 : y0 + rise * .5 + .9, lay.wall.maxY * MM$2));
 	mb.capSelf = !noCapSelf;
 	stairRunDetails(mb, lay, rh, y0, f, build, rail, thick, centerStringer, frame, !!opts.glow, {
 		zigzag,
@@ -86879,8 +86880,8 @@ function buildStairs(mb, s, y0, y1, f, build = "steel", opts = {}) {
 		const w = lay.well;
 		const first = lay.pieces[0];
 		const horiz = Math.abs(first.dir.x) > .5;
-		const a = horiz ? V$1((first.dir.x > 0 ? w.minX : w.maxX) * MM$1, y1, w.minY * MM$1) : V$1(w.minX * MM$1, y1, (first.dir.y > 0 ? w.minY : w.maxY) * MM$1);
-		const b = horiz ? V$1(a.x, y1, w.maxY * MM$1) : V$1(w.maxX * MM$1, y1, a.z);
+		const a = horiz ? V$1((first.dir.x > 0 ? w.minX : w.maxX) * MM$2, y1, w.minY * MM$2) : V$1(w.minX * MM$2, y1, (first.dir.y > 0 ? w.minY : w.maxY) * MM$2);
+		const b = horiz ? V$1(a.x, y1, w.maxY * MM$2) : V$1(w.maxX * MM$2, y1, a.z);
 		if (rail === "glass") buildGuardPath(mb, "glass", [a, b], y1, frame);
 		else if (rail === "wall") {
 			const d = b.clone().sub(a);
@@ -86920,19 +86921,19 @@ function stairSideInset(f, midWall, c0, d, perp, s0, s1, halfW, sg) {
 		if (dd > 0 && dd <= .2 && far > halfW - .08) inset = Math.max(inset, dd);
 	};
 	if (midWall) {
-		const cs = [V$1(midWall.minX * MM$1, 0, midWall.minY * MM$1), V$1(midWall.maxX * MM$1, 0, midWall.maxY * MM$1)].map((q) => q.sub(c0));
+		const cs = [V$1(midWall.minX * MM$2, 0, midWall.minY * MM$2), V$1(midWall.maxX * MM$2, 0, midWall.maxY * MM$2)].map((q) => q.sub(c0));
 		const ps = cs.map((q) => q.dot(perp));
 		const ts = cs.map((q) => q.dot(d));
 		band(Math.min(...ps), Math.max(...ps), Math.min(...ts), Math.max(...ts));
 	}
 	for (const w of f?.walls ?? []) {
 		if (w.arc) continue;
-		const qa = V$1(w.a.x * MM$1, 0, w.a.y * MM$1).sub(c0);
-		const qb = V$1(w.b.x * MM$1, 0, w.b.y * MM$1).sub(c0);
+		const qa = V$1(w.a.x * MM$2, 0, w.a.y * MM$2).sub(c0);
+		const qb = V$1(w.b.x * MM$2, 0, w.b.y * MM$2).sub(c0);
 		const pa = qa.dot(perp);
 		const pb = qb.dot(perp);
 		if (Math.abs(pa - pb) > .05) continue;
-		const half = (w.thickness ?? 130) * MM$1 / 2;
+		const half = (w.thickness ?? 130) * MM$2 / 2;
 		band((pa + pb) / 2 - half, (pa + pb) / 2 + half, Math.min(qa.dot(d), qb.dot(d)), Math.max(qa.dot(d), qb.dot(d)));
 	}
 	return inset;
@@ -86956,7 +86957,7 @@ function stairRunDetails(mb, lay, rh, y0, f, build, rail, thick, centerStringer 
 		maxX: -Infinity,
 		maxY: -Infinity
 	});
-	const center = (p) => V$1((p.minX + p.maxX) / 2 * MM$1, 0, (p.minY + p.maxY) / 2 * MM$1);
+	const center = (p) => V$1((p.minX + p.maxX) / 2 * MM$2, 0, (p.minY + p.maxY) / 2 * MM$2);
 	const runs = [];
 	for (const p of lay.pieces) {
 		if (p.kind !== "tread" || p.wide) {
@@ -86979,8 +86980,8 @@ function stairRunDetails(mb, lay, rh, y0, f, build, rail, thick, centerStringer 
 		const perp = V$1(-d.z, 0, d.x);
 		const ca = center(a).setY(y0 + rh * a.i - thick);
 		const cb = center(b).setY(y0 + rh * b.i - thick);
-		const treadD = Math.abs(V$1(b.maxX - b.minX, 0, b.maxY - b.minY).dot(d)) * MM$1;
-		const treadW = Math.abs(V$1(b.maxX - b.minX, 0, b.maxY - b.minY).dot(perp)) * MM$1;
+		const treadD = Math.abs(V$1(b.maxX - b.minX, 0, b.maxY - b.minY).dot(d)) * MM$2;
+		const treadW = Math.abs(V$1(b.maxX - b.minX, 0, b.maxY - b.minY).dot(perp)) * MM$2;
 		const x = cb.clone().sub(ca);
 		const len = x.length() + treadD;
 		x.normalize();
@@ -87015,11 +87016,11 @@ function stairRunDetails(mb, lay, rh, y0, f, build, rail, thick, centerStringer 
 			const L = e0.distanceTo(e1);
 			if (L < .3) return false;
 			return solidWallRuns(f, {
-				x: e0.x / MM$1,
-				y: e0.z / MM$1
+				x: e0.x / MM$2,
+				y: e0.z / MM$2
 			}, {
-				x: e1.x / MM$1,
-				y: e1.z / MM$1
+				x: e1.x / MM$2,
+				y: e1.z / MM$2
 			}).reduce((sum, [t0, t1]) => sum + (t1 - t0), 0) >= L * .6;
 		};
 		const sides = [1, -1].map((sg) => {
@@ -87029,7 +87030,7 @@ function stairRunDetails(mb, lay, rh, y0, f, build, rail, thick, centerStringer 
 			if (lay.well && q.x / .001 > lay.well.minX && q.x / .001 < lay.well.maxX && q.z / .001 > lay.well.minY && q.z / .001 < lay.well.maxY) open = true;
 			else if (lay.innerOpen && run !== firstRun && (!wall || q.x / .001 > all.minX && q.x / .001 < all.maxX && q.z / .001 > all.minY && q.z / .001 < all.maxY)) open = true;
 			else if (f && !wall) {
-				const r = roomAt(f, q.x / MM$1, q.z / MM$1);
+				const r = roomAt(f, q.x / MM$2, q.z / MM$2);
 				open = !!r && (r.type !== "stairs" || !lay.wall && besideSteps({
 					x: q.x / .001,
 					y: q.z / .001
@@ -87054,7 +87055,7 @@ function stairRunDetails(mb, lay, rh, y0, f, build, rail, thick, centerStringer 
 					const ins = insetOf.get(sg) ?? 0;
 					const off = sg * (ins > 0 ? treadW / 2 - ins - T / 2 - .001 : treadW / 2 - T / 2 + .003);
 					for (const p of run) {
-						const pd = Math.abs(V$1(p.maxX - p.minX, 0, p.maxY - p.minY).dot(d)) * MM$1;
+						const pd = Math.abs(V$1(p.maxX - p.minX, 0, p.maxY - p.minY).dot(d)) * MM$2;
 						const c = center(p).addScaledVector(perp, off);
 						const yT = y0 + rh * p.i - thick;
 						mb.box(metal, c.clone().setY(yT - BAND), d, pd, BAND, T);
@@ -87207,7 +87208,7 @@ function stairRunDetails(mb, lay, rh, y0, f, build, rail, thick, centerStringer 
 			const eOut = rOut ? railEnds.get(rOut[0]) : void 0;
 			const yLow = y0 + rh * prev.i;
 			const yHigh = y0 + rh * next.i;
-			const at = V$1(pv.x * MM$1, 0, pv.y * MM$1);
+			const at = V$1(pv.x * MM$2, 0, pv.y * MM$2);
 			const framed = build === "steel" || build === "woodSkeleton";
 			if (rail === "wall") {
 				const lo = yLow - .25 - thick;
@@ -87264,19 +87265,19 @@ function sectionPocheBands(model, sec, spans) {
 	const out = [];
 	const decks = skipDecks(model);
 	const at = (t) => ({
-		x: (n.x * d + u.x * t) / MM$1,
-		y: (n.y * d + u.y * t) / MM$1
+		x: (n.x * d + u.x * t) / MM$2,
+		y: (n.y * d + u.y * t) / MM$2
 	});
 	/** 多角形（mm）の辺が切断線と交わる所の t */
 	const cross = (poly, ts) => {
 		for (let i = 0; i < poly.length; i++) {
 			const a = poly[i];
 			const b = poly[(i + 1) % poly.length];
-			const fa = (a.x * n.x + a.y * n.y) * MM$1 - d;
-			const fb = (b.x * n.x + b.y * n.y) * MM$1 - d;
+			const fa = (a.x * n.x + a.y * n.y) * MM$2 - d;
+			const fb = (b.x * n.x + b.y * n.y) * MM$2 - d;
 			if (fa < 0 === fb < 0) continue;
 			const k = fa / (fa - fb);
-			ts.push(((a.x + (b.x - a.x) * k) * u.x + (a.y + (b.y - a.y) * k) * u.y) * MM$1);
+			ts.push(((a.x + (b.x - a.x) * k) * u.x + (a.y + (b.y - a.y) * k) * u.y) * MM$2);
 		}
 	};
 	const rectPoly = (r) => [
@@ -87302,7 +87303,7 @@ function sectionPocheBands(model, sec, spans) {
 	for (let i = 0; i < model.floors.length; i++) {
 		const f = model.floors[i];
 		const lower = model.floors[i - 1];
-		const fl = f.elevation * MM$1;
+		const fl = f.elevation * MM$2;
 		const voids = stairVoidsFor(model, f);
 		const ts = [];
 		for (const lp of f.outline) cross(lp, ts);
@@ -87322,7 +87323,7 @@ function sectionPocheBands(model, sec, spans) {
 			const room = roomAt(f, p.x, p.y);
 			if (room && (room.type === "void" || outdoorRoom(room))) continue;
 			const garage = f === ground && isBuiltinGarage(room);
-			const top = garage ? GARAGE_FLOOR_Y : fl - .005 + (room ? roomFloorOffsetMm(room) * MM$1 : 0);
+			const top = garage ? GARAGE_FLOOR_Y : fl - .005 + (room ? roomFloorOffsetMm(room) * MM$2 : 0);
 			spans?.push({
 				level: f.level,
 				t0,
@@ -87345,7 +87346,7 @@ function sectionPocheBands(model, sec, spans) {
 				});
 			};
 			const deck = deckOfRoom(decks, room, f);
-			if (deck && (deck.m.in === "up" || deck.m.under === "open")) push(top - 180 * MM$1, top, "cut.face");
+			if (deck && (deck.m.in === "up" || deck.m.under === "open")) push(top - 180 * MM$2, top, "cut.face");
 			if (deck?.m.in === "up") continue;
 			if (deck?.m.under === "open") {
 				push(-.1, fl - .24, "ext.foundation");
@@ -87354,7 +87355,7 @@ function sectionPocheBands(model, sec, spans) {
 			}
 			if (garage) push(-.1, top, "ext.foundation");
 			else if (covered) {
-				const ceil = lower.elevation * MM$1 + (lowRoom?.ceilingHeight ?? lower.ceilingHeight) * MM$1;
+				const ceil = lower.elevation * MM$2 + (lowRoom?.ceilingHeight ?? lower.ceilingHeight) * MM$2;
 				push(Math.min(fl - .24, ceil), top, "cut.face");
 			} else if (f === ground) {
 				push(-.1, fl - .24, "ext.foundation");
@@ -87366,7 +87367,7 @@ function sectionPocheBands(model, sec, spans) {
 	if (!globalThis.__NO_SECTION_CEILING) for (let i = 0; i < model.floors.length; i++) {
 		const f = model.floors[i];
 		const upper = model.floors[i + 1];
-		const fl = f.elevation * MM$1;
+		const fl = f.elevation * MM$2;
 		const ts = [];
 		for (const lp of f.outline) cross(lp, ts);
 		if (!ts.length) continue;
@@ -87387,7 +87388,7 @@ function sectionPocheBands(model, sec, spans) {
 				const up = roomAt(upper, p.x, p.y);
 				if (!up || !outdoorRoom(up)) continue;
 			}
-			const y0 = fl + (room && room.type !== "void" ? roomCeilingMm(f, room) : f.ceilingHeight) * MM$1;
+			const y0 = fl + (room && room.type !== "void" ? roomCeilingMm(f, room) : f.ceilingHeight) * MM$2;
 			if (last && Math.abs(last.t1 - t0) < 1e-6 && Math.abs(last.y0 - y0) < 1e-6) last.t1 = t1;
 			else out.push(last = {
 				t0,
@@ -87417,6 +87418,405 @@ function emitSectionPoche(mb, model, clip) {
 	const base = clip.n.clone().multiplyScalar(clip.d - .005);
 	const P = (t, y) => new THREE.Vector3(base.x + u.x * t, y, base.z + u.y * t);
 	for (const b of bands) mb.quad(b.key === "cut.face" ? clip.capKey : b.key, P(b.t0, b.y0), P(b.t0, b.y1), P(b.t1, b.y1), P(b.t1, b.y0));
+}
+//#endregion
+//#region src/core/joinery.ts
+var BASE = {
+	base: 0,
+	t: 20,
+	tiers: 0,
+	cols: 1,
+	leaf: 1,
+	rows: [],
+	skirt: 0,
+	skirtIn: 50,
+	topFill: 0,
+	gap: 3,
+	fillL: 0,
+	fillR: 0,
+	topT: 0,
+	overF: 0,
+	overS: 0,
+	legs: "none",
+	back: false,
+	body: "wood",
+	face: "paint",
+	top: "wood",
+	pull: "none",
+	from: "person",
+	known: []
+};
+var START = {
+	counter: {
+		w: 1800,
+		d: 450,
+		h: 30,
+		base: 690,
+		topT: 30,
+		legs: "bracket"
+	},
+	shelf: {
+		w: 1200,
+		d: 250,
+		h: 800,
+		base: 1e3,
+		t: 30,
+		tiers: 3
+	},
+	storage: {
+		w: 2400,
+		d: 450,
+		h: 2400,
+		tiers: 5,
+		cols: 4,
+		rows: [{
+			h: 0,
+			front: "door"
+		}],
+		skirt: 60,
+		skirtIn: 40,
+		back: true,
+		body: "paint"
+	},
+	tvboard: {
+		w: 2400,
+		d: 420,
+		h: 350,
+		base: 250,
+		cols: 3,
+		rows: [{
+			h: 0,
+			front: "drawer"
+		}],
+		topT: 20,
+		back: true,
+		tv: 65
+	},
+	niche: {
+		w: 600,
+		d: 90,
+		h: 300,
+		base: 1100,
+		t: 15
+	},
+	kitchenWall: {
+		w: 2400,
+		d: 120,
+		h: 1100,
+		topT: 30,
+		overF: 10,
+		overS: 0,
+		body: "paint"
+	}
+};
+/** その種類の、はじめの寸法（全部「推定」） */
+var joineryDefault = (kind) => structuredClone({
+	...BASE,
+	...START[kind],
+	kind
+});
+var r05 = (n) => Math.round(n * 2) / 2;
+var lim = (n, lo, hi, or) => typeof n === "number" && Number.isFinite(n) ? Math.min(hi, Math.max(lo, r05(n))) : or;
+/** 成り立つ寸法に直す（読み込んだ型・手で入れた数字の両方に通す） */
+function normalizeJoinery(s) {
+	const o = {
+		...joineryDefault(s.kind),
+		...s
+	};
+	o.w = lim(o.w, 100, 12e3, 1800);
+	o.d = lim(o.d, 10, 2e3, 450);
+	o.h = lim(o.h, 6, 6e3, 800);
+	o.base = lim(o.base, 0, 5e3, 0);
+	o.t = lim(o.t, 3, 150, 20);
+	for (const k of [
+		"skirt",
+		"skirtIn",
+		"topFill",
+		"gap",
+		"fillL",
+		"fillR",
+		"topT",
+		"overF",
+		"overS"
+	]) o[k] = lim(o[k], 0, 1e3, 0);
+	o.tiers = Math.round(lim(o.tiers, 0, 20, 0));
+	if (o.kind === "counter") {
+		if (!o.topT) o.topT = 30;
+		const top = o.base + o.h;
+		if (o.legs === "panel" || o.legs === "waterfall") [o.base, o.h] = [0, top];
+		else [o.base, o.h] = [Math.max(0, top - o.topT), o.topT];
+	}
+	if (o.kind === "kitchenWall") o.base = 0;
+	if (o.kind === "tvboard" || o.kind === "storage") {
+		if (o.base > 0) o.skirt = 0;
+	}
+	return o;
+}
+/** 合計 total を、指定の幅で割る。等分の数なら等しく、幅の並びなら最後の 1 つで合わせる */
+function splitLengths(total, by) {
+	if (typeof by === "number") {
+		const n = Math.max(1, Math.min(30, Math.round(by)));
+		return Array.from({ length: n }, () => total / n);
+	}
+	const out = [];
+	let rest = total;
+	for (const [i, w] of by.entries()) {
+		if (rest <= 1) break;
+		const x = i === by.length - 1 || w <= 0 ? rest : Math.min(w, rest);
+		out.push(x);
+		rest -= x;
+	}
+	if (rest > 1 && out.length) out[out.length - 1] += rest;
+	return out.length ? out : [total];
+}
+/** 板の一覧。外形（すべての板の端から端まで）は、総幅 w ＋ 天板の左右の出・総奥行 d ＋ 天板の前の出・高さ h に一致する */
+function joineryParts(raw) {
+	const s = normalizeJoinery(raw);
+	const out = [];
+	const add = (role, finish, u0, u1, v0, v1, y0, y1) => {
+		if (u1 - u0 > .4 && v1 - v0 > .4 && y1 - y0 > .4) out.push({
+			role,
+			finish,
+			u0,
+			u1,
+			v0,
+			v1,
+			y0,
+			y1
+		});
+	};
+	const L = -s.w / 2;
+	const R = s.w / 2;
+	const y0 = s.base;
+	const yTop = s.base + s.h;
+	switch (s.kind) {
+		case "counter": {
+			add("top", s.top, L - s.overS, R + s.overS, 0, s.d + s.overF, yTop - s.topT, yTop);
+			const under = yTop - s.topT;
+			if (s.legs === "waterfall") for (const [a, b] of [[L, L + s.topT], [R - s.topT, R]]) add("side", s.top, a, b, 0, s.d, 0, under);
+			if (s.legs === "panel") for (const [a, b] of [[L, L + s.t], [R - s.t, R]]) add("side", s.body, a, b, 0, s.d, 0, under);
+			if (s.legs === "bracket") {
+				const n = Math.max(2, Math.round(s.w / 1200) + 1);
+				for (let k = 0; k < n; k++) {
+					const c = L + 60 + (s.w - 120) * k / (n - 1);
+					add("bracket", "metal", c - 3, c + 3, 0, s.d * .7, under - 40, under);
+				}
+			}
+			return out;
+		}
+		case "shelf": {
+			const ends = s.legs === "panel";
+			const a = ends ? L + s.t : L;
+			const b = ends ? R - s.t : R;
+			if (ends) for (const [p, q] of [[L, a], [b, R]]) add("side", s.body, p, q, 0, s.d, y0, yTop);
+			if (s.back) add("back", s.body, a, b, 0, 4, y0, yTop);
+			const bays = splitLengths(b - a, s.cols);
+			if (ends) {
+				let u = a;
+				for (const w of bays.slice(0, -1)) {
+					u += w;
+					add("divider", s.body, u - s.t / 2, u + s.t / 2, s.back ? 4 : 0, s.d, y0, yTop);
+				}
+			}
+			const d1 = Math.min(s.d, s.shelfD ?? s.d);
+			for (const y of shelfTops(s, s.h)) {
+				let u = a;
+				for (const [i, w] of (ends ? bays : [b - a]).entries()) {
+					const p = u + (ends && i > 0 ? s.t / 2 : 0);
+					const q = u + w - (ends && i < bays.length - 1 ? s.t / 2 : 0);
+					add("shelf", s.body, p, q, s.back ? 4 : 0, d1, y0 + y - s.t, y0 + y);
+					u += w;
+				}
+			}
+			return out;
+		}
+		case "storage":
+		case "tvboard": {
+			const a = L + s.fillL;
+			const b = R - s.fillR;
+			const yb = y0 + s.skirt;
+			const yt = yTop - s.topFill - s.topT;
+			const faces = s.rows.some((r) => r.front !== "open");
+			const inner = s.d - (faces ? 20 : 0);
+			if (s.topT) add("top", s.top, L - s.overS, R + s.overS, 0, s.d + s.overF, yt, yt + s.topT);
+			if (s.skirt) add("skirt", s.face, a, b, Math.max(0, s.d - s.skirtIn - s.t), Math.max(s.t, s.d - s.skirtIn), y0, yb);
+			if (s.topFill) add("topFill", s.face, a, b, Math.max(0, inner - s.t), inner, yTop - s.topFill, yTop);
+			if (s.fillL) add("filler", s.face, L, a, Math.max(0, inner - s.t), inner, y0, yTop - s.topT);
+			if (s.fillR) add("filler", s.face, b, R, Math.max(0, inner - s.t), inner, y0, yTop - s.topT);
+			add("side", s.body, a, a + s.t, 0, inner, yb, yt);
+			add("side", s.body, b - s.t, b, 0, inner, yb, yt);
+			add("bottom", s.body, a + s.t, b - s.t, 0, inner, yb, yb + s.t);
+			add("shelf", s.body, a + s.t, b - s.t, 0, inner, yt - s.t, yt);
+			if (s.back) add("back", s.body, a + s.t, b - s.t, 0, 4, yb + s.t, yt - s.t);
+			const bays = splitLengths(b - a, s.cols);
+			const rows = rowSpans(s, yt - yb);
+			let u = a;
+			for (const [i, w] of bays.entries()) {
+				const first = i === 0;
+				const last = i === bays.length - 1;
+				if (!last) add("divider", s.body, u + w - s.t / 2, u + w + s.t / 2, s.back ? 4 : 0, inner, yb + s.t, yt - s.t);
+				const p = u + (first ? s.t : s.t / 2);
+				const q = u + w - (last ? s.t : s.t / 2);
+				for (const y of shelfTops(s, yt - yb, s.skirt)) {
+					if (y - s.t < s.t + 20 || y > yt - yb - s.t - 20) continue;
+					add("shelf", s.body, p, q, s.back ? 4 : 0, Math.min(inner - 5, s.shelfD ?? inner), yb + y - s.t, yb + y);
+				}
+				for (const r of rows) {
+					if (r.front === "open") continue;
+					const n = r.front === "drawer" ? 1 : s.leaf;
+					for (let k = 0; k < n; k++) {
+						const g = s.gap / 2;
+						const l0 = u + w / n * k + (first && k === 0 ? 0 : g);
+						const l1 = u + w / n * (k + 1) - (last && k === n - 1 ? 0 : g);
+						const [f0, f1] = [yb + r.y0 + (r.y0 > 0 ? g : 0), yb + r.y1 - (r.y1 < yt - yb - .5 ? g : 0)];
+						add(r.front, s.face, l0, l1, inner, s.d, f0, f1);
+						if (s.pull === "bar") {
+							if (r.front === "drawer") add("pull", "metal", (l0 + l1) / 2 - 80, (l0 + l1) / 2 + 80, s.d + 18, s.d + 28, f1 - 45, f1 - 35);
+							else {
+								const c = (n === 2 ? k === 0 : i % 2 === 0) ? l1 - 40 : l0 + 40;
+								const m = Math.min(f1 - 100, Math.max(f0 + 100, 1e3));
+								add("pull", "metal", c - 5, c + 5, s.d + 18, s.d + 28, m - 80, m + 80);
+							}
+						}
+					}
+				}
+				u += w;
+			}
+			return out;
+		}
+		case "niche":
+			add("frame", s.body, L, L + s.t, -s.d, 0, y0, yTop);
+			add("frame", s.body, R - s.t, R, -s.d, 0, y0, yTop);
+			add("frame", s.body, L + s.t, R - s.t, -s.d, 0, y0, y0 + s.t);
+			add("frame", s.body, L + s.t, R - s.t, -s.d, 0, yTop - s.t, yTop);
+			for (const y of shelfTops(s, s.h)) if (y > s.t * 2 && y < s.h - s.t) add("shelf", s.body, L + s.t, R - s.t, -s.d, 0, y0 + y - s.t, y0 + y);
+			return out;
+		case "kitchenWall":
+			add("wall", s.body, L, R, 0, s.d, 0, yTop - s.topT);
+			if (s.topT) add("top", s.top, L - s.overS, R + s.overS, -s.overF, s.d + s.overF, yTop - s.topT, yTop);
+			return out;
+	}
+}
+/** 棚板の上端（下端からの高さ）。指定があればそのまま、無ければ等しい間隔 */
+function shelfTops(s, H, lift = 0) {
+	if (s.shelfAt?.length) return s.shelfAt.map((y) => y - lift);
+	const n = s.tiers;
+	if (!n) return [];
+	if (s.kind === "shelf" && s.legs !== "panel") return n === 1 ? [H] : Array.from({ length: n }, (_, k) => s.t + (H - s.t) * k / (n - 1));
+	return Array.from({ length: n }, (_, k) => H * (k + 1) / (n + 1) + s.t / 2);
+}
+/** 扉の段（本体の下端からの範囲） */
+function rowSpans(s, H) {
+	if (!s.rows.length) return [];
+	const hs = splitLengths(H, s.rows.map((r) => r.h));
+	let y = 0;
+	return hs.map((h, i) => ({
+		y0: y,
+		y1: y += h,
+		front: s.rows[i].front
+	}));
+}
+/** 板の端から端まで（取っ手は数えない） */
+function joineryBounds(parts) {
+	const b = {
+		u0: Infinity,
+		u1: -Infinity,
+		v0: Infinity,
+		v1: -Infinity,
+		y0: Infinity,
+		y1: -Infinity
+	};
+	for (const p of parts) {
+		if (p.role === "pull") continue;
+		b.u0 = Math.min(b.u0, p.u0);
+		b.u1 = Math.max(b.u1, p.u1);
+		b.v0 = Math.min(b.v0, p.v0);
+		b.v1 = Math.max(b.v1, p.v1);
+		b.y0 = Math.min(b.y0, p.y0);
+		b.y1 = Math.max(b.y1, p.y1);
+	}
+	return b;
+}
+//#endregion
+//#region src/scene/joinery3d.ts
+var FINISH_KEY = {
+	wood: "f.wood",
+	paint: "int.door",
+	cabinet: "f.cabinet",
+	stone: "f.counter",
+	metal: "f.paintBlack"
+};
+var MM$1 = .001;
+/** 見える角の面取り（mm）。扉・天板・棚板。箱の中身・見えない板は付けない */
+var CHAMFER = {
+	top: 3,
+	door: 2.1,
+	drawer: 2.1,
+	shelf: 2.1,
+	side: 2.1
+};
+function drawJoinery(mb, at, raw) {
+	const s = normalizeJoinery(raw);
+	const put = (key, p, r = 0) => {
+		const c = at.origin.clone().addScaledVector(at.along, (p.u0 + p.u1) / 2 * MM$1).addScaledVector(at.inward, (p.v0 + p.v1) / 2 * MM$1);
+		c.y = at.origin.y + p.y0 * MM$1;
+		const [w, h, d] = [
+			(p.u1 - p.u0) * MM$1,
+			(p.y1 - p.y0) * MM$1,
+			(p.v1 - p.v0) * MM$1
+		];
+		if (r && Math.min(w, h, d) > r * MM$1 * 4) mb.roundedBox(key, c, at.along, w, h, d, r * MM$1, 1);
+		else mb.box(key, c, at.along, w, h, d);
+	};
+	const parts = joineryParts(s);
+	const closed = s.rows.length > 0 && s.rows.every((r) => r.front !== "open");
+	for (const p of parts) {
+		if (closed && (p.role === "divider" || p.role === "shelf" && p.y1 < s.base + s.h - s.topFill - s.topT - 1)) continue;
+		put(p.finish === "shadow" ? "int.shadowGap" : s.kind === "kitchenWall" && p.role === "wall" ? "int.wall" : FINISH_KEY[p.finish], p, CHAMFER[p.role] ?? 0);
+	}
+	const faces = parts.filter((p) => p.role === "door" || p.role === "drawer");
+	const rows = /* @__PURE__ */ new Map();
+	for (const f of faces) rows.set(`${f.y0}`, [...rows.get(`${f.y0}`) ?? [], f]);
+	const spans = [...rows.values()].map((fs) => ({
+		y0: Math.min(...fs.map((f) => f.y0)),
+		y1: Math.max(...fs.map((f) => f.y1))
+	})).sort((a, b) => a.y0 - b.y0);
+	for (const [i, r] of spans.entries()) {
+		const up = spans[i + 1];
+		const y1 = up && up.y0 - r.y1 < s.gap + 1 ? up.y0 : r.y1;
+		put("int.shadowGap", {
+			u0: Math.min(...faces.map((f) => f.u0)) + 2.5,
+			u1: Math.max(...faces.map((f) => f.u1)) - 2.5,
+			v0: faces[0].v0 - 1,
+			v1: faces[0].v0 + 1,
+			y0: r.y0 + (i ? 0 : 2.5),
+			y1: y1 - (up ? 0 : 2.5)
+		});
+	}
+	if (s.kind === "tvboard" && s.tv) {
+		const w = s.tv * 25.4 * .8716;
+		const h = s.tv * 25.4 * .4903;
+		const mid = Math.max(1050, s.base + s.h + 120 + h / 2);
+		put("f.screen", {
+			u0: -w / 2,
+			u1: w / 2,
+			v0: 30,
+			v1: 65,
+			y0: mid - h / 2,
+			y1: mid + h / 2
+		});
+	}
+}
+/** コンセント・スイッチのプレート（幅 70 × 高さ 120mm） */
+function drawOutlet(mb, at, h, kind = "outlet") {
+	const box = (key, w, hh, d, y, v) => {
+		const c = at.origin.clone().addScaledVector(at.inward, (v + d / 2) * MM$1);
+		c.y = at.origin.y + (y - hh / 2) * MM$1;
+		mb.box(key, c, at.along, w * MM$1, hh * MM$1, d * MM$1);
+	};
+	box("f.white", 70, 120, 7, h, 0);
+	if (kind === "switch") box("f.steelWhite", 44, 92, 4, h, 7);
+	else for (const dy of [-22, 22]) box("f.steelWhite", 34, 30, 2, h + dy, 7);
 }
 //#endregion
 //#region src/scene/furniture.ts
@@ -87691,6 +88091,15 @@ function furnitureDims(it) {
 				v0: 0
 			};
 		case "builtin": {
+			if (it.joinery) return it.joinery.kind === "niche" ? {
+				w: it.joinery.w * MM$2,
+				d: it.joinery.d * MM$2 + .05,
+				v0: -it.joinery.d * MM$2
+			} : {
+				w: it.joinery.w * MM$2,
+				d: it.joinery.d * MM$2,
+				v0: 0
+			};
 			const b = BUILTIN_VARIANTS[it.variant ?? "wallShelf"];
 			return {
 				w: it.w ?? b.w,
@@ -87944,8 +88353,8 @@ function buildFurniture(model, opts = {}) {
 		floorBeds = (override?.items ?? f.planItems ?? []).filter((x) => x.kind === "bed");
 		const env = {
 			mb,
-			y: f.elevation * MM$1,
-			ceilingY: f.ceilingHeight * MM$1,
+			y: f.elevation * MM$2,
+			ceilingY: f.ceilingHeight * MM$2,
 			lights,
 			walls: f.walls,
 			floor: f,
@@ -87969,10 +88378,10 @@ function buildFurniture(model, opts = {}) {
 			}
 			const inset = .07;
 			const R = {
-				minX: inner.minX * MM$1 + inset,
-				maxX: inner.maxX * MM$1 - inset,
-				minZ: inner.minY * MM$1 + inset,
-				maxZ: inner.maxY * MM$1 - inset
+				minX: inner.minX * MM$2 + inset,
+				maxX: inner.maxX * MM$2 - inset,
+				minZ: inner.minY * MM$2 + inset,
+				maxZ: inner.maxY * MM$2 - inset
 			};
 			if (R.maxX - R.minX < .5 || R.maxZ - R.minZ < .5) continue;
 			currentOcc = [];
@@ -87981,7 +88390,7 @@ function buildFurniture(model, opts = {}) {
 			const offMm = roomFloorOffsetMm(room);
 			const roomEnv = {
 				...env,
-				y: env.y + offMm * MM$1,
+				y: env.y + offMm * MM$2,
 				room
 			};
 			const ctx = {
@@ -88007,7 +88416,7 @@ function buildFurniture(model, opts = {}) {
 				wash
 			};
 			collectBlocked(ctx, f, inner);
-			const ceilingY = Math.max(1.8, ((room.ceilingHeight ?? f.ceilingHeight) - offMm) * MM$1);
+			const ceilingY = Math.max(1.8, ((room.ceilingHeight ?? f.ceilingHeight) - offMm) * MM$2);
 			const center = V$1((R.minX + R.maxX) / 2, ctx.y + ceilingY - .02, (R.minZ + R.maxZ) / 2);
 			if (isElevatorRoom(room) && !off("EV_CAR")) {
 				layoutElevator(ctx, model, f);
@@ -88150,6 +88559,18 @@ function buildFurniture(model, opts = {}) {
 			}
 			for (const it of planPlants) if (propCount() < 3) emitItem({ ...it }, roomEnv);
 		}
+		for (const o of f.outlets ?? []) {
+			const r = o.rot / DEG;
+			const room = f.rooms.find((q) => pointInPolygon({
+				x: o.x - Math.sin(r) * 150,
+				y: o.y + Math.cos(r) * 150
+			}, q.polygon));
+			drawOutlet(mb, {
+				origin: V$1(o.x * MM$2, env.y + roomFloorOffsetMm(room) * MM$2, o.y * MM$2),
+				along: V$1(Math.cos(r), 0, Math.sin(r)),
+				inward: V$1(-Math.sin(r), 0, Math.cos(r))
+			}, o.h, o.kind);
+		}
 		if (override) for (const it of override.items) {
 			const room = it.roomId && f.rooms.find((r) => r.id === it.roomId) || f.rooms.find((r) => pointInPolygon({
 				x: it.x,
@@ -88164,7 +88585,7 @@ function buildFurniture(model, opts = {}) {
 			}, {
 				...env,
 				walls: void 0,
-				y: env.y + roomFloorOffsetMm(room) * MM$1
+				y: env.y + roomFloorOffsetMm(room) * MM$2
 			});
 		}
 	}
@@ -88267,8 +88688,8 @@ function place(kind, fr, u, v, env, extra = {}) {
 	const it = {
 		id: `fi${itemSeq + 1}`,
 		kind,
-		x: Math.round(p.x / MM$1),
-		y: Math.round(p.z / MM$1),
+		x: Math.round(p.x / MM$2),
+		y: Math.round(p.z / MM$2),
 		rot: Math.round(Math.atan2(fr.along.z, fr.along.x) * DEG),
 		roomId: currentRoomId || void 0,
 		...extra
@@ -88379,8 +88800,8 @@ function fitsAt(kind, fr, u, v, env, extra = {}, o = {}) {
 	const r = faultsAt({
 		id: "?",
 		kind,
-		x: Math.round(p.x / MM$1),
-		y: Math.round(p.z / MM$1),
+		x: Math.round(p.x / MM$2),
+		y: Math.round(p.z / MM$2),
 		rot: Math.round(Math.atan2(fr.along.z, fr.along.x) * DEG),
 		roomId: currentRoomId || void 0,
 		...extra
@@ -88402,10 +88823,10 @@ function wallIntrusion(fps, walls) {
 	let pen = 0;
 	const push = new THREE.Vector2();
 	for (const fp of fps) for (const w of walls) {
-		const ax = w.a.x * MM$1, az = w.a.y * MM$1, bx = w.b.x * MM$1, bz = w.b.y * MM$1;
+		const ax = w.a.x * MM$2, az = w.a.y * MM$2, bx = w.b.x * MM$2, bz = w.b.y * MM$2;
 		const L = Math.hypot(bx - ax, bz - az);
 		if (L < .05) continue;
-		const t = (w.thickness || 120) * MM$1 * .5;
+		const t = (w.thickness || 120) * MM$2 * .5;
 		if (Math.max(ax, bx) < fp.minX - t || Math.min(ax, bx) > fp.maxX + t || Math.max(az, bz) < fp.minZ - t || Math.min(az, bz) > fp.maxZ + t) continue;
 		const n = Math.max(2, Math.ceil(L / .05));
 		let wp = 0;
@@ -88472,7 +88893,7 @@ function restoreTo(env, s) {
 * 壁から離れる向きに押し戻して置き直し、それでも突き抜ける小物は置かない
 */
 function emitItem(it, env) {
-	if (!env.walls?.length || !currentOcc) {
+	if (it.joinery || !env.walls?.length || !currentOcc) {
 		emitItemRaw(it, env);
 		return;
 	}
@@ -88515,8 +88936,8 @@ function emitItem(it, env) {
 				pen: r.pen,
 				v: { ...cur }
 			};
-			const nx = (cur.x ?? it.x) + Math.round(r.push.x * (r.pen + .01) / MM$1);
-			const ny = (cur.y ?? it.y) + Math.round(r.push.y * (r.pen + .01) / MM$1);
+			const nx = (cur.x ?? it.x) + Math.round(r.push.x * (r.pen + .01) / MM$2);
+			const ny = (cur.y ?? it.y) + Math.round(r.push.y * (r.pen + .01) / MM$2);
 			if (Math.hypot(nx - it.x, ny - it.y) > 300) break;
 			cur = {
 				...cur,
@@ -88567,8 +88988,8 @@ function emitItem(it, env) {
 			}
 			cur = {
 				...cur,
-				x: Math.round(cur.x + res.push.x * (res.pen + .01) / MM$1),
-				y: Math.round(cur.y + res.push.y * (res.pen + .01) / MM$1)
+				x: Math.round(cur.x + res.push.x * (res.pen + .01) / MM$2),
+				y: Math.round(cur.y + res.push.y * (res.pen + .01) / MM$2)
 			};
 		}
 	}
@@ -88645,7 +89066,7 @@ function floorAboveOf(model, f) {
 function hangYOf(model, f) {
 	return (x, y) => {
 		let top = f.ceilingHeight;
-		if (off("VOID_PENDANT")) return top * MM$1;
+		if (off("VOID_PENDANT")) return top * MM$2;
 		for (const u of model.floors.slice(model.floors.indexOf(f) + 1)) {
 			const r = u.rooms.find((q) => q.type === "void" && q.polygon.length >= 3 && pointInPolygon({
 				x,
@@ -88654,7 +89075,7 @@ function hangYOf(model, f) {
 			if (!r) break;
 			top = u.elevation - f.elevation + (r.ceilingHeight ?? u.ceilingHeight);
 		}
-		return top * MM$1;
+		return top * MM$2;
 	};
 }
 /** 室内の木の、指定の高さに対する葉の先の高さ（indoorTree の形から実測した最大） */
@@ -88672,7 +89093,7 @@ function treeRoom(it, env) {
 	if (above(it.x, it.y)) return { h: Math.min(h, (env.ceilingY - .1) / TREE_TOP) };
 	return {
 		h,
-		under: (x, z) => above(x / MM$1, z / MM$1)
+		under: (x, z) => above(x / MM$2, z / MM$2)
 	};
 }
 /**
@@ -88708,10 +89129,44 @@ function fitDepthToStairs(it, env, d) {
 	}
 	return out;
 }
+/** 寸法で作る造作: 板を描き、平面図・歩く当たり判定には外形の箱を 1 つ載せる */
+function joineryFurniture(fr, spec) {
+	drawJoinery(fr.mb, fr, spec);
+	const b = joineryBounds(joineryParts(spec));
+	if (spec.kind === "niche") return;
+	const [w, d] = [(b.u1 - b.u0) * MM$2, (b.v1 - b.v0) * MM$2];
+	const c = fr.point((b.u0 + b.u1) / 2 * MM$2, (b.v0 + b.v1) / 2 * MM$2, 0);
+	const key = spec.body === "wood" || spec.top === "wood" ? "f.wood" : "f.cabinet";
+	if (currentPlan && b.y0 < 1200) currentPlan.push({
+		key,
+		shape: "box",
+		cx: c.x,
+		cz: c.z,
+		w,
+		d,
+		ax: fr.along.x,
+		az: fr.along.z,
+		r: 0,
+		top: b.y1 * MM$2,
+		roomId: currentRoomId
+	});
+	if (!currentOcc || b.y1 <= 300) return;
+	const ex = (Math.abs(fr.along.x) * w + Math.abs(fr.inward.x) * d) / 2;
+	const ez = (Math.abs(fr.along.z) * w + Math.abs(fr.inward.z) * d) / 2;
+	currentOcc.push({
+		minX: c.x - ex,
+		maxX: c.x + ex,
+		minZ: c.z - ez,
+		maxZ: c.z + ez,
+		maxY: b.y1 * MM$2,
+		baseY: fr.origin.y + b.y0 * MM$2,
+		key
+	});
+}
 function emitItemBody(it, env) {
 	currentItems?.push(it);
 	const r = it.rot / DEG;
-	const fr = new Frame(env.mb, V$1(it.x * MM$1, env.y, it.y * MM$1), V$1(Math.cos(r), 0, Math.sin(r)), V$1(-Math.sin(r), 0, Math.cos(r)));
+	const fr = new Frame(env.mb, V$1(it.x * MM$2, env.y, it.y * MM$2), V$1(Math.cos(r), 0, Math.sin(r)), V$1(-Math.sin(r), 0, Math.cos(r)));
 	const roomId = it.roomId ?? currentRoomId;
 	switch (it.kind) {
 		case "kitchen":
@@ -88834,6 +89289,10 @@ function emitItemBody(it, env) {
 			openShelf(fr, 0, 0, it.id);
 			break;
 		case "builtin":
+			if (it.joinery) {
+				joineryFurniture(fr, it.joinery);
+				break;
+			}
 			builtinFurniture(fr, {
 				...it,
 				d: fitDepthToStairs(it, env, it.d ?? BUILTIN_VARIANTS[it.variant ?? "wallShelf"].d)
@@ -88933,8 +89392,8 @@ function collectBlocked(ctx, f, inner) {
 		const addH = (side, z) => {
 			if (Math.abs(p0.y - z) > tol) return;
 			const { f: fr } = sideFrame(ctx, side);
-			const a = (p0.x * MM$1 - fr.origin.x) * fr.along.x;
-			const b = (p1.x * MM$1 - fr.origin.x) * fr.along.x;
+			const a = (p0.x * MM$2 - fr.origin.x) * fr.along.x;
+			const b = (p1.x * MM$2 - fr.origin.x) * fr.along.x;
 			if (blocks) ctx.blocked[side].push([Math.min(a, b) - extra, Math.max(a, b) + extra]);
 			if (low) ((ctx.low ??= {})[side] ??= []).push([Math.min(a, b), Math.max(a, b)]);
 			if (door) ((ctx.doors ??= {})[side] ??= []).push([Math.min(a, b), Math.max(a, b)]);
@@ -88943,8 +89402,8 @@ function collectBlocked(ctx, f, inner) {
 		const addV = (side, x) => {
 			if (Math.abs(p0.x - x) > tol) return;
 			const { f: fr } = sideFrame(ctx, side);
-			const a = (p0.y * MM$1 - fr.origin.z) * fr.along.z;
-			const b = (p1.y * MM$1 - fr.origin.z) * fr.along.z;
+			const a = (p0.y * MM$2 - fr.origin.z) * fr.along.z;
+			const b = (p1.y * MM$2 - fr.origin.z) * fr.along.z;
 			if (blocks) ctx.blocked[side].push([Math.min(a, b) - extra, Math.max(a, b) + extra]);
 			if (low) ((ctx.low ??= {})[side] ??= []).push([Math.min(a, b), Math.max(a, b)]);
 			if (door) ((ctx.doors ??= {})[side] ??= []).push([Math.min(a, b), Math.max(a, b)]);
@@ -88994,8 +89453,8 @@ function collectBlocked(ctx, f, inner) {
 			const L = Math.hypot(dx, dy) || 1;
 			if (horiz ? dy / L >= .1 : dx / L >= .1) continue;
 			if (Math.abs((horiz ? w.a.y : w.a.x) - line) > tol) continue;
-			const a = horiz ? (w.a.x * MM$1 - fr.origin.x) * fr.along.x : (w.a.y * MM$1 - fr.origin.z) * fr.along.z;
-			const b = horiz ? (w.b.x * MM$1 - fr.origin.x) * fr.along.x : (w.b.y * MM$1 - fr.origin.z) * fr.along.z;
+			const a = horiz ? (w.a.x * MM$2 - fr.origin.x) * fr.along.x : (w.a.y * MM$2 - fr.origin.z) * fr.along.z;
+			const b = horiz ? (w.b.x * MM$2 - fr.origin.x) * fr.along.x : (w.b.y * MM$2 - fr.origin.z) * fr.along.z;
 			cover.push([Math.min(a, b), Math.max(a, b)]);
 		}
 		const gaps = subtractIntervals([-len / 2, len / 2], mergeIntervals(cover, .15)).filter(([a, b]) => b - a >= .3);
@@ -89090,7 +89549,7 @@ function alongBack(it, env, o) {
 		const qx = w.a.x + (w.b.x - w.a.x) / L * t - it.x;
 		const qy = w.a.y + (w.b.y - w.a.y) / L * t - it.y;
 		return {
-			u: (qx * ax + qy * ay) * MM$1,
+			u: (qx * ax + qy * ay) * MM$2,
 			v: -qx * ay + qy * ax
 		};
 	});
@@ -89114,7 +89573,7 @@ function mirrorTop(it, env, w, y, top) {
 		const at = alongBack(it, env, o);
 		if (!at || at.u1 < -w / 2 + .02 || at.u0 > w / 2 - .02) continue;
 		const eff = effectiveOpening(o, env.floor.ceilingHeight, spec);
-		const sill = eff.sill * MM$1;
+		const sill = eff.sill * MM$2;
 		if (sill + eff.height * .001 > y && sill - .06 < t && sill - .06 >= y + .4) t = sill - .06;
 	}
 	return t;
@@ -90524,12 +90983,12 @@ function layoutLivingFree(ctx, f) {
 	for (const c of cands.slice(0, 6)) {
 		const s0 = snapOf(env);
 		const seq0 = itemSeq;
-		const tf = new Frame(ctx.mb, V$1(c.px * MM$1, ctx.y, c.py * MM$1), V$1(c.ax, 0, c.ay), V$1(c.nx, 0, c.ny));
-		const back = new Frame(ctx.mb, tf.point(0, (c.d + 900) * MM$1, 0), tf.along.clone().negate(), tf.inward.clone().negate());
+		const tf = new Frame(ctx.mb, V$1(c.px * MM$2, ctx.y, c.py * MM$2), V$1(c.ax, 0, c.ay), V$1(c.nx, 0, c.ny));
+		const back = new Frame(ctx.mb, tf.point(0, (c.d + 900) * MM$2, 0), tf.along.clone().negate(), tf.inward.clone().negate());
 		if ((c.fixed || place("tv", tf, 0, 0, env, { w: 1.8 })) && place("sofa", back, 0, 0, env, { w: SOFA_W })) {
 			if (c.d >= 2400 && !tables.length) place("coffeeTable", back, 0, 1.65, env);
 			ctx.lights.push({
-				pos: tf.point(0, c.d * MM$1 / 2, env.ceilingY - .02),
+				pos: tf.point(0, c.d * MM$2 / 2, env.ceilingY - .02),
 				kind: "ceiling",
 				roomId: ctx.room.id
 			});
@@ -90544,7 +91003,7 @@ function layoutLDKMain(ctx, model, f) {
 	const { R } = ctx;
 	const W = R.maxX - R.minX;
 	const D = R.maxZ - R.minZ;
-	const ceilingY = f.ceilingHeight * MM$1;
+	const ceilingY = f.ceilingHeight * MM$2;
 	const winSide = Object.entries(ctx.windows).sort((a, b) => b[1] - a[1])[0][0];
 	const longX = W >= D;
 	const winParallelLong = (winSide === "n" || winSide === "s") === longX;
@@ -90556,8 +91015,8 @@ function layoutLDKMain(ctx, model, f) {
 		"toilet"
 	].map((t) => f.rooms.filter((r) => r.type === t)).find((l) => l.length) ?? [];
 	const wetC = wetRooms.length ? wetRooms.map((r) => ({
-		x: r.labelPos.x * MM$1,
-		y: r.labelPos.y * MM$1
+		x: r.labelPos.x * MM$2,
+		y: r.labelPos.y * MM$2
 	})).sort((a, b) => Math.hypot(a.x - cx0, a.y - cz0) - Math.hypot(b.x - cx0, b.y - cz0))[0] : null;
 	let kSide;
 	if (winParallelLong) {
@@ -90713,8 +91172,8 @@ function planKitchenSide(ctx, kit) {
 	const { w, d, v0 } = furnitureDims(kit);
 	const r = kit.rot / DEG;
 	const vm = v0 + d / 2;
-	const cx = kit.x * MM$1 - Math.sin(r) * vm;
-	const cz = kit.y * MM$1 + Math.cos(r) * vm;
+	const cx = kit.x * MM$2 - Math.sin(r) * vm;
+	const cz = kit.y * MM$2 + Math.cos(r) * vm;
 	const dist = {
 		n: Math.abs(cz - R.minZ),
 		s: Math.abs(R.maxZ - cz),
@@ -90874,7 +91333,7 @@ function joinDining(ctx, f, kit, kf, maxFar) {
 	const c = counterOf(kit);
 	if (!c || Math.abs(kit.rot / 90 - Math.round(kit.rot / 90)) > .02) return null;
 	const r = Math.round(kit.rot / 90) * 90 / DEG;
-	const K = new Frame(ctx.mb, V$1(kit.x * MM$1, ctx.env.y, kit.y * MM$1), V$1(Math.round(Math.cos(r)), 0, Math.round(Math.sin(r))), V$1(-Math.round(Math.sin(r)), 0, Math.round(Math.cos(r))));
+	const K = new Frame(ctx.mb, V$1(kit.x * MM$2, ctx.env.y, kit.y * MM$2), V$1(Math.round(Math.cos(r)), 0, Math.round(Math.sin(r))), V$1(-Math.round(Math.sin(r)), 0, Math.round(Math.cos(r))));
 	const tw = 1.8;
 	const td = .9;
 	const CH = .45;
@@ -90940,7 +91399,7 @@ function dressLiving(ctx) {
 	const s = [...sofas].sort((a, b) => (b.w ?? 2.1) - (a.w ?? 2.1))[0];
 	const w = s.w ?? 2.1;
 	const r = s.rot / DEG;
-	const fr = new Frame(ctx.mb, V$1(s.x * MM$1, ctx.y, s.y * MM$1), V$1(Math.cos(r), 0, Math.sin(r)), V$1(-Math.sin(r), 0, Math.cos(r)));
+	const fr = new Frame(ctx.mb, V$1(s.x * MM$2, ctx.y, s.y * MM$2), V$1(Math.cos(r), 0, Math.sin(r)), V$1(-Math.sin(r), 0, Math.cos(r)));
 	const front = fr.point(0, .9, 0);
 	const dir = fr.inward;
 	const hit = (lim, p, d) => Math.abs(d) < 1e-6 ? Infinity : (lim - p) / d;
@@ -91034,8 +91493,8 @@ function twinSide(it) {
 	if (off("BED_PILLOW")) return 0;
 	for (const o of floorBeds) {
 		if (o.id === it.id || o.kind !== "bed" || o.roomId !== it.roomId || Math.abs(((o.rot - it.rot + 540) % 360 + 360) % 360 - 180) > 5) continue;
-		const dx = (o.x - it.x) * MM$1;
-		const dy = (o.y - it.y) * MM$1;
+		const dx = (o.x - it.x) * MM$2;
+		const dy = (o.y - it.y) * MM$2;
 		const along = dx * Math.cos(a) + dy * Math.sin(a);
 		if (Math.abs(-dx * Math.sin(a) + dy * Math.cos(a)) > .3) continue;
 		if (Math.abs(along) > .3 && Math.abs(along) - ((it.w ?? 1.4) + (o.w ?? 1.4)) / 2 < .3) return along > 0 ? 1 : -1;
@@ -91177,8 +91636,8 @@ function cornerSign(ctx, f, fr) {
 		if (!wl) continue;
 		const L = Math.hypot(wl.b.x - wl.a.x, wl.b.y - wl.a.y) || 1;
 		const tm = (o.t0 + o.t1) / 2;
-		const mx = (wl.a.x + (wl.b.x - wl.a.x) * tm / L) * MM$1;
-		const mz = (wl.a.y + (wl.b.y - wl.a.y) * tm / L) * MM$1;
+		const mx = (wl.a.x + (wl.b.x - wl.a.x) * tm / L) * MM$2;
+		const mz = (wl.a.y + (wl.b.y - wl.a.y) * tm / L) * MM$2;
 		if (mx < R.minX - .4 || mx > R.maxX + .4 || mz < R.minZ - .4 || mz > R.maxZ + .4) continue;
 		sum += V$1(mx, fr.origin.y, mz).sub(fr.origin).dot(fr.along);
 	}
@@ -91194,8 +91653,8 @@ function doorSideOf(ctx, f) {
 		if (!wl) continue;
 		const L = Math.hypot(wl.b.x - wl.a.x, wl.b.y - wl.a.y) || 1;
 		const tm = (o.t0 + o.t1) / 2;
-		const mx = (wl.a.x + (wl.b.x - wl.a.x) * tm / L) * MM$1;
-		const mz = (wl.a.y + (wl.b.y - wl.a.y) * tm / L) * MM$1;
+		const mx = (wl.a.x + (wl.b.x - wl.a.x) * tm / L) * MM$2;
+		const mz = (wl.a.y + (wl.b.y - wl.a.y) * tm / L) * MM$2;
 		const inX = mx > R.minX - .05 && mx < R.maxX + .05;
 		const inZ = mz > R.minZ - .05 && mz < R.maxZ + .05;
 		const cands = [];
@@ -91207,7 +91666,7 @@ function doorSideOf(ctx, f) {
 			best = {
 				s: sd,
 				u: V$1(mx, fr.origin.y, mz).sub(fr.origin).dot(fr.along),
-				w: Math.abs(o.t1 - o.t0) * MM$1,
+				w: Math.abs(o.t1 - o.t0) * MM$2,
 				d
 			};
 		}
@@ -91225,8 +91684,8 @@ function doorSideOf(ctx, f) {
 */
 function layoutElevator(ctx, model, f) {
 	const { R } = ctx;
-	const cx = (R.minX + R.maxX) / 2 / MM$1;
-	const cz = (R.minZ + R.maxZ) / 2 / MM$1;
+	const cx = (R.minX + R.maxX) / 2 / MM$2;
+	const cz = (R.minZ + R.maxZ) / 2 / MM$2;
 	const lowest = !model.floors.some((g) => g.level < f.level && g.rooms.some((r) => isElevatorRoom(r) && pointInPolygon({
 		x: cx,
 		y: cz
@@ -93714,10 +94173,10 @@ function plantSpaceOf(meta, eaveM, fences = []) {
 			return n.inside ? -n.d : n.d;
 		}));
 		for (const w of f.walls) {
-			const ax = w.a.x * MM$1;
-			const az = w.a.y * MM$1;
-			const bx = w.b.x * MM$1;
-			const bz = w.b.y * MM$1;
+			const ax = w.a.x * MM$2;
+			const az = w.a.y * MM$2;
+			const bx = w.b.x * MM$2;
+			const bz = w.b.y * MM$2;
 			if (Math.max(sd(ax, az), sd(bx, bz), sd((ax + bx) / 2, (az + bz) / 2)) < .05) continue;
 			segs.push({
 				ax,
@@ -93725,8 +94184,8 @@ function plantSpaceOf(meta, eaveM, fences = []) {
 				bx,
 				bz,
 				y0: f.level === lowest ? -Infinity : o.y - FLOOR_DEPTH,
-				y1: w.topMm != null ? o.y + Math.max(300, w.topMm) * MM$1 : top,
-				half: w.thickness * MM$1 / 2 + .03
+				y1: w.topMm != null ? o.y + Math.max(300, w.topMm) * MM$2 : top,
+				half: w.thickness * MM$2 / 2 + .03
 			});
 		}
 	}

@@ -4,7 +4,7 @@
  * 置き直した階は手配置（model.furniture）になり、平面図・見積（キッチンの型）にもつながる。
  */
 import * as THREE from 'three';
-import { FABRIC_COLORS, WOOD_TONES, roomFloorOffsetMm, type BuildingModel, type BuiltinVariant, type FabricColor, type Floor, type FurnitureItem, type FurnitureKind, type Vec2 } from '../core/types';
+import { FABRIC_COLORS, WOOD_TONES, roomFloorOffsetMm, type BuildingModel, type BuiltinVariant, type FabricColor, type Floor, type FurnitureItem, type FurnitureKind, type JoinerySpec, type Vec2 } from '../core/types';
 import { distPointSegment, pointInPolygon } from '../core/geometry';
 import { BUILTIN_VARIANTS, FURNITURE_LABEL, KITCHEN_TYPES, SOFA_SHAPES, LEG_SIDES, WASH_STYLES, clearDrawnKitchen, furnitureDims, furnitureItems } from '../scene/furniture';
 import { furnitureGaps, mmText } from '../core/dims';
@@ -12,6 +12,9 @@ import { fitAlongWall, placeForMemo, relatedItem, viewpointFor } from '../core/m
 import type { DimLine3D, Handle3D, Viewer } from '../scene/viewer';
 import { h, clear, toast } from './dom';
 import { on, state } from './state';
+import { focusOn } from '../core/focusSwitches';
+import { ceilingAt, joineryFrom, joineryFromNiche, joineryLabel, sideWalls, slideJoinery, snapJoinery, syncJoineryNiches } from '../core/joinery';
+import { joineryFields, joineryPalette, keepFocus, putJoinery } from './joineryPanel';
 
 /** 幅（w）をハンドルで変えられる家具。キッチンは長さ（len = w + 0.3） */
 const WIDTH_KINDS = new Set<FurnitureKind>(['sofa', 'bed', 'tv', 'rug', 'cupboard', 'dining', 'hanger', 'builtin', 'washstand', 'kitchen']);
@@ -34,10 +37,14 @@ interface Add {
   kind: FurnitureKind;
   variant?: BuiltinVariant;
   kitchenType?: FurnitureItem['kitchenType'];
+  /** 寸法で作る造作（種類か型の名前と、寸法） */
+  joinery?: { key: string; spec: JoinerySpec };
+  /** コンセントの位置を入れる */
+  outlet?: boolean;
 }
 
-export function createFurnitureTool(v: Viewer, host: HTMLElement, onModelEdited: () => void, onActivate?: () => void) {
-  const panel = h('div', { class: 'furn-tool', hidden: true });
+export function createFurnitureTool(v: Viewer, host: HTMLElement, onModelEdited: (rebuild?: boolean) => void, onActivate?: () => void) {
+  const panel = h('div', { class: focusOn('joinery') ? 'furn-tool joinery' : 'furn-tool', hidden: true });
   host.appendChild(panel);
   let active = false;
   let sel: { level: number; id: string } | null = null;
@@ -75,8 +82,10 @@ export function createFurnitureTool(v: Viewer, host: HTMLElement, onModelEdited:
   const commit = () => {
     const m = model();
     if (!m) return;
-    v.rebuildFurniture(m);
-    onModelEdited();
+    // ニッチは壁に穴を開けるので、建物ごと作り直す。ほかの造作・家具は家具だけ
+    const rebuild = syncJoineryNiches(m);
+    if (!rebuild) v.rebuildFurniture(m);
+    onModelEdited(rebuild);
     render();
   };
   const selected = (): FurnitureItem | null => (sel ? itemsOf(sel.level).find((x) => x.id === sel!.id) ?? null : null);
@@ -138,7 +147,7 @@ export function createFurnitureTool(v: Viewer, host: HTMLElement, onModelEdited:
     const cx = pos.x / 1000;
     const cz = pos.y / 1000;
     const room = f.rooms.find((rm) => pointInPolygon({ x: pos.x, y: pos.y }, rm.polygon));
-    const y = f.elevation / 1000 + (room ? roomFloorOffsetMm(room) / 1000 : 0);
+    const y = f.elevation / 1000 + (room ? roomFloorOffsetMm(room) / 1000 : 0) + (it.joinery?.base ?? 0) / 1000;
     const P = (u: number, vv: number) => new THREE.Vector3(cx + u * Math.cos(r) - vv * Math.sin(r), y, cz + u * Math.sin(r) + vv * Math.cos(r));
     return [P(-w / 2, v0), P(w / 2, v0), P(w / 2, v0 + d), P(-w / 2, v0 + d)];
   };
@@ -154,6 +163,7 @@ export function createFurnitureTool(v: Viewer, host: HTMLElement, onModelEdited:
    * pos を渡すとその位置・寸法でのハンドル（ドラッグ中の下見せ）
    */
   const handlesFor = (it: FurnitureItem, f: Floor, pos: { x: number; y: number; rot: number } = it, dims: { w: number; d: number; v0: number } = dimsOf(it)): Handle3D[] => {
+    if (it.joinery) return joineryHandles(it.joinery, f, pos);
     const { w, d, v0 } = dims;
     const r = (pos.rot * Math.PI) / 180;
     const cx = pos.x / 1000;
@@ -168,11 +178,131 @@ export function createFurnitureTool(v: Viewer, host: HTMLElement, onModelEdited:
     if (DEPTH_KINDS.has(it.kind) || (it.kind === 'kitchen' && it.kitchenType === 'l')) out.push({ id: 'd+', kind: 'size', pos: P(0, v0 + d), title: it.kind === 'kitchen' ? 'ドラッグで袖の長さを変える' : 'ドラッグで奥行を変える' });
     return out;
   };
+  // ---- 寸法で作る造作のつまみ（幅・奥行・高さ・取付高さ。10mm 刻み、Shift で 1mm。壁・床・天井の近くで吸い付く） ----
+  const roomAt = (f: Floor, pos: Vec2, rot: number) => {
+    const r = (rot * Math.PI) / 180;
+    const q = { x: pos.x - Math.sin(r) * 100, y: pos.y + Math.cos(r) * 100 };
+    return f.rooms.find((rm) => pointInPolygon(q, rm.polygon));
+  };
+  const joineryPoint = (f: Floor, pos: { x: number; y: number; rot: number }) => {
+    const r = (pos.rot * Math.PI) / 180;
+    const room = roomAt(f, pos, pos.rot);
+    const y0 = f.elevation / 1000 + (room ? roomFloorOffsetMm(room) / 1000 : 0);
+    return (u: number, vv: number, y: number) => new THREE.Vector3((pos.x + u * Math.cos(r) - vv * Math.sin(r)) / 1000, y0 + y / 1000, (pos.y + u * Math.sin(r) + vv * Math.cos(r)) / 1000);
+  };
+  const joineryHandles = (s: JoinerySpec, f: Floor, pos: { x: number; y: number; rot: number }): Handle3D[] => {
+    const P = joineryPoint(f, pos);
+    const front = s.kind === 'niche' ? 0 : s.d;
+    const mid = s.base + s.h / 2;
+    const out: Handle3D[] = [
+      { id: 'j:w+', kind: 'size', pos: P(s.w / 2, front, mid), title: '幅。横にドラッグ（10mm 刻み。Shift で 1mm）' },
+      { id: 'j:w-', kind: 'size', pos: P(-s.w / 2, front, mid), title: '幅。横にドラッグ（10mm 刻み。Shift で 1mm）' },
+      { id: 'j:top', kind: 'pitch', on: true, pos: P(0, front, s.base + s.h), title: '上端の高さ。上下にドラッグ' },
+    ];
+    if (s.kind !== 'niche') out.push({ id: 'j:d', kind: 'size', pos: P(s.w / 4, front, s.base + s.h), title: '奥行。手前・奥にドラッグ' });
+    if (s.kind !== 'kitchenWall') out.push({ id: 'j:base', kind: 'pitch', pos: P(-s.w / 4, front, s.base), title: '取付高さ。上下にドラッグ（全体が動きます）' });
+    return out;
+  };
+  let jdrag: { id: string; f: Floor; s0: JoinerySpec; p0: { x: number; y: number; rot: number }; at: THREE.Vector3; dir: THREE.Vector3; t0: number; preview: { s: JoinerySpec; x: number; y: number } | null } | null = null;
+  /** 画面の点の視線に、軸（at + dir·t）がいちばん近づく t (m)。視線と軸がほぼ平行なら null */
+  const alongAxis = (ndc: THREE.Vector2, at: THREE.Vector3, dir: THREE.Vector3): number | null => {
+    const rc = new THREE.Raycaster();
+    rc.setFromCamera(ndc, v.camera);
+    const { origin: o, direction: e } = rc.ray;
+    const w = at.clone().sub(o);
+    const b = dir.dot(e);
+    const den = 1 - b * b;
+    if (den < 0.01) return null;
+    return (b * e.dot(w) - dir.dot(w)) / den;
+  };
+  const joineryDragStart = (hd: Handle3D, it: FurnitureItem, f: Floor, ndc: THREE.Vector2): boolean => {
+    const s0 = structuredClone(it.joinery!);
+    const r = (it.rot * Math.PI) / 180;
+    const u = new THREE.Vector3(Math.cos(r), 0, Math.sin(r));
+    const dir = hd.id === 'j:w+' ? u : hd.id === 'j:w-' ? u.negate() : hd.id === 'j:d' ? new THREE.Vector3(-Math.sin(r), 0, Math.cos(r)) : new THREE.Vector3(0, 1, 0);
+    jdrag = { id: hd.id, f, s0, p0: { x: it.x, y: it.y, rot: it.rot }, at: hd.pos.clone(), dir, t0: alongAxis(ndc, hd.pos, dir) ?? 0, preview: null };
+    return true;
+  };
+  const joineryDragMove = (ndc: THREE.Vector2) => {
+    const j = jdrag;
+    if (!j) return;
+    const t = alongAxis(ndc, j.at, j.dir);
+    if (t == null) return;
+    const mm = (t - j.t0) * 1000;
+    const step = v.dragMods.shift ? 1 : 10;
+    const s = structuredClone(j.s0);
+    let pos = { x: j.p0.x, y: j.p0.y };
+    let label = '';
+    /** 近く（30mm）に吸い付く先があればそこへ */
+    const near = (val: number, to: (number | null)[]) => to.find((q): q is number => q != null && !v.dragMods.shift && Math.abs(val - q) < 30);
+    if (j.id === 'j:w+' || j.id === 'j:w-') {
+      const sg = j.id === 'j:w+' ? 1 : -1;
+      const side = sideWalls(j.f, j.p0, s.d);
+      const raw = j.s0.w + mm;
+      const wall = sg > 0 ? side.right : side.left == null ? null : -side.left;
+      s.w = Math.max(100, near(raw, [wall == null ? null : wall + j.s0.w / 2]) ?? snapTo(raw, step));
+      pos = slideJoinery(j.p0, (sg * (s.w - j.s0.w)) / 2);
+      s.known = [...new Set([...s.known, 'w'])];
+      label = `幅 ${s.w.toLocaleString()} mm`;
+    } else if (j.id === 'j:d') {
+      s.d = Math.max(10, snapTo(j.s0.d + mm, step));
+      s.known = [...new Set([...s.known, 'd'])];
+      label = `奥行 ${s.d.toLocaleString()} mm`;
+    } else {
+      const r = (j.p0.rot * Math.PI) / 180;
+      const ch = ceilingAt(j.f, { x: j.p0.x - Math.sin(r) * 100, y: j.p0.y + Math.cos(r) * 100 });
+      const floating = s.kind === 'counter' && s.base > 0;
+      if (j.id === 'j:top' && !floating) {
+        const raw = j.s0.base + j.s0.h + mm;
+        const top = near(raw, [ch]) ?? snapTo(raw, step);
+        s.h = Math.max(6, top - s.base);
+        s.known = [...new Set([...s.known, 'h'])];
+        label = `上端 ${(s.base + s.h).toLocaleString()} mm${s.base + s.h === ch ? '（天井まで）' : ''}`;
+      } else {
+        const raw = j.s0.base + mm;
+        s.base = Math.max(0, near(raw, [0, ch - s.h]) ?? snapTo(raw, step));
+        s.known = [...new Set([...s.known, 'base', ...(floating ? ['h'] : [])])];
+        label = floating ? `天端 ${(s.base + s.h).toLocaleString()} mm` : `取付高さ ${s.base.toLocaleString()} mm${s.base + s.h === ch ? '（天井付け）' : ''}`;
+      }
+    }
+    j.preview = { s, ...pos };
+    const it = selected();
+    if (!it) return;
+    const shown = { ...it, joinery: s };
+    const at = { ...pos, rot: j.p0.rot };
+    v.setSelection(joineryOutline(s, j.f, at), true);
+    v.setHandles(joineryHandles(s, j.f, at));
+    v.setDimLines(dimLinesFor(shown, j.f, at));
+    v.setDragLabel(label);
+  };
+  const joineryDragEnd = (moved: boolean) => {
+    const j = jdrag;
+    jdrag = null;
+    v.setDragLabel(null);
+    if (!moved || !j?.preview) {
+      showSel();
+      return;
+    }
+    const pv = j.preview;
+    editSel((x) => {
+      putJoinery(x, pv.s);
+      x.x = pv.x;
+      x.y = pv.y;
+    });
+  };
+  /** 造作の正面の枠（選択の印・ドラッグ中の下見せ） */
+  const joineryOutline = (s: JoinerySpec, f: Floor, pos: { x: number; y: number; rot: number }): THREE.Vector3[] => {
+    const P = joineryPoint(f, pos);
+    const front = s.kind === 'niche' ? 0 : s.d;
+    return [P(-s.w / 2, front, s.base), P(s.w / 2, front, s.base), P(s.w / 2, front, s.base + s.h), P(-s.w / 2, front, s.base + s.h)];
+  };
+  const outlineOf = (it: FurnitureItem, f: Floor, pos: { x: number; y: number; rot: number } = it) => (it.joinery ? joineryOutline(it.joinery, f, pos) : footprintWorld(it, f, pos));
+
   /** 選んでいる家具に枠・ハンドル・寸法線を出す（無ければ消す） */
   const showSel = () => {
     const it = selected();
     const f = it && sel ? floorOf(sel.level) : null;
-    v.setSelection(it && f ? footprintWorld(it, f) : null);
+    v.setSelection(it && f ? outlineOf(it, f) : null, !!it?.joinery);
     v.setHandles(it && f && active && !add ? handlesFor(it, f) : null);
     v.setDimLines(it && f && active && !add ? dimLinesFor(it, f) : null);
     if (it && f && active) v.onDimEdit = applyGapEdit;
@@ -186,6 +316,7 @@ export function createFurnitureTool(v: Viewer, host: HTMLElement, onModelEdited:
     const it = selected();
     const f = floorOf(sel.level);
     if (!it || !f) return false;
+    if (it.joinery) return joineryDragStart(hd, it, f, ndc);
     hdrag = { id: hd.id, f, x0: it.x, y0: it.y, rot0: it.rot, dims0: dimsOf(it), preview: null };
     moving = false;
     return true;
@@ -275,6 +406,23 @@ export function createFurnitureTool(v: Viewer, host: HTMLElement, onModelEdited:
     const room = f.rooms.find((rm) => pointInPolygon({ x: pos.x, y: pos.y }, rm.polygon));
     const y = f.elevation / 1000 + (room ? roomFloorOffsetMm(room) / 1000 : 0) + 0.03;
     const P = (u: number, vv: number) => new THREE.Vector3(cx + u * Math.cos(r) - vv * Math.sin(r), y, cz + u * Math.sin(r) + vv * Math.cos(r));
+    if (it.joinery) {
+      const s = it.joinery;
+      const Q = joineryPoint(f, pos);
+      const front = s.kind === 'niche' ? 0 : s.d;
+      const out: DimLine3D[] = [
+        { id: 'w', a: Q(-s.w / 2, front, s.base + s.h + 60), b: Q(s.w / 2, front, s.base + s.h + 60), label: `W ${s.w.toLocaleString()}` },
+        { id: 'h', a: Q(s.w / 2 + 60, front, s.base), b: Q(s.w / 2 + 60, front, s.base + s.h), label: `H ${s.h.toLocaleString()}` },
+      ];
+      if (s.kind !== 'niche') out.push({ id: 'd', a: Q(s.w / 2, 0, s.base + s.h + 60), b: Q(s.w / 2, s.d, s.base + s.h + 60), label: `D ${s.d.toLocaleString()}` });
+      if (s.base > 0) out.push({ id: 'base', a: Q(-s.w / 2 - 60, front, 0), b: Q(-s.w / 2 - 60, front, s.base), label: `下 ${s.base.toLocaleString()}` });
+      const side = sideWalls(f, pos, s.d);
+      const gl = side.left == null ? 0 : -s.w / 2 - side.left;
+      const gr = side.right == null ? 0 : side.right - s.w / 2;
+      if (gl > 0.4 && gl < 12000) out.push({ id: 'gap:a', a: Q(-s.w / 2, front, s.base + s.h / 2), b: Q(side.left!, front, s.base + s.h / 2), label: (+gl.toFixed(1)).toLocaleString(), kind: 'gap', editable: true });
+      if (gr > 0.4 && gr < 12000) out.push({ id: 'gap:b', a: Q(s.w / 2, front, s.base + s.h / 2), b: Q(side.right!, front, s.base + s.h / 2), label: (+gr.toFixed(1)).toLocaleString(), kind: 'gap', editable: true });
+      return out;
+    }
     const out: DimLine3D[] = [
       { id: 'w', a: P(-w / 2, v0 + d + 0.22), b: P(w / 2, v0 + d + 0.22), label: `W ${mmText(w * 1000)}` },
       { id: 'd', a: P(w / 2 + 0.22, v0), b: P(w / 2 + 0.22, v0 + d), label: `D ${mmText(d * 1000)}` },
@@ -299,6 +447,13 @@ export function createFurnitureTool(v: Viewer, host: HTMLElement, onModelEdited:
     const it = selected();
     const f = sel ? floorOf(sel.level) : null;
     if (!it || !f) return;
+    if (it.joinery) {
+      const side = sideWalls(f, it, it.joinery.d);
+      const half = it.joinery.w / 2;
+      const du = id === 'gap:a' && side.left != null ? side.left + half + val : id === 'gap:b' && side.right != null ? side.right - half - val : null;
+      if (du != null) editSel((x) => Object.assign(x, slideJoinery(x, du)));
+      return;
+    }
     const room = f.rooms.find((rm) => pointInPolygon({ x: it.x, y: it.y }, rm.polygon));
     if (!room) return;
     const g = furnitureGaps(it, dimsOf(it), room.polygon, 60);
@@ -385,7 +540,11 @@ export function createFurnitureTool(v: Viewer, host: HTMLElement, onModelEdited:
     moving = false;
     return true;
   };
-  const dragMove = (p: THREE.Vector3) => {
+  const dragMove = (p: THREE.Vector3, ndc?: THREE.Vector2) => {
+    if (jdrag) {
+      if (ndc) joineryDragMove(ndc);
+      return;
+    }
     if (hdrag) {
       handleDragMove(p);
       return;
@@ -395,13 +554,17 @@ export function createFurnitureTool(v: Viewer, host: HTMLElement, onModelEdited:
     if (!it) return;
     const raw = { x: drag.x0 + (p.x - drag.p0.x) * 1000, y: drag.y0 + (p.z - drag.p0.z) * 1000 };
     // 壁に背を付ける家具は、壁ぎわ（70cm 以内）まで持っていくと壁に吸着（向きも壁に沿う）。部屋の中では自由に動く
-    const snap = WALL_KINDS.has(it.kind) ? snapToWall(drag.f, raw, 700) : null;
+    const snap = it.joinery ? (it.joinery.kind === 'kitchenWall' ? null : snapJoinery(drag.f, it, raw, it.joinery.kind === 'niche' ? 2500 : 700)) : WALL_KINDS.has(it.kind) ? snapToWall(drag.f, raw, 700) : null;
     drag.preview = snap ?? { x: Math.round(raw.x), y: Math.round(raw.y), rot: drag.rot0 };
-    v.setSelection(footprintWorld(it, drag.f, drag.preview));
+    v.setSelection(outlineOf(it, drag.f, drag.preview), !!it.joinery);
     v.setHandles(handlesFor(it, drag.f, drag.preview));
     v.setDimLines(dimLinesFor(it, drag.f, drag.preview));
   };
   const dragEnd = (_p: THREE.Vector3, moved: boolean) => {
+    if (jdrag) {
+      joineryDragEnd(moved);
+      return;
+    }
     if (hdrag) {
       handleDragEnd(moved);
       return;
@@ -424,6 +587,43 @@ export function createFurnitureTool(v: Viewer, host: HTMLElement, onModelEdited:
     const p = { x: pt.x * 1000, y: pt.z * 1000 };
     const room = f.rooms.find((r) => pointInPolygon(p, r.polygon));
     if (add || (moving && sel)) {
+      if (add?.outlet) {
+        const at = snapJoinery(f, { x: p.x, y: p.y, rot: 0 }, p, 600);
+        if (!at) {
+          toast('壁をクリックしてください', 'info');
+          return;
+        }
+        const up = pt.y * 1000 - f.elevation - (room ? roomFloorOffsetMm(room) : 0);
+        (f.outlets ??= []).push({ id: `c${Date.now().toString(36)}`, ...at, h: up > 80 ? snapTo(up, 50) : 250, kind: up > 900 && up < 1400 ? 'switch' : 'outlet' });
+        commit();
+        return;
+      }
+      const jn = add?.joinery?.spec ?? (add ? undefined : selected()?.joinery);
+      if (jn) {
+        // 作業台・腰壁・収納は部屋の中にも置ける（床をクリックしたとき、壁から 900mm より離れていれば、その場に）
+        const free = jn.kind === 'shelf' || jn.kind === 'niche' ? 2500 : 900;
+        const at = snapJoinery(f, { x: p.x, y: p.y, rot: 0, joinery: jn }, p, free) ?? { x: Math.round(p.x), y: Math.round(p.y), rot: snapJoinery(f, { x: p.x, y: p.y, rot: 0 }, p, 1e5)?.rot ?? 0 };
+        const q = roomAt(f, at, at.rot);
+        if (add) {
+          const s = structuredClone(jn);
+          // 壁の途中をクリックしたときは、棚・ニッチの下端をその高さに
+          const up = pt.y * 1000 - f.elevation - (q ? roomFloorOffsetMm(q) : 0);
+          if ((s.kind === 'shelf' || s.kind === 'niche') && up > 300) s.base = snapTo(up, 50);
+          const x: FurnitureItem = { id: `u${Date.now().toString(36)}`, kind: 'builtin', ...at, roomId: q?.id };
+          putJoinery(x, s);
+          explicit(f.level).push(x);
+          sel = { level: f.level, id: x.id };
+          add = null;
+          toast(`${labelOf(x)}を付けました。寸法は欄に mm で入れるか、印をドラッグで直せます`, 'ok', 3000);
+        } else {
+          const s = sel!;
+          const x = explicit(s.level).find((o) => o.id === s.id);
+          if (x) Object.assign(x, at, { roomId: q?.id ?? x.roomId });
+          moving = false;
+        }
+        commit();
+        return;
+      }
       const kind = add ? add.kind : selected()?.kind;
       if (!kind) return;
       const wallish = WALL_KINDS.has(kind);
@@ -455,6 +655,14 @@ export function createFurnitureTool(v: Viewer, host: HTMLElement, onModelEdited:
     sel = it ? { level: f.level, id: it.id } : null;
     render();
   };
+  /** 壁の中のニッチ（家具ではなく壁の面に当たる）か */
+  const nicheHere = (pt: THREE.Vector3): boolean => {
+    const f = floorAt(pt.y);
+    const it = f && itemAt(f.level, { x: pt.x * 1000, y: pt.z * 1000 }, 0.03);
+    if (!f || it?.joinery?.kind !== 'niche') return false;
+    const y = pt.y * 1000 - f.elevation;
+    return y > it.joinery.base - 100 && y < it.joinery.base + it.joinery.h + 100;
+  };
   /** 道具を開いていないときのクリック: その点に家具があれば道具を開いて選ぶ */
   const pickHere = (pt: THREE.Vector3): boolean => {
     const f = floorAt(pt.y);
@@ -470,20 +678,46 @@ export function createFurnitureTool(v: Viewer, host: HTMLElement, onModelEdited:
     return true;
   };
 
-  const labelOf = (it: FurnitureItem) => (it.kind === 'builtin' ? BUILTIN_VARIANTS[it.variant ?? 'wallShelf'].label : FURNITURE_LABEL[it.kind]);
+  const labelOf = (it: FurnitureItem) => (it.joinery ? joineryLabel(it.joinery.kind) : it.kind === 'builtin' ? BUILTIN_VARIANTS[it.variant ?? 'wallShelf'].label : FURNITURE_LABEL[it.kind]);
   const num = (label: string, value: number, step: number, min: number, max: number, set: (x: FurnitureItem, v: number) => void) =>
     h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), h('input', { type: 'number', step, min, max, value: +value.toFixed(2), onchange: (e: Event) => editSel((x) => set(x, +(e.target as HTMLInputElement).value)) }));
   const pick = <T extends string>(label: string, opts: [T, string][], cur: T, set: (x: FurnitureItem, v: T) => void) =>
     h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), h('select', { onchange: (e: Event) => editSel((x) => set(x, (e.target as HTMLSelectElement).value as T)) }, opts.map(([val, l]) => h('option', { value: val, selected: val === cur }, l))));
 
+  /** 欄の変更を、いまの操作（Tab・ボタンを押す）が終わってから入れる。途中で描き直すと、次に打つ欄・押しかけのボタンが消える */
+  const later: (() => void)[] = [];
+  let pressing = false;
+  const flush = () => {
+    if (pressing) return;
+    for (const run of later.splice(0)) run();
+  };
+  const editLater = (s: { level: number; id: string }, fn: (x: FurnitureItem) => void) => {
+    later.push(() => {
+      const x = explicit(s.level).find((q) => q.id === s.id);
+      if (!x) return;
+      fn(x);
+      commit();
+    });
+    window.setTimeout(flush, 0);
+  };
+  panel.addEventListener('pointerdown', () => (pressing = true), true);
+  for (const e of ['pointerup', 'pointercancel'])
+    window.addEventListener(e, () => {
+      if (!pressing) return;
+      pressing = false;
+      window.setTimeout(flush, 0);
+    }, true);
   function render() {
+    keepFocus(panel, draw);
+  }
+  function draw() {
     clear(panel);
     panel.hidden = !active;
     showSel();
     if (!active) return;
     panel.append(
       h('div', { class: 'furn-head' }, h('strong', null, '家具・造作'), h('button', { class: 'btn sm ghost', onclick: () => setActive(false) }, '閉じる')),
-      h('p', { class: 'hint' }, add ? `「${add.kind === 'builtin' ? BUILTIN_VARIANTS[add.variant ?? 'wallShelf'].label : add.kind === 'kitchen' ? `キッチン（${KITCHEN_TYPES.find((k) => k[0] === add!.kitchenType)?.[1] ?? ''}）` : FURNITURE_LABEL[add.kind]}」: 置きたい壁ぎわの床をクリック` : moving ? '移す先の床をクリック（壁ぎわの家具は壁に付きます）' : sel ? '橙の枠が選んだ家具。掴んでドラッグで動かし、前の丸で回し、辺の四角で広げます（壁ぎわの家具は壁に沿います。Shift で細かく）。黒の札は幅・奥行、青の札は壁までの距離で、青をクリックして数値を打つとその位置に動きます。矢印キーで 10 mm（Shift 100・Ctrl 半間）ずつ動かせます' : '家具をクリックして選ぶ／下から選んで床をクリックで置く'),
+      h('p', { class: 'hint' }, add?.outlet ? 'コンセント・スイッチのある壁をクリック（もう一度ボタンを押すと終わり）' : add?.joinery ? `「${joineryLabel(add.joinery.spec.kind)}」: 付けたい壁をクリック` : add ? `「${add.kind === 'builtin' ? BUILTIN_VARIANTS[add.variant ?? 'wallShelf'].label : add.kind === 'kitchen' ? `キッチン（${KITCHEN_TYPES.find((k) => k[0] === add!.kitchenType)?.[1] ?? ''}）` : FURNITURE_LABEL[add.kind]}」: 置きたい壁ぎわの床をクリック` : moving ? '移す先の床をクリック（壁ぎわの家具は壁に付きます）' : sel && selected()?.joinery ? '寸法は mm で入れます（Tab で次へ）。四角の印 = 幅・奥行、上下の印 = 高さ・取付高さ。壁・床・天井の近くで吸い付きます' : sel ? '橙の枠が選んだ家具。掴んでドラッグで動かし、前の丸で回し、辺の四角で広げます（壁ぎわの家具は壁に沿います。Shift で細かく）。黒の札は幅・奥行、青の札は壁までの距離で、青をクリックして数値を打つとその位置に動きます。矢印キーで 10 mm（Shift 100・Ctrl 半間）ずつ動かせます' : '家具をクリックして選ぶ／下から選んで床をクリックで置く'),
     );
     const it = selected();
     if (it) {
@@ -507,7 +741,17 @@ export function createFurnitureTool(v: Viewer, host: HTMLElement, onModelEdited:
         );
         if (it.kitchenType === 'l') box.append(num('袖の長さ (m)', it.d ?? 2.1, 0.1, 1.5, 2.8, (x, val) => (x.d = val)));
       }
-      if (it.kind === 'builtin') {
+      const jf = floorOf(sel!.level);
+      if (it.joinery && jf)
+        box.append(joineryFields({
+          item: it, floor: jf, others: itemsOf(jf.level).filter((q) => q.id !== it.id),
+          // 欄を出る動き（Tab）が終わってから描き直す（次に打つ欄を失わない）
+          edit: (fn) => editLater(sel!, fn),
+          refresh: render,
+        }));
+      if (focusOn('joinery') && !it.joinery && jf && joineryFrom(it, furnitureDims(it)))
+        box.append(h('button', { class: 'btn sm block dark', onclick: () => editSel((x) => { const s = joineryFrom(x, furnitureDims(x)); if (!s) return; putJoinery(x, s); const at = snapJoinery(jf, x, x, 300); if (at) Object.assign(x, at); }) }, '寸法を mm で直せる造作にする'));
+      if (it.kind === 'builtin' && !it.joinery) {
         const b = BUILTIN_VARIANTS[it.variant ?? 'wallShelf'];
         box.append(
           pick('造作の形', (Object.keys(BUILTIN_VARIANTS) as BuiltinVariant[]).map((k) => [k, BUILTIN_VARIANTS[k].label] as [BuiltinVariant, string]), it.variant ?? 'wallShelf', (x, val) => { x.variant = val; delete x.w; delete x.d; }),
@@ -536,6 +780,7 @@ export function createFurnitureTool(v: Viewer, host: HTMLElement, onModelEdited:
       if (FABRIC_KINDS.has(it.kind)) box.append(pick('張地の色', FABRIC_COLORS.map(([k, l]) => [k, l] as [FabricColor, string]), it.fabricColor ?? 'preset', (x, val) => { if (val === 'preset') delete x.fabricColor; else x.fabricColor = val; }));
       box.append(
         h('div', { class: 'btn-row' },
+          it.joinery ? h('button', { class: 'btn sm', onclick: () => { const s = sel!; const x = structuredClone(it); x.id = `u${Date.now().toString(36)}`; Object.assign(x, slideJoinery(x, x.joinery!.w)); explicit(s.level).push(x); sel = { level: s.level, id: x.id }; commit(); } }, '複製') : null,
           h('button', { class: 'btn sm', onclick: () => { const s = sel!; const list = explicit(s.level); const i = list.findIndex((q) => q.id === s.id); if (i >= 0) list.splice(i, 1); sel = null; commit(); } }, '消す'),
           h('button', { class: 'btn sm ghost', onclick: () => { sel = null; moving = false; render(); } }, '選ぶのをやめる'),
         ),
@@ -544,9 +789,30 @@ export function createFurnitureTool(v: Viewer, host: HTMLElement, onModelEdited:
     }
     const chip = (label: string, a: Add) =>
       h('button', { class: `btn sm ${add && add.kind === a.kind && add.variant === a.variant && add.kitchenType === a.kitchenType ? 'dark' : 'ghost'}`, onclick: () => { add = add && add.kind === a.kind && add.variant === a.variant && add.kitchenType === a.kitchenType ? null : a; moving = false; render(); } }, label);
+    if (focusOn('joinery')) {
+      const choose = (a: Add | null) => { add = a; moving = false; render(); };
+      panel.append(joineryPalette((k) => add?.joinery?.key === k, (key, spec) => choose(add?.joinery?.key === key ? null : { kind: 'builtin', joinery: { key, spec } }), () => choose(add?.outlet ? null : { kind: 'builtin', outlet: true }), !!add?.outlet, render));
+      const m = model();
+      for (const f of m?.floors ?? []) {
+        const read = (f.niches ?? []).filter((n) => !n.id.startsWith('jn:'));
+        if (read.length)
+          panel.append(h('div', { class: 'jn jn-list' }, h('div', { class: 'jn-label' }, `${f.level < 0 ? `地下 ${-f.level}` : f.level} 階の図面のニッチ`), read.map((n) => h('button', { class: 'btn sm', onclick: () => {
+            const x = joineryFromNiche(f, n, `u${Date.now().toString(36)}`);
+            explicit(f.level).push(x);
+            f.niches = f.niches!.filter((q) => q !== n);
+            sel = { level: f.level, id: x.id };
+            commit();
+          } }, `幅 ${Math.round(Math.hypot(n.b.x - n.a.x, n.b.y - n.a.y)).toLocaleString()} を直す`))));
+        if (f.outlets?.length)
+          panel.append(h('div', { class: 'jn jn-list' }, h('div', { class: 'jn-label' }, `${f.level < 0 ? `地下 ${-f.level}` : f.level} 階のコンセント・スイッチ（床からの高さ mm）`), f.outlets.map((o) => h('div', { class: 'jn-row' },
+            h('input', { type: 'number', step: 5, 'data-k': o.id, value: o.h, 'aria-label': '床からの高さ', onchange: (e: Event) => { const val = +(e.target as HTMLInputElement).value; window.setTimeout(() => { o.h = Math.max(0, val); commit(); }, 0); } }),
+            h('select', { 'aria-label': '種類', onchange: (e: Event) => { o.kind = (e.target as HTMLSelectElement).value as 'outlet' | 'switch'; commit(); } }, h('option', { value: 'outlet', selected: o.kind !== 'switch' }, 'コンセント'), h('option', { value: 'switch', selected: o.kind === 'switch' }, 'スイッチ')),
+            h('button', { class: 'btn sm', onclick: () => { f.outlets = f.outlets!.filter((q) => q !== o); if (!f.outlets.length) delete f.outlets; commit(); } }, '消す')))));
+      }
+    }
     panel.append(
-      h('div', { class: 'field-label', style: 'margin-top:8px' }, '造作家具を置く'),
-      h('div', { class: 'chips' }, (Object.keys(BUILTIN_VARIANTS) as BuiltinVariant[]).map((k) => chip(BUILTIN_VARIANTS[k].label.replace(/（.*$/, ''), { kind: 'builtin', variant: k }))),
+      h('div', { class: 'field-label', style: 'margin-top:8px' }, focusOn('joinery') ? 'そのほかの造作（形を選ぶだけ）' : '造作家具を置く'),
+      h('div', { class: 'chips' }, (Object.keys(BUILTIN_VARIANTS) as BuiltinVariant[]).filter((k) => !focusOn('joinery') || ['wallShelf', 'shelfDesk', 'bench'].includes(k)).map((k) => chip(BUILTIN_VARIANTS[k].label.replace(/（.*$/, ''), { kind: 'builtin', variant: k }))),
       h('div', { class: 'field-label', style: 'margin-top:8px' }, 'キッチンを置く'),
       h('div', { class: 'chips' }, KITCHEN_TYPES.map(([k, l]) => chip(l.replace(/（.*$/, ''), { kind: 'kitchen', kitchenType: k }))),
       h('div', { class: 'field-label', style: 'margin-top:8px' }, '家具を置く'),
@@ -654,5 +920,5 @@ export function createFurnitureTool(v: Viewer, host: HTMLElement, onModelEdited:
     if (sel && !selected()) sel = null;
     render();
   };
-  return { button: btn, setActive, isActive: () => active, pickHere, dragStart, dragMove, dragEnd, refresh };
+  return { button: btn, setActive, isActive: () => active, pickHere, nicheHere, dragStart, dragMove, dragEnd, refresh };
 }

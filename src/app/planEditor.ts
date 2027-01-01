@@ -1799,7 +1799,8 @@ export function openPlanEditor(host: HTMLElement, model: BuildingModel, onDone: 
             h('p', { class: 'hint' }, 'シンクはコンロの反対側に付きます。記号の矢印が部屋側（手前）です。冷蔵庫を別の場所に置くときは「置かない」にして、一覧の「冷蔵庫」を追加してください。'),
           );
         }
-        if (it.kind === 'builtin')
+        if (it.joinery) panel.append(h('p', { class: 'hint' }, `寸法で作った造作です（幅 ${it.joinery.w.toLocaleString()} × 奥行 ${it.joinery.d.toLocaleString()} × 高さ ${it.joinery.h.toLocaleString()} mm）。寸法は 3D の「家具」で直します。`));
+        if (it.kind === 'builtin' && !it.joinery)
           panel.append(
             h('label', { class: 'field' }, h('span', { class: 'field-label' }, '造作の形'), h('select', { onchange: (e: Event) => edit((x) => { x.variant = (e.target as HTMLSelectElement).value as BuiltinVariant; delete x.w; delete x.d; }) }, (Object.keys(BUILTIN_VARIANTS) as BuiltinVariant[]).map((v) => h('option', { value: v, selected: v === (it.variant ?? 'wallShelf') }, BUILTIN_VARIANTS[v].label)))),
             h('label', { class: 'field' }, h('span', { class: 'field-label' }, '幅 (m)'), h('input', { type: 'number', step: 0.1, min: 0.4, max: 6, value: furnitureDims(it).w, onchange: (e: Event) => edit((x) => (x.w = +(e.target as HTMLInputElement).value)) })),

@@ -1,6 +1,7 @@
 /**
  * 3D ビューア（リアルタイム PBR + 影 + アンビエントオクルージョン）
  */
+import { fitCasterBox } from '../sunstudy/shadowFit';
 import * as THREE from 'three';
 import { CUBE_FACES } from './panorama';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -50,6 +51,7 @@ export { keepShadowDue } from './keepShadowDue';
 import { RectAreaLightUniformsLib } from 'three/examples/jsm/lights/RectAreaLightUniformsLib.js';
 import { MaterialRegistry, deepEavesWood, lampTint } from './materials';
 import { roomProbeUniforms } from './roomProbe';
+import { SceneLight } from '../light/sceneLight';
 import { beginPlanarMirror, endPlanarMirror } from './planarMirror';
 import { pointInPolygon } from '../core/geometry';
 import { roomsUnderSky } from '../core/courtyard';
@@ -155,6 +157,14 @@ export const DEFAULT_LOOK = {
   autoExposure: 0.3,
   /** 室内（昼）の露出の底上げ: 均一な光を減らしたぶん、白い壁がグレーに沈んで見えないように */
   interiorBoost: 1.22,
+  /** 焼いた光の室内の、窓の外の露出（外観は 0.92。大きいほど窓の外が白い） */
+  bakedExposure: 1.9,
+  /** 焼いた光の室内の、日だまりの明るさの上限（外観の日差しを 1 とした倍率） */
+  bakedSun: 1.7,
+  /** 階調を AgX にしたときの、外観の露出の倍率（中間の明暗・彩度は light/bakedShader.ts の AGX_LOOK） */
+  agxExterior: 1.35,
+  /** 焼いた光の室内の、光のにじみの倍率 */
+  bakedBloom: 0.5,
   /** 光のにじみ: 強さ・広がり・にじみ始める明るさ */
   bloom: 0.13,
   bloomRadius: 0.62,
@@ -543,10 +553,16 @@ export class Viewer {
     }
   }
   private balanceOutside: string | null = null;
+  /** 焼いた光（スイッチ bakedLight。無ければ何もしない） */
+  readonly light = new SceneLight(this);
+  /** いまいる部屋（焼いた光の露出を部屋ごとに固定する） */
+  private litRoom: string | null = null;
   /** 時間帯ごとの露出（室内では壁の明るさで補正する前の値） */
   private exposureBase = 1;
   private applyLightBalance(force = false) {
     const outside = !this.cameraInside();
+    // 焼いた光の室内: 外の光は外観と同じ配分（窓の外が外観と同じ光で見える）。室内は焼いた光に置き換わる（roomProbe.ts）
+    const baked = this.light.on && !outside && !this.cut;
     this.tuneGlass(outside);
     const cast = skinShadowSide(outside);
     for (const k of [...SKIN_KEYS, ...this.registry.zoneKeys()]) {
@@ -560,10 +576,11 @@ export class Viewer {
     // 陰影のテイストの昼の室内か（夕景・夜は照明の絵なので、ほかのテイストと同じ）
     const tod0 = this.design.timeOfDay;
     const lowKey = !outside && this.lowKey() && (tod0 === 'day' || tod0 === 'morning');
-    const balanceKey = `${outside}|${portalsOn}|${lowKey}`;
+    if (baked) this.light.room = this.litRoom = this.roomAtCamera()?.ri.room.id ?? this.litRoom;
+    const balanceKey = `${outside}|${portalsOn}|${lowKey}${baked ? `|${this.litRoom}` : ''}`;
     if (!force && balanceKey === this.balanceOutside) return;
     this.balanceOutside = balanceKey;
-    this.sun.shadow.bias = sunShadowBias(outside);
+    if (!this.sunCoverage) this.sun.shadow.bias = sunShadowBias(outside);
     if (this.hazeInside === outside) {
       this.hazeInside = !outside;
       this.applyHaze();
@@ -571,7 +588,7 @@ export class Viewer {
     const night = this.design.timeOfDay === 'night';
     const b = this.lightBase;
     roomProbeUniforms.roomIndirect.value = lowKey ? (portalsOn ? this.look.lowKeyIndirect : this.look.lowKeyIndirectBrowse) : 1;
-    if ((outside && !night) || lowKey) {
+    if (((outside || baked) && !night) || lowKey) {
       // 屋外の昼。陰影のテイストの室内も、光は屋外と同じ配分（窓の外が外観と同じ明るさで見える。室内は素材の側で拡散光を絞る）
       this.sun.intensity = b.sun * this.look.extSun;
       this.hemi.intensity = b.hemi * this.look.extHemi;
@@ -604,12 +621,21 @@ export class Viewer {
     }
     // 露出: 室内（面の光あり）は壁の明るさに合わせる
     this.renderer.toneMappingExposure = this.exposureBase * (portalsOn && this.design.timeOfDay !== 'evening' ? this.wallExposureGain() : this.exteriorExposureGain(outside));
+    // 焼いた光の室内: 露出は部屋ごとに固定。室内は屋外の数十分の 1 の明るさなので、そのまま露出を上げると窓の外・空・かすみ・照明の面まで
+    // 一緒に白く飛ぶ。建築写真の重ね撮り（室内用と窓用の 2 枚を合わせる）と同じに、窓の外は今までの露出で写し、室内の光だけを部屋の倍率で上げる
+    if (this.light.on && !baked) this.renderer.toneMappingExposure *= this.look.agxExterior;
+    if (baked) {
+      this.renderer.toneMappingExposure = this.exposureBase * this.look.bakedExposure;
+      this.setRoomGain(this.light.gain(this.litRoom), force);
+    } else this.gainTo = null;
+    // 焼いた光には、隅の陰りがもう入っている。画面の陰影の計算を重ねると、隅が二重に暗くなる
+    this.gtao.enabled = !baked;
     // 光のにじみ: 屋外の昼は弱く（日なたの白い壁や隣家の箱まで光って見える）。室内と夕景・夜景は、窓・照明がにじむ
     const dusk = this.design.timeOfDay === 'evening' || night;
-    this.bloom.strength = this.lowPower ? 0 : this.look.bloom * (outside && !dusk ? 0.35 : 1);
+    this.bloom.strength = this.lowPower ? 0 : this.look.bloom * (outside && !dusk ? 0.35 : baked ? this.look.bakedBloom : 1);
     this.bloom.enabled = !this.lowPower && this.screenFinish && !this.planFlat();
     // 室内の視点では空（青）の環境光をやめ、暖かい無彩色の環境光にする（グレーの壁・白い布が青くかぶらない）
-    const indoorEnv = !outside && this.envIndoorRT ? this.envIndoorRT.texture : this.envRT?.texture ?? null;
+    const indoorEnv = !outside && !baked && this.envIndoorRT ? this.envIndoorRT.texture : this.envRT?.texture ?? null;
     if (this.scene.environment !== indoorEnv) this.scene.environment = indoorEnv;
     this.hemi.color.set(outside || lowKey ? '#dbe8ff' : '#efeae2');
     this._dirty = true;
@@ -659,6 +685,42 @@ export class Viewer {
     const tod = this.design.timeOfDay;
     return this.portalLights.length > 0 && (tod === 'day' || tod === 'morning') ? this.wallExposureGain() : 0;
   }
+  /** 部屋の倍率の行き先（null = 焼いた光の室内ではない） */
+  private gainTo: THREE.Vector3 | null = null;
+  /** 部屋を移ったときは、目が慣れるのと同じに 0.5 秒ほどかけて明るさを合わせる（急に明るさが跳ばない）。初めて入ったとき・数字を直したときはすぐ */
+  private setRoomGain(to: THREE.Vector3, now: boolean) {
+    const jump = now || !this.gainTo;
+    this.gainTo = to;
+    if (jump) this.applyRoomGain(to);
+  }
+  private applyRoomGain(gain: THREE.Vector3) {
+    const u = this.light.uniforms;
+    const glass = this.light.pack!.conditions.glass;
+    u.bakeGain.value.copy(gain);
+    // 日だまりは、実際の比（部屋の光の数十倍）のままだと床の木目まで真っ白に飛ぶ。写真の白飛びを抑える現像と同じに、上限を付ける。
+    // 壁や天井へはね返る光は、実際の比のまま（焼いた光に入っている）
+    u.bakeGlass.value.copy(gain).multiplyScalar(glass * Math.min(1, this.look.bakedSun / (glass * Math.max(gain.x, gain.y, gain.z))));
+  }
+  /** 毎フレーム: 部屋の倍率を行き先へ近づける。近づけたら true（もう 1 枚描く） */
+  private easeRoomGain(dt: number): boolean {
+    if (!this.gainTo || !this.light.on) return false;
+    const now = this.light.uniforms.bakeGain.value as THREE.Vector3;
+    const off = Math.abs(Math.log(now.y / this.gainTo.y));
+    if (off < 0.002) return false;
+    const k = off < 0.02 ? 1 : 1 - Math.exp(-dt * 6);
+    this.applyRoomGain(new THREE.Vector3(now.x * (this.gainTo.x / now.x) ** k, now.y * (this.gainTo.y / now.y) ** k, now.z * (this.gainTo.z / now.z) ** k));
+    return true;
+  }
+  /** 焼いた光を貼った・外したあと */
+  relight() {
+    this.probeDirty = true;
+    // 階調は AgX: 焼いた光は明暗の幅が広く、ACES では木の色が橙に転び、白い壁の日なたが黄色くなる（docs/specs/focus-3d/phase4.md の比較）。
+    // 室内と外を行き来するたびに描くプログラムを作り直さないよう、焼いた光がある間は外観も同じ階調にする
+    this.renderer.toneMapping = this.light.on ? THREE.CustomToneMapping : THREE.ACESFilmicToneMapping;
+    this.applyLightsVisibility();
+    this.applyLightBalance(true);
+    this._dirty = true;
+  }
   /** 光の配分と露出を、いまの状態（室内／屋外・照明の表示）で計算し直す（書き出しの前後で呼ぶ） */
   refreshLightBalance() {
     this.applyLightBalance(true);
@@ -679,6 +741,10 @@ export class Viewer {
    */
   readonly lowPower = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   /** カメラが建物の箱の中（室内の視点）か */
+  /** カメラが建物の中にあるか（決めの 1 枚の、露出の決め方を分ける） */
+  cameraIndoors(): boolean {
+    return this.cameraInside();
+  }
   private cameraInside(): boolean {
     const b = this.state?.meta.bbox;
     const p = this.camera.position;
@@ -1755,7 +1821,10 @@ export class Viewer {
     const gen = ++this.modelGen;
     this.loads.track(
       placeModels(fur.models, this.groups.furniture, () => gen === this.modelGen).then((n) => {
-        if (n) this.dirty = true;
+        if (n) {
+          this.light.refresh();
+          this.dirty = true;
+        }
       }),
     );
     this.state = { ...this.state, model, lights: fur.lights, occupancy: fur.occupancy };
@@ -2523,6 +2592,7 @@ export class Viewer {
     if (this.keys.size || this.walkVel.lengthSq() > 1e-6 || this.walkImpulse.lengthSq() > 1e-6 || this.bobAmp > 1e-3 || Math.abs(this.turnVel) > 1e-3) this.walk(dt);
     this.stepFov(dt);
     this.stepDoors(dt);
+    if (this.easeRoomGain(dt)) this._dirty = true;
     if (this.drift && !this.anim && this.navMode !== 'walk') {
       // ゆっくり回り込む（高品質描画のまま: 操作扱いにしない）
       const t = this.controls.target;
@@ -2618,9 +2688,16 @@ export class Viewer {
       this.drawingEl = document.createElement('div');
       this.drawingEl.textContent = '描いています…';
       this.drawingEl.style.cssText = 'position:absolute;left:50%;bottom:28px;transform:translateX(-50%);padding:6px 14px;border-radius:999px;background:rgba(28,29,32,.72);color:#fff;font-size:13px;pointer-events:none;z-index:3';
+      this.drawingEl.hidden = true;
       this.container.appendChild(this.drawingEl);
     }
-    if (this.drawingEl) this.drawingEl.hidden = !show;
+    if (!this.drawingEl) return;
+    if (show && this.drawingEl.hidden !== false && focusOn('sunView')) {
+      // 日照の時刻の帯に重ねない
+      const bar = this.container.parentElement?.querySelector<HTMLElement>('.overlay-bar');
+      this.drawingEl.style.bottom = bar?.offsetHeight ? `${Math.round(this.container.getBoundingClientRect().bottom - bar.getBoundingClientRect().top + 12)}px` : '28px';
+    }
+    this.drawingEl.hidden = !show;
   }
 
   /** 人の操作・移動の演出で動いているか（構図を当てただけ・灯りを替えただけの 1 コマではなく） */
@@ -2746,7 +2823,8 @@ export class Viewer {
     const tod = this.design.timeOfDay;
     const needed = tod === 'evening' || tod === 'night';
     const inside = this.cameraInside();
-    this.groups.lights.visible = needed || (this.viewMode === 'finish' && inside);
+    const baked = this.light.on && inside && !this.cut;
+    this.groups.lights.visible = !baked && (needed || (this.viewMode === 'finish' && inside));
     // 室内の灯り: 室内から見るときは下向きの光、外から見るときは窓を灯す全方向の光
     if (this.lampSets && (this.lampSets.inner.visible !== inside || this.lampSets.outer.visible === inside)) {
       this.lampSets.inner.visible = inside;
@@ -2758,7 +2836,7 @@ export class Viewer {
       this.gateInside = inside;
       this.gateStale.add('screen').add('composer');
     }
-    this.portalGroup.visible = this.portalLights.length > 0 && tod !== 'night' && !this.cut && this.cameraInside();
+    this.portalGroup.visible = !baked && this.portalLights.length > 0 && tod !== 'night' && !this.cut && this.cameraInside();
     // 歩いて別の部屋へ入ったら、その部屋の窓に付け替える（止まった絵を待たない）
     if (this.portalGroup.visible && this.assignPortals(this.roomAtCamera()?.ri ?? null)) this.probeDirty = true;
   }
@@ -3211,7 +3289,10 @@ export class Viewer {
       const gen = ++this.modelGen;
       this.loads.track(
         placeModels(newFur.models, this.groups.furniture, () => gen === this.modelGen).then((n) => {
-          if (n) this.dirty = true;
+          if (n) {
+            this.light.refresh();
+            this.dirty = true;
+          }
         }),
       );
     } else {
@@ -3239,6 +3320,7 @@ export class Viewer {
     this.setCut(this.cut);
     // 外部の建物（3DS）で置き換え中なら、作り直した PDF の建物もまた隠す
     this.applyExternalReplace();
+    this.light.refresh();
     this.dirty = true;
   }
 
@@ -3472,6 +3554,7 @@ export class Viewer {
       // 太陽の強さ・照り返しは時間帯で決まる。空と環境の絵だけ替えると、夜の空の下で家が昼の日差しに照らされたままだった
       this.setSunDirection(this.sunDir);
     }
+    this.light.refresh();
     this.applyLightsVisibility();
     void ext;
     this.dirty = true;
@@ -3510,6 +3593,18 @@ export class Viewer {
     this.fitShadow();
   }
 
+  /**
+   * 日照の画面の影の範囲（入れると、建物と視点に合わせた箱で影を描く）。radius = 影を描く円の半径、y0・y1 = 影を受ける物の低い所と高い所、
+   * top = 影を落とす物のいちばん高い所。null で今までの範囲に戻す
+   */
+  private sunCoverage: { radius: number; y0: number; y1: number; top: number } | null = null;
+  setSunCoverage(c: { radius: number; y0: number; y1: number; top: number } | null) {
+    const p = this.sunCoverage;
+    if (p === c || (p && c && Math.abs(p.radius - c.radius) < 0.1 && Math.abs(p.y0 - c.y0) < 0.1 && Math.abs(p.y1 - c.y1) < 0.1 && Math.abs(p.top - c.top) < 0.1)) return;
+    this.sunCoverage = c;
+    this.fitShadow(undefined, false);
+  }
+
   /** 影の範囲を中心 center・半径 radius (m) の箱にする */
   fitShadowTo(center: THREE.Vector3, radius: number, envUpdate = true) {
     const r = Math.max(1, radius);
@@ -3523,14 +3618,24 @@ export class Viewer {
     cam.near = 0.5;
     cam.far = this.shadowReach * 2.5;
     cam.updateProjectionMatrix();
+    if (!this.sunCoverage) this.sun.shadow.normalBias = 0.03;
     this.sun.target.position.copy(c);
     this.setSunDirection(this.sunDir, envUpdate);
     this.updateTownCasters();
   }
 
   /** 太陽の強さの割合（夜は 0。地平線の近くで弱まる） */
-  private sunShare(tod: DesignOptions['timeOfDay']): number {
-    return tod === 'night' ? 0 : Math.max(0, Math.min(1, Math.asin(this.sunDir.y) / 0.12));
+  private sunShare(tod: DesignOptions['timeOfDay'], dir = this.sunDir): number {
+    return tod === 'night' ? 0 : Math.max(0, Math.min(1, Math.asin(dir.y) / 0.12));
+  }
+  /** 太陽の高さから決まる日差しの色（低いほど暖かい） */
+  private static sunTint(elev: number): [number, number, number] {
+    const warm = 1 - Math.min(1, Math.max(0, elev / 0.6));
+    return [1, 0.93 - 0.25 * warm, 0.84 - 0.45 * warm];
+  }
+  /** その向きに太陽があるときの、屋外の日差しの強さと色（画面の外観と同じ値。光を焼くときに使う） */
+  outdoorSun(dir: THREE.Vector3): { e: number; color: [number, number, number] } {
+    return { e: 5.5 * this.sunShare(this.design.timeOfDay, dir) * this.look.extSun, color: Viewer.sunTint(Math.asin(dir.y)) };
   }
 
   setSunDirection(dir: THREE.Vector3, envUpdate = true) {
@@ -3540,11 +3645,22 @@ export class Viewer {
     const c = this.shadowCenter ? this.shadowCenter.clone() : b ? b.getCenter(new THREE.Vector3()) : new THREE.Vector3();
     this.sun.target.position.copy(c);
     this.sun.position.copy(c).addScaledVector(this.sunDir, this.shadowReach);
+    const cov = this.sunCoverage;
+    if (cov && this.sunDir.y > 0.01) {
+      const box = fitCasterBox(this.sunDir, { x: c.x, z: c.z, ...cov }, cov.top, this.shadowReach > 80 ? { least: this.shadowReach } : undefined);
+      this.sun.position.set(...box.position);
+      this.sun.target.position.set(...box.target);
+      const { left, right, top, bottom, near, far } = box;
+      Object.assign(this.sun.shadow.camera, { left, right, top, bottom, near, far });
+      this.sun.shadow.camera.updateProjectionMatrix();
+      // 影の浮き・縞は、奥行きの実寸 2cm と、面に沿って影の画素 1.5 個ぶんの逃げで抑える
+      this.sun.shadow.bias = -0.02 / (far - near);
+      this.sun.shadow.normalBias = Math.min(0.08, (1.5 * 2 * cov.radius) / this.sun.shadow.mapSize.x);
+    }
     const elev = Math.asin(this.sunDir.y);
     const night = this.design.timeOfDay === 'night';
     const k = this.sunShare(this.design.timeOfDay);
-    const warm = 1 - Math.min(1, Math.max(0, elev / 0.6));
-    this.sun.color.setRGB(1, 0.93 - 0.25 * warm, 0.84 - 0.45 * warm);
+    this.sun.color.setRGB(...Viewer.sunTint(elev));
     this.lightBase.sun = 5.5 * k;
     this.sun.visible = sunInScene(this.design.timeOfDay, k);
     this.lightBase.hemi = night ? 0.03 : 0.08 + 0.12 * Math.min(1, Math.max(0, elev * 3));
@@ -3553,6 +3669,7 @@ export class Viewer {
     // 物理的な光の単位（拡散反射で 1/π になる）なので、天井を壁と同じ明るさにするには 2 前後が要る
     this.lightBase.bounce = night ? 0.08 : evening ? 0.6 : 0.8 + 1.4 * Math.min(1, Math.max(0, elev * 3));
     this.tintBounce();
+    this.light.sync();
     if (envUpdate) this.updateEnvironment();
     else this.placePhotoSky();
     this.applyLightBalance(true);
@@ -4408,7 +4525,8 @@ export class Viewer {
   applyShot(shot: Shot, animate = false) {
     const tod = shot.timeOfDay ?? this.design.timeOfDay;
     if (tod !== this.design.timeOfDay) this.setDesign({ ...this.design, timeOfDay: tod });
-    if (shot.sunDir) this.setSunDirection(shot.sunDir);
+    // 焼いた光があるときは、構図ごとの太陽ではなく、焼いた日時の太陽のまま（影と焼いた光の向きをそろえる）
+    if (shot.sunDir) this.setSunDirection(this.light.sunFor(shot.sunDir));
     this.setCut(shot.cutaway != null ? { level: shot.cutaway } : shot.section ? { section: shot.section } : null);
     this.setPlanLook(!!shot.plan);
     // 縦位置のカット（3:4 の縦の画角）: 横長の画面では、横の画角を保って縦の画角を狭める（広角でゆがんだ絵にしない）。
@@ -4782,7 +4900,10 @@ export class Viewer {
           this.cutBuilt = built;
           this.loads.track(
             placeModels(fur.models, this.groups.cut, () => gen === this.modelGen && this.cutBuilt === built).then((n) => {
-              if (n) this.dirty = true;
+              if (n) {
+            this.light.refresh();
+            this.dirty = true;
+          }
             }),
           );
         } else {

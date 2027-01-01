@@ -214,6 +214,9 @@ body.side-hidden .side { border-left: 0; }
 .attribution { position: absolute; right: 10px; bottom: 6px; font-size: 11.5px; color: rgba(255,255,255,0.85); text-shadow: 0 1px 2px rgba(0,0,0,0.6); }
 .sun-badge { position: absolute; top: 14px; right: 14px; background: rgba(251, 250, 248, 0.94); border-radius: 10px; padding: 10px 14px; font-size: 14px; box-shadow: var(--shadow); min-width: 190px; }
 .sun-badge b { font-size: 16.5px; }
+.sun-caution { font-size: 13px; line-height: 1.5; color: #fff; }
+.sun-caution:empty { display: none; }
+.sun-times { padding-right: 12px; margin-right: 4px; border-right: 1px solid #50555d; }
 /* 本体の日照の上の段: 左に視点のボタン（入りきらなければ折り返す）、右に日時の札 */
 .sun-top { position: absolute; top: 14px; left: 14px; right: 14px; z-index: 3; display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; pointer-events: none; }
 .sun-top-l { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
@@ -256,6 +259,12 @@ body.side-hidden .side { border-left: 0; }
   .stage:has(.sun-top) .overlay-bar input[type=range] { min-width: 90px; }
   .stage:has(.sun-top) .overlay-bar > .sun-chips { flex: 1 1 100%; min-width: 0; flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none; }
   .stage:has(.sun-top) .overlay-bar > .sun-chips > * { flex: none; }
+  /* 朝・昼・夕と推定の知らせが入ると、帯が高くなる（スイッチ sunView） */
+  .stage:has(.sun-times) .overlay-bar { bottom: 20px; gap: 4px 10px; }
+  .stage:has(.sun-times) .overlay-bar .play { width: 34px; height: 34px; }
+  .stage:has(.sun-times) .nav-tools { bottom: 216px; }
+  .sun-times { border-right: 0; padding-right: 0; margin-right: 0; }
+  .sun-caution { font-size: 12px; }
 }
 
 /* 表紙（図面を読む前）: 夕景のパースを敷いた暗い舞台に、見出しと置き場、見本の格子。作業パネルは「設定」で出す */
@@ -1648,3 +1657,35 @@ body.text-lg aside, body.text-lg .pe-panel, body.text-lg .furn-tool, body.text-l
 .lay-f { display: grid; gap: 4px; }
 .lay-f select, .lay-f input { width: 100%; min-width: 0; height: 36px; padding: 0 8px; border: 1px solid #b9cbda; border-radius: 0; background: #fff; color: #16324a; font-size: 15px; }
 @media (max-width: 600px) { .lay-f select, .lay-f input { height: 44px; font-size: 16px; } }
+
+.light { display: grid; gap: 12px; font-size: 13px; color: #16324a; }
+.light .lay-g { margin: 0; }
+.light-state { margin: 0; padding: 8px 12px; background: #edf5fb; border-left: 3px solid #9fb8cb; line-height: 1.5; }
+.light-state.on { border-left-color: #0f5f9f; }
+.light-state.busy { border-left-color: #0f5f9f; background: linear-gradient(90deg, #d6eaf8, #edf5fb, #d6eaf8); background-size: 200% 100%; animation: light-busy 2.4s linear infinite; }
+@keyframes light-busy { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .light-state.busy { animation: none; } }
+.light-do { display: flex; justify-content: flex-end; }
+.light-do .btn { min-height: 44px; min-width: 140px; }
+.light-ev { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; }
+.light-ev input { grid-column: 1 / -1; width: 100%; min-height: 32px; accent-color: #0f5f9f; }
+.light-more summary { cursor: pointer; min-height: 32px; line-height: 32px; color: #46657d; }
+
+.light-do { gap: 12px; flex-wrap: wrap; }
+.dev-back { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; background: #eef6fc; color: #16324a; }
+.dev-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 16px; background: #fff; border-bottom: 1px solid #c9dbe8; }
+.dev-head h3 { margin: 0; font-size: 17px; }
+.dev-head .btn { min-height: 44px; }
+.dev-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 320px; }
+.dev-pic { min-width: 0; min-height: 0; padding: 16px; display: flex; align-items: center; justify-content: center; }
+.dev-pic canvas { max-width: 100%; max-height: 100%; width: auto; height: auto; }
+.dev-side { overflow: auto; padding: 16px; display: grid; gap: 12px; align-content: start; background: #fff; border-left: 1px solid #c9dbe8; font-size: 13px; }
+.dev-use { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid #c9dbe8; }
+.dev-use .btn { min-height: 44px; }
+.dev-no { max-width: 560px; margin: 48px auto; padding: 24px; background: #fff; line-height: 1.8; }
+@media (max-width: 839px) {
+  .dev-body { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+  .dev-pic { padding: 0; }
+  .dev-pic canvas { width: 100%; }
+  .dev-side { border-left: 0; border-top: 1px solid #c9dbe8; }
+}

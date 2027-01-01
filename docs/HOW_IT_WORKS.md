@@ -92,6 +92,20 @@ AI が絵から「推測」しているのではなく、**PDF の中の線を�
 | ⑬ 下絵 | ブラウザの中のリアルタイム描画（影・環境遮蔽つき）。止まると高い解像度で描き直す。書き出すときは 2 倍の解像度で描いて縮小し、写真風のトーンに整える | `scene/viewer.ts`・`studio.ts`・`photoFinish.ts` |
 | ⑭ 写真仕上げ | **写真品質と動画はツールの外で仕上げる方針**。下絵と一緒に「形を固定するための画像」（奥行き・面の向き・線画・素材の塗り分け）を書き出し、外部の画像 AI・動画 AI に渡す。ツールの中から Gemini の画像生成を呼ぶ経路もあり、仕上がりの形が下絵とずれていないかを照合する。Blender（Cycles）に渡す依頼ファイルも作れる（ボタン化は未） | `scene/passes.ts`・`app/aiFinish.ts`・`scene/renderJob.ts` |
 
+### 試している仕組み（作業の枝。スイッチで入れる。既定は切）
+
+上の流れは変えず、同じ建物モデルの後ろに足した部品。詳しくは `docs/specs/focus-3d/`。
+
+| スイッチ | やっていること | 主なファイル |
+|---|---|---|
+| `joinery`（造作） | 幅・奥行・高さ・板厚・段数から、カウンター・棚・壁面収納・テレビボード・ニッチ・腰壁の部材を計算して立てる | `core/joinery.ts` |
+| `heroMats`（素材12点） | 板幅・目地・起点から 1 枚ずつの位置を計算して貼る | `styles/heroMaterials.ts` |
+| `bakedLight`（歩く画面の光） | 建物モデル → 光を貼る割付 → この PC の Blender で計算 → 照合値が合うときだけ貼る。合わなければ今までの光 | `light/bakeLayout.ts`・`light/lightJob.ts`・`light/bakedLight.ts`・`scripts/blender/bake_light.py` |
+| `heroShot`（決めの1枚） | 画面が描いた材料の絵と同じ形を Blender に渡し、輪郭を照らし合わせてから光を計算 → 画面で現像 → 記録入りの PNG | `light/shotPasses.ts`・`light/develop.ts`・`scripts/blender/hero_shot.py` |
+| `sunView`（日照） | 太陽の位置は今の計算。朝・昼・夕の切り替え、影の範囲、推定の知らせを足した | `sun/solar.ts`・`sunstudy/shadowFit.ts`・`sun/keyNeighbors.ts` |
+
+光の計算は、使う人の PC の中の「計算係」（`scripts/blender/light_server.py`）に頼む。インターネットには送らない。
+
 ### パースの質を決めているもの
 
 1. **形の正しさ**（屋根・窓の高さ・階高）… 平面図だけでは推定。ここが違うと、どれだけ質感を上げても「うちの家ではない」絵になる

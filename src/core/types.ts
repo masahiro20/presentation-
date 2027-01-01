@@ -1146,6 +1146,8 @@ export interface BuildingModel {
   exteriorItems?: ExteriorItem[];
   /** 真北の方向: 図面の上方向から時計回りの角度 (度) */
   northAngleDeg: number;
+  /** 真北を人が合わせた（図面から読めなくても推定ではない） */
+  northSet?: boolean;
   /** 接道・敷地（読み取れた場合） */
   site?: SiteData;
   /** 高さの出どころ（立面図の寸法・設計の 3D データ）。無ければ標準値の推定 */

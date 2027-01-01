@@ -101,6 +101,28 @@ function materialKind(key: string): string {
   return 'other';
 }
 
+/** 図面から確定できていない値（推定）。画像に添えて知らせる */
+export function inferredNotes(viewer: Viewer): string[] {
+  const model = viewer.state?.model;
+  const inferred: string[] = [];
+  if (model) {
+    for (const f of model.floors) for (const r of f.rooms) if ((r as { inferred?: boolean }).inferred) inferred.push(`${floorName(f.level)} ${r.name || '（室名なし）'}: 用途は推定`);
+    if (!model.heights) inferred.push('階高・最高高さ・屋根の勾配: 立面図・3D データが無いので標準の値（推定）');
+    const sc = model.report?.scaleSource;
+    if (sc === 'module' || sc === 'default' || sc === 'area') inferred.push(`縮尺: 寸法線からではなく${sc === 'module' ? '尺モジュール' : sc === 'area' ? '面積表' : '既定値'}から決めた（推定）`);
+    let ops = 0;
+    let fromDrawing = 0;
+    for (const f of model.floors)
+      for (const o of f.openings) {
+        if (o.kind !== 'window') continue;
+        ops++;
+        if (o.heightFrom && o.heightFrom !== 'eave') fromDrawing++;
+      }
+    if (ops > fromDrawing) inferred.push(`窓の高さ: ${ops} か所のうち ${ops - fromDrawing} か所は、窓の種類ごとの標準の高さ（推定）`);
+  }
+  return inferred;
+}
+
 export async function buildRenderJob(viewer: Viewer, view: CameraView = viewer.currentView(), aspect = 16 / 9): Promise<{ glb: ArrayBuffer; job: RenderJob }> {
   // 検算値は、書き出す形と同じ範囲で数える（想定の街並みは書き出さないので、数える前に隠す）
   const town = viewer.townShown();
@@ -134,23 +156,7 @@ export async function buildRenderJob(viewer: Viewer, view: CameraView = viewer.c
     shiftY = Math.max(-0.9, Math.min(0.9, tan / Math.tan((view.fov * Math.PI) / 360)));
     target = view.target.clone().setY(view.pos.y);
   }
-  const model = viewer.state?.model;
-  const inferred: string[] = [];
-  if (model) {
-    for (const f of model.floors) for (const r of f.rooms) if ((r as { inferred?: boolean }).inferred) inferred.push(`${floorName(f.level)} ${r.name || '（室名なし）'}: 用途は推定`);
-    if (!model.heights) inferred.push('階高・最高高さ・屋根の勾配: 立面図・3D データが無いので標準の値（推定）');
-    const sc = model.report?.scaleSource;
-    if (sc === 'module' || sc === 'default' || sc === 'area') inferred.push(`縮尺: 寸法線からではなく${sc === 'module' ? '尺モジュール' : sc === 'area' ? '面積表' : '既定値'}から決めた（推定）`);
-    let ops = 0;
-    let fromDrawing = 0;
-    for (const f of model.floors)
-      for (const o of f.openings) {
-        if (o.kind !== 'window') continue;
-        ops++;
-        if (o.heightFrom && o.heightFrom !== 'eave') fromDrawing++;
-      }
-    if (ops > fromDrawing) inferred.push(`窓の高さ: ${ops} か所のうち ${ops - fromDrawing} か所は、窓の種類ごとの標準の高さ（推定）`);
-  }
+  const inferred = inferredNotes(viewer);
   const b = viewer.state?.meta.bbox;
   const inside = !!b && view.pos.x > b.min.x && view.pos.x < b.max.x && view.pos.z > b.min.z && view.pos.z < b.max.z && view.pos.y < b.max.y;
   const job: RenderJob = {

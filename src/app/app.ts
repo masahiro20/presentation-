@@ -291,6 +291,7 @@ export class App {
   get viewer(): Viewer {
     if (!this._viewer) {
       this._viewer = new Viewer(this.viewerHost, state.design);
+      this._viewer.light.place = () => ({ lat: state.site.lat, lon: state.site.lon });
       // 空は背景（箱型）ではなく、カメラを包む球に貼る。背景だと広角・縦長・遠くからの構図で空に茶色（空の画像の地面側）の塊が出る
       this._viewer.useSkyDome(true);
       // 点検用（裏の Chrome から構図を確かめる）

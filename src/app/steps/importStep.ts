@@ -1305,6 +1305,7 @@ function renderResult(ctx: StepCtx) {
           value: model.northAngleDeg,
           oninput: (e: Event) => {
             model.northAngleDeg = +(e.target as HTMLInputElement).value;
+            model.northSet = true;
             northVal.textContent = `${model.northAngleDeg}°`;
           },
           onchange: () => {

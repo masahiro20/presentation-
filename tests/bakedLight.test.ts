@@ -123,3 +123,17 @@ describe('部屋の明るさの倍率', () => {
     expect(n.z / n.x).toBeLessThan(d.z / d.x);
   });
 });
+
+describe('昼に焼く光の色', () => {
+  it('昼だけ、照明と空の色の寄りを、明るさを変えずに半分ほどにする', async () => {
+    const { bakeConditions } = await import('../src/light/lightJob');
+    const c = (tod: string) => ({ version: 4, tod, sun: { dir: [0, 1, 0], e: 6, color: [1, 0.9, 0.8] }, sky: { e: 0.85, color: [0.9, 0.99, 1.14] }, lamps: [{ pos: [0, 2, 0], kind: 'down', candela: 1, color: [1, 0.7, 0.33] }], strip: null, glass: 0.75 }) as never;
+    const day = bakeConditions(c('day'));
+    const lum = (v: number[]) => 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+    const [r, , b] = day.lamps[0].color;
+    expect(r / b).toBeLessThan((1 / 0.33) ** 0.5);
+    expect(lum(day.lamps[0].color)).toBeCloseTo(lum([1, 0.7, 0.33]), 3);
+    expect(day.sun.color).toEqual([1, 0.9, 0.8]);
+    expect(bakeConditions(c('night')).lamps[0].color).toEqual([1, 0.7, 0.33]);
+  });
+});

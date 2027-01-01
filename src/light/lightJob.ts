@@ -15,7 +15,7 @@ import type { Viewer } from '../scene/viewer';
 import { bakeFingerprint, layoutBake, type BakeLayout, type BakePart } from './bakeLayout';
 import type { V3 } from './vec';
 
-export const LIGHT_VERSION = 3;
+export const LIGHT_VERSION = 4;
 /** 窓ガラスを通る光の割合（Low-E 複層ガラスの可視光透過率の目安。要確認: 採用するガラスの値で決める） */
 export const GLASS_T = 0.75;
 /** 「光の点」の間隔（m） */
@@ -209,6 +209,22 @@ export function lightConditions(v: Viewer, parts: BakePart[], dir = plannedSun(v
   };
 }
 
+/** 色の寄りを途中まで戻した色（明るさは変えない） */
+export function calmColor(c: V3, keep = 0.45): V3 {
+  const lum = (v: number[]) => 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+  const q = c.map((v) => Math.max(v, 1e-4) ** keep);
+  return q.map((v) => +((v * lum(c)) / lum(q)).toFixed(4)) as V3;
+}
+
+/**
+ * 歩く画面に焼く光の色。昼は、窓の青い光と電球色の差を半分ほどにする（人の目は、その場の光に慣れて白い物を白く見る）。
+ * そのまま焼くと、照明の部屋に窓の光が少し入る玄関などで、壁が黄色と青のまだらに写る。決めの 1 枚の groupTint と同じ考え方。夕方・夜は変えない
+ */
+export function bakeConditions(c: LightConditions): LightConditions {
+  if (c.tod !== 'day' && c.tod !== 'morning') return c;
+  return { ...c, sky: { ...c.sky, color: calmColor(c.sky.color) }, lamps: c.lamps.map((l) => ({ ...l, color: calmColor(l.color) })), strip: c.strip && { ...c.strip, color: calmColor(c.strip.color) } };
+}
+
 /** 材料ごとの、光の通し方と平均の色（街並みの窓は、向こうの部屋が無いので、色のついた板として扱う） */
 export function lightMaterials(v: Viewer, parts: BakePart[]): LightJob['materials'] {
   const out: LightJob['materials'] = {};
@@ -223,7 +239,7 @@ export function lightMaterials(v: Viewer, parts: BakePart[]): LightJob['material
 /** 依頼の中身（形は入れない）。画面に貼るときも、同じ計算で割付と照合値を作り直して比べる */
 export function planLight(v: Viewer): { job: LightJob; layout: BakeLayout } & Collected {
   const { parts, meshes, objects } = collectParts(v);
-  const conditions = lightConditions(v, parts);
+  const conditions = bakeConditions(lightConditions(v, parts));
   const layout = layoutBake(
     parts.map((p, i) => (meshes[i] ? p : { key: '-', pos: p.pos })),
     2048,

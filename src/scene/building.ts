@@ -735,7 +735,7 @@ function outlineStub(f: Floor, w: Wall): boolean {
 
 export function buildBuilding(model: BuildingModel, opts: BuildOptions): { mb: MeshBuilder; meta: BuildingMeta } {
   // 図面に描かれた外の土間・段・スロープ（あれば、標準のポーチ・踏み段は作らない）
-  const drawnSteps = stepSolidsOf(model);
+  const drawnSteps = drawnStepsOf(model);
   const input = model;
   model = modelForBuild(model);
   underStairWallTop = underStairWallTops(model);
@@ -2261,7 +2261,7 @@ function isGarageServiceDoor(f: Floor, w: Wall, o: Opening): boolean {
  * 壁の outsideSign は逆のことがあるので、外形の内外で確かめてから、室内側の部屋の床の下がりを見る
  */
 function entryDropMm(f: Floor, w: Wall, o: Opening): number {
-  if (f.level !== 1 || !w.exterior || o.service || (o.kind !== 'entrance' && o.kind !== 'door') || o.sill > 50 || !focusOn('entryLevel')) return 0;
+  if (f.level !== 1 || !w.exterior || isGarageServiceDoor(f, w, o) || (o.kind !== 'entrance' && o.kind !== 'door') || o.sill > 50 || !focusOn('entryLevel')) return 0;
   const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
   const n = { x: -(w.b.y - w.a.y) / L, y: (w.b.x - w.a.x) / L };
   const m = { x: w.a.x + ((w.b.x - w.a.x) * (o.t0 + o.t1)) / 2 / L, y: w.a.y + ((w.b.y - w.a.y) * (o.t0 + o.t1)) / 2 / L };
@@ -2273,6 +2273,42 @@ function entryDropMm(f: Floor, w: Wall, o: Opening): number {
   if (o.kind === 'door' && beyond && !(outdoorRoom(beyond) && beyond.type !== 'balcony')) return 0;
   const i = at(-out, 300);
   return Math.min(0, roomFloorOffsetMm(roomAt(f, i.x, i.y)));
+}
+
+/** 点から多角形の縁までの距離（mm）。中なら 0 */
+function distToPolygon(p: { x: number; y: number }, poly: { x: number; y: number }[]): number {
+  if (pointInPolygon(p, poly)) return 0;
+  return Math.min(
+    ...poly.map((a, i) => {
+      const b = poly[(i + 1) % poly.length];
+      const L2 = (b.x - a.x) ** 2 + (b.y - a.y) ** 2 || 1;
+      const t = Math.max(0, Math.min(1, ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / L2));
+      return Math.hypot(a.x + (b.x - a.x) * t - p.x, a.y + (b.y - a.y) * t - p.y);
+    }),
+  );
+}
+
+/**
+ * 図面の線から立てる外の土間・段。土間の高さに下げた玄関ドア（entryLevel）の前は、ポーチもドアの下端から 30mm 下にそろえる
+ * （前は床から 30mm 下のままで、ドアの足元が 15cm 埋まっていた）。つながった土間と段は、ひとまとまりで下げる
+ */
+export function drawnStepsOf(model: BuildingModel): ReturnType<typeof stepSolidsOf> {
+  const f = groundFloorOf(model);
+  const low = f ? entryGaps(f) : [];
+  const steps = (f?.exterior?.steps ?? []).filter((s) => s.for === 'door' && s.polygon.length >= 3);
+  if (!low.length || !steps.length) return stepSolidsOf(model);
+  const drop = new Map<unknown, number>();
+  for (const g of low) {
+    const mid = { x: (g.a.x + g.b.x) / 2 / MM, y: (g.a.z + g.b.z) / 2 / MM };
+    const queue = steps.filter((s) => distToPolygon(mid, s.polygon) < g.t / MM / 2 + 250);
+    for (let s = queue.pop(); s; s = queue.pop()) {
+      if (drop.has(s.polygon)) continue;
+      drop.set(s.polygon, -g.drop * MM);
+      const near = s;
+      queue.push(...steps.filter((q) => !drop.has(q.polygon) && (q.polygon.some((p) => distToPolygon(p, near.polygon) < 60) || near.polygon.some((p) => distToPolygon(p, q.polygon) < 60))));
+    }
+  }
+  return stepSolidsOf(model, (polygon) => drop.get(polygon) ?? 0);
 }
 
 /** 土間の高さに下げた玄関ドアの口（床の板の縁・基礎の帯を、ここで切る） */
@@ -3129,7 +3165,10 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
     const hinge = plane.clone().addScaledVector(dir, hingeStart ? -dwAll / 2 : dwAll / 2).setY(0);
     const dmb = new MeshBuilder();
     dmb.clip = localClip(hinge, Math.atan2(-closedDir.z, closedDir.x));
-    const zOut = outN.dot(nW); // 局所 +Z = nW
+    // 部品の中の +Z は、吊元から戸先への向きで決まる（吊元が壁の終点の側なら nW の逆）。前は、いつも nW と見ていたので、
+    // 吊元が終点の側の玄関ドアは、取っ手と明かり取りが家の内側に付いていた
+    const face = focusOn('doorFace');
+    const zOut = face ? Math.sign(outN.dot(V(-closedDir.z, 0, closedDir.x))) : outN.dot(nW);
     if (serviceDoor) {
       // 勝手口ドア: サッシと同じ色の細い框に、足もとから上まで型ガラス（採光・採風のアルミの勝手口）。レバーハンドル。
       // 以前は板の戸に小窓 1 つで、室内から見ると黒い板が壁に立っていた（御社のご提案: 事例02のキッチンの勝手口は、明るいガラスの戸）
@@ -3148,6 +3187,11 @@ function buildOpening(mb: MeshBuilder, f: Floor, w: Wall, o: Opening, fl: number
       // 縦長の取っ手（戸先側・外側）と採光スリット（ヒンジ側）
       dmb.box('f.metal', V(dw - 0.12, sill + 0.75, zOut * 0.05), V(1, 0, 0), 0.02, 0.8, 0.02);
       dmb.box('ext.glassFrosted', V(0.12, sill + 0.3, zOut * 0.024), V(1, 0, 0), 0.08, H - 0.6, 0.004);
+      if (face) {
+        // 室内の側: 明かり取りは両面から見える。取っ手は短いもの
+        dmb.box('ext.glassFrosted', V(0.12, sill + 0.3, -zOut * 0.024), V(1, 0, 0), 0.08, H - 0.6, 0.004);
+        dmb.box('f.metal', V(dw - 0.12, sill + 0.9, -zOut * 0.05), V(1, 0, 0), 0.02, 0.3, 0.02);
+      }
     }
     // 玄関ドアは外開き（日本の玄関は靴を脱ぐ土間に扉が来ないように外へ開く。以前は内開きになっていた）
     const outward = outN.clone();

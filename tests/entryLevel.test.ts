@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { afterEach, describe, expect, it } from 'vitest';
-import { buildBuilding } from '../src/scene/building';
+import { buildBuilding, drawnStepsOf } from '../src/scene/building';
 import { EXTERIOR_STYLES } from '../src/styles/presets';
 import { parseSample } from './pdfNode';
 
@@ -69,5 +69,62 @@ describe('部屋の開き戸の戸当たり', () => {
     };
     expect(through(false)).toBeGreaterThan(2);
     expect(through(true)).toBe(0);
+  });
+});
+
+describe('玄関ドアの表', () => {
+  it('長い取っ手は、吊元がどちらの端でも外側に付く', async () => {
+    const model = await parseSample('sample_house_A3.pdf');
+    const o = model.floors[0].openings.find((x) => x.kind === 'entrance')!;
+    const side = (atStart: boolean, on: boolean) => {
+      g.__FOCUS = { doorFace: on };
+      o.hingeAtStart = atStart;
+      const { meta } = buildBuilding(model, { exterior: EXTERIOR_STYLES[0] });
+      const d = meta.doors.find((x) => x.id === o.id)!;
+      const root = d.mb.build(() => new THREE.MeshBasicMaterial());
+      let long = 0;
+      let z = 0;
+      root.traverse((m) => {
+        if (m.userData.matKey !== 'f.metal') return;
+        const p = (m as THREE.Mesh).geometry.getAttribute('position');
+        for (let i = 0; i < p.count; i++) {
+          // 長い取っ手の端（短いものより上まである）
+          if (p.getY(i) > long) [long, z] = [p.getY(i), p.getZ(i)];
+        }
+      });
+      return Math.sign(new THREE.Vector3(0, 0, z).applyAxisAngle(new THREE.Vector3(0, 1, 0), d.yaw0).dot(meta.entrance!.outward));
+    };
+    expect(side(true, true)).toBe(1);
+    expect(side(false, true)).toBe(1);
+    // 直す前は、片方の吊元で内側に付いていた
+    expect([side(true, false), side(false, false)].sort()).toEqual([-1, 1]);
+  });
+});
+
+describe('玄関の前のポーチ', () => {
+  it('図面の線から立てるポーチと段は、ひとまとまりで、下げたドアの下端から 30mm 下にそろう。離れた土間は動かない', async () => {
+    const model = await parseSample('sample_house_A3.pdf');
+    const f = model.floors[0];
+    const o = f.openings.find((x) => x.kind === 'entrance')!;
+    const w = f.walls.find((x) => x.id === o.wallId)!;
+    const x0 = w.a.x + 80;
+    const y = w.a.y + (o.t0 + o.t1) / 2;
+    const box = (a: number, b: number, c: number, d: number) => [{ x: a, y: c }, { x: b, y: c }, { x: b, y: d }, { x: a, y: d }];
+    f.exterior = {
+      ...f.exterior,
+      steps: [
+        { kind: 'slab', polygon: box(x0, x0 + 1200, y - 800, y + 800), top: 1, low: 1, for: 'door' },
+        { kind: 'tread', polygon: box(x0 + 1200, x0 + 1500, y - 800, y + 800), top: 0.5, low: 0.5, for: 'door', depth: 1, of: 1 },
+        { kind: 'slab', polygon: box(x0, x0 + 900, y + 3000, y + 4000), top: 1, low: 1, for: 'door' },
+      ],
+    } as never;
+    const fl = f.elevation / 1000;
+    const tops = (on: boolean) => {
+      g.__FOCUS = { entryLevel: on };
+      return drawnStepsOf(model).map((s) => +s.y.toFixed(3));
+    };
+    const r = (v: number) => +v.toFixed(3);
+    expect(tops(false)).toEqual([r(fl - 0.03), r((fl - 0.03) / 2), r(fl - 0.03)]);
+    expect(tops(true)).toEqual([r(fl - 0.21), r((fl - 0.21) / 2), r(fl - 0.03)]);
   });
 });

@@ -68,7 +68,8 @@ function houseTest(model: BuildingModel, sloped = false): (p: P2) => boolean {
   };
 }
 
-export function stepSolidsOf(model: BuildingModel): StepSolid[] {
+/** dropOf: 土間ごとの、つながる戸の下端が 1 階の床より低い分 (m、0 以上)。玄関の土間は床より 180mm 低いので、その前のポーチも同じだけ下げる */
+export function stepSolidsOf(model: BuildingModel, dropOf?: (polygon: { x: number; y: number }[]) => number): StepSolid[] {
   if ((globalThis as { __NO_EXT_STEPS?: boolean }).__NO_EXT_STEPS || !model.floors.length) return [];
   const f = groundFloorOf(model);
   const steps = f?.exterior?.steps;
@@ -77,14 +78,15 @@ export function stepSolidsOf(model: BuildingModel): StepSolid[] {
     const m = (p: { x: number; y: number }) => ({ x: p.x / 1000, z: p.y / 1000 });
     return (slopedStepPlan(model)?.solids ?? []).map((s) => ({ kind: s.kind, poly: s.poly.map(m), y: s.y / 1000, low: s.low / 1000, dir: s.dir ? { x: s.dir.x, z: s.dir.y } : undefined, for: s.for, last: s.last, base: s.base / 1000 }));
   }
-  const H = f.elevation / 1000 - DROP;
-  if (H < 0.05) return [];
+  const full = f.elevation / 1000 - DROP;
+  if (full < 0.05) return [];
   const house = houseTest(model);
   const out: StepSolid[] = [];
   for (const s of steps) {
     // 方眼で家を広げて、土間の上に建物が載った所は作らない
     if (s.polygon.length < 3 || f.outline.some((l) => pointInPolygon(interiorPoint(s.polygon), l))) continue;
     const poly = s.polygon.map((p) => ({ x: p.x / 1000, z: p.y / 1000 }));
+    const H = Math.max(0.05, full - (s.for === 'door' ? (dropOf?.(s.polygon) ?? 0) : 0));
     out.push({ kind: s.kind, poly, y: H * s.top, low: H * s.low, dir: s.dir ? { x: s.dir.x, z: s.dir.y } : undefined, for: s.for, last: (s.kind === 'tread' && s.depth === s.of) || (s.kind === 'ramp' && s.low < 0.02) });
     if (!s.stepless) continue;
     // 標準の踏み段: 建物に付いていない辺のうち、道路の側（分からなければ長い辺）に付ける

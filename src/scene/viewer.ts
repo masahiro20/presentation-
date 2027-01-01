@@ -16,7 +16,7 @@ import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { roomFloorOffsetMm, type BuildingModel, type Room } from '../core/types';
-import { buildBuilding, buildSectionFigures, buildSectionRoofBand, CUT_HEIGHT, MM, type BuildingMeta, type DoorInfo, type RoomInfo } from './building';
+import { buildBuilding, buildSectionFigures, buildSectionRoofBand, CUT_HEIGHT, drawnStepsOf, MM, type BuildingMeta, type DoorInfo, type RoomInfo } from './building';
 import { MeshBuilder, topClip, verticalClip } from './meshBuilder';
 import { cutGround } from './basementCut';
 import { buildRoofs, type RoofInfo } from './roof';
@@ -38,7 +38,6 @@ import type { RepairRecord } from '../core/repair';
 import { resetShotCost, shotCost, withBoxes, type FrameBox } from './shotFrame';
 import { keyedRay, shotRayParts } from './shotRay';
 import { bakeWorldTriangles, buildOccluder, externalHasVisibleMesh, occluderFromTriangles } from '../sun/analysis';
-import { stepSolidsOf } from './exteriorSteps3d';
 import { focusOn } from '../core/focusSwitches';
 import { partsKey, takeParts } from './keepParts';
 import { buildLandscape, planExteriorOf, type SiteInfo, type LandscapePlan } from './landscape';
@@ -1793,7 +1792,7 @@ export class Viewer {
   rebuildLandscape(model: BuildingModel) {
     if (!this.state) return;
     // 敷地の高低差が変わると、玄関の土間・段（建物の側で作る）の高さも変わる
-    if (JSON.stringify(stepSolidsOf(model)) !== JSON.stringify(this.state.meta.steps ?? [])) return this.setModel(model);
+    if (JSON.stringify(drawnStepsOf(model)) !== JSON.stringify(this.state.meta.steps ?? [])) return this.setModel(model);
     const old = this.reusing() ? takeParts(this.groups.landscape) : (clearGroup(this.groups.landscape), []);
     const resolve = (k: string) => this.registry.get(k);
     const land = this.addLandscape(model, this.state.meta, exteriorFor(this.design), resolve, old);

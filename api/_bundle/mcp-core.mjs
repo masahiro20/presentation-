@@ -11923,7 +11923,7 @@ function overlapArea$2(a, b) {
 	return s;
 }
 var areaOf$2 = (rs) => rs.reduce((s, r) => s + rectArea$1(r), 0);
-function distToPolygon(p, poly) {
+function distToPolygon$1(p, poly) {
 	let d = Infinity;
 	for (let i = 0; i < poly.length; i++) d = Math.min(d, distPointSegment(p, poly[i], poly[(i + 1) % poly.length]));
 	return d;
@@ -11946,7 +11946,7 @@ function openingsFacing(f, poly) {
 	for (const o of f.openings) {
 		const w = f.walls.find((x) => x.id === o.wallId);
 		if (!w) continue;
-		if (distToPolygon(openingMid(w, o), poly) <= w.thickness / 2 + 120) out.push({
+		if (distToPolygon$1(openingMid(w, o), poly) <= w.thickness / 2 + 120) out.push({
 			o,
 			w
 		});
@@ -17406,6 +17406,7 @@ var init_focusSwitches = __esmMin((() => {
 		"heroMats",
 		"wallFeet",
 		"entryLevel",
+		"doorFace",
 		"doorStops",
 		"cleanShade",
 		"bakedLight",
@@ -82848,7 +82849,8 @@ function houseTest(model, sloped = false) {
 		});
 	};
 }
-function stepSolidsOf(model) {
+/** dropOf: 土間ごとの、つながる戸の下端が 1 階の床より低い分 (m、0 以上)。玄関の土間は床より 180mm 低いので、その前のポーチも同じだけ下げる */
+function stepSolidsOf(model, dropOf) {
 	if (globalThis.__NO_EXT_STEPS || !model.floors.length) return [];
 	const f = groundFloorOf(model);
 	const steps = f?.exterior?.steps;
@@ -82872,8 +82874,8 @@ function stepSolidsOf(model) {
 			base: s.base / 1e3
 		}));
 	}
-	const H = f.elevation / 1e3 - DROP;
-	if (H < .05) return [];
+	const full = f.elevation / 1e3 - DROP;
+	if (full < .05) return [];
 	const house = houseTest(model);
 	const out = [];
 	for (const s of steps) {
@@ -82882,6 +82884,7 @@ function stepSolidsOf(model) {
 			x: p.x / 1e3,
 			z: p.y / 1e3
 		}));
+		const H = Math.max(.05, full - (s.for === "door" ? dropOf?.(s.polygon) ?? 0 : 0));
 		out.push({
 			kind: s.kind,
 			poly,
@@ -83657,7 +83660,7 @@ function outlineStub(f, w) {
 	return d < 200;
 }
 function buildBuilding(model, opts) {
-	const drawnSteps = stepSolidsOf(model);
+	const drawnSteps = drawnStepsOf(model);
 	const input = model;
 	model = modelForBuild(model);
 	underStairWallTop = underStairWallTops(model);
@@ -85340,7 +85343,7 @@ function isGarageServiceDoor(f, w, o) {
 * 壁の outsideSign は逆のことがあるので、外形の内外で確かめてから、室内側の部屋の床の下がりを見る
 */
 function entryDropMm(f, w, o) {
-	if (f.level !== 1 || !w.exterior || o.service || o.kind !== "entrance" && o.kind !== "door" || o.sill > 50 || !focusOn("entryLevel")) return 0;
+	if (f.level !== 1 || !w.exterior || isGarageServiceDoor(f, w, o) || o.kind !== "entrance" && o.kind !== "door" || o.sill > 50 || !focusOn("entryLevel")) return 0;
 	const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y) || 1;
 	const n = {
 		x: -(w.b.y - w.a.y) / L,
@@ -85361,6 +85364,41 @@ function entryDropMm(f, w, o) {
 	if (o.kind === "door" && beyond && !(outdoorRoom(beyond) && beyond.type !== "balcony")) return 0;
 	const i = at(-out, 300);
 	return Math.min(0, roomFloorOffsetMm(roomAt(f, i.x, i.y)));
+}
+/** 点から多角形の縁までの距離（mm）。中なら 0 */
+function distToPolygon(p, poly) {
+	if (pointInPolygon(p, poly)) return 0;
+	return Math.min(...poly.map((a, i) => {
+		const b = poly[(i + 1) % poly.length];
+		const L2 = (b.x - a.x) ** 2 + (b.y - a.y) ** 2 || 1;
+		const t = Math.max(0, Math.min(1, ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / L2));
+		return Math.hypot(a.x + (b.x - a.x) * t - p.x, a.y + (b.y - a.y) * t - p.y);
+	}));
+}
+/**
+* 図面の線から立てる外の土間・段。土間の高さに下げた玄関ドア（entryLevel）の前は、ポーチもドアの下端から 30mm 下にそろえる
+* （前は床から 30mm 下のままで、ドアの足元が 15cm 埋まっていた）。つながった土間と段は、ひとまとまりで下げる
+*/
+function drawnStepsOf(model) {
+	const f = groundFloorOf(model);
+	const low = f ? entryGaps(f) : [];
+	const steps = (f?.exterior?.steps ?? []).filter((s) => s.for === "door" && s.polygon.length >= 3);
+	if (!low.length || !steps.length) return stepSolidsOf(model);
+	const drop = /* @__PURE__ */ new Map();
+	for (const g of low) {
+		const mid = {
+			x: (g.a.x + g.b.x) / 2 / MM$2,
+			y: (g.a.z + g.b.z) / 2 / MM$2
+		};
+		const queue = steps.filter((s) => distToPolygon(mid, s.polygon) < g.t / MM$2 / 2 + 250);
+		for (let s = queue.pop(); s; s = queue.pop()) {
+			if (drop.has(s.polygon)) continue;
+			drop.set(s.polygon, -g.drop * MM$2);
+			const near = s;
+			queue.push(...steps.filter((q) => !drop.has(q.polygon) && (q.polygon.some((p) => distToPolygon(p, near.polygon) < 60) || near.polygon.some((p) => distToPolygon(p, q.polygon) < 60))));
+		}
+	}
+	return stepSolidsOf(model, (polygon) => drop.get(polygon) ?? 0);
 }
 /** 土間の高さに下げた玄関ドアの口（床の板の縁・基礎の帯を、ここで切る） */
 function entryGaps(f) {
@@ -86257,7 +86295,8 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines, drawnRoofs = [
 		const hinge = plane.clone().addScaledVector(dir, hingeStart ? -dwAll / 2 : dwAll / 2).setY(0);
 		const dmb = new MeshBuilder();
 		dmb.clip = localClip(hinge, Math.atan2(-closedDir.z, closedDir.x));
-		const zOut = outN.dot(nW);
+		const face = focusOn("doorFace");
+		const zOut = face ? Math.sign(outN.dot(V$1(-closedDir.z, 0, closedDir.x))) : outN.dot(nW);
 		if (serviceDoor) {
 			const lh = H - fw;
 			const st = Math.min(.07, dw * .12);
@@ -86273,6 +86312,10 @@ function buildOpening(mb, f, w, o, fl, meta, spec, upperOutlines, drawnRoofs = [
 			dmb.box("ext.door", V$1(dw / 2, sill, 0), V$1(1, 0, 0), dw, H - fw, .045);
 			dmb.box("f.metal", V$1(dw - .12, sill + .75, zOut * .05), V$1(1, 0, 0), .02, .8, .02);
 			dmb.box("ext.glassFrosted", V$1(.12, sill + .3, zOut * .024), V$1(1, 0, 0), .08, H - .6, .004);
+			if (face) {
+				dmb.box("ext.glassFrosted", V$1(.12, sill + .3, -zOut * .024), V$1(1, 0, 0), .08, H - .6, .004);
+				dmb.box("f.metal", V$1(dw - .12, sill + .9, -zOut * .05), V$1(1, 0, 0), .02, .3, .02);
+			}
 		}
 		const outward = outN.clone();
 		meta.doors.push({

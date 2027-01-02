@@ -37,7 +37,7 @@ import { basementWords, floorName, hasBasement, isBasementLevel, settleBasement 
 import { extractPageVectors, type RawText, type PageVectors, type PdfPageLike } from './pdfExtract';
 import { detectScale, estimateFromChains, parseScaleText, PT_TO_MM, STANDARD } from './scale';
 import { headsAboveStorey } from './sashTags';
-import { byFileName, joinPages, pageScaleRatios, pageWorth, thinPages, uprightPage } from './pageFrame';
+import { byFileName, joinPages, pageScaleRatios, pageWorth, thinPages, uprightPages } from './pageFrame';
 import { hasOutlinedText, readOutlinedText } from './outlinedText';
 import { cellBorderPage } from './cellBorders';
 import { evenPage } from './unevenScale';
@@ -323,7 +323,7 @@ export function modelFromVectors(pages: PageVectors[], opts: ParseOptions = {}):
     if (onlyScans(pages)) return pickScanReading(pages, opts);
     pages = pages.map(({ traced: _, ...p }) => p);
   }
-  pages = pages.map(uprightPage).map(cellBorderPage).map(evenPage);
+  pages = uprightPages(pages).map(cellBorderPage).map(evenPage);
   const seen: DetailRead['seen'] = { detail: false, pages: [] };
   const readA: DetailRead = { detailMin: false, seen };
   const base = modelFromVectorsOnce(pages, opts, readA);

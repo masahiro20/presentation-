@@ -7,6 +7,7 @@ import { normalizeText } from './labels';
 import { estimateFromChains, estimateFromDimensions, parseScaleText, PT_TO_MM, snapScale } from './scale';
 import { namedFloors, roomTextCount } from './floorSheets';
 import type { PageVectors } from './pdfExtract';
+import { readingOn } from './readingSwitches';
 
 const off = (name: string) => !!(globalThis as Record<string, unknown>)[`__NO_${name}`];
 const trace = (s: string) => void (globalThis as { __sheetTrace?: string[] }).__sheetTrace?.push(s);
@@ -43,7 +44,15 @@ export function rotatePage(p: PageVectors, k: 1 | 2 | 3): PageVectors {
  * 縦の寸法の文字は普通の図面でも回っているので、寸法の数字は数えない。画像のページは回さない（画素を持つので。線を起こした物も、紙の見たままの向きで返す）
  */
 export function uprightPage(p: PageVectors): PageVectors {
-  if (off('UPRIGHT') || p.raster || (p.fromScan && !off('SCAN_AS_SEEN'))) return p;
+  const k = turnOf(p);
+  if (!k) return p;
+  trace(`向き p${p.pageIndex + 1} ${k * 90}°`);
+  return rotatePage(p, (4 - k) as 1 | 2 | 3);
+}
+
+/** 読める向きにするのに戻す回数（90 度単位）。0・undefined = そのまま。share: その向きの文字の割合（既定は 95% 以上） */
+function turnOf(p: PageVectors, share = 0.95): 1 | 2 | 3 | undefined {
+  if (off('UPRIGHT') || p.raster || (p.fromScan && !off('SCAN_AS_SEEN'))) return undefined;
   const n = [0, 0, 0, 0];
   let all = 0;
   for (const t of p.texts) {
@@ -53,15 +62,30 @@ export function uprightPage(p: PageVectors): PageVectors {
     const q = t.angle / (Math.PI / 2);
     if (Math.abs(q - Math.round(q)) < 0.02) n[((Math.round(q) % 4) + 4) % 4] += s.length;
   }
-  if (all < 20) return p;
+  if (all < 20) return undefined;
   // 立面図のページは、階高・最高高さの寸法が縦書きで混じるので、文字の向きが 95% までそろわない（横倒しのまま読めず、窓も屋根も立面図から取れていなかった）。
   // 「南側」「立面図」の見出しの向きで決める。切り替え: globalThis.__NO_UPRIGHT_ELEV
   const heads = off('UPRIGHT_ELEV') ? [] : p.texts.filter((t) => /^((東|西|南|北)(側|面)(立面図?)?|立面図)$/.test(normalizeText(t.str).replace(/\s/g, '')));
   const turned = heads.length >= 4 ? ([1, 2, 3] as const).find((i) => heads.filter((t) => Math.abs((((t.angle / (Math.PI / 2)) % 4) + 4) % 4 - i) < 0.02).length >= heads.length * 0.8) : undefined;
-  const k = turned ?? ([1, 2, 3] as const).find((i) => n[i] >= all * 0.95);
-  if (!k) return p;
-  trace(`向き p${p.pageIndex + 1} ${k * 90}°`);
-  return rotatePage(p, (4 - k) as 1 | 2 | 3);
+  return turned ?? ([1, 2, 3] as const).find((i) => n[i] >= all * share);
+}
+
+/**
+ * 書類の全ページを、読める向きにそろえる。
+ * 1 ページずつ決めると、縦書きの注記が混じる階だけ 95% に届かず横倒しのまま残り、1 階と 2 階が 90 度ずれて重なる。
+ * 回すページがあるとき、残りのページも文字の半分より多くが同じ向きなら、一緒に回す
+ */
+export function uprightPages(pages: PageVectors[]): PageVectors[] {
+  const out = pages.map(uprightPage);
+  if (!readingOn('sameUpright')) return out;
+  const turns = pages.map((p) => turnOf(p));
+  const k = ([1, 2, 3] as const).find((i) => turns.includes(i));
+  if (!k) return out;
+  return out.map((p, i) => {
+    if (turns[i] || turnOf(pages[i], 0.5) !== k) return p;
+    trace(`向き p${p.pageIndex + 1} ${k * 90}°（ほかのページにそろえた）`);
+    return rotatePage(p, (4 - k) as 1 | 2 | 3);
+  });
 }
 
 /**

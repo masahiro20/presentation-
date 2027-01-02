@@ -5,6 +5,7 @@
 import type { Vec2 } from '../core/types';
 import { dropPaintedOver } from './paintOrder';
 import type { PhotoFix } from './scanPhoto';
+import { readingOn } from './readingSwitches';
 import { mergeTextFragments } from './textMerge';
 
 export interface RawSegment {
@@ -127,8 +128,17 @@ export async function extractPageVectors(
     fill: string;
     /** 現在のクリップ（単純な多角形のときだけ保持） */
     clip: Vec2[] | null;
+    /** 塗り・線の濃さ（0 = 透明）と、外側のまとまりの濃さ */
+    fillAlpha: number;
+    strokeAlpha: number;
+    groupAlpha: number;
   }
-  let gs: GState = { ctm: base, lineWidth: 1, dashed: false, stroke: '#000000', fill: '#000000', clip: null };
+  /** これより薄い塗り・線は、透かし・影とみなして読まない */
+  const FAINT = 0.3;
+  let inGroup = false;
+  /** 次のまとまりが、切り抜きの型（ソフトマスク）か。型の中の塗りは紙に出ない */
+  let inMask = false;
+  let gs: GState = { ctm: base, lineWidth: 1, dashed: false, stroke: '#000000', fill: '#000000', clip: null, fillAlpha: 1, strokeAlpha: 1, groupAlpha: 1 };
   let pendingClip = false;
   let imageCount = 0;
   const images: { x0: number; y0: number; x1: number; y1: number }[] = [];
@@ -166,8 +176,18 @@ export async function extractPageVectors(
         stack.push({ ...gs });
         const m = args?.[0];
         if (m && m.length === 6) gs.ctm = mul(gs.ctm, Array.from(m) as Mat);
+        if (inGroup) {
+          gs.groupAlpha *= gs.fillAlpha;
+          if (inMask) gs.groupAlpha = 0;
+          gs.fillAlpha = gs.strokeAlpha = 1;
+          inGroup = inMask = false;
+        }
         break;
       }
+      case OPS.beginGroup:
+        inGroup = readingOn('pdfState');
+        inMask = inGroup && !!(args?.[0] as { smask?: unknown } | undefined)?.smask;
+        break;
       case OPS.paintFormXObjectEnd:
         if (stack.length) gs = stack.pop()!;
         break;
@@ -179,6 +199,17 @@ export async function extractPageVectors(
         gs.dashed = Array.isArray(arr) ? arr.length > 0 && arr.some((x) => x > 0) : false;
         break;
       }
+      case OPS.setGState:
+        // 線の太さ・破線・透け方を「表示の状態」にまとめて書く PDF（ブラウザーの印刷から出した図面）。
+        // 読まないと、どの線も直前の太さ（既定は 1）のままになり、太い線で描いた壁が細い線と同じに見える
+        if (readingOn('pdfState'))
+          for (const [key, v] of (args[0] ?? []) as [string, unknown][]) {
+            if (key === 'LW' && typeof v === 'number') gs.lineWidth = v;
+            else if (key === 'D' && Array.isArray(v) && Array.isArray(v[0])) gs.dashed = (v[0] as number[]).some((x) => x > 0);
+            else if (key === 'ca' && typeof v === 'number') gs.fillAlpha = v;
+            else if (key === 'CA' && typeof v === 'number') gs.strokeAlpha = v;
+          }
+        break;
       case OPS.setStrokeRGBColor:
         gs.stroke = typeof args[0] === 'string' ? args[0] : '#000000';
         break;
@@ -209,14 +240,14 @@ export async function extractPageVectors(
         const paintOp = args[0] as number;
         const data = args[1]?.[0] as Float32Array | number[] | null;
         if (!data) break;
-        const isStroke =
+        let isStroke =
           paintOp === OPS.stroke ||
           paintOp === OPS.closeStroke ||
           paintOp === OPS.fillStroke ||
           paintOp === OPS.eoFillStroke ||
           paintOp === OPS.closeFillStroke ||
           paintOp === OPS.closeEOFillStroke;
-        const isFill =
+        let isFill =
           paintOp === OPS.fill ||
           paintOp === OPS.eoFill ||
           paintOp === OPS.fillStroke ||
@@ -246,6 +277,9 @@ export async function extractPageVectors(
           break;
         }
         pendingClip = false;
+        if (gs.strokeAlpha * gs.groupAlpha < FAINT) isStroke = false;
+        if (gs.fillAlpha * gs.groupAlpha < FAINT) isFill = false;
+        if (!isStroke && !isFill) break;
         const scaleW = Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
         const width = gs.lineWidth * scaleW;
         let k = 0;

@@ -25,7 +25,19 @@ export type ReadingSwitch =
   | 'parkingNotEaves'
   // 手描き風の線の図面: parser/desketch.ts
   | 'sketchFills'
-  | 'sketchWalls';
+  | 'sketchWalls'
+  // 他社のソフト・間取り作成サービスの図面（2027-01-02〜）
+  | 'pdfState'
+  | 'strokeWalls'
+  | 'sheetNames'
+  | 'sameUpright'
+  | 'stackedMasks'
+  | 'pocketBands'
+  | 'casementWindows'
+  | 'fillGaps'
+  | 'regularLines'
+  | 'panelFolds'
+  | 'solidWalls';
 
 /** 本番へ出したもの（2026-12-30。courtStatement は 12-31） */
 const DEFAULT_ON: ReadonlySet<ReadingSwitch> = new Set(['slimHighWindow', 'windowBySymbol', 'parkingNotEaves', 'doorSideGlass', 'stairMustMeet', 'courtStatement']);

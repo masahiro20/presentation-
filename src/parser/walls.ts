@@ -237,6 +237,8 @@ export interface WallDetectOptions {
   sashes?: { a: Vec2; b: Vec2; depth: number }[];
   /** 手描き風の線をまっすぐに戻したページ（desketch.ts）。壁の面の線が 1〜2cm ずつずれて残る */
   wavy?: boolean;
+  /** 濃い色で塗りつぶした帯か（solidBands.ts）。そうなら、図面に多い厚みでなくても壁片にする */
+  solidBand?: (at: (t: number, s: number) => Vec2, t0: number, t1: number, d: number) => boolean;
 }
 
 export const DEFAULTS: WallDetectOptions = { minThickness: 45, maxThickness: 420, minSegment: 40, ignoreWidth: false, bands: false };
@@ -740,6 +742,18 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       }
     }
   });
+  const solidMemo = new Map<Pair, boolean>();
+  /** 濃い色で塗りつぶした帯の両側の線か（図面に多い厚みかどうかによらず壁） */
+  const isSolidPair = (p: Pair): boolean => {
+    if (!O.solidBand || p.d < 60 || p.d > 350 || p.t1 - p.t0 < 300 || !lines[p.g][p.i].fill || !lines[p.g][p.j].fill) return false;
+    let r = solidMemo.get(p);
+    if (r == null) {
+      const { u, n } = groups[p.g];
+      const o = (lines[p.g][p.i].o + lines[p.g][p.j].o) / 2;
+      solidMemo.set(p, (r = O.solidBand((t, k) => ({ x: u.x * t + n.x * (o + k), y: u.y * t + n.y * (o + k) }), p.t0, p.t1, p.d)));
+    }
+    return r;
+  };
   // 入れ子のペアを除外: 壁の2本の線の間にあるサッシ線などとの組は壁ではない
   {
     const bracket = new Map<string, [number, number, number][]>();
@@ -800,6 +814,7 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
       }
     }
     const keep = pairs.filter((p) => {
+      if (isSolidPair(p)) return true;
       const ls = lines[p.g];
       const nearDom = domT > 0 && Math.abs(p.d - domT) <= Math.max(10, domT * 0.1);
       const lenOf = (k: number) => ls[k].t1 - ls[k].t0;
@@ -866,7 +881,7 @@ export function detectWalls(allSegs: Seg[], arcs: Arc[], opts: Partial<WallDetec
   let layeredLen = 0;
   const claimedPlus = new Map<string, [number, number][]>();
   const claimedMinus = new Map<string, [number, number][]>();
-  const accepted = pairs.filter((p) => (O.fillWalls ? O.fillWalls.some((d) => Math.abs(d - p.d) < 3) : matchesPeak(p.d))).sort((a, b) => a.d - b.d);
+  const accepted = pairs.filter((p) => (O.fillWalls ? O.fillWalls.some((d) => Math.abs(d - p.d) < 3) : matchesPeak(p.d) || isSolidPair(p))).sort((a, b) => a.d - b.d);
   // 引込み戸の戸袋: 帯の中に「戸の隠れ線の点線」か「白抜きの半幅の溝」がある区間は、開口（infill）ではなく壁のまま
   const pocketsFor = (g: number, A: Line, B: Line, center: number, d: number, t0: number, t1: number): [number, number][] => {
     const out: [number, number][] = [];

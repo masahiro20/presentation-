@@ -10,6 +10,7 @@
 import type { ReadingNote } from '../core/types';
 import { floorName } from '../core/basement';
 import { cleanRoomName } from './assemble';
+import { readingOn } from './readingSwitches';
 import { classifyRoomName, normalizeText, parseAreaLabel } from './labels';
 
 interface SheetText {
@@ -94,7 +95,9 @@ export function fileFloor(name: string): number | null {
 }
 
 const wallLen = (p: SheetPlan) => p.walls.reduce((s, w) => s + Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y), 0);
-const roomNames = (p: SheetPlan) => p.texts.map((t) => cleanRoomName(t.str)).filter((n): n is string => !!n && classifyRoomName(n) != null);
+/** 建具・造作の札（「洋収納ドア1724」「0604、クローゼット用」）。室名と数えると、札の多い小さな図が「室名の多い図」になる */
+const PART_TAG = /ドア|戸$|用$|\d{3,}/;
+const roomNames = (p: SheetPlan) => p.texts.map((t) => cleanRoomName(t.str)).filter((n): n is string => !!n && classifyRoomName(n) != null && !(readingOn('sheetNames') && PART_TAG.test(n)));
 /** 見出しから図までの遠さ。図面名は図の下に書くので、図の上にある見出しは図の高さ分だけ遠いとみなす */
 function reach(p: SheetPlan, t: SheetText): number {
   const b = p.bbox;
@@ -171,13 +174,15 @@ export function oneSheetPerFloor<T extends SheetPlan>(plans: T[], pages: SheetPa
   };
   /** そのページの見出しのうち、まだ図の無い階（1 枚に 2 つの階の見出しがある図は、そちらの階かもしれない） */
   const spare = (p: T) => floorLabels(pages.find((g) => g.pageIndex === p.pageIndex)?.texts ?? []).map((l) => l.floor).filter((l) => !plans.some((q) => q.floorHint === l));
+  /** そのページに、その階の平面図の見出しがあるか（見出しの無い配置図に描かれた間取りより、「1階平面図」のほうを使う） */
+  const labeled = (p: T, f: number) => (readingOn('sheetNames') && floorLabels(pages.find((g) => g.pageIndex === p.pageIndex)?.texts ?? []).some((l) => l.plan && l.floor === f) ? 1 : 0);
   const dropped: { plan: T; level: number; kept: T }[] = [];
   const out = new Set(plans);
   for (const f of new Set(plans.map((p) => p.floorHint))) {
     const same = plans.filter((p) => p.floorHint === f);
     if (f == null || same.length < 2) continue;
     const most = Math.max(...same.map((p) => names.get(p)!.length));
-    const kept = same.filter((p) => names.get(p)!.length >= most * 0.7).sort((a, b) => Math.min(1, spare(a).length) - Math.min(1, spare(b).length) || rank(b) - rank(a) || a.pageIndex - b.pageIndex)[0];
+    const kept = same.filter((p) => names.get(p)!.length >= most * 0.7).sort((a, b) => Math.min(1, spare(a).length) - Math.min(1, spare(b).length) || labeled(b, f) - labeled(a, f) || rank(b) - rank(a) || a.pageIndex - b.pageIndex)[0];
     for (const p of same) {
       if (p === kept || p.pageIndex === kept.pageIndex) continue;
       // 室名が半分も合わず、そのページにまだ図の無い階の見出しがある図は、2 枚目の図ではなくその階

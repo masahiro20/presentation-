@@ -16,6 +16,8 @@
  */
 import type { DoorLeaf, Opening, Vec2, Wall } from '../core/types';
 import { dashedChevrons } from './dashedFolds';
+import { panelChevrons } from './panelFolds';
+import { readingOn } from './readingSwitches';
 import type { Arc, Seg } from './walls';
 
 /** くの字: 頂点 apex と 2 本の足 f0・f1、足の長さ leg（= 板 1 枚の幅） */
@@ -338,7 +340,7 @@ export function readLeaf(wall: Pick<Wall, 'a' | 'b' | 'thickness'>, t0: number, 
 }
 
 export interface ApplyLeavesInput {
-  walls: Pick<Wall, 'id' | 'a' | 'b' | 'thickness'>[];
+  walls: (Pick<Wall, 'id' | 'a' | 'b' | 'thickness'> & { exterior?: boolean })[];
   openings: Opening[];
   segs: Seg[];
   arcs: Arc[];
@@ -355,17 +357,22 @@ export interface ApplyLeavesInput {
  */
 export function applyDoorLeaves(input: ApplyLeavesInput): number {
   if ((globalThis as { __NO_DOOR_LEAVES?: boolean }).__NO_DOOR_LEAVES) return 0;
+  const panelOn = readingOn('panelFolds');
   const chevrons = detectChevrons(input.segs);
+  // 2 本線の板のくの字。1 本線としても読めた所は、そちらだけ（幅を 2 重に数えない）
+  if (panelOn) chevrons.push(...panelChevrons(input.segs).filter((c) => !chevrons.some((q) => dist(q.apex, c.apex) < 100 && Math.min(dist(q.f0, c.f0) + dist(q.f1, c.f1), dist(q.f0, c.f1) + dist(q.f1, c.f0)) < 250)));
   const quarters = quarterArcs(input.arcs);
   if (!chevrons.length && quarters.length < 2) return 0;
   const byId = new Map(input.walls.map((w) => [w.id, w]));
   let changed = 0;
   for (const o of input.openings) {
-    if (o.kind !== 'door' && o.kind !== 'entrance' && o.kind !== 'sliding' && o.kind !== 'open') continue;
+    // 室内の壁の「窓」でも、くの字の記号が幅に合って付いていれば折れ戸
+    const foldOnly = o.kind === 'window' && panelOn;
+    if (o.kind !== 'door' && o.kind !== 'entrance' && o.kind !== 'sliding' && o.kind !== 'open' && !foldOnly) continue;
     const w = byId.get(o.wallId);
-    if (!w) continue;
+    if (!w || (foldOnly && w.exterior)) continue;
     const r = readLeaf(w, o.t0, o.t1, chevrons, quarters);
-    if (!r) continue;
+    if (!r || (foldOnly && r.leaf !== 'fold')) continue;
     const isDoor = o.kind === 'door' || o.kind === 'entrance';
     // 片開きとして読めている戸（円弧 1 つ）に、くの字は付かない。折れ戸にするのは引戸・開口だけ
     if (r.leaf === 'fold' && isDoor) continue;
@@ -389,6 +396,12 @@ export function applyDoorLeaves(input: ApplyLeavesInput): number {
     if (!isDoor) {
       o.kind = 'door';
       o.sill = 0;
+      if (foldOnly) {
+        o.height = 2000;
+        delete o.windowStyle;
+        delete o.sash;
+        delete o.interior;
+      }
     }
     o.leaf = r.leaf;
     o.swingSide = r.swingSide;

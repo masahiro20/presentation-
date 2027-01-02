@@ -135,6 +135,13 @@ import { attachDrawnExterior } from './exteriorSteps';
 import { checkedWalls, dropOpeningsOnStuds } from './wallEvidence';
 import { applyFenceHeights, statesCourt } from './courtNotes';
 import { readingOn } from './readingSwitches';
+import { isThinDark, trimPocketBands } from './pocketBands';
+import { casementWindows } from './casementWindows';
+import { fitToFillGaps, type Paint } from './fillGaps';
+import { regularLines } from './regularLines';
+import { solidBandTest } from './solidBands';
+import { joinStackedMasks } from './stackedMasks';
+import { bandSegs, strokeWallBands } from './strokeWalls';
 import { extendOverPockets, fitClearWidth, leafRuns, partitionRuns, runsInOpens } from './leafRuns';
 import { asJoined, joinCueless, recutByLevel } from './floorCues';
 import { closeOpenRooms, growToWalls } from './openSideRoom';
@@ -179,16 +186,27 @@ export interface PageMm {
   traced?: boolean;
 }
 
+/** 帯に置き換えた太い線（strokeWalls.ts）を、塗った順に入れ直す */
+function inPaintOrder(fills: { polygon: Vec2[]; color: string; at?: number }[], sort: boolean): { polygon: Vec2[]; color: string }[] {
+  const out = sort ? fills.slice().sort((a, b) => (a.at ?? 0) - (b.at ?? 0)) : fills;
+  return out.map(({ polygon, color }) => ({ polygon, color }));
+}
+
 export function pageToMm(p: PageVectors, k: number): PageMm {
   const sc = (q: Vec2) => ({ x: q.x * k, y: q.y * k });
+  // 壁を 1 本の太い線で描く図面（strokeWalls.ts）
+  const thick = readingOn('strokeWalls') ? strokeWallBands(p, k) : null;
   const segs: Seg[] = p.segments
     // 白い塗り（隠蔽用マスク）の輪郭は除外
-    .filter((s) => !(s.source === 'fill' && /^#f[a-f0-9]f[a-f0-9]f[a-f0-9]$/i.test(s.color)))
+    .filter((s, i) => !thick?.used.has(i) && !(s.source === 'fill' && /^#f[a-f0-9]f[a-f0-9]f[a-f0-9]$/i.test(s.color)))
     .map((s) => ({ a: sc(s.a), b: sc(s.b), width: s.width, dashed: s.dashed, source: s.source, ...(s.source === 'fill' ? { color: s.color.toLowerCase() } : {}) }));
+  // 壁の帯のほかの塗り（床・目地・家具）の輪郭は壁面の候補にしない。タイルの目地のほうが長く、壁の厚みの見当を取られていた
+  if (thick?.bands.length) segs.splice(0, segs.length, ...segs.filter((q) => q.source !== 'fill'), ...bandSegs(thick.bands));
   const arcOf = (c: (typeof p.curves)[number]): Arc => ({ p0: sc(c.p0), p1: sc(c.p1), p2: sc(c.p2), p3: sc(c.p3), width: c.width });
   const curves: Arc[] = p.curves.filter((c) => !c.dashed).map(arcOf);
   // 開き戸の弧を破線で描く図面（dashedSwings.ts）
   curves.push(...dashedSwings(curves, p.curves.filter((c) => c.dashed).map(arcOf), segs));
+  const masks = p.fills.filter((f) => /^#f[a-f0-9]f[a-f0-9]f[a-f0-9]$/i.test(f.color) && f.polygon.length >= 4 && f.polygon.length <= 12).map((f) => f.polygon.map(sc));
   return {
     pageIndex: p.pageIndex,
     ...(p.source ? { source: p.source } : {}),
@@ -198,12 +216,15 @@ export function pageToMm(p: PageVectors, k: number): PageMm {
     // 植栽や車のある図面（14 件中 7 件）では戸の記号が 1 つも読めず、開き戸が窓・開口になっていた（事例01 1st-2 の玄関ドア・事例03・事例16・事例04・事例07・事例06）
     arcs: [...curves, ...polylineArcs(segs.filter((s) => s.source !== 'fill')), ...sketchDoorArcs(segs.filter((s) => s.source !== 'fill'))],
     texts: p.texts.map((t) => ({ str: fixLongVowel(t.str), x: t.cx * k, y: t.cy * k, size: t.size * k, angle: t.angle })),
-    fills: p.fills.map((f) => ({ polygon: f.polygon.map(sc), color: f.color.toLowerCase() })),
+    fills: inPaintOrder([...p.fills.map((f) => ({ polygon: f.polygon.map(sc), color: f.color.toLowerCase(), at: f.at })), ...(thick?.bands ?? []).map((q) => ({ polygon: q.poly, color: q.color, at: q.at }))], !!thick?.bands.length),
     // 引込み戸の白抜きは L 字（6 点）・T 字（8 点）＋閉じる点なので 12 点まで
-    masks: p.fills.filter((f) => /^#f[a-f0-9]f[a-f0-9]f[a-f0-9]$/i.test(f.color) && f.polygon.length >= 4 && f.polygon.length <= 12).map((f) => f.polygon.map(sc)),
-    colorFills: p.fills
-      .filter((f) => f.polygon.length >= 3 && !/^#f[a-f0-9]f[a-f0-9]f[a-f0-9]$/i.test(f.color) && f.color.toLowerCase() !== '#000000')
-      .map((f) => ({ poly: f.polygon.map(sc), color: f.color.toLowerCase() })),
+    masks: readingOn('stackedMasks') ? joinStackedMasks(masks) : masks,
+    colorFills: [
+      ...p.fills
+        .filter((f) => f.polygon.length >= 3 && !/^#f[a-f0-9]f[a-f0-9]f[a-f0-9]$/i.test(f.color) && f.color.toLowerCase() !== '#000000')
+        .map((f) => ({ poly: f.polygon.map(sc), color: f.color.toLowerCase() })),
+      ...(thick?.bands ?? []).map((q) => ({ poly: q.poly, color: q.color })),
+    ],
     rasterMask: p.raster ? { data: p.raster.mask, ...(p.raster.solid ? { solid: p.raster.solid } : {}), w: p.raster.w, h: p.raster.h, res: k / p.raster.scale, ox: 0, oy: 0 } : undefined,
     ...(p.fromScan ? { traced: true } : {}),
     ...(p.raster?.color ? { scanColor: { data: p.raster.color.data, w: p.raster.color.w, h: p.raster.color.h, res: (k / p.raster.scale) * p.raster.color.f, ox: 0, oy: 0 } } : {}),
@@ -703,6 +724,10 @@ export interface PlanData {
   roomFills: Vec2[][];
   /** 木の色で塗られた四角（造作の棚・カウンター。parser/joineryFills.ts） */
   joineryFills?: JoineryFill[];
+  /** 濃い色の細い帯（引戸の戸袋。parser/pocketBands.ts） */
+  thinDark?: Vec2[][];
+  /** 塗りの全部（塗った順。parser/fillGaps.ts） */
+  paint?: Paint[];
   /** 手描き風の図面（太線を画像にして壁を検出した）: 太線を内外判定の仕切りに使う */
   sketchLines?: Seg[];
   /** 画像から壁を検出した図面（手描き風・スキャン）: 線の揺れ・途切れを許容する */
@@ -4674,11 +4699,35 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
     if (n) warnings.push(`${level}階: 柱・間柱の印が中にある ${n} か所は、窓・戸ではなく壁にしました`);
   }
   if (readingOn('slidingPartition') && !plan.scan && !plan.loose && runsInOpens(outWalls, openings, leafRuns(plan.segs, passMarks))) warnings.push(`${level}階: 開口と読んでいた境に、引戸の板が描かれている所を引戸にしました（要確認）`);
+  if (plan.paint && !plan.scan && !plan.loose) {
+    const was = [...openings];
+    const { fitted, dropped } = fitToFillGaps(outWalls, openings, plan.paint);
+    // winInfo は openings の並びの番号で引くので、外した分を詰める
+    if (dropped) {
+      const info = [...winInfo].map(([i, inf]) => [openings.indexOf(was[i]), inf] as const).filter(([i]) => i >= 0);
+      winInfo.clear();
+      for (const [i, inf] of info) winInfo.set(i, inf);
+    }
+    // 幅が正しくなったので、戸の記号（くの字・円弧）をもう一度当てる
+    if (fitted || dropped) {
+      applyDoorLeaves({ walls: outWalls, openings, segs: plan.segs, arcs: plan.arcs, outdoorAt: (p) => OUTDOOR_TYPES.includes(roomAt(p)?.type ?? 'other') });
+      swingByArc(outWalls, openings, plan.arcs);
+    }
+    if (fitted || dropped) warnings.push(`${level}階: 壁の塗りの切れ目に合わせて、建具 ${fitted} か所の幅を直し、切れ目の無い ${dropped} か所を外しました`);
+  }
+  if (readingOn('pocketBands') && !plan.scan && !plan.loose) {
+    const n = trimPocketBands(outWalls, openings, plan.thinDark ?? []);
+    if (n) warnings.push(`${level}階: 引戸 ${n} か所の幅を、戸袋（半分の厚みの壁）を除いた通れる幅にしました`);
+  }
   if (readingOn('slidingClearWidth') && !plan.scan && !plan.loose) {
     const n = fitClearWidth(outWalls, openings, plan.segs, passMarks);
     if (n) warnings.push(`${level}階: 引戸 ${n} か所の幅を、戸袋を除いた通れる幅にしました`);
   }
   glazeBalconySlides({ level, rooms } as Floor, outWalls, openings);
+  if (readingOn('casementWindows') && !plan.scan && !plan.loose) {
+    const n = casementWindows(outWalls, openings, rooms, hasSwingArc(outWalls, plan.arcs));
+    if (n) warnings.push(`${level}階: 外へ開く細い窓 ${n} か所を、戸ではなく窓として読みました`);
+  }
   if (readingOn('openingTagFirst') && !plan.scan && !plan.loose) warnings.push(...tagsBeforeArcs({ walls: outWalls, openings, rooms }, [...plan.texts, ...plan.siteTexts]).map((n) => `${level}階: ${n}`));
   // 窓の札（天井付・床付・FL+ と 5 桁の呼称）で、設計士が決めた窓の高さを入れる（parser/sashTags.ts）
   const sashTags = applySashTags({ level, walls: outWalls, openings, rooms }, [...plan.texts, ...plan.siteTexts], undefined, hasSwingArc(outWalls, plan.arcs));
@@ -6817,7 +6866,10 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       dopts.seen.pages?.push(page.pageIndex);
     }
     const detailPlan = detailPage && (typeof dopts.detailMin === 'object' ? dopts.detailMin.has(page.pageIndex) : dopts.detailMin !== false) && !(globalThis as { __NO_DETAIL_MIN?: boolean }).__NO_DETAIL_MIN;
-    const det0 = detectWalls(page.segs, page.arcs, { ...(page.wavy ? { wavy: true } : {}), ...((globalThis as { __wallBands?: boolean }).__wallBands ? { bands: true } : {}), ...(page.framed ? { fillWalls: page.framed, panels: page.framedDoors, sashes: page.framedSashes } : detailPlan ? { minThickness: 90 } : {}) }, page.masks);
+    const regular = readingOn('regularLines') && !page.traced ? regularLines(page.segs) : null;
+    const wallSegs = regular?.size ? page.segs.filter((_, i) => !regular.has(i)) : page.segs;
+    const solidBand = readingOn('solidWalls') && !page.traced && !page.wavy ? solidBandTest(page.fills) : null;
+    const det0 = detectWalls(wallSegs, page.arcs, { ...(solidBand ? { solidBand } : {}), ...(page.wavy ? { wavy: true } : {}), ...((globalThis as { __wallBands?: boolean }).__wallBands ? { bands: true } : {}), ...(page.framed ? { fillWalls: page.framed, panels: page.framedDoors, sashes: page.framedSashes } : detailPlan ? { minThickness: 90 } : {}) }, page.masks);
     let ww = makeWalls(det0);
     // 開口を白抜きで描く図面か（読めなかった白抜きの位置つき）。壁を読み直したら、その結果のものに替える
     let maskInfo: { style: boolean; missed: Vec2[] } = { style: !!det0.maskStyle, missed: det0.maskMissed ?? [] };
@@ -6899,7 +6951,7 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
       const soft = softFillColors(page.colorFills, wallColors);
       const cov1 = wallStripCoverage(page.colorFills, wallColors, ww);
       if (soft.size && cov1.n >= 20 && cov1.on < cov1.n) {
-        const det2 = detectWalls(page.segs, page.arcs, { ...(page.wavy ? { wavy: true } : {}), ...((globalThis as { __wallBands?: boolean }).__wallBands ? { bands: true } : {}), ...(page.framed ? { fillWalls: page.framed, panels: page.framedDoors, sashes: page.framedSashes } : {}), softFillColors: soft }, page.masks);
+        const det2 = detectWalls(wallSegs, page.arcs, { ...(solidBand ? { solidBand } : {}), ...(page.wavy ? { wavy: true } : {}), ...((globalThis as { __wallBands?: boolean }).__wallBands ? { bands: true } : {}), ...(page.framed ? { fillWalls: page.framed, panels: page.framedDoors, sashes: page.framedSashes } : {}), softFillColors: soft }, page.masks);
         const ww2 = makeWalls(det2);
         joinWalls(ww2, page.wavy);
         const cov2 = wallStripCoverage(page.colorFills, wallColors, ww2);
@@ -7053,12 +7105,14 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
         .filter((f) => !wallColors.has(f.color) && isWoodFillColor(f.color) && !isStripFill(f.poly) && f.poly.every((q) => inBox(q.x, q.y, margin)))
         .map((f) => joineryRectOf(f.poly))
         .filter((r): r is JoineryFill => !!r);
+      const thinDark = readingOn('pocketBands') ? page.fills.filter((f) => isThinDark(f) && f.polygon.every((q) => inBox(q.x, q.y, margin))).map((f) => f.polygon) : [];
+      const paint = readingOn('fillGaps') ? page.fills.filter((f) => f.polygon.some((q) => inBox(q.x, q.y, margin))) : [];
       const sketchLines = sketchHeavy ? sketchHeavy.filter((sg) => inBox(sg.a.x, sg.a.y, margin) && inBox(sg.b.x, sg.b.y, margin)) : undefined;
       // 正方形の塗り（柱の印の候補）: 壁の色か、手すり壁・框の色か
       const postMarks = loose || scan ? [] : squareMarksOf(page.colorFills.filter((f) => f.poly.every((q) => inBox(q.x, q.y, margin)) && !inSkin(f.poly)), wallColors);
       // 開口を白抜きで描く図面で、この図の範囲の白抜きがすべて開口として読めた（窓の無い部屋は図面どおり、と言える）
       const maskDrawn = maskInfo.style && !loose && !scan && !maskInfo.missed.some((q) => q.x > bbox.minX - 300 && q.x < bbox.maxX + 300 && q.y > bbox.minY - 300 && q.y < bbox.maxY + 300);
-      plans.push({ pageIndex: page.pageIndex, ...(detailPlan ? { detail: true } : {}), ...(page.framed ? { framed: true } : {}), bbox, floorHint: null, walls: g, texts, segs, arcs: page.arcs, siteTexts, siteSegs, wallPolys, sashPolys, ...(wideMasks.length ? { wideMasks } : {}), roomFills, sketchLines, loose, scan, ...(page.traced ? { traced: true } : {}), ...(scan && page.scanColor ? { scanColor: { ...page.scanColor } } : {}), ...(maskDrawn ? { maskDrawn } : {}), ...(trimBands.length ? { trimBands } : {}), ...(woodBands.length ? { woodBands } : {}), ...(joineryFills.length ? { joineryFills } : {}), ...(postMarks.length ? { postMarks } : {}), ...(cutPolys.length ? { cutPolys } : {}) });
+      plans.push({ pageIndex: page.pageIndex, ...(detailPlan ? { detail: true } : {}), ...(page.framed ? { framed: true } : {}), bbox, floorHint: null, walls: g, texts, segs, arcs: page.arcs, siteTexts, siteSegs, wallPolys, sashPolys, ...(wideMasks.length ? { wideMasks } : {}), roomFills, sketchLines, loose, scan, ...(page.traced ? { traced: true } : {}), ...(scan && page.scanColor ? { scanColor: { ...page.scanColor } } : {}), ...(maskDrawn ? { maskDrawn } : {}), ...(trimBands.length ? { trimBands } : {}), ...(woodBands.length ? { woodBands } : {}), ...(joineryFills.length ? { joineryFills } : {}), ...(thinDark.length ? { thinDark } : {}), ...(paint.length ? { paint } : {}), ...(postMarks.length ? { postMarks } : {}), ...(cutPolys.length ? { cutPolys } : {}) });
     }
   }
   assignFloorTitles(plans, pages);
@@ -7110,6 +7164,8 @@ export function detectPlans(pages: PageMm[], warnings: string[], dopts: DetectPl
     if (p.wideMasks?.length) q.wideMasks = [...(q.wideMasks ?? []), ...p.wideMasks];
     q.roomFills.push(...p.roomFills);
     if (p.joineryFills?.length) q.joineryFills = [...(q.joineryFills ?? []), ...p.joineryFills];
+    if (p.paint?.length) q.paint = [...(q.paint ?? []), ...p.paint];
+    if (p.thinDark?.length) q.thinDark = [...(q.thinDark ?? []), ...p.thinDark];
     if (p.trimBands?.length) q.trimBands = [...(q.trimBands ?? []), ...p.trimBands];
     if (p.woodBands?.length) q.woodBands = [...(q.woodBands ?? []), ...p.woodBands];
     if (p.postMarks?.length) q.postMarks = [...(q.postMarks ?? []), ...p.postMarks];
@@ -8628,6 +8684,8 @@ export function translatePlan(p: PlanData, d: Vec2) {
   if (p.wideMasks) p.wideMasks = p.wideMasks.map((poly) => poly.map(tr));
   p.roomFills = p.roomFills.map((poly) => poly.map(tr));
   if (p.joineryFills) p.joineryFills = p.joineryFills.map((r) => ({ minX: r.minX + d.x, minY: r.minY + d.y, maxX: r.maxX + d.x, maxY: r.maxY + d.y }));
+  if (p.paint) p.paint = p.paint.map((f) => ({ ...f, polygon: f.polygon.map(tr) }));
+  if (p.thinDark) p.thinDark = p.thinDark.map((poly) => poly.map(tr));
   if (p.trimBands) p.trimBands = p.trimBands.map((poly) => poly.map(tr));
   if (p.woodBands) p.woodBands = p.woodBands.map((poly) => poly.map(tr));
   if (p.postMarks) p.postMarks = p.postMarks.map((q) => ({ ...q, x: q.x + d.x, y: q.y + d.y }));

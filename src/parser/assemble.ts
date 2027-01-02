@@ -6785,6 +6785,13 @@ export function pageDrawingKind(texts: { str: string }[], opts: { raster?: boole
   const hasElevTitle = norm.some((s) => /立面図|断面図|矩計図|展開図/.test(s));
   const roomTextN = texts.filter((t) => classifyRoomName(t.str) != null || parseAreaLabel(t.str) != null).length;
   if (hasElevTitle && !hasPlanTitle && roomTextN < 3) return 'elevation';
+  // 断面図は室名がたくさん入る。題が断面・矩計（英語の SECTION も）か、斜線制限の線が 2 本以上書いてあり、平面図の題も階の題も無ければ平面図ではない
+  // （3 階建ての断面図を「5 階」の平面図と読み、家の上に浮いた階ができていた）
+  if (readingOn('sectionSheet') && !hasPlanTitle && !texts.some((t) => parseFloorTitle(t.str) != null)) {
+    const sectionTitle = norm.some((s) => /断面図|矩計図|^SECTION|^ELEVATION/.test(s));
+    const limits = norm.filter((s) => /^(道路|隣地|北側|高度(地区)?)斜線/.test(s)).length;
+    if (sectionTitle || limits >= 2) return 'elevation';
+  }
   // 画像の図面の立面図は、窓の脇に室名を書いた物も室名として読める。立面図の題が 2 つ以上あれば立面図のページ（切り替え: globalThis.__NO_SCAN_ELEV_PAGE）
   if (opts.traced && !hasPlanTitle && !(globalThis as { __NO_SCAN_ELEV_PAGE?: boolean }).__NO_SCAN_ELEV_PAGE && norm.filter((s) => /^[東西南北].*立面図$/.test(s)).length >= 2) return 'elevation';
   if (opts.multiPage && opts.docHasRooms && roomTextN === 0 && !hasPlanTitle) return 'other';

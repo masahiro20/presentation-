@@ -39,7 +39,8 @@ export type ReadingSwitch =
   | 'panelFolds'
   | 'solidWalls'
   | 'winderStairs'
-  | 'roomNames';
+  | 'roomNames'
+  | 'sectionSheet';
 
 /** 本番へ出したもの（2026-12-30。courtStatement は 12-31） */
 const DEFAULT_ON: ReadonlySet<ReadingSwitch> = new Set(['slimHighWindow', 'windowBySymbol', 'parkingNotEaves', 'doorSideGlass', 'stairMustMeet', 'courtStatement']);

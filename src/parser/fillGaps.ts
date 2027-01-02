@@ -153,7 +153,8 @@ export function fitToFillGaps(walls: Wall[], openings: Opening[], paint: Paint[]
     // はみ出した分は切り取る。足りない分を広げるのは少しだけ（引込み戸の戸袋・袖のガラスまで含めない）
     const t0 = reach[0] && g0 > op.t0 - GROW ? g0 : op.t0;
     const t1 = reach[1] && g1 < op.t1 + GROW ? g1 : op.t1;
-    if (Math.abs(t0 - op.t0) > 60 || Math.abs(t1 - op.t1) > 60) {
+    // 窓の幅は、サッシの線・呼称から読んだ方が確か
+    if (op.kind !== 'window' && (Math.abs(t0 - op.t0) > 60 || Math.abs(t1 - op.t1) > 60)) {
       op.t0 = Math.max(0, t0);
       op.t1 = Math.min(L, t1);
       fitted++;

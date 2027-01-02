@@ -2807,6 +2807,17 @@ function buildWall(mb: MeshBuilder, f: Floor, w: Wall, ops: Opening[], fl: numbe
           const key = sg === 1 ? kPlus : kMinus;
           const low = cur[1] && ops.some((o) => (from + to) / 2 > o.t0 * MM && (from + to) / 2 < o.t1 * MM && entryDropMm(f, w, o) <= cur[0]);
           // 戸の下端が土間まで下りている所（entryLevel）には、立ち上がりを付けない
+          // その代わり、戸の両脇の壁の厚み（見込み）を、土間まで下ろす。前は 1 階の床 −100 で止まり、ドア枠の足元に黒いすき間が見えていた
+          if (low) {
+            const back = nrm.clone().multiplyScalar(-(t - 0.09)); // ドア枠の裏まで
+            for (const [c2, d2, s1] of [[c0, d0, 1], [c1, d1, -1]] as const) {
+              // 基礎の切り口と同じ平面なので、1.5mm だけ戸の側へ出して隠す
+              const [c, d] = [c2, d2].map((p) => p.clone().addScaledVector(dir, s1 * 0.0015));
+              const [cb, db] = [c.clone().add(back), d.clone().add(back)];
+              if (s1 * sg > 0) mb.quad(jambKey, c, cb, db, d, nrm.clone().negate(), V(0, 1, 0));
+              else mb.quad(jambKey, cb, c, d, db, nrm, V(0, 1, 0));
+            }
+          }
           if (cur[1] && !low) mb.box('int.entranceFloor', A.clone().addScaledVector(dir, (from + to) / 2).addScaledVector(nrm, t / 4).setY(y0), dir, to - from, fl - y0 - 0.002, t / 2);
           else if (!cur[1] && sg === 1) mb.quad(key, c0, c1, d1, d0, dir, V(0, 1, 0));
           else if (!cur[1]) mb.quad(key, c1, c0, d0, d1, dir, V(0, 1, 0));

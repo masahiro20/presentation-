@@ -38,11 +38,13 @@ export type FocusSwitch =
   | 'realPlants'
   /** 想定の隣家を、白い塊ではなく、外壁・屋根・サッシ・樋のある控えめな色の家にする */
   | 'townDetail'
+  /** 玄関の靴箱に、扉の割付と取っ手を付ける（切だと 1 つの箱） */
+  | 'shoeDoors'
   /** 日照: 日の出入りを公表値に合わせる、季節と朝・昼・夕を 1 回で切り替える、影の範囲を建物と視点に合わせる、高さ・真北の推定を画面に出す */
   | 'sunView';
 
 // パースと日照だけのツール（perse.html）は、初めから全部入り。元のツール（index.html）の既定は切のまま
-const ALL: readonly FocusSwitch[] = ['fastRead', 'readInWorker', 'lightPhotos', 'reuseParts', 'focusMode', 'joinery', 'heroMats', 'wallFeet', 'entryLevel', 'doorFace', 'doorStops', 'cleanShade', 'bakedLight', 'heroShot', 'realPlants', 'townDetail', 'sunView'];
+const ALL: readonly FocusSwitch[] = ['fastRead', 'readInWorker', 'lightPhotos', 'reuseParts', 'focusMode', 'joinery', 'heroMats', 'wallFeet', 'entryLevel', 'doorFace', 'doorStops', 'cleanShade', 'bakedLight', 'heroShot', 'realPlants', 'townDetail', 'shoeDoors', 'sunView'];
 const DEFAULT_ON: ReadonlySet<FocusSwitch> = new Set();
 
 type State = Partial<Record<FocusSwitch, boolean>>;

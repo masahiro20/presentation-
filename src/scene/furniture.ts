@@ -1245,7 +1245,17 @@ function emitItemBody(it: FurnitureItem, env: ItemEnv) {
       break;
     case 'shoeCabinet':
       // 床から浮かせた靴入れ。下に間接照明（図面のメモ「かまち下靴入れ・間接照明」。納まりの「間接照明」を切ると消える）
-      fr.box('f.cabinet', 0, 0, 1.2, 0.38, 0.25, 0.85);
+      if (focusOn('shoeDoors')) {
+        // 扉 3 枚（幅 400。すき間 3mm）。本体はその分だけ奥へ。天板の下は 12mm 空けて影の線を出す。左の 2 枚は両開き、右の 1 枚は左側に取っ手
+        const [T, GAP, H] = [0.018, 0.003, 0.838];
+        fr.box('f.cabinet', 0, 0, 1.2, 0.38 - T - 0.001, 0.25, 0.85);
+        for (const [i, grip] of [1, -1, -1].entries()) {
+          const u = (i - 1) * 0.4;
+          const pw = 0.4 - GAP;
+          fr.mb.box('f.cabinet', fr.point(u, 0.38 - T / 2, 0.25), fr.along, pw, H, T);
+          fr.mb.box('f.metal', fr.point(u + grip * (pw / 2 - 0.03), 0.38 + 0.008, 0.25 + H - 0.24), fr.along, 0.01, 0.18, 0.016);
+        }
+      } else fr.box('f.cabinet', 0, 0, 1.2, 0.38, 0.25, 0.85);
       underGlow(fr, 0, 0, 1.2, 0.38, 0.25);
       fr.box('f.counter', 0, 0, 1.22, 0.4, 1.1, 0.03);
       break;

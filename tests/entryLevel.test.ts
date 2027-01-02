@@ -46,6 +46,27 @@ describe('玄関ドアの高さ', () => {
   });
 });
 
+describe('玄関ドアの足元', () => {
+  it('両脇の壁の厚みが、土間まで室内の仕上げで閉じる（黒いすき間や基礎の切り口を見せない）', async () => {
+    const model = await parseSample('sample_house_A3.pdf');
+    const f = model.floors[0];
+    const o = f.openings.find((x) => x.kind === 'entrance')!;
+    const w = f.walls.find((x) => x.id === o.wallId)!;
+    g.__FOCUS = { wallFeet: true, entryLevel: true };
+    const { mb, meta } = buildBuilding(model, { exterior: EXTERIOR_STYLES[0] });
+    const root = mb.build(() => new THREE.MeshBasicMaterial({ side: THREE.FrontSide }));
+    root.updateMatrixWorld(true);
+    const L = Math.hypot(w.b.x - w.a.x, w.b.y - w.a.y);
+    const d = new THREE.Vector3((w.b.x - w.a.x) / L, 0, (w.b.y - w.a.y) / L);
+    const at = new THREE.Vector3(w.a.x / 1000, 0, w.a.y / 1000).addScaledVector(d, (o.t0 + o.t1) / 2000).addScaledVector(meta.entrance!.outward, -0.03);
+    for (const side of [1, -1])
+      for (const y of [-0.15, -0.12, -0.06]) {
+        const hit = new THREE.Raycaster(at.clone().setY(f.elevation / 1000 + y), d.clone().multiplyScalar(side), 0, 1).intersectObject(root, true)[0];
+        expect([side, y, String(hit?.object.userData.matKey)]).toEqual([side, y, expect.stringMatching(/^int\./)]);
+      }
+  });
+});
+
 describe('部屋の開き戸の戸当たり', () => {
   it('閉じた戸の戸先のすき間が、向こうの部屋まで抜けない', async () => {
     const model = await parseSample('sample_house_A3.pdf');

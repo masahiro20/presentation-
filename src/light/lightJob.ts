@@ -274,8 +274,16 @@ export function backPane(p: ArrayLike<number>, t: number): boolean {
   return n[k] < 0;
 }
 
+/** 点 eye から見て、裏を向いている面か。決めの 1 枚では、画面に見えている側のガラスを残す（奥の面を残すと、厚みの分だけ輪郭がずれる） */
+export function facesAway(p: ArrayLike<number>, t: number, eye: readonly number[]): boolean {
+  const u = [0, 1, 2].map((k) => p[t + 3 + k] - p[t + k]);
+  const w = [0, 1, 2].map((k) => p[t + 6 + k] - p[t + k]);
+  const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+  return n[0] * (eye[0] - p[t]) + n[1] * (eye[1] - p[t + 1]) + n[2] * (eye[2] - p[t + 2]) < 0;
+}
+
 /** 焼く形を .glb に。焼く面（T|鍵）と、光をさえぎる・はね返すだけの面（O|鍵）に分ける */
-export async function lightGlb(parts: BakePart[], layout: BakeLayout | null): Promise<ArrayBuffer> {
+export async function lightGlb(parts: BakePart[], layout: BakeLayout | null, eye?: readonly number[]): Promise<ArrayBuffer> {
   const scene = new THREE.Scene();
   const mats = new Map<string, THREE.MeshStandardMaterial>();
   const add = (name: string, pos: number[], uv: number[] | null) => {
@@ -300,7 +308,7 @@ export async function lightGlb(parts: BakePart[], layout: BakeLayout | null): Pr
     const b: number[] = [];
     const glass = /glass/i.test(p.key) && !p.key.startsWith('l.nb');
     for (let t = 0; t < p.pos.length; t += 9) {
-      if (glass && backPane(p.pos, t)) continue;
+      if (glass && (eye ? facesAway(p.pos, t, eye) : backPane(p.pos, t))) continue;
       const baked = !!uv && uv[t + 2] > 0;
       const to = baked ? a : b;
       for (let k = 0; k < 9; k++) to.push(p.pos[t + k]);

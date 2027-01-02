@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
 import { bakeFingerprint, layoutBake, PAD, type BakePart } from '../src/light/bakeLayout';
 import { pngText, pngWithText } from '../src/light/develop';
-import { backPane, skyShare } from '../src/light/lightJob';
+import { backPane, facesAway, skyShare } from '../src/light/lightJob';
 import { horizontalFov, verticalFov } from '../src/light/shotJob';
 import { readLight } from '../src/light/bakedLight';
 import { SceneLight } from '../src/light/sceneLight';
@@ -73,6 +73,13 @@ describe('ガラス', () => {
       for (let t = 0; t < back.length; t += 9) for (let k = 0; k < 3; k++) [back[t + 3 + k], back[t + 6 + k]] = [back[t + 6 + k], back[t + 3 + k]];
       expect(backPane(front, 0)).not.toBe(backPane(back, 0));
     }
+  });
+  it('決めの 1 枚では、どちらから見ても、見えている側の面を残す（奥の面だと厚みの分だけ輪郭がずれる）', () => {
+    const near = tris(new THREE.PlaneGeometry(1, 1).translate(0, 0, 0.003));
+    const far = tris(new THREE.PlaneGeometry(1, 1).rotateY(Math.PI).translate(0, 0, -0.003));
+    const seen = (eye: number[]) => [near, far].map((p) => !facesAway(p, 0, eye));
+    expect(seen([0.4, 0.2, 2])).toEqual([true, false]);
+    expect(seen([0.4, 0.2, -2])).toEqual([false, true]);
   });
   it('空の光の割合は、太陽が低いほど大きい', () => {
     expect(skyShare(0.15)).toBeGreaterThan(skyShare(0.5));

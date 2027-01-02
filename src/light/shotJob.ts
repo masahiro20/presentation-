@@ -168,5 +168,5 @@ export async function exportShotJob(v: Viewer, quality: ShotQuality, aspect = 16
     sky: skyPlate(v, width, height),
     record,
   };
-  return { glb: await lightGlb(parts, null), job };
+  return { glb: await lightGlb(parts, null, job.camera.pos), job };
 }

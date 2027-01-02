@@ -2,6 +2,7 @@
  * 室名テキストの解釈
  */
 import type { RoomType } from '../core/types';
+import { readingOn } from './readingSwitches';
 
 /**
  * カタカナのあとの長音を、横棒の別の文字（全角ハイフン・ダッシュ・マイナスなど。CAD の書体・打ち間違い）で書いた文字を「ー」に直す。
@@ -75,10 +76,28 @@ const RULES: [RegExp, RoomType][] = [
   [/ガレージ|車庫|ビルトイン|GARAGE/, 'garage'],
 ];
 
+/** 英字だけで部屋を書く図面の略号（スイッチ roomNames）。LR は、洗面・浴室の並びにある小さな洗濯室（広ければ居間: assemble.ts） */
+const ABBREVIATIONS: [RegExp, RoomType][] = [
+  [/^P\.?R\.?$|^L\.?R\.?$|^LAUN\.?$/, 'washroom'],
+  [/^BALC?\.?$|^VERANDA$/, 'balcony'],
+  [/^TER\.?$/, 'terrace'],
+  [/^STO\.?$|^STOR\.?$/, 'storage'],
+  [/^GAR\.?$/, 'garage'],
+  [/^M\.?B\.?R\.?$/, 'bedroom'],
+];
+
 export function classifyRoomName(raw: string): RoomType | null {
   const s = normalizeText(raw);
   if (!s) return null;
   for (const [re, t] of RULES) if (re.test(s)) return t;
+  if (readingOn('roomNames')) {
+    // 「BR-4」「DS-2」のように、ハイフンで番号を付けた略号。英字だけで書く図面の略号（PR = 化粧室・BAL = バルコニー など）
+    let core = s.replace(/[（(].*$/, '').replace(/[-－‐‑–—−]\d{1,2}$/, '');
+    // 「W・I・C」「S・I・C」の中黒
+    if (/^[A-Z](・[A-Z])+$/.test(core)) core = core.replace(/・/g, '');
+    for (const [re, t] of ABBREVIATIONS) if (re.test(core)) return t;
+    if (core !== s && core.length >= 2 && !isShaftName(core)) for (const [re, t] of RULES) if (re.test(core)) return t;
+  }
   // 番号の付いた略号（「UB②」「UB1」「FC2」）は、番号を外して見る（二世帯の図面の浴室が、隣から推定した「パントリー」になっていた）。
   // 1 文字の略号（S1・K2）は柱や窓の符号と紛れるので見ない。切り替え: globalThis.__NO_NAME_SUFFIX
   const base = (globalThis as { __NO_NAME_SUFFIX?: boolean }).__NO_NAME_SUFFIX ? s : s.replace(/[（(]?(\d{1,2}|[①-⑳])[)）]?$/, '');
@@ -103,7 +122,8 @@ const SPECIAL_ROOM = /ペット|猫|ネコ|犬|ドッグ|キャット|ジム|GYM
 /** 配管・ダクトの縦穴（PS・DS・EPS・MB）の字。区画は parser/shaftBox.ts。切り替え: globalThis.__NO_SHAFT */
 export function isShaftName(str: string): boolean {
   if ((globalThis as { __NO_SHAFT?: boolean }).__NO_SHAFT) return false;
-  return /^(P\.?S|D\.?S|E\.?P\.?S|M\.?B)\.?$/.test(str.normalize('NFKC').replace(/\s+/g, '').toUpperCase());
+  const s = str.normalize('NFKC').replace(/\s+/g, '').toUpperCase();
+  return /^(P\.?S|D\.?S|E\.?P\.?S|M\.?B)\.?$/.test(readingOn('roomNames') ? s.replace(/[-‐‑–—−]\d{1,2}$/, '') : s);
 }
 
 export function isSpecialRoomName(raw: string): boolean {

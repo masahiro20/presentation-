@@ -139,6 +139,8 @@ import { isThinDark, trimPocketBands } from './pocketBands';
 import { casementWindows } from './casementWindows';
 import { fitToFillGaps, type Paint } from './fillGaps';
 import { regularLines } from './regularLines';
+import { findWinders, growByWinders, stairsFromWinders } from './winderStairs';
+import { markSpecNotes } from './specNotes';
 import { solidBandTest } from './solidBands';
 import { joinStackedMasks } from './stackedMasks';
 import { bandSegs, strokeWallBands } from './strokeWalls';
@@ -215,7 +217,7 @@ export function pageToMm(p: PageVectors, k: number): PageMm {
     // 以前は「ベジェ曲線が 8 本未満の図面だけ」だったが、ARCHITREND の提案図は戸の円弧を折れ線で、植栽・車・家具の記号をベジェで描く。
     // 植栽や車のある図面（14 件中 7 件）では戸の記号が 1 つも読めず、開き戸が窓・開口になっていた（事例01 1st-2 の玄関ドア・事例03・事例16・事例04・事例07・事例06）
     arcs: [...curves, ...polylineArcs(segs.filter((s) => s.source !== 'fill')), ...sketchDoorArcs(segs.filter((s) => s.source !== 'fill'))],
-    texts: p.texts.map((t) => ({ str: fixLongVowel(t.str), x: t.cx * k, y: t.cy * k, size: t.size * k, angle: t.angle })),
+    texts: ((ts: MmText[]) => (readingOn('roomNames') ? markSpecNotes(ts) : ts))(p.texts.map((t) => ({ str: fixLongVowel(t.str), x: t.cx * k, y: t.cy * k, size: t.size * k, angle: t.angle }))),
     fills: inPaintOrder([...p.fills.map((f) => ({ polygon: f.polygon.map(sc), color: f.color.toLowerCase(), at: f.at })), ...(thick?.bands ?? []).map((q) => ({ polygon: q.poly, color: q.color, at: q.at }))], !!thick?.bands.length),
     // 引込み戸の白抜きは L 字（6 点）・T 字（8 点）＋閉じる点なので 12 点まで
     masks: readingOn('stackedMasks') ? joinStackedMasks(masks) : masks,
@@ -880,6 +882,7 @@ export function cleanRoomName(raw: string): string | null {
   // 引き出し線の行き先（「中庭照明へ」）・設備の名前・住まいの略語に無い英字 2〜3 字（LAN・ET・HB…）は室名ではない
   if (!(globalThis as { __NO_NOTE_CODES?: boolean }).__NO_NOTE_CODES) {
     if (/へ$|照明|電盤$|シリーズ|床暖房|^タレ壁/.test(n)) return null;
+    if (/^(DS|PS|EPS|MB)[-‐‑–—−]\d/.test(n) && isShaftName(n)) return null;
     if (/^[A-Z]{2,3}$/.test(n) && classifyRoomName(n) == null && (isShaftName(n) || !isSpecialRoomName(n))) return null;
   }
   return s0;
@@ -5503,6 +5506,21 @@ export function buildFloor(plan: PlanData, level: number, northAngleDeg: number,
       stairMarkSides.set(st, { up: st.goesUp ? st.entry : null, down: st.goesUp ? null : st.entry, arrowTail: null, downPos: null });
       stairEvidence.set(st, { treads: 6, flights: st.kind === 'straight' ? 1 : 2, mixed: st.kind === 'l' });
       (globalThis as { __stairTrace?: string[] }).__stairTrace?.push(`${level}F 段の番号から: ${st.kind} ${Math.round(st.minX)},${Math.round(st.minY)}-${Math.round(st.maxX)},${Math.round(st.maxY)} 昇り口=${st.entry}`);
+    }
+  }
+  // 回り段の線（内側の角から開く 2 本の斜めの線）から、落ちた角の升・切断線の手前だけの階段を読む（winderStairs.ts）
+  if (readingOn('winderStairs') && !plan.scan && !plan.loose) {
+    const tr = (globalThis as { __stairTrace?: string[] }).__stairTrace;
+    const winders = findWinders(plan.segs, (p) => sideState(p) === WALL);
+    for (const w of winders) tr?.push(`${level}F 回り段 角 ${Math.round(w.p.x)},${Math.round(w.p.y)} 升 ${Math.round(w.cell.minX)},${Math.round(w.cell.minY)}-${Math.round(w.cell.maxX)},${Math.round(w.cell.maxY)} 列 縦 ${Math.round(w.lanes.y.len)}（${w.lanes.y.n}） 横 ${Math.round(w.lanes.x.len)}（${w.lanes.x.n}）`);
+    for (const s of growByWinders(stairs, winders)) tr?.push(`${level}F 回り段の升を足した: ${s.kind} 昇り口=${s.entry} 回り=${s.turn} ${Math.round(s.minX)},${Math.round(s.minY)}-${Math.round(s.maxX)},${Math.round(s.maxY)}`);
+    const at = (k: 'up' | 'down') => plan.texts.filter((t) => parseStairMark(t.str) === k);
+    for (const s of stairsFromWinders(stairs, winders, level, { up: at('up'), down: at('down') })) {
+      stairs.push(s);
+      stairMarkSides.set(s, { up: s.goesUp ? s.entry : null, down: s.goesUp ? null : s.entry, arrowTail: null, downPos: null });
+      stairEvidence.set(s, { treads: 5, flights: 2, mixed: true });
+      tr?.push(`${level}F 回り段から階段: 昇り口=${s.entry} 回り=${s.turn} ${Math.round(s.minX)},${Math.round(s.minY)}-${Math.round(s.maxX)},${Math.round(s.maxY)}`);
+      warnings.push(`${level}階: 回り段の線から階段を読みました（図面に見えている段だけなので、範囲を確かめてください）`);
     }
   }
   // 階段の中の壁（折り返しの中壁・手すり壁）にある「引戸・開口」は建具ではない。

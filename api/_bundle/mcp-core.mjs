@@ -17384,6 +17384,12 @@ function interiorById(id) {
 	return INTERIOR_STYLES.find((s) => s.id === id) ?? INTERIOR_STYLES[0];
 }
 //#endregion
+//#region src/core/toolMode.ts
+var perseTool;
+var init_toolMode = __esmMin((() => {
+	perseTool = () => typeof document !== "undefined" && !!document.querySelector?.("meta[name=\"hl-tool\"][content=\"perse\"]");
+}));
+//#endregion
 //#region src/core/focusSwitches.ts
 function fromUrl() {
 	const v = new URLSearchParams(store.location?.search ?? "").get("focus");
@@ -17392,10 +17398,11 @@ function fromUrl() {
 	return Object.fromEntries(ALL.map((k) => [k, v === "all" || on.has(k)]));
 }
 function focusOn(name) {
-	return store.__FOCUS?.[name] ?? DEFAULT_ON.has(name);
+	return store.__FOCUS?.[name] ?? (DEFAULT_ON.has(name) || perseTool());
 }
 var ALL, DEFAULT_ON, store;
 var init_focusSwitches = __esmMin((() => {
+	init_toolMode();
 	ALL = [
 		"fastRead",
 		"readInWorker",
@@ -87823,6 +87830,258 @@ function emitSectionPoche(mb, model, clip) {
 	for (const b of bands) mb.quad(b.key === "cut.face" ? clip.capKey : b.key, P(b.t0, b.y0), P(b.t0, b.y1), P(b.t1, b.y1), P(b.t1, b.y0));
 }
 //#endregion
+//#region src/styles/noise.ts
+/** 軽量な値ノイズ / fBm（テクスチャ生成用） */
+function mulberry32(seed) {
+	let a = seed >>> 0;
+	return () => {
+		a = a + 1831565813 >>> 0;
+		let t = a;
+		t = Math.imul(t ^ t >>> 15, t | 1);
+		t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+		return ((t ^ t >>> 14) >>> 0) / 4294967296;
+	};
+}
+//#endregion
+//#region src/styles/leafAtlas.ts
+var LEAF_ATLAS = {
+	cols: 4,
+	rows: 4
+};
+//#endregion
+//#region src/scene/plants3d.ts
+/**
+* 近くの植栽（スイッチ realPlants）: 葉を 1 枚ずつ形で作る。
+*
+* 以前は、葉の絵を描いた 40cm〜1m の札を重ねていた。離れると木に見えるが、窓のすぐ外・外観の手前では、平たい絵に見える。
+* 葉は、中央の脈で少し折れた長さ 4〜8cm の面。裏表・向きごとに光の当たり方が変わり、影も葉の形で落ちる。
+* 遠くの木（街並みの奥）と、軽い表示（スマホ）は、これまでどおり札で描く。
+*/
+var UP$2 = new THREE.Vector3(0, 1, 0);
+var vec = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+/** 三角形をためる入れ物 */
+var Tris = class {
+	pos = [];
+	nor = [];
+	uv = [];
+	tri(a, b, c, ua, ub, uc) {
+		const n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
+		if (n.lengthSq() < 1e-16) return;
+		n.normalize();
+		this.pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+		for (let i = 0; i < 3; i++) this.nor.push(n.x, n.y, n.z);
+		this.uv.push(...ua, ...ub, ...uc);
+	}
+};
+/** 葉の絵の区画（横 = 葉の種類、縦 = 明るさ。0 = 日の当たる外側、3 = 茂みの奥） */
+var tile = (rnd, tone) => {
+	const col = Math.floor(rnd() * LEAF_ATLAS.cols);
+	const row = Math.max(0, Math.min(LEAF_ATLAS.rows - 1, Math.round(tone + (rnd() - .5) * 1.1)));
+	return (u, v) => [(col + .04 + u * .92) / LEAF_ATLAS.cols, 1 - (row + .06 + v * .88) / LEAF_ATLAS.rows];
+};
+/** 葉 1 枚。at = 付け根、dir = 葉先の向き、face = 葉の表の向き */
+function leaf(t, at, dir, face, len, width, rnd, tone) {
+	const side = new THREE.Vector3().crossVectors(dir, face);
+	if (side.lengthSq() < 1e-6) return;
+	side.normalize();
+	const up = new THREE.Vector3().crossVectors(side, dir).normalize();
+	const P = (l, w, h) => at.clone().addScaledVector(dir, l * len).addScaledVector(side, w * width).addScaledVector(up, h * len);
+	const uv = tile(rnd, tone);
+	const fold = .05 + rnd() * .05;
+	const droop = .06 + rnd() * .12;
+	const b = P(0, 0, 0);
+	const m = P(.5, 0, .02);
+	const e = P(1, 0, -droop);
+	for (const s of [1, -1]) {
+		const p = P(.3, s * .48, fold);
+		const q = P(.68, s * .36, fold * .7 - droop * .35);
+		const [ub, um, ue, up_, uq] = [
+			uv(0, .5),
+			uv(.5, .5),
+			uv(1, .5),
+			uv(.3, .5 - s * .48),
+			uv(.68, .5 - s * .36)
+		];
+		if (s > 0) {
+			t.tri(b, m, p, ub, um, up_);
+			t.tri(p, m, q, up_, um, uq);
+			t.tri(q, m, e, uq, um, ue);
+		} else {
+			t.tri(b, p, m, ub, up_, um);
+			t.tri(p, q, m, up_, uq, um);
+			t.tri(q, e, m, uq, ue, um);
+		}
+	}
+}
+/** 細い枝（三角の筒） */
+function twig(t, a, b, r) {
+	const d = b.clone().sub(a).normalize();
+	const x = new THREE.Vector3().crossVectors(d, Math.abs(d.y) < .9 ? UP$2 : vec(1)).normalize();
+	const y = new THREE.Vector3().crossVectors(d, x);
+	const ring = (c, k) => [
+		0,
+		1,
+		2
+	].map((i) => c.clone().addScaledVector(x, Math.cos(i * 2 * Math.PI / 3) * k).addScaledVector(y, Math.sin(i * 2 * Math.PI / 3) * k));
+	const p = ring(a, r);
+	const q = ring(b, r * .5);
+	for (let i = 0; i < 3; i++) {
+		const j = (i + 1) % 3;
+		t.tri(p[i], p[j], q[j], [0, 0], [.01, 0], [.01, .1]);
+		t.tri(p[i], q[j], q[i], [0, 0], [.01, .1], [0, .1]);
+	}
+}
+/** 株立ちの雑木（アオダモ・ヤマボウシ風）・常緑の庭木・低木 */
+var SPRAY = {
+	airy: {
+		leaf: .066,
+		slim: .46,
+		twigs: 3,
+		perTwig: 10
+	},
+	dense: {
+		leaf: .06,
+		slim: .46,
+		twigs: 4,
+		perTwig: 9
+	},
+	shrub: {
+		leaf: .042,
+		slim: .52,
+		twigs: 6,
+		perTwig: 8
+	}
+};
+/**
+* 枝先の葉のまとまり。q = 中心、size = 差し渡し（葉は中心から size × 0.7 の球の中に収まる）、out = 枝の伸びる向き
+*/
+function leafSpray(mb, key, q, size, out, rnd, look, tone = 1) {
+	const t = new Tris();
+	const w = new Tris();
+	const limit = size * .7;
+	const dir = out.lengthSq() > 1e-6 ? out.clone().normalize() : UP$2.clone();
+	const root = q.clone().addScaledVector(dir, -size * .42);
+	for (let k = 0; k < look.twigs; k++) {
+		const d = dir.clone().add(vec(rnd() - .5, rnd() - .5, rnd() - .5).multiplyScalar(1.5)).normalize();
+		const L = size * (.62 + rnd() * .36);
+		const end = root.clone().addScaledVector(d, L);
+		if (end.distanceTo(q) > limit) end.sub(q).setLength(limit * .92).add(q);
+		twig(w, root, end, .0022 + size * .003);
+		const axis = end.clone().sub(root).normalize();
+		let side = new THREE.Vector3().crossVectors(axis, Math.abs(axis.y) < .95 ? UP$2 : vec(1)).normalize();
+		for (let i = 0; i < look.perTwig; i++) {
+			const f = .22 + .78 * (i + .7) / look.perTwig;
+			const at = root.clone().lerp(end, f);
+			side = side.clone().applyAxisAngle(axis, Math.PI + (rnd() - .5) * 1.3);
+			const ld = side.clone().multiplyScalar(.85).addScaledVector(axis, i === look.perTwig - 1 ? 1.6 : .6);
+			ld.y -= .12 + rnd() * .25;
+			ld.normalize();
+			const face = vec((rnd() - .5) * 1.1, 1, (rnd() - .5) * 1.1);
+			const len = look.leaf * (.7 + rnd() * .55) * (.8 + .35 * f);
+			if (at.distanceTo(q) + len > limit + .02) at.sub(q).setLength(Math.max(0, limit - len)).add(q);
+			leaf(t, at, ld, face, len, len * look.slim * (.9 + rnd() * .25), rnd, tone);
+		}
+	}
+	mb.batch(key, t);
+	mb.batch("l.trunk", w);
+}
+/** 下草ひと株（ヤブラン・リュウノヒゲのような、根もとから弓なりに広がる細い葉）。s = 高さ */
+function grassTuft(mb, key, p, s, rnd) {
+	const t = new Tris();
+	const n = 46;
+	for (let i = 0; i < n; i++) {
+		const az = i / n * Math.PI * 2 * 5 + rnd();
+		const o = vec(Math.cos(az), 0, Math.sin(az));
+		const side = vec(-o.z, 0, o.x);
+		const reach = s * (.25 + rnd() * .85);
+		const h = s * (.65 + rnd() * .5);
+		const wd = .0035 + rnd() * .003;
+		const base = p.clone().addScaledVector(o, rnd() * s * .18);
+		const at = (f) => base.clone().addScaledVector(o, reach * f * f).addScaledVector(UP$2, h * (1.7 * f - .95 * f * f));
+		const uv = tile(rnd, 1.4 + rnd());
+		let a = at(0);
+		for (let k = 1; k <= 4; k++) {
+			const b = at(k / 4);
+			const w0 = wd * (1 - ((k - 1) / 4) ** 2);
+			const w1 = wd * (1 - (k / 4) ** 2);
+			const [a0, a1, b0, b1] = [
+				a.clone().addScaledVector(side, -w0),
+				a.clone().addScaledVector(side, w0),
+				b.clone().addScaledVector(side, -w1),
+				b.clone().addScaledVector(side, w1)
+			];
+			const [u0, u1] = [(k - 1) / 4, k / 4];
+			t.tri(a0, a1, b1, uv(u0, .3), uv(u0, .7), uv(u1, .7));
+			t.tri(a0, b1, b0, uv(u0, .3), uv(u1, .7), uv(u1, .3));
+			a = b;
+		}
+	}
+	mb.batch(key, t);
+}
+/** 低木ひと株。s = 差し渡し。丸い茂みの表面に葉のまとまりを並べる */
+function bush(mb, key, p, s, rnd) {
+	mb.sphere("l.hedge", p.clone().add(vec(0, s * .24, 0)), s * .23, 10, .95);
+	const n = Math.round(18 + s * 24);
+	for (let i = 0; i < n; i++) {
+		const y = 1 - (i + .5) / n;
+		const r = Math.sqrt(1 - y * y);
+		const az = i * 2.39996 + rnd() * .4;
+		const o = vec(Math.cos(az) * r, y, Math.sin(az) * r);
+		const k = .55 + rnd() * .5;
+		leafSpray(mb, key, p.clone().add(vec(o.x * s * .42 * k, s * (.14 + .5 * y * k), o.z * s * .42 * k)), s * .34, o, rnd, SPRAY.shrub, 2.4 - 1.8 * y);
+	}
+}
+/** 幹・枝を、曲がりのある細い筒で a から伸ばす。戻り値は通った点 */
+function limb(mb, a, dir, len, r0, r1, bend, rnd) {
+	const n = 4;
+	const pts = [a.clone()];
+	const d = dir.clone().normalize();
+	for (let i = 1; i <= n; i++) {
+		d.add(vec((rnd() - .5) * bend, rnd() * bend * .5, (rnd() - .5) * bend)).normalize();
+		pts.push(pts[i - 1].clone().addScaledVector(d, len / n));
+	}
+	for (let i = 0; i < n; i++) {
+		const r = (f) => r0 + (r1 - r0) * f;
+		mb.tube("l.trunk", pts[i], pts[i + 1], r(i / n), r((i + 1) / n), r0 > .02 ? 9 : 5);
+	}
+	return {
+		at: (f) => pts[Math.min(3, Math.floor(f * n))].clone().lerp(pts[Math.min(n, Math.floor(f * n) + 1)], f * n - Math.min(3, Math.floor(f * n))),
+		dir: d
+	};
+}
+/** 隣家の庭木 1 本（1 本立ちの落葉樹。高さ h）。樹冠は半径 0.3h ほどのゆるい楕円 */
+function gardenTree(mb, key, p, h, rnd) {
+	const r = .011 * h + .016;
+	const trunk = limb(mb, p, vec((rnd() - .5) * .12, 1, (rnd() - .5) * .12), h * .62, r, r * .55, .1, rnd);
+	const c = p.clone().addScaledVector(UP$2, h * .66);
+	const [rx, ry] = [h * .27, h * .31];
+	/** 樹冠の中での奥まり（0 = 表面、1 = 芯） */
+	const depth = (q) => Math.max(0, 1 - Math.hypot((q.x - c.x) / rx, (q.y - c.y) / ry, (q.z - c.z) / rx));
+	const put = (q, o) => leafSpray(mb, key, q, .4 + rnd() * .16, o, rnd, SPRAY.dense, .3 + 3.4 * depth(q) + (q.y < c.y ? .6 : 0));
+	const nMain = 9;
+	for (let i = 0; i < nMain; i++) {
+		const f = .42 + .58 * i / 8;
+		const a = trunk.at(Math.min(.999, f));
+		const az = i * 2.39996 + rnd() * .5;
+		const rise = .35 + f * .9;
+		const d = vec(Math.cos(az), rise, Math.sin(az)).normalize();
+		let len = .2;
+		while (len < h && Math.hypot((a.x + d.x * len - c.x) / rx, (a.y + d.y * len - c.y) / ry, (a.z + d.z * len - c.z) / rx) < .92) len += .05;
+		len *= .82 + rnd() * .2;
+		const main = limb(mb, a, d, len, r * .42, r * .12, .28, rnd);
+		for (let k = 0; k < 6; k++) {
+			const g = .3 + .7 * k / 5;
+			const sub = limb(mb, main.at(Math.min(.999, g)), d.clone().add(vec((rnd() - .5) * 2, (rnd() - .2) * 1.1, (rnd() - .5) * 2)).normalize(), h * (.09 + rnd() * .06), r * .13, r * .06, .4, rnd);
+			for (const e of [
+				.35,
+				.75,
+				1
+			]) put(sub.at(Math.min(.999, e)).add(vec((rnd() - .5) * .2, (rnd() - .4) * .16, (rnd() - .5) * .2)), sub.dir);
+		}
+		put(main.at(.999), main.dir);
+	}
+}
+//#endregion
 //#region src/core/joinery.ts
 var BASE = {
 	base: 0,
@@ -88229,6 +88488,7 @@ function drawOutlet(mb, at, h, kind = "outlet") {
 */
 init_geometry();
 init_labels();
+init_focusSwitches();
 var currentOcc = null;
 var currentPlan = null;
 /** 後から届くラウンジチェアの置き場所の印（内観のカットで、肘掛けだけが画面の縁にのぞく絵を避ける） */
@@ -90273,6 +90533,31 @@ function wallTv(fr, u, v, w = 1.45) {
 	c.y = fr.origin.y + 1.2 - sh / 2;
 	fr.mb.box("f.screen", c, fr.along, sw, sh, .035);
 }
+/** 室内の緑の葉（鉢植え・室内の木・花器の枝） */
+var POT_LEAF = {
+	leaf: .045,
+	slim: .42,
+	twigs: 2,
+	perTwig: 9
+};
+var TREE_LEAF = {
+	leaf: .06,
+	slim: .44,
+	twigs: 2,
+	perTwig: 5
+};
+var VASE_LEAF = {
+	leaf: .034,
+	slim: .5,
+	twigs: 3,
+	perTwig: 6
+};
+/** 枝先の葉。スイッチ realPlants が入なら 1 枚ずつの形、切なら葉の絵の札。木の形を決める乱数は、どちらでも同じだけ使う */
+function spray(fr, q, size, rot, look) {
+	if (!focusOn("realPlants")) return fr.mb.card("l.leafSpray", q, size, rot);
+	const r = mulberry32(Math.round(q.x * 1e3) * 73856093 ^ Math.round(q.y * 1e3) * 83492791 ^ Math.round(q.z * 1e3) * 19349663);
+	leafSpray(fr.mb, "l.leafTree", q, size, new THREE.Vector3(Math.sin(rot.y), .7, Math.cos(rot.y)), r, look, .5 + r() * 1.2);
+}
 /**
 * 鉢植えの細い木（オリーブ・シマトネリコのように、幹が細く葉がまばらな木）を、丸いつや消しの鉢に。
 * 御社の提案パースの室内の緑は、丸い白い鉢の細い木か、花器の枝もの。以前は小さな多肉植物の実物モデルを 1m に拡大していて、
@@ -90307,10 +90592,7 @@ function plant(fr, u, v, scale = 1) {
 	};
 	const leafSize = .24 * scale;
 	const leaves = (a, b, n) => {
-		for (let i = 0; i < n; i++) {
-			const q = a.clone().lerp(b, .3 + .7 * rnd()).add(new THREE.Vector3((rnd() - .5) * .08, (rnd() - .5) * .06, (rnd() - .5) * .08).multiplyScalar(scale));
-			fr.mb.card("l.leafSpray", q, leafSize * (.75 + rnd() * .5), new THREE.Euler((rnd() - .5) * 1.4, rnd() * Math.PI * 2, (rnd() - .5) * 1.4));
-		}
+		for (let i = 0; i < n; i++) spray(fr, a.clone().lerp(b, .3 + .7 * rnd()).add(new THREE.Vector3((rnd() - .5) * .08, (rnd() - .5) * .06, (rnd() - .5) * .08).multiplyScalar(scale)), leafSize * (.75 + rnd() * .5), new THREE.Euler((rnd() - .5) * 1.4, rnd() * Math.PI * 2, (rnd() - .5) * 1.4), POT_LEAF);
 	};
 	const grow = (a, dir, len, r, level) => {
 		const b = a.clone().addScaledVector(dir, len);
@@ -90389,7 +90671,7 @@ function indoorTree(fr, h, under) {
 	const leaves = (a, b, n) => {
 		for (let i = 0; i < n; i++) {
 			const q = a.clone().lerp(b, .3 + .7 * rnd()).add(new THREE.Vector3((rnd() - .5) * .14, (rnd() - .5) * .1, (rnd() - .5) * .14));
-			fr.mb.card("l.leafSpray", confine(q, leafSize * .66), leafSize * (.75 + rnd() * .5), new THREE.Euler((rnd() - .5) * 1.5, rnd() * Math.PI * 2, (rnd() - .5) * 1.5));
+			spray(fr, confine(q, leafSize * .66), leafSize * (.75 + rnd() * .5), new THREE.Euler((rnd() - .5) * 1.5, rnd() * Math.PI * 2, (rnd() - .5) * 1.5), TREE_LEAF);
 		}
 	};
 	const grow = (a, dir, len, r, level) => {
@@ -90425,7 +90707,7 @@ function branchVase(fr, y0) {
 		fr.mb.tube("l.trunk", a, b, .004, .003, 5);
 		const c = b.clone().addScaledVector(d.clone().lerp(new THREE.Vector3(Math.cos(az + .8), .6, Math.sin(az + .8)), .4).normalize(), .12 + rnd() * .08);
 		fr.mb.tube("l.trunk", b, c, .003, .002, 5);
-		fr.mb.card("l.leafSpray", c, .11 + rnd() * .05, new THREE.Euler((rnd() - .5) * 1.2, rnd() * Math.PI * 2, (rnd() - .5) * 1.2));
+		spray(fr, c, .11 + rnd() * .05, new THREE.Euler((rnd() - .5) * 1.2, rnd() * Math.PI * 2, (rnd() - .5) * 1.2), VASE_LEAF);
 	}
 }
 function rug(fr, u, v, w, d) {
@@ -92394,258 +92676,6 @@ function placeLabel(o) {
 	return bestCost < base * .6 ? best : o.at;
 }
 //#endregion
-//#region src/styles/noise.ts
-/** 軽量な値ノイズ / fBm（テクスチャ生成用） */
-function mulberry32(seed) {
-	let a = seed >>> 0;
-	return () => {
-		a = a + 1831565813 >>> 0;
-		let t = a;
-		t = Math.imul(t ^ t >>> 15, t | 1);
-		t ^= t + Math.imul(t ^ t >>> 7, t | 61);
-		return ((t ^ t >>> 14) >>> 0) / 4294967296;
-	};
-}
-//#endregion
-//#region src/styles/leafAtlas.ts
-var LEAF_ATLAS = {
-	cols: 4,
-	rows: 4
-};
-//#endregion
-//#region src/scene/plants3d.ts
-/**
-* 近くの植栽（スイッチ realPlants）: 葉を 1 枚ずつ形で作る。
-*
-* 以前は、葉の絵を描いた 40cm〜1m の札を重ねていた。離れると木に見えるが、窓のすぐ外・外観の手前では、平たい絵に見える。
-* 葉は、中央の脈で少し折れた長さ 4〜8cm の面。裏表・向きごとに光の当たり方が変わり、影も葉の形で落ちる。
-* 遠くの木（街並みの奥）と、軽い表示（スマホ）は、これまでどおり札で描く。
-*/
-var UP$2 = new THREE.Vector3(0, 1, 0);
-var vec = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
-/** 三角形をためる入れ物 */
-var Tris = class {
-	pos = [];
-	nor = [];
-	uv = [];
-	tri(a, b, c, ua, ub, uc) {
-		const n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
-		if (n.lengthSq() < 1e-16) return;
-		n.normalize();
-		this.pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
-		for (let i = 0; i < 3; i++) this.nor.push(n.x, n.y, n.z);
-		this.uv.push(...ua, ...ub, ...uc);
-	}
-};
-/** 葉の絵の区画（横 = 葉の種類、縦 = 明るさ。0 = 日の当たる外側、3 = 茂みの奥） */
-var tile = (rnd, tone) => {
-	const col = Math.floor(rnd() * LEAF_ATLAS.cols);
-	const row = Math.max(0, Math.min(LEAF_ATLAS.rows - 1, Math.round(tone + (rnd() - .5) * 1.1)));
-	return (u, v) => [(col + .04 + u * .92) / LEAF_ATLAS.cols, 1 - (row + .06 + v * .88) / LEAF_ATLAS.rows];
-};
-/** 葉 1 枚。at = 付け根、dir = 葉先の向き、face = 葉の表の向き */
-function leaf(t, at, dir, face, len, width, rnd, tone) {
-	const side = new THREE.Vector3().crossVectors(dir, face);
-	if (side.lengthSq() < 1e-6) return;
-	side.normalize();
-	const up = new THREE.Vector3().crossVectors(side, dir).normalize();
-	const P = (l, w, h) => at.clone().addScaledVector(dir, l * len).addScaledVector(side, w * width).addScaledVector(up, h * len);
-	const uv = tile(rnd, tone);
-	const fold = .05 + rnd() * .05;
-	const droop = .06 + rnd() * .12;
-	const b = P(0, 0, 0);
-	const m = P(.5, 0, .02);
-	const e = P(1, 0, -droop);
-	for (const s of [1, -1]) {
-		const p = P(.3, s * .48, fold);
-		const q = P(.68, s * .36, fold * .7 - droop * .35);
-		const [ub, um, ue, up_, uq] = [
-			uv(0, .5),
-			uv(.5, .5),
-			uv(1, .5),
-			uv(.3, .5 - s * .48),
-			uv(.68, .5 - s * .36)
-		];
-		if (s > 0) {
-			t.tri(b, m, p, ub, um, up_);
-			t.tri(p, m, q, up_, um, uq);
-			t.tri(q, m, e, uq, um, ue);
-		} else {
-			t.tri(b, p, m, ub, up_, um);
-			t.tri(p, q, m, up_, uq, um);
-			t.tri(q, e, m, uq, ue, um);
-		}
-	}
-}
-/** 細い枝（三角の筒） */
-function twig(t, a, b, r) {
-	const d = b.clone().sub(a).normalize();
-	const x = new THREE.Vector3().crossVectors(d, Math.abs(d.y) < .9 ? UP$2 : vec(1)).normalize();
-	const y = new THREE.Vector3().crossVectors(d, x);
-	const ring = (c, k) => [
-		0,
-		1,
-		2
-	].map((i) => c.clone().addScaledVector(x, Math.cos(i * 2 * Math.PI / 3) * k).addScaledVector(y, Math.sin(i * 2 * Math.PI / 3) * k));
-	const p = ring(a, r);
-	const q = ring(b, r * .5);
-	for (let i = 0; i < 3; i++) {
-		const j = (i + 1) % 3;
-		t.tri(p[i], p[j], q[j], [0, 0], [.01, 0], [.01, .1]);
-		t.tri(p[i], q[j], q[i], [0, 0], [.01, .1], [0, .1]);
-	}
-}
-/** 株立ちの雑木（アオダモ・ヤマボウシ風）・常緑の庭木・低木 */
-var SPRAY = {
-	airy: {
-		leaf: .066,
-		slim: .46,
-		twigs: 3,
-		perTwig: 10
-	},
-	dense: {
-		leaf: .06,
-		slim: .46,
-		twigs: 4,
-		perTwig: 9
-	},
-	shrub: {
-		leaf: .042,
-		slim: .52,
-		twigs: 6,
-		perTwig: 8
-	}
-};
-/**
-* 枝先の葉のまとまり。q = 中心、size = 差し渡し（葉は中心から size × 0.7 の球の中に収まる）、out = 枝の伸びる向き
-*/
-function leafSpray(mb, key, q, size, out, rnd, look, tone = 1) {
-	const t = new Tris();
-	const w = new Tris();
-	const limit = size * .7;
-	const dir = out.lengthSq() > 1e-6 ? out.clone().normalize() : UP$2.clone();
-	const root = q.clone().addScaledVector(dir, -size * .42);
-	for (let k = 0; k < look.twigs; k++) {
-		const d = dir.clone().add(vec(rnd() - .5, rnd() - .5, rnd() - .5).multiplyScalar(1.5)).normalize();
-		const L = size * (.62 + rnd() * .36);
-		const end = root.clone().addScaledVector(d, L);
-		if (end.distanceTo(q) > limit) end.sub(q).setLength(limit * .92).add(q);
-		twig(w, root, end, .0022 + size * .003);
-		const axis = end.clone().sub(root).normalize();
-		let side = new THREE.Vector3().crossVectors(axis, Math.abs(axis.y) < .95 ? UP$2 : vec(1)).normalize();
-		for (let i = 0; i < look.perTwig; i++) {
-			const f = .22 + .78 * (i + .7) / look.perTwig;
-			const at = root.clone().lerp(end, f);
-			side = side.clone().applyAxisAngle(axis, Math.PI + (rnd() - .5) * 1.3);
-			const ld = side.clone().multiplyScalar(.85).addScaledVector(axis, i === look.perTwig - 1 ? 1.6 : .6);
-			ld.y -= .12 + rnd() * .25;
-			ld.normalize();
-			const face = vec((rnd() - .5) * 1.1, 1, (rnd() - .5) * 1.1);
-			const len = look.leaf * (.7 + rnd() * .55) * (.8 + .35 * f);
-			if (at.distanceTo(q) + len > limit + .02) at.sub(q).setLength(Math.max(0, limit - len)).add(q);
-			leaf(t, at, ld, face, len, len * look.slim * (.9 + rnd() * .25), rnd, tone);
-		}
-	}
-	mb.batch(key, t);
-	mb.batch("l.trunk", w);
-}
-/** 下草ひと株（ヤブラン・リュウノヒゲのような、根もとから弓なりに広がる細い葉）。s = 高さ */
-function grassTuft(mb, key, p, s, rnd) {
-	const t = new Tris();
-	const n = 46;
-	for (let i = 0; i < n; i++) {
-		const az = i / n * Math.PI * 2 * 5 + rnd();
-		const o = vec(Math.cos(az), 0, Math.sin(az));
-		const side = vec(-o.z, 0, o.x);
-		const reach = s * (.25 + rnd() * .85);
-		const h = s * (.65 + rnd() * .5);
-		const wd = .0035 + rnd() * .003;
-		const base = p.clone().addScaledVector(o, rnd() * s * .18);
-		const at = (f) => base.clone().addScaledVector(o, reach * f * f).addScaledVector(UP$2, h * (1.7 * f - .95 * f * f));
-		const uv = tile(rnd, 1.4 + rnd());
-		let a = at(0);
-		for (let k = 1; k <= 4; k++) {
-			const b = at(k / 4);
-			const w0 = wd * (1 - ((k - 1) / 4) ** 2);
-			const w1 = wd * (1 - (k / 4) ** 2);
-			const [a0, a1, b0, b1] = [
-				a.clone().addScaledVector(side, -w0),
-				a.clone().addScaledVector(side, w0),
-				b.clone().addScaledVector(side, -w1),
-				b.clone().addScaledVector(side, w1)
-			];
-			const [u0, u1] = [(k - 1) / 4, k / 4];
-			t.tri(a0, a1, b1, uv(u0, .3), uv(u0, .7), uv(u1, .7));
-			t.tri(a0, b1, b0, uv(u0, .3), uv(u1, .7), uv(u1, .3));
-			a = b;
-		}
-	}
-	mb.batch(key, t);
-}
-/** 低木ひと株。s = 差し渡し。丸い茂みの表面に葉のまとまりを並べる */
-function bush(mb, key, p, s, rnd) {
-	mb.sphere("l.hedge", p.clone().add(vec(0, s * .24, 0)), s * .23, 10, .95);
-	const n = Math.round(18 + s * 24);
-	for (let i = 0; i < n; i++) {
-		const y = 1 - (i + .5) / n;
-		const r = Math.sqrt(1 - y * y);
-		const az = i * 2.39996 + rnd() * .4;
-		const o = vec(Math.cos(az) * r, y, Math.sin(az) * r);
-		const k = .55 + rnd() * .5;
-		leafSpray(mb, key, p.clone().add(vec(o.x * s * .42 * k, s * (.14 + .5 * y * k), o.z * s * .42 * k)), s * .34, o, rnd, SPRAY.shrub, 2.4 - 1.8 * y);
-	}
-}
-/** 幹・枝を、曲がりのある細い筒で a から伸ばす。戻り値は通った点 */
-function limb(mb, a, dir, len, r0, r1, bend, rnd) {
-	const n = 4;
-	const pts = [a.clone()];
-	const d = dir.clone().normalize();
-	for (let i = 1; i <= n; i++) {
-		d.add(vec((rnd() - .5) * bend, rnd() * bend * .5, (rnd() - .5) * bend)).normalize();
-		pts.push(pts[i - 1].clone().addScaledVector(d, len / n));
-	}
-	for (let i = 0; i < n; i++) {
-		const r = (f) => r0 + (r1 - r0) * f;
-		mb.tube("l.trunk", pts[i], pts[i + 1], r(i / n), r((i + 1) / n), r0 > .02 ? 9 : 5);
-	}
-	return {
-		at: (f) => pts[Math.min(3, Math.floor(f * n))].clone().lerp(pts[Math.min(n, Math.floor(f * n) + 1)], f * n - Math.min(3, Math.floor(f * n))),
-		dir: d
-	};
-}
-/** 隣家の庭木 1 本（1 本立ちの落葉樹。高さ h）。樹冠は半径 0.3h ほどのゆるい楕円 */
-function gardenTree(mb, key, p, h, rnd) {
-	const r = .011 * h + .016;
-	const trunk = limb(mb, p, vec((rnd() - .5) * .12, 1, (rnd() - .5) * .12), h * .62, r, r * .55, .1, rnd);
-	const c = p.clone().addScaledVector(UP$2, h * .66);
-	const [rx, ry] = [h * .27, h * .31];
-	/** 樹冠の中での奥まり（0 = 表面、1 = 芯） */
-	const depth = (q) => Math.max(0, 1 - Math.hypot((q.x - c.x) / rx, (q.y - c.y) / ry, (q.z - c.z) / rx));
-	const put = (q, o) => leafSpray(mb, key, q, .4 + rnd() * .16, o, rnd, SPRAY.dense, .3 + 3.4 * depth(q) + (q.y < c.y ? .6 : 0));
-	const nMain = 9;
-	for (let i = 0; i < nMain; i++) {
-		const f = .42 + .58 * i / 8;
-		const a = trunk.at(Math.min(.999, f));
-		const az = i * 2.39996 + rnd() * .5;
-		const rise = .35 + f * .9;
-		const d = vec(Math.cos(az), rise, Math.sin(az)).normalize();
-		let len = .2;
-		while (len < h && Math.hypot((a.x + d.x * len - c.x) / rx, (a.y + d.y * len - c.y) / ry, (a.z + d.z * len - c.z) / rx) < .92) len += .05;
-		len *= .82 + rnd() * .2;
-		const main = limb(mb, a, d, len, r * .42, r * .12, .28, rnd);
-		for (let k = 0; k < 6; k++) {
-			const g = .3 + .7 * k / 5;
-			const sub = limb(mb, main.at(Math.min(.999, g)), d.clone().add(vec((rnd() - .5) * 2, (rnd() - .2) * 1.1, (rnd() - .5) * 2)).normalize(), h * (.09 + rnd() * .06), r * .13, r * .06, .4, rnd);
-			for (const e of [
-				.35,
-				.75,
-				1
-			]) put(sub.at(Math.min(.999, e)).add(vec((rnd() - .5) * .2, (rnd() - .4) * .16, (rnd() - .5) * .2)), sub.dir);
-		}
-		put(main.at(.999), main.dir);
-	}
-}
-//#endregion
 //#region src/scene/exteriorItems.ts
 /**
 * 外構に手で置く物（植栽・フェンス・車・BBQ セット・ベンチ・自転車・物置・ポスト・プランター・庭園灯）の 3D。
@@ -93400,7 +93430,7 @@ function sash(mb, pane, c, out, t, w, h, leaves) {
 	if (leaves === 2) bar(.01, 0, .055, h, .04);
 	panel(mb, pane, c, out, w, h, .006);
 }
-/** 家の線: 1・2 階の境の見切り、軒先の樋と縦樋。線があると、白い箱ではなく家に見える */
+/** 家の線: 1・2 階の境の見切りと、縦樋。線があると、白い箱ではなく家に見える */
 function houseTrim(mb, s, sides, eave, u, v, frontIdx) {
 	if (s.stories === 2) for (const sd of sides) {
 		const t = new THREE.Vector3().crossVectors(UP$1, sd.out).normalize();

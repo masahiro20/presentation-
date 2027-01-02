@@ -49,6 +49,8 @@ export class StudyShell {
         emit('project');
       },
     });
+    // パースと日照だけのツールから来たときは、そこへ戻す
+    const fromPerse = new URLSearchParams(location.search).get('from') === 'perse';
     const top = h(
       'header',
       { class: 'topbar' },
@@ -56,7 +58,7 @@ export class StudyShell {
       this.stepBar,
       h('div', { class: 'spacer' }),
       nameInput,
-      h('a', { class: 'top-link', href: './index.html', title: '平面図 PDF から立面・パース・動画・資料を作る Home Landick Studio へ' }, 'Home Landick Studio →'),
+      fromPerse ? h('a', { class: 'top-link', href: './perse.html', title: '平面図 PDF からパースと日当たりを作るツールへ戻る' }, 'パースと日照 →') : h('a', { class: 'top-link', href: './index.html', title: '平面図 PDF から立面・パース・動画・資料を作る Home Landick Studio へ' }, 'Home Landick Studio →'),
     );
     this.viewerHost = h('div', { id: 'viewer3d', class: 'view' });
     this.navBar = h('div', { class: 'nav-tools' });

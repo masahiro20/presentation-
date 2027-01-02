@@ -1,5 +1,6 @@
 /** アプリ本体（ステップ切り替えと共有ビューア） */
 import { FEATURES } from './features';
+import { perseTool } from '../core/toolMode';
 import { confirmBeforeExport } from './exportCheck';
 import { syncJoineryNiches } from '../core/joinery';
 import { h, clear, toast } from './dom';
@@ -139,7 +140,7 @@ export class App {
     const top = h(
       'header',
       { class: 'topbar' },
-      h('div', { class: 'brand', title: 'Home Landick Studio' }, h('img', { class: 'logo', src: './brand/logo-hl.png', alt: 'Home Landick' }), h('span', { class: 'studio' }, 'Studio')),
+      h('div', { class: 'brand', title: 'Home Landick Studio' }, h('img', { class: 'logo', src: './brand/logo-hl.png', alt: 'Home Landick' }), h('span', { class: 'studio' }, perseTool() ? 'パースと日照' : 'Studio')),
       office,
       nameInput,
       h('div', { class: 'spacer' }),

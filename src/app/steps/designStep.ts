@@ -24,7 +24,7 @@ import { exportCuts } from '../cuts';
 import { listRefs, addRef, deleteRef, REF_KIND_LABEL, type RefKind } from '../styleRefs';
 import { importFinishedImages, importFinishedVideos } from '../finishImport';
 import { aiFinishSection } from '../aiFinishPanel';
-import { showsVideo } from '../estimateDoor';
+import { showsDeck, showsVideo } from '../estimateDoor';
 import { startCinema } from '../cinema';
 import { progress, reconcileDecided } from '../../coordinate/decisions';
 import { harmonyCheck } from '../../coordinate/harmony';
@@ -686,16 +686,16 @@ export const designStep: Step = {
         )] : []),
         section(
           `仕上げ（外部）${showsVideo() ? '③' : '②'} 仕上がりを取り込む`,
-          h('p', { class: 'hint', style: 'margin-top:0' }, `仕上げた写真${showsVideo() ? '・動画' : ''}を取り込むと、${FEATURES.shareLink ? 'プレゼン資料と「お客様に渡す」リンク' : 'プレゼン資料'}に入ります。写真はファイル名の末尾の「__c-…」を残すと、どのカットか自動で分かります（名前が変わっても一覧で選び直せます）。`),
+          h('p', { class: 'hint', style: 'margin-top:0' }, `仕上げた写真${showsVideo() ? '・動画' : ''}を取り込むと、${FEATURES.shareLink ? 'プレゼン資料と「お客様に渡す」リンク' : showsDeck() ? 'プレゼン資料' : '下のギャラリー'}に入ります。写真はファイル名の末尾の「__c-…」を残すと、どのカットか自動で分かります（名前が変わっても一覧で選び直せます）。`),
           h('button', { class: 'btn dark block', onclick: () => void importFinishedImages(ctx, shots) }, '仕上げた写真を取り込む（複数可）'),
           showsVideo() && h('button', { class: 'btn dark block', style: 'margin-top:8px', onclick: () => void importFinishedVideos(() => renderGallery()) }, '仕上げた動画を取り込む（MP4・MOV・WebM）'),
         ),
       );
       const gal = h('div', { class: 'gallery' });
-      side.append(section('仕上げ（外部）ギャラリー（プレゼン資料に使われます）', gal));
+      side.append(section(showsDeck() ? '仕上げ（外部）ギャラリー（プレゼン資料に使われます）' : '仕上げ（外部）ギャラリー', gal));
       const renderGallery = () => {
         clear(gal);
-        if (!state.gallery.length && !state.videos.length) gal.appendChild(h('p', { class: 'hint' }, `まだ取り込んだ写真${showsVideo() ? '・動画' : ''}がありません（資料には 3D の下絵が入ります）`));
+        if (!state.gallery.length && !state.videos.length) gal.appendChild(h('p', { class: 'hint' }, `まだ取り込んだ写真${showsVideo() ? '・動画' : ''}がありません${showsDeck() ? '（資料には 3D の下絵が入ります）' : ''}`));
         for (const vd of state.videos) {
           gal.appendChild(
             h(

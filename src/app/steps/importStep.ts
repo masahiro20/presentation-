@@ -51,7 +51,7 @@ import { isSpecialRoomName } from '../../parser/labels';
 import { ENTRANCE_VIA_LABEL, entranceDoorOf } from '../../core/entrance';
 import { parseWishes, checkWishes, WISH_STATUS_LABEL, type WishResult } from '../../core/wishes';
 import { planSummary, diffPlans, type PlanCost, type PlanSummary } from '../../core/planDiff';
-import { estimateCosts, estimateSummary, showsEstimate } from '../estimateDoor';
+import { estimateCosts, estimateSummary, showsDeck, showsEstimate } from '../estimateDoor';
 import { receiveCustomerInbox, inboxSummary } from '../customerInbox';
 import { openSiteStudy, siteStudyCheck, rowsEl } from '../siteStudyDialog';
 import { loadSymbolDict, saveSymbolDict, learnSymbol, signatureOf, countDict, exportDict, importDict, type SymbolSignature } from '../../parser/symbolDict';
@@ -486,7 +486,7 @@ function dropScreen(ctx: StepCtx) {
       'div',
       { class: 'lp-hero short' },
       h('img', { src: './brand/works-tower.jpg', alt: '' }),
-      h('div', { class: 'lp-hero-tx' }, h('h1', null, '平面図を置くだけで、', h('br'), '家が立ち上がる。'), h('p', null, '3D パース・図面・日照・' + (showsEstimate() ? '見積・' : '') + '資料まで、この画面ひとつで。')),
+      h('div', { class: 'lp-hero-tx' }, h('h1', null, '平面図を置くだけで、', h('br'), '家が立ち上がる。'), h('p', null, showsDeck() ? '3D パース・図面・日照・' + (showsEstimate() ? '見積・' : '') + '資料まで、この画面ひとつで。' : 'パースも日当たりも、この画面ひとつで。')),
     ),
     h(
       'section',
@@ -502,7 +502,7 @@ function dropScreen(ctx: StepCtx) {
       h(
         'div',
         { class: 'lp-subacts' },
-        h('a', { class: 'lp-btn', href: './sun.html', title: '平面図が無くても、住所と 3D データ（または建物の箱）で日当たり・日影図を作れます' }, '日照シミュレーションだけ作る'),
+        h('a', { class: 'lp-btn', href: showsDeck() ? './sun.html' : './sun.html?from=perse', title: '平面図が無くても、住所と 3D データ（または建物の箱）で日当たり・日影図を作れます' }, '日照シミュレーションだけ作る'),
       ),
     ),
     h(
@@ -510,6 +510,8 @@ function dropScreen(ctx: StepCtx) {
       { class: 'lp-foot' },
       h('button', { class: 'lnk', onclick: () => openSiteStudy() }, state.siteStudy ? '敷地から先に検討（控えあり）' : '図面がまだ無い: 敷地から先に検討'),
       h('button', { class: 'lnk', onclick: () => document.body.classList.toggle('cover-settings') }, '事務所の設定'),
+      // 隠した画面を使うとき。別の画面で開くので、ここでの作業は消えない（保存したファイルは、どちらでも開ける）
+      !showsDeck() && h('a', { class: 'lnk', href: './index.html', target: '_blank', rel: 'noopener', title: '保存した案件は、どちらのツールでも開けます' }, '図面・資料・見積は元のツールで'),
       h('div', { class: 'copy' }, `© ${company}`),
     ),
   );
@@ -1253,7 +1255,8 @@ function renderResult(ctx: StepCtx) {
     modeSeg,
     h('p', { class: 'hint imp-hint' }, '方眼の上でそのまま直せます（壁・窓・戸・部屋名・家具・階段・柱）。部屋名や用途は、名前をクリック。'),
     h('div', { class: 'btn-row' }, h('button', { class: 'btn primary block', onclick: () => ctx.app.go('design') }, '3D パースを作成する →')),
-    h(
+    // パースと日照だけのツールでは、資料の画面が無いので出さない
+    ...(!showsDeck() ? [] : [h(
       'div',
       { class: 'btn-row', style: 'margin-top:0' },
       h(
@@ -1268,7 +1271,7 @@ function renderResult(ctx: StepCtx) {
         },
         '提案一式をまとめて作る（パース・図面・資料）',
       ),
-    ),
+    )]),
     checkHost,
     guideHost,
   );

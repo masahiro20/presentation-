@@ -4,6 +4,7 @@
  * 試すとき: URL に ?focus=all（全部入れる）・?focus=fastRead,focusMode（選んで入れる）・?focus=off（全部切る）。
  * 点検の道具からは globalThis.__FOCUS = { fastRead: true, … }。裏の働き手（Web Worker）へは focusState() を渡す。
  */
+import { perseTool } from './toolMode';
 export type FocusSwitch =
   /** 平面の読み取り: 関係しない線を、距離を測る前に外す（結果は同じ） */
   | 'fastRead'
@@ -40,6 +41,7 @@ export type FocusSwitch =
   /** 日照: 日の出入りを公表値に合わせる、季節と朝・昼・夕を 1 回で切り替える、影の範囲を建物と視点に合わせる、高さ・真北の推定を画面に出す */
   | 'sunView';
 
+// パースと日照だけのツール（perse.html）は、初めから全部入り。元のツール（index.html）の既定は切のまま
 const ALL: readonly FocusSwitch[] = ['fastRead', 'readInWorker', 'lightPhotos', 'reuseParts', 'focusMode', 'joinery', 'heroMats', 'wallFeet', 'entryLevel', 'doorFace', 'doorStops', 'cleanShade', 'bakedLight', 'heroShot', 'realPlants', 'townDetail', 'sunView'];
 const DEFAULT_ON: ReadonlySet<FocusSwitch> = new Set();
 
@@ -55,7 +57,7 @@ function fromUrl(): State | undefined {
 store.__FOCUS ??= fromUrl();
 
 export function focusOn(name: FocusSwitch): boolean {
-  return store.__FOCUS?.[name] ?? DEFAULT_ON.has(name);
+  return store.__FOCUS?.[name] ?? (DEFAULT_ON.has(name) || perseTool());
 }
 /** いまの入・切を全部（裏の働き手へ渡す・記録する） */
 export function focusState(): Record<FocusSwitch, boolean> {

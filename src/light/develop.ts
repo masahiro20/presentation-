@@ -126,12 +126,40 @@ export function autoGain(f: ShotFile, tint = groupTint(f)): [number, number, num
   return wb.map((w) => w * back * key) as [number, number, number];
 }
 
+/**
+ * 昼の室内から見た窓の外の明るさ。日なたが見える窓は 1（そのまま）、日陰の側しか見えない窓は、外が夕方のように沈むので、
+ * 建築写真と同じに外の露出を上げる（2.4 倍まで）。空の絵には、その半分（段の数で）だけ掛ける
+ */
+export function outsideGain(f: ShotFile): number {
+  const tod = f.record.light.timeOfDay;
+  if (!f.interior || (tod !== 'day' && tod !== 'morning')) return 1;
+  const px = (n: string) => f.layers.get(n)?.image.data as unknown as Uint16Array | undefined;
+  const half = THREE.DataUtils.fromHalfFloat;
+  const al = px('out.alpha');
+  const alb = px('albedo');
+  const src = GROUPS.map((g) => px(`out.${g}`)).filter((a) => !!a);
+  if (!al || !alb || !src.length) return 1;
+  let sum = 0;
+  let n = 0;
+  for (let i = 0; i < f.width * f.height; i += 5) {
+    if (half(al[i * 4]) < 0.98) continue;
+    const e = lum(...([0, 1, 2].map((k) => src.reduce((s, a) => s + half(a[i * 4 + k]), 0) / Math.max(0.04, half(alb[i * 4 + k]))) as RGB));
+    if (e > 1e-5) {
+      sum += Math.log(e);
+      n++;
+    }
+  }
+  return n < 50 ? 1 : Math.min(2.4, Math.max(1, OUTSIDE / Math.exp(sum / n)));
+}
+/** 窓の外の面が受ける光の、写したい明るさ（室内の 0.52 より明るい） */
+const OUTSIDE = 0.95;
+
 const FRAG = /* glsl */ `
 #include <common>
 #include <tonemapping_pars_fragment>
 varying vec2 vUv;
 uniform sampler2D tSunIn, tSkyIn, tLampIn, tGlow, tAlphaIn, tSunOut, tSkyOut, tLampOut, tAlphaOut, tAlbedo, tPlate;
-uniform vec3 gain, outside, tintSky, tintLamp;
+uniform vec3 gain, outside, skyGain, tintSky, tintLamp;
 uniform vec3 power;
 uniform float hasOut;
 uniform vec2 pixel;
@@ -153,14 +181,17 @@ void main() {
 	vec3 alb = max( texture2D( tAlbedo, q ).rgb, vec3( 0.04 ) );
 	vec3 g = i * gain;
 	// 日だまり: 光の強さだけを抑える（床の木目は残す）。壁や天井へのはね返りは、実際の比のまま計算してある
-	float e = luminance( g / alb );
+	vec3 lit = g / alb;
+	float e = luminance( lit );
 	const float T = 1.9;
+	// 窓ぎわの枠・見込みは、空の光だけを強く受けて青い帯に写る。明るい所ほど、青の寄りを抜く（日なたの暖かい色はそのまま）
+	if ( hasOut > 0.5 && lit.b > lit.r ) g = mix( g, alb * e, 0.85 * smoothstep( 0.5, 1.6, e ) );
 	if ( hasOut > 0.5 && e > T ) g *= pow( e / T, -0.82 );
 	g += texture2D( tGlow, vUv ).rgb / max( a, 1e-3 ) * min( 1.0, power.z );
 	vec3 o = ( texture2D( tSunOut, vUv ).rgb * power.x + texture2D( tSkyOut, vUv ).rgb * power.y + texture2D( tLampOut, vUv ).rgb * power.z ) / max( b, 1e-3 );
 	vec3 sky = texture2D( tPlate, vUv ).rgb;
 	float rest = max( 0.0, 1.0 - a - b );
-	gl_FragColor = vec4( look( g ) * a + look( o * outside ) * b + clamp( sky * outside, 0.0, 1.0 ) * rest, 1.0 );
+	gl_FragColor = vec4( look( g ) * a + look( o * outside ) * b + clamp( sky * skyGain, 0.0, 1.0 ) * rest, 1.0 );
 	#include <colorspace_fragment>
 }`;
 
@@ -170,6 +201,7 @@ export class Developer {
   private readonly scene = new THREE.Scene();
   private readonly cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private readonly auto: [number, number, number];
+  private readonly out: number;
 
   constructor(
     readonly file: ShotFile,
@@ -178,6 +210,7 @@ export class Developer {
     installAgxLook();
     const tint = groupTint(file);
     this.auto = autoGain(file, tint);
+    this.out = outsideGain(file);
     this.renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(1);
     this.renderer.setSize(file.width, file.height, false);
@@ -191,7 +224,7 @@ export class Developer {
         tSunOut: t('out.sun'), tSkyOut: t('out.sky'), tLampOut: t('out.lamp'), tAlphaOut: t('out.alpha'),
         tAlbedo: t('albedo'), tPlate: { value: plate ?? black },
         tintSky: { value: new THREE.Vector3(...tint.sky) }, tintLamp: { value: new THREE.Vector3(...tint.lamp) },
-        gain: { value: new THREE.Vector3() }, outside: { value: new THREE.Vector3(1, 1, 1) }, power: { value: new THREE.Vector3(1, 1, 1) },
+        gain: { value: new THREE.Vector3() }, outside: { value: new THREE.Vector3(1, 1, 1) }, skyGain: { value: new THREE.Vector3(1, 1, 1) }, power: { value: new THREE.Vector3(1, 1, 1) },
         pixel: { value: new THREE.Vector2(1 / file.width, 1 / file.height) },
         hasOut: { value: file.layers.has('out.alpha') ? 1 : 0 },
         toneMappingExposure: { value: 1.9 },
@@ -211,7 +244,9 @@ export class Developer {
     const k = 2 ** g.exposure;
     const w = [1 + 0.16 * g.warm, 1, 1 - 0.2 * g.warm];
     u.gain.value.set(this.auto[0] * k * w[0], this.auto[1] * k, this.auto[2] * k * w[2]);
-    u.outside.value.setScalar(this.file.interior ? 2 ** g.outside : k);
+    const o = this.file.interior ? 2 ** g.outside : k;
+    u.outside.value.setScalar(o * this.out);
+    u.skyGain.value.setScalar(o * Math.sqrt(this.out));
     u.power.value.set(2 ** g.sun, 2 ** g.sky, 2 ** g.lamp);
     this.renderer.render(this.scene, this.cam);
   }

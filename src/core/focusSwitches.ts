@@ -33,10 +33,14 @@ export type FocusSwitch =
   | 'bakedLight'
   /** 決めの 1 枚: 歩く画面と同じ形・カメラ・日時・素材を、Blender（Cycles）で描く */
   | 'heroShot'
+  /** 近くの木・低木・下草の葉を、札の絵ではなく 1 枚ずつの形で作る */
+  | 'realPlants'
+  /** 想定の隣家を、白い塊ではなく、外壁・屋根・サッシ・樋のある控えめな色の家にする */
+  | 'townDetail'
   /** 日照: 日の出入りを公表値に合わせる、季節と朝・昼・夕を 1 回で切り替える、影の範囲を建物と視点に合わせる、高さ・真北の推定を画面に出す */
   | 'sunView';
 
-const ALL: readonly FocusSwitch[] = ['fastRead', 'readInWorker', 'lightPhotos', 'reuseParts', 'focusMode', 'joinery', 'heroMats', 'wallFeet', 'entryLevel', 'doorFace', 'doorStops', 'cleanShade', 'bakedLight', 'heroShot', 'sunView'];
+const ALL: readonly FocusSwitch[] = ['fastRead', 'readInWorker', 'lightPhotos', 'reuseParts', 'focusMode', 'joinery', 'heroMats', 'wallFeet', 'entryLevel', 'doorFace', 'doorStops', 'cleanShade', 'bakedLight', 'heroShot', 'realPlants', 'townDetail', 'sunView'];
 const DEFAULT_ON: ReadonlySet<FocusSwitch> = new Set();
 
 type State = Partial<Record<FocusSwitch, boolean>>;

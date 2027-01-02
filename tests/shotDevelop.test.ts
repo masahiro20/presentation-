@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { autoGain, groupTint, type ShotFile } from '../src/light/develop';
+import { autoGain, groupTint, outsideGain, type ShotFile } from '../src/light/develop';
 
 const W = 16;
 const layer = (rgb: number[]) => {
@@ -38,5 +38,20 @@ describe('昼の室内の色', () => {
   });
   it('夕方・夜・外観では戻さない', () => {
     for (const f of [shot('evening'), shot('night'), shot('day', false)]) expect(groupTint(f)).toEqual({ sky: [1, 1, 1], lamp: [1, 1, 1] });
+  });
+});
+
+describe('昼の室内から見た窓の外の明るさ', () => {
+  const view = (tod: string, light: number, interior = true) => {
+    const f = shot(tod, interior);
+    f.layers.set('out.alpha', layer([1, 1, 1]));
+    f.layers.set('out.sky', layer([light, light, light]));
+    return outsideGain(f);
+  };
+  it('日陰だけが見える窓は上げる（2.4 倍まで）。日なたが見える窓・夕方・夜・外観は変えない', () => {
+    expect(view('day', 0.3)).toBeCloseTo(0.95 / 0.6, 2);
+    expect(view('day', 0.01)).toBe(2.4);
+    expect(view('day', 1)).toBe(1);
+    for (const g of [view('evening', 0.01), view('night', 0.01), view('day', 0.01, false), outsideGain(shot('day'))]) expect(g).toBe(1);
   });
 });

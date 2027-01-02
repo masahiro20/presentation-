@@ -17411,6 +17411,8 @@ var init_focusSwitches = __esmMin((() => {
 		"cleanShade",
 		"bakedLight",
 		"heroShot",
+		"realPlants",
+		"townDetail",
 		"sunView"
 	];
 	DEFAULT_ON = /* @__PURE__ */ new Set();
@@ -17454,7 +17456,7 @@ var plank = (o) => ({
 	guess: "板の長さの並びは見立て（乱尺の実際の長さは、商品ごとに確かめる）",
 	...o
 });
-var tile$1 = (o) => ({
+var tile$2 = (o) => ({
 	kind: "tile",
 	photo: {
 		id: "concrete_floor_02",
@@ -17491,7 +17493,7 @@ var HEROES = {
 		w: 158,
 		detail: .85
 	}),
-	denver600: tile$1({
+	denver600: tile$2({
 		label: "デンバーストン 600角",
 		products: [
 			"floor.denver",
@@ -17501,7 +17503,7 @@ var HEROES = {
 		w: 600,
 		h: 600
 	}),
-	qtz598: tile$1({
+	qtz598: tile$2({
 		label: "磁器質タイル 598角 ストーンホワイト",
 		products: ["floor.hirata.qtz", "ent.hirata.qtz"],
 		w: 598,
@@ -17510,7 +17512,7 @@ var HEROES = {
 		jointShade: .3,
 		detail: .09
 	}),
-	wideMortar: tile$1({
+	wideMortar: tile$2({
 		label: "フロアタイル ワイドモルタル",
 		products: ["floor.sangetsu.widemortar", "wet.sangetsu.is2071"],
 		w: 914,
@@ -17556,7 +17558,7 @@ var HEROES = {
 		cloud: [.045, 900],
 		guess: "コテむらの強さは職人・見本で変わる"
 	},
-	solido600: tile$1({
+	solido600: tile$2({
 		label: "SOLIDO 600×600 灰",
 		products: ["aw.solido", "acc.solido.grey"],
 		w: 600,
@@ -17686,7 +17688,7 @@ var wood = (color, color2, size, roughness = .5) => ({
 	size
 });
 /** 大判の床タイル・フロアタイル（a × b m、目地の濃さは tile） */
-var tile = (color, a, b = a, color2, roughness = .45) => ({
+var tile$1 = (color, a, b = a, color2, roughness = .45) => ({
 	pattern: "tileFloor",
 	color,
 	color2: color2 ?? color,
@@ -18280,7 +18282,7 @@ var FINISH_CATEGORIES = [
 				code: "PST-X3640 600角 t10",
 				swatch: ["#8c8a85"],
 				apply: (s) => {
-					s.int.entranceFloor = tile("#8c8a85", .6, .6, "#85837e", .55);
+					s.int.entranceFloor = tile$1("#8c8a85", .6, .6, "#85837e", .55);
 				},
 				used: "玄関・LDK・中庭（ポーチは 20 厚 PST-X3240G）"
 			},
@@ -18291,7 +18293,7 @@ var FINISH_CATEGORIES = [
 				code: "PST-X9840G",
 				swatch: ["#6f6d69"],
 				apply: (s) => {
-					s.int.entranceFloor = tile("#6f6d69", .6, .6, "#6a6864", .55);
+					s.int.entranceFloor = tile$1("#6f6d69", .6, .6, "#6a6864", .55);
 				},
 				used: "玄関・ポーチ",
 				note: "色はサンプルで確認"
@@ -18304,7 +18306,7 @@ var FINISH_CATEGORIES = [
 				color: "ストーンホワイト",
 				swatch: ["#d7d4cd"],
 				apply: (s) => {
-					s.int.entranceFloor = tile("#d7d4cd", .6, .6, "#d0cdc6", .5);
+					s.int.entranceFloor = tile$1("#d7d4cd", .6, .6, "#d0cdc6", .5);
 				},
 				used: "玄関土間（目地：ダークグレー）"
 			},
@@ -18316,7 +18318,7 @@ var FINISH_CATEGORIES = [
 				color: "パール",
 				swatch: ["#c9c6bf"],
 				apply: (s) => {
-					s.int.entranceFloor = tile("#c9c6bf", .6, .6, "#c2bfb8", .5);
+					s.int.entranceFloor = tile$1("#c9c6bf", .6, .6, "#c2bfb8", .5);
 				},
 				used: "土間・ポーチ（目地揃え・目地カラーはタイル合わせ）"
 			},
@@ -18478,7 +18480,7 @@ var FINISH_CATEGORIES = [
 				color: "モルタル調グレー",
 				swatch: ["#a7a49e"],
 				apply: (s) => {
-					s.int.floor = tile("#a7a49e", .914, .914, "#a09d97", .55);
+					s.int.floor = tile$1("#a7a49e", .914, .914, "#a09d97", .55);
 				},
 				estimate: {
 					group: "floor",
@@ -18494,7 +18496,7 @@ var FINISH_CATEGORIES = [
 				code: "IS-2033-A 609.6×609.6 t2.5",
 				swatch: ["#b9b5ad"],
 				apply: (s) => {
-					s.int.floor = tile("#b9b5ad", .6096, .6096, "#b2aea6", .52);
+					s.int.floor = tile$1("#b9b5ad", .6096, .6096, "#b2aea6", .52);
 				},
 				estimate: {
 					group: "floor",
@@ -18509,7 +18511,7 @@ var FINISH_CATEGORIES = [
 				code: "PST-X3640 600角 t10",
 				swatch: ["#8c8a85"],
 				apply: (s) => {
-					s.int.floor = tile("#8c8a85", .6, .6, "#85837e", .42);
+					s.int.floor = tile$1("#8c8a85", .6, .6, "#85837e", .42);
 				},
 				estimate: {
 					group: "floor",
@@ -18526,7 +18528,7 @@ var FINISH_CATEGORIES = [
 				color: "ストーンホワイト",
 				swatch: ["#d7d4cd"],
 				apply: (s) => {
-					s.int.floor = tile("#d7d4cd", .6, .6, "#d0cdc6", .4);
+					s.int.floor = tile$1("#d7d4cd", .6, .6, "#d0cdc6", .4);
 				},
 				estimate: {
 					group: "floor",
@@ -18542,7 +18544,7 @@ var FINISH_CATEGORIES = [
 				color: "チャコール",
 				swatch: ["#3b3a38"],
 				apply: (s) => {
-					s.int.floor = tile("#3b3a38", .6, .6, "#3b3a38", .4);
+					s.int.floor = tile$1("#3b3a38", .6, .6, "#3b3a38", .4);
 				},
 				estimate: {
 					group: "floor",
@@ -19660,7 +19662,7 @@ var FINISH_CATEGORIES = [
 				code: "IS-2033-A 609.6×609.6 t2.5",
 				swatch: ["#b9b5ad"],
 				apply: (s) => {
-					s.int.wetFloor = tile("#b9b5ad", .6096, .6096, "#b2aea6", .5);
+					s.int.wetFloor = tile$1("#b9b5ad", .6096, .6096, "#b2aea6", .5);
 				},
 				used: "FC・脱衣室・トイレの定番"
 			},
@@ -19671,7 +19673,7 @@ var FINISH_CATEGORIES = [
 				code: "IS-2032 304.8×609.6 t2.5（馬目地）",
 				swatch: ["#a9a59d"],
 				apply: (s) => {
-					s.int.wetFloor = tile("#a9a59d", .3048, .6096, "#a29e96", .5);
+					s.int.wetFloor = tile$1("#a9a59d", .3048, .6096, "#a29e96", .5);
 				},
 				used: "トイレ（馬目地）・ランドリー（デザイン貼り）"
 			},
@@ -19682,7 +19684,7 @@ var FINISH_CATEGORIES = [
 				code: "IS-2071 t2.5",
 				swatch: ["#a7a49e"],
 				apply: (s) => {
-					s.int.wetFloor = tile("#a7a49e", .914, .914, "#a09d97", .52);
+					s.int.wetFloor = tile$1("#a7a49e", .914, .914, "#a09d97", .52);
 				},
 				used: "脱衣ランドリー・トイレ"
 			},
@@ -19693,7 +19695,7 @@ var FINISH_CATEGORIES = [
 				code: "PST-X3640 600角 t10",
 				swatch: ["#8c8a85"],
 				apply: (s) => {
-					s.int.wetFloor = tile("#8c8a85", .6, .6, "#85837e", .45);
+					s.int.wetFloor = tile$1("#8c8a85", .6, .6, "#85837e", .45);
 				},
 				note: "LDK と同じタイルで続けると広く見えます"
 			},
@@ -56941,7 +56943,7 @@ function lineAngles(segs) {
 var band = (v, lo, hi, slack) => v < lo ? Math.max(0, 1 - (lo - v) / slack) : v > hi ? Math.max(0, 1 - (v - hi) / slack) : 1;
 var nameOf = (r) => r.name.normalize("NFKC");
 var TOILET_NAME = /トイレ|便所|便室|W\.?C|toilet|手洗い?$/i;
-var vec = (f, d) => {
+var vec$1 = (f, d) => {
 	const o = f.back({
 		x: 0,
 		y: 0
@@ -57005,7 +57007,7 @@ function scoreToilets(room, segs, arcs, traced = false) {
 						x: e.x + back.x * Math.max(0, Math.min(gap, 260) - 65),
 						y: e.y + back.y * Math.max(0, Math.min(gap, 260) - 65)
 					}),
-					inward: vec(f, front),
+					inward: vec$1(f, front),
 					c: f.back(c),
 					along: W,
 					depth: D,
@@ -57090,7 +57092,7 @@ function scoreBaths(room, segs, arcs, traced = false) {
 						x: e.x + back.x * Math.max(0, gap - 60),
 						y: e.y + back.y * Math.max(0, gap - 60)
 					}),
-					inward: vec(f, {
+					inward: vec$1(f, {
 						x: -back.x,
 						y: -back.y
 					}),
@@ -57182,7 +57184,7 @@ function scoreBasins(room, segs, arcs) {
 						x: e.x + back.x * Math.max(0, gap - 65),
 						y: e.y + back.y * Math.max(0, gap - 65)
 					}),
-					inward: vec(f, {
+					inward: vec$1(f, {
 						x: -back.x,
 						y: -back.y
 					}),
@@ -57420,7 +57422,7 @@ function scoreWashers(room, segs, arcs, texts, besideBath = false) {
 						x: e.x + back.x * Math.max(0, gap - 65),
 						y: e.y + back.y * Math.max(0, gap - 65)
 					}),
-					inward: vec(f, {
+					inward: vec$1(f, {
 						x: -back.x,
 						y: -back.y
 					}),
@@ -57453,7 +57455,7 @@ function scoreWashers(room, segs, arcs, texts, besideBath = false) {
 						x: e.x + back.x * Math.max(0, gap - 65),
 						y: e.y + back.y * Math.max(0, gap - 65)
 					}),
-					inward: vec(f, {
+					inward: vec$1(f, {
 						x: -back.x,
 						y: -back.y
 					}),
@@ -80394,6 +80396,24 @@ var MeshBuilder = class {
 		this.addGeometry(key, geo, m, true);
 		geo.dispose();
 	}
+	/** 出来ている三角形をまとめて足す（葉のように数の多い物）。切断面があるときは、掛かる三角形を出さない */
+	batch(key, b) {
+		if (!this.clip) return this.put(key, b);
+		const d = this.bucket(key);
+		const p = new THREE.Vector3();
+		for (let t = 0; t < b.pos.length / 9; t++) {
+			if ([
+				0,
+				1,
+				2
+			].some((k) => this.cf(p.fromArray(b.pos, t * 9 + k * 3)) > 0)) continue;
+			for (let i = t * 9; i < t * 9 + 9; i++) {
+				d.pos.push(b.pos[i]);
+				d.nor.push(b.nor[i]);
+			}
+			for (let i = t * 6; i < t * 6 + 6; i++) d.uv.push(b.uv[i]);
+		}
+	}
 	isEmpty() {
 		return this.buckets.size === 0;
 	}
@@ -80539,6 +80559,7 @@ var NoMesh = class extends MeshBuilder {
 	tubePath() {}
 	glowPlane() {}
 	card() {}
+	batch() {}
 };
 var V$1 = (x, y, z) => new THREE.Vector3(x, y, z);
 /**
@@ -92386,6 +92407,245 @@ function mulberry32(seed) {
 	};
 }
 //#endregion
+//#region src/styles/leafAtlas.ts
+var LEAF_ATLAS = {
+	cols: 4,
+	rows: 4
+};
+//#endregion
+//#region src/scene/plants3d.ts
+/**
+* 近くの植栽（スイッチ realPlants）: 葉を 1 枚ずつ形で作る。
+*
+* 以前は、葉の絵を描いた 40cm〜1m の札を重ねていた。離れると木に見えるが、窓のすぐ外・外観の手前では、平たい絵に見える。
+* 葉は、中央の脈で少し折れた長さ 4〜8cm の面。裏表・向きごとに光の当たり方が変わり、影も葉の形で落ちる。
+* 遠くの木（街並みの奥）と、軽い表示（スマホ）は、これまでどおり札で描く。
+*/
+var UP$2 = new THREE.Vector3(0, 1, 0);
+var vec = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
+/** 三角形をためる入れ物 */
+var Tris = class {
+	pos = [];
+	nor = [];
+	uv = [];
+	tri(a, b, c, ua, ub, uc) {
+		const n = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
+		if (n.lengthSq() < 1e-16) return;
+		n.normalize();
+		this.pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
+		for (let i = 0; i < 3; i++) this.nor.push(n.x, n.y, n.z);
+		this.uv.push(...ua, ...ub, ...uc);
+	}
+};
+/** 葉の絵の区画（横 = 葉の種類、縦 = 明るさ。0 = 日の当たる外側、3 = 茂みの奥） */
+var tile = (rnd, tone) => {
+	const col = Math.floor(rnd() * LEAF_ATLAS.cols);
+	const row = Math.max(0, Math.min(LEAF_ATLAS.rows - 1, Math.round(tone + (rnd() - .5) * 1.1)));
+	return (u, v) => [(col + .04 + u * .92) / LEAF_ATLAS.cols, 1 - (row + .06 + v * .88) / LEAF_ATLAS.rows];
+};
+/** 葉 1 枚。at = 付け根、dir = 葉先の向き、face = 葉の表の向き */
+function leaf(t, at, dir, face, len, width, rnd, tone) {
+	const side = new THREE.Vector3().crossVectors(dir, face);
+	if (side.lengthSq() < 1e-6) return;
+	side.normalize();
+	const up = new THREE.Vector3().crossVectors(side, dir).normalize();
+	const P = (l, w, h) => at.clone().addScaledVector(dir, l * len).addScaledVector(side, w * width).addScaledVector(up, h * len);
+	const uv = tile(rnd, tone);
+	const fold = .05 + rnd() * .05;
+	const droop = .06 + rnd() * .12;
+	const b = P(0, 0, 0);
+	const m = P(.5, 0, .02);
+	const e = P(1, 0, -droop);
+	for (const s of [1, -1]) {
+		const p = P(.3, s * .48, fold);
+		const q = P(.68, s * .36, fold * .7 - droop * .35);
+		const [ub, um, ue, up_, uq] = [
+			uv(0, .5),
+			uv(.5, .5),
+			uv(1, .5),
+			uv(.3, .5 - s * .48),
+			uv(.68, .5 - s * .36)
+		];
+		if (s > 0) {
+			t.tri(b, m, p, ub, um, up_);
+			t.tri(p, m, q, up_, um, uq);
+			t.tri(q, m, e, uq, um, ue);
+		} else {
+			t.tri(b, p, m, ub, up_, um);
+			t.tri(p, q, m, up_, uq, um);
+			t.tri(q, e, m, uq, ue, um);
+		}
+	}
+}
+/** 細い枝（三角の筒） */
+function twig(t, a, b, r) {
+	const d = b.clone().sub(a).normalize();
+	const x = new THREE.Vector3().crossVectors(d, Math.abs(d.y) < .9 ? UP$2 : vec(1)).normalize();
+	const y = new THREE.Vector3().crossVectors(d, x);
+	const ring = (c, k) => [
+		0,
+		1,
+		2
+	].map((i) => c.clone().addScaledVector(x, Math.cos(i * 2 * Math.PI / 3) * k).addScaledVector(y, Math.sin(i * 2 * Math.PI / 3) * k));
+	const p = ring(a, r);
+	const q = ring(b, r * .5);
+	for (let i = 0; i < 3; i++) {
+		const j = (i + 1) % 3;
+		t.tri(p[i], p[j], q[j], [0, 0], [.01, 0], [.01, .1]);
+		t.tri(p[i], q[j], q[i], [0, 0], [.01, .1], [0, .1]);
+	}
+}
+/** 株立ちの雑木（アオダモ・ヤマボウシ風）・常緑の庭木・低木 */
+var SPRAY = {
+	airy: {
+		leaf: .066,
+		slim: .46,
+		twigs: 3,
+		perTwig: 10
+	},
+	dense: {
+		leaf: .06,
+		slim: .46,
+		twigs: 4,
+		perTwig: 9
+	},
+	shrub: {
+		leaf: .042,
+		slim: .52,
+		twigs: 6,
+		perTwig: 8
+	}
+};
+/**
+* 枝先の葉のまとまり。q = 中心、size = 差し渡し（葉は中心から size × 0.7 の球の中に収まる）、out = 枝の伸びる向き
+*/
+function leafSpray(mb, key, q, size, out, rnd, look, tone = 1) {
+	const t = new Tris();
+	const w = new Tris();
+	const limit = size * .7;
+	const dir = out.lengthSq() > 1e-6 ? out.clone().normalize() : UP$2.clone();
+	const root = q.clone().addScaledVector(dir, -size * .42);
+	for (let k = 0; k < look.twigs; k++) {
+		const d = dir.clone().add(vec(rnd() - .5, rnd() - .5, rnd() - .5).multiplyScalar(1.5)).normalize();
+		const L = size * (.62 + rnd() * .36);
+		const end = root.clone().addScaledVector(d, L);
+		if (end.distanceTo(q) > limit) end.sub(q).setLength(limit * .92).add(q);
+		twig(w, root, end, .0022 + size * .003);
+		const axis = end.clone().sub(root).normalize();
+		let side = new THREE.Vector3().crossVectors(axis, Math.abs(axis.y) < .95 ? UP$2 : vec(1)).normalize();
+		for (let i = 0; i < look.perTwig; i++) {
+			const f = .22 + .78 * (i + .7) / look.perTwig;
+			const at = root.clone().lerp(end, f);
+			side = side.clone().applyAxisAngle(axis, Math.PI + (rnd() - .5) * 1.3);
+			const ld = side.clone().multiplyScalar(.85).addScaledVector(axis, i === look.perTwig - 1 ? 1.6 : .6);
+			ld.y -= .12 + rnd() * .25;
+			ld.normalize();
+			const face = vec((rnd() - .5) * 1.1, 1, (rnd() - .5) * 1.1);
+			const len = look.leaf * (.7 + rnd() * .55) * (.8 + .35 * f);
+			if (at.distanceTo(q) + len > limit + .02) at.sub(q).setLength(Math.max(0, limit - len)).add(q);
+			leaf(t, at, ld, face, len, len * look.slim * (.9 + rnd() * .25), rnd, tone);
+		}
+	}
+	mb.batch(key, t);
+	mb.batch("l.trunk", w);
+}
+/** 下草ひと株（ヤブラン・リュウノヒゲのような、根もとから弓なりに広がる細い葉）。s = 高さ */
+function grassTuft(mb, key, p, s, rnd) {
+	const t = new Tris();
+	const n = 46;
+	for (let i = 0; i < n; i++) {
+		const az = i / n * Math.PI * 2 * 5 + rnd();
+		const o = vec(Math.cos(az), 0, Math.sin(az));
+		const side = vec(-o.z, 0, o.x);
+		const reach = s * (.25 + rnd() * .85);
+		const h = s * (.65 + rnd() * .5);
+		const wd = .0035 + rnd() * .003;
+		const base = p.clone().addScaledVector(o, rnd() * s * .18);
+		const at = (f) => base.clone().addScaledVector(o, reach * f * f).addScaledVector(UP$2, h * (1.7 * f - .95 * f * f));
+		const uv = tile(rnd, 1.4 + rnd());
+		let a = at(0);
+		for (let k = 1; k <= 4; k++) {
+			const b = at(k / 4);
+			const w0 = wd * (1 - ((k - 1) / 4) ** 2);
+			const w1 = wd * (1 - (k / 4) ** 2);
+			const [a0, a1, b0, b1] = [
+				a.clone().addScaledVector(side, -w0),
+				a.clone().addScaledVector(side, w0),
+				b.clone().addScaledVector(side, -w1),
+				b.clone().addScaledVector(side, w1)
+			];
+			const [u0, u1] = [(k - 1) / 4, k / 4];
+			t.tri(a0, a1, b1, uv(u0, .3), uv(u0, .7), uv(u1, .7));
+			t.tri(a0, b1, b0, uv(u0, .3), uv(u1, .7), uv(u1, .3));
+			a = b;
+		}
+	}
+	mb.batch(key, t);
+}
+/** 低木ひと株。s = 差し渡し。丸い茂みの表面に葉のまとまりを並べる */
+function bush(mb, key, p, s, rnd) {
+	mb.sphere("l.hedge", p.clone().add(vec(0, s * .24, 0)), s * .23, 10, .95);
+	const n = Math.round(18 + s * 24);
+	for (let i = 0; i < n; i++) {
+		const y = 1 - (i + .5) / n;
+		const r = Math.sqrt(1 - y * y);
+		const az = i * 2.39996 + rnd() * .4;
+		const o = vec(Math.cos(az) * r, y, Math.sin(az) * r);
+		const k = .55 + rnd() * .5;
+		leafSpray(mb, key, p.clone().add(vec(o.x * s * .42 * k, s * (.14 + .5 * y * k), o.z * s * .42 * k)), s * .34, o, rnd, SPRAY.shrub, 2.4 - 1.8 * y);
+	}
+}
+/** 幹・枝を、曲がりのある細い筒で a から伸ばす。戻り値は通った点 */
+function limb(mb, a, dir, len, r0, r1, bend, rnd) {
+	const n = 4;
+	const pts = [a.clone()];
+	const d = dir.clone().normalize();
+	for (let i = 1; i <= n; i++) {
+		d.add(vec((rnd() - .5) * bend, rnd() * bend * .5, (rnd() - .5) * bend)).normalize();
+		pts.push(pts[i - 1].clone().addScaledVector(d, len / n));
+	}
+	for (let i = 0; i < n; i++) {
+		const r = (f) => r0 + (r1 - r0) * f;
+		mb.tube("l.trunk", pts[i], pts[i + 1], r(i / n), r((i + 1) / n), r0 > .02 ? 9 : 5);
+	}
+	return {
+		at: (f) => pts[Math.min(3, Math.floor(f * n))].clone().lerp(pts[Math.min(n, Math.floor(f * n) + 1)], f * n - Math.min(3, Math.floor(f * n))),
+		dir: d
+	};
+}
+/** 隣家の庭木 1 本（1 本立ちの落葉樹。高さ h）。樹冠は半径 0.3h ほどのゆるい楕円 */
+function gardenTree(mb, key, p, h, rnd) {
+	const r = .011 * h + .016;
+	const trunk = limb(mb, p, vec((rnd() - .5) * .12, 1, (rnd() - .5) * .12), h * .62, r, r * .55, .1, rnd);
+	const c = p.clone().addScaledVector(UP$2, h * .66);
+	const [rx, ry] = [h * .27, h * .31];
+	/** 樹冠の中での奥まり（0 = 表面、1 = 芯） */
+	const depth = (q) => Math.max(0, 1 - Math.hypot((q.x - c.x) / rx, (q.y - c.y) / ry, (q.z - c.z) / rx));
+	const put = (q, o) => leafSpray(mb, key, q, .4 + rnd() * .16, o, rnd, SPRAY.dense, .3 + 3.4 * depth(q) + (q.y < c.y ? .6 : 0));
+	const nMain = 9;
+	for (let i = 0; i < nMain; i++) {
+		const f = .42 + .58 * i / 8;
+		const a = trunk.at(Math.min(.999, f));
+		const az = i * 2.39996 + rnd() * .5;
+		const rise = .35 + f * .9;
+		const d = vec(Math.cos(az), rise, Math.sin(az)).normalize();
+		let len = .2;
+		while (len < h && Math.hypot((a.x + d.x * len - c.x) / rx, (a.y + d.y * len - c.y) / ry, (a.z + d.z * len - c.z) / rx) < .92) len += .05;
+		len *= .82 + rnd() * .2;
+		const main = limb(mb, a, d, len, r * .42, r * .12, .28, rnd);
+		for (let k = 0; k < 6; k++) {
+			const g = .3 + .7 * k / 5;
+			const sub = limb(mb, main.at(Math.min(.999, g)), d.clone().add(vec((rnd() - .5) * 2, (rnd() - .2) * 1.1, (rnd() - .5) * 2)).normalize(), h * (.09 + rnd() * .06), r * .13, r * .06, .4, rnd);
+			for (const e of [
+				.35,
+				.75,
+				1
+			]) put(sub.at(Math.min(.999, e)).add(vec((rnd() - .5) * .2, (rnd() - .4) * .16, (rnd() - .5) * .2)), sub.dir);
+		}
+		put(main.at(.999), main.dir);
+	}
+}
+//#endregion
 //#region src/scene/exteriorItems.ts
 /**
 * 外構に手で置く物（植栽・フェンス・車・BBQ セット・ベンチ・自転車・物置・ポスト・プランター・庭園灯）の 3D。
@@ -93108,6 +93368,7 @@ function plannedHouseTriangles(hIn, opts = {}) {
 *
 * 実際の周辺建物（日照の画面で取得したもの）とは別物。実際の街を出すときは viewer.setTownVisible(false) で消す
 */
+init_focusSwitches();
 var UP$1 = new THREE.Vector3(0, 1, 0);
 var WALL_KEYS = [
 	"l.nbWallA",
@@ -93129,6 +93390,29 @@ function panel(mb, key, c, out, w, h, off) {
 	const p1 = b.clone().addScaledVector(t, w / 2);
 	mb.quad(key, p0, p1, p1.clone().addScaledVector(UP$1, h), p0.clone().addScaledVector(UP$1, h), t, UP$1);
 }
+/** サッシ: 壁から 3.5cm 出た枠と、その奥のガラス。引違いは、中央に召し合わせの框が通り、手前と奥の 2 枚になる */
+function sash(mb, pane, c, out, t, w, h, leaves) {
+	const F = .045;
+	const bar = (a, y, len, hgt, depth = .05) => mb.box("l.nbFrame", c.clone().addScaledVector(t, a).addScaledVector(UP$1, y).addScaledVector(out, depth / 2 - .015), t, len, hgt, depth);
+	bar(0, -.045, w + F * 2, F, .075);
+	bar(0, h, w + F * 2, F);
+	for (const s of [-1, 1]) bar(s * (w / 2 + F / 2), 0, F, h);
+	if (leaves === 2) bar(.01, 0, .055, h, .04);
+	panel(mb, pane, c, out, w, h, .006);
+}
+/** 家の線: 1・2 階の境の見切り、軒先の樋と縦樋。線があると、白い箱ではなく家に見える */
+function houseTrim(mb, s, sides, eave, u, v, frontIdx) {
+	if (s.stories === 2) for (const sd of sides) {
+		const t = new THREE.Vector3().crossVectors(UP$1, sd.out).normalize();
+		mb.box("l.nbTrim", s.c.clone().addScaledVector(sd.out, sd.half + .008).setY(s.c.y + 3.08), t, sd.len + .03, .1, .03);
+	}
+	if (s.roof === "flat") return;
+	for (const k of [1, -1]) {
+		if (s.roof === "shed" && k < 0) continue;
+		const corner = s.c.clone().addScaledVector(v, k * (s.d / 2 + .06)).clone().addScaledVector(u, (s.w / 2 - .12) * (frontIdx % 2 ? 1 : -1));
+		mb.tube("l.nbTrim", corner.clone().setY(s.c.y + .1), corner.clone().setY(s.c.y + eave - .25), .03, .03, 8);
+	}
+}
 /** 家 1 軒（壁・屋根・窓・玄関・基礎の帯・バルコニー）。戻り値は最高高さ */
 function addHouse(mb, s, rnd) {
 	const eave = s.stories === 2 ? 5.75 + rnd() * .35 : 3.05 + rnd() * .25;
@@ -93136,6 +93420,7 @@ function addHouse(mb, s, rnd) {
 	const u = s.u.clone();
 	if (rnd() < .5) u.negate();
 	const v = V$1(u.z, 0, -u.x);
+	const detail = focusOn("townDetail");
 	const tris = plannedHouseTriangles({
 		id: "nb",
 		ce: 0,
@@ -93202,10 +93487,16 @@ function addHouse(mb, s, rnd) {
 			const wh = tall ? 2 : slim ? 1.15 : 1.08;
 			const sill = tall ? .12 : slim ? .95 : .92;
 			if (pos - ww / 2 < -sd.len / 2 + .35 || pos + ww / 2 > sd.len / 2 - .35) continue;
+			const pane = rnd() < .3 ? "l.nbGlassLit" : "l.nbGlass";
+			if (detail) {
+				sash(mb, pane, at(sill), sd.out, t, ww, wh, slim ? 1 : 2);
+				continue;
+			}
 			panel(mb, "l.nbFrame", at(sill - .045), sd.out, ww + .09, wh + .09, .016);
-			panel(mb, rnd() < .3 ? "l.nbGlassLit" : "l.nbGlass", at(sill), sd.out, ww, wh, .026);
+			panel(mb, pane, at(sill), sd.out, ww, wh, .026);
 		}
 	});
+	if (detail) houseTrim(mb, s, sides, eave, u, v, frontIdx);
 	if (s.stories === 2 && rnd() < .4) {
 		const sd = sides[rnd() < .5 ? frontIdx : sides.findIndex((x) => x.out.dot(s.front) < -.9)];
 		if (sd && sd.len > 5) {
@@ -93214,21 +93505,25 @@ function addHouse(mb, s, rnd) {
 			const pos = (rnd() - .5) * (sd.len - len - .6);
 			const base = s.c.clone().addScaledVector(sd.out, sd.half + .55).addScaledVector(t, pos).setY(floorY(1) - .12);
 			mb.box(s.wallKey, base, t, len, 1.2, 1.1);
+			if (detail) mb.box("l.nbTrim", base.clone().setY(base.y + 1.2), t, len + .04, .05, 1.14);
 		}
 	}
 	return ridge;
 }
 /** 庭木（背景用の軽い作り: 幹と枝、葉のカードの樹冠） */
-function addTree(mb, p, h, rnd, leafKey) {
+function addTree(target, p, h, rnd, leafKey, near = false) {
+	const mb = near ? new MeshBuilder() : target;
+	if (near) gardenTree(target, "l.leafTown", p, h, mulberry32(Math.round(p.x * 100) * 73856093 ^ Math.round(p.z * 100) * 19349663));
 	const top = p.clone().setY(p.y + h * .52);
-	mb.tube("l.trunk", p, top, .035 * h + .03, .02 * h + .015, 6);
+	const slim = focusOn("realPlants") ? .45 : 1;
+	mb.tube("l.trunk", p, top, (.035 * h + .03) * slim, (.02 * h + .015) * slim, 6);
 	const crown = p.clone().setY(p.y + h * .68);
 	const rx = h * .3;
 	const ry = h * .3;
 	for (let i = 0; i < 3; i++) {
 		const az = i / 3 * Math.PI * 2 + rnd() * 1.2;
 		const tip = crown.clone().add(V$1(Math.cos(az) * rx * .55, (rnd() - .2) * ry * .5, Math.sin(az) * rx * .55));
-		mb.tube("l.trunk", top.clone().setY(top.y - .25 * rnd()), tip, .014 * h + .012, .008 * h + .006, 5);
+		mb.tube("l.trunk", top.clone().setY(top.y - .25 * rnd()), tip, (.014 * h + .012) * slim, (.008 * h + .006) * slim, 5);
 	}
 	const n = 16;
 	for (let i = 0; i < n; i++) {
@@ -93264,7 +93559,9 @@ function addHedge(mb, a, b, h, rnd) {
 	}
 }
 /** 低木のひと株 */
-function addShrub(mb, p, s, rnd) {
+function addShrub(target, p, s, rnd, near = false) {
+	const mb = near ? new MeshBuilder() : target;
+	if (near) bush(target, "l.leafLow", p, s * 1.7, mulberry32(Math.round(p.x * 100) * 73856093 ^ Math.round(p.z * 100) * 19349663));
 	for (let i = 0; i < 5; i++) {
 		const q = p.clone().add(V$1((rnd() - .5) * s * 1.2, s * (.3 + rnd() * .5), (rnd() - .5) * s * 1.2));
 		mb.card("l.leafCardDark", q, s * (.9 + rnd() * .5), new THREE.Euler(rnd() * Math.PI, rnd() * Math.PI, rnd() * Math.PI));
@@ -93295,6 +93592,14 @@ function addLot(town, f, L, rnd) {
 	/** 間口からの奥行 t（0 = 道路際）→ q */
 	const fq = (t) => L.frontSign < 0 ? L.q0 + t : L.q1 - t;
 	const front = dirQ.clone().multiplyScalar(L.frontSign);
+	/** 敷地から 9m 以内（室内の窓から・外観の手前に、大きく写る所） */
+	const near = (p) => {
+		if (!focusOn("realPlants") || f.light) return false;
+		const d = p.clone().sub(f.toWorld(0, 0, 0));
+		const [a, q] = [d.dot(dirA), d.dot(dirQ)];
+		return Math.hypot(Math.max(f.a0 - a, 0, a - f.a1), Math.max(-q, 0, q - f.depth)) < 9;
+	};
+	const tree = (p, h, key) => addTree(mb, p, h, rnd, key, near(p));
 	const quadUp = (m, key, a0, a1, t0, t1, yy) => {
 		const p = [
 			P(a0, fq(t0), yy),
@@ -93352,10 +93657,13 @@ function addLot(town, f, L, rnd) {
 		}
 		if (!f.light) {
 			const rearT = houseT0 + hd + (D - houseT0 - hd) * .5;
-			if (D - houseT0 - hd > 1.6 && rnd() < .7) trees.push(addTree(mb, P(L.a0 + 1.2 + rnd() * (W - 2.4), fq(rearT)), 3.2 + rnd() * 1.8, rnd, rnd() < .5 ? "l.leafCardSoft" : "l.leafCard"));
+			if (D - houseT0 - hd > 1.6 && rnd() < .7) trees.push(tree(P(L.a0 + 1.2 + rnd() * (W - 2.4), fq(rearT)), 3.2 + rnd() * 1.8, rnd() < .5 ? "l.leafCardSoft" : "l.leafCard"));
 			const freeA = parkLeft ? L.a1 - 1.3 : L.a0 + 1.3;
-			if (houseT0 > 2.4 && rnd() < .55) trees.push(addTree(mb, P(freeA, fq(Math.min(houseT0 - 1, 1.4 + rnd()))), 2.6 + rnd() * 1.4, rnd, "l.leafCardSoft"));
-			for (let i = 0; i < 2; i++) addShrub(mb, P(L.a0 + .9 + rnd() * (W - 1.8), fq(rearT + (rnd() - .5))), .3 + rnd() * .25, rnd);
+			if (houseT0 > 2.4 && rnd() < .55) trees.push(tree(P(freeA, fq(Math.min(houseT0 - 1, 1.4 + rnd()))), 2.6 + rnd() * 1.4, "l.leafCardSoft"));
+			for (let i = 0; i < 2; i++) {
+				const p = P(L.a0 + .9 + rnd() * (W - 1.8), fq(rearT + (rnd() - .5)));
+				addShrub(mb, p, .3 + rnd() * .25, rnd, near(p));
+			}
 		}
 		if (parkW > 2.4 && Math.abs(y) < .03 && rnd() < .5) addCar(mb, P(pa0 + (twoCars ? parkW * .27 : parkW / 2), fq(parkDepth / 2 + .2), y + .012), front, rnd);
 	}
@@ -95240,6 +95548,7 @@ function buildPlanCar(mb, c, dir) {
 * 外構・敷地の自動生成
 * 玄関の向きを「道路側」とし、駐車スペース・アプローチ・植栽・フェンスを配置する。
 */
+init_focusSwitches();
 init_geometry();
 /** 駐車場の土間コンクリートの目地（materials.ts） */
 var DRIVEWAY_JOINT_KEY = "l.drivewayJoint";
@@ -96643,13 +96952,15 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 		});
 	}
 	const fit = !globalThis.__NO_PLANT_FIT;
+	/** 葉を 1 枚ずつ形で作る（plants3d.ts）。軽い表示では、これまでどおり札 */
+	const real = focusOn("realPlants") && !opts.light;
 	/** 植栽ごとの乱数（位置で決める。ほかの木を足し引きしても、この木の形は変わらない） */
 	const rndAt = (q) => mulberry32(Math.round(q.x * 100) * 73856093 ^ Math.round(q.z * 100) * 19349663 ^ 1540483477);
 	/**
 	* 葉のカードを 1 枚置く。建物・塀に当たるなら、離れる向きへ寄せる。それでも当たるなら置かない。
 	* カードは向きがばらばらの正方形なので、中心から対角線の半分（一辺 × 0.71）まで届く
 	*/
-	const leafCard = (out, key, q, size, rot, clip) => {
+	const leafCard = (out, key, q, size, rot, clip, out3) => {
 		if (clip) {
 			if (!insideInset(q, clip, .15 + size * .45)) return false;
 		} else if (fit) {
@@ -96660,7 +96971,12 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 				if (space.clearance(q) < need) return false;
 			}
 		}
-		out.card(key, q, size, rot);
+		if (real) {
+			const r = mulberry32(Math.round(q.x * 1e3) * 73856093 ^ Math.round(q.y * 1e3) * 83492791 ^ Math.round(q.z * 1e3) * 19349663);
+			const dir = out3 ?? V$1(Math.sin(rot.y), .7, Math.cos(rot.y));
+			if (key === "l.leafSpray") leafSpray(out, "l.leafTree", q, size, dir, r, SPRAY.airy, .4 + r() * 1.3);
+			else leafSpray(out, "l.leafTree", q, size, dir, r, SPRAY.dense, .8 + r() * 1.4);
+		} else out.card(key, q, size, rot);
 		return true;
 	};
 	/** 低木・下草・景石を置ける足もとか（建物・塀に当たらない、敷地の中、舗装の上でない） */
@@ -96746,6 +97062,14 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 	};
 	/** 下草のかたまり（高さ 0.2〜0.4m の低い葉） */
 	const undergrowth = (out, p, s, rnd, clip) => {
+		if (real) {
+			for (let i = 0; i < 3; i++) {
+				const q = p.clone().add(V$1((rnd() - .5) * s * .9, 0, (rnd() - .5) * s * .9));
+				const need = s * .95;
+				if (clip ? insideInset(q, clip, need) : space.clearance(V$1(q.x, .15, q.z)) > need) grassTuft(out, "l.leafGrass", q.setY(0), s * (.8 + rnd() * .3), rnd);
+			}
+			return;
+		}
 		for (let i = 0; i < 6; i++) {
 			const off = V$1((rnd() - .5) * s * 1.5, s * (.3 + rnd() * .45), (rnd() - .5) * s * 1.5);
 			leafCard(out, "l.leafCardDark", p.clone().setY(0).add(off), s * (.95 + rnd() * .45), new THREE.Euler((rnd() - .5) * 1.2, rnd() * Math.PI, (rnd() - .5) * 1.2), clip);
@@ -96791,6 +97115,18 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 	const growShrub = (p, s, clip) => {
 		const out = new MeshBuilder();
 		const rnd = rndAt(p);
+		const fitS = Math.min(s * 1.5, (clip ? 1e3 : Math.max(0, space.clearance(V$1(p.x, .3, p.z)) - .03)) * 1.7);
+		if (real && !clip && fitS > .2) {
+			bush(out, "l.leafLow", p.clone().setY(0), fitS, rnd);
+			return {
+				kind: "shrub",
+				x: p.x,
+				z: p.z,
+				r: s * .95,
+				top: s * 1.6,
+				mb: out
+			};
+		}
 		for (let i = 0; i < 7; i++) {
 			const off = V$1((rnd() - .5) * s * 1.4, s * (.35 + rnd() * .5), (rnd() - .5) * s * 1.4);
 			leafCard(out, "l.leafCardDark", p.clone().setY(0).add(off), s * (1 + rnd() * .5), new THREE.Euler(rnd() * Math.PI, rnd() * Math.PI, rnd() * Math.PI), clip);
@@ -96828,7 +97164,7 @@ function buildLandscape(meta, style, siteData, planExt, levels, opts = {}) {
 				const q = a.clone().lerp(b, .35 + .65 * rnd()).add(V$1((rnd() - .5) * .12, (rnd() - .5) * .08, (rnd() - .5) * .12));
 				const size = sz * (.75 + rnd() * .5);
 				const rot = new THREE.Euler((rnd() - .5) * 1.6, rnd() * Math.PI * 2, (rnd() - .5) * 1.6);
-				if (leafCard(out, leafKey, q, size, rot, clip)) {
+				if (leafCard(out, leafKey, q, size, rot, clip, b.clone().sub(a))) {
 					top = Math.max(top, q.y + size * .5);
 					spread = Math.max(spread, Math.hypot(q.x - p.x, q.z - p.z) + size * .5);
 				}

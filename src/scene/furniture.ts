@@ -12,6 +12,9 @@ import { largestInnerRect, rectsMinus, type Rect } from '../core/rects';
 import { faultsOk, furnitureFaults, isElevatorRoom, itemFaults, FIT_SKIP, type FurnitureFault } from '../core/furnitureFit';
 import { MeshBuilder, NoMesh, topClip, type ClipPlane, type CushionShape, V } from './meshBuilder';
 import { MM, stairVoidsFor } from './building';
+import { leafSpray, type SprayLook } from './plants3d';
+import { focusOn } from '../core/focusSwitches';
+import { mulberry32 } from '../styles/noise';
 import { drawJoinery, drawOutlet } from './joinery3d';
 import { joineryBounds, joineryParts } from '../core/joinery';
 import { BUILDER_SPECS, effectiveOpening, type BuilderSpec } from '../styles/spec';
@@ -1751,6 +1754,17 @@ function wallTv(fr: Frame, u: number, v: number, w = 1.45) {
   fr.mb.box('f.screen', c, fr.along, sw, sh, 0.035);
 }
 
+/** 室内の緑の葉（鉢植え・室内の木・花器の枝） */
+const POT_LEAF: SprayLook = { leaf: 0.045, slim: 0.42, twigs: 2, perTwig: 9 };
+const TREE_LEAF: SprayLook = { leaf: 0.06, slim: 0.44, twigs: 2, perTwig: 5 };
+const VASE_LEAF: SprayLook = { leaf: 0.034, slim: 0.5, twigs: 3, perTwig: 6 };
+/** 枝先の葉。スイッチ realPlants が入なら 1 枚ずつの形、切なら葉の絵の札。木の形を決める乱数は、どちらでも同じだけ使う */
+function spray(fr: Frame, q: THREE.Vector3, size: number, rot: THREE.Euler, look: SprayLook) {
+  if (!focusOn('realPlants')) return fr.mb.card('l.leafSpray', q, size, rot);
+  const r = mulberry32((Math.round(q.x * 1000) * 73856093) ^ (Math.round(q.y * 1000) * 83492791) ^ (Math.round(q.z * 1000) * 19349663));
+  leafSpray(fr.mb, 'l.leafTree', q, size, new THREE.Vector3(Math.sin(rot.y), 0.7, Math.cos(rot.y)), r, look, 0.5 + r() * 1.2);
+}
+
 /**
  * 鉢植えの細い木（オリーブ・シマトネリコのように、幹が細く葉がまばらな木）を、丸いつや消しの鉢に。
  * 御社の提案パースの室内の緑は、丸い白い鉢の細い木か、花器の枝もの。以前は小さな多肉植物の実物モデルを 1m に拡大していて、
@@ -1777,7 +1791,7 @@ export function plant(fr: Frame, u: number, v: number, scale = 1) {
   const leaves = (a: THREE.Vector3, b: THREE.Vector3, n: number) => {
     for (let i = 0; i < n; i++) {
       const q = a.clone().lerp(b, 0.3 + 0.7 * rnd()).add(new THREE.Vector3((rnd() - 0.5) * 0.08, (rnd() - 0.5) * 0.06, (rnd() - 0.5) * 0.08).multiplyScalar(scale));
-      fr.mb.card('l.leafSpray', q, leafSize * (0.75 + rnd() * 0.5), new THREE.Euler((rnd() - 0.5) * 1.4, rnd() * Math.PI * 2, (rnd() - 0.5) * 1.4));
+      spray(fr, q, leafSize * (0.75 + rnd() * 0.5), new THREE.Euler((rnd() - 0.5) * 1.4, rnd() * Math.PI * 2, (rnd() - 0.5) * 1.4), POT_LEAF);
     }
   };
   const grow = (a: THREE.Vector3, dir: THREE.Vector3, len: number, r: number, level: number) => {
@@ -1838,7 +1852,7 @@ export function indoorTree(fr: Frame, h: number, under?: (x: number, z: number) 
   const leaves = (a: THREE.Vector3, b: THREE.Vector3, n: number) => {
     for (let i = 0; i < n; i++) {
       const q = a.clone().lerp(b, 0.3 + 0.7 * rnd()).add(new THREE.Vector3((rnd() - 0.5) * 0.14, (rnd() - 0.5) * 0.1, (rnd() - 0.5) * 0.14));
-      fr.mb.card('l.leafSpray', confine(q, leafSize * 0.66), leafSize * (0.75 + rnd() * 0.5), new THREE.Euler((rnd() - 0.5) * 1.5, rnd() * Math.PI * 2, (rnd() - 0.5) * 1.5));
+      spray(fr, confine(q, leafSize * 0.66), leafSize * (0.75 + rnd() * 0.5), new THREE.Euler((rnd() - 0.5) * 1.5, rnd() * Math.PI * 2, (rnd() - 0.5) * 1.5), TREE_LEAF);
     }
   };
   const grow = (a: THREE.Vector3, dir: THREE.Vector3, len: number, r: number, level: number) => {
@@ -1878,7 +1892,7 @@ function branchVase(fr: Frame, y0: number) {
     fr.mb.tube('l.trunk', a, b, 0.004, 0.003, 5);
     const c = b.clone().addScaledVector(d.clone().lerp(new THREE.Vector3(Math.cos(az + 0.8), 0.6, Math.sin(az + 0.8)), 0.4).normalize(), 0.12 + rnd() * 0.08);
     fr.mb.tube('l.trunk', b, c, 0.003, 0.002, 5);
-    fr.mb.card('l.leafSpray', c, 0.11 + rnd() * 0.05, new THREE.Euler((rnd() - 0.5) * 1.2, rnd() * Math.PI * 2, (rnd() - 0.5) * 1.2));
+    spray(fr, c, 0.11 + rnd() * 0.05, new THREE.Euler((rnd() - 0.5) * 1.2, rnd() * Math.PI * 2, (rnd() - 0.5) * 1.2), VASE_LEAF);
   }
 }
 

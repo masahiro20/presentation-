@@ -9,6 +9,7 @@ import { finishOfKey, PAINT_KEY, paintSpec } from '../coordinate/wallPaint';
 
 /** 使うときだけ作る外壁の材料（立面図の張り分け・画面で決めた塗り分け） */
 const isExtraSkin = (k: string) => k.startsWith(ZONE_KEY) || k.startsWith(PAINT_KEY);
+import { leafAtlasTexture } from '../styles/leafAtlas';
 import { makeMaterial, nextLook, leafCardTexture, leafSprayTexture, type MatSpec } from '../styles/textures';
 import { dayLampsShown, TATAMI, type ExteriorStyle, type InteriorStyle } from '../styles/presets';
 import { FABRIC_COLORS } from '../core/types';
@@ -531,13 +532,29 @@ export class MaterialRegistry {
       set('l.nbGlass', color('#56636e', 0.26, 0.2, { envMapIntensity: 1.3 }));
       set('l.nbFrame', color('#d9d7d1', 0.6));
     }
+    if (focusOn('townDetail')) {
+      // 想定の隣家: 実際の住宅地にある外壁（塗り壁・サイディング）の、彩度の低い色。主役の家より目立たないよう、明るさの差は小さくする
+      const wall = (pattern: 'stucco' | 'lapSiding', c1: string) => M({ pattern, color: c1, roughness: 0.94, normalStrength: 0.35 });
+      set('l.nbWallA', wall('stucco', '#cfcbc3'));
+      set('l.nbWallB', wall('lapSiding', '#bdb8ae'));
+      set('l.nbWallC', wall('stucco', '#b4b0a8'));
+      set('l.nbWallD', wall('lapSiding', '#c9c6c0'));
+      set('l.nbWallE', wall('stucco', '#a3a19c'));
+      set('l.nbRoofA', M({ pattern: 'slate', color: '#66686b', color2: '#5c5e61', roughness: 0.85 }));
+      set('l.nbRoofB', M({ pattern: 'slate', color: '#706a64', color2: '#655f5a', roughness: 0.85 }));
+      set('l.nbRoofC', M({ pattern: 'standingSeam', color: '#75787b', roughness: 0.6 }));
+      set('l.nbRoof', M({ pattern: 'slate', color: '#66686b', color2: '#5c5e61', roughness: 0.85 }));
+      set('l.nbGlass', color('#6a6f71', 0.16, 0.05, { envMapIntensity: 1 }));
+      set('l.nbFrame', color('#8d8b87', 0.5, 0.2));
+      set('l.nbTrim', color('#a5a29c', 0.7));
+    }
     // 夕景・夜景では、街並みの窓の一部に明かりが点く（昼は普通のガラス）
     set('l.nbGlassLit', dusk ? color('#f1d7a6', 0.4, 0, { emissive: new THREE.Color('#ffcf8a'), emissiveIntensity: night ? 0.9 : 0.6 }) : (this.map.get('l.nbGlass') as THREE.MeshStandardMaterial).clone());
     // 生垣の芯（葉のカードの奥に見える濃い緑のかたまり）
     // （淡い量塊の街並みでも、芯は葉より暗く: 芯だけ淡いと、淡い箱に濃い葉が点々と貼り付いた斑模様に見える）
     set('l.hedge', M({ pattern: 'grass', color: massing ? '#4c5f42' : '#34482c', color2: massing ? '#586c4d' : '#3f5634', tile: 1.2, roughness: 0.95 }));
-    set('l.nbDoor', color(massing ? '#c0c5c9' : '#4a4038', 0.6));
-    set('l.nbBase', color(massing ? '#c5cace' : '#b9b6af', 0.92));
+    set('l.nbDoor', color(focusOn('townDetail') ? '#6e5f52' : massing ? '#c0c5c9' : '#4a4038', 0.6));
+    set('l.nbBase', color(focusOn('townDetail') ? '#a9a7a2' : massing ? '#c5cace' : '#b9b6af', 0.92));
     // 区画の地面（砂利・土間・芝）と駐車場の舗装、道路の側溝
     // 淡い量塊の街並みでは、隣の区画の地面も、主役の敷地の地面と同じ中間のグレーにそろえる（区画ごとの明るい斑を作らない）
     set('l.nbLotA', M({ pattern: 'gravel', color: massing ? '#8f9193' : '#aba69c', color2: massing ? '#858789' : '#98948b' }));
@@ -589,6 +606,22 @@ export class MaterialRegistry {
     set('l.leafCardDark', leafMat('#3f6630', '#6f9448', 7));
     // 街並みの庭木（少し明るく黄味のある葉。主役の植栽より淡く）
     set('l.leafCardSoft', leafMat('#6f9450', '#a6c078', 11));
+    if (focusOn('realPlants')) {
+      // 形で作る葉（plants3d.ts）。表は少しつやがあり、逆光では葉の色でうっすら透ける
+      const real = (light: string, dark: string, seed: number) => {
+        const map = leafAtlasTexture(light, dark, seed);
+        return new THREE.MeshStandardMaterial({ map, side: THREE.DoubleSide, roughness: 0.78, emissive: new THREE.Color('#ffffff'), emissiveMap: map, emissiveIntensity: leafGlow * 0.55 });
+      };
+      // 札で描く遠くの木も、同じ落ち着いた緑・小さな葉にそろえる
+      const far = (c1: string, c2: string, seed: number) => leafOf(leafCardTexture(c1, c2, seed, 0.05), 0.85);
+      set('l.leafCard', far('#7f9162', '#a7b383', 3));
+      set('l.leafCardSoft', far('#869668', '#b0ba8d', 11));
+      set('l.leafCardDark', far('#62774d', '#8b9a6c', 7));
+      set('l.leafTree', real('#8a9c5c', '#4a5f37', 5));
+      set('l.leafTown', real('#839460', '#46583a', 9));
+      set('l.leafLow', real('#6c8350', '#33472c', 7));
+      set('l.leafGrass', real('#6f8452', '#3d5232', 11));
+    }
     set('l.soilDark', color('#4a3b2f', 0.95));
     // 木の足もとの景石（グレー〜濃いグレーの自然石。塗り壁のグレーより一段暗く、青みを持たせない）
     set('l.rock', M({ pattern: 'plaster', color: '#7e7c77', color2: '#5f5d59', roughness: 0.96, normalStrength: 0.55, tile: 0.5 }));

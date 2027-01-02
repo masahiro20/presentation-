@@ -44,7 +44,7 @@ export interface LightConditions {
 export interface LightJob {
   fingerprint: string;
   conditions: LightConditions;
-  materials: Record<string, { kind: 'diffuse' | 'glass' | 'frosted' | 'leaf'; color: V3 }>;
+  materials: Record<string, { kind: 'diffuse' | 'glass' | 'frosted' | 'leaf' | 'leafSolid'; color: V3 }>;
   layout: { width: number; height: number; charts: BakeLayout['charts']; scale: number };
   grid: LightGrid;
   rooms: { id: string; name: string; level: number; min: V3; max: V3; poly: [number, number][] }[];
@@ -133,7 +133,7 @@ function albedo(m: THREE.Material | undefined, key: string): V3 {
   if (key.startsWith('m.')) return rgb(new THREE.Color(`#${key.slice(2)}`).multiplyScalar(0.55));
   const s = m as THREE.MeshStandardMaterial | undefined;
   // 葉は、切り抜きの絵に色が入っていて、材料の色は白。絵の葉の平均の色にする
-  if (/leaf/i.test(key) && s?.map && s.color.getHex() === 0xffffff) return rgb(new THREE.Color(/dark/i.test(key) ? '#56703f' : '#788a58'));
+  if (/leaf/i.test(key) && s?.map && s.color.getHex() === 0xffffff) return rgb(new THREE.Color(/dark|low|grass/i.test(key) ? '#56703f' : '#788a58'));
   const c = new THREE.Color(s?.userData.heroSpec?.color ?? s?.userData.tone ?? (s?.color ? `#${s.color.getHexString()}` : '#b0b0b0'));
   const top = Math.max(c.r, c.g, c.b);
   if (top > 0.82) c.multiplyScalar(0.82 / top);
@@ -231,7 +231,7 @@ export function lightMaterials(v: Viewer, parts: BakePart[]): LightJob['material
   for (const { key } of parts) {
     if (out[key]) continue;
     const m = key.startsWith('m.') ? undefined : v.registry.get(key);
-    out[key] = { kind: key.startsWith('l.nb') ? 'diffuse' : /glassFrosted/.test(key) ? 'frosted' : /glass/i.test(key) ? 'glass' : /leaf/i.test(key) ? 'leaf' : 'diffuse', color: albedo(m, key) };
+    out[key] = { kind: key.startsWith('l.nb') ? 'diffuse' : /glassFrosted/.test(key) ? 'frosted' : /glass/i.test(key) ? 'glass' : /^l\.leaf(Tree|Town|Low|Grass)$/.test(key) ? 'leafSolid' : /leaf/i.test(key) ? 'leaf' : 'diffuse', color: albedo(m, key) };
   }
   return out;
 }

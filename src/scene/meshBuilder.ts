@@ -728,6 +728,21 @@ export class MeshBuilder {
     geo.dispose();
   }
 
+  /** 出来ている三角形をまとめて足す（葉のように数の多い物）。切断面があるときは、掛かる三角形を出さない */
+  batch(key: string, b: Bucket) {
+    if (!this.clip) return this.put(key, b);
+    const d = this.bucket(key);
+    const p = new THREE.Vector3();
+    for (let t = 0; t < b.pos.length / 9; t++) {
+      if ([0, 1, 2].some((k) => this.cf(p.fromArray(b.pos, t * 9 + k * 3)) > 0)) continue;
+      for (let i = t * 9; i < t * 9 + 9; i++) {
+        d.pos.push(b.pos[i]);
+        d.nor.push(b.nor[i]);
+      }
+      for (let i = t * 6; i < t * 6 + 6; i++) d.uv.push(b.uv[i]);
+    }
+  }
+
   isEmpty() {
     return this.buckets.size === 0;
   }
@@ -891,6 +906,7 @@ export class NoMesh extends MeshBuilder {
   tubePath() {}
   glowPlane() {}
   card() {}
+  batch() {}
 }
 
 export const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);

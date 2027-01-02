@@ -3,6 +3,8 @@
  * 玄関の向きを「道路側」とし、駐車スペース・アプローチ・植栽・フェンスを配置する。
  */
 import * as THREE from 'three';
+import { focusOn } from '../core/focusSwitches';
+import { bush, grassTuft, leafSpray, SPRAY } from './plants3d';
 import { MeshBuilder, V } from './meshBuilder';
 import type { BuildingMeta } from './building';
 import type { ExteriorStyle } from '../styles/presets';
@@ -1359,13 +1361,15 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
 
   // ---- 植栽の形を作る（塀・舗装が全部決まってから）----
   const fit = !(globalThis as { __NO_PLANT_FIT?: boolean }).__NO_PLANT_FIT;
+  /** 葉を 1 枚ずつ形で作る（plants3d.ts）。軽い表示では、これまでどおり札 */
+  const real = focusOn('realPlants') && !opts.light;
   /** 植栽ごとの乱数（位置で決める。ほかの木を足し引きしても、この木の形は変わらない） */
   const rndAt = (q: THREE.Vector3) => mulberry32((Math.round(q.x * 100) * 73856093) ^ (Math.round(q.z * 100) * 19349663) ^ 0x5bd1e995);
   /**
    * 葉のカードを 1 枚置く。建物・塀に当たるなら、離れる向きへ寄せる。それでも当たるなら置かない。
    * カードは向きがばらばらの正方形なので、中心から対角線の半分（一辺 × 0.71）まで届く
    */
-  const leafCard = (out: MeshBuilder, key: string, q: THREE.Vector3, size: number, rot: THREE.Euler, clip?: THREE.Vector2[]): boolean => {
+  const leafCard = (out: MeshBuilder, key: string, q: THREE.Vector3, size: number, rot: THREE.Euler, clip?: THREE.Vector2[], out3?: THREE.Vector3): boolean => {
     if (clip) {
       if (!insideInset(q, clip, 0.15 + size * 0.45)) return false;
     } else if (fit) {
@@ -1376,7 +1380,13 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
         if (space.clearance(q) < need) return false;
       }
     }
-    out.card(key, q, size, rot);
+    if (real) {
+      // 札 1 枚の代わりに、同じ範囲に収まる葉のまとまり（根もとの株から外へ向く）
+      const r = mulberry32((Math.round(q.x * 1000) * 73856093) ^ (Math.round(q.y * 1000) * 83492791) ^ (Math.round(q.z * 1000) * 19349663));
+      const dir = out3 ?? V(Math.sin(rot.y), 0.7, Math.cos(rot.y));
+      if (key === 'l.leafSpray') leafSpray(out, 'l.leafTree', q, size, dir, r, SPRAY.airy, 0.4 + r() * 1.3);
+      else leafSpray(out, 'l.leafTree', q, size, dir, r, SPRAY.dense, 0.8 + r() * 1.4);
+    } else out.card(key, q, size, rot);
     return true;
   };
   /** 低木・下草・景石を置ける足もとか（建物・塀に当たらない、敷地の中、舗装の上でない） */
@@ -1458,6 +1468,14 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
   };
   /** 下草のかたまり（高さ 0.2〜0.4m の低い葉） */
   const undergrowth = (out: MeshBuilder, p: THREE.Vector3, s: number, rnd: () => number, clip?: THREE.Vector2[]) => {
+    if (real) {
+      for (let i = 0; i < 3; i++) {
+        const q = p.clone().add(V((rnd() - 0.5) * s * 0.9, 0, (rnd() - 0.5) * s * 0.9));
+        const need = s * 0.95;
+        if (clip ? insideInset(q, clip, need) : space.clearance(V(q.x, 0.15, q.z)) > need) grassTuft(out, 'l.leafGrass', q.setY(0), s * (0.8 + rnd() * 0.3), rnd);
+      }
+      return;
+    }
     for (let i = 0; i < 6; i++) {
       const off = V((rnd() - 0.5) * s * 1.5, s * (0.3 + rnd() * 0.45), (rnd() - 0.5) * s * 1.5);
       leafCard(out, 'l.leafCardDark', p.clone().setY(0).add(off), s * (0.95 + rnd() * 0.45), new THREE.Euler((rnd() - 0.5) * 1.2, rnd() * Math.PI, (rnd() - 0.5) * 1.2), clip);
@@ -1506,6 +1524,12 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
   const growShrub = (p: THREE.Vector3, s: number, clip?: THREE.Vector2[]): PlantPart => {
     const out = new MeshBuilder();
     const rnd = rndAt(p);
+    // 茂みが壁・塀に当たらない大きさに（当たるなら小さくする）
+    const fitS = Math.min(s * 1.5, (clip ? 1e3 : Math.max(0, space.clearance(V(p.x, 0.3, p.z)) - 0.03)) * 1.7);
+    if (real && !clip && fitS > 0.2) {
+      bush(out, 'l.leafLow', p.clone().setY(0), fitS, rnd);
+      return { kind: 'shrub', x: p.x, z: p.z, r: s * 0.95, top: s * 1.6, mb: out };
+    }
     for (let i = 0; i < 7; i++) {
       const off = V((rnd() - 0.5) * s * 1.4, s * (0.35 + rnd() * 0.5), (rnd() - 0.5) * s * 1.4);
       leafCard(out, 'l.leafCardDark', p.clone().setY(0).add(off), s * (1.0 + rnd() * 0.5), new THREE.Euler(rnd() * Math.PI, rnd() * Math.PI, rnd() * Math.PI), clip);
@@ -1540,7 +1564,7 @@ export function buildLandscape(meta: BuildingMeta, style: ExteriorStyle, siteDat
         const q = a.clone().lerp(b, 0.35 + 0.65 * rnd()).add(V((rnd() - 0.5) * 0.12, (rnd() - 0.5) * 0.08, (rnd() - 0.5) * 0.12));
         const size = sz * (0.75 + rnd() * 0.5);
         const rot = new THREE.Euler((rnd() - 0.5) * 1.6, rnd() * Math.PI * 2, (rnd() - 0.5) * 1.6);
-        if (leafCard(out, leafKey, q, size, rot, clip)) {
+        if (leafCard(out, leafKey, q, size, rot, clip, b.clone().sub(a))) {
           top = Math.max(top, q.y + size * 0.5);
           spread = Math.max(spread, Math.hypot(q.x - p.x, q.z - p.z) + size * 0.5);
         }

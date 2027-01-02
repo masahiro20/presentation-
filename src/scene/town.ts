@@ -10,7 +10,9 @@
  * 実際の周辺建物（日照の画面で取得したもの）とは別物。実際の街を出すときは viewer.setTownVisible(false) で消す
  */
 import * as THREE from 'three';
+import { focusOn } from '../core/focusSwitches';
 import { MeshBuilder, V } from './meshBuilder';
+import { bush, gardenTree } from './plants3d';
 import { plannedHouseTriangles, type PlannedHouse, type RoofType } from '../sun/plannedHouse';
 import { mulberry32 } from '../styles/noise';
 
@@ -98,6 +100,33 @@ interface HouseSpec {
   roofKey: string;
 }
 
+/** サッシ: 壁から 3.5cm 出た枠と、その奥のガラス。引違いは、中央に召し合わせの框が通り、手前と奥の 2 枚になる */
+function sash(mb: MeshBuilder, pane: string, c: THREE.Vector3, out: THREE.Vector3, t: THREE.Vector3, w: number, h: number, leaves: 1 | 2) {
+  const F = 0.045;
+  const bar = (a: number, y: number, len: number, hgt: number, depth = 0.05) => mb.box('l.nbFrame', c.clone().addScaledVector(t, a).addScaledVector(UP, y).addScaledVector(out, depth / 2 - 0.015), t, len, hgt, depth);
+  bar(0, -F, w + F * 2, F, 0.075);
+  bar(0, h, w + F * 2, F);
+  for (const s of [-1, 1]) bar(s * (w / 2 + F / 2), 0, F, h);
+  if (leaves === 2) bar(0.01, 0, 0.055, h, 0.04);
+  panel(mb, pane, c, out, w, h, 0.006);
+}
+
+/** 家の線: 1・2 階の境の見切りと、縦樋。線があると、白い箱ではなく家に見える */
+function houseTrim(mb: MeshBuilder, s: HouseSpec, sides: { out: THREE.Vector3; len: number; half: number }[], eave: number, u: THREE.Vector3, v: THREE.Vector3, frontIdx: number) {
+  if (s.stories === 2) for (const sd of sides) {
+    const t = new THREE.Vector3().crossVectors(UP, sd.out).normalize();
+    mb.box('l.nbTrim', s.c.clone().addScaledVector(sd.out, sd.half + 0.008).setY(s.c.y + 3.08), t, sd.len + 0.03, 0.1, 0.03);
+  }
+  if (s.roof === 'flat') return;
+  // 縦樋は、軒先のある 2 面（棟と平行）の隅に 1 本ずつ
+  for (const k of [1, -1]) {
+    if (s.roof === 'shed' && k < 0) continue;
+    const x = s.c.clone().addScaledVector(v, k * (s.d / 2 + 0.06));
+    const corner = x.clone().addScaledVector(u, (s.w / 2 - 0.12) * (frontIdx % 2 ? 1 : -1));
+    mb.tube('l.nbTrim', corner.clone().setY(s.c.y + 0.1), corner.clone().setY(s.c.y + eave - 0.25), 0.03, 0.03, 8);
+  }
+}
+
 /** 家 1 軒（壁・屋根・窓・玄関・基礎の帯・バルコニー）。戻り値は最高高さ */
 function addHouse(mb: MeshBuilder, s: HouseSpec, rnd: () => number): number {
   const eave = s.stories === 2 ? 5.75 + rnd() * 0.35 : 3.05 + rnd() * 0.25;
@@ -107,6 +136,7 @@ function addHouse(mb: MeshBuilder, s: HouseSpec, rnd: () => number): number {
   const u = s.u.clone();
   if (rnd() < 0.5) u.negate();
   const v = V(u.z, 0, -u.x);
+  const detail = focusOn('townDetail');
   const house: PlannedHouse = { id: 'nb', ce: 0, cn: 0, width: s.w, depth: s.d, rotDeg: 0, eaveHeight: eave, ridgeHeight: ridge, roof: s.roof };
   const tris = plannedHouseTriangles(house, { eaves: true });
   const world = (p: { u: number; v: number; z: number }) => s.c.clone().addScaledVector(u, p.u).addScaledVector(v, p.v).addScaledVector(UP, p.z);
@@ -157,12 +187,18 @@ function addHouse(mb: MeshBuilder, s: HouseSpec, rnd: () => number): number {
         const wh = tall ? 2.0 : slim ? 1.15 : 1.08;
         const sill = tall ? 0.12 : slim ? 0.95 : 0.92;
         if (pos - ww / 2 < -sd.len / 2 + 0.35 || pos + ww / 2 > sd.len / 2 - 0.35) continue;
-        panel(mb, 'l.nbFrame', at(sill - 0.045), sd.out, ww + 0.09, wh + 0.09, 0.016);
         // 3 割の窓は、夕景・夜景で明かりが点く
-        panel(mb, rnd() < 0.3 ? 'l.nbGlassLit' : 'l.nbGlass', at(sill), sd.out, ww, wh, 0.026);
+        const pane = rnd() < 0.3 ? 'l.nbGlassLit' : 'l.nbGlass';
+        if (detail) {
+          sash(mb, pane, at(sill), sd.out, t, ww, wh, slim ? 1 : 2);
+          continue;
+        }
+        panel(mb, 'l.nbFrame', at(sill - 0.045), sd.out, ww + 0.09, wh + 0.09, 0.016);
+        panel(mb, pane, at(sill), sd.out, ww, wh, 0.026);
       }
     }
   });
+  if (detail) houseTrim(mb, s, sides, eave, u, v, frontIdx);
   // バルコニー（2 階建ての 4 割。道路側か庭側の面に、壁と同じ色の箱）
   if (s.stories === 2 && rnd() < 0.4) {
     const sd = sides[rnd() < 0.5 ? frontIdx : sides.findIndex((x) => x.out.dot(s.front) < -0.9)];
@@ -172,22 +208,27 @@ function addHouse(mb: MeshBuilder, s: HouseSpec, rnd: () => number): number {
       const pos = (rnd() - 0.5) * (sd.len - len - 0.6);
       const base = s.c.clone().addScaledVector(sd.out, sd.half + 0.55).addScaledVector(t, pos).setY(floorY(1) - 0.12);
       mb.box(s.wallKey, base, t, len, 1.2, 1.1);
+      if (detail) mb.box('l.nbTrim', base.clone().setY(base.y + 1.2), t, len + 0.04, 0.05, 1.14);
     }
   }
   return ridge;
 }
 
 /** 庭木（背景用の軽い作り: 幹と枝、葉のカードの樹冠） */
-function addTree(mb: MeshBuilder, p: THREE.Vector3, h: number, rnd: () => number, leafKey: string): TownTree {
+function addTree(target: MeshBuilder, p: THREE.Vector3, h: number, rnd: () => number, leafKey: string, near = false): TownTree {
+  // 近くの木は、葉を 1 枚ずつ形で作る。乱数はこれまでと同じだけ使う（ほかの家・木の並びを変えない）
+  const mb = near ? new MeshBuilder() : target;
+  if (near) gardenTree(target, 'l.leafTown', p, h, mulberry32((Math.round(p.x * 100) * 73856093) ^ (Math.round(p.z * 100) * 19349663)));
   const top = p.clone().setY(p.y + h * 0.52);
-  mb.tube('l.trunk', p, top, 0.035 * h + 0.03, 0.02 * h + 0.015, 6);
+  const slim = focusOn('realPlants') ? 0.45 : 1;
+  mb.tube('l.trunk', p, top, (0.035 * h + 0.03) * slim, (0.02 * h + 0.015) * slim, 6);
   const crown = p.clone().setY(p.y + h * 0.68);
   const rx = h * 0.3;
   const ry = h * 0.3;
   for (let i = 0; i < 3; i++) {
     const az = (i / 3) * Math.PI * 2 + rnd() * 1.2;
     const tip = crown.clone().add(V(Math.cos(az) * rx * 0.55, (rnd() - 0.2) * ry * 0.5, Math.sin(az) * rx * 0.55));
-    mb.tube('l.trunk', top.clone().setY(top.y - 0.25 * rnd()), tip, 0.014 * h + 0.012, 0.008 * h + 0.006, 5);
+    mb.tube('l.trunk', top.clone().setY(top.y - 0.25 * rnd()), tip, (0.014 * h + 0.012) * slim, (0.008 * h + 0.006) * slim, 5);
   }
   const n = 16;
   for (let i = 0; i < n; i++) {
@@ -222,7 +263,9 @@ function addHedge(mb: MeshBuilder, a: THREE.Vector3, b: THREE.Vector3, h: number
 }
 
 /** 低木のひと株 */
-function addShrub(mb: MeshBuilder, p: THREE.Vector3, s: number, rnd: () => number) {
+function addShrub(target: MeshBuilder, p: THREE.Vector3, s: number, rnd: () => number, near = false) {
+  const mb = near ? new MeshBuilder() : target;
+  if (near) bush(target, 'l.leafLow', p, s * 1.7, mulberry32((Math.round(p.x * 100) * 73856093) ^ (Math.round(p.z * 100) * 19349663)));
   for (let i = 0; i < 5; i++) {
     const q = p.clone().add(V((rnd() - 0.5) * s * 1.2, s * (0.3 + rnd() * 0.5), (rnd() - 0.5) * s * 1.2));
     mb.card('l.leafCardDark', q, s * (0.9 + rnd() * 0.5), new THREE.Euler(rnd() * Math.PI, rnd() * Math.PI, rnd() * Math.PI));
@@ -270,6 +313,14 @@ function addLot(town: Town, f: TownFrame, L: LotSpec, rnd: () => number) {
   /** 間口からの奥行 t（0 = 道路際）→ q */
   const fq = (t: number) => (L.frontSign < 0 ? L.q0 + t : L.q1 - t);
   const front = dirQ.clone().multiplyScalar(L.frontSign);
+  /** 敷地から 9m 以内（室内の窓から・外観の手前に、大きく写る所） */
+  const near = (p: THREE.Vector3) => {
+    if (!focusOn('realPlants') || f.light) return false;
+    const d = p.clone().sub(f.toWorld(0, 0, 0));
+    const [a, q] = [d.dot(dirA), d.dot(dirQ)];
+    return Math.hypot(Math.max(f.a0 - a, 0, a - f.a1), Math.max(-q, 0, q - f.depth)) < 9;
+  };
+  const tree = (p: THREE.Vector3, h: number, key: string) => addTree(mb, p, h, rnd, key, near(p));
   const quadUp = (m: MeshBuilder, key: string, a0: number, a1: number, t0: number, t1: number, yy: number) => {
     const p = [P(a0, fq(t0), yy), P(a1, fq(t0), yy), P(a1, fq(t1), yy), P(a0, fq(t1), yy)];
     const n = new THREE.Vector3().subVectors(p[1], p[0]).cross(new THREE.Vector3().subVectors(p[2], p[0]));
@@ -332,10 +383,13 @@ function addLot(town: Town, f: TownFrame, L: LotSpec, rnd: () => number) {
     // 庭木と低木: 家の裏の庭と、道路側の空いた所
     if (!f.light) {
       const rearT = houseT0 + hd + (D - houseT0 - hd) * 0.5;
-      if (D - houseT0 - hd > 1.6 && rnd() < 0.7) trees.push(addTree(mb, P(L.a0 + 1.2 + rnd() * (W - 2.4), fq(rearT)), 3.2 + rnd() * 1.8, rnd, rnd() < 0.5 ? 'l.leafCardSoft' : 'l.leafCard'));
+      if (D - houseT0 - hd > 1.6 && rnd() < 0.7) trees.push(tree(P(L.a0 + 1.2 + rnd() * (W - 2.4), fq(rearT)), 3.2 + rnd() * 1.8, rnd() < 0.5 ? 'l.leafCardSoft' : 'l.leafCard'));
       const freeA = parkLeft ? L.a1 - 1.3 : L.a0 + 1.3;
-      if (houseT0 > 2.4 && rnd() < 0.55) trees.push(addTree(mb, P(freeA, fq(Math.min(houseT0 - 1.0, 1.4 + rnd()))), 2.6 + rnd() * 1.4, rnd, 'l.leafCardSoft'));
-      for (let i = 0; i < 2; i++) addShrub(mb, P(L.a0 + 0.9 + rnd() * (W - 1.8), fq(rearT + (rnd() - 0.5))), 0.3 + rnd() * 0.25, rnd);
+      if (houseT0 > 2.4 && rnd() < 0.55) trees.push(tree(P(freeA, fq(Math.min(houseT0 - 1.0, 1.4 + rnd()))), 2.6 + rnd() * 1.4, 'l.leafCardSoft'));
+      for (let i = 0; i < 2; i++) {
+        const p = P(L.a0 + 0.9 + rnd() * (W - 1.8), fq(rearT + (rnd() - 0.5)));
+        addShrub(mb, p, 0.3 + rnd() * 0.25, rnd, near(p));
+      }
     }
     if (parkW > 2.4 && Math.abs(y) < 0.03 && rnd() < 0.5) addCar(mb, P(pa0 + (twoCars ? parkW * 0.27 : parkW / 2), fq(parkDepth / 2 + 0.2), y + 0.012), front, rnd);
   }

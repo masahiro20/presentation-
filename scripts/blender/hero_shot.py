@@ -96,6 +96,9 @@ def material(m, spec):
         mx = N('ShaderNodeMixShader'); L(pick('FLOAT', 0.45, gt.outputs[0]), mx.inputs['Fac'])
         tl = N('ShaderNodeBsdfTranslucent'); tl.inputs['Color'].default_value = avg; half = N('ShaderNodeMixShader'); half.inputs['Fac'].default_value = 0.35
         L(sh, half.inputs[1]); L(tl.outputs[0], half.inputs[2]); L(N('ShaderNodeBsdfTransparent').outputs[0], mx.inputs[1]); L(half.outputs[0], mx.inputs[2]); sh = mx.outputs[0]
+    if kind == 'leafSolid':      # 1 枚ずつ形のある葉。裏へ光を少し通す
+        tl = N('ShaderNodeBsdfTranslucent'); L(pick('RGBA', avg, tex('albedo')), tl.inputs['Color']); mx = N('ShaderNodeMixShader'); mx.inputs['Fac'].default_value = 0.35
+        L(sh, mx.inputs[1]); L(tl.outputs[0], mx.inputs[2]); sh = mx.outputs[0]
     L(sh, out.inputs['Surface'])
 
 cols = {k: bpy.data.collections.new(k) for k in ('in', 'out', 'glass', 'lights')}
@@ -104,18 +107,36 @@ for o in [o for o in scene.objects if o.type == 'MESH']:
     spec = job['materials'][o.data.materials[0].name]; o.lightgroup = 'lamp' if o.data.materials[0].name == 'f.cove' and cond.get('strip') else 'glow'
     for c in list(o.users_collection): c.objects.unlink(o)
     cols[spec['side']].objects.link(o)
-    o['leaf'] = spec['kind'] == 'leaf'
+    o['leaf'] = spec['kind'].startswith('leaf')
 for name, spec in job['materials'].items():
     if name in bpy.data.materials: material(bpy.data.materials[name], spec)
 
-# 外壁の部品は、すき間が出ないよう数 mm 重ねてある。同じ面が 2 枚重なった帯は、影の計算が乱れて薄い線になるので、面ごとに 0.3mm 以内で前後させる
-for o in cols['out'].objects:
+# 壁の部品は、すき間が出ないよう数 mm 重ねてある。同じ面が 2 枚重なった帯は、影の計算が乱れて薄い線になる。
+# 同じ平面で本当に重なっている面だけを、0.02mm ずつ前へ出して分ける（大きい面は動かさない。ふつうは 0.06mm 以内で、形は変わらない。
+# 重なっていない面まで動かすと、角にすき間ができて、窓の見込みの縁がギザギザに光る）
+planes, meshes = {}, []
+for o in [*cols['out'].objects, *cols['in'].objects]:
     me = o.data; n = len(me.vertices)
-    if n != 3 * len(me.polygons) or not me.materials[0].name.startswith('ext.'): continue
+    if n != 3 * len(me.polygons) or not me.materials[0].name.startswith(('ext.', 'int.')): continue
     c = np.empty(n * 3, np.float32); me.vertices.foreach_get('co', c); t = c.reshape(-1, 3, 3)
     nr = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]); nr /= np.maximum(np.linalg.norm(nr, axis=1, keepdims=True), 1e-12)
-    k = (np.arange(len(t)) // 2 * 2654435761 % 4294967296 >> 28).astype(np.float32) * 0.00002
+    d = (nr * t[:, 0]).sum(1); k = np.zeros(len(t), np.float32); meshes.append((me, c, t, nr, k)); i = 0
+    while i < len(t):            # 続いた三角 2 つが同じ平面なら、1 枚の四角
+        m = 2 if i + 1 < len(t) and nr[i] @ nr[i + 1] > 0.9999 and abs(d[i] - d[i + 1]) < 1e-4 else 1
+        v_ = t[i:i + m].reshape(-1, 3)
+        planes.setdefault((*np.round(nr[i], 2).tolist(), round(float(d[i]), 3)), []).append((v_.min(0), v_.max(0), k, i, m)); i += m
+moved = 0
+for key, q in planes.items():
+    ax = [a for a in range(3) if a != int(np.argmax(np.abs(key[:3])))]
+    q.sort(key=lambda e: -float(np.prod((e[1] - e[0])[ax])))
+    lo = np.array([e[0][ax] for e in q]); hi = np.array([e[1][ax] for e in q]); rank = np.full(len(q), -1)
+    for a, e in enumerate(q):
+        hit = ((np.minimum(hi[:a], hi[a]) - np.maximum(lo[:a], lo[a])) > 1e-4).all(1); used = set(rank[:a][hit].tolist()); r_ = 0
+        while r_ in used: r_ += 1
+        rank[a] = r_; e[2][e[3]:e[3] + e[4]] = r_ * 0.00002; moved = max(moved, r_)
+for me, c, t, nr, k in meshes:
     t += (nr * k[:, None])[:, None]; me.vertices.foreach_set('co', c); me.update()
+say('重なった面を分けました（最大', round(moved * 0.02, 2), 'mm）')
 
 # ---- 光（太陽・空・照明の 3 つの層） ----
 sun = add_sun(scene, cond); lamps = add_lamps(scene, cond); world = add_world(scene, cond)

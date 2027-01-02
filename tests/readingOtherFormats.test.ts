@@ -146,6 +146,7 @@ describe('回り段の線', () => {
 
 describe('室名', () => {
   it('切のままなら今までどおり', () => {
+    G.__READ = { roomNames: false };
     expect(classifyRoomName('BR-4')).toBeNull();
     expect(isShaftName('DS-2')).toBe(false);
   });
@@ -167,6 +168,7 @@ describe('断面図の紙', () => {
   const o = { docHasRooms: true, multiPage: true };
   it('室名が並んでいても、題が断面なら平面図として読まない', () => {
     const t = page('LDK', '洋室', 'トイレ', '玄関', 'S E C T I O N 1 / 1 0 0');
+    G.__READ = { sectionSheet: false };
     expect(pageDrawingKind(t, o)).toBe('plan');
     G.__READ = { sectionSheet: true };
     expect(pageDrawingKind(t, o)).toBe('elevation');

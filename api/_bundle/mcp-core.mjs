@@ -3991,7 +3991,30 @@ var init_readingSwitches = __esmMin((() => {
 		"parkingNotEaves",
 		"doorSideGlass",
 		"stairMustMeet",
-		"courtStatement"
+		"courtStatement",
+		"pdfState",
+		"strokeWalls",
+		"sheetNames",
+		"sameUpright",
+		"sketchFills",
+		"sketchWalls",
+		"openingTagFirst",
+		"slidingClearWidth",
+		"slidingPartition",
+		"wallEvidence",
+		"thinPartition",
+		"boundaryByFloor",
+		"openSideRoom",
+		"stackedMasks",
+		"pocketBands",
+		"casementWindows",
+		"fillGaps",
+		"regularLines",
+		"panelFolds",
+		"solidWalls",
+		"winderStairs",
+		"roomNames",
+		"sectionSheet"
 	]);
 }));
 //#endregion
@@ -29995,6 +30018,19 @@ function wallEvidence(w, segs, fills, usual) {
 		solid: n * 60
 	};
 }
+/** 壁の端（free の側）から 200mm 以内に、直角の壁の面があるか */
+function meetsCross(w, free, walls, drop) {
+	const t = free === "b" ? w.t1 : w.t0;
+	const p = {
+		x: w.u.x * t + w.n.x * w.o,
+		y: w.u.y * t + w.n.y * w.o
+	};
+	return walls.some((q) => {
+		if (q === w || drop.has(q) || Math.abs(q.u.x * w.u.x + q.u.y * w.u.y) > .02) return false;
+		const s = p.x * q.u.x + p.y * q.u.y;
+		return s > q.t0 - 100 && s < q.t1 + 100 && Math.abs(p.x * q.n.x + p.y * q.n.y - q.o) - q.d / 2 < 200;
+	});
+}
 /** 根拠を数え、足りない候補を外す。スイッチが切のときは何も外さない */
 function checkedWalls(walls, segs, fills, note) {
 	const on = readingOn("wallEvidence");
@@ -30018,7 +30054,7 @@ function checkedWalls(walls, segs, fills, note) {
 		if (e.ends === 2) continue;
 		const len = w.t1 - w.t0;
 		const free = w.joinedA ? "b" : "a";
-		if (len < 1600 && w.openings.some((o) => o.t1 - o.t0 > len * .6 && (free === "b" ? w.t1 - o.t1 : o.t0 - w.t0) < 90)) {
+		if (len < 1600 && !meetsCross(w, free, walls, drop) && w.openings.some((o) => o.t1 - o.t0 > len * .6 && (free === "b" ? w.t1 - o.t1 : o.t0 - w.t0) < 90)) {
 			drop.add(w);
 			continue;
 		}

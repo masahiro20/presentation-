@@ -89,12 +89,12 @@ describe('開口に付いた記号から板の形を読む', () => {
     applyDoorLeaves({ walls: [wall()], openings: [far], segs: chevron(2200, 345), arcs: [] });
     expect(far.kind).toBe('sliding');
   });
-  it('円弧で読めた片開き・窓・屋外に面した開口は、くの字があっても変えない。切り替えで元の読み方に戻せる', () => {
+  it('円弧で読めた片開き・外壁の窓・屋外に面した開口は、くの字があっても変えない。切り替えで元の読み方に戻せる', () => {
     const door = op('door', 1000, 1730, { hingeAtStart: false, swingSide: -1, confidence: 0.95 });
     const win = op('window', 1000, 1730);
     const gate = op('open', 1000, 1730);
     applyDoorLeaves({ walls: [wall()], openings: [door], segs: chevron(1020, 345), arcs: [] });
-    applyDoorLeaves({ walls: [wall()], openings: [win], segs: chevron(1020, 345), arcs: [] });
+    applyDoorLeaves({ walls: [{ ...wall(), exterior: true }], openings: [win], segs: chevron(1020, 345), arcs: [] });
     applyDoorLeaves({ walls: [wall()], openings: [gate], segs: chevron(1020, 345), arcs: [], outdoorAt: (p) => p.y < 0 });
     expect([door.kind, door.leaf, door.hingeAtStart, door.swingSide]).toEqual(['door', undefined, false, -1]);
     expect(win.kind).toBe('window');

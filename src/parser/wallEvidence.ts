@@ -87,6 +87,17 @@ export function wallEvidence(w: EvidenceWall, segs: Seg[], fills: Vec2[][], usua
   return { bare: bare.map(([a, b, c]) => [a - w.t0, b - w.t0, c] as [number, number, number]), fill: n ? hit / n : 0, posts: posts.size, ends: +w.joinedA + +w.joinedB, thick: usual.some((d) => Math.abs(d - w.d) <= 15), solid: n * 60 };
 }
 
+/** 壁の端（free の側）から 200mm 以内に、直角の壁の面があるか */
+function meetsCross<W extends EvidenceWall>(w: W, free: 'a' | 'b', walls: W[], drop: Set<W>): boolean {
+  const t = free === 'b' ? w.t1 : w.t0;
+  const p = { x: w.u.x * t + w.n.x * w.o, y: w.u.y * t + w.n.y * w.o };
+  return walls.some((q) => {
+    if (q === w || drop.has(q) || Math.abs(q.u.x * w.u.x + q.u.y * w.u.y) > 0.02) return false;
+    const s = p.x * q.u.x + p.y * q.u.y;
+    return s > q.t0 - 100 && s < q.t1 + 100 && Math.abs(p.x * q.n.x + p.y * q.n.y - q.o) - q.d / 2 < 200;
+  });
+}
+
 /** 根拠を数え、足りない候補を外す。スイッチが切のときは何も外さない */
 export function checkedWalls<W extends EvidenceWall>(walls: W[], segs: Seg[], fills: Vec2[][], note?: (w: W, e: WallEvidence) => void): W[] {
   const on = readingOn('wallEvidence');
@@ -109,10 +120,11 @@ export function checkedWalls<W extends EvidenceWall>(walls: W[], segs: Seg[], fi
       }
     }
     if (e.ends === 2) continue;
-    // 開いた窓・戸の線: 開口の片側に壁が無い（戸は両側を壁に挟まれる）
+    // 開いた窓・戸の線: 開口の片側に壁が無い（戸は両側を壁に挟まれる）。
+    // 端のすぐ先を直角の壁が通っていれば、それが枠の付く壁（廊下の突き当たりの戸など）なので、本物の戸
     const len = w.t1 - w.t0;
     const free = w.joinedA ? 'b' : 'a';
-    if (len < 1600 && w.openings.some((o) => o.t1 - o.t0 > len * 0.6 && (free === 'b' ? w.t1 - o.t1 : o.t0 - w.t0) < 90)) {
+    if (len < 1600 && !meetsCross(w, free, walls, drop) && w.openings.some((o) => o.t1 - o.t0 > len * 0.6 && (free === 'b' ? w.t1 - o.t1 : o.t0 - w.t0) < 90)) {
       drop.add(w);
       continue;
     }

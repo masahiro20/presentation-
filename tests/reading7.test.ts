@@ -299,6 +299,7 @@ describe('手描き風の線・縮尺・2 枚並んだ図', () => {
     const edge = (y: number): Seg => ({ ...ln(500, y, 1500, y), source: 'fill' }) as Seg;
     const across: Seg = { ...ln(800, 990, 800, 1050), source: 'fill' } as Seg;
     const fills = () => desketchedPage({ segs: [...wavy, edge(1030), edge(1500), across] }).segs.filter((s) => s.source === 'fill');
+    G.__READ = { sketchFills: false };
     expect(fills()).toHaveLength(3);
     G.__READ = { sketchFills: true };
     // 残るのは、線の無い所の塗り（y = 1,500）と、壁の線に直交する縁

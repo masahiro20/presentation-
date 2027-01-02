@@ -42,8 +42,16 @@ export type ReadingSwitch =
   | 'roomNames'
   | 'sectionSheet';
 
-/** 本番へ出したもの（2026-12-30。courtStatement は 12-31） */
-const DEFAULT_ON: ReadonlySet<ReadingSwitch> = new Set(['slimHighWindow', 'windowBySymbol', 'parkingNotEaves', 'doorSideGlass', 'stairMustMeet', 'courtStatement']);
+/** 本番へ出したもの */
+const DEFAULT_ON: ReadonlySet<ReadingSwitch> = new Set<ReadingSwitch>([
+  // 2026-12-30・31
+  'slimHighWindow', 'windowBySymbol', 'parkingNotEaves', 'doorSideGlass', 'stairMustMeet', 'courtStatement',
+  // 2027-01-02（初めて見る描き方への対応と、段階作業の読み方）
+  'pdfState', 'strokeWalls', 'sheetNames', 'sameUpright', 'sketchFills', 'sketchWalls', 'openingTagFirst',
+  'slidingClearWidth', 'slidingPartition', 'wallEvidence', 'thinPartition', 'boundaryByFloor',
+  'openSideRoom', 'stackedMasks', 'pocketBands', 'casementWindows', 'fillGaps', 'regularLines', 'panelFolds',
+  'solidWalls', 'winderStairs', 'roomNames', 'sectionSheet',
+]);
 
 export function readingOn(name: ReadingSwitch): boolean {
   return (globalThis as { __READ?: Partial<Record<ReadingSwitch, boolean>> }).__READ?.[name] ?? DEFAULT_ON.has(name);

@@ -33,9 +33,13 @@ const ev = (w: Wall, t0 = 0): EvidenceWall => {
   return { a: w.a, b: w.b, u, n, d: w.thickness, t0: s, t1: s + L, o: w.a.x * n.x + w.a.y * n.y, openings: [], joinedA: true, joinedB: true };
 };
 
-describe('既定は切', () => {
-  it('何も指定しなければ全部切。根拠の弱い所の欄も付かない', async () => {
-    for (const k of ['wallEvidence', 'thinPartition', 'openingTagFirst', 'slidingClearWidth', 'slidingPartition', 'boundaryByFloor', 'openSideRoom', 'weakSpotMarks', 'houseHeights', 'eavesFromPlan'] as const) expect(readingOn(k)).toBe(false);
+describe('既定', () => {
+  it('本番に出した読み方は入、それ以外は切。指定すれば 1 つずつ切れる', async () => {
+    for (const k of ['wallEvidence', 'thinPartition', 'openingTagFirst', 'slidingClearWidth', 'slidingPartition', 'boundaryByFloor', 'openSideRoom', 'solidWalls', 'winderStairs', 'roomNames', 'sectionSheet'] as const) expect(readingOn(k)).toBe(true);
+    for (const k of ['weakSpotMarks', 'houseHeights', 'eavesFromPlan'] as const) expect(readingOn(k)).toBe(false);
+    G.__READ = { wallEvidence: false };
+    expect(readingOn('wallEvidence')).toBe(false);
+    delete G.__READ;
     const m = await parseSample('sample_house_A3.pdf');
     expect(m.floors.every((f) => f.weakSpots === undefined)).toBe(true);
     expect(readingTodo(m).sizes).toEqual([]);

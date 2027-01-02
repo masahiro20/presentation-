@@ -17420,6 +17420,7 @@ var init_focusSwitches = __esmMin((() => {
 		"heroShot",
 		"realPlants",
 		"townDetail",
+		"shoeDoors",
 		"sunView"
 	];
 	DEFAULT_ON = /* @__PURE__ */ new Set();
@@ -85922,6 +85923,23 @@ function buildWall(mb, f, w, ops, fl, top, extKey, isTop, spec, accentSides) {
 				const [d0, d1] = [q(from, bottom), q(to, bottom)];
 				const key = sg === 1 ? kPlus : kMinus;
 				const low = cur[1] && ops.some((o) => (from + to) / 2 > o.t0 * .001 && (from + to) / 2 < o.t1 * .001 && entryDropMm(f, w, o) <= cur[0]);
+				if (low) {
+					const back = nrm.clone().multiplyScalar(-(t - .09));
+					for (const [c2, d2, s1] of [[
+						c0,
+						d0,
+						1
+					], [
+						c1,
+						d1,
+						-1
+					]]) {
+						const [c, d] = [c2, d2].map((p) => p.clone().addScaledVector(dir, s1 * .0015));
+						const [cb, db] = [c.clone().add(back), d.clone().add(back)];
+						if (s1 * sg > 0) mb.quad(jambKey, c, cb, db, d, nrm.clone().negate(), V$1(0, 1, 0));
+						else mb.quad(jambKey, cb, c, d, db, nrm, V$1(0, 1, 0));
+					}
+				}
 				if (cur[1] && !low) mb.box("int.entranceFloor", A.clone().addScaledVector(dir, (from + to) / 2).addScaledVector(nrm, t / 4).setY(y0), dir, to - from, fl - y0 - .002, t / 2);
 				else if (!cur[1] && sg === 1) mb.quad(key, c0, c1, d1, d0, dir, V$1(0, 1, 0));
 				else if (!cur[1]) mb.quad(key, c1, c0, d0, d1, dir, V$1(0, 1, 0));
@@ -90018,7 +90036,24 @@ function emitItemBody(it, env) {
 			fr.box("f.chrome", .28, .4, .12, .1, .7, .05);
 			break;
 		case "shoeCabinet":
-			fr.box("f.cabinet", 0, 0, 1.2, .38, .25, .85);
+			if (focusOn("shoeDoors")) {
+				const [T, GAP, H] = [
+					.018,
+					.003,
+					.838
+				];
+				fr.box("f.cabinet", 0, 0, 1.2, .38 - T - .001, .25, .85);
+				for (const [i, grip] of [
+					1,
+					-1,
+					-1
+				].entries()) {
+					const u = (i - 1) * .4;
+					const pw = .4 - GAP;
+					fr.mb.box("f.cabinet", fr.point(u, .38 - T / 2, .25), fr.along, pw, H, T);
+					fr.mb.box("f.metal", fr.point(u + grip * (pw / 2 - .03), .388, .25 + H - .24), fr.along, .01, .18, .016);
+				}
+			} else fr.box("f.cabinet", 0, 0, 1.2, .38, .25, .85);
 			underGlow(fr, 0, 0, 1.2, .38, .25);
 			fr.box("f.counter", 0, 0, 1.22, .4, 1.1, .03);
 	}
